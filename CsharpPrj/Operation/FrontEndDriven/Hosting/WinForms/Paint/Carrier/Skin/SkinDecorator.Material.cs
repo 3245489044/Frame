@@ -291,8 +291,11 @@ public static partial class SkinDecorator
         SurfaceControlFamilySpec family, ResolvedMaterial material)
     {
         var step = material.FallbackStep;
-        var belowMinimum = !SurfaceFallbackStepPolicy.MeetsMinimum(step, family.MinimumStep);
-        var glassSimulationLost = step > SurfaceFallbackStep.L2SolidFace;
+        // 回落梯度裁决（单一入口）：越级事实与玻璃仿真丢失由 FallbackLadder 给出，宿主不再各写一个比较。
+        var judgment = FallbackLadder.Judge(
+            step, family.MinimumStep, family.FallbackPolicy == SurfaceFallbackPolicy.RequireGlassFace);
+        var belowMinimum = judgment.BelowMinimum;
+        var glassSimulationLost = judgment.GlassSimulationLost;
         // 第三判位（诊断 07 A3）：属性通道的 alpha 被预合成（L2）既不越过族最低档、也不「丢失玻璃仿真」，
         // 两道旧判位都为假 ⇒ 平涂静默。这里只认解析器给出的结构事实（issues 里的 alpha-opaque-only）。
         var opaqueFlattened = step == SurfaceFallbackStep.L2SolidFace

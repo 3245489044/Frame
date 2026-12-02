@@ -27,4 +27,13 @@ public static class ResolutionIssueCodes
 
     /// <summary>层值域超出该通道能力（如属性通道拿到 alpha 色；已剔除并降级）。</summary>
     public const string ValueOutOfDomain = "value-out-of-domain";
+
+    /// <summary>出口预合成不透明（A=255），玻璃身份随之落 flat。</summary>
+    public const string PrecompositeOpaque = "precomposite-opaque";
+
+    /// <summary>模糊 σ 被帧预算钳制（σ 不偷降，只钳到上限）。</summary>
+    public const string BlurClamped = "blur-clamped";
+
+    /// <summary>材质声明了背板，但该载体/通道没有可用背板图元。</summary>
+    public const string BackdropUnavailable = "backdrop-unavailable";
 }

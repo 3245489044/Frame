@@ -337,6 +337,43 @@ public static class SurfaceWindowComposition
         SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target,
         Color pageBase, SurfaceStateInk ink = default, Rectangle? dirtyPx = null)
     {
+        if (!SurfaceFrameStageAccount.Enabled)
+            return ComposeCore(snapshot, cards, target, pageBase, ink, dirtyPx);
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            return ComposeCore(snapshot, cards, target, pageBase, ink, dirtyPx);
+        }
+        finally
+        {
+            var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
+                            / System.Diagnostics.Stopwatch.Frequency;
+            SurfaceFrameStageAccount.RecordComposeWindow(elapsedMs, EstimateComposeCopyBytes(snapshot, cards, target));
+        }
+    }
+
+    /// <summary>合成阶段的整窗拷贝字节估算：页底 + 页场 + 各卡面（只读，不改落笔）。</summary>
+    private static long EstimateComposeCopyBytes(
+        SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target)
+    {
+        if (snapshot is null || cards is null || target is null) return 0;
+        long bytes = 4L * target.Width * target.Height;
+        if (snapshot.PageField is { } pageField)
+            bytes += 4L * pageField.Width * pageField.Height;
+        foreach (var card in cards)
+        {
+            if (!snapshot.Cards.TryGetValue(card.Key, out var face) || face.Inherited) continue;
+            if (face.Face is { } bitmap) bytes += 4L * bitmap.Width * bitmap.Height;
+        }
+
+        return bytes;
+    }
+
+    private static int ComposeCore(
+        SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target,
+        Color pageBase, SurfaceStateInk ink, Rectangle? dirtyPx)
+    {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(cards);
         ArgumentNullException.ThrowIfNull(target);

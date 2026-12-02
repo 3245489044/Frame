@@ -599,7 +599,17 @@ public static partial class SurfaceThemeRuntime
                 var pageBackground = publishedPageColor is { } color
                     ? SurfaceColor.ToCssHexCompact(unchecked((int)color))
                     : string.Empty;
-                if (pageDecision.HtmlBody == UiHtmlBodyKind.Transparent)
+                if (surfaceSheet.PageFieldApplied)
+                {
+                    // 页场已由投影器写到背板层（body/html）。此处再写 body 背景会把页场从背板挪回面板，
+                    // 重新造成「模糊被自身背景覆盖」；只发布 --bg 供内容令牌读取。
+                    surfaceCss.Append('\n');
+                    if (pageBackground.Length > 0)
+                    {
+                        surfaceCss.Append(":root{--bg:").Append(pageBackground).Append('}').Append('\n');
+                    }
+                }
+                else if (pageDecision.HtmlBody == UiHtmlBodyKind.Transparent)
                 {
                     // --bg 只允许来自页色端口（未发布 ⇒ 不写，禁字面量 transparent 冒充令牌）。
                     surfaceCss.Append('\n');

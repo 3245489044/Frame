@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Card.Surface.Contract.Scene;
 using Common.Diagnostics;
 using ContractFramework.Observability;
 using ContractFramework.Runtime;
@@ -22,6 +23,7 @@ using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using FrontEndDriven.WinForms.Paint.Ports;
 using FrontEndDriven.WinForms.Framework;
 using FrameworkAbstractions.ComponentRegistry;
+using MathematicalAlgorithms.Surface;
 using Modules.Gather;
 using Modules.Hardware.Scheduling;
 using Modules.Threading;
@@ -83,6 +85,16 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>本窗口的 Surface 运行态（**per-window 状态所有权**：呈现设置从这里读，不再读进程级静态开关）。</summary>
     private readonly SurfaceWindowState _presentationState;
+
+    /// <summary>本窗口的视口作用域（多窗口隔离 + DPI/几何代次；写入口 = 几何事件）。</summary>
+    private readonly WindowSurfaceScope _windowScope;
+
+    /// <summary>
+    /// 按窗口根取本窗口的视口作用域（未建宿主 ⇒ null：调用方回落到进程级端口）。
+    /// <para>只读入口；写入仍只经本窗口宿主。</para>
+    /// </summary>
+    internal static IWindowSurfaceScope? ScopeOf(Form? form)
+        => form is not null && Hosts.TryGetValue(form, out var host) ? host._windowScope : null;
 
     /// <summary>
     /// 按窗口根取本窗口的 Surface 运行态（未建宿主 ⇒ null：调用方回落到进程级端口）。
@@ -304,6 +316,62 @@ internal sealed class SurfaceRefreshHost
             glassOffReasons = SurfaceFrameComposer.LastGlassSlotOffReasons,
             glassSlots = SurfaceFrameComposer.LastGlassSlots,
         });
+
+        // B0 帧阶段账：A–G 各阶段 p50/p95 + 拷贝/分配字节 + 计数器，与 surface.frame.account 同窗口同频。
+        var stage = SurfaceFrameStageAccount.Drain();
+        if (stage.ComposeCount > 0 || stage.DeliveredCount > 0 || stage.P50IntervalMs is not null)
+        {
+            FrontEndDrivenLog.Log("surface.frame.timing.stage", new
+            {
+                window = _windowId,
+                scenario = Environment.GetEnvironmentVariable("SURFACE_FRAME_SCENARIO") ?? "default",
+                elapsedMs = sinceMountMs,
+                generation = generations.LastComposed,
+                p50IntervalMs = stage.P50IntervalMs,
+                p95IntervalMs = stage.P95IntervalMs,
+                p50ComposeMs = stage.P50ComposeMs,
+                p95ComposeMs = stage.P95ComposeMs,
+                p50UiMs = stage.P50UiMs,
+                p95UiMs = stage.P95UiMs,
+                p50BackdropMs = stage.P50BackdropMs,
+                p95BackdropMs = stage.P95BackdropMs,
+                p50BlurMs = stage.P50BlurMs,
+                p95BlurMs = stage.P95BlurMs,
+                p50ComposeWindowMs = stage.P50ComposeWindowMs,
+                p95ComposeWindowMs = stage.P95ComposeWindowMs,
+                p50PresentWindowMs = stage.P50PresentWindowMs,
+                p95PresentWindowMs = stage.P95PresentWindowMs,
+                p50EmulatedFaceMs = stage.P50EmulatedFaceMs,
+                p95EmulatedFaceMs = stage.P95EmulatedFaceMs,
+                p50PaintMs = stage.P50PaintMs,
+                p95PaintMs = stage.P95PaintMs,
+                p50SubmitMs = stage.P50SubmitMs,
+                p95SubmitMs = stage.P95SubmitMs,
+                p50ReadbackMs = stage.P50ReadbackMs,
+                p95ReadbackMs = stage.P95ReadbackMs,
+                p50CopyMapMs = stage.P50CopyMapMs,
+                p95CopyMapMs = stage.P95CopyMapMs,
+                copyBytesBackdrop = stage.CopyBytesBackdrop,
+                copyBytesCompose = stage.CopyBytesCompose,
+                copyBytesPresent = stage.CopyBytesPresent,
+                copyBytesEmulated = stage.CopyBytesEmulated,
+                copyBytesReadback = stage.CopyBytesReadback,
+                allocBytes = stage.AllocBytes,
+                composeCount = stage.ComposeCount,
+                deliveredCount = stage.DeliveredCount,
+                composeGap = stage.ComposeCount - stage.DeliveredCount,
+                pumpCards = SurfaceEngineFramePump.CardBeats,
+                pumpCacheHits = SurfaceEngineFramePump.CacheHits,
+                pumpSubmits = SurfaceEngineFramePump.RenderRequests,
+                degradeReasons = stage.DegradeReasons,
+                emulatedFaceCount = stage.EmulatedFaceCount,
+                blurCalls = stage.BlurCalls,
+                blurPixels = stage.BlurPixels,
+                paintControls = stage.PaintControls,
+                presentWindows = stage.PresentWindows,
+                presentRegions = stage.PresentRegions,
+            });
+        }
     }
 
     /// <summary>就绪超时事实是否已上报（每窗口一次）。</summary>
@@ -695,6 +763,12 @@ internal sealed class SurfaceRefreshHost
         _windowId = SurfaceAmbient.IdOf(form);
         _slotKey = "surface:" + _windowId;
         _presentationState = new SurfaceWindowState(_windowId);
+        _windowScope = new WindowSurfaceScope(
+            _windowId,
+            form.DeviceDpi,
+            ClientDipOf(form),
+            ((ISurfacePresentationSource)_presentationState).Current.NormalizedQuality);
+        WindowSurfaceScopeRegistry.Register(_windowScope);
         _lastCollapseAccountMs = Environment.TickCount64;
         // 每窗证据出口：一事实一 msgId、一 msgId 一闸类别；折叠账按本窗口独立记账。
         _evidence = new WindowEvidenceEmitter(_windowId, SurfaceEvidenceSink.Instance);
@@ -735,10 +809,23 @@ internal sealed class SurfaceRefreshHost
 
     private void OnWindowGeometryChanged(object? sender, EventArgs e)
     {
+        // 先同步窗口作用域（DPI 可能随所在屏幕变化），再作废背景缓存：
+        // 旧代 face 带旧 DPI 版本，跨代贴图会在混合 DPI 拖动时错位。
+        _windowScope.OnDpiChanged(_form.DeviceDpi);
+        _windowScope.OnResize(ClientDipOf(_form));
+
         // 背板版本与内容同源：窗口几何变化会改变「背后内容」的版式，立即作废背板缓存，
         // 不等 2s 节流窗（尺寸/原点虽也在键里，但内容版本是判据 D 的唯一可读证据）。
         SurfaceWindowBackdropSource.NotifyContentChanged(_form);
         _cards.MarkFull();
+    }
+
+    /// <summary>窗体客户区（DIP）：唯一换算 = <see cref="UiScale"/>（禁在调用点写 dpi/96）。</summary>
+    private static SurfaceRectDip ClientDipOf(Form form)
+    {
+        var ui = UiScale.FromDpi(form.DeviceDpi);
+        return new SurfaceRectDip(
+            0f, 0f, ui.PxToDip(form.ClientSize.Width), ui.PxToDip(form.ClientSize.Height));
     }
 
     /// <summary>确保帧宿主启动的尝试次数（诊断；含延迟挂起）。</summary>
@@ -2631,6 +2718,8 @@ internal sealed class SurfaceRefreshHost
         _form.LocationChanged -= OnWindowGeometryChanged;
         _form.DpiChanged -= OnWindowGeometryChanged;
         _form.DpiChangedAfterParent -= OnWindowGeometryChanged;
+        // 窗口结束即注销该窗口作用域：同 id 的下一个宿主重新注册，禁留旧代视口。
+        WindowSurfaceScopeRegistry.Unregister(_windowId);
         WinFormsPointerSource.Instance.Changed -= OnPointerChanged;
         SurfaceLightRegistry.PublishPointer(null);
         _service?.Detach();
@@ -3128,6 +3217,7 @@ internal sealed class SurfaceRefreshHost
         finally
         {
             if (timing) _lastDeliverMs = SurfaceFrameTiming.ElapsedMs(deliverStarted);
+            if (timing) SurfaceFrameStageAccount.RecordUi(_lastDeliverMs.Value);
         }
     }
 

@@ -95,7 +95,9 @@ public static class HtmlControlFactory
                              .Bool("checked", config.Checked == true);
                 var label = MarkupTag.Element(
                     "label",
-                    new MarkupAttrBatch(ControlDialect).Add("style", styleCss),
+                    new MarkupAttrBatch(ControlDialect)
+                        .Add("data-surface-part", SurfacePartOf(type) ?? type)
+                        .Add("style", styleCss),
                     UiMarkup.Trusted(MarkupTag.Void("input", WithLayout(input, config), ControlDialect) + text),
                     ControlDialect);
                 return label;
@@ -136,6 +138,7 @@ public static class HtmlControlFactory
         var attrs = new MarkupAttrBatch(ControlDialect);
         if (type is not null) attrs.Add("type", type);
         attrs.Name(config.Name);
+        attrs.AddIfAny("data-surface-part", SurfacePartOf((config.Type ?? "div").ToLowerInvariant()));
         return WithLayout(attrs, config);
     }
 
@@ -145,6 +148,24 @@ public static class HtmlControlFactory
             attrs.Add("data-layout", config.Layout!.Intent);
         return attrs;
     }
+
+    /// <summary>
+    /// HTML 语义类型 → 共享组件 id（§2 <c>SurfaceBinding.ComponentId</c>，缺省 = 控件族类型键）。
+    /// <para>只做类型词表到部件键的映射；材质仍由 CSS 投影按槽绑定解析，本类不持有材质。</para>
+    /// </summary>
+    private static string? SurfacePartOf(string type) => type switch
+    {
+        "label" => "label",
+        "textbox" => "textbox",
+        "button" => "button",
+        "checkbox" or "radiobutton" => "checkbox",
+        "listview" => "listview",
+        "combobox" => "combobox",
+        "treeview" => "treeview",
+        "htmlviewer" or "markdownviewer" => "htmlviewer",
+        "panel" or "flowlayoutpanel" or "tablelayoutpanel" or "usercontrol" or "groupbox" => type,
+        _ => null,
+    };
 
     private static MarkupAttrBatch WithStyle(MarkupAttrBatch attrs, string? styleCss)
         => styleCss is null ? attrs : attrs.Add("style", styleCss);

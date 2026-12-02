@@ -353,10 +353,15 @@ public static class SurfacePaintEngine
                     {
                         if (path is not null) graphics.SetClip(path);
                         var blurBegin = SurfacePaintTelemetry.Current.Begin();
+                        var blurStageBegin = System.Diagnostics.Stopwatch.GetTimestamp();
                         // 模糊结果归本层所有：每次落笔算一次、就地释放（不再留跨帧的第二份模糊缓存）。
                         using var blurred = SurfaceRaster.Blur(
                             backdrop, SurfaceFaceGeometry.BlurRadiusPx(blurSigma, UiScale.FromDpi(graphics.DpiX).Scale));
                         SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
+                        SurfaceFrameStageAccount.RecordBlur(
+                            (System.Diagnostics.Stopwatch.GetTimestamp() - blurStageBegin) * 1000d
+                            / System.Diagnostics.Stopwatch.Frequency,
+                            backdrop.Width * backdrop.Height);
                         // 裁片 = 卡 ⊕ 模糊外扩（02 §3.6）：核在卡边不被 clamp，故只取中心卡区落回 bounds。
                         // 本路径的裁片由调用方按对称余量生成，这里显式给出卡区位置（不再走对称反推重载）。
                         var innerCard = new Rectangle(

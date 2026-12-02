@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Card.Contract.Plan;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Adapter;
 using FrontEndDriven.WinForms.Paint.Carrier.Planning;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
@@ -94,6 +95,13 @@ public static class SurfaceHostCompositor
     /// <param name="control">目标控件。</param>
     private static (int Argb, SurfaceBehindSource Source) BehindOf(Control control)
     {
+        // 先取目标**下方真实像素**（合成图 + 父级 + 下层控件）；这是属性面唯一能表达「背后是什么」的基色。
+        // 采样不可用才退回既有均值/父链不透明底（显式失败出口，不伪造）。
+        if (WinFormsSurfaceBackdropSampler.TryAverage(control, out var sampled, out _))
+        {
+            return (sampled, SurfaceBehindSource.Composite);
+        }
+
         if (SurfacePresentHost.TrySampleComposite(control, out var local))
         {
             return (local, SurfaceBehindSource.Composite);

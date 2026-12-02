@@ -312,6 +312,7 @@ public static partial class EngineSurfaceBridge
                 envelope, request, textureShm, textureWidth, textureHeight,
                 volumeShm, volumeCount, frameSequence, volumeBandToken, backdropPublish);
             string? response;
+            var submitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 invoked = true;
@@ -328,6 +329,12 @@ public static partial class EngineSurfaceBridge
                 reason = SurfaceReasonCode.Of(SurfaceReason.PortCallException) + ":" + ex.GetType().Name;
                 return null;
             }
+            finally
+            {
+                SurfaceFrameStageAccount.RecordSubmit(
+                    (System.Diagnostics.Stopwatch.GetTimestamp() - submitStarted) * 1000d
+                    / System.Diagnostics.Stopwatch.Frequency);
+            }
 
             if (string.IsNullOrWhiteSpace(response))
             {
@@ -335,6 +342,7 @@ public static partial class EngineSurfaceBridge
                 return null;
             }
 
+            var readbackStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             using var document = JsonDocument.Parse(response);
             // 响应头判据与批量同一实现（FrameResponseReader）：两处各写一遍会让同一响应在两条路径得出不同结论。
             var card = FrameResponseReader.ReadCard(document.RootElement);
@@ -354,7 +362,16 @@ public static partial class EngineSurfaceBridge
                 return null;
             }
 
-            return ComposeFrame(card, request, rgba, degradations);
+            SurfaceFrameStageAccount.RecordReadback(
+                (System.Diagnostics.Stopwatch.GetTimestamp() - readbackStarted) * 1000d
+                / System.Diagnostics.Stopwatch.Frequency);
+            var copyStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            var composed = ComposeFrame(card, request, rgba, degradations);
+            SurfaceFrameStageAccount.RecordCopyMap(
+                (System.Diagnostics.Stopwatch.GetTimestamp() - copyStarted) * 1000d
+                / System.Diagnostics.Stopwatch.Frequency,
+                rgba.Length);
+            return composed;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

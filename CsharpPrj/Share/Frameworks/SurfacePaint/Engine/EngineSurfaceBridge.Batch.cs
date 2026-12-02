@@ -11,6 +11,7 @@ using MathematicalAlgorithms.Surface;
 using Modules.Frameworks.FrameLink.Bridge;
 using Modules.Hardware.Graphics;
 using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
 
 namespace Share.SurfacePaint.Engine;
@@ -406,6 +407,7 @@ public static partial class EngineSurfaceBridge
             if (sectionCreateFailures > 0) Interlocked.Add(ref _frameSectionCreateFailures, sectionCreateFailures);
 
             string? response;
+            var submitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 invoked = true;
@@ -422,6 +424,12 @@ public static partial class EngineSurfaceBridge
                 for (var i = 0; i < count; i++) reasons[start + i] = reason;
                 Interlocked.Add(ref _batchCardFailures, count);
                 return;
+            }
+            finally
+            {
+                SurfaceFrameStageAccount.RecordSubmit(
+                    (System.Diagnostics.Stopwatch.GetTimestamp() - submitStarted) * 1000d
+                    / System.Diagnostics.Stopwatch.Frequency);
             }
 
             ParseBatchResponse(response, requests, start, count, frameSections, tokens, frames, reasons, reports);
@@ -473,6 +481,30 @@ public static partial class EngineSurfaceBridge
     }
 
     private static void ParseBatchResponse(
+        string? response, IReadOnlyList<EngineSurfaceRequest> requests, int start, int count,
+        SharedSection?[] sections, string[] tokens, EngineSurfaceFrame?[] frames, string[] reasons,
+        EngineSelfReport?[] reports)
+    {
+        if (!SurfaceFrameStageAccount.Enabled)
+        {
+            ParseBatchResponseCore(response, requests, start, count, sections, tokens, frames, reasons, reports);
+            return;
+        }
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            ParseBatchResponseCore(response, requests, start, count, sections, tokens, frames, reasons, reports);
+        }
+        finally
+        {
+            SurfaceFrameStageAccount.RecordReadback(
+                (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
+                / System.Diagnostics.Stopwatch.Frequency);
+        }
+    }
+
+    private static void ParseBatchResponseCore(
         string? response, IReadOnlyList<EngineSurfaceRequest> requests, int start, int count,
         SharedSection?[] sections, string[] tokens, EngineSurfaceFrame?[] frames, string[] reasons,
         EngineSelfReport?[] reports)
@@ -580,6 +612,7 @@ public static partial class EngineSurfaceBridge
         }
 
         frames[index] = ComposeFrame(card, request, rgba, degradations);
+        SurfaceFrameStageAccount.RecordCopyBytes(rgba.Length);
     }
 
     private static SharedSection? AcquireItemsSection(int itemCount)

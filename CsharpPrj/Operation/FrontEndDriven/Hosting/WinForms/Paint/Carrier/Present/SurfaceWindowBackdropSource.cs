@@ -9,7 +9,9 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using MathematicalAlgorithms.Surface;
+using Share.SurfacePaint.Hosting.Backdrop;
 using Modules.Frameworks.Frame.Capture;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
@@ -19,20 +21,20 @@ using UiBackend;
 namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 
 /// <summary>
-/// 窗口级背板来源（**唯一 producer**）：背板 = **声明页场**，不采控件树、不依赖 <c>WM_PRINT</c>。
+/// 窗口级背板来源（**唯一 producer**）：来源由声明决定——页场、父面板合成或整窗合成。
 /// <para>
-/// <b>为什么必须这样定义</b>：背板的语义是「该层**之下**的像素」。控件树里既有该层之上的控件、
-/// 也有由控件自己绘制的像素（属性面 A=255 / 平台原生），把它们采进背板就等于同一像素两个写者——
-/// 背景板里出现按钮、按钮再由控件画一次、并随几何变化出现重影。声明页场是唯一「与控件无关」的
-/// 下层像素事实，因此成为唯一来源。
+/// <b>为什么允许控件树</b>：背板语义是「该层**之下**的像素」。只取页场会让非玻璃内容（文字/色块/面板底）
+/// 完全不进背板，玻璃只能拿到平坦页场；而盲目整树采集又会把玻璃面自身与前景控件采进来，产生同一像素
+/// 两个写者。本实现按声明取值，并在控件树路径中**排除玻璃面及其子树**（<see cref="SkinDecorator.IsGlassSurface"/>），
+/// 把「页场」与「父/整窗控件树」变成可声明、可对账的两种来源，而不是二选一写死。
 /// </para>
 /// <para>
 /// <b>内容态</b>：背板属于低频背景还是可折射内容，由 <see cref="SurfaceBackdropContentClassifier"/> 单点给出——
-/// 证据取的是**同一张背板位图**上的采样差分与相邻采样对的细节占比（不采控件树，故没有「控件落笔数」这类输入）。
+/// 证据取的是**同一张背板位图**上的采样差分与相邻采样对的细节占比；控件树路径额外把落笔/失败计数写进帧 Detail。
 /// 细节充足 ⇒ <see cref="SurfaceTextureFrame.ContentState"/> 为 <c>Present</c>（保留折射/色散）；
 /// 结构不足 ⇒ <c>LowFrequency</c>（只保留 blur）；零差分 ⇒ <c>Flat</c>。
 /// 页场缺失/尺寸不符 ⇒ 显式 <see cref="SurfaceTextureFrame.Unavailable"/>（带 <c>pagefield=</c> 事实），
-/// 不伪造像素、不拿页底色冒充页场。
+/// 不伪造像素、不拿页底色冒充页场；控件树来源在页场缺失时仍可用不透明页色 + 控件树重建。
 /// </para>
 /// <para>
 /// <b>生命周期</b>：<see cref="SurfaceTextureFrame.Content"/> 是**本类持有的副本**（页场位图属于帧快照，
@@ -40,8 +42,8 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 /// 避免后台合成线程读到已释放位图。
 /// </para>
 /// <para>
-/// <b>开销</b>：只在 (客户区尺寸, DPI, 屏幕原点, 内容版本, 页场引用) 任一变化时重建；重建 = 一次整窗拷贝
-/// + 一次跨步差分抽样。没有 UI 线程 <c>WM_PRINT</c>、没有控件遍历、没有切片状态机。
+/// <b>开销</b>：只在 (客户区尺寸, DPI, 屏幕原点, 内容版本, 页场引用, 来源) 任一变化时重建；
+/// 页场路径 = 一次整窗拷贝 + 一次跨步差分抽样；控件树路径额外对非玻璃控件做一次 <c>WM_PRINT</c> 遍历。
 /// </para>
 /// </summary>
 internal static class SurfaceWindowBackdropSource
@@ -74,9 +76,33 @@ internal static class SurfaceWindowBackdropSource
     /// </summary>
     internal static bool IsCapturing => false;
 
-    /// <summary>采集一帧背板（UI 线程；变化驱动，无切片）。</summary>
+    /// <summary>采集一帧背板（UI 线程；变化驱动，无切片）。缺省来源 = 整窗合成（含非玻璃控件树）。</summary>
     /// <param name="form">窗口根。</param>
-    internal static SurfaceTextureFrame CaptureContentLayer(Form form) => Drive(form);
+    internal static SurfaceTextureFrame CaptureContentLayer(Form form)
+        => Drive(form, SurfaceBackdropKind.WindowComposite);
+
+    /// <summary>按声明来源采集一帧背板（页场 / 父面板合成 / 整窗合成）。</summary>
+    /// <param name="form">窗口根。</param>
+    /// <param name="source">声明来源。</param>
+    internal static SurfaceTextureFrame CaptureContentLayer(Form form, SurfaceBackdropKind source)
+        => Drive(form, source);
+
+    /// <summary>背板驱动的观测包装：只加计时/字节，不改缓存键与重建分支。</summary>
+    private static SurfaceTextureFrame Drive(Form form)
+        => Drive(form, SurfaceBackdropKind.PageField);
+
+    /// <summary>背板驱动的观测包装（声明来源）：只加计时/字节，不改缓存键与重建分支。</summary>
+    private static SurfaceTextureFrame Drive(Form form, SurfaceBackdropKind source)
+    {
+        if (!SurfaceFrameStageAccount.Enabled) return DriveCore(form, source, out _, out _);
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var frame = DriveCore(form, source, out var copyBytes, out var allocBytes);
+        var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
+                        / System.Diagnostics.Stopwatch.Frequency;
+        SurfaceFrameStageAccount.RecordBackdrop(elapsedMs, copyBytes, allocBytes);
+        return frame;
+    }
 
     /// <summary>清空缓存（卸载/测试）：释放缓存位图并重置版本。</summary>
     internal static void Reset()
@@ -205,11 +231,24 @@ internal static class SurfaceWindowBackdropSource
     /// <para>缓存键 = 客户区尺寸 / DPI / 屏幕原点 / 内容版本 / 页场位图引用（同屏同代只拷贝一次）。</para>
     /// </summary>
     /// <param name="form">窗口根。</param>
-    private static SurfaceTextureFrame Drive(Form form)
+    /// <param name="source">声明来源（页场 / 父面板合成 / 整窗合成）。</param>
+    /// <param name="copyBytes">本拍重建时发生的整窗拷贝字节（缓存命中/失败早退 ⇒ 0）。</param>
+    /// <param name="allocBytes">本拍新建整窗位图的分配字节（缓存命中/失败早退 ⇒ 0）。</param>
+    private static SurfaceTextureFrame DriveCore(
+        Form form, SurfaceBackdropKind source, out long copyBytes, out long allocBytes)
     {
+        copyBytes = 0;
+        allocBytes = 0;
         if (form is null || form.IsDisposed || !form.IsHandleCreated)
         {
             return BuildUnavailable(SurfaceCaptureReason.NotReady);
+        }
+
+        var treeSource = IsTreeSource(source);
+        if (!treeSource && source != SurfaceBackdropKind.PageField)
+        {
+            // 未实现的来源（引擎纹理/桌面）在本 producer 内降为页场；不可用由上层按事实裁决。
+            source = SurfaceBackdropKind.PageField;
         }
 
         var size = form.ClientSize;
@@ -241,13 +280,14 @@ internal static class SurfaceWindowBackdropSource
                 && slot.Width == size.Width && slot.Height == size.Height && slot.Dpi == dpi
                 && slot.ScreenOriginPx == origin
                 && slot.ContentVersionAt == contentVersion
+                && slot.Source == source
                 && ReferenceEquals(slot.PageFieldRef, pageField))
             {
                 return slot.Frame ?? slot.Failure ?? SurfaceTextureFrame.Unavailable;
             }
         }
 
-        if (pageField is null)
+        if (pageField is null && !treeSource)
         {
             // 页场本拍不可用（引擎端口未就绪 / 尺寸不符）：**不要**把已经产出的好帧换成失败帧。
             // 玻璃必须始终有可采样的下层像素；暖机期丢成 Unavailable 会让玻璃槽直接退成实心面，
@@ -272,13 +312,15 @@ internal static class SurfaceWindowBackdropSource
                 PageField = pageFieldState,
                 PageDiffering = -1,
             };
-            return StoreFailure(state, size, dpi, origin, contentVersion, now, null, Build(missing));
+            return StoreFailure(state, size, dpi, origin, contentVersion, now, null, Build(missing), source);
         }
 
         Bitmap? bitmap = null;
+        var treeResult = default(ControlTreeResult);
         try
         {
             bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+            allocBytes = 4L * size.Width * size.Height;
             using (var graphics = Graphics.FromImage(bitmap))
             {
                 // 页底 L0：不透明页色（落笔单源 = 声明页色）。页场是透明叠加层，未覆盖处必须由它承接。
@@ -290,19 +332,31 @@ internal static class SurfaceWindowBackdropSource
 
                 graphics.CompositingMode = CompositingMode.SourceOver;
                 graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
-                graphics.DrawImageUnscaled(pageField, 0, 0);
+                if (pageField is not null)
+                {
+                    graphics.DrawImageUnscaled(pageField, 0, 0);
+                }
+
+                // 控件树来源：按声明只采非玻璃控件（玻璃面及其子树是本层自身/前景，采进来会双写）。
+                if (treeSource)
+                {
+                    treeResult = PaintControlTree(graphics, form, source, size);
+                }
             }
 
             var stride = StrideOf(size.Width, size.Height);
             var evidence = SampleBackdrop(bitmap, form.BackColor, stride);
             var samples = SampleCount(size.Width, size.Height, stride);
+            // 页底写 + 页场读 + 采样读：三笔整窗量级，按 W×H 计；控件树另计临时位图与落笔。
+            copyBytes = 12L * size.Width * size.Height + treeResult.CopyBytes;
 
             // 判定与内容态同源：同一张表给出「能不能交付」与「该摘哪些光学项」。
             var verdict = SurfaceBackdropContentClassifier.Classify(evidence);
 
             var facts = new SurfaceBackdropFacts(
                 SurfaceBackdropCodes.Token(verdict.Verdict, verdict.Reason),
-                0, 0, 0, 0, 0, 0, string.Empty, samples, 0, 0)
+                treeResult.Painted, treeResult.Excluded, 0, 0, 0, treeResult.Failed,
+                treeResult.FirstFailure ?? string.Empty, samples, 0, treeSource ? 1 : 0)
             {
                 PageField = pageFieldState,
                 PageDiffering = evidence.Differing,
@@ -313,7 +367,7 @@ internal static class SurfaceWindowBackdropSource
                 bitmap.Dispose();
                 bitmap = null;
                 return StoreFailure(state, size, dpi, origin, contentVersion, now, pageField,
-                    Build(facts) with { ContentState = verdict.Content });
+                    Build(facts) with { ContentState = verdict.Content }, source);
             }
 
             // 坐标契约：Origin / Coverage 一律屏幕 DIP（位图仍是物理像素，见 FrameGeometry）。
@@ -328,7 +382,7 @@ internal static class SurfaceWindowBackdropSource
                 bitmap,
                 "bitmap",
                 string.Empty,
-                facts.Format())
+                facts.Format() + ";source=" + SurfaceBackdropFieldRules.TokenOf(source))
             {
                 // 内容事实单写者：与采集判定同一张表（低频 ⇒ 保留 blur，帧仍可交付像素）。
                 ContentState = verdict.Content,
@@ -346,6 +400,7 @@ internal static class SurfaceWindowBackdropSource
                 slot.Dpi = dpi;
                 slot.ScreenOriginPx = origin;
                 slot.ContentVersionAt = contentVersion;
+                slot.Source = source;
                 slot.PageFieldRef = pageField;
                 slot.Version = frame.Version;
                 slot.At = now;
@@ -359,7 +414,7 @@ internal static class SurfaceWindowBackdropSource
             var facts = new SurfaceBackdropFacts(
                 SurfaceBackdropCodes.Token(SurfaceCaptureVerdict.Unavailable, SurfaceCaptureReason.Failed),
                 0, 0, 0, 0, 0, 1, ex.GetType().Name, 0, 0, 0);
-            return StoreFailure(state, size, dpi, origin, contentVersion, now, null, Build(facts));
+            return StoreFailure(state, size, dpi, origin, contentVersion, now, null, Build(facts), source);
         }
     }
 
@@ -418,8 +473,12 @@ internal static class SurfaceWindowBackdropSource
     /// <summary>写入失败帧（不覆盖上一张成功帧：玻璃继续用已知正确的像素，失败事实可读）。</summary>
     private static SurfaceTextureFrame StoreFailure(
         CaptureState state, Size size, int dpi, Point origin, long contentVersion, long now,
-        Bitmap? pageField, SurfaceTextureFrame failure)
+        Bitmap? pageField, SurfaceTextureFrame failure, SurfaceBackdropKind source = SurfaceBackdropKind.PageField)
     {
+        failure = failure with
+        {
+            Detail = failure.Detail + ";source=" + SurfaceBackdropFieldRules.TokenOf(source),
+        };
         lock (state.Sync)
         {
             var slot = state.Content;
@@ -430,6 +489,13 @@ internal static class SurfaceWindowBackdropSource
             slot.Dpi = dpi;
             slot.ScreenOriginPx = origin;
             slot.ContentVersionAt = contentVersion;
+            // 失败不覆盖上一张成功帧：只有「本来就没有可用帧」时才把来源写进缓存身份，
+            // 避免把旧帧的来源错记成新声明（有旧帧时让它按来源不匹配自然重建）。
+            if (slot.Frame is null)
+            {
+                slot.Source = source;
+            }
+
             slot.PageFieldRef = pageField;
             slot.At = now;
         }
@@ -536,6 +602,168 @@ internal static class SurfaceWindowBackdropSource
            + Math.Abs(first[x * 4 + 1] - second[x * 4 + 1])
            + Math.Abs(first[x * 4 + 2] - second[x * 4 + 2]);
 
+    /// <summary>是否是控件树来源（父面板合成 / 整窗合成）。</summary>
+    private static bool IsTreeSource(SurfaceBackdropKind source)
+        => source is SurfaceBackdropKind.ParentComposite or SurfaceBackdropKind.WindowComposite;
+
+    /// <summary>
+    /// 控件树落笔（声明来源唯一实现）：按 z 序从底到顶逐控件 <c>WM_PRINT</c>。
+    /// <para>边界：玻璃面及其子树被排除——它们属于本层自身/前景，采进来会让同一像素有两个写者。
+    /// 非玻璃控件（文字/色块/面板底/输入框）进入背板，这是「父面板与控件树下采样」的兑现点。</para>
+    /// </summary>
+    /// <param name="canvas">整窗背板画布（已在页底/页场之上）。</param>
+    /// <param name="form">窗口根。</param>
+    /// <param name="source">声明来源。</param>
+    /// <param name="canvasSize">画布像素尺寸。</param>
+    private static ControlTreeResult PaintControlTree(
+        Graphics canvas, Form form, SurfaceBackdropKind source, Size canvasSize)
+    {
+        var result = default(ControlTreeResult);
+        Point formOrigin;
+        try
+        {
+            formOrigin = form.PointToScreen(Point.Empty);
+        }
+        catch (Exception ex)
+        {
+            result.Failed++;
+            result.FirstFailure = ex.GetType().Name;
+            return result;
+        }
+
+        if (source == SurfaceBackdropKind.WindowComposite)
+        {
+            for (var i = form.Controls.Count - 1; i >= 0; i--)
+            {
+                PaintControl(form.Controls[i], canvas, formOrigin, canvasSize, 0, excludeGlass: true, ref result);
+            }
+
+            return result;
+        }
+
+        // 父面板合成：取面积最大的可见顶层容器作为父面（页面面板），其子树即「控件树」。
+        Control? parent = null;
+        long bestArea = -1;
+        for (var i = 0; i < form.Controls.Count; i++)
+        {
+            var child = form.Controls[i];
+            if (!child.Visible || child.Width <= 0 || child.Height <= 0)
+            {
+                continue;
+            }
+
+            var area = (long)child.Width * child.Height;
+            if (area > bestArea)
+            {
+                bestArea = area;
+                parent = child;
+            }
+        }
+
+        if (parent is not null)
+        {
+            // 父面本身允许落笔（它不是玻璃面）；其子树仍排除玻璃面。
+            PaintControl(parent, canvas, formOrigin, canvasSize, 0, excludeGlass: false, ref result);
+        }
+
+        return result;
+    }
+
+    /// <summary>单个控件及其子树落笔；失败只记事实，不让一次 <c>WM_PRINT</c> 失败拖垮整帧。</summary>
+    private static void PaintControl(
+        Control control, Graphics canvas, Point formOrigin, Size canvasSize, int depth,
+        bool excludeGlass, ref ControlTreeResult result)
+    {
+        if (depth > 64)
+        {
+            result.Failed++;
+            result.FirstFailure ??= "DepthLimit";
+            return;
+        }
+
+        if (control is null || control.IsDisposed || !control.Visible
+            || control.Width <= 0 || control.Height <= 0)
+        {
+            return;
+        }
+
+        if (excludeGlass && SkinDecorator.IsGlassSurface(control))
+        {
+            // 玻璃面自身 + 子树都不是「下层像素」：不采，避免双写与重影。
+            result.Excluded++;
+            return;
+        }
+
+        Rectangle rect;
+        try
+        {
+            var screen = control.PointToScreen(Point.Empty);
+            rect = new Rectangle(
+                screen.X - formOrigin.X, screen.Y - formOrigin.Y, control.Width, control.Height);
+        }
+        catch (Exception ex)
+        {
+            result.Failed++;
+            result.FirstFailure ??= ex.GetType().Name;
+            return;
+        }
+
+        if (!rect.IntersectsWith(new Rectangle(0, 0, canvasSize.Width, canvasSize.Height)))
+        {
+            return;
+        }
+
+        try
+        {
+            _ = control.Handle;
+            using var snip = new Bitmap(control.Width, control.Height, PixelFormat.Format32bppPArgb);
+            using (var graphics = Graphics.FromImage(snip))
+            {
+                var hdc = graphics.GetHdc();
+                try
+                {
+                    // 只画自身客户区；子控件由下面的递归按 z 序落笔（避免 WM_PRINT 一次把子树画两遍）。
+                    SendMessage(control.Handle, WmPrint, hdc, (IntPtr)(PrfClient | PrfEraseBackground));
+                }
+                finally
+                {
+                    graphics.ReleaseHdc(hdc);
+                }
+            }
+
+            canvas.DrawImageUnscaled(snip, rect.X, rect.Y);
+            result.Painted++;
+            result.CopyBytes += 8L * control.Width * control.Height;
+        }
+        catch (Exception ex)
+        {
+            result.Failed++;
+            result.FirstFailure ??= ex.GetType().Name;
+        }
+
+        for (var i = control.Controls.Count - 1; i >= 0; i--)
+        {
+            PaintControl(control.Controls[i], canvas, formOrigin, canvasSize, depth + 1, true, ref result);
+        }
+    }
+
+    private const int WmPrint = 0x0317;
+    private const int PrfClient = 0x00000004;
+    private const int PrfEraseBackground = 0x00000008;
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>控件树落笔事实（进 <see cref="SurfaceBackdropFacts"/> 的 controls/excluded/failed）。</summary>
+    private struct ControlTreeResult
+    {
+        internal int Painted;
+        internal int Excluded;
+        internal int Failed;
+        internal string? FirstFailure;
+        internal long CopyBytes;
+    }
+
     private sealed class CaptureState
     {
         internal object Sync { get; } = new();
@@ -572,6 +800,9 @@ internal static class SurfaceWindowBackdropSource
 
         /// <summary>本帧所依赖的声明页场位图引用（引用变 = 页场被重产 ⇒ 必须重建）。</summary>
         internal Bitmap? PageFieldRef;
+
+        /// <summary>本帧的声明来源（页场 / 父面板合成 / 整窗合成；来源变 ⇒ 必须重建）。</summary>
+        internal SurfaceBackdropKind Source;
 
         /// <summary>本帧的位图版本号（<see cref="SurfaceTextureFrame.Version"/> 的留存副本，供 Info 上报）。</summary>
         internal long Version;

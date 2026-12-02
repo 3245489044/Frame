@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Windows.Forms;
+using FrontEndDriven.WinForms.Paint.Carrier.Adapter;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
@@ -76,7 +77,8 @@ internal static class SurfaceLeafFace
         if (lookup.Snapshot is not { } snapshot)
         {
             Interlocked.Increment(ref _noSnapshot);
-            ClearPixelSource(control);
+            if (TryApplyBackdrop(control, state, stateId, out _)) return true;
+            if (!HasRetainedImage(control)) ClearPixelSource(control);
             return false;
         }
 
@@ -87,7 +89,9 @@ internal static class SurfaceLeafFace
             // 像素纪律（与 SurfacePresentHost.TryPaintComposed 的「贴最后一张好帧」同口径）：
             // 本拍没有合成图 ⇒ 停在上一张已知正确的切片；只有从未贴过图时才退到页底色。
             // 旧实现在此无条件清图，于是「合成缺失 → 页色块 → 合成恢复 → 切片」在屏上表现为闪一下实心块。
+            // 现在先取**下方真实像素**（父级/页场/下层控件）；采样不可用才停在上一次已知正确图。
             Interlocked.Increment(ref _noComposite);
+            if (TryApplyBackdrop(control, state, stateId, out _)) return true;
             if (!HasRetainedImage(control)) ClearPixelSource(control);
             return false;
         }
@@ -99,6 +103,7 @@ internal static class SurfaceLeafFace
         {
             Interlocked.Increment(ref _stale);
             SurfacePresentHost.NoteStaleSliceReject();
+            if (TryApplyBackdrop(control, state, stateId, out _)) return true;
             if (HasRetainedImage(control)) return false;
             ClearPixelSource(control);
             return false;
@@ -117,6 +122,7 @@ internal static class SurfaceLeafFace
             {
                 // 尺寸已变：该几何对应的面按旧尺寸烘焙，贴上去就是「整体平移半个尺寸差」的错位。
                 Interlocked.Increment(ref _sizeDrift);
+                if (TryApplyBackdrop(control, state, stateId, out _)) return true;
                 ClearPixelSource(control);
                 return false;
             }
@@ -130,6 +136,7 @@ internal static class SurfaceLeafFace
             // 「按钮矩形里出现完整背景、看不到按钮」的结构性成因：裁到的不是它自己的像素。
             // 出口：本拍不贴；已有上一张已知正确切片则停住，从未贴过才退页色。
             Interlocked.Increment(ref _keyMissing);
+            if (TryApplyBackdrop(control, state, stateId, out _)) return true;
             if (!HasRetainedImage(control)) ClearPixelSource(control);
             return false;
         }
@@ -139,6 +146,7 @@ internal static class SurfaceLeafFace
         {
             // 与 no-composite/stale 同一出口：本拍无可用切片 ⇒ 停住上一张已知正确图，不清空。
             Interlocked.Increment(ref _outOfBounds);
+            if (TryApplyBackdrop(control, state, stateId, out _)) return true;
             if (!HasRetainedImage(control)) ClearPixelSource(control);
             return false;
         }
@@ -170,6 +178,8 @@ internal static class SurfaceLeafFace
                 new Rectangle(clipped.X - source.X, clipped.Y - source.Y, clipped.Width, clipped.Height),
                 clipped,
                 GraphicsUnit.Pixel);
+            // 整窗合成图不含原生下层控件：把目标**下方**的真实控件像素补进来（上层/自身不采）。
+            WinFormsSurfaceBackdropSampler.OverlayBelow(control, graphics);
             // 状态墨在**同一张切片**上落笔：圆角/阴影由 alpha 遮罩自然保留。
             ApplyStateInk(image, state);
         }
@@ -188,6 +198,72 @@ internal static class SurfaceLeafFace
         cache.Height = height;
         cache.StateId = stateId;
 
+        control.BackgroundImage = image;
+        previous?.Dispose();
+        Interlocked.Increment(ref _applied);
+        return true;
+    }
+
+    /// <summary>采样代次（-2 = 来自下方真实像素，不是整窗合成代次）。</summary>
+    private const long BackdropSampleGeneration = -2;
+
+    /// <summary>
+    /// 合成切片不可用时，取目标**下方真实像素**（父级/页场/下层控件）直接成图。
+    /// <para>与合成切片同一像素纪律：只落在目标客户区；状态墨仍叠在同一张图上。
+    /// 采样失败返回 false，调用方再按「保留上一张已知正确图 / 清到页色」的既有出口处理。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="state">本地状态。</param>
+    /// <param name="stateId">状态 id（缓存第四维）。</param>
+    /// <param name="reason">采样原因码。</param>
+    private static bool TryApplyBackdrop(
+        Control control, ResolvedVisualState state, string stateId, out string reason)
+    {
+        reason = string.Empty;
+        var width = Math.Max(1, control.ClientSize.Width);
+        var height = Math.Max(1, control.ClientSize.Height);
+        var cache = Caches.GetValue(control, static _ => new LeafCache());
+        if (cache.Image is not null
+            && cache.Generation == BackdropSampleGeneration
+            && cache.Width == width
+            && cache.Height == height
+            && string.Equals(cache.StateId, stateId, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (!WinFormsSurfaceBackdropSampler.TryCapture(control, out var image, out reason) || image is null)
+        {
+            return false;
+        }
+
+        if (image.Width != width || image.Height != height)
+        {
+            image.Dispose();
+            reason = "sample-size-mismatch";
+            return false;
+        }
+
+        try
+        {
+            ApplyStateInk(image, state);
+        }
+        catch
+        {
+            image.Dispose();
+            reason = "sample-ink-failed";
+            return false;
+        }
+
+        var previous = cache.Image;
+        cache.Image = image;
+        cache.Generation = BackdropSampleGeneration;
+        cache.Source = Rectangle.Empty;
+        cache.Width = width;
+        cache.Height = height;
+        cache.StateId = stateId;
+
+        control.BackgroundImageLayout = ImageLayout.None;
         control.BackgroundImage = image;
         previous?.Dispose();
         Interlocked.Increment(ref _applied);

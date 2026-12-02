@@ -80,7 +80,9 @@ public static partial class SkinDecorator
                 // 可判定失败：档位越过**族声明的最低档** ⇒ 真降级（L3 取父色 / L4 强调色 / L5 不可表达）。
                 // 期望值取自族声明（SurfaceControlFamilySpec.MinimumStep），不在此另写一个阈值。
                 if (face?.Face.Step is { } step && family is not null
-                    && !SurfaceFallbackStepPolicy.MeetsMinimum(step, family.MinimumStep))
+                    && FallbackLadder.Judge(
+                        step, family.MinimumStep,
+                        family.FallbackPolicy == SurfaceFallbackPolicy.RequireGlassFace).BelowMinimum)
                 {
                     return JudgmentFact.Fail(axis, subject, "skin.face-below-minimum",
                         $"控件 '{subject}' 的属性面档位 {step} 越过族 '{family.TypeKey}' 声明的最低档 "

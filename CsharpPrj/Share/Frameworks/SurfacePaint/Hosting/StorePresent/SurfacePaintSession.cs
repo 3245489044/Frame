@@ -163,6 +163,23 @@ public sealed class SurfacePaintSession : IDisposable
     /// <param name="snapshot">窗口帧快照（null/无本卡 ⇒ 仍按声明材质落模拟面并记账，不再零像素返回）。</param>
     public SurfaceFrameResult Paint(Graphics graphics, Rectangle bounds, SurfaceFrameSnapshot? snapshot)
     {
+        if (!SurfaceFrameStageAccount.Enabled) return PaintCore(graphics, bounds, snapshot);
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            return PaintCore(graphics, bounds, snapshot);
+        }
+        finally
+        {
+            SurfaceFrameStageAccount.RecordPaintControl(
+                (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
+                / System.Diagnostics.Stopwatch.Frequency);
+        }
+    }
+
+    private SurfaceFrameResult PaintCore(Graphics graphics, Rectangle bounds, SurfaceFrameSnapshot? snapshot)
+    {
         if (bounds.Width <= 0 || bounds.Height <= 0)
             return new SurfaceFrameResult(_frame, SurfacePaintReport.Empty, false);
 
@@ -321,6 +338,26 @@ public sealed class SurfacePaintSession : IDisposable
     /// 的<see cref="SurfaceBlurSigmaRead.Declaration"/>口径解析：规格因引擎无背板而摘除 Blur，不得传导到自备页场的回退面。</para>
     /// </summary>
     private EmulatedFaceEvidence TryPaintEmulatedFace(
+        Graphics graphics, Rectangle bounds, SurfaceFrameSnapshot? snapshot, SurfaceCardFace? card)
+    {
+        if (!SurfaceFrameStageAccount.Enabled)
+            return TryPaintEmulatedFaceCore(graphics, bounds, snapshot, card);
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var evidence = TryPaintEmulatedFaceCore(graphics, bounds, snapshot, card);
+        if (evidence.Landed)
+        {
+            var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
+                            / System.Diagnostics.Stopwatch.Frequency;
+            var pixels = 4L * Math.Max(0, bounds.Width) * Math.Max(0, bounds.Height);
+            SurfaceFrameStageAccount.RecordEmulatedFace(
+                elapsedMs, pixels * 2, evidence.Backdrop ? pixels : 0);
+        }
+
+        return evidence;
+    }
+
+    private EmulatedFaceEvidence TryPaintEmulatedFaceCore(
         Graphics graphics, Rectangle bounds, SurfaceFrameSnapshot? snapshot, SurfaceCardFace? card)
     {
         if (_material is null) return default;

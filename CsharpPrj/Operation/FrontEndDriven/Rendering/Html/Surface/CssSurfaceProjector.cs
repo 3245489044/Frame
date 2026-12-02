@@ -27,6 +27,12 @@ public sealed record SurfaceStyleSheet(string Css, IReadOnlyList<string> Skipped
     /// 同一材质会同时输出类规则与语义槽规则，故规则条数通常是材质数的 2 倍）。
     /// </summary>
     public IReadOnlyList<string> BackdropMaterials { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// 页场是否已投影到背板层（<c>body</c> / <c>html</c>）。
+    /// <para>true ⇒ 运行时不得再用页色改写 body 背景，否则会重演「页场铺回面板、模糊被自身背景压掉」。</para>
+    /// </summary>
+    public bool PageFieldApplied { get; init; }
 }
 
 /// <summary>
@@ -95,6 +101,10 @@ public static class CssSurfaceProjector
             }
         }
 
+        // 控件槽（control_surface / control_face …）通常没有容器承载，只登记在计划级槽表：
+        // 不并入就永远没有逐控件材质规则（HTML 按钮/输入只能是静态 CSS）。
+        foreach (var pair in bundle.PlanMaterials) materials.Add((pair.Key, pair.Value));
+
         var tokens = bundle.Tokens.Count > 0 ? bundle.Tokens : null;
         // 指针光与环境光帧解耦：无帧的「仅指针」态 HasValue=false，但指针成员仍必须交给材质投影；
         // 环境段由 ProjectMaterials 内的 HasValue 门禁保持不落笔（不伪造环境光）。
@@ -154,16 +164,13 @@ public static class CssSurfaceProjector
         // 仅指针态（HasValue=false）不得发布环境光变量（不伪装环境光）；材质内的指针成员分支照常投影。
         if (light is { HasValue: true } lightState) builder.Rule(":root", LightVariables(lightState));
 
-        // 页场：非玻璃帧由 body 承载；玻璃帧 body 必须**显式透明**（否则整页不透明会把背板模糊全遮住），
-        // 页场只落面板。判据来自计划的 HtmlBody（唯一裁决在 Card UiPageDecision），本处不重判。
-        var panelSelectors =
-            "[data-surface=\"panel_card\"], [data-surface=\"panel_surface\"], " +
-            CssSelector.Class(ClassName("panel_card"));
-        if (tokens is not null && PageFieldEnabled(tokens))
+        // 页场 = 面板背后的背板层，只能落 body/html，**绝不落面板**。
+        // 面板同时承载不透明页场时，其 backdrop-filter 的采样对象被自身背景盖住（模糊被页场压掉）；
+        // 玻璃帧 body 仍显式透明，页场改由 html 承载，面板只保留材质层。
+        var pageFieldApplied = tokens is not null && PageFieldEnabled(tokens);
+        if (pageFieldApplied)
         {
-            builder.Rule(
-                bodyTransparent ? panelSelectors : "body, " + panelSelectors,
-                PageFieldDeclarations(tokens));
+            builder.Rule(bodyTransparent ? "html" : "body", PageFieldDeclarations(tokens!));
         }
 
         if (bodyTransparent)
@@ -199,6 +206,14 @@ public static class CssSurfaceProjector
             {
                 builder.Rule(CssSelector.Attr("data-surface", slot), decls);
                 if (isSpectral && !spectral.Contains(className)) spectral.Add(className);
+
+                // 逐控件部件规则：选择器键 = 共享组件 id（§2 SurfaceBinding.ComponentId），不再是 card+slot。
+                // 槽名只作默认绑定，DOM 上的 data-surface-part 才锚定具体控件。
+                var partSelectors = HtmlSurfacePartCatalog.SelectorsForSlot(slot);
+                if (partSelectors.Count > 0)
+                {
+                    builder.Rule(string.Join(", ", partSelectors), decls);
+                }
             }
         }
 
@@ -206,6 +221,7 @@ public static class CssSurfaceProjector
         {
             SpectralClasses = spectral.ToArray(),
             BackdropMaterials = backdropMaterials.ToArray(),
+            PageFieldApplied = pageFieldApplied,
         };
     }
 

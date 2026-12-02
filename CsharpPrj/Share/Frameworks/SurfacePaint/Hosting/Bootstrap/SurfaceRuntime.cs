@@ -3,6 +3,7 @@
 using System;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
+using SurfaceMaterial.Framework;
 using UiBackend;
 
 namespace Share.SurfacePaint.Hosting;
@@ -66,6 +67,8 @@ public sealed class SurfaceRuntime : IDisposable
         previous?.Dispose();
         // 档位上限表与声明同源发布：三处宿主（预算/合成/背板）只读这一份。
         SurfaceTierCapTable.Publish(SurfaceTierCapTable.FromSettings(snapshot.Settings));
+        // 核心声明契约目录（材质/绑定/载体）与声明同源发布：L2 只读目录，不各自解释声明。
+        SurfaceContractCatalog.Publish(SurfaceContractCatalog.From(snapshot.Program));
         return runtime;
     }
 
@@ -100,5 +103,6 @@ public sealed class SurfaceRuntime : IDisposable
 
         previous?.Dispose();
         SurfaceTierCapTable.Reset();
+        SurfaceContractCatalog.Reset();
     }
 }

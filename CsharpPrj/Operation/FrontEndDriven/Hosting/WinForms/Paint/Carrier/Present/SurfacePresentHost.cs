@@ -781,6 +781,8 @@ internal static class SurfacePresentHost
         // 成功合成 = 一次申请走到「合成」阶段：账本在这一出口结账（申请/合成/交付三视图同点推进）。
         // 不再另记「重新合成次数」——同一自增点上的第二个计数只是同一事实的第二本账。
         hook.Record(PresentOutcome.Composed);
+        // B0 帧间隔样本：一次新合成交付即一次 T_interval（与上屏账同一点推进）。
+        SurfaceFrameStageAccount.RecordDelivered();
         // 代次关联账：这是**新像素上屏**的唯一出口，闭合该代次；更早未闭合的代次一并记为被取代。
         SurfaceFrameGenerationLedger.NoteDelivered(snapshot.WindowId, snapshot.Generation);
 

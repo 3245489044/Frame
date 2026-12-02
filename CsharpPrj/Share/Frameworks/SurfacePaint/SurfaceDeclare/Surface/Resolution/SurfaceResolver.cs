@@ -46,13 +46,10 @@ public static class SurfaceResolver
     public const string ControlFaceSlot = "control_face";
 
     /// <summary>实心面图元：fill。</summary>
-    private const string FillPrimitive = "fill";
+    private const string FillPrimitive = SurfaceLayerPrimitives.Fill;
 
     /// <summary>实心面图元：gradient。</summary>
-    private const string GradientPrimitive = "gradient";
-
-    /// <summary>背景采样图元（真玻璃的唯一声明证据）。</summary>
-    private const string BackdropPrimitive = "backdrop";
+    private const string GradientPrimitive = SurfaceLayerPrimitives.Gradient;
 
     /// <summary>
     /// 解析外观档的单个语义槽材质（**与容器同一个 <see cref="ResolveMaterial"/>**，不写第二套）。
@@ -65,6 +62,7 @@ public static class SurfaceResolver
     /// <param name="carrierId">载体 id。</param>
     /// <param name="slot">语义槽名（<c>panel_surface</c> / <c>row_surface</c> …）。</param>
     /// <param name="channel">写面通道（空 ⇒ <see cref="CapabilityMatrix.DefaultChannel"/>）。</param>
+    /// <param name="options">状态/预算/DPI/最低档等选项（null ⇒ 全部缺省）。</param>
     public static ResolvedMaterial? ResolveProfileSlot(
         SurfaceProgramDeclaration program,
         SurfaceResolveContext context,
@@ -73,7 +71,8 @@ public static class SurfaceResolver
         string slot,
         string? channel = null,
         IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null,
-        Func<string, UiMaterialChoice?>? materialChooser = null)
+        Func<string, UiMaterialChoice?>? materialChooser = null,
+        SurfaceMaterialResolveOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(context);
@@ -102,7 +101,8 @@ public static class SurfaceResolver
             string.IsNullOrWhiteSpace(channel) ? CapabilityMatrix.DefaultChannel : channel!,
             context.AssetIssuesByLayer,
             decisions,
-            choice?.Fallback);
+            choice?.Fallback,
+            options);
         return material.Layers.Count > 0 ? material : null;
     }
 
@@ -139,6 +139,7 @@ public static class SurfaceResolver
     /// <param name="tokens">token 值表（键名 → 值）。</param>
     /// <param name="overrides">显式覆盖（最高优先级；并入指纹）。</param>
     /// <param name="channel">写面通道（空 ⇒ <see cref="CapabilityMatrix.DefaultChannel"/>）。</param>
+    /// <param name="options">状态/预算/DPI/最低档等选项（null ⇒ 全部缺省）。</param>
     public static ResolvedSurface Resolve(
         SurfaceProgramDeclaration program,
         string view,
@@ -147,8 +148,10 @@ public static class SurfaceResolver
         IReadOnlyDictionary<string, string>? tokens = null,
         IReadOnlyDictionary<string, string>? overrides = null,
         string? channel = null,
-        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null)
-        => Resolve(program, Prepare(program), view, carrierId, profileId, tokens, overrides, channel, decisions);
+        IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null,
+        SurfaceMaterialResolveOptions? options = null)
+        => Resolve(program, Prepare(program), view, carrierId, profileId, tokens, overrides, channel, decisions,
+            materialChooser: null, options);
 
     /// <summary>解析一次视图 × 档 × 载体 × 通道（复用已构建的解析上下文；每视图只建一次矩阵/层规格）。</summary>
     /// <param name="program">表面程序（未装配 ⇒ 返回空容器 + program-unavailable）。</param>
@@ -159,6 +162,7 @@ public static class SurfaceResolver
     /// <param name="tokens">token 值表（键名 → 值）。</param>
     /// <param name="overrides">显式覆盖（最高优先级；并入指纹）。</param>
     /// <param name="channel">写面通道（空 ⇒ <see cref="CapabilityMatrix.DefaultChannel"/>）。</param>
+    /// <param name="options">状态/预算/DPI/最低档等选项（null ⇒ 全部缺省）。</param>
     public static ResolvedSurface Resolve(
         SurfaceProgramDeclaration program,
         SurfaceResolveContext context,
@@ -169,7 +173,8 @@ public static class SurfaceResolver
         IReadOnlyDictionary<string, string>? overrides = null,
         string? channel = null,
         IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null,
-        Func<string, UiMaterialChoice?>? materialChooser = null)
+        Func<string, UiMaterialChoice?>? materialChooser = null,
+        SurfaceMaterialResolveOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(context);
@@ -197,7 +202,7 @@ public static class SurfaceResolver
         if (!program.IsDeclared)
         {
             issues.Add(new SurfaceIssue("program-unavailable", "surface.generated.json 未装配"));
-            return new ResolvedSurface(view ?? string.Empty, profileName, carrier, Fingerprint(program, view, profileName, carrier, overrides, fingerprintChannel), Array.Empty<ResolvedContainer>(), issues);
+            return new ResolvedSurface(view ?? string.Empty, profileName, carrier, Fingerprint(program, view, profileName, carrier, overrides, fingerprintChannel, options), Array.Empty<ResolvedContainer>(), issues);
         }
 
         var profile = program.EffectiveProfile(profileName);
@@ -217,7 +222,7 @@ public static class SurfaceResolver
         if (!program.Views.TryGetValue(view ?? string.Empty, out var keys))
         {
             issues.Add(new SurfaceIssue("view-undeclared", view ?? string.Empty));
-            return new ResolvedSurface(view ?? string.Empty, profileName, carrier, Fingerprint(program, view, profileName, carrier, overrides, fingerprintChannel), containers, issues);
+            return new ResolvedSurface(view ?? string.Empty, profileName, carrier, Fingerprint(program, view, profileName, carrier, overrides, fingerprintChannel, options), containers, issues);
         }
 
         foreach (var key in keys)
@@ -229,16 +234,17 @@ public static class SurfaceResolver
                 continue;
             }
 
-            containers.Add(ResolveContainer(program, container, profile, carrier, values, capabilities, layerSpecs, assetIssuesByLayer, resolvedChannel, decisions, materialChooser));
+            containers.Add(ResolveContainer(program, container, profile, carrier, values, capabilities, layerSpecs, assetIssuesByLayer, resolvedChannel, decisions, materialChooser, options));
         }
 
-        return new ResolvedSurface(view!, profileName, carrier, Fingerprint(program, view, profileName, carrier, overrides, fingerprintChannel), containers, issues);
+        return new ResolvedSurface(view!, profileName, carrier, Fingerprint(program, view, profileName, carrier, overrides, fingerprintChannel, options), containers, issues);
     }
 
-    /// <summary>解析指纹（program + 视图 + 档 + 载体 + 覆盖 + 非默认通道；确定性）。</summary>
+    /// <summary>解析指纹（program + 视图 + 档 + 载体 + 覆盖 + 非默认通道 + 状态/DPI/预算；确定性）。</summary>
     private static string Fingerprint(
         SurfaceProgramDeclaration program, string? view, string profile, string carrier,
-        IReadOnlyDictionary<string, string>? overrides, string? channel = null)
+        IReadOnlyDictionary<string, string>? overrides, string? channel = null,
+        SurfaceMaterialResolveOptions? options = null)
     {
         var builder = new StringBuilder();
         builder.Append(program.Fingerprint).Append('|').Append(view ?? string.Empty).Append('|')
@@ -250,6 +256,27 @@ public static class SurfaceResolver
             {
                 builder.Append('|').Append(pair.Key).Append('=').Append(pair.Value);
             }
+        }
+
+        // 状态/DPI/预算进入指纹：同一视图在不同状态、不同 DPI 下是不同的解析产物，
+        // 缓存键不带上它们会把 hover/press 或 96/144 的结果互相冒充。
+        if (options?.State is { } state)
+        {
+            builder.Append("|state=").Append(state.StateId);
+            if (state.TokenOverrides is { Count: > 0 } stateTokens)
+            {
+                foreach (var pair in stateTokens.OrderBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    builder.Append('|').Append(pair.Key).Append('=').Append(pair.Value);
+                }
+            }
+        }
+
+        if (options?.Raster is { } raster) builder.Append("|dpi=").Append(raster.Dpi);
+        if (options?.Budget is { } budget)
+        {
+            builder.Append("|max-blur-sigma=")
+                .Append(budget.MaxBlurSigma.ToString("R", CultureInfo.InvariantCulture));
         }
 
         return Signature.Sha256(builder.ToString());
@@ -373,7 +400,8 @@ public static class SurfaceResolver
         IReadOnlyDictionary<string, SurfaceIssue> assetIssuesByLayer,
         string channel,
         IReadOnlyDictionary<string, UiSurfaceDecision>? decisions,
-        Func<string, UiMaterialChoice?>? materialChooser = null)
+        Func<string, UiMaterialChoice?>? materialChooser = null,
+        SurfaceMaterialResolveOptions? options = null)
     {
         var issues = new List<SurfaceIssue>();
 
@@ -408,7 +436,7 @@ public static class SurfaceResolver
             var choice = container.Appearance.ContainsKey(slot.Key) ? null : materialChooser?.Invoke(slot.Key);
             materials[slot.Key] = ResolveMaterial(
                 program, carrierId, slot.Key, choice?.Material ?? slot.Value, capabilities, layerSpecs, tokens, channel,
-                assetIssuesByLayer, decisions, choice?.Fallback);
+                assetIssuesByLayer, decisions, choice?.Fallback, options);
         }
 
         return new ResolvedContainer(
@@ -469,312 +497,40 @@ public static class SurfaceResolver
         string channel,
         IReadOnlyDictionary<string, SurfaceIssue> assetIssuesByLayer,
         IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null,
-        string? fallbackOverride = null)
+        string? fallbackOverride = null,
+        SurfaceMaterialResolveOptions? options = null)
     {
-        if (materialId.Length == 0)
-        {
-            return new ResolvedMaterial(slot, string.Empty, null, Array.Empty<ResolvedLayer>(), Array.Empty<SurfaceIssue>());
-        }
-
-        if (!program.Materials.TryGetValue(materialId, out var material))
-        {
-            // 槽位已由材质级定位前缀承载（view:container:slot:materialId）⇒ Detail 只写材质 id，禁止再拼 slot。
-            var missing = new SurfaceIssue("material-unknown", materialId);
-            return new ResolvedMaterial(slot, materialId, null, Array.Empty<ResolvedLayer>(), new[] { missing });
-        }
-
-        // C3：Card 计划给出的兜底优先（同一槽同一档只有一个兜底结论）；未给才读材质声明。
-        var fallbackName = string.IsNullOrWhiteSpace(fallbackOverride) ? material.Fallback : fallbackOverride!;
-        IReadOnlyDictionary<string, string>? fallbackRefs = null;
-        if (!string.IsNullOrWhiteSpace(fallbackName)
-            && program.Materials.TryGetValue(fallbackName, out var fallbackMaterial))
-        {
-            fallbackRefs = fallbackMaterial.Layers;
-        }
-
-        // 面能力协商（只喂事实）：实心面图元是否可用 / 能否承载 alpha、该通道能否承载 backdrop、材质是否声明 backdrop。
-        // 等级与 alpha 处理一律由 Modules 的透明策略裁决；本层不再按通道名写 Opaque，也不再强制 L2。
-        var faceAvailable = false;
-        var faceAcceptsAlpha = true;
-        var declaresBackdrop = false;
-        foreach (var layerName in ReferencedLayers(material, fallbackRefs))
-        {
-            if (!layerSpecs.TryGetValue(layerName, out var layerSpec)) continue;
-            if (string.Equals(layerSpec.Primitive, BackdropPrimitive, StringComparison.Ordinal))
-            {
-                declaresBackdrop = true;
-                continue;
-            }
-
-            if (!IsSolidFacePrimitive(layerSpec.Primitive)) continue;
-            var spec = capabilities.SpecOf(carrierId, channel, layerSpec.Primitive);
-            if (!spec.Supported) continue;
-            faceAvailable = true;
-            if (!spec.Accepts(CapabilityStates.DomainAlpha)) faceAcceptsAlpha = false;
-        }
-
         // alpha 的**唯一裁决点** = Card 写出口决策（`UiSurfacePolicy.Decide`，判据 = 出口×合成能力）。
-        // 本层只承载：取到决策就用它的 alpha/原因码；取不到（探针/测试宿主或决策源未覆盖该槽）
-        // 才走已登记降级口径（面能力），且决策源存在而槽缺失必须记账（禁静默第二套规则）。
-        UiAlphaHandling alphaKind;
-        string alphaReason;
+        // 决策源存在且覆盖该槽 ⇒ 用它的 alpha/原因码；否则由解析器按面能力（能力矩阵）裁决。
+        UiAlphaHandling? alphaOverride = null;
+        var alphaReason = UiAlphaRules.ReasonOpaqueOnly;
         if (decisions is not null && decisions.TryGetValue(slot, out var slotDecision))
         {
-            alphaKind = slotDecision.Alpha;
+            alphaOverride = slotDecision.Alpha;
             alphaReason = slotDecision.Reason;
         }
-        else
+
+        // 声明 → 统一解析器（材质 × 状态 × 能力 × 预算 × DPI）：层栈/档位/σ/原因码只在这里裁决一次。
+        var resolveOptions = (options ?? new SurfaceMaterialResolveOptions()) with
         {
-            // 已登记降级口径：无决策源（探针/测试宿主）或该槽未进决策表（派生材质键）时按面能力落笔。
-            alphaKind = UiAlphaRules.Decide(faceAvailable, faceAcceptsAlpha);
-            alphaReason = UiAlphaRules.ReasonOpaqueOnly;
-        }
-
-        // 完整层栈（Full）的语义是「任一层降级 ⇒ 整栈换 fallback 实色」；
-        // 只有**原生精确**承载 backdrop 的通道才允许这套语义。emulated / supported-opaque 通道是近似通道，
-        // 若按 Supported 放行，property 通道（backdrop=emulated、shadow/specular=unsupported）会整栈退回
-        // flat 材质，把玻璃 fill/edge 一起换成 #a7b6c7 纯色块（R6 实测）。
-        var backdropSpec = capabilities.SpecOf(carrierId, channel, BackdropPrimitive);
-        // 「本通道原生精确承载背板」的唯一谓词：能力协商与像素身份共用同一结果，禁止两处各写一遍内联表达式。
-        var provesBackdrop = backdropSpec.State == CapabilityState.Supported;
-        var plan = SurfaceFaceFallbackPolicy.Negotiate(
-            AlphaEntryOf(alphaKind),
-            alphaReason,
-            carrierCanBackdrop: provesBackdrop,
-            declaresBackdrop);
-
-        // 令牌换值（两条通道共用同一映射：未命中 ⇒ 原样）。
-        Func<string, string> resolveToken = value =>
-            tokens.TryGetValue(value, out var resolved) ? resolved : value;
-        var domainClassifier = SurfaceFaceFallbackPolicy.Classifier(SurfaceColorDomain.Classify, plan);
-        var resolution = plan.Strategy == SurfaceFaceStrategy.Graded
-            ? LayeredResolver.ResolveGraded(
-                layerSpecs,
-                material.Layers,
-                capabilities,
-                carrierId,
-                resolveToken,
-                fallbackName,
-                fallbackRefs,
-                channel,
-                domainClassifier)
-            : LayeredResolver.Resolve(
-                layerSpecs,
-                material.Layers,
-                capabilities,
-                carrierId,
-                resolveToken,
-                fallbackName,
-                fallbackRefs,
-                channel,
-                domainClassifier);
-
-        var issues = new List<SurfaceIssue>(resolution.Issues.Count + 1);
-        // 同因多报去重：载体未声明已在表面级报过一次，此处不逐层重复（内核保持「每层可见」，去重归口调用方）。
-        var carrierDeclared = capabilities.HasCarrier(carrierId);
-        foreach (var issue in resolution.Issues)
-        {
-            if (!carrierDeclared && string.Equals(issue.Code, ResolutionIssueCodes.CarrierUndeclared, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            issues.Add(new SurfaceIssue(issue.Code, issue.Detail));
-        }
-
-        foreach (var layerName in ReferencedLayers(material, fallbackRefs))
-        {
-            if (assetIssuesByLayer.TryGetValue(layerName, out var assetIssue))
-            {
-                issues.Add(new SurfaceIssue(assetIssue.Code, material.Name + ":" + layerName + ":" + assetIssue.Detail));
-            }
-        }
-
-        // 装饰能力：取**实际生效材质**的显式声明（回退时按回退材质算，避免声明与层栈错位）。
-        var decorSource = material;
-        if (!string.IsNullOrEmpty(resolution.FallbackUsed)
-            && program.Materials.TryGetValue(resolution.FallbackUsed, out var effectiveMaterial))
-        {
-            decorSource = effectiveMaterial;
-        }
-
-        var decoration = SurfaceDecorPlan.Parse(decorSource.Decor, out var unknownDecor);
-        // 是否声明过由产物保真（decor="" 也算声明）；不能再按「非空」推断，否则静默缺声明永远合法。
-        var decorDeclared = decorSource.DecorDeclared;
-        foreach (var token in unknownDecor)
-        {
-            issues.Add(new SurfaceIssue("decor-unknown", decorSource.Name + ":" + token));
-        }
-
-        var effectiveLayers = new List<Modules.CapabilityResolution.ResolvedLayer>(resolution.Layers.Count);
-        var layers = new List<ResolvedLayer>(resolution.Layers.Count);
-        // 生效层栈来自哪张引用表（direct 或 fallback）：体积列必须与生效层栈同源，不能反读主材质。
-        var effectiveRefs = resolution.FallbackUsed is null ? material.Layers : fallbackRefs ?? material.Layers;
-        foreach (var layer in resolution.Layers)
-        {
-            // 全透明层（#RRGGBB00）在解析期剔除，不进入渲染栈：它本来就不可见，
-            // 但 GDI+ 抗锯齿仍会在圆角边缘留下 1 通道级的合成残差。剔除后
-            // 「某档把 token 置为全透明」= 该档像素与没有此层时逐像素一致（深档等价判据）。
-            if (IsInvisible(layer)) continue;
-            effectiveLayers.Add(layer);
-            layers.Add(new ResolvedLayer(layer.Role, layer.Primitive, layer.Z, layer.Params)
-            {
-                // 体积列：声明缺列 ⇒ null（Unknown），显式 "0" ⇒ 0。两者不互相冒充（禁「缺省即 0」压平）。
-                Depth = VolumeColumnOf(program, effectiveRefs, layer.Role, "depth", l => l.Depth, material.Name, issues),
-                Thickness = VolumeColumnOf(program, effectiveRefs, layer.Role, "thickness", l => l.Thickness, material.Name, issues),
-            });
-        }
-
-        // 等级裁决（单一入口）：实际层栈 + 降级事实 → 等级 + alpha 处理 + 原因码。
-        var decision = SurfaceFaceFallbackPolicy.Decide(new SurfaceFaceFacts(
-            plan,
-            SurfaceFallbackStepPolicy.HasSolidFace(effectiveLayers),
-            resolution.Degraded,
-            resolution.FallbackUsed));
-        // alpha 被预合成（裁决为 PrecompositeOpaque，如控件不能兑现透明背景）与「本面是否声明 backdrop」无关：
-        // 不记这一条，属性通道的平涂就没有任何结构事实可读（诊断 07 A3：静默压平）。
-        // 真实材质回退（flat / 父面合成）同样必须可归因，不能被 alpha 记账条件吞掉。
-        // 降级事实单一口径：档位（FallbackStep）是唯一口径，原因码只在非 L0 时派生。
-        // 预合成不透明（L2）与真实材质回退（L3）都由档位表达，不再用三条件析取各判一次。
-        var alphaOpaqueOnly = decision.Alpha == SurfaceAlphaHandling.PrecompositeOpaque;
-        if (decision.Step != SurfaceFallbackStep.L0Full && decision.Reason.Length > 0)
-        {
-            issues.Add(new SurfaceIssue("face-degraded", material.Name + ":" + decision.Reason));
-        }
-
-        // 像素承载方式（身份 × alpha 的**唯一绑定**）：
-        //   预合成不透明（属性通道）⇒ FlatOnly；回退到无 backdrop 声明的材质（如 flat）⇒ FlatOnly；
-        //   其余按「本通道是否原生精确承载 backdrop」落 ProvedGlass / EmulatedGlass。
-        // 这样「声称玻璃但像素是 flat_fill」在解析期就被收敛掉，下游拿不到非法组合。
-        var effectiveDeclaresBackdrop = DeclaresBackdropLayer(effectiveRefs, layerSpecs);
-        var glassIdentity = SurfaceGlassIdentityRules.ForPixels(
-            effectiveDeclaresBackdrop,
-            provedPixels: provesBackdrop,
-            precompositeOpaque: alphaOpaqueOnly);
-
-        return new ResolvedMaterial(slot, materialId, resolution.FallbackUsed, layers, issues)
-            with
-            {
-                GlassIdentity = glassIdentity,
-                FallbackStep = decision.Step,
-                // 声明面原样带出（不是 FallbackUsed）：玻璃回退形态只认材质/计划写了什么。
-                Fallback = fallbackName,
-                Decoration = decoration,
-                DecorDeclared = decorDeclared,
-                // 相交行为与装饰同源（生效材质）：未声明 ⇒ null，显式 stack ⇒ Stack，禁把缺省写回。
-                Overlap = OverlapOf(decorSource.Overlap, decorSource.Name, issues),
-                // 板介质节点与装饰同源（生效材质）：声明键缺省 ⇒ 空串（显式缺失，不猜节点）。
-                VoxelNode = VoxelNodeOf(program, resolution.FallbackUsed ?? materialId),
-            };
+            Channel = channel,
+            Tokens = tokens,
+            FallbackOverride = fallbackOverride,
+            AlphaOverride = alphaOverride,
+            AlphaOpaqueReason = alphaReason,
+        };
+        return MaterialResolver.Resolve(
+            program,
+            new SurfaceResolveContext(capabilities, layerSpecs, assetIssuesByLayer),
+            carrierId,
+            slot,
+            materialId,
+            resolveOptions);
     }
-
-    /// <summary>实心面图元（材质能否承载 alpha 的判据面；与 <see cref="SurfaceFallbackStepPolicy.HasSolidFace"/> 同口径）。</summary>
-    private static bool IsSolidFacePrimitive(string primitive)
-        => string.Equals(primitive, FillPrimitive, StringComparison.Ordinal)
-           || string.Equals(primitive, GradientPrimitive, StringComparison.Ordinal);
-
-    /// <summary>层不可见 = 主色 alpha 为 00（只识别 <c>#RRGGBBAA</c> 的完全透明，其余原样保留）。</summary>
-    private static bool IsInvisible(Modules.CapabilityResolution.ResolvedLayer layer)
-        => layer.Params.TryGetValue("value", out var value)
-           && value.Length == 9
-           && value[0] == '#'
-           && string.Equals(value.Substring(7, 2), "00", StringComparison.OrdinalIgnoreCase);
-
-    private static IEnumerable<string> ReferencedLayers(
-        SurfaceMaterialSpec material,
-        IReadOnlyDictionary<string, string>? fallbackRefs)
-    {
-        foreach (var layerRef in material.Layers.Values) yield return layerRef;
-        if (fallbackRefs is null) yield break;
-        foreach (var layerRef in fallbackRefs.Values) yield return layerRef;
-    }
-
-    /// <summary>某引用表里是否含 backdrop 层（生效层栈的身份判据；回退到 <c>flat</c> 时为 false）。</summary>
-    /// <param name="refs">层引用表（角色 → 层名）。</param>
-    /// <param name="layerSpecs">层规格表。</param>
-    private static bool DeclaresBackdropLayer(
-        IReadOnlyDictionary<string, string>? refs,
-        IReadOnlyDictionary<string, LayerSpec> layerSpecs)
-    {
-        if (refs is null) return false;
-        foreach (var layerName in refs.Values)
-        {
-            if (layerSpecs.TryGetValue(layerName, out var spec)
-                && string.Equals(spec.Primitive, BackdropPrimitive, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// 层体积列的唯一读取点（角色 → 生效引用表的层名 → 声明列原文 → 可空浮点）。
-    /// <para>缺列 = <c>null</c>（Unknown），显式 <c>"0"</c> = <c>0</c>（NotApplicable）——两者是两个事实；
-    /// 非法值产材质级 <c>&lt;column&gt;-invalid</c> 并同样返回 <c>null</c>（不静默取 0）。</para>
-    /// <para>单位 = 声明深度单位（<c>appearance.ushar</c> 的中性体积坐标系），不是 DIP：本层不做任何 cm/DIP 桥换算。</para>
-    /// </summary>
-    /// <param name="program">表面程序（声明列来源）。</param>
-    /// <param name="refs">生效层引用表（角色 → 层名；direct 或 fallback）。</param>
-    /// <param name="role">层角色。</param>
-    /// <param name="column">列名（<c>depth</c> / <c>thickness</c>；仅用于问题码定位）。</param>
-    /// <param name="read">列取值器。</param>
-    /// <param name="materialName">材质名（问题定位前缀）。</param>
-    /// <param name="issues">材质级问题登记。</param>
-    private static float? VolumeColumnOf(
-        SurfaceProgramDeclaration program,
-        IReadOnlyDictionary<string, string> refs,
-        string role,
-        string column,
-        Func<SurfaceLayerSpec, string> read,
-        string materialName,
-        List<SurfaceIssue> issues)
-    {
-        if (!refs.TryGetValue(role, out var layerName)) return null;
-        if (!program.Layers.TryGetValue(layerName, out var layer)) return null;
-
-        var raw = read(layer);
-        if (raw.Length == 0) return null;
-        if (float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
-            && float.IsFinite(value))
-        {
-            return value;
-        }
-
-        issues.Add(new SurfaceIssue(column + "-invalid", materialName + ":" + layerName + "=" + raw));
-        return null;
-    }
-
-    /// <summary>
-    /// 相交行为列的唯一解析点（<c>stack</c> / <c>penetrate</c>）。
-    /// <para>缺列 ⇒ <c>null</c>（Unknown，下游自选缺省）；未知词 ⇒ <c>overlap-unknown</c> 记账并同样返回 <c>null</c>，
-    /// 禁静默落成 <see cref="SurfaceOverlap.Stack"/>（那会把「没声明」伪装成「声明过层叠」）。</para>
-    /// </summary>
-    /// <param name="raw">列原文。</param>
-    /// <param name="materialName">材质名（问题定位）。</param>
-    /// <param name="issues">材质级问题登记。</param>
-    private static SurfaceOverlap? OverlapOf(string raw, string materialName, List<SurfaceIssue> issues)
-    {
-        if (raw.Length == 0) return null;
-        if (string.Equals(raw, "stack", StringComparison.Ordinal)) return SurfaceOverlap.Stack;
-        if (string.Equals(raw, "penetrate", StringComparison.Ordinal)) return SurfaceOverlap.Penetrate;
-
-        issues.Add(new SurfaceIssue("overlap-unknown", materialName + ":" + raw));
-        return null;
-    }
-
-    /// <summary>板介质节点列的唯一读取点（<c>material_&lt;id&gt;_voxel_node</c>；缺键 ⇒ 空串，不猜节点）。</summary>
-    /// <param name="program">声明程序。</param>
-    /// <param name="materialId">生效材质 id（回退时为回退材质）。</param>
-    private static string VoxelNodeOf(SurfaceProgramDeclaration program, string materialId)
-        => program.Settings.TryGetValue("material_" + materialId + "_voxel_node", out var node)
-            ? node.Trim()
-            : string.Empty;
 
     /// <summary>
     /// 通道级面能力摘要（**纯函数**）：只读能力矩阵，不改任何解析结果。
-    /// <para>与 <see cref="ResolveMaterial"/> 的面协商同一判据（fill/gradient 是否可用、是否全部接受 alpha），
+    /// <para>与 <see cref="MaterialResolver"/> 的面协商同一判据（fill/gradient 是否可用、是否全部接受 alpha），
     /// 因此摘要里的原因码与逐材质裁决一致（如属性通道 fill=supported 但裁决为预合成 ⇒ <c>alpha-opaque-only</c>）。</para>
     /// </summary>
     /// <param name="context">解析上下文。</param>
@@ -803,15 +559,6 @@ public static class SurfaceResolver
 
         return new SurfaceFaceSummary(FaceWord(fill), alpha);
     }
-
-    /// <summary>Card alpha 词 → 内核承载枚举（唯一映射点；内核不引用 Card）。</summary>
-    /// <param name="alpha">Card 的 alpha 裁决结果。</param>
-    private static SurfaceAlphaHandling AlphaEntryOf(UiAlphaHandling alpha) => alpha switch
-    {
-        UiAlphaHandling.Preserve => SurfaceAlphaHandling.Preserve,
-        UiAlphaHandling.PrecompositeOpaque => SurfaceAlphaHandling.PrecompositeOpaque,
-        _ => SurfaceAlphaHandling.Unavailable,
-    };
 
     /// <summary>能力条目 → 声明面词（与 <see cref="CapabilityStates.ParseSpec"/> 互逆；诊断单源）。</summary>
     private static string FaceWord(CapabilitySpec spec)

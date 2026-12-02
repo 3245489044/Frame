@@ -245,6 +245,73 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <summary>本拍帧内卡片数。**null = 本拍未完成合成**（0 是合法空集，不得与「未合成」同形）。</summary>
     public int? LastCards { get; private set; }
 
+    /// <summary>已确认过的「四输入 + 档位」组合（进程内）：同形只报一次，避免健康帧刷屏。</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> HostFactsReadySignatures =
+        new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 每槽每帧输出一条宿主事实结论（诊断期可观测面）。
+    /// <para>字段分两段：前半是**输入事实**（每个字段的值/来源层，未声明显式写 undeclared），
+    /// 后半是**判定结果**（档位/原因/各光学系数是否激活）。两段同列才能区分
+    /// 「事实没写进来」与「写进来了但选层被扣档」——只报档位会把两种断点混成一类。</para>
+    /// </summary>
+    private void LogHostFacts(
+        string? carrier, SurfaceHostFactsSnapshot host, SurfaceRenderFacts facts)
+    {
+        var spec = facts.Glass.Spec;
+        var declared = host.Declared is { IsDeclared: true } d ? d.Text : "undeclared/none";
+        var look = host.Look.IsDeclared
+            ? host.Look.HighestTier + "/declared"
+            : "undeclared";
+        var composition = host.Composition.Mode + "/" + host.Composition.MaxTier;
+        var admission = host.Admission.ToString();
+        var carrierText = string.IsNullOrEmpty(carrier) ? "-" : carrier;
+        var tier = spec.Tier.ToString();
+
+        // 结论级（Info，一次/进程）：直接给出四项输入与档位，无需从其它行反推「到底有没有值」。
+        var signature = string.Join("|", carrierText, declared, look, composition, admission, tier);
+        if (HostFactsReadySignatures.TryAdd(signature, 0))
+        {
+            Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface.frame.host_facts.ready", new
+            {
+                carrier = carrierText,
+                declared,
+                look,
+                composition,
+                admission,
+                tier,
+            });
+        }
+
+        var layers = "composition=" + host.LayerOf(SurfaceHostFactField.Composition)
+            + ";backdrop=" + host.LayerOf(SurfaceHostFactField.Backdrop)
+            + ";budget=" + host.LayerOf(SurfaceHostFactField.Budget)
+            + ";declared=" + host.LayerOf(SurfaceHostFactField.Declared)
+            + ";look=" + host.LayerOf(SurfaceHostFactField.Look)
+            + ";admission=" + host.LayerOf(SurfaceHostFactField.Admission);
+
+        Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface.frame.host_facts", new
+        {
+            slot = SlotKey,
+            carrier = carrierText,
+            view = "-",
+            declared,
+            look,
+            composition,
+            admission,
+            budget = host.BudgetDeclared ? "declared" : "undeclared",
+            layers,
+            tier,
+            reason = facts.Glass.Reason,
+            blur = spec.BlurSigma,
+            refract = spec.RefractStrength,
+            dispersion = spec.Dispersion,
+            blurActive = spec.EffectActive(SurfaceGlassFeature.Blur),
+            refractActive = spec.EffectActive(SurfaceGlassFeature.Refract),
+            degradations = string.Join(",", facts.Degradations),
+        });
+    }
+
     /// <summary>
     /// 惰性打开聚拢会话（首次成功即固定）。端口未就绪只做 null 判定并记原因码；
     /// 装配抛错/宿主子模块缺失 ⇒ 冻结，避免每拍重复开会话空转。
@@ -306,7 +373,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 CaptureForGather,
                 _inputs.LastUsable,
                 _pointerSource,
-                host);
+                host,
+                _facts);
 
             try
             {
@@ -341,9 +409,11 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         if (string.Equals(_blockedReason, reason, StringComparison.Ordinal)) return;
         _blockedReason = reason;
         SurfaceFrameHealth.RecordBlocked(reason);
+        // 只记类型会把「缺哪个产物 / 哪个上下文不匹配」丢掉，排障时无法定位断点；
+        // 消息本身是结构化失败原因（聚合闭包会列出缺失的 need），随行落盘。
         Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
             "surface-frame-module-unavailable",
-            new { slug = SlotKey, reason, exception = exception is null ? string.Empty : exception.GetType().Name });
+            new { slug = SlotKey, reason, exception = exception is null ? string.Empty : exception.GetType().Name + ": " + exception.Message });
     }
 
     public async Task<RefreshArtifact> RenderAsync(RefreshRequest request, CancellationToken ct = default)
@@ -434,8 +504,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             SurfaceDecorBundle? decor = null;
             SurfaceLightFrame? lightFrame = null;
             SurfacePointerState pointer = SurfacePointerState.Unavailable;
-            SurfaceFrameBudget? budget = null;
-            SurfaceCompositionCapability? composition = null;
             SurfaceViewport viewport = SurfaceViewport.Empty;
 
             foreach (var stage in stages)
@@ -461,10 +529,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 }
                 if (stage.Values.TryGetValue("surface-pointer", out var pointerValue) && pointerValue is SurfacePointerState pointerState)
                     pointer = pointerState;
-                if (stage.Values.TryGetValue("surface-frame-budget", out var budgetValue) && budgetValue is SurfaceFrameBudget frameBudget)
-                    budget = frameBudget;
-                if (stage.Values.TryGetValue("surface-composition", out var compValue) && compValue is SurfaceCompositionCapability capability)
-                    composition = capability;
                 if (stage.Values.TryGetValue("surface-viewport", out var viewportValue) && viewportValue is SurfaceViewport stageViewport)
                     viewport = stageViewport;
             }
@@ -498,21 +562,12 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             if (pointer.Equals(default(SurfacePointerState))) pointer = input.Pointer;
 
             var light = ResolveLight(lightFrame, viewport, pointer, input.Light);
-            // 事实读取必须带**窗口身份**（E11）：载体 = 本帧计划载体（= 宿主实际载体，
+            // 事实读取必须带**窗口身份**：载体 = 本帧计划载体（= 宿主实际载体，
             // 与装配期 SkinAppearanceInstaller / 采集期 SkinDecorator 的登记键同源）；
             // 视图 = 该载体的默认声明视图（WinForms 的事实域是整窗，不按表面视图键拆分）。
-            // 计划缺失 ⇒ 回落兼容默认键（旧行为），不新造第三种寻址。
-            var factCarrier = plan?.Carrier ?? SurfaceHostFacts.DefaultCarrier;
-            var hostFacts = ReadHostFacts(factCarrier);
-            string? carrierFallback = null;
-            if (!string.Equals(factCarrier, SurfaceHostFacts.DefaultCarrier, StringComparison.Ordinal)
-                && hostFacts.LayerOf(SurfaceHostFactField.Composition) == SurfaceHostFactLayer.Undeclared)
-            {
-                // 载体别名/未登记：显式回落到默认键，并把回落写成可见降级。
-                // 不静默的原因：读到空槽会让玻璃归零，而原因码仍是合法的 glass-undeclared（E9）。
-                hostFacts = ReadHostFacts(SurfaceHostFacts.DefaultCarrier);
-                carrierFallback = "facts-carrier-unresolved:" + factCarrier;
-            }
+            // 寻址唯一入口 = SurfaceFactReader（含「载体别名读空 ⇒ 显式回落默认键」）。
+            var factKey = SurfaceFactKey.Of(plan?.Carrier, SurfaceHostFacts.DefaultView);
+            var hostFacts = SurfaceFactReader.Read(_facts, factKey, out var carrierFallback);
 
             var facts = SurfaceRenderFactsReader.Read(input.Backdrop, hostFacts);
             if (carrierFallback is not null)
@@ -523,21 +578,21 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 facts = facts with { Degradations = degradations };
             }
 
-            // 本窗口事实源优先（含覆盖层）；未装配 ⇒ 进程级基础层同键。
-            SurfaceHostFactsSnapshot ReadHostFacts(string? carrier)
-                => _facts is null
-                    ? SurfaceHostFacts.CurrentFor(carrier, SurfaceHostFacts.DefaultView)
-                    : _facts.CurrentFor(carrier, SurfaceHostFacts.DefaultView);
+            // 每槽每帧一条宿主事实结论：把「读了哪个键、每个字段有没有值、值从哪层来、最终被判成什么规格」
+            // 压成一行。没有这一行，「glass-undeclared」到底是装配没写、键不匹配还是被降级，
+            // 在运行时日志里不可区分（只能靠读代码猜）。
+            LogHostFacts(factKey.Carrier, hostFacts, facts);
 
-            // 能力/预算的唯一投递通道 = 聚拢阶段：这里不再二次读装配期事实（避免「引擎可用」被静态常量冒充）。
+            // 单帧单事实：能力/预算也从同一份合并快照投递（不再取聚拢域的基础层同名值）。
+            // 合成侧因此只看到一个事实源；聚拢域仍产出自己的三域供其它取数面使用。
             var gather = new SurfaceGatherFrame(
                 plan ?? SurfacePlanBundle.Empty,
                 decor ?? SurfaceDecorBundle.Empty,
                 light,
                 pointer,
-                budget ?? SurfaceFrameBudget.Default,
+                hostFacts.Budget,
                 facts,
-                composition ?? SurfaceCompositionCapability.Unavailable,
+                hostFacts.Composition,
                 viewport);
 
             // 迟到交付后的「让一拍」不再由渲染器私自决定：本拍照常把聚拢结果送进合成器，

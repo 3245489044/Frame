@@ -530,10 +530,15 @@ public static class SurfaceResolver
             alphaReason = UiAlphaRules.ReasonOpaqueOnly;
         }
 
+        // 完整层栈（Full）的语义是「任一层降级 ⇒ 整栈换 fallback 实色」；
+        // 只有**原生精确**承载 backdrop 的通道才允许这套语义。emulated / supported-opaque 通道是近似通道，
+        // 若按 Supported 放行，property 通道（backdrop=emulated、shadow/specular=unsupported）会整栈退回
+        // flat 材质，把玻璃 fill/edge 一起换成 #a7b6c7 纯色块（R6 实测）。
+        var backdropSpec = capabilities.SpecOf(carrierId, channel, BackdropPrimitive);
         var plan = SurfaceFaceFallbackPolicy.Negotiate(
             AlphaEntryOf(alphaKind),
             alphaReason,
-            carrierCanBackdrop: capabilities.SpecOf(carrierId, channel, BackdropPrimitive).Supported,
+            carrierCanBackdrop: backdropSpec.State == CapabilityState.Supported,
             declaresBackdrop);
 
         // 令牌换值（两条通道共用同一映射：未命中 ⇒ 原样）。

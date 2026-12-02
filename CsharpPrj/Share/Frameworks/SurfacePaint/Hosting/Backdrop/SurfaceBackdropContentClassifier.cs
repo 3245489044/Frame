@@ -6,18 +6,19 @@ using UiBackend;
 namespace Share.SurfacePaint.Hosting;
 
 /// <summary>
-/// 一次采集的**内容层结构事实**（页面级，不是逐卡）：落笔数 / 失败数 / 内容差分 / 页场差分。
-/// <para>只带计数器，不带任何执行者叙述；分类只由这张表决定。</para>
+/// 一次背板采集的**结构证据**（页面级，不是逐卡）：与页底色的差分 + 相邻采样对的细节。
+/// <para>只带可在同一张背板位图上复算的计数器，不带任何执行者叙述；分类只由这张表决定。</para>
+/// <para>为什么没有「控件落笔数」：背板的唯一生产者是声明页场，控件层不进入背板（见
+/// <c>SurfaceWindowBackdropSource</c> 类注释）。曾经存在的 <c>Painted/Failed/ContentDiffering</c>
+/// 属于已废除的控件树采集层，从未有生产者，恒为 0 却决定光学总闸，已删除。</para>
 /// </summary>
-/// <param name="Painted">落笔成功的非玻璃控件数（结构事实，不等于像素产出）。</param>
-/// <param name="Failed">落笔失败数。</param>
-/// <param name="ContentDiffering">内容层相对页底的采样点差分（&gt;0 = 真内容）。</param>
-/// <param name="PageDiffering">页场层相对不透明页色的采样点差分（&gt;0 = 页场有结构；-1 = 未测量）。</param>
+/// <param name="Differing">相对页底色（不透明页色）有差分的采样点数（&gt;0 = 页场真的落成了像素）。</param>
+/// <param name="Pairs">参与细节判定的相邻采样对总数（横向 + 纵向）。</param>
+/// <param name="Detailed">上述邻对中色彩跳变超过细节阈值的对数（&gt;0 = 有可折射的方向性结构）。</param>
 public readonly record struct SurfaceContentEvidence(
-    int Painted,
-    int Failed,
-    int ContentDiffering,
-    int PageDiffering);
+    int Differing,
+    int Pairs,
+    int Detailed);
 
 /// <summary>采集判定 + 内容态（**同一张表的两个投影**，不再由两处各自推断）。</summary>
 /// <param name="Verdict">采集判定（决定帧是否可交付像素）。</param>
@@ -29,60 +30,53 @@ public readonly record struct SurfaceContentVerdict(
     SurfaceBackdropContent Content);
 
 /// <summary>
-/// 内容层的**唯一分类点**：像素事实 → 采集判定 + 内容态。
+/// 内容层的**唯一分类点**：背板结构证据 → 采集判定 + 内容态。
 /// <para>为什么必须合并：旧实现由采集侧判「成功/平坦」，再由 Plate 侧按原因码字符串反推内容态，
 /// 同一事实两条路径 ⇒ 新增一种内容态必须同时改两处，且跨层字面量无法被编译器约束。</para>
-/// <para><c>PageDiffering &gt; 0</c> 是「页场有可模糊结构」的唯一证据：此时即便控件层零差分，
-/// 内容态也记 <see cref="SurfaceBackdropContent.LowFrequency"/>（模糊可兑现，折射/色散不可兑现），
-/// 而不是 <see cref="SurfaceBackdropContent.Flat"/>（后者会把 blur 一并摘掉 ⇒ <c>blur(flat)=flat</c>）。</para>
+/// <para>判据（封闭枚举，逐行可判）：</para>
+/// <list type="bullet">
+/// <item><c>Differing == 0</c> ⇒ <see cref="SurfaceBackdropContent.Flat"/>（有像素但整层等于页底色）；</item>
+/// <item><c>Differing &gt; 0</c> 且细节占比 ≥ <see cref="DetailPercent"/> ⇒
+/// <see cref="SurfaceBackdropContent.Present"/>（可支撑折射/色散）；</item>
+/// <item>其余 ⇒ <see cref="SurfaceBackdropContent.LowFrequency"/>（可卷积但无方向性细节，只给 blur）。</item>
+/// </list>
+/// <para><see cref="SurfaceBackdropContent.Empty"/> 不由本分类器产出：页场不可得是**供给轴**事实
+/// （帧显式不可用 + <c>backdrop.state</c>），R3 已规定内容事实缺失不得拿来降级。</para>
 /// </summary>
 public static class SurfaceBackdropContentClassifier
 {
-    /// <summary>按像素事实分类（全函数：任意输入都有确定输出）。</summary>
-    /// <param name="evidence">采集结构事实。</param>
+    /// <summary>相邻采样对的「细节」阈值（B+G+R 绝对差之和）。</summary>
+    /// <remarks>
+    /// 平滑渐变在采样跨步（约 sqrt(面积/4096) 像素）上的理论差值远低于本值：
+    /// 3072 宽全幅黑→白、跨步 36–37px 时约 9.2，故任何平滑渐变都不会被误判为有细节。
+    /// </remarks>
+    public const int DetailDelta = 24;
+
+    /// <summary>判「有方向性细节」所需的最小细节对占比（百分点）。</summary>
+    /// <remarks>
+    /// 实测分离度（同一栅格/阈值，横向+纵向采样对）：平滑艺术壁纸 4.33%（dawn）、4.38%（窗口实拍）；
+    /// 结构场景 21.68%（验收栅格）、30.85%（夜空星点）、83.81%（各向同性噪点）。
+    /// 10 = 平滑上沿的 2.3 倍、结构下沿的 0.46 倍，取两侧都留余量的保守分界。
+    /// </remarks>
+    public const int DetailPercent = 10;
+
+    /// <summary>按背板结构证据分类（全函数：任意输入都有确定输出）。</summary>
+    /// <param name="evidence">背板结构证据。</param>
     public static SurfaceContentVerdict Classify(in SurfaceContentEvidence evidence)
     {
-        // 页场比不透明页色多出结构 ⇒ 背板仍有可卷积的高频（丝带/纹理）。
-        var pageHasStructure = evidence.PageDiffering > 0;
-
-        if (evidence.Painted == 0)
+        if (evidence.Differing <= 0)
         {
-            // 有失败 ⇒ 先按失败归因；失败不得被「页场有结构」改判成成功。
-            if (evidence.Failed > 0)
-            {
-                return new SurfaceContentVerdict(
-                    SurfaceCaptureVerdict.Unavailable, SurfaceCaptureReason.Failed, SurfaceBackdropContent.Empty);
-            }
-
-            if (!pageHasStructure)
-            {
-                return new SurfaceContentVerdict(
-                    SurfaceCaptureVerdict.Unavailable, SurfaceCaptureReason.ContentEmpty, SurfaceBackdropContent.Empty);
-            }
-
-            // 无控件内容，但页场层有结构：可交付（blur 有输入），明确不是「有内容」。
-            return new SurfaceContentVerdict(
-                SurfaceCaptureVerdict.Content, SurfaceCaptureReason.None, SurfaceBackdropContent.LowFrequency);
-        }
-
-        if (evidence.ContentDiffering > 0)
-        {
-            return new SurfaceContentVerdict(
-                evidence.Failed == 0 ? SurfaceCaptureVerdict.Content : SurfaceCaptureVerdict.Partial,
-                SurfaceCaptureReason.None,
-                SurfaceBackdropContent.Present);
-        }
-
-        if (!pageHasStructure)
-        {
+            // 有像素层但与页底色零差分：卷积/折射都没有可观测输入。
             return new SurfaceContentVerdict(
                 SurfaceCaptureVerdict.Unavailable, SurfaceCaptureReason.ContentFlat, SurfaceBackdropContent.Flat);
         }
 
-        // 控件与页底零差分，但页场层有结构：低频内容态（部分失败仍按 Partial 可见化）。
+        var detailed = evidence.Pairs > 0
+                       && evidence.Detailed * 100 >= evidence.Pairs * DetailPercent;
+
         return new SurfaceContentVerdict(
-            evidence.Failed == 0 ? SurfaceCaptureVerdict.Content : SurfaceCaptureVerdict.Partial,
+            SurfaceCaptureVerdict.Content,
             SurfaceCaptureReason.None,
-            SurfaceBackdropContent.LowFrequency);
+            detailed ? SurfaceBackdropContent.Present : SurfaceBackdropContent.LowFrequency);
     }
 }

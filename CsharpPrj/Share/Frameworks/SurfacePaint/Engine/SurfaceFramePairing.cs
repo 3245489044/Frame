@@ -17,9 +17,9 @@ namespace Share.SurfacePaint.Engine;
 /// 帧自带的 <see cref="EngineSurfaceFrame.FrameToken"/> 才是它真正的内容身份，响应顺序/调用顺序都不是。
 /// </para>
 /// <para>
-/// <b>契约（宁可不给，不要给错）</b>：只有当帧 token 与本卡请求 token **同期**时，才允许把它的像素交给这张卡
-/// （引擎未回填 token 属无法判定，沿用请求 token 的既有兼容语义）。
-/// 找不到与本卡请求同期的帧时，正确结论是 <see cref="NotReadyReason"/>（not-ready）：保持上一帧或留空并记账，
+/// <b>契约（宁可不给，不要给错）</b>：帧的 owner（subject）与本卡请求 subject 相同 ⇒ 认领
+/// （泳道已按卡收敛，读到的是本卡上一拍的提交）；两侧无 subject 时才退回内容 token 同期判等。
+/// 找不到与本卡相关的帧时，正确结论是 <see cref="NotReadyReason"/>（not-ready）：保持上一帧或留空并记账，
 /// <b>不得把"最近的一帧"塞给当前卡</b>。少一帧只是短暂空面（调用方回退载体绘制），
 /// 错帧却会把别的控件的像素贴到本卡上（内容错位、闪一下别的卡），还会以错误 token 进缓存被长期复用。
 /// </para>
@@ -67,6 +67,21 @@ internal static class SurfaceFramePairing
     /// </summary>
     internal static bool Claims(string requestedToken, EngineSurfaceFrame frame)
         => FrameTokenPairing.Claims(requestedToken, frame.FrameToken);
+
+    /// <summary>owner 优先的认领判据（帧 subject 与本卡请求 subject 相同即认领）。</summary>
+    internal static bool Claims(string requestedToken, EngineSurfaceFrame frame, string requestedSubject)
+        => FrameTokenPairing.Claims(requestedToken, frame.FrameToken, requestedSubject, frame.Subject);
+
+    /// <summary>
+    /// 批量配对（owner 感知）：按 token 就地改写 <paramref name="frames"/>（与 <paramref name="tokens"/> 同序），并回填瞬态原因码。
+    /// <para>规则与结果口径见 <see cref="FrameTokenPairing.PairBatch{TFrame}(IReadOnlyList{string},IReadOnlyList{string}?,TFrame?[],string[],int,int,Func{TFrame,string},Func{TFrame,string}?,in FramePairingPolicy)"/>。</para>
+    /// </summary>
+    internal static FramePairingResult PairBatch(
+        IReadOnlyList<string> tokens, IReadOnlyList<string> subjects, EngineSurfaceFrame?[] frames,
+        string[] reasons, int start, int count)
+        => FrameTokenPairing.PairBatch(
+            tokens, subjects, frames, reasons, start, count,
+            static frame => frame.FrameToken, static frame => frame.Subject, Policy);
 
     /// <summary>
     /// 批量配对：按 token 就地改写 <paramref name="frames"/>（与 <paramref name="tokens"/> 同序），并回填瞬态原因码。

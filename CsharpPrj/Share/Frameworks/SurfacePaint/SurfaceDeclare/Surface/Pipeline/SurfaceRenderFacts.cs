@@ -54,7 +54,7 @@ public static class SurfaceRenderFactsReader
     /// <param name="facts">窗口级宿主事实源（null ⇒ 回落进程级 <see cref="SurfaceHostFacts"/>）。</param>
     public static SurfaceRenderFacts Read(
         SurfaceTextureFrame? backdrop = null, ISurfaceHostFactSource? facts = null)
-        => Read(backdrop, facts?.Current ?? SurfaceHostFacts.Current);
+        => Read(backdrop, SurfaceFactReader.Read(facts));
 
     /// <summary>
     /// 读取一帧事实（**显式快照重载**）：调用方已按身份解析出宿主事实时用它，避免再读一次全局默认槽。
@@ -66,16 +66,8 @@ public static class SurfaceRenderFactsReader
         ArgumentNullException.ThrowIfNull(host);
         var light = SurfaceLightReader.Read();
         var source = backdrop ?? host.Backdrop;
-        // 选层走唯一入口（SurfaceContractResolver）：与 SurfaceHostFacts.Glass 同一实现；
-        // 准入是选层的第 5 个可达键（Unsupported ⇒ 扣到未达层）。
-        // 声明档只在真的有人声明时传入（未声明 ⇒ null ⇒ glass-undeclared，不落成「碰巧 T0」）。
-        var spec = SurfaceContractResolver.ResolveSpec(
-            host.Composition,
-            source.FromTextureFrame(),
-            host.Declared is { IsDeclared: true } declared ? declared.Tier : null,
-            host.BudgetDeclared ? host.Budget : null,
-            host.Look,
-            host.Admission);
+        // 选层走唯一映射（快照 → 规格）：未声明解包只在该重载内发生一次；本帧背板覆盖为 source。
+        var spec = SurfaceContractResolver.ResolveSpec(host with { Backdrop = source });
         var plan = SurfaceGlassPlanProjection.Build(spec, host.Composition, source);
 
         var degradations = new List<string>(plan.Degradations);

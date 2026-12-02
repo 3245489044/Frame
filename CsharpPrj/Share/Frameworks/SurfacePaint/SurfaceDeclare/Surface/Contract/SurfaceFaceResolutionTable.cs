@@ -59,27 +59,27 @@ public sealed class SurfaceFaceResolutionTable
     /// <param name="table">材质表（声明派生）。</param>
     /// <param name="carrier">载体 id。</param>
     /// <param name="channel">通道 id（draw / property / css）。</param>
-    /// <param name="facts">宿主事实（null ⇒ 按视图读 <see cref="SurfaceHostFacts.CurrentFor"/>）。</param>
+    /// <param name="facts">宿主事实（**必须由调用方按唯一寻址入口解析后传入**；本类不再逐槽读全局）。</param>
     public static SurfaceFaceResolutionTable Build(
         IEnumerable<SurfaceSlotSource> slots,
         SurfaceMaterialTable table,
         string carrier,
         string channel,
-        SurfaceHostFactsSnapshot? facts = null)
+        SurfaceHostFactsSnapshot facts)
     {
         ArgumentNullException.ThrowIfNull(slots);
         ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(facts);
 
         var bySlot = new Dictionary<string, SurfaceFaceResolution>(StringComparer.Ordinal);
         var ambiguities = new Dictionary<string, string>(StringComparer.Ordinal);
         var carrierFacts = new SurfaceCarrierFacts(carrier ?? string.Empty, string.IsNullOrWhiteSpace(channel) ? "draw" : channel);
+        var ids = SurfaceTierReach.IdsOf(facts);
         foreach (var entry in slots)
         {
             if (string.IsNullOrEmpty(entry.Slot)) continue;
             // 材质 id 为空也必须入表：落笔用的是 ResolvedMaterial（`Source`），不是查表键。
             // 旧 FindMaterial 同样会返回这类材质；按 id 过滤会让整卡「无人画」⇒ 纯黑。
-            var viewFacts = facts ?? SurfaceHostFacts.CurrentFor(carrier, entry.View);
-            var ids = SurfaceTierReach.IdsOf(viewFacts);
             var plan = SurfaceMaterialInterpreter.Resolve(
                 table,
                 new SurfaceFaceFacts(entry.Slot, entry.Material.MaterialId, ids.Declared, ids.Reachable, ids.Budget),

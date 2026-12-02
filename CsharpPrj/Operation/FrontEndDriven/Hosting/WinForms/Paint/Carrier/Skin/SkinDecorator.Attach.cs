@@ -280,7 +280,10 @@ public static partial class SkinDecorator
                         if (SurfacePresentHost.TryPaintComposed(target, e.Graphics, out var composedPaintReason)) return;
                         // 合成图不可用不是「本拍设计内」的终点：按缺失回报一次。
                         // 连续多拍即由状态机退回 legacy（否则回退只报警、不迁移，永久卡在 composed）。
-                        if (composedPaintReason is not ("model-legacy" or "no-host" or "control-disposed"))
+                        // composed-face-missing / inherited-face-missing 是「合成图本身有效，仅本卡缺面」：
+                        // 只回退本控件自绘，不得因此把整窗模型打回 legacy（否则单卡缺面会触发 composed↔legacy 翻转）。
+                        if (composedPaintReason is not ("model-legacy" or "no-host" or "control-disposed"
+                            or "composed-face-missing" or "inherited-face-missing" or "blank-face"))
                         {
                             SurfaceRefreshHost.ObservePresent(target.FindForm(), composed: false);
                         }

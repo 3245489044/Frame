@@ -30,6 +30,20 @@ public static class SurfaceContractResolver
         SurfaceBackdropAdmission admission = SurfaceBackdropAdmission.Unknown)
         => SurfaceGlassSpec.Describe(composition, backdrop, declared, budget, look, admission);
 
+    /// <summary>
+    /// 宿主事实快照 → 选层（**唯一映射**）：未声明/未声明预算的解包只发生在本方法。
+    /// <para>调用方禁止再把快照拆成 6 个位置参数（拆一次就多一份解包规则，漏一处只表现为静默降档）。</para>
+    /// </summary>
+    /// <param name="facts">宿主事实快照（已按字段合并）。</param>
+    public static SurfaceGlassSpec ResolveSpec(in SurfaceHostFactsSnapshot facts)
+        => SurfaceGlassSpec.Describe(
+            facts.Composition,
+            facts.Backdrop.FromTextureFrame(),
+            facts.DeclaredTierOrNull,
+            facts.DeclaredBudgetOrNull,
+            facts.Look,
+            facts.Admission);
+
     /// <summary>宿主事实快照 → 裁决产物（唯一映射）。</summary>
     /// <param name="facts">宿主事实快照。</param>
     /// <param name="carrier">载体 id。</param>
@@ -43,13 +57,7 @@ public static class SurfaceContractResolver
         string faceKey,
         bool precompositeOpaque = false)
     {
-        var spec = ResolveSpec(
-            facts.Composition,
-            facts.Backdrop.FromTextureFrame(),
-            facts.Declared is { IsDeclared: true } declared ? declared.Tier : null,
-            facts.BudgetDeclared ? facts.Budget : null,
-            facts.Look,
-            facts.Admission);
+        var spec = ResolveSpec(facts);
 
         return Describe(spec, carrier, channel, faceKey, precompositeOpaque);
     }

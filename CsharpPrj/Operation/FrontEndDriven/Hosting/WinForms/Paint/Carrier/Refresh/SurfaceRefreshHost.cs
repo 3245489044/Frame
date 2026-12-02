@@ -111,6 +111,9 @@ internal sealed class SurfaceRefreshHost
     /// <summary>进入 composed 后连续「本拍没有成功上屏」的拍数（单拍缺失是节奏，连续多拍才是真空）。</summary>
     private int _presentMissStreak;
 
+    /// <summary>上一次已计入 <see cref="_presentMissStreak"/> 的快照代次（按帧去重：同一帧内多控件各失败一次只算 1）。</summary>
+    private long _presentMissGeneration = -1L;
+
     /// <summary>交付停滞阈值（拍）：连续这么多拍无一次成功上屏 ⇒ 归还自绘，不等 16.7s 的合成停滞时限。</summary>
     private const int PresentDeliveryMissLimit = 3;
 
@@ -130,6 +133,99 @@ internal sealed class SurfaceRefreshHost
     /// 否则「卡顿 → 退回 → 下一帧成功 → 再接管 → 再卡顿」会产生可见的玻璃闪烁。</para>
     /// </summary>
     private int _composeSuccessStreak;
+
+    /// <summary>
+    /// 帧推进协议（**唯一所有者**）：本窗口唯一的预算/进度/在途状态。
+    /// <para>旧实现有两份补踢（上屏宿主静态 CWT + 本宿主实例），判据相同却各烧一份预算；
+    /// 现在所有驱动只向本实例问一次，调度器只在本方法里出现。</para>
+    /// </summary>
+    private readonly SurfaceFrameAdvanceProtocol _frameAdvance = new();
+
+    /// <summary>最近一次推进判定形状（decision|reason）：只在结论变化时落一行，避免 1s/200ms 刷屏。</summary>
+    private string _lastAdvanceShape = string.Empty;
+
+    /// <summary>
+    /// 本拍是否还要再造一拍（**唯一判定点**）：事实全部来自交付快照 + 帧泵在途读数。
+    /// <para>进入条件：声明需要背板像素；缺面 / 页场不可用 / 槽禁用 / 光学未兑现 / 有未结算回读。
+    /// 停止条件由 <see cref="SurfaceFrameAdvanceProtocol"/> 统一给出（目标达成 / 连续 8 拍无进展 / 单轮 24 拍）。</para>
+    /// </summary>
+    private SurfaceFrameAdvanceDecision AdvanceFrame(SurfaceFrameSnapshot? snapshot)
+    {
+        if (snapshot is null) return SurfaceFrameAdvanceDecision.Halt;
+
+        var frameDegradations = snapshot.FrameDegradations;
+        var facts = new SurfaceFrameAdvanceFacts(
+            DeclaresGlass: snapshot.Facts?.Glass.Spec is { EmitsBackdrop: true },
+            MissingFaces: snapshot.FaceSources.MissingFaces,
+            MissingSignature: snapshot.FaceSources.MissingSignature,
+            Absence: snapshot.FaceSources.Absence,
+            PendingRenders: SurfaceEngineFramePump.PendingRenderCount,
+            Fidelity: SurfaceFrameComposer.LastGlassFidelity,
+            NeedsGlassRecovery: frameDegradations.ContainsKind(SurfaceReason.PageFieldUnavailable)
+                                || frameDegradations.ContainsKind(SurfaceReason.GlassUnsupported),
+            // 槽禁用是正交事实（不覆盖上游环节）：读专列计数，并保留兜底类与 GlassUnsupported 两个既有来源。
+            SlotDisabled: snapshot.FaceSources.Absence.SlotDisabledCauses > 0
+                          || snapshot.FaceSources.Absence.SlotDisabled > 0
+                          || frameDegradations.ContainsKind(SurfaceReason.GlassUnsupported),
+            NowMs: Environment.TickCount64);
+
+        var decision = _frameAdvance.Decide(facts, out var reason);
+        var shape = decision.ToString() + "|" + reason;
+        if (!string.Equals(shape, _lastAdvanceShape, StringComparison.Ordinal))
+        {
+            _lastAdvanceShape = shape;
+            FrontEndDrivenLog.Log("surface.frame.advance", new
+            {
+                window = _windowId,
+                decision = decision.ToString().ToLowerInvariant(),
+                reason,
+                beats = _frameAdvance.EpisodeBeats,
+                noProgress = _frameAdvance.NoProgressBeats,
+                budget = _frameAdvance.RemainingBudget,
+                missing = facts.MissingFaces,
+                signature = facts.MissingSignature,
+                absence = facts.Absence.Render(),
+                pendingRenders = facts.PendingRenders,
+                fidelity = facts.Fidelity,
+                declaresGlass = facts.DeclaresGlass,
+            });
+        }
+
+        if (decision != SurfaceFrameAdvanceDecision.Advance) return decision;
+
+        // 唯一调度点：延迟一个 BeatInterval 后走既有 MarkDirty → RefreshScheduler（单飞合并）。
+        var form = _form;
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            try
+            {
+                await System.Threading.Tasks.Task.Delay(SurfaceFrameAdvanceProtocol.BeatIntervalMs).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 无取消源；异常只可能来自进程收尾，投递侧会自判存活。
+            }
+
+            UiPost.Post(form, () =>
+            {
+                _frameAdvance.Complete();
+                if (form.IsDisposed || !form.IsHandleCreated) return;
+                SurfaceRefreshHost.MarkDirty(form, "frame-advance");
+            }, "frame-advance");
+        });
+        return decision;
+    }
+
+    /// <summary>
+    /// 向窗口的唯一推进协议问一次（上屏宿主 / 心跳共用）：返回 true = 已排队一次重采。
+    /// <para>未挂载 / 无快照 ⇒ false（没有可判定的帧事实）。</para>
+    /// </summary>
+    internal static bool RequestFrameAdvance(Form? form)
+    {
+        if (form is null || !Hosts.TryGetValue(form, out var host)) return false;
+        var snapshot = LookupSnapshot(form).Snapshot;
+        return host.AdvanceFrame(snapshot) == SurfaceFrameAdvanceDecision.Advance;
+    }
 
     /// <summary>就绪超时事实是否已上报（每窗口一次）。</summary>
     private int _readyTimeoutReported;
@@ -377,13 +473,6 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     internal static long CaptureComputedControlCount => System.Threading.Interlocked.Read(ref _captureComputedControls);
 
-    /// <summary>
-    /// 负向验证开关（环境变量入口，默认关闭）：<c>SURFACE_CAPTURE_FORCE_FULL=1</c> 即退化为「每帧全量采集」。
-    /// <para>环境变量不是判据：测试/探针请用 <see cref="ForceFullCaptureOverride"/>。</para>
-    /// </summary>
-    private static readonly bool ForceFullFromEnvironment =
-        string.Equals(Environment.GetEnvironmentVariable("SURFACE_CAPTURE_FORCE_FULL"), "1", StringComparison.Ordinal);
-
     private static int _forceFullOverride;
 
     /// <summary>
@@ -396,7 +485,7 @@ internal sealed class SurfaceRefreshHost
         set => System.Threading.Volatile.Write(ref _forceFullOverride, value ? 1 : 0);
     }
 
-    private static bool ForceFullCapture => ForceFullFromEnvironment || ForceFullCaptureOverride;
+    private static bool ForceFullCapture => ForceFullCaptureOverride;
 
     /// <summary>清零采集封送判据计数（同一进程内做「前 / 后」对照用；不影响任何运行状态）。</summary>
     internal static void ResetCaptureCounters()
@@ -476,6 +565,9 @@ internal sealed class SurfaceRefreshHost
         // 瞬态缺面：Unchanged 拍的可归因事实（持久缺面不再与「输入等价空闲」同形）。
         ("transientFaceBeats", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.TransientFaceBeats),
         ("lastTransientFaceReason", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.LastTransientFaceReason ?? MetricAbsent.Dash),
+        // 缺面归因（最近一次完整合成）：卡数 + 五环节分布；与 composed 行同源（SurfaceFrameComposer 出口事实）。
+        ("missingFaces", ClaimScope.Executed, () => SurfaceFrameComposer.LastMissingFaces),
+        ("faceAbsence", ClaimScope.Executed, () => SurfaceFrameComposer.LastFaceAbsence),
         // 采集几何 ≠ 控件当前几何的次数（唯一写者 = SurfacePresentHost.EnsureComposite 的几何判据）。
         // 与「合成调用数」正交：几何不一致拍不合成，故本数增长而 composeCalls 不增长即为「被几何门挡住」。
         ("geometryMismatches", ClaimScope.Executed, () => SurfacePresentHost.GeometryMismatchCount),
@@ -1202,14 +1294,21 @@ internal sealed class SurfaceRefreshHost
             _lastComposeMs = now;
             _composeSuccessStreak++;
             _presentMissStreak = 0;
+            _presentMissGeneration = -1L;
         }
         else
         {
             _composeSuccessStreak = 0;
             // 已接管像素所有权后连续多拍没有一次成功上屏：这是「所有权在、产能没了」的真空前兆。
-            // 单帧缺失属正常节奏（引擎瞬态），连续 3 拍才按键；与 StallTimeoutMs 的 16.7s 分轴——
+            // 单帧缺失属正常节奏（引擎瞬态），连续 3 **帧**才按键；与 StallTimeoutMs 的 16.7s 分轴——
             // 后者防「合法 UI 阻塞误退」，本键防「每拍都失败却因 compose 成功时间被刷新而永不退」。
-            _presentMissStreak++;
+            // **按帧去重**：同一快照代次内多个 PaintFree 控件各失败一次不得叠加（计量单位=帧，不是控件落笔次数）。
+            var missGeneration = LookupSnapshot(_form).Snapshot?.Generation ?? -1L;
+            if (_presentMissGeneration != missGeneration)
+            {
+                _presentMissStreak++;
+                _presentMissGeneration = missGeneration;
+            }
         }
 
         // 重入迟滞：回退过 legacy 之后，单帧成功不足以重新交出绘制权（连续成功帧数达标才接管）。
@@ -1223,7 +1322,7 @@ internal sealed class SurfaceRefreshHost
             && _presentMissStreak >= PresentDeliveryMissLimit;
 
         var evt = deliveryMissStalled
-            ? SurfacePresentModelEvent.Stalled
+            ? SurfacePresentModelEvent.DeliveryMissed
             : composed
             ? (reentryPending
                 ? SurfacePresentModelEvent.ComposeSucceededPendingReentry
@@ -2844,6 +2943,10 @@ internal sealed class SurfaceRefreshHost
 
             // 换钉 + 上一 Paint 周期收口：本拍起所有消费方只读这一代（单帧单代的唯一写入点）。
             ClosePaintCycle(snapshot);
+
+            // 帧推进：本拍仍有缺面/未结算回读/未兑现 ⇒ 由唯一协议决定是否再推一拍（有界）。
+            // 放在交付判重之前，确保被判重折叠的失败帧也能触发推进。
+            AdvanceFrame(snapshot);
 
             // R1：交付分支只看**生效**呈现模型（像素所有权），不看「申请」——
             // 申请 composed 但尚未兑现时控件仍在自绘，按申请分支会把失效责任交给还没接管的合成段。

@@ -32,7 +32,14 @@ public readonly record struct FrameEnvelopeFields(
     int ItemCount,
     string? OutputShm = null,
     int? ItemsOffset = null,
-    float? GlassBlurSigmaDip = null);
+    float? GlassBlurSigmaDip = null)
+{
+    /// <summary>
+    /// 生产者身份（卡级、跨拍稳定；空 ⇒ 不写该字段）。
+    /// 有值时引擎把它原样挂在回读帧上，读取方可按 owner 认领，而不必逐字符比对内容 token。
+    /// </summary>
+    public string Subject { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// 控制面信封的**唯一序列化点**：拼出 <c>"width":…,"height":…,…</c>（不含首尾大括号，由调用方拼 <c>{…}</c>）。
@@ -69,6 +76,12 @@ public static class FrameEnvelopeWriter
         {
             builder.Append(",\"glassBlurSigma\":")
                 .Append(sigma.ToString("F2", CultureInfo.InvariantCulture));
+        }
+
+        // 生产者身份：只在有值时写，旧调用方与旧黄金样本的线格式逐位不变。
+        if (!string.IsNullOrEmpty(fields.Subject))
+        {
+            builder.Append(",\"subject\":\"").Append(JsonText.Escape(fields.Subject)).Append('"');
         }
     }
 }

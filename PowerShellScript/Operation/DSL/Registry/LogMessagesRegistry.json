@@ -2286,6 +2286,39 @@
       "note": "判据 D：背面层是否真采样、来源、版本与年龄。surface.capture.marshal 只讲采集与封送，不承载背板语义。"
     },
     {
+      "domain": "表面·帧推进协议判定",
+      "batch": "2026-12-02 玻璃效果 R7（剩余缺面与观测缺口）",
+      "channel": "msgId",
+      "msgId": "surface.frame.advance",
+      "owner": "Operation/FrontEndDriven（表面刷新/推进）",
+      "status": "registered",
+      "level": "Info",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ],
+      "template": "[表面] 帧推进判定 — window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, fidelity={fidelity}, declaresGlass={declaresGlass}",
+      "placeholders": [
+        "absence",
+        "beats",
+        "budget",
+        "declaresGlass",
+        "decision",
+        "fidelity",
+        "missing",
+        "noProgress",
+        "pendingRenders",
+        "reason",
+        "signature",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.AdvanceFrame（判定 shape=decision|reason 变化时每窗口发射一次）"
+      ],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "帧推进协议（SurfaceFrameAdvanceProtocol）的唯一外部可见判定行：beats/noProgress/budget 是「该不该继续造拍」的依据，missing/signature/absence/pendingRenders 是缺面与在途事实，fidelity/declaresGlass 是玻璃兑现前提。"
+    },
+    {
       "domain": "布局·逐控件耗时按类型聚合",
       "batch": "2026-11-14 UI玻璃与性能实施（布局与构造期埋点）",
       "channel": "msgId",
@@ -3068,6 +3101,64 @@
       ],
       "file": "Frame/CsharpPrj/Operation/StateHoldDriven/FunctionStorage/fs_log_messages.json",
       "note": "L2：完成键 Info 进程内一次；重复降 Debug 并带 repeatCount，不静默吞重复。"
+    },
+    {
+      "domain": "表面帧逐槽宿主事实结论（declared/look/composition/admission → 选层）",
+      "channel": "msgId",
+      "msgId": "surface.frame.host_facts",
+      "owner": "Frame/Strategy-SurfaceHosting（SurfaceFrameRefreshRenderer）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[表面] 帧宿主事实 — slot={slot}, carrier={carrier}, view={view}, declared={declared}, look={look}, composition={composition}, admission={admission}, budget={budget}, layers={layers}, tier={tier}, reason={reason}, blur={blur}, refract={refract}, dispersion={dispersion}, blurActive={blurActive}, refractActive={refractActive}, degradations={degradations}",
+      "placeholders": [
+        "admission",
+        "blur",
+        "blurActive",
+        "budget",
+        "carrier",
+        "composition",
+        "declared",
+        "degradations",
+        "dispersion",
+        "layers",
+        "look",
+        "reason",
+        "refract",
+        "refractActive",
+        "slot",
+        "tier",
+        "view"
+      ],
+      "triggers": [
+        "SurfaceFrameRefreshRenderer.LogHostFacts（每槽每帧一条；Warning 级，冷启动重采后可逐拍确认 generation 是否推进）"
+      ],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "诊断面：同一行并列「输入事实（每字段值+来源层）」与「判定结果（档/原因/各光学是否激活）」，用于区分事实未写入与写入后被扣档；诊断期固定 Warning 以便冷启动重采后逐拍可见，收口时再降级。"
+    },
+    {
+      "domain": "表面帧宿主事实就绪结论（四项输入 + 档位，进程内同形一次）",
+      "channel": "msgId",
+      "msgId": "surface.frame.host_facts.ready",
+      "owner": "Frame/Strategy-SurfaceHosting（SurfaceFrameRefreshRenderer）",
+      "status": "registered",
+      "level": "Info",
+      "template": "[表面] 帧宿主事实就绪 — carrier={carrier}, declared={declared}, look={look}, composition={composition}, admission={admission}, tier={tier}",
+      "placeholders": [
+        "admission",
+        "carrier",
+        "composition",
+        "declared",
+        "look",
+        "tier"
+      ],
+      "triggers": [
+        "SurfaceFrameRefreshRenderer.LogHostFacts（SurfaceFrameRefreshRenderer.cs；同一 carrier+四输入+档位组合进程内只报一次）"
+      ],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "factKey": [
+        "carrier"
+      ],
+      "note": "结论级可见行：启动后首个健康帧即给出 declared/look/composition/admission/tier 的实际值；事实形态变化会再报一条。"
     }
   ]
 }

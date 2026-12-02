@@ -67,13 +67,14 @@ public readonly record struct FrameSubjectState(
 /// <param name="Requested">本拍是否真的向端口提交（false ⇒ 只读取/投影，不推进在途与预热拍数）。</param>
 public readonly record struct FramePlan(string Subject, string? InFlight, bool Requested);
 
-/// <summary>本拍对某个 subject 的事实（结论 + 可选时刻）。</summary>
+/// <summary>本拍对某个 subject 的事实（结论 + 可选时刻 + 可选的 compose 帧号）。</summary>
 /// <param name="Verdict">结论。</param>
 /// <param name="AtMs">事实时刻（0 ⇒ 由账本取当前单调时钟；对拍时可用同一时刻消除边界抖动）。</param>
-public readonly record struct FrameObserved(FrameSubjectVerdict Verdict, long AtMs = 0)
+/// <param name="FrameId">compose 帧号（0 ⇒ 不按帧去重；连续未就绪按帧只计一次，与旧账同口径）。</param>
+public readonly record struct FrameObserved(FrameSubjectVerdict Verdict, long AtMs = 0, long FrameId = 0)
 {
     /// <summary>构造一条「取账本当前时钟」的事实。</summary>
-    public static FrameObserved Of(FrameSubjectVerdict verdict) => new(verdict);
+    public static FrameObserved Of(FrameSubjectVerdict verdict, long frameId = 0) => new(verdict, 0, frameId);
 }
 
 /// <summary>对拍的维度：同一 subject 的哪个判据出现了新旧不一致。</summary>
@@ -130,6 +131,8 @@ public sealed class FrameSubjectLedger
         public long WarmStartedAtMs;
         public int WarmBeats;
         public int ConsecutiveNotReady;
+        /// <summary>最近一次计入连续数的 compose 帧号（0 = 尚未计入）。</summary>
+        public long NotReadyFrame;
         public long CooldownUntilMs;
         public long InFlightSinceMs;
         public FrameSubjectVerdict LastVerdict;
@@ -259,7 +262,14 @@ public sealed class FrameSubjectLedger
                     break;
 
                 case FrameSubjectVerdict.NotReady:
-                    row.ConsecutiveNotReady++;
+                    // 同一 compose 帧内同 subject 的多张卡各自未就绪只算一拍（与旧账同口径）：
+                    // 逐卡累加会把「首拍全部延迟」误判成「连续失败 N 拍」并整组冷却。
+                    if (observed.FrameId == 0 || row.NotReadyFrame != observed.FrameId)
+                    {
+                        row.NotReadyFrame = observed.FrameId;
+                        row.ConsecutiveNotReady++;
+                    }
+
                     if (plan.Requested && !string.IsNullOrEmpty(plan.InFlight))
                     {
                         row.InFlightSinceMs = now;
@@ -267,7 +277,12 @@ public sealed class FrameSubjectLedger
                     }
 
                     if (row.ConsecutiveNotReady >= _hardLimit || row.ConsecutiveNotReady >= _softLimit)
+                    {
                         row.CooldownUntilMs = now + _cooldownMs;
+                        // 与旧账一致：进入冷却即消化连续数，避免冷却到期后一次失败就重新越限。
+                        row.ConsecutiveNotReady = 0;
+                        row.NotReadyFrame = observed.FrameId;
+                    }
                     break;
 
                 case FrameSubjectVerdict.Mismatched:
@@ -360,6 +375,7 @@ public sealed class FrameSubjectLedger
         row.WarmStartedAtMs = 0;
         row.WarmBeats = 0;
         row.ConsecutiveNotReady = 0;
+        row.NotReadyFrame = 0;
         row.CooldownUntilMs = 0;
     }
 }

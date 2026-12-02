@@ -138,13 +138,15 @@ public static class SurfacePlanBuilder
 
         // 逐面结论（**唯一构建点**）：槽枚举 → 宿主事实三键 → 解释器；消费方（四载体）读本表，
         // 不再各自算档位/算子，也不再自己 FindMaterial 后自判「能不能画」。
+        // 事实寻址在此**一次**完成（未提供快照 ⇒ 默认视图的基础层），逐槽表不再自行读全局。
+        var resolvedFacts = facts ?? SurfaceHostFacts.CurrentFor(effectiveCarrier, SurfaceHostFacts.DefaultView);
         var materialTable = SurfaceMaterialTable.From(program.Declaration);
         var faceResolutions = SurfaceFaceResolutionTable.Build(
             SurfacePlanBundle.EnumerateSlots(views, planMaterials),
             materialTable,
             effectiveCarrier,
             channel,
-            facts);
+            resolvedFacts);
 
         var contract = SurfaceCapabilityContract.Evaluate(
             program.Declaration, context, effectiveCarrier, profile);

@@ -39,6 +39,15 @@ public sealed record SurfaceFrameJob(
 
     /// <inheritdoc />
     public int Dpi => Request.Dpi;
+
+    /// <summary>
+    /// 提交优先级：需要背板像素的玻璃槽取 1，其余 0。
+    /// <para>只参与同尺寸槽内的本拍准入排序；不参与缓存键或帧身份。</para>
+    /// </summary>
+    public int Priority { get; init; }
+
+    /// <inheritdoc />
+    public string SubjectKey => Request.Subject;
 }
 
 /// <summary>
@@ -52,15 +61,26 @@ public sealed record SurfaceFrameJob(
 public static class SurfaceEngineFramePump
 {
     /// <summary>
-    /// B1：每拍每个「尺寸槽」允许提交的卡数 = 该槽回读 FIFO 的深度。
-    /// <para><b>数值所有权（如实）</b>：本常量只是**泵内**额度的来源；它**不是**全仓唯一字面量。
-    /// 同一数值现有三个声明点，彼此无机制保证同步：本常量、<c>FrameDeliveryOptions.SlotItemsPerBeat</c> 的默认值
-    /// （<c>Modules\Foundations\Hardware\Graphics\FrameDeliveryLedger.cs</c>）、设备侧的
-    /// <c>SurfaceFrameDeviceHost.SlotReadbackCapacity</c>（<c>Projects\Plug\Engine\GameEditor.Surface</c>）。</para>
-    /// <para>真正的深度只有设备侧知道：待后端端口只读上报（<c>ISurfaceEnginePort.CapacityOf(w,h,dpi)</c>）落地后，
-    /// 三处都改为读端口，本常量随之删除。</para>
+    /// 端口未上报容量时的回退值（**不是**唯一真源）。
+    /// <para>容量唯一真源 = 设备侧回读 FIFO 深度；本类经 <see cref="ISurfaceEnginePort.ReadbackCapacityOf"/>
+    /// 读取后传给泵，泵再传给交付账本。此前本常量、账本默认值与设备侧常量三处各自声明，已收敛为端口一处。</para>
     /// </summary>
-    private const int SubmitItemsPerSlot = 2;
+    private const int FallbackSlotItems = 2;
+
+    /// <summary>端口容量来源（装配期由 <see cref="EngineSurfaceBackend"/> 挂上；未挂 ⇒ 回退值）。</summary>
+    private static Func<int, int, int, int>? _portCapacity;
+
+    /// <summary>挂接端口容量读取（幂等；端口是进程内实现）。</summary>
+    internal static void AttachPortCapacity(ISurfaceEnginePort port)
+        => _portCapacity = port.ReadbackCapacityOf;
+
+    private static int SlotCapacityOf(int width, int height, int dpi)
+    {
+        var provider = _portCapacity;
+        if (provider is null) return FallbackSlotItems;
+        var capacity = provider(width, height, dpi);
+        return capacity > 0 ? capacity : FallbackSlotItems;
+    }
 
     private const string BeatLane = "EngineIo";
 
@@ -81,15 +101,21 @@ public static class SurfaceEngineFramePump
                     SoftLimit: 3,
                     HardLimit: 8,
                     SlotWindowMs: 1000,
-                    SlotItemsPerBeat: SubmitItemsPerSlot,
+                    SlotItemsPerBeat: FallbackSlotItems,
                     RecentCapacity: 64),
-                SubmitItemsPerSlot,
-                BeatLane),
+                FallbackSlotItems,
+                BeatLane,
+                SlotCapacityOf: SlotCapacityOf),
             FrameDecoder.Instance,
             static frame => frame.FrameToken,
             FramePolicy.Instance,
             FrameObserver.Instance,
-            static bitmap => (long)bitmap.Width * bitmap.Height * 4);
+            static bitmap => (long)bitmap.Width * bitmap.Height * 4)
+        {
+            // 帧的 owner 与请求的 owner 同源：两者相等即「这张卡自己上一拍的提交」，
+            // 不再要求内容 token 与当前拍逐字符同期（内容每拍变化时那会把所有帧判成不是我的）。
+            FrameSubjectOf = static frame => frame.Subject,
+        };
 
     /// <summary>实际落盘的降级行数（削减验收用）；与刷新渲染器共用同一发射闸。</summary>
     public static long DegradedLinesEmitted => SurfaceDegradationLog.EmittedLines;
@@ -121,6 +147,9 @@ public static class SurfaceEngineFramePump
 
     /// <summary>测试/排障：清空交付账本的运行态（在途/冷却/连续计数/槽窗口），不触碰帧保留。</summary>
     public static void ResetTransientBudgets() => Pump.ResetTransientBudgets();
+
+    /// <summary>合成器每帧入口调用一次：尺寸槽额度按 compose 帧重置，让同尺寸多卡轮转提交/读取。</summary>
+    public static void BeginComposeFrame() => Pump.BeginFrame();
 
     /// <summary>当前受节奏跟踪的内容键数（诊断；投影自交付账本）。</summary>
     public static int TransientBudgetCount => Pump.TransientBudgetCount;
@@ -367,6 +396,23 @@ public static class SurfaceEngineFramePump
 
     /// <summary>清空帧缓存（换肤/测试）。延迟一代释放：本代转入退役区，下次清空时才 Dispose。</summary>
     public static void ClearCache() => Pump.ClearCache();
+
+    /// <summary>
+    /// 读一张卡最近一次交付结论（只读投影；不存在 ⇒ false）。
+    /// <para>用于把「回读被拒（Mismatched）」与「回读未就绪（NotReady）」分开归因，
+    /// 不改变既有原因码契约（<c>frame-not-ready</c> 仍是原因串）。</para>
+    /// </summary>
+    public static bool TryCardVerdict(string domain, string token, out FrameSubjectVerdict verdict)
+    {
+        if (Pump.TrySubjectState(domain, token, out var state))
+        {
+            verdict = state.LastVerdict;
+            return true;
+        }
+
+        verdict = FrameSubjectVerdict.Unknown;
+        return false;
+    }
 
     private static SurfaceFrameLightData ToLight(SurfaceLightState? light)
     {

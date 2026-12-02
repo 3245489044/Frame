@@ -392,23 +392,16 @@ public static partial class SkinDecorator
         // 采样内容是**页背景 + 非玻璃控件的内容层**（文字/色块）；玻璃卡自身由 IsGlassSurface 排除。
         // 旧实现只采「不含子控件的纯窗口背景」，而页面是平坦渐变 ⇒ blur/refract/dispersion 全部落空（05 §0 R1）。
         var backdrop = SurfaceWindowBackdropSource.CaptureContentLayer(form);
-        // 事实所有权（基座层）：
-        //   ① 窗口覆盖层 = 本窗口运行期采集值（唯一权威）：只写 Backdrop 字段，其余字段按字段回落基础层；
-        //   ② 进程级基础层 = 装配期声明（SkinAppearanceInstaller）。此处镜像 Backdrop 只为尚未接入
-        //      窗口事实源的旧读取方（Strategy gather / 诊断）保留，属迁移期遗留，删除时机见待协调项。
+        // 事实所有权（基座层）：窗口覆盖层 = 本窗口运行期采集值（唯一权威）。
+        // 基础层只装装配期声明，不再镜像运行期背板（旧镜像只为尚未接入窗口事实源的读取方保留，
+        // 读取方现已统一走 SurfaceFactReader）；键展开由 SurfaceFactKey.Expanded 单点决定。
         var windowFacts = SurfaceRefreshHost.StateOf(form);
-        windowFacts?.DeclareBackdrop(
-            SurfaceHostFacts.DefaultCarrier, SurfaceHostFacts.DefaultView, backdrop);
-        SurfaceHostFacts.DeclareBackdrop(
-            SurfaceHostFacts.DefaultCarrier, SurfaceHostFacts.DefaultView, backdrop);
-        // 键对齐：装配期把能力/预算/上限同时写到 (winforms, DefaultView)；背景也必须出现在同一键，
-        // 否则显式按键读取的消费方会看到「source-pending」，把可达档钳成空。
-        if (!string.Equals(WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultCarrier, StringComparison.Ordinal))
+        if (windowFacts is not null)
         {
-            windowFacts?.DeclareBackdrop(
-                WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultView, backdrop);
-            SurfaceHostFacts.DeclareBackdrop(
-                WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultView, backdrop);
+            foreach (var key in SurfaceFactKey.Expanded(WinFormsStateChannel.CarrierId, SurfaceHostFacts.DefaultView))
+            {
+                windowFacts.DeclareBackdrop(key.Carrier, key.View, backdrop);
+            }
         }
 
         return SurfaceCaptureAttempt.Of(new SurfaceFrameInput(
@@ -463,11 +456,10 @@ public static partial class SkinDecorator
             // E-3：三态查找，禁止把 NoHost/NotProduced 压平成 Empty 后当「有快照但缺面」。
             var lookup = SurfaceRefreshHost.LookupSnapshot(control.FindForm());
             var snapshot = lookup.Snapshot;
-            var result = session.Paint(e.Graphics, bounds, snapshot);
-            var report = result.Report;
-
             // 探针只读：绘制由探针触发时不得改写生产状态（释放窗口帧/推进诊断账）。
             var probing = SkinPixelProbe.IsProbing;
+            var result = session.Paint(e.Graphics, bounds, snapshot);
+            var report = result.Report;
             if (!probing)
             {
                 // 单帧单代（判据 C 的观测点）：把本控件实际绑定的代次交给窗口宿主归档；

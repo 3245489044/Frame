@@ -123,6 +123,14 @@ public sealed record SurfaceFrameSnapshot(
     /// </summary>
     public SurfaceFaceSourceFacts FaceSources { get; init; } = SurfaceFaceSourceFacts.Empty;
 
+    /// <summary>
+    /// 验收落盘的逐卡语义事实（合成器帧出口构造；空 = 未生产/跳过拍）。
+    /// <para>只供 <c>SURFACE_ACCEPTANCE_DUMP</c> 写 frame.json：tier/channel/backdrop/optics/fidelity 属于逐槽规格，
+    /// 不在卡面上再存一份；落盘侧按卡键与整窗合成分辨率矩形匹配。</para>
+    /// </summary>
+    public IReadOnlyList<SurfaceAcceptanceSlot> AcceptanceSlots { get; init; } =
+        Array.Empty<SurfaceAcceptanceSlot>();
+
     /// <summary>结构化诊断（与 <see cref="Degradations"/> 同源；供帧证据读取）。</summary>
     public IReadOnlyList<SurfaceDegradation> Diagnostics => Degradations;
 

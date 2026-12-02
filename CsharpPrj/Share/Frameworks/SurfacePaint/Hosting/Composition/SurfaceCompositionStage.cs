@@ -341,6 +341,10 @@ public static class SurfaceWindowComposition
         ArgumentNullException.ThrowIfNull(cards);
         ArgumentNullException.ThrowIfNull(target);
 
+        // 验收落盘：只对整窗重绘帧取材（脏区合成只重画局部，不能当整图 ground truth）。
+        var dump = dirtyPx is null ? SurfaceAcceptanceDump.TryBegin() : null;
+        Bitmap? dumpT0 = null;
+
         using var graphics = Graphics.FromImage(target);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.CompositingMode = CompositingMode.SourceOver;
@@ -387,6 +391,9 @@ public static class SurfaceWindowComposition
             // 脏区合成：与脏矩形不相交的卡不落笔（其余区域保留上一帧像素）。
             if (dirtyPx is { } dirtyRect && !fit.OuterPx.IntersectsWith(dirtyRect)) continue;
 
+            // 验收取材点：页场与下层内容已落笔、第一张玻璃卡面尚未叠加 ⇒ t0 = 玻璃下方真实背景。
+            if (dump is not null && dumpT0 is null && face.Glass) dumpT0 = CloneFully(target);
+
             var saved = graphics.Save();
             try
             {
@@ -431,7 +438,26 @@ public static class SurfaceWindowComposition
 
         System.Threading.Interlocked.Add(ref _facesDrawn, drawn);
         graphics.Restore(savedScope);
+        graphics.Flush();
+        // 全部卡面落笔后：full = 本代最终整窗合成；与 t0 同一次调用、同一 gen。
+        if (dump is not null)
+        {
+            if (dumpT0 is null) SurfaceAcceptanceDump.Abort(dump);
+            else SurfaceAcceptanceDump.Commit(dump, snapshot, cards, dumpT0, target);
+        }
+
+        dumpT0?.Dispose();
         return drawn;
+    }
+
+    /// <summary>整图拷贝（验收取材用）：不共享像素存储，避免目标被后续复用/释放后读到污染。</summary>
+    private static Bitmap CloneFully(Bitmap source)
+    {
+        var copy = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppPArgb);
+        using var graphics = Graphics.FromImage(copy);
+        graphics.CompositingMode = CompositingMode.SourceCopy;
+        graphics.DrawImageUnscaled(source, 0, 0);
+        return copy;
     }
 
     /// <summary>

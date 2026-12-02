@@ -55,6 +55,13 @@ public sealed record EngineSurfaceRequest(
     /// 引擎侧不再存在「与令牌同值」的参考常量。</para>
     /// </summary>
     public float GlassBlurSigmaDip { get; init; }
+
+    /// <summary>
+    /// 生产者身份（卡级、跨拍稳定；空 ⇒ 不携带）。它不参与
+    /// <see cref="EngineSurfaceBridge.FrameTokenOf"/>：身份决定「帧属于谁」，token 决定「帧是什么内容」，
+    /// 两者混用会让内容变化被误判成换了所有者。
+    /// </summary>
+    public string Subject { get; init; } = string.Empty;
 }
 
 /// <summary>整帧光照参数（与引擎契约同序）。</summary>
@@ -81,6 +88,9 @@ public sealed record EngineSurfaceFrame(
 {
     /// <summary>本帧引擎侧降级项（协议 <c>degradations[]</c> 的结构化投影；位置参数未变，调用方零改动）。</summary>
     public SurfaceDegradationSet Degradations { get; init; } = SurfaceDegradationSet.Empty;
+
+    /// <summary>该帧的生产者身份（引擎回显提交时的 subject；空 ⇒ 旧协议/无所有者）。</summary>
+    public string Subject { get; init; } = string.Empty;
 
     public bool HasPixels => Rgba.Length > 0;
 }
@@ -294,7 +304,10 @@ public static partial class EngineSurfaceBridge
                 request.Width, request.Height, request.Dpi,
                 0, items.Count,
                 SurfaceFrameBand.Of(itemsShm), SurfaceFrameBand.Of(outputShm),
-                request.GlassBlurSigmaDip);
+                request.GlassBlurSigmaDip)
+            {
+                Subject = request.Subject,
+            };
             var json = BuildRequest(
                 envelope, request, textureShm, textureWidth, textureHeight,
                 volumeShm, volumeCount, frameSequence, volumeBandToken, backdropPublish);
@@ -474,6 +487,7 @@ public static partial class EngineSurfaceBridge
             string.Empty)
         {
             Degradations = degradations,
+            Subject = card.Subject,
         };
 
     private const ulong FnvOffset = FrameFingerprint.FnvOffset;
@@ -513,7 +527,10 @@ public static partial class EngineSurfaceBridge
             envelope.ItemCount,
             envelope.Output.Present ? envelope.Output.Name : null,
             batchCard ? envelope.ItemOffset : null,
-            envelope.HasGlassBlur ? envelope.GlassBlurSigmaDip : null));
+            envelope.HasGlassBlur ? envelope.GlassBlurSigmaDip : null)
+        {
+            Subject = envelope.Subject,
+        });
 
     /// <summary>
     /// 帧预算段（四个上限的**唯一跨边界载体**）：引擎侧据此推导模糊配方，禁在引擎侧另立质量档常量表。

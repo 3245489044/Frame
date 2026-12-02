@@ -13,6 +13,7 @@ using Card.Surface.Contract.SurfaceField;
 using ContractFramework.Tokens;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
+using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
 using Modules.Frameworks.FrameLink.Beat;
 using Share.SurfacePaint.Ambient;
@@ -59,7 +60,7 @@ public sealed class SurfaceFrameComposer
     /// 上一帧合成的可见化字段签名（**证据域**：<see cref="TrySkipUnchanged"/> 据它还原跳过拍的
     /// ambient/quality/engineReady；变化比较用于「字段变化必发」，节流状态本身在发射闸里）。
     /// </summary>
-    private (string Quality, string Glass, string GlassRealized, string GlassReason, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, bool HasDegradations)?
+    private (string Quality, string Glass, string GlassRealized, string GlassReason, string GlassSlots, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, bool HasDegradations)?
         _lastComposedSignature;
 
     private static long _layerLinesEmitted;
@@ -73,10 +74,9 @@ public sealed class SurfaceFrameComposer
     private static long _pageFieldCancelChecks;
     private static long _cardCancelChecks;
     private static long _batchCancelChecks;
-    private static long _lightNullCpuPicks;
-    private static long _layeredDisableTriggers;
-    private static long _layeredFallbackRetries;
-    private static long _engineReadbackNotReadyBeats;
+
+    /// <summary>帧恢复状态（跳过闸 / 缺面预算 / 分层退避）：唯一所有者。</summary>
+    private readonly SurfaceFrameRecoveryState _recovery = new();
 
     /// <summary>页场前取消检查点被执行次数。**进程级累计（跨窗口共享，无重置入口）**，非每窗、非每帧。</summary>
     public static long PageFieldCancelChecks => Interlocked.Read(ref _pageFieldCancelChecks);
@@ -87,14 +87,14 @@ public sealed class SurfaceFrameComposer
     /// <summary>批量通道内取消检查点被执行次数。**进程级累计（跨窗口共享，无重置入口）**。</summary>
     public static long BatchCancelChecks => Interlocked.Read(ref _batchCancelChecks);
 
-    /// <summary><see cref="Pick"/> 因 <c>gather.Light is null</c> 直落 CPU 的次数。**进程级累计（跨窗口共享）**。</summary>
-    public static long LightNullCpuPicks => Interlocked.Read(ref _lightNullCpuPicks);
+    /// <summary><see cref="SurfaceBackendSelector.Select"/> 因 <c>gather.Light is null</c> 直落 CPU 的次数。</summary>
+    public static long LightNullCpuPicks => SurfaceBackendSelector.LightNullCpuPicks;
 
-    /// <summary>分层被「整帧玻璃未兑现」关闭的次数（每次进入关闭期计 1 次）。**进程级累计（跨窗口共享）**。</summary>
-    public static long LayeredDisableTriggers => Interlocked.Read(ref _layeredDisableTriggers);
+    /// <summary>分层被「整帧玻璃未兑现」关闭的次数（每次进入关闭期计 1 次）。</summary>
+    public static long LayeredDisableTriggers => SurfaceLayeredBackoff.DisableTriggers;
 
-    /// <summary>关闭期冷却满后重新试探分层的次数（试探帧再未兑现，冷却翻倍）。**进程级累计（跨窗口共享）**。</summary>
-    public static long LayeredFallbackRetries => Interlocked.Read(ref _layeredFallbackRetries);
+    /// <summary>关闭期冷却满后重新试探分层的次数（试探帧再未兑现，冷却翻倍）。</summary>
+    public static long LayeredFallbackRetries => SurfaceLayeredBackoff.FallbackRetries;
 
     /// <summary>
     /// 引擎调用返回「readback 未就绪」瞬态原因的**尝试**次数（<c>frame-not-ready</c> / <c>readback-backlogged</c>）。
@@ -103,7 +103,7 @@ public sealed class SurfaceFrameComposer
     /// <para>**只统计请求过引擎的卡**：整帧实心拍（CPU 主后端）的原因码不是引擎返回值，因此不进本计数。</para>
     /// **进程级累计（跨窗口共享，无重置入口）**。
     /// </summary>
-    public static long EngineReadbackNotReadyBeats => Interlocked.Read(ref _engineReadbackNotReadyBeats);
+    public static long EngineReadbackNotReadyBeats => SurfaceCardDelivery.EngineReadbackNotReadyBeats;
 
     /// <summary>
     /// 帧内换了后端的帧数（进程级累计）。修复后恒为 0：本帧后端在帧入口定稿，
@@ -112,20 +112,17 @@ public sealed class SurfaceFrameComposer
     /// </summary>
     public static long EngineShortCircuitCards => SurfaceFrameAssembler.FramesWithBackendSwitch;
 
-    // ---- S2-2 前置闸：输入未变时跳过整帧合成（默认关；SURFACE_COMPOSE_SKIP_UNCHANGED=1/true/on 才生效）----
+    // ---- S2-2 前置闸：输入未变时跳过整帧合成（唯一路径；无运行期开关）----
     // 只在「上一次完整合成已产出的同口径廉价键」完全一致时跳过；任一量判不了 ⇒ 照旧算。
-    private static readonly bool ComposeSkipEnabled = ReadComposeSkipSwitch();
-
     private static long _composeForcedByMedium;
     private static long _composeForcedByCards;
     private static long _composeForcedByPointerCrossing;
     private static long _composeForcedByPointerHit;
 
-    // ---- 引擎批量通道（默认开；SURFACE_ENGINE_BATCH=0/false/off 关闭）----
+    // ---- 引擎批量通道（唯一路径）----
     // 仅「本帧无分层累加器」时生效：此时 20 卡共用同一背景、卡间无像素依赖，可合并成 1 次跨边界调用。
     // 分层生效（累加器非空）⇒ 卡 N 的裁片依赖卡 N−1 的面 ⇒ 必须逐卡；批量入口仍存在但每次只装 1 卡，
     // 只剩「命名段复用」收益，调用次数回落到 20（不是通用 20→1 优化）。
-    private static readonly bool EngineBatchEnabled = ReadEngineBatchSwitch();
     private static long _batchFrames;
     private static long _batchBatchCards;
 
@@ -199,7 +196,17 @@ public sealed class SurfaceFrameComposer
     /// 上一拍有玻璃槽被逐槽禁用：该拍不得被前置闸跳过，
     /// 否则引擎/分层恢复后输入不变会一直停在禁用形态（跳过的不是同一份像素事实）。
     /// </summary>
-    private bool _lastGlassSlotDisabled;
+
+    /// <summary>上一拍帧级降级里是否含「页场不可用 / 玻璃槽不支持」：交付侧据此补踢重采，
+    /// 跳过闸据此拒绝跳过（否则补踢只得到一张被跳过的快照，gen 不推进，冷启动永远恢复不了）。</summary>
+
+    /// <summary>
+    /// 缺面重产预算：一次合成里仍有卡缺面时，允许后续 N 拍即便输入等价也重合成，
+    /// 直到产齐或预算耗尽（防止结构性缺面导致无限重绘）。充足时归零 ⇒ 恢复既有「输入等价跳过」。
+    /// </summary>
+
+
+    /// <summary>缺面重产预算是否已耗尽：耗尽后停止强制重采（帧上仍保留 CardFaceMissing 记账，供定位放弃的卡）。</summary>
 
     // ---- 帧内不短路（逐槽声明）----
     // 旧「连续 N 卡未就绪 ⇒ 余下卡直接走 CPU」与批量探针信用已删除：那两条都会在本帧内制造
@@ -211,6 +218,15 @@ public sealed class SurfaceFrameComposer
     /// </summary>
     private static string _lastGlassFidelity = GlassFidelityUnknown;
 
+    private static int _lastMissingFaces;
+    private static string _lastFaceAbsence = SurfaceFaceAbsenceCounts.Empty.Render();
+
+    /// <summary>最近一次完整合成的缺面卡数（健康面读侧；与 <see cref="LastGlassFidelity"/> 同为出口事实）。</summary>
+    public static int LastMissingFaces => Volatile.Read(ref _lastMissingFaces);
+
+    /// <summary>最近一次完整合成的缺面环节分布（<c>notSubmitted=..,submittedNotRead=..,…</c>）。</summary>
+    public static string LastFaceAbsence => Volatile.Read(ref _lastFaceAbsence) ?? string.Empty;
+
     /// <summary>
     /// 「从未合成 / 无证据」的唯一字面量来源 = <see cref="SurfaceGlassFidelityText.Unknown"/>。
     /// 字段初值与防御读共用，禁各处手写。
@@ -221,71 +237,33 @@ public sealed class SurfaceFrameComposer
     public const string GlassFidelityNone = SurfaceGlassFidelityText.None;
 
     /// <summary>
+    /// 无光帧的**合成零光态**（仅在本帧确实要画玻璃时使用）：玻璃采样背板不依赖光，
+    /// 因此「没有光」不得成为把玻璃槽降级成 CPU 实心面的理由。
+    /// <para><see cref="SurfaceLightState.HasValue"/>=true 是引擎准入（<c>EngineSurfaceBackend.CanRender</c>）的前提；
+    /// 强度/镜面为 0 只关闭受光项，不会伪造太阳；环境项保持类型默认值，避免无光时整面全黑。</para>
+    /// </summary>
+    private static readonly SurfaceLightState ZeroLight =
+        new(135f, 0f, 0f) { HasValue = true, Specular = 0f };
+
+    /// <summary>
     /// 本拍合成失败（未产出像素）时落定兑现等级 = <see cref="GlassFidelityNone"/>。
     /// <para>唯一入口由合成失败出口调用：不落定就会残留上一次的等级，而 <c>unknown</c> 只应表示
     /// 「从未合成」，否则「合成过但失败」与「没跑过」不可区分，断言读到默认值必然恒红。</para>
     /// </summary>
     public static void RecordGlassFidelityNone() => Volatile.Write(ref _lastGlassFidelity, GlassFidelityNone);
 
-    // ---- 分层开关的滞回参数（实例级，逐合成器独立；不是进程级计数）----
-
-    /// <summary>
-    /// 关分层后的初始冷却时长（毫秒）：一帧就自愈会在「分层载荷本身致回退」时逐帧开关；
-    /// 2s 足够跨过引擎瞬态（首帧/重建/相机移动后的抖动），又不至于让恢复延迟成为可感卡顿。
-    /// </summary>
-    private const int LayeredFallbackCooldownMs = 2000;
-
-    /// <summary>冷却翻倍的上限（毫秒）：持续失败时探测频率收敛到此，日志不再定频抖动。</summary>
-    private const int LayeredFallbackMaxCooldownMs = 32000;
-
-    /// <summary>
-    /// 关闭期状态：上一拍出现玻璃槽失败或下层叠入空洞（本拍已逐槽回退，未丢帧）。
-    /// <para>置位后 <see cref="CreateComposite"/> 直接返回 null；冷却到期后才允许试探（见 <see cref="_layeredCooldownUntil"/>）。</para>
-    /// </summary>
-    private bool _layeredDisabledByFallback;
-
-    /// <summary>关闭期到期时刻（<see cref="Environment.TickCount64"/> 口径；当前时间到达即试探一次）。</summary>
-    private long _layeredCooldownUntil;
-
-    /// <summary>当前冷却时长（毫秒，实例级；试探帧再次未兑现 ⇒ 翻倍，封顶 <see cref="LayeredFallbackMaxCooldownMs"/>）。</summary>
-    private int _layeredCooldownMs = LayeredFallbackCooldownMs;
-
-    /// <summary>上一帧是否是「试探帧」（实例级）：为 true 时若本帧仍未兑现，冷却翻倍。</summary>
-    private bool _layeredRetryInFlight;
-
     /// <summary>
     /// 本实例当前的冷却帧数（**旧口径，保留以维持公共 API 基线**）。
     /// <para>冷却已改为时间制（见 <see cref="LayeredCooldownMs"/>），本成员返回同一冷却时长的毫秒数；新代码不得再按帧数理解它。</para>
     /// </summary>
-    public int LayeredCooldownFrames => _layeredCooldownMs;
+    public int LayeredCooldownFrames => _recovery.Layered.CooldownMs;
 
     /// <summary>
     /// 本实例当前的冷却时长（毫秒，**实例级，非进程级计数**）：关闭分层后要多久才会再试探一次。
     /// <para>初始 2s，逐次翻倍，封顶 32s，与帧率无关；试探成功一次回落 2s。</para>
     /// </summary>
-    public int LayeredCooldownMs => _layeredCooldownMs;
+    public int LayeredCooldownMs => _recovery.Layered.CooldownMs;
 
-
-    private static bool ReadComposeSkipSwitch()
-    {
-        var raw = Environment.GetEnvironmentVariable("SURFACE_COMPOSE_SKIP_UNCHANGED");
-        // 默认开（S2-2 接线生效）：判不了/页场参与像素/光不同源时仍照旧算，不会跳过有像素变化的帧。
-        // 只接受显式 0/false/off 关闭，避免「存在但永不生效」的死路径。
-        if (string.IsNullOrEmpty(raw)) return true;
-        return !(raw.Equals("0", StringComparison.OrdinalIgnoreCase)
-                 || raw.Equals("false", StringComparison.OrdinalIgnoreCase)
-                 || raw.Equals("off", StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>批量通道开关：默认**开**（缺失批端口 ⇒ 逐卡；单卡失败 ⇒ CPU 回退；仅无分层帧生效）。</summary>
-    private static bool ReadEngineBatchSwitch()
-    {
-        var raw = Environment.GetEnvironmentVariable("SURFACE_ENGINE_BATCH");
-        if (string.IsNullOrEmpty(raw)) return true;
-        return !(raw.Equals("0", StringComparison.OrdinalIgnoreCase)
-                 || raw.Equals("false", StringComparison.OrdinalIgnoreCase)
-                 || raw.Equals("off", StringComparison.OrdinalIgnoreCase));
-    }
 
     /// <summary>本进程累计实际落盘的 `surface.backdrop.layer` 行数（削减验收用；日志自身不能当证据）。</summary>
     public static long LayerLinesEmitted => Interlocked.Read(ref _layerLinesEmitted);
@@ -561,7 +539,7 @@ public sealed class SurfaceFrameComposer
     /// <summary>光学场 CommitFrame 成功帧数（累计）。</summary>
     public static long OpticalCommitOkFrames => System.Threading.Interlocked.Read(ref _opticalCommitOkFrames);
 
-    /// <summary>光学场 CommitFrame 失败帧数（累计；Fail 全是装配 Bug/解析过载，零容忍）。</summary>
+    /// <summary>光学场 CommitFrame 失败帧数（累计；Fail 不阻断合成，但仍按零容忍可见化）。</summary>
     public static long OpticalCommitFailFrames => System.Threading.Interlocked.Read(ref _opticalCommitFailFrames);
 
     /// <summary>光学场 CommitFrame 成功但全透明帧数（Hub 判 AllTransparent，本帧无介质）。</summary>
@@ -593,14 +571,6 @@ public sealed class SurfaceFrameComposer
     }
 
     /// <summary>
-    /// 卡 → 已解析材质（逐面结论的**唯一读取面**）。
-    /// <para>合成循环 / 合成门键 / 指针命中三处输入集合完全相同（同一 <c>gather</c> + 同一 <c>entry</c>），
-    /// 故三处共用本表达式；若将来某处改用别的输入面，必须先登记 cross-ref，禁在本处加分支。</para>
-    /// </summary>
-    private static ResolvedMaterial? MaterialOf(SurfaceGatherFrame gather, SurfaceDecorEntry entry)
-        => gather.Plan.FaceResolutions.Of(entry.MaterialSlot)?.Source;
-
-    /// <summary>
     /// 发布本帧数据面（唯一写点）：板版本 + 卡样本；不复制像素、不重算光学。
     /// <para>只发布**有消费者的字段**：卡键 / 平均色（属性通道）/ 着色（CSS）/ 板版本（对拍）。
     /// 无面或继承卡**不发布样本**——宁可按「缺样本」可见化，也不用黑色冒充（AX.NoSilentOutlet）。</para>
@@ -609,7 +579,8 @@ public sealed class SurfaceFrameComposer
         string windowId,
         long generation,
         List<SurfaceFieldCard>? cards,
-        IReadOnlyDictionary<string, SurfaceCardFace> faces)
+        IReadOnlyDictionary<string, SurfaceCardFace> faces,
+        List<SurfaceDegradation> degradations)
     {
         if (string.IsNullOrEmpty(windowId)) return;
 
@@ -650,12 +621,23 @@ public sealed class SurfaceFrameComposer
         }
 
         // 发布面 = 组合根注入的同一实例（未装配 ⇒ 不发布；投影器按「无帧」可见化，禁伪造空帧）。
-        SurfaceCompositionRoot.Ports.FrameChannel?.Publish(windowId, new SurfaceFieldFrame
+        // 发布失败隔离：异常不穿透合成尝试（帧仍成品），但必须记账。
+        try
         {
-            BoardVersion = boardVersion,
-            FrameGeneration = generation,
-            Cards = samples,
-        });
+            SurfaceCompositionRoot.Ports.FrameChannel?.Publish(windowId, new SurfaceFieldFrame
+            {
+                BoardVersion = boardVersion,
+                FrameGeneration = generation,
+                Cards = samples,
+            });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.PortCallException, SurfaceDegradationStage.Compose,
+                SurfaceDegradationScope.Frame,
+                detail: "field-frame-publish:" + ex.GetType().Name));
+        }
     }
 
     /// <summary>
@@ -676,7 +658,23 @@ public sealed class SurfaceFrameComposer
             return byDepth != 0 ? byDepth : left.FaceId.CompareTo(right.FaceId);
         });
 
-        if (port.TryWriteFrame(cards.ToArray()))
+        bool written;
+        try
+        {
+            written = port.TryWriteFrame(cards.ToArray());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 写入抛异常 = 本帧板值不成立；不穿透合成尝试（帧仍成品），但必须可见。
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.FieldWriteFailed, SurfaceDegradationStage.Compose,
+                SurfaceDegradationScope.Frame,
+                detail: "field-write-failed:exception=" + ex.GetType().Name
+                        + ":cards=" + cards.Count + ":first=" + cards[0].CardKey));
+            return;
+        }
+
+        if (written)
         {
             // 四计数之三（boardWrites / boardVersion）：只由唯一写入口的统计推进；
             // 端口未实现统计接口 ⇒ 这三项保持「未发布」（不补 0，见 NoSilentOutlet）。
@@ -732,20 +730,23 @@ public sealed class SurfaceFrameComposer
             return skipped;
         }
 
-        ticket.Composed();
+        // F8：不在尝试前记账。成品帧才计 Composed；Aborted 由票据 Dispose 兜底记 Aborted。
+        // 新 compose 帧边界：尺寸槽额度按帧重置（每槽每帧最多放 ≈ 回读 FIFO 深度张），
+        // 让同尺寸多卡轮转提交/读取，避免一拍把整槽堆进深度为 2 的回读 FIFO 导致读不到。
+        SurfaceEngineFramePump.BeginComposeFrame();
 
         // 效果失败不再整帧作废重跑：玻璃槽的失败在卡循环内就地降级为该槽的
         // `WithoutBackdrop` 形态并记账，其余槽与已产出的像素保持本拍成品。
         var attempt = ComposeAttempt(input, gather, ct);
-        if (attempt.Aborted)
+        if (attempt.Status == SurfaceFrameComposeStatus.Aborted)
         {
-            // 非玻璃的整帧失败（如光学提交装配 Bug）：仍是帧级失败，但不走「改规格重跑」，
-            // 因为重跑只会把同一装配错误再执行一遍。
-            attempt.DisposeUncommitted();
+            // 非玻璃的整帧失败（如光学提交装配 Bug / 单卡异常）：仍是帧级失败，但不走「改规格重跑」，
+            // 因为重跑只会把同一装配错误再执行一遍。已产出的自有像素在这里统一释放。
+            attempt.ReleaseUncommitted();
             throw new InvalidOperationException("surface-frame-aborted: " + attempt.Reason);
         }
 
-        _lastGlassSlotDisabled = attempt.GlassSlotDisabled > 0;
+        ticket.Composed();
         return attempt.Snapshot;
     }
 
@@ -754,7 +755,7 @@ public sealed class SurfaceFrameComposer
     /// <para>本帧后端由前置闸一次性选定；失败只在**槽级**就地降级（该槽改用材质声明的回退形态），
     /// 不再整帧换后端重跑。</para>
     /// </summary>
-    private ComposeAttemptResult ComposeAttempt(
+    private SurfaceFrameComposeAttempt ComposeAttempt(
         SurfaceFrameInput input, SurfaceGatherFrame gather, CancellationToken ct)
     {
         // 本拍开账（账槽换新）：上一拍的泵报告因此在结构上不可能被当成本拍读出。
@@ -828,10 +829,16 @@ public sealed class SurfaceFrameComposer
             .ThenBy(card => card.Key, StringComparer.Ordinal)
             .ToList();
 
-        var picked = Pick(gather.Composition, gather.Budget, gather.Light);
+        // 后端唯一决策点（语义：无光且不需要背板 ⇒ CPU；声明引擎但未就绪 ⇒ 显式失败）。
+        var picked = SurfaceBackendSelector.Select(
+            _backends, _presentation, gather.Composition, gather.Budget, gather.Light,
+            glassNeedsBackdrop: gather.Facts?.Glass.Spec.EmitsBackdrop == true);
         // **整帧唯一解析**：本帧只解析一次逐槽声明计划；之后每张卡只读自己槽的规格。
-        var plan = PlanFrameSpecs(gather, ordered, picked);
+        var plan = SurfaceFrameCompositionPlan.Build(gather, ordered, picked);
         var backend = plan.Backend;
+        // 无光但确实要画玻璃 ⇒ 引擎沿用零光态（HasValue=true 才过引擎准入）；纯实心帧保持原 null 语义。
+        var windowLight = gather.Light
+                          ?? (backend.Kind == SurfaceBackendKind.Engine ? ZeroLight : null);
         // 帧级后端定稿（B3）：本帧后续所有卡只读该值；任何一卡换后端都必须记进 assembly。
         var assembly = SurfaceFrameAssembler.Begin(backend.Kind, input.WindowId);
 
@@ -884,6 +891,8 @@ public sealed class SurfaceFrameComposer
         }
 
         var faces = new Dictionary<string, SurfaceCardFace>(StringComparer.Ordinal);
+        // 验收旁路：逐卡背板身份（引擎实际收到的 UV 输入）。只写不读像素路径。
+        var acceptedBackdrops = new Dictionary<string, SurfaceAcceptedBackdrop>(StringComparer.Ordinal);
 
         // 整帧指纹的逐卡输入：与面指纹用**同一个** SurfacePixelInputs 实例（唯一字段列表），
         // 不再从 faces 的字符串指纹二次拼装（两份列表正是本次漏项的成因）。
@@ -907,8 +916,7 @@ public sealed class SurfaceFrameComposer
         var layerVersion = 0L;
         // 批量通道的挂起卡（仅「无分层累加器」时非空）：这 20 卡共用同一背景、彼此无像素依赖，
         // 可合并成 1 次跨边界调用；分层生效时保持逐卡（卡 N 的裁片依赖卡 N−1 的面）。
-        var pendingBatch = EngineBatchEnabled
-                           && composite is null
+        var pendingBatch = composite is null
                            && backend.Kind == SurfaceBackendKind.Engine
                            && ordered.Count > 1
             ? new List<PendingCard>(ordered.Count)
@@ -926,6 +934,9 @@ public sealed class SurfaceFrameComposer
         // 逐槽运行期覆盖：某槽的下层像素在本拍兑现不了时，就地降级为该槽的 WithoutBackdrop 形态。
         // 覆盖只影响本拍像素，不改变声明表（下一拍仍按原声明重试），也不会作废其余槽的成品。
         var slotOverrides = new Dictionary<string, SurfaceGlassSpec>(StringComparer.Ordinal);
+        // 逐卡交付唯一实现（单卡与批量共用）：结算 / 槽禁用 / 回退重产 / 建面 / 缓存都在内部。
+        var delivery = new SurfaceCardDelivery(
+            backend, _cardFaces, assembly, degradations, slotOverrides, gather.Composition, input.Viewport);
         var glassSlotDisabled = 0;
         // 只有**玻璃槽**的缺面/叠入失败才归因于分层；非玻璃卡的瞬态缺面不得关闭全局分层（否则一张实心卡
         // 滚出窗口就会让后续所有玻璃卡退回窗口级页场）。
@@ -947,6 +958,8 @@ public sealed class SurfaceFrameComposer
             : null;
         // 取消落账用的阶段位：合成被取消时，账上必须能看出**停在哪一段**（页场 / 逐卡 / 整批）。
         var composeStage = "card-loop";
+        // 单卡确定性失败 ⇒ 帧级 Aborted（唯一出口）；已产出的卡面由入口统一释放。
+        string? abortReason = null;
         try
         {
             loopStartedMs = composeClock.Elapsed.TotalMilliseconds;
@@ -980,11 +993,11 @@ public sealed class SurfaceFrameComposer
                         faces[card.Key] = SurfaceCardFace.Inherit(card, entry);
                         // F0 影子：继承卡不产面，但仍须在账上可见（不参与绘制/缓存判定）。
                         SurfaceFramePlanShadow.RecordInherited(gather.Plan, card, entry, input.WindowId);
-                        var inheritedBounds = FaceBoundsDipOf(card, null, input.Viewport);
+                        var inheritedBounds = SurfaceCardDelivery.FaceBoundsDipOf(card, null, input.Viewport);
                         // 继承卡也要进整帧指纹：遮挡关系改变像素，但无材质/光/裁片。
-                        pixelInputs.Add(FaceFingerprint(
+                        pixelInputs.Add(SurfaceCardDelivery.FaceFingerprint(
                             card, entry, null, null, false,
-                            inheritedBounds, input.Backdrop, layered, null, "inherit"));
+                            inheritedBounds, input.Backdrop, false, null, "inherit"));
                         // 像素来自父卡已烘面：登记为受保护区域，求值端据此拒绝与它相交的 D≥2 tile。
                         volumeProtected?.Add(new SurfaceVolumeProtectedRegion
                         {
@@ -1002,9 +1015,10 @@ public sealed class SurfaceFrameComposer
 
                     // 光按卡片矩形**回采样**（锚点是屏幕固定 DIP）：窗口级光态已在窗口中心塌缩成单点，
                     // 直接复用会让所有卡片拿到同一份 Angle/Intensity/Specular。
-                    var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
+                    // windowLight 已把「无光但要画玻璃」的帧合成为零光态，避免引擎逐卡因 light-unavailable 落回退。
+                    var cardLight = ResolveCardLight(windowLight, input.Viewport, card);
                     // 逐面结论唯一读取面（不再 FindMaterial 后自判）：材质来自聚拢点，档位/降级同源。
-                    var material = MaterialOf(gather, entry);
+                    var material = SurfaceFrameCompositionPlan.MaterialOf(gather, entry);
 
                     // 下层像素只经端口取得（带代次 / 裁剪 / 几何）；端口内部负责 Crop，效果不再自建。
                     Rectangle? clipDip = clipBounds.TryGetValue(card.Key, out var clipValue) ? clipValue : null;
@@ -1026,7 +1040,7 @@ public sealed class SurfaceFrameComposer
                     var slotDisabledBeforeRender = false;
                     if (slotUsesBackdrop && cropDegraded is not null && !IsCropEmpty(cropDegraded.Value))
                     {
-                        slotGlass = DisableGlassSlot(
+                        slotGlass = SurfaceCardDelivery.DisableSlot(
                             entry.MaterialSlot, slotGlass, material, card.Key,
                             cropDegraded.Value.Code.ToString(), slotOverrides, degradations);
                         slotUsesBackdrop = false;
@@ -1036,7 +1050,6 @@ public sealed class SurfaceFrameComposer
                         lowerSnapshot = null;
                     }
 
-                    var slotGlassToken = SurfacePixelInputs.GlassTokenOf(slotGlass);
                     var slotFacts = facts with { Glass = facts.Glass with { Spec = slotGlass } };
                     // 回退形态（槽已禁用 / 本卡无下层像素）不携带页场：与 TryRenderFallbackFace 的 Backdrop=null 同事实，
                     // 否则同一回退面会随页场版本失效，缓存命中率下降（E3）。
@@ -1046,6 +1059,8 @@ public sealed class SurfaceFrameComposer
                         card, entry, gather.Plan, cardLight, slotFacts, input.Viewport, gather.Budget,
                         noLowerPixels ? null : lowerSnapshot?.Frame ?? input.Backdrop,
                         input.WindowId, plans, _materials);
+                    // 背板身份（验收旁路）：记录本卡实际交给着色器的来源/代次/尺寸/卡片相对原点（像素）。
+                    acceptedBackdrops[card.Key] = DescribeAcceptedBackdrop(request.Backdrop, card, input.Viewport);
 
                     // F3-1 计划接管裁决（第一段：可证不可产面）：仅当「无材质 / 层栈为空」才建计划。
                     // 这两类旧路径同样写不出像素（后端 false 或空层栈），故跳过后端像素等价；其余情况仍走旧路径，
@@ -1068,13 +1083,8 @@ public sealed class SurfaceFrameComposer
                         // 光学场与体积并集同源同拍：交接点只接收本帧卡，不自行读声明。
                         AddOpticalCards(opticalCards, card, material, collected, slotGlass);
                     }
-                    // 本卡**实际**采样的 backdrop（引擎用请求里的，CPU 回退可能换成窗口背景）。
-                    var usedBackdrop = request.Backdrop;
+                    // 本卡**实际**采样的 backdrop 由交付层结算（回退形态不带背板）。
                     var pointerTouched = PointerTouchesCard(card, material, gather, input.Viewport);
-                    // R1：四元组键（分层帧不给键：面含前序卡裁片，跨帧复用会粘旧像素）。
-                    var faceKey = layered ? (SurfaceCardFaceCache.Key?)null : CardFaceKeyOf(
-                        card.Key, card, material, cardLight, pointerTouched, input.Viewport,
-                        gather.Composition, request.Backdrop, slotGlassToken);
 
                     // 无分层 ⇒ 卡间无依赖：把渲染推迟到循环末尾的一次批量调用（裁片必为 null）。
                     if (pendingBatch is not null)
@@ -1086,72 +1096,43 @@ public sealed class SurfaceFrameComposer
 
                     Bitmap? face = null;
                     string reason = string.Empty;
-                    var rendered = false;
-                    var renderedKind = backend.Kind;
-                    // 复用命中（R1）：try 内由 SettleCardFace 给出，出 try 后用于「克隆面归帧库释放」。
-                    var faceReused = false;
 
                     // 帧内不切后端（B3 / D-05 / E-07）：正常路径与回退重产一律请求同一后端。
-                    // 玻璃槽被禁用后仍用回退规格产面；同一后端再失败即留缺口，不改打 CPU（E1）。
+                    // 交付语义（结算/复用/槽禁用/回退/建面/缓存）只在 SurfaceCardDelivery 一处。
                     try
                     {
                         cardsRendered++;
                         var engineStarted = composeClock.Elapsed.TotalMilliseconds;
-                        rendered = backend.TryRender(request, out face, out reason);
-
+                        var primaryRendered = backend.TryRender(request, out face, out reason, out var absenceHint);
                         cardsPrimaryMs += composeClock.Elapsed.TotalMilliseconds - engineStarted;
-                        renderedKind = backend.Kind;
 
-                        // 回退/归因骨架单源（与批量共用）。
-                        var settled = SettleCardFace(
-                            request, face, rendered, reason, renderedKind,
-                            degradations, slotGlass, card.Key, entry.MaterialSlot,
-                            gather.Composition, reuseKey: faceKey);
-                        face = settled.Face;
-                        rendered = settled.Rendered;
-                        renderedKind = settled.Kind;
-                        usedBackdrop = settled.UsedBackdrop;
-                        // 帧内后端一致性（B3 判据载体）：后端被换掉 ⇒ 记账；引擎未给面 ⇒ 降级计数。
-                        if (settled.Kind != assembly.Backend) assembly.NoteBackendSwitch();
-                        if (!settled.Rendered) assembly.NoteFallback();
-                        faceReused = settled.Reused;
+                        var faceStarted = composeClock.Elapsed.TotalMilliseconds;
+                        var outcome = delivery.Commit(new SurfaceCardDeliveryJob(
+                            card, entry, cardLight, material, request, slotGlass,
+                            face, primaryRendered, reason, pointerTouched, layered,
+                            lowerSnapshot is not null && !noLowerPixels,
+                            DisableSlotOnFailure: slotUsesBackdrop,
+                            AbsenceHint: absenceHint,
+                            SlotAlreadyDisabled: slotDisabledBeforeRender
+                                                  || slotOverrides.ContainsKey(entry.MaterialSlot)));
+                        buildFaceMs += composeClock.Elapsed.TotalMilliseconds - faceStarted;
 
-                        if (slotUsesBackdrop && !settled.Rendered)
+                        face = outcome.CardFace.Face;
+                        slotGlass = outcome.Spec ?? slotGlass;
+                        if (outcome.SlotDisabled)
                         {
-                            // 该槽就地禁用玻璃：规格降为回退形态并用它重产这一张卡。
-                            // 只有该卡重产也失败时才留空面（记账，不否决整帧）。
-                            slotGlass = DisableGlassSlot(
-                                entry.MaterialSlot, slotGlass, material, card.Key,
-                                string.IsNullOrEmpty(reason) ? "engine-no-face" : reason,
-                                slotOverrides, degradations);
                             slotUsesBackdrop = false;
                             glassSlotDisabled++;
-                            faceReused = false;
-                            faceKey = null;
-                            rendered = TryRenderFallbackFace(
-                                request, slotGlass, backend, out face, out reason);
-                            usedBackdrop = null;
                         }
+
+                        faces[card.Key] = outcome.CardFace;
+                        pixelInputs.Add(outcome.Inputs);
                     }
                     finally
                     {
                         // 后端同步消费完裁片才继续；快照本身由本卡外层 finally 统一释放。
                         MergeEngineDegradations(degradations);
                     }
-
-                    var faceStarted = composeClock.Elapsed.TotalMilliseconds;
-                    var cardFace = BuildCardFace(
-                        card, entry, cardLight, material, face, renderedKind, input.Viewport, pointerTouched,
-                        usedBackdrop, layered, slotGlass, out var cardInputs);
-                    // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存（内部再克隆一份）。
-                    // P0-3 结论：引擎未就绪时的「同键上一张好帧」复用已在 SettleCardFace 内先于 CPU 回退执行；
-                    // 本缓存按 FA3 只承载引擎面（CPU 回退面入缓存会让回退结果冒充引擎像素）。
-                    if (faceReused) cardFace = cardFace with { Owned = true };
-                    else if (renderedKind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey)
-                        _cardFaces.Store(storeKey, face);
-                    buildFaceMs += composeClock.Elapsed.TotalMilliseconds - faceStarted;
-                    faces[card.Key] = cardFace;
-                    pixelInputs.Add(cardInputs);
 
                     // 渲染后叠入（无面 ⇒ 该层留缺口，其余层照常）。
                     var putSucceeded = false;
@@ -1164,7 +1145,7 @@ public sealed class SurfaceFrameComposer
                                 SurfaceDegradationScope.Layer, subject: card.Key));
                             if (slotUsesBackdrop) layeredGlassHoles++;
                         }
-                        else if (CommitLayered(lowerLayers, cardFace, degradations))
+                        else if (CommitLayered(lowerLayers, faces[card.Key], degradations))
                         {
                             putSucceeded = true;
                             lowerKeys.Add(card.Key);
@@ -1229,9 +1210,12 @@ public sealed class SurfaceFrameComposer
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // 兜底已删除：单卡失败不再留空面继续，直接以可指认原因失败。
-                    throw new InvalidOperationException(
-                        $"surface-card-compose-failed: card={card.Key} slot={entry.MaterialSlot}", ex);
+                    // 兜底已删除：单卡失败不再留空面继续；转为帧级 Aborted（不在此抛出，
+                    // 否则已产出的卡面与页场无法在统一出口释放）。
+                    abortReason =
+                        $"surface-card-compose-failed: card={card.Key} slot={entry.MaterialSlot}: "
+                        + ex.GetType().Name + ": " + ex.Message;
+                    break;
                 }
                 finally
                 {
@@ -1242,59 +1226,19 @@ public sealed class SurfaceFrameComposer
 
             // 一次性批量产面：失败按卡归因；玻璃槽失败 ⇒ 该槽就地禁用（不整拍作废）。
             cardLoopMs = composeClock.Elapsed.TotalMilliseconds - loopStartedMs;
-            if (pendingBatch is { Count: > 0 })
+            if (abortReason is null && pendingBatch is { Count: > 0 })
             {
                 var batchStartedMs = composeClock.Elapsed.TotalMilliseconds;
                 cardsBatched = pendingBatch.Count;
                 composeStage = "batch";
-                FlushBatch(
-                    pendingBatch, backend, faces, degradations, input.Viewport, ct,
+                abortReason = FlushBatch(
+                    pendingBatch, backend, delivery, faces, input.Viewport, ct,
                     pixelInputs, composeClock, ref cardsPrimaryMs, ref cardsRendered,
-                    gather.Composition, slotOverrides, assembly, ref glassSlotDisabled);
+                    ref glassSlotDisabled);
                 composeStage = "card-loop";
                 batchMs = composeClock.Elapsed.TotalMilliseconds - batchStartedMs;
             }
 
-            // 分层开关的**滞回**（防逐帧开关抖动）：
-            // 「关分层后引擎恢复」不能用「零回退」证明——关着分层时引擎本来就零回退，而失败可能恰恰由分层载荷
-            // （裁片/只读视图）引起，于是「关→零回退→开→全回退→关」会逐帧交替，比一直关更糟（log/layer 条目闪烁）。
-            // 规则：关闭后至少冷却一段时间才试探一次（初始 2s，逐次翻倍，封顶 32s，与帧率无关）；
-            // 试探帧仍出现槽级失败 ⇒ 冷却翻倍，持续失败收敛为「基本常关」。
-            // **注意**：本拍已按逐槽回退产面，不再作废；这里只调分层开关的节奏。
-            if (glassSlotDisabled > 0 || layeredGlassHoles > 0)
-            {
-                // 只有「本帧确实建了累加器」才归因于分层；已关闭时再失败来自引擎本身，不重复触发/退避。
-                if (layered)
-                {
-                    _layeredDisabledByFallback = true;
-                    if (_layeredRetryInFlight)
-                    {
-                        _layeredCooldownMs = Math.Min(
-                            _layeredCooldownMs * 2, LayeredFallbackMaxCooldownMs);
-                    }
-
-                    // 冷却按墙钟计（与帧率无关）：到期时刻 = 现在 + 当前冷却时长。
-                    _layeredCooldownUntil = Environment.TickCount64 + _layeredCooldownMs;
-                    _layeredRetryInFlight = false;
-                    Interlocked.Increment(ref _layeredDisableTriggers);
-                }
-            }
-            else if (_layeredDisabledByFallback)
-            {
-                if (Environment.TickCount64 >= _layeredCooldownUntil)
-                {
-                    // 冷却期满 ⇒ 下一帧试探一帧（清标志，CreateComposite 重新放行）。
-                    _layeredDisabledByFallback = false;
-                    _layeredRetryInFlight = true;
-                    Interlocked.Increment(ref _layeredFallbackRetries);
-                }
-            }
-            else if (_layeredRetryInFlight)
-            {
-                // 试探帧没有作废 ⇒ 分层载荷可用：退避归零。
-                _layeredRetryInFlight = false;
-                _layeredCooldownMs = LayeredFallbackCooldownMs;
-            }
         }
         catch (OperationCanceledException)
         {
@@ -1307,10 +1251,18 @@ public sealed class SurfaceFrameComposer
             composite?.Dispose();
         }
 
+        // 单卡确定性失败：本拍无成品（唯一帧级出口）。不做「改规格重跑」——重跑只会重复同一装配错误。
+        if (abortReason is not null)
+        {
+            AbandonBeat(beatAccount, "card-loop", composeClock);
+            return SurfaceFrameComposeAttempt.Aborted(
+                abortReason, glassSlotDisabled, faces, pageField, degradations);
+        }
+
         // 光学场：一次 CommitFrame 产出本帧唯一快照（唯一交接点）。
         // Hub 的 Fail 路径（CommitRejected / MaterialOpticsMissing / ResolutionOverflow）
-        // 都是装配 Bug 或解析过载 —— 整帧废弃，走与声明组失败同一条重跑链路，
-        // 禁静默回退到旧管线。
+        // 是装配 Bug 或解析过载 —— **不否决整帧**：记账后回退声明侧并集发布体积表
+        // （与 OpticalCommitFailed 的既有语义一致；禁止静默降级为「无背板」而不记账）。
         // Hub 的 EmptyReason=NoCards/AllTransparent 是正常空帧，当前仍由 Hub 以 Ok=true 报告，
         // 不在本分支；PublishVolumeTableFromSnapshot 会早退。
         var opticalPort = SurfaceCompositionRoot.Ports.Optical;
@@ -1334,50 +1286,72 @@ public sealed class SurfaceFrameComposer
             else
             {
                 System.Threading.Interlocked.Increment(ref _opticalCommitFailFrames);
-            }
-
-            if (!commit.Ok)
-            {
                 degradations.Add(SurfaceDegradation.Create(
                     SurfaceReason.OpticalCommitFailed,
                     SurfaceDegradationStage.Compose,
                     SurfaceDegradationScope.Frame,
                     detail: "optical-commit-failed:"
                             + (commit.ErrorCode is { Length: > 0 } code ? code : commit.EmptyReason.ToString())));
-
-                // 整帧失败（Aborted，不写板、不发布体积表；不做「改规格重跑」）：
-                // Hub 的 Fail 全部来自输入校验或解析过载，都是装配 Bug，禁止静默回退。
-                AbandonBeat(beatAccount, "optical-commit-failed", composeClock);
-                return new ComposeAttemptResult(
-                    SurfaceFrameSnapshot.Empty, true, glassSlotDisabled,
-                    "optical-commit-failed:" + (commit.ErrorCode is { Length: > 0 } code2 ? code2 : commit.EmptyReason.ToString()),
-                    faces, pageField, degradations);
+                // 本帧继续：下方按 opticalCommitted=false 走声明侧并集发布（体积仍可求值，只是不是快照派生）。
             }
         }
 
         // 整窗体积并集 → 建表并发布（唯一发布点；表内 VolumeId = 全序下标）。
         // 板写入与表发布同源同拍：先写板（本帧事实），再发布表（求值侧读同一帧）。
         WriteFieldCards(fieldCards, degradations);
-        if (opticalCommitted)
+        // 发布失败隔离：体积表/快照访问抛异常不穿透合成尝试（帧仍成品），但必须记账（NoSilentOutlet）。
+        try
         {
-            // 体积表改由快照派生（快照是唯一运行期光学源；声明侧并集不再进像素路径）。
-            PublishVolumeTableFromSnapshot(opticalPort!.Snapshot(), volumeProtected, facts, input.Viewport, degradations);
+            if (opticalCommitted)
+            {
+                // 体积表改由快照派生（快照是唯一运行期光学源；声明侧并集不再进像素路径）。
+                PublishVolumeTableFromSnapshot(opticalPort!.Snapshot(), volumeProtected, facts, input.Viewport, degradations);
+            }
+            else
+            {
+                PublishVolumeTable(volumeUnion, volumeProtected, facts, input.Viewport, degradations);
+            }
         }
-        else
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            PublishVolumeTable(volumeUnion, volumeProtected, facts, input.Viewport, degradations);
+            degradations.Add(SurfaceDegradation.Create(
+                SurfaceReason.PortCallException,
+                SurfaceDegradationStage.Compose,
+                SurfaceDegradationScope.Frame,
+                detail: "volume-publish:" + ex.GetType().Name));
         }
 
         // 本拍「谁产的像素」的唯一事实：分母 = 真正产面的卡（继承卡不产面）。
         // 引擎面 = 分母 − CPU 回退 − 未请求引擎 − 无面；整帧实心拍的卡全部计入「未请求引擎」。
-        var missingFaces = 0;
         var producedFaces = 0;
+        // 缺面环节分布与「缺面集合签名」：逐卡事实的唯一聚合点（与 faces 同一次遍历，不另扫一遍）。
+        var absenceCounts = SurfaceFaceAbsenceCounts.Empty;
+        ulong absenceSignature = 0UL;
         foreach (var face in faces.Values)
         {
-            if (face.Inherited) continue;
-            if (face.Face is null) missingFaces++;
+            if (face.Inherited)
+            {
+                // 继承卡不产面：显式计入分母说明，而不是在循环里默默 continue。
+                absenceCounts = absenceCounts.AddInheritedExcluded();
+                continue;
+            }
+
+            if (face.Face is null)
+            {
+                // 上游环节缺失（不变量破损）⇒ 按原因显式补分类：五类之和恒等于缺面卡数，不允许静默漏算。
+                var stage = face.Absence == SurfaceFaceAbsenceStage.Delivered
+                    ? SurfaceFaceAbsence.Classify(face.AbsenceReason)
+                    : face.Absence;
+                absenceCounts = absenceCounts.Add(stage);
+                if (face.AbsenceSlotDisabled) absenceCounts = absenceCounts.AddSlotDisabledCause();
+                absenceSignature ^= SurfaceFaceAbsence.SignatureOf(face.Key, stage);
+            }
             else producedFaces++;
         }
+
+        // 缺面总数唯一口径 = 五类之和：不再独立计数，结构上不可能与逐卡归因不等。
+        var missingFaces = absenceCounts.Total;
+        if (missingFaces > 0 && absenceSignature == 0UL) absenceSignature = 1UL;
 
         // R3 完整度（L2 §5.2）：无任何像素 ⇒ Absent（无图）；有卡缺面 ⇒ Degraded；其余 ⇒ Full。
         // 只按「本拍该产的面是否全部产出」单点判定；跳拍/阻断的「没有新像素」另由 Disposition 表达。
@@ -1386,13 +1360,18 @@ public sealed class SurfaceFrameComposer
             : missingFaces > 0
                 ? SurfaceFrameCompleteness.Degraded
                 : SurfaceFrameCompleteness.Full;
+        // 缺面重产预算由 SurfaceFrameRecoveryState 在帧末统一推进（见 ObserveFrame）。
 
         // CPU 主后端 = 本帧没有请求引擎：如实记入「未问」列，不从 engineFaces 里漏算。
         if (backend.Kind == SurfaceBackendKind.Cpu) shortCircuitedCards = renderableCards;
         var engineFaces = Math.Max(0, renderableCards - shortCircuitedCards - missingFaces);
         // CpuFallbackFaces 结构上恒 0（回退路径已删除）；字段保留以维持快照 schema。
         var faceSources = new SurfaceFaceSourceFacts(
-            engineFaces, 0, shortCircuitedCards, missingFaces);
+            engineFaces, 0, shortCircuitedCards, missingFaces)
+        {
+            Absence = absenceCounts,
+            MissingSignature = (long)absenceSignature,
+        };
 
         var generation = Interlocked.Increment(ref _generation);
         var fingerprintStarted = composeClock.Elapsed.TotalMilliseconds;
@@ -1429,6 +1408,8 @@ public sealed class SurfaceFrameComposer
                 degradations.Where(item => !planRecordSet.Contains(item))),
             // 本拍像素来源（引擎 / CPU 回退 / 短路 / 无面）：尺寸槽限流导致的「双源交替」只能从这里判定。
             FaceSources = faceSources,
+            // 验收落盘的逐卡语义事实：与 glassSlots 同源（同一份计划 × 槽覆盖），不改变像素口径。
+            AcceptanceSlots = BuildAcceptanceSlots(plan, ordered, gather, slotOverrides, backend.Kind, faces, acceptedBackdrops),
             // 页场身份（脏区判据）：页场位图每帧重建，引用不可比，版本可比。
             BackdropVersion = input.Backdrop?.Version ?? -1L,
             // R3 三面之二/之三（代次是主构造参数）：本拍刚产出的图 = 齐全度实判 + 当期（代次即最新）。
@@ -1438,7 +1419,7 @@ public sealed class SurfaceFrameComposer
 
         // 唯一读面：本帧的板版本/签名/卡样本发布给三投影器（不产像素，只发布事实）。
         // 投影器读同一份 SurfaceFieldFrame；缺帧时显式回退，不各自重算。
-        PublishSurfaceFieldFrame(input.WindowId, generation, fieldCards, faces);
+        PublishSurfaceFieldFrame(input.WindowId, generation, fieldCards, faces, degradations);
 
         // 帧末一条 summary：逐卡行退出热路径后，本帧的逐卡行落盘/折叠效果全部由这一条承载。
         // `emitted` = 本帧实际落盘的逐卡行（仅异常卡），`folded` = 被折叠进本行的卡数。
@@ -1480,6 +1461,13 @@ public sealed class SurfaceFrameComposer
         // 任一变化必打；其余按 1s 兜底。B2/B3/B4 依赖 glass/quality/blur，三者始终在同一行里，抽样不影响判定。
         // 帧级清单取一次结构体：kinds 与 subjects 必须从**同一个实例**投影，不得各算一遍。
         var frameDegradations = snapshot.FrameDegradations;
+        var needsGlassRecovery =
+            frameDegradations.ContainsKind(SurfaceReason.PageFieldUnavailable)
+            || frameDegradations.ContainsKind(SurfaceReason.GlassUnsupported);
+        // 恢复状态唯一推进点：槽禁用 / 缺面 / 分层失败 / 恢复信号同一帧同一处写入。
+        _recovery.ObserveFrame(new SurfaceFrameRecoveryObservation(
+            layered, glassSlotDisabled, layeredGlassHoles, missingFaces, needsGlassRecovery,
+            faceSources.MissingSignature, Environment.TickCount64));
         // E1：`glass` 只回答「选层规格」，本字段回答「本帧实际兑现」。同帧有卡回退 CPU 时，
         // 两者必须能并存而不自相矛盾（T2 + cpu + optics=blur 才是像素真相）。
         var glassRealized = DescribeRealizedGlass(
@@ -1491,11 +1479,17 @@ public sealed class SurfaceFrameComposer
             frameGlassTier, frameGlassRealizedSpec ?? gather.Facts?.Glass.Spec,
             backend.Kind, renderableCards, missingFaces);
         Volatile.Write(ref _lastGlassFidelity, glassFidelity);
+        Volatile.Write(ref _lastMissingFaces, missingFaces);
+        Volatile.Write(ref _lastFaceAbsence, faceSources.Absence.Render());
+        // 逐槽结论（「走了哪条通道、开了哪几项光学」）：读本拍**实际**生效的逐槽规格
+        // （声明计划 × 运行期槽覆盖），不是窗口代表规格。空/无产面槽 ⇒ "-"。
+        var glassSlots = DescribeGlassSlots(plan, ordered, gather, slotOverrides, backend.Kind);
         var composedSignature = (Quality: snapshot.QualityProfile,
                                  // 与打印字段**同源**：抽样键若仍按窗口档，逐卡降档的帧会被折叠掉，读者永远看不到那一行。
                                  Glass: frameGlassTier.ToString(),
                                  GlassRealized: glassRealized,
                                  GlassReason: frameGlassReason,
+                                 GlassSlots: glassSlots,
                                  Blur: gather.Facts?.Glass.Spec.SupportsBlur ?? false,
                                  EngineReady: snapshot.EngineReady,
                                  Backend: backend.Kind.ToString().ToLowerInvariant(),
@@ -1506,9 +1500,9 @@ public sealed class SurfaceFrameComposer
                                  // 引擎就绪逐帧在 1↔2 间抖动，进签名会让 10 s 心跳永不生效（实测 14 行 / 127 s）。
                                  // 种类明细仍由落盘行的 degradationKinds 承载，形状稳定不丢那条证据。
                                  HasDegradations: frameDegradations.Count > 0);
-        // 形状签名 = 可见化**结构**（档 / 玻璃 / 原因 / 后端 / 环境 / 是否有降级），
+        // 形状签名 = 可见化**结构**（档 / 玻璃 / 原因 / 逐槽通道与光学 / 后端 / 环境 / 是否有降级），
         // 不含任何随卡集合或就绪状态抖动的计数（总条数、种类数）：把计数放进签名等于每帧一行。
-        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassRealized}|{composedSignature.GlassReason}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{(composedSignature.HasDegradations ? "1" : "0")}");
+        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassRealized}|{composedSignature.GlassReason}|{composedSignature.GlassSlots}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{(composedSignature.HasDegradations ? "1" : "0")}");
         // 结论比较全部在闸内（SurfaceLogEmission.ConclusionBudgets）：同一结论复述不落行，也无心跳。
         if (SurfaceLogEmission.ShouldEmitOnConclusion(
                 SurfaceLogEmission.FrameComposedKey,
@@ -1557,11 +1551,39 @@ public sealed class SurfaceFrameComposer
                 glassRealized,
                 // 兑现等级（exact / emulated / opaque / none / unknown）：本帧是否真的产出了玻璃像素。
                 glassFidelity,
+                // 逐槽结论：`<slot>:<T档>/<通道>/backdrop=<on|off>/optics=<blur+refract+dispersion|none|unknown>`；
+                // 通道取本帧实际后端，光学项取该槽**实际生效**规格的兑现表（已含运行期槽禁用）。
+                glassSlots,
                 // 能力轴，**与 `glass` 不同源**：窗口声明是否支持模糊（不随逐卡钳制改变，B3 判据读的是「窗口本可模糊吗」）。
                 // 因此 `glass=Unsupported, blur=true` 是合法且必须可读的组合：像素没走玻璃，但窗口本可模糊。
                 blur = gather.Facts?.Glass.Spec.SupportsBlur ?? false,
+                // 缺面归因（逐卡事实的聚合）：五类之和 == 缺面卡数；逐卡明细由 surface.face.absence 承载。
+                faceAbsence = faceSources.Absence.Render(),
+                // 缺面集合签名：恢复预算据此判定「集合是否变化」（有变化 = 有新的结算信息）。
+                missingFaceSignature = faceSources.MissingSignature,
                 // 采样折叠的帧数由 generation 的跳变体现（generation 单调）；不新增字段以免破坏既有 template→行匹配。
             });
+
+            // 逐卡缺面归因行：与 composed 行同一次放行（不按帧刷屏），每张缺面卡一行、字段可直接过滤。
+            foreach (var face in faces.Values)
+            {
+                if (face.Inherited || face.Face is not null) continue;
+                _log.Write("surface.face.absence", new
+                {
+                    window = snapshot.WindowId,
+                    generation,
+                    card = face.Key,
+                    slot = face.AbsenceSlot,
+                    stage = SurfaceFaceAbsence.StageCode(face.Absence),
+                    reason = face.AbsenceReason,
+                    // 正交事实：槽被禁用时上游 stage/reason 仍保留，本字段只回答「是否处于禁用槽」。
+                    slotDisabled = face.AbsenceSlotDisabled,
+                    backend = backend.Kind.ToString().ToLowerInvariant(),
+                    material = face.MaterialId,
+                    role = face.Role,
+                    frameLayered = layered,
+                });
+            }
         }
         else
         {
@@ -1611,26 +1633,23 @@ public sealed class SurfaceFrameComposer
             });
         }
 
-        // 前置闸状态只在开关开启时维护（默认关 ⇒ 零额外成本）；键构造失败 ⇒ 置空，下一拍照旧算。
+        // 前置闸状态每拍维护；键构造失败 ⇒ 置空，下一拍照旧算。
         // 页场开启时同样维护：页场光态已剥离指针成员（页场不落指针光斑），指针移动不再使页场失效，
         // 因此「介质 + 卡片集合」等价就是真的像素等价 —— 不再需要「页场一开就一律合成」。
-        if (ComposeSkipEnabled)
-        {
-            _lastComposeFingerprint = snapshot.Fingerprint;
-            // 判据的比较基准必须取**本帧实际使用**的指针样本（合成入口对齐后的），不是聚拢样本。
-            _lastComposedPointer = gather.Pointer;
-            // 身份 = 命中集 + 交互相位：合成模式下 hover/down 没有平台像素，相位变化必须也能产新帧。
-            _lastComposedHitToken = PointerIdentityToken(input, gather);
-            _lastFaceSources = faceSources;
-            // 退化帧不得被「等价」复用：页场该有却没有（引擎被配额挡/失败）、或有卡面留空
-            // ⇒ 置空键，下一拍必然重试（否则缺失会一直停在屏上，直到别的输入变化）。
-            var degradedFrame = (SurfaceAmbientScene.Enabled && pageField is null)
-                                || (renderableCards > 0 && missingFaces > 0);
-            _lastComposeGateKey = degradedFrame ? null : TryBuildGateKeys(input, gather);
-        }
+        _lastComposeFingerprint = snapshot.Fingerprint;
+        // 判据的比较基准必须取**本帧实际使用**的指针样本（合成入口对齐后的），不是聚拢样本。
+        _lastComposedPointer = gather.Pointer;
+        // 身份 = 命中集 + 交互相位：合成模式下 hover/down 没有平台像素，相位变化必须也能产新帧。
+        _lastComposedHitToken = PointerIdentityToken(input, gather);
+        _lastFaceSources = faceSources;
+        // 退化帧不得被「等价」复用：页场该有却没有（引擎被配额挡/失败）、或有卡面留空
+        // ⇒ 置空键，下一拍必然重试（否则缺失会一直停在屏上，直到别的输入变化）。
+        var degradedFrame = (SurfaceAmbientScene.Enabled && pageField is null)
+                            || (renderableCards > 0 && missingFaces > 0);
+        _lastComposeGateKey = degradedFrame ? null : TryBuildGateKeys(input, gather);
 
-        return new ComposeAttemptResult(
-            snapshot, false, glassSlotDisabled, string.Empty, faces, pageField, degradations);
+        return SurfaceFrameComposeAttempt.Completed(
+            snapshot, glassSlotDisabled, faces, pageField, degradations);
     }
 
     /// <summary>兼容入口（无聚拢事实；显式降级为 CPU 路径）。</summary>
@@ -1654,11 +1673,13 @@ public sealed class SurfaceFrameComposer
         SurfaceFrameInput input, SurfaceGatherFrame gather, out SurfaceFrameSnapshot snapshot)
     {
         snapshot = SurfaceFrameSnapshot.Empty;
-        if (!ComposeSkipEnabled) return false;
 
         // 上一拍有玻璃槽被逐槽禁用：输入虽然没变，「能否兑现玻璃」可能已经变了
         //（引擎恢复/分层冷却到期），跳过会把禁用形态永久留在屏上。
-        if (_lastGlassSlotDisabled) return false;
+        // 上一拍已真正兑现玻璃（exact/approx/blur）：不再为「槽禁用」强制重采，避免把 exact 刷成 none。
+        // 但「已兑现玻璃」不等于「卡面覆盖齐全」：有缺面时一律不得跳过（缺面帧的输入等价 ≠ 像素等价），
+        // 由恢复状态统一裁决（唯一所有者）；凭空造出推进拍由 SurfaceFrameAdvanceProtocol 负责。
+        if (!_recovery.AdmitSkip(LastGlassFidelity)) return false;
 
         var previous = _lastComposeGateKey;
         var fingerprint = _lastComposeFingerprint;
@@ -1761,9 +1782,9 @@ public sealed class SurfaceFrameComposer
                               && engine.Status.IsReady;
 
             // 分层候选：本门在 layered 计算**之前**执行，键里必须携带「是否可能走分层」的开关。
-            // 否则 `_layeredDisabledByFallback` 单独翻转（其余字段不变）时键仍相等 ⇒ 跳过合成、
-            // 复用带 FrameLayered=true 的旧指纹，而本帧实际应为 false。
-            var layeredCandidate = !_layeredDisabledByFallback;
+            // 否则分层滞回单独翻转（其余字段不变）时键仍相等 ⇒ 跳过合成、复用带 FrameLayered=true 的旧指纹，
+            // 而本帧实际应为 false。
+            var layeredCandidate = _recovery.Layered.Admitted;
 
             var medium = new InputTokenWriter(512);
             medium.Text(input.WindowId);
@@ -1812,11 +1833,11 @@ public sealed class SurfaceFrameComposer
                 }
 
                 var cardLight = ResolveCardLight(gather.Light, input.Viewport, card);
-                var material = MaterialOf(gather, entry);
-                cards.Text(FaceFingerprint(
+                var material = SurfaceFrameCompositionPlan.MaterialOf(gather, entry);
+                cards.Text(SurfaceCardDelivery.FaceFingerprint(
                     card, entry, cardLight, material,
                     pointerTouched: false,
-                    FaceBoundsDipOf(card, material, input.Viewport), input.Backdrop, false,
+                    SurfaceCardDelivery.FaceBoundsDipOf(card, material, input.Viewport), input.Backdrop, false,
                     facts.Glass.Spec, "pending").Token());
             }
 
@@ -1831,173 +1852,6 @@ public sealed class SurfaceFrameComposer
 
     private static string Fmt(double value) => value.ToString("F3", CultureInfo.InvariantCulture);
 
-    /// <summary>
-    /// 本帧逐槽声明计划（**一帧一份**）：每个槽按自己的声明取规格；不存在帧级 All/None。
-    /// <para>全玻璃 / 混合 / 全实心都是这份表的自然结果；<see cref="FrameSpec"/> 只用于诊断与无槽上下文。</para>
-    /// </summary>
-    private sealed class FrameGlassPlan
-    {
-        private readonly IReadOnlyDictionary<string, SurfaceGlassSpec> _specs;
-
-        public FrameGlassPlan(
-            UiFrameSpecPlan slots,
-            IReadOnlyDictionary<string, SurfaceGlassSpec> specs,
-            SurfaceGlassSpec frameSpec,
-            SurfaceGlassSpec? layeredSpec,
-            ISurfaceRenderBackend backend,
-            string reason)
-        {
-            Slots = slots;
-            _specs = specs;
-            FrameSpec = frameSpec;
-            LayeredSpec = layeredSpec;
-            Backend = backend;
-            Reason = reason;
-        }
-
-        /// <summary>逐槽声明结论（唯一解析产物的原样保留）。</summary>
-        public UiFrameSpecPlan Slots { get; }
-
-        /// <summary>诊断/无槽上下文用的代表规格（逐槽中最严的一档）。</summary>
-        public SurfaceGlassSpec FrameSpec { get; }
-
-        /// <summary>有声明组时需要建累加器的窗口规格；无声明组 ⇒ null（不建分层）。</summary>
-        public SurfaceGlassSpec? LayeredSpec { get; }
-
-        /// <summary>本帧像素后端（帧入口定稿）。</summary>
-        public ISurfaceRenderBackend Backend { get; }
-
-        /// <summary>帧级原因（单一规格的原因，或 <c>mixed:g=…,f=…</c>）。</summary>
-        public string Reason { get; }
-
-        /// <summary>按槽取本帧规格（未登记 ⇒ 帧代表规格，不另造第二份）。</summary>
-        /// <param name="slot">材质槽。</param>
-        public SurfaceGlassSpec SpecFor(string slot)
-            => _specs.TryGetValue(slot, out var spec) ? spec : FrameSpec;
-    }
-
-    /// <summary>
-    /// 一次合成尝试的结果。
-    /// <para><see cref="GlassSlotDisabled"/> = 本拍被逐槽禁用的玻璃卡数（该槽就地降为
-    /// <see cref="SurfaceGlassSpec.WithoutBackdrop"/> 形态并记账；**不**作废已产出的像素）。</para>
-    /// <para><see cref="Aborted"/> = 非玻璃的帧级失败（如光学提交装配 Bug）；该结果不是成品，
-    /// 由外层显式失败，不再「改规格重跑」。</para>
-    /// </summary>
-    private readonly record struct ComposeAttemptResult(
-        SurfaceFrameSnapshot Snapshot,
-        bool Aborted,
-        int GlassSlotDisabled,
-        string Reason,
-        IReadOnlyDictionary<string, SurfaceCardFace> Faces,
-        Bitmap? PageField,
-        List<SurfaceDegradation> Degradations)
-    {
-        /// <summary>丢弃未成品的自有像素（CPU 面 + 页场）。引擎面是借用的，不释放。</summary>
-        public void DisposeUncommitted()
-        {
-            foreach (var face in Faces.Values) face.Release();
-            PageField?.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// 逐槽规格解析（**生产调用点 = 1**）：产面槽集合 × 表行 × 帧事实 → 每槽规格。
-    /// <para>本方法不做「玻璃/实心」帧判定：<see cref="TransparencyGate.ResolveFrameSpecs"/> 只回答
-    /// 「该槽要不要背板」，<see cref="SurfaceSlotSpecResolver"/> 只把不要背板的槽映射到其材质声明形态。</para>
-    /// <para>逐卡失败后的「该槽禁用玻璃」不在这里预判：规格表只表达**声明**，
-    /// 运行期禁用由卡循环的槽级覆盖（<see cref="SurfaceGlassSpec.WithoutBackdrop"/>）承载。</para>
-    /// </summary>
-    private FrameGlassPlan PlanFrameSpecs(
-        SurfaceGatherFrame gather, IReadOnlyList<SurfaceCardGeometry> ordered,
-        ISurfaceRenderBackend picked)
-    {
-        var slots = PaintedSlotsOf(gather, ordered);
-        var compute = picked.Kind == SurfaceBackendKind.Engine
-            ? UiGlassCompute.Engine
-            : UiGlassCompute.Cpu;
-        // 本帧事实缺失不再默认成 Opaque：那会把「没采集到事实」伪装成「声明为不透明」。
-        if (gather.Facts is not { } frameFacts)
-        {
-            throw new InvalidOperationException(
-                "surface-frame-facts-missing: 逐槽规格必须有本帧事实（禁以 SurfaceGlassSpec.Opaque 兜底）");
-        }
-
-        var window = frameFacts.Glass.Spec;
-        var declarations = TransparencyGate.ResolveFrameSpecs(
-            slots, gather.Plan.Transparency.Rows, new UiFrameTransparencyFacts(compute), window.EmitsBackdrop);
-
-        var specs = new Dictionary<string, SurfaceGlassSpec>(slots.Count, StringComparer.Ordinal);
-        SurfaceGlassSpec? frameSpec = null;
-        var backdropSlots = 0;
-        var fallbackSlots = 0;
-        // 显式降级清单（P0-3）：槽名必须随原因链落盘，只给 `f=N` 无法定位是哪些槽被降成回退形态。
-        var fallbackSlotNames = new List<string>();
-        foreach (var slot in slots)
-        {
-            var decl = declarations.SpecFor(slot);
-            var spec = SurfaceSlotSpecResolver.Resolve(window, decl, MaterialOfSlot(gather, ordered, slot));
-            specs[slot] = spec;
-            if (spec.EmitsBackdrop) backdropSlots++;
-            else
-            {
-                fallbackSlots++;
-                fallbackSlotNames.Add(slot);
-            }
-
-            if (frameSpec is null || spec.Tier < frameSpec.Tier) frameSpec = spec;
-        }
-
-        var realized = frameSpec ?? window;
-        // 只有「声明组非空」才建累加器。
-        var layeredSpec = backdropSlots > 0 ? window : null;
-        var reason = backdropSlots == 0
-            ? (string.IsNullOrEmpty(realized.Reason)
-                ? TransparencyGate.ReasonFrameGlassUnsupported
-                : realized.Reason)
-            : fallbackSlots == 0
-                ? realized.Reason
-                : "mixed:g=" + backdropSlots.ToString(CultureInfo.InvariantCulture)
-                  + ",f=" + fallbackSlots.ToString(CultureInfo.InvariantCulture);
-        if (fallbackSlotNames.Count > 0)
-        {
-            reason = reason + "|slots=" + string.Join(",", fallbackSlotNames);
-        }
-
-        return new FrameGlassPlan(declarations, specs, realized, layeredSpec, picked, reason);
-    }
-
-    /// <summary>某个产面槽的已解析材质（取该槽第一张产面卡；找不到 ⇒ null）。</summary>
-    private static ResolvedMaterial? MaterialOfSlot(
-        SurfaceGatherFrame gather, IReadOnlyList<SurfaceCardGeometry> ordered, string slot)
-    {
-        foreach (var card in ordered)
-        {
-            var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
-            if (entry.Inherits) continue;
-            if (!string.Equals(entry.MaterialSlot, slot, StringComparison.Ordinal)) continue;
-            return MaterialOf(gather, entry);
-        }
-
-        return null;
-    }
-
-    /// <summary>本帧产面槽（去重，保持层序）：不产面角色（host/nested/leaf/stream）不参与玻璃判定。</summary>
-    private static List<string> PaintedSlotsOf(
-        SurfaceGatherFrame gather, IReadOnlyList<SurfaceCardGeometry> ordered)
-    {
-        var slots = new List<string>(ordered.Count);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var card in ordered)
-        {
-            var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
-            if (entry.Inherits) continue;
-            if (!seen.Add(entry.MaterialSlot)) continue;
-            slots.Add(entry.MaterialSlot);
-        }
-
-        return slots;
-    }
-
     /// <summary>批量通道的挂起卡（渲染上下文；仅无分层帧使用，裁片恒为 null）。</summary>
     private readonly record struct PendingCard(
         SurfaceCardGeometry Card,
@@ -2006,38 +1860,6 @@ public sealed class SurfaceFrameComposer
         ResolvedMaterial? Material,
         SurfaceBackendRequest Request,
         bool PointerTouched);
-
-    /// <summary>产单卡面（单卡与批量共用同一构造，避免指纹/所有权口径漂移）。</summary>
-    /// <param name="backdrop">本卡**实际**采样的 backdrop（分层裁片或窗口背景；不是期望值/上一次的值）。</param>
-    /// <param name="layered">本帧是否真的分层（累加器建成）。</param>
-    /// <param name="inputs">本卡的像素输入（整帧指纹的逐卡来源，与面指纹同一实例）。</param>
-    private static SurfaceCardFace BuildCardFace(
-        SurfaceCardGeometry card, SurfaceDecorEntry entry, SurfaceLightState? cardLight,
-        ResolvedMaterial? material, Bitmap? face, SurfaceBackendKind renderedKind,
-        SurfaceViewport viewport, bool pointerTouched, SurfaceTextureFrame? backdrop, bool layered,
-        SurfaceGlassSpec? glass, out SurfacePixelInputs inputs)
-    {
-        var faceBoundsDip = FaceBoundsDipOf(card, material, viewport);
-        inputs = FaceFingerprint(
-            card, entry, cardLight, material, pointerTouched, faceBoundsDip, backdrop, layered,
-            glass, renderedKind.ToString());
-        return new(
-            card.Key,
-            card.BoundsDip,
-            material?.MaterialId ?? entry.MaterialSlot,
-            material is null ? entry.MaterialSlot : SurfacePaintSession.FingerprintOf(material),
-            entry.Role,
-            entry.Depth,
-            face,
-            Owned: face is not null && renderedKind == SurfaceBackendKind.Cpu,
-            Inherited: false,
-            Fingerprint: inputs.Token())
-        {
-            FaceBoundsDip = faceBoundsDip,
-            // 玻璃事实的唯一写入点：该槽规格 `EmitsBackdrop`（档位 ∧ 兑现，全库同一判据）⇒ 参与玻璃重合成。
-            Glass = glass is { EmitsBackdrop: true },
-        };
-    }
 
     /// <summary>
     /// 该卡外观是否含指针成员（**唯一判定点**：可见性守卫 + <see cref="SurfaceComposeNecessityCriterion.TouchesFace"/>）。
@@ -2053,7 +1875,7 @@ public sealed class SurfaceFrameComposer
 
         if (gather.Light is not { } lightState) return false;
         var emitters = lightState.Emitters;
-        var face = FaceBoundsDipOf(card, material, viewport);
+        var face = SurfaceCardDelivery.FaceBoundsDipOf(card, material, viewport);
         for (var i = 0; i < emitters.Count; i++)
         {
             var emitter = emitters[i];
@@ -2079,7 +1901,7 @@ public sealed class SurfaceFrameComposer
             var card = cards[i];
             var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
             if (entry.Inherits) continue; // 继承卡不产面，指针不改它的像素
-            var material = MaterialOf(gather, entry);
+            var material = SurfaceFrameCompositionPlan.MaterialOf(gather, entry);
             if (!PointerTouchesCard(card, material, gather, input.Viewport)) continue;
             hit ??= new StringBuilder();
             if (hit.Length > 0) hit.Append(',');
@@ -2113,69 +1935,16 @@ public sealed class SurfaceFrameComposer
     }
 
     /// <summary>
-    /// 卡面缓存键（R1 四元组）：卡键 + 期望面尺寸 + 光签名 + 合成模式令牌。
-    /// <para>光签名必须与面指纹同一枚令牌：指针命中的卡用动态令牌（<c>CacheToken</c>），
-    /// 否则动态光下的卡会被静态令牌误命中，粘上一张旧光斑的面。</para>
-    /// <para>任一项取不到 ⇒ null（本拍不复用），禁补齐默认值。</para>
-    /// </summary>
-    private static SurfaceCardFaceCache.Key? CardFaceKeyOf(
-        string cardKey, SurfaceCardGeometry card, ResolvedMaterial? material, SurfaceLightState? cardLight,
-        bool pointerTouched, SurfaceViewport viewport, SurfaceCompositionCapability composition,
-        SurfaceTextureFrame? backdrop, string glassToken)
-    {
-        var lightToken = pointerTouched ? cardLight?.CacheToken : cardLight?.StaticCacheToken;
-        if (string.IsNullOrWhiteSpace(lightToken)) return null;
-        var geometry = SurfaceFaceGeometry.ForCard(card.BoundsDip, viewport, material);
-        // 合成模式 + 背景代次 + 玻璃令牌 + 材质指纹：
-        // 玻璃↔实心换源、或材质更换而 pad/光/玻璃参数不变时，旧面必须失效，否则粘旧像素。
-        // 材质指纹与 SurfacePixelInputs.Card 的 MaterialToken 同源（SurfacePaintSession.FingerprintOf）。
-        var materialToken = material is null ? "no-material" : SurfacePaintSession.FingerprintOf(material);
-        var compositionToken = composition.Mode.ToString()
-                               + "/bd" + (backdrop?.Version ?? -1L).ToString(CultureInfo.InvariantCulture)
-                               + "/glass=" + glassToken
-                               + "/mat=" + materialToken;
-        // 背板按卡屏幕原点裁片：位移必须换面，否则复用到「旧位置背景 + 旧阴影」的面（P-C1/P-C2）。
-        var scale = viewport.Scale > 0f ? viewport.Scale : 1f;
-        return SurfaceCardFaceCache.KeyOf(
-            cardKey,
-            geometry.FacePx.Width,
-            geometry.FacePx.Height,
-            (int)Math.Round(geometry.OriginXDip * scale),
-            (int)Math.Round(geometry.OriginYDip * scale),
-            lightToken,
-            compositionToken);
-    }
-
-    /// <summary>面矩形（DIP）：卡矩形外扩材质 pad（与 <see cref="SurfaceFaceGeometry.ComputePadPx"/> 同一正算）。</summary>
-    private static RectangleF FaceBoundsDipOf(
-        SurfaceCardGeometry card, ResolvedMaterial? material, SurfaceViewport viewport)
-    {
-        var scale = viewport.Scale;
-        if (scale <= 0f) return card.BoundsDip;
-        var padDip = SurfaceFaceGeometry.ComputePadPx(material, scale) / scale;
-        if (padDip <= 0f) return card.BoundsDip;
-
-        var bounds = card.BoundsDip;
-        return new RectangleF(
-            bounds.X - padDip, bounds.Y - padDip, bounds.Width + padDip * 2, bounds.Height + padDip * 2);
-    }
-
-    /// <summary>
     /// 批量产面：一次跨边界调用 + 逐卡归因。
     /// <para>前置条件：调用方已确认本帧无分层累加器（卡间无像素依赖），因此不需要裁片、叠入与层日志。</para>
     /// <para>批量通道**自身**逐卡检查取消：跨边界调用不可拆分，但批内每卡的归因/建面都可取消。</para>
     /// <para>耗时与单卡分支同口径累加进本帧的 <c>cardsPrimaryMs</c> / <c>cardsRendered</c>（同一 <c>composeClock</c>）。</para>
     /// </summary>
-    private void FlushBatch(
-        List<PendingCard> pending, ISurfaceRenderBackend backend,
-        Dictionary<string, SurfaceCardFace> faces, List<SurfaceDegradation> degradations,
-        SurfaceViewport viewport, CancellationToken ct,
+    private string? FlushBatch(
+        List<PendingCard> pending, ISurfaceRenderBackend backend, SurfaceCardDelivery delivery,
+        Dictionary<string, SurfaceCardFace> faces, SurfaceViewport viewport, CancellationToken ct,
         List<SurfacePixelInputs> pixelInputs, Stopwatch composeClock,
-        ref double cardsPrimaryMs, ref int cardsRendered,
-        SurfaceCompositionCapability composition,
-        Dictionary<string, SurfaceGlassSpec> slotOverrides,
-        SurfaceFrameAssembly assembly,
-        ref int glassSlotDisabled)
+        ref double cardsPrimaryMs, ref int cardsRendered, ref int glassSlotDisabled)
     {
         var count = pending.Count;
         // 帧级单后端（B3）：批量通道不按「上一批未就绪」缩减提交面，整批一次提交；
@@ -2187,14 +1956,15 @@ public sealed class SurfaceFrameComposer
 
         var bitmaps = new Bitmap?[submitCount];
         var reasons = new string[submitCount];
+        var absences = new SurfaceFaceAbsenceStage[submitCount];
         var engineStarted = composeClock.Elapsed.TotalMilliseconds;
         try
         {
-            backend.TryRenderMany(requests, bitmaps, reasons);
+            backend.TryRenderMany(requests, bitmaps, reasons, absences);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // 批量入口本身失败 ⇒ 全批按未产出处理，逐卡继续走 CPU 回退，不杀整帧。
+            // 批量入口本身失败 ⇒ 全批按未产出处理，逐卡继续走回退/记账，不杀整帧。
             for (var i = 0; i < submitCount; i++) reasons[i] = ex.GetType().Name;
         }
         finally
@@ -2205,7 +1975,7 @@ public sealed class SurfaceFrameComposer
             cardsRendered += submitCount;
         }
 
-        MergeEngineDegradations(degradations);
+        MergeEngineDegradations(delivery.Degradations);
 
         for (var i = 0; i < count; i++)
         {
@@ -2217,56 +1987,22 @@ public sealed class SurfaceFrameComposer
             var declared = item.Request.Facts?.Glass.Spec;
             var glass = declared is null
                 ? null
-                : SlotSpecOf(item.Entry.MaterialSlot, declared, slotOverrides);
-            var usesBackdrop = glass?.EmitsBackdrop ?? false;
-            var glassToken = SurfacePixelInputs.GlassTokenOf(glass);
-
+                : SlotSpecOf(item.Entry.MaterialSlot, declared, delivery.Overrides);
             try
             {
                 var face = bitmaps[i];
                 var reason = reasons[i] ?? string.Empty;
-                var rendered = face is not null;
-                var renderedKind = backend.Kind;
-                // R1：批量通道只在「无分层累加器」时启用 ⇒ 面不含前序卡裁片，可复用。
-                var faceKey = (SurfaceCardFaceCache.Key?)CardFaceKeyOf(
-                    item.Card.Key, item.Card, item.Material, item.CardLight, item.PointerTouched,
-                    viewport, composition, item.Request.Backdrop, glassToken);
-                // 归因骨架单源（与单卡共用）：瞬态计数、CPU 回退、光学缺项、空面记账都在 SettleCardFace 里。
-                var settled = SettleCardFace(
-                    item.Request, face, rendered, reason, renderedKind,
-                    degradations, glass, item.Card.Key, item.Entry.MaterialSlot,
-                    composition, reuseKey: faceKey);
-                face = settled.Face;
-                rendered = settled.Rendered;
-                renderedKind = settled.Kind;
-                var usedBackdrop = settled.UsedBackdrop;
-                var reused = settled.Reused;
-
-                if (usesBackdrop && glass is not null && !settled.Rendered)
-                {
-                    // 该槽就地禁用玻璃：用回退形态重产这一张卡，失败也不否决整帧。
-                    glass = DisableGlassSlot(
-                        item.Entry.MaterialSlot, glass, item.Material, item.Card.Key,
-                        string.IsNullOrEmpty(reason) ? "engine-no-face" : reason,
-                        slotOverrides, degradations);
-                    glassSlotDisabled++;
-                    faceKey = null;
-                    reused = false;
-                    rendered = TryRenderFallbackFace(
-                        item.Request, glass, backend, out face, out reason);
-                    usedBackdrop = null;
-                }
-
-                var batchFace = BuildCardFace(
-                    item.Card, item.Entry, item.CardLight, item.Material, face, renderedKind, viewport,
-                    item.PointerTouched, usedBackdrop, false,
-                    glass ?? declared, out var cardInputs);
-                // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存（与 FA3 同口径）。
-                if (reused) batchFace = batchFace with { Owned = true };
-                else if (settled.Kind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey)
-                    _cardFaces.Store(storeKey, face);
-                faces[item.Card.Key] = batchFace;
-                pixelInputs.Add(cardInputs);
+                // 与单卡共用同一交付语义（结算/槽禁用/回退/建面/缓存），只是主后端结果来自批量调用。
+                var outcome = delivery.Commit(new SurfaceCardDeliveryJob(
+                    item.Card, item.Entry, item.CardLight, item.Material, item.Request, glass,
+                    face, face is not null, reason, item.PointerTouched, Layered: false,
+                    CardLayered: false,
+                    DisableSlotOnFailure: glass?.EmitsBackdrop ?? false,
+                    AbsenceHint: absences[i],
+                    SlotAlreadyDisabled: delivery.Overrides.ContainsKey(item.Entry.MaterialSlot)));
+                if (outcome.SlotDisabled) glassSlotDisabled++;
+                faces[item.Card.Key] = outcome.CardFace;
+                pixelInputs.Add(outcome.Inputs);
             }
             catch (SurfaceTransientFaceMissingException)
             {
@@ -2275,14 +2011,15 @@ public sealed class SurfaceFrameComposer
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // 兜底已删除：批量通道单卡失败同样直接失败（禁留空面继续）。
-                throw new InvalidOperationException(
-                    $"surface-card-compose-failed: card={item.Card.Key} slot={item.Entry.MaterialSlot}", ex);
+                // 批量通道单卡失败 ⇒ 帧级 Aborted（唯一出口），由入口统一释放已产出的卡面。
+                return $"surface-card-compose-failed: card={item.Card.Key} slot={item.Entry.MaterialSlot}: "
+                       + ex.GetType().Name + ": " + ex.Message;
             }
         }
 
         Interlocked.Increment(ref _batchFrames);
         Interlocked.Add(ref _batchBatchCards, submitCount);
+        return null;
     }
 
     /// <summary>
@@ -2294,103 +2031,6 @@ public sealed class SurfaceFrameComposer
         var engine = EngineSurfaceBridge.TakeDegradations();
         if (engine.Count == 0) return;
         foreach (var item in engine) target.Add(item);
-    }
-
-    /// <summary>一次「主后端结果 → CPU 回退 → 归因记账」的结算（单卡与批量共用同一形态）。</summary>
-    /// <param name="Face">最终可用的卡面（失败 ⇒ null）。</param>
-    /// <param name="Rendered">最终是否有像素。</param>
-    /// <param name="Kind">最终出像素的后端。</param>
-    /// <param name="UsedBackdrop">最终实际参与绘制的背景（回退可能换成窗口级）。</param>
-    private readonly record struct CardSettlement(
-        Bitmap? Face, bool Rendered, SurfaceBackendKind Kind, SurfaceTextureFrame? UsedBackdrop, bool Reused);
-
-    /// <summary>
-    /// 单卡与批量共用的**唯一归因骨架**：瞬态计数 → 同键好帧复用 → 光学缺项 → 空面记账。
-    /// <para>兜底（逐卡改打 CPU）已删除：失败只如实返回/抛出，由外层按声明组处置（否则就是半玻璃半实心）。</para>
-    /// </summary>
-    /// <param name="request">主后端请求。</param>
-    /// <param name="face">主后端产出的卡面（失败 ⇒ null）。</param>
-    /// <param name="rendered">主后端是否成功。</param>
-    /// <param name="reason">主后端原因码。</param>
-    /// <param name="kind">主后端类型。</param>
-    /// <param name="degradations">本帧降级账。</param>
-    /// <param name="glassSpec">本卡玻璃规格（光学缺项判据）。</param>
-    /// <param name="cardKey">卡主体键。</param>
-    /// <param name="slot">本卡材质槽（P0-3：降级条目必须能按槽定位，不能只给卡键与总数）。</param>
-    /// <param name="composition">宿主合成能力（影子记录用）。</param>
-    /// <param name="reuseKey">同键好帧复用键（null ⇒ 不复用）。</param>
-    private CardSettlement SettleCardFace(
-        SurfaceBackendRequest request, Bitmap? face, bool rendered, string reason,
-        SurfaceBackendKind kind,
-        List<SurfaceDegradation> degradations, SurfaceGlassSpec? glassSpec, string cardKey, string slot,
-        SurfaceCompositionCapability composition, SurfaceCardFaceCache.Key? reuseKey)
-    {
-        // 「请求过引擎」是瞬态尝试计数的前提：CPU 后端根本没问引擎，它的原因码不是引擎返回值。
-        // 按段解析（不是整串等值）：桥的复合码是 `分类码|明细`，warming 在明细段里。
-        var transient = kind != SurfaceBackendKind.Cpu && (!rendered || face is null)
-                        && SurfaceFrameReasonLine.IsTransient(reason);
-        if (transient) Interlocked.Increment(ref _engineReadbackNotReadyBeats);
-
-        var usedBackdrop = request.Backdrop;
-        // 兜底已删除：引擎没给面时只允许复用同键好帧（幂等重试），不再改打 CPU 替身。
-        // 取消不是失败：保持上一帧（由调用方按取消处理），不进入本段。
-        if ((!rendered || face is null)
-            && kind != SurfaceBackendKind.Cpu
-            && !SurfaceFrameReasonLine.IsCanceled(reason))
-        {
-            // R1：同键好帧复用（同卡键 / 同尺寸 / 同光签名 / 同合成令牌 ⇒ 像素等价）。
-            if (reuseKey is { } key && _cardFaces.TryRent(key, out var cachedFace) && cachedFace is not null)
-            {
-                SurfaceFramePlanShadow.Record(request, composition, true, kind, "card-face-reuse");
-                return new CardSettlement(cachedFace, true, kind, usedBackdrop, true);
-            }
-        }
-
-        // CPU 算路的光学缺项入既有帧级账（唯一可见出口；不新增账本）。
-        RecordCpuOptics(degradations, rendered, kind, glassSpec, cardKey);
-
-        if (!rendered || face is null)
-        {
-            // 瞬态缺面（引擎回读未就绪 / 槽节流）：本卡这一拍没有新像素，但**不否决整帧**。
-            // 策略（唯一）：先复用同键好帧（见上，命中即返回）；到这里说明没有可复用的面 ⇒
-            // 该卡按「缺面」入降级账，由上层按既有「留空面/分层缺口」路径继续合成。
-            // 判据层级：单卡产面是 micro，"整帧能否交付" 是 macro；micro 不得越级否决 macro。
-            if (SurfaceFrameReasonLine.IsTransient(reason))
-            {
-                degradations.Add(SurfaceDegradation.Create(
-                    SurfaceReason.CardFaceMissing, SurfaceDegradationStage.Compose,
-                    SurfaceDegradationScope.Card, subject: cardKey));
-                return new CardSettlement(null, false, kind, usedBackdrop, false);
-            }
-
-            // 非瞬态缺面同样不否决整帧：该卡按「缺面」入降级账并继续（与瞬态同一出口）。
-            // 保留槽/卡/原因三项定位；必需槽（如玻璃背板组）的失败由调用方 slotUsesBackdrop 分支单独裁决。
-            degradations.Add(SurfaceDegradation.Create(
-                SurfaceReason.CardFaceMissing, SurfaceDegradationStage.Compose,
-                SurfaceDegradationScope.Card, subject: cardKey,
-                detail: $"slot={slot} backend={kind} reason={reason}"));
-            return new CardSettlement(null, false, kind, usedBackdrop, false);
-        }
-
-        // F0/F2 影子：逐卡冻结现状结论 + 真实帧计划（成功/失败同记；关闭开关时零行为变化）。
-        SurfaceFramePlanShadow.Record(request, composition, rendered, kind, reason);
-
-        return new CardSettlement(face, rendered, kind, usedBackdrop, false);
-    }
-
-    /// <summary>
-    /// CPU 算路缺项入**既有**帧级降级账：只在本卡真的由 CPU 出像素、且该算路缺项时记一条（detail = 含算路的完整名）。
-    /// <para>这是 <see cref="SurfaceGlassDeliveryView.Missing"/> 的唯一上层出口——不再写进无人读的 CPU 静态报告。</para>
-    /// </summary>
-    private static void RecordCpuOptics(
-        List<SurfaceDegradation> degradations, bool rendered, SurfaceBackendKind kind,
-        SurfaceGlassSpec? spec, string cardKey)
-    {
-        if (!rendered || kind != SurfaceBackendKind.Cpu) return;
-        if (spec?.DeliveryOf(SurfaceGlassCompute.Cpu) is not { Missing.Count: > 0 } view) return;
-        degradations.Add(SurfaceDegradation.Create(
-            SurfaceReason.CarrierVisualDivergence, SurfaceDegradationStage.Cpu,
-            SurfaceDegradationScope.Face, subject: cardKey, detail: view.Name));
     }
 
     /// <summary>
@@ -2419,6 +2059,161 @@ public sealed class SurfaceFrameComposer
             ? SurfaceGlassDeliveryView.OpticsUnknown
             : SurfaceGlassDeliveryView.OpticsTextOf(delivered);
         return SurfaceGlassDeliveryView.FormatName(tier, compute, optics);
+    }
+
+    /// <summary>
+    /// 逐槽结论（「走了哪条通道、开了哪几项光学」）：每个产面槽各一段，
+    /// <c>&lt;slot&gt;:&lt;T档&gt;/&lt;通道&gt;/backdrop=&lt;on|off&gt;/optics=&lt;…&gt;</c>，以 <c>;</c> 连接；无产面槽 ⇒ <c>-</c>。
+    /// <para>读本拍**实际**生效的逐槽规格（声明计划 × 运行期槽覆盖），光学项取该通道兑现表的 <c>Delivered</c>：
+    /// 因此「槽被就地禁用」会显示 <c>backdrop=off/optics=none</c>，而不是窗口代表规格的声明值。</para>
+    /// </summary>
+    /// <param name="plan">本帧逐槽声明计划（唯一解析产物）。</param>
+    /// <param name="ordered">本帧卡片（用于取产面槽集合）。</param>
+    /// <param name="gather">聚拢事实（槽名/角色来源）。</param>
+    /// <param name="overrides">本拍运行期槽覆盖（槽禁用后的回退形态）。</param>
+    /// <param name="backend">本帧实际后端（决定通道路径与兑现表）。</param>
+    private static string DescribeGlassSlots(
+        SurfaceFrameCompositionPlan plan, IReadOnlyList<SurfaceCardGeometry> ordered, SurfaceGatherFrame gather,
+        Dictionary<string, SurfaceGlassSpec> overrides, SurfaceBackendKind backend)
+    {
+        var slots = SurfaceFrameCompositionPlan.PaintedSlotsOf(gather, ordered);
+        if (slots.Count == 0) return "-";
+
+        var compute = backend == SurfaceBackendKind.Cpu ? SurfaceGlassCompute.Cpu : SurfaceGlassCompute.Engine;
+        var channel = backend == SurfaceBackendKind.Cpu
+            ? SurfaceGlassDeliveryView.ComputeCpu
+            : SurfaceGlassDeliveryView.ComputeEngine;
+
+        var builder = new StringBuilder();
+        foreach (var slot in slots)
+        {
+            if (builder.Length > 0) builder.Append(';');
+            var spec = SlotSpecFor(plan, slot, overrides);
+            builder.Append(slot).Append(':').Append(SurfaceGlassDeliveryView.TierToken(spec.Tier))
+                .Append('/').Append(channel);
+            if (!spec.EmitsBackdrop)
+            {
+                // F9：关闭原因必须随槽落盘，否则「为什么这槽没玻璃」只能靠外推（与 reason= 同源）。
+                builder.Append("/backdrop=off/optics=").Append(SurfaceGlassDeliveryView.OpticsNone)
+                    .Append("/reason=").Append(SanitizeSlotReason(spec.Reason));
+                continue;
+            }
+
+            var delivered = spec.DeliveryOf(compute)?.Delivered;
+            builder.Append("/backdrop=on/optics=")
+                .Append(delivered is null
+                    ? SurfaceGlassDeliveryView.OpticsUnknown
+                    : SurfaceGlassDeliveryView.OpticsTextOf(delivered));
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 验收落盘的逐卡语义事实（**唯一构造点**）：与 <see cref="DescribeGlassSlots"/> 读同一份
+    /// 声明计划 × 运行期槽覆盖，但保留结构字段供 frame.json 直接消费。
+    /// </summary>
+    private static IReadOnlyList<SurfaceAcceptanceSlot> BuildAcceptanceSlots(
+        SurfaceFrameCompositionPlan plan, IReadOnlyList<SurfaceCardGeometry> ordered,
+        SurfaceGatherFrame gather, Dictionary<string, SurfaceGlassSpec> overrides,
+        SurfaceBackendKind backendKind, IReadOnlyDictionary<string, SurfaceCardFace> faces,
+        IReadOnlyDictionary<string, SurfaceAcceptedBackdrop> backdrops)
+    {
+        if (ordered.Count == 0) return Array.Empty<SurfaceAcceptanceSlot>();
+
+        var compute = backendKind == SurfaceBackendKind.Cpu ? SurfaceGlassCompute.Cpu : SurfaceGlassCompute.Engine;
+        var channel = backendKind == SurfaceBackendKind.Cpu
+            ? SurfaceGlassDeliveryView.ComputeCpu
+            : SurfaceGlassDeliveryView.ComputeEngine;
+        var slots = new List<SurfaceAcceptanceSlot>(ordered.Count);
+        foreach (var card in ordered)
+        {
+            var entry = gather.Decor.For(card.Key) ?? SurfaceDecorEntry.Missing(card.Key, card.MaterialSlot);
+            // 继承卡不产面、不参与验收配对。
+            if (entry.Inherits) continue;
+
+            var spec = SlotSpecFor(plan, entry.MaterialSlot, overrides);
+            var delivered = faces.TryGetValue(card.Key, out var face) && face.Face is { Width: > 0, Height: > 0 };
+            var optics = spec.EmitsBackdrop
+                ? (spec.DeliveryOf(compute)?.Delivered is { } deliveredFeatures
+                    ? SurfaceGlassDeliveryView.OpticsTextOf(deliveredFeatures)
+                    : SurfaceGlassDeliveryView.OpticsUnknown)
+                : SurfaceGlassDeliveryView.OpticsNone;
+            var fidelity = FidelityOf(spec.Tier, spec, backendKind, 1, delivered ? 0 : 1);
+            var absence = face is null ? SurfaceFaceAbsenceStage.Delivered : face.Absence;
+            var backdrop = backdrops.TryGetValue(card.Key, out var accepted)
+                ? accepted
+                : new SurfaceAcceptedBackdrop(false, "none", -1L, 0, 0, 0f, 0f);
+            slots.Add(new SurfaceAcceptanceSlot(
+                card.Key,
+                entry.MaterialSlot,
+                SurfaceGlassDeliveryView.TierToken(spec.Tier),
+                channel,
+                spec.EmitsBackdrop,
+                optics,
+                fidelity,
+                delivered,
+                SurfaceFaceAbsence.StageCode(absence),
+                spec.IsGlass,
+                spec.BlurSigma,
+                spec.RefractStrength,
+                spec.Dispersion,
+                spec.FresnelStrength,
+                spec.Reason,
+                spec.BackdropContent.ToString(),
+                backdrop.Source,
+                backdrop.Generation,
+                backdrop.WidthPx,
+                backdrop.HeightPx,
+                backdrop.OriginXPx,
+                backdrop.OriginYPx));
+        }
+
+        return slots;
+    }
+
+    /// <summary>
+    /// 背板身份（验收旁路投影）：把交给引擎的 <see cref="SurfaceTextureFrame"/> 压成可落盘的事实。
+    /// <para>原点按引擎同一口径换算：<c>卡片左上角在背板纹理里的位置</c>（像素）——
+    /// 与 <see cref="SurfaceGlassCompositionMath.ToBackdropPixels"/> 同一 DPI 归一，不做第二套换算。</para>
+    /// </summary>
+    private static SurfaceAcceptedBackdrop DescribeAcceptedBackdrop(
+        SurfaceTextureFrame? backdrop, SurfaceCardGeometry card, SurfaceViewport viewport)
+    {
+        if (backdrop is not { Available: true } frame)
+            return new SurfaceAcceptedBackdrop(false, "none", -1L, 0, 0, 0f, 0f);
+
+        var source = frame.Content switch
+        {
+            SurfaceBackdropView => "view",
+            System.Drawing.Bitmap => "bitmap",
+            string => "shm",
+            null => "none",
+            _ => "other",
+        };
+        var widthPx = frame.Coverage.Width > 0f
+            ? (int)Math.Max(1f, SurfaceGlassCompositionMath.ToBackdropPixels(frame.Coverage.Width, frame.Dpi))
+            : 0;
+        var heightPx = frame.Coverage.Height > 0f
+            ? (int)Math.Max(1f, SurfaceGlassCompositionMath.ToBackdropPixels(frame.Coverage.Height, frame.Dpi))
+            : 0;
+        // 卡片屏幕原点（DIP）：与引擎泵 viewport.OriginXDip 同源。
+        var cardX = viewport.HostOriginXDip + card.BoundsDip.X;
+        var cardY = viewport.HostOriginYDip + card.BoundsDip.Y;
+        var originX = SurfaceGlassCompositionMath.ToBackdropPixels((float)cardX - frame.OriginX, frame.Dpi);
+        var originY = SurfaceGlassCompositionMath.ToBackdropPixels((float)cardY - frame.OriginY, frame.Dpi);
+        return new SurfaceAcceptedBackdrop(
+            true, source, frame.Version, widthPx, heightPx, originX, originY);
+    }
+
+    /// <summary>槽原因令牌化：`glassSlots` 以 <c>;</c> 分段、<c>:</c> 分槽名与内容，原因值不得携带这些分隔符。</summary>
+    private static string SanitizeSlotReason(string reason)
+    {
+        if (string.IsNullOrEmpty(reason)) return "-";
+        var builder = new StringBuilder(reason.Length);
+        foreach (var ch in reason)
+            builder.Append(ch is ';' or ':' or '/' or ',' or '|' or ' ' ? '_' : ch);
+        return builder.ToString();
     }
 
     /// <summary>
@@ -2596,41 +2391,23 @@ public sealed class SurfaceFrameComposer
         SurfaceFrameInput input, SurfaceGlassSpec? spec, SurfaceBackendKind backendKind,
         List<SurfaceDegradation> degradations)
     {
-        // 无声明组（没有任何槽声明要背板）⇒ 不建累加器；这不是降级，无需记账。
-        if (spec is null) return null;
-
-        var demand = SurfaceBackdropDemandRules.Of(spec, backendKind);
-
-        // 供给判定先行：即使本帧 NotRequired 也照读（判据不短路），两轴各自留痕（同一 Describe() 对账）。
-        // 记账口径：进行中/不可用**无条件**记（它们正是会被自身后果遮蔽的根因）；
-        // 「未请求」只在**本帧需要背板**时记（不需要 + 未请求 = 非玻璃窗口的常态，属静态属性、不是逐帧事件）。
-        var provision = SurfaceBackdropProvision.Evaluate(input.Backdrop, demand);
-        if (provision.Withheld && (provision.Needed || provision.State != SurfaceSourceState.NotRequested))
+        // 需求轴 / 供给轴 / 闸门的唯一策略实现；本方法只负责建场（策略与资源分离）。
+        var admission = SurfaceLayerAdmissionRules.Evaluate(
+            spec, backendKind, input.Backdrop, _recovery.Layered.Admitted, SurfaceLayerComposite.Enabled);
+        if (admission.DegradationCode is { } code)
         {
             // 四态各有其码，**互不合并**：把「进行中 / 未请求」并进「不可用」，就是把「还没采到」「没人要」
             // 记成「没有能力」—— 这正是根因被自身后果遮蔽的机制。
-            // 等待两态用状态码（BackdropPending / BackdropNotRequested），层次由 Stage/Scope 表达，
-            // 不再另立「Layered*」同义码（同一状态两个名字 = 读者拿不到额外信息）。
-            var degraded = provision.State == SurfaceSourceState.Unavailable
-                           && spec.OpticsDegrades.Count > 0;
-            var code = provision.State switch
-            {
-                SurfaceSourceState.InProgress => SurfaceReason.BackdropPending,
-                SurfaceSourceState.NotRequested => SurfaceReason.BackdropNotRequested,
-                _ => degraded ? SurfaceReason.LayeredBackdropDegraded : SurfaceReason.LayeredBackdropAbsent,
-            };
+            // 层次由 Stage/Scope 表达，不再另立「Layered*」同义码（同一状态两个名字 = 读者拿不到额外信息）。
             degradations.Add(SurfaceDegradation.Create(
                 code, SurfaceDegradationStage.Layer, SurfaceDegradationScope.Window,
-                detail: provision.Describe()));
+                detail: admission.DegradationDetail));
         }
 
-        // 上一拍有玻璃槽失败（槽级禁用 / 玻璃槽缺面）⇒ 本帧起关闭分层；引擎恢复（整帧成功）后由合成循环末解除。
-        if (_layeredDisabledByFallback) return null;
-
+        // 上一拍有玻璃槽失败（槽级禁用 / 玻璃槽缺面）⇒ 本帧起关闭分层（滞回见 SurfaceLayeredBackoff）。
         // 分层总开关 = 累加器闸门（不是需求）：关闭时本帧仍可能需要背板像素（窗口级背景的玻璃）。
-        if (!SurfaceLayerComposite.Enabled) return null;
-
-        if (!provision.Admits || input.Backdrop is not { } backdrop) return null;
+        if (!admission.Build) return null;
+        if (input.Backdrop is not { } backdrop) return null;
 
         try
         {
@@ -2778,97 +2555,13 @@ public sealed class SurfaceFrameComposer
 
     /// <summary>逐槽规格：本拍运行期覆盖（槽禁用后的回退形态）优先，其次声明计划。</summary>
     private static SurfaceGlassSpec SlotSpecFor(
-        FrameGlassPlan plan, string slot, Dictionary<string, SurfaceGlassSpec> overrides)
+        SurfaceFrameCompositionPlan plan, string slot, Dictionary<string, SurfaceGlassSpec> overrides)
         => overrides.TryGetValue(slot, out var spec) ? spec : plan.SpecFor(slot);
 
     /// <summary>逐槽规格（批量通道：请求事实里已带声明规格）。</summary>
     private static SurfaceGlassSpec SlotSpecOf(
         string slot, SurfaceGlassSpec declared, Dictionary<string, SurfaceGlassSpec> overrides)
         => overrides.TryGetValue(slot, out var spec) ? spec : declared;
-
-    /// <summary>
-    /// 逐槽禁用玻璃：本拍该槽降为 <see cref="SurfaceGlassSpec.WithoutBackdrop"/> 形态并记一条卡级降级，
-    /// 同槽后续卡直接沿用。**效果级局部失败**：不回溯已产出的面、不触发整帧重跑。
-    /// </summary>
-    private static SurfaceGlassSpec DisableGlassSlot(
-        string slot, SurfaceGlassSpec current, ResolvedMaterial? material, string cardKey, string cause,
-        Dictionary<string, SurfaceGlassSpec> overrides, List<SurfaceDegradation> degradations)
-    {
-        if (material is null)
-        {
-            throw new InvalidOperationException($"surface-slot-material-missing: slot={slot}");
-        }
-
-        // 回退键只取材质声明的 fallback（与 SurfaceSlotSpecResolver 同一口径）。
-        var fallbackKey = string.IsNullOrWhiteSpace(material.Fallback) ? material.FallbackUsed : material.Fallback;
-        if (string.IsNullOrWhiteSpace(fallbackKey))
-        {
-            throw new InvalidOperationException(
-                $"surface-slot-fallback-missing: slot={slot} material={material.MaterialId}");
-        }
-
-        var fallback = current.WithoutBackdrop(fallbackKey, "glass-slot-disabled:" + cause);
-        overrides[slot] = fallback;
-        degradations.Add(SurfaceDegradation.Create(
-            SurfaceReason.GlassUnsupported, SurfaceDegradationStage.Compose,
-            SurfaceDegradationScope.Card, subject: cardKey,
-            detail: "glass-slot-disabled:slot=" + slot + ":" + cause));
-        return fallback;
-    }
-
-    /// <summary>
-    /// 用回退规格为单卡重产像素（**只允许同一后端**）：仍产不出面 ⇒ 该卡留缺口。
-    /// <para>为什么不再改打 CPU：逐卡换后端会让「整帧单后端 / <c>CpuFallbackFaces==0</c> / B3
-    /// <c>BackendSwitches==0</c>」三条既有判据同时失真（E1）。单后端不变式优先，失败诚实留空。</para>
-    /// </summary>
-    private static bool TryRenderFallbackFace(
-        SurfaceBackendRequest request, SurfaceGlassSpec fallback,
-        ISurfaceRenderBackend frameBackend,
-        out Bitmap? face, out string reason)
-    {
-        var fallbackRequest = request with
-        {
-            Facts = request.Facts is { } facts
-                ? facts with { Glass = facts.Glass with { Spec = fallback } }
-                : null,
-            // 回退形态不采背板：请求里不留裁片引用，避免后端按旧规格取样。
-            Backdrop = null,
-        };
-
-        return frameBackend.TryRender(fallbackRequest, out face, out reason) && face is not null;
-    }
-
-    /// <summary>
-    /// 选后端（**唯一决策点**）。
-    /// <para>无光态 ⇒ 引擎只能逐卡报 <c>light-unavailable</c> 再逐卡回落 CPU：入口直接走 CPU，省掉每卡一次跨边界往返
-    /// （「13/15 张卡全走 CPU 卡面」那条老问题的正解位置）。该分支**不新增降级条目**，保持 kinds/subjects 口径不变。</para>
-    /// </summary>
-    private ISurfaceRenderBackend Pick(
-        SurfaceCompositionCapability composition, SurfaceFrameBudget budget, SurfaceLightState? light)
-    {
-        if (light is null)
-        {
-            Interlocked.Increment(ref _lightNullCpuPicks);
-            return _backends[SurfaceBackendKind.Cpu];
-        }
-
-        var wantsEngine = composition.Mode == SurfaceCompositionMode.EngineComposition;
-        if (!wantsEngine) return _backends[SurfaceBackendKind.Cpu];
-
-        var engineEnabled = _presentation?.Current.EngineEnabled ?? SurfaceEngineFramePump.Enabled;
-        if (engineEnabled
-            && budget.Quality != SurfaceFrameQuality.Minimal
-            && _backends.TryGetValue(SurfaceBackendKind.Engine, out var engine)
-            && engine.Status.IsReady)
-        {
-            return engine;
-        }
-
-        // 兜底已删除：声明要求引擎合成时不再悄悄改打 CPU（那会把「引擎没就绪」伪装成「CPU 正常出图」）。
-        // 引擎没就绪是确定性故障，直接抛出由失败账归因，不再产「BackendMissing」降级（该码恒假分支已删）。
-        throw new InvalidOperationException(
-            "surface-engine-not-ready: composition=engine ∧ engine 不可达（禁以 CPU 替身兜底）");
-    }
 
     /// <summary>
     /// 卡级光态（**唯一按卡采样点**）：窗口级光态已按窗口覆盖区塌缩成一个采样点，
@@ -2912,18 +2605,6 @@ public sealed class SurfaceFrameComposer
 
         return state.ForCard(originX, originY, width, height);
     }
-
-    /// <summary>
-    /// 单卡像素输入（**指纹唯一派生点**）：面指纹与整帧指纹的逐卡段都取 <see cref="SurfacePixelInputs.Card"/>。
-    /// <para>返回的是像素输入实例而不是哈希串：同一实例既用于 <see cref="SurfaceCardFace.Fingerprint"/>（取 <c>Token()</c>），
-    /// 也进整帧指纹，避免两处各自拼字段。禁止在此拼字段——字段列表单源在 <see cref="SurfacePixelInputs"/>。</para>
-    /// </summary>
-    private static SurfacePixelInputs FaceFingerprint(
-        SurfaceCardGeometry card, SurfaceDecorEntry entry, SurfaceLightState? light, ResolvedMaterial? material,
-        bool pointerTouched, RectangleF faceBoundsDip, SurfaceTextureFrame? backdrop, bool layered,
-        SurfaceGlassSpec? glass = null, string renderedKind = "unknown")
-        => SurfacePixelInputs.Card(
-            card, entry, faceBoundsDip, light, material, pointerTouched, backdrop, layered, glass, renderedKind);
 
     /// <summary>
     /// 整帧指纹：帧级事实 + 逐卡像素输入，**委托** <see cref="SurfacePixelInputs.Frame"/>（唯一字段列表）。

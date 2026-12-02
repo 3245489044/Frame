@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using Card.Contract.Plan;
+using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
 using Share.SurfacePaint.FramePlan;
@@ -64,19 +65,32 @@ public static class SurfaceSlotSpecResolver
     {
         if (slot.UsesBackdrop) return window;
 
+        return window.WithoutBackdrop(FallbackKeyOf(material, slot.Slot), slot.Reason);
+    }
+
+    /// <summary>
+    /// 材质回退键（**唯一提取点**）：声明 <c>fallback</c> 优先，其次解析期 <c>FallbackUsed</c>；
+    /// 两者皆空 ⇒ 显式失败（兜底已删除：<c>flat</c> 会把「没声明」伪装成「声明为平面」）。
+    /// <para>逐槽规格解析与运行期槽禁用共用本方法，避免两份实现随口径漂移（审计 D3）。</para>
+    /// </summary>
+    /// <param name="material">该槽已解析材质（null ⇒ 抛）。</param>
+    /// <param name="slot">材质槽（错误定位用）。</param>
+    /// <exception cref="InvalidOperationException">材质或声明的回退键缺失。</exception>
+    public static string FallbackKeyOf(ResolvedMaterial? material, string slot)
+    {
         if (material is null)
         {
-            throw new InvalidOperationException($"surface-slot-material-missing: slot={slot.Slot}");
+            throw new InvalidOperationException($"surface-slot-material-missing: slot={slot}");
         }
 
         var fallbackKey = string.IsNullOrWhiteSpace(material.Fallback) ? material.FallbackUsed : material.Fallback;
         if (string.IsNullOrWhiteSpace(fallbackKey))
         {
             throw new InvalidOperationException(
-                $"surface-slot-fallback-missing: slot={slot.Slot} material={material.MaterialId}");
+                $"surface-slot-fallback-missing: slot={slot} material={material.MaterialId}");
         }
 
-        return window.WithoutBackdrop(fallbackKey, slot.Reason);
+        return fallbackKey;
     }
 }
 
@@ -105,11 +119,32 @@ public sealed record SurfaceCardFace(
     public RectangleF FaceBoundsDip { get; init; } = Bounds;
 
     /// <summary>
-    /// 本卡是否为玻璃面（**由合成器单写**：该槽解析出的 <c>SurfaceGlassSpec</c> 非空 ⇒ true）。
+    /// 本卡是否为玻璃面（**由合成器单写**：该槽解析出的 <c>SurfaceGlassSpec.IsGlass</c> ⇒ true）。
     /// <para>为什么必须由合成器写：玻璃判定读的是逐槽材质/档位声明，载体侧再判一次就是第二实现；
     /// 场景合成器据此决定「贴已烘面」还是「按遮罩采样下层」（Underlay）。</para>
+    /// <para>身份轴与需求轴分开：内容为空/平坦时 <c>EmitsBackdrop=false</c>，但本字段仍为 true（染色/润边还要画）。</para>
     /// </summary>
     public bool Glass { get; init; }
+
+    /// <summary>
+    /// 缺面环节（**逐卡结构化归因**）：非缺面 = <see cref="SurfaceFaceAbsenceStage.Delivered"/>。
+    /// <para>由交付结算唯一写入；快照/日志/恢复判据都读这一份，不再各自从聚合计数反推。</para>
+    /// </summary>
+    public SurfaceFaceAbsenceStage Absence { get; init; } = SurfaceFaceAbsenceStage.Delivered;
+
+    /// <summary>缺面时的原始原因串（保留 <c>分类码|明细</c> 形态；非缺面为空）。</summary>
+    public string AbsenceReason { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 该缺面卡是否处于「已被逐槽禁用」的玻璃槽（**正交事实**，不覆盖 <see cref="Absence"/> 的上游环节）。
+    /// <para>槽禁用是处置事实，上游是（未提交 / 已提交未读 / 回读被拒 / 建面失败）之一；
+    /// 两者分开才能既保留上游分布，又不丢失「槽被禁用」这一恢复判据。</para>
+    /// </summary>
+    public bool AbsenceSlotDisabled { get; init; }
+
+    /// <summary>缺面时的材质槽（定位用；非缺面为空）。</summary>
+    public string AbsenceSlot { get; init; } = string.Empty;
+
 
     /// <summary>继承条目（嵌套/叶子不产面）。</summary>
     /// <param name="card">卡片几何。</param>
@@ -122,6 +157,67 @@ public sealed record SurfaceCardFace(
     public void Release()
     {
         if (Owned) Face?.Dispose();
+    }
+}
+
+/// <summary>
+/// 卡面「可见性」判据（R6 落像素契约的像素侧）：面已交付 ≠ 面有像素。
+/// <para>把面与页场按固定网格抽样比较：全透明或与页场逐通道相同 ⇒ 视为**不可呈现**，
+/// 载体不得把它当成本卡像素（否则就是 R4 双拍 0 差异的「画了等于没画」）。</para>
+/// <para>只对 `Glass` 卡生效；非玻璃面允许与页场同色（实色面本来就是页色）。</para>
+/// </summary>
+public static class SurfaceFaceVisibility
+{
+    private const int Grid = 8;
+    private const int ChannelTolerance = 3;
+    private const int AlphaFloor = 8;
+
+    /// <summary>面是否有可呈现像素（非全透明，且相对页场产生可测差异）。</summary>
+    /// <param name="card">卡片面（Face 必须非 null）。</param>
+    /// <param name="pageField">窗口页场（host 客户区像素；null ⇒ 只判透明度）。</param>
+    /// <param name="viewport">视口（提供 DIP→px 比例）。</param>
+    public static bool IsPresentable(SurfaceCardFace card, Bitmap? pageField, SurfaceViewport viewport)
+    {
+        var face = card.Face;
+        if (face is null || face.Width < 2 || face.Height < 2) return false;
+
+        var scale = viewport.Scale > 0f ? viewport.Scale : 1f;
+        var pageX = (int)Math.Round(card.Bounds.X * scale);
+        var pageY = (int)Math.Round(card.Bounds.Y * scale);
+        var pageW = (int)Math.Round(card.Bounds.Width * scale);
+        var pageH = (int)Math.Round(card.Bounds.Height * scale);
+        var comparable = pageField is not null && pageW > 0 && pageH > 0;
+
+        var anyAlpha = false;
+        var differs = false;
+
+        for (var gy = 0; gy < Grid; gy++)
+        {
+            var fy = 1 + (gy * (face.Height - 2)) / (Grid - 1);
+            for (var gx = 0; gx < Grid; gx++)
+            {
+                var fx = 1 + (gx * (face.Width - 2)) / (Grid - 1);
+                var faceColor = face.GetPixel(fx, fy);
+                if (faceColor.A > AlphaFloor) anyAlpha = true;
+
+                if (!comparable) continue;
+
+                var px = pageX + (gx * pageW) / (Grid - 1);
+                var py = pageY + (gy * pageH) / (Grid - 1);
+                if (px < 0 || py < 0 || px >= pageField!.Width || py >= pageField.Height) continue;
+
+                var pageColor = pageField.GetPixel(px, py);
+                if (Math.Abs(faceColor.R - pageColor.R) > ChannelTolerance
+                    || Math.Abs(faceColor.G - pageColor.G) > ChannelTolerance
+                    || Math.Abs(faceColor.B - pageColor.B) > ChannelTolerance)
+                {
+                    differs = true;
+                }
+            }
+        }
+
+        // 有页场可比较 ⇒ 以「相对页场有差异」为准；否则退化为「非全透明」。
+        return comparable ? differs : anyAlpha;
     }
 }
 
@@ -178,6 +274,21 @@ public interface ISurfaceRenderBackend
     bool TryRender(SurfaceBackendRequest request, out Bitmap? face, out string reason);
 
     /// <summary>
+    /// 产单卡完整面并带回**缺面环节**（缺省实现按原因码分类；引擎后端覆盖为带帧泵账本结论的分类）。
+    /// <para>成功时 <paramref name="absence"/> = <see cref="SurfaceFaceAbsenceStage.Delivered"/>。</para>
+    /// </summary>
+    bool TryRender(
+        SurfaceBackendRequest request, out Bitmap? face, out string reason,
+        out SurfaceFaceAbsenceStage absence)
+    {
+        var ok = TryRender(request, out face, out reason);
+        absence = ok
+            ? SurfaceFaceAbsenceStage.Delivered
+            : SurfaceFaceAbsence.Classify(reason);
+        return ok;
+    }
+
+    /// <summary>
     /// 批量产面（**新增路径**）：与 <paramref name="requests"/> 同序，失败位为 null + 原因。
     /// <para>缺省实现逐卡调 <see cref="TryRender"/>（语义一致）；引擎后端覆盖为一次跨边界调用。</para>
     /// </summary>
@@ -187,6 +298,23 @@ public interface ISurfaceRenderBackend
         for (var i = 0; i < requests.Count; i++)
         {
             TryRender(requests[i], out faces[i], out reasons[i]);
+        }
+    }
+
+    /// <summary>
+    /// 批量产面并带回逐卡缺面环节（缺省实现按原因码分类；引擎后端覆盖为带账本结论的分类）。
+    /// <para>两个数组都与 <paramref name="requests"/> 同序；成功位为 <see cref="SurfaceFaceAbsenceStage.Delivered"/>。</para>
+    /// </summary>
+    void TryRenderMany(
+        IReadOnlyList<SurfaceBackendRequest> requests, Bitmap?[] faces, string[] reasons,
+        SurfaceFaceAbsenceStage[] absences)
+    {
+        TryRenderMany(requests, faces, reasons);
+        for (var i = 0; i < requests.Count; i++)
+        {
+            absences[i] = faces[i] is not null
+                ? SurfaceFaceAbsenceStage.Delivered
+                : SurfaceFaceAbsence.Classify(reasons[i]);
         }
     }
 }

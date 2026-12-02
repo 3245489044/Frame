@@ -31,6 +31,14 @@ public static class FrameTokenPairing
         => FrameDeliveryLedger.Claims(requestedToken, frameToken);
 
     /// <summary>
+    /// owner 优先的交付判据：两侧 subject 都非空且相等即认领（帧是该卡自己上一拍的提交）；
+    /// 否则退回内容 token 判等。实现单源仍是 <see cref="FrameDeliveryLedger.Claims"/>。
+    /// </summary>
+    public static bool Claims(
+        string requestedToken, string frameToken, string requestedSubject, string frameSubject)
+        => FrameDeliveryLedger.Claims(requestedToken, frameToken, requestedSubject, frameSubject);
+
+    /// <summary>
     /// 批量配对：按 token 就地改写 <paramref name="frames"/>（与 <paramref name="tokens"/> 同序），并回填瞬态原因码。
     /// <para>
     /// 认领规则：错位帧先摘进待认领池（按它自己的 token 归属），再由缺帧且原因为「瞬态」的卡按 token 认领；
@@ -49,6 +57,18 @@ public static class FrameTokenPairing
     public static FramePairingResult PairBatch<TFrame>(
         IReadOnlyList<string> tokens, TFrame?[] frames, string[] reasons, int start, int count,
         Func<TFrame, string> tokenOf, in FramePairingPolicy policy)
+        => PairBatch(tokens, null, frames, reasons, start, count, tokenOf, null, policy);
+
+    /// <summary>
+    /// owner 感知的批量配对：subject 两侧都非空且相等即视为「本卡自己的帧」，不再摘进待认领池。
+    /// <para>其余规则与 <see cref="PairBatch{TFrame}(IReadOnlyList{string},TFrame?[],string[],int,int,Func{TFrame,string},in FramePairingPolicy)"/> 完全相同。</para>
+    /// </summary>
+    /// <param name="subjects">逐卡请求 subject（null ⇒ 全部按空处理，退化为 token 判等）。</param>
+    /// <param name="subjectOf">帧 subject 读取（null ⇒ 全部按空处理）。</param>
+    public static FramePairingResult PairBatch<TFrame>(
+        IReadOnlyList<string> tokens, IReadOnlyList<string>? subjects, TFrame?[] frames, string[] reasons,
+        int start, int count, Func<TFrame, string> tokenOf, Func<TFrame, string>? subjectOf,
+        in FramePairingPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(tokens);
         ArgumentNullException.ThrowIfNull(frames);
@@ -64,7 +84,9 @@ public static class FrameTokenPairing
             var frame = frames[start + i];
             if (frame is null) continue;
             var frameToken = tokenOf(frame);
-            if (Claims(tokens[i], frameToken)) continue;
+            var requestedSubject = SubjectAt(subjects, i);
+            var frameSubject = subjectOf is null ? string.Empty : subjectOf(frame);
+            if (Claims(tokens[i], frameToken, requestedSubject, frameSubject)) continue;
 
             frames[start + i] = default;
             quarantined ??= new Dictionary<string, TFrame>(StringComparer.Ordinal);
@@ -108,6 +130,9 @@ public static class FrameTokenPairing
 
         return new FramePairingResult(reassigned, duplicates, filledFromFailure, pending);
     }
+
+    private static string SubjectAt(IReadOnlyList<string>? subjects, int index)
+        => subjects is not null && index < subjects.Count ? subjects[index] ?? string.Empty : string.Empty;
 
     /// <summary>
     /// 可以被「按 token 补帧」覆盖的原因：瞬态未就绪/积压/响应少卡（取消除外）。

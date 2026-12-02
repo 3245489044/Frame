@@ -1407,7 +1407,7 @@
       ]
     },
     "surface.frame.composed": {
-      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, blur={blur}",
+      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, faceAbsence={faceAbsence}, missingFaceSignature={missingFaceSignature}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, blur={blur}, glassSlots={glassSlots}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1415,10 +1415,40 @@
         "window"
       ]
     },
+    "surface.frame.advance": {
+      "template": "[表面] 帧推进判定 — window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, fidelity={fidelity}, declaresGlass={declaresGlass}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ]
+    },
+    "surface.frame.host_facts": {
+      "template": "[表面] 帧宿主事实 — slot={slot}, carrier={carrier}, view={view}, declared={declared}, look={look}, composition={composition}, admission={admission}, budget={budget}, layers={layers}, tier={tier}, reason={reason}, blur={blur}, refract={refract}, dispersion={dispersion}, blurActive={blurActive}, refractActive={refractActive}, degradations={degradations}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
+    },
+    "surface.frame.host_facts.ready": {
+      "template": "[表面] 帧宿主事实就绪 — carrier={carrier}, declared={declared}, look={look}, composition={composition}, admission={admission}, tier={tier}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "carrier"
+      ]
+    },
     "surface.card-face.transient": {
       "template": "[表面] 瞬态缺面（本拍不出帧，上一帧继续留在屏上）— slot={slot}, card={card}, materialSlot={materialSlot}, reason={reason}, verdict={verdict}",
       "category": "FrontEndDriven.Skin",
       "level": "Debug",
+      "role": "fact.detail"
+    },
+    "surface.face.absence": {
+      "template": "[表面] 逐卡缺面 — window={window}, generation={generation}, card={card}, slot={slot}, stage={stage}, reason={reason}, backend={backend}, material={material}, role={role}, frameLayered={frameLayered}",
+      "category": "FrontEndDriven.Skin",
+      "level": "Warning",
       "role": "fact.detail"
     },
     "threading.work.trace": {
@@ -1643,6 +1673,12 @@
     },
     "surface.paint.snapshot-missing": {
       "template": "[表面] 绘制缺卡面快照 — host={host}, edge={edge}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
+    },
+    "surface.paint.emulated-face": {
+      "template": "[表面] 缺面模拟面落笔 — host={host}, tint={tint}, stroke={stroke}, backdrop={backdrop}, transmission={transmission}, contract={contract}, fill={fill}, material={material}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"

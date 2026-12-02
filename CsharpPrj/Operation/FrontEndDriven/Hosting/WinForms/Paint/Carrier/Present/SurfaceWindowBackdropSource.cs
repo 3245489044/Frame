@@ -27,8 +27,10 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 /// 下层像素事实，因此成为唯一来源。
 /// </para>
 /// <para>
-/// <b>内容态</b>：页场属于低频背景，判定由 <see cref="SurfaceBackdropContentClassifier"/> 单点给出
-/// （<c>Painted=0 ∧ PageDiffering&gt;0 ⇒ LowFrequency</c>：保留 blur，摘除折射/色散）。
+/// <b>内容态</b>：背板属于低频背景还是可折射内容，由 <see cref="SurfaceBackdropContentClassifier"/> 单点给出——
+/// 证据取的是**同一张背板位图**上的采样差分与相邻采样对的细节占比（不采控件树，故没有「控件落笔数」这类输入）。
+/// 细节充足 ⇒ <see cref="SurfaceTextureFrame.ContentState"/> 为 <c>Present</c>（保留折射/色散）；
+/// 结构不足 ⇒ <c>LowFrequency</c>（只保留 blur）；零差分 ⇒ <c>Flat</c>。
 /// 页场缺失/尺寸不符 ⇒ 显式 <see cref="SurfaceTextureFrame.Unavailable"/>（带 <c>pagefield=</c> 事实），
 /// 不伪造像素、不拿页底色冒充页场。
 /// </para>
@@ -247,6 +249,21 @@ internal static class SurfaceWindowBackdropSource
 
         if (pageField is null)
         {
+            // 页场本拍不可用（引擎端口未就绪 / 尺寸不符）：**不要**把已经产出的好帧换成失败帧。
+            // 玻璃必须始终有可采样的下层像素；暖机期丢成 Unavailable 会让玻璃槽直接退成实心面，
+            // 且后续输入等价跳过会把这个「无背景」形态永久留在屏上。
+            lock (state.Sync)
+            {
+                var previous = state.Content.Frame;
+                if (previous is not null
+                    && previous.Content is Bitmap previousBitmap
+                    && previousBitmap.Width == size.Width && previousBitmap.Height == size.Height
+                    && previous.Dpi == dpi)
+                {
+                    return previous;
+                }
+            }
+
             // 页场缺失/尺寸不符：显式不可用（不拿页底色冒充页场，也不用上帧假装本拍有像素）。
             var missing = new SurfaceBackdropFacts(
                 SurfaceBackdropCodes.Of(SurfaceCaptureReason.ContentEmpty),
@@ -277,19 +294,18 @@ internal static class SurfaceWindowBackdropSource
             }
 
             var stride = StrideOf(size.Width, size.Height);
-            var pageDiffering = CountDiffering(bitmap, form.BackColor, stride);
+            var evidence = SampleBackdrop(bitmap, form.BackColor, stride);
             var samples = SampleCount(size.Width, size.Height, stride);
 
             // 判定与内容态同源：同一张表给出「能不能交付」与「该摘哪些光学项」。
-            var verdict = SurfaceBackdropContentClassifier.Classify(
-                new SurfaceContentEvidence(Painted: 0, Failed: 0, ContentDiffering: 0, PageDiffering: pageDiffering));
+            var verdict = SurfaceBackdropContentClassifier.Classify(evidence);
 
             var facts = new SurfaceBackdropFacts(
                 SurfaceBackdropCodes.Token(verdict.Verdict, verdict.Reason),
                 0, 0, 0, 0, 0, 0, string.Empty, samples, 0, 0)
             {
                 PageField = pageFieldState,
-                PageDiffering = pageDiffering,
+                PageDiffering = evidence.Differing,
             };
 
             if (!SurfaceBackdropCodes.IsSuccess(verdict.Verdict))
@@ -447,20 +463,30 @@ internal static class SurfaceWindowBackdropSource
         => ((width + stride - 1) / stride) * ((height + stride - 1) / stride);
 
     /// <summary>
-    /// 页场层相对不透明页色的差分采样数（&gt;0 = 页场真的落成了像素）。
-    /// <para>逐行拷贝后跨步比较，避免 <c>GetPixel</c> 的逐点开销（整窗 GetPixel 是毫秒级放大点）。</para>
+    /// 背板结构证据的**唯一采集点**（一次遍历同时产出差分与细节）。
+    /// <para><c>Differing</c> = 相对不透明页色有差分的采样点数（&gt;0 = 页场真的落成了像素）；
+    /// <c>Pairs/Detailed</c> = 相邻采样对中色彩跳变超过
+    /// <see cref="SurfaceBackdropContentClassifier.DetailDelta"/> 的比例（&gt;0 = 有可折射的方向性结构）。</para>
+    /// <para>逐行拷贝后跨步比较，避免 <c>GetPixel</c> 的逐点开销（整窗 GetPixel 是毫秒级放大点）。
+    /// 纵向比较复用一条采样行缓冲，开销与旧的纯差分统计同阶。</para>
     /// </summary>
-    private static int CountDiffering(Bitmap bitmap, Color pageBase, int stride)
+    private static SurfaceContentEvidence SampleBackdrop(Bitmap bitmap, Color pageBase, int stride)
     {
         var differing = 0;
-        var row = new byte[bitmap.Width * 4];
+        var pairs = 0;
+        var detailed = 0;
+        var rowBytes = bitmap.Width * 4;
+        var row = new byte[rowBytes];
+        var previous = new byte[rowBytes];
+        var hasPrevious = false;
         var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         var data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
             for (var y = 0; y < bitmap.Height; y += stride)
             {
-                Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
+                Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, rowBytes);
+
                 for (var x = 0; x < bitmap.Width; x += stride)
                 {
                     var index = x * 4;
@@ -469,6 +495,25 @@ internal static class SurfaceWindowBackdropSource
                                 + Math.Abs(row[index + 2] - pageBase.R);
                     if (delta > ColorDelta) differing++;
                 }
+
+                for (var x = 0; x + stride < bitmap.Width; x += stride)
+                {
+                    pairs++;
+                    if (PixelDelta(row, x, x + stride) > SurfaceBackdropContentClassifier.DetailDelta) detailed++;
+                }
+
+                if (hasPrevious)
+                {
+                    for (var x = 0; x < bitmap.Width; x += stride)
+                    {
+                        pairs++;
+                        if (PixelDelta(previous, row, x) > SurfaceBackdropContentClassifier.DetailDelta) detailed++;
+                    }
+                }
+
+                // 交换缓冲：下一采样行写入旧 previous，本行成为纵向比较基准。
+                (previous, row) = (row, previous);
+                hasPrevious = true;
             }
         }
         finally
@@ -476,8 +521,20 @@ internal static class SurfaceWindowBackdropSource
             bitmap.UnlockBits(data);
         }
 
-        return differing;
+        return new SurfaceContentEvidence(differing, pairs, detailed);
     }
+
+    /// <summary>同一行内两个采样像素的 B+G+R 绝对差之和。</summary>
+    private static int PixelDelta(byte[] row, int left, int right)
+        => Math.Abs(row[left * 4] - row[right * 4])
+           + Math.Abs(row[left * 4 + 1] - row[right * 4 + 1])
+           + Math.Abs(row[left * 4 + 2] - row[right * 4 + 2]);
+
+    /// <summary>两条采样行在同一列上的 B+G+R 绝对差之和。</summary>
+    private static int PixelDelta(byte[] first, byte[] second, int x)
+        => Math.Abs(first[x * 4] - second[x * 4])
+           + Math.Abs(first[x * 4 + 1] - second[x * 4 + 1])
+           + Math.Abs(first[x * 4 + 2] - second[x * 4 + 2]);
 
     private sealed class CaptureState
     {

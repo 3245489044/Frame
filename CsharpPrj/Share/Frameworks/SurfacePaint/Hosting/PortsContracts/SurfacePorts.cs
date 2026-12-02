@@ -195,6 +195,13 @@ public interface ISurfaceEnginePort
     /// </summary>
     bool TryDescribeDevice(out SurfaceDeviceLease lease, out string reason);
 
+    /// <summary>
+    /// 指定尺寸槽的回读容量（每拍允许提交的卡数）。
+    /// <para>唯一真源 = 设备侧回读 FIFO 深度。返回 0 表示端口未知/不支持，
+    /// 调用方必须回退到自己的声明值（不得把 0 当成「不许提交」）。</para>
+    /// </summary>
+    int ReadbackCapacityOf(int width, int height, int dpi) => 0;
+
     /// <summary>渲染一帧；仅 <see cref="PortStatus.IsReady"/> 下允许调用；失败 ⇒ null 并给出原因码。</summary>
     bool TryRender(
         Engine.EngineSurfaceRequest request,

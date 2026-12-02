@@ -47,6 +47,13 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 /// </summary>
 internal static class SurfacePresentHost
 {
+    /// <summary>
+    /// 帧推进（有界）：页场/引擎未就绪或缺面时，合成器把玻璃槽降级为实心；合成按需触发，
+    /// 空闲后不会自己再跑。这里只向**窗口唯一协议**问一次，预算/进度/在途与调度器都在
+    /// <see cref="SurfaceRefreshHost.RequestFrameAdvance"/> 内，本类不再持有第二份状态。
+    /// </summary>
+    private static void RequestFrameAdvance(Form form) => SurfaceRefreshHost.RequestFrameAdvance(form);
+
     // 键是 Form、值是每窗口账本；被**多个线程**读（UI 线程落笔、刷新线程发健康/采集行、心跳线程采样），
     // 因此必须是线程安全的映射（与 SurfaceRefreshHost.Hosts 同一选择），不能是普通 Dictionary：
     // 一个窗口的 Attach/Detach 与另一个窗口的读数并发时，普通 Dictionary 会撕裂/抛集合已修改。
@@ -285,7 +292,6 @@ internal static class SurfacePresentHost
         }
 
         var outcome = EnsureComposite(form, hook, client);
-        // 露出区由窗体 Paint 落笔（PresentTo 统一决定贴合成图还是铺页底）；已 composed 的控件各自拷贝对应区域。
         // 脏区拍只失效脏矩形：未变化的区域保持屏幕上的既有像素（合成目标本身也只重画脏区）。
         InvalidateForCompose(form, hook);
         if (outcome != CompositeOutcome.Missing)
@@ -509,14 +515,45 @@ internal static class SurfacePresentHost
         var composite = hook.Composite;
         if (composite is null || composite.Width <= 0 || composite.Height <= 0) { reason = "composite-missing"; return false; }
 
+        // R6 落像素契约：本卡缺面时，合成图在该区域只有页场，没有卡面像素。
+        // 不能把「页场切片」冒充成本卡像素（那正是 R4 双拍 0 差异的来源）；
+        // 返回 false 走既有单一路径自绘（SurfacePaintSession 的模拟面），
+        // 只影响本拍本控件，不触发 ObservePresent(composed:false)（见 Attach 的回退原因白名单）。
+        var cardKey = SurfaceAmbient.IdOf(control);
+        if (SurfaceRefreshHost.LookupSnapshot(form).Snapshot is { } snapshotNow
+            && snapshotNow.Cards.TryGetValue(cardKey, out var cardNow)
+            && (cardNow.Glass || cardNow.Inherited))
+        {
+            var faceUnusable = cardNow.Face is null
+                || (cardNow.Glass
+                    && !SurfaceFaceVisibility.IsPresentable(cardNow, snapshotNow.PageField, snapshotNow.Viewport));
+
+            if (faceUnusable && !HasCoveringFace(snapshotNow, cardNow))
+            {
+                reason = cardNow.Inherited
+                    ? "inherited-face-missing"
+                    : cardNow.Face is null ? "composed-face-missing" : "blank-face";
+                return false;
+            }
+        }
+
         // 代次守卫（B2）：合成图必须与**当前快照代次**同代。落后一代的贴片就是残影（上一代卡面轮廓/按钮重影）；
         // 这里只判「同代/异代」这一条结构事实，不另立新鲜度时钟（是否退回模型仍由 ObservePresentCore 单点裁决）。
         var current = SurfaceRefreshHost.LookupSnapshot(form).Snapshot;
         if (current is not null && hook.CompositeGeneration != current.Generation)
         {
-            NoteStaleSliceReject();
-            reason = "stale-generation:" + hook.CompositeGeneration + "->" + current.Generation;
-            return false;
+            // 当期性判据单源 = ClassifyCurrency：合成图代次**落后**于当前快照（Composite < Current）⇒ Aged，
+            // 此时照常贴旧图——贴最后一张已知正确的整窗像素优于退回 legacy 自绘
+            // （否则同一帧多个控件各失败一次就把模型打回 legacy）。
+            // 只有非 Aged（合成图比快照更新/无效代次）才拒。
+            if (SurfaceFrameSnapshot.ClassifyCurrency(
+                    hook.CompositeGeneration, current.Generation, hasImage: true)
+                != SurfaceFrameCurrency.Aged)
+            {
+                NoteStaleSliceReject();
+                reason = "stale-generation:" + hook.CompositeGeneration + "->" + current.Generation;
+                return false;
+            }
         }
 
         // 注：**不以「合成图是否新鲜」决定退回**。已接管后，上一帧合成图是最后一张已知正确的整窗像素，
@@ -552,6 +589,23 @@ internal static class SurfacePresentHost
     }
 
     /// <summary>
+    /// 继承卡是否有可复用的祖先面：任一非继承卡面已交付且几何覆盖本卡 ⇒ true。
+    /// <para>用于区分「继承有效」与「继承链根面缺失」；后者必须回退本卡自绘模拟面，
+    /// 否则合成图在缺口处只有页场，会与无卡页逐像素相同。</para>
+    /// </summary>
+    private static bool HasCoveringFace(SurfaceFrameSnapshot snapshot, SurfaceCardFace card)
+    {
+        foreach (var candidate in snapshot.Cards.Values)
+        {
+            if (ReferenceEquals(candidate, card)) continue;
+            if (candidate.Inherited || candidate.Face is null) continue;
+            if (candidate.Bounds.Contains(card.Bounds)) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// 保证本拍有一张可上屏的合成图（同一快照代次只合成一次）：合成 → 整屏求值 → 覆写。
     /// <para>没有快照/没有内容 ⇒ 回报 <see cref="SurfacePresentModelEvent.ComposeMissing"/> 并返回
     /// <see cref="CompositeOutcome.Missing"/>（页底色承接，绝不留真空）。</para>
@@ -563,6 +617,9 @@ internal static class SurfacePresentHost
     /// </summary>
     private static CompositeOutcome EnsureComposite(Form form, Hook hook, Size client)
     {
+        // 帧推进：交付/窗口 Paint 两条驱动汇到这里，只向窗口唯一协议问一次（心跳另有同入口）。
+        RequestFrameAdvance(form);
+
         // 上屏段入口账：每次进入都记（含下列无宿主/无快照/无内容早退），与「上屏终态」分列。
         // 这样「后台合成过、上屏段从未进入」与「进入了但没贴上屏」成为两种可区分的事实。
         Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPresentationEntry();

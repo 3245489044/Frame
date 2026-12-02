@@ -219,75 +219,109 @@ public sealed record SurfaceHostFactsSnapshot(
     /// <summary>取某字段的来源层（= <see cref="Layers"/> 的按字段读取）。</summary>
     /// <param name="field">字段身份。</param>
     public SurfaceHostFactLayer LayerOf(SurfaceHostFactField field) => Layers.LayerOf(field);
+
+    /// <summary>
+    /// 选层的声明档（**唯一解包**）：未声明 ⇒ <c>null</c>，不得把槽内推算值当声明。
+    /// <para>消费方（选层 / 逐面表 / 诊断）只读本投影，禁各自再判 <see cref="SurfaceDeclaredTier.IsDeclared"/>。</para>
+    /// </summary>
+    public GlassTier? DeclaredTierOrNull => Declared is { IsDeclared: true } declared ? declared.Tier : null;
+
+    /// <summary>
+    /// 选层的预算键（**唯一解包**）：槽内缺省值不算声明 ⇒ <c>null</c>（不参与 <c>budget.quality</c> 判据）。
+    /// </summary>
+    public SurfaceFrameBudget? DeclaredBudgetOrNull => BudgetDeclared ? Budget : null;
 }
 
 /// <summary>
-/// 窗口覆盖层（**只存覆盖字段，不存完整槽**）：每个字段只有「设置过 / 没设置过」两态，
-/// 未设置的字段在读取时整份回落基础层。
+/// 一份宿主声明（**唯一形态**）：产品只填值，不再逐字段调用写入口，也不再自己决定写几个键。
+/// <para><c>null</c> 的字段 = 本声明不涉及该字段（增量/覆盖语义）；声明集合本身由本类型固定，
+/// 产品无法再造出「少了 Look」的半个声明而不被类型系统看见。</para>
+/// </summary>
+public sealed record SurfaceHostDeclaration
+{
+    /// <summary>无任何字段的声明（不产生写入）。</summary>
+    public static readonly SurfaceHostDeclaration Empty = new();
+
+    /// <summary>合成能力。</summary>
+    public SurfaceCompositionCapability? Composition { get; init; }
+
+    /// <summary>背后内容源。</summary>
+    public SurfaceTextureFrame? Backdrop { get; init; }
+
+    /// <summary>帧预算（null = 本声明不声明预算）。</summary>
+    public SurfaceFrameBudget? Budget { get; init; }
+
+    /// <summary>声明上限 + 来源（null = 本声明不涉及上限）。</summary>
+    public SurfaceDeclaredTier? Declared { get; init; }
+
+    /// <summary>玻璃形态声明表（null = 本声明不涉及形态）。</summary>
+    public SurfaceGlassLookTable? Look { get; init; }
+
+    /// <summary>载体准入（null = 本声明不涉及准入）。</summary>
+    public SurfaceBackdropAdmission? Admission { get; init; }
+
+    /// <summary>是否没有任何字段（写入等价于空操作）。</summary>
+    public bool IsEmpty
+        => Composition is null && Backdrop is null && Budget is null
+           && Declared is null && Look is null && Admission is null;
+
+    /// <summary>叠加增量（覆盖层语义）：本声明非 null 的字段覆盖 <paramref name="patch"/> 的同名字段。</summary>
+    /// <param name="patch">后到的增量声明。</param>
+    public SurfaceHostDeclaration Overlay(SurfaceHostDeclaration patch)
+        => new()
+        {
+            Composition = patch.Composition ?? Composition,
+            Backdrop = patch.Backdrop ?? Backdrop,
+            Budget = patch.Budget ?? Budget,
+            Declared = patch.Declared ?? Declared,
+            Look = patch.Look ?? Look,
+            Admission = patch.Admission ?? Admission,
+        };
+
+    /// <summary>
+    /// 声明完整性（**唯一判据**）：Composition 已声明 ⇒ Declared 与 Look 必须同时声明。
+    /// <para>为什么必须在写入边界判：缺 Look 的半个声明会让整条线结构性地恒 <c>glass-undeclared</c>，
+    /// 表现与「宿主不支持」无法区分；放到读取期才抛，装配顺序一错就只剩运行期谜团。</para>
+    /// </summary>
+    /// <param name="carrier">载体 id（只用于失败信封）。</param>
+    /// <returns>自身（便于链式写入）。</returns>
+    public SurfaceHostDeclaration EnsureComplete(string? carrier)
+    {
+        if (Composition is null) return this;
+
+        List<string>? missing = null;
+        if (Declared is null) (missing ??= new List<string>(2)).Add("declared");
+        if (Look is null) (missing ??= new List<string>(2)).Add("look");
+        if (missing is null) return this;
+
+        throw new InvalidOperationException(
+            "glass-declaration-incomplete:"
+            + (string.IsNullOrEmpty(carrier) ? SurfaceHostFacts.DefaultCarrier : carrier)
+            + ":" + string.Join("+", missing));
+    }
+}
+
+/// <summary>
+/// 窗口覆盖层（**只存增量声明，不存完整槽**）：未涉及的字段读取时整份回落基础层。
 /// <para>为什么不是完整槽：完整槽必然带缺省值，一旦「只写一个字段」就会把其余字段的缺省值
 /// 冒充成声明（历史 glass-undeclared 的根因）。覆盖层结构上不存在半初始化槽。</para>
 /// <para>写入口只允许窗口宿主调用；读取一律经 <see cref="SurfaceHostFactResolver"/>。</para>
 /// </summary>
 public sealed class SurfaceHostFactOverlay
 {
-    private SurfaceCompositionCapability? _composition;
-    private SurfaceTextureFrame? _backdrop;
-    private SurfaceFrameBudget? _budget;
-    private bool _budgetSet;
-    private bool _budgetDeclared;
-    private SurfaceDeclaredTier? _declared;
-    private bool _declaredSet;
-    private SurfaceGlassLookTable? _look;
-    private SurfaceBackdropAdmission? _admission;
+    /// <summary>增量声明（null 字段 = 本窗口不覆盖该字段）。</summary>
+    public SurfaceHostDeclaration Fields { get; private set; } = SurfaceHostDeclaration.Empty;
 
     /// <summary>无任何覆盖字段（读取等价于基础层）。</summary>
-    public bool IsEmpty => _composition is null && _backdrop is null && !_budgetSet && !_declaredSet
-                           && _look is null && _admission is null;
+    public bool IsEmpty => Fields.IsEmpty;
 
-    internal bool CompositionSet => _composition is not null;
-    internal SurfaceCompositionCapability CompositionValue => _composition ?? SurfaceCompositionCapability.Unavailable;
-    internal bool BackdropSet => _backdrop is not null;
-    internal SurfaceTextureFrame BackdropValue => _backdrop ?? SurfaceTextureFrame.Unavailable;
-    internal bool BudgetSet => _budgetSet;
-    internal SurfaceFrameBudget BudgetValue => _budget ?? SurfaceFrameBudget.Default;
-    internal bool BudgetDeclaredValue => _budgetDeclared;
-    internal bool DeclaredSet => _declaredSet;
-    internal SurfaceDeclaredTier? DeclaredValue => _declared;
-    internal bool LookSet => _look is not null;
-    internal SurfaceGlassLookTable LookValue => _look ?? SurfaceGlassLookTable.Empty;
-    internal bool AdmissionSet => _admission is not null;
-    internal SurfaceBackdropAdmission AdmissionValue => _admission ?? SurfaceBackdropAdmission.Unknown;
-
-    /// <summary>覆盖合成能力（<c>null</c> ⇒ 显式不可用）。</summary>
-    public void SetComposition(SurfaceCompositionCapability? composition)
-        => _composition = composition ?? SurfaceCompositionCapability.Unavailable;
-
-    /// <summary>覆盖背景源（<c>null</c> ⇒ 显式不可用）。</summary>
-    public void SetBackdrop(SurfaceTextureFrame? backdrop)
-        => _backdrop = backdrop ?? SurfaceTextureFrame.Unavailable;
-
-    /// <summary>覆盖帧预算（<c>null</c> ⇒ 覆盖为「未声明」，槽内缺省值不再参与选层判据）。</summary>
-    public void SetBudget(SurfaceFrameBudget? budget)
+    /// <summary>叠加一次增量声明（唯一写动词）。</summary>
+    /// <param name="declaration">增量声明（null 字段不覆盖）。</param>
+    public void Apply(SurfaceHostDeclaration declaration)
     {
-        _budget = budget ?? SurfaceFrameBudget.Default;
-        _budgetDeclared = budget is not null;
-        _budgetSet = true;
+        ArgumentNullException.ThrowIfNull(declaration);
+        Fields = Fields.Overlay(declaration);
     }
-
-    /// <summary>覆盖声明上限（<c>null</c> ⇒ 覆盖为「未声明」，不是回落到基础层）。</summary>
-    public void SetDeclared(SurfaceDeclaredTier? declared)
-    {
-        _declared = declared;
-        _declaredSet = true;
-    }
-
-    /// <summary>覆盖玻璃形态声明表（<c>null</c> ⇒ 空表）。</summary>
-    public void SetLook(SurfaceGlassLookTable? look)
-        => _look = look ?? SurfaceGlassLookTable.Empty;
-
-    /// <summary>覆盖载体准入（<c>null</c> ⇒ 覆盖为「未判定」）。</summary>
-    public void SetAdmission(SurfaceBackdropAdmission? admission)
-        => _admission = admission ?? SurfaceBackdropAdmission.Unknown;
 }
 
 /// <summary>
@@ -306,49 +340,61 @@ public static class SurfaceHostFactResolver
     {
         ArgumentNullException.ThrowIfNull(baseFacts);
         if (overlay is null || overlay.IsEmpty) return baseFacts;
+        return Resolve(baseFacts, overlay.Fields);
+    }
+
+    /// <summary>合并基础层与增量声明（**唯一叠加实现**：只覆盖非 null 字段）。</summary>
+    /// <param name="baseFacts">基础层快照。</param>
+    /// <param name="overlay">窗口增量声明。</param>
+    public static SurfaceHostFactsSnapshot Resolve(
+        SurfaceHostFactsSnapshot baseFacts, SurfaceHostDeclaration overlay)
+    {
+        ArgumentNullException.ThrowIfNull(baseFacts);
+        ArgumentNullException.ThrowIfNull(overlay);
+        if (overlay.IsEmpty) return baseFacts;
 
         var layers = baseFacts.Layers;
         var composition = baseFacts.Composition;
-        if (overlay.CompositionSet)
+        if (overlay.Composition is { } compositionValue)
         {
-            composition = overlay.CompositionValue;
+            composition = compositionValue;
             layers = layers.With(SurfaceHostFactField.Composition, SurfaceHostFactLayer.Window);
         }
 
         var backdrop = baseFacts.Backdrop;
-        if (overlay.BackdropSet)
+        if (overlay.Backdrop is { } backdropValue)
         {
-            backdrop = overlay.BackdropValue;
+            backdrop = backdropValue;
             layers = layers.With(SurfaceHostFactField.Backdrop, SurfaceHostFactLayer.Window);
         }
 
         var budget = baseFacts.Budget;
         var budgetDeclared = baseFacts.BudgetDeclared;
-        if (overlay.BudgetSet)
+        if (overlay.Budget is { } budgetValue)
         {
-            budget = overlay.BudgetValue;
-            budgetDeclared = overlay.BudgetDeclaredValue;
+            budget = budgetValue;
+            budgetDeclared = true;
             layers = layers.With(SurfaceHostFactField.Budget, SurfaceHostFactLayer.Window);
         }
 
         var declared = baseFacts.Declared;
-        if (overlay.DeclaredSet)
+        if (overlay.Declared is { } declaredValue)
         {
-            declared = overlay.DeclaredValue;
+            declared = declaredValue;
             layers = layers.With(SurfaceHostFactField.Declared, SurfaceHostFactLayer.Window);
         }
 
         var look = baseFacts.Look;
-        if (overlay.LookSet)
+        if (overlay.Look is { } lookValue)
         {
-            look = overlay.LookValue;
+            look = lookValue;
             layers = layers.With(SurfaceHostFactField.Look, SurfaceHostFactLayer.Window);
         }
 
         var admission = baseFacts.Admission;
-        if (overlay.AdmissionSet)
+        if (overlay.Admission is { } admissionValue)
         {
-            admission = overlay.AdmissionValue;
+            admission = admissionValue;
             layers = layers.With(SurfaceHostFactField.Admission, SurfaceHostFactLayer.Window);
         }
 
@@ -371,9 +417,8 @@ public static class SurfaceHostFactResolver
 /// <para>所有权：本类只拥有**声明**（装配期一次）。运行期窗口采集值属于窗口覆盖层
 /// （<see cref="SurfaceHostFactOverlay"/>），两者只经 <see cref="SurfaceHostFactResolver"/> 合并；
 /// 读取方不得同时直读两处再自行取舍。</para>
-/// <para>跨载体不再共用一个格子：HTML 投影与 WinForms 装配各写自己的键，互不覆盖（01 文档 §4.3 的归属变更）。</para>
-/// <para>兼容入口：无键重载读写 <see cref="DefaultCarrier"/> / <see cref="DefaultView"/> 槽，语义等同旧进程单槽；
-/// 该兼容入口只服务既有调用点，新增写入点必须带载体与视图键。</para>
+/// <para>**写入口只有一个**：<see cref="Declare"/>（指定键）/ <see cref="DeclareForCarrier"/>（带键展开）。
+/// 字段集合由 <see cref="SurfaceHostDeclaration"/> 固定，产品不再逐字段调用、不再自己决定写几个键。</para>
 /// </summary>
 public static class SurfaceHostFacts
 {
@@ -385,150 +430,60 @@ public static class SurfaceHostFacts
 
     private static readonly object Gate = new();
 
-    /// <summary>载体 × 视图 → 事实槽（键 = carrier + 分隔符 + view）。</summary>
-    private static readonly Dictionary<string, Slot> Slots = new(StringComparer.Ordinal);
+    /// <summary>载体 × 视图 → 事实槽（唯一键类型 = <see cref="SurfaceFactKey"/>）。</summary>
+    private static readonly Dictionary<SurfaceFactKey, Slot> Slots = new();
 
     /// <summary>当前默认槽事实快照。</summary>
-    public static SurfaceHostFactsSnapshot Current => CurrentFor(DefaultCarrier, DefaultView);
+    public static SurfaceHostFactsSnapshot Current => CurrentFor(SurfaceFactKey.Default);
 
     /// <summary>指定载体/视图的事实快照（未登记 ⇒ 全显式不可用）。</summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
     public static SurfaceHostFactsSnapshot CurrentFor(string? carrier, string? view)
+        => CurrentFor(SurfaceFactKey.Of(carrier, view));
+
+    /// <summary>指定键的事实快照（未登记 ⇒ 全显式不可用）。</summary>
+    /// <param name="key">事实键。</param>
+    public static SurfaceHostFactsSnapshot CurrentFor(in SurfaceFactKey key)
     {
+        var canonical = key.Canonical();
         lock (Gate)
         {
-            return SlotOf(carrier, view).Snapshot();
-        }
-    }
-
-    /// <summary>登记指定载体/视图的合成能力（装配期一次）。</summary>
-    /// <param name="carrier">载体 id。</param>
-    /// <param name="view">视图/窗口键。</param>
-    /// <param name="composition">合成能力（null ⇒ 显式不可用）。</param>
-    public static void DeclareComposition(string? carrier, string? view, SurfaceCompositionCapability? composition)
-    {
-        lock (Gate)
-        {
-            var slot = WritableSlotOf(carrier, view);
-            slot.Composition = composition ?? SurfaceCompositionCapability.Unavailable;
-            slot.CompositionDeclared = true;
-        }
-    }
-
-    /// <summary>登记指定载体/视图的背景源（可为空 ⇒ 显式不可用）。</summary>
-    /// <param name="carrier">载体 id。</param>
-    /// <param name="view">视图/窗口键。</param>
-    /// <param name="backdrop">背景源。</param>
-    public static void DeclareBackdrop(string? carrier, string? view, SurfaceTextureFrame? backdrop)
-    {
-        lock (Gate)
-        {
-            var slot = WritableSlotOf(carrier, view);
-            slot.Backdrop = backdrop ?? SurfaceTextureFrame.Unavailable;
-            slot.BackdropDeclared = true;
-        }
-    }
-
-    /// <summary>登记背景源（旧类型过渡重载；指定载体/视图）。</summary>
-    /// <param name="carrier">载体 id。</param>
-    /// <param name="view">视图/窗口键。</param>
-    /// <param name="backdrop">背景源。</param>
-    public static void DeclareBackdrop(string? carrier, string? view, SurfaceBackdropFrame? backdrop)
-        => DeclareBackdrop(carrier, view, backdrop is null ? null : (SurfaceTextureFrame?)backdrop.ToTextureFrame());
-
-    /// <summary>登记指定载体/视图的帧预算（**唯一声明口**）。</summary>
-    /// <para><paramref name="budget"/> 为 <c>null</c> ⇒ 本槽**没有预算声明**：槽仍保留一个进程内缺省值供
-    /// 非选层消费方读取，但该值被标记为「推算」，<see cref="Glass(string?, string?)"/> 不会把它当判据键传给
-    /// <see cref="SurfaceGlassSpec.Describe"/>（否则日志 reason 链会把缺省值渲染成「有人声明了 Balanced/T2」）。</para>
-    /// </summary>
-    /// <param name="carrier">载体 id。</param>
-    /// <param name="view">视图/窗口键。</param>
-    /// <param name="budget">帧预算（null ⇒ 未声明）。</param>
-    public static void DeclareBudget(string? carrier, string? view, SurfaceFrameBudget? budget)
-    {
-        lock (Gate)
-        {
-            var slot = WritableSlotOf(carrier, view);
-            slot.Budget = budget ?? SurfaceFrameBudget.Default;
-            slot.BudgetDeclared = budget is not null;
+            return SlotOf(canonical).Snapshot();
         }
     }
 
     /// <summary>
-    /// 登记指定载体/视图的声明上限（装配期一次）。
-    /// <para>**唯一写面**：值必须由 <see cref="SurfaceDeclaredTier"/> 的声明分支产生，本方法不推档、不兜底。
-    /// 读面 = <see cref="Glass(string?, string?)"/>（无覆盖参数：槽内值即选层上界；未声明则不传）。</para>
+    /// 登记一份声明（**唯一写入口**）：只写 <paramref name="key"/> 一个槽。
+    /// <para>声明中 <c>null</c> 的字段不产生写入；非 null 字段覆盖槽内旧值。</para>
     /// </summary>
-    /// <param name="carrier">载体 id。</param>
-    /// <param name="view">视图/窗口键。</param>
-    /// <param name="declared">声明上限 + 来源（null = 未声明）。</param>
-    public static void DeclareTier(string? carrier, string? view, SurfaceDeclaredTier? declared)
+    /// <param name="key">事实键。</param>
+    /// <param name="declaration">声明（null / 空 ⇒ 空操作）。</param>
+    public static void Declare(in SurfaceFactKey key, SurfaceHostDeclaration? declaration)
     {
+        if (declaration is null || declaration.IsEmpty) return;
+        var canonical = key.Canonical();
+        declaration = declaration.EnsureComplete(canonical.Carrier);
         lock (Gate)
         {
-            var slot = WritableSlotOf(carrier, view);
-            slot.Declared = declared;
-            slot.DeclaredSet = true;
-        }
-    }
-
-    /// <summary>登记指定载体/视图的玻璃形态声明表。</summary>
-    /// <param name="carrier">载体 id。</param>
-    /// <param name="view">视图/窗口键。</param>
-    /// <param name="look">形态声明表（null ⇒ 空表，不再回退硬编码内置形态）。</param>
-    public static void DeclareGlassLook(string? carrier, string? view, SurfaceGlassLookTable? look)
-    {
-        lock (Gate)
-        {
-            var slot = WritableSlotOf(carrier, view);
-            slot.Look = look ?? SurfaceGlassLookTable.Empty;
-            slot.LookDeclared = true;
+            WritableSlotOf(canonical).Apply(declaration);
         }
     }
 
     /// <summary>
-    /// 登记指定载体/视图的契约准入结论（装配期一次）。
-    /// <para>**唯一写入面**：只把契约已算好的 <see cref="SurfaceCapabilityContract.BackdropAdmission"/> 原样落进槽，
-    /// 本方法不重算、不改写；选层（<see cref="Glass(string?, string?, GlassTier?)"/>）只读该结论，禁各自再解释 <c>emulated</c>。
-    /// 逐槽裁决（<see cref="SurfaceCapabilityContract.SlotVerdicts"/>）仍由合成侧直接读同一份契约产物，不在此存第二份副本。</para>
+    /// 登记一份声明（**唯一键展开点**）：默认键恒写，载体非默认时另写载体键。
+    /// <para>帧侧按默认键读、载体侧按载体键读，两条读面必须看到同一份声明；展开规则只在此实现一次。</para>
     /// </summary>
     /// <param name="carrier">载体 id。</param>
     /// <param name="view">视图/窗口键。</param>
-    /// <param name="contract">契约求值结果（null ⇒ 回到「未判定」= Unknown，不据此否决）。</param>
-    public static void DeclareContract(string? carrier, string? view, SurfaceCapabilityContract? contract)
+    /// <param name="declaration">声明（null / 空 ⇒ 空操作）。</param>
+    public static void DeclareForCarrier(string? carrier, string? view, SurfaceHostDeclaration? declaration)
     {
-        lock (Gate)
+        if (declaration is null || declaration.IsEmpty) return;
+        foreach (var key in SurfaceFactKey.Expanded(carrier, view))
         {
-            var slot = WritableSlotOf(carrier, view);
-            slot.Admission =
-                contract?.BackdropAdmission ?? SurfaceBackdropAdmission.Unknown;
-            slot.AdmissionDeclared = true;
+            Declare(key, declaration);
         }
-    }
-
-    /// <summary>默认槽的玻璃选层（兼容入口；内部转发到显式键）。</summary>
-    public static SurfaceGlassSpec Glass() => Glass(DefaultCarrier, DefaultView);
-
-    /// <summary>
-    /// 指定载体/视图的玻璃选层（唯一计算入口；声明上限只从槽内读）。
-    /// <para><b>未声明不冒充</b>：槽内声明档只在 <see cref="SurfaceDeclaredTier.IsDeclared"/> 为真时传给
-    /// <see cref="SurfaceGlassSpec.Describe"/>（否则传 <c>null</c> ⇒ <c>glass-undeclared</c>，而不是「碰巧 T0」）；
-    /// 预算同理，未声明的缺省值不得作为 <c>budget.quality</c> 判据键进入 reason 链。</para>
-    /// </summary>
-    /// <param name="carrier">载体 id。</param>
-    /// <param name="view">视图/窗口键。</param>
-    public static SurfaceGlassSpec Glass(string? carrier, string? view)
-    {
-        var facts = CurrentFor(carrier, view);
-        return SurfaceContractResolver.ResolveSpec(
-            facts.Composition,
-            facts.Backdrop.FromTextureFrame(),
-            facts.Declared is { IsDeclared: true } declared ? declared.Tier : null,
-            facts.BudgetDeclared ? facts.Budget : null,
-            facts.Look,
-            // 契约准入是选层的第 5 个可达键（Unsupported ⇒ 扣到未达层；Emulated ⇒ 计入并记降级）。
-            facts.Admission);
     }
 
     /// <summary>清空全部载体事实（测试/重装配；E-21）。</summary>
@@ -548,34 +503,30 @@ public static class SurfaceHostFacts
     /// <param name="carrier">载体 id（空 ⇒ 默认载体）。</param>
     public static void ResetFor(string? carrier)
     {
+        var normalized = SurfaceCarrierRegistry.CanonicalCarrier(carrier);
         lock (Gate)
         {
-            var prefix = (carrier ?? DefaultCarrier) + '\u001F';
-            var keys = new List<string>();
+            var keys = new List<SurfaceFactKey>();
             foreach (var key in Slots.Keys)
             {
-                if (key.StartsWith(prefix, StringComparison.Ordinal)) keys.Add(key);
+                if (string.Equals(key.Carrier, normalized, StringComparison.Ordinal)) keys.Add(key);
             }
 
             foreach (var key in keys) Slots.Remove(key);
         }
     }
 
-    private static Slot SlotOf(string? carrier, string? view)
-        => Slots.TryGetValue(KeyOf(carrier, view), out var slot) ? slot : new Slot();
+    private static Slot SlotOf(in SurfaceFactKey key)
+        => Slots.TryGetValue(key, out var slot) ? slot : new Slot();
 
-    private static Slot WritableSlotOf(string? carrier, string? view)
+    private static Slot WritableSlotOf(in SurfaceFactKey key)
     {
-        var key = KeyOf(carrier, view);
         if (Slots.TryGetValue(key, out var slot)) return slot;
 
         slot = new Slot();
         Slots[key] = slot;
         return slot;
     }
-
-    private static string KeyOf(string? carrier, string? view)
-        => (carrier ?? DefaultCarrier) + '\u001F' + (view ?? DefaultView);
 
     /// <summary>单槽（缺省 = 全显式不可用；未声明不得冒充可用）。</summary>
     /// <remarks>
@@ -614,5 +565,46 @@ public static class SurfaceHostFacts
                 BudgetDeclared = BudgetDeclared,
                 Layers = Layers,
             };
+
+        /// <summary>叠加一份声明（只写非 null 字段；每个字段的「已声明」标记随之置位）。</summary>
+        /// <param name="declaration">声明。</param>
+        internal void Apply(SurfaceHostDeclaration declaration)
+        {
+            if (declaration.Composition is { } composition)
+            {
+                Composition = composition;
+                CompositionDeclared = true;
+            }
+
+            if (declaration.Backdrop is { } backdrop)
+            {
+                Backdrop = backdrop;
+                BackdropDeclared = true;
+            }
+
+            if (declaration.Budget is { } budget)
+            {
+                Budget = budget;
+                BudgetDeclared = true;
+            }
+
+            if (declaration.Declared is { } declared)
+            {
+                Declared = declared;
+                DeclaredSet = true;
+            }
+
+            if (declaration.Look is { } look)
+            {
+                Look = look;
+                LookDeclared = true;
+            }
+
+            if (declaration.Admission is { } admission)
+            {
+                Admission = admission;
+                AdmissionDeclared = true;
+            }
+        }
     }
 }

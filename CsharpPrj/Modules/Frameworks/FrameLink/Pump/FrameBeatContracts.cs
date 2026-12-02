@@ -37,6 +37,19 @@ public interface IFrameBeatJob<out TRequest>
 
     /// <summary>DPI（尺寸槽身份的一部分）。</summary>
     int Dpi { get; }
+
+    /// <summary>
+    /// 提交优先级（同一尺寸槽内先取高值；默认 0）。
+    /// <para>只影响本拍准入顺序，不参与缓存键/帧身份：玻璃槽缺面会连锁把整槽降为实心，
+    /// 必须比普通卡更早拿到本拍额度。</para>
+    /// </summary>
+    int Priority => 0;
+
+    /// <summary>
+    /// 生产者身份（卡级、跨拍稳定；默认空 = 旧调用方，沿用 token 判等）。
+    /// <para>它只用于「帧属于谁」与准入分桶，不参与缓存键/内容指纹：内容变化换 token，不换 owner。</para>
+    /// </summary>
+    string SubjectKey => string.Empty;
 }
 
 /// <summary>
@@ -138,15 +151,17 @@ public interface IFrameBeatObserver
 /// <summary>帧泵构造选项（数值一律由宿主显式给出）。</summary>
 /// <param name="Retention">帧保留表（容量 + 退役区）。</param>
 /// <param name="Delivery">交付账本（冷却/在途/槽额度）。</param>
-/// <param name="SubmitItemsPerSlot">每拍每个尺寸槽允许提交的卡数。</param>
+/// <param name="SubmitItemsPerSlot">端口未提供容量时的每拍每槽回退额度。</param>
 /// <param name="BeatLane">车道标签（只用于报告，不切线程）。</param>
 /// <param name="CacheHeartbeatMs">缓存心跳最小间隔（0 = 每次 Input 都问 observer，由 observer 自己限频）。</param>
+/// <param name="SlotCapacityOf">尺寸槽容量来源（设备侧唯一深度经端口上报）；返回 ≤0 ⇒ 用 <paramref name="SubmitItemsPerSlot"/>。</param>
 public sealed record FrameBeatPumpOptions(
     FrameRetentionOptions Retention,
     FrameDeliveryOptions Delivery,
     int SubmitItemsPerSlot,
     string BeatLane = "EngineFrame",
-    int CacheHeartbeatMs = 0);
+    int CacheHeartbeatMs = 0,
+    Func<int, int, int, int>? SlotCapacityOf = null);
 
 /// <summary>相位额度来源：九相位固定序（见 <see cref="FramePhase"/>）。</summary>
 public static class FrameBeatQuotas

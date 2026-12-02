@@ -238,6 +238,12 @@ public readonly record struct SurfaceFrameEnvelope(
     SurfaceFrameBand Output,
     float GlassBlurSigmaDip)
 {
+    /// <summary>
+    /// 生产者身份（卡级、跨拍稳定；空 ⇒ 不携带）。引擎把它挂在回读帧上，
+    /// 使读取方可以按 owner 认领「同一张卡上一拍的提交」，而不是要求内容 token 逐字符同期。
+    /// </summary>
+    public string Subject { get; init; } = string.Empty;
+
     /// <summary>视口是否合法（尺寸判据单点 = <see cref="SurfaceFrameContract.IsValidDimension"/>）。</summary>
     public bool HasViewport
         => SurfaceFrameContract.IsValidDimension(Width) && SurfaceFrameContract.IsValidDimension(Height);

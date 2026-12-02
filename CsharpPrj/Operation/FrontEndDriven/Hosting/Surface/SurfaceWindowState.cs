@@ -31,7 +31,7 @@ internal sealed class SurfaceWindowState
     private bool _bodyTransparentOverride;
     private bool _hasPageOverride;
     private long _pageRevision;
-    private readonly Dictionary<string, SurfaceHostFactOverlay> _factSlots = new(StringComparer.Ordinal);
+    private readonly Dictionary<SurfaceFactKey, SurfaceHostFactOverlay> _factSlots = new();
 
     /// <summary>按窗口 id 构造（窗口关闭即随宿主释放）。</summary>
     /// <param name="windowId">窗口 id（与刷新宿主的 <c>_windowId</c> 同源）。</param>
@@ -186,28 +186,24 @@ internal sealed class SurfaceWindowState
     // ─────────────────────────────────────────────────────────────────────────
 
     /// <inheritdoc />
-    SurfaceHostFactsSnapshot ISurfaceHostFactSource.Current => CurrentFor(string.Empty, string.Empty);
+    SurfaceHostFactsSnapshot ISurfaceHostFactSource.Current => CurrentFor(SurfaceFactKey.Default);
 
     /// <inheritdoc />
     public SurfaceHostFactsSnapshot CurrentFor(string? carrier, string? view)
+        => CurrentFor(SurfaceFactKey.Of(carrier, view));
+
+    /// <summary>指定键的合并快照（基础层 ⊕ 本窗口覆盖层；唯一合并点 = <see cref="SurfaceHostFactResolver"/>）。</summary>
+    /// <param name="key">事实键。</param>
+    public SurfaceHostFactsSnapshot CurrentFor(in SurfaceFactKey key)
     {
+        var canonical = key.Canonical();
         lock (_gate)
         {
             // 基础层 = 进程级声明（装配期一次）；覆盖层 = 本窗口运行期采集值。
             // 合并按**字段**进行：只写过 Backdrop 的窗口不会遮蔽 Declared/Look/Composition
             // （旧实现「槽存在即整槽返回」正是 glass-undeclared 的根因）。
-            _factSlots.TryGetValue(FactKey(carrier, view), out var overlay);
-            return SurfaceHostFactResolver.Resolve(SurfaceHostFacts.CurrentFor(carrier, view), overlay);
-        }
-    }
-
-    /// <summary>登记本窗口的合成能力（覆盖本窗口；未设置 ⇒ 回落基础层）。</summary>
-    public void DeclareComposition(string? carrier, string? view, SurfaceCompositionCapability? composition)
-    {
-        lock (_gate)
-        {
-            OverlayOfLocked(FactKey(carrier, view)).SetComposition(composition);
-            Revision++;
+            _factSlots.TryGetValue(canonical, out var overlay);
+            return SurfaceHostFactResolver.Resolve(SurfaceHostFacts.CurrentFor(canonical), overlay);
         }
     }
 
@@ -216,7 +212,11 @@ internal sealed class SurfaceWindowState
     {
         lock (_gate)
         {
-            OverlayOfLocked(FactKey(carrier, view)).SetBackdrop(backdrop);
+            OverlayOfLocked(SurfaceFactKey.Of(carrier, view).Canonical()).Apply(new SurfaceHostDeclaration
+            {
+                // 采集失败也必须是一次显式覆盖（Unavailable），不能退化成「本窗口没写过」。
+                Backdrop = backdrop ?? SurfaceTextureFrame.Unavailable,
+            });
             Revision++;
         }
     }
@@ -225,61 +225,11 @@ internal sealed class SurfaceWindowState
     public void DeclareBackdrop(string? carrier, string? view, SurfaceBackdropFrame? backdrop)
         => DeclareBackdrop(carrier, view, backdrop is null ? null : (SurfaceTextureFrame?)backdrop.ToTextureFrame());
 
-    /// <summary>登记本窗口的帧预算（null ⇒ 覆盖为「未声明」，不是回落基础层）。</summary>
-    public void DeclareBudget(string? carrier, string? view, SurfaceFrameBudget? budget)
-    {
-        lock (_gate)
-        {
-            OverlayOfLocked(FactKey(carrier, view)).SetBudget(budget);
-            Revision++;
-        }
-    }
-
-    /// <summary>登记本窗口的声明上限（null ⇒ 覆盖为「未声明」）。</summary>
-    public void DeclareTier(string? carrier, string? view, SurfaceDeclaredTier? declared)
-    {
-        lock (_gate)
-        {
-            OverlayOfLocked(FactKey(carrier, view)).SetDeclared(declared);
-            Revision++;
-        }
-    }
-
-    /// <summary>登记本窗口的玻璃形态声明表。</summary>
-    public void DeclareGlassLook(string? carrier, string? view, SurfaceGlassLookTable? look)
-    {
-        lock (_gate)
-        {
-            OverlayOfLocked(FactKey(carrier, view)).SetLook(look);
-            Revision++;
-        }
-    }
-
-    /// <summary>登记本窗口的契约准入结论。</summary>
-    public void DeclareContract(string? carrier, string? view, SurfaceCapabilityContract? contract)
-    {
-        lock (_gate)
-        {
-            OverlayOfLocked(FactKey(carrier, view)).SetAdmission(contract?.BackdropAdmission);
-            Revision++;
-        }
-    }
-
-    /// <summary>清空本窗口全部覆盖（回到「逐字段回落基础层」）。</summary>
-    public void ResetFacts()
-    {
-        lock (_gate)
-        {
-            _factSlots.Clear();
-            Revision++;
-        }
-    }
-
     /// <summary>
-    /// 取（或新建）本键的覆盖层。**只存覆盖字段**：新建即「全部未设置」，
+    /// 取（或新建）本键的覆盖层。**只存增量声明**：新建即「全部未覆盖」，
     /// 结构上不存在「半初始化槽」（缺省值不会被当成声明）。
     /// </summary>
-    private SurfaceHostFactOverlay OverlayOfLocked(string key)
+    private SurfaceHostFactOverlay OverlayOfLocked(in SurfaceFactKey key)
     {
         if (_factSlots.TryGetValue(key, out var overlay)) return overlay;
 
@@ -287,7 +237,4 @@ internal sealed class SurfaceWindowState
         _factSlots[key] = overlay;
         return overlay;
     }
-
-    private static string FactKey(string? carrier, string? view)
-        => (carrier ?? string.Empty) + '\u001F' + (view ?? string.Empty);
 }

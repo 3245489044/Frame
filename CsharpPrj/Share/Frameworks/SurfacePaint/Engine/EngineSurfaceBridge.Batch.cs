@@ -378,7 +378,10 @@ public static partial class EngineSurfaceBridge
                     request.Width, request.Height, request.Dpi,
                     ItemOffsetOf(requests, start, i), items.Count,
                     SurfaceFrameBand.Of(itemsShm), SurfaceFrameBand.Of(outputShm),
-                    request.GlassBlurSigmaDip);
+                    request.GlassBlurSigmaDip)
+                {
+                    Subject = request.Subject,
+                };
                 if (i > 0) builder.Append(',');
                 builder.Append('{');
                 AppendCardEnvelope(builder, envelope, batchCard: true);
@@ -521,7 +524,19 @@ public static partial class EngineSurfaceBridge
         }
 
         // 配对语义单源 = SurfaceFramePairing（与帧泵单卡/批量共用同一实现），本处只做进程级计数。
-        var pair = SurfaceFramePairing.PairBatch(tokens, frames, reasons, start, count);
+        // owner（subject）在册时按 owner 认领；全空时走原来的 token 判等，避免任何额外分配。
+        string[]? subjects = null;
+        for (var i = 0; i < count; i++)
+        {
+            var subject = requests[start + i].Subject;
+            if (string.IsNullOrEmpty(subject)) continue;
+            subjects ??= new string[count];
+            subjects[i] = subject;
+        }
+
+        var pair = subjects is null
+            ? SurfaceFramePairing.PairBatch(tokens, frames, reasons, start, count)
+            : SurfaceFramePairing.PairBatch(tokens, subjects, frames, reasons, start, count);
         if (pair.Reassigned > 0) Interlocked.Add(ref _pairReassigned, pair.Reassigned);
         if (pair.Duplicates > 0) Interlocked.Add(ref _pairDuplicates, pair.Duplicates);
         if (pair.FilledFromFailure > 0) Interlocked.Add(ref _batchCardFailures, -pair.FilledFromFailure);

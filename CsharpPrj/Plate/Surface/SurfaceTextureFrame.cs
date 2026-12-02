@@ -13,18 +13,24 @@ public enum SurfaceBackdropContent
     /// <summary>未判定（旧载体未上报/来源从未采集）；不据此降级，也不冒充有内容。</summary>
     Unknown = 0,
 
-    /// <summary>内容层与页底存在像素差分（模糊/折射/色散可兑现）。页场属于页底，不计入本判定。</summary>
+    /// <summary>
+    /// 背板像素足以支撑方向性光学：采样层上测得足够比例的相邻细节（折射/色散/模糊均可兑现）。
+    /// <para>判据是背板自身的结构证据，不是「有没有控件」——本代背板 = 声明页场，控件层不参与。</para>
+    /// </summary>
     Present = 1,
 
-    /// <summary>内容层为空（零控件落成）。</summary>
+    /// <summary>
+    /// 内容层为空。本代背板 = 声明页场：页场不可得属**供给轴**（帧显式不可用 + <c>backdrop.state</c>），
+    /// 内容轴不据此判 <c>Empty</c>；保留该值只用于词表闭合与旧载体上报。
+    /// </summary>
     Empty = 2,
 
-    /// <summary>内容层与页底零像素差分（平坦；<c>blur(flat)=flat</c>）。页场属于页底，不计入本判定。</summary>
+    /// <summary>背板层与页底色零像素差分（平坦；<c>blur(flat)=flat</c>）。</summary>
     Flat = 3,
 
     /// <summary>
-    /// 低频内容态：控件层零差分，但**页场/纹理层有可卷积结构**（<c>PageDiffering &gt; 0</c>）。
-    /// <para>只兑现模糊（blur）；折射/色散需要方向性结构与高频，页场不提供 ⇒ 必须摘除。
+    /// 低频内容态：背板层有可卷积结构，但**方向性细节不足**（相邻采样对的细节占比低于阈值）。
+    /// <para>只兑现模糊（blur）；折射/色散需要方向性细节，此时不可兑现 ⇒ 必须摘除。
     /// 它**不是**「有内容」：日志与诊断的措辞只能是 <c>lowfreq</c>。</para>
     /// </summary>
     LowFrequency = 4,

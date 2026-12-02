@@ -11,6 +11,7 @@ using System.Threading;
 using Modules.Governance;
 using Plate.HtmlViewer;
 using Share.Conversation.Rendering.Surface;
+using Share.Conversation.Rendering.Surface.Contract;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint.Appearance;
 using Share.SurfacePaint.Compat;
@@ -401,9 +402,9 @@ public static partial class SurfaceThemeRuntime
             DeclareHtmlFacts(Host.CarrierId, viewKey, plan, declared);
 
             // 声明档只从基础层读（HTML 载体不写窗口覆盖层 ⇒ 基础层即最终值，无需合并）：
-            // 生效档由选层的 composition / backdrop / carrier 键取 min。
-            // 本载体未声明帧预算 ⇒ budget.quality 不构成判据键，reason 链里不出现它（不把缺省值渲染成声明）。
-            var glassSpec = SurfaceHostFacts.Glass(Host.CarrierId, viewKey);
+            // 生效档由选层唯一映射（快照 → 规格）求一次；本载体未声明帧预算 ⇒ budget.quality 不构成判据键。
+            var glassSpec = SurfaceContractResolver.ResolveSpec(
+                SurfaceHostFacts.CurrentFor(Host.CarrierId, viewKey));
 
             // 档名双列：plan.ProfileId 是请求名，未知档会被解析器静默回落 default ⇒ 诊断只报生效名等于假绿。
             var effectiveProfile = EffectiveProfileName(surface, plan.ProfileId);
@@ -681,19 +682,23 @@ public static partial class SurfaceThemeRuntime
     /// <param name="declared">声明上限 + 来源（本槽的选层输入，由调用方经唯一推导入口求得）。</param>
     private static void DeclareHtmlFacts(string carrier, string view, SurfacePlanBundle plan, SurfaceDeclaredTier declared)
     {
-        SurfaceHostFacts.DeclareComposition(carrier, view, SurfaceCompositionWords.Parse(SettingWord(plan, SettingHtmlComposition)));
-        SurfaceHostFacts.DeclareBackdrop(carrier, view, new SurfaceBackdropFrame(
-            Ui.Vocabulary.UiBackdropWords.Parse(SettingWord(plan, SettingHtmlBackdrop)),
-            new SurfaceLightCoverage(0f, 0f, 1f, 1f),
-            96,
-            0f,
-            0f,
-            0L,
-            null,
-            string.Empty,
-            "html-page-content"));
-        SurfaceHostFacts.DeclareTier(carrier, view, declared);
-        SurfaceHostFacts.DeclareGlassLook(carrier, view, plan.GlassLook);
+        // 一份声明一次写入（键 = 载体 × 视图；HTML 不写默认键，避免与 WinForms 默认槽互覆盖）。
+        SurfaceHostFacts.Declare(SurfaceFactKey.Of(carrier, view), new SurfaceHostDeclaration
+        {
+            Composition = SurfaceCompositionWords.Parse(SettingWord(plan, SettingHtmlComposition)),
+            Backdrop = new SurfaceBackdropFrame(
+                Ui.Vocabulary.UiBackdropWords.Parse(SettingWord(plan, SettingHtmlBackdrop)),
+                new SurfaceLightCoverage(0f, 0f, 1f, 1f),
+                96,
+                0f,
+                0f,
+                0L,
+                null,
+                string.Empty,
+                "html-page-content").ToTextureFrame(),
+            Declared = declared,
+            Look = plan.GlassLook ?? SurfaceGlassLookTable.Empty,
+        });
     }
 
     /// <summary>载体合成能力的声明键（唯一来源 = appearance.ushar 的 <c>surface_setting</c> 记录）。</summary>

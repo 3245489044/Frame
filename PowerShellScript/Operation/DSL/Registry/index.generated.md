@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（187 件）
+## Agent（196 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -17,6 +17,7 @@
 | `AgentDataSeparation` | full | 0 | Boundary | Consistency | `Frame\PowerShellScript\Operation\DSL\Agent\Boundary\Check-AgentDataSeparation.ps1` |
 | `AgentDecisionCoreBoundary` | full | 0 | Boundary | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Boundary\Check-AgentDecisionCoreBoundary.ps1` |
 | `AgentDefaultDispatch` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-AgentDefaultDispatch.ps1` |
+| `AgentLayerBoundary` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Boundary\Check-AgentLayerBoundary.ps1` |
 | `AgentModulesFrameworkLayout` | fast | 0 | Boundary | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Boundary\Check-AgentModulesFrameworkLayout.ps1` |
 | `AgentProcessSurface` | full | 0 | Contract | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-AgentProcessSurface.ps1` |
 | `AgentRuntimeSlots` | full | 0 | Runtime | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-AgentRuntimeSlots.ps1` |
@@ -26,6 +27,7 @@
 | `AnswerIdentity` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-AnswerIdentity.ps1` |
 | `CanonicalForm` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-CanonicalForm.ps1` |
 | `CanonReplay` | fast | 0 | Meta | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Meta\Check-CanonReplay.ps1` |
+| `CapsuleTimelineSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\CapsuleTimelineSingle.gate.psd1` |
 | `CarrierNeutral` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-CarrierNeutral.ps1` |
 | `CircuitSemantics` | fast | 0 | Runtime | SingleSource | `Frame\PowerShellScript\Operation\DSL\Agent\Runtime\Check-CircuitSemantics.ps1` |
 | `ConcurrencyLayering` | fast | 0 | Runtime | Closure | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-ConcurrencyLayering.ps1` |
@@ -63,6 +65,7 @@
 | `FoldState` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-FoldState.ps1` |
 | `FrameFieldContract` | full | 0 | Declaration | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-FrameFieldContract.ps1` |
 | `FrameIdentity` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-FrameIdentity.ps1` |
+| `FrameInterpretationSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-FrameInterpretationSingle.ps1` |
 | `FrameSchema` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-FrameSchema.ps1` |
 | `GatherClosure` | fast | 0 | Runtime | Closure | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-GatherClosure.ps1` |
 | `GatherDecl` | fast | 0 | Runtime | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-GatherDecl.ps1` |
@@ -72,6 +75,7 @@
 | `GatherSpec` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-GatherSpec.ps1` |
 | `GenerationLayout` | full | 0 | Meta | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Meta\Check-GenerationLayout.ps1` |
 | `GenerationRebuildChain` | full | 0 | Meta | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Meta\Check-GenerationRebuildChain.ps1` |
+| `GlassAcceptancePipeline` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-GlassAcceptancePipeline.ps1` |
 | `HandoffSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-HandoffSingle.ps1` |
 | `HistoryAssemblySurface` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-HistoryAssemblySurface.ps1` |
 | `HostAccessNoRestate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-HostAccessNoRestate.ps1` |
@@ -81,6 +85,7 @@
 | `IntentMappingNoLiteral` | fast | 0 | Contract | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-IntentMappingNoLiteral.ps1` |
 | `IntentParity` | fast | 0 | Contract | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-IntentParity.ps1` |
 | `IntentSupportsProjected` | fast | 0 | Contract | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-IntentSupportsProjected.ps1` |
+| `InterpretationParity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-InterpretationParity.ps1` |
 | `ItemLedgerSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-ItemLedgerSingle.ps1` |
 | `JsonSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-JsonSingleSource.ps1` |
 | `KeyspaceMirror` | fast | 0 | Contract | Drift | `Frame\PowerShellScript\Operation\DSL\Agent\Contract\Check-KeyspaceMirror.ps1` |
@@ -122,6 +127,7 @@
 | `RefreshFrameworkBoundary` | full | 0 | Boundary | Boundary | `Frame\PowerShellScript\Operation\DSL\Agent\Boundary\Check-RefreshFrameworkBoundary.ps1` |
 | `RegionEmptyOutlet` | fast | 0 | Presentation | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RegionEmptyOutlet.ps1` |
 | `RegionLayoutCoverage` | fast | 0 | Presentation | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RegionLayoutCoverage.ps1` |
+| `RegionProducerParity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\RegionProducerParity.gate.psd1` |
 | `RegionSingleLayer` | fast | 0 | Presentation | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RegionSingleLayer.ps1` |
 | `RegionTreeP6` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RegionTreeP6.ps1` |
 | `RenderCoverage` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-RenderCoverage.ps1` |
@@ -163,6 +169,8 @@
 | `UiCommandSingle` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Gather\Check-UiCommandSingle.ps1` |
 | `UiControlSurface` | fast | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiControlSurface.ps1` |
 | `UiEscapeSingleSource` | fast | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiEscapeSingleSource.ps1` |
+| `UiFileSize` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\UiFileSize.gate.psd1` |
+| `UiFoldFrameSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\UiFoldFrameSingle.gate.psd1` |
 | `UiGlassContrast` | full | 0 | Presentation | Ratchet | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiGlassContrast.ps1` |
 | `UiLocDeclaration` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiLocDeclaration.ps1` |
 | `UiMaterialPropertyWriter` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiMaterialPropertyWriter.ps1` |
@@ -170,6 +178,7 @@
 | `UiProgramCoverage` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiProgramCoverage.ps1` |
 | `UiProjectionCapability` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiProjectionCapability.ps1` |
 | `UiReadOutcome` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiReadOutcome.ps1` |
+| `UiReasonTableSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\UiReasonTableSingle.gate.psd1` |
 | `UiRegionCarrier` | fast | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiRegionCarrier.ps1` |
 | `UiRegionOwnership` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\UiRegionOwnership.gate.psd1` |
 | `UiRenderEntry` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiRenderEntry.ps1` |
@@ -335,10 +344,12 @@
 | `WireFabric` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WireFabric.ps1` |
 | `WorkFlowMethodKeySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-WorkFlowMethodKeySemantics.ps1` |
 
-## Meta（64 件）
+## Meta（83 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
+| `AgentHostAdapterSize` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-AgentHostAdapterSize.ps1` |
+| `AgentUiFree` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-AgentUiFree.ps1` |
 | `AntiPatternFamily` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-AntiPatternFamily.ps1` |
 | `AssemblyClosure` | fast | 0 | Closure | Closure | `Environment\CentralTest\Tools\Gate\Meta\Check-AssemblyClosure.ps1` |
 | `AxisVocabularyParity` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Meta\Check-AxisVocabularyParity.ps1` |
@@ -346,12 +357,17 @@
 | `BuildClosure` | fast | 0 | Build | Closure | `Environment\CentralTest\Tools\Gate\Meta\Check-BuildClosure.ps1` |
 | `BuildLayout` | fast | 0 | Build | Closure | `Environment\CentralTest\Tools\Gate\Meta\Check-BuildLayout.ps1` |
 | `BulkThreshold` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\BulkThreshold.gate.psd1` |
+| `CapsuleAdmission` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\CapsuleAdmission.gate.psd1` |
+| `CapsuleRefsResolvable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\CapsuleRefsResolvable.gate.psd1` |
 | `CardBoundary` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-CardBoundary.ps1` |
 | `ConfigPaths` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Meta\Check-ConfigPaths.ps1` |
+| `ContextPartitionSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\ContextPartitionSingle.gate.psd1` |
 | `ContractRegistry` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-ContractRegistry.ps1` |
 | `DanglingRegistration` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-DanglingRegistration.ps1` |
+| `DataClassComplete` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\DataClassComplete.gate.psd1` |
 | `DeclarationLayout` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Meta\Check-DeclarationLayout.ps1` |
 | `DeclaredBundle` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-DeclaredBundle.ps1` |
+| `DropVisible` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\DropVisible.gate.psd1` |
 | `EditSurfaceCodeFaceExclusive` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\EditSurfaceCodeFaceExclusive.gate.psd1` |
 | `FallbackInventory` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-FallbackInventory.ps1` |
 | `FeatureContract` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureContract.gate.psd1` |
@@ -359,14 +375,17 @@
 | `FeatureFrameDomainLeak` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureFrameDomainLeak.gate.psd1` |
 | `FeatureSingleCompose` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureSingleCompose.gate.psd1` |
 | `FeatureSingleWriter` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureSingleWriter.gate.psd1` |
+| `FeatureSourceWritable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureSourceWritable.gate.psd1` |
 | `FeatureStructureSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FeatureStructureSingle.gate.psd1` |
 | `FrameDomainLeak` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-FrameDomainLeak.ps1` |
+| `FullHistoryAuthorized` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\FullHistoryAuthorized.gate.psd1` |
 | `GateBaselines` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateBaselines.ps1` |
 | `GateFileIndex` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateFileIndex.ps1` |
 | `GateRegistry` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateRegistry.ps1` |
 | `GateTaxonomy` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-GateTaxonomy.ps1` |
 | `GeneratedArtifactsDrift` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Meta\Check-GeneratedArtifactsDrift.ps1` |
 | `GenerationFace` | full | 0 | Build | Drift | `Frame\PowerShellScript\Operation\DSL\Meta\Check-GenerationFace.ps1` |
+| `HtmlOwnership` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-HtmlOwnership.ps1` |
 | `HtmlWritePayloadSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-HtmlWritePayload.ps1` |
 | `HtmlWriteReportSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-HtmlWriteReportSingle.ps1` |
 | `LandingVerdictSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-LandingVerdictSingle.ps1` |
@@ -375,24 +394,33 @@
 | `LaunchExitCodes` | fast | 0 | Launch | Consistency | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchExitCodes.ps1` |
 | `LaunchSmoke` | fast | 0 | Launch | Closure | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchSmoke.ps1` |
 | `LaunchTrace` | fast | 0 | Launch | Consistency | `Frame\PowerShellScript\Operation\DSL\Meta\Check-LaunchTrace.ps1` |
+| `LogBudget` | fast | 0 | Observability | Ratchet | `Environment\CentralTest\Tools\Gate\Meta\Check-LogBudget.ps1` |
 | `NoProbeArtifacts` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-NoProbeArtifacts.ps1` |
+| `NoTransientInPrompt` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\NoTransientInPrompt.gate.psd1` |
 | `OperationLayerIsolation` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-OperationLayerIsolation.ps1` |
 | `PrjBridgeDecoupling` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-BridgeDecoupling.ps1` |
 | `ProjectReferences` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-ProjectReferences.ps1` |
+| `PromptBudget` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\PromptBudget.gate.psd1` |
+| `PromptPlanDeterministic` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\PromptPlanDeterministic.gate.psd1` |
+| `PromptSelectionOnly` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\PromptSelectionOnly.gate.psd1` |
 | `PsCapabilityFileOnly` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-PsCapabilityFileOnly.ps1` |
 | `RefreshFetch` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-RefreshFetch.ps1` |
+| `RoundResultSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\RoundResultSingle.gate.psd1` |
 | `RoundStatusWriteSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\RoundStatusWriteSingle.gate.psd1` |
 | `ScriptNoFixedSleep` | fast | 0 | Meta | Ratchet | `Frame\PowerShellScript\Operation\DSL\Agent\Meta\Check-ScriptNoFixedSleep.ps1` |
 | `SectionWrite` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SectionWrite.gate.psd1` |
 | `SelectionSourceSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SelectionSourceSingle.gate.psd1` |
 | `SemanticCentralization` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-SemanticCentralization.ps1` |
 | `SolutionUmbrella` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-SolutionUmbrella.ps1` |
+| `TaskSpecIngress` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\TaskSpecIngress.gate.psd1` |
 | `TestBuildFramework` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-TestBuildFramework.ps1` |
 | `ThreadingLanePolicy` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\ThreadingLanePolicy.gate.psd1` |
 | `ThreadingUiBlocking` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\ThreadingUiBlocking.gate.psd1` |
 | `ThreadingUsage` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\ThreadingUsage.gate.psd1` |
+| `TransferLineage` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\TransferLineage.gate.psd1` |
 | `UiBudget` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiBudget.ps1` |
 | `UiIncremental` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiIncremental.ps1` |
+| `UiOwnership` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiOwnership.ps1` |
 | `UiSingleWrite` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiSingleWrite.ps1` |
 | `UiTelemetryFields` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\UiTelemetryFields.gate.psd1` |
 | `UiThreadAffinity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Meta\Check-UiThreadAffinity.ps1` |
@@ -539,7 +567,7 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（33 件）
+## Ui（34 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -564,6 +592,7 @@
 | `SurfaceNoPerControlTimer` | full | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Spec\SurfaceNoPerControlTimer.gate.psd1` |
 | `SurfacePointerSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfacePointerSingleSource.ps1` |
 | `SurfacePresentSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfacePresentSingle.ps1` |
+| `SurfaceRenderHostSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceRenderHostSingle.ps1` |
 | `SurfaceRoleCoverage` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Check-SurfaceRoleCoverage.ps1` |
 | `SurfaceSceneSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceSceneSingle.ps1` |
 | `SurfaceSecondImplementation` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\SurfaceSecondImplementation.gate.psd1` |

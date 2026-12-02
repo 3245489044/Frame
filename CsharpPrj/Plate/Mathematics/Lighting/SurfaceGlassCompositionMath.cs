@@ -159,7 +159,7 @@ public static class SurfaceGlassCompositionMath
     /// <para>背景帧的 <c>OriginX/Y</c> 是屏幕 DIP；着色器需要的是「卡片左上角在背景纹理里的位置」。</para>
     /// </summary>
     public static float CardRelativeOrigin(float backdropOriginDip, double cardOriginDip)
-        => (float)(backdropOriginDip - cardOriginDip);
+        => (float)(cardOriginDip - backdropOriginDip);
 
     /// <summary>
     /// 同一换算的像素形式（按背景自身 DPI）。

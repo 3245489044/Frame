@@ -50,7 +50,7 @@ public static class SurfaceGlassOpticsDependency
 /// <para>行语义（封闭枚举，逐行可判）：
 /// <list type="bullet">
 /// <item><c>Present / Unknown</c> ⇒ 不摘（Unknown = 未判定，不得据此降级）；</item>
-/// <item><c>LowFrequency</c> ⇒ 只摘折射/色散，保留 blur（页场有可卷积结构，无方向性高频）；</item>
+/// <item><c>LowFrequency</c> ⇒ 只摘折射/色散，保留 blur（背板有可卷积结构，但实测方向性细节不足）；</item>
 /// <item><c>Empty / Flat</c> ⇒ 全部摘（背板无像素可用）。</item>
 /// </list></para>
 /// </summary>
@@ -96,19 +96,13 @@ public static class SurfaceGlassOpticsPolicy
     };
 
     /// <summary>
-    /// 该内容态是否仍消费背板像素（= 模糊未被停用）。
+    /// 该内容态是否仍需要背板像素（唯一判据：模糊未被该内容态摘除）。
+    /// <para>它只回答「内容层还能不能喂背板型光学」；「本拍拿不拿得到」是供给轴的事实，不在这里。</para>
     /// <para>背景源是否参与档位 min 链与本谓词同源：否则「低频谱仍要模糊」与「背景源按空内容扣档」会互相矛盾。</para>
     /// </summary>
     /// <param name="content">内容层状态。</param>
-    public static bool UsesBackdropPixels(SurfaceBackdropContent content)
-    {
-        foreach (var feature in Deactivates(content))
-        {
-            if (feature == SurfaceGlassFeature.Blur) return false;
-        }
-
-        return true;
-    }
+    public static bool NeedsBackdropPixels(SurfaceBackdropContent content)
+        => !Deactivates(content, SurfaceGlassFeature.Blur);
 
     /// <summary>该形态参数在给定内容态下是否被停用（唯一判定，供降级装配复用）。</summary>
     /// <param name="content">内容层状态。</param>
@@ -122,7 +116,80 @@ public static class SurfaceGlassOpticsPolicy
 
         return false;
     }
+
+    /// <summary>
+    /// 规格的**唯一派生出入口**：身份 / 需求 / 兑现三件事从同一处展开，禁止下游各自组合。
+    /// <para>内容态只决定「摘哪些项」；档位与准入决定「还是不是玻璃、承运是否放行」。
+    /// 来源是否可用不进入需求：拿不到是供给轴的事，不是「不需要」。</para>
+    /// </summary>
+    /// <param name="spec">选层规格。</param>
+    public static SurfaceGlassBackdropFacts Describe(SurfaceGlassSpec spec)
+    {
+        var isGlass = spec.Fallback != SurfaceGlassFallback.Unsupported
+                      && SurfaceTierCompat.IsSupported(spec.Tier);
+        var needs = isGlass
+                    && !spec.BackdropSuppressed
+                    && (spec.Admission == SurfaceBackdropAdmission.Unknown || spec.Admission.Admits())
+                    && HasUsableBackdropOptic(spec, spec.BackdropContent);
+        return new SurfaceGlassBackdropFacts(
+            isGlass, needs, spec.Ledger.HasBackdropOptics, Deactivates(spec.BackdropContent));
+    }
+
+    /// <summary>内容态摘除后，是否仍有「本档已声明」的背板型光学可跑。</summary>
+    private static bool HasUsableBackdropOptic(SurfaceGlassSpec spec, SurfaceBackdropContent content)
+    {
+        foreach (var parameter in SurfaceGlassParameterRegistry.All)
+        {
+            if (!parameter.DependsOnBackdrop) continue;
+            if (Deactivates(content, parameter.Feature)) continue;
+            if (DeclaresAtTier(spec, parameter.Feature)) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 该效果在**当前档位**是否有声明值。
+    /// <para>读逐效果结论的 limiter：<c>declared.value</c> / <c>capability</c> = 本档没有值；
+    /// 其余（生效 / 内容摘除 / 来源不可用 / 预算 / 来源种类）= 值存在但被某轴挡住，仍算声明。</para>
+    /// </summary>
+    private static bool DeclaresAtTier(SurfaceGlassSpec spec, SurfaceGlassFeature feature)
+    {
+        var effects = spec.Ledger.Effects;
+        if (effects.Count == 0)
+        {
+            return feature switch
+            {
+                SurfaceGlassFeature.Blur => spec.BlurSigma > 0f,
+                SurfaceGlassFeature.Refract => spec.RefractStrength > 0f,
+                SurfaceGlassFeature.Dispersion => spec.Dispersion > 0f,
+                _ => false,
+            };
+        }
+
+        foreach (var state in effects)
+        {
+            if (state.Effect != feature) continue;
+            return state.LimiterKey != "declared.value" && state.LimiterKey != "capability";
+        }
+
+        return false;
+    }
 }
+
+/// <summary>
+/// 玻璃背板三事实的唯一派生结果：身份（还是不是玻璃）/ 需求（要不要背板像素）/ 兑现（当前有没有背板型光学生效）。
+/// <para><see cref="Stripped"/> 是内容态摘除集合，仅用于诊断与复算，不参与需求判定之外的任何档位计算。</para>
+/// </summary>
+/// <param name="IsGlass">是否仍是玻璃面（档位可支持且未被判为不可渲染）。</param>
+/// <param name="NeedsBackdropPixels">是否需要背板像素（需求轴；不含来源可用性）。</param>
+/// <param name="HasBackdropOptics">当前是否有依赖背板像素的项生效（兑现轴）。</param>
+/// <param name="Stripped">内容态摘除的光学项。</param>
+public readonly record struct SurfaceGlassBackdropFacts(
+    bool IsGlass,
+    bool NeedsBackdropPixels,
+    bool HasBackdropOptics,
+    IReadOnlyList<SurfaceGlassFeature> Stripped);
 
 /// <summary>
 /// 单个光学项的能力依赖（**声明式表**）：每项自己声明「是否要方向性结构 / 最低质量档」。
@@ -443,30 +510,18 @@ public sealed record SurfaceGlassSpec(
         SurfaceGlassFallback.Opaque, "glass-unsupported");
 
     /// <summary>
-    /// 逐效果独立结论（**单项门控的唯一数据来源**；空 = 旧路径/不透明规格，按兼容逻辑回退）。
-    /// <para>每一项有自己的生效档：例如页内来源下模糊可为 T0、菲涅尔可为 T2；
-    /// 不存在「一个档序代表所有项」的隐含假设。</para>
+    /// 降级账本（**四本账的唯一容器**）：逐效果结论 / 能力差距 / 内容型摘除 / 载体兑现视图。
+    /// <para>四本账不在本类型上各自可写：所有变换（<see cref="ForDelivery"/> / <see cref="WithoutBackdrop"/>）
+    /// 都由 <see cref="SurfaceGlassDegradationLedger"/> 一次性返回新账本，结构上不存在只更新其中一本的路径。</para>
     /// </summary>
-    public IReadOnlyList<SurfaceGlassEffectState> Effects { get; init; } = Array.Empty<SurfaceGlassEffectState>();
+    public SurfaceGlassDegradationLedger Ledger { get; init; } = SurfaceGlassDegradationLedger.Empty;
 
-    /// <summary>
-    /// 交付变换前的逐效果结论（canonical 源）。<see cref="ForDelivery"/> 每次都从本表重建，
-    /// 连续调用不同算路时不会把上一算路的否定残留下来。空 = 尚未做过交付变换（此时 canonical 即 <see cref="Effects"/>）。
-    /// </summary>
-    internal IReadOnlyList<SurfaceGlassEffectState> SourceEffects { get; init; } =
-        Array.Empty<SurfaceGlassEffectState>();
+    /// <summary>逐效果独立结论（账本只读投影；**单项门控的唯一数据来源**）。</summary>
+    public IReadOnlyList<SurfaceGlassEffectState> Effects => Ledger.Effects;
 
     /// <summary>取某项的独立结论（未登记/旧规格 ⇒ null）。</summary>
     /// <param name="feature">光学项。</param>
-    public SurfaceGlassEffectState? EffectOf(SurfaceGlassFeature feature)
-    {
-        foreach (var state in Effects)
-        {
-            if (state.Effect == feature) return state;
-        }
-
-        return null;
-    }
+    public SurfaceGlassEffectState? EffectOf(SurfaceGlassFeature feature) => Ledger.EffectOf(feature);
 
     /// <summary>
     /// 本规格是否真的做背景模糊（有效 σ &gt; 0 且该效果自身生效）。
@@ -499,15 +554,14 @@ public sealed record SurfaceGlassSpec(
     /// 形态参数的不可用清单：参数值 0 不再同时表示「声明为 0」与「档位达不到」——这里给出后者。
     /// <para>例：色散需 T3，而 WinForms/HTML 的宿主上限都到不了 T3 ⇒ 它出现在本清单，而不是留一个恒 0 的活开关。</para>
     /// </summary>
-    public IReadOnlyList<SurfaceGlassFeatureGap> FeatureGaps { get; init; } = Array.Empty<SurfaceGlassFeatureGap>();
+    public IReadOnlyList<SurfaceGlassFeatureGap> FeatureGaps => Ledger.FeatureGaps;
 
     /// <summary>
     /// 光学项的内容型降级清单（背板内容为空/平坦时摘除的项；档位不变）。
     /// <para>与 <see cref="FeatureGaps"/> 分开：这里没有「档位不够」，只有「本档够但背板没有像素」。
     /// 降级项的发出值已被置 0（见 <see cref="Describe"/>），本清单用于记账与「少了哪一项」的可读性。</para>
     /// </summary>
-    public IReadOnlyList<SurfaceGlassOpticsDegrade> OpticsDegrades { get; init; } =
-        Array.Empty<SurfaceGlassOpticsDegrade>();
+    public IReadOnlyList<SurfaceGlassOpticsDegrade> OpticsDegrades => Ledger.OpticsDegrades;
 
     /// <summary>
     /// 本次选层读到的内容层状态（**结构化事实**，与 <see cref="SurfaceGlassOpticsDegrade"/> 的文本码同源）。
@@ -519,27 +573,18 @@ public sealed record SurfaceGlassSpec(
     /// 逐计算路径的兑现视图（<c>cpu</c> / <c>engine</c> / <c>css</c>）：**同一次选层、同一个档位、按路径分账**。
     /// <para>空 = 未装配兑现表（历史重载）；此时任何路径都不得据此改名或降级。</para>
     /// </summary>
-    public IReadOnlyList<SurfaceGlassDeliveryView> DeliveryViews { get; init; } =
-        Array.Empty<SurfaceGlassDeliveryView>();
+    public IReadOnlyList<SurfaceGlassDeliveryView> DeliveryViews => Ledger.DeliveryViews;
 
     /// <summary>
     /// 取某计算路径的兑现视图（未装配 ⇒ <c>null</c>，调用方必须按「未判定」处理，禁当成全兑现）。
     /// </summary>
     /// <param name="compute">计算路径。</param>
-    public SurfaceGlassDeliveryView? DeliveryOf(SurfaceGlassCompute compute)
-    {
-        foreach (var view in DeliveryViews)
-        {
-            if (view.Compute == compute) return view;
-        }
-
-        return null;
-    }
+    public SurfaceGlassDeliveryView? DeliveryOf(SurfaceGlassCompute compute) => Ledger.DeliveryOf(compute);
 
     /// <summary>
     /// 本规格在**该计算路径上**的形态（唯一交付读点）：档位不变，只把该路径兑现不了的项置 0。
     /// <para>无摘除项时返回原实例（引擎路径全兑现 ⇒ 零分配）；名字请读 <see cref="DeliveryOf"/> 的 <see cref="SurfaceGlassDeliveryView.Name"/>。</para>
-    /// <para>内容型降级仍只在 <see cref="OpticsDegrades"/>（单写者 = <c>Clamp</c>）；载体型事实在 <see cref="DeliveryViews"/>，不越词表值域。</para>
+    /// <para>内容型降级仍只在 <see cref="OpticsDegrades"/>（单写者 = <see cref="SurfaceGlassDegradationLedger"/>）；载体型事实在 <see cref="DeliveryViews"/>，不越词表值域。</para>
     /// </summary>
     /// <param name="compute">计算路径。</param>
     public SurfaceGlassSpec ForDelivery(SurfaceGlassCompute compute)
@@ -547,44 +592,19 @@ public sealed record SurfaceGlassSpec(
         var view = DeliveryOf(compute);
         if (view is null || view.Degraded.Count == 0) return this;
 
-        // 始终从 canonical 表重建：Effects 可能已带上一算路的 carrier.compute 否定，
-        // 在它之上再摘会让「本算路能兑现」的项永久失效。
-        var source = SourceEffects.Count > 0 ? SourceEffects : Effects;
-        var computeToken = ComputeToken(compute);
+        // 逐效果否定由账本统一落表（与 FeatureGaps / OpticsDegrades / DeliveryViews 同一写点）。
+        var ledger = Ledger.ForDelivery(compute);
         return this with
         {
             BlurSigma = Drops(view.Degraded, SurfaceGlassFeature.Blur) ? 0f : BlurSigma,
             RefractStrength = Drops(view.Degraded, SurfaceGlassFeature.Refract) ? 0f : RefractStrength,
             Dispersion = Drops(view.Degraded, SurfaceGlassFeature.Dispersion) ? 0f : Dispersion,
             FresnelStrength = Drops(view.Degraded, SurfaceGlassFeature.Fresnel) ? 0f : FresnelStrength,
-            // 兑现视图是逐算路事实：本算路交不出的项必须同时从逐效果表里标死，
-            // 否则 EffectActive 会给出与有效值相反的结论（同一个问题的两个答案）。
-            Effects = MapEffects(source, state => Drops(view.Degraded, state.Effect)
-                ? state with
-                {
-                    Active = false,
-                    Value = 0f,
-                    LimiterKey = "carrier.compute",
-                    LimiterActual = computeToken,
-                }
-                : state),
-            SourceEffects = source,
+            Ledger = ledger,
         };
     }
 
-    /// <summary>逐效果映射（空表原样返回，避免旧路径分配）。</summary>
-    private static IReadOnlyList<SurfaceGlassEffectState> MapEffects(
-        IReadOnlyList<SurfaceGlassEffectState> source,
-        Func<SurfaceGlassEffectState, SurfaceGlassEffectState> map)
-    {
-        if (source.Count == 0) return source;
-
-        var mapped = new SurfaceGlassEffectState[source.Count];
-        for (var i = 0; i < source.Count; i++) mapped[i] = map(source[i]);
-        return mapped;
-    }
-
-    /// <summary>该项是否在摘除集合里。</summary>
+    /// <summary>该项是否在摘除集合里（规格字段归零用；账本内另有一份同义实现）。</summary>
     /// <param name="features">摘除集合。</param>
     /// <param name="feature">光学项。</param>
     private static bool Drops(IReadOnlyList<SurfaceGlassFeature> features, SurfaceGlassFeature feature)
@@ -638,22 +658,17 @@ public sealed record SurfaceGlassSpec(
     public bool FeatureActive(SurfaceGlassFeature feature) => EffectActive(feature);
 
     /// <summary>
+    /// 本规格的背板三事实（身份 / 需求 / 兑现）的**唯一派生点**。
+    /// <para>下游禁止再用 <see cref="Tier"/> 比较或「BlurSigma&gt;0」自己拼一个「要不要背板」的判断。</para>
+    /// </summary>
+    public SurfaceGlassBackdropFacts BackdropFacts => SurfaceGlassOpticsPolicy.Describe(this);
+
+    /// <summary>
     /// 本规格是否存在任何**依赖背板像素**且已生效的项（模糊 / 折射 / 色散）。
     /// <para>无背板时这些项被逐项摘除，本属性为 false；但染色与润边仍在规格里，
-    /// 因此规格仍是「玻璃面」而不是 <see cref="Opaque"/>。</para>
+    /// 因此规格仍是「玻璃面」而不是 <see cref="Opaque"/>。这是**兑现轴**，不是需求轴。</para>
     /// </summary>
-    public bool HasBackdropOptics
-    {
-        get
-        {
-            foreach (var state in Effects)
-            {
-                if (state.Active && state.Effect.DependsOnBackdrop()) return true;
-            }
-
-            return false;
-        }
-    }
+    public bool HasBackdropOptics => BackdropFacts.HasBackdropOptics;
 
     /// <summary>
     /// 载体对 backdrop 的兑现等级（选层输入之一：<see cref="SurfaceBackdropAdmission.Unsupported"/> 会把有效档扣到未达层）。
@@ -674,28 +689,23 @@ public sealed record SurfaceGlassSpec(
     public bool AwaitingBackdrop => SurfaceTierCompat.IsSupported(Tier) && BackdropState.IsWaitable();
 
     /// <summary>
-    /// **唯一放行判据（合成侧）**：本规格下是否允许产出 <c>backdrop</c> 像素。
+    /// **唯一放行判据（需求轴）**：本规格下是否需要产出 <c>backdrop</c> 像素。
+    /// <para>只看「仍是玻璃 ∧ 未被材质抑制 ∧ 载体准入 ∧ 内容态仍保留至少一项已声明的背板型光学」；
+    /// **不看来源是否可用**：拿不到是供给轴的事实（<c>SurfaceBackdropProvision</c>），不能被写成「不需要」。</para>
     /// <para>契约逐槽裁决与本谓词同源（<see cref="SurfaceGlassAdmissionRules.Admits"/>），
     /// 合成侧不再自判「Tier≥T0 ∧ 载体算不算」——那会让同一事实出现两个相反结论。</para>
-    /// <para>等待态（<see cref="AwaitingBackdrop"/>）不放行：没有像素时说「放行」就是冒充。</para>
+    /// <para>等待/不可用不再让本谓词为 false；它们由供给轴单独裁决，否则「等待」会被误读成「无玻璃」。</para>
     /// </summary>
-    public bool EmitsBackdrop
-        => !BackdropSuppressed
-           && !AwaitingBackdrop
-           && (Admission == SurfaceBackdropAdmission.Unknown || Admission.Admits())
-           && (Effects.Count > 0
-               ? HasBackdropOptics
-               : BlurSigma > 0f || RefractStrength > 0f || Dispersion > 0f);
+    public bool EmitsBackdrop => BackdropFacts.NeedsBackdropPixels;
 
     /// <summary>
-    /// **是否仍是一块玻璃面**（与「是否产出背板像素」正交的事实）。
-    /// <para>内容为空/平坦、来源不可用时 <see cref="EmitsBackdrop"/> 为 false，但染色与润边仍生效 ⇒ 玻璃仍需画；
+    /// **是否仍是一块玻璃面**（身份轴，与「是否需要背板像素」正交的事实）。
+    /// <para>只由档位与回退形态决定：<b>内容态不参与</b>。内容为空/平坦、来源不可用时
+    /// <see cref="EmitsBackdrop"/> 可以为 false，但染色与润边仍生效 ⇒ 玻璃仍需画；
     /// 只有未达层/不可渲染（<see cref="SurfaceGlassFallback.Unsupported"/>）才是「不是玻璃」。</para>
     /// <para><b>禁用 <see cref="EmitsBackdrop"/> 判断「要不要画」</b>：那会把「本帧不需要背板像素」误读成「玻璃消失」。</para>
     /// </summary>
-    public bool IsGlass
-        => Fallback != SurfaceGlassFallback.Unsupported
-           && SurfaceTierCompat.IsSupported(Tier);
+    public bool IsGlass => BackdropFacts.IsGlass;
 
     /// <summary>
     /// 材质声明的「不要背板」形态（**唯一降级实现**）：保留本材质的染色/润边/内阴影等声明项，
@@ -710,61 +720,13 @@ public sealed record SurfaceGlassSpec(
     public SurfaceGlassSpec WithoutBackdrop(string fallbackKey, string reason)
     {
         var key = string.IsNullOrWhiteSpace(fallbackKey) ? "flat" : fallbackKey.Trim();
-        var sourceEffects = SourceEffects.Count > 0 ? SourceEffects : Effects;
-        // 只摘「当前生效且依赖背板像素」的项：inactive 项已被别的轴卡住（backdrop.kind / budget.quality …），
-        // 它的 limiter 是真相，不能被回退原因覆盖。
-        var effects = MapEffects(sourceEffects, state =>
-            state.Active && state.Effect.DependsOnBackdrop()
-                ? state with
-                {
-                    Active = false,
-                    Value = 0f,
-                    LimiterKey = FallbackKey,
-                    LimiterActual = key,
-                }
-                : state);
+        // 四本账（Effects / FeatureGaps / OpticsDegrades / DeliveryViews）由账本一次更新：
+        // 无背板 = 逐项摘光学，而不是把整块面降成 Opaque；染色与润边仍保留。
+        var ledger = Ledger.WithoutBackdrop(key, BlurSigma, RefractStrength, Dispersion);
 
-        IReadOnlyList<SurfaceGlassOpticsDegrade> ledger;
-        if (effects.Count > 0)
-        {
-            // 账本从新结论统一重建（内容/来源型 + 本次回退型）：不再在旧账本上「有则跳过、无则追加」，
-            // 否则同一项会在 Effects 与 OpticsDegrades 里各留一个不同原因。
-            ledger = DegradesOf(effects);
-        }
-        else
-        {
-            // 旧规格（无逐效果表）：按生效值补账，行为与旧实现一致。
-            var legacy = new List<SurfaceGlassOpticsDegrade>(3);
-            if (BlurSigma > 0f)
-            {
-                legacy.Add(new SurfaceGlassOpticsDegrade(
-                    SurfaceGlassFeature.Blur, FallbackKey, key, FallbackReason + key));
-            }
-
-            if (RefractStrength > 0f)
-            {
-                legacy.Add(new SurfaceGlassOpticsDegrade(
-                    SurfaceGlassFeature.Refract, FallbackKey, key, FallbackReason + key));
-            }
-
-            if (Dispersion > 0f)
-            {
-                legacy.Add(new SurfaceGlassOpticsDegrade(
-                    SurfaceGlassFeature.Dispersion, FallbackKey, key, FallbackReason + key));
-            }
-
-            ledger = legacy.Count == 0
-                ? Array.Empty<SurfaceGlassOpticsDegrade>()
-                : (IReadOnlyList<SurfaceGlassOpticsDegrade>)legacy;
-        }
-
+        // Reason 只记录本次变换自己的原因：内容态证据在 BackdropContent / 变换前账本里，
+        // 不能反过来把「槽为什么被禁用」覆盖成「上一次内容态是什么」。
         var reasonText = string.IsNullOrEmpty(reason) ? FallbackReason + key : reason;
-        // 规格层已有更具体的摘除原因（如 backdrop.state=Unavailable）时保留它：
-        // 槽级通用码（glass-unsupported）不应把「为什么摘」的证据覆盖掉。
-        if (!string.IsNullOrEmpty(Reason) && Reason.StartsWith(DegradeReason, StringComparison.Ordinal))
-        {
-            reasonText = Reason;
-        }
 
         return this with
         {
@@ -775,22 +737,15 @@ public sealed record SurfaceGlassSpec(
             Reason = reasonText,
             BackdropSuppressed = true,
             BackdropState = SurfaceSourceState.Unavailable,
-            OpticsDegrades = ledger,
-            // 差距表从新结论重建：inactive 项的原原因未变 ⇒ 保留；被回退接管的项不进差距。
-            FeatureGaps = effects.Count > 0 ? RebuildGaps(FeatureGaps, effects) : FeatureGaps,
-            // 兑现视图描述的是「原声明在算路上兑不兑现」；本规格已不采背板，保留会让读者读到相反结论。
-            DeliveryViews = Array.Empty<SurfaceGlassDeliveryView>(),
-            // 无背板 = 逐项摘光学，而不是把整块面降成 Opaque：染色与润边仍保留。
-            Effects = effects,
-            SourceEffects = effects,
+            Ledger = ledger,
         };
     }
 
     /// <summary>材质回退的判定键（与其它扣减键同形）。</summary>
-    public const string FallbackKey = "material.fallback";
+    public const string FallbackKey = SurfaceGlassDegradationLedger.FallbackKey;
 
     /// <summary>材质回退原因码前缀。</summary>
-    public const string FallbackReason = "material-fallback:";
+    public const string FallbackReason = SurfaceGlassDegradationLedger.FallbackReason;
 
     /// <summary>回退键 → 显式降级形态（只做词映射，不猜层栈）。</summary>
     private static SurfaceGlassFallback FallbackOf(string key) => key.ToLowerInvariant() switch
@@ -848,8 +803,12 @@ public sealed record SurfaceGlassSpec(
         var tier = outcome.Tier;
         var effects = outcome.Effects;
 
-        // 光学摘除账本：来自逐效果结论里「被内容/来源卡住」的项（档位本身不降）。
-        var degradations = DegradesOf(effects);
+        // 四本账唯一构造入口：摘除账本由账本内部从逐效果结论派生（档位本身不降）。
+        var ledger = SurfaceGlassDegradationLedger.Create(
+            effects,
+            GapsOf(table, effects),
+            DeliveryViewsOf(table, tier, effects));
+        var degradations = ledger.OpticsDegrades;
         var resolution = Resolve(declaredTier, reach, tier, degradations);
 
         // Reason 是**可复算的单字段**：光学摘除优先（单码）；否则档位包络被钳时写可达链。
@@ -868,13 +827,7 @@ public sealed record SurfaceGlassSpec(
             reason = reason.Length == 0 ? clampedText : reason + "|" + clampedText;
         }
 
-        var hasBackdropOptics = false;
-        foreach (var state in effects)
-        {
-            if (!state.Active || !state.Effect.DependsOnBackdrop()) continue;
-            hasBackdropOptics = true;
-            break;
-        }
+        var hasBackdropOptics = ledger.HasBackdropOptics;
 
         return new SurfaceGlassSpec(
             tier,
@@ -895,15 +848,10 @@ public sealed record SurfaceGlassSpec(
             Admission = admission,
             // 来源状态各自成字段：等待态可被下游识别为「等」而不是「降级」。
             BackdropState = sourceState,
-            // 能力轴达不到的效果在这里显式标「不可用」，而不是留一个读出来恒 0 的活开关。
-            FeatureGaps = GapsOf(table, effects),
-            OpticsDegrades = degradations,
-            // 同一次选层按计算路径各出一份兑现视图（各效果的生效档可以不同）。
-            DeliveryViews = DeliveryViewsOf(table, tier, effects),
             // 内容态以结构化字段下发：文本码只用于 Reason，判据读本字段。
             BackdropContent = content,
-            // 逐效果结论：下游的唯一单项判定依据。
-            Effects = effects,
+            // 逐效果结论 + 能力差距 + 摘除 + 兑现视图：一次由降级账本下发。
+            Ledger = ledger,
         };
     }
 
@@ -944,7 +892,7 @@ public sealed record SurfaceGlassSpec(
         // 来源状态只有一份推导（SurfaceSourceStateRules.Of）：等待态不扣档，不可用只摘背板型光学项。
         var sourceState = source.State;
         // 背景源是否参与可达链 = 该内容态是否仍消费背板像素（策略表单源；低频谱仍要 blur ⇒ 参与）。
-        var contentAbsent = !SurfaceGlassOpticsPolicy.UsesBackdropPixels(source.ContentState);
+        var contentAbsent = !SurfaceGlassOpticsPolicy.NeedsBackdropPixels(source.ContentState);
         var declaredTier = declared.Value;
 
         // 硬门只保留「能力本身不可用」：合成 / 声明 / 预算缺失仍 fail-closed。
@@ -1033,46 +981,6 @@ public sealed record SurfaceGlassSpec(
     private static string BackdropTextOf(SurfaceBackdropFrame source, SurfaceSourceState state)
         => state == SurfaceSourceState.Unavailable ? Value(source.Reason) : state.ToString();
 
-    /// <summary>内容型降级的判定键（与其它扣减键同形：<c>&lt;域&gt;.&lt;事实&gt;</c>）。</summary>
-    private const string ContentKey = "backdrop.content";
-
-    /// <summary>内容型降级的原因码前缀（后缀 = <c>&lt;Key&gt;=&lt;Actual&gt;</c>，逐项同码）。</summary>
-    private const string DegradeReason = "glass-optics-degraded:";
-
-    /// <summary>
-    /// 光学摘除账本（唯一来源 = 逐效果结论中被背板内容/来源/材质回退卡住的项）。
-    /// <para>只记「能力本可兑现、但背板没有可用像素或材质自己不要背板」的项；能力轴达不到的项属于
-    /// <see cref="FeatureGaps"/>，两类事实不合并。</para>
-    /// </summary>
-    private static IReadOnlyList<SurfaceGlassOpticsDegrade> DegradesOf(
-        IReadOnlyList<SurfaceGlassEffectState> effects)
-    {
-        var list = new List<SurfaceGlassOpticsDegrade>(3);
-        foreach (var state in effects)
-        {
-            if (state.Active) continue;
-            if (!state.Effect.DependsOnBackdrop()) continue;
-            if (state.LimiterKey != ContentKey
-                && state.LimiterKey != "backdrop.state"
-                && state.LimiterKey != FallbackKey)
-            {
-                continue;
-            }
-
-            list.Add(new SurfaceGlassOpticsDegrade(
-                state.Effect,
-                state.LimiterKey,
-                state.LimiterActual,
-                state.LimiterKey == FallbackKey
-                    ? FallbackReason + state.LimiterActual
-                    : DegradeReason + state.LimiterKey + "=" + state.LimiterActual));
-        }
-
-        return list.Count == 0
-            ? Array.Empty<SurfaceGlassOpticsDegrade>()
-            : (IReadOnlyList<SurfaceGlassOpticsDegrade>)list;
-    }
-
     /// <summary>逐效果取生效值（未登记/未生效 = 0）。</summary>
     private static float ValueOf(IReadOnlyList<SurfaceGlassEffectState> effects, SurfaceGlassFeature feature)
     {
@@ -1098,6 +1006,10 @@ public sealed record SurfaceGlassSpec(
     /// <summary>
     /// 规格档（兼容投影）：取「已生效的背板型效果」中的最高生效档；若一项都没有，则取能力包络档。
     /// <para>它只用于体外/日志/旧接口的包络表达，**不是**单项判定依据（单项一律走 <see cref="EffectActive"/>）。</para>
+    /// <para><b>档位不降原则</b>：内容态不进入本方法，也不进入 <see cref="CapabilityTier"/>——内容态只经
+    /// <see cref="SurfaceGlassOpticsPolicy.Deactivates"/> 摘项，可能让本方法走「无生效项 ⇒ 回落能力包络」，
+    /// 但包络本身不含内容轴，故不会低于摘项前的有效档。唯一允许收窄档位的是来源轴（<c>backdrop.kind</c> 上限），
+    /// 由可达链记账；来源不可用（<c>Unavailable</c>）只摘项并记 <c>backdrop.state</c>，不扣有效档。</para>
     /// </summary>
     private static GlassTier DeriveTier(
         IReadOnlyList<SurfaceGlassEffectState> effects,
@@ -1207,7 +1119,7 @@ public sealed record SurfaceGlassSpec(
             {
                 // 内容态 → 摘哪几项只读策略表（它由两张登记表派生，不再与规则表并行判定）。
                 active = false;
-                limiterKey = ContentKey;
+                limiterKey = SurfaceGlassDegradationLedger.ContentKey;
                 limiterActual = content.ToString();
             }
             else if (dependsOnBackdrop && !waitable && sourceCap is { } cap)
@@ -1278,38 +1190,6 @@ public sealed record SurfaceGlassSpec(
         return (int)declared < (int)required
             ? ("declared.tier", declared.ToString())
             : ("declared.tier", required.ToString());
-    }
-
-    /// <summary>
-    /// 从既有差距表与新逐效果结论重建差距：只保留「仍不可用且原因未变」的项。
-    /// <para>门槛不在这里重算：能力轴的门槛来自声明，回退/交付都不改它。</para>
-    /// </summary>
-    private static IReadOnlyList<SurfaceGlassFeatureGap> RebuildGaps(
-        IReadOnlyList<SurfaceGlassFeatureGap> gaps,
-        IReadOnlyList<SurfaceGlassEffectState> effects)
-    {
-        if (gaps.Count == 0) return gaps;
-
-        var list = new List<SurfaceGlassFeatureGap>(gaps.Count);
-        foreach (var gap in gaps)
-        {
-            foreach (var state in effects)
-            {
-                if (state.Effect != gap.Feature) continue;
-                if (!state.Active
-                    && state.LimiterKey == gap.LimiterKey
-                    && state.LimiterActual == gap.LimiterActual)
-                {
-                    list.Add(gap);
-                }
-
-                break;
-            }
-        }
-
-        return list.Count == 0
-            ? Array.Empty<SurfaceGlassFeatureGap>()
-            : (IReadOnlyList<SurfaceGlassFeatureGap>)list;
     }
 
     /// <summary>逐计算路径建兑现视图（未装配兑现表 ⇒ 空，旧行为零变化）。</summary>
@@ -1444,7 +1324,7 @@ public sealed record SurfaceGlassSpec(
         {
             new("composition.mode", composition.Mode.ToString(), composition.MaxTier),
         };
-        // 背景源只约束「依赖背板像素的光学项」：内容为空/平坦时这些项整体摘除（见 DegradesOf），
+        // 背景源只约束「依赖背板像素的光学项」：内容为空/平坦时这些项整体摘除（见 SurfaceGlassDegradationLedger），
         // 该键退出可达链 —— 否则「没有内容」会再次把整块玻璃扣成未达层（即旧的「消失」）。
         if (!contentAbsent)
         {
@@ -1497,7 +1377,7 @@ public sealed record SurfaceGlassSpec(
         {
             if (state.Active) continue;
             if (table.FloorOf(state.Effect) is not { } required) continue;
-            if (state.LimiterKey == ContentKey
+            if (state.LimiterKey == SurfaceGlassDegradationLedger.ContentKey
                 || state.LimiterKey == "backdrop.state"
                 || state.LimiterKey == "carrier.compute"
                 || state.LimiterKey == FallbackKey

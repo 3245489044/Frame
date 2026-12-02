@@ -633,11 +633,15 @@ public static class SkinPixelProbe
         // 槽材质单源 = Plan.FaceResolutions（PlanBundle.FindMaterial 明确「表未建 ⇒ null，不退回 Views 枚举」）。
         // 探针只构造合成计划、没有完整声明，因此必须在此按同一唯一构建点补出本槽结论；
         // 缺这一步时 Resolve 收到 null 材质并抛 surface-slot-material-missing，探针恒零样本。
+        var factSource = SurfaceRefreshHost.StateOfControl(control);
+        var hostFacts = SurfaceFactReader.Read(
+            factSource, SurfaceFactKey.Of(ProbeCarrier, SurfaceHostFacts.DefaultView));
         var faceResolutions = SurfaceFaceResolutionTable.Build(
             new[] { new SurfaceSlotSource("probe", slot, material) },
             SurfaceMaterialTable.Empty,
             ProbeCarrier,
-            "draw");
+            "draw",
+            hostFacts);
 
         var plan = SurfacePlanBundle.Empty with
         {
@@ -647,10 +651,6 @@ public static class SkinPixelProbe
 
         // 与生产帧同键：必须读**合并快照**（基础层 ⊕ 本窗口覆盖层）。
         // 直读 SurfaceHostFacts.Current 是默认键的基础层：窗口一旦写覆盖，探针与生产帧立刻分叉（假红/假绿）。
-        var factSource = SurfaceRefreshHost.StateOfControl(control);
-        var hostFacts = factSource is null
-            ? SurfaceHostFacts.CurrentFor(ProbeCarrier, SurfaceHostFacts.DefaultView)
-            : factSource.CurrentFor(ProbeCarrier, SurfaceHostFacts.DefaultView);
         // 宿主已登记的背景源优先（探针不自造纹理帧；输入里的 Backdrop 位图只用于期望位图的直接绘制）。
         var facts = SurfaceRenderFactsReader.Read(null, hostFacts);
         var gather = new SurfaceGatherFrame(

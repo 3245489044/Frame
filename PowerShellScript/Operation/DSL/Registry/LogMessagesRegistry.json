@@ -677,10 +677,10 @@
         }
       },
       "triggers": [
-        "SurfaceFrameComposer.Compose（每帧；类别=首发或过阈必发，见 SurfaceLogEmission.ThresholdBudgets：首 3 条必打 + segmentsSumMs≥1000 逐个必打 + 其余 1s 兜底）"
+        "SurfaceFrameComposer.Compose（每帧调用；SURFACE_FRAME_SAMPLES=1 时逐帧必发＝唯一逐次合成样本行，否则类别=首发或过阈必发，见 SurfaceLogEmission.ThresholdBudgets：首 3 条必打 + segmentsSumMs≥1000 逐个必打 + 其余 1s 兜底）"
       ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "只回答「composeMs 花在哪一段」；segmentsSumMs=本方法内部各分段之和（计时起点在 Compose 内部），唯一「合成墙钟」是 frame.pipeline.timing 的 composeMs。可加集合 = fieldContract.exclusive ∪ 派生余量 residualMs，之和 = segmentsSumMs；cardsPrimaryMs/cardsCpuMs/buildFaceMs 嵌套在 cardLoopMs 内部，正文里以 cardLoopMs.* 形态出现（按 \\w+Ms= 求和取不到它们），故「逐项相加得到 1.87–1.93 倍帧长」在结构上不再成立。cardsPrimaryMs 是 Pick 选中的主后端耗时（backend=cpu 时是 CPU 产面成本，故不叫 Engine）；cardsBatched/batchMs 在批量通道本帧未启用时输出 absent（缺数据令牌，见 LogAbsent）。gc0/gc2/allocKB 为单帧增量。不改合成结构。"
+      "note": "只回答「composeMs 花在哪一段」；segmentsSumMs=本方法内部各分段之和（计时起点在 Compose 内部），唯一「合成墙钟」是 frame.pipeline.timing 的 composeMs。**逐次合成样本已并入本行**（原 surface.frame.compose.sample 已删除）：SURFACE_FRAME_SAMPLES=1 时每次合成就是一行样本，与旧 sample 行是同一批数字，不再各发一行；本方法内 composeMs 与 segmentsSumMs 是同一时钟读数，故不再另记 composeMs。级别保持 Debug（role=fact.detail 不得进 Info；基线脚本的判据数字来自 surface.frame.timing.stage 的窗口聚合，逐次行只作对账样本，minimum=1 即可）。可加集合 = fieldContract.exclusive ∪ 派生余量 residualMs，之和 = segmentsSumMs；cardsPrimaryMs/cardsCpuMs/buildFaceMs 嵌套在 cardLoopMs 内部，正文里以 cardLoopMs.* 形态出现（按 \\w+Ms= 求和取不到它们），故「逐项相加得到 1.87–1.93 倍帧长」在结构上不再成立。cardsPrimaryMs 是 Pick 选中的主后端耗时（backend=cpu 时是 CPU 产面成本，故不叫 Engine）；cardsBatched/batchMs 在批量通道本帧未启用时输出 absent（缺数据令牌，见 LogAbsent）。gc0/gc2/allocKB 为单帧增量。不改合成结构。"
     },
     {
       "domain": "TOF 帧合成线程归属",
@@ -2330,13 +2330,11 @@
       "factKey": [
         "window"
       ],
-      "template": "[表面] 帧账周期 — window={window}, counterScope={counterScope}, elapsedMs={elapsedMs}, advance={advance}, hold={hold}, halt={halt}, composeEntries={composeEntries}, composed={composed}, composeSkips={composeSkips}, composeAborted={composeAborted}, pumpBeats={pumpBeats}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpBoundaries={pumpBoundaries}, pumpSubmits={pumpSubmits}, frameDelivered={frameDelivered}, freshDelivered={freshDelivered}, presentEntries={presentEntries}, paintedBlits={paintedBlits}, presentRequests={presentRequests}, composeGap={composeGap}, composeGapReused={composeGapReused}, composeOpen={composeOpen}, composeOpenOldest={composeOpenOldest}, composeOpenNewest={composeOpenNewest}, composeGeneration={composeGeneration}, presentGeneration={presentGeneration}, composedGenerations={composedGenerations}, supersededGenerations={supersededGenerations}, fingerprintSame={fingerprintSame}, deliverySuperseded={deliverySuperseded}, glassOn={glassOn}, glassOff={glassOff}, glassOffReasons={glassOffReasons}, glassSlots={glassSlots}",
+      "template": "[表面] 帧账周期 — window={window}, counterScope={counterScope}, elapsedMs={elapsedMs}, advance={advance}, hold={hold}, halt={halt}, composeEntries={composeEntries}, composed={composed}, composeSkips={composeSkips}, composeAborted={composeAborted}, pumpBeats={pumpBeats}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpBoundaries={pumpBoundaries}, pumpSubmits={pumpSubmits}, frameDelivered={frameDelivered}, freshDelivered={freshDelivered}, presentEntries={presentEntries}, paintedBlits={paintedBlits}, presentRequests={presentRequests}, processComposeGap={processComposeGap}, processComposeGapReused={processComposeGapReused}, composeOpen={composeOpen}, composeOpenOldest={composeOpenOldest}, composeOpenNewest={composeOpenNewest}, composeGeneration={composeGeneration}, presentGeneration={presentGeneration}, composedGenerations={composedGenerations}, supersededGenerations={supersededGenerations}, fingerprintSame={fingerprintSame}, deliverySuperseded={deliverySuperseded}, glassOn={glassOn}, glassOff={glassOff}, glassOffReasons={glassOffReasons}, glassSlots={glassSlots}",
       "placeholders": [
         "advance",
         "composeAborted",
         "composeEntries",
-        "composeGap",
-        "composeGapReused",
         "composeGeneration",
         "composeOpen",
         "composeOpenNewest",
@@ -2365,6 +2363,8 @@
         "pumpCacheHits",
         "pumpCards",
         "pumpSubmits",
+        "processComposeGap",
+        "processComposeGapReused",
         "supersededGenerations",
         "window"
       ],
@@ -2372,7 +2372,7 @@
         "SurfacePresentWatch.Tick → SurfaceRefreshHost.EmitFrameAccount（10s 固定窗口，稳态空闲也发射）"
       ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "一次 90s 运行据此直接回答：advance/hold/halt=推进协议问/造/停的拍数；composed/composeSkips=真合成与输入等价跳过；pumpBeats/pumpCards/pumpCacheHits=帧泵拍/卡-拍/缓存命中；pumpBoundaries=真正跨引擎边界的端口调用数；frameDelivered/paintedBlits=上屏帧与真实落笔；composeGap 由 fingerprintSame（渲染器折叠+交付判重）与 deliverySuperseded（代际门拒绝）分解；glassOn/glassOff/glassOffReasons/glassSlots=每槽为什么没进玻璃。全部计数为进程级累计（counterScope=process），窗口只作定位。"
+      "note": "一次 90s 运行据此直接回答：advance/hold/halt=推进协议问/造/停的拍数；composed/composeSkips=真合成与输入等价跳过；pumpBeats/pumpCards/pumpCacheHits=帧泵拍/卡-拍/缓存命中；pumpBoundaries=真正跨引擎边界的端口调用数；frameDelivered/paintedBlits=上屏帧与真实落笔；processComposeGap 是**进程口径**（进程合成数 − 进程新交付数），由 fingerprintSame（渲染器折叠+交付判重）与 deliverySuperseded（代际门拒绝）分解，与 surface.frame.timing.stage 的 windowComposeGap（窗口口径）不同名不同义；glassOn/glassOff/glassOffReasons/glassSlots=每槽为什么没进玻璃。计数为进程级累计（counterScope=process），窗口只作定位。"
     },
     {
       "domain": "表面·帧阶段 p50/p95 基线（A–G 分段）",
@@ -2386,13 +2386,12 @@
       "factKey": [
         "window"
       ],
-      "template": "[表面] 帧阶段耗时基线 — window={window}, scenario={scenario}, elapsedMs={elapsedMs}, generation={generation}, p50IntervalMs={p50IntervalMs}, p95IntervalMs={p95IntervalMs}, p50ComposeMs={p50ComposeMs}, p95ComposeMs={p95ComposeMs}, p50UiMs={p50UiMs}, p95UiMs={p95UiMs}, p50BackdropMs={p50BackdropMs}, p95BackdropMs={p95BackdropMs}, p50BlurMs={p50BlurMs}, p95BlurMs={p95BlurMs}, p50ComposeWindowMs={p50ComposeWindowMs}, p95ComposeWindowMs={p95ComposeWindowMs}, p50PresentWindowMs={p50PresentWindowMs}, p95PresentWindowMs={p95PresentWindowMs}, p50EmulatedFaceMs={p50EmulatedFaceMs}, p95EmulatedFaceMs={p95EmulatedFaceMs}, p50PaintMs={p50PaintMs}, p95PaintMs={p95PaintMs}, p50SubmitMs={p50SubmitMs}, p95SubmitMs={p95SubmitMs}, p50ReadbackMs={p50ReadbackMs}, p95ReadbackMs={p95ReadbackMs}, p50CopyMapMs={p50CopyMapMs}, p95CopyMapMs={p95CopyMapMs}, copyBytesBackdrop={copyBytesBackdrop}, copyBytesCompose={copyBytesCompose}, copyBytesPresent={copyBytesPresent}, copyBytesEmulated={copyBytesEmulated}, copyBytesReadback={copyBytesReadback}, allocBytes={allocBytes}, composeCount={composeCount}, deliveredCount={deliveredCount}, composeGap={composeGap}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpSubmits={pumpSubmits}, degradeReasons={degradeReasons}, emulatedFaceCount={emulatedFaceCount}, blurCalls={blurCalls}, blurPixels={blurPixels}, paintControls={paintControls}, presentWindows={presentWindows}, presentRegions={presentRegions}",
+      "template": "[表面] 帧阶段耗时基线 — window={window}, scenario={scenario}, elapsedMs={elapsedMs}, generation={generation}, p50IntervalMs={p50IntervalMs}, p95IntervalMs={p95IntervalMs}, p50ComposeMs={p50ComposeMs}, p95ComposeMs={p95ComposeMs}, p50UiMs={p50UiMs}, p95UiMs={p95UiMs}, p50BackdropMs={p50BackdropMs}, p95BackdropMs={p95BackdropMs}, p50BlurMs={p50BlurMs}, p95BlurMs={p95BlurMs}, p50ComposeWindowMs={p50ComposeWindowMs}, p95ComposeWindowMs={p95ComposeWindowMs}, p50PresentWindowMs={p50PresentWindowMs}, p95PresentWindowMs={p95PresentWindowMs}, p50EmulatedFaceMs={p50EmulatedFaceMs}, p95EmulatedFaceMs={p95EmulatedFaceMs}, p50PaintMs={p50PaintMs}, p95PaintMs={p95PaintMs}, p50PaintExclusiveMs={p50PaintExclusiveMs}, p95PaintExclusiveMs={p95PaintExclusiveMs}, p50SubmitMs={p50SubmitMs}, p95SubmitMs={p95SubmitMs}, p50ReadbackMs={p50ReadbackMs}, p95ReadbackMs={p95ReadbackMs}, p50CopyMapMs={p50CopyMapMs}, p95CopyMapMs={p95CopyMapMs}, copyBytesBackdrop={copyBytesBackdrop}, copyBytesCompose={copyBytesCompose}, copyBytesPresent={copyBytesPresent}, copyBytesEmulated={copyBytesEmulated}, copyBytesReadback={copyBytesReadback}, allocBytes={allocBytes}, composeCount={composeCount}, deliveredCount={deliveredCount}, windowComposeGap={windowComposeGap}, degradeReasons={degradeReasons}, droppedSamples={droppedSamples}, emulatedFaceCount={emulatedFaceCount}, blurCalls={blurCalls}, blurPixels={blurPixels}, paintControls={paintControls}, presentWindows={presentWindows}, presentRegions={presentRegions}",
       "placeholders": [
         "allocBytes",
         "blurCalls",
         "blurPixels",
         "composeCount",
-        "composeGap",
         "copyBytesBackdrop",
         "copyBytesCompose",
         "copyBytesEmulated",
@@ -2400,6 +2399,7 @@
         "copyBytesReadback",
         "degradeReasons",
         "deliveredCount",
+        "droppedSamples",
         "elapsedMs",
         "emulatedFaceCount",
         "generation",
@@ -2410,6 +2410,7 @@
         "p50CopyMapMs",
         "p50EmulatedFaceMs",
         "p50IntervalMs",
+        "p50PaintExclusiveMs",
         "p50PaintMs",
         "p50PresentWindowMs",
         "p50ReadbackMs",
@@ -2422,6 +2423,7 @@
         "p95CopyMapMs",
         "p95EmulatedFaceMs",
         "p95IntervalMs",
+        "p95PaintExclusiveMs",
         "p95PaintMs",
         "p95PresentWindowMs",
         "p95ReadbackMs",
@@ -2430,59 +2432,15 @@
         "paintControls",
         "presentRegions",
         "presentWindows",
-        "pumpCacheHits",
-        "pumpCards",
-        "pumpSubmits",
         "scenario",
-        "window"
+        "window",
+        "windowComposeGap"
       ],
       "triggers": [
-        "SurfaceRefreshHost.EmitFrameAccountCore（与 surface.frame.account 同 10s 窗口；SurfaceFrameStageAccount.Drain 清零）"
+        "SurfaceRefreshHost.EmitFrameAccountCore（与 surface.frame.account 同 10s 窗口；SurfaceFrameStageAccount.Drain(windowId) 只取走并清零该窗口）"
       ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "B0 验收基线（A–G 对应）：A=backdrop；B=blur；C=compose（Compose 墙钟）/composeWindow（整窗合成）；D=paint/emulatedFace；E=presentWindow/presentRegions 与 copyBytesPresent；F=degradeReasons/emulatedFaceCount；G=submit/readback/copyMap。interval/compose/ui/backdrop/blur/composeWindow/presentWindow/emulatedFace/paint/submit/readback/copyMap 各给 p50/p95（null=本窗口无样本）；copyBytes*=各阶段整窗量级字节，allocBytes=合成/背板/模拟面累计分配；composeGap=窗口内 Compose 次数−新交付次数。分位用 MetricSampleWindow 精确分位（0.50/0.95），单窗口容量 4096。"
-    },
-    {
-      "domain": "表面·逐次合成样本（分段耗时/分配/GC）",
-      "batch": "2026-12-02 玻璃效果 B0 量测基线",
-      "channel": "msgId",
-      "msgId": "surface.frame.compose.sample",
-      "owner": "Share/SurfacePaint（SurfaceFrameComposer）",
-      "status": "registered",
-      "level": "Info",
-      "role": "fact.detail",
-      "factKey": [
-        "window"
-      ],
-      "template": "[表面] 合成样本 — window={window}, frame={frame}, backend={backend}, cards={cards}, cardsRendered={cardsRendered}, composeMs={composeMs}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardsPrimaryMs={cardsPrimaryMs}, cardsCpuMs={cardsCpuMs}, buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardLoopMs={cardLoopMs}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, allocKB={allocKB}, gc0={gc0}, gc2={gc2}",
-      "placeholders": [
-        "allocKB",
-        "backend",
-        "batchMs",
-        "buildFaceMs",
-        "cardLoopMs",
-        "cards",
-        "cardsBatched",
-        "cardsCpuMs",
-        "cardsPrimaryMs",
-        "cardsRendered",
-        "composeMs",
-        "fingerprintMs",
-        "frame",
-        "gc0",
-        "gc2",
-        "pageMs",
-        "prepMs",
-        "residualMs",
-        "segmentsSumMs",
-        "tailMs",
-        "window"
-      ],
-      "triggers": [
-        "SurfaceFrameComposer.Compose 出口（每次真合成一行；SURFACE_FRAME_SAMPLES=0 关闭）"
-      ],
-      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "每次合成的可对账样本：composeMs=Compose 墙钟，segmentsSumMs=内部分段之和，residualMs=分段未覆盖的残差；allocKB/gc0/gc2 与耗时同拍采集。B0 基线用它对账「p95 由哪类帧贡献」。"
+      "note": "B0 验收基线（A–G 对应；按窗口隔离，p50/p95 由 StageTimingLedger 阶段样本域给出）：A=backdrop；B=blur（无窗口身份时为 null，不再污染窗口分位）；C=compose（合成墙钟）/composeWindow（整窗像素合成，独立相位，不与 compose 相加）；D=paint（父阶段）/paintExclusive（= paint − emulatedFace，可加集合）/emulatedFace；E=presentWindow/presentRegions 与 copyBytesPresent；F=degradeReasons/emulatedFaceCount；G=submit/readback/copyMap。可对账关系：paint = paintExclusive + emulatedFace（+ blur，若本窗口有样本）；compose 与 composeWindow 是不同相位，禁止相加。copyBytes*=各阶段整窗量级字节，allocBytes=合成/背板/模拟面累计分配；composeCount/deliveredCount/windowComposeGap 是**窗口口径**（与 account 行的 processComposeGap 不同名不同义）；droppedSamples>0 表示容量满后丢弃，分位只覆盖前 4096 个样本。分位 = StageTimingLedger -> MetricSampleWindow 精确分位（0.50/0.95）。"
     },
     {
       "domain": "布局·逐控件耗时按类型聚合",

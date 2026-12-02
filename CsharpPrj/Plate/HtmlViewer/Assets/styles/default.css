@@ -6,7 +6,8 @@ body {
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
     margin: 0; padding: 10px 12px;
     font-size: var(--size); line-height: 1.55;
-    color: var(--fg); background: var(--bg);
+    /* 只写背景色（长属性）：简写会把投影器注入的页场 background-image 重置为 none。 */
+    color: var(--fg); background-color: var(--bg);
     word-wrap: break-word;
 }
 /* ── 块式对话 ── */

@@ -12,6 +12,7 @@ public sealed class MetricSampleWindow
     private readonly long[] _sortBuffer;
     private int _count;
     private long _max;
+    private long _dropped;
 
     public MetricSampleWindow(int capacity)
     {
@@ -26,10 +27,17 @@ public sealed class MetricSampleWindow
     /// <summary>样本最大值；无样本为 0。</summary>
     public long Max => _count == 0 ? 0 : _max;
 
-    /// <summary>记录一个样本；窗口满后丢弃多余样本（不扩容、不分配、不回绕覆盖）。</summary>
+    /// <summary>窗口满后累计丢弃的样本数（容量恒为构造值；非 0 表示分位只覆盖前 Capacity 个样本）。</summary>
+    public long Dropped => _dropped;
+
+    /// <summary>记录一个样本；窗口满后丢弃多余样本（不扩容、不分配、不回绕覆盖），并累计丢弃数。</summary>
     public void Record(long value)
     {
-        if (_count >= _samples.Length) return;
+        if (_count >= _samples.Length)
+        {
+            _dropped++;
+            return;
+        }
 
         _samples[_count++] = value;
         if (value > _max) _max = value;
@@ -67,6 +75,7 @@ public sealed class MetricSampleWindow
     {
         _count = 0;
         _max = 0;
+        _dropped = 0;
     }
 
     private long[] Sorted()

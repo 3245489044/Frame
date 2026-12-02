@@ -349,7 +349,8 @@ public static class SurfaceWindowComposition
         {
             var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
                             / System.Diagnostics.Stopwatch.Frequency;
-            SurfaceFrameStageAccount.RecordComposeWindow(elapsedMs, EstimateComposeCopyBytes(snapshot, cards, target));
+            SurfaceFrameStageAccount.RecordComposeWindow(
+                snapshot.WindowId, elapsedMs, EstimateComposeCopyBytes(snapshot, cards, target));
         }
     }
 

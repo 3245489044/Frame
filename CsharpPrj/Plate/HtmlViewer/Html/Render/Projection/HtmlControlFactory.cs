@@ -96,7 +96,7 @@ public static class HtmlControlFactory
                 var label = MarkupTag.Element(
                     "label",
                     new MarkupAttrBatch(ControlDialect)
-                        .Add("data-surface-part", SurfacePartOf(type) ?? type)
+                        .AddIfAny("data-surface-part", SurfacePartOf(type))
                         .Add("style", styleCss),
                     UiMarkup.Trusted(MarkupTag.Void("input", WithLayout(input, config), ControlDialect) + text),
                     ControlDialect);
@@ -150,22 +150,17 @@ public static class HtmlControlFactory
     }
 
     /// <summary>
-    /// HTML 语义类型 → 共享组件 id（§2 <c>SurfaceBinding.ComponentId</c>，缺省 = 控件族类型键）。
-    /// <para>只做类型词表到部件键的映射；材质仍由 CSS 投影按槽绑定解析，本类不持有材质。</para>
+    /// HTML 语义类型 → 共享组件 id（§2 <c>SurfaceBinding.ComponentId</c>）。
+    /// <para>唯一来源 = <see cref="HtmlSurfacePartResolver"/>（由 Operation 侧注入
+    /// <c>SurfaceContractCatalog</c>）；本类不持有第二份控件→部件表。未登记类型不产部件键，
+    /// 对应的 CSS 部件规则自然不命中（缺面必须可见，禁靠类名兜底冒充）。</para>
     /// </summary>
-    private static string? SurfacePartOf(string type) => type switch
+    private static string? SurfacePartOf(string type)
     {
-        "label" => "label",
-        "textbox" => "textbox",
-        "button" => "button",
-        "checkbox" or "radiobutton" => "checkbox",
-        "listview" => "listview",
-        "combobox" => "combobox",
-        "treeview" => "treeview",
-        "htmlviewer" or "markdownviewer" => "htmlviewer",
-        "panel" or "flowlayoutpanel" or "tablelayoutpanel" or "usercontrol" or "groupbox" => type,
-        _ => null,
-    };
+        // radiobutton 在 HTML 词表里复用 checkbox 族的按键语义（同一 SurfaceControlFamily 绑定）。
+        var familyType = string.Equals(type, "radiobutton", StringComparison.Ordinal) ? "checkbox" : type;
+        return HtmlSurfacePartResolver.Resolve(familyType);
+    }
 
     private static MarkupAttrBatch WithStyle(MarkupAttrBatch attrs, string? styleCss)
         => styleCss is null ? attrs : attrs.Add("style", styleCss);
@@ -235,4 +230,20 @@ public static class HtmlControlFactory
     private static bool HasClickEvent(ControlConfig config)
         => config.Events?.EventsDictionary is { Count: > 0 } dict
            && dict.Keys.Any(k => string.Equals(k, "click", StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>
+/// 部件键解析端口：Plate 层不依赖 Share/Surface 声明目录，由 Operation 装配时注入
+/// <c>SurfaceContractCatalog</c> 的按类型查绑定委托，保证 DOM 的 <c>data-surface-part</c>
+/// 与 CSS 部件规则读同一份目录。
+/// </summary>
+public static class HtmlSurfacePartResolver
+{
+    private static Func<string, string?>? _resolve;
+
+    /// <summary>注入解析器（null ⇒ 卸载；只允许一个来源）。</summary>
+    public static void Configure(Func<string, string?>? resolve) => _resolve = resolve;
+
+    /// <summary>按控件族类型键解析共享组件 id；未注入/未登记返回 null（不产部件键）。</summary>
+    public static string? Resolve(string type) => _resolve?.Invoke(type);
 }

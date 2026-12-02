@@ -21,6 +21,7 @@ using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
+using Share.SurfacePaint.Carrier;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
@@ -257,7 +258,7 @@ public static partial class SkinDecorator
         if (state.Handler is null)
         {
             var target = control;
-            if (customShell && writerPlan.Writer == SurfaceWriterKind.ComposerSlice)
+            if (customShell && writerPlan.Writer == SurfaceWriterKind.Composer)
             {
                 // 叶子自绘外壳：原生控件在文字/勾选之前绘制 BackgroundImage。
                 // 不在 Paint 事件里落笔（那会盖掉控件自己画的文字，见上方 C1 注释）。
@@ -265,7 +266,7 @@ public static partial class SkinDecorator
                 state.Handler = (_, _) =>
                 {
                     // 写者守卫（INV-1）：只有 ComposerSlice 才允许贴切片；其余写者不写像素。
-                    if (state.Writer != SurfaceWriterKind.ComposerSlice) return;
+                    if (state.Writer != SurfaceWriterKind.Composer) return;
                     SurfaceLeafFace.Apply(target);
                 };
             }
@@ -309,7 +310,7 @@ public static partial class SkinDecorator
         // 整窗合成**已接管**（生效模型 = composed）：控件退化为命中区域——不自绘、不挂外阴影带。
         // 叶子外壳例外：它用 BackgroundImage 承载切片（在原生文字之下），不进入 PaintFree（否则切片会盖掉文字）。
         // 判据是生效模型而不是构造期申请：申请了但还没成功合成过一帧时，控件必须继续自绘。
-        if (writerPlan.Writer == SurfaceWriterKind.ComposerSlice
+        if (writerPlan.Writer == SurfaceWriterKind.Composer
             && !customShell
             && SurfaceRefreshHost.ComposedWindow(control.FindForm()))
         {

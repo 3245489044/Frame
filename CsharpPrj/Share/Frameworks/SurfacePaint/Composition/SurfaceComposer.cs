@@ -36,7 +36,11 @@ public sealed record SurfaceComposeFrameResult(
     int SkippedByDirty);
 
 /// <summary>
-/// 窗口级合成器（一个窗口一个实例）：修订键 + 缓存 + 失效 + 脏区裁剪。
+/// 窗口级 face 修订/缓存器（一个窗口一个实例）：修订键 + 缓存 + 失效 + 脏区裁剪。
+/// <para><b>生产入口裁决（X1）</b>：运行时唯一合成入口 = <see cref="Share.SurfacePaint.Hosting.SurfaceFrameComposer"/>
+/// （逐卡交付与缓存由 <see cref="Share.SurfacePaint.Hosting.SurfaceCardFaceCache"/> 承担）。本类尚未接线，
+/// 仅用于验证「修订键 + 缓存 + 失效」的结构判据，**不得**被当成已生效的第二入口。
+/// 接线前不得与 <c>SurfaceFrameComposer</c> 同时对同一窗口产面。</para>
 /// <para>像素生产经 <see cref="ISurfaceFaceProducer"/> 注入；本类不采样背板、不算模糊、不解析材质，
 /// 因此「同修订直接复用」就是消除无效合成的唯一判据。</para>
 /// <para>多窗口：实例按 WindowId 归属，<see cref="Compose"/> / <see cref="Invalidate"/>

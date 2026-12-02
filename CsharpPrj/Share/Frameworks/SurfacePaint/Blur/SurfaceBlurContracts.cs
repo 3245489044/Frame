@@ -4,6 +4,7 @@ using System;
 using Card.Surface.Contract;
 using Card.Surface.Contract.Scene;
 using MathematicalAlgorithms.Lighting;
+using Share.SurfacePaint.Carrier;
 using Share.SurfacePaint.Hosting.Backdrop;
 using UiBackend;
 

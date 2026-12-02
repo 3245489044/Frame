@@ -50,6 +50,13 @@ public sealed record EngineSurfaceRequest(
     internal IReadOnlyList<EngineSurfaceVolume>? Volumes { get; init; }
 
     /// <summary>
+    /// 窗口标识（量测归属；内部旁带，不进帧身份与协议）。
+    /// <para>帧泵的缓存域 <c>domain</c> 就是窗口 id；阶段账按它把 submit/readback/copy 样本归到对应窗口，
+    /// 避免进程级静态账串窗。空串 = 无窗口身份（测试/无窗口路径），样本不计入任何窗口分位。</para>
+    /// </summary>
+    internal string WindowId { get; init; } = string.Empty;
+
+    /// <summary>
     /// 本帧玻璃声明的模糊 σ（DIP；已过选层与预算钳制；0 = 本帧无玻璃）。
     /// <para>引擎按它烘焙模糊底并把同一个值作为着色器的模糊参考，声明因此直接决定模糊幅度；
     /// 引擎侧不再存在「与令牌同值」的参考常量。</para>
@@ -332,6 +339,7 @@ public static partial class EngineSurfaceBridge
             finally
             {
                 SurfaceFrameStageAccount.RecordSubmit(
+                    request.WindowId,
                     (System.Diagnostics.Stopwatch.GetTimestamp() - submitStarted) * 1000d
                     / System.Diagnostics.Stopwatch.Frequency);
             }
@@ -363,11 +371,13 @@ public static partial class EngineSurfaceBridge
             }
 
             SurfaceFrameStageAccount.RecordReadback(
+                request.WindowId,
                 (System.Diagnostics.Stopwatch.GetTimestamp() - readbackStarted) * 1000d
                 / System.Diagnostics.Stopwatch.Frequency);
             var copyStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             var composed = ComposeFrame(card, request, rgba, degradations);
             SurfaceFrameStageAccount.RecordCopyMap(
+                request.WindowId,
                 (System.Diagnostics.Stopwatch.GetTimestamp() - copyStarted) * 1000d
                 / System.Diagnostics.Stopwatch.Frequency,
                 rgba.Length);

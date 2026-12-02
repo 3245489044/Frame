@@ -268,6 +268,8 @@ public sealed record SurfaceTextureFrame(
     /// <summary>
     /// 载体词表种类 → 帧种类（**唯一映射表**）：HTML 声明与旧类型兼容面都转调本方法。
     /// <para>双射：<c>EngineScene</c> 不折成 <c>EngineTexture</c>；新增来源只改这里。</para>
+    /// <para>新来源（页场/父面板合成/整窗合成/桌面）映射到语义最近的帧种类而不是 <c>None</c>：
+    /// 落 <c>None</c> 会被读成「无来源」并把玻璃档压到 <c>Unsupported</c>。</para>
     /// </summary>
     /// <param name="kind">载体词表来源种类。</param>
     public static SurfaceTextureKind ToTextureKind(SurfaceBackdropKind kind) => kind switch
@@ -277,6 +279,13 @@ public sealed record SurfaceTextureFrame(
         SurfaceBackdropKind.ScreenCapture => SurfaceTextureKind.ScreenCapture,
         SurfaceBackdropKind.EngineTexture => SurfaceTextureKind.EngineTexture,
         SurfaceBackdropKind.EngineScene => SurfaceTextureKind.EngineScene,
+        // 页场 = 页内内容层，档位上限与 PageContent 同族。
+        SurfaceBackdropKind.PageField => SurfaceTextureKind.PageContent,
+        // 父面板/整窗合成 = 控件树快照，档位上限与 ParentSnapshot 同族。
+        SurfaceBackdropKind.ParentComposite => SurfaceTextureKind.ParentSnapshot,
+        SurfaceBackdropKind.WindowComposite => SurfaceTextureKind.ParentSnapshot,
+        // 桌面捕获 = 逐像素屏幕内容，档位上限与 ScreenCapture 同族。
+        SurfaceBackdropKind.Desktop => SurfaceTextureKind.ScreenCapture,
         _ => SurfaceTextureKind.None,
     };
 }

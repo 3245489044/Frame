@@ -7,9 +7,11 @@ using System.Windows.Forms;
 using Card.Contract.Plan;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
+using FrontEndDriven.WinForms.Paint.Carrier.Adapter;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
+using Share.SurfacePaint.Carrier;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting.Composition;
 using Share.SurfaceVolume;
@@ -92,17 +94,31 @@ public static class WinFormsPropertyProjector
 
         if (needsBackColor)
         {
-            try
+            // 不透明属性面统一走载体适配器落笔（出口纪律、圆角 fail-closed 在适配器单点执行）；
+            // 只有需要保留声明 alpha 的控件仍直写（该通道不属于 ControlBackColor 的不透明出口）。
+            if (baseColor.A == 255)
             {
-                control.BackColor = baseColor;
+                if (!WinFormsSurfaceCarrierAdapter.Instance.TryApplyBackColor(
+                        control, baseArgb, BackColorContract(control), out var writeReason))
+                {
+                    reason = writeReason;
+                    return false;
+                }
             }
-            catch (ArgumentException)
+            else
             {
-                // 控件拒绝 alpha（能力声明与平台实现不一致）：记一次并负缓存，下一拍起按不透明合成；
-                // 本方法不写第二次色（唯一材质写点，禁兜底制造第二写者）。
-                RefusedTransparentBackColor.AddOrUpdate(control, TransparentRefusedMarker);
-                reason = "alpha-rejected";
-                return false;
+                try
+                {
+                    control.BackColor = baseColor;
+                }
+                catch (ArgumentException)
+                {
+                    // 控件拒绝 alpha（能力声明与平台实现不一致）：记一次并负缓存，下一拍起按不透明合成；
+                    // 本方法不写第二次色（唯一材质写点，禁兜底制造第二写者）。
+                    RefusedTransparentBackColor.AddOrUpdate(control, TransparentRefusedMarker);
+                    reason = "alpha-rejected";
+                    return false;
+                }
             }
         }
 
@@ -111,6 +127,18 @@ public static class WinFormsPropertyProjector
         ApplyStroke(control, material, baseColor, contrast, stroke);
         return true;
     }
+
+    /// <summary>属性出口的绘制契约（属性面只落 Fill/Content；圆角由材质声明留给位图出口）。</summary>
+    private static SurfacePaintContract BackColorContract(Control control)
+        => new(
+            SurfaceParticipation.Owned,
+            UiWriteOutlet.ControlBackColor,
+            SurfaceWriterKind.Property,
+            new[] { SurfacePaintZone.Fill, SurfacePaintZone.Content },
+            SurfaceContentKind.Text,
+            true,
+            SurfaceEdgeMode.Native,
+            SkinDecorator.SlotOf(control));
 
     /// <summary>
     /// 属性面能否承载声明描边（**唯一能力判据**）：只有 <see cref="ButtonBase"/> 有可写的

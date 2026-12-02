@@ -8,6 +8,8 @@ using System.Drawing.Imaging;
 using System.Windows.Forms;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
+using Share.SurfacePaint.Carrier;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Adapter;
 
@@ -88,7 +90,11 @@ internal static class WinFormsSurfaceBackdropSampler
 
             var baseReason = DrawBase(graphics, target, form, crop, window, basePixels);
             // 已有合成基座时只补「下层原生控件」；没有基座时才用父级底色补空缺（避免把卡面玻璃擦成灰块）。
-            DrawBelow(graphics, target, form, fillParentBackground: baseReason is "page-field" or "page-color");
+            // 合成基座本身已含 Composer 写者的像素，故这些兄弟不再重画（否则半透明下层被合成两遍）。
+            DrawBelow(
+                graphics, target, form,
+                fillParentBackground: baseReason is "page-field" or "page-color",
+                skipCompositeOwned: baseReason is "window-composite");
 
             bitmap = result;
             result = null;
@@ -160,7 +166,8 @@ internal static class WinFormsSurfaceBackdropSampler
         t_rendering = true;
         try
         {
-            DrawBelow(graphics, target, form, fillParentBackground: false);
+            // 调用方画布已含整窗合成像素：Composer 写者的兄弟不得再画（二次合成）。
+            DrawBelow(graphics, target, form, fillParentBackground: false, skipCompositeOwned: true);
         }
         finally
         {
@@ -202,7 +209,8 @@ internal static class WinFormsSurfaceBackdropSampler
         => SurfacePresentHost.TryGetComposite(form, out var composite, out _) ? composite : null;
 
     /// <summary>沿祖先链由外向内走查：补父级底色（仅无合成基座时），只绘“位于目标之下”的兄弟。</summary>
-    private static void DrawBelow(Graphics graphics, Control target, Form form, bool fillParentBackground)
+    private static void DrawBelow(
+        Graphics graphics, Control target, Form form, bool fillParentBackground, bool skipCompositeOwned)
     {
         var path = new List<Control>();
         for (Control? current = target; current is not null; current = current.Parent) path.Add(current);
@@ -225,7 +233,7 @@ internal static class WinFormsSurfaceBackdropSampler
             {
                 if (siblingIndex >= parent.Controls.Count) continue;
                 var sibling = parent.Controls[siblingIndex];
-                DrawControl(graphics, target, sibling);
+                DrawControl(graphics, target, sibling, skipCompositeOwned);
             }
         }
     }
@@ -255,9 +263,12 @@ internal static class WinFormsSurfaceBackdropSampler
         graphics.FillRectangle(brush, rect);
     }
 
-    private static void DrawControl(Graphics graphics, Control target, Control source)
+    private static void DrawControl(Graphics graphics, Control target, Control source, bool skipCompositeOwned)
     {
         if (source is null || source.IsDisposed) return;
+        // 合成基座里已有 Composer 写者的像素：再画一遍即二次合成（半透明下层叠两遍）。
+        // 属性/平台面由平台绘制、不在合成图内，仍需按 z 序补上。
+        if (skipCompositeOwned && SurfacePixelPlanRules.Of(source).Writer == SurfaceWriterKind.Composer) return;
         // 父级不可见时 WinForms 的 Visible 恒为 false；离线/测试宿主仍按 z 序取真实像素。
         var visible = source.Visible || (source.Parent is { } parent && !parent.Visible);
         if (!visible) return;

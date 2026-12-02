@@ -15,6 +15,7 @@ using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint;
+using Share.SurfacePaint.Carrier;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
@@ -369,7 +370,7 @@ public static partial class SkinDecorator
         /// <para>由「归属 × 声明面形态」唯一决定（<see cref="SurfacePixelPlanRules.WriterOf"/>），
         /// 禁在绘制回调里再按族策略/控件类型分叉。</para>
         /// </summary>
-        internal SurfaceWriterKind Writer { get; set; } = SurfaceWriterKind.ComposerSlice;
+        internal SurfaceWriterKind Writer { get; set; } = SurfaceWriterKind.Composer;
 
         /// <summary>装配期定稿的材质槽（写出口决策的键；未登记 ⇒ 空串）。</summary>
         internal string Slot { get; set; } = string.Empty;

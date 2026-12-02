@@ -428,6 +428,7 @@ public static partial class EngineSurfaceBridge
             finally
             {
                 SurfaceFrameStageAccount.RecordSubmit(
+                    count > 0 ? requests[start].WindowId : string.Empty,
                     (System.Diagnostics.Stopwatch.GetTimestamp() - submitStarted) * 1000d
                     / System.Diagnostics.Stopwatch.Frequency);
             }
@@ -499,6 +500,7 @@ public static partial class EngineSurfaceBridge
         finally
         {
             SurfaceFrameStageAccount.RecordReadback(
+                count > 0 ? requests[start].WindowId : string.Empty,
                 (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
                 / System.Diagnostics.Stopwatch.Frequency);
         }
@@ -612,7 +614,7 @@ public static partial class EngineSurfaceBridge
         }
 
         frames[index] = ComposeFrame(card, request, rgba, degradations);
-        SurfaceFrameStageAccount.RecordCopyBytes(rgba.Length);
+        SurfaceFrameStageAccount.RecordCopyBytes(request.WindowId, rgba.Length);
     }
 
     private static SharedSection? AcquireItemsSection(int itemCount)

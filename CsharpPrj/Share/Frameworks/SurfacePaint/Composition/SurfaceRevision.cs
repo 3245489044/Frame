@@ -34,7 +34,9 @@ public static class SurfaceRevision
         AddText(ref hash, request.StateId);
         AddInt(ref hash, (int)request.FallbackStep);
         AddInt(ref hash, (int)request.BackdropKind);
-        AddLong(ref hash, request.BackdropVersion);
+        // 背板版本只对**消费背板的 face** 参与身份：纯实心面（BackdropKind=None）不读背板像素，
+        // 背板换版不得让它重产（否则制造「无效合成」）。
+        if (request.BackdropDependent) AddLong(ref hash, request.BackdropVersion);
         AddInt(ref hash, System.BitConverter.SingleToInt32Bits(request.EffectiveSigmaDip));
         AddText(ref hash, request.BlurRecipeId);
         AddInt(ref hash, (int)request.Outlet);

@@ -6,9 +6,9 @@ using System.Drawing.Imaging;
 using System.Windows.Forms;
 using Card.Surface.Contract.Scene;
 using FrontEndDriven.WinForms.Paint.Carrier.Scene;
+using Share.SurfacePaint.Carrier;
 using Share.SurfacePaint.Hosting.Backdrop;
 using UiBackend;
-using SurfaceBackdropDemand = Share.SurfacePaint.Hosting.Backdrop.SurfaceBackdropDemand;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 
@@ -29,9 +29,8 @@ internal sealed class WinFormsSurfaceBackdropField : ISurfaceBackdropField
         Form form, SurfaceBackdropKind declaredSource = SurfaceBackdropKind.WindowComposite)
     {
         _form = form ?? throw new ArgumentNullException(nameof(form));
-        if (declaredSource is not SurfaceBackdropKind.PageField
-            and not SurfaceBackdropKind.ParentComposite
-            and not SurfaceBackdropKind.WindowComposite)
+        // 可产来源是单一事实：本类只接受 producer 真能产出的来源，不在这里另写一份白名单。
+        if (!SurfaceWindowBackdropSource.ProducibleSources.Contains(declaredSource))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(declaredSource), declaredSource, "背板场只接受页场/父面板合成/整窗合成。");
@@ -78,18 +77,12 @@ internal sealed class WinFormsSurfaceBackdropField : ISurfaceBackdropField
             effectiveDemand = SurfaceBackdropDemand.Default;
         }
 
+        // 来源选择只有一处：规则表在 producer 可产集合内回退，这里不再二次拒绝
+        //（第二份「引擎纹理/桌面不支持」白名单会让规则层与适配层给出不同答案）。
         if (!SurfaceBackdropFieldRules.TryChoose(
-                DeclaredSource, effectiveDemand, out var kind, out reason))
+                DeclaredSource, effectiveDemand, out var kind, out reason,
+                SurfaceWindowBackdropSource.ProducibleSources))
         {
-            return false;
-        }
-
-        // 本 producer 只实现页场/父面板/整窗三种真实像素来源；引擎纹理/桌面不由 WinForms 窗口场伪造。
-        if (kind is not SurfaceBackdropKind.PageField
-            and not SurfaceBackdropKind.ParentComposite
-            and not SurfaceBackdropKind.WindowComposite)
-        {
-            reason = "backdrop-source-unsupported";
             return false;
         }
 

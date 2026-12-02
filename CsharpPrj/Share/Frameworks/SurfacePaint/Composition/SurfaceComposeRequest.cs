@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using Card.Contract.Plan;
 using Modules.CapabilityResolution;
 using Share.SurfacePaint.Carrier;
 using Ui.Vocabulary;
@@ -8,7 +9,7 @@ using Ui.Vocabulary;
 namespace Share.SurfacePaint.Composition;
 
 /// <summary>
-/// 单张 face 的合成请求（合成层的唯一输入；全部字段参与修订键，缺一即抛）。
+/// 单张 face 的合成请求（合成层的唯一输入；除脏矩形与「不依赖背板时的背板版本」外，全部字段参与修订键，缺一即抛）。
 /// <para>请求只描述「要什么面」，不含像素生产者、不采样背板、不计算模糊——
 /// 这些属于其他层；本层据此做缓存命中 / 失效判定。</para>
 /// <para>类型身份复用 <see cref="Share.SurfacePaint.Carrier"/> 的共享契约（窗口键 / 矩形 / 写出口 / 写者），
@@ -39,7 +40,7 @@ public readonly record struct SurfaceComposeRequest(
     long BackdropVersion,
     float EffectiveSigmaDip,
     string BlurRecipeId,
-    SurfaceWriteOutlet Outlet,
+    UiWriteOutlet Outlet,
     SurfaceWriterKind Writer,
     SurfaceRectPx Source,
     SurfaceRectPx Destination)

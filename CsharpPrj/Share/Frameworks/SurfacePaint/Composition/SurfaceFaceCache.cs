@@ -7,7 +7,8 @@ using Share.SurfacePaint.Carrier;
 namespace Share.SurfacePaint.Composition;
 
 /// <summary>
-/// 窗口级 face 缓存（键 = 目标 + 修订；窗口命名空间由「一窗口一实例」结构性保证）。
+/// 按「目标 + 修订」索引的实验性 face 缓存（本层未接入生产；生产卡面缓存是
+/// <see cref="Share.SurfacePaint.Hosting.SurfaceCardFaceCache"/>，两者不得同时对同一窗口生效）。
 /// <para>命中即复用，未命中才调用生产者：稳态拍不应重复产面。
 /// 失效按共享 <see cref="SurfaceInvalidationScope"/> 的封闭语义执行，不允许调用方自行解释。</para>
 /// <para>所有权：缓存只持有 <see cref="SurfaceFace"/> 的引用，不释放像素；

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Card.Contract.Plan;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Carrier;
@@ -201,7 +202,7 @@ public sealed record SurfaceBinding(
     string MaterialId,
     string Slot,
     SurfaceParticipation Participation,
-    SurfaceWriteOutlet Outlet,
+    UiWriteOutlet Outlet,
     SurfaceFallbackPolicy FallbackPolicy,
     SurfaceFallbackStep MinimumStep,
     SurfaceStyleRole StyleRole,

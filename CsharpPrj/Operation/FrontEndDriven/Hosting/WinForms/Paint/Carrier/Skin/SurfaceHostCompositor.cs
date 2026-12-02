@@ -115,7 +115,7 @@ public static class SurfaceHostCompositor
     /// <param name="control">目标控件（提供父链底色）。</param>
     /// <param name="material">已解析材质。</param>
     /// <param name="face">合成面。</param>
-    public static bool TrySolidFace(Control control, ResolvedMaterial material, out SurfaceFace face)
+    public static bool TrySolidFace(Control control, ResolvedMaterial material, out SurfaceSolidFace face)
         => TryFace(control, material, preserveAlpha: false, out face);
 
     /// <summary>
@@ -128,21 +128,21 @@ public static class SurfaceHostCompositor
     /// <param name="material">已解析材质。</param>
     /// <param name="preserveAlpha">是否保留声明 alpha（按 alpha 裁决选择，本层不重判）。</param>
     /// <param name="face">面结果。</param>
-    internal static bool TryFace(Control control, ResolvedMaterial material, bool preserveAlpha, out SurfaceFace face)
+    internal static bool TryFace(Control control, ResolvedMaterial material, bool preserveAlpha, out SurfaceSolidFace face)
     {
         face = default!;
         if (!UiMaterialFillPolicy.TrySelectFill(SurfaceMaterialFace.FillLayersOf(material), out var selected)) return false;
 
         if (preserveAlpha)
         {
-            face = new SurfaceFace(unchecked((int)selected), material.MaterialId, material.FallbackStep, RevisionOf(control));
+            face = new SurfaceSolidFace(unchecked((int)selected), material.MaterialId, material.FallbackStep, RevisionOf(control));
             return true;
         }
 
         // 预合成回退（控件不能承载透明背景时）：基色取「控件背后的真实像素」（合成图/父链），再由材质 fill 叠色。
         var behind = BehindOf(control);
         var argb = SurfaceColorComposition.Over((int)selected, behind.Argb);
-        face = new SurfaceFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control))
+        face = new SurfaceSolidFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control))
         {
             Source = behind.Source,
         };

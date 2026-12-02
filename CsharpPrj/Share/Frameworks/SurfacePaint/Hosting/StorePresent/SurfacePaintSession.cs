@@ -51,6 +51,9 @@ public sealed class SurfacePaintSession : IDisposable
     private SurfacePaintReport _lastReport = SurfacePaintReport.Empty;
     private long _missingGeneration = long.MinValue;
 
+    /// <summary>本次 <see cref="Paint(Graphics,Rectangle,SurfaceFrameSnapshot?)"/> 内进入模拟面的累计耗时（算 paint 独占量用）。</summary>
+    private double _emulatedFaceMsThisPaint;
+
     /// <summary>最近一次失败出口（U-4；成功帧 ⇒ null）。</summary>
     public FailureOutcome? LastFailure { get; private set; }
 
@@ -165,16 +168,24 @@ public sealed class SurfacePaintSession : IDisposable
     {
         if (!SurfaceFrameStageAccount.Enabled) return PaintCore(graphics, bounds, snapshot);
 
+        var windowId = snapshot?.WindowId;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        _emulatedFaceMsThisPaint = 0d;
         try
         {
             return PaintCore(graphics, bounds, snapshot);
         }
         finally
         {
-            SurfaceFrameStageAccount.RecordPaintControl(
-                (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
-                / System.Diagnostics.Stopwatch.Frequency);
+            var totalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
+                          / System.Diagnostics.Stopwatch.Frequency;
+            if (!string.IsNullOrEmpty(windowId))
+            {
+                SurfaceFrameStageAccount.RecordPaintControl(windowId, totalMs);
+                // paint 是父阶段（含模拟面回退）；独占量 = 总耗时 − 本次进入模拟面的耗时，供阶段和对账。
+                SurfaceFrameStageAccount.RecordPaintExclusive(
+                    windowId, Math.Max(0d, totalMs - _emulatedFaceMsThisPaint));
+            }
         }
     }
 
@@ -349,9 +360,14 @@ public sealed class SurfacePaintSession : IDisposable
         {
             var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
                             / System.Diagnostics.Stopwatch.Frequency;
+            _emulatedFaceMsThisPaint += elapsedMs;
             var pixels = 4L * Math.Max(0, bounds.Width) * Math.Max(0, bounds.Height);
-            SurfaceFrameStageAccount.RecordEmulatedFace(
-                elapsedMs, pixels * 2, evidence.Backdrop ? pixels : 0);
+            var windowId = snapshot?.WindowId;
+            if (!string.IsNullOrEmpty(windowId))
+            {
+                SurfaceFrameStageAccount.RecordEmulatedFace(
+                    windowId, elapsedMs, pixels * 2, evidence.Backdrop ? pixels : 0);
+            }
         }
 
         return evidence;

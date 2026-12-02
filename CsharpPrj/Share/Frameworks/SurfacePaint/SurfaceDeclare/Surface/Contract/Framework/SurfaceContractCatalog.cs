@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Card.Contract.Plan;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Carrier;
@@ -149,8 +150,8 @@ public sealed class SurfaceContractCatalog
                 program.Settings.TryGetValue("carrier_" + carrier.Id + "_composition", out var word) ? word : null);
             var channel = ChannelOf(carrier.Dialect);
 
-            var primitives = new Dictionary<SurfacePrimitive, PrimitiveCap>();
-            foreach (var primitive in Enum.GetValues<SurfacePrimitive>())
+            var primitives = new Dictionary<LayerPrimitive, PrimitiveCap>();
+            foreach (var primitive in Enum.GetValues<LayerPrimitive>())
             {
                 var primitiveWord = PrimitiveWord(primitive);
                 if (primitiveWord.Length == 0) continue;
@@ -229,13 +230,13 @@ public sealed class SurfaceContractCatalog
             _ => SurfaceParticipation.Platform,
         };
 
-    private static SurfaceWriteOutlet OutletOf(SurfaceParticipation participation, SurfaceStrategy strategy)
+    private static UiWriteOutlet OutletOf(SurfaceParticipation participation, SurfaceStrategy strategy)
     {
         if (participation is SurfaceParticipation.Platform or SurfaceParticipation.Inherited)
-            return SurfaceWriteOutlet.Platform;
+            return UiWriteOutlet.Platform;
         if (strategy is SurfaceStrategy.CustomPaint or SurfaceStrategy.OwnerDrawContainer)
-            return SurfaceWriteOutlet.CompositeSlice;
-        return SurfaceWriteOutlet.ControlBackColor;
+            return UiWriteOutlet.CompositeSlice;
+        return UiWriteOutlet.ControlBackColor;
     }
 
     private static SurfaceStateMap StatesOf(SurfaceProgramDeclaration program)
@@ -253,7 +254,7 @@ public sealed class SurfaceContractCatalog
     }
 
     private static SurfaceGlassRequirement RequirementOf(
-        Share.Conversation.Rendering.Surface.SurfaceMaterialSpec declared)
+        Share.Conversation.Rendering.Surface.SurfaceMaterialDeclaration declared)
     {
         if (declared.Requires.TryGetValue("backdrop", out var backdrop) && IsTrue(backdrop))
             return SurfaceGlassRequirement.RequireGlassFace;
@@ -263,7 +264,7 @@ public sealed class SurfaceContractCatalog
     }
 
     private static SurfaceOpticalSpec? OpticalOf(
-        Share.Conversation.Rendering.Surface.SurfaceMaterialSpec declared)
+        Share.Conversation.Rendering.Surface.SurfaceMaterialDeclaration declared)
     {
         var thickness = FloatOf(declared.Values, "thickness") ?? FloatOf(declared.Values, "thickness_dip");
         var ior = FloatOf(declared.Values, "ior");
@@ -319,52 +320,70 @@ public sealed class SurfaceContractCatalog
         => state != CapabilityState.Unsupported
            && !string.Equals(channel, "property", StringComparison.Ordinal);
 
-    private static string PrimitiveWord(SurfacePrimitive primitive) => primitive switch
+    private static string PrimitiveWord(LayerPrimitive primitive) => primitive switch
     {
-        SurfacePrimitive.Fill => "fill",
-        SurfacePrimitive.Gradient => "gradient",
-        SurfacePrimitive.Stroke => "stroke",
-        SurfacePrimitive.InnerShadow => "innerShadow",
-        SurfacePrimitive.Backdrop => "backdrop",
-        SurfacePrimitive.Specular => "specular",
-        SurfacePrimitive.Texture => "texture",
+        LayerPrimitive.Fill => "fill",
+        LayerPrimitive.Gradient => "gradient",
+        LayerPrimitive.Stroke => "stroke",
+        LayerPrimitive.InnerShadow => "innerShadow",
+        LayerPrimitive.Backdrop => "backdrop",
+        LayerPrimitive.Specular => "specular",
+        LayerPrimitive.Texture => "texture",
         _ => string.Empty,
     };
 
-    private static IReadOnlyDictionary<SurfaceWriteOutlet, OutletCap> OutletsOf(string dialect)
+    private static IReadOnlyDictionary<UiWriteOutlet, OutletCap> OutletsOf(string dialect)
     {
-        var outlets = new Dictionary<SurfaceWriteOutlet, OutletCap>();
+        var outlets = new Dictionary<UiWriteOutlet, OutletCap>();
         switch (dialect.ToLowerInvariant())
         {
             case "css":
-                Add(SurfaceWriteOutlet.CssBackground, true, string.Empty);
-                Add(SurfaceWriteOutlet.WebViewController, false, "carrier-webview-controller-opaque");
+                Add(UiWriteOutlet.CssBackground, true, string.Empty);
+                Add(UiWriteOutlet.WebViewController, false, "carrier-webview-controller-opaque");
                 break;
             case "gdi":
-                Add(SurfaceWriteOutlet.CompositeSlice, true, string.Empty);
-                Add(SurfaceWriteOutlet.BitmapFace, true, string.Empty);
-                Add(SurfaceWriteOutlet.ControlBackColor, false, "precomposite-opaque");
-                Add(SurfaceWriteOutlet.Platform, false, "platform-native");
+                Add(UiWriteOutlet.CompositeSlice, true, string.Empty);
+                Add(UiWriteOutlet.BitmapFace, true, string.Empty);
+                Add(UiWriteOutlet.ControlBackColor, false, "precomposite-opaque");
+                Add(UiWriteOutlet.Platform, false, "platform-native");
                 break;
             default:
-                Add(SurfaceWriteOutlet.Platform, false, "platform-native");
+                Add(UiWriteOutlet.Platform, false, "platform-native");
                 break;
         }
 
         return outlets;
 
-        void Add(SurfaceWriteOutlet outlet, bool acceptsAlpha, string reason)
+        void Add(UiWriteOutlet outlet, bool acceptsAlpha, string reason)
             => outlets[outlet] = new OutletCap(acceptsAlpha, reason);
     }
 
     private static IReadOnlySet<SurfaceBackdropKind> BackdropKindsOf(SurfaceCompositionCapability composition)
     {
         var kinds = new HashSet<SurfaceBackdropKind> { SurfaceBackdropKind.None };
-        if (composition.SupportsDesktopBackdrop) kinds.Add(SurfaceBackdropKind.ScreenCapture);
-        if (composition.SupportsOwnerDraw) kinds.Add(SurfaceBackdropKind.ParentSnapshot);
+        if (composition.SupportsDesktopBackdrop)
+        {
+            kinds.Add(SurfaceBackdropKind.ScreenCapture);
+            // 新词表的桌面捕获与 ScreenCapture 同义，必须在白名单内，否则新来源被判不可交付。
+            kinds.Add(SurfaceBackdropKind.Desktop);
+        }
+
+        if (composition.SupportsOwnerDraw)
+        {
+            kinds.Add(SurfaceBackdropKind.ParentSnapshot);
+            // 父面板合成 / 整窗合成同为控件树快照，能力由 owner-draw 决定。
+            kinds.Add(SurfaceBackdropKind.ParentComposite);
+            kinds.Add(SurfaceBackdropKind.WindowComposite);
+        }
+
         if (composition.SupportsGpuComposition) kinds.Add(SurfaceBackdropKind.EngineTexture);
         if (composition.Mode is SurfaceCompositionMode.EngineComposition or SurfaceCompositionMode.DirectComposition)
+        {
             kinds.Add(SurfaceBackdropKind.PageContent);
+            // 声明页场是页内内容层的新名字，必须与 PageContent 同进白名单。
+            kinds.Add(SurfaceBackdropKind.PageField);
+        }
+
         return kinds;
     }
 

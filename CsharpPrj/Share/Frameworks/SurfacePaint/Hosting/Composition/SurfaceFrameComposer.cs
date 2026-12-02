@@ -34,9 +34,11 @@ using UiBackend;
 namespace Share.SurfacePaint.Hosting;
 
 /// <summary>
-/// 窗口帧组合器（**唯一帧生产者**）：聚拢事实 → 整窗帧（页面场 + 每卡完整面 + 诊断）。
+/// 窗口帧组合器（**唯一生产合成入口**）：聚拢事实 → 整窗帧（页面场 + 每卡完整面 + 诊断）。
 /// <para>同一帧只用一个后端；材质只从 <c>SurfacePlanBundle</c> 取；每卡规格来自自己槽的声明。
 /// 需要背板的槽兑现失败 ⇒ **该槽就地禁用玻璃**（降为该槽材质的回退形态并记账），其余槽像素不变。</para>
+/// <para>窗口级 face 缓存的唯一生产实现是 <see cref="SurfaceCardFaceCache"/>；
+/// <see cref="Share.SurfacePaint.Composition.SurfaceComposer"/> 尚未接线，不得并行作为第二入口。</para>
 /// </summary>
 public sealed partial class SurfaceFrameComposer
 {

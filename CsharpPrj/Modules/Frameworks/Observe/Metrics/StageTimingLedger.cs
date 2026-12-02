@@ -69,10 +69,15 @@ public sealed class StageTimingLedger
     // ── 帧域：按名字的样本窗口 + 配对槽 ──
     private readonly string[] _stepNames = new string[ColumnCapacity];
     private readonly string[] _phaseNames = new string[ColumnCapacity];
-    private readonly MetricSampleWindow[] _stepWindows = CreateWindows();
-    private readonly MetricSampleWindow[] _phaseWindows = CreateWindows();
+    private readonly MetricSampleWindow[] _stepWindows;
+    private readonly MetricSampleWindow[] _phaseWindows;
     private readonly string?[] _phaseStatus = new string?[ColumnCapacity];
     private readonly FrameSlot[] _slots = new FrameSlot[PairSlotCount];
+
+    // ── 通用阶段样本域：只按名字记耗时（A–G 阶段账的唯一载体）──
+    private readonly string[] _stageNames = new string[ColumnCapacity];
+    private readonly MetricSampleWindow[] _stageWindows;
+    private int _stageCount;
     private readonly StringBuilder _builder = new(320);
     private int _stepCount;
     private int _phaseCount;
@@ -80,6 +85,24 @@ public sealed class StageTimingLedger
     private long _paired;
     private long _stepOnly;
     private long _phaseOnly;
+
+    /// <summary>窗口容量 = <see cref="WindowCapacity"/>。</summary>
+    public StageTimingLedger() : this(WindowCapacity)
+    {
+    }
+
+    /// <summary>
+    /// 指定窗口容量（阶段样本域与帧域共用）。
+    /// <para>调用方按自己的采样率给出容量：高活动窗口（每拍多阶段）需要的样本数远大于 256；
+    /// 固定容量、满后丢弃，丢弃数由 <see cref="MetricSampleWindow.Dropped"/> 可读。</para>
+    /// </summary>
+    public StageTimingLedger(int windowCapacity)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(windowCapacity);
+        _stepWindows = CreateWindows(windowCapacity);
+        _phaseWindows = CreateWindows(windowCapacity);
+        _stageWindows = CreateWindows(windowCapacity);
+    }
 
     private struct FrameSlot
     {
@@ -339,6 +362,75 @@ public sealed class StageTimingLedger
         return _builder.ToString();
     }
 
+    /// <summary>一列阶段样本的聚合读数（毫秒；无样本时 Count=0、分位为 0，读取方据此判 null）。</summary>
+    public readonly record struct StageSample(int Count, double P50Ms, double P95Ms, long Dropped);
+
+    /// <summary>
+    /// 登记阶段列（装配期一次；运行期不扩容）。阶段样本域与帧步骤/相位域互不覆盖，
+    /// 只是复用同一个「固定容量 + 精确分位」的样本设施，不另建第二套统计器。
+    /// </summary>
+    public void RegisterStageColumns(IReadOnlyList<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        if (names.Count > ColumnCapacity)
+            throw new ArgumentException($"阶段列上限 {ColumnCapacity}（stages={names.Count}）");
+
+        lock (_gate)
+        {
+            _stageCount = 0;
+            foreach (var name in names)
+            {
+                if (_stageCount >= ColumnCapacity) break;
+                _stageNames[_stageCount] = name;
+                _stageWindows[_stageCount].Reset();
+                _stageCount++;
+            }
+        }
+    }
+
+    /// <summary>记一次阶段耗时（键 = 列名）。名字未登记即抛，不静默丢样本。</summary>
+    public void RecordStage(string name, double elapsedMs)
+    {
+        lock (_gate)
+        {
+            int index = IndexOf(_stageNames, _stageCount, name);
+            if (index < 0)
+                throw new InvalidOperationException($"阶段列 '{name}' 未在账本登记（RegisterStageColumns）。");
+
+            _stageWindows[index].Record(ToMicros(elapsedMs));
+        }
+    }
+
+    /// <summary>读取一列阶段样本的 p50/p95（毫秒）与丢弃数；count=0 表示本窗口该列无样本。</summary>
+    public bool TryReadStage(string name, out StageSample sample)
+    {
+        lock (_gate)
+        {
+            int index = IndexOf(_stageNames, _stageCount, name);
+            if (index < 0)
+                throw new InvalidOperationException($"阶段列 '{name}' 未在账本登记（RegisterStageColumns）。");
+
+            var window = _stageWindows[index];
+            sample = window.Count == 0
+                ? new StageSample(0, 0d, 0d, window.Dropped)
+                : new StageSample(
+                    window.Count,
+                    window.Percentile(0.50) / 1000d,
+                    window.Percentile(0.95) / 1000d,
+                    window.Dropped);
+            return window.Count > 0;
+        }
+    }
+
+    /// <summary>清空阶段样本域（窗口边界）。</summary>
+    public void ResetStages()
+    {
+        lock (_gate)
+        {
+            for (int i = 0; i < _stageCount; i++) _stageWindows[i].Reset();
+        }
+    }
+
     /// <summary>清空帧域全部状态（窗口 + 配对计数）：会话边界调用。</summary>
     public void ResetFrames()
     {
@@ -438,11 +530,11 @@ public sealed class StageTimingLedger
         return -1;
     }
 
-    private static MetricSampleWindow[] CreateWindows()
+    private static MetricSampleWindow[] CreateWindows(int capacity)
     {
         var windows = new MetricSampleWindow[ColumnCapacity];
         for (int i = 0; i < windows.Length; i++)
-            windows[i] = new MetricSampleWindow(WindowCapacity);
+            windows[i] = new MetricSampleWindow(capacity);
         return windows;
     }
 }

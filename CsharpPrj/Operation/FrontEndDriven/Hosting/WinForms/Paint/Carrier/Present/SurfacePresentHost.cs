@@ -343,6 +343,7 @@ internal static class SurfacePresentHost
         // 像素提供者唯一（B4）：贴图期间持有租约；出现第二个持有者 ⇒ fail-fast（禁两套模型各画一次）。
         using var lease = PresentLease.Acquire("window");
         PresentLease.NotePresentWindow();
+        var presentStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!SurfaceCompositePresenter.Instance.TryPresentWindow(
                 graphics, hook.Composite!, client, out var presentReason))
         {
@@ -352,7 +353,13 @@ internal static class SurfacePresentHost
         }
         else
         {
-            // 真实落笔成功：与「有合成图」分列记账。
+            var windowId = SurfaceAmbient.IdOf(form);
+            var presentMs = (System.Diagnostics.Stopwatch.GetTimestamp() - presentStarted) * 1000d
+                            / System.Diagnostics.Stopwatch.Frequency;
+            SurfaceFrameStageAccount.RecordPresentWindow(windowId, presentMs, 4L * client.Width * client.Height);
+            // 真实落笔成功：T_interval 只在**实际上屏**处推进（合成完成但未贴图不计入），
+            // 与上面的上屏耗时样本同点；落笔计数仍走既有单一账 paintedBlits。
+            SurfaceFrameStageAccount.RecordDelivered(windowId);
             Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPaintedBlit();
         }
     }
@@ -589,11 +596,18 @@ internal static class SurfacePresentHost
 
         // 控件块贴图：剪裁（源裁到复合图、目标裁到客户区）与失败分类只在呈现端口一处。
         // 返回 false（越界/贴图异常）⇒ 调用方回退 legacy 自绘，与本方法修前的失败语义一致。
+        var presentStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!SurfaceCompositePresenter.Instance.TryPresentRegion(
                 graphics, composite, source, control.ClientRectangle, control.ClientSize, out reason))
         {
             return false;
         }
+
+        var presentMs = (System.Diagnostics.Stopwatch.GetTimestamp() - presentStarted) * 1000d
+                        / System.Diagnostics.Stopwatch.Frequency;
+        SurfaceFrameStageAccount.RecordPresentRegion(
+            SurfaceAmbient.IdOf(form), presentMs,
+            4L * control.ClientSize.Width * control.ClientSize.Height);
 
         Interlocked.Increment(ref hook.CardBlitsCount);
         Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPaintedBlit();
@@ -781,8 +795,6 @@ internal static class SurfacePresentHost
         // 成功合成 = 一次申请走到「合成」阶段：账本在这一出口结账（申请/合成/交付三视图同点推进）。
         // 不再另记「重新合成次数」——同一自增点上的第二个计数只是同一事实的第二本账。
         hook.Record(PresentOutcome.Composed);
-        // B0 帧间隔样本：一次新合成交付即一次 T_interval（与上屏账同一点推进）。
-        SurfaceFrameStageAccount.RecordDelivered();
         // 代次关联账：这是**新像素上屏**的唯一出口，闭合该代次；更早未闭合的代次一并记为被取代。
         SurfaceFrameGenerationLedger.NoteDelivered(snapshot.WindowId, snapshot.Generation);
 

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Card.Contract.Plan;
 using Card.Surface.Contract;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
@@ -26,28 +27,6 @@ public enum SurfaceParticipation
 
     /// <summary>平台面：明确不承诺玻璃（滚动条/系统 chrome）。</summary>
     Platform = 3,
-}
-
-/// <summary>像素写出口（L4 契约）：与 <see cref="Card.Contract.Plan.UiWriteOutlet"/> 逐项同义。</summary>
-public enum SurfaceWriteOutlet
-{
-    /// <summary>整窗合成切片（WinForms: BackgroundImage；HTML: CSS 背景）。</summary>
-    CompositeSlice = 0,
-
-    /// <summary>逐控件位图面。</summary>
-    BitmapFace = 1,
-
-    /// <summary>控件属性（WinForms: BackColor）。</summary>
-    ControlBackColor = 2,
-
-    /// <summary>CSS 背景。</summary>
-    CssBackground = 3,
-
-    /// <summary>WebView 控制器面。</summary>
-    WebViewController = 4,
-
-    /// <summary>平台原生面（本栈不落笔）。</summary>
-    Platform = 5,
 }
 
 /// <summary>face 形态（L3）：五种形态共享 MaterialId / Step / Revision。</summary>
@@ -104,31 +83,6 @@ public enum SurfacePaintZone
     Overlay = 5,
 }
 
-/// <summary>载体要兑现的材质图元（能力自述的键）。</summary>
-public enum SurfacePrimitive
-{
-    /// <summary>背板（模糊/折射的输入）。</summary>
-    Backdrop = 0,
-
-    /// <summary>实心填充。</summary>
-    Fill = 1,
-
-    /// <summary>渐变填充。</summary>
-    Gradient = 2,
-
-    /// <summary>纹理填充。</summary>
-    Texture = 3,
-
-    /// <summary>描边。</summary>
-    Stroke = 4,
-
-    /// <summary>内阴影。</summary>
-    InnerShadow = 5,
-
-    /// <summary>高光（specular）。</summary>
-    Specular = 6,
-}
-
 /// <summary>写出口能力：是否接受 alpha（不接受 ⇒ 面必须预合成 A=255）。</summary>
 /// <param name="AcceptsAlpha">该出口能否保留声明 alpha。</param>
 /// <param name="Reason">能力原因码（空 = 无附加说明）。</param>
@@ -144,7 +98,7 @@ public readonly record struct OutletCap(bool AcceptsAlpha, string Reason = "")
 /// <param name="PreservesAlpha">兑现时是否保留声明 alpha。</param>
 /// <param name="Reason">能力原因码。</param>
 public readonly record struct PrimitiveCap(
-    SurfacePrimitive Primitive,
+    LayerPrimitive Primitive,
     UiCapabilityLevel State,
     bool PreservesAlpha,
     string Reason = "");
@@ -168,18 +122,18 @@ public sealed record CarrierCapabilitySpec(
     bool SupportsOwnerDraw,
     bool SupportsGpuComposition,
     bool SupportsDesktopBackdrop,
-    IReadOnlyDictionary<SurfaceWriteOutlet, OutletCap> Outlets,
-    IReadOnlyDictionary<SurfacePrimitive, PrimitiveCap> Primitives,
+    IReadOnlyDictionary<UiWriteOutlet, OutletCap> Outlets,
+    IReadOnlyDictionary<LayerPrimitive, PrimitiveCap> Primitives,
     IReadOnlySet<UiBackdropKind> BackdropKinds)
 {
     /// <summary>取出口能力（未登记 ⇒ 不接受 alpha + <c>outlet-unregistered</c>）。</summary>
     /// <param name="outlet">写出口。</param>
-    public OutletCap OutletOf(SurfaceWriteOutlet outlet)
+    public OutletCap OutletOf(UiWriteOutlet outlet)
         => Outlets.TryGetValue(outlet, out var cap) ? cap : OutletCap.OpaqueOnly("outlet-unregistered");
 
     /// <summary>取图元能力（未登记 ⇒ Unsupported）。</summary>
     /// <param name="primitive">图元。</param>
-    public PrimitiveCap PrimitiveOf(SurfacePrimitive primitive)
+    public PrimitiveCap PrimitiveOf(LayerPrimitive primitive)
         => Primitives.TryGetValue(primitive, out var cap)
             ? cap
             : new PrimitiveCap(primitive, UiCapabilityLevel.Unsupported, false, "primitive-unregistered");
@@ -204,6 +158,9 @@ public readonly record struct WindowSurfaceKey(
     /// <param name="other">另一窗口键。</param>
     public bool SameWindow(in WindowSurfaceKey other)
         => string.Equals(WindowId, other.WindowId, StringComparison.Ordinal);
+
+    /// <summary>键是否可用于取样（窗口标识与像素尺寸都必须成立）。</summary>
+    public bool IsValid => !string.IsNullOrEmpty(WindowId) && WidthPx > 0 && HeightPx > 0;
 }
 
 /// <summary>像素矩形（载体无关；用作切片源/目标）。</summary>
@@ -259,7 +216,7 @@ public readonly record struct SurfaceFace(
 /// <param name="ComponentId">两载体共用部件 id。</param>
 public sealed record SurfacePaintContract(
     SurfaceParticipation Participation,
-    SurfaceWriteOutlet Outlet,
+    UiWriteOutlet Outlet,
     SurfaceWriterKind Writer,
     IReadOnlyList<SurfacePaintZone> Zones,
     SurfaceContentKind Content,

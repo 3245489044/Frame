@@ -4,324 +4,391 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
-using System.Threading;
 using Modules.Observe.Metrics;
 
 namespace Share.SurfacePaint.Hosting;
 
 /// <summary>
-/// 帧阶段样本账（B0 量测基线）：A–G 各阶段耗时按 10 s 窗口聚合出 p50/p95，并累计拷贝/分配字节。
-/// <para>只做观测：所有入口只读环境变量、只写本类窗口，不改任何合成/绘制分支。
-/// 采样设施复用 <see cref="MetricSampleWindow"/>（精确分位，已有设施，不另造统计器）。</para>
-/// <para>并发：合成线程与 UI 线程都会写入，读写一律经 <see cref="Gate"/>；窗口容量固定，满后丢弃多余样本。</para>
+/// 帧阶段样本账（B0 量测基线）：A–G 各阶段耗时按窗口聚合出 p50/p95，并累计拷贝/分配字节。
+/// <para>只做观测：所有入口只读环境变量、只写本窗口账，不改任何合成/绘制分支。</para>
+/// <para><b>按窗口隔离</b>：账本按 <c>windowId</c> 分槽，<see cref="Drain"/> 只取走并清零该窗口的样本与计数，
+/// 多窗口并发时不会把先到 10 s 的窗口的账算到别的窗口头上（此前是进程级静态窗口）。</para>
+/// <para><b>唯一阶段账</b>：样本设施复用 <see cref="StageTimingLedger"/> 的阶段样本域，
+/// 不再自建第二套 <see cref="MetricSampleWindow"/> 分位账；容量与丢弃数由账本统一给出。</para>
+/// <para>并发：合成线程与 UI 线程都会写入，读写一律经窗口自己的锁。</para>
 /// </summary>
 public static class SurfaceFrameStageAccount
 {
     /// <summary>总开关：默认开启；<c>SURFACE_FRAME_STAGE_ACCOUNT=0/false/off</c> 关闭（关闭后各入口为空操作）。</summary>
     public static readonly bool Enabled = ReadSwitch("SURFACE_FRAME_STAGE_ACCOUNT", defaultValue: true);
 
-    /// <summary>逐次合成样本行开关：默认开启；<c>SURFACE_FRAME_SAMPLES=0/false/off</c> 关闭。</summary>
-    public static readonly bool SamplesEnabled = ReadSwitch("SURFACE_FRAME_SAMPLES", defaultValue: true);
+    /// <summary>
+    /// 逐次合成样本开关：默认关闭；<c>SURFACE_FRAME_SAMPLES=1/true/on</c> 打开基线采集。
+    /// <para>逐次样本已并入 <c>surface.frame.compose.segments</c>（同一条 msgId），本开关只决定
+    /// 「每次合成一行」还是「沿用既有的首发/过阈节流」；不再有第二条逐次样本行。</para>
+    /// </summary>
+    public static readonly bool SamplesEnabled = ReadSwitch("SURFACE_FRAME_SAMPLES", defaultValue: false);
 
-    /// <summary>单窗口容量：10 s 内最多约 240 拍；4096 覆盖高活动帧与逐卡样本。</summary>
+    /// <summary>单窗口容量：10 s 内多阶段高活动采样；4096 覆盖逐卡/逐区域样本。</summary>
     private const int Capacity = 4096;
 
-    private static readonly object Gate = new();
-    private static readonly MetricSampleWindow Interval = new(Capacity);
-    private static readonly MetricSampleWindow Compose = new(Capacity);
-    private static readonly MetricSampleWindow Ui = new(Capacity);
-    private static readonly MetricSampleWindow Backdrop = new(Capacity);
-    private static readonly MetricSampleWindow Blur = new(Capacity);
-    private static readonly MetricSampleWindow ComposeWindow = new(Capacity);
-    private static readonly MetricSampleWindow PresentWindow = new(Capacity);
-    private static readonly MetricSampleWindow EmulatedFace = new(Capacity);
-    private static readonly MetricSampleWindow Paint = new(Capacity);
-    private static readonly MetricSampleWindow Submit = new(Capacity);
-    private static readonly MetricSampleWindow Readback = new(Capacity);
-    private static readonly MetricSampleWindow CopyMap = new(Capacity);
-    private static readonly Dictionary<string, int> DegradeReasons = new(StringComparer.Ordinal);
+    // 阶段列名（样本域键；与日志字段一一对应，避免同名不同义）。
+    private const string StageInterval = "interval";
+    private const string StageCompose = "compose";
+    private const string StageUi = "ui";
+    private const string StageBackdrop = "backdrop";
+    private const string StageBlur = "blur";
+    private const string StageComposeWindow = "composeWindow";
+    private const string StagePresentWindow = "presentWindow";
+    private const string StageEmulatedFace = "emulatedFace";
+    private const string StagePaint = "paint";
+    private const string StagePaintExclusive = "paintExclusive";
+    private const string StageSubmit = "submit";
+    private const string StageReadback = "readback";
+    private const string StageCopyMap = "copyMap";
 
-    private static long _lastDeliveredTick;
-    private static long _composeCount;
-    private static long _deliveredCount;
-    private static long _emulatedFaceCount;
-    private static long _blurCalls;
-    private static long _blurPixels;
-    private static long _paintControls;
-    private static long _presentWindows;
-    private static long _presentRegions;
-    private static long _copyBytesBackdrop;
-    private static long _copyBytesCompose;
-    private static long _copyBytesPresent;
-    private static long _copyBytesEmulated;
-    private static long _copyBytesReadback;
-    private static long _allocBytes;
+    private static readonly string[] StageColumns =
+    {
+        StageInterval, StageCompose, StageUi, StageBackdrop, StageBlur, StageComposeWindow,
+        StagePresentWindow, StageEmulatedFace, StagePaint, StagePaintExclusive,
+        StageSubmit, StageReadback, StageCopyMap,
+    };
 
-    /// <summary>记一次「新鲜交付/上屏」并结算与上一次交付的间隔（T_interval，高精度时基）。</summary>
-    public static void RecordDelivered()
+    private static readonly object RegistryGate = new();
+    private static readonly Dictionary<string, WindowAccount> Accounts = new(StringComparer.Ordinal);
+
+    /// <summary>记一次「实际上屏」并结算与上一次上屏的间隔（T_interval，高精度时基）。</summary>
+    /// <param name="windowId">窗口标识（唯一归属键）。</param>
+    public static void RecordDelivered(string windowId)
     {
         if (!Enabled) return;
-        // TickCount64 在 Windows 上粒度约 15.6 ms，量 60 Hz 帧间隔会量化成 1~2 档；改用 Stopwatch 时基。
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+
+        // TickCount64 粒度约 15.6 ms，量 60 Hz 帧间隔会量化成 1~2 档；改用 Stopwatch 时基。
         var now = System.Diagnostics.Stopwatch.GetTimestamp();
-        lock (Gate)
+        lock (account.Gate)
         {
-            if (_lastDeliveredTick != 0 && now >= _lastDeliveredTick)
+            if (account.LastDeliveredTick != 0 && now >= account.LastDeliveredTick)
             {
-                var microseconds = (long)((now - _lastDeliveredTick) * 1_000_000d
-                                          / System.Diagnostics.Stopwatch.Frequency);
-                Interval.Record(microseconds);
+                var microseconds = (now - account.LastDeliveredTick) * 1_000_000d
+                                   / System.Diagnostics.Stopwatch.Frequency;
+                account.Ledger.RecordStage(StageInterval, microseconds / 1000d);
             }
 
-            _lastDeliveredTick = now;
-            _deliveredCount++;
+            account.LastDeliveredTick = now;
+            account.DeliveredCount++;
         }
     }
 
     /// <summary>记一次 Compose 墙钟（T_compose）与本次分配的字节数。</summary>
-    public static void RecordCompose(double wallMs, long allocBytes)
+    public static void RecordCompose(string windowId, double wallMs, long allocBytes)
     {
         if (!Enabled) return;
-        lock (Gate)
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            Compose.Record(ToMicros(wallMs));
-            _composeCount++;
-            _allocBytes += Math.Max(0, allocBytes);
+            account.Ledger.RecordStage(StageCompose, wallMs);
+            account.ComposeCount++;
+            account.AllocBytes += Math.Max(0, allocBytes);
         }
     }
 
     /// <summary>记一次 UI 线程交付/上屏耗时（T_ui）。</summary>
-    public static void RecordUi(double ms)
+    public static void RecordUi(string windowId, double ms)
     {
         if (!Enabled) return;
-        lock (Gate) Ui.Record(ToMicros(ms));
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate) account.Ledger.RecordStage(StageUi, ms);
     }
 
     /// <summary>A：记一次背板驱动（总耗时、拷贝/分配字节）。</summary>
-    public static void RecordBackdrop(double totalMs, long copyBytes, long allocBytes)
+    public static void RecordBackdrop(string windowId, double totalMs, long copyBytes, long allocBytes)
     {
         if (!Enabled) return;
-        lock (Gate)
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            Backdrop.Record(ToMicros(totalMs));
-            _copyBytesBackdrop += Math.Max(0, copyBytes);
-            _allocBytes += Math.Max(0, allocBytes);
+            account.Ledger.RecordStage(StageBackdrop, totalMs);
+            account.CopyBytesBackdrop += Math.Max(0, copyBytes);
+            account.AllocBytes += Math.Max(0, allocBytes);
         }
     }
 
-    /// <summary>B：记一次模糊（CPU 路径 / 模拟面共享同一口径）。</summary>
-    public static void RecordBlur(double ms, int pixels)
+    /// <summary>
+    /// B：记一次模糊。窗口标识可为 null（旧 <see cref="SurfacePaintEngine"/> 路径不带窗口身份）——
+    /// null 时只丢弃样本，不把无窗口样本混进任何窗口的分位。
+    /// </summary>
+    public static void RecordBlur(string? windowId, double ms, int pixels)
     {
-        if (!Enabled) return;
-        lock (Gate)
+        if (!Enabled || string.IsNullOrEmpty(windowId)) return;
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            Blur.Record(ToMicros(ms));
-            _blurCalls++;
-            _blurPixels += Math.Max(0, pixels);
+            account.Ledger.RecordStage(StageBlur, ms);
+            account.BlurCalls++;
+            account.BlurPixels += Math.Max(0, pixels);
         }
     }
 
-    /// <summary>C：记一次整窗合成阶段（页底 + 页场 + 逐卡落笔）。</summary>
-    public static void RecordComposeWindow(double ms, long copyBytes)
+    /// <summary>C：记一次整窗像素合成阶段（页底 + 页场 + 逐卡落笔）。</summary>
+    public static void RecordComposeWindow(string windowId, double ms, long copyBytes)
     {
         if (!Enabled) return;
-        lock (Gate)
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            ComposeWindow.Record(ToMicros(ms));
-            _copyBytesCompose += Math.Max(0, copyBytes);
+            account.Ledger.RecordStage(StageComposeWindow, ms);
+            account.CopyBytesCompose += Math.Max(0, copyBytes);
         }
     }
 
-    /// <summary>D：记一次控件绘制（含快照贴图与模拟面回退）。</summary>
-    public static void RecordPaintControl(double ms)
+    /// <summary>D：记一次控件绘制总耗时（含快照贴图与模拟面回退）。</summary>
+    public static void RecordPaintControl(string windowId, double ms)
     {
         if (!Enabled) return;
-        lock (Gate)
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            Paint.Record(ToMicros(ms));
-            _paintControls++;
+            account.Ledger.RecordStage(StagePaint, ms);
+            account.PaintControls++;
         }
+    }
+
+    /// <summary>D：记一次控件绘制中「不含模拟面」的独占耗时（可加集合用；paint = paintExclusive + emulatedFace）。</summary>
+    public static void RecordPaintExclusive(string windowId, double ms)
+    {
+        if (!Enabled) return;
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate) account.Ledger.RecordStage(StagePaintExclusive, ms);
     }
 
     /// <summary>D/F：记一次模拟面回退（耗时、分配/拷贝字节）。</summary>
-    public static void RecordEmulatedFace(double ms, long allocBytes, long copyBytes)
+    public static void RecordEmulatedFace(string windowId, double ms, long allocBytes, long copyBytes)
     {
         if (!Enabled) return;
-        lock (Gate)
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            EmulatedFace.Record(ToMicros(ms));
-            _emulatedFaceCount++;
-            _allocBytes += Math.Max(0, allocBytes);
-            _copyBytesEmulated += Math.Max(0, copyBytes);
+            account.Ledger.RecordStage(StageEmulatedFace, ms);
+            account.EmulatedFaceCount++;
+            account.AllocBytes += Math.Max(0, allocBytes);
+            account.CopyBytesEmulated += Math.Max(0, copyBytes);
         }
     }
 
     /// <summary>E：记一次整窗上屏（blit 耗时与字节）。</summary>
-    public static void RecordPresentWindow(double ms, long copyBytes)
+    public static void RecordPresentWindow(string windowId, double ms, long copyBytes)
     {
         if (!Enabled) return;
-        lock (Gate)
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            PresentWindow.Record(ToMicros(ms));
-            _presentWindows++;
-            _copyBytesPresent += Math.Max(0, copyBytes);
+            account.Ledger.RecordStage(StagePresentWindow, ms);
+            account.PresentWindows++;
+            account.CopyBytesPresent += Math.Max(0, copyBytes);
         }
     }
 
     /// <summary>E：记一次逐控件区域上屏（blit 耗时与字节）。</summary>
-    public static void RecordPresentRegion(double ms, long copyBytes)
+    public static void RecordPresentRegion(string windowId, double ms, long copyBytes)
     {
         if (!Enabled) return;
-        lock (Gate)
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            _presentRegions++;
-            _copyBytesPresent += Math.Max(0, copyBytes);
+            account.PresentRegions++;
+            account.CopyBytesPresent += Math.Max(0, copyBytes);
         }
     }
 
     /// <summary>F：记一条降级原因（按原因计数，窗口结束后清零）。</summary>
-    public static void RecordDegradation(string? reason, int count = 1)
+    public static void RecordDegradation(string windowId, string? reason, int count = 1)
     {
         if (!Enabled || string.IsNullOrEmpty(reason) || count <= 0) return;
-        lock (Gate)
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            DegradeReasons[reason] = (DegradeReasons.TryGetValue(reason, out var current) ? current : 0) + count;
+            account.DegradeReasons[reason] =
+                (account.DegradeReasons.TryGetValue(reason, out var current) ? current : 0) + count;
         }
     }
 
     /// <summary>G：记一次跨边界提交（引擎端口调用墙钟）。</summary>
-    public static void RecordSubmit(double ms)
+    public static void RecordSubmit(string windowId, double ms)
     {
         if (!Enabled) return;
-        lock (Gate) Submit.Record(ToMicros(ms));
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate) account.Ledger.RecordStage(StageSubmit, ms);
     }
 
     /// <summary>G：记一次回读（响应解析 + 像素可见性判定）。</summary>
-    public static void RecordReadback(double ms)
+    public static void RecordReadback(string windowId, double ms)
     {
         if (!Enabled) return;
-        lock (Gate) Readback.Record(ToMicros(ms));
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate) account.Ledger.RecordStage(StageReadback, ms);
     }
 
     /// <summary>G：记一次像素拷贝/映射。</summary>
-    public static void RecordCopyMap(double ms, long copyBytes)
+    public static void RecordCopyMap(string windowId, double ms, long copyBytes)
     {
         if (!Enabled) return;
-        lock (Gate)
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate)
         {
-            CopyMap.Record(ToMicros(ms));
-            _copyBytesReadback += Math.Max(0, copyBytes);
+            account.Ledger.RecordStage(StageCopyMap, ms);
+            account.CopyBytesReadback += Math.Max(0, copyBytes);
         }
     }
 
     /// <summary>G/E：只累计回读像素字节（批量路径逐卡拷贝不产生独立可配对的耗时样本）。</summary>
-    public static void RecordCopyBytes(long copyBytes)
+    public static void RecordCopyBytes(string windowId, long copyBytes)
     {
         if (!Enabled) return;
-        lock (Gate) _copyBytesReadback += Math.Max(0, copyBytes);
+        var account = GetOrCreate(windowId);
+        if (account is null) return;
+        lock (account.Gate) account.CopyBytesReadback += Math.Max(0, copyBytes);
     }
 
     /// <summary>
-    /// 取出当前窗口的聚合结果并清零窗口（交付账）；无样本时各分位为 null。
-    /// <para>不重置「上一次交付时刻」：跨窗口窗口边界的首个间隔仍需与上一窗口末次交付对齐。</para>
+    /// 取出该窗口当前的聚合结果并清零窗口（阶段样本 + 计数）；无账或无样本时各分位为 null。
+    /// <para>不重置「上一次上屏时刻」：跨窗口边界的首个间隔仍需与上一窗口末次上屏对齐。</para>
     /// </summary>
-    public static SurfaceFrameStageSnapshot Drain()
+    public static SurfaceFrameStageSnapshot Drain(string windowId)
     {
-        lock (Gate)
+        var account = Get(windowId);
+        if (account is null) return SurfaceFrameStageSnapshot.Empty;
+
+        lock (account.Gate)
         {
             var snapshot = new SurfaceFrameStageSnapshot
             {
-                P50IntervalMs = P50(Interval),
-                P95IntervalMs = P95(Interval),
-                P50ComposeMs = P50(Compose),
-                P95ComposeMs = P95(Compose),
-                P50UiMs = P50(Ui),
-                P95UiMs = P95(Ui),
-                P50BackdropMs = P50(Backdrop),
-                P95BackdropMs = P95(Backdrop),
-                P50BlurMs = P50(Blur),
-                P95BlurMs = P95(Blur),
-                P50ComposeWindowMs = P50(ComposeWindow),
-                P95ComposeWindowMs = P95(ComposeWindow),
-                P50PresentWindowMs = P50(PresentWindow),
-                P95PresentWindowMs = P95(PresentWindow),
-                P50EmulatedFaceMs = P50(EmulatedFace),
-                P95EmulatedFaceMs = P95(EmulatedFace),
-                P50PaintMs = P50(Paint),
-                P95PaintMs = P95(Paint),
-                P50SubmitMs = P50(Submit),
-                P95SubmitMs = P95(Submit),
-                P50ReadbackMs = P50(Readback),
-                P95ReadbackMs = P95(Readback),
-                P50CopyMapMs = P50(CopyMap),
-                P95CopyMapMs = P95(CopyMap),
-                CopyBytesBackdrop = _copyBytesBackdrop,
-                CopyBytesCompose = _copyBytesCompose,
-                CopyBytesPresent = _copyBytesPresent,
-                CopyBytesEmulated = _copyBytesEmulated,
-                CopyBytesReadback = _copyBytesReadback,
-                AllocBytes = _allocBytes,
-                ComposeCount = _composeCount,
-                DeliveredCount = _deliveredCount,
-                EmulatedFaceCount = _emulatedFaceCount,
-                BlurCalls = _blurCalls,
-                BlurPixels = _blurPixels,
-                PaintControls = _paintControls,
-                PresentWindows = _presentWindows,
-                PresentRegions = _presentRegions,
-                DegradeReasons = RenderDegradeReasons(),
+                P50IntervalMs = P50(account, StageInterval),
+                P95IntervalMs = P95(account, StageInterval),
+                P50ComposeMs = P50(account, StageCompose),
+                P95ComposeMs = P95(account, StageCompose),
+                P50UiMs = P50(account, StageUi),
+                P95UiMs = P95(account, StageUi),
+                P50BackdropMs = P50(account, StageBackdrop),
+                P95BackdropMs = P95(account, StageBackdrop),
+                P50BlurMs = P50(account, StageBlur),
+                P95BlurMs = P95(account, StageBlur),
+                P50ComposeWindowMs = P50(account, StageComposeWindow),
+                P95ComposeWindowMs = P95(account, StageComposeWindow),
+                P50PresentWindowMs = P50(account, StagePresentWindow),
+                P95PresentWindowMs = P95(account, StagePresentWindow),
+                P50EmulatedFaceMs = P50(account, StageEmulatedFace),
+                P95EmulatedFaceMs = P95(account, StageEmulatedFace),
+                P50PaintMs = P50(account, StagePaint),
+                P95PaintMs = P95(account, StagePaint),
+                P50PaintExclusiveMs = P50(account, StagePaintExclusive),
+                P95PaintExclusiveMs = P95(account, StagePaintExclusive),
+                P50SubmitMs = P50(account, StageSubmit),
+                P95SubmitMs = P95(account, StageSubmit),
+                P50ReadbackMs = P50(account, StageReadback),
+                P95ReadbackMs = P95(account, StageReadback),
+                P50CopyMapMs = P50(account, StageCopyMap),
+                P95CopyMapMs = P95(account, StageCopyMap),
+                CopyBytesBackdrop = account.CopyBytesBackdrop,
+                CopyBytesCompose = account.CopyBytesCompose,
+                CopyBytesPresent = account.CopyBytesPresent,
+                CopyBytesEmulated = account.CopyBytesEmulated,
+                CopyBytesReadback = account.CopyBytesReadback,
+                AllocBytes = account.AllocBytes,
+                ComposeCount = account.ComposeCount,
+                DeliveredCount = account.DeliveredCount,
+                WindowComposeGap = account.ComposeCount - account.DeliveredCount,
+                EmulatedFaceCount = account.EmulatedFaceCount,
+                BlurCalls = account.BlurCalls,
+                BlurPixels = account.BlurPixels,
+                PaintControls = account.PaintControls,
+                PresentWindows = account.PresentWindows,
+                PresentRegions = account.PresentRegions,
+                DroppedSamples = account.DroppedSamples,
+                DegradeReasons = RenderDegradeReasons(account.DegradeReasons),
             };
 
-            Reset();
+            Reset(account);
             return snapshot;
         }
     }
 
-    private static void Reset()
+    /// <summary>窗口销毁：丢弃该窗口的账（生命周期 = 窗口生命周期，不留跨窗残留）。</summary>
+    public static void Forget(string windowId)
     {
-        Interval.Reset();
-        Compose.Reset();
-        Ui.Reset();
-        Backdrop.Reset();
-        Blur.Reset();
-        ComposeWindow.Reset();
-        PresentWindow.Reset();
-        EmulatedFace.Reset();
-        Paint.Reset();
-        Submit.Reset();
-        Readback.Reset();
-        CopyMap.Reset();
-        DegradeReasons.Clear();
-        _composeCount = 0;
-        _deliveredCount = 0;
-        _emulatedFaceCount = 0;
-        _blurCalls = 0;
-        _blurPixels = 0;
-        _paintControls = 0;
-        _presentWindows = 0;
-        _presentRegions = 0;
-        _copyBytesBackdrop = 0;
-        _copyBytesCompose = 0;
-        _copyBytesPresent = 0;
-        _copyBytesEmulated = 0;
-        _copyBytesReadback = 0;
-        _allocBytes = 0;
+        if (string.IsNullOrEmpty(windowId)) return;
+        lock (RegistryGate) Accounts.Remove(windowId);
     }
 
-    private static double? P50(MetricSampleWindow window) => Percentile(window, 0.50);
-
-    private static double? P95(MetricSampleWindow window) => Percentile(window, 0.95);
-
-    private static double? Percentile(MetricSampleWindow window, double percentile)
+    private static WindowAccount? Get(string windowId)
     {
-        if (window.Count == 0) return null;
-        return Math.Round(window.Percentile(percentile) / 1000d, 2);
+        if (string.IsNullOrEmpty(windowId)) return null;
+        lock (RegistryGate) return Accounts.TryGetValue(windowId, out var account) ? account : null;
     }
 
-    private static string RenderDegradeReasons()
+    private static WindowAccount? GetOrCreate(string windowId)
     {
-        if (DegradeReasons.Count == 0) return "-";
+        if (string.IsNullOrEmpty(windowId)) return null;
+        lock (RegistryGate)
+        {
+            if (Accounts.TryGetValue(windowId, out var account)) return account;
+            account = new WindowAccount();
+            Accounts[windowId] = account;
+            return account;
+        }
+    }
+
+    private static void Reset(WindowAccount account)
+    {
+        account.Ledger.ResetStages();
+        account.DegradeReasons.Clear();
+        account.ComposeCount = 0;
+        account.DeliveredCount = 0;
+        account.EmulatedFaceCount = 0;
+        account.BlurCalls = 0;
+        account.BlurPixels = 0;
+        account.PaintControls = 0;
+        account.PresentWindows = 0;
+        account.PresentRegions = 0;
+        account.CopyBytesBackdrop = 0;
+        account.CopyBytesCompose = 0;
+        account.CopyBytesPresent = 0;
+        account.CopyBytesEmulated = 0;
+        account.CopyBytesReadback = 0;
+        account.AllocBytes = 0;
+    }
+
+    private static double? P50(WindowAccount account, string column) => Percentile(account, column, 0.50);
+
+    private static double? P95(WindowAccount account, string column) => Percentile(account, column, 0.95);
+
+    private static double? Percentile(WindowAccount account, string column, double percentile)
+    {
+        if (!account.Ledger.TryReadStage(column, out var sample)) return null;
+        var value = percentile <= 0.50 ? sample.P50Ms : sample.P95Ms;
+        return Math.Round(value, 2);
+    }
+
+    private static string RenderDegradeReasons(Dictionary<string, int> reasons)
+    {
+        if (reasons.Count == 0) return "-";
         var builder = new StringBuilder();
-        foreach (var pair in DegradeReasons)
+        foreach (var pair in reasons)
         {
             if (builder.Length > 0) builder.Append(';');
             builder.Append(pair.Key).Append(':').Append(pair.Value.ToString(CultureInfo.InvariantCulture));
@@ -329,9 +396,6 @@ public static class SurfaceFrameStageAccount
 
         return builder.ToString();
     }
-
-    private static long ToMicros(double milliseconds)
-        => (long)Math.Round(Math.Max(0d, milliseconds) * 1000d);
 
     private static bool ReadSwitch(string name, bool defaultValue)
     {
@@ -341,11 +405,59 @@ public static class SurfaceFrameStageAccount
                  || raw.Equals("false", StringComparison.OrdinalIgnoreCase)
                  || raw.Equals("off", StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>单个窗口的阶段账（锁 + 样本 + 计数）；生命周期 = 窗口生命周期。</summary>
+    private sealed class WindowAccount
+    {
+        internal readonly object Gate = new();
+        internal readonly StageTimingLedger Ledger = CreateLedger();
+        internal readonly Dictionary<string, int> DegradeReasons = new(StringComparer.Ordinal);
+
+        internal long LastDeliveredTick;
+        internal long ComposeCount;
+        internal long DeliveredCount;
+        internal long EmulatedFaceCount;
+        internal long BlurCalls;
+        internal long BlurPixels;
+        internal long PaintControls;
+        internal long PresentWindows;
+        internal long PresentRegions;
+        internal long CopyBytesBackdrop;
+        internal long CopyBytesCompose;
+        internal long CopyBytesPresent;
+        internal long CopyBytesEmulated;
+        internal long CopyBytesReadback;
+        internal long AllocBytes;
+
+        internal long DroppedSamples
+        {
+            get
+            {
+                long sum = 0;
+                foreach (var column in StageColumns)
+                {
+                    if (Ledger.TryReadStage(column, out var sample)) sum += sample.Dropped;
+                }
+
+                return sum;
+            }
+        }
+
+        private static StageTimingLedger CreateLedger()
+        {
+            var ledger = new StageTimingLedger(Capacity);
+            ledger.RegisterStageColumns(StageColumns);
+            return ledger;
+        }
+    }
 }
 
-/// <summary>一次 10 s 窗口的帧阶段聚合（日志载荷唯一形态；null = 本窗口无该阶段样本）。</summary>
+/// <summary>一次窗口聚合的帧阶段读数（日志载荷唯一形态；null = 本窗口无该阶段样本）。</summary>
 public sealed class SurfaceFrameStageSnapshot
 {
+    /// <summary>空快照（无账窗口）。</summary>
+    public static readonly SurfaceFrameStageSnapshot Empty = new() { DegradeReasons = "-" };
+
     public double? P50IntervalMs { get; init; }
     public double? P95IntervalMs { get; init; }
     public double? P50ComposeMs { get; init; }
@@ -364,6 +476,8 @@ public sealed class SurfaceFrameStageSnapshot
     public double? P95EmulatedFaceMs { get; init; }
     public double? P50PaintMs { get; init; }
     public double? P95PaintMs { get; init; }
+    public double? P50PaintExclusiveMs { get; init; }
+    public double? P95PaintExclusiveMs { get; init; }
     public double? P50SubmitMs { get; init; }
     public double? P95SubmitMs { get; init; }
     public double? P50ReadbackMs { get; init; }
@@ -378,11 +492,19 @@ public sealed class SurfaceFrameStageSnapshot
     public long AllocBytes { get; init; }
     public long ComposeCount { get; init; }
     public long DeliveredCount { get; init; }
+
+    /// <summary>本窗口合成次数 − 本窗口实际新上屏次数（窗口口径；与进程口径的 <c>processComposeGap</c> 不同名）。</summary>
+    public long WindowComposeGap { get; init; }
+
     public long EmulatedFaceCount { get; init; }
     public long BlurCalls { get; init; }
     public long BlurPixels { get; init; }
     public long PaintControls { get; init; }
     public long PresentWindows { get; init; }
     public long PresentRegions { get; init; }
+
+    /// <summary>本窗口因容量满被丢弃的样本总数（0 = 分位覆盖了全部样本）。</summary>
+    public long DroppedSamples { get; init; }
+
     public string DegradeReasons { get; init; } = "-";
 }

@@ -11,6 +11,7 @@ using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Carrier;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Materials;
@@ -64,7 +65,7 @@ internal static class SurfaceLeafFace
         if (control.IsDisposed) return false;
         // 写者守卫（INV-1）：只有 ComposerSlice 才贴切片；其余写者不写像素。
         var plan = SurfacePixelPlanRules.Of(control);
-        if (plan.Writer != SurfaceWriterKind.ComposerSlice) return false;
+        if (plan.Writer != SurfaceWriterKind.Composer) return false;
         var form = control.FindForm();
         if (form is null) return false;
 
@@ -330,7 +331,7 @@ internal static class SurfaceLeafFace
     private static void ApplyBackColor(Control control)
     {
         // 同一归属内写底色：写者已裁决为 ComposerSlice（Apply 的守卫），此处只复核，防未来新增调用点绕过。
-        if (SurfacePixelPlanRules.Of(control).Writer != SurfaceWriterKind.ComposerSlice) return;
+        if (SurfacePixelPlanRules.Of(control).Writer != SurfaceWriterKind.Composer) return;
 
         // 写出口决策（唯一读取面）：合成切片拥有像素 ⇒ 本路径不写底色（写不透明色会把透明面涂实）。
         var decision = SkinDecorator.DecisionOf(control);

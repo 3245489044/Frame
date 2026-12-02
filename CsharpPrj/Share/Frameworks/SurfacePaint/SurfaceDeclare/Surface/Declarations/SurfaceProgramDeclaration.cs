@@ -29,7 +29,7 @@ public sealed class SurfaceProgramDeclaration
         Array.Empty<string>(),
         Array.Empty<string>(),
         new Dictionary<string, SurfaceLayerSpec>(StringComparer.Ordinal),
-        new Dictionary<string, SurfaceMaterialSpec>(StringComparer.Ordinal),
+        new Dictionary<string, SurfaceMaterialDeclaration>(StringComparer.Ordinal),
         new Dictionary<string, SurfaceProfileSpec>(StringComparer.Ordinal),
         new Dictionary<string, SurfaceCarrierSpec>(StringComparer.Ordinal),
         new Dictionary<string, SurfaceAssetSpec>(StringComparer.Ordinal),
@@ -47,7 +47,7 @@ public sealed class SurfaceProgramDeclaration
         IReadOnlyList<string> primitives,
         IReadOnlyList<string> states,
         IReadOnlyDictionary<string, SurfaceLayerSpec> layers,
-        IReadOnlyDictionary<string, SurfaceMaterialSpec> materials,
+        IReadOnlyDictionary<string, SurfaceMaterialDeclaration> materials,
         IReadOnlyDictionary<string, SurfaceProfileSpec> profiles,
         IReadOnlyDictionary<string, SurfaceCarrierSpec> carriers,
         IReadOnlyDictionary<string, SurfaceAssetSpec> assets,
@@ -108,7 +108,7 @@ public sealed class SurfaceProgramDeclaration
     public IReadOnlyDictionary<string, SurfaceLayerSpec> Layers { get; }
 
     /// <summary>材质（name → 规格）。</summary>
-    public IReadOnlyDictionary<string, SurfaceMaterialSpec> Materials { get; }
+    public IReadOnlyDictionary<string, SurfaceMaterialDeclaration> Materials { get; }
 
     /// <summary>外观档（name → 规格；extends 未合并）。</summary>
     public IReadOnlyDictionary<string, SurfaceProfileSpec> Profiles { get; }
@@ -266,7 +266,7 @@ public sealed class SurfaceProgramDeclaration
         var primitives = Array.Empty<string>();
         var states = Array.Empty<string>();
         var layers = new Dictionary<string, SurfaceLayerSpec>(StringComparer.Ordinal);
-        var materials = new Dictionary<string, SurfaceMaterialSpec>(StringComparer.Ordinal);
+        var materials = new Dictionary<string, SurfaceMaterialDeclaration>(StringComparer.Ordinal);
         var profiles = new Dictionary<string, SurfaceProfileSpec>(StringComparer.Ordinal);
         var carriers = new Dictionary<string, SurfaceCarrierSpec>(StringComparer.Ordinal);
         var assets = new Dictionary<string, SurfaceAssetSpec>(StringComparer.Ordinal);
@@ -306,7 +306,7 @@ public sealed class SurfaceProgramDeclaration
                 foreach (var entry in materialsElement.EnumerateObject())
                 {
                     if (entry.Value.ValueKind != JsonValueKind.Object) continue;
-                    materials[entry.Name] = new SurfaceMaterialSpec(
+                    materials[entry.Name] = new SurfaceMaterialDeclaration(
                         entry.Name, Str(entry.Value, "fallback"), StrMap(entry.Value, "layers"))
                     {
                         Decor = Str(entry.Value, "decor"),
@@ -450,7 +450,7 @@ public sealed class SurfaceProgramDeclaration
                     : (int.TryParse(entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString() : null, out var parsed) ? parsed : -1);
                 var id = entry.Value.ValueKind == JsonValueKind.Object ? Str(entry.Value, "id") : string.Empty;
                 list.Add(new SurfaceTierSpec(id.Length > 0 ? id : entry.Name, order,
-                    entry.Value.ValueKind == JsonValueKind.Object ? StrMap(entry.Value, "overrides") : SurfaceMaterialSpec.EmptyMap()));
+                    entry.Value.ValueKind == JsonValueKind.Object ? StrMap(entry.Value, "overrides") : SurfaceMaterialDeclaration.EmptyMap()));
             }
         }
 

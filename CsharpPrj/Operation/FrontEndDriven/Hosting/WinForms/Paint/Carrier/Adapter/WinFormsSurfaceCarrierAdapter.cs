@@ -7,13 +7,13 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
+using Card.Contract.Plan;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using Share.SurfacePaint;
 using Share.SurfacePaint.Carrier;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
 using UiBackend;
-using WindowKey = Share.SurfacePaint.Carrier.WindowSurfaceKey;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Adapter;
 
@@ -35,6 +35,9 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
 
     private static readonly ConditionalWeakTable<Control, AppliedImage> Applied = new();
 
+    /// <summary>WinForms 窗口键命名空间前缀（与 <c>SurfaceAmbient.IdOf</c> 的产出同形；仅用于区分本仓键与离屏/测试键）。</summary>
+    private const string WinFormsWindowIdPrefix = "winforms:";
+
     /// <inheritdoc />
     public string CarrierId => "winforms";
 
@@ -42,7 +45,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
     public CarrierCapabilitySpec Capabilities { get; } = BuildCapabilities();
 
     /// <inheritdoc />
-    public WindowKey? WindowOf(object target)
+    public WindowSurfaceKey? WindowOf(object target)
     {
         if (target is not Control control || control.IsDisposed) return null;
         var form = control.FindForm();
@@ -52,7 +55,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         var client = form.ClientSize;
         var quality = SurfacePresentationSettings.FromLegacy().NormalizedQuality;
         var geometry = ((long)client.Width << 32) ^ (uint)client.Height ^ ((long)dpi << 20);
-        return new WindowKey(SurfaceAmbient.IdOf(form), dpi, client.Width, client.Height, quality, geometry);
+        return new WindowSurfaceKey(SurfaceAmbient.IdOf(form), dpi, client.Width, client.Height, quality, geometry);
     }
 
     /// <inheritdoc />
@@ -71,24 +74,25 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
             return false;
         }
 
+        // 无写入的分支必须返回 false：true 在调用方语义里是「已落笔」，据此更新缓存/失效会失真。
         if (contract.Participation is SurfaceParticipation.Inherited or SurfaceParticipation.Platform)
         {
             reason = contract.Participation == SurfaceParticipation.Inherited ? "inherited-no-write" : "platform-no-write";
-            return true;
+            return false;
         }
 
         if (contract.Writer == SurfaceWriterKind.Platform)
         {
-            reason = "platform-writer";
-            return true;
+            reason = "platform-writer-no-write";
+            return false;
         }
 
         return contract.Outlet switch
         {
-            SurfaceWriteOutlet.ControlBackColor => ApplyBackColor(control, face, out reason),
-            SurfaceWriteOutlet.CompositeSlice or SurfaceWriteOutlet.BitmapFace =>
+            UiWriteOutlet.ControlBackColor => ApplyBackColor(control, face, contract, out reason),
+            UiWriteOutlet.CompositeSlice or UiWriteOutlet.BitmapFace =>
                 ApplyImage(control, face, contract, out reason),
-            SurfaceWriteOutlet.CssBackground or SurfaceWriteOutlet.WebViewController =>
+            UiWriteOutlet.CssBackground or UiWriteOutlet.WebViewController =>
                 Fail("outlet-not-winforms", out reason),
             _ => Fail("outlet-unregistered", out reason),
         };
@@ -109,9 +113,19 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         if (scope.HasFlag(SurfaceInvalidationScope.Geometry)) control.Parent?.Invalidate();
     }
 
-    private static bool ApplyBackColor(Control control, in SurfaceFace face, out string reason)
+    private static bool ApplyBackColor(
+        Control control, in SurfaceFace face, in SurfacePaintContract contract, out string reason)
     {
         reason = string.Empty;
+
+        // 属性出口只有不透明 BackColor 一条像素通道，无法兑现圆角；静默画直角会丢掉声明，
+        // 故显式拒绝（fail-closed），由调用方改走可承载圆角的位图出口。
+        if (contract.CornerRadiusDip > 0f)
+        {
+            reason = "backcolor-no-corner-radius";
+            return false;
+        }
+
         int argb;
         if (face.Form == SurfaceFaceForm.Solid)
         {
@@ -120,10 +134,10 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         }
         else if (face.Pixels is not null)
         {
-            using var bitmap = ToBitmap(face);
+            using var bitmap = ToBitmap(face, out var pixelsReason);
             if (bitmap is null)
             {
-                reason = "pixels-unavailable";
+                reason = pixelsReason;
                 return false;
             }
 
@@ -141,11 +155,53 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
             return false;
         }
 
-        var color = Color.FromArgb(unchecked((int)argb));
-        control.BackColor = Color.FromArgb(255, color.R, color.G, color.B);
+        var color = Color.FromArgb(unchecked(argb));
+        WriteOpaqueBackColor(control, argb);
         if (color.A != 255 && reason.IndexOf("opaque", StringComparison.Ordinal) < 0)
             reason += ":precomposite-opaque";
         return true;
+    }
+
+    /// <summary>
+    /// 属性出口的落笔（供属性投影器调用）：像素值由调用方解析，适配器只负责出口纪律与写入。
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="argb">已解析像素色（alpha 会被压成 A=255）。</param>
+    /// <param name="contract">绘制契约（圆角等不可兑现项在此 fail-closed）。</param>
+    /// <param name="reason">结果原因码。</param>
+    internal bool TryApplyBackColor(
+        Control control, int argb, in SurfacePaintContract contract, out string reason)
+    {
+        reason = string.Empty;
+        if (control is null || control.IsDisposed)
+        {
+            reason = "target-disposed";
+            return false;
+        }
+
+        if (contract.Outlet != UiWriteOutlet.ControlBackColor)
+        {
+            reason = "outlet-mismatch";
+            return false;
+        }
+
+        if (contract.CornerRadiusDip > 0f)
+        {
+            reason = "backcolor-no-corner-radius";
+            return false;
+        }
+
+        var color = Color.FromArgb(unchecked(argb));
+        WriteOpaqueBackColor(control, argb);
+        reason = color.A == 255 ? "solid-face" : "precomposite-opaque";
+        return true;
+    }
+
+    /// <summary>BackColor 结构上不接受 alpha：统一在此压成 A=255（唯一写点）。</summary>
+    private static void WriteOpaqueBackColor(Control control, int argb)
+    {
+        var color = Color.FromArgb(unchecked(argb));
+        control.BackColor = Color.FromArgb(255, color.R, color.G, color.B);
     }
 
     private static bool ApplyImage(
@@ -153,23 +209,38 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
     {
         reason = string.Empty;
 
+        // 跨窗/DPI 守卫：face 的窗口作用域与目标窗口不一致时拒绝落笔（fail-closed），
+        // 不再把旧 DPI/旧尺寸的像素贴上去并报告成功。实心面不含几何，不参与该判据。
+        if (face.Form != SurfaceFaceForm.Solid && !MatchesWindow(control, face, out var windowReason))
+        {
+            reason = windowReason;
+            return false;
+        }
+
         Bitmap? bitmap = null;
         var sourceReason = "face-pixels";
         var solid = face.Form == SurfaceFaceForm.Solid;
+        var pixelsProvided = false;
         if (solid)
         {
             var size = control.ClientSize;
             bitmap = new Bitmap(Math.Max(1, size.Width), Math.Max(1, size.Height), PixelFormat.Format32bppPArgb);
             using (var graphics = Graphics.FromImage(bitmap))
             {
-                graphics.Clear(Color.FromArgb(unchecked((int)face.Argb)));
+                graphics.Clear(Color.FromArgb(unchecked(face.Argb)));
             }
 
             sourceReason = "solid-face";
         }
         else if (face.Pixels is not null)
         {
-            bitmap = ToBitmap(face);
+            pixelsProvided = true;
+            bitmap = ToBitmap(face, out var pixelsReason);
+            if (bitmap is null)
+            {
+                reason = pixelsReason;
+                return false;
+            }
         }
         else if (WinFormsSurfaceBackdropSampler.TryCapture(control, out var sampled, out var sampleReason))
         {
@@ -185,9 +256,17 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
 
         try
         {
-            // 原生下层控件不在整窗合成图里：采样/切片都要再叠一层真实的下方控件像素。
-            // 实心面不叠（它必须完整覆盖背后），否则玻璃会被下层控件穿透成「标签贴纸」。
+            // Source 已在 ToBitmap 内裁剪；Destination 是契约给的落笔目标（相对控件客户区）。
+            // 实心面按定义覆盖整个客户区，不读 Destination。
             if (!solid)
+            {
+                bitmap = PlaceAtDestination(bitmap, control.ClientSize, face.Destination);
+            }
+
+            // 只有「外部给的合成切片」才补下方原生控件：采样路径（TryCapture）已按 z 序含下方像素，
+            // 再叠一次会让半透明下层被合成两遍。合成切片内部已含 Composer 写者的像素，
+            // OverlayBelow 会跳过这些写者（只补属性/平台面）。
+            if (pixelsProvided)
             {
                 using var graphics = Graphics.FromImage(bitmap);
                 WinFormsSurfaceBackdropSampler.OverlayBelow(control, graphics);
@@ -199,9 +278,19 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
                 bitmap = ApplyCornerMask(bitmap, contract.CornerRadiusDip, dpi);
             }
 
-            if (face.Window.Dpi > 0 && face.Window.Dpi != dpi)
+            // 圆角外/玻璃透明区的 alpha 不能由控件 BackColor 承接：优先把控件背景设为透明；
+            // 控件不支持时把面预合成到真实下方像素（再失败才退控件底色），避免「灰角」透出控件底色。
+            if (!solid)
             {
-                sourceReason += ":dpi-mismatch(" + face.Window.Dpi + "->" + dpi + ")";
+                if (TryUseTransparentBackdrop(control))
+                {
+                    sourceReason += ":transparent-backdrop";
+                }
+                else
+                {
+                    bitmap = FlattenOntoBackdrop(control, bitmap, out var flattenReason);
+                    sourceReason += ":" + flattenReason;
+                }
             }
 
             control.BackgroundImageLayout = ImageLayout.None;
@@ -222,17 +311,155 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         }
     }
 
-    private static Bitmap? ToBitmap(in SurfaceFace face)
+    /// <summary>face 的窗口作用域是否属于目标窗口（DPI/几何/身份不一致 ⇒ 拒绝）。</summary>
+    private static bool MatchesWindow(Control control, in SurfaceFace face, out string reason)
     {
-        if (face.Pixels is not { } pixels) return null;
+        reason = string.Empty;
+        if (Instance.WindowOf(control) is not { } window) return true;
+
+        // 仅对 WinForms 本仓产出的窗口键（SurfaceAmbient.IdOf 的命名空间前缀）做身份比对：
+        // 离屏/测试宿主自造的键无法与真实窗口对齐，几何/DPI 仍照常校验。
+        if (face.Window.WindowId is { Length: > 0 } faceWindowId
+            && faceWindowId.StartsWith(WinFormsWindowIdPrefix, StringComparison.Ordinal)
+            && !string.Equals(faceWindowId, window.WindowId, StringComparison.Ordinal))
+        {
+            reason = "window-id-mismatch(" + faceWindowId + "->" + window.WindowId + ")";
+            return false;
+        }
+
+        if (face.Window.WidthPx > 0 && face.Window.HeightPx > 0
+            && (face.Window.WidthPx != window.WidthPx || face.Window.HeightPx != window.HeightPx))
+        {
+            reason = "window-geometry-mismatch(" + face.Window.WidthPx + "x" + face.Window.HeightPx
+                     + "->" + window.WidthPx + "x" + window.HeightPx + ")";
+            return false;
+        }
+
+        if (face.Window.Dpi > 0 && face.Window.Dpi != window.Dpi)
+        {
+            reason = "dpi-mismatch(" + face.Window.Dpi + "->" + window.Dpi + ")";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>按契约 Destination 在控件客户区内落位（未给 ⇒ 面即整块目标）。</summary>
+    private static Bitmap PlaceAtDestination(Bitmap source, Size clientSize, in SurfaceRectPx destination)
+    {
+        if (destination.IsEmpty) return source;
+
+        var target = new Rectangle(0, 0, Math.Max(1, clientSize.Width), Math.Max(1, clientSize.Height));
+        var destinationRect = new Rectangle(
+            destination.X, destination.Y, destination.Width, destination.Height);
+        if (destinationRect.Location == Point.Empty && destinationRect.Size == source.Size) return source;
+
+        var canvas = new Bitmap(target.Width, target.Height, PixelFormat.Format32bppPArgb);
+        try
+        {
+            using (var graphics = Graphics.FromImage(canvas))
+            {
+                graphics.Clear(Color.Transparent);
+                graphics.DrawImage(source, destinationRect, new Rectangle(Point.Empty, source.Size), GraphicsUnit.Pixel);
+            }
+
+            source.Dispose();
+            return canvas;
+        }
+        catch
+        {
+            canvas.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>把控件背景设为透明（圆角外的 alpha 直接透出父级/下方像素）。</summary>
+    private static bool TryUseTransparentBackdrop(Control control)
+    {
+        if (!ControlStyleAccess.TrySetStyle(control, ControlStyles.SupportsTransparentBackColor, true))
+            return false;
+
+        try
+        {
+            if (control.BackColor.A != 0) control.BackColor = Color.Transparent;
+            return control.BackColor.A == 0;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>控件不支持透明背景时，把带 alpha 的面预合成到真实下方像素（失败退控件底色）。</summary>
+    private static Bitmap FlattenOntoBackdrop(Control control, Bitmap face, out string reason)
+    {
+        if (WinFormsSurfaceBackdropSampler.TryCapture(control, out var below, out var sampleReason)
+            && below is not null
+            && below.Width == face.Width
+            && below.Height == face.Height)
+        {
+            try
+            {
+                using (var graphics = Graphics.FromImage(below))
+                {
+                    graphics.CompositingMode = CompositingMode.SourceOver;
+                    graphics.DrawImageUnscaled(face, 0, 0);
+                }
+
+                face.Dispose();
+                reason = "flattened-below:" + sampleReason;
+                return below;
+            }
+            catch
+            {
+                below.Dispose();
+            }
+        }
+
+        var canvas = new Bitmap(face.Width, face.Height, PixelFormat.Format32bppPArgb);
+        try
+        {
+            using (var graphics = Graphics.FromImage(canvas))
+            {
+                var background = control.BackColor;
+                graphics.Clear(Color.FromArgb(255, background.R, background.G, background.B));
+                graphics.DrawImageUnscaled(face, 0, 0);
+            }
+
+            face.Dispose();
+            reason = "flattened-backcolor";
+            return canvas;
+        }
+        catch
+        {
+            canvas.Dispose();
+            throw;
+        }
+    }
+
+    private static Bitmap? ToBitmap(in SurfaceFace face, out string reason)
+    {
+        reason = string.Empty;
+        if (face.Pixels is not { } pixels)
+        {
+            reason = "pixels-unavailable";
+            return null;
+        }
+
         var bitmap = SurfaceRasterFrameBitmap.ToBitmap(pixels);
 
         var source = face.Source;
         if (source.IsEmpty) return bitmap;
-        var rect = Rectangle.Intersect(
-            new Rectangle(source.X, source.Y, source.Width, source.Height),
-            new Rectangle(Point.Empty, bitmap.Size));
-        if (rect.Width <= 0 || rect.Height <= 0) return bitmap;
+        var requested = new Rectangle(source.X, source.Y, source.Width, source.Height);
+        var rect = Rectangle.Intersect(requested, new Rectangle(Point.Empty, bitmap.Size));
+        if (rect.Width <= 0 || rect.Height <= 0)
+        {
+            // 源矩形与帧不相交 ⇒ 明确的几何错误，不能悄悄整帧落笔。
+            bitmap.Dispose();
+            reason = "source-out-of-bounds";
+            return null;
+        }
+
         if (rect == new Rectangle(Point.Empty, bitmap.Size)) return bitmap;
 
         try
@@ -308,23 +535,23 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
 
     private static CarrierCapabilitySpec BuildCapabilities()
     {
-        var outlets = new Dictionary<SurfaceWriteOutlet, OutletCap>
+        var outlets = new Dictionary<UiWriteOutlet, OutletCap>
         {
-            [SurfaceWriteOutlet.CompositeSlice] = new(true, "background-image-alpha"),
-            [SurfaceWriteOutlet.BitmapFace] = new(true, "background-image-alpha"),
-            [SurfaceWriteOutlet.ControlBackColor] = OutletCap.OpaqueOnly("winforms-backcolor-no-alpha"),
-            [SurfaceWriteOutlet.Platform] = new(false, "no-write"),
+            [UiWriteOutlet.CompositeSlice] = new(true, "background-image-alpha"),
+            [UiWriteOutlet.BitmapFace] = new(true, "background-image-alpha"),
+            [UiWriteOutlet.ControlBackColor] = OutletCap.OpaqueOnly("winforms-backcolor-no-alpha"),
+            [UiWriteOutlet.Platform] = new(false, "no-write"),
         };
 
-        var primitives = new Dictionary<SurfacePrimitive, PrimitiveCap>
+        var primitives = new Dictionary<LayerPrimitive, PrimitiveCap>
         {
-            [SurfacePrimitive.Backdrop] = new(SurfacePrimitive.Backdrop, UiCapabilityLevel.Emulated, false, "parent-sample-no-desktop"),
-            [SurfacePrimitive.Fill] = new(SurfacePrimitive.Fill, UiCapabilityLevel.Supported, true, "gdi-fill"),
-            [SurfacePrimitive.Gradient] = new(SurfacePrimitive.Gradient, UiCapabilityLevel.Supported, true, "gdi-gradient"),
-            [SurfacePrimitive.Texture] = new(SurfacePrimitive.Texture, UiCapabilityLevel.Supported, true, "gdi-image"),
-            [SurfacePrimitive.Stroke] = new(SurfacePrimitive.Stroke, UiCapabilityLevel.Supported, true, "gdi-stroke"),
-            [SurfacePrimitive.InnerShadow] = new(SurfacePrimitive.InnerShadow, UiCapabilityLevel.Emulated, true, "gdi-approx"),
-            [SurfacePrimitive.Specular] = new(SurfacePrimitive.Specular, UiCapabilityLevel.Emulated, true, "gdi-sheen"),
+            [LayerPrimitive.Backdrop] = new(LayerPrimitive.Backdrop, UiCapabilityLevel.Emulated, false, "parent-sample-no-desktop"),
+            [LayerPrimitive.Fill] = new(LayerPrimitive.Fill, UiCapabilityLevel.Supported, true, "gdi-fill"),
+            [LayerPrimitive.Gradient] = new(LayerPrimitive.Gradient, UiCapabilityLevel.Supported, true, "gdi-gradient"),
+            [LayerPrimitive.Texture] = new(LayerPrimitive.Texture, UiCapabilityLevel.Supported, true, "gdi-image"),
+            [LayerPrimitive.Stroke] = new(LayerPrimitive.Stroke, UiCapabilityLevel.Supported, true, "gdi-stroke"),
+            [LayerPrimitive.InnerShadow] = new(LayerPrimitive.InnerShadow, UiCapabilityLevel.Emulated, true, "gdi-approx"),
+            [LayerPrimitive.Specular] = new(LayerPrimitive.Specular, UiCapabilityLevel.Emulated, true, "gdi-sheen"),
         };
 
         var kinds = new HashSet<UiBackdropKind>

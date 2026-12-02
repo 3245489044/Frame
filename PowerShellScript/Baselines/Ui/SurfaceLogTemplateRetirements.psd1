@@ -160,6 +160,12 @@
             Reason = '无光帧锚点回退原因码并入事实账 anchorFallback（不再逐 viewer 落行）。'
             Evidence = 'SurfaceThemeRuntime.Light.PushOneOnUi 改调 SkinDiagnostics.RecordAnchorUnbound；全仓 *.cs 检索 "surface-anchor-unbound" → 0 命中。'
         }
+        # ── 2026-12-02 量测口径收敛：逐次合成样本并入 compose.segments ──
+        @{
+            MsgId = 'surface.frame.compose.sample'
+            Reason = 'B0 的逐次合成样本与 surface.frame.compose.segments 是同一批数字（同一 composeClock、同一分段变量、同一 gc/alloc 取点），两行并存只会让分位与对账各读一套。收敛为单行：SURFACE_FRAME_SAMPLES=1 时 compose.segments 逐帧必发即为逐次样本；其余情况沿用既有首发/过阈节流。'
+            Evidence = 'SurfaceFrameComposer.Delivery.cs 的 sample 发射块已删除；全仓 *.cs 检索 "surface.frame.compose.sample" → 0 命中（唯一剩余为 Docs 分析文档）。取代者 = SurfaceFrameComposer.Compose 出口的 SurfaceLogEmission.FrameSegmentsKey 分支。'
+        }
     )
 
     RetiredPlaceholders = @(
@@ -289,6 +295,25 @@
             Reason             = 'converged 与 passes 原先取自 LayoutProjectionStats，与 LayoutSystem 的 LayoutVerdict 是两个判据，曾同 scope 先报 remaining=33/passes=0 再报 converged=true（2026-11-30 日志 L27/L29）⇒ 收敛结论只保留 LayoutVerdict 投影（layoutScope/Passes/Remaining/Converged），投影度量改名 projectionPasses/projectionStable，禁同名两义。'
             Evidence           = 'UiKernelEntry.EmitFrameFacts 读 observed.LayoutVerdict；写入口 LayoutSystem.cs 的 LayoutVerdict.Of 后 UiKernelEntry.RecordLayoutVerdict。'
             Decided            = '2026-11-30'
+        },
+        # ── 2026-12-02 量测口径收敛（B0）：删重复采集 / 拆嵌套 / 作用域显名 ──
+        @{
+            MsgId              = 'surface.frame.timing.stage'
+            RemovedPlaceholders = @('pumpCacheHits', 'pumpCards', 'pumpSubmits', 'composeGap')
+            AddedPlaceholders   = @('p50PaintExclusiveMs', 'p95PaintExclusiveMs', 'windowComposeGap', 'droppedSamples')
+            NewTemplate        = '[表面] 帧阶段耗时基线 — window={window}, scenario={scenario}, elapsedMs={elapsedMs}, generation={generation}, p50IntervalMs={p50IntervalMs}, p95IntervalMs={p95IntervalMs}, p50ComposeMs={p50ComposeMs}, p95ComposeMs={p95ComposeMs}, p50UiMs={p50UiMs}, p95UiMs={p95UiMs}, p50BackdropMs={p50BackdropMs}, p95BackdropMs={p95BackdropMs}, p50BlurMs={p50BlurMs}, p95BlurMs={p95BlurMs}, p50ComposeWindowMs={p50ComposeWindowMs}, p95ComposeWindowMs={p95ComposeWindowMs}, p50PresentWindowMs={p50PresentWindowMs}, p95PresentWindowMs={p95PresentWindowMs}, p50EmulatedFaceMs={p50EmulatedFaceMs}, p95EmulatedFaceMs={p95EmulatedFaceMs}, p50PaintMs={p50PaintMs}, p95PaintMs={p95PaintMs}, p50PaintExclusiveMs={p50PaintExclusiveMs}, p95PaintExclusiveMs={p95PaintExclusiveMs}, p50SubmitMs={p50SubmitMs}, p95SubmitMs={p95SubmitMs}, p50ReadbackMs={p50ReadbackMs}, p95ReadbackMs={p95ReadbackMs}, p50CopyMapMs={p50CopyMapMs}, p95CopyMapMs={p95CopyMapMs}, copyBytesBackdrop={copyBytesBackdrop}, copyBytesCompose={copyBytesCompose}, copyBytesPresent={copyBytesPresent}, copyBytesEmulated={copyBytesEmulated}, copyBytesReadback={copyBytesReadback}, allocBytes={allocBytes}, composeCount={composeCount}, deliveredCount={deliveredCount}, windowComposeGap={windowComposeGap}, degradeReasons={degradeReasons}, droppedSamples={droppedSamples}, emulatedFaceCount={emulatedFaceCount}, blurCalls={blurCalls}, blurPixels={blurPixels}, paintControls={paintControls}, presentWindows={presentWindows}, presentRegions={presentRegions}'
+            Reason             = '① pumpCards/pumpCacheHits/pumpSubmits 与 surface.frame.account 的进程级泵计数逐拍重复，同一笔账两处报 ⇒ 从 stage 行删除，只留 account 一处；② 原名 composeGap 在 account 是进程口径（composed−freshDelivered）、在 stage 是窗口口径（本窗口 composeCount−deliveredCount），同名两义 ⇒ stage 改 windowComposeGap、account 改 processComposeGap；③ paint 是父阶段（含模拟面回退），阶段之和不能对账 ⇒ 新增 paintExclusive（= paint − emulatedFace），使 paint = paintExclusive + emulatedFace 可加闭合；④ 容量满丢样本原先不可见 ⇒ 新增 droppedSamples。'
+            Evidence           = 'SurfaceRefreshHost.cs EmitFrameAccountCore 的 stage 载荷；SurfaceFrameStageAccount.RecordPaintExclusive 由 SurfacePaintSession.Paint 的 finally 供值（totalMs − 本次模拟面累计耗时）；Drain(windowId) 只清该窗口。pumpCards/pumpCacheHits/pumpSubmits 的供值方 SurfaceEngineFramePump.CardBeats/CacheHits/RenderRequests 仍由 surface.frame.account 读取。'
+            Decided            = '2026-12-02'
+        },
+        @{
+            MsgId              = 'surface.frame.account'
+            RemovedPlaceholders = @('composeGap', 'composeGapReused')
+            AddedPlaceholders   = @('processComposeGap', 'processComposeGapReused')
+            NewTemplate        = '[表面] 帧账周期 — window={window}, counterScope={counterScope}, elapsedMs={elapsedMs}, advance={advance}, hold={hold}, halt={halt}, composeEntries={composeEntries}, composed={composed}, composeSkips={composeSkips}, composeAborted={composeAborted}, pumpBeats={pumpBeats}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpBoundaries={pumpBoundaries}, pumpSubmits={pumpSubmits}, frameDelivered={frameDelivered}, freshDelivered={freshDelivered}, presentEntries={presentEntries}, paintedBlits={paintedBlits}, presentRequests={presentRequests}, processComposeGap={processComposeGap}, processComposeGapReused={processComposeGapReused}, composeOpen={composeOpen}, composeOpenOldest={composeOpenOldest}, composeOpenNewest={composeOpenNewest}, composeGeneration={composeGeneration}, presentGeneration={presentGeneration}, composedGenerations={composedGenerations}, supersededGenerations={supersededGenerations}, fingerprintSame={fingerprintSame}, deliverySuperseded={deliverySuperseded}, glassOn={glassOn}, glassOff={glassOff}, glassOffReasons={glassOffReasons}, glassSlots={glassSlots}'
+            Reason             = 'composeGap 在 account 行是进程级静态量的差（composed − freshDelivered），在 timing.stage 行是窗口级计数的差，同名不同口径会被读成同一指标 ⇒ 本行显名 processComposeGap/processComposeGapReused，与 stage 的 windowComposeGap 区分。仅改名，事实与取数不变。'
+            Evidence           = 'SurfaceRefreshHost.cs EmitFrameAccountCore 载荷：processComposeGap = composed − SurfaceFrameHealth.FreshDeliveredFrames（均为进程静态累计）；processComposeGapReused = frameDelivered − FreshDeliveredFrames。'
+            Decided            = '2026-12-02'
         }
     )
 }

@@ -58,7 +58,7 @@ public sealed class SurfaceProgram
     public IReadOnlyDictionary<string, SurfaceLayerSpec> Layers => Declaration.Layers;
 
     /// <summary>材质（name → 规格）。</summary>
-    public IReadOnlyDictionary<string, SurfaceMaterialSpec> Materials => Declaration.Materials;
+    public IReadOnlyDictionary<string, SurfaceMaterialDeclaration> Materials => Declaration.Materials;
 
     /// <summary>外观档（name → 规格）。</summary>
     public IReadOnlyDictionary<string, SurfaceProfileSpec> Profiles => Declaration.Profiles;

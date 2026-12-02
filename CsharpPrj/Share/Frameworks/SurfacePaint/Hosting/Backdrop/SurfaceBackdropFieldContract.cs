@@ -1,32 +1,13 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using Card.Surface.Contract;
 using Card.Surface.Contract.Scene;
+using Share.SurfacePaint.Carrier;
 using UiBackend;
 
 namespace Share.SurfacePaint.Hosting.Backdrop;
-
-/// <summary>
-/// 窗口作用域键（背板场/模糊/face 缓存的命名空间）：同一时刻一个窗口一份场，控件只按矩形取样。
-/// </summary>
-/// <param name="WindowId">窗口标识（多窗口命名空间的唯一键）。</param>
-/// <param name="Dpi">窗口当前 DPI。</param>
-/// <param name="WidthPx">客户区像素宽。</param>
-/// <param name="HeightPx">客户区像素高。</param>
-/// <param name="Quality">声明质量档（进缓存键，不参与像素推导）。</param>
-/// <param name="GeometryRevision">几何修订（尺寸/DPI 变化时递增；face 据此失效）。</param>
-public readonly record struct WindowSurfaceKey(
-    string WindowId,
-    int Dpi,
-    int WidthPx,
-    int HeightPx,
-    string Quality,
-    long GeometryRevision)
-{
-    /// <summary>键是否可用于取样（窗口标识与像素尺寸都必须成立）。</summary>
-    public bool IsValid => !string.IsNullOrEmpty(WindowId) && WidthPx > 0 && HeightPx > 0;
-}
 
 /// <summary>
 /// 背板需求（**声明面**）：允许哪些来源、可接受的最大陈旧时间。
@@ -125,20 +106,35 @@ public static class SurfaceBackdropFieldRules
     };
 
     /// <summary>
-    /// 选择来源：声明来源优先；否则按「父合成 → 整窗合成 → 页场 → 引擎纹理 → 桌面」回退。
+    /// 选择来源（**唯一裁决点**）：声明来源优先；否则在需求允许**且 producer 可产**的来源里按
+    /// 「父合成 → 整窗合成 → 页场 → 引擎纹理 → 桌面」回退。
     /// </summary>
     /// <param name="declared">声明来源。</param>
     /// <param name="demand">需求声明。</param>
     /// <param name="chosen">实际来源（无可用来源时为 <see cref="SurfaceBackdropKind.None"/>）。</param>
     /// <param name="reason">无可用来源时的原因码。</param>
+    /// <param name="producible">
+    /// producer 实际能产出的来源集合（null = 不额外限制）。
+    /// <para>用于消除「规则层允许、适配层再拒绝」的第二份策略：调用点只传一次能力集，
+    /// 回退序不会选中本 producer 无法伪造的来源。</para>
+    /// </param>
     public static bool TryChoose(
         SurfaceBackdropKind declared,
         in SurfaceBackdropDemand demand,
         out SurfaceBackdropKind chosen,
-        out string reason)
+        out string reason,
+        IReadOnlySet<SurfaceBackdropKind>? producible = null)
     {
         reason = string.Empty;
-        if (Allows(demand, declared))
+        // 声明 None = 明确不要背板：不得回退成任何来源（否则「不需要」会被静默改写为「父面板像素」）。
+        if (declared == SurfaceBackdropKind.None)
+        {
+            chosen = SurfaceBackdropKind.None;
+            reason = "backdrop-source-none";
+            return false;
+        }
+
+        if (Available(demand, declared, producible))
         {
             chosen = declared;
             return true;
@@ -155,7 +151,7 @@ public static class SurfaceBackdropFieldRules
 
         for (var i = 0; i < fallback.Length; i++)
         {
-            if (Allows(demand, fallback[i]))
+            if (Available(demand, fallback[i], producible))
             {
                 chosen = fallback[i];
                 return true;
@@ -166,6 +162,10 @@ public static class SurfaceBackdropFieldRules
         reason = "backdrop-source-not-allowed";
         return false;
     }
+
+    private static bool Available(
+        in SurfaceBackdropDemand demand, SurfaceBackdropKind kind, IReadOnlySet<SurfaceBackdropKind>? producible)
+        => Allows(demand, kind) && (producible is null || producible.Contains(kind));
 
     /// <summary>来源 → 稳定词（Detail/日志/断言共用，不含执行者叙述）。</summary>
     /// <param name="kind">来源种类。</param>

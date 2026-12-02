@@ -358,7 +358,10 @@ public static class SurfacePaintEngine
                         using var blurred = SurfaceRaster.Blur(
                             backdrop, SurfaceFaceGeometry.BlurRadiusPx(blurSigma, UiScale.FromDpi(graphics.DpiX).Scale));
                         SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
+                        // 阶段账需要窗口身份；本兼容绘制入口没有窗口键（生产路径已不走这里），
+                        // 传 null 即「不计入任何窗口分位」——不再用无窗口样本污染窗口 p50/p95。
                         SurfaceFrameStageAccount.RecordBlur(
+                            null,
                             (System.Diagnostics.Stopwatch.GetTimestamp() - blurStageBegin) * 1000d
                             / System.Diagnostics.Stopwatch.Frequency,
                             backdrop.Width * backdrop.Height);

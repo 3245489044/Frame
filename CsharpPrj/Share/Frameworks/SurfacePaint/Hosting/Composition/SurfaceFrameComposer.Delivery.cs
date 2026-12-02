@@ -904,10 +904,11 @@ public sealed partial class SurfaceFrameComposer
         // B0 帧阶段账：Compose 墙钟/分配与降级原因分布（只记账，不参与任何合成分支）。
         var allocBytes = GC.GetAllocatedBytesForCurrentThread() - allocAtStart;
         var allocKB = allocBytes / 1024;
-        SurfaceFrameStageAccount.RecordCompose(composeClock.Elapsed.TotalMilliseconds, allocBytes);
+        SurfaceFrameStageAccount.RecordCompose(
+            input.WindowId, composeClock.Elapsed.TotalMilliseconds, allocBytes);
         foreach (var reason in frameDegradations.CountByKind)
         {
-            SurfaceFrameStageAccount.RecordDegradation(reason.Key.ToString(), reason.Value);
+            SurfaceFrameStageAccount.RecordDegradation(input.WindowId, reason.Key.ToString(), reason.Value);
         }
         // 批量通道本帧是否启用（pendingBatch 只在「无分层 + 引擎后端 + 多卡 + 开关开」时非空）。
         // 「未启用」与「已启用但 0 卡」是两件事：前者显示 n/a，后者才显示实数。
@@ -915,37 +916,12 @@ public sealed partial class SurfaceFrameComposer
         // 「未启用」输出 n/a（字符串），「已启用」保留数值类型与格式：两者在模板里同一占位符。
         object cardsBatchedField = batchEngaged ? cardsBatched : "n/a";
         object batchMsField = batchEngaged ? Math.Round(batchMs, 2) : "n/a";
-        // B0 逐次合成样本：每次合成一行（可用 SURFACE_FRAME_SAMPLES=0 关闭），供基线脚本回算分位与对账。
-        if (SurfaceFrameStageAccount.SamplesEnabled)
-        {
-            _log.Write("surface.frame.compose.sample", new
-            {
-                window = input.WindowId,
-                frame = generation,
-                backend = backend.Kind.ToString().ToLowerInvariant(),
-                cards = faces.Count,
-                cardsRendered,
-                composeMs = Math.Round(composeClock.Elapsed.TotalMilliseconds, 2),
-                segmentsSumMs = Math.Round(segmentsMs, 2),
-                pageMs = Math.Round(pageFieldMs, 2),
-                cardsPrimaryMs = Math.Round(cardsPrimaryMs, 2),
-                cardsCpuMs = Math.Round(cardsCpuMs, 2),
-                buildFaceMs = Math.Round(buildFaceMs, 2),
-                fingerprintMs = Math.Round(fingerprintMs, 2),
-                prepMs = Math.Round(prepMs, 2),
-                cardLoopMs = Math.Round(cardLoopMs, 2),
-                cardsBatched = cardsBatchedField,
-                batchMs = batchMsField,
-                tailMs = Math.Round(tailMs, 2),
-                residualMs = Math.Round(residualMs, 2),
-                allocKB,
-                gc0 = GC.CollectionCount(0) - gc0AtStart,
-                gc2 = GC.CollectionCount(2) - gc2AtStart,
-            });
-        }
+        // 逐次合成样本与 surface.frame.compose.segments 是同一批数字（同一 composeClock、同一分段变量），
+        // 不再各发一行：基线采集时（SURFACE_FRAME_SAMPLES=1）让 segments 逐帧必发，否则沿用既有首发/过阈节流。
         // 类别=首发或过阈必发：慢帧阈值、首发条数、兜底窗口均在 SurfaceLogEmission.ThresholdBudgets 声明，
         // 调用点只给实测值（不再写 `generation<=3 || segmentsMs>=SlowFrameMs` 这种入参布尔）。
-        if (SurfaceLogEmission.ShouldEmitBurstOrThreshold(
+        if (SurfaceFrameStageAccount.SamplesEnabled ||
+            SurfaceLogEmission.ShouldEmitBurstOrThreshold(
                 SurfaceLogEmission.FrameSegmentsKey,
                 input.WindowId,
                 segmentsMs))

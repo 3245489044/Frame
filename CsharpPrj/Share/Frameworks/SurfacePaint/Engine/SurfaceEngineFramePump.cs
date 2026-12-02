@@ -379,6 +379,8 @@ public static class SurfaceEngineFramePump
         {
             // 本帧玻璃 σ（已过选层/预算钳制）的唯一来源 = 本帧的玻璃绘制项。
             GlassBlurSigmaDip = GlassSigmaOf(items),
+            // 量测旁带：缓存域即窗口 id（不进 token/协议，只给阶段账做窗口归属）。
+            WindowId = domain,
         };
 
         var token = EngineSurfaceBridge.FrameTokenOf(request, items);

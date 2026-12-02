@@ -295,9 +295,10 @@ internal sealed class SurfaceRefreshHost
             presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
             // 合成 → 上屏差额的可对账分解：同指纹（渲染器折叠 / 交付判重）与被代际门拒绝。
             // 口径：差额只允许用**不含复用**的 freshDelivered 做减数；复用是「有图可上屏」的另一格，
-            // 混进减数会让 composeGap 随复用拍数抖动（原本已交付的帧被算成新差）。
-            composeGap = composed - Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
-            composeGapReused = frameDelivered
+            // 混进减数会让差额随复用拍数抖动（原本已交付的帧被算成新差）。
+            // 名字带 process 作用域：这是**进程级累计**（composed 与 freshDelivered 均为进程静态量）。
+            processComposeGap = composed - Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
+            processComposeGapReused = frameDelivered
                                - Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
             // 代次关联账：回答「第 N 拍去了哪」——未闭合集合 + 最近合成/上屏代次 + 取代计数。
             composeOpen = generations.OpenCount,
@@ -318,7 +319,8 @@ internal sealed class SurfaceRefreshHost
         });
 
         // B0 帧阶段账：A–G 各阶段 p50/p95 + 拷贝/分配字节 + 计数器，与 surface.frame.account 同窗口同频。
-        var stage = SurfaceFrameStageAccount.Drain();
+        // 按窗口取走并清零（windowId 维度），不再共享进程级静态窗口。
+        var stage = SurfaceFrameStageAccount.Drain(_windowId);
         if (stage.ComposeCount > 0 || stage.DeliveredCount > 0 || stage.P50IntervalMs is not null)
         {
             FrontEndDrivenLog.Log("surface.frame.timing.stage", new
@@ -345,6 +347,9 @@ internal sealed class SurfaceRefreshHost
                 p95EmulatedFaceMs = stage.P95EmulatedFaceMs,
                 p50PaintMs = stage.P50PaintMs,
                 p95PaintMs = stage.P95PaintMs,
+                // 可加集合用：paint = paintExclusive + emulatedFace（paint 是父阶段，残留为模拟面）。
+                p50PaintExclusiveMs = stage.P50PaintExclusiveMs,
+                p95PaintExclusiveMs = stage.P95PaintExclusiveMs,
                 p50SubmitMs = stage.P50SubmitMs,
                 p95SubmitMs = stage.P95SubmitMs,
                 p50ReadbackMs = stage.P50ReadbackMs,
@@ -359,11 +364,10 @@ internal sealed class SurfaceRefreshHost
                 allocBytes = stage.AllocBytes,
                 composeCount = stage.ComposeCount,
                 deliveredCount = stage.DeliveredCount,
-                composeGap = stage.ComposeCount - stage.DeliveredCount,
-                pumpCards = SurfaceEngineFramePump.CardBeats,
-                pumpCacheHits = SurfaceEngineFramePump.CacheHits,
-                pumpSubmits = SurfaceEngineFramePump.RenderRequests,
+                // 窗口口径差额（本窗口 Compose − 本窗口实际上屏）；进程口径见 surface.frame.account 的 processComposeGap。
+                windowComposeGap = stage.WindowComposeGap,
                 degradeReasons = stage.DegradeReasons,
+                droppedSamples = stage.DroppedSamples,
                 emulatedFaceCount = stage.EmulatedFaceCount,
                 blurCalls = stage.BlurCalls,
                 blurPixels = stage.BlurPixels,
@@ -2733,6 +2737,8 @@ internal sealed class SurfaceRefreshHost
         ComposeLane?.ForgetKey(_windowId);
         // 相位中止登记按窗口键分槽，生命周期 = 窗口生命周期：窗口结束即丢弃该键，不留跨窗残留。
         SurfaceFramePhaseAccount.Forget(_slotKey);
+        // 阶段样本账同样按窗口生命周期回收（Drain 只在发射点发生，窗口中途销毁时须显式丢弃）。
+        SurfaceFrameStageAccount.Forget(_windowId);
 
         _service = null;
     }
@@ -3217,7 +3223,7 @@ internal sealed class SurfaceRefreshHost
         finally
         {
             if (timing) _lastDeliverMs = SurfaceFrameTiming.ElapsedMs(deliverStarted);
-            if (timing) SurfaceFrameStageAccount.RecordUi(_lastDeliverMs.Value);
+            if (timing) SurfaceFrameStageAccount.RecordUi(_windowId, _lastDeliverMs.Value);
         }
     }
 

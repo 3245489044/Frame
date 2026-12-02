@@ -440,7 +440,7 @@ public static class MaterialResolver
            && string.Equals(value.Substring(7, 2), "00", StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<string> ReferencedLayers(
-        SurfaceMaterialSpec material,
+        SurfaceMaterialDeclaration material,
         IReadOnlyDictionary<string, string>? fallbackRefs)
     {
         foreach (var layerRef in material.Layers.Values) yield return layerRef;

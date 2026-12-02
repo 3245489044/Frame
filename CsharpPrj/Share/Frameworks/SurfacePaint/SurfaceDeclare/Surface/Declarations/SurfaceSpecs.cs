@@ -79,7 +79,7 @@ public sealed record SurfaceLayerSpec(
 /// <param name="Name">材质名。</param>
 /// <param name="Fallback">回退材质（空 = 无）。</param>
 /// <param name="Layers">层角色 → 层名。</param>
-public sealed record SurfaceMaterialSpec(
+public sealed record SurfaceMaterialDeclaration(
     string Name, string Fallback, IReadOnlyDictionary<string, string> Layers)
 {
     /// <summary>装饰能力声明原文（<c>decor</c> 列；空串须配合 <see cref="DecorDeclared"/> 读）。解析成能力位在 <see cref="SurfaceResolver"/>。</summary>
@@ -145,7 +145,7 @@ public sealed record SurfaceTierSpec(
     /// <summary>无覆盖的空档。</summary>
     /// <param name="id">档位 id。</param>
     /// <param name="order">档位序。</param>
-    public static SurfaceTierSpec Of(string id, int order) => new(id, order, SurfaceMaterialSpec.EmptyMap());
+    public static SurfaceTierSpec Of(string id, int order) => new(id, order, SurfaceMaterialDeclaration.EmptyMap());
 }
 
 /// <summary>宿主事实 → 档位上限的声明行（替代代码里的档位枚举映射）。</summary>
@@ -198,7 +198,7 @@ public sealed record SurfaceCarrierSpec(
 
     /// <summary>兑现方式（算子 → 实际兑现算子 / none；缺省 = 未声明，不猜 supported）。</summary>
     public IReadOnlyDictionary<string, string> Fulfillment { get; init; }
-        = SurfaceMaterialSpec.EmptyMap();
+        = SurfaceMaterialDeclaration.EmptyMap();
 }
 
 /// <summary>资源声明（载体无关相对路径；九宫格/填充语义由载体投影器解释）。</summary>

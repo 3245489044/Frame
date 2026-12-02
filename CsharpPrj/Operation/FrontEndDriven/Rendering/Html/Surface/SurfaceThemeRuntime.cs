@@ -15,6 +15,7 @@ using Share.Conversation.Rendering.Surface.Contract;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint.Appearance;
 using Share.SurfacePaint.Compat;
+using SurfaceMaterial.Framework;
 using SurfacePaint.Contracts;
 using UiBackend;
 using UiBackend.Html;
@@ -32,6 +33,15 @@ public static partial class SurfaceThemeRuntime
 {
     private static ISurfaceThemeHost? _host;
     private static ISurfaceThemeObserver? _observer;
+
+    /// <summary>
+    /// 部件键唯一来源接线：DOM 的 <c>data-surface-part</c> 与 CSS 部件规则都读
+    /// <see cref="SurfaceContractCatalog.Current"/>（延迟委托，目录之后发布也能读到）。
+    /// </summary>
+    static SurfaceThemeRuntime()
+    {
+        HtmlSurfacePartResolver.Configure(type => SurfaceContractCatalog.Current.Binding(type)?.ComponentId);
+    }
 
     /// <summary>已绑定键（声明指纹 + 档 + 光样签名）；同键第二次绑定被抑制。</summary>
     private static readonly ConcurrentDictionary<string, byte> BoundKeys = new(StringComparer.Ordinal);
@@ -493,7 +503,24 @@ public static partial class SurfaceThemeRuntime
                 // 光必须随投影一起交给 HTML 侧：--sl-* 与页场令牌都来自同一份聚拢产物。
                 // 玻璃选层结论一并传入：σ 在计划工厂内经唯一入口（SurfaceBlurSigma.ResolveDip）解析，
                 // CSS 执行器只读计划参数 —— 避免同一材质两载体各自回读规格形成第二真值。
-                var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), glassSpec);
+                // 页底决策（唯一生产点 = Card.UiPresentationPolicy）：先在运行时裁决一次，
+                // 再把同一布尔交给投影器；禁投影器另读窗口级上限，避免同一帧页场姿态与页底色两套判据。
+                // 视图键先过 Card 判据（显式映射 → 唯一视图推导）；解析成功才走逐视图决策。
+                // 解析不了（单页多视图）走声明聚合（合取），禁以控件名冒充视图键，也禁回落成整窗透明。
+                var pageView = UiViewKeyPolicy.Resolve(Host.PrimaryViewerName, plan.Views.Keys.ToList());
+                var pageDecision = pageView.Resolved
+                    ? plan.PageDecisionFor(pageView.ViewKey)
+                    : plan.PageDecisionForPage();
+                // 原因码出口（唯一写点）：降级/未命中必须可观测，禁只留字段（E-09/R-01）。
+                RecordPageDecision(pageDecision, pageView.Resolved ? pageView.ViewKey : null);
+                // 未命中计数只记「真漂移」：解析出键但计划无该视图。多视图 + 未解析 = 聚合路径（非退化）。
+                if (pageView.Resolved && !plan.HasPageDecision(pageView.ViewKey))
+                {
+                    Interlocked.Increment(ref _pageDecisionMissCount);
+                }
+
+                var bodyTransparent = pageDecision.HtmlBody == UiHtmlBodyKind.Transparent;
+                var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), glassSpec, bodyTransparent);
                 // 产物侧计数：数已产出 CSS 里的字面量（不读 SupportsBlur / 任何 lift 结论），
                 // 用于区分「协商说可模糊」与「像素上真有 backdrop 规则」。
                 // 规则条数 ≠ 材质数：同一材质会同时出类规则与语义槽规则，覆盖率请看 BackdropMaterials。
@@ -571,63 +598,44 @@ public static partial class SurfaceThemeRuntime
                         RequestedProfile: plan.ProfileId));
                 }
 
-                // 页底色单源（方向 = HTML 读窗口侧）：窗口 BackColor、页面 body 与 --bg 共用同一个值。
+                // 页底单源（方向 = HTML 读窗口侧）：页色端口 → 唯一 --bg 写点 → body 姿态。
+                // 页场已开启时背板（background-image + var(--bg) 底色）由投影器写，运行时不再搬回 body；
+                // 关闭时 body 背景色也取同一个端口值，保证「页场渐变 / --bg / body 底色」三处同源。
                 //
                 // 旧实现对玻璃档「不写页底色」并假设 --bg 无写者；实际 ProjectTokens 每次都会写 --bg
                 // （声明别名 surface_plain = #ffffff），玻璃档因此落到白色——比非玻璃档更不透明。
-                // 规则（封闭两分支，判据来自计划产物，不在此自判玻璃/页色）：
-                //   HtmlBody=Transparent ⇒ --bg 与 body 显式 transparent（禁回落不透明）；
-                //   HtmlBody=Opaque      ⇒ page_fill（未声明 ⇒ 不写，禁伪造）。
-                // 页底决策（唯一生产点 = Card.UiPresentationPolicy，输入含 载体/视图/出口/合成能力）：
-                // body 姿态只读决策对象，禁再由单一 glassFrame 布尔直出。
-                // 页底决策读点：视图键先过 Card 判据（显式映射 → 唯一视图推导）；解析成功才走逐视图决策。
-                // 解析不了（单页多视图）走声明聚合（合取），禁以控件名冒充视图键，也禁回落成整窗透明。
-                var pageView = UiViewKeyPolicy.Resolve(Host.PrimaryViewerName, plan.Views.Keys.ToList());
-                // 单页承载全部声明视图 ⇒ 未命中显式视图键时按声明聚合成整页决策（禁以控件名冒充视图键）。
-                var pageDecision = pageView.Resolved
-                    ? plan.PageDecisionFor(pageView.ViewKey)
-                    : plan.PageDecisionForPage();
-                // 原因码出口（唯一写点）：降级/未命中必须可观测，禁只留字段（E-09/R-01）。
-                RecordPageDecision(pageDecision, pageView.Resolved ? pageView.ViewKey : null);
-                // 未命中计数只记「真漂移」：解析出键但计划无该视图。多视图 + 未解析 = 聚合路径（非退化）。
-                if (pageView.Resolved && !plan.HasPageDecision(pageView.ViewKey))
-                {
-                    Interlocked.Increment(ref _pageDecisionMissCount);
-                }
+                // 页底决策已在投影前裁决（同一份 pageDecision 交给投影器与运行时）。
                 // 页底色单源 = 进程端口（唯一写者 = 外观装配器）；未发布 ⇒ 不写（不伪造、不回落第二来源）。
                 publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
                 var pageBackground = publishedPageColor is { } color
                     ? SurfaceColor.ToCssHexCompact(unchecked((int)color))
                     : string.Empty;
-                if (surfaceSheet.PageFieldApplied)
+                surfaceCss.Append('\n');
+                if (pageBackground.Length > 0)
                 {
-                    // 页场已由投影器写到背板层（body/html）。此处再写 body 背景会把页场从背板挪回面板，
-                    // 重新造成「模糊被自身背景覆盖」；只发布 --bg 供内容令牌读取。
-                    surfaceCss.Append('\n');
-                    if (pageBackground.Length > 0)
-                    {
-                        surfaceCss.Append(":root{--bg:").Append(pageBackground).Append('}').Append('\n');
-                    }
+                    surfaceCss.Append(":root{--bg:").Append(pageBackground).Append('}');
                 }
-                else if (pageDecision.HtmlBody == UiHtmlBodyKind.Transparent)
+                else if (bodyTransparent)
                 {
-                    // --bg 只允许来自页色端口（未发布 ⇒ 不写，禁字面量 transparent 冒充令牌）。
-                    surfaceCss.Append('\n');
-                    if (pageBackground.Length > 0)
-                    {
-                        surfaceCss.Append(":root{--bg:").Append(pageBackground).Append('}').Append('\n');
-                    }
+                    // 页色端口未发布且整页透明：显式透明，禁回落成不透明。
+                    surfaceCss.Append(":root{--bg:transparent}");
+                }
 
-                    surfaceCss.Append("body{background-image:none;background-color:transparent}");
-                }
-                else if (pageBackground.Length > 0)
+                // body 姿态只在页场未接管背板时写；页场开启时背板归投影器，避免把页场从背板挪回面板
+                // （模糊被自身背景覆盖）。整页透明时 body 必须显式透明。
+                if (!surfaceSheet.PageFieldApplied)
                 {
-                    surfaceCss.Append('\n')
-                        .Append(":root{--bg:").Append(pageBackground).Append('}')
-                        .Append('\n')
-                        .Append("body{background-image:none;background-color:")
-                        .Append(pageBackground)
-                        .Append('}');
+                    surfaceCss.Append('\n');
+                    if (bodyTransparent)
+                    {
+                        surfaceCss.Append("body{background-image:none;background-color:transparent}");
+                    }
+                    else if (pageBackground.Length > 0)
+                    {
+                        surfaceCss.Append("body{background-image:none;background-color:")
+                            .Append(pageBackground)
+                            .Append('}');
+                    }
                 }
             }
 

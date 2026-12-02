@@ -16,7 +16,10 @@ public interface ISurfaceFaceProducer
 }
 
 /// <summary>
-/// 窗口级合成器（一个窗口一个实例；接口签名见设计稿 §2）。
+/// face 修订/缓存层（一个窗口一个实例；接口签名见设计稿 §2）。
+/// <para><b>生产入口裁决</b>：本层的唯一生产合成入口是
+/// <see cref="Share.SurfacePaint.Hosting.SurfaceFrameComposer"/>；本接口目前**未接入生产链**（仅测试直接调用），
+/// 属实验性组件，不得作为第二个窗口合成入口与 <c>SurfaceFrameComposer</c> 并行调用。</para>
 /// <para>职责边界：只做 face 身份（修订键）、缓存命中、失效与脏区裁剪；
 /// 不采样背板、不算模糊、不解析材质、不落笔。像素由 <see cref="ISurfaceFaceProducer"/> 产出。</para>
 /// <para>目标：同一拍里输入等价的 face 直接复用，消除「每拍整窗重建」与「无效合成」。</para>

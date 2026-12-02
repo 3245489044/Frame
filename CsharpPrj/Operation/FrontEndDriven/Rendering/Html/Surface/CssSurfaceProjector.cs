@@ -70,7 +70,7 @@ public static class CssSurfaceProjector
             foreach (var pair in container.Materials) materials.Add((pair.Key, pair.Value));
         }
 
-        return ProjectMaterials(materials, tokens, ToState(light), null);
+        return ProjectMaterials(materials, tokens, ToState(light), null, reportPartGaps: false);
     }
 
     /// <summary>按聚拢产物投影材质类（HTML 侧唯一入口；Plan 决定类名，Tokens 决定页场）。</summary>
@@ -88,8 +88,13 @@ public static class CssSurfaceProjector
     /// <param name="bundle">表面计划产物。</param>
     /// <param name="light">运行时光态（null/无值 ⇒ 静态声明值）。</param>
     /// <param name="glass">玻璃选层结论（σ 经唯一入口解析进计划参数，执行器只读计划）。</param>
+    /// <param name="bodyTransparent">
+    /// 页场落点裁决（true ⇒ 页场落 html、body 显式透明）。
+    /// <para>缺省读窗口级上限（兼容既有入口）；运行时必须传入逐视图/整页页底决策，避免同一帧两个页场姿态。</para>
+    /// </param>
     public static SurfaceStyleSheet Project(
-        SurfacePlanBundle bundle, SurfaceLightState? light, SurfaceGlassSpec? glass = null)
+        SurfacePlanBundle bundle, SurfaceLightState? light, SurfaceGlassSpec? glass = null,
+        bool? bodyTransparent = null)
     {
         ArgumentNullException.ThrowIfNull(bundle);
         var materials = new List<(string Slot, ResolvedMaterial Material)>();
@@ -113,7 +118,8 @@ public static class CssSurfaceProjector
             tokens,
             light is { } state && (state.HasValue || HasPointer(state)) ? state : null,
             glass,
-            bundle.WindowPageDecision.HtmlBody == global::Card.Contract.Plan.UiHtmlBodyKind.Transparent);
+            bodyTransparent ?? bundle.WindowPageDecision.HtmlBody == global::Card.Contract.Plan.UiHtmlBodyKind.Transparent,
+            reportPartGaps: true);
     }
 
     /// <summary>光态是否含可投影的指针成员（无环境帧的「仅指针」态也成立）。</summary>
@@ -149,7 +155,8 @@ public static class CssSurfaceProjector
         IReadOnlyDictionary<string, string>? tokens,
         SurfaceLightState? light,
         SurfaceGlassSpec? glass,
-        bool bodyTransparent = false)
+        bool bodyTransparent = false,
+        bool reportPartGaps = false)
     {
         var builder = new CssDocumentBuilder();
         var skipped = new List<string>();
@@ -190,30 +197,58 @@ public static class CssSurfaceProjector
             var needSlotRule = !string.IsNullOrEmpty(slot) && emittedSlots.Add(slot);
             if (!needClassRule && !needSlotRule) continue;
 
-            // 同一材质一次投影、两条规则复用同一份声明（原实现 MaterialToCss 被调用两次且各判一次光谱）。
+            // 同一材质一次投影：类规则保容器/光谱锚点；语义槽与部件键合到同一组选择器，复用同一份声明。
             var decls = MaterialToCss(material, light, tokens, glass, skipped, out var isSpectral);
             var emitsBackdrop = decls.Exists(pair => string.Equals(pair.Key, "backdrop-filter", StringComparison.Ordinal));
-            if (emitsBackdrop && !backdropMaterials.Contains(className)) backdropMaterials.Add(className);
+
             if (needClassRule)
             {
                 builder.Rule(CssSelector.Class(className), decls);
                 if (isSpectral) spectral.Add(className);
             }
 
-            // 语义槽规则：硬编码 data-surface 的外壳也解析到「当前档位实际材质」，
-            // 不再要求模板知道 panel_card_quiet 之类的档位别名（D6）。
+            var selfFaceSelectors = 0;
             if (needSlotRule)
             {
-                builder.Rule(CssSelector.Attr("data-surface", slot), decls);
+                // 部件键唯一来源 = 声明目录；借表面（Borrowed）不自行建背板，最低档越界显式跳过（带原因码）。
+                var parts = HtmlSurfacePartCatalog.PartsForSlot(slot, reportPartGaps ? skipped : null);
+                var selectors = new List<string>(parts.Count + 1) { CssSelector.Attr("data-surface", slot) };
+                var borrowedParts = new List<string>();
+                foreach (var part in parts)
+                {
+                    if (part.SelfOwned) selectors.Add(part.Selector);
+                    else borrowedParts.Add(part.Selector);
+                }
+
+                selfFaceSelectors = selectors.Count;
+                builder.Rule(string.Join(", ", selectors), decls);
                 if (isSpectral && !spectral.Contains(className)) spectral.Add(className);
 
-                // 逐控件部件规则：选择器键 = 共享组件 id（§2 SurfaceBinding.ComponentId），不再是 card+slot。
-                // 槽名只作默认绑定，DOM 上的 data-surface-part 才锚定具体控件。
-                var partSelectors = HtmlSurfacePartCatalog.SelectorsForSlot(slot);
-                if (partSelectors.Count > 0)
+                if (borrowedParts.Count > 0)
                 {
-                    builder.Rule(string.Join(", ", partSelectors), decls);
+                    // 借表面只向宿主/整窗要 face：去掉自建 backdrop-filter，降级必须可见（禁静默吞掉）。
+                    var borrowedDecls = new List<KeyValuePair<string, string>>(decls.Count);
+                    foreach (var pair in decls)
+                    {
+                        if (string.Equals(pair.Key, "backdrop-filter", StringComparison.Ordinal)) continue;
+                        borrowedDecls.Add(pair);
+                    }
+
+                    builder.Rule(string.Join(", ", borrowedParts), borrowedDecls);
+                    if (emitsBackdrop)
+                    {
+                        foreach (var part in parts)
+                        {
+                            if (!part.SelfOwned) SkipLayer(skipped, "backdrop-borrowed", part.ComponentId);
+                        }
+                    }
                 }
+            }
+
+            if (emitsBackdrop && (needClassRule || selfFaceSelectors > 0)
+                && !backdropMaterials.Contains(className))
+            {
+                backdropMaterials.Add(className);
             }
         }
 
@@ -673,6 +708,9 @@ public static class CssSurfaceProjector
             Pair("background-attachment", CssValueList.Join(attachments)),
             Pair("background-repeat", "no-repeat"),
             Pair("background-size", "auto"),
+            // 页底单源：页场图的底色也取 --bg（运行时唯一写点 = 页色端口），
+            // 页场规则被静态样式擦掉或未命中时露出的颜色与令牌一致，不再与渐变端点跳变。
+            Pair("background-color", "var(--bg)"),
         };
     }
 

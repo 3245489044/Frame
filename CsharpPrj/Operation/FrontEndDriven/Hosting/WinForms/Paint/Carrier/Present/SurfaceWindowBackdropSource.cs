@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -8,6 +9,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using MathematicalAlgorithms.Surface;
@@ -58,6 +60,18 @@ internal static class SurfaceWindowBackdropSource
     /// <summary>采集间隔（毫秒；与内核策略同源，禁第二份常量）。</summary>
     internal static int CaptureIntervalMs => Policy.IntervalMs;
 
+    /// <summary>
+    /// 本 producer 能真实产出的来源集合（**唯一能力事实**）：规则层与适配层都读它，
+    /// 不再各自维护「引擎纹理/桌面不支持」的白名单。
+    /// </summary>
+    internal static readonly IReadOnlySet<SurfaceBackdropKind> ProducibleSources =
+        new HashSet<SurfaceBackdropKind>
+        {
+            SurfaceBackdropKind.PageField,
+            SurfaceBackdropKind.ParentComposite,
+            SurfaceBackdropKind.WindowComposite,
+        };
+
     private static readonly ConditionalWeakTable<Form, CaptureState> States = new();
 
     /// <summary>帧版本序列（单一来源；只服务缓存键与引擎帧 token）。</summary>
@@ -100,7 +114,7 @@ internal static class SurfaceWindowBackdropSource
         var frame = DriveCore(form, source, out var copyBytes, out var allocBytes);
         var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
                         / System.Diagnostics.Stopwatch.Frequency;
-        SurfaceFrameStageAccount.RecordBackdrop(elapsedMs, copyBytes, allocBytes);
+        SurfaceFrameStageAccount.RecordBackdrop(SurfaceAmbient.IdOf(form), elapsedMs, copyBytes, allocBytes);
         return frame;
     }
 
@@ -245,10 +259,21 @@ internal static class SurfaceWindowBackdropSource
         }
 
         var treeSource = IsTreeSource(source);
-        if (!treeSource && source != SurfaceBackdropKind.PageField)
+        if (!ProducibleSources.Contains(source))
         {
-            // 未实现的来源（引擎纹理/桌面）在本 producer 内降为页场；不可用由上层按事实裁决。
-            source = SurfaceBackdropKind.PageField;
+            // 不可产来源必须显式失败：静默降为页场会让「引擎纹理/桌面」被冒充成「页场」，
+            // 调用方无法从单一位置得知真实可用来源（来源选择策略分裂的第二种形态）。
+            return new SurfaceTextureFrame(
+                SurfaceTextureKind.None,
+                new SurfaceLightCoverage(0f, 0f, 1f, 1f),
+                96,
+                0f,
+                0f,
+                0L,
+                null,
+                string.Empty,
+                "backdrop-source-unsupported",
+                "source=" + SurfaceBackdropFieldRules.TokenOf(source));
         }
 
         var size = form.ClientSize;

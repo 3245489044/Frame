@@ -43,6 +43,8 @@
     <ProjectReference Include="$(Proj_Threading)" />
     <!-- 引用 Schema（ReferenceSchema DSL 编译模型：ReferenceSchema/ReferenceEdgeType） -->
     <ProjectReference Include="$(Proj_DslMethod)" />
+    <!-- 版本门单源（Modules\Data\Canon，L2、BCL-only）：[Edge] version 判定委托 SchemaVersionGate。 -->
+    <ProjectReference Include="$(Proj_Canon)" />
     <!-- 平台级统一 JSON 框架（Layer 6）：Core 的序列化/反序列化统一委托 Plate.JsonMethod（JsonSerializationService + JsonSerializerFactory），
         收敛 NodeCheckpointStore / NodeRelationDeriver 手写的 try/catch 安全反序列化（SingleImplementation）。 -->
     <ProjectReference Include="$(Proj_JsonMethod)" />

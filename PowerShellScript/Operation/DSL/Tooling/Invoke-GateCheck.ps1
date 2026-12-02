@@ -17,9 +17,16 @@ param(
     [string]$Domain = '',
     [string]$Manifest = '',
 
-    # 分层：只剩 fast（全部门禁入口已删除；显式 -Only/-Domain 不受层过滤）。
-    [ValidateSet('fast')]
+    # 分层：fast = 只跑读产物类轻量件；full = 只跑全量层；all/‑All = 不裁层。
+    # 显式 -Only / -Domain 不受层过滤（与注释一致；见下方选择块）。
+    [ValidateSet('fast', 'full', 'all')]
     [string]$Tier = 'fast',
+
+    # 全量入口（等价 -Tier all）：恢复被删除的调用面；不再因层过滤静默裁剪。
+    [switch]$All,
+
+    # 只输出选择/覆盖账，不执行门禁（选择逻辑可复算；用于调度层验收）。
+    [switch]$DryRun,
 
     # 并发门禁进程数（0/1 = 串行；>1 = 每门禁独立 pwsh 进程，按上限并发）
     [int]$Parallel = 0,
@@ -96,6 +103,7 @@ $specRoot = if (Get-Command Get-MappedPath -ErrorAction SilentlyContinue) {
 $gates = Import-GateManifest -Path $Manifest -SpecRoot $specRoot
 
 # ---- 确定要运行的门禁 ----
+$selectionExplicit = ($Only.Count -gt 0) -or (-not [string]::IsNullOrWhiteSpace($Domain))
 if ($Only.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($Domain)) {
     Write-Result "FAIL" "-Only 与 -Domain 互斥（域解析 = 清单 Domain 字段；定向 = 显式名单）"
     exit 1
@@ -117,12 +125,16 @@ if ($Only.Count -gt 0) {
     $names = @($gates.Keys)
 }
 
-# ---- 分层：-Tier fast 只跑「读产物」类轻量件（逐件 Tier='fast'；缺省 full）----
-# 目的：编辑/复核循环里拿秒级反馈（全量 34 件串行 + 31 件扫源码，无超时预算 ⇒ 不可能快）。
-if ($Tier -eq 'fast' -and $Only.Count -eq 0) {
-    $names = @($names | Where-Object { $gates[$_].ContainsKey('Tier') -and $gates[$_].Tier -eq 'fast' })
+# ---- 分层：仅对「无显式选择」生效；-Only / -Domain / -All 一律不裁层 ----
+# 历史缺陷：-Domain Agent 被当成「无选择」裁到 fast，29 条 full 层门禁静默跳过；
+# 且被裁条目从不输出，用户误以为跑了整域。现在显式选择不裁，默认路径输出 skipped 账。
+$tierSkipped = @()
+if (-not $All -and -not $selectionExplicit -and $Tier -ne 'all') {
+    $beforeTier = @($names)
+    $names = @($names | Where-Object { $gates[$_].ContainsKey('Tier') -and [string]$gates[$_].Tier -eq $Tier })
+    $tierSkipped = @($beforeTier | Where-Object { $names -notcontains $_ })
     if ($names.Count -eq 0) {
-        Write-Result "FAIL" "fast 层为空（清单无 Tier='fast' 件 ⇒ 判据无标的，禁假绿）"
+        Write-Result "FAIL" "$Tier 层为空（清单无 Tier='$Tier' 件 ⇒ 判据无标的，禁假绿）"
         exit 1
     }
 }
@@ -135,7 +147,33 @@ if ($invalid) {
     exit 1
 }
 
-Write-Section "门禁检查（共 $($names.Count) 件，层=$Tier，并发=$Parallel）"
+# ---- 报告模式（Mode=Report）：照常执行，但不计入 executed 覆盖账 ----
+$reportOnly = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($n in $names) {
+    if ($gates[$n].ContainsKey('Mode') -and [string]$gates[$n].Mode -eq 'Report') { [void]$reportOnly.Add($n) }
+}
+$tierLabel = if ($All) { 'all' } else { $Tier }
+
+function Write-GateCoverageLedger {
+    param([int]$Registered, [int]$Selected, [int]$Executed, [int]$ReportOnly, [int]$Skipped, [int]$Unresolved)
+    Write-Result "INFO" ("覆盖账：登记 {0} / 选中 {1} / 执行 {2}（check） / 报告模式 {3}（不计入门禁数） / 分层跳过 {4} / 未解析 {5}" -f `
+            $Registered, $Selected, $Executed, $ReportOnly, $Skipped, $Unresolved)
+}
+
+if ($DryRun) {
+    Write-Section "门禁选择（DryRun，层=$tierLabel，共 $($names.Count) 件）"
+    foreach ($n in $names) {
+        $mode = if ($reportOnly.Contains($n)) { 'Report' } else { 'Check' }
+        Write-Result "INFO" "$n  [Tier=$($gates[$n].Tier) / Mode=$mode / Domain=$($gates[$n].Domain)]"
+    }
+    Write-GateCoverageLedger -Registered $gates.Count -Selected $names.Count `
+        -Executed ($names.Count - $reportOnly.Count) -ReportOnly $reportOnly.Count `
+        -Skipped $tierSkipped.Count -Unresolved 0
+    Remove-GateIndexCacheFile
+    exit 0
+}
+
+Write-Section "门禁检查（共 $($names.Count) 件，层=$tierLabel，并发=$Parallel）"
 
 # ---- 并发执行器（门禁均为只读件；每件独立 pwsh 进程，避免 runspace 的 exit 语义歧义）----
 function ConvertTo-GateArgString {
@@ -223,13 +261,18 @@ function Get-GateViolationLines([object[]]$Output) {
 if ($Parallel -gt 1 -and $names.Count -gt 1) {
     $parallelResults = @(Invoke-GatesParallel -Names $names -Gates $gates -MaxParallel $Parallel)
     foreach ($r in $parallelResults) {
+        $status = [string]$r.Status
+        if ($status -eq 'PASS' -and $reportOnly.Contains($r.Name)) { $status = 'REPORT' }
         $gateDetails[$r.Name] = [ordered]@{
-            rc = [int]$r.Rc; status = [string]$r.Status; ms = [int]$r.Ms
+            rc = [int]$r.Rc; status = $status; ms = [int]$r.Ms
             violations = @(Get-GateViolationLines -Output $r.Output)
         }
-        if ($r.Status -eq 'PASS') {
+        if ($status -eq 'PASS') {
             Write-Result "OK" "$($r.Name) (ms=$($r.Ms))"
             $results.Add([PSCustomObject]@{ Name = $r.Name; Status = 'PASS'; Ms = $r.Ms; Message = '' })
+        } elseif ($status -eq 'REPORT') {
+            Write-Result "INFO" "$($r.Name)（报告模式，不计入门禁数；ms=$($r.Ms)）"
+            $results.Add([PSCustomObject]@{ Name = $r.Name; Status = 'REPORT'; Ms = $r.Ms; Message = 'report' })
         } else {
             Write-Result "FAIL" "$($r.Name) (ms=$($r.Ms), exit=$($r.Rc), expect=$($gates[$r.Name].Expect))"
             $failed++
@@ -276,14 +319,19 @@ foreach ($name in $names) {
     $sw.Stop()
     $ms = [int]$sw.Elapsed.TotalMilliseconds
 
+    $isReport = $reportOnly.Contains($name)
+    $serialStatus = if ($rc -ne $spec.Expect) { 'FAIL' } elseif ($isReport) { 'REPORT' } else { 'PASS' }
     $gateDetails[$name] = [ordered]@{
-        rc = [int]$rc; status = $(if ($rc -eq $spec.Expect) { 'PASS' } else { 'FAIL' }); ms = $ms
+        rc = [int]$rc; status = $serialStatus; ms = $ms
         violations = @(Get-GateViolationLines -Output $output)
     }
 
-    if ($rc -eq $spec.Expect) {
+    if ($serialStatus -eq 'PASS') {
         Write-Result "OK" "$name (ms=$ms)"
         $results.Add([PSCustomObject]@{ Name = $name; Status = 'PASS'; Ms = $ms; Message = '' })
+    } elseif ($serialStatus -eq 'REPORT') {
+        Write-Result "INFO" "$name（报告模式，不计入门禁数；ms=$ms）"
+        $results.Add([PSCustomObject]@{ Name = $name; Status = 'REPORT'; Ms = $ms; Message = 'report' })
     } else {
         Write-Result "FAIL" "$name (ms=$ms, exit=$rc, expect=$($spec.Expect))"
         $failed++
@@ -371,10 +419,15 @@ if ($failed -gt 0 -and $failedOutputs.Count -gt 0) {
     $failedOutputs | ForEach-Object { Write-Warn $_ }
 }
 
-# ---- 汇总 ----
+# ---- 汇总（覆盖账：报告模式单列，不计入「执行」；分层跳过可见）----
 $gateFailed = @($results | Where-Object { $_.Status -eq 'FAIL' }).Count
-$passed = $names.Count - $gateFailed
-Write-Result "INFO" "门禁 $($names.Count) 件 / 通过 $passed / 失败 $gateFailed / 计时失败 $timingFailed"
+$passed = @($results | Where-Object { $_.Status -eq 'PASS' }).Count
+$reportRan = @($results | Where-Object { $_.Status -eq 'REPORT' }).Count
+$unresolved = @($results | Where-Object { $_.Message -eq '脚本不存在' }).Count
+$executed = $names.Count - $reportOnly.Count
+Write-GateCoverageLedger -Registered $gates.Count -Selected $names.Count -Executed $executed `
+    -ReportOnly $reportRan -Skipped $tierSkipped.Count -Unresolved $unresolved
+Write-Result "INFO" "门禁 执行 $executed 件 / 通过 $passed / 失败 $gateFailed / 计时失败 $timingFailed"
 
 # ---- 机读结果（机制 4）：逐门 status/rc/violations[]；差集比对由 GateViolationDelta 消费 ----
 if ($ResultJson) {
@@ -387,6 +440,7 @@ if ($ResultJson) {
             [ordered]@{
                 name       = [string]$_
                 status     = $(if ($null -ne $d) { [string]$d.status } else { 'UNKNOWN' })
+                mode       = $(if ($reportOnly.Contains($_)) { 'report' } else { 'check' })
                 rc         = $(if ($null -ne $d) { [int]$d.rc } else { -1 })
                 ms         = $(if ($null -ne $d) { [int]$d.ms } else { 0 })
                 violations = @(if ($null -ne $d) { @($d.violations) } else { @() })
@@ -398,6 +452,14 @@ if ($ResultJson) {
         parallel  = $Parallel
         generated = (Get-Date).ToString('o')
         failCount = $failed
+        ledger    = [ordered]@{
+            registered = $gates.Count
+            selected   = $names.Count
+            executed   = $executed
+            reportOnly = $reportRan
+            skipped    = $tierSkipped.Count
+            unresolved = $unresolved
+        }
         gates     = $gateRows
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ResultJson -Encoding UTF8
     Write-Result "INFO" "机读结果：$ResultJson"

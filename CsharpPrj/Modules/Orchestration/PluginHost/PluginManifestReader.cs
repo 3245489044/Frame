@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using Modules.Canon;
 using PluginHostContract;
 
 namespace PluginHost;
@@ -34,6 +35,15 @@ internal static class PluginManifestReader
             throw new InvalidOperationException($"plugin.json 缺 entryAssembly：{path}");
         if (string.IsNullOrWhiteSpace(manifest.DepsJson))
             throw new InvalidOperationException($"plugin.json 缺 depsJson：{path}");
+
+        // 状态 schema 版本：未知（更高或更低）显式拒绝，禁把不认识的格式当当前版装配。
+        var decision = VersionedRead.Decide(
+            manifest.StateSchemaVersion,
+            PluginManifest.CurrentStateSchemaVersion,
+            PluginManifest.CurrentStateSchemaVersion);
+        if (!decision.IsReadable)
+            throw new InvalidOperationException(
+                $"plugin.json stateSchemaVersion 不受支持：{manifest.StateSchemaVersion}（{decision.Reason}）：{path}");
 
         return manifest;
     }

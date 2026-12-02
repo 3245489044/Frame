@@ -55,7 +55,13 @@ public sealed record PluginStatus(
 /// <summary>plugin.json 的内存投影（字段与 Plugin-Manifest.md 对齐）。</summary>
 public sealed record PluginManifest
 {
+    /// <summary>当前状态 schema 版本（单源；宿主装配前校验）。</summary>
+    public const int CurrentStateSchemaVersion = 1;
+
     public int SchemaVersion { get; init; } = 1;
+
+    /// <summary>插件状态 schema 版本；未知版本在装配前显式拒绝（禁静默按当前版解释）。</summary>
+    public int StateSchemaVersion { get; init; } = CurrentStateSchemaVersion;
     public string Id { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
     public string Version { get; init; } = "1.0.0";

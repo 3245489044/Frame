@@ -24,6 +24,9 @@
       说明（可选，无机器消费）：
         Carrier 判据载体（结构事实描述，禁执行者叙述）
 
+      执行模式（可选）：
+        Mode    ∈ {Check, Report}（缺省 Check；Report = 报告模式，仍执行但不计入 executed 覆盖账）
+
     重扫：`-SpecRoot` 指向 `Gate\Spec\`，目录内每份 `*.gate.psd1`（Schema='gate-spec-v1'）自描述
     一份门禁（Id/Domain/Tier/Desc）。清单无同 Id 行时按 spec 自动登记（Source='Spec'）；
     清单行存在则以清单为准（Note/Args/Tier 可覆盖）。⇒ 后续「门 → spec」迁移批次不再逐条改清单。
@@ -45,7 +48,8 @@
 
 $script:GM_Required  = @('Domain', 'Note')                 # 文件内必填（承载信息，无默认值可推）
 $script:GM_Defaulted = @('Tier', 'Args', 'Expect')          # 允许缺省（缺省值已声明；装载器补齐，禁消费者各写一份）
-$script:GM_Optional  = @('Family', 'Form', 'Carrier')       # Family/Form 成对，Carrier 仅说明
+$script:GM_Optional  = @('Family', 'Form', 'Carrier', 'Mode')  # Family/Form 成对，Carrier 仅说明，Mode 执行模式
+$script:GM_ModeEnum  = @('Check', 'Report')                 # Report = 报告模式，不计入 executed 覆盖账
 $script:GM_TierEnum   = @('fast', 'full')
 $script:GM_FamilyEnum = @('Declaration', 'Contract', 'Runtime', 'Presentation', 'Observability', 'Boundary', 'Meta')
 $script:GM_FormEnum   = @('SingleSource', 'Closure', 'Boundary', 'Ratchet', 'Drift', 'Consistency')
@@ -66,12 +70,14 @@ function Get-GateManifestSchema {
             Expect = @(0, 1)
             Family = @($script:GM_FamilyEnum)
             Form   = @($script:GM_FormEnum)
+            Mode   = @($script:GM_ModeEnum)
         }
         Defaults = [ordered]@{
             Tier   = 'full'
             Args   = @{}
             Expect = 0
             Note   = ''
+            Mode   = 'Check'
         }
     }
 }
@@ -98,10 +104,11 @@ function ConvertTo-GateManifestEntry {
         Note   = if ($null -eq (& $get 'Note')) { '' } else { [string](& $get 'Note') }
         Source = 'File'
     }
-    foreach ($k in @('Family', 'Form', 'Carrier')) {
+    foreach ($k in @('Family', 'Form', 'Carrier', 'Mode')) {
         $v = & $get $k
         if ($null -ne $v -and -not [string]::IsNullOrWhiteSpace([string]$v)) { $out[$k] = [string]$v }
     }
+    if (-not $out.ContainsKey('Mode')) { $out['Mode'] = 'Check' }
     return $out
 }
 
@@ -224,6 +231,9 @@ function Test-GateManifestShape {
         }
         if ($spec.Contains('Expect') -and ([int]$spec['Expect'] -notin @(0, 1))) {
             $violations.Add("[T8] $name — Expect '$($spec['Expect'])' 不在枚举 [0/1]")
+        }
+        if ($spec.Contains('Mode') -and ($script:GM_ModeEnum -notcontains [string]$spec['Mode'])) {
+            $violations.Add("[T8] $name — Mode '$($spec['Mode'])' 不在枚举 [$($script:GM_ModeEnum -join '/')]")
         }
         if ($spec.Contains('Args') -and -not ($spec['Args'] -is [hashtable])) {
             $violations.Add("[T8] $name — Args 不是哈希表（值类型：$($spec['Args'].GetType().Name)）")

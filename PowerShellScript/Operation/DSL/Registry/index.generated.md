@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（195 件）
+## Agent（200 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -32,6 +32,7 @@
 | `CircuitSemantics` | fast | 0 | Runtime | SingleSource | `Frame\PowerShellScript\Operation\DSL\Agent\Runtime\Check-CircuitSemantics.ps1` |
 | `ConcurrencyLayering` | fast | 0 | Runtime | Closure | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-ConcurrencyLayering.ps1` |
 | `ConcurrencyOptionsSingleSource` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-ConcurrencyOptionsSingleSource.ps1` |
+| `ConfigRootSingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Foundation\Check-ConfigRootSingleSource.ps1` |
 | `ContextGeometryBoundary` | fast | 0 | Boundary | Boundary | `Frame\PowerShellScript\Operation\DSL\Agent\Boundary\Check-ContextGeometryBoundary.ps1` |
 | `ContextGeometryConvergence` | fast | 0 | Runtime | SingleSource | `Frame\PowerShellScript\Operation\DSL\Agent\Runtime\Check-ContextGeometryConvergence.ps1` |
 | `ContextGeometryPrefixPurity` | fast | 0 | Runtime | Boundary | `Frame\PowerShellScript\Operation\DSL\Agent\Runtime\Check-ContextGeometryPrefixPurity.ps1` |
@@ -42,6 +43,7 @@
 | `ConversationFrameIdentity` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\Agent\ConversationFrameIdentity.gate.psd1` |
 | `ConversationSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-ConversationSingleSource.ps1` |
 | `CostGateReuse` | fast | 0 | Runtime | Closure | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-CostGateReuse.ps1` |
+| `DataKindCoverage` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-DataKindCoverage.ps1` |
 | `DbRenderPurity` | fast | 0 | Presentation | Boundary | `Environment\CentralTest\Tools\Gate\Spec\Agent\DbRenderPurity.gate.psd1` |
 | `DbToolbarDictAlloc` | fast | 0 | Presentation | Ratchet | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-DbToolbarDictAlloc.ps1` |
 | `DeadConfig` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-DeadConfig.ps1` |
@@ -63,6 +65,7 @@
 | `FoldModeControl` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-FoldModeControl.ps1` |
 | `FoldSingleSource` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-FoldSingleSource.ps1` |
 | `FoldState` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-FoldState.ps1` |
+| `FoundationSingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Foundation\Check-FoundationSingleSource.ps1` |
 | `FrameFieldContract` | full | 0 | Declaration | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-FrameFieldContract.ps1` |
 | `FrameIdentity` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-FrameIdentity.ps1` |
 | `FrameInterpretationSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-FrameInterpretationSingle.ps1` |
@@ -190,6 +193,7 @@
 | `UiViewCatalog` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiViewCatalog.ps1` |
 | `UiVisualAcceptance` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiVisualAcceptance.ps1` |
 | `UiWriteFidelity` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UiWriteFidelity.ps1` |
+| `UnknownFailsClosed` | fast | 0 | Declaration | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-UnknownFailsClosed.ps1` |
 | `UnknownSingleSource` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-UnknownSingleSource.ps1` |
 | `UnknownVisible` | fast | 0 | Observability | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-UnknownVisible.ps1` |
 | `ViewContainerOwnership` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-ViewContainerOwnership.ps1` |
@@ -200,6 +204,7 @@
 | `WorkDispatchSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Control\Check-WorkDispatchSingle.ps1` |
 | `WorkflowRegistration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkflowRegistration.ps1` |
 | `WorkflowStepSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-WorkflowStepSingle.ps1` |
+| `WorkRouteParity` | fast | 0 | Contract | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-WorkRouteParity.ps1` |
 | `WorkspaceEntityBoundary` | fast | 0 | Workspace | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Workspace\Check-WorkspaceEntityBoundary.ps1` |
 | `WorkspaceEntitySingleSource` | fast | 0 | Workspace | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Workspace\Check-WorkspaceEntitySingleSource.ps1` |
 | `WorkspacePartition` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-WorkspacePartition.ps1` |

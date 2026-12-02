@@ -12,6 +12,12 @@ public sealed record LimitResourceSpec(string Unit = "count");
 /// </summary>
 public sealed class LimitPolicyDocument
 {
+    /// <summary>当前 limits.json schema 版本（单源）。</summary>
+    public const int CurrentSchemaVersion = 1;
+
+    /// <summary>最低可读 limits.json schema 版本（旧配置按此版本解释）。</summary>
+    public const int MinSupportedSchemaVersion = 1;
+
     public int Version { get; init; } = 1;
 
     public LimitUnknownPolicy UnknownPolicy { get; init; } = LimitUnknownPolicy.Conservative;

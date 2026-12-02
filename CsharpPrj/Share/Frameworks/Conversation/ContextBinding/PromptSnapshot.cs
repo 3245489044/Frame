@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using Modules.Canon;
 using Plate.JsonMethod.Serialization;
 using Share.Composition;
 
@@ -24,6 +25,9 @@ public sealed class PromptSnapshot
 {
     /// <summary>当前快照 schema 版本（改字段必须先升版本 + 保 Legacy 读取路径）。</summary>
     public const int CurrentSchemaVersion = 3;
+
+    /// <summary>最低可读 schema 版本（旧归档缺字段按此版本解释）。</summary>
+    public const int MinSupportedSchemaVersion = 1;
 
     /// <summary>快照 schema 版本（旧归档 &lt; 当前 ⇒ <see cref="IsLegacy"/>）。</summary>
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
@@ -87,28 +91,59 @@ public sealed class PromptSnapshot
             L0, SkillBlock, L1, L2, SelectedSkills, ToolBlock, SelectedTools, Mode, L0Bands, SubAgent, ResourceBlock,
             TaskRuntime, SchemaVersion), JsonSerializerFactory.BclDefault);
 
-    /// <summary>从 JSON 反序列化并重建 Bindings；null/空/非法 → null（无快照）。</summary>
+    /// <summary>从 JSON 反序列化并重建 Bindings；null/空/非法/未知更高版本 → null（无快照）。</summary>
     public static PromptSnapshot? FromJson(string? json)
+        => TryFromJson(json, out var snapshot, out _) ? snapshot : null;
+
+    /// <summary>
+    /// 版本门读取：未知更高版本显式拒绝（不当作当前版解释）；旧版本按 Legacy 读取并给出原因码。
+    /// </summary>
+    public static bool TryFromJson(string? json, out PromptSnapshot? snapshot, out string? reason)
     {
-        if (string.IsNullOrWhiteSpace(json)) return null;
+        snapshot = null;
+        reason = null;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            reason = "prompt-snapshot-empty";
+            return false;
+        }
+
+        PromptSnapshotData? d;
         try
         {
-            var d = ConversationJson.Deserialize<PromptSnapshotData>(json, JsonSerializerFactory.BclDefault);
-            if (d is null) return null;
-            // 旧归档（无 SchemaVersion 字段）按 Legacy 读取并显式标记来源，不静默当新版。
-            var declaredVersion = HasSchemaVersion(json) ? d.SchemaVersion : 1;
-            var snapshot = PromptSnapshotBuilder.Build(
-                d.L0 ?? string.Empty, d.SkillBlock ?? string.Empty,
-                d.L1 ?? string.Empty, d.L2 ?? string.Empty, d.SelectedSkills,
-                d.ToolBlock, d.SelectedTools, d.Mode, d.L0Bands, d.SubAgent, resourceBlock: d.ResourceBlock,
-                taskRuntime: d.TaskRuntime,
-                schemaVersion: declaredVersion <= 0 ? 1 : declaredVersion);
-            return snapshot;
+            d = ConversationJson.Deserialize<PromptSnapshotData>(json, JsonSerializerFactory.BclDefault);
         }
         catch (JsonException)
         {
-            return null;
+            reason = "prompt-snapshot-invalid-json";
+            return false;
         }
+
+        if (d is null)
+        {
+            reason = "prompt-snapshot-null";
+            return false;
+        }
+
+        // 旧归档（无 SchemaVersion 字段或显式 ≤0）按最低支持版本解释，不静默当新版。
+        var declaredVersion = HasSchemaVersion(json) ? d.SchemaVersion : MinSupportedSchemaVersion;
+        if (declaredVersion <= 0) declaredVersion = MinSupportedSchemaVersion;
+
+        var decision = VersionedRead.Decide(declaredVersion, CurrentSchemaVersion, MinSupportedSchemaVersion);
+        if (!decision.IsReadable)
+        {
+            reason = decision.Reason;
+            return false;
+        }
+
+        snapshot = PromptSnapshotBuilder.Build(
+            d.L0 ?? string.Empty, d.SkillBlock ?? string.Empty,
+            d.L1 ?? string.Empty, d.L2 ?? string.Empty, d.SelectedSkills,
+            d.ToolBlock, d.SelectedTools, d.Mode, d.L0Bands, d.SubAgent, resourceBlock: d.ResourceBlock,
+            taskRuntime: d.TaskRuntime,
+            schemaVersion: declaredVersion);
+        reason = decision.Verdict == SchemaVersionVerdict.Legacy ? decision.Reason : null;
+        return true;
     }
 
     /// <summary>旧归档缺 SchemaVersion 字段 ⇒ 按 Legacy(1) 解释（禁把"未声明"当最新版）。</summary>

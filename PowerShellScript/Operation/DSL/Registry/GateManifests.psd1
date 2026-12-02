@@ -3448,6 +3448,26 @@
         Note   = '类型目录守卫 TC1–TC5：声明↔生成物三方差集=0 / 三件套（carrier/validator/values）齐备 / 哨兵 agent-types-v1 / 负对照（缺 validator 样本必红）'
     }
 
+    DataKindCoverage = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '数据分类完备 T1–T7（02 §10）：kind 覆盖/level 映射/10 维完备/引用棘轮/bundle 覆盖/引用边声明/facet 形态；负对照必红'
+    }
+
+    UnknownFailsClosed = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'Consistency'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '未知项 fail-closed（I8）：未知选择桶/未知 facet 必须显式失败并带原因码；log+drop 与 FallbackText 必红；负对照必红'
+    }
+
     ComputeCoreSingle = @{
         Domain = 'Declarations'
         Family = 'Declaration'

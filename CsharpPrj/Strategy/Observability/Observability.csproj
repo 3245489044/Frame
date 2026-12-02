@@ -40,6 +40,8 @@
                       AdditionalProperties="DataCenterBakeClosure=true" />
     <!-- 初始化护栏门面（P1 空值护栏收敛）：PortGuard.Required（T 出口） -->
     <ProjectReference Include="$(Proj_BasicMethod_Initialization)" />
+    <!-- 统一追踪 ambient（TraceScope，层 1）：ObsScope 降为适配器，日志/事件共用同一状态源 -->
+    <ProjectReference Include="$(Proj_BasicMethod_Logging)" />
   </ItemGroup>
 
   <!-- ★ 2026-10-07 CF-4（执行面接缝 · L4 落点重排，施工单 §0 备选）：

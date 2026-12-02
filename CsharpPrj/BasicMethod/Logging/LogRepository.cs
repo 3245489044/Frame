@@ -168,13 +168,17 @@ namespace Common.Diagnostics
 
             // 事实上下文（唯一 ambient 承载者）：所有日志出口（模板/占位符/直写）都自动继承，
             // 不需要每个 catch 手写 traceId。Extensions 是附加维度，不参与模板渲染。
-            var ambient = LogContext.Current;
+            var ambient = TraceScope.Current;
             if (ambient is not null)
             {
                 // 字典下标 + ??= 会「先读后写」：键不存在时读即抛 KeyNotFoundException。
                 // 本处曾在 fact 作用域内首条日志（node 写入链）直接失败；TryAdd = 「缺才补」，等价且不抛。
                 if (!string.IsNullOrEmpty(ambient.TraceId))
                     entry.Extensions.TryAdd("TraceId", ambient.TraceId);
+                if (!string.IsNullOrEmpty(ambient.RunId))
+                    entry.Extensions.TryAdd("RunId", ambient.RunId);
+                if (!string.IsNullOrEmpty(ambient.RoundId))
+                    entry.Extensions.TryAdd("RoundId", ambient.RoundId);
                 if (!string.IsNullOrEmpty(ambient.FactKey))
                     entry.Extensions.TryAdd("FactKey", ambient.FactKey);
                 if (!string.IsNullOrEmpty(ambient.Phase))
@@ -300,6 +304,8 @@ namespace Common.Diagnostics
         {
             var builder = new System.Text.StringBuilder();
             Append("trace", "TraceId");
+            Append("run", "RunId");
+            Append("round", "RoundId");
             Append("fact", "FactKey");
             Append("phase", "Phase");
             Append("subject", "Subject");

@@ -93,6 +93,9 @@
     <ProjectReference Include="$(Proj_InternalStorage)" />
     <!-- 键空间语义框架（Modules\Data\KeySpace，仅依赖 Parsing.Keys）：键族/身份/三态/集合策略/端口契约 -->
     <ProjectReference Include="$(Proj_KeySpace)" />
+    <!-- 数据分类与绑定内核（Modules\Data\Canon，L2、BCL-only、零引用）：层集/实体类型 facet/
+         关系类型 Class/声明索引/版本门；声明面经生成物注入，运行期零解析 -->
+    <ProjectReference Include="$(Proj_Canon)" />
     <!-- 端口接盒通用框架（Modules\Composition\Wiring，仅依赖 KeySpace + Parsing.Keys）：声明式接线/供给闭合/单投递点 -->
     <ProjectReference Include="$(Proj_Wiring)" />
     <ProjectReference Include="$(Proj_ValidationFramework)" />
@@ -173,6 +176,7 @@
     <Compile Remove="Composition\ParameterResolver\**\*.cs" />
     <Compile Remove="Foundations\InternalStorage\**\*.cs" />
     <Compile Remove="Data\KeySpace\**\*.cs" />
+    <Compile Remove="Data\Canon\**\*.cs" />
     <Compile Remove="Composition\Wiring\**\*.cs" />
     <Compile Remove="Frameworks\ValidationFramework\**\*.cs" />
     <Compile Remove="Frameworks\EventFramework\**\*.cs" />

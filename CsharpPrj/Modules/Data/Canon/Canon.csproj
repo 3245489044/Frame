@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Canon - 数据分类与绑定内核</ModuleRule_Title>
+    <ModuleRule_Layer>2</ModuleRule_Layer>
+    <ModuleRule_Description>以数据为核心的声明内核：层集 / 实体类型（分类 facet：domain/bucket/selection/cap/keyGrammar/container/storage/write/detail/lifecycle/order/display）/ 关系类型（Class + 端点 + 唯一性/墓碑/级联）/ 声明索引 / 版本门。声明面由领域生成并经端口注入，运行期零解析、零 IO、零域词。</ModuleRule_Description>
+    <ModuleRule_Keywords>数据分类;实体类型;关系类型;声明索引;版本门;单一所有者;绑定</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：零 ProjectReference；禁引 Share.*/Strategy.*/Operation.*/Agent.* 与任何 UI 类型" />
+    <ModuleRule_Rule Include="零域词：内核不出现 history/task/node/round/prompt/slot/window 等具体实体名；层/实体/边均以不透明字符串令牌承载" />
+    <ModuleRule_Rule Include="零执行体：不读文件、不写库、不调 LLM；声明快照与绑定快照经端口注入" />
+    <ModuleRule_Rule Include="声明非法即失败：Build 返回 faults 且不产出半可用目录；未知版本显式拒绝，禁回落默认" />
+    <ModuleRule_Rule Include="单一所有者：层集/分类/边词表只由 CanonCatalog 裁决；禁在消费方各写一套映射" />
+    <ModuleRule_Rule Include="排序确定性：层序/分类序/关系序均按声明值排序，重建结果逐字节稳定" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Modules.Canon</RootNamespace>
+    <AssemblyName>Modules.Canon</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>数据分类与绑定内核 — 层集/实体类型/关系类型/声明索引/版本门（BCL-only）</Description>
+  </PropertyGroup>
+
+  <!-- 零 ProjectReference：BCL-only（System.Text.Json 随 net10.0 提供）。 -->
+
+</Project>

@@ -37,8 +37,6 @@ public sealed class RenderStageRunner
     private readonly StyleSystem _styleSystem;
     private readonly EventBindingSystem _eventBindingSystem;
 
-    private readonly Func<bool> _isDisposedCheck;
-
     // 阶段 D：手写四步序列收敛为 StagePipeline<RenderContext>
     // （Load/Creation/Collect/Apply/Bind 五 Stage；Part* 区间控制等价原 ExecuteCore/ExecuteRenderStage 拆分）
     private readonly Modules.Pipeline.IStagePipeline<RenderContext> _pipeline;
@@ -53,8 +51,7 @@ public sealed class RenderStageRunner
         LayoutSystem layoutSystem,
         SplitContainerSystem splitContainerSystem,
         StyleSystem styleSystem,
-        EventBindingSystem eventBindingSystem,
-        Func<bool> isDisposedCheck)
+        EventBindingSystem eventBindingSystem)
     {
         _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
         _controlPool = controlPool ?? throw new ArgumentNullException(nameof(controlPool));
@@ -66,7 +63,6 @@ public sealed class RenderStageRunner
         _splitContainerSystem = splitContainerSystem ?? throw new ArgumentNullException(nameof(splitContainerSystem));
         _styleSystem = styleSystem ?? throw new ArgumentNullException(nameof(styleSystem));
         _eventBindingSystem = eventBindingSystem ?? throw new ArgumentNullException(nameof(eventBindingSystem));
-        _isDisposedCheck = isDisposedCheck ?? throw new ArgumentNullException(nameof(isDisposedCheck));
 
         // 构造五 Stage 管线（复用同一 composition 装配的端口/系统，符合双渲染管线 scope 参数化）
         // S4.5：Apply 之后、Bind 之前插入 RenderMountStage —— root 控件由 Apply 创建注册，挂载在其后；
@@ -259,6 +255,12 @@ public sealed class RenderStageRunner
         // 无宿主或非状态管理场景（未回填）回退 0。消除 BuildResult 挂载前预计算（恒 0）+ 调用方二次覆盖的双算。
         var hostActualChildCount = ctx.HostActualChildCount ?? 0;
 
+        // 内容层物理挂载节点数 = 已物理核验的关系挂载数（子节点）+ 已挂上宿主的 root（1）。
+        // 关系条数是「边」而不是「节点」：零父子关系的合法作用域（仅 root 或平铺控件）边数恒 0，
+        // 旧实现直接以关系数当挂载数，把「root 已挂、控件已创建」误判成未挂载并回滚。
+        var relationsApplied = apply?.RelationsApplied ?? 0;
+        var mountedNodeCount = relationsApplied + (renderExecuted && ctx.RootAttached == true ? 1 : 0);
+
         // S1：最小化永久诊断——打印真实挂载数，作为宿主空态断言（教训：静态分析无法定位同名 root 覆盖时序）。
         // C5：RootContainer 参数已删（仅日志用），日志以 scope 定位。
         // C6：仅"已回填且为 0"（RenderMountStage 挂载后实测宿主空）才升 Info 高亮（挂载断链异常）；
@@ -281,7 +283,7 @@ public sealed class RenderStageRunner
             AppliedCount = appliedCount,
             ElapsedMs = elapsedMs,
             RenderExecuted = renderExecuted,
-            MountedCount = apply?.RelationsApplied ?? 0,
+            MountedCount = mountedNodeCount,
             // D1：内容层挂载数已收敛为 MountedCount 的只读投影（ContentMounted => MountedCount），不再重复赋值。
             OrphanCount = apply?.RelationsSkipped ?? 0,
             ControlsSkippedCount = apply?.ControlsSkipped ?? 0,

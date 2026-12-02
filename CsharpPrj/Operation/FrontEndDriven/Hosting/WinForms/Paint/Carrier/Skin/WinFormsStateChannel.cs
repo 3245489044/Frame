@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
@@ -65,7 +66,37 @@ public static class WinFormsStateChannel
                 appearance.MouseDownBackColor = Color.FromArgb(press);
         }
 
-        return Project(control, PointerPhase.Idle);
+        return Project(control, CurrentPointerPhase(control));
+    }
+
+    /// <summary>
+    /// 载体本地指针相位（悬停 = 光标在客户区；按下 = 捕获中且左键仍按下）。
+    /// <para>唯一实现：主题刷新（<see cref="Bind"/>）与叶子事件跟踪（<c>SkinDecorator.State</c>）共用，
+    /// 避免刷新时把状态单元强制写回 Idle（会丢失当前悬停/按下态）。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    internal static PointerPhase CurrentPointerPhase(Control control)
+    {
+        if (control.IsDisposed) return PointerPhase.Idle;
+
+        var phase = PointerPhase.Idle;
+        try
+        {
+            if (control.IsHandleCreated && control.Visible
+                && control.ClientRectangle.Contains(control.PointToClient(Control.MousePosition)))
+            {
+                phase |= PointerPhase.Hover;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // 句柄在查询期间被销毁：按「不在上面」处理。
+        }
+
+        if (control.Capture && (Control.MouseButtons & MouseButtons.Left) != 0)
+            phase |= PointerPhase.Pressed;
+
+        return phase;
     }
 
     /// <summary>

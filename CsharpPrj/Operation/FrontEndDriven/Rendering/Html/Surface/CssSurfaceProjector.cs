@@ -56,6 +56,13 @@ public static class CssSurfaceProjector
     public static string ClassName(string materialId)
         => CssIdentifier.Sanitize(materialId, MaterialClassPrefix);
 
+    /// <summary>
+    /// 已解析材质 → CSS 类名（**唯一 fallback 选择点**：生效回退材质优先，否则声明 id）。
+    /// </summary>
+    /// <param name="material">已解析材质。</param>
+    public static string ClassForMaterial(ResolvedMaterial material)
+        => ClassName(material.FallbackUsed ?? material.MaterialId);
+
     /// <summary>按已解析表面投影材质类（可带一份全局光态，写成 <c>:root</c> 的 <c>--sl-*</c> 变量）。</summary>
     /// <param name="surface">解析产物。</param>
     /// <param name="light">全局光场采样；null ⇒ 只用材质声明值（不伪装动态）。</param>
@@ -192,7 +199,7 @@ public static class CssSurfaceProjector
         {
             if (material.Layers.Count == 0) continue;
 
-            var className = ClassName(material.FallbackUsed ?? material.MaterialId);
+            var className = ClassForMaterial(material);
             var needClassRule = emittedClasses.Add(className);
             var needSlotRule = !string.IsNullOrEmpty(slot) && emittedSlots.Add(slot);
             if (!needClassRule && !needSlotRule) continue;

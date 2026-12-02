@@ -51,13 +51,18 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
     public UiNode Project(RenderPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        var theme = UiThemeSelection.Resolve(_declaration, _skin);
+        // 皮肤单源：构造点未显式给 skin 时，取主题运行时已解析的当前皮肤（与 CSS 令牌同源），
+        // 禁回落成声明缺省皮肤导致 DOM 主题与 CSS 主题分叉（E-04）。
+        var skin = string.IsNullOrWhiteSpace(_skin) ? NullIfEmpty(SurfaceThemeRuntime.CurrentSkin) : _skin;
+        var theme = UiThemeSelection.Resolve(_declaration, skin);
         return UiNode.Element(
             string.Empty,
             plan.ViewKey,
             null,
             plan.Roots.Select(node => ProjectNode(node, theme)).ToList());
     }
+
+    private static string? NullIfEmpty(string value) => value.Length == 0 ? null : value;
 
     private UiNode ProjectNode(UiSurfaceNode node, ResolvedUi? theme)
     {
@@ -297,10 +302,8 @@ public sealed class HtmlSurfaceBackend : IBackendProjector<UiNode>
             classes.Add(structureClass);
         }
 
-        foreach (var material in container.Materials.Values)
-        {
-            classes.Add(CssSurfaceProjector.ClassName(material.FallbackUsed ?? material.MaterialId));
-        }
+        // 材质类单源 = SurfaceMarkupProjection（fallback 选择在其内唯一实现，禁此处重写）。
+        classes.AddRange(SurfaceMarkupProjection.ClassesForContainer(container));
 
         if (classes.Count > 0)
         {

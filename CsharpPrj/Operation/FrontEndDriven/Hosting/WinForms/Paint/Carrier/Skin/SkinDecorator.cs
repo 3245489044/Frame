@@ -145,15 +145,6 @@ public static partial class SkinDecorator
 
     private static readonly ConditionalWeakTable<Control, string> OpaqueLogged = new();
 
-    /// <summary>
-    /// 缺面补面请求次数（E-04 可数判据）：代次守卫生效后，同一快照代次内重复 Paint 只会计 1 次；
-    /// 该数应与「缺面且出现新代次的次数」一致，而不是与 Paint 次数一致。
-    /// </summary>
-    private static long s_missingFaceRequests;
-
-    /// <summary>缺面补面请求累计次数（判据：远小于该控件 Paint 次数，且与快照代次变化次数同阶）。</summary>
-    internal static long MissingFaceRequestCount => System.Threading.Interlocked.Read(ref s_missingFaceRequests);
-
     /// <summary>父画布上的外阴影钩子（**每父级一个**，子级只记引用数；避免 N 个子控件各画一遍）。</summary>
     private static readonly ConditionalWeakTable<Control, ShadowParentPass> ShadowPasses = new();
 

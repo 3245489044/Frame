@@ -123,8 +123,17 @@ internal sealed class SurfaceRefreshHost
     /// <summary>进入 composed 后连续「本拍没有成功上屏」的拍数（单拍缺失是节奏，连续多拍才是真空）。</summary>
     private int _presentMissStreak;
 
+    /// <summary>「从未计入过」的哨兵：代次与拍标识各自独立，不再用 -1 同时冒充「无快照」与「无上次帧」。</summary>
+    private const long PresentMissNoGeneration = long.MinValue;
+
     /// <summary>上一次已计入 <see cref="_presentMissStreak"/> 的快照代次（按帧去重：同一帧内多控件各失败一次只算 1）。</summary>
-    private long _presentMissGeneration = -1L;
+    private long _presentMissGeneration = PresentMissNoGeneration;
+
+    /// <summary>
+    /// 无快照时的拍标识（本窗口上屏尝试序号）：无代次可去重时用它区分相邻拍，
+    /// 使「composed 已接管但产不出快照」的连续缺失也能累计到 <see cref="PresentDeliveryMissLimit"/>。
+    /// </summary>
+    private long _presentMissAttempt = PresentMissNoGeneration;
 
     /// <summary>交付停滞阈值（拍）：连续这么多拍无一次成功上屏 ⇒ 归还自绘，不等 16.7s 的合成停滞时限。</summary>
     private const int PresentDeliveryMissLimit = 3;
@@ -153,6 +162,11 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private readonly SurfaceFrameAdvanceProtocol _frameAdvance = new();
 
+    /// <summary>
+    /// 帧推进调度器的生命周期令牌：窗口 Detach 即取消，禁止延迟回调在窗口销毁后继续投递。
+    /// </summary>
+    private readonly System.Threading.CancellationTokenSource _life = new();
+
     /// <summary>最近一次推进判定形状（decision|reason）：只在结论变化时落一行，避免 1s/200ms 刷屏。</summary>
     private string _lastAdvanceShape = string.Empty;
 
@@ -164,6 +178,13 @@ internal sealed class SurfaceRefreshHost
     private SurfaceFrameAdvanceDecision AdvanceFrame(SurfaceFrameSnapshot? snapshot)
     {
         if (snapshot is null) return SurfaceFrameAdvanceDecision.Halt;
+
+        // 可见性门：隐藏/最小化窗口不再推进（推进只为屏幕上还要变的像素服务）。
+        if (!_form.IsHandleCreated || !_form.Visible)
+        {
+            _frameAdvance.Complete();
+            return SurfaceFrameAdvanceDecision.Halt;
+        }
 
         // 恢复事实唯一来源 = 合成器的恢复状态（同一份事实，宿主不再从降级集合重算）。
         var recovery = _renderer.RecoveryFacts;
@@ -204,25 +225,46 @@ internal sealed class SurfaceRefreshHost
 
         if (decision != SurfaceFrameAdvanceDecision.Advance) return decision;
 
-        // 唯一调度点：延迟一个 BeatInterval 后走既有 MarkDirty → RefreshScheduler（单飞合并）。
+        // 唯一调度点：延迟一个节拍后走既有 MarkDirty → RefreshScheduler（单飞合并）。
+        // 回读积压时退化到更长间隔，避免「提交—拒绝—发布上一帧」按常规节奏重复。
+        var delayMs = facts.ReadbackBackpressured
+            ? SurfaceFrameAdvanceProtocol.BackpressureIntervalMs
+            : SurfaceFrameAdvanceProtocol.BeatIntervalMs;
         var form = _form;
+        var life = _life.Token;
         _ = System.Threading.Tasks.Task.Run(async () =>
         {
             try
             {
-                await System.Threading.Tasks.Task.Delay(SurfaceFrameAdvanceProtocol.BeatIntervalMs).ConfigureAwait(false);
+                await System.Threading.Tasks.Task.Delay(delayMs, life).ConfigureAwait(false);
+            }
+            catch (System.OperationCanceledException)
+            {
+                _frameAdvance.Complete();
+                return;
             }
             catch
             {
-                // 无取消源；异常只可能来自进程收尾，投递侧会自判存活。
+                // 延迟异常只可能来自进程收尾：释放闸后由下一次驱动重开，不在此静默持闸。
+                _frameAdvance.Complete();
+                return;
             }
 
-            UiPost.Post(form, () =>
+            // 延迟期间窗口隐藏/销毁：本拍不造，但必须释放闸（否则后续询问恒 Hold）。
+            if (!form.IsHandleCreated || !form.Visible)
+            {
+                _frameAdvance.Complete();
+                return;
+            }
+
+            var posted = UiPost.Post(form, () =>
             {
                 _frameAdvance.Complete();
                 if (form.IsDisposed || !form.IsHandleCreated) return;
                 SurfaceRefreshHost.MarkDirty(form, "frame-advance");
             }, "frame-advance");
+            // 投递被拒 ⇒ 立即释放闸，不依赖 2000ms 在途过期（否则最长 2s 推进停滞）。
+            if (!posted.Accepted) _frameAdvance.Complete();
         });
         return decision;
     }
@@ -434,6 +476,12 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>本 Paint 周期内各消费方实际绑定的代次（判据 C 载体；周期边界 = 换钉）。</summary>
     private readonly HashSet<long> _paintedGenerations = new();
+
+    /// <summary>
+    /// 本窗口投影尾随合并闸（作用域 = 本宿主）：窗口收口只清自己的占位，不影响其他窗口的尾随键。
+    /// <para>投递仍走 <see cref="UiPost"/> 唯一入口；合并语义与 <c>WinFormsUiPost.PostTail</c> 相同。</para>
+    /// </summary>
+    private readonly KeyedPostGate _projectionTail = new();
 
     /// <summary>
     /// 本 Paint 周期内逐控件**实际落笔**顺序（键；仅逐控件路径记录）。
@@ -1076,11 +1124,13 @@ internal sealed class SurfaceRefreshHost
         SurfacePipelineMode? declaredMode = null;
         if (presentation is null)
         {
-            // 兜底已删除：计划不可用不再静默回退 Legacy（Legacy 会把「没装载计划」伪装成「声明为逐控件自绘」）。
-            throw new InvalidOperationException(
-                "ui-card-plan-unavailable: Card 计划未装载，呈现模型无事实来源");
+            // 计划不可用不再静默回退 Legacy，也不得从 UI 消息泵抛异常（Ensure 契约 = 失败返回 null）。
+            // 统一走失败记账：原因可检索，调用方 TryEnsureFor 按 null 分支延迟重试。
+            RecordEnsureFailure("ui-card-plan-unavailable:Card 计划未装载，呈现模型无事实来源", form, null);
+            return null;
         }
-        else if (UiPipelineBootstrap.TryPublish(presentation.Plan, out var publishReason))
+
+        if (UiPipelineBootstrap.TryPublish(presentation.Plan, out var publishReason))
         {
             declaredMode = UiPipelineModeFactory.ToSurfaceMode(presentation.Plan);
         }
@@ -1468,7 +1518,8 @@ internal sealed class SurfaceRefreshHost
             _lastComposeMs = now;
             _composeSuccessStreak++;
             _presentMissStreak = 0;
-            _presentMissGeneration = -1L;
+            _presentMissGeneration = PresentMissNoGeneration;
+            _presentMissAttempt = PresentMissNoGeneration;
         }
         else
         {
@@ -1477,11 +1528,25 @@ internal sealed class SurfaceRefreshHost
             // 单帧缺失属正常节奏（引擎瞬态），连续 3 **帧**才按键；与 StallTimeoutMs 的 16.7s 分轴——
             // 后者防「合法 UI 阻塞误退」，本键防「每拍都失败却因 compose 成功时间被刷新而永不退」。
             // **按帧去重**：同一快照代次内多个 PaintFree 控件各失败一次不得叠加（计量单位=帧，不是控件落笔次数）。
-            var missGeneration = LookupSnapshot(_form).Snapshot?.Generation ?? -1L;
-            if (_presentMissGeneration != missGeneration)
+            // 无快照时没有代次可用：改用本窗口「上屏尝试序号」当拍标识（同拍多控件共享，下一拍前进）。
+            long missGeneration;
+            long missAttempt;
+            if (LookupSnapshot(_form).Snapshot is { } missSnapshot)
+            {
+                missGeneration = missSnapshot.Generation;
+                missAttempt = PresentMissNoGeneration;
+            }
+            else
+            {
+                missGeneration = PresentMissNoGeneration;
+                missAttempt = SurfacePresentHost.FactsOf(_form)?.PresentRequests ?? 0L;
+            }
+
+            if (_presentMissGeneration != missGeneration || _presentMissAttempt != missAttempt)
             {
                 _presentMissStreak++;
                 _presentMissGeneration = missGeneration;
+                _presentMissAttempt = missAttempt;
             }
         }
 
@@ -1659,14 +1724,27 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private void RequestProjectionFlush()
     {
-        // 同键尾随合并：一次投影窗口内只投一次；句柄销毁/投递被拒不会留下「已排队」占位。
-        UiPost.PostTail(_form, "surface.projection-flush:" + _windowId, () =>
+        // 同键尾随合并：一次投影窗口内只投一次；占位归本宿主所有，收口只清本窗口。
+        const string key = "projection-flush";
+        if (!_projectionTail.TryEnter(key)) return;
+
+        var posted = UiPost.Post(_form, () =>
         {
-            System.Threading.Interlocked.Increment(ref _projectionFlushes);
-            // 投影结束 = 本趟几何已定稿：背板内容版本同点前移（逐卡面键含它，见 SurfaceCardFaceCache）。
-            SurfaceWindowBackdropSource.NotifyContentChanged(_form);
-            MarkWindowDirty("projection-echo");
+            try
+            {
+                System.Threading.Interlocked.Increment(ref _projectionFlushes);
+                // 投影结束 = 本趟几何已定稿：背板内容版本同点前移（逐卡面键含它，见 SurfaceCardFaceCache）。
+                SurfaceWindowBackdropSource.NotifyContentChanged(_form);
+                MarkWindowDirty("projection-echo");
+            }
+            finally
+            {
+                _projectionTail.Exit(key);
+            }
         }, "projection-echo");
+
+        // 投递被拒绝（句柄销毁/无消息队列）：立即释放占位，避免该键永久停在「已在队」。
+        if (!posted.Accepted) _projectionTail.Exit(key);
     }
 
     /// <summary>标记窗口脏（供载体事件/主题切换调用；<paramref name="reason"/> 只进日志）。</summary>
@@ -1881,16 +1959,14 @@ internal sealed class SurfaceRefreshHost
         }
 
         if (Interlocked.Exchange(ref _pointerDrainScheduled, 1) == 1) return;
-        try
-        {
-            form.BeginInvoke((Action)(DrainPointerPending));
-        }
-        catch (InvalidOperationException)
-        {
-            // 窗口在 BeginInvoke 之前销毁（句柄重建/关闭）：与上面同一事实，记账。
-            Interlocked.Exchange(ref _pointerDrainScheduled, 0);
-            Interlocked.Increment(ref _pointerDropped);
-        }
+
+        // 统一投递入口：存活/句柄检查与异常归因由 UiPost 承担（不再裸 BeginInvoke，也不再只捕 InvalidOperationException）。
+        var posted = UiPost.Post(form, DrainPointerPending, "pointer-tail");
+        if (posted.Accepted) return;
+
+        // 窗口在投递瞬间销毁/句柄重建（含 ObjectDisposed 竞态）：与上面同一事实，记账。
+        Interlocked.Exchange(ref _pointerDrainScheduled, 0);
+        Interlocked.Increment(ref _pointerDropped);
     }
 
     /// <summary>补发待处理指针（唯一消费点；无待处理位 ⇒ 零动作）。</summary>
@@ -2708,8 +2784,11 @@ internal sealed class SurfaceRefreshHost
         var report = _carrier.Detach(ApplyDetachEffects);
         // 未装配也要收口：构造期订阅的几何事件不由装配闸管，必须与收口副作用对称清零。
         if (report.Outcome == CarrierDetachOutcome.NotAttached) ApplyDetachEffects();
-        // 收口后清空尾随占位：句柄销毁后未执行的尾随动作不会再回来。
-        UiPost.ResetTail();
+        // 收口后清空**本窗口**的尾随占位：句柄销毁后未执行的尾随动作不会再回来。
+        // 不再调用进程级 UiPost.ResetTail()——那会释放其他存活窗口的键占位，跨窗口互相干扰。
+        _projectionTail.Clear();
+        // 窗口结束即摘除宿主注册：此后 LookupSnapshot/ScopeOf/StateOf 不再返回已收口宿主。
+        Hosts.Remove(_form);
     }
 
     /// <summary>收口副作用（与装配副作用对称；重复执行幂等）。</summary>
@@ -2728,6 +2807,9 @@ internal sealed class SurfaceRefreshHost
         SurfaceLightRegistry.PublishPointer(null);
         _service?.Detach();
         _pendingService = null;
+        // 先摘掉本拍快照钉再释放帧：否则 LookupSnapshot 仍会返回 _paintSnapshot（已 ReleaseFrames 的帧），
+        // 窗口关闭后的绘制/探针读位图即 use-after-dispose。
+        _paintSnapshot = null;
         _store.Clear();
         if (PendingEnsureCount == 0) UnhookIdle();
 
@@ -2741,6 +2823,15 @@ internal sealed class SurfaceRefreshHost
         SurfaceFrameStageAccount.Forget(_windowId);
 
         _service = null;
+
+        // 帧推进调度随窗口生命周期结束：取消延迟回调，避免销毁后继续投递 MarkDirty。
+        try
+        {
+            _life.Cancel();
+        }
+        catch (System.ObjectDisposedException)
+        {
+        }
     }
 
     /// <summary>

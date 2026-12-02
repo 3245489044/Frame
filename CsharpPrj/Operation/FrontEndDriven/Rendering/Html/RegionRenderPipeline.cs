@@ -324,9 +324,11 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         var hasStreams = streams.Count > 0;
         var hasLeaves = leaves is { Count: > 0 };
 
-        // 空计划 ⇒ 无任何写目标，不得推进 baseline（契约：送达且变化才 Commit）。
+        // 空计划（输入已处理、但本拍无任何可见写目标）⇒ 仍提交已决策的指纹：
+        // 否则稳定输入变化却无可见差异时，下一拍会再次判定「变化」并重跑昂贵的区域渲染（E-07）。
+        // 渲染失败/声明缺件不在此列（上面的 early-return 不提交，交给下一拍重试）。
         // 判据单源 = TickDecision（Modules，载荷无关）：禁在本类再写第二条「全空」判定。
-        if (TickDecision.IsEmpty(hasRoots, hasTrees, hasStreams, hasLeaves)) return RenderOutput.Skip;
+        if (TickDecision.IsEmpty(hasRoots, hasTrees, hasStreams, hasLeaves)) return Done(RenderOutput.Skip);
 
         if (hasRoots)
         {

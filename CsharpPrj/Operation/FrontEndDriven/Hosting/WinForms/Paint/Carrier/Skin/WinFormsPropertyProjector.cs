@@ -44,13 +44,31 @@ public static class WinFormsPropertyProjector
     /// <param name="tintArgb">C 类 accent 色（null = 无色）。</param>
     /// <param name="reason">不可投影原因（可空）。</param>
     public static bool TryApply(Control? control, ResolvedMaterial? material, int? tintArgb, out string? reason)
+        => TryApplyCore(control, material, tintArgb, allowForeignOwner: false, out reason);
+
+    /// <summary>
+    /// 绘制链失败时的**显式降级写入口**：允许像素归属非 Property 的控件落属性实心面。
+    /// <para>唯一例外点（调用方 = <c>SkinDecorator.ApplyDegradedFace</c>）：owner-draw 控件的绘制像素归 Composer，
+    /// 常规 <see cref="TryApply(Control?, ResolvedMaterial?, int?, out string?)"/> 会被归属守卫拒绝，
+    /// 于是「绘制失败 ⇒ 降级实心面」从未发生。此处仍走本类同一写点，不产生第二写者。</para>
+    /// </summary>
+    /// <param name="control">目标控件。</param>
+    /// <param name="material">已解析材质。</param>
+    /// <param name="reason">不可投影原因（可空）。</param>
+    internal static bool TryApplyDegraded(Control? control, ResolvedMaterial? material, out string? reason)
+        => TryApplyCore(control, material, tintArgb: null, allowForeignOwner: true, out reason);
+
+    private static bool TryApplyCore(
+        Control? control, ResolvedMaterial? material, int? tintArgb, bool allowForeignOwner, out string? reason)
     {
         reason = null;
         if (control is null || material is null) { reason = "no-material"; return false; }
 
         // 像素归属守卫（INV-1）：已裁决为非属性 owner ⇒ 拒绝。
         // 未裁决（null，未装配/单测直调）保持旧行为，不把「未知」当 Property 放行成第二写者判据。
-        if (SkinDecorator.RenderOwnerOf(control) is { } owner && owner != SurfaceRenderOwner.Property)
+        // 降级入口显式豁免：绘制链已失败，属性实心面是该控件当前唯一的可见像素出口。
+        if (!allowForeignOwner
+            && SkinDecorator.RenderOwnerOf(control) is { } owner && owner != SurfaceRenderOwner.Property)
         {
             reason = "owner-" + owner.ToString().ToLowerInvariant();
             return false;

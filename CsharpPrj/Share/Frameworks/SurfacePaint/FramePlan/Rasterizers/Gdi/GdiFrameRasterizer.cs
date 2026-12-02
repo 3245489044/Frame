@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using Modules.Frameworks.SurfaceFrame;
+using Share.SurfacePaint.Blur;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Raster;
 
@@ -229,8 +230,17 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
             return false;
         }
 
+        // 准入（唯一闸门）：σ 上限 + 像素量上限；拒绝时带原因，不把病态背板拖进整窗模糊。
+        if (!SurfaceBlurAdmission.TryAdmit(
+                source.Width, source.Height, step.Params.BlurSigmaDip ?? 0f, target.Scale,
+                out var admittedSigmaDip, out var admitReason))
+        {
+            issues.Add("blur-denied:" + admitReason);
+            return false;
+        }
+
         // σ→半径的唯一换算 = SurfaceFaceGeometry.BlurRadiusPx（四舍五入）；执行器不自己写 sigma×scale。
-        var sigma = SurfaceFaceGeometry.BlurRadiusPx(step.Params.BlurSigmaDip ?? 0f, target.Scale);
+        var sigma = SurfaceFaceGeometry.BlurRadiusPx(admittedSigmaDip, target.Scale);
         using var blurred = SurfaceRaster.Blur(source, sigma);
         using var path = RoundedPath(bounds, radius);
         var sourceRect = target.SourceRect ?? new RectangleF(0f, 0f, source.Width, source.Height);

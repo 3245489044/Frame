@@ -33,6 +33,12 @@ internal static class SurfaceLeafFace
 {
     private static readonly ConditionalWeakTable<Control, LeafCache> Caches = new();
 
+    /// <summary>切片构建失败（每控件一条；成功重建后重新武装）。</summary>
+    private static readonly PerControlOnce<Control> SliceFailureLogged = new();
+
+    /// <summary>状态兜底图构建失败（每控件一条；成功后重新武装）。</summary>
+    private static readonly PerControlOnce<Control> FallbackFailureLogged = new();
+
     private static long _applied;
     private static long _noSnapshot;
     private static long _noComposite;
@@ -184,9 +190,22 @@ internal static class SurfaceLeafFace
             // 状态墨在**同一张切片**上落笔：圆角/阴影由 alpha 遮罩自然保留。
             ApplyStateInk(image, state);
         }
-        catch
+        catch (Exception ex)
         {
             image?.Dispose();
+            // NoSilentOutlet：切片构建失败必须可归因（否则表现为「按钮变空白」且日志无痕）。
+            if (SliceFailureLogged.TryMark(control))
+            {
+                FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("SurfaceLeafFace_slice_failed", new
+                {
+                    type = control.GetType().Name,
+                    control = control.Name,
+                    generation = snapshot.Generation,
+                    reason = "slice-build-failed",
+                    exception = ex.ToString(),
+                });
+            }
+
             ClearPixelSource(control);
             return false;
         }
@@ -201,6 +220,7 @@ internal static class SurfaceLeafFace
 
         control.BackgroundImage = image;
         previous?.Dispose();
+        SliceFailureLogged.Forget(control);
         Interlocked.Increment(ref _applied);
         return true;
     }
@@ -430,9 +450,22 @@ internal static class SurfaceLeafFace
 
             SurfaceStateInkPainter.Apply(image, tint);
         }
-        catch
+        catch (Exception ex)
         {
             image?.Dispose();
+            // NoSilentOutlet：状态兜底图失败也要可归因，否则 Idle 之外的反馈消失且无痕。
+            if (FallbackFailureLogged.TryMark(control))
+            {
+                FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("SurfaceLeafFace_fallback_failed", new
+                {
+                    type = control.GetType().Name,
+                    control = control.Name,
+                    state = stateId,
+                    reason = "fallback-face-build-failed",
+                    exception = ex.ToString(),
+                });
+            }
+
             return;
         }
 
@@ -447,6 +480,7 @@ internal static class SurfaceLeafFace
 
         control.BackgroundImage = image;
         previous?.Dispose();
+        FallbackFailureLogged.Forget(control);
     }
 
     private sealed class LeafCache

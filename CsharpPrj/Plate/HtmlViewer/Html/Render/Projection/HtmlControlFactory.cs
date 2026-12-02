@@ -49,10 +49,16 @@ public static class HtmlControlFactory
 
             case "textbox":
                 return config.Multiline == true
-                    ? MarkupTag.Element("textarea", WithStyle(BaseAttrs(config), styleCss), UiMarkup.Trusted(text), ControlDialect)
+                    ? MarkupTag.Element(
+                        "textarea",
+                        WithStyle(TextAttrs(config), styleCss).AddIfAny("placeholder", config.Placeholder),
+                        UiMarkup.Trusted(text),
+                        ControlDialect)
                     : MarkupTag.Void(
                         "input",
-                        WithStyle(BaseAttrs(config, "text"), styleCss).Add("value", config.Text ?? string.Empty),
+                        WithStyle(TextAttrs(config, "text"), styleCss)
+                            .AddIfAny("placeholder", config.Placeholder)
+                            .Add("value", config.Text ?? string.Empty),
                         ControlDialect);
 
             case "button":
@@ -106,7 +112,8 @@ public static class HtmlControlFactory
             case "numericupdown":
                 return MarkupTag.Void(
                     "input",
-                    WithStyle(BaseAttrs(config, "number"), styleCss)
+                    WithStyle(TextAttrs(config, "number"), styleCss)
+                        .AddIfAny("placeholder", config.Placeholder)
                         .Add("value", config.Value.ToString()),
                     ControlDialect);
 
@@ -148,6 +155,10 @@ public static class HtmlControlFactory
             attrs.Add("data-layout", config.Layout!.Intent);
         return attrs;
     }
+
+    /// <summary>输入面属性：统一类 = 样式单源 components.json 的 inputFace（玻璃容器内透明）。</summary>
+    private static MarkupAttrBatch TextAttrs(ControlConfig config, string? type = null)
+        => BaseAttrs(config, type).Class("input", "input");
 
     /// <summary>
     /// HTML 语义类型 → 共享组件 id（§2 <c>SurfaceBinding.ComponentId</c>）。

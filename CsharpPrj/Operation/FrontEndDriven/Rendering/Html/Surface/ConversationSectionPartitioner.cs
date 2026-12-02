@@ -30,7 +30,7 @@ internal sealed record ConversationSection(
 
 /// <summary>
 /// 段划分（**唯一实现**）：面序 + 通道分流 + 头提示前置 + 轮分组 + 降级/空态。
-/// <para>段键规则冻结在此：<c>degraded:&lt;reason&gt; / empty / head / op / round:&lt;n&gt;</c>。</para>
+/// <para>段键规则冻结在此：<c>degraded:&lt;reason&gt; / empty / head / op /&lt;SegmentKey 或 r{round}&gt;</c>。</para>
 /// <para>旧字符串投影器与新表面管线共用本划分，保证切换时段键逐字相等。</para>
 /// </summary>
 internal static class ConversationSectionPartitioner
@@ -68,8 +68,15 @@ internal static class ConversationSectionPartitioner
             }
         }
 
+        var order = options.SurfaceOrder ?? RenderSurfaceCatalog.OrderOf(regions);
+        // 头提示层是否要抽出：显式面序（宿主 SurfaceOrder 或声明 surfaces）已声明 HeadPrompt 时，
+        // 不得再被 HeadBandOrdering 单独否决为静默空集（E-03）。
+        var headOrdered = options.HeadBandOrdering
+            || (order.Contains(RenderSurface.HeadPrompt)
+                && (options.SurfaceOrder is not null || regions.Surfaces.Count > 0));
+
         IReadOnlyList<ConversationRenderItem> head = Array.Empty<ConversationRenderItem>();
-        if (options.HeadBandOrdering)
+        if (headOrdered)
         {
             head = dialogue.Where(projection.IsPrompt).ToList();
             if (head.Count > 0)
@@ -92,7 +99,7 @@ internal static class ConversationSectionPartitioner
             .ToList();
         var latestRound = rounds.Count > 0 ? rounds[^1].Round : 0;
 
-        foreach (var renderSurface in options.SurfaceOrder ?? RenderSurfaceCatalog.OrderOf(regions))
+        foreach (var renderSurface in order)
         {
             switch (renderSurface)
             {
@@ -115,8 +122,10 @@ internal static class ConversationSectionPartitioner
                 case RenderSurface.Dialogue:
                     foreach (var round in rounds)
                     {
+                        // 段键 = 分组键本身（SegmentKey 稳定键；无 SegmentKey 时回退为 r{Round}），
+                        // 不再丢弃它改写成 r{Round}：否则同轮号不同分组会产出重复段键（E-10）。
                         sections.Add(new ConversationSection(
-                            FragmentKeys.RoundSection(round.Round),
+                            round.Key,
                             ConversationSectionKind.Round,
                             round.Items,
                             Round: round.Round,

@@ -3,8 +3,10 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Card.Surface.Contract.Scene;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Scene;
 using Share.SurfacePaint.Carrier;
 using Share.SurfacePaint.Hosting.Backdrop;
@@ -42,6 +44,13 @@ internal sealed class WinFormsSurfaceBackdropField : ISurfaceBackdropField
     /// <summary>声明来源（背板/页场来源的声明面）。</summary>
     internal SurfaceBackdropKind DeclaredSource { get; }
 
+    /// <summary>
+    /// 取整窗内容层帧（供采集路径注入使用，不再由调用点直接碰 producer）。
+    /// <para>与 <see cref="TryCapture"/> 共用同一条 producer/来源裁决；返回值可为显式 Unavailable。</para>
+    /// </summary>
+    internal SurfaceTextureFrame CaptureWindowFrame()
+        => SurfaceWindowBackdropSource.CaptureContentLayer(_form, DeclaredSource);
+
     /// <inheritdoc />
     public bool TryCapture(
         in WindowSurfaceKey window,
@@ -62,6 +71,21 @@ internal sealed class WinFormsSurfaceBackdropField : ISurfaceBackdropField
         if (_form.IsDisposed || !_form.IsHandleCreated)
         {
             reason = "backdrop-window-not-ready";
+            return false;
+        }
+
+        // 采集固定用构造时的 _form：键必须指向同一窗口，否则会把本窗口像素打上别的窗口键。
+        if (!string.Equals(window.WindowId, SurfaceAmbient.IdOf(_form), StringComparison.Ordinal))
+        {
+            reason = "backdrop-window-mismatch";
+            return false;
+        }
+
+        // 客户区尺寸是键的一部分；与当前窗口不符说明键已陈旧，样本不能冒充本帧。
+        var client = _form.ClientSize;
+        if (window.WidthPx != client.Width || window.HeightPx != client.Height)
+        {
+            reason = "backdrop-window-geometry-stale";
             return false;
         }
 
@@ -159,4 +183,25 @@ internal sealed class WinFormsSurfaceBackdropField : ISurfaceBackdropField
 
     private static int ToPixel(float dip, float scale)
         => (int)Math.Round(dip * scale, MidpointRounding.AwayFromZero);
+}
+
+/// <summary>
+/// 背板场的窗口级注入点：采集路径只问「这个窗口的场是谁」，不再直接调用 producer。
+/// <para>默认按窗口惰性创建 <see cref="WinFormsSurfaceBackdropField"/>；宿主可先注册自定义场覆盖默认。</para>
+/// </summary>
+internal static class SurfaceBackdropFieldHost
+{
+    private static readonly ConditionalWeakTable<Form, WinFormsSurfaceBackdropField> Fields = new();
+
+    /// <summary>注册（或替换）窗口的背板场。</summary>
+    internal static void Bind(Form form, WinFormsSurfaceBackdropField field)
+    {
+        ArgumentNullException.ThrowIfNull(form);
+        ArgumentNullException.ThrowIfNull(field);
+        Fields.AddOrUpdate(form, field);
+    }
+
+    /// <summary>取窗口的背板场（缺省惰性创建）。</summary>
+    internal static WinFormsSurfaceBackdropField For(Form form)
+        => Fields.GetValue(form, static f => new WinFormsSurfaceBackdropField(f));
 }

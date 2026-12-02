@@ -644,6 +644,42 @@
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
+    "WinFormApplier_ControlTypeMismatch": {
+      "template": "Apply 跳过: 控件类型与声明不一致（热重载改类型但物理控件仍是旧类型）— nodeId={nodeId}, name={name}, declaredType={declaredType}, actualType={actualType}",
+      "level": "Warning",
+      "category": "General",
+      "role": "fact.detail"
+    },
+    "VisibilityContract_zero_coverage": {
+      "template": "可见性契约零覆盖（与「全部通过」可区分）— scope={scope}, reason={reason}",
+      "level": "Warning",
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
+    },
+    "HtmlChannel_attach_degraded": {
+      "template": "[HTML] 装配降级（页面可用但交互缺口，已去重）— error={error}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Html",
+      "role": "fact.detail"
+    },
+    "UiCardPlan_unavailable": {
+      "template": "[卡片计划] 不可用 — reason={reason}, artifact={artifact}",
+      "level": "Warning",
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
+    },
+    "UiExecutionPort_target_missing": {
+      "template": "[UI执行] 计划控件在宿主不存在（宿主事实与计划不一致）— plan={plan}, control={control}, channel={channel}, note={note}",
+      "level": "Warning",
+      "category": "General",
+      "role": "fact.detail"
+    },
+    "UiExecutionPort_stroke_unavailable": {
+      "template": "[UI执行] 描边能力不可用 — type={type}, control={control}, width={width}, note={note}",
+      "level": "Warning",
+      "category": "General",
+      "role": "fact.detail"
+    },
     "RenderPipelineComposition_Execute_summary": {
       "template": "RenderPipelineComposition: 执行管线 — scope={scope}, rootEntityId={rootEntityId}, collectedCount={collectedCount}, appliedCount={appliedCount}, elapsedMs={elapsedMs}",
       "level": "Debug",

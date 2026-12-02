@@ -925,15 +925,35 @@ internal sealed class BakedEvalSurface : ISurfaceEvalSurface, IDisposable
         {
             for (var y = 0; y < result.Height; y++)
             {
-                // SrgbRgba8（R,G,B,A）→ GDI+ 32bpp 内存序（B,G,R,A）：只换通道序，不做色彩空间转换。
+                // SrgbRgba8（R,G,B,A，直序）→ GDI+ 32bppPArgb（B,G,R,A，**预乘**）。
+                // 目标位图声明为 PArgb：若不乘 alpha，半透明 tile 的 RGB 会被 GDI+ 当已预乘再乘一次，
+                // 表现为边缘发黑/发灰；预乘必须在本唯一写入点完成，读方不再二次换算。
                 var sourceRow = pixels.Span.Slice(y * result.StrideBytes, rowBytes);
                 for (var x = 0; x < result.Width; x++)
                 {
                     var o = x * 4;
-                    row[o] = sourceRow[o + 2];
-                    row[o + 1] = sourceRow[o + 1];
-                    row[o + 2] = sourceRow[o];
-                    row[o + 3] = sourceRow[o + 3];
+                    var alpha = sourceRow[o + 3];
+                    if (alpha == 255)
+                    {
+                        row[o] = sourceRow[o + 2];
+                        row[o + 1] = sourceRow[o + 1];
+                        row[o + 2] = sourceRow[o];
+                        row[o + 3] = 255;
+                    }
+                    else if (alpha == 0)
+                    {
+                        row[o] = 0;
+                        row[o + 1] = 0;
+                        row[o + 2] = 0;
+                        row[o + 3] = 0;
+                    }
+                    else
+                    {
+                        row[o] = (byte)((sourceRow[o + 2] * alpha + 127) / 255);
+                        row[o + 1] = (byte)((sourceRow[o + 1] * alpha + 127) / 255);
+                        row[o + 2] = (byte)((sourceRow[o] * alpha + 127) / 255);
+                        row[o + 3] = alpha;
+                    }
                 }
 
                 Marshal.Copy(row, 0, data.Scan0 + (y * data.Stride), rowBytes);

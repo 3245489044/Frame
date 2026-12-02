@@ -68,6 +68,14 @@ internal static class SurfaceFragmentPlanner
                     fragments.Add(new ConversationRenderFragment(section.Key, Project(
                         backend, section, projection, declarations, viewKey)));
                     break;
+
+                default:
+                    // 枚举扩展即必须显式降级：无 default 会让新段种类静默丢片段（E-06）。
+                    fragments.Add(new ConversationRenderFragment(
+                        section.Key,
+                        UiFragmentWriter.Fragment(Notices.Degraded(
+                            "section-kind-unmapped:" + section.Kind, projection))));
+                    break;
             }
         }
 

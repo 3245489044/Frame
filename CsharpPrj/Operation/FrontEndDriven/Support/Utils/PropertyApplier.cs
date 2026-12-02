@@ -68,26 +68,40 @@ public static class PropertyApplier
             adapter.SetBackColor(control, bc.ToString());
 
         // M2·布局意图化：原生 Dock/Anchor 接管（优先于像素 Bounds；dock/anchor 实体不产出 Left/Top/Width/Height）
-        if (properties.TryGetValue(UIProtocol.Prop_Dock, out var dock)
-            && dock is string dockStr
-            && !string.IsNullOrWhiteSpace(dockStr)
-            && Enum.TryParse<DockStyle>(dockStr, true, out var dockStyle))
+        if (properties.TryGetValue(UIProtocol.Prop_Dock, out var dock))
         {
-            control.Dock = dockStyle;
-            FrontEndDrivenLog.Log("PropertyApplier_Dock_applied",
-                new { controlName = control.Name, dock = dockStyle.ToString() });
-        }
-        else if (properties.TryGetValue(UIProtocol.Prop_Dock, out var dockRaw))
-        {
-            FrontEndDrivenLog.Log("PropertyApplier_Dock_parse_failed",
-                new { controlName = control.Name, dockRaw = dockRaw?.ToString() });
+            if (dock is string dockStr && !string.IsNullOrWhiteSpace(dockStr))
+            {
+                if (Enum.TryParse<DockStyle>(dockStr, true, out var dockStyle))
+                {
+                    control.Dock = dockStyle;
+                    FrontEndDrivenLog.Log("PropertyApplier_Dock_applied",
+                        new { controlName = control.Name, dock = dockStyle.ToString() });
+                }
+                else
+                {
+                    FrontEndDrivenLog.Log("PropertyApplier_Dock_parse_failed",
+                        new { controlName = control.Name, dockRaw = dockStr });
+                }
+            }
+            else if (dock is null || (dock is string emptyDock && string.IsNullOrWhiteSpace(emptyDock)))
+            {
+                // 目标删除 dock 键（差异集值为 null）⇒ 回退默认 None，否则旧 Dock 永久残留。
+                control.Dock = DockStyle.None;
+            }
         }
 
-        if (properties.TryGetValue(UIProtocol.Prop_Anchor, out var anchor)
-            && anchor is string anchorStr
-            && !string.IsNullOrWhiteSpace(anchorStr))
+        if (properties.TryGetValue(UIProtocol.Prop_Anchor, out var anchor))
         {
-            control.Anchor = ParseAnchor(anchorStr);
+            if (anchor is string anchorStr && !string.IsNullOrWhiteSpace(anchorStr))
+            {
+                control.Anchor = ParseAnchor(anchorStr);
+            }
+            else if (anchor is null || (anchor is string emptyAnchor && string.IsNullOrWhiteSpace(emptyAnchor)))
+            {
+                // 目标删除 anchor 键 ⇒ 回退 WinForms 默认锚定（Top|Left），否则旧锚定永久残留。
+                control.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            }
         }
 
         if (TryGetInt(properties, UIProtocol.Prop_BorderWidth, out var borderWidth)

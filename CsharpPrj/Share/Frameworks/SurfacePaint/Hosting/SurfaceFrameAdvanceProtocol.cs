@@ -53,6 +53,14 @@ public readonly record struct SurfaceFrameAdvanceFacts(
                                         || Absence.ReadbackRejected > 0
                                         || PendingRenders > 0;
 
+    /// <summary>
+    /// 回读背压：本拍已有被拒回读，或帧泵在途超过阈值。积压期间继续按常规间隔加拍
+    /// 只会重复「提交—拒绝—发布上一帧」，因此推进间隔退化为
+    /// <see cref="SurfaceFrameAdvanceProtocol.BackpressureIntervalMs"/>。
+    /// </summary>
+    public bool ReadbackBackpressured => Absence.ReadbackRejected > 0
+                                         || PendingRenders >= SurfaceFrameAdvanceProtocol.BackpressurePendingThreshold;
+
     /// <summary>进度键：只包含「这一拍能带来新信息」的事实，不含 generation（每拍必变，不能当进度）。</summary>
     public SurfaceFrameAdvanceKey Key => new(
         MissingSignature, MissingFaces, Absence.Total, Absence.SubmittedNotRead,
@@ -78,6 +86,12 @@ public sealed class SurfaceFrameAdvanceProtocol
 {
     /// <summary>一次调度的间隔（毫秒）：跨过引擎/呈现的瞬态，又不让恢复延迟成为可感卡顿。</summary>
     public const int BeatIntervalMs = 200;
+
+    /// <summary>回读积压时的调度间隔（毫秒）：不再以常规节奏叠加已过时的提交。</summary>
+    public const int BackpressureIntervalMs = 1000;
+
+    /// <summary>帧泵在途达到该值即视为回读积压（与「被拒回读」同一条背压判据）。</summary>
+    public const int BackpressurePendingThreshold = 2;
 
     /// <summary>同一事实键连续无进展的最大推进次数：到此停止，避免永久重绘。</summary>
     public const int MaxNoProgressBeats = 8;

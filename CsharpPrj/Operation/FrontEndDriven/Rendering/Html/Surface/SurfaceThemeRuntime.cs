@@ -72,6 +72,12 @@ public static partial class SurfaceThemeRuntime
     /// <summary>材质引用集合键（P2 结构换档判据）。</summary>
     private static volatile string _lastMaterialKey = string.Empty;
 
+    /// <summary>当前生效皮肤（CSS 令牌与 DOM 主题共用的唯一取值；空 ⇒ 未绑定）。</summary>
+    private static string? _currentSkin;
+
+    /// <summary>当前生效皮肤（DOM 主题解析与本机制的令牌解析同源，禁各读一次档位）。</summary>
+    public static string CurrentSkin => Volatile.Read(ref _currentSkin) ?? string.Empty;
+
     private static int _tokensOnlySwitchCount;
 
     /// <summary>页底决策未命中累计（视图键与计划视图键不一致 ⇒ 只落到窗口级上限）。</summary>
@@ -216,13 +222,20 @@ public static partial class SurfaceThemeRuntime
     public static int ThemeBindCount => Volatile.Read(ref _themeBindCount);
 
     /// <summary>
-    /// 结构绑定键（声明指纹 + 当前档 + 载体）：同键只做一次结构装配（令牌/类规则/材质注册）。
+    /// 结构绑定键（声明键 + 当前档 + 载体）：同键只做一次结构装配（令牌/类规则/材质注册）。
     /// <para>**不含**光样签名与指针：那两个值每拍可随指针移动变化，把它们放进结构键会让门闩对光抖动失效，
     /// 同一次装配被拆成多次完整重建。光/指针的变化由 <see cref="LightBindKey"/> 单独判定。</para>
     /// </summary>
-    private static string StructuralBindKey()
-        => "surface-theme:" + (Host.DeclarationFingerprint ?? "no-decl") + ":"
+    private static string StructuralBindKey(UiDeclaration ui, SurfaceProgramDeclaration surface)
+        => "surface-theme:" + DeclarationKey(ui, surface) + ":"
            + SurfaceSelectionProvider.Current.ProfileId + ":" + Host.CarrierId;
+
+    /// <summary>
+    /// 声明指纹**单源**（ui + surface）：结构键、部件类规则键、令牌键共用同一取值，
+    /// 不再并列读取宿主 <see cref="ISurfaceThemeHost.DeclarationFingerprint"/> 形成两个失效判据。
+    /// </summary>
+    private static string DeclarationKey(UiDeclaration ui, SurfaceProgramDeclaration surface)
+        => ui.Fingerprint + "|" + (surface.Fingerprint ?? "no-surface");
 
     /// <summary>光/指针键（光样 StableRevision + 指针 CSS 签名）：与结构键分列，只在真正变化时重投影。</summary>
     private static string LightBindKey()
@@ -245,9 +258,75 @@ public static partial class SurfaceThemeRuntime
     /// </summary>
     public static void Rebind() => Ensure();
 
-    /// <summary>令牌档位键（声明指纹 + 皮肤 + 密度；类规则不含它）。</summary>
-    private static string TokenKey(string declarationFingerprint, string skin, string density)
-        => "ui-tokens:" + declarationFingerprint + ":" + skin + ":" + density;
+    /// <summary>令牌档位键（声明键 + 皮肤 + 密度 + 覆盖值；类规则不含它）。</summary>
+    private static string TokenKey(
+        string declarationKey, string skin, string density, IReadOnlyDictionary<string, string>? overrides)
+    {
+        var key = "ui-tokens:" + declarationKey + ":" + skin + ":" + density;
+        if (overrides is null || overrides.Count == 0) return key;
+
+        // 覆盖值（页色端口）变化必须重投影：否则 --bg 会停在旧值上。
+        var parts = new List<string>(overrides.Count * 2 + 1) { key };
+        foreach (var pair in overrides.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            parts.Add(pair.Key);
+            parts.Add(pair.Value);
+        }
+
+        return LogicalKey.Of(parts.ToArray());
+    }
+
+    /// <summary>
+    /// 解析声明作者令牌（**唯一入口**）：两处换档路径共用，任一侧改选择参数不会单边漂移。
+    /// </summary>
+    private static ResolvedUi ResolveTokens(
+        UiDeclaration ui,
+        SurfaceProgramDeclaration surface,
+        string declarationKey,
+        string? skin,
+        IReadOnlyDictionary<string, string>? overrides,
+        out string tokenKey)
+    {
+        var resolved = TokenDocument.Merge(ui, surface).ResolveUi(
+            string.IsNullOrWhiteSpace(skin) ? null : skin,
+            SurfaceSelectionProvider.Current.DensityId,
+            overrides);
+        tokenKey = TokenKey(declarationKey, resolved.Skin, resolved.Density, overrides);
+        return resolved;
+    }
+
+    /// <summary>
+    /// 页色端口的令牌覆盖（**--bg 唯一写点** = <see cref="SurfaceCssProjector.ProjectTokens"/>）。
+    /// </summary>
+    /// <param name="ui">UI 声明（需已声明页底令牌）。</param>
+    /// <param name="publishedPageColor">页色端口值（null ⇒ 未发布）。</param>
+    /// <param name="bodyTransparent">页底决策是否为整页透明。</param>
+    private static IReadOnlyDictionary<string, string>? PageTokenOverrides(
+        UiDeclaration ui, uint? publishedPageColor, bool bodyTransparent)
+    {
+        var tokenId = PageBackgroundTokenId();
+        if (ui.Token(tokenId) is null) return null;
+
+        string value;
+        if (publishedPageColor is { } color)
+        {
+            value = SurfaceColor.ToCssHexCompact(unchecked((int)color));
+        }
+        else if (bodyTransparent)
+        {
+            value = "transparent";
+        }
+        else
+        {
+            return null;
+        }
+
+        return new Dictionary<string, string>(StringComparer.Ordinal) { [tokenId] = value };
+    }
+
+    /// <summary>页底令牌 id（角色表单源 = <see cref="TokenRoles"/>；缺登记 ⇒ 显式失败，不猜名字）。</summary>
+    private static string PageBackgroundTokenId()
+        => TokenRoles.Pairs.First(pair => string.Equals(pair.Role, TokenRoles.PageBackground, StringComparison.Ordinal)).UiToken;
 
     /// <summary>
     /// 材质引用集合键（P1/P2 判据）：档位的 <c>materials</c> 逐字相等 ⇒ 换的是令牌，不是材质。
@@ -290,20 +369,21 @@ public static partial class SurfaceThemeRuntime
         }
 
         var skin = SurfaceResolver.SkinForProfile(surface, profile);
-        var resolved = TokenDocument.Merge(ui, surface).ResolveUi(
-            string.IsNullOrWhiteSpace(skin) ? null : skin,
-            SurfaceSelectionProvider.Current.DensityId);
-        var key = TokenKey(ui.Fingerprint, resolved.Skin, resolved.Density);
+        var overrides = PageTokenOverrides(ui, Share.SurfacePaint.PageColorSource.Current, bodyTransparent: false);
+        var resolved = ResolveTokens(ui, surface, DeclarationKey(ui, surface), skin, overrides, out var key);
         if (string.Equals(key, _lastTokenKey, StringComparison.Ordinal)) return true;
 
         var tokensCss = SurfaceCssProjector.ProjectTokens(resolved);
-        _lastTokenKey = key;
-        _lastTokenCss = tokensCss;
-        _lastThemeCss = tokensCss + _lastPartsCss + _lastSurfaceCss;
 
         // 静态档同步（只重拼字符串，类规则原样复用）：换档后新建页面不落旧令牌。
         HtmlAssetRegistry.RegisterStyleModule(
             SurfaceCssProjector.ModuleName, tokensCss + _lastPartsCss);
+
+        // 缓存只在注册成功之后推进：注册抛异常 ⇒ 下一拍仍会重试（E-01 的顺序约束）。
+        _lastTokenKey = key;
+        _lastTokenCss = tokensCss;
+        _lastThemeCss = tokensCss + _lastPartsCss + _lastSurfaceCss;
+        Volatile.Write(ref _currentSkin, resolved.Skin);
 
         Interlocked.Increment(ref _tokensOnlySwitchCount);
         Volatile.Write(ref _lastTokensOnlyBytes, tokensCss.Length);
@@ -361,14 +441,14 @@ public static partial class SurfaceThemeRuntime
 
         // 两个门闩分列：结构键（声明/档/载体）与光键（StableRevision/指针）任一变化才重投影。
         // 结构未变且光未变 ⇒ 直接返回，不再重复构建同一份主题（同一次装配窗口内 glass_injected 只落一次）。
-        var structuralChanged = BoundKeys.TryAdd(StructuralBindKey(), 0);
+        // 门闩只在装配成功之后写入（见 try 末尾）：装配失败不得让同键永久早退。
+        var structuralKey = StructuralBindKey(ui, surface);
+        var structuralChanged = !BoundKeys.ContainsKey(structuralKey);
         var lightKey = LightBindKey();
         if (!structuralChanged && string.Equals(lightKey, _lastLightKey, StringComparison.Ordinal))
         {
             return;
         }
-
-        _lastLightKey = lightKey;
 
         Interlocked.Increment(ref _themeBindCount);
         if (!_lightSubscribed)
@@ -440,23 +520,42 @@ public static partial class SurfaceThemeRuntime
                 EffectiveDeclaredTier: declared.TierText,
                 Reason: glassSpec.Reason);
 
+            // 页底决策（唯一生产点 = Card.UiPresentationPolicy）：先裁决一次，令牌覆盖与投影器共用同一布尔。
+            // 视图键先过 Card 判据（显式映射 → 唯一视图推导）；解析成功才走逐视图决策。
+            // 解析不了（单页多视图）走声明聚合（合取），禁以控件名冒充视图键，也禁回落成整窗透明。
+            var bodyTransparent = false;
+            if (plan.IsDeclared)
+            {
+                var pageView = UiViewKeyPolicy.Resolve(Host.PrimaryViewerName, plan.Views.Keys.ToList());
+                var pageDecision = pageView.Resolved
+                    ? plan.PageDecisionFor(pageView.ViewKey)
+                    : plan.PageDecisionForPage();
+                // 原因码出口（唯一写点）：降级/未命中必须可观测，禁只留字段（E-09/R-01）。
+                RecordPageDecision(pageDecision, pageView.Resolved ? pageView.ViewKey : null);
+                // 未命中计数只记「真漂移」：解析出键但计划无该视图。多视图 + 未解析 = 聚合路径（非退化）。
+                if (pageView.Resolved && !plan.HasPageDecision(pageView.ViewKey))
+                {
+                    Interlocked.Increment(ref _pageDecisionMissCount);
+                }
+
+                bodyTransparent = pageDecision.HtmlBody == UiHtmlBodyKind.Transparent;
+            }
+
+            // 页色端口在本 Bind 内只读一次：令牌覆盖、CSS 出口与主题事件共用同一快照（禁两次读取跨代）。
+            var publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
+            var tokenOverrides = PageTokenOverrides(ui, publishedPageColor, bodyTransparent);
+
             // 产物拆分（换档两相的落点）：令牌变量块与单元类规则分开注册/分开推送。
             // 类规则只引用变量名 ⇒ 令牌变化不必重算类规则；变量块变化不必重建材质目录。
-            // 解析入口唯一：TokenDocument 合并两库后给出载体视图（同名不同值以 Conflicts 暴露）。
-            var tokenDocument = TokenDocument.Merge(ui, surface);
-            var resolvedUi = tokenDocument.ResolveUi(
-                string.IsNullOrWhiteSpace(usedSkin) ? null : usedSkin,
-                SurfaceSelectionProvider.Current.DensityId);
+            // 解析入口唯一：ResolveTokens 合并两库后给出载体视图（同名不同值以 Conflicts 暴露）。
+            var declarationKey = DeclarationKey(ui, surface);
+            var resolvedUi = ResolveTokens(ui, surface, declarationKey, usedSkin, tokenOverrides, out var tokenKey);
             var tokensCss = SurfaceCssProjector.ProjectTokens(resolvedUi);
             var partsCss = SurfaceCssProjector.ProjectParts(resolvedUi);
 
-            var declKey = "ui-parts:" + ui.Fingerprint + ":" + Host.CarrierId;
+            var declKey = "ui-parts:" + declarationKey + ":" + Host.CarrierId;
             var partsChanged = !string.Equals(declKey, _lastDeclKey, StringComparison.Ordinal);
-            if (partsChanged) _lastDeclKey = declKey;
-
-            var tokenKey = TokenKey(ui.Fingerprint, resolvedUi.Skin, resolvedUi.Density);
             var tokensChanged = !string.Equals(tokenKey, _lastTokenKey, StringComparison.Ordinal);
-            if (tokensChanged) _lastTokenKey = tokenKey;
 
             // 静态档保持「变量块 + 类规则」一份：页面首帧即有变量可用。
             // 令牌变化只重拼字符串（类规则原样复用），不重算规则、不重建材质。
@@ -465,15 +564,17 @@ public static partial class SurfaceThemeRuntime
                 HtmlAssetRegistry.RegisterStyleModule(SurfaceCssProjector.ModuleName, tokensCss + partsCss);
             }
 
+            // 缓存只在注册成功之后推进：注册抛异常 ⇒ 下一拍仍会重试（E-01 的顺序约束）。
+            _lastDeclKey = declKey;
+            _lastTokenKey = tokenKey;
             _lastPartsCss = partsCss;
             _lastTokenCss = tokensCss;
+            Volatile.Write(ref _currentSkin, resolvedUi.Skin);
             liveCss.Append(tokensCss).Append(partsCss);
 
             // 聚拢产物 → .material-* 规则（唯一入口 = CssSurfaceProjector.Project(bundle)）。
             // 表面段单列：它是 P2（结构/材质）产物，令牌单换档时整段不动、不重推。
             var surfaceCss = new StringBuilder();
-            // 页色端口在本 Bind 内只读一次：CSS 出口与主题事件共用同一快照（禁两次读取跨代）。
-            uint? publishedPageColor = null;
             if (!plan.IsDeclared)
             {
                 // 可诊断性：表面未解析时根本不会进入 LightSample，必须单独记一条原因码。
@@ -503,23 +604,7 @@ public static partial class SurfaceThemeRuntime
                 // 光必须随投影一起交给 HTML 侧：--sl-* 与页场令牌都来自同一份聚拢产物。
                 // 玻璃选层结论一并传入：σ 在计划工厂内经唯一入口（SurfaceBlurSigma.ResolveDip）解析，
                 // CSS 执行器只读计划参数 —— 避免同一材质两载体各自回读规格形成第二真值。
-                // 页底决策（唯一生产点 = Card.UiPresentationPolicy）：先在运行时裁决一次，
-                // 再把同一布尔交给投影器；禁投影器另读窗口级上限，避免同一帧页场姿态与页底色两套判据。
-                // 视图键先过 Card 判据（显式映射 → 唯一视图推导）；解析成功才走逐视图决策。
-                // 解析不了（单页多视图）走声明聚合（合取），禁以控件名冒充视图键，也禁回落成整窗透明。
-                var pageView = UiViewKeyPolicy.Resolve(Host.PrimaryViewerName, plan.Views.Keys.ToList());
-                var pageDecision = pageView.Resolved
-                    ? plan.PageDecisionFor(pageView.ViewKey)
-                    : plan.PageDecisionForPage();
-                // 原因码出口（唯一写点）：降级/未命中必须可观测，禁只留字段（E-09/R-01）。
-                RecordPageDecision(pageDecision, pageView.Resolved ? pageView.ViewKey : null);
-                // 未命中计数只记「真漂移」：解析出键但计划无该视图。多视图 + 未解析 = 聚合路径（非退化）。
-                if (pageView.Resolved && !plan.HasPageDecision(pageView.ViewKey))
-                {
-                    Interlocked.Increment(ref _pageDecisionMissCount);
-                }
-
-                var bodyTransparent = pageDecision.HtmlBody == UiHtmlBodyKind.Transparent;
+                // 页底布尔由上方唯一裁决一次（与令牌覆盖同源），投影器不再另读窗口级上限。
                 var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), glassSpec, bodyTransparent);
                 // 产物侧计数：数已产出 CSS 里的字面量（不读 SupportsBlur / 任何 lift 结论），
                 // 用于区分「协商说可模糊」与「像素上真有 backdrop 规则」。
@@ -598,28 +683,11 @@ public static partial class SurfaceThemeRuntime
                         RequestedProfile: plan.ProfileId));
                 }
 
-                // 页底单源（方向 = HTML 读窗口侧）：页色端口 → 唯一 --bg 写点 → body 姿态。
-                // 页场已开启时背板（background-image + var(--bg) 底色）由投影器写，运行时不再搬回 body；
-                // 关闭时 body 背景色也取同一个端口值，保证「页场渐变 / --bg / body 底色」三处同源。
-                //
-                // 旧实现对玻璃档「不写页底色」并假设 --bg 无写者；实际 ProjectTokens 每次都会写 --bg
-                // （声明别名 surface_plain = #ffffff），玻璃档因此落到白色——比非玻璃档更不透明。
-                // 页底决策已在投影前裁决（同一份 pageDecision 交给投影器与运行时）。
-                // 页底色单源 = 进程端口（唯一写者 = 外观装配器）；未发布 ⇒ 不写（不伪造、不回落第二来源）。
-                publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
+                // 页底单源：--bg 的唯一写点 = ProjectTokens（页色端口作为令牌覆盖注入，见 tokenOverrides）。
+                // 运行时不再追加 :root{--bg} 第二次覆盖；这里只写 body 姿态（页场未接管背板时）。
                 var pageBackground = publishedPageColor is { } color
                     ? SurfaceColor.ToCssHexCompact(unchecked((int)color))
                     : string.Empty;
-                surfaceCss.Append('\n');
-                if (pageBackground.Length > 0)
-                {
-                    surfaceCss.Append(":root{--bg:").Append(pageBackground).Append('}');
-                }
-                else if (bodyTransparent)
-                {
-                    // 页色端口未发布且整页透明：显式透明，禁回落成不透明。
-                    surfaceCss.Append(":root{--bg:transparent}");
-                }
 
                 // body 姿态只在页场未接管背板时写；页场开启时背板归投影器，避免把页场从背板挪回面板
                 // （模糊被自身背景覆盖）。整页透明时 body 必须显式透明。
@@ -668,6 +736,10 @@ public static partial class SurfaceThemeRuntime
             // WinForms 载体同源接线（材质目录 + 资源根 + owner-draw 开关）。
             // 声明必须显式传入：本方法运行在聚合值工厂完成之后，但内部不得回读该聚合值。
             Host.EnsureWinFormsSkin(surface);
+
+            // 门闩只在装配全部成功之后落账：上面任一步抛异常 ⇒ 同键不会被标记，下一拍仍可重试（E-01）。
+            BoundKeys.TryAdd(structuralKey, 0);
+            _lastLightKey = lightKey;
         }
         catch (Exception ex)
         {
@@ -834,8 +906,9 @@ public static partial class SurfaceThemeRuntime
         var signature = PointerCssSignature(pointer);
         var cssChanged = !string.Equals(signature, _lastPointerCssSignature, StringComparison.Ordinal);
         _lastPointerCssSignature = signature;
-        if (cssChanged && pointer is not null)
+        if (cssChanged)
         {
+            // 指针由「有」变「无」同样要重投影：否则已推送的主题仍保留旧 --sl-pointer-*。
             Rebind();
             return;
         }

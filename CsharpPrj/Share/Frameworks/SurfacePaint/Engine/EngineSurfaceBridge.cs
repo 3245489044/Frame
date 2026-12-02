@@ -409,7 +409,9 @@ public static partial class EngineSurfaceBridge
     }
 
     /// <summary>
-    /// 帧 token（同视口/同绘制项/同光/同背景 ⇒ 同帧）。
+    /// 帧 token（同视口/同绘制项/同背板结构/同体积/同预算 ⇒ 同帧）。
+    /// <para>token 是**内容身份**，不含光照与背板发布版本：两者随指针/重采每拍变化，
+    /// 进键会让缓存键每拍漂移（结构性 miss）；它们作为请求参数单独传递。</para>
     /// <para>绘制项的**全部像素字段**都进键：玻璃档位（模糊/折射/色散/菲涅耳）就落在 Param0..3，
     /// 不进键会在切档后复用旧档位像素（同一材质/光/尺寸 ⇒ 假命中）。</para>
     /// <para>键的载体是**定长二进制**（量化后的定点整数），不再逐字段 <c>float.ToString</c>：
@@ -420,9 +422,9 @@ public static partial class EngineSurfaceBridge
     {
         var volumes = request.Volumes;
         var volumeCount = volumes?.Count ?? 0;
-        // 头 88 字节 + 每项 60 字节（15 个 int）+ 体积段 4 + 每体积 48 字节（12 个 int）；
+        // 头 72 字节 + 每项 60 字节（15 个 int）+ 体积段 4 + 每体积 48 字节（12 个 int）；
         // 小帧走栈，大帧才落堆（一项一分配也无中间字符串）。
-        var size = 88 + items.Count * 60 + 4 + volumeCount * 48;
+        var size = 72 + items.Count * 60 + 4 + volumeCount * 48;
         // 大帧租用 ArrayPool，不再每次都分配（P3 的可消部分：稳态零分配；键的内容与量化完全不变）。
         byte[]? rented = null;
         Span<byte> buffer = size <= 1024 ? stackalloc byte[size] : (rented = ArrayPool<byte>.Shared.Rent(size));
@@ -431,11 +433,12 @@ public static partial class EngineSurfaceBridge
         WriteInt(buffer, ref offset, request.Width);
         WriteInt(buffer, ref offset, request.Height);
         WriteInt(buffer, ref offset, request.Dpi);
-        WriteLong(buffer, ref offset, (long)HashText(FnvOffset, request.LightToken));
         WriteLong(buffer, ref offset, (long)HashText(FnvOffset, request.Quality));
+        // 帧 token 只承载「内容身份」：几何/材质（items）/背板结构/体积/预算。
+        // LightToken 与 Backdrop.Version 是随时间变化的执行身份，进键会让指针/光照每拍换键 ⇒ 结构性 miss。
+        // 光照与背板发布版本作为请求参数单独传递，不进内容键。
         WriteLong(buffer, ref offset, (long)HashText(FnvOffset, request.Backdrop?.Transport));
         WriteInt(buffer, ref offset, (int)(request.Backdrop?.Kind ?? UiBackend.SurfaceTextureKind.None));
-        WriteLong(buffer, ref offset, request.Backdrop?.Version ?? 0L);
         // 覆盖区/原点：旧键用 F1（0.1 像素），这里同样按 ×10 量化，保住「抖动 0.05 像素仍命中」。
         WriteInt(buffer, ref offset, Quantize(request.Backdrop?.Coverage.Width ?? 0f, 10f));
         WriteInt(buffer, ref offset, Quantize(request.Backdrop?.Coverage.Height ?? 0f, 10f));
@@ -1168,13 +1171,17 @@ public static partial class EngineSurfaceBridge
     private static bool IsTextureSizeValid(int width, int height)
         => SurfaceFrameContract.IsValidDimension(width) && SurfaceFrameContract.IsValidDimension(height);
 
-    /// <summary>把位图整张读成 RGBA（BGRA → RGBA，直通），写入调用方提供的池化缓冲。</summary>
+    /// <summary>
+    /// 把位图整张读成 RGBA（预乘 BGRA → 去预乘 + 通道交换），写入调用方提供的池化缓冲。
+    /// <para>与 <c>IBackdropView.CopyToRgba</c> 用同一条预乘口径：发布段里的像素必须是直通 RGBA，
+    /// 否则预乘位图会被再乘一次（暗边/半透明发黑）。</para>
+    /// </summary>
     private static void ReadBitmapRgba(System.Drawing.Bitmap bitmap, int width, int height, byte[] rgba)
     {
         var data = bitmap.LockBits(
             new System.Drawing.Rectangle(0, 0, width, height),
             System.Drawing.Imaging.ImageLockMode.ReadOnly,
-            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         try
         {
             var row = new byte[width * 4];
@@ -1184,10 +1191,21 @@ public static partial class EngineSurfaceBridge
                 var target = y * row.Length;
                 for (var x = 0; x < row.Length; x += 4)
                 {
-                    rgba[target + x] = row[x + 2];
-                    rgba[target + x + 1] = row[x + 1];
-                    rgba[target + x + 2] = row[x];
-                    rgba[target + x + 3] = row[x + 3];
+                    var b = row[x];
+                    var g = row[x + 1];
+                    var r = row[x + 2];
+                    var a = row[x + 3];
+                    if (a is > 0 and < 255)
+                    {
+                        r = (byte)Math.Min(255, (r * 255 + a / 2) / a);
+                        g = (byte)Math.Min(255, (g * 255 + a / 2) / a);
+                        b = (byte)Math.Min(255, (b * 255 + a / 2) / a);
+                    }
+
+                    rgba[target + x] = r;
+                    rgba[target + x + 1] = g;
+                    rgba[target + x + 2] = b;
+                    rgba[target + x + 3] = a;
                 }
             }
         }

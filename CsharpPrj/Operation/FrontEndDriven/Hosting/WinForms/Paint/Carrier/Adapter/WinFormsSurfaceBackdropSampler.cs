@@ -126,30 +126,44 @@ internal static class WinFormsSurfaceBackdropSampler
 
         using (bitmap)
         {
-            long r = 0, g = 0, b = 0, count = 0;
-            var stride = Math.Max(1, Math.Min(bitmap.Width, bitmap.Height) / 12);
-            for (var y = 0; y < bitmap.Height; y += stride)
-            {
-                for (var x = 0; x < bitmap.Width; x += stride)
-                {
-                    var pixel = bitmap.GetPixel(x, y);
-                    if (pixel.A == 0) continue;
-                    r += pixel.R;
-                    g += pixel.G;
-                    b += pixel.B;
-                    count++;
-                }
-            }
-
-            if (count == 0)
-            {
-                reason = UiReason.Format("sample-empty", "all-transparent");
-                return false;
-            }
-
-            argb = Color.FromArgb(255, (int)(r / count), (int)(g / count), (int)(b / count)).ToArgb();
-            return true;
+            return TryAverage(bitmap, out argb, out reason);
         }
+    }
+
+    /// <summary>
+    /// 取位图的平均不透明色（载体侧唯一实现；与 <see cref="TryAverage(Control, out int, out string)"/> 同一语义）。
+    /// <para>一个不透明像素都没有 ⇒ 返回 false + <c>sample-empty</c>，不把「采样无结果」压成黑色有效值。</para>
+    /// </summary>
+    /// <param name="bitmap">待采样的位图（调用方负责生命周期）。</param>
+    /// <param name="argb">平均色（A=255）。</param>
+    /// <param name="reason">采样原因码（失败为 <c>sample-empty:all-transparent</c>）。</param>
+    internal static bool TryAverage(Bitmap bitmap, out int argb, out string reason)
+    {
+        argb = 0;
+        reason = string.Empty;
+        long r = 0, g = 0, b = 0, count = 0;
+        var stride = Math.Max(1, Math.Min(bitmap.Width, bitmap.Height) / 12);
+        for (var y = 0; y < bitmap.Height; y += stride)
+        {
+            for (var x = 0; x < bitmap.Width; x += stride)
+            {
+                var pixel = bitmap.GetPixel(x, y);
+                if (pixel.A == 0) continue;
+                r += pixel.R;
+                g += pixel.G;
+                b += pixel.B;
+                count++;
+            }
+        }
+
+        if (count == 0)
+        {
+            reason = UiReason.Format("sample-empty", "all-transparent");
+            return false;
+        }
+
+        argb = Color.FromArgb(255, (int)(r / count), (int)(g / count), (int)(b / count)).ToArgb();
+        return true;
     }
 
     /// <summary>

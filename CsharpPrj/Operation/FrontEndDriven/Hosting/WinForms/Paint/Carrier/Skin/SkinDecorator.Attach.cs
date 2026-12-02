@@ -55,7 +55,8 @@ public static partial class SkinDecorator
     {
         if (control is null) return false;
         if (!Enabled) return true; // 关闭期不做挂载判断：交给 Attach 自己走「卸除」路径
-        if (control.IsDisposed) return true;
+        // 已释放控件不可挂载：判据与执行必须一致（Attach 入口同样拒绝，见 ERR-08）。
+        if (control.IsDisposed) return false;
 
         var family = WinFormsControlFamilyMap.Resolve(control, descriptor?.Type);
         var channel = ResolveChannelOf(family);
@@ -67,6 +68,8 @@ public static partial class SkinDecorator
     public static void Attach(Control? control, ISurfaceDescriptor descriptor)
     {
         if (control is null) return;
+        // 已释放控件不再建状态/会话、不订阅 Paint（与 NeedsAttach 的判据一致）。
+        if (control.IsDisposed) return;
         if (!Enabled)
         {
             Detach(control);
@@ -90,7 +93,7 @@ public static partial class SkinDecorator
         // 像素归属（INV-1）= 矩阵裁决（槽 → Composer/Property/Platform），attach 期定稿；绘制期只读。
         var renderOwner = SurfaceNodeMatrix.RenderOwnerOfSlot(family?.MaterialSlot);
         // 写者分派（**唯一裁决**：归属 × 声明面形态）：attach 期与 owner 同点定稿，绘制期只读。
-        // 声明面形态缺失/未登记 ⇒ UndeclaredWriter（可见化由 NoteWriter 记账），禁在绘制回调里另行兜底。
+        // 声明面形态缺失/未登记 ⇒ UndeclaredWriter（结构事实，供判据读取）。
         var writerPlan = SurfacePixelPlanRules.WriterOf(
             renderOwner,
             SurfaceNodeMatrix.SurfaceFormOfSlot(family?.MaterialSlot),
@@ -208,7 +211,6 @@ public static partial class SkinDecorator
         state.Descriptor = descriptor;
         state.RenderOwner = renderOwner;
         state.Writer = writerPlan.Writer;
-        SurfacePixelPlanRules.NoteWriter(writerPlan.Writer, writerPlan.UndeclaredWriter);
         // 写出口决策的键（唯一单写点）：族声明的材质槽；未登记 ⇒ 空串（决策源返回 null）。
         state.Slot = family?.MaterialSlot ?? string.Empty;
         // 结构宿主改用 host_surface(flat) 后自身材质不再带 stroke；族声明 FrameHost 的控件由边框宿主补 1px 内衬边。
@@ -310,8 +312,7 @@ public static partial class SkinDecorator
         // 整窗合成**已接管**（生效模型 = composed）：控件退化为命中区域——不自绘、不挂外阴影带。
         // 叶子外壳例外：它用 BackgroundImage 承载切片（在原生文字之下），不进入 PaintFree（否则切片会盖掉文字）。
         // 判据是生效模型而不是构造期申请：申请了但还没成功合成过一帧时，控件必须继续自绘。
-        if (writerPlan.Writer == SurfaceWriterKind.Composer
-            && !customShell
+        if (EntersPaintFree(state)
             && SurfaceRefreshHost.ComposedWindow(control.FindForm()))
         {
             EnterPaintFree(control, state);
@@ -581,6 +582,8 @@ public static partial class SkinDecorator
         {
             var control = pair.Key;
             if (control.IsDisposed || !ReferenceEquals(control.FindForm(), form)) continue;
+            // 与装配入口共用同一判据：叶子外壳的像素经 BackgroundImage 切片承载，置为不绘制会抹掉原生文字。
+            if (!EntersPaintFree(pair.Value)) continue;
             EnterPaintFree(control, pair.Value);
         }
     }
@@ -613,8 +616,8 @@ public static partial class SkinDecorator
                 if (dirty.IsEmpty) continue;
                 try
                 {
-                    var origin = form.PointToClient(control.PointToScreen(Point.Empty));
-                    if (!new Rectangle(origin, control.ClientSize).IntersectsWith(dirty)) continue;
+                    // 三空间换算唯一入口（SpaceOf）：此处不再自行 PointToScreen/PointToClient。
+                    if (!SpaceOf(control, form).CardInForm(control.ClientSize).IntersectsWith(dirty)) continue;
                 }
                 catch (InvalidOperationException)
                 {
@@ -672,6 +675,13 @@ public static partial class SkinDecorator
         EnsureShadowOverflow(control, state);
         control.Invalidate();
     }
+
+    /// <summary>
+    /// 整窗合成接管时是否把该控件置为不绘制（**唯一判据**：装配入口与窗口迁移入口共用）。
+    /// <para>自绘外壳例外：像素经 BackgroundImage 切片承载，置为不绘制会连原生文字一起抹掉。</para>
+    /// </summary>
+    private static bool EntersPaintFree(SkinState state)
+        => state.Writer == SurfaceWriterKind.Composer && !state.CustomShell;
 
     /// <summary>放弃自绘（摘外阴影带 + 置不擦底不自绘）。</summary>
     /// <remarks>

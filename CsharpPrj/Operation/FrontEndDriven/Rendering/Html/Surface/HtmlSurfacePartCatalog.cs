@@ -99,7 +99,9 @@ public static class HtmlSurfacePartCatalog
 
         if (byComponent.Count == 0)
         {
-            // 目录非空但该槽没有可用部件：属正常（结构槽只走类/语义槽规则），不记噪声。
+            // 目录非空但该槽没有可用部件：不得压平成静默空集（E-05）。
+            // 与「全目录为空」区分开：诊断据此区分结构槽无部件与声明缺陷过滤殆尽。
+            Skip(skipped, "part-slot-unbound:" + slot);
             return Array.Empty<HtmlSurfacePartBinding>();
         }
 

@@ -87,6 +87,21 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
             return false;
         }
 
+        // Writer ↔ Outlet 约束（见 SurfaceWriterKind 契约）：Composer 的控件不得再写 BackColor，
+        // Property 的控件不得再贴切片/位图面。声明面已存在，执行面必须在此拒掉，否则像素所有权被旁路。
+        if (contract.Writer == SurfaceWriterKind.Composer && contract.Outlet == UiWriteOutlet.ControlBackColor)
+        {
+            reason = "composer-no-backcolor";
+            return false;
+        }
+
+        if (contract.Writer == SurfaceWriterKind.Property
+            && contract.Outlet is UiWriteOutlet.CompositeSlice or UiWriteOutlet.BitmapFace)
+        {
+            reason = "property-no-image";
+            return false;
+        }
+
         return contract.Outlet switch
         {
             UiWriteOutlet.ControlBackColor => ApplyBackColor(control, face, contract, out reason),
@@ -118,6 +133,14 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
     {
         reason = string.Empty;
 
+        // 跨窗/DPI 守卫：与 ApplyImage 同一判据。BackColor 不承载几何，但承载颜色语义；
+        // 把其他窗口/旧 DPI 的面平均进来会写出错误底色且原因码看不出面已失效。实心面不含几何，不参与校验。
+        if (face.Form != SurfaceFaceForm.Solid && !MatchesWindow(control, face, out var windowReason))
+        {
+            reason = windowReason;
+            return false;
+        }
+
         // 属性出口只有不透明 BackColor 一条像素通道，无法兑现圆角；静默画直角会丢掉声明，
         // 故显式拒绝（fail-closed），由调用方改走可承载圆角的位图出口。
         if (contract.CornerRadiusDip > 0f)
@@ -141,7 +164,12 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
                 return false;
             }
 
-            argb = AverageOpaque(bitmap);
+            if (!WinFormsSurfaceBackdropSampler.TryAverage(bitmap, out argb, out var averageReason))
+            {
+                reason = averageReason;
+                return false;
+            }
+
             reason = "precomposite-opaque";
         }
         else if (WinFormsSurfaceBackdropSampler.TryAverage(control, out var sampled, out var sampleReason))
@@ -504,27 +532,6 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
             masked.Dispose();
             return source;
         }
-    }
-
-    private static int AverageOpaque(Bitmap bitmap)
-    {
-        var stride = Math.Max(1, Math.Min(bitmap.Width, bitmap.Height) / 12);
-        long r = 0, g = 0, b = 0, count = 0;
-        for (var y = 0; y < bitmap.Height; y += stride)
-        {
-            for (var x = 0; x < bitmap.Width; x += stride)
-            {
-                var pixel = bitmap.GetPixel(x, y);
-                if (pixel.A == 0) continue;
-                r += pixel.R;
-                g += pixel.G;
-                b += pixel.B;
-                count++;
-            }
-        }
-
-        if (count == 0) return Color.FromArgb(255, bitmap.GetPixel(0, 0).R, bitmap.GetPixel(0, 0).G, bitmap.GetPixel(0, 0).B).ToArgb();
-        return Color.FromArgb(255, (int)(r / count), (int)(g / count), (int)(b / count)).ToArgb();
     }
 
     private static bool Fail(string code, out string reason)

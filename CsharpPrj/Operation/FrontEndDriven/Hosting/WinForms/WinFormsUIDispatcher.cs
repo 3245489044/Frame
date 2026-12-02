@@ -68,8 +68,18 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
         if (action == null) return false;
         if (!HostAcceptsDispatch()) return false;
 
-        _pumpControl.BeginInvoke(action);
-        return true;
+        // 存活检查与 BeginInvoke 之间仍有关窗竞态（检查通过后句柄被销毁）：
+        // 必须在本处兜住，兑现「不可达 ⇒ 计数 + 丢弃（不抛 BeginInvoke 异常）」的承诺。
+        try
+        {
+            _pumpControl.BeginInvoke(action);
+            return true;
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            System.Threading.Interlocked.Increment(ref _droppedAfterHostClosed);
+            return false;
+        }
     }
 
     /// <summary>
@@ -86,8 +96,16 @@ public sealed class WinFormsUIDispatcher : IUIDispatcher
             return true;
         }
 
-        _pumpControl.BeginInvoke(action);
-        return true;
+        try
+        {
+            _pumpControl.BeginInvoke(action);
+            return true;
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            System.Threading.Interlocked.Increment(ref _droppedAfterHostClosed);
+            return false;
+        }
     }
 
     public void Post(Action action)

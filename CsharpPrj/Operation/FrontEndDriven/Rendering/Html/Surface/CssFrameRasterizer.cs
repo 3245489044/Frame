@@ -24,13 +24,15 @@ internal sealed record CssLayerProjection(
 /// <summary>
 /// 帧计划 → CSS 材质层声明（**执行器的 CSS 版**）：只翻译 Fill / Gradient / Blur 三类材质层。
 /// <para>贴图/贴画/描边/高光仍由载体段投影（它们依赖资源与光照事实，不在当前计划参数面内）。</para>
+/// <para>σ 只读计划参数 <see cref="SurfaceDrawParams.BlurSigmaDip"/>（唯一真值）：计划由
+/// <c>SurfaceFramePlanRequestFactory</c> 经 <c>SurfaceBlurSigma.ResolveDip</c> 装配，
+/// 执行器不得再回读 <c>SurfaceGlassSpec.BlurSigma</c>（那会形成第二真值）。</para>
 /// </summary>
 internal static class CssFrameRasterizer
 {
     /// <summary>投影一面（HTML 无几何，只用 step 参数）。</summary>
     /// <param name="face">面计划。</param>
-    /// <param name="glass">玻璃选层结论（BlurSigma 唯一真值；null ⇒ 用层声明值）。</param>
-    public static CssLayerProjection Project(SurfaceFaceDrawPlan face, SurfaceGlassSpec? glass)
+    public static CssLayerProjection Project(SurfaceFaceDrawPlan face)
     {
         ArgumentNullException.ThrowIfNull(face);
 
@@ -81,21 +83,23 @@ internal static class CssFrameRasterizer
 
                 case SurfaceDrawOp.Blur:
                 {
-                    // 兑现已由规格对账（SurfaceGlassSpec.ForDelivery）：本处只读结论，
-                    // 禁再用 EmitsBackdrop / sigma==0 反推「载体能不能出玻璃」（那会让规格与渲染各判一次）。
-                    var sigma = glass is { } spec ? spec.BlurSigma : p.BlurSigmaDip ?? 0f;
+                    var sigma = p.BlurSigmaDip ?? 0f;
                     if (sigma > 0f)
                     {
                         backdropFilter = CssFunction.Call("blur", CssValue.Px(sigma));
                     }
                     else
                     {
-                        var detail = (p.BlurSigmaDip ?? 0f).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-                        skipped.Add(("backdrop-optics-degraded", detail));
+                        skipped.Add(("backdrop-optics-degraded", "0"));
                     }
 
                     break;
                 }
+
+                default:
+                    // 执行器不认识的算子不得静默丢步：未翻译项必须留痕（与 GDI 执行器同一条约定）。
+                    skipped.Add(("op-untranslated", SurfaceDrawOpVocabulary.CanonicalName(step.Op)));
+                    break;
             }
         }
 

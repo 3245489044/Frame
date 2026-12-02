@@ -47,7 +47,7 @@ public readonly record struct SurfaceTierReach(
     /// <param name="admission">载体准入。</param>
     public static SurfaceTierReach Of(
         SurfaceCompositionCapability? composition,
-        SurfaceBackdropFrame? backdrop,
+        SurfaceTextureFrame? backdrop,
         GlassTier? declared,
         SurfaceFrameBudget? budget,
         SurfaceGlassLookTable? look,

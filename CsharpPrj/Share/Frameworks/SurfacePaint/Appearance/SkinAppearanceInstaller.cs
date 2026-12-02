@@ -61,7 +61,7 @@ public static class SkinAppearanceInstaller
             profileOverride: profile,
             decisions: () => target.SurfaceDecisions);
         // 解析摘要（additive 可观测字段）：属性面为何落 L2 可据此直接判定，不再从层栈/像素反推。
-        // propertyFill = 属性通道 fill 能力词（如 supported-opaque）；propertyAlpha = alpha 处理原因码（如 alpha-opaque-only）。
+        // propertyFill = 属性通道 fill 能力词（当前声明 supported）；propertyAlpha = alpha 处理原因码（如 alpha-opaque-only）。
         SurfaceCompatLog.Log("SurfaceResolver_face_summary", new
         {
             carrier = carrierId,
@@ -88,28 +88,17 @@ public static class SkinAppearanceInstaller
             ? Color.FromArgb(unchecked((int)planPageColor))
             : (Color?)null;
         // 页面装饰层：唯一取值来源 = 当前档令牌（浅档主/深档备），代码端零颜色分支。
-        // 壁纸 id：用户覆盖（page_wallpaper 覆盖项）优先，缺省回落 Profile.values.page_wallpaper；二者都空 ⇒ 程序化渐变。
+        // 壁纸 id：唯一来源 = 生效令牌表（用户覆盖已由 SurfacePlanBuilder 投影进令牌；Profile 回退已删除）。
+        // 解析唯一入口 = SurfaceWallpaperSelection（禁在此再写 Profile/文件名推断的第二套选择）。
         var effectiveProfile = program.EffectiveProfile(profile);
         var ambientTokens = bundle.Tokens;
-        if ((!ambientTokens.TryGetValue("page_wallpaper", out var overriddenWallpaper)
-                || string.IsNullOrWhiteSpace(overriddenWallpaper))
-            && effectiveProfile is not null
-            && effectiveProfile.Values.TryGetValue("page_wallpaper", out var declaredWallpaper)
-            && !string.IsNullOrWhiteSpace(declaredWallpaper))
-        {
-            var merged = new Dictionary<string, string>(ambientTokens, StringComparer.Ordinal)
-            {
-                ["page_wallpaper"] = declaredWallpaper.Trim()
-            };
-            ambientTokens = merged;
-        }
 
         var ambient = SurfaceAmbientTokens.FromTokens(ambientTokens);
         var uiSkin = effectiveProfile is not null
                      && effectiveProfile.Values.TryGetValue("ui_skin", out var skinValue)
             ? skinValue
             : null;
-        var wallpaperSpec = SurfaceWallpaperRuntime.Resolve(ambient.WallpaperId, uiSkin);
+        var wallpaperSpec = SurfaceWallpaperSelection.Resolve(ambientTokens, uiSkin);
 
         ambient.Wallpaper = wallpaperSpec;
         SurfaceAmbientScene.Configure(ambient);
@@ -354,8 +343,9 @@ public static class SkinAppearanceInstaller
         LogPointerLight();
         // 指针开关已在上面按本次装配读到的 quality 写入（ConfigureEnabled），此处不再第二次读配置
         // （同一次安装只读一次配置存储：第二次读到的必然是同一值，恒为 no-op）。
-        // 组合根发布（唯一实例）：材质表只在这里构建一次，后续装配只读同一份。
-        SurfaceRuntime.Publish(program, program.Fingerprint).MarkOwnerDraw(enabled);
+        // 档位上限表随装配发布（三处宿主读同一份）：程序对象不是可发布声明，
+        // 声明级发布只经 SurfaceRuntime.Publish(SurfaceDeclarationSnapshot)（构造器 internal）。
+        SurfaceTierCapTable.Publish(SurfaceTierCapTable.FromSettings(program.Settings));
         // 换档/重装配：目录已换，已挂控件必须按新目录重挂（否则切到 show 档仍画旧 quiet 材质）。
         if (enabled) target.RefreshAttached();
         else target.DisableOwnerDraw();

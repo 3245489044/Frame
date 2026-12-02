@@ -464,8 +464,6 @@ public class AssertSystem : CommandSystemBase
         return $"state=composeCalls={Read(snapshot, "composeCalls")}"
                + $", deliveredFrames={Read(snapshot, "deliveredFrames")}"
                + $", freshDeliveredFrames={Read(snapshot, "freshDeliveredFrames")}"
-               + $", transientFaceBeats={Read(snapshot, "transientFaceBeats")}"
-               + $", lastTransientFaceReason={Read(snapshot, "lastTransientFaceReason")}"
                + $", deliveryState={Read(snapshot, "deliveryState")}"
                + $", lastCycleOutcome={Read(snapshot, "lastCycleOutcome")}"
                + $", lastCycleDelivered={Read(snapshot, "lastCycleDelivered")}"

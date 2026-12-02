@@ -158,13 +158,8 @@ public static class SurfaceGlassOpticsPolicy
         var effects = spec.Ledger.Effects;
         if (effects.Count == 0)
         {
-            return feature switch
-            {
-                SurfaceGlassFeature.Blur => spec.BlurSigma > 0f,
-                SurfaceGlassFeature.Refract => spec.RefractStrength > 0f,
-                SurfaceGlassFeature.Dispersion => spec.Dispersion > 0f,
-                _ => false,
-            };
+            // 无逐效果账本 ⇒ 读声明值的唯一载体（按登记表序），不再按 feature 手写分支。
+            return spec.Layer.IsComplete && spec.Layer.ValueOf(feature) > 0f;
         }
 
         foreach (var state in effects)
@@ -209,19 +204,13 @@ public readonly record struct SurfaceGlassEffectRule(
 
 /// <summary>
 /// 光学项的能力声明（固定序 = 名字可排序、可对拍的序）。
-/// <para>新增效果先在此登记方向性与最低质量；背面像素依赖只登记在
-/// <see cref="SurfaceGlassParameterRegistry"/>。规格求值器只遍历本表，不再按档位序数写死门槛。</para>
+/// <para>本表**从 <see cref="SurfaceGlassParameterRegistry"/> 派生**：方向性与最低质量随登记项一起登记，
+/// 新增光学项只改登记表；规格求值器只遍历本表，不再按档位序数写死门槛。</para>
 /// </summary>
 public static class SurfaceGlassEffectRules
 {
-    /// <summary>全部效果（顺序固定，禁在别处另立一套）。</summary>
-    public static readonly IReadOnlyList<SurfaceGlassEffectRule> All = Array.AsReadOnly(new[]
-    {
-        new SurfaceGlassEffectRule(SurfaceGlassFeature.Blur, false, SurfaceFrameQuality.Minimal),
-        new SurfaceGlassEffectRule(SurfaceGlassFeature.Refract, true, SurfaceFrameQuality.Balanced),
-        new SurfaceGlassEffectRule(SurfaceGlassFeature.Dispersion, true, SurfaceFrameQuality.Full),
-        new SurfaceGlassEffectRule(SurfaceGlassFeature.Fresnel, false, SurfaceFrameQuality.Minimal),
-    });
+    /// <summary>全部效果（顺序与登记表一致；禁在别处另立一套）。</summary>
+    public static readonly IReadOnlyList<SurfaceGlassEffectRule> All = BuildAll();
 
     /// <summary>按效果取声明（未登记 = 编程错误，显式抛出而不是静默给 0）。</summary>
     /// <param name="effect">光学项。</param>
@@ -233,6 +222,20 @@ public static class SurfaceGlassEffectRules
         }
 
         throw new ArgumentOutOfRangeException(nameof(effect), effect, "glass-effect-unregistered");
+    }
+
+    private static SurfaceGlassEffectRule[] BuildAll()
+    {
+        var all = SurfaceGlassParameterRegistry.All;
+        var rules = new SurfaceGlassEffectRule[all.Count];
+        for (var i = 0; i < all.Count; i++)
+        {
+            var parameter = all[i];
+            rules[i] = new SurfaceGlassEffectRule(
+                parameter.Feature, parameter.RequiresDirectionalContent, parameter.MinimumQuality);
+        }
+
+        return rules;
     }
 }
 
@@ -408,6 +411,152 @@ public enum SurfaceGlassFallback
     Unsupported = 2,
 }
 
+/// <summary>
+/// 玻璃身份 × 像素承载方式的**唯一三态**：身份与「像素能不能透」在类型层绑成一个值。
+/// <list type="bullet">
+/// <item><see cref="FlatOnly"/>：不声称玻璃，像素为实心 / 预合成不透明（A=255）；</item>
+/// <item><see cref="EmulatedGlass"/>：声称玻璃但像素只能近似兑现，**必须保留 alpha**；</item>
+/// <item><see cref="ProvedGlass"/>：声称玻璃且像素来自背板采样。</item>
+/// </list>
+/// <para>为什么不能拆成「bool 身份 + 独立 alpha」两轴：那会允许
+/// <c>EmulatedGlass + PrecompositeOpaque</c>（声称玻璃、像素恒不透明）在类型层合法，
+/// 正是 <c>flat_fill</c> 观感的根因。绑定统一走
+/// <see cref="SurfaceGlassIdentityRules.ForPixels(bool,bool,bool)"/>，该组合不可表达。</para>
+/// </summary>
+public enum SurfaceGlassIdentity
+{
+    /// <summary>不声称玻璃（实心面 / 预合成不透明）。</summary>
+    FlatOnly = 0,
+
+    /// <summary>声称玻璃，像素近似兑现（必须保留 alpha）。</summary>
+    EmulatedGlass = 1,
+
+    /// <summary>声称玻璃，像素来自背板采样。</summary>
+    ProvedGlass = 2,
+}
+
+/// <summary>
+/// 玻璃身份与像素承载方式的**唯一绑定规则**：预合成不透明 ⇒ 不可能是玻璃。
+/// <para>调用方不得自己拼「身份 + alpha」两轴，否则会重新引入
+/// <c>EmulatedGlass + PrecompositeOpaque</c> 这个「声称玻璃但像素不透明」的合法组合。</para>
+/// </summary>
+public static class SurfaceGlassIdentityRules
+{
+    /// <summary>是否声称玻璃（<see cref="SurfaceGlassIdentity.FlatOnly"/> 之外都是）。</summary>
+    /// <param name="identity">身份三态。</param>
+    public static bool IsGlass(this SurfaceGlassIdentity identity)
+        => identity != SurfaceGlassIdentity.FlatOnly;
+
+    /// <summary>像素是否由背板采样证得（仅 <see cref="SurfaceGlassIdentity.ProvedGlass"/>）。</summary>
+    /// <param name="identity">身份三态。</param>
+    public static bool IsProved(this SurfaceGlassIdentity identity)
+        => identity == SurfaceGlassIdentity.ProvedGlass;
+
+    /// <summary>
+    /// 像素承载裁决（**唯一入口**）：不声明玻璃或预合成不透明 ⇒ <see cref="SurfaceGlassIdentity.FlatOnly"/>；
+    /// 否则按「是否证得背板采样」落 <see cref="SurfaceGlassIdentity.ProvedGlass"/> /
+    /// <see cref="SurfaceGlassIdentity.EmulatedGlass"/>。
+    /// <para><paramref name="precompositeOpaque"/> = true 时恒为 <see cref="SurfaceGlassIdentity.FlatOnly"/>：
+    /// A=255 的像素没有任何可透通道，不能同时声称玻璃。</para>
+    /// </summary>
+    /// <param name="glassRequested">材质/规格是否声明玻璃（如声明了 backdrop 层）。</param>
+    /// <param name="provedPixels">当前通道是否原生精确承载背板采样。</param>
+    /// <param name="precompositeOpaque">该通道是否强制预合成不透明（属性通道 = true）。</param>
+    public static SurfaceGlassIdentity ForPixels(bool glassRequested, bool provedPixels, bool precompositeOpaque)
+    {
+        var identity = !glassRequested || precompositeOpaque
+            ? SurfaceGlassIdentity.FlatOnly
+            : provedPixels
+                ? SurfaceGlassIdentity.ProvedGlass
+                : SurfaceGlassIdentity.EmulatedGlass;
+        // 内部不变式实检：走到这里的组合已按规则降级，RequireCompatible 不再只是名义防线。
+        RequireCompatible(identity, precompositeOpaque);
+        return identity;
+    }
+
+    /// <summary>两路结论收敛（卡面 = 槽规格 ∩ 材质像素）：取更弱的一侧，禁止任一侧抬高另一侧。</summary>
+    /// <param name="surface">槽规格给出的身份。</param>
+    /// <param name="pixels">材质像素给出的身份。</param>
+    public static SurfaceGlassIdentity Weaker(SurfaceGlassIdentity surface, SurfaceGlassIdentity pixels)
+    {
+        // 显式 rank：不依赖枚举数值序，插入新成员时收敛语义不会静默改变。
+        static int Rank(SurfaceGlassIdentity identity) => identity switch
+        {
+            SurfaceGlassIdentity.FlatOnly => 0,
+            SurfaceGlassIdentity.EmulatedGlass => 1,
+            SurfaceGlassIdentity.ProvedGlass => 2,
+            _ => 0,
+        };
+
+        return Rank(surface) <= Rank(pixels) ? surface : pixels;
+    }
+
+    /// <summary>
+    /// 构造期防线（供显式组合身份的调用方调用）：玻璃身份不得与预合成不透明绑定。
+    /// </summary>
+    /// <param name="identity">已组合的身份。</param>
+    /// <param name="precompositeOpaque">该面是否预合成不透明。</param>
+    /// <exception cref="InvalidOperationException">玻璃身份与 PrecompositeOpaque 同时成立。</exception>
+    public static void RequireCompatible(SurfaceGlassIdentity identity, bool precompositeOpaque)
+    {
+        if (!precompositeOpaque || !identity.IsGlass()) return;
+        throw new InvalidOperationException(
+            "glass-identity-pixel-conflict: " + identity + " 不得绑定 PrecompositeOpaque");
+    }
+}
+
+/// <summary>
+/// 玻璃的**唯一兑现谓词**（身份 × 需求 × 供给 × 交付）：把「是否玻璃」与「玻璃是否已兑现」收敛到同一处。
+/// <para>下游（验收落盘、补拍判定、逐槽计数）一律读本类型，禁止再用 <c>EmitsBackdrop</c> 或来源字符串各自拼一遍：
+/// 那会让「声明要背板」被误当「已兑现」、「来源非 none」被误当「像素已是玻璃」。</para>
+/// <para>身份轴与需求轴仍分开（<see cref="NeedsBackdrop"/> 可以为 false 而 <see cref="IsGlass"/> 仍为 true），
+/// 但**兑现结论只在本类型产生一次**：<see cref="Realized"/> = 身份成立 ∧ 声明要背板 ∧ 供给可用 ∧ 已交付。</para>
+/// </summary>
+/// <param name="Identity">玻璃身份三态（唯一身份真值）。</param>
+/// <param name="NeedsBackdrop">本面是否声明需要背板像素（需求轴）。</param>
+/// <param name="SupplyAvailable">本拍背板供给是否可用（供给轴，取结构化状态）。</param>
+/// <param name="Delivered">本拍是否真的产出了卡面（交付事实）。</param>
+public readonly record struct SurfaceGlassRealization(
+    SurfaceGlassIdentity Identity,
+    bool NeedsBackdrop,
+    bool SupplyAvailable,
+    bool Delivered)
+{
+    /// <summary>非玻璃 / 未交付的零值。</summary>
+    public static readonly SurfaceGlassRealization None = default;
+
+    /// <summary>是否声称玻璃（身份轴唯一投影）。</summary>
+    public bool IsGlass => Identity.IsGlass();
+
+    /// <summary>像素是否由背板采样证得（仅 <see cref="SurfaceGlassIdentity.ProvedGlass"/>）。</summary>
+    public bool IsProved => Identity.IsProved();
+
+    /// <summary>
+    /// 玻璃是否**已按背板口径兑现**：身份成立 ∧ 声明要背板 ∧ 供给可用 ∧ 已交付。
+    /// <para>这是验收落盘与补拍计数共用的**唯一兑现判据**：不声明背板（<see cref="NeedsBackdrop"/> = false）
+    /// 的近似玻璃不算「背板兑现」，否则「先交付近似面、后背板才可用」会被误判成已兑现而漏掉补拍。</para>
+    /// </summary>
+    public bool Realized => IsGlass && NeedsBackdrop && SupplyAvailable && Delivered;
+
+    /// <summary>从规格 + 结构化供给 + 交付事实构造（身份取规格身份）。</summary>
+    /// <param name="spec">槽规格（null ⇒ <see cref="None"/>）。</param>
+    /// <param name="supplyAvailable">本拍背板供给是否可用。</param>
+    /// <param name="delivered">本拍是否产出卡面。</param>
+    public static SurfaceGlassRealization Of(SurfaceGlassSpec? spec, bool supplyAvailable, bool delivered)
+        => spec is null
+            ? None
+            : new SurfaceGlassRealization(spec.Identity, spec.EmitsBackdrop, supplyAvailable, delivered);
+
+    /// <summary>从**已收敛的卡面身份**构造（验收侧必须走这里，保证与卡面像素同源）。</summary>
+    /// <param name="identity">卡面身份（槽规格 ∩ 材质像素）。</param>
+    /// <param name="needsBackdrop">是否声明需要背板像素。</param>
+    /// <param name="supplyAvailable">本拍背板供给是否可用。</param>
+    /// <param name="delivered">本拍是否产出卡面。</param>
+    public static SurfaceGlassRealization OfIdentity(
+        SurfaceGlassIdentity identity, bool needsBackdrop, bool supplyAvailable, bool delivered)
+        => new(identity, needsBackdrop, supplyAvailable, delivered);
+}
+
 // 载体兑现等级的唯一身份已迁入 Ui.Vocabulary（UiCapabilityLevel）；
 // 兑现判据同步收敛为 UiCapabilityRules.Admits（唯一实现）。
 
@@ -464,7 +613,7 @@ public readonly record struct SurfaceGlassTierOutcome(
     SurfaceGlassReach? Reach,
     SurfaceGlassResolution? Resolution,
     SurfaceSourceState SourceState,
-    SurfaceBackdropFrame? Source,
+    SurfaceTextureFrame? Source,
     GlassTier DeclaredTier,
     bool Gated)
 {
@@ -522,6 +671,17 @@ public sealed record SurfaceGlassSpec(
     /// <summary>取某项的独立结论（未登记/旧规格 ⇒ null）。</summary>
     /// <param name="feature">光学项。</param>
     public SurfaceGlassEffectState? EffectOf(SurfaceGlassFeature feature) => Ledger.EffectOf(feature);
+
+    /// <summary>
+    /// 形态值的**按登记表序**载体（唯一通用取值面）：四个命名值与本载体在同一构造点写入。
+    /// <para>新增光学项后，本载体自动包含该项，dump / 验收不再需要新字段。</para>
+    /// </summary>
+    public SurfaceGlassLayer Layer { get; init; } = SurfaceGlassLayer.Zero;
+
+    /// <summary>按登记表取生效值（未登记 ⇒ 抛；未覆盖 ⇒ 0）。</summary>
+    /// <param name="feature">光学项。</param>
+    public float ValueOf(SurfaceGlassFeature feature)
+        => Layer.IsComplete ? Layer.ValueOf(feature) : 0f;
 
     /// <summary>
     /// 本规格是否真的做背景模糊（有效 σ &gt; 0 且该效果自身生效）。
@@ -600,6 +760,8 @@ public sealed record SurfaceGlassSpec(
             RefractStrength = Drops(view.Degraded, SurfaceGlassFeature.Refract) ? 0f : RefractStrength,
             Dispersion = Drops(view.Degraded, SurfaceGlassFeature.Dispersion) ? 0f : Dispersion,
             FresnelStrength = Drops(view.Degraded, SurfaceGlassFeature.Fresnel) ? 0f : FresnelStrength,
+            // 通用载体按表归零：新增光学项不需要在这里追加一行。
+            Layer = Layer.Without(view.Degraded),
             Ledger = ledger,
         };
     }
@@ -699,13 +861,30 @@ public sealed record SurfaceGlassSpec(
     public bool EmitsBackdrop => BackdropFacts.NeedsBackdropPixels;
 
     /// <summary>
-    /// **是否仍是一块玻璃面**（身份轴，与「是否需要背板像素」正交的事实）。
+    /// 玻璃身份 × 像素承载方式（**显式三态**，身份轴与需求轴分开）。
+    /// <para>只由档位、回退形态与载体准入决定：<b>内容态不参与</b>。未达层/不可渲染 ⇒
+    /// <see cref="SurfaceGlassIdentity.FlatOnly"/>；材质显式关闭背板采样、载体只能模拟、或准入**未判定**
+    /// ⇒ <see cref="SurfaceGlassIdentity.EmulatedGlass"/>；只有载体**显式精确**承认背板 ⇒
+    /// <see cref="SurfaceGlassIdentity.ProvedGlass"/>。</para>
+    /// <para><b>未判定 ≠ 已证得</b>：<see cref="SurfaceBackdropAdmission.Unknown"/>（载体/通道未声明、
+    /// 探针宿主、决策源缺失）一律按近似处理，不得推导成 <see cref="SurfaceGlassIdentity.ProvedGlass"/>。</para>
+    /// <para>下游涉及「还是不是玻璃」的新代码一律读本属性；<see cref="IsGlass"/> 只是兼容别名。</para>
+    /// </summary>
+    public SurfaceGlassIdentity Identity
+        => !BackdropFacts.IsGlass
+            ? SurfaceGlassIdentity.FlatOnly
+            : BackdropSuppressed || Admission != SurfaceBackdropAdmission.Supported
+                ? SurfaceGlassIdentity.EmulatedGlass
+                : SurfaceGlassIdentity.ProvedGlass;
+
+    /// <summary>
+    /// **是否仍是一块玻璃面**（身份轴的兼容别名，等价于 <see cref="Identity"/> 非 <see cref="SurfaceGlassIdentity.FlatOnly"/>）。
     /// <para>只由档位与回退形态决定：<b>内容态不参与</b>。内容为空/平坦、来源不可用时
     /// <see cref="EmitsBackdrop"/> 可以为 false，但染色与润边仍生效 ⇒ 玻璃仍需画；
     /// 只有未达层/不可渲染（<see cref="SurfaceGlassFallback.Unsupported"/>）才是「不是玻璃」。</para>
     /// <para><b>禁用 <see cref="EmitsBackdrop"/> 判断「要不要画」</b>：那会把「本帧不需要背板像素」误读成「玻璃消失」。</para>
     /// </summary>
-    public bool IsGlass => BackdropFacts.IsGlass;
+    public bool IsGlass => Identity.IsGlass();
 
     /// <summary>
     /// 材质声明的「不要背板」形态（**唯一降级实现**）：保留本材质的染色/润边/内阴影等声明项，
@@ -733,6 +912,8 @@ public sealed record SurfaceGlassSpec(
             BlurSigma = 0f,
             RefractStrength = 0f,
             Dispersion = 0f,
+            // 通用载体按登记表摘「依赖背板」的项（润边/染色保留）；新增光学项不需要追加分支。
+            Layer = Layer.WithoutBackdropDependent(),
             Fallback = FallbackOf(key),
             Reason = reasonText,
             BackdropSuppressed = true,
@@ -771,7 +952,7 @@ public sealed record SurfaceGlassSpec(
     /// <param name="admission">载体对 backdrop 的兑现等级（缺省 <see cref="SurfaceBackdropAdmission.Unknown"/> = 未判定，不据此否决）。</param>
     public static SurfaceGlassSpec Describe(
         SurfaceCompositionCapability? composition,
-        SurfaceBackdropFrame? backdrop,
+        SurfaceTextureFrame? backdrop,
         GlassTier? declared,
         SurfaceFrameBudget? budget,
         SurfaceGlassLookTable? look,
@@ -794,7 +975,7 @@ public sealed record SurfaceGlassSpec(
             };
         }
 
-        // 内容层事实只有判定点能给（SurfaceBackdropFrame.ContentState / SurfaceTextureFrame.ContentState），
+        // 内容层事实只有判定点能给（SurfaceTextureFrame.ContentState），
         // 没有默认构造路径：Unknown = 未判定，不降级，仍走逐效果能力判定。
         var content = outcome.Source!.ContentState;
         var sourceState = outcome.SourceState;
@@ -818,29 +999,35 @@ public sealed record SurfaceGlassSpec(
                 ? "tier-clamped:" + ReachChainOf(resolution, tier)
                 : string.Empty;
 
-        var blurSigma = ValueOf(effects, SurfaceGlassFeature.Blur);
+        // 生效值按登记表序一次展开：新增光学项自动进入 Layer / dump，不再改四个命名取值行。
+        var values = BuildValues(effects);
+        var blurIndex = SurfaceGlassParameterRegistry.IndexOf(SurfaceGlassFeature.Blur);
+        var blurSigma = blurIndex >= 0 ? values[blurIndex] : 0f;
         // 预算的模糊上限是 BlurSigma 的唯一钳制点：着色器按本值算模糊占比，超限必须在此降级而不是交给下游。
         if (budget is { MaxBlurSigma: > 0f } && blurSigma > budget.MaxBlurSigma)
         {
             var clampedText = "blur-clamped:" + SigmaText(blurSigma) + "->" + SigmaText(budget.MaxBlurSigma);
             blurSigma = budget.MaxBlurSigma;
             reason = reason.Length == 0 ? clampedText : reason + "|" + clampedText;
+            if (blurIndex >= 0) values[blurIndex] = blurSigma;
         }
 
+        var layer = new SurfaceGlassLayer(values);
         var hasBackdropOptics = ledger.HasBackdropOptics;
 
         return new SurfaceGlassSpec(
             tier,
-            blurSigma,
-            ValueOf(effects, SurfaceGlassFeature.Refract),
-            ValueOf(effects, SurfaceGlassFeature.Dispersion),
+            layer.BlurSigma,
+            layer.RefractStrength,
+            layer.Dispersion,
             // 润边不依赖背板像素：任何背板型摘除都不摘它（内阴影在层声明面，本规格不参与）。
-            ValueOf(effects, SurfaceGlassFeature.Fresnel),
+            layer.FresnelStrength,
             table.TintArgb,
             // 有背板型光学 ⇒ 失败可回退不透明；只有染色/润边 ⇒ 回退近似而不是 Opaque。
             hasBackdropOptics ? SurfaceGlassFallback.Opaque : SurfaceGlassFallback.Emulated,
             reason)
         {
+            Layer = layer,
             // 体积光学随选层结论下发（声明值原样；未声明字段保持 null）。
             Optics = table.Optics,
             Reach = reach,
@@ -868,7 +1055,7 @@ public sealed record SurfaceGlassSpec(
     /// <param name="admission">载体准入（Unknown ⇒ 不构成判据键）。</param>
     public static SurfaceGlassTierOutcome TierOf(
         SurfaceCompositionCapability? composition,
-        SurfaceBackdropFrame? backdrop,
+        SurfaceTextureFrame? backdrop,
         GlassTier? declared,
         SurfaceFrameBudget? budget,
         SurfaceGlassLookTable? look,
@@ -888,7 +1075,7 @@ public sealed record SurfaceGlassSpec(
                 GlassTier.Unsupported, "glass-undeclared", null, null, default, null, GlassTier.Unsupported, true);
         }
 
-        var source = backdrop ?? SurfaceBackdropFrame.Unavailable;
+        var source = backdrop ?? SurfaceTextureFrame.Unavailable;
         // 来源状态只有一份推导（SurfaceSourceStateRules.Of）：等待态不扣档，不可用只摘背板型光学项。
         var sourceState = source.State;
         // 背景源是否参与可达链 = 该内容态是否仍消费背板像素（策略表单源；低频谱仍要 blur ⇒ 参与）。
@@ -978,7 +1165,7 @@ public sealed record SurfaceGlassSpec(
     }
 
     /// <summary>背板状态的日志词：不可用取来源原因码，等待/可用取状态词（不把瞬态 token 冒充成失败原因）。</summary>
-    private static string BackdropTextOf(SurfaceBackdropFrame source, SurfaceSourceState state)
+    private static string BackdropTextOf(SurfaceTextureFrame source, SurfaceSourceState state)
         => state == SurfaceSourceState.Unavailable ? Value(source.Reason) : state.ToString();
 
     /// <summary>逐效果取生效值（未登记/未生效 = 0）。</summary>
@@ -990,6 +1177,15 @@ public sealed record SurfaceGlassSpec(
         }
 
         return 0f;
+    }
+
+    /// <summary>按登记表序展开逐效果生效值（新增光学项自动纳入）。</summary>
+    private static float[] BuildValues(IReadOnlyList<SurfaceGlassEffectState> effects)
+    {
+        var all = SurfaceGlassParameterRegistry.All;
+        var values = new float[all.Count];
+        for (var i = 0; i < all.Count; i++) values[i] = ValueOf(effects, all[i].Feature);
+        return values;
     }
 
     /// <summary>是否至少有一项生效。</summary>
@@ -1055,7 +1251,7 @@ public sealed record SurfaceGlassSpec(
     private static IReadOnlyList<SurfaceGlassEffectState> EvaluateEffects(
         SurfaceGlassLookTable table,
         SurfaceCompositionCapability composition,
-        SurfaceBackdropFrame source,
+        SurfaceTextureFrame source,
         SurfaceFrameBudget? budget,
         GlassTier declared,
         SurfaceBackdropAdmission admission)
@@ -1160,7 +1356,7 @@ public sealed record SurfaceGlassSpec(
         GlassTier declared,
         SurfaceCompositionCapability composition,
         SurfaceFrameBudget? budget,
-        SurfaceBackdropFrame source,
+        SurfaceTextureFrame source,
         SurfaceBackdropAdmission admission,
         SurfaceSourceState sourceState)
     {
@@ -1314,7 +1510,7 @@ public sealed record SurfaceGlassSpec(
     /// <param name="contentAbsent">内容层是否为空/平坦（true ⇒ 背景源键退出可达链）。</param>
     public static SurfaceGlassReach ReachOf(
         SurfaceCompositionCapability composition,
-        SurfaceBackdropFrame source,
+        SurfaceTextureFrame source,
         SurfaceFrameBudget? budget,
         GlassTier declared,
         SurfaceBackdropAdmission admission,
@@ -1403,22 +1599,19 @@ public sealed record SurfaceGlassSpec(
 /// </summary>
 internal static class SurfaceGlassFeatureText
 {
-    /// <summary>全部光学项（顺序固定）。</summary>
-    public static readonly SurfaceGlassFeature[] Ordered =
-    {
-        SurfaceGlassFeature.Blur,
-        SurfaceGlassFeature.Refract,
-        SurfaceGlassFeature.Dispersion,
-        SurfaceGlassFeature.Fresnel,
-    };
+    /// <summary>全部光学项（顺序即登记表序；新增光学项不需要改这里）。</summary>
+    public static readonly SurfaceGlassFeature[] Ordered = BuildOrdered();
 
-    /// <summary>机器词（小写、无空格；用于完整名与 <c>&lt;channel&gt;_&lt;feature&gt;</c> 键尾）。</summary>
+    /// <summary>机器词（与登记表的能力词同源；未登记 ⇒ 抛，不再静默回退到某一项）。</summary>
     /// <param name="feature">光学项。</param>
-    public static string TokenOf(SurfaceGlassFeature feature) => feature switch
+    public static string TokenOf(SurfaceGlassFeature feature)
+        => SurfaceGlassParameterRegistry.CapabilityTokenOf(feature);
+
+    private static SurfaceGlassFeature[] BuildOrdered()
     {
-        SurfaceGlassFeature.Blur => "blur",
-        SurfaceGlassFeature.Refract => "refract",
-        SurfaceGlassFeature.Dispersion => "dispersion",
-        _ => "fresnel",
-    };
+        var all = SurfaceGlassParameterRegistry.All;
+        var ordered = new SurfaceGlassFeature[all.Count];
+        for (var i = 0; i < all.Count; i++) ordered[i] = all[i].Feature;
+        return ordered;
+    }
 }

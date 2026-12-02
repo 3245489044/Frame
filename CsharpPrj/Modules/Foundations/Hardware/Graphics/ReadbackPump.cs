@@ -108,6 +108,18 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
     /// <summary>诊断：满态时由本类主动丢弃的最旧帧数。<para>改为「满态背压、不排空」后应恒为 0；一旦 &gt;0 即表示又出现了静默丢帧。</para></summary>
     public long DrainedFrames { get; private set; }
 
+    /// <summary>诊断：累计被显存准入拒绝的提交数（staging 预算不足，不是满态）。</summary>
+    public long ResourceRejections { get; private set; }
+
+    /// <summary>诊断：当前连续被显存准入拒绝的拍数（成功提交即归零）。</summary>
+    public int ConsecutiveResourceRejects { get; private set; }
+
+    /// <summary>诊断：历史最长连续被显存准入拒绝的拍数。</summary>
+    public int MaxConsecutiveResourceRejects { get; private set; }
+
+    /// <summary>诊断：最近一次显存准入拒绝的原因码（成功提交时清空）。</summary>
+    public string LastRejectReason { get; private set; } = string.Empty;
+
     /// <summary>诊断：累计 Map 尝试次数。</summary>
     public long MapAttempts { get; private set; }
 
@@ -133,7 +145,8 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
     /// <summary>
     /// 提交一次回读（仅拷贝到 staging，不阻塞），完成时原样带回 <paramref name="ticket"/>。
     /// <para>返回 <see cref="ReadbackStatus.Ready"/> 表示已入队；<see cref="ReadbackStatus.Full"/>
-    /// 表示满态（背压，不丢帧）；<see cref="ReadbackStatus.DeviceLost"/>
+    /// 表示满态（背压，不丢帧）；<see cref="ReadbackStatus.ResourceRejected"/> 表示 staging 显存准入拒绝
+    /// （本拍不拷贝，原因见 <see cref="LastRejectReason"/>）；<see cref="ReadbackStatus.DeviceLost"/>
     /// 表示拷贝阶段探测到设备级致命，必须向上冒泡。</para>
     /// </summary>
     public ReadbackStatus Submit(TSource source, ReadbackTicket ticket)
@@ -153,7 +166,21 @@ public sealed class AsyncReadbackPump<TSource> : IDisposable
         var slot = _nextSlot;
         _nextSlot = (_nextSlot + 1) % _capacity;
 
-        _backend.CopyToSlot(slot, source);
+        var copy = _backend.CopyToSlot(slot, source);
+        if (!copy.Copied)
+        {
+            // 显存准入拒绝：本拍没有拷贝，不能入队（否则会产生一个永远读不到的 pending）。
+            // 独立计数，不混进 FullRejections：两者修法不同（扩张工作集 vs 降频）。
+            ResourceRejections++;
+            ConsecutiveResourceRejects++;
+            if (ConsecutiveResourceRejects > MaxConsecutiveResourceRejects)
+                MaxConsecutiveResourceRejects = ConsecutiveResourceRejects;
+            LastRejectReason = copy.Reason;
+            return ReadbackStatus.ResourceRejected;
+        }
+
+        LastRejectReason = string.Empty;
+        ConsecutiveResourceRejects = 0;
         _pending.Enqueue(new PendingFrame(slot, ticket, Stopwatch.GetTimestamp()));
         ConsecutiveFullBeats = 0;
         return ReadbackStatus.Ready;

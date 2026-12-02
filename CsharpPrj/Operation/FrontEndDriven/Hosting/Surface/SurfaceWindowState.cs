@@ -221,10 +221,6 @@ internal sealed class SurfaceWindowState
         }
     }
 
-    /// <summary>登记本窗口的背景源（旧类型过渡重载）。</summary>
-    public void DeclareBackdrop(string? carrier, string? view, SurfaceBackdropFrame? backdrop)
-        => DeclareBackdrop(carrier, view, backdrop is null ? null : (SurfaceTextureFrame?)backdrop.ToTextureFrame());
-
     /// <summary>
     /// 取（或新建）本键的覆盖层。**只存增量声明**：新建即「全部未覆盖」，
     /// 结构上不存在「半初始化槽」（缺省值不会被当成声明）。

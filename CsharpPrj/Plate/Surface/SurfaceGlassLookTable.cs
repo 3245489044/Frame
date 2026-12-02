@@ -18,6 +18,12 @@ namespace UiBackend;
 /// <param name="Min">值域下界（含）。</param>
 /// <param name="Max">值域上界（含）。</param>
 /// <param name="DependsOnBackdrop">是否依赖背板像素（必须与 <see cref="SurfaceGlassOpticsDependency"/> 同源）。</param>
+/// <param name="RequiresDirectionalContent">是否要求方向性/高频内容（折射 / 色散；低频谱只够模糊）。</param>
+/// <param name="MinimumQuality">该效果允许的最低画质档（预算未声明时不参与）。</param>
+/// <param name="DeliversOnCpu">
+/// 是否在 CPU / CSS 路径有独立像素产出点（决定兑现表「声明缺席」兜底状态）。
+/// <para>引擎路径写满全部登记项，故只有这一列需要逐项声明；兜底逻辑遍历本表，不再按 <see cref="SurfaceGlassFeature.Blur"/> 手写分支。</para>
+/// </param>
 /// <param name="Consumer">唯一消费点（结构事实，须能在源码定位）。</param>
 public readonly record struct SurfaceGlassParameter(
     SurfaceGlassFeature Feature,
@@ -27,6 +33,9 @@ public readonly record struct SurfaceGlassParameter(
     float Min,
     float Max,
     bool DependsOnBackdrop,
+    bool RequiresDirectionalContent,
+    SurfaceFrameQuality MinimumQuality,
+    bool DeliversOnCpu,
     string Consumer);
 
 /// <summary>
@@ -40,15 +49,19 @@ public static class SurfaceGlassParameterRegistry
     {
         new SurfaceGlassParameter(
             SurfaceGlassFeature.Blur, "glass_blur_sigma", "blur", "dip", 0f, 32f, true,
+            false, SurfaceFrameQuality.Minimal, true,
             "SurfaceFrameComposer（σ 走 SurfaceRaster.Blur） / SurfaceEngineFramePump.BuildItems（Params.x）"),
         new SurfaceGlassParameter(
             SurfaceGlassFeature.Refract, "glass_refract_strength", "refract", "ratio", 0f, 1f, true,
+            true, SurfaceFrameQuality.Balanced, false,
             "SurfaceEngineFramePump.BuildItems（Params.y）"),
         new SurfaceGlassParameter(
             SurfaceGlassFeature.Dispersion, "glass_dispersion", "dispersion", "ratio", 0f, 1f, true,
+            true, SurfaceFrameQuality.Full, false,
             "SurfaceEngineFramePump.BuildItems（Params.z）"),
         new SurfaceGlassParameter(
             SurfaceGlassFeature.Fresnel, "glass_fresnel_strength", "fresnel", "ratio", 0f, 1f, false,
+            false, SurfaceFrameQuality.Minimal, false,
             "SurfaceEngineFramePump.BuildItems（Params.w）"),
     };
 
@@ -308,6 +321,48 @@ public readonly struct SurfaceGlassLayer
 
     /// <summary>按登记表序的全部值（未初始化 ⇒ 空）。</summary>
     public IReadOnlyList<float> Values => _values ?? Array.Empty<float>();
+
+    /// <summary>全 0 形态（登记表长度；未达层/不透明规格用）。</summary>
+    public static readonly SurfaceGlassLayer Zero = new(new float[SurfaceGlassParameterRegistry.All.Count]);
+
+    /// <summary>
+    /// 把给定效果项归零（其余按登记表序保留）。**按表遍历**，新增光学项不需要改调用方。
+    /// </summary>
+    /// <param name="features">要归零的效果项。</param>
+    public SurfaceGlassLayer Without(IReadOnlyList<SurfaceGlassFeature> features)
+    {
+        if (_values is null || features.Count == 0) return this;
+        var copy = CopyValues();
+        for (var i = 0; i < features.Count; i++)
+        {
+            var index = SurfaceGlassParameterRegistry.IndexOf(features[i]);
+            if (index >= 0) copy[index] = 0f;
+        }
+
+        return new SurfaceGlassLayer(copy);
+    }
+
+    /// <summary>把所有「依赖背板像素」的项归零（材质显式关闭背板；染色/润边保留）。</summary>
+    public SurfaceGlassLayer WithoutBackdropDependent()
+    {
+        if (_values is null) return this;
+        var copy = CopyValues();
+        var all = SurfaceGlassParameterRegistry.All;
+        for (var i = 0; i < all.Count && i < copy.Length; i++)
+        {
+            if (all[i].DependsOnBackdrop) copy[i] = 0f;
+        }
+
+        return new SurfaceGlassLayer(copy);
+    }
+
+    private float[] CopyValues()
+    {
+        var copy = new float[SurfaceGlassParameterRegistry.All.Count];
+        if (_values is null) return copy;
+        for (var i = 0; i < copy.Length && i < _values.Length; i++) copy[i] = _values[i];
+        return copy;
+    }
 }
 
 /// <summary>
@@ -503,29 +558,25 @@ public sealed class SurfaceGlassDeliveryTable
     /// </summary>
     private static SurfaceGlassDeliveryCell Assumed(SurfaceGlassCompute compute, SurfaceGlassFeature feature)
     {
+        // 逐项事实从登记表取：新增光学项只登记，不再改这里的分支。
+        var parameter = SurfaceGlassParameterRegistry.Get(feature);
         var evidence = compute switch
         {
-            // 引擎帧泵把四项全部写进绘制项（Params.x..z + Fresnel）。
+            // 引擎帧泵把登记表里的全部项写进绘制项。
             SurfaceGlassCompute.Engine =>
                 "assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Engine/SurfaceEngineFramePump.cs:404-460",
-            // CSS 通道：该载体已声明 css_* 四键，兜底不可达；若真缺键，以 CSS 投影的唯一产出点为准（backdrop-filter 只写 blur）。
+            // CSS 通道：兜底不可达；若真缺键，以 CSS 投影的唯一产出点为准（backdrop-filter 只写 blur）。
             SurfaceGlassCompute.Css =>
                 "assumed:Frame/CsharpPrj/Operation/FrontEndDriven/Rendering/Html/Surface/CssSurfaceProjector.cs:291-302",
-            // GDI：只有 SurfaceRaster.Blur 一个真算点；CPU 落笔只读 emits/blur，折射/色散/菲涅尔无通道。
-            _ => feature == SurfaceGlassFeature.Blur
+            // GDI：只有登记为「CPU 有独立产出」的项才有真算点；其余无通道。
+            _ => parameter.DeliversOnCpu
                 ? "assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/Raster/SurfaceRaster.cs:74-112"
                 : "assumed:Frame/CsharpPrj/Share/Frameworks/SurfacePaint/SurfacePaintEngine.cs:320-345",
         };
-        var state = compute switch
-        {
-            SurfaceGlassCompute.Engine => SurfaceGlassDeliveryState.Native,
-            SurfaceGlassCompute.Css => feature == SurfaceGlassFeature.Blur
-                ? SurfaceGlassDeliveryState.Native
-                : SurfaceGlassDeliveryState.Unsupported,
-            _ => feature == SurfaceGlassFeature.Blur
-                ? SurfaceGlassDeliveryState.Native
-                : SurfaceGlassDeliveryState.Unsupported,
-        };
+        // 引擎路径全兑现；CPU / CSS 仅登记为有独立产出点的项兑现。
+        var state = compute == SurfaceGlassCompute.Engine || parameter.DeliversOnCpu
+            ? SurfaceGlassDeliveryState.Native
+            : SurfaceGlassDeliveryState.Unsupported;
         return new SurfaceGlassDeliveryCell(
             compute, feature, state, SurfaceGlassDeliverySource.Assumed, evidence);
     }

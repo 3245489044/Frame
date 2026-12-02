@@ -48,6 +48,12 @@ public sealed record SurfaceControlFamilySpec(
     /// <para>目的：原生族与 <c>ui_part_*</c> 落在同一 id 空间，改一个令牌两载体同时生效。</para>
     /// </summary>
     public string ComponentId { get; init; } = TypeKey;
+
+    /// <summary>
+    /// 属性面能否兑现透明背景（WinForms <c>SupportsTransparentBackColor</c> 的单一能力声明）。
+    /// <para>投影器只读本标志决定是否保留 alpha；反射启用/校验只是兑现手段，不构成第二套能力判断。</para>
+    /// </summary>
+    public bool SupportsTransparentBackColor { get; init; }
 }
 
 /// <summary>
@@ -107,7 +113,11 @@ public static class SurfaceControlFamilyRegistry
                 key, SurfaceStrategy.OwnerDrawContainer, SurfaceSlotNames.PanelSurface, true,
                 SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
-                SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace);
+                SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace)
+            {
+                // Panel 族（含派生容器）在 WinForms 支持透明背景；UserControl 不在此列。
+                SupportsTransparentBackColor = key != "usercontrol",
+            };
         }
 
         // 自绘文字/内容的容器（GroupBox 画标题、Label 画文本）：通道归属必须与族声明一致。
@@ -119,7 +129,10 @@ public static class SurfaceControlFamilyRegistry
                 key, SurfaceStrategy.PropertyFace, SurfaceSlotNames.PanelSurface, true,
                 SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
-                SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace);
+                SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace)
+            {
+                SupportsTransparentBackColor = true,
+            };
         }
 
         foreach (var key in new[] { "textbox", "richtextbox", "maskedtextbox", "listview", "listbox", "combobox", "treeview" })

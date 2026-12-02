@@ -535,10 +535,12 @@ public static class SurfaceResolver
         // 若按 Supported 放行，property 通道（backdrop=emulated、shadow/specular=unsupported）会整栈退回
         // flat 材质，把玻璃 fill/edge 一起换成 #a7b6c7 纯色块（R6 实测）。
         var backdropSpec = capabilities.SpecOf(carrierId, channel, BackdropPrimitive);
+        // 「本通道原生精确承载背板」的唯一谓词：能力协商与像素身份共用同一结果，禁止两处各写一遍内联表达式。
+        var provesBackdrop = backdropSpec.State == CapabilityState.Supported;
         var plan = SurfaceFaceFallbackPolicy.Negotiate(
             AlphaEntryOf(alphaKind),
             alphaReason,
-            carrierCanBackdrop: backdropSpec.State == CapabilityState.Supported,
+            carrierCanBackdrop: provesBackdrop,
             declaresBackdrop);
 
         // 令牌换值（两条通道共用同一映射：未命中 ⇒ 原样）。
@@ -629,17 +631,31 @@ public static class SurfaceResolver
             SurfaceFallbackStepPolicy.HasSolidFace(effectiveLayers),
             resolution.Degraded,
             resolution.FallbackUsed));
-        // alpha 被预合成（属性通道 fill=supported-opaque）与「本面是否声明 backdrop」无关：
+        // alpha 被预合成（裁决为 PrecompositeOpaque，如控件不能兑现透明背景）与「本面是否声明 backdrop」无关：
         // 不记这一条，属性通道的平涂就没有任何结构事实可读（诊断 07 A3：静默压平）。
+        // 真实材质回退（flat / 父面合成）同样必须可归因，不能被 alpha 记账条件吞掉。
+        // 降级事实单一口径：档位（FallbackStep）是唯一口径，原因码只在非 L0 时派生。
+        // 预合成不透明（L2）与真实材质回退（L3）都由档位表达，不再用三条件析取各判一次。
         var alphaOpaqueOnly = decision.Alpha == SurfaceAlphaHandling.PrecompositeOpaque;
-        if (decision.Reason.Length > 0 && (alphaOpaqueOnly || (decision.Degraded && plan.DeclaresBackdrop)))
+        if (decision.Step != SurfaceFallbackStep.L0Full && decision.Reason.Length > 0)
         {
             issues.Add(new SurfaceIssue("face-degraded", material.Name + ":" + decision.Reason));
         }
 
+        // 像素承载方式（身份 × alpha 的**唯一绑定**）：
+        //   预合成不透明（属性通道）⇒ FlatOnly；回退到无 backdrop 声明的材质（如 flat）⇒ FlatOnly；
+        //   其余按「本通道是否原生精确承载 backdrop」落 ProvedGlass / EmulatedGlass。
+        // 这样「声称玻璃但像素是 flat_fill」在解析期就被收敛掉，下游拿不到非法组合。
+        var effectiveDeclaresBackdrop = DeclaresBackdropLayer(effectiveRefs, layerSpecs);
+        var glassIdentity = SurfaceGlassIdentityRules.ForPixels(
+            effectiveDeclaresBackdrop,
+            provedPixels: provesBackdrop,
+            precompositeOpaque: alphaOpaqueOnly);
+
         return new ResolvedMaterial(slot, materialId, resolution.FallbackUsed, layers, issues)
             with
             {
+                GlassIdentity = glassIdentity,
                 FallbackStep = decision.Step,
                 // 声明面原样带出（不是 FallbackUsed）：玻璃回退形态只认材质/计划写了什么。
                 Fallback = fallbackName,
@@ -671,6 +687,26 @@ public static class SurfaceResolver
         foreach (var layerRef in material.Layers.Values) yield return layerRef;
         if (fallbackRefs is null) yield break;
         foreach (var layerRef in fallbackRefs.Values) yield return layerRef;
+    }
+
+    /// <summary>某引用表里是否含 backdrop 层（生效层栈的身份判据；回退到 <c>flat</c> 时为 false）。</summary>
+    /// <param name="refs">层引用表（角色 → 层名）。</param>
+    /// <param name="layerSpecs">层规格表。</param>
+    private static bool DeclaresBackdropLayer(
+        IReadOnlyDictionary<string, string>? refs,
+        IReadOnlyDictionary<string, LayerSpec> layerSpecs)
+    {
+        if (refs is null) return false;
+        foreach (var layerName in refs.Values)
+        {
+            if (layerSpecs.TryGetValue(layerName, out var spec)
+                && string.Equals(spec.Primitive, BackdropPrimitive, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -739,7 +775,7 @@ public static class SurfaceResolver
     /// <summary>
     /// 通道级面能力摘要（**纯函数**）：只读能力矩阵，不改任何解析结果。
     /// <para>与 <see cref="ResolveMaterial"/> 的面协商同一判据（fill/gradient 是否可用、是否全部接受 alpha），
-    /// 因此摘要里的原因码与逐材质裁决一致（如属性通道 fill=supported-opaque ⇒ <c>alpha-opaque-only</c>）。</para>
+    /// 因此摘要里的原因码与逐材质裁决一致（如属性通道 fill=supported 但裁决为预合成 ⇒ <c>alpha-opaque-only</c>）。</para>
     /// </summary>
     /// <param name="context">解析上下文。</param>
     /// <param name="carrierId">载体 id。</param>

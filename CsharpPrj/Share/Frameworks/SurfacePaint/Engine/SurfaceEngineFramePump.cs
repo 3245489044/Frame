@@ -194,6 +194,15 @@ public static class SurfaceEngineFramePump
     /// <summary>帧缓存命中次数（诊断/断言用；投影自帧保留表）。</summary>
     public static int CacheHits => Pump.CacheHits;
 
+    /// <summary>累计帧泵拍数（每次批量/单卡推进记 1；周期账用）。</summary>
+    public static long BeatCalls => Pump.BeatCalls;
+
+    /// <summary>累计卡-拍数（每拍每张作业记 1；与 <see cref="CacheHits"/> 相除即缓存命中拍率）。</summary>
+    public static long CardBeats => Pump.CardBeats;
+
+    /// <summary>累计真正跨引擎边界的端口调用次数（单卡一次 / 批量一次；含失败调用）。</summary>
+    public static long PortCalls => Pump.PortCalls;
+
     /// <summary>
     /// 因「回读帧不属于本卡请求」而拒绝交付的次数（宁可不给；诊断/断言用；投影自交付账本）。
     /// <para>这些帧已按它们自己的 token 落缓存，不会丢像素；只是不当成交给当前卡。</para>
@@ -349,13 +358,17 @@ public static class SurfaceEngineFramePump
             };
         }
 
-        // 背景原点换成为**卡片相对** DIP：着色器只需 (origin + local) / 纹理尺寸 即可对齐屏幕位置。
+        // 背景原点换成**卡片相对裁片的像素原点**：着色器只需 (origin + local) / 纹理尺寸 即可对齐屏幕位置。
         // 背景帧是跨卡共享的，必须 with 派生副本，禁就地改共享实例。
+        // 组合顺序（card − crop 再 × dpi/96）只经 CardOriginInBackdropPixels（唯一入口），不再手写两次；
+        // 下游宿主直接消费像素值，不得再次按 dpi 换算。
         var frameBackdrop = backdrop is { Available: true } rawBackdrop
             ? rawBackdrop with
             {
-                OriginX = SurfaceGlassCompositionMath.CardRelativeOrigin(rawBackdrop.OriginX, viewport.OriginXDip),
-                OriginY = SurfaceGlassCompositionMath.CardRelativeOrigin(rawBackdrop.OriginY, viewport.OriginYDip),
+                OriginX = SurfaceGlassCompositionMath.CardOriginInBackdropPixels(
+                    rawBackdrop.OriginX, viewport.OriginXDip, rawBackdrop.Dpi),
+                OriginY = SurfaceGlassCompositionMath.CardOriginInBackdropPixels(
+                    rawBackdrop.OriginY, viewport.OriginYDip, rawBackdrop.Dpi),
             }
             : backdrop;
 
@@ -375,14 +388,22 @@ public static class SurfaceEngineFramePump
     /// <summary>渲染作业：缓存 → 准入 → 端口 → 位图 → 落位（单卡与批量共用同一条九相位推进）。</summary>
     internal static Bitmap? TryFrameJob(
         SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log)
-        => Pump.RunOne(job, port is null ? null : new PortAdapter(port), log, out _);
+        => Pump.RunOneDetailed(job, port is null ? null : new PortAdapter(port), log, out _, out _);
 
     /// <summary>
     /// 渲染作业，并带出本卡原因（**逐卡归因**）：多窗口/多线程并发时不得回读进程级静态原因。
     /// </summary>
     internal static Bitmap? TryFrameJob(
         SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log, out string reason)
-        => Pump.RunOne(job, port is null ? null : new PortAdapter(port), log, out reason);
+        => Pump.RunOneDetailed(job, port is null ? null : new PortAdapter(port), log, out reason, out _);
+
+    /// <summary>
+    /// 渲染作业，并带回**像素来源回执**（帧自带 token）：调用方据此判定交付的像素是否本拍产物。
+    /// </summary>
+    internal static Bitmap? TryFrameJob(
+        SurfaceFrameJob job, ISurfaceEnginePort port, ISurfaceEventLog? log, out string reason,
+        out FrameDeliveryReceipt receipt)
+        => Pump.RunOneDetailed(job, port is null ? null : new PortAdapter(port), log, out reason, out receipt);
 
     /// <summary>
     /// 批量取帧：缓存命中照旧即时返回；未命中合并成**一次**端口批量调用（失败按卡归因）。
@@ -393,6 +414,26 @@ public static class SurfaceEngineFramePump
         IReadOnlyList<SurfaceFrameJob?> jobs, ISurfaceEnginePort port, ISurfaceEventLog? log,
         out string[] reasons)
         => Pump.Run(jobs, port is null ? null : new PortAdapter(port), log, out reasons);
+
+    /// <summary>
+    /// 批量取帧并带回**逐卡回执**（与 <paramref name="jobs"/> 同序）：与 <see cref="TryFrameMany"/> 同一次端口调用。
+    /// </summary>
+    internal static Bitmap?[] TryFrameManyDetailed(
+        IReadOnlyList<SurfaceFrameJob?> jobs, ISurfaceEnginePort port, ISurfaceEventLog? log,
+        out string[] reasons, out FrameDeliveryReceipt[] receipts)
+    {
+        var detailed = Pump.RunDetailed(
+            jobs, port is null ? null : new PortAdapter(port), log, out reasons);
+        var results = new Bitmap?[detailed.Length];
+        receipts = new FrameDeliveryReceipt[detailed.Length];
+        for (var i = 0; i < detailed.Length; i++)
+        {
+            results[i] = detailed[i].Pixels;
+            receipts[i] = detailed[i].Receipt;
+        }
+
+        return results;
+    }
 
     /// <summary>清空帧缓存（换肤/测试）。延迟一代释放：本代转入退役区，下次清空时才 Dispose。</summary>
     public static void ClearCache() => Pump.ClearCache();

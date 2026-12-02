@@ -66,6 +66,33 @@ public interface IFrameBeatPort<in TRequest, TFrame>
 }
 
 /// <summary>
+/// 一次交付的**像素来源回执**：帧泵已知「这一帧真正的 token 是谁」，把它随结果带回宿主。
+/// <para>宿主的交付/缓存/推进都用它回答「这张像素属于哪一次请求」；只给位图会丢失该事实，
+/// 迫使调用方用请求规格冒充像素来源。</para>
+/// </summary>
+/// <param name="RequestToken">本拍请求 token。</param>
+/// <param name="FrameToken">产出该像素的帧 token（空 = 引擎未回填/缓存命中无帧）。</param>
+/// <param name="FrameSubject">帧回显的生产者身份（空 = 未上报）。</param>
+public readonly record struct FrameDeliveryReceipt(
+    string RequestToken, string FrameToken, string FrameSubject)
+{
+    /// <summary>无回执（本拍没有交付像素）。</summary>
+    public static readonly FrameDeliveryReceipt None = new(string.Empty, string.Empty, string.Empty);
+
+    /// <summary>像素 token 是否与本拍请求同期（空 token 按兼容语义视为同期）。</summary>
+    public bool ClaimsByToken => string.IsNullOrEmpty(FrameToken)
+        || string.Equals(RequestToken, FrameToken, StringComparison.Ordinal);
+
+    /// <summary>缓存命中：像素是按本请求 token 精确命中的。</summary>
+    public static FrameDeliveryReceipt Cache(string requestToken) => new(requestToken, requestToken, string.Empty);
+}
+
+/// <summary>一拍的逐卡结果（像素 + 回执）；两者必须同源，禁止分开两次取。</summary>
+/// <typeparam name="TResident">常驻像素类型。</typeparam>
+public readonly record struct FrameBeatResult<TResident>(TResident? Pixels, FrameDeliveryReceipt Receipt)
+    where TResident : class;
+
+/// <summary>
 /// 帧 → 常驻像素的转换（宿主实现；<c>System.Drawing.Bitmap</c> 等载体类型不得进入本工程）。
 /// </summary>
 public interface IFrameBeatDecoder<in TFrame, TResident>

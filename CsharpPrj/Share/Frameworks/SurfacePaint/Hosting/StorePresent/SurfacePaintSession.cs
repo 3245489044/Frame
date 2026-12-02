@@ -6,8 +6,12 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Linq;
 using Card.Contract.Plan;
-using MathematicalAlgorithms.Surface;
+using MathematicalAlgorithms.Lighting;
+using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Ambient;
+using Share.SurfacePaint.FramePlan;
+using Share.SurfacePaint.FramePlan.Rasterizers.Gdi;
 using Share.SurfacePaint.Geometry;
 using SurfacePaint.Contracts;
 using UiBackend;
@@ -27,9 +31,10 @@ public readonly record struct SurfaceFrameResult(long Frame, SurfacePaintReport 
 /// <summary>
 /// 单宿主绘制会话（**载体无关的贴图入口**）：优先消费窗口帧快照中的卡片完整面。
 /// <para>2026-11-09 B4：合成收敛到 <see cref="SurfaceFrameComposer"/>；本类不再解析材质/采样光/请求引擎/建底图缓存。</para>
-/// <para>R6 落像素契约：快照缺面时不再「零像素静默返回」，而是按**声明材质**在本控件画布上落一个可验证的模拟面
-/// （页场透射 + 声明填充 alpha + 声明主描边），同时保留 <c>snapshot-face-missing</c> 记账与补面请求。
-/// 模拟面不是第二套玻璃实现：它只消费帧快照的页场和已解析材质，不请求引擎、不采样背板、不改合成协议。</para>
+/// <para>R6 落像素契约：快照缺面时不再「零像素静默返回」，而是按**声明材质 + 玻璃规格**在本控件画布上落一个可验证的模拟面
+/// （页场切片 → 规格模糊 → 半透明染色 → 润边/主描边），同时保留 <c>snapshot-face-missing</c> 记账与补面请求。
+/// 模拟面不是第二套玻璃实现：它只消费帧快照的页场/玻璃规格与已解析材质，不请求引擎、不采样背板、不改合成协议；
+/// 模糊 σ 与光学量一律复用 Plate 的 <c>SurfaceGlassCompositionMath</c>，本类不持有第二份光学公式。</para>
 /// </summary>
 public sealed class SurfacePaintSession : IDisposable
 {
@@ -62,9 +67,9 @@ public sealed class SurfacePaintSession : IDisposable
     private static long _legacyPageFieldHits;
 
     /// <summary>
-    /// legacy 页底分支（`ComposedPresent=false` 时按控件切片重贴页场）的命中次数。
-    /// <para>这是 D8 的**运行期**判据载体：composed 生效后该值必须停止增长（只降不升）。
-    /// 静态删掉该分支会连降级路一起删（composed 失败时黑屏），故分歧只在运行时判。</para>
+    /// 页场降级分支（快照页场缺席时按控件切片直接向环境场景取壁纸/渐变）的命中次数。
+    /// <para>这是 D8 的**运行期**判据载体：composed 生效且页场在场后该值必须停止增长。
+    /// 启动期/legacy 呈现模型没有快照页场，此分支是玻璃卡片背景透射的唯一像素来源。</para>
     /// </summary>
     public static long LegacyPageFieldHitCount => System.Threading.Interlocked.Read(ref _legacyPageFieldHits);
 
@@ -173,12 +178,15 @@ public sealed class SurfacePaintSession : IDisposable
 
         var viewport = _host.Viewport;
 
-        // 页场/卡片面只由整窗合成器产出；本会话不再按控件重贴页底。
-        // 保留计数出口（恒 0）供健康快照读取，防止「删字段」改变诊断 schema。
+        // 页场/卡片面优先消费整窗合成器快照；快照缺席时由模拟面直接向环境场景取切片
+        // （legacy 也是像素生产者，否则壁纸永远铺不到玻璃卡下方）。
         SurfaceCardFace? card = null;
         if (snapshot is not null && snapshot.Cards.TryGetValue(_hostId, out var found)) card = found;
         if (card is not null)
         {
+            // 帧存储淘汰旧代可能已释放面位图；已释放的 Face 不能参与尺寸/贴图判定。
+            if (card.Face is not null && !IsUsableBitmap(card.Face)) card = card with { Face = null };
+
             if (card.Inherited)
             {
                 _frame++;
@@ -245,6 +253,8 @@ public sealed class SurfacePaintSession : IDisposable
                 tint = emulated.Tint,
                 stroke = emulated.Stroke,
                 backdrop = emulated.Backdrop,
+                blur = emulated.Blur,
+                rim = emulated.Rim,
                 transmission = emulated.Transmission,
                 contract = emulated.SatisfiesContract ? "met" : "gap",
                 fill = emulated.FillArgb is { } fill ? fill.ToString("X8") : "-",
@@ -267,14 +277,34 @@ public sealed class SurfacePaintSession : IDisposable
         return new SurfaceFrameResult(_frame, _lastReport, false);
     }
 
+    /// <summary>位图是否仍可用（已释放的 GDI+ 位图访问 Width 会抛 ArgumentException）。</summary>
+    private static bool IsUsableBitmap(Bitmap bitmap)
+    {
+        try
+        {
+            _ = bitmap.Width;
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>模拟面落笔证据。</summary>
     /// <param name="Tint">是否落了声明填充（叠色）。</param>
     /// <param name="Stroke">是否落了声明主描边。</param>
     /// <param name="Backdrop">是否落了页场切片（背景透射的来源）。</param>
+    /// <param name="Blur">是否按规格对页场切片做了模糊（σ &gt; 0）。</param>
+    /// <param name="Rim">是否落了菲涅尔润边（声明强度 &gt; 0 且该项生效）。</param>
     /// <param name="Transmission">背景透射是否非零：页场已落且填充 alpha 在 (0,255)。</param>
     /// <param name="FillArgb">选中填充的原始 ARGB（无填充 ⇒ null）。</param>
     private readonly record struct EmulatedFaceEvidence(
-        bool Tint, bool Stroke, bool Backdrop, bool Transmission, int? FillArgb)
+        bool Tint, bool Stroke, bool Backdrop, bool Blur, bool Rim, bool Transmission, int? FillArgb)
     {
         /// <summary>本拍是否真的落了像素。</summary>
         public bool Landed => Tint || Stroke || Backdrop;
@@ -284,8 +314,11 @@ public sealed class SurfacePaintSession : IDisposable
     }
 
     /// <summary>
-    /// 缺面时的模拟面：只消费帧快照页场与已解析材质，不请求引擎、不采样背板、不改合成协议。
-    /// <para>顺序：页场切片（透射）→ 声明填充（叠色，保留 alpha）→ 声明主描边（内沿）。</para>
+    /// 缺面时的模拟面：**载体事实 → 帧计划 → 同一 GDI 执行器**，不再自带第三套光学实现。
+    /// <para>页场切片与「圆角外保持不透明」的基底仍属载体职责；模糊/染色/润边/描边一律由
+    /// <see cref="SurfaceFramePlanRequestFactory.FromEmulatedFace"/> 装配成步骤、由
+    /// <see cref="GdiFrameRasterizer"/> 落笔。σ 只经 <see cref="SurfaceBlurSigma.ResolveDip"/>
+    /// 的<see cref="SurfaceBlurSigmaRead.Declaration"/>口径解析：规格因引擎无背板而摘除 Blur，不得传导到自备页场的回退面。</para>
     /// </summary>
     private EmulatedFaceEvidence TryPaintEmulatedFace(
         Graphics graphics, Rectangle bounds, SurfaceFrameSnapshot? snapshot, SurfaceCardFace? card)
@@ -299,24 +332,23 @@ public sealed class SurfacePaintSession : IDisposable
             SurfaceMaterialFace.FillLayersOf(_material), out var selected);
         var fillAlpha = hasFill ? (int)((selected >> 24) & 0xFF) : 0;
 
-        // 不透明填充没有「背景透射」可谈，且会把缺口盖成实色块（R6 的 #a7b6c7 教训）：
-        // 这类面交给页场/父面透出，不落模拟面。
+        // 不透明填充没有「背景透射」可谈，且会把缺口盖成实色块：这类面交给页场/父面透出，不落模拟面。
         if (!hasFill || fillAlpha is 0 or 255) return default;
 
         var viewport = _host.Viewport;
-        var backdrop = false;
-        var tint = false;
-        var stroke = false;
+        var scale = viewport.Scale > 0f ? viewport.Scale : 1f;
 
-        // 1) 页场切片：背景透射的唯一来源（源矩形 = 控件在宿主客户区的 px 偏移）。
+        // 页场来源：快照页场优先；缺席时向环境场景取同一切片（legacy 仍是像素生产者）。
         Bitmap? pageField = snapshot?.PageField;
+        if (pageField is not null && !IsUsableBitmap(pageField)) pageField = null;
+        var ambientFallback = pageField is null && SurfaceAmbientScene.Enabled && viewport.IsValid;
         var sourceSlice = Rectangle.Empty;
         var destSlice = Rectangle.Empty;
-        if (pageField is not null && bounds.Width > 0 && bounds.Height > 0)
+        var backdrop = false;
+        if (pageField is not null)
         {
             var source = new Rectangle(viewport.OffsetX, viewport.OffsetY, bounds.Width, bounds.Height);
-            var clipped = Rectangle.Intersect(
-                source, new Rectangle(0, 0, pageField.Width, pageField.Height));
+            var clipped = Rectangle.Intersect(source, new Rectangle(0, 0, pageField.Width, pageField.Height));
             if (clipped.Width > 0 && clipped.Height > 0)
             {
                 sourceSlice = clipped;
@@ -325,47 +357,51 @@ public sealed class SurfacePaintSession : IDisposable
                 backdrop = true;
             }
         }
-
-        // 2) 声明主描边几何（DIP → px，沿内沿）。
-        var scale = UiScale.FromDpi(viewport.Dpi);
-        var hasStroke = false;
-        var strokeArgb = 0;
-        var strokeWidth = 0f;
-        if (SurfaceMaterialFace.DeclaredStroke(_material) is { HasVisibleWidth: true } declared)
+        else if (ambientFallback)
         {
-            var argb = declared.Colors.Left;
-            if (((argb >> 24) & 0xFF) > 0)
-            {
-                hasStroke = true;
-                strokeArgb = argb;
-                strokeWidth = Math.Max(1f, scale.DipToPx(declared.Widths.Max));
-            }
+            backdrop = true;
+            System.Threading.Interlocked.Increment(ref _legacyPageFieldHits);
         }
+
+        var boundsDip = new SurfaceDipRect(
+            bounds.X / scale, bounds.Y / scale, bounds.Width / scale, bounds.Height / scale);
+        var plan = SurfaceFramePlanner.Build(SurfaceFramePlanRequestFactory.FromEmulatedFace(
+            _material, snapshot?.Facts?.Glass.Spec, boundsDip, boundsDip, backdrop, (int)selected));
+        if (plan.Faces.Count == 0) return default;
+        var face = plan.Faces[0];
+
+        var tint = HasStep(face, SurfaceDrawOp.Fill);
+        var stroke = HasStep(face, SurfaceDrawOp.Stroke);
+        var hasBlurStep = HasStep(face, SurfaceDrawOp.Blur);
+        var rim = HasInnerTint(face);
+        var blur = false;
 
         if (backdrop)
         {
-            // 3) 有页场：三层先合成到一张**不透明**位图，再整体落笔。
-            // 结构性原因（R6 实测）：本载体上 alpha<255 的像素不可见（不透明替换可见、半透明叠色等价于未绘制），
-            // 逐层 Blend 的叠色层会整块丢像素；预合成后 alpha=255，落笔不依赖载体对 alpha 的处理。
+            // 页场切片先落到与面同尺寸的位图：既是模糊源，也是「圆角之外保持不透明」的基底。
+            using var backdropSource = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppPArgb);
+            using (var sourceGraphics = Graphics.FromImage(backdropSource))
+            {
+                if (pageField is not null)
+                {
+                    sourceGraphics.DrawImage(pageField, destSlice, sourceSlice, GraphicsUnit.Pixel);
+                }
+                else
+                {
+                    SurfaceAmbientScene.PaintHostSurface(viewport, _hostId, sourceGraphics, log: _log);
+                }
+            }
+
             using var composed = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppPArgb);
             using (var canvas = Graphics.FromImage(composed))
             {
-                canvas.DrawImage(pageField!, destSlice, sourceSlice, GraphicsUnit.Pixel);
-                if (hasFill && fillAlpha > 0)
-                {
-                    using var brush = new SolidBrush(Color.FromArgb((int)selected));
-                    canvas.FillRectangle(brush, 0, 0, bounds.Width, bounds.Height);
-                    tint = true;
-                }
-
-                if (hasStroke)
-                {
-                    var inset = strokeWidth / 2f;
-                    using var pen = new Pen(Color.FromArgb(strokeArgb), strokeWidth) { Alignment = PenAlignment.Inset };
-                    canvas.DrawRectangle(pen, inset, inset,
-                        Math.Max(0f, bounds.Width - strokeWidth), Math.Max(0f, bounds.Height - strokeWidth));
-                    stroke = true;
-                }
+                // 基底：圆角外/裁剪余量与窗口页场连续；光学步骤只落在圆角内沿。
+                canvas.DrawImageUnscaled(backdropSource, 0, 0);
+                var raster = new GdiFrameRasterizer().Rasterize(
+                    new GdiFrameTarget(
+                        canvas, new RectangleF(0f, 0f, bounds.Width, bounds.Height), backdropSource, scale),
+                    face);
+                blur = hasBlurStep && raster.PaintedSteps > 0;
             }
 
             // SourceCopy：目标像素 = 本卡面预合成的精确像素（含 alpha=255），不与载体再做一次混合。
@@ -382,46 +418,37 @@ public sealed class SurfacePaintSession : IDisposable
         }
         else
         {
-            // 3') 无页场：不伪造背景，只落声明填充（保留 alpha）与描边（不透明），契约记为 gap。
-            if (hasFill && fillAlpha > 0)
-            {
-                var saved = graphics.Save();
-                try
-                {
-                    graphics.SetClip(bounds, CombineMode.Intersect);
-                    using var brush = new SolidBrush(Color.FromArgb((int)selected));
-                    graphics.FillRectangle(brush, bounds);
-                    tint = true;
-                }
-                finally
-                {
-                    graphics.Restore(saved);
-                }
-            }
-
-            if (hasStroke)
-            {
-                var inset = strokeWidth / 2f;
-                var saved = graphics.Save();
-                try
-                {
-                    graphics.SetClip(bounds, CombineMode.Intersect);
-                    using var pen = new Pen(Color.FromArgb(strokeArgb), strokeWidth) { Alignment = PenAlignment.Inset };
-                    graphics.DrawRectangle(pen, bounds.X + inset, bounds.Y + inset,
-                        Math.Max(0f, bounds.Width - strokeWidth), Math.Max(0f, bounds.Height - strokeWidth));
-                    stroke = true;
-                }
-                finally
-                {
-                    graphics.Restore(saved);
-                }
-            }
+            // 无页场：不伪造背景；计划已按「背板不可采样」把 Blur 降级/丢弃，这里只落填充/润边/描边。
+            new GdiFrameRasterizer().Rasterize(
+                new GdiFrameTarget(graphics, bounds, null, scale), face);
         }
 
         return new EmulatedFaceEvidence(
-            tint, stroke, backdrop,
+            tint, stroke, backdrop, blur, rim,
             Transmission: backdrop && tint && fillAlpha is > 0 and < 255,
             FillArgb: hasFill ? (int)selected : null);
+    }
+
+    private static bool HasStep(SurfaceFaceDrawPlan face, SurfaceDrawOp op)
+    {
+        for (var i = 0; i < face.Steps.Count; i++)
+        {
+            if (face.Steps[i].Op == op) return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasInnerTint(SurfaceFaceDrawPlan face)
+    {
+        for (var i = 0; i < face.Steps.Count; i++)
+        {
+            var step = face.Steps[i];
+            if (step.Op == SurfaceDrawOp.Tint
+                && string.Equals(step.Params.Mode, "inner", StringComparison.Ordinal)) return true;
+        }
+
+        return false;
     }
 
     /// <summary>

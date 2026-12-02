@@ -98,8 +98,16 @@ foreach ($definition in $selected) {
     $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ($definition.Target + '-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {
         # token/皮肤来源（ui.generated.json）作可选第 3 参：存在才传，缺失保持旧行为（不做值替换）。
+        # StrictMode 下未声明键的点访问会抛错，故按 ContainsKey 取（多数定义无 Tokens）。
+        $tokensSpec = if ($definition.ContainsKey('Tokens')) { $definition['Tokens'] } else { $null }
         $toolArgs = @($definition.Kind, $definition.Root, $tempFile)
-        if ($definition.Tokens -and (Test-Path -LiteralPath $definition.Tokens)) { $toolArgs += $definition.Tokens }
+        if ($definition.Kind -eq 'surface') {
+            # 第 3 参 = token 来源（缺失用空串占位），第 4 参 = provenance 基准（仓库根）。
+            $tokensArg = if ($tokensSpec -and (Test-Path -LiteralPath $tokensSpec)) { $tokensSpec } else { '' }
+            $toolArgs += $tokensArg
+            $toolArgs += $root
+        }
+        elseif ($tokensSpec -and (Test-Path -LiteralPath $tokensSpec)) { $toolArgs += $tokensSpec }
         & dotnet $toolDll @toolArgs
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tempFile)) {
             Write-Error "$($definition.Target) 声明编译失败（声明缺项/形态非法，明细见上）"

@@ -2297,26 +2297,82 @@
       "factKey": [
         "window"
       ],
-      "template": "[表面] 帧推进判定 — window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, fidelity={fidelity}, declaresGlass={declaresGlass}",
+      "template": "[表面] 帧推进判定 — window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, staleFaces={staleFaces}, declaresGlass={declaresGlass}",
       "placeholders": [
         "absence",
         "beats",
         "budget",
         "declaresGlass",
         "decision",
-        "fidelity",
         "missing",
         "noProgress",
         "pendingRenders",
         "reason",
         "signature",
+        "staleFaces",
         "window"
       ],
       "triggers": [
         "SurfaceRefreshHost.AdvanceFrame（判定 shape=decision|reason 变化时每窗口发射一次）"
       ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
-      "note": "帧推进协议（SurfaceFrameAdvanceProtocol）的唯一外部可见判定行：beats/noProgress/budget 是「该不该继续造拍」的依据，missing/signature/absence/pendingRenders 是缺面与在途事实，fidelity/declaresGlass 是玻璃兑现前提。"
+      "note": "帧推进协议（SurfaceFrameAdvanceProtocol）的唯一外部可见判定行：beats/noProgress/budget 是「该不该继续造拍」的依据，missing/signature/absence/pendingRenders 是缺面与在途事实，staleFaces（面回执口径的像素滞后卡数）/declaresGlass 是玻璃兑现前提。"
+    },
+    {
+      "domain": "表面·帧账周期（拍数/跳过/跨边界/上屏/逐槽玻璃）",
+      "batch": "2026-12-02 玻璃效果 R7（观测字段补齐）",
+      "channel": "msgId",
+      "msgId": "surface.frame.account",
+      "owner": "Operation/FrontEndDriven（表面刷新/推进）",
+      "status": "registered",
+      "level": "Info",
+      "role": "fact.summary",
+      "factKey": [
+        "window"
+      ],
+      "template": "[表面] 帧账周期 — window={window}, counterScope={counterScope}, elapsedMs={elapsedMs}, advance={advance}, hold={hold}, halt={halt}, composeEntries={composeEntries}, composed={composed}, composeSkips={composeSkips}, composeAborted={composeAborted}, pumpBeats={pumpBeats}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpBoundaries={pumpBoundaries}, pumpSubmits={pumpSubmits}, frameDelivered={frameDelivered}, freshDelivered={freshDelivered}, presentEntries={presentEntries}, paintedBlits={paintedBlits}, presentRequests={presentRequests}, composeGap={composeGap}, composeGapReused={composeGapReused}, composeOpen={composeOpen}, composeOpenOldest={composeOpenOldest}, composeOpenNewest={composeOpenNewest}, composeGeneration={composeGeneration}, presentGeneration={presentGeneration}, composedGenerations={composedGenerations}, supersededGenerations={supersededGenerations}, fingerprintSame={fingerprintSame}, deliverySuperseded={deliverySuperseded}, glassOn={glassOn}, glassOff={glassOff}, glassOffReasons={glassOffReasons}, glassSlots={glassSlots}",
+      "placeholders": [
+        "advance",
+        "composeAborted",
+        "composeEntries",
+        "composeGap",
+        "composeGapReused",
+        "composeGeneration",
+        "composeOpen",
+        "composeOpenNewest",
+        "composeOpenOldest",
+        "composed",
+        "composedGenerations",
+        "composeSkips",
+        "counterScope",
+        "deliverySuperseded",
+        "elapsedMs",
+        "fingerprintSame",
+        "frameDelivered",
+        "freshDelivered",
+        "glassOff",
+        "glassOffReasons",
+        "glassOn",
+        "glassSlots",
+        "halt",
+        "hold",
+        "paintedBlits",
+        "presentEntries",
+        "presentGeneration",
+        "presentRequests",
+        "pumpBeats",
+        "pumpBoundaries",
+        "pumpCacheHits",
+        "pumpCards",
+        "pumpSubmits",
+        "supersededGenerations",
+        "window"
+      ],
+      "triggers": [
+        "SurfacePresentWatch.Tick → SurfaceRefreshHost.EmitFrameAccount（10s 固定窗口，稳态空闲也发射）"
+      ],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "一次 90s 运行据此直接回答：advance/hold/halt=推进协议问/造/停的拍数；composed/composeSkips=真合成与输入等价跳过；pumpBeats/pumpCards/pumpCacheHits=帧泵拍/卡-拍/缓存命中；pumpBoundaries=真正跨引擎边界的端口调用数；frameDelivered/paintedBlits=上屏帧与真实落笔；composeGap 由 fingerprintSame（渲染器折叠+交付判重）与 deliverySuperseded（代际门拒绝）分解；glassOn/glassOff/glassOffReasons/glassSlots=每槽为什么没进玻璃。全部计数为进程级累计（counterScope=process），窗口只作定位。"
     },
     {
       "domain": "布局·逐控件耗时按类型聚合",

@@ -68,14 +68,16 @@ public sealed record SurfaceFacePlan
         string reason)
     {
         ArgumentNullException.ThrowIfNull(contract);
-        if (pixel == SurfaceFacePixel.Glass && backdrop == SurfaceBackdropPresentation.None)
+        // 玻璃身份包含 Glass 与 EmulatedGlass 两种（都声称玻璃），两条互斥约束对两者一视同仁。
+        var claimsGlass = pixel is SurfaceFacePixel.Glass or SurfaceFacePixel.EmulatedGlass;
+        if (claimsGlass && backdrop == SurfaceBackdropPresentation.None)
         {
-            throw new ArgumentException("Glass 面必须有背板形态（Verdict=Glass ⇒ Backdrop≠None）", nameof(backdrop));
+            throw new ArgumentException("玻璃面必须有背板形态（Glass/EmulatedGlass ⇒ Backdrop≠None）", nameof(backdrop));
         }
 
-        if (pixel == SurfaceFacePixel.Glass && alpha == SurfaceAlphaComposition.PrecompositeOpaque)
+        if (claimsGlass && alpha == SurfaceAlphaComposition.PrecompositeOpaque)
         {
-            throw new ArgumentException("Glass 与 PrecompositeOpaque 互斥（同一面不得两个相反结论）", nameof(alpha));
+            throw new ArgumentException("玻璃身份与 PrecompositeOpaque 互斥（同一面不得两个相反结论）", nameof(alpha));
         }
 
         return new SurfaceFacePlan(

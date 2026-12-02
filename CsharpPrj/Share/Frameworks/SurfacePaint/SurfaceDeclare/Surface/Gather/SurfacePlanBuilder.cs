@@ -310,13 +310,17 @@ public static class SurfacePlanBuilder
         {
             var key = "t" + SurfaceTierCompat.OrderOf(tier).ToString(CultureInfo.InvariantCulture);
             var hasAny = false;
-            var blur = TierFloat(declaration, "glass_blur_sigma", key, ref hasAny);
-            var refract = TierFloat(declaration, "glass_refract_strength", key, ref hasAny);
-            var dispersion = TierFloat(declaration, "glass_dispersion", key, ref hasAny);
-            var fresnel = TierFloat(declaration, "glass_fresnel_strength", key, ref hasAny);
+            // 逐项读声明令牌：令牌名来自登记表，新增光学项不需要在这里追加一行。
+            var all = SurfaceGlassParameterRegistry.All;
+            var values = new float[all.Count];
+            for (var i = 0; i < all.Count; i++)
+            {
+                values[i] = TierFloat(declaration, all[i].DeclarationToken, key, ref hasAny);
+            }
+
             if (hasAny)
             {
-                layers[tier] = new SurfaceGlassLayer(blur, refract, dispersion, fresnel);
+                layers[tier] = new SurfaceGlassLayer(values);
             }
         }
 

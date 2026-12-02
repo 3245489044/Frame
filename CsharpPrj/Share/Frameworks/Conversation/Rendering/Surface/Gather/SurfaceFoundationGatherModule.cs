@@ -18,7 +18,7 @@ namespace Share.Conversation.Rendering.Surface.Gather;
 /// <param name="Budget">帧预算。</param>
 public sealed record SurfaceFoundationFacts(
     SurfaceCompositionCapability Composition,
-    SurfaceBackdropFrame Backdrop,
+    SurfaceTextureFrame Backdrop,
     SurfaceFrameBudget Budget);
 
 /// <summary>
@@ -35,7 +35,7 @@ public sealed record SurfaceFoundationFacts(
 /// <param name="Facts">三域的同一份快照读取（null ⇒ 使用上面三个独立取数源）。</param>
 public sealed record SurfaceFoundationSources(
     Func<SurfaceCompositionCapability> Composition,
-    Func<SurfaceBackdropFrame> Backdrop,
+    Func<SurfaceTextureFrame> Backdrop,
     Func<SurfaceFrameBudget> Budget,
     Func<SurfaceLightFrame?> Light,
     string LightUnavailableReason = "engine-frame-unavailable",
@@ -45,7 +45,7 @@ public sealed record SurfaceFoundationSources(
     /// <summary>缺省源：能力/背景显式不可用，光=None（引擎未接）。</summary>
     public static readonly SurfaceFoundationSources Unavailable = new(
         static () => SurfaceCompositionCapability.Unavailable,
-        static () => SurfaceBackdropFrame.Unavailable,
+        static () => SurfaceTextureFrame.Unavailable,
         static () => SurfaceFrameBudget.Default,
         static () => null);
 }

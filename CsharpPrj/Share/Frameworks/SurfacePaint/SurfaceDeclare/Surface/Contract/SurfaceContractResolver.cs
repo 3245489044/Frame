@@ -23,7 +23,7 @@ public static class SurfaceContractResolver
     /// <param name="admission">载体准入。</param>
     public static SurfaceGlassSpec ResolveSpec(
         SurfaceCompositionCapability? composition,
-        SurfaceBackdropFrame? backdrop,
+        SurfaceTextureFrame? backdrop,
         GlassTier? declared,
         SurfaceFrameBudget? budget,
         SurfaceGlassLookTable? look,
@@ -38,7 +38,7 @@ public static class SurfaceContractResolver
     public static SurfaceGlassSpec ResolveSpec(in SurfaceHostFactsSnapshot facts)
         => SurfaceGlassSpec.Describe(
             facts.Composition,
-            facts.Backdrop.FromTextureFrame(),
+            facts.Backdrop,
             facts.DeclaredTierOrNull,
             facts.DeclaredBudgetOrNull,
             facts.Look,
@@ -76,18 +76,22 @@ public static class SurfaceContractResolver
         bool precompositeOpaque = false)
     {
         ArgumentNullException.ThrowIfNull(spec);
-        var glass = SurfaceTierCompat.IsSupported(spec.Tier);
+        // 身份唯一读 SurfaceGlassIdentity（FlatOnly / EmulatedGlass / ProvedGlass），不再用「档位 + SupportsBlur」另判一套。
+        var identity = spec.Identity;
+        var glass = identity.IsGlass();
+        var proved = identity.IsProved();
         var backdrop = !glass
             ? SurfaceBackdropPresentation.None
-            : spec.SupportsBlur ? SurfaceBackdropPresentation.Blurred : SurfaceBackdropPresentation.Emulated;
+            : proved ? SurfaceBackdropPresentation.Blurred : SurfaceBackdropPresentation.Emulated;
         var alpha = precompositeOpaque
             ? SurfaceAlphaComposition.PrecompositeOpaque
             : SurfaceAlphaComposition.Preserve;
+        // 预合成不透明 ⇒ 不可能是玻璃身份（像素恒 A=255）：与 SurfaceGlassIdentityRules.ForPixels 同一收敛。
         var pixel = !glass
             ? spec.Tier == GlassTier.Unsupported ? SurfaceFacePixel.Unsupported : SurfaceFacePixel.Solid
-            : spec.SupportsBlur && backdrop == SurfaceBackdropPresentation.Blurred
-                ? SurfaceFacePixel.Glass
-                : SurfaceFacePixel.EmulatedGlass;
+            : precompositeOpaque
+                ? SurfaceFacePixel.Solid
+                : proved ? SurfaceFacePixel.Glass : SurfaceFacePixel.EmulatedGlass;
 
         var steps = string.IsNullOrEmpty(spec.Reason)
             ? Array.Empty<SurfaceClampStepView>()

@@ -358,8 +358,17 @@ public static class SurfacePaintEngine
                             backdrop, SurfaceFaceGeometry.BlurRadiusPx(blurSigma, UiScale.FromDpi(graphics.DpiX).Scale));
                         SurfacePaintTelemetry.Current.RecordBlur(blurBegin);
                         // 裁片 = 卡 ⊕ 模糊外扩（02 §3.6）：核在卡边不被 clamp，故只取中心卡区落回 bounds。
+                        // 本路径的裁片由调用方按对称余量生成，这里显式给出卡区位置（不再走对称反推重载）。
+                        var innerCard = new Rectangle(
+                            Math.Max(0, (blurred.Width - bounds.Width) / 2),
+                            Math.Max(0, (blurred.Height - bounds.Height) / 2),
+                            Math.Min(bounds.Width, blurred.Width),
+                            Math.Min(bounds.Height, blurred.Height));
                         graphics.DrawImage(
-                            blurred, bounds, SurfaceFaceGeometry.BackdropInnerSource(blurred.Size, bounds.Size),
+                            blurred, bounds,
+                            SurfaceFaceGeometry.BackdropInnerSource(
+                                new Rectangle(Point.Empty, blurred.Size), innerCard,
+                                new Rectangle(Point.Empty, blurred.Size)),
                             GraphicsUnit.Pixel);
                     }
                     finally

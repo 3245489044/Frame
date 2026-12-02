@@ -36,11 +36,6 @@ public sealed class SurfaceProgram
     public static SurfaceProgram From(SurfaceProgramDeclaration declaration)
         => new(declaration ?? throw new ArgumentNullException(nameof(declaration)));
 
-    /// <summary>解析生成物文本（哨兵不符/不可解析 ⇒ 空程序）。</summary>
-    /// <param name="json">生成物文本。</param>
-    public static SurfaceProgram Parse(string json)
-        => From(SurfaceProgramDeclaration.Parse(json));
-
     /// <summary>底层声明模型（既有解析器的唯一入参）。</summary>
     public SurfaceProgramDeclaration Declaration { get; }
 

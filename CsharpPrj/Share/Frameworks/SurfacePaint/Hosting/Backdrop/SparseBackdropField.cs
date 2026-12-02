@@ -254,7 +254,10 @@ public sealed class SparseBackdropField : IBackdropField, IBackdropFieldWriter
                 }
             }
 
-            view = new SurfaceBackdropView(scratch, new Rectangle(0, 0, rect.Width, rect.Height));
+            // 读取矩形是 scratch 的局部 (0,0,w,h)，但位置身份必须是**场坐标**里的 rect 左上角：
+            // 否则所有 scratch 视图的裁片原点都是 0，同尺寸不同位置会共用同一发布键/模糊身份。
+            view = new SurfaceBackdropView(
+                scratch, new Rectangle(0, 0, rect.Width, rect.Height), rect.Location);
             SurfaceBackdropField.NoteViewEvaluation();
             return true;
         }

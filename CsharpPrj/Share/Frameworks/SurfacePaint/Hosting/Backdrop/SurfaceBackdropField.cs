@@ -373,22 +373,28 @@ public sealed class SurfaceBackdropField : IBackdropField, IBackdropFieldWriter
 /// 场释放后视图失效（层合成器保证视图不跨卡/不跨帧存活）。
 /// </para>
 /// </summary>
-public sealed class SurfaceBackdropView : IBackdropView
+public sealed class SurfaceBackdropView : IBackdropView, IBackdropBitmapSource
 {
     private readonly Bitmap _source;
     private readonly Rectangle _sourceRect;
+    private readonly Point _fieldOrigin;
 
-    internal SurfaceBackdropView(Bitmap source, Rectangle sourceRect)
+    /// <param name="source">场/复用缓冲位图。</param>
+    /// <param name="sourceRect">视图在 <paramref name="source"/> 中的**读取矩形**（scratch 复用时恒为局部 (0,0,w,h)）。</param>
+    /// <param name="fieldOrigin">裁片在**场坐标**里的左上角；省略 ⇒ 与 <paramref name="sourceRect"/> 同值（直读视图）。</param>
+    internal SurfaceBackdropView(Bitmap source, Rectangle sourceRect, Point? fieldOrigin = null)
     {
         _source = source;
         _sourceRect = sourceRect;
+        _fieldOrigin = fieldOrigin ?? sourceRect.Location;
     }
 
-    /// <summary>
-    /// 视图背后的场位图（**仅本程序集内可读**）：CPU 光栅要把它按矩形直接画进裁片，
-    /// 走 <see cref="CopyToRgba"/> 会多一次整块拷贝。公开面仍只有只读视图。
-    /// </summary>
-    internal Bitmap SourceBitmap => _source;
+    /// <summary>裁片在**场坐标**里的左上角（scratch 复用缓冲的 SourceBounds 是局部坐标，不能用它做位置身份）。</summary>
+    Point IBackdropBitmapSource.FieldOrigin => _fieldOrigin;
+
+    /// <summary>视图背后的场位图（借用引用；CPU 光栅直接按矩形取像素，避免整块 RGBA 拷贝）。</summary>
+    /// <inheritdoc />
+    Bitmap? IBackdropBitmapSource.TryGetBitmap() => _source;
 
     /// <inheritdoc />
     public Rectangle SourceBounds => _sourceRect;

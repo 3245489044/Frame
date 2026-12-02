@@ -4,6 +4,7 @@ using System;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
+using Card.Contract.Plan;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using MathematicalAlgorithms.Surface;
@@ -18,8 +19,9 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Skin;
 
 /// <summary>
 /// 属性通道投影器（**唯一 Control.BackColor 写点**）：把已解析材质投到控件属性面。
-/// <para>属性通道不能承载 alpha（<c>Control.BackColor</c> 对 A&lt;255 抛异常）；本投影器负责把材质底色
-/// 不透明化（叠到父级不透明底），并复用 <see cref="SurfaceColorDomain"/> / <see cref="SurfaceColorComposition"/> 单点实现。</para>
+/// <para>可承载透明背景的控件（Label / GroupBox 等）直写带 alpha 的 <c>BackColor</c>，由控件绘制父面时叠色；
+/// 其余控件（<c>Control.BackColor</c> 对 A&lt;255 抛异常或忽略 alpha）回退为叠到父级不透明底，
+/// 复用 <see cref="SurfaceColorDomain"/> / <see cref="SurfaceColorComposition"/> 单点实现。</para>
 /// <para>描边色取材质自身的 <c>stroke</c> 层（声明唯一来源）；无声明才保留旧派生色（零回归）。</para>
 /// </summary>
 public static class WinFormsPropertyProjector
@@ -55,23 +57,31 @@ public static class WinFormsPropertyProjector
         // 对齐是属性面契约的一部分：即使材质无实心底（透明标签）也必须落，故先于底色判定。
         ApplyTextAlignment(control);
 
-        // 色值来源唯一：单一解析器按序取（本帧数据面 → 合成图局部 → 父链不透明底），
-        // 只在此处决定来源；来源变化时落一条可归因日志（禁把三源散落在调用方）。
+        // 色值来源唯一：单一解析器按序取（半透明声明面 → 本帧数据面 → 合成图局部 → 父链不透明底），
+        // 只在此处决定来源；来源变化时落一条可归因日志（禁把四个来源散落在调用方）。
         if (!TryResolvePropertyColor(control, material, out var baseArgb, out var colorSource))
         {
             reason = "no-opaque-base";
             return false;
         }
 
-        NotePropertyColorSource(control, material, colorSource);
+        // 半透明属性面保留材质 alpha；alpha 随来源一起入账，便于确认「玻璃面是否真的带 alpha 上屏」。
+        var baseAlpha = (baseArgb >> 24) & 0xFF;
+        NotePropertyColorSource(control, material, colorSource, baseAlpha);
 
-        if (tintArgb is { } tint)
+        // accent tint 只叠在不透明底上；半透明属性面保留材质 alpha，避免 tint 把玻璃面重新压成实色。
+        if (tintArgb is { } tint && baseAlpha == 255)
         {
             baseArgb = SurfaceColorComposition.Over(tint, baseArgb);
+            baseAlpha = (baseArgb >> 24) & 0xFF;
         }
 
         var baseColor = Color.FromArgb(baseArgb);
-        var contrast = Color.FromArgb(SurfaceForegroundPolicy.ForegroundFor(baseArgb));
+        // 文字对比度按「半透明面叠到实际父底」后的可见色算；写入仍是带 alpha 的原值。
+        var contrastBase = baseAlpha == 255
+            ? baseArgb
+            : SurfaceColorComposition.Over(baseArgb, SurfaceHostCompositor.OpaqueBehind(control));
+        var contrast = Color.FromArgb(SurfaceForegroundPolicy.ForegroundFor(contrastBase));
         var needsBackColor = control.BackColor.ToArgb() != baseArgb;
         var needsForeColor = control.ForeColor.ToArgb() != contrast.ToArgb();
         var framed = control is ButtonBase or ComboBox;
@@ -80,7 +90,22 @@ public static class WinFormsPropertyProjector
         var strokeStale = stroke is { } declared && !HasStroke(control, material, declared);
         if (!needsBackColor && !needsForeColor && !framed && !strokeStale) return true;
 
-        if (needsBackColor) control.BackColor = baseColor;
+        if (needsBackColor)
+        {
+            try
+            {
+                control.BackColor = baseColor;
+            }
+            catch (ArgumentException)
+            {
+                // 控件拒绝 alpha（能力声明与平台实现不一致）：记一次并负缓存，下一拍起按不透明合成；
+                // 本方法不写第二次色（唯一材质写点，禁兜底制造第二写者）。
+                RefusedTransparentBackColor.AddOrUpdate(control, TransparentRefusedMarker);
+                reason = "alpha-rejected";
+                return false;
+            }
+        }
+
         if (needsForeColor) control.ForeColor = contrast;
 
         ApplyStroke(control, material, baseColor, contrast, stroke);
@@ -249,29 +274,49 @@ public static class WinFormsPropertyProjector
 
         /// <summary>父链不透明底 / 页底色（确定性下界）。</summary>
         Parent = 2,
+
+        /// <summary>材质声明面（半透明属性面：保留 fill/gradient 的原始 alpha）。</summary>
+        Material = 3,
     }
 
-    /// <summary>最近一次属性色来源（变化才落日志；每控件一条）。</summary>
-    private static readonly ConditionalWeakTable<Control, object> PropertyColorSources = new();
+    /// <summary>最近一次属性色来源 + alpha（变化才落日志；每控件一条）。</summary>
+    private static readonly ConditionalWeakTable<Control, ColorSourceState> PropertyColorSources = new();
+
+    private sealed class ColorSourceState
+    {
+        internal PropertyColorSource Source { get; set; }
+        internal int Alpha { get; set; } = -1;
+    }
 
     /// <summary>
-    /// 属性色的**唯一解析器**：帧数据面 → 合成图局部 → 父链不透明底，命中即返回。
-    /// <para>三个来源的优先级不在此重复实现：合成图/父链的次序由
-    /// <see cref="SurfaceHostCompositor.TrySolidFace"/> 单点决定，本方法只把结果映射成来源枚举。</para>
+    /// 属性色的**唯一解析器**：按 alpha 裁决二选一（保留 alpha → 声明面；否则不透明合成），
+    /// 不透明路径仍先读本帧数据面、再由 <see cref="SurfaceHostCompositor"/> 落父链/合成图底。
+    /// <para>alpha 只来自裁决链（Card 逐槽决策；无决策源按已登记降级口径）；本方法不再按
+    /// 「控件类型 + fill alpha」自行分类。</para>
     /// </summary>
     private static bool TryResolvePropertyColor(
         Control control, ResolvedMaterial material, out int argb, out PropertyColorSource source)
     {
+        var alpha = ResolveAlpha(control);
+
+        if (alpha == UiAlphaHandling.Preserve
+            && SurfaceHostCompositor.TryFace(control, material, preserveAlpha: true, out var translucent))
+        {
+            argb = translucent.Argb;
+            source = PropertyColorSource.Material;
+            return true;
+        }
+
         if (TryGetProjectedColor(control, out argb))
         {
             source = PropertyColorSource.Frame;
             return true;
         }
 
-        if (SurfaceHostCompositor.TrySolidFace(control, material, out var face))
+        if (SurfaceHostCompositor.TryFace(control, material, preserveAlpha: false, out var solid))
         {
-            argb = face.Argb;
-            source = face.Source == SurfaceBehindSource.Composite
+            argb = solid.Argb;
+            source = solid.Source == SurfaceBehindSource.Composite
                 ? PropertyColorSource.Composite
                 : PropertyColorSource.Parent;
             return true;
@@ -282,24 +327,70 @@ public static class WinFormsPropertyProjector
         return false;
     }
 
-    /// <summary>记录属性色来源（每控件同来源只一条；来源变化即重发）。</summary>
+    /// <summary>
+    /// 属性面 alpha 的**唯一读取点**：Card 逐槽写出口决策 → 处理方式。
+    /// <para>无决策源（未装载声明 / 探针 / 单测）时走 <see cref="UiAlphaRules"/> 的已登记降级口径；
+    /// 控件不能兑现透明背景时降为预合成不透明（能力单源 = 族声明 <see cref="SurfaceControlFamilySpec.SupportsTransparentBackColor"/>）。</para>
+    /// </summary>
+    private static UiAlphaHandling ResolveAlpha(Control control)
+    {
+        var decision = SkinDecorator.DecisionOf(control);
+        var alpha = decision?.Alpha
+                    ?? UiAlphaRules.Decide(faceAvailable: true, faceAcceptsAlpha: true);
+        if (alpha == UiAlphaHandling.Preserve && !CanCarryTransparentBackColor(control))
+        {
+            return UiAlphaHandling.PrecompositeOpaque;
+        }
+
+        return alpha;
+    }
+
+    /// <summary>控件能否兑现透明背景（单一能力声明 = 族标志；反射只负责启用与核验）。</summary>
+    private static bool CanCarryTransparentBackColor(Control control)
+    {
+        if (RefusedTransparentBackColor.TryGetValue(control, out _)) return false;
+        var family = WinFormsControlFamilyMap.Resolve(control, null);
+        if (family is not { SupportsTransparentBackColor: true }) return false;
+        return TryEnableTransparentBackColor(control)
+               && ControlStyleAccess.TryGetStyle(control, ControlStyles.SupportsTransparentBackColor, out var enabled)
+               && enabled;
+    }
+
+    private static readonly ConditionalWeakTable<Control, object> TransparentBackColorEnabled = new();
+    private static readonly object TransparentBackColorMarker = new();
+
+    /// <summary>控件拒绝 alpha 的负缓存（避免每拍重复尝试与日志风暴；下一拍起按不透明合成）。</summary>
+    private static readonly ConditionalWeakTable<Control, object> RefusedTransparentBackColor = new();
+    private static readonly object TransparentRefusedMarker = new();
+
+    /// <summary>启用 WinForms 的透明背景样式（幂等；反射不可用 ⇒ false，调用方回退不透明合成）。</summary>
+    private static bool TryEnableTransparentBackColor(Control control)
+    {
+        if (TransparentBackColorEnabled.TryGetValue(control, out _)) return true;
+        if (!ControlStyleAccess.TrySetStyle(control, ControlStyles.SupportsTransparentBackColor, true)) return false;
+        TransparentBackColorEnabled.AddOrUpdate(control, TransparentBackColorMarker);
+        return true;
+    }
+
+    /// <summary>记录属性色来源（每控件「来源 + alpha」不变则不重发；任一变化即重发）。</summary>
     private static void NotePropertyColorSource(
-        Control control, ResolvedMaterial material, PropertyColorSource source)
+        Control control, ResolvedMaterial material, PropertyColorSource source, int alpha)
     {
         if (PropertyColorSources.TryGetValue(control, out var last)
-            && last is PropertyColorSource prior
-            && prior == source)
+            && last.Source == source
+            && last.Alpha == alpha)
         {
             return;
         }
 
-        PropertyColorSources.AddOrUpdate(control, source);
+        PropertyColorSources.AddOrUpdate(control, new ColorSourceState { Source = source, Alpha = alpha });
         FrontEndDrivenLog.Log("SkinDecorator_property_color_source", new
         {
             type = control.GetType().Name,
             control = control.Name,
             material = material.MaterialId,
             source = source.ToString().ToLowerInvariant(),
+            alpha,
         });
     }
 

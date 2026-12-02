@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ContractFramework.Diagnostics;
 using Modules.CapabilityResolution;
+using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
 
@@ -110,6 +111,14 @@ public sealed record ResolvedMaterial(
     /// <para>只由声明面给出（本类不按材质名猜）；板路径缺该值 ⇒ 显式缺失，不写默认节点。</para>
     /// </summary>
     public string VoxelNode { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 本材质的**像素承载方式**（玻璃身份 × alpha 的显式三态；<c>null</c> = 未判定，例如测试直接构造）。
+    /// <para>由 <see cref="SurfaceResolver"/> 在解析期唯一写入：属性通道（<c>PrecompositeOpaque</c>）或
+    /// 回退到无 backdrop 声明的材质（如 <c>flat</c>）⇒ <see cref="SurfaceGlassIdentity.FlatOnly"/>，
+    /// 结构上不再留下「EmulatedGlass + 不透明像素」的合法状态。</para>
+    /// </summary>
+    public SurfaceGlassIdentity? GlassIdentity { get; init; }
 }
 
 /// <summary>已解析容器（结构 + 容器级外观）。</summary>

@@ -558,6 +558,8 @@ public static partial class EngineSurfaceBridge
     {
         if (request.Backdrop is { Available: true } backdrop && !string.IsNullOrEmpty(textureShm))
         {
+            // 绝对裁片原点与发布键同源（同一派生函数），引擎侧身份用它而不是「卡片相对」的 originX/Y。
+            var key = BackdropKeyOf(backdrop);
             builder.Append(",\"backdrop\":{\"transport\":\"shm\",\"shm\":\"").Append(Escape(textureShm)).Append('"');
             // 背景覆盖区是 DIP；外部 shm 未给像素尺寸时按 DPI 换算，禁把 DIP 当 px 直接读长度。
             var backdropScale = UiScale.FromDpi(backdrop.Dpi).Scale;
@@ -571,6 +573,8 @@ public static partial class EngineSurfaceBridge
             builder.Append(",\"version\":").Append(backdrop.Version);
             builder.Append(",\"originX\":").Append(backdrop.OriginX.ToString("F2", CultureInfo.InvariantCulture));
             builder.Append(",\"originY\":").Append(backdrop.OriginY.ToString("F2", CultureInfo.InvariantCulture));
+            builder.Append(",\"cropX\":").Append(key.CropXPx);
+            builder.Append(",\"cropY\":").Append(key.CropYPx);
             builder.Append('}');
             return;
         }
@@ -774,6 +778,23 @@ public static partial class EngineSurfaceBridge
     public static int BackdropCacheCount => _backdropSections.Count;
 
     /// <summary>
+    /// 背景身份的唯一派生（发布键 = 段缓存键 = 线格式 crop 字段同源）。
+    /// <para>视图取 <see cref="SurfaceBackdropView.FieldOrigin"/> 的**场坐标**原点（scratch 复用缓冲的 SourceBounds
+    /// 是局部 (0,0,w,h)，用它会让同尺寸不同位置共用一份裁片）；位图取 (0,0)。
+    /// 已发布段名（<c>string</c>）无法还原原点，按 (0,0) 表示，位置区分由 shm 承担。</para>
+    /// </summary>
+    private static SurfaceBackdropKey BackdropKeyOf(UiBackend.SurfaceTextureFrame frame)
+        => frame.Content switch
+        {
+            SurfaceBackdropView view => new SurfaceBackdropKey(
+                frame.Version, view.Width, view.Height,
+                ((IBackdropBitmapSource)view).FieldOrigin.X, ((IBackdropBitmapSource)view).FieldOrigin.Y),
+            System.Drawing.Bitmap bitmap => new SurfaceBackdropKey(
+                frame.Version, bitmap.Width, bitmap.Height, 0, 0),
+            _ => new SurfaceBackdropKey(frame.Version, 0, 0, 0, 0),
+        };
+
+    /// <summary>
     /// 把背景载荷写入共享内存（RGBA 直通）；无位图/已有 shm 名 ⇒ 不新建。
     /// <para>
     /// 背景载荷有两种：<c>Bitmap</c>（旧裁片，整张拷）与 <see cref="SurfaceBackdropView"/>（只读视图，
@@ -816,8 +837,7 @@ public static partial class EngineSurfaceBridge
             }
 
             // 裁片键取视图在场坐标里的矩形：同版本不同裁片必须分键，否则会拿别的卡裁片喂本卡。
-            var bounds = backdropView.SourceBounds;
-            var key = new SurfaceBackdropKey(backdrop.Version, viewWidth, viewHeight, bounds.X, bounds.Y);
+            var key = BackdropKeyOf(backdrop);
             return PublishBackdrop(key, rgba => backdropView.CopyToRgba(rgba), out name, out publishReason);
         }
 
@@ -834,7 +854,7 @@ public static partial class EngineSurfaceBridge
             }
 
             // 整张位图（旧裁片）没有裁片键：原点恒 0，同版本同尺寸即同一份内容。
-            var key = new SurfaceBackdropKey(backdrop.Version, bitmapWidth, bitmapHeight, 0, 0);
+            var key = BackdropKeyOf(backdrop);
             return PublishBackdrop(key, rgba => ReadBitmapRgba(bitmap, bitmapWidth, bitmapHeight, rgba), out name, out publishReason);
         }
 

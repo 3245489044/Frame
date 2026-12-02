@@ -21,7 +21,7 @@ public enum SurfaceBackdropScopeKind
 
 /// <summary>
 /// 背景采样契约（**「背后是什么」的唯一可判定表达**）：采样集合 + 裁剪 + 版本 + 冻结时刻。
-/// <para>与 <see cref="SurfaceBackdropFrame"/> 分工：后者是「像素源」，本类型是「采样范围与时刻」；
+/// <para>与 <see cref="SurfaceTextureFrame"/> 分工：后者是「像素源」，本类型是「采样范围与时刻」；
 /// 版本必须与像素源同源（同一次内容版本），不得各算一套。</para>
 /// <para>四要素任一缺失 ⇒ <see cref="SurfaceBackdropScopeKind.Unavailable"/>，调用方必须记账，禁静默按全窗采样。</para>
 /// </summary>

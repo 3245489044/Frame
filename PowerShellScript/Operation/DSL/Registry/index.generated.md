@@ -567,7 +567,7 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（34 件）
+## Ui（36 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -602,7 +602,9 @@
 | `SurfaceSlotDeclaration` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-SurfaceSlotDeclaration.ps1` |
 | `UiAcceptance` | full | 0 | Presentation | Closure | `Environment\CentralTest\Tools\Gate\Ui\Check-UiAcceptance.ps1` |
 | `UiBundleSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiBundleSingle.ps1` |
+| `UiConfigFreshness` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiConfigFreshness.ps1` |
 | `UiDecisionSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiDecisionSingle.ps1` |
+| `UiPipelineParity` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiPipelineParity.ps1` |
 | `UiVocabularySingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-UiVocabularySingle.ps1` |
 | `VisualFrameSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\VisualFrame\Check-VisualFrameSingle.ps1` |
 

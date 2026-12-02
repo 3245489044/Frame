@@ -99,11 +99,22 @@ internal sealed class SurfaceFrameRecoveryState
     /// <summary>上一拍帧级降级是否含「页场不可用 / 玻璃槽不支持」（交付侧补踢依据）。</summary>
     public bool LastFrameNeedsGlassRecovery { get; private set; }
 
+    /// <summary>
+    /// 上一拍交给上屏的卡面中，像素仍来自更早一次提交的卡数（异步回读滞后）。
+    /// <para>此时输入等价 ≠ 像素等价：跳过闸必须拒绝跳过，让补踢那一拍真的交付本拍像素。
+    /// 判据来源 = 面回执（像素来源），不是请求规格。</para>
+    /// </summary>
+    public int LastStaleFaces { get; private set; }
+
     /// <summary>上一拍缺面卡数（覆盖度事实；与光学兑现等级分轴）。</summary>
     public int LastMissingFaces { get; private set; }
 
     /// <summary>上一拍缺面集合签名（卡键 + 环节；用于诊断与恢复进度判据）。</summary>
     public long LastMissingFaceSignature { get; private set; }
+
+    /// <summary>本拍恢复事实的只读投影（**唯一来源**；宿主/账行不得从降级集合重算同一事实）。</summary>
+    public SurfaceFrameRecoveryFacts Facts => new(
+        LastMissingFaces, LastFrameNeedsGlassRecovery, LastGlassSlotDisabled, LastStaleFaces);
 
     /// <summary>
     /// 前置闸：本拍是否允许「输入等价 ⇒ 跳过」。
@@ -119,6 +130,8 @@ internal sealed class SurfaceFrameRecoveryState
             && !string.Equals(lastFidelity, SurfaceGlassFidelityText.Unknown, StringComparison.Ordinal);
 
         if (LastFrameNeedsGlassRecovery && !glassRealized) return false;
+        // 上一拍还有卡面像素滞后（异步回读未兑现）⇒ 不得跳过：屏上仍是旧像素。
+        if (LastStaleFaces > 0) return false;
         if (LastGlassSlotDisabled && !glassRealized) return false;
         if (LastMissingFaces > 0) return false;
 
@@ -133,6 +146,7 @@ internal sealed class SurfaceFrameRecoveryState
     {
         LastGlassSlotDisabled = observation.GlassSlotDisabled > 0;
         LastFrameNeedsGlassRecovery = observation.NeedsGlassRecovery;
+        LastStaleFaces = observation.StaleFaces;
         LastMissingFaces = observation.MissingFaces;
         LastMissingFaceSignature = observation.MissingFaceSignature;
 
@@ -141,12 +155,25 @@ internal sealed class SurfaceFrameRecoveryState
     }
 }
 
+/// <summary>一帧的恢复事实投影（一次性结构事实；避免消费者分别读同一帧的多个字段）。</summary>
+/// <param name="MissingFaces">上一拍缺面卡数。</param>
+/// <param name="NeedsGlassRecovery">上一拍是否含页场不可用 / 玻璃槽不支持的恢复信号。</param>
+/// <param name="SlotDisabled">上一拍是否有玻璃槽被逐槽禁用。</param>
+/// <param name="StaleFaces">上一拍产面卡中像素仍来自更早提交的卡数。</param>
+public readonly record struct SurfaceFrameRecoveryFacts(
+    int MissingFaces, bool NeedsGlassRecovery, bool SlotDisabled, int StaleFaces)
+{
+    /// <summary>无事实（未合成过）。</summary>
+    public static readonly SurfaceFrameRecoveryFacts Empty = new(0, false, false, 0);
+}
+
 /// <summary>一帧的恢复观测输入（一次性结构事实；避免多处分别读同一帧计数）。</summary>
 /// <param name="Layered">本拍是否建了累加器。</param>
 /// <param name="GlassSlotDisabled">本拍被逐槽禁用的玻璃卡数。</param>
 /// <param name="LayeredGlassHoles">本拍玻璃槽的分层缺口数。</param>
 /// <param name="MissingFaces">本拍缺面卡数。</param>
 /// <param name="NeedsGlassRecovery">帧级降级是否含页场/玻璃恢复信号。</param>
+/// <param name="StaleFaces">本拍产面卡中像素仍来自更早提交的卡数（回执判据）。</param>
 /// <param name="MissingFaceSignature">本拍缺面集合签名（卡键 + 环节）。</param>
 /// <param name="Now">观测时刻（<see cref="Environment.TickCount64"/> 口径）。</param>
 internal readonly record struct SurfaceFrameRecoveryObservation(
@@ -155,5 +182,6 @@ internal readonly record struct SurfaceFrameRecoveryObservation(
     int LayeredGlassHoles,
     int MissingFaces,
     bool NeedsGlassRecovery,
+    int StaleFaces,
     long MissingFaceSignature,
     long Now);

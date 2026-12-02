@@ -214,9 +214,17 @@ public sealed class SurfaceProgramDeclaration
     /// </remarks>
     /// <param name="json">生成物文本（可为 null / 空白 / 非 JSON）。</param>
     public static SurfaceProgramDeclaration Parse(string? json)
+        => JsonTolerantReader.TryRootOrNull(json) is { ValueKind: JsonValueKind.Object } root
+            ? Parse(root)
+            : Empty;
+
+    /// <summary>
+    /// 从**已由装载器严格解析**的根元素读取（装载链路唯一入口）：不再重复解析文本、不引入第二套容错口径。
+    /// </summary>
+    /// <param name="root">产物根元素。</param>
+    internal static SurfaceProgramDeclaration Parse(JsonElement root)
     {
-        var candidate = JsonTolerantReader.TryRootOrNull(json);
-        if (candidate is not { ValueKind: JsonValueKind.Object } root) return Empty;
+        if (root.ValueKind != JsonValueKind.Object) return Empty;
         if (!string.Equals(Str(root, "schema"), SchemaName, StringComparison.Ordinal)) return Empty;
 
         var containers = new Dictionary<string, SurfaceContainerSpec>(StringComparer.Ordinal);

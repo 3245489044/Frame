@@ -63,15 +63,21 @@ public sealed class SurfaceOpCapability
     /// <summary>全算子（载体能力完整）。</summary>
     public static readonly SurfaceOpCapability Full = new(SurfaceDrawOpVocabulary.Ordered);
 
-    /// <summary>无背板能力：模糊→染色、位图→覆盖（两者仍可见，禁静默丢步）。</summary>
-    public static readonly SurfaceOpCapability NoBackdrop = new(
-        WithoutBackdropOps(),
+    /// <summary>
+    /// 背板缺失回退表（**唯一声明**）：需要背板像素的算子换手段，两者仍可见。
+    /// <para>属计划级策略；<see cref="SurfaceOpCapability.NoBackdrop"/> 与 Planner 共用本表，
+    /// 不得各存一份（两份表一旦漂移，同一材质在两个载体上会得到不同降级）。</para>
+    /// </summary>
+    public static readonly IReadOnlyDictionary<SurfaceDrawOp, SurfaceDrawOp> BackdropFallbacks =
         new Dictionary<SurfaceDrawOp, SurfaceDrawOp>
         {
             [SurfaceDrawOp.Blur] = SurfaceDrawOp.Tint,
             [SurfaceDrawOp.Image] = SurfaceDrawOp.Overlay,
-        },
-        supportsBackdrop: false);
+        };
+
+    /// <summary>无背板能力：模糊→染色、位图→覆盖（两者仍可见，禁静默丢步）。</summary>
+    public static readonly SurfaceOpCapability NoBackdrop = new(
+        WithoutBackdropOps(), BackdropFallbacks, supportsBackdrop: false);
 
     /// <summary>零能力（载体不能自绘）：任何算子都不可兑现。</summary>
     public static readonly SurfaceOpCapability None = new(

@@ -27,6 +27,16 @@ public static class SurfaceRasterMath
     public static int BlurDownsampleFactor(int radius)
         => Math.Max(2, radius);
 
+    /// <summary>
+    /// σ（DIP）→ 模糊核像素半径（**唯一换算**）：<c>round(σ × DIP→px)</c>，四舍五入。
+    /// <para>调用方不得自行写 <c>(int)Math.Round(sigma * scale)</c>；该隐式约定一旦在别处改语义
+    /// （如把 <c>SurfaceRaster.Blur</c> 参数改真高斯），所有载体必须同时跟着变。</para>
+    /// </summary>
+    /// <param name="sigmaDip">模糊 σ（DIP）。</param>
+    /// <param name="scale">DIP → 像素比例（≤0 ⇒ 1）。</param>
+    public static int BlurRadiusOf(float sigmaDip, float scale)
+        => (int)Math.Round(Math.Max(0f, sigmaDip) * (scale > 0f ? scale : 1f), MidpointRounding.AwayFromZero);
+
     /// <summary>降采样后的边长（至少 1px）。</summary>
     public static int BlurDownsampleSize(int length, int factor)
         => Math.Max(1, length / factor);

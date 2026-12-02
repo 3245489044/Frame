@@ -80,7 +80,7 @@ internal static class SurfaceFramePoints
     private static SurfaceFoundationSources BuildFoundationSources(ISurfaceHostFactSource? facts)
         => new(
             static () => SurfaceCompositionCapability.Unavailable,
-            static () => SurfaceBackdropFrame.Unavailable,
+            static () => SurfaceTextureFrame.Unavailable,
             static () => SurfaceFrameBudget.Default,
             static () => SurfaceLightReader.Read().Frame,
             SurfaceLightReader.LastReason,
@@ -90,6 +90,6 @@ internal static class SurfaceFramePoints
                 // 一次读合并快照，三域切片共用（同一 gather 阶段只读一次）。
                 var snapshot = SurfaceFactReader.Read(facts);
                 return new SurfaceFoundationFacts(
-                    snapshot.Composition, snapshot.Backdrop.FromTextureFrame(), snapshot.Budget);
+                    snapshot.Composition, snapshot.Backdrop, snapshot.Budget);
             });
 }

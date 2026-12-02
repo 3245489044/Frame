@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using Modules.Frameworks.FrameLink.Pump;
 using Modules.Frameworks.SurfaceFrame;
 using Modules.Hardware.Graphics;
 using Share.Conversation.Rendering.Surface;
@@ -83,27 +84,40 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 
     /// <inheritdoc />
     public bool TryRender(SurfaceBackendRequest request, out Bitmap? face, out string reason)
-        => TryRenderCore(request, out face, out reason, out _);
+        => TryRenderCore(request, out face, out reason, out _, out _);
 
     /// <inheritdoc />
     public bool TryRender(
         SurfaceBackendRequest request, out Bitmap? face, out string reason,
         out SurfaceFaceAbsenceStage absence)
+        => TryRender(request, out face, out reason, out absence, out _);
+
+    /// <summary>
+    /// 产面并带回**像素来源回执**：帧自带 token 与本拍请求 token 的同期关系决定像素归属。
+    /// <para>owner 认领（同一张卡上一拍的提交）返回的是**可用但滞后**的像素，回执据此标为 previous，
+    /// 交付层必须拒绝把它登记为本拍请求的缓存产物。</para>
+    /// </summary>
+    public bool TryRender(
+        SurfaceBackendRequest request, out Bitmap? face, out string reason,
+        out SurfaceFaceAbsenceStage absence, out SurfaceFaceReceipt receipt)
     {
-        var ok = TryRenderCore(request, out face, out reason, out var job);
+        var ok = TryRenderCore(request, out face, out reason, out var job, out var delivery);
         absence = ok
             ? SurfaceFaceAbsenceStage.Delivered
             : SurfaceFaceAbsence.Classify(reason, VerdictOf(job));
+        receipt = ReceiptOf(job, delivery, ok);
         return ok;
     }
 
     /// <summary>单卡产面的唯一实现（两个入口只差「带不带归因投影」）。</summary>
     private bool TryRenderCore(
-        SurfaceBackendRequest request, out Bitmap? face, out string reason, out SurfaceFrameJob? job)
+        SurfaceBackendRequest request, out Bitmap? face, out string reason,
+        out SurfaceFrameJob? job, out FrameDeliveryReceipt delivery)
     {
         face = null;
         reason = string.Empty;
         job = null;
+        delivery = FrameDeliveryReceipt.None;
         if (!CanRender(request, out reason, out var material) || material is null)
         {
             return false;
@@ -122,7 +136,9 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
         job = SurfaceEngineVolumes.Attach(job, request, material);
 
         string jobReason = string.Empty;
-        var frame = job is null ? null : SurfaceEngineFramePump.TryFrameJob(job, _port, _log, out jobReason);
+        var frame = job is null
+            ? null
+            : SurfaceEngineFramePump.TryFrameJob(job, _port, _log, out jobReason, out delivery);
         if (frame is null)
         {
             // 逐卡原因必须随本次调用带回：进程级静态 LastReason 会被并发窗口/别的卡覆盖。
@@ -132,6 +148,18 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
 
         face = frame;
         return true;
+    }
+
+    /// <summary>把帧泵的交付回执投影成面回执（来源类别是唯一判据）。</summary>
+    private static SurfaceFaceReceipt ReceiptOf(
+        SurfaceFrameJob? job, in FrameDeliveryReceipt delivery, bool produced)
+    {
+        if (!produced || job is null) return SurfaceFaceReceipt.None;
+        if (string.IsNullOrEmpty(delivery.FrameToken)) return SurfaceFaceReceipt.Unreported(job.Token);
+        var source = delivery.ClaimsByToken
+            ? SurfaceFacePixelSource.Current
+            : SurfaceFacePixelSource.Previous;
+        return new SurfaceFaceReceipt(job.Token, delivery.FrameToken, delivery.FrameSubject, source);
     }
 
     /// <summary>读帧泵账本里该作业的最近结论（只读；作业缺失 ⇒ null）。</summary>
@@ -244,18 +272,24 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
     /// </summary>
     public void TryRenderMany(
         IReadOnlyList<SurfaceBackendRequest> requests, Bitmap?[] faces, string[] reasons)
-        => TryRenderManyCore(requests, faces, reasons, null);
+        => TryRenderManyCore(requests, faces, reasons, null, null);
 
     /// <inheritdoc />
     public void TryRenderMany(
         IReadOnlyList<SurfaceBackendRequest> requests, Bitmap?[] faces, string[] reasons,
         SurfaceFaceAbsenceStage[] absences)
-        => TryRenderManyCore(requests, faces, reasons, absences);
+        => TryRenderManyCore(requests, faces, reasons, absences, null);
 
-    /// <summary>批量产面的唯一实现（<paramref name="absences"/> = null ⇒ 不投影归因）。</summary>
+    /// <inheritdoc />
+    public void TryRenderMany(
+        IReadOnlyList<SurfaceBackendRequest> requests, Bitmap?[] faces, string[] reasons,
+        SurfaceFaceAbsenceStage[] absences, SurfaceFaceReceipt[] receipts)
+        => TryRenderManyCore(requests, faces, reasons, absences, receipts);
+
+    /// <summary>批量产面的唯一实现（<paramref name="absences"/>/<paramref name="receipts"/> = null ⇒ 不投影）。</summary>
     private void TryRenderManyCore(
         IReadOnlyList<SurfaceBackendRequest> requests, Bitmap?[] faces, string[] reasons,
-        SurfaceFaceAbsenceStage[]? absences)
+        SurfaceFaceAbsenceStage[]? absences, SurfaceFaceReceipt[]? receipts)
     {
         var jobs = new SurfaceFrameJob?[requests.Count];
         for (var i = 0; i < requests.Count; i++)
@@ -286,10 +320,12 @@ public sealed class EngineSurfaceBackend : ISurfaceRenderBackend
             }
         }
 
-        var bitmaps = SurfaceEngineFramePump.TryFrameMany(jobs, _port, _log, out var batchReasons);
+        var bitmaps = SurfaceEngineFramePump.TryFrameManyDetailed(
+            jobs, _port, _log, out var batchReasons, out var deliveries);
         for (var i = 0; i < requests.Count; i++)
         {
             faces[i] = bitmaps[i];
+            if (receipts is not null) receipts[i] = ReceiptOf(jobs[i], deliveries[i], bitmaps[i] is not null);
             if (bitmaps[i] is not null)
             {
                 if (absences is not null) absences[i] = SurfaceFaceAbsenceStage.Delivered;

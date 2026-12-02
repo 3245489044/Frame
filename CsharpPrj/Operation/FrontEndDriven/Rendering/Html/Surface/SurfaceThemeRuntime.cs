@@ -491,15 +491,18 @@ public static partial class SurfaceThemeRuntime
             else
             {
                 // 光必须随投影一起交给 HTML 侧：--sl-* 与页场令牌都来自同一份聚拢产物。
-                // 玻璃选层结论一并传入：CSS 的 blur(N) 必须读 SurfaceGlassSpec.BlurSigma（唯一真值），
-                // 否则同一材质两载体出现两种模糊（G-01/G-02），且层内 blur 字面量又成第二真值。
+                // 玻璃选层结论一并传入：σ 在计划工厂内经唯一入口（SurfaceBlurSigma.ResolveDip）解析，
+                // CSS 执行器只读计划参数 —— 避免同一材质两载体各自回读规格形成第二真值。
                 var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), glassSpec);
                 // 产物侧计数：数已产出 CSS 里的字面量（不读 SupportsBlur / 任何 lift 结论），
                 // 用于区分「协商说可模糊」与「像素上真有 backdrop 规则」。
+                // 规则条数 ≠ 材质数：同一材质会同时出类规则与语义槽规则，覆盖率请看 BackdropMaterials。
                 var backdropRules = CountSelectors(surfaceSheet.Css, "backdrop-filter");
+                var backdropMaterials = surfaceSheet.BackdropMaterials.Count;
                 var glassCapability = capability with
                 {
                     BackdropRules = backdropRules,
+                    BackdropMaterials = backdropMaterials,
                     BlurApplied = glassSpec.SupportsBlur && backdropRules > 0,
                 };
                 if (surfaceSheet.Css.Length > 0)
@@ -530,7 +533,9 @@ public static partial class SurfaceThemeRuntime
                 {
                     FrontEndDriven.Kernel.UiKernelEntry.RecordThemeGlass(
                         effectiveProfile + "|" + glassCapability.EffectiveTier + "|"
-                        + (glassCapability.BlurApplied ? "blur" : "no-blur") + "|rules=" + glassCapability.BackdropRules);
+                        + (glassCapability.BlurApplied ? "blur" : "no-blur")
+                        + "|materials=" + glassCapability.BackdropMaterials
+                        + "|rules=" + glassCapability.BackdropRules);
                     Observer.OnEvent(new SurfaceThemeGlassEvent(
                         Injected: true,
                         Profile: effectiveProfile,
@@ -686,8 +691,9 @@ public static partial class SurfaceThemeRuntime
         SurfaceHostFacts.Declare(SurfaceFactKey.Of(carrier, view), new SurfaceHostDeclaration
         {
             Composition = SurfaceCompositionWords.Parse(SettingWord(plan, SettingHtmlComposition)),
-            Backdrop = new SurfaceBackdropFrame(
-                Ui.Vocabulary.UiBackdropWords.Parse(SettingWord(plan, SettingHtmlBackdrop)),
+            Backdrop = new SurfaceTextureFrame(
+                SurfaceTextureFrame.ToTextureKind(
+                    Ui.Vocabulary.UiBackdropWords.Parse(SettingWord(plan, SettingHtmlBackdrop))),
                 new SurfaceLightCoverage(0f, 0f, 1f, 1f),
                 96,
                 0f,
@@ -695,7 +701,8 @@ public static partial class SurfaceThemeRuntime
                 0L,
                 null,
                 string.Empty,
-                "html-page-content").ToTextureFrame(),
+                string.Empty,
+                "html-page-content"),
             Declared = declared,
             Look = plan.GlassLook ?? SurfaceGlassLookTable.Empty,
         });

@@ -119,12 +119,28 @@ public sealed record SurfaceCardFace(
     public RectangleF FaceBoundsDip { get; init; } = Bounds;
 
     /// <summary>
-    /// 本卡是否为玻璃面（**由合成器单写**：该槽解析出的 <c>SurfaceGlassSpec.IsGlass</c> ⇒ true）。
-    /// <para>为什么必须由合成器写：玻璃判定读的是逐槽材质/档位声明，载体侧再判一次就是第二实现；
-    /// 场景合成器据此决定「贴已烘面」还是「按遮罩采样下层」（Underlay）。</para>
-    /// <para>身份轴与需求轴分开：内容为空/平坦时 <c>EmitsBackdrop=false</c>，但本字段仍为 true（染色/润边还要画）。</para>
+    /// 本卡的**玻璃身份 × 像素承载方式**（显式三态；**由交付结算单写**）。
+    /// <para>取值 = 槽规格 <see cref="SurfaceGlassSpec.Identity"/> 与材质像素
+    /// <c>ResolvedMaterial.GlassIdentity</c> 的较弱一侧（见 <see cref="SurfaceGlassIdentityRules.Weaker"/>）。
+    /// 因此「预合成不透明像素却声称玻璃」在构造期就被收敛为
+    /// <see cref="SurfaceGlassIdentity.FlatOnly"/>，不可能出现「Glass=true 而像素是 flat_fill」。</para>
+    /// <para>场景合成器据此决定「贴已烘面」还是「按遮罩采样下层」（Underlay）；
+    /// 身份轴与需求轴分开：内容为空/平坦时 <c>EmitsBackdrop=false</c>，但本字段仍可为玻璃（染色/润边还要画）。</para>
     /// </summary>
-    public bool Glass { get; init; }
+    public SurfaceGlassIdentity Identity { get; init; }
+
+    /// <summary>本卡是否声称玻璃（<see cref="Identity"/> 的兼容只读投影）。</summary>
+    public bool Glass => Identity.IsGlass();
+
+    /// <summary>
+    /// 本卡像素是否已赶上本拍请求（面回执的投影；<c>false</c> = 引擎回读滞后，像素来自上一拍）。
+    /// <para>这是**像素来源事实**，不是「请求规格」：它由交付层按回执唯一写入，
+    /// 帧推进/跳过闸据此回答「屏上像素是否还是上一拍的」。</para>
+    /// </summary>
+    public bool PixelCurrent { get; init; } = true;
+
+    /// <summary>本卡像素来源令牌（回执的 <see cref="SurfaceFacePixelSource"/> 词；诊断/落盘用）。</summary>
+    public string PixelSource { get; init; } = "unreported";
 
     /// <summary>
     /// 缺面环节（**逐卡结构化归因**）：非缺面 = <see cref="SurfaceFaceAbsenceStage.Delivered"/>。
@@ -177,6 +193,25 @@ public static class SurfaceFaceVisibility
     /// <param name="pageField">窗口页场（host 客户区像素；null ⇒ 只判透明度）。</param>
     /// <param name="viewport">视口（提供 DIP→px 比例）。</param>
     public static bool IsPresentable(SurfaceCardFace card, Bitmap? pageField, SurfaceViewport viewport)
+    {
+        // 帧存储会淘汰旧代号位图；UI 线程若仍持有上一代快照，Width/GetPixel 会抛
+        // ArgumentException（"Parameter is not valid"）。此时按"不可呈现"降级自绘，
+        // 绝不能让异常穿透 WmPaint。
+        try
+        {
+            return IsPresentableCore(card, pageField, viewport);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsPresentableCore(SurfaceCardFace card, Bitmap? pageField, SurfaceViewport viewport)
     {
         var face = card.Face;
         if (face is null || face.Width < 2 || face.Height < 2) return false;
@@ -289,6 +324,19 @@ public interface ISurfaceRenderBackend
     }
 
     /// <summary>
+    /// 产单卡完整面并带回**像素来源回执**（像素由哪一次请求渲染）。
+    /// <para>缺省实现按「未上报」处理（内容等价）：只有能区分异步回读落后的后端才覆盖本方法。</para>
+    /// </summary>
+    bool TryRender(
+        SurfaceBackendRequest request, out Bitmap? face, out string reason,
+        out SurfaceFaceAbsenceStage absence, out SurfaceFaceReceipt receipt)
+    {
+        var ok = TryRender(request, out face, out reason, out absence);
+        receipt = ok ? SurfaceFaceReceipt.Unreported(string.Empty) : SurfaceFaceReceipt.None;
+        return ok;
+    }
+
+    /// <summary>
     /// 批量产面（**新增路径**）：与 <paramref name="requests"/> 同序，失败位为 null + 原因。
     /// <para>缺省实现逐卡调 <see cref="TryRender"/>（语义一致）；引擎后端覆盖为一次跨边界调用。</para>
     /// </summary>
@@ -315,6 +363,23 @@ public interface ISurfaceRenderBackend
             absences[i] = faces[i] is not null
                 ? SurfaceFaceAbsenceStage.Delivered
                 : SurfaceFaceAbsence.Classify(reasons[i]);
+        }
+    }
+
+    /// <summary>
+    /// 批量产面并带回逐卡**像素来源回执**（缺省实现逐卡取「未上报」，内容等价）。
+    /// <para>三个数组都与 <paramref name="requests"/> 同序；失败位为 <see cref="SurfaceFaceReceipt.None"/>。</para>
+    /// </summary>
+    void TryRenderMany(
+        IReadOnlyList<SurfaceBackendRequest> requests, Bitmap?[] faces, string[] reasons,
+        SurfaceFaceAbsenceStage[] absences, SurfaceFaceReceipt[] receipts)
+    {
+        TryRenderMany(requests, faces, reasons, absences);
+        for (var i = 0; i < requests.Count; i++)
+        {
+            receipts[i] = faces[i] is not null
+                ? SurfaceFaceReceipt.Unreported(string.Empty)
+                : SurfaceFaceReceipt.None;
         }
     }
 }

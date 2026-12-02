@@ -27,7 +27,7 @@ public enum SurfaceFrameAdvanceDecision
 /// <param name="MissingSignature">缺面集合签名（卡键 + 环节）。</param>
 /// <param name="Absence">缺面五类分布（未结算回读的判据来源）。</param>
 /// <param name="PendingRenders">帧泵在途（已记未就绪、等跨拍重试）的键数。</param>
-/// <param name="Fidelity">最近一次完整合成的兑现等级（<c>SurfaceGlassFidelityText</c>）。</param>
+/// <param name="StaleFaces">本拍交给上屏的卡面里像素仍来自更早提交的卡数（面回执判据）。</param>
 /// <param name="NeedsGlassRecovery">帧级降级是否含页场不可用 / 玻璃槽不支持。</param>
 /// <param name="SlotDisabled">上一拍是否有玻璃槽被逐槽禁用。</param>
 /// <param name="NowMs">判定时刻（<see cref="Environment.TickCount64"/> 口径；在途过期判据）。</param>
@@ -37,16 +37,16 @@ public readonly record struct SurfaceFrameAdvanceFacts(
     long MissingSignature,
     SurfaceFaceAbsenceCounts Absence,
     int PendingRenders,
-    string Fidelity,
+    int StaleFaces,
     bool NeedsGlassRecovery,
     bool SlotDisabled,
     long NowMs)
 {
-    /// <summary>目标达成：有像素、覆盖齐全、无恢复信号、光学已兑现。</summary>
+    /// <summary>目标达成：有像素、覆盖齐全、无恢复信号、**像素已赶上本拍请求**。</summary>
     public bool TargetMet => MissingFaces == 0
                              && !NeedsGlassRecovery
                              && !SlotDisabled
-                             && Fidelity is SurfaceGlassFidelityText.Exact or SurfaceGlassFidelityText.Emulated;
+                             && StaleFaces == 0;
 
     /// <summary>存在未结算的回读产物（已提交未回读 / 回读被拒 / 帧泵仍有在途）。</summary>
     public bool HasUnsettledReadback => Absence.SubmittedNotRead > 0
@@ -56,12 +56,13 @@ public readonly record struct SurfaceFrameAdvanceFacts(
     /// <summary>进度键：只包含「这一拍能带来新信息」的事实，不含 generation（每拍必变，不能当进度）。</summary>
     public SurfaceFrameAdvanceKey Key => new(
         MissingSignature, MissingFaces, Absence.Total, Absence.SubmittedNotRead,
-        Absence.ReadbackRejected, PendingRenders);
+        Absence.ReadbackRejected, PendingRenders, StaleFaces);
 }
 
 /// <summary>进度比较键（值语义；同键 = 连续多拍没有任何新事实）。</summary>
 public readonly record struct SurfaceFrameAdvanceKey(
-    long Signature, int MissingFaces, int AbsenceTotal, int SubmittedNotRead, int ReadbackRejected, int PendingRenders);
+    long Signature, int MissingFaces, int AbsenceTotal, int SubmittedNotRead, int ReadbackRejected,
+    int PendingRenders, int StaleFaces);
 
 /// <summary>
 /// 帧推进协议（**唯一所有者**）：工作未完成时，由它回答「还要不要再造一拍、什么时候停」。
@@ -89,6 +90,10 @@ public sealed class SurfaceFrameAdvanceProtocol
 
     private int _scheduled;
     private long _scheduledAt;
+    // 决策计数（周期账导出用；只增，不参与判定）：回答「一共问了几拍、造了几拍、停了几拍」。
+    private long _advanceDecisions;
+    private long _holdDecisions;
+    private long _haltDecisions;
     private int _episodeBeats;
     private int _noProgressBeats;
     private bool _hasLastKey;
@@ -106,6 +111,15 @@ public sealed class SurfaceFrameAdvanceProtocol
 
     /// <summary>本轮剩余可推进拍数（诊断用；0 = 已用尽）。</summary>
     public int RemainingBudget => Math.Max(0, MaxBeatsPerEpisode - Volatile.Read(ref _episodeBeats));
+
+    /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Advance"/> 的次数（周期账导出用）。</summary>
+    public long AdvanceDecisions => Interlocked.Read(ref _advanceDecisions);
+
+    /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Hold"/> 的次数（在途未落地）。</summary>
+    public long HoldDecisions => Interlocked.Read(ref _holdDecisions);
+
+    /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Halt"/> 的次数（本拍不需要再造拍）。</summary>
+    public long HaltDecisions => Interlocked.Read(ref _haltDecisions);
 
     /// <summary>最近一次停止或复位的判据原因码（诊断用；空 = 从未判定）。</summary>
     public string HaltReason => _haltReason;
@@ -125,6 +139,7 @@ public sealed class SurfaceFrameAdvanceProtocol
         {
             ResetEpisode("no-glass");
             reason = "no-glass";
+            Interlocked.Increment(ref _haltDecisions);
             return SurfaceFrameAdvanceDecision.Halt;
         }
 
@@ -132,6 +147,7 @@ public sealed class SurfaceFrameAdvanceProtocol
         {
             ResetEpisode("target-met");
             reason = "target-met";
+            Interlocked.Increment(ref _haltDecisions);
             return SurfaceFrameAdvanceDecision.Halt;
         }
 
@@ -142,6 +158,7 @@ public sealed class SurfaceFrameAdvanceProtocol
             if (_hasHaltKey && key == _haltKey)
             {
                 reason = _haltReason;
+                Interlocked.Increment(ref _haltDecisions);
                 return SurfaceFrameAdvanceDecision.Halt;
             }
 
@@ -164,6 +181,7 @@ public sealed class SurfaceFrameAdvanceProtocol
         {
             Halt("episode-cap", key);
             reason = "episode-cap";
+            Interlocked.Increment(ref _haltDecisions);
             return SurfaceFrameAdvanceDecision.Halt;
         }
 
@@ -171,6 +189,7 @@ public sealed class SurfaceFrameAdvanceProtocol
         {
             Halt("no-progress", key);
             reason = "no-progress";
+            Interlocked.Increment(ref _haltDecisions);
             return SurfaceFrameAdvanceDecision.Halt;
         }
 
@@ -185,6 +204,7 @@ public sealed class SurfaceFrameAdvanceProtocol
         if (Interlocked.CompareExchange(ref _scheduled, 1, 0) != 0)
         {
             reason = "in-flight";
+            Interlocked.Increment(ref _holdDecisions);
             return SurfaceFrameAdvanceDecision.Hold;
         }
 
@@ -194,6 +214,7 @@ public sealed class SurfaceFrameAdvanceProtocol
         if (!isNewKey) Interlocked.Increment(ref _noProgressBeats);
 
         reason = facts.HasUnsettledReadback ? "unsettled-readback" : "target-unmet";
+        Interlocked.Increment(ref _advanceDecisions);
         return SurfaceFrameAdvanceDecision.Advance;
     }
 

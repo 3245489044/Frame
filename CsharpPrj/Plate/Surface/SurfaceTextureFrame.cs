@@ -264,11 +264,27 @@ public sealed record SurfaceTextureFrame(
         => kind == SurfaceTextureKind.None
             ? GlassTier.Unsupported
             : SurfaceTierCompat.FromOrder(SurfaceTierCapTable.Current.BackdropOrder(kind));
+
+    /// <summary>
+    /// 载体词表种类 → 帧种类（**唯一映射表**）：HTML 声明与旧类型兼容面都转调本方法。
+    /// <para>双射：<c>EngineScene</c> 不折成 <c>EngineTexture</c>；新增来源只改这里。</para>
+    /// </summary>
+    /// <param name="kind">载体词表来源种类。</param>
+    public static SurfaceTextureKind ToTextureKind(SurfaceBackdropKind kind) => kind switch
+    {
+        SurfaceBackdropKind.PageContent => SurfaceTextureKind.PageContent,
+        SurfaceBackdropKind.ParentSnapshot => SurfaceTextureKind.ParentSnapshot,
+        SurfaceBackdropKind.ScreenCapture => SurfaceTextureKind.ScreenCapture,
+        SurfaceBackdropKind.EngineTexture => SurfaceTextureKind.EngineTexture,
+        SurfaceBackdropKind.EngineScene => SurfaceTextureKind.EngineScene,
+        _ => SurfaceTextureKind.None,
+    };
 }
 
 /// <summary>
-/// 过渡适配：旧 <see cref="SurfaceBackdropFrame"/> 与 <see cref="SurfaceTextureFrame"/> 互转（保留一个批次）。
-/// <para>新代码一律用 <see cref="SurfaceTextureFrame"/>；旧类型只作为别名存在。</para>
+/// 过渡适配：旧 <see cref="SurfaceBackdropFrame"/> 与 <see cref="SurfaceTextureFrame"/> 互转（兼容面，保留一个版本）。
+/// <para>新代码一律用 <see cref="SurfaceTextureFrame"/>；生产路径转换调用点由 SurfaceChainSingle 棘轮
+/// <c>BackdropTypeAdapterCalls</c> 钉为 0（只减不增）。</para>
 /// </summary>
 public static class SurfaceTextureFrameAdapter
 {
@@ -312,17 +328,10 @@ public static class SurfaceTextureFrameAdapter
         };
     }
 
-    /// <summary>旧种类 → 新种类（**唯一映射表**，双射：<c>EngineScene</c> 不再折成 <c>EngineTexture</c>）。</summary>
+    /// <summary>旧种类 → 新种类（兼容面转发；唯一映射表在 <see cref="SurfaceTextureFrame.ToTextureKind"/>）。</summary>
     /// <param name="kind">旧背景源种类。</param>
-    public static SurfaceTextureKind ToTextureKind(SurfaceBackdropKind kind) => kind switch
-    {
-        SurfaceBackdropKind.PageContent => SurfaceTextureKind.PageContent,
-        SurfaceBackdropKind.ParentSnapshot => SurfaceTextureKind.ParentSnapshot,
-        SurfaceBackdropKind.ScreenCapture => SurfaceTextureKind.ScreenCapture,
-        SurfaceBackdropKind.EngineTexture => SurfaceTextureKind.EngineTexture,
-        SurfaceBackdropKind.EngineScene => SurfaceTextureKind.EngineScene,
-        _ => SurfaceTextureKind.None,
-    };
+    public static SurfaceTextureKind ToTextureKind(SurfaceBackdropKind kind)
+        => SurfaceTextureFrame.ToTextureKind(kind);
 
     private static SurfaceBackdropKind ToBackdropKind(SurfaceTextureKind kind) => kind switch
     {

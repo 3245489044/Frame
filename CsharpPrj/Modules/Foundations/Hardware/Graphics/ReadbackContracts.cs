@@ -23,6 +23,25 @@ public enum ReadbackStatus
     /// 与其他失败，并可用连续满态拍数判断队列是否已经自锁。</para>
     /// </summary>
     Full,
+
+    /// <summary>
+    /// 显存准入拒绝：staging 租用不足（资源压力，不是故障），本拍未拷贝。
+    /// <para>与 <see cref="Full"/> 分开：满态是队列深度问题，本态是预算硬上限问题；
+    /// 调用方应把两者分别记账，才能区分「该降频」与「该收缩工作集」。</para>
+    /// </summary>
+    ResourceRejected,
+}
+
+/// <summary>
+/// 一次「拷入 staging 槽」的结果。拒绝时必须带原因（可归因），不允许用 bool 压平。
+/// </summary>
+public readonly record struct ReadbackCopyResult(bool Copied, string Reason)
+{
+    /// <summary>拷贝已提交。</summary>
+    public static ReadbackCopyResult Success() => new(true, string.Empty);
+
+    /// <summary>未拷贝；<paramref name="reason"/> 为稳定原因码（用于日志与门禁）。</summary>
+    public static ReadbackCopyResult Rejected(string reason) => new(false, reason ?? string.Empty);
 }
 
 /// <summary>一次 Map 请求的结果种类：成功 / GPU 尚未完成 / 永久失败（三态，禁 bool）。</summary>
@@ -67,8 +86,12 @@ public readonly record struct MapOutcome(MapOutcomeKind Kind, bool DeviceLost, i
 /// </summary>
 public interface IReadbackBackend<in TSource>
 {
-    /// <summary>把 <paramref name="source"/> 拷入指定 staging 槽并提交命令（不等待完成）。</summary>
-    void CopyToSlot(int slot, TSource source);
+    /// <summary>
+    /// 把 <paramref name="source"/> 拷入指定 staging 槽并提交命令（不等待完成）。
+    /// <para>返回 <see cref="ReadbackCopyResult.Copied"/> = false 表示本拍没有拷贝（如 staging 显存准入拒绝）；
+    /// 状态机据此不入队，并把原因原样带给调用方。</para>
+    /// </summary>
+    ReadbackCopyResult CopyToSlot(int slot, TSource source);
 
     /// <summary>发起非阻塞 Map；成功时经 <paramref name="rows"/> 给出行视图。</summary>
     MapOutcome TryMapStart(int slot, out MappedRows rows);

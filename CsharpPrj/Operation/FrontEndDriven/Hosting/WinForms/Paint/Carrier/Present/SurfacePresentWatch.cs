@@ -201,6 +201,9 @@ internal static class SurfacePresentWatch
         // 也要造下一拍。预算/进度/停止条件在窗口唯一协议内，本处只问一次（不新增第二个 Timer）。
         if (form.Visible) SurfaceRefreshHost.RequestFrameAdvance(form);
 
+        // 周期帧账（10s 窗口）：稳态也落行，回答「造了几拍 / 跳过几拍 / 跨边界几次 / 上屏几帧 / 每槽为什么没进玻璃」。
+        SurfaceRefreshHost.EmitFrameAccount(form, now - state.StartedMs);
+
         // 本拍结算后的读数：账本 / 帧交付 / 模型 / 驱动计数全部取驱动之后的值（一行一时刻，不再前后混采）。
         var present = SurfacePresentHost.FactsOf(form);
         var deliveriesAfter = SurfaceRefreshHost.ComposedDeliveryCountOf(form);

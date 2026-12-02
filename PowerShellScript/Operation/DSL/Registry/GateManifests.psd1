@@ -895,7 +895,7 @@
         Args   = @{ Check = $true; NegativeControl = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '投影能力矩阵：caps 键文法(channel_primitive) / property 通道须声明 property_fill / property_fill 必须 supported-opaque；负对照 property_fill=supported 必红'
+        Note   = '投影能力矩阵：caps 键文法(channel_primitive) / property 通道须声明 property_fill / property_fill 必须 supported（可承载 alpha）；负对照 property_fill=supported-opaque 必红'
     }
 
     UiMaterialPropertyWriter = @{
@@ -1993,6 +1993,14 @@
         Tier   = 'fast'
         Expect = 0
         Note   = 'FA7 跑前新鲜度（治 §9 假阴性陷阱）：产品工程最新源 mtime ≤ 权威 dll mtime（F1）、staged 副本与权威 (mtime,length) 相等（F2）、权威 dll 必须有同名源工程（F3）、ShaderDecl 工具不旧于其源（F4）、测试构建框架 props/targets 必须 XML 合法（F5，治「注释里 -- 让整树无法求值」）；GameEditor.GlassSpike 显式排除（孤儿工程，不计入验收）；产物 = Data\Tests\gate\TestProductFreshness\latest.json'
+    }
+
+    TestSourceArtifactConsistency = @{
+        Domain = 'TestLayout'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'FA8 源码→产物→引用面一致性预检：C1 依赖索引引用的 dll 必须在盘 · C2 仓库自有程序集必须有同名源工程（已并入/删除的旧 dll = 孤儿产物，点名删除/隔离）· C3 同名程序集唯一路径 · C4 孤儿程序集与真源的同名类型（CS0433 预演）· C5 dll 不得旧于其源 · C6 测试依赖索引不得旧于测试源码（治「改了源码/测试但产物是旧的」假绿）；引用面 = BuildOutput\.test-deps\*.json；负对照四类合成样本常跑；产物 = Data\Tests\gate\TestSourceArtifactConsistency\latest.json'
     }
 
     TestIncremental = @{
@@ -4043,6 +4051,22 @@
         Family = 'Presentation'
         Form   = 'SingleSource'
         Note   = 'UI 声明单源（14 号方案 M0/M1）：唯一入口 @bundle=1（ui.entry.ushar）+ include 非 optional 缺件=0 + includes≥8 正对照 + 产物 ui.generated.json/ui.baseline.json 逐字节=复算 + 基线指纹=产物指纹 + ui.generated.json 读点≤1'
+    }
+    UiConfigFreshness = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Note   = '配置新鲜度单源：唯一判据 = Invoke-UiConfigGeneration -Check（生成器复算覆盖 5 份产物：surface/dist×2/Card ui.generated/ui-surface）+ 壁纸令牌存在性与下拉清单一致；禁平行摘要判据'
+    }
+    UiPipelineParity = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Family = 'Presentation'
+        Form   = 'Consistency'
+        Note   = '单语义对拍：dist ui.generated.pipeline ≡ Card ui-surface.pipeline（键名 camel/snake 归一 + 布尔 1/0 归一后逐值相等；负对照合成分叉必红）'
     }
     SurfaceContractSingleSource = @{
         Domain = 'Ui'

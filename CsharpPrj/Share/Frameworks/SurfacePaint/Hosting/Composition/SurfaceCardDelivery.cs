@@ -30,9 +30,10 @@ internal readonly record struct SurfaceCardDeliveryJob(
     bool CardLayered,
     bool DisableSlotOnFailure,
     SurfaceFaceAbsenceStage AbsenceHint = SurfaceFaceAbsenceStage.Delivered,
-    bool SlotAlreadyDisabled = false);
+    bool SlotAlreadyDisabled = false,
+    SurfaceFaceReceipt Receipt = default);
 
-/// <summary>一次逐卡交付的结果（面 + 最终规格 + 最终后端 + 实际背板）。</summary>
+/// <summary>一次逐卡交付的结果（面 + 最终规格 + 最终后端 + 实际背板 + 像素来源回执）。</summary>
 internal readonly record struct SurfaceCardDeliveryResult(
     SurfaceCardFace CardFace,
     SurfacePixelInputs Inputs,
@@ -42,7 +43,8 @@ internal readonly record struct SurfaceCardDeliveryResult(
     bool Rendered,
     bool Reused,
     bool SlotDisabled,
-    string Reason);
+    string Reason,
+    SurfaceFaceReceipt Receipt);
 
 /// <summary>
 /// 逐卡交付（**唯一实现**）：主后端结果 → 结算（复用/缺面记账）→ 槽禁用 → 同后端回退重产 → 建面 → 缓存。
@@ -101,6 +103,10 @@ internal sealed class SurfaceCardDelivery
         var reason = job.Reason;
         var primaryReason = reason;
         var kind = _backend.Kind;
+        var receipt = job.Receipt;
+        // 像素归属的唯一判据：回执说「这张面属于本拍请求」才允许以本拍请求键入缓存。
+        // 异步回读落后时后端会按 owner 认领上一拍的帧，把它登记为本拍键的产物会让该面永久命中旧像素（E4）。
+        var pixelCurrent = receipt.Source == SurfaceFacePixelSource.None || receipt.IsCurrent;
         // R1：分层帧不给键（面含前序卡裁片，跨帧复用会粘旧像素）。
         var faceKey = job.Layered
             ? (SurfaceCardFaceCache.Key?)null
@@ -142,17 +148,25 @@ internal sealed class SurfaceCardDelivery
             slotDisabled = true;
             faceKey = null;
             reused = false;
-            rendered = TryRenderFallbackFace(job.Request, glass, _backend, out face, out reason);
+            rendered = TryRenderFallbackFace(
+                job.Request, glass, _backend, out face, out reason, out receipt);
+            pixelCurrent = receipt.Source == SurfaceFacePixelSource.None || receipt.IsCurrent;
             usedBackdrop = null;
         }
 
         var cardFace = BuildCardFace(
             job.Card, job.Entry, job.CardLight, job.Material, face, kind,
             _viewport, job.PointerTouched, usedBackdrop, job.CardLayered && usedBackdrop is not null,
-            glass, out var inputs);
+            glass, out var inputs) with
+        {
+            PixelCurrent = pixelCurrent,
+            PixelSource = receipt.Token,
+        };
         // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存（内部再克隆一份）。
+        // 入缓存的前提是「像素属于本拍请求」：滞后像素已由帧泵按自己的 token 落缓存，这里不得再登记一次。
         if (reused) cardFace = cardFace with { Owned = true };
-        else if (kind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey)
+        else if (kind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey
+                 && pixelCurrent)
             _cardFaces.Store(storeKey, face);
 
         // 缺面归因的唯一写点：上游环节（未提交 / 已提交未读 / 回读被拒 / 建面失败）是主事实；
@@ -187,7 +201,7 @@ internal sealed class SurfaceCardDelivery
         }
 
         return new SurfaceCardDeliveryResult(
-            cardFace, inputs, glass, kind, usedBackdrop, rendered, reused, slotDisabled, reason);
+            cardFace, inputs, glass, kind, usedBackdrop, rendered, reused, slotDisabled, reason, receipt);
     }
 
     /// <summary>
@@ -235,10 +249,28 @@ internal sealed class SurfaceCardDelivery
             Fingerprint: inputs.Token())
         {
             FaceBoundsDip = faceBoundsDip,
-            // 玻璃身份的唯一写入点：该槽规格 IsGlass（身份轴；内容态不参与）⇒ 参与玻璃重合成。
+            // 玻璃身份的唯一写入点：槽规格身份 ∩ 材质像素身份（取更弱一侧）。
+            // 材质像素为 PrecompositeOpaque / 回退 flat 时，GlassIdentity = FlatOnly，本卡的 Glass 必为 false；
+            // 因此「Glass=true 而像素是 flat_fill」在构造期即不可能成立。
             // 需求轴（EmitsBackdrop）只决定要不要取背板像素，不能用来判断「还是不是玻璃」。
-            Glass = glass is { IsGlass: true },
+            Identity = CardGlassIdentityOf(glass, material),
         };
+    }
+
+    /// <summary>
+    /// 卡面玻璃身份（**唯一收敛点**）：槽规格身份 ∩ 材质像素身份，取更弱一侧。
+    /// <para>材质像素为 <c>null</c>（测试/未解析）时只信规格；材质像素给出
+    /// <see cref="SurfaceGlassIdentity.FlatOnly"/> 时无条件把卡压成 FlatOnly——这是
+    /// 「预合成不透明 / flat 回退」不得声称玻璃的类型层保证。</para>
+    /// </summary>
+    /// <param name="glass">该槽规格（可为 null）。</param>
+    /// <param name="material">该槽已解析材质（可为 null）。</param>
+    private static SurfaceGlassIdentity CardGlassIdentityOf(SurfaceGlassSpec? glass, ResolvedMaterial? material)
+    {
+        var surface = glass?.Identity ?? SurfaceGlassIdentity.FlatOnly;
+        return material?.GlassIdentity is { } pixels
+            ? SurfaceGlassIdentityRules.Weaker(surface, pixels)
+            : surface;
     }
 
     /// <summary>
@@ -380,7 +412,7 @@ internal sealed class SurfaceCardDelivery
     private static bool TryRenderFallbackFace(
         SurfaceBackendRequest request, SurfaceGlassSpec fallback,
         ISurfaceRenderBackend frameBackend,
-        out Bitmap? face, out string reason)
+        out Bitmap? face, out string reason, out SurfaceFaceReceipt receipt)
     {
         var fallbackRequest = request with
         {
@@ -391,6 +423,7 @@ internal sealed class SurfaceCardDelivery
             Backdrop = null,
         };
 
-        return frameBackend.TryRender(fallbackRequest, out face, out reason) && face is not null;
+        return frameBackend.TryRender(fallbackRequest, out face, out reason, out _, out receipt)
+               && face is not null;
     }
 }

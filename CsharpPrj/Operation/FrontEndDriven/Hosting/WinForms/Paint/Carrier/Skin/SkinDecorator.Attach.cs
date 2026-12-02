@@ -190,7 +190,8 @@ public static partial class SkinDecorator
 
             // 属性面不是「一律实心」：按属性通道契约的逐槽裁决 + 解析器档位给出本控件的玻璃归属。
             // 不建会话是**结构结论**而非通道早退：原生控件的客户区由控件类自绘（无独立绘制面、尺寸由布局器后置决定），
-            // Control.BackColor 也不承载 alpha ⇒ backdrop 层无处可挂；该限制必须显式记账，不能以「emulated」冒充已兑现。
+            // Control.BackColor 只能叠色、不能承接 backdrop 像素 ⇒ backdrop 层无处可挂；
+            // 该限制必须显式记账，不能以「emulated」冒充已兑现。
             RecordPropertyFace(control, face, themed);
             LogPropertyFace(control, family, propertyFaceMaterial, face, themed);
             // 「已最新」只在投影真的落地时置位：失败不盖章 ⇒ 键不变也会在下一拍重试（ERR-03）。

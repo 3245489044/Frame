@@ -104,17 +104,19 @@ public static class SurfaceFaceFallbackPolicy
             return new(SurfaceFallbackStep.L5Unsupported, plan.Alpha, plan.Strategy, true, ReasonNoSolidFace);
         }
 
-        // 不可透：宿主预合成成不透明实心面（alpha 已在值域层归一），必须显式记账。
-        if (plan.Alpha == SurfaceAlphaHandling.PrecompositeOpaque)
-        {
-            return new(SurfaceFallbackStep.L2SolidFace, plan.Alpha, plan.Strategy, true, plan.AlphaOpaqueReason);
-        }
-
+        // 真实回退（flat / 父面合成）优先于 alpha 记账：先落回退，日志才能看见 material-degraded:flat，
+        // 而不是被「属性通道预合成」原因码掩盖。
         if (!string.IsNullOrEmpty(facts.FallbackUsed))
         {
             return new(
                 SurfaceFallbackStep.L3ParentCompositeFace, plan.Alpha, plan.Strategy, true,
                 ReasonMaterialDegraded + ":" + facts.FallbackUsed);
+        }
+
+        // 不可透：宿主预合成成不透明实心面（alpha 已在值域层归一），必须显式记账。
+        if (plan.Alpha == SurfaceAlphaHandling.PrecompositeOpaque)
+        {
+            return new(SurfaceFallbackStep.L2SolidFace, plan.Alpha, plan.Strategy, true, plan.AlphaOpaqueReason);
         }
 
         // 可透且未回退：等级只由「声明层栈是否被降级」决定（保留 fill/edge = L1；完整 = L0）。
@@ -124,12 +126,14 @@ public static class SurfaceFaceFallbackPolicy
     }
 
     /// <summary>
-    /// 值域分类适配（**alpha→不透明域的唯一改写点**）：仅当协商结论为预合成面时把 alpha 归类为不透明域。
+    /// 值域分类适配（**唯一改写点，只影响值域门，不改参数值**）：近似通道（Graded）与预合成面
+    /// 按不透明模板校验 alpha 值，避免因「通道声明只收不透明」把整层剔除；
+    /// alpha 是否保留由裁决层决定，参数里的原始 alpha 原样交给投影/合成。
     /// </summary>
     /// <param name="classify">原始值域分类（调用方提供，内核不认识颜色语法）。</param>
     /// <param name="plan">解析前协商结果。</param>
     public static Func<string, string?> Classifier(Func<string, string?> classify, in SurfaceFacePlan plan)
-        => plan.Alpha != SurfaceAlphaHandling.PrecompositeOpaque
+        => plan.Strategy == SurfaceFaceStrategy.Full && plan.Alpha != SurfaceAlphaHandling.PrecompositeOpaque
             ? classify
             : value =>
             {

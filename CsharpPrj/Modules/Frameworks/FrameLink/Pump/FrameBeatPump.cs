@@ -51,6 +51,10 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
     private int _renderRequests;
     private int _portMissing;
+    // 周期账计数（只增；不进判定）：拍数 / 卡-拍数 / 真正跨边界的端口调用数。
+    private long _beatCalls;
+    private long _cardBeats;
+    private long _portCalls;
 
     /// <summary>最近一次失败/节奏原因（诊断；逐卡原因以 <see cref="Run"/> 的 out 为准）。</summary>
     public string LastReason { get; private set; } = "not-requested";
@@ -100,6 +104,15 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
     /// <summary>跨拍累计：实际向端口发起的渲染次数。</summary>
     public int RenderRequests => Volatile.Read(ref _renderRequests);
+
+    /// <summary>本实例累计执行过的帧泵拍数（每次 <see cref="Run"/> 且卡数 &gt; 0 记 1）。</summary>
+    public long BeatCalls => Interlocked.Read(ref _beatCalls);
+
+    /// <summary>本实例累计处理过的卡-拍数（每拍每张非空作业记 1；含缓存命中）。</summary>
+    public long CardBeats => Interlocked.Read(ref _cardBeats);
+
+    /// <summary>本实例累计真正跨引擎边界的端口调用次数（单卡一次 / 批量一次；含失败调用）。</summary>
+    public long PortCalls => Interlocked.Read(ref _portCalls);
 
     /// <summary>帧缓存命中次数。</summary>
     public int CacheHits => unchecked((int)_frames.Hits);
@@ -167,22 +180,36 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
     public TResident?[] Run(
         IReadOnlyList<TJob?> jobs, IFrameBeatPort<TRequest, TFrame>? port, object? context, out string[] reasons)
     {
+        var detailed = RunDetailed(jobs, port, context, out reasons);
+        var results = new TResident?[detailed.Length];
+        for (var i = 0; i < detailed.Length; i++) results[i] = detailed[i].Pixels;
+        return results;
+    }
+
+    /// <summary>推进一拍并带回逐卡回执（像素 + 产出它的帧令牌）：宿主据此区分本拍兑现与上一拍像素。</summary>
+    public FrameBeatResult<TResident>[] RunDetailed(
+        IReadOnlyList<TJob?> jobs, IFrameBeatPort<TRequest, TFrame>? port, object? context, out string[] reasons)
+    {
         var count = jobs?.Count ?? 0;
         var results = new TResident?[count];
+        var receipts = new FrameDeliveryReceipt[count];
         reasons = new string[count];
-        if (count == 0) return results;
+        if (count == 0) return Array.Empty<FrameBeatResult<TResident>>();
+
+        Interlocked.Increment(ref _beatCalls);
 
         if (port is null)
         {
             NotePortState(missing: true, context);
             for (var i = 0; i < count; i++) reasons[i] = _policy.Codes.PortMissing;
             LastReason = _policy.Codes.PortMissing;
-            return results;
+            return PackResults(results, receipts);
         }
 
         NotePortState(missing: false, context);
 
-        var beat = new Beat(jobs!, count, port, results, reasons, _submitItemsPerSlot, _slotCapacityOf, context);
+        var beat = new Beat(
+            jobs!, count, port, results, reasons, receipts, _submitItemsPerSlot, _slotCapacityOf, context);
         var pump = BeatPump();
         _activeBeat = beat;
         try
@@ -201,15 +228,36 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             _activeBeat = null;
         }
 
-        return results;
+        return PackResults(results, receipts);
+    }
+
+    private static FrameBeatResult<TResident>[] PackResults(
+        TResident?[] results, FrameDeliveryReceipt[] receipts)
+    {
+        var packed = new FrameBeatResult<TResident>[results.Length];
+        for (var i = 0; i < results.Length; i++) packed[i] = new FrameBeatResult<TResident>(results[i], receipts[i]);
+        return packed;
     }
 
     /// <summary>单卡便捷入口（内部仍走同一拍）。</summary>
     public TResident? RunOne(TJob job, IFrameBeatPort<TRequest, TFrame>? port, object? context, out string reason)
+        => RunOneDetailed(job, port, context, out reason, out _);
+
+    /// <summary>单卡便捷入口（带像素来源回执）：与 <see cref="RunOne"/> 同一拍、同一相位表。</summary>
+    public TResident? RunOneDetailed(
+        TJob job, IFrameBeatPort<TRequest, TFrame>? port, object? context, out string reason,
+        out FrameDeliveryReceipt receipt)
     {
-        var results = Run(new[] { job }, port, context, out var reasons);
+        var results = RunDetailed(new[] { job }, port, context, out var reasons);
         reason = reasons.Length > 0 ? reasons[0] ?? string.Empty : string.Empty;
-        return results[0];
+        if (results.Length == 0)
+        {
+            receipt = FrameDeliveryReceipt.None;
+            return null;
+        }
+
+        receipt = results[0].Receipt;
+        return results[0].Pixels;
     }
 
     /// <summary>端口可用性只按**状态迁移**发证据：进入 missing 发一条、恢复发一条，中间不重复。</summary>
@@ -269,6 +317,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
         {
             if (beat.Jobs[i] is not { } job) continue;
 
+            Interlocked.Increment(ref _cardBeats);
             var budgetKey = Beat.BudgetKey(job);
             var cacheKey = Beat.CacheKey(job.Domain, job.Token);
             var plan = new FramePlan(budgetKey, cacheKey, Requested: true);
@@ -277,6 +326,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
                 _delivery.ClearBackoff(cacheKey, budgetKey);
                 _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Cleared));
                 beat.Results[i] = cached;
+                beat.Receipts[i] = FrameDeliveryReceipt.Cache(job.Token);
                 continue;
             }
 
@@ -380,6 +430,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
         if (beat.IsSingle)
         {
+            Interlocked.Increment(ref _portCalls);
             try
             {
                 beat.Port.TryRender(beat.Requests[0], out var frame, out var reason);
@@ -396,6 +447,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
         var frames = new TFrame?[allowed];
         var batchReasons = new string[allowed];
+        Interlocked.Increment(ref _portCalls);
         try
         {
             beat.Port.TryRenderMany(beat.Requests, frames, batchReasons);
@@ -499,6 +551,8 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             _delivery.NoteDelivered(requestKey, beat.BudgetKeyOf(index), job.Token, _beatLane);
             _subjects.Apply(plan, FrameObserved.Of(FrameSubjectVerdict.Delivered));
             beat.Results[index] = stored;
+            // 回执 = 这一帧的真正身份（owner 认领时它可能不等于本拍请求 token）。
+            beat.Receipts[index] = new FrameDeliveryReceipt(job.Token, frameToken, frameSubject);
             LastReason = string.Empty;
         }
     }
@@ -573,7 +627,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
 
         public Beat(
             IReadOnlyList<TJob?> jobs, int count, IFrameBeatPort<TRequest, TFrame> port,
-            TResident?[] results, string[] reasons, int submitItemsPerSlot,
+            TResident?[] results, string[] reasons, FrameDeliveryReceipt[] receipts, int submitItemsPerSlot,
             Func<int, int, int, int>? slotCapacityOf, object? context)
         {
             Jobs = jobs;
@@ -581,6 +635,7 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
             Port = port;
             Results = results;
             Reasons = reasons;
+            Receipts = receipts;
             Context = context;
             _slotCapacityOf = slotCapacityOf;
             _budgetKeys.Capacity = count;
@@ -633,6 +688,9 @@ public sealed class FrameBeatPump<TJob, TRequest, TFrame, TResident>
         public TResident?[] Results { get; }
 
         public string[] Reasons { get; }
+
+        /// <summary>本拍逐卡回执（像素来源令牌；与 <see cref="Results"/> 同序同源）。</summary>
+        public FrameDeliveryReceipt[] Receipts { get; }
 
         /// <summary>本拍宿主上下文（不透明；本工程只透传给 observer）。</summary>
         public object? Context { get; }

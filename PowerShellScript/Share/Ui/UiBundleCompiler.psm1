@@ -24,8 +24,8 @@ $script:EntryRelativePath = 'Config\ui\ui.entry.ushar'
 $script:GeneratedRelativePath = 'Config\ui\dist\ui.generated.json'
 $script:BaselineRelativePath = 'Config\ui\dist\ui.baseline.json'
 $script:InventoryRelativePath = 'Config\ui\dist\ui.inventory.json'
-$script:SlotsCsRelativePath = 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceSlots.g.cs'
-$script:SlotNamesCsRelativePath = 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceSlotNames.cs'
+$script:SlotsCsRelativePath = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfaceSlots.g.cs'
+$script:SlotNamesCsRelativePath = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfaceSlotNames.cs'
 $script:SchemaGenerated = 'ui-declaration-v2'
 $script:SchemaBaseline = 'ui-baseline-v1'
 $script:SchemaInventory = 'ui-inventory-v1'
@@ -33,15 +33,15 @@ $script:GeneratorId = 'ui-bundle-compiler/1'
 
 # 运行期表（M2/M3/M4 的重构对象）：盘点面只做「符号出现次数」的结构计数，不做语义判定。
 $script:RuntimeTables = @(
-    @{ Symbol = 'SurfaceNodeMatrix'; Path = 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceNodeMatrix.cs'; Role = 'slots.matrix-source' }
-    @{ Symbol = 'SurfaceSlotNames'; Path = 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceSlotNames.cs'; Role = 'slots.name-source' }
-    @{ Symbol = 'SurfaceRolePolicy'; Path = 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceRolePolicy.cs'; Role = 'slots.role-policy' }
-    @{ Symbol = 'SurfacePlanBundle'; Path = 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfacePlanBundle.cs'; Role = 'slots.role-plan-source' }
-    @{ Symbol = 'SurfaceResolver'; Path = 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Resolution\SurfaceResolver.cs'; Role = 'slots.derived-source' }
-    @{ Symbol = 'SurfaceCapabilityContract'; Path = 'Frame\CsharpPrj\Modules\Frameworks\SurfaceDeclare\Surface\Model\SurfaceCapabilityContract.cs'; Role = 'carriers.caps-source' }
+    @{ Symbol = 'SurfaceNodeMatrix'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfaceNodeMatrix.cs'; Role = 'slots.matrix-source' }
+    @{ Symbol = 'SurfaceSlotNames'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfaceSlotNames.cs'; Role = 'slots.name-source' }
+    @{ Symbol = 'SurfaceRolePolicy'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfaceRolePolicy.cs'; Role = 'slots.role-policy' }
+    @{ Symbol = 'SurfacePlanBundle'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfacePlanBundle.cs'; Role = 'slots.role-plan-source' }
+    @{ Symbol = 'SurfaceResolver'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Resolution\SurfaceResolver.cs'; Role = 'slots.derived-source' }
+    @{ Symbol = 'SurfaceCapabilityContract'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceDeclare\Surface\Model\SurfaceCapabilityContract.cs'; Role = 'carriers.caps-source' }
     @{ Symbol = 'SurfaceGlassLookTable'; Path = 'Frame\CsharpPrj\Plate\Surface\SurfaceGlassLookTable.cs'; Role = 'materials.optics-source' }
     @{ Symbol = 'SurfaceMaterialFace'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceMaterialFace.cs'; Role = 'materials.face-source' }
-    @{ Symbol = 'SurfaceCompositionRoot'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfaceVolume\SurfaceCompositionRoot.cs'; Role = 'pipeline.mode-source' }
+    @{ Symbol = 'SurfaceCompositionRoot'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceVolume\SurfaceCompositionRoot.cs'; Role = 'pipeline.mode-source' }
 )
 
 function Get-UiRepoRoot {

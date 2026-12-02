@@ -1,6 +1,32 @@
 #nullable enable
 
+using System.Collections.Generic;
+using UiBackend;
+
 namespace Share.SurfacePaint.Hosting;
+
+/// <summary>按登记表把一份 <see cref="SurfaceGlassSpec"/> 展开成落盘值列表（唯一构造口）。</summary>
+internal static class SurfaceAcceptanceValues
+{
+    /// <summary>按登记表序展开生效值；新增光学项自动出现。</summary>
+    /// <param name="spec">玻璃选层结论。</param>
+    internal static IReadOnlyList<SurfaceGlassParameterValue> Of(SurfaceGlassSpec spec)
+    {
+        var all = SurfaceGlassParameterRegistry.All;
+        var values = new SurfaceGlassParameterValue[all.Count];
+        for (var i = 0; i < all.Count; i++)
+        {
+            values[i] = new SurfaceGlassParameterValue(all[i].DeclarationToken, spec.ValueOf(all[i].Feature));
+        }
+
+        return values;
+    }
+}
+
+/// <summary>一条「声明令牌 → 本帧生效值」的落盘事实（按登记表序）。</summary>
+/// <param name="DeclarationToken">声明令牌（如 <c>glass_blur_sigma</c>）。</param>
+/// <param name="Value">本帧生效值（0 = 未生效/未声明）。</param>
+public readonly record struct SurfaceGlassParameterValue(string DeclarationToken, float Value);
 
 /// <summary>
 /// 验收落盘的逐卡语义事实（**只读投影**）：由合成器在帧出口构造，供整窗合成按同一 gen 写 frame.json。
@@ -16,11 +42,9 @@ namespace Share.SurfacePaint.Hosting;
 /// <param name="Fidelity">该卡在本帧的兑现等级（exact/emulated/opaque/none/unknown）。</param>
 /// <param name="Delivered">本卡本帧是否真的产出了卡面。</param>
 /// <param name="Absence">缺面环节的机器词（非缺面 = <c>delivered</c>）。</param>
-/// <param name="Glass">是否玻璃身份（<c>IsGlass</c>）。</param>
-/// <param name="BlurSigma">本槽**生效**的模糊 σ（DIP；0 = 不模糊）。</param>
-/// <param name="Refract">本槽**生效**的折射强度（0..1）。</param>
-/// <param name="Dispersion">本槽**生效**的色散（0..1）。</param>
-/// <param name="Fresnel">本槽**生效**的菲涅尔边缘强度（0..1）。</param>
+/// <param name="Identity">卡面玻璃身份三态（与 <see cref="SurfaceCardFace.Identity"/> 同源，不是规格声明的第二份）。</param>
+/// <param name="BackdropAvailable">本卡本拍背板供给是否可用（结构化事实，不取来源字符串）。</param>
+/// <param name="Values">逐项生效值（按登记表序；新增光学项自动出现，不再改本 record 的参数表）。</param>
 /// <param name="OpticsReason">生效数值的来源/摘除原因码（空 = 未降级）。</param>
 /// <param name="BackdropContent">决定摘除哪些背板依赖项的内容态（<c>Present/LowFrequency/Flat/Empty/Unknown</c>）。</param>
 /// <param name="BackdropSource">本卡实际取到的背板来源（<c>view/bitmap/shm/none</c>）。</param>
@@ -44,11 +68,9 @@ public readonly record struct SurfaceAcceptanceSlot(
     string Fidelity,
     bool Delivered,
     string Absence,
-    bool Glass,
-    float BlurSigma,
-    float Refract,
-    float Dispersion,
-    float Fresnel,
+    SurfaceGlassIdentity Identity,
+    bool BackdropAvailable,
+    IReadOnlyList<SurfaceGlassParameterValue> Values,
     string OpticsReason,
     string BackdropContent,
     string BackdropSource,
@@ -56,7 +78,48 @@ public readonly record struct SurfaceAcceptanceSlot(
     int BackdropWidthPx,
     int BackdropHeightPx,
     float BackdropOriginXPx,
-    float BackdropOriginYPx);
+    float BackdropOriginYPx)
+{
+    /// <summary>
+    /// 本槽玻璃兑现事实（**唯一谓词**）：身份 × 需求 × 供给 × 交付。
+    /// <para>验收落盘与补拍计数都读它，禁止再各自用 <see cref="Backdrop"/> 或来源字符串拼一遍。</para>
+    /// </summary>
+    public SurfaceGlassRealization Realization => new(Identity, Backdrop, BackdropAvailable, Delivered);
+
+    /// <summary>本卡是否声称玻璃（<see cref="Identity"/> 的唯一投影）。</summary>
+    public bool Glass => Identity.IsGlass();
+
+    /// <summary>本卡本帧玻璃是否已兑现（<see cref="SurfaceGlassRealization.Realized"/> 的唯一投影）。</summary>
+    public bool Realized => Realization.Realized;
+
+    /// <summary>按声明令牌取生效值（未登记 ⇒ 0）。</summary>
+    /// <param name="declarationToken">声明令牌。</param>
+    public float ValueOf(string declarationToken)
+    {
+        if (Values is null) return 0f;
+        for (var i = 0; i < Values.Count; i++)
+        {
+            if (string.Equals(Values[i].DeclarationToken, declarationToken, System.StringComparison.Ordinal))
+            {
+                return Values[i].Value;
+            }
+        }
+
+        return 0f;
+    }
+
+    /// <summary>模糊 σ（兼容读取；唯一来源仍是 <see cref="Values"/>）。</summary>
+    public float BlurSigma => ValueOf("glass_blur_sigma");
+
+    /// <summary>折射强度（兼容读取）。</summary>
+    public float Refract => ValueOf("glass_refract_strength");
+
+    /// <summary>色散（兼容读取）。</summary>
+    public float Dispersion => ValueOf("glass_dispersion");
+
+    /// <summary>菲涅尔边缘强度（兼容读取）。</summary>
+    public float Fresnel => ValueOf("glass_fresnel_strength");
+}
 
 /// <summary>
 /// 背板身份（只读投影）：来源 / 代次 / 纹理尺寸 / **着色器实际收到的卡片相对原点（像素）**。

@@ -426,23 +426,28 @@ public sealed class SurfaceLayerComposite : IDisposable, ISurfaceLowerLayerSourc
                 // 原点：裁片左上角的**屏幕 DIP**；帧泵再减卡片渲染目标原点 ⇒ 得到裁片相对目标原点的偏移。
                 // Coverage 口径 = 屏幕 DIP（与 SurfaceTextureFrame 契约一致）；场/视图的像素尺寸只用于裁片，
                 // 不写进 Coverage：消费方按「像素 ÷ Coverage(DIP)」求 DPI 比。
+                // 场坐标原点（不是 scratch 的局部读取矩形）：发布键/模糊身份与帧原点都只认它。
+                var fieldOrigin = view is IBackdropBitmapSource bitmapView
+                    ? bitmapView.FieldOrigin
+                    : view.SourceBounds.Location;
                 var viewFrame = new SurfaceTextureFrame(
                     SurfaceTextureKind.ParentSnapshot,
                     new SurfaceLightCoverage(
-                        view.SourceBounds.X / _scale,
-                        view.SourceBounds.Y / _scale,
+                        fieldOrigin.X / _scale,
+                        fieldOrigin.Y / _scale,
                         view.Width / _scale,
                         view.Height / _scale),
                     dpi,
-                    (float)(_viewport.HostOriginXDip + view.SourceBounds.X / _scale),
-                    (float)(_viewport.HostOriginYDip + view.SourceBounds.Y / _scale),
+                    (float)(_viewport.HostOriginXDip + fieldOrigin.X / _scale),
+                    (float)(_viewport.HostOriginYDip + fieldOrigin.Y / _scale),
                     _version,
                     view,
                     "bitmap",
                     string.Empty,
                     "layer-composite-view");
                 return new SurfaceLowerLayerSnapshot(
-                    viewFrame, view.SourceBounds, cardRect, clipPx, _version, _scale, dpi, coversBlurMargin);
+                    viewFrame, new Rectangle(fieldOrigin, new Size(view.Width, view.Height)), cardRect, clipPx,
+                    _version, _scale, dpi, coversBlurMargin);
             }
 
             Bitmap? crop = null;

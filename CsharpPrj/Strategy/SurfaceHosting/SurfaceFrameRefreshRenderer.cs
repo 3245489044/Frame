@@ -60,6 +60,17 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     private long _lateDelivered;
     private long _lateDroppedByCap;
 
+    /// <summary>「合成跑过、但指纹与上一已发布帧相同」的拍数（进程级累计；周期账用它解释合成→上屏的差额）。</summary>
+    private static long _fingerprintSameBeats;
+
+    /// <summary>累计同指纹拍数（<c>composed</c> 增加而 <c>frameDelivered</c> 不增加的可归因入口之一）。</summary>
+    public static long FingerprintSameBeats => Interlocked.Read(ref _fingerprintSameBeats);
+
+    /// <summary>
+    /// 本窗口最近一拍的恢复事实（转发合成器的唯一来源；刷新宿主不得再从快照/降级集合重算）。
+    /// </summary>
+    public SurfaceFrameRecoveryFacts RecoveryFacts => _composer.RecoveryFacts;
+
     /// <summary>构造渲染器。</summary>
     /// <param name="slotKey">刷新槽键。</param>
     /// <param name="capture">窗口采集（UI 线程执行）：返回**一次尝试的完整结果**（输入，或一个显式缺席原因）。</param>
@@ -721,6 +732,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             if (string.Equals(_lastFingerprint, fingerprint, StringComparison.Ordinal))
             {
                 // 未变化帧不会交付 ⇒ 必须主动释放本轮自有位图（页场/CPU 卡面），否则每次空转都泄漏。
+                Interlocked.Increment(ref _fingerprintSameBeats);
                 snapshot.ReleaseFrames();
                 return RefreshArtifact.Unchanged(fingerprint, snapshot.Generation.ToString());
             }
@@ -737,41 +749,6 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         catch (OperationCanceledException)
         {
             throw;
-        }
-        catch (SurfaceTransientFaceMissingException transient)
-        {
-            // 瞬态缺面（引擎回读未就绪 / 槽节流）：本拍不出新帧，**上一帧继续留在屏上**。
-            // 不归 Failed：那会触发调度重试与「帧刷新失败」告警，而事实只是「这一拍没画完」。
-            // 与车道放弃（Superseded/Dropped/TimedOut）同一语义：没有新像素 ≠ 渲染坏了。
-            LastGatherMs = null;
-            LastComposeMs = null;
-            LastEmitMs = null;
-            LastGeneration = null;
-            LastCards = null;
-            LastComposeThreadId = 0;
-
-            if (Share.SurfacePaint.Compat.SurfaceLogEmission.ShouldEmitOnConclusion(
-                    Share.SurfacePaint.Compat.SurfaceLogEmission.TransientFaceKey, SlotKey, transient.Reason))
-            {
-                Share.SurfacePaint.Compat.SurfaceCompatLog.Log(
-                    Share.SurfacePaint.Compat.SurfaceLogEmission.TransientFaceKey, new
-                    {
-                        slot = SlotKey,
-                        card = transient.CardKey,
-                        materialSlot = transient.Slot,
-                        reason = transient.Reason,
-                        verdict = "deferred",
-                    });
-            }
-
-            // 瞬态也必须有账：否则「输入等价空闲」与「引擎一直没就绪」在健康面同形。
-            // 升级策略单源：这里只记账并 Skipped，不再另造「连续 N 拍 → Failed」；
-            // 升级由交付账本的 degrade-escalation（与读侧同分段语法）承担，避免两套阈值/两种串格式（2026-11-30 §4.4）。
-            SurfaceFrameHealth.RecordTransientFace(transient.Reason);
-
-            // Skipped（条件不满足、不交付），不再压成 Unchanged：
-            // 这样 lastCycleOutcome 能区分「输入等价」与「本拍没画出来」。
-            return RefreshArtifact.Skipped(_lastFingerprint ?? "surface-card-face-transient");
         }
         catch (Exception ex)
         {

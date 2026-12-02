@@ -6,3 +6,5 @@ using System.Runtime.CompilerServices;
 // 注：CsharpPrj\Directory.Build.props 设 GenerateAssemblyInfo=false，csproj 的 InternalsVisibleTo 项不生效。
 [assembly: InternalsVisibleTo("FrontEndDriven")]
 [assembly: InternalsVisibleTo("FrontEndDriven.Tests")]
+// 测试专用：SurfaceDeclarationSnapshot.CreateForTests（生产唯一构造器仍为 internal）。
+[assembly: InternalsVisibleTo("Conversation.Tests")]

@@ -153,20 +153,18 @@ internal sealed class SurfaceRefreshHost
     {
         if (snapshot is null) return SurfaceFrameAdvanceDecision.Halt;
 
-        var frameDegradations = snapshot.FrameDegradations;
+        // 恢复事实唯一来源 = 合成器的恢复状态（同一份事实，宿主不再从降级集合重算）。
+        var recovery = _renderer.RecoveryFacts;
         var facts = new SurfaceFrameAdvanceFacts(
             DeclaresGlass: snapshot.Facts?.Glass.Spec is { EmitsBackdrop: true },
             MissingFaces: snapshot.FaceSources.MissingFaces,
             MissingSignature: snapshot.FaceSources.MissingSignature,
             Absence: snapshot.FaceSources.Absence,
             PendingRenders: SurfaceEngineFramePump.PendingRenderCount,
-            Fidelity: SurfaceFrameComposer.LastGlassFidelity,
-            NeedsGlassRecovery: frameDegradations.ContainsKind(SurfaceReason.PageFieldUnavailable)
-                                || frameDegradations.ContainsKind(SurfaceReason.GlassUnsupported),
-            // 槽禁用是正交事实（不覆盖上游环节）：读专列计数，并保留兜底类与 GlassUnsupported 两个既有来源。
-            SlotDisabled: snapshot.FaceSources.Absence.SlotDisabledCauses > 0
-                          || snapshot.FaceSources.Absence.SlotDisabled > 0
-                          || frameDegradations.ContainsKind(SurfaceReason.GlassUnsupported),
+            // 像素是否已赶上本拍请求：面回执聚合（不是请求规格推出的兑现等级）。
+            StaleFaces: snapshot.PixelFacts.StaleFaces,
+            NeedsGlassRecovery: recovery.NeedsGlassRecovery,
+            SlotDisabled: recovery.SlotDisabled,
             NowMs: Environment.TickCount64);
 
         var decision = _frameAdvance.Decide(facts, out var reason);
@@ -186,7 +184,8 @@ internal sealed class SurfaceRefreshHost
                 signature = facts.MissingSignature,
                 absence = facts.Absence.Render(),
                 pendingRenders = facts.PendingRenders,
-                fidelity = facts.Fidelity,
+                // 像素滞后的卡数（回执口径）；与 fidelity 不同源，不再用它冒充像素兑现。
+                staleFaces = facts.StaleFaces,
                 declaresGlass = facts.DeclaresGlass,
             });
         }
@@ -225,6 +224,86 @@ internal sealed class SurfaceRefreshHost
         if (form is null || !Hosts.TryGetValue(form, out var host)) return false;
         var snapshot = LookupSnapshot(form).Snapshot;
         return host.AdvanceFrame(snapshot) == SurfaceFrameAdvanceDecision.Advance;
+    }
+
+    /// <summary>帧账周期（毫秒）：一次 90s 运行至少产出 9 条，足以回答「造了几拍 / 跳过几拍 / 跨边界几次 / 上屏几帧」。</summary>
+    private const int FrameAccountWindowMs = 10_000;
+
+    /// <summary>
+    /// 周期帧账（<c>surface.frame.account</c>）：把散落在推进协议 / 合成账本 / 帧泵 / 上屏宿主的计数
+    /// 收敛成一条可对账的事实，稳态空闲时也按固定窗口落一行（不依赖「形状变化」才有输出）。
+    /// <para>为什么需要：旧观测面只有形状变化才落 <c>surface.frame.advance</c>/<c>surface.frame.composed</c>，
+    /// 稳态整段静默 ⇒「产生了几拍、跳过几拍」只能从日志行数反推，且合成拍与上屏拍无法对齐。</para>
+    /// <para>计数口径：本行全部为**进程级累计**（<paramref name="counterScope"/> 标注），窗口身份只用于定位；
+    /// 不做跨窗口归因（合成器/帧泵尚未暴露窗口身份，不得用差值假装是本窗口增量）。</para>
+    /// </summary>
+    /// <param name="form">窗口根（未挂载 ⇒ 无账可出）。</param>
+    /// <param name="sinceMountMs">自窗口挂载的毫秒数（本行时刻，不是采样周期）。</param>
+    internal static void EmitFrameAccount(Form? form, long sinceMountMs)
+    {
+        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        if (!Common.Diagnostics.LogEmissionGate.ShouldEmit(
+                "surface.frame.account|" + host._windowId, FrameAccountWindowMs)) return;
+        host.EmitFrameAccountCore(sinceMountMs);
+    }
+
+    /// <summary>本窗口的周期帧账落盘体（唯一调用点 = <see cref="EmitFrameAccount"/>）。</summary>
+    private void EmitFrameAccountCore(long sinceMountMs)
+    {
+        var present = SurfacePresentHost.FactsOf(_form);
+        var composed = SurfaceFrameComposer.ComposeCalls;
+        var frameDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.DeliveredFrames;
+        // 本窗口的代次关联账（合成器出口 + 上屏出口两条写点；读取不参与像素决策）。
+        var generations = SurfaceFrameGenerationLedger.FactsOf(_windowId);
+        FrontEndDrivenLog.Log("surface.frame.account", new
+        {
+            window = _windowId,
+            counterScope = "process",
+            elapsedMs = sinceMountMs,
+            // 推进协议：问了几拍、造了几拍、在途挡了几拍、停了几拍（halt = 本拍不需要再造拍）。
+            advance = _frameAdvance.AdvanceDecisions,
+            hold = _frameAdvance.HoldDecisions,
+            halt = _frameAdvance.HaltDecisions,
+            // 合成入口账：进入 / 真合成 / 输入等价跳过 / 未到记账点即退出。
+            composeEntries = SurfaceFrameComposer.ComposeEntries,
+            composed,
+            composeSkips = SurfaceFrameComposer.ComposeSkips,
+            composeAborted = SurfaceFrameComposer.ComposeAborted,
+            // 帧泵账：拍数 / 卡-拍数 / 缓存命中卡数 / 真正跨边界调用数 / 跨边界提交卡数。
+            pumpBeats = SurfaceEngineFramePump.BeatCalls,
+            pumpCards = SurfaceEngineFramePump.CardBeats,
+            pumpCacheHits = SurfaceEngineFramePump.CacheHits,
+            pumpBoundaries = SurfaceEngineFramePump.PortCalls,
+            pumpSubmits = SurfaceEngineFramePump.RenderRequests,
+            // 上屏账：有可上屏图 / 其中新合成 / 上屏段入口 / 真实落笔 / 本窗口上屏申请。
+            frameDelivered,
+            freshDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
+            presentEntries = Strategy.SurfaceHosting.SurfaceFrameHealth.PresentationEntries,
+            paintedBlits = Strategy.SurfaceHosting.SurfaceFrameHealth.PaintedBlits,
+            presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
+            // 合成 → 上屏差额的可对账分解：同指纹（渲染器折叠 / 交付判重）与被代际门拒绝。
+            // 口径：差额只允许用**不含复用**的 freshDelivered 做减数；复用是「有图可上屏」的另一格，
+            // 混进减数会让 composeGap 随复用拍数抖动（原本已交付的帧被算成新差）。
+            composeGap = composed - Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
+            composeGapReused = frameDelivered
+                               - Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
+            // 代次关联账：回答「第 N 拍去了哪」——未闭合集合 + 最近合成/上屏代次 + 取代计数。
+            composeOpen = generations.OpenCount,
+            composeOpenOldest = generations.OpenOldest,
+            composeOpenNewest = generations.OpenNewest,
+            composeGeneration = generations.LastComposed,
+            presentGeneration = generations.LastDelivered,
+            composedGenerations = generations.Delivered,
+            supersededGenerations = generations.Superseded,
+            fingerprintSame = Strategy.SurfaceHosting.SurfaceFrameRefreshRenderer.FingerprintSameBeats
+                              + DeliveryFingerprintSameCount,
+            deliverySuperseded = DeliverySupersededCount,
+            // 逐槽玻璃：on/off 槽数 + 关闭原因分布 + 逐槽明细（与 surface.frame.composed 同源）。
+            glassOn = SurfaceFrameComposer.LastGlassSlotOn,
+            glassOff = SurfaceFrameComposer.LastGlassSlotOff,
+            glassOffReasons = SurfaceFrameComposer.LastGlassSlotOffReasons,
+            glassSlots = SurfaceFrameComposer.LastGlassSlots,
+        });
     }
 
     /// <summary>就绪超时事实是否已上报（每窗口一次）。</summary>
@@ -344,6 +423,9 @@ internal sealed class SurfaceRefreshHost
 
     private static long _deliverySuperseded;
 
+    /// <summary>「本拍快照指纹与已交付指纹相同」而不再交付的次数（进程级；周期账用它解释合成→上屏差额）。</summary>
+    private static long _deliveryFingerprintSame;
+
     /// <summary>
     /// 本窗口的卡片几何缓存（跨线程封送的唯一数据源）：把「每帧全表同步采集」收敛为「只算脏控件」。
     /// 只在 UI 线程（控件事件 / Attach / 采集封送体内）改写，刷新线程只读 CanSkip。
@@ -441,6 +523,9 @@ internal sealed class SurfaceRefreshHost
 
     /// <summary>被交付代际门拒绝的旧帧数（诊断：应恒为 0 或极小；持续增长 ⇒ 车道内并发交付失控）。</summary>
     internal static long DeliverySupersededCount => System.Threading.Interlocked.Read(ref _deliverySuperseded);
+
+    /// <summary>因同指纹而不再交付的次数（已交付过同一像素；属良性命中，不是丢帧）。</summary>
+    internal static long DeliveryFingerprintSameCount => System.Threading.Interlocked.Read(ref _deliveryFingerprintSame);
 
     /// <summary>
     /// 采集封送次数（本线判据）：**只在**跨线程 <c>InvokeRequired</c> 分支自增。
@@ -550,7 +635,8 @@ internal sealed class SurfaceRefreshHost
         ("boardWriteFrames", ClaimScope.Executed, () => SurfaceFrameComposer.BoardWriteFrames),
         ("boardWriteCells", ClaimScope.Executed, () => SurfaceFrameComposer.BoardWriteCells),
         ("boardVersion", ClaimScope.Executed, () => SurfaceFrameComposer.BoardVersion),
-        // D8 运行期判据：legacy 页底分支命中数（composed 生效后应停止增长）。
+        // D8 运行期判据：缺快照页场时退回环境场景的命中数（写点 = SurfacePaintSession 的 ambientFallback 分支；
+        // composed 页场生效后应停止增长）。计数必须有真实自增点，Check-SurfaceChainSingle 已守 LegacyBranchCounterWrite=1。
         ("legacyPageFieldHits", ClaimScope.Executed, () => SurfacePaintSession.LegacyPageFieldHitCount),
         // B4 运行期判据：合成落笔失败 ⇒ 回退自绘的次数（composed 生效后应停止增长；
         // 与 legacyPageFieldHits 分账：前者是「合成图贴不上」，后者是「页底降级路」）。
@@ -562,9 +648,6 @@ internal sealed class SurfaceRefreshHost
         ("freshDeliveredFrames", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames),
         // 真实落笔（blit 成功）：与「有可上屏合成图」分列，回答「是否真的画到了屏幕」。
         ("paintedBlits", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.PaintedBlits),
-        // 瞬态缺面：Unchanged 拍的可归因事实（持久缺面不再与「输入等价空闲」同形）。
-        ("transientFaceBeats", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.TransientFaceBeats),
-        ("lastTransientFaceReason", ClaimScope.Executed, () => Strategy.SurfaceHosting.SurfaceFrameHealth.LastTransientFaceReason ?? MetricAbsent.Dash),
         // 缺面归因（最近一次完整合成）：卡数 + 五环节分布；与 composed 行同源（SurfaceFrameComposer 出口事实）。
         ("missingFaces", ClaimScope.Executed, () => SurfaceFrameComposer.LastMissingFaces),
         ("faceAbsence", ClaimScope.Executed, () => SurfaceFrameComposer.LastFaceAbsence),
@@ -2956,7 +3039,11 @@ internal sealed class SurfaceRefreshHost
             // 因此同一指纹在 legacy 交付过后，迁移首帧仍会重新走 composed 上屏（不再维护第二枚指纹）。
             if (composedModel)
             {
-                if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
+                if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal))
+                {
+                    System.Threading.Interlocked.Increment(ref _deliveryFingerprintSame);
+                    return;
+                }
 
                 // 整窗合成申请：主驱动 = 交付（不再依赖窗体 WM_PAINT —— 客户区被 Dock=Fill 根容器
                 // 整块覆盖，窗体更新区恒为空，挂在 Paint 上等于永不执行）。
@@ -2975,7 +3062,11 @@ internal sealed class SurfaceRefreshHost
             }
 
             // 结构与上一帧完全相同 ⇒ 不失效（空闲零重绘；渲染器已去重，这里是最后一道门）。
-            if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal)) return;
+            if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal))
+            {
+                System.Threading.Interlocked.Increment(ref _deliveryFingerprintSame);
+                return;
+            }
 
             // **失效口径唯一来源** = 卡片采集缓存的本帧变更投影（M3），不再用全量卡键 + 整窗失效（R-05/R-06）。
             // 消失的键没有新几何，按上一帧交付时记下的**落笔矩形**擦除；只有「无任何卡级增量但指纹变了」

@@ -70,11 +70,6 @@ public static class SurfaceFrameHealth
     // deliveredFrames 只回答「present 段产出过可上屏的图」，不能冒充已贴屏（2026-11-30 健康面歧义）。
     private static long _paintedBlits;
 
-    // 瞬态缺面观察（**唯一写入者** = 帧渲染器的 SurfaceTransientFaceMissingException 出口）：
-    // Unchanged 本身不携带原因，持久缺面会因此伪装成「空闲」；这两个字段把「缺面在发生」变成可读事实。
-    private static long _transientFaceBeats;
-    private static string? _lastTransientFaceReason;
-
     // 阶段身份：三本账各有唯一生产者，不得跨阶段直接比较（StageChain 是唯一合法投影口）。
     private static readonly StageId CompositionStage =
         StageId.Of("composition", "SurfaceFrameComposer");
@@ -157,29 +152,6 @@ public static class SurfaceFrameHealth
 
     /// <summary>累计真实落笔次数（整窗 + 控件块；crit:micro）。</summary>
     public static long PaintedBlits => Interlocked.Read(ref _paintedBlits);
-
-    /// <summary>累计「瞬态缺面被推迟」的拍数（每次 SurfaceTransientFaceMissingException 记一次）。crit:micro</summary>
-    public static long TransientFaceBeats => Interlocked.Read(ref _transientFaceBeats);
-
-    /// <summary>
-    /// 最近一次瞬态缺面的原因码（null = 从未发生）。
-    /// <para>与 <see cref="LastBlockedReason"/> 分列：后者描述「帧源阻塞」，本字段描述「帧已开始合成但某张卡面暂时没画出来」。</para>
-    /// </summary>
-    public static string? LastTransientFaceReason => Volatile.Read(ref _lastTransientFaceReason);
-
-    /// <summary>
-    /// 记一次瞬态缺面（**唯一写者** = 帧渲染器的瞬态异常出口）。
-    /// <para>为什么需要：瞬态拍在刷新契约里表现为 Unchanged，若不单独记账，持久缺面与「输入等价空闲」在健康面完全同形。</para>
-    /// </summary>
-    public static void RecordTransientFace(string? reason)
-    {
-        var ledger = ActiveLedger;
-        Interlocked.Increment(ref _transientFaceBeats);
-        Interlocked.Increment(ref ledger.TransientFaceBeats);
-        if (string.IsNullOrEmpty(reason)) return;
-        Volatile.Write(ref _lastTransientFaceReason, reason);
-        Volatile.Write(ref ledger.LastTransientFaceReason, reason);
-    }
 
     /// <summary>距最近一次上屏（含复用）的毫秒数；null = 本进程从未上屏过。</summary>
     public static long? LastDeliveredAgeMs
@@ -314,8 +286,6 @@ public static class SurfaceFrameHealth
         public long FreshDeliveredFrames;
         public long LastDeliveredTickMs;
         public long PaintedBlits;
-        public long TransientFaceBeats;
-        public string? LastTransientFaceReason;
         public long PresentationEntries;
         public string? LastBlockedReason;
         public string GlassFidelity;
@@ -557,8 +527,6 @@ public static class SurfaceFrameHealth
             DeliveredFrames = Interlocked.Read(ref ledger.DeliveredFrames),
             FreshDeliveredFrames = Interlocked.Read(ref ledger.FreshDeliveredFrames),
             PaintedBlits = Interlocked.Read(ref ledger.PaintedBlits),
-            TransientFaceBeats = Interlocked.Read(ref ledger.TransientFaceBeats),
-            LastTransientFaceReason = Volatile.Read(ref ledger.LastTransientFaceReason),
             PresentationEntries = Interlocked.Read(ref ledger.PresentationEntries),
             PresentationChain = chain,
             LastDeliveredAgeMs = LastDeliveredAgeOf(ledger),
@@ -577,7 +545,7 @@ public static class SurfaceFrameHealth
 public sealed record SurfaceFrameHealthSnapshot
 {
     /// <summary>当前 schema 版本；字段增删必须递增。</summary>
-    public const string CurrentSchema = "surface-frame-health-v1";
+    public const string CurrentSchema = "surface-frame-health-v2";
 
     /// <summary>schema 版本。</summary>
     public string Schema { get; init; } = CurrentSchema;
@@ -663,12 +631,6 @@ public sealed record SurfaceFrameHealthSnapshot
     /// <summary>真实落笔次数。</summary>
     public long PaintedBlits { get; init; }
 
-    /// <summary>瞬态缺面拍数。</summary>
-    public long TransientFaceBeats { get; init; }
-
-    /// <summary>最近一次瞬态缺面原因。</summary>
-    public string? LastTransientFaceReason { get; init; }
-
     /// <summary>上屏段入口次数。</summary>
     public long PresentationEntries { get; init; }
 
@@ -714,8 +676,6 @@ public sealed record SurfaceFrameHealthSnapshot
         ["deliveredFrames"] = DeliveredFrames,
         ["freshDeliveredFrames"] = FreshDeliveredFrames,
         ["paintedBlits"] = PaintedBlits,
-        ["transientFaceBeats"] = TransientFaceBeats,
-        ["lastTransientFaceReason"] = LastTransientFaceReason ?? UnknownTokens.Dash,
         ["presentationEntries"] = PresentationEntries,
         ["presentationChain"] = PresentationChain.State,
         ["presentationBreakStage"] = PresentationChain.BreakStage ?? UnknownTokens.Dash,

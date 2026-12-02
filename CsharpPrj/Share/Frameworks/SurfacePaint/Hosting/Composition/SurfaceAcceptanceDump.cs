@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -86,13 +87,52 @@ internal static class SurfaceAcceptanceDump
         var glassSlots = new List<SurfaceAcceptanceSlot>();
         foreach (var slot in snapshot.AcceptanceSlots)
         {
-            if (slot.Glass && slot.Delivered) glassSlots.Add(slot);
+            // 「玻璃帧」按需求轴 × 交付轴筛选：声明要背板且真的产出了面。
+            // 不按 IsGlass 筛：那会把「声称玻璃但本拍不取背板」（如内容为空/槽被禁用）的预热面算进统计。
+            if (slot.Backdrop && slot.Delivered) glassSlots.Add(slot);
         }
 
         if (glassSlots.Count == 0)
         {
             Interlocked.Decrement(ref _reserved);
             return;
+        }
+
+        // 卡级声明覆盖：逐槽期望卡集合（声明侧），与已交付数量分开落盘。
+        // 只到槽级的清单无法发现「同槽声明 10 张、只交付 1 张」的 fail-open（R12 E8）。
+        var declaredBySlot = new Dictionary<string, List<SurfaceAcceptanceSlot>>(StringComparer.Ordinal);
+        foreach (var slot in snapshot.AcceptanceSlots)
+        {
+            if (!slot.Backdrop) continue;
+            if (!declaredBySlot.TryGetValue(slot.Slot, out var bucket))
+            {
+                bucket = new List<SurfaceAcceptanceSlot>();
+                declaredBySlot[slot.Slot] = bucket;
+            }
+
+            bucket.Add(slot);
+        }
+
+        var declaredSlots = new List<object>(declaredBySlot.Count);
+        foreach (var slotName in declaredBySlot.Keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            var bucket = declaredBySlot[slotName];
+            var deliveredCount = 0;
+            List<string>? missingCards = null;
+            foreach (var card in bucket)
+            {
+                if (card.Delivered) deliveredCount++;
+                else (missingCards ??= new List<string>()).Add(card.Key);
+            }
+
+            declaredSlots.Add(new
+            {
+                slot = slotName,
+                declared = bucket.Count,
+                delivered = deliveredCount,
+                missing = missingCards?.Count ?? 0,
+                missingCards = missingCards ?? new List<string>(),
+            });
         }
 
         try
@@ -148,11 +188,8 @@ internal static class SurfaceAcceptanceDump
                     channel = slot.Channel,
                     backdrop = slot.Backdrop,
                     optics = slot.Optics,
-                    // 生效数值（不是声明值）：词只说明「有哪些项」，这里说明「每项多大」。
-                    blurSigma = slot.BlurSigma,
-                    refract = slot.Refract,
-                    dispersion = slot.Dispersion,
-                    fresnel = slot.Fresnel,
+                    // 生效数值（不是声明值）：按登记表序的「令牌 → 值」映射，新增光学项自动出现。
+                    opticsValues = ToValuesObject(slot.Values),
                     opticsReason = slot.OpticsReason,
                     backdropContent = slot.BackdropContent,
                     // 背板身份（引擎实际收到的 UV 输入）：来源/代次/纹理尺寸/卡片相对原点（像素）。
@@ -165,6 +202,11 @@ internal static class SurfaceAcceptanceDump
                     fidelity = slot.Fidelity,
                     delivered = slot.Delivered,
                     absence = slot.Absence,
+                    // 玻璃身份三态与兑现谓词（与卡面像素同源；glass 只是 identity 的布尔投影）。
+                    identity = slot.Identity.ToString(),
+                    glass = slot.Glass,
+                    backdropAvailable = slot.BackdropAvailable,
+                    realized = slot.Realized,
                     face = faceFiles.TryGetValue(slot.Key, out var file) ? file : null,
                 });
             }
@@ -180,6 +222,8 @@ internal static class SurfaceAcceptanceDump
                 hostDpi = snapshot.Viewport.HostDpi,
                 files = new { t0 = "t0.png", full = "full.png", background = "background.png", glass = "glass.png" },
                 slots,
+                // 逐槽卡级声明（declared/delivered/missing + 缺卡 key 列表）：判据层据此做集合覆盖。
+                declaredSlots,
                 sha256 = new { t0 = Sha256Of(t0Path), full = Sha256Of(fullPath) },
             };
 
@@ -195,6 +239,14 @@ internal static class SurfaceAcceptanceDump
             Interlocked.Increment(ref _failures);
             Interlocked.Decrement(ref _reserved);
         }
+    }
+
+    private static Dictionary<string, float> ToValuesObject(IReadOnlyList<SurfaceGlassParameterValue> values)
+    {
+        var map = new Dictionary<string, float>(values?.Count ?? 0, StringComparer.Ordinal);
+        if (values is null) return map;
+        for (var i = 0; i < values.Count; i++) map[values[i].DeclarationToken] = values[i].Value;
+        return map;
     }
 
     private static string Sha256Of(string path)

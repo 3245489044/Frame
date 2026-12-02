@@ -107,7 +107,7 @@ public static class SurfaceFramePlanner
             if ((op is SurfaceDrawOp.Blur or SurfaceDrawOp.Image) && !backdropAvailable)
             {
                 issues.Add(new SurfaceFrameIssue("backdrop-unavailable", surfaceKey + ":" + layer.LayerId, subject));
-                if (!BackdropFallbacks.TryGetValue(op, out var substituted)
+                if (!SurfaceOpCapability.BackdropFallbacks.TryGetValue(op, out var substituted)
                     || !capability.Supports(substituted))
                 {
                     firstDrop ??= "backdrop-unavailable";
@@ -141,17 +141,6 @@ public static class SurfaceFramePlanner
 
         return steps;
     }
-
-    /// <summary>
-    /// 计划级回退表：背板不可采样时，需要背板的算子换手段（与旧 <c>SurfaceOpCapability.NoBackdrop</c> 同表）。
-    /// <para>回退属于「计划策略」，不再由载体能力集携带；能力集只表达载体能兑现哪些算子。</para>
-    /// </summary>
-    private static readonly IReadOnlyDictionary<SurfaceDrawOp, SurfaceDrawOp> BackdropFallbacks =
-        new Dictionary<SurfaceDrawOp, SurfaceDrawOp>
-        {
-            [SurfaceDrawOp.Blur] = SurfaceDrawOp.Tint,
-            [SurfaceDrawOp.Image] = SurfaceDrawOp.Overlay,
-        };
 
     /// <summary>层定序：<c>(Depth, 声明序)</c>；禁按材质名/族分支。</summary>
     /// <param name="layers">层事实。</param>

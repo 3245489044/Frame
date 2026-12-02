@@ -21,6 +21,12 @@ public sealed record SurfaceStyleSheet(string Css, IReadOnlyList<string> Skipped
 {
     /// <summary>需要光谱 <c>::after</c> 的材质类名（样式正文由独立光谱模块文件产出）。</summary>
     public IReadOnlyList<string> SpectralClasses { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// 真正产出 <c>backdrop-filter</c> 的材质类名（**材质数**，不同于 CSS 规则条数：
+    /// 同一材质会同时输出类规则与语义槽规则，故规则条数通常是材质数的 2 倍）。
+    /// </summary>
+    public IReadOnlyList<string> BackdropMaterials { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>
@@ -75,7 +81,7 @@ public static class CssSurfaceProjector
     /// <summary>按聚拢产物投影材质类（光态入口：与窗口帧同一份窄视图）。</summary>
     /// <param name="bundle">表面计划产物。</param>
     /// <param name="light">运行时光态（null/无值 ⇒ 静态声明值）。</param>
-    /// <param name="glass">玻璃选层结论（<c>SurfaceGlassSpec.BlurSigma</c> 是模糊半径唯一真值）。</param>
+    /// <param name="glass">玻璃选层结论（σ 经唯一入口解析进计划参数，执行器只读计划）。</param>
     public static SurfaceStyleSheet Project(
         SurfacePlanBundle bundle, SurfaceLightState? light, SurfaceGlassSpec? glass = null)
     {
@@ -140,6 +146,7 @@ public static class CssSurfaceProjector
         var emittedClasses = new HashSet<string>(StringComparer.Ordinal);
         var emittedSlots = new HashSet<string>(StringComparer.Ordinal);
         var spectral = new List<string>();
+        var backdropMaterials = new List<string>();
 
         // 兑现路径对账（R5）：CSS 路径只保留本路径**真能兑现**的光学项（唯一入口 ForDelivery；未装配兑现表 ⇒ 原样返回）。
         glass = glass?.ForDelivery(Ui.Vocabulary.UiGlassCompute.Css);
@@ -178,6 +185,8 @@ public static class CssSurfaceProjector
 
             // 同一材质一次投影、两条规则复用同一份声明（原实现 MaterialToCss 被调用两次且各判一次光谱）。
             var decls = MaterialToCss(material, light, tokens, glass, skipped, out var isSpectral);
+            var emitsBackdrop = decls.Exists(pair => string.Equals(pair.Key, "backdrop-filter", StringComparison.Ordinal));
+            if (emitsBackdrop && !backdropMaterials.Contains(className)) backdropMaterials.Add(className);
             if (needClassRule)
             {
                 builder.Rule(CssSelector.Class(className), decls);
@@ -196,6 +205,7 @@ public static class CssSurfaceProjector
         return new SurfaceStyleSheet(builder.Build(), skipped.Distinct(StringComparer.Ordinal).ToArray())
         {
             SpectralClasses = spectral.ToArray(),
+            BackdropMaterials = backdropMaterials.ToArray(),
         };
     }
 
@@ -226,7 +236,7 @@ public static class CssSurfaceProjector
             : argb;
 
     /// <summary>单个材质 → 声明列表（阴影/背景多值合并；边框走 BorderSpec）。</summary>
-    /// <param name="glass">玻璃选层结论（BlurSigma 唯一真值 = <c>SurfaceGlassSpec.BlurSigma</c>；null ⇒ 用层声明值）。</param>
+    /// <param name="glass">玻璃选层结论（交付口径；σ 由计划工厂经唯一入口解析成计划参数，执行器不回读）。</param>
     private static List<KeyValuePair<string, string>> MaterialToCss(
         ResolvedMaterial material,
         SurfaceLightState? light,
@@ -250,19 +260,35 @@ public static class CssSurfaceProjector
 
         // F4：Fill / Gradient / Backdrop 由帧计划执行器投影（层语义单源）；Texture/Decal/Stroke/高光仍由本载体段投影。
         var layerPlan = SurfaceFramePlanner.Build(SurfaceFramePlanRequestFactory.FromMaterial(
-            material, SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true)));
+            material, SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true), glass));
+        var backdropDegraded = false;
         if (layerPlan.Faces.Count > 0)
         {
-            var projection = CssFrameRasterizer.Project(layerPlan.Faces[0], glass);
+            var projection = CssFrameRasterizer.Project(layerPlan.Faces[0]);
             backgroundColor = projection.BackgroundColor;
             backgrounds.AddRange(projection.Backgrounds);
             backgroundAttachments.AddRange(projection.Attachments);
             backdropFilter = projection.BackdropFilter;
-            foreach (var (kind, detail) in projection.Skipped) SkipLayer(skipped, kind, detail);
+            foreach (var (kind, detail) in projection.Skipped)
+            {
+                if (string.Equals(kind, "backdrop-optics-degraded", StringComparison.Ordinal))
+                    backdropDegraded = true;
+                SkipLayer(skipped, kind, detail);
+            }
 
             // E8：HTML 载体只投影第一面；其余面必须记账（禁静默截断——无记录的丢弃等于「看不见的失败」）。
             for (var extraFace = 1; extraFace < layerPlan.Faces.Count; extraFace++)
                 SkipLayer(skipped, "multi-face-truncated", extraFace.ToString(CultureInfo.InvariantCulture));
+        }
+
+        // 断言：材质层栈声明了 backdrop 层，就不得静默产出 0 条背板过滤。
+        // Blur 被上游降级成 Tint（如 FromMaterial 玻璃事实投影回归）时 rasterizer 不认识 Tint，
+        // 这里必须留下可见记账；σ 不可用已由 backdrop-optics-degraded 报过，不重复。
+        if (backdropFilter is null
+            && !backdropDegraded
+            && SurfaceCapabilityContract.HasBackdropLayer(material))
+        {
+            SkipLayer(skipped, "backdrop-filter-missing", material.MaterialId);
         }
 
         foreach (var layerSpec in parsed.Specs)

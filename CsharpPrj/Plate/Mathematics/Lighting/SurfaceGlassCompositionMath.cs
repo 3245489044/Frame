@@ -171,4 +171,18 @@ public static class SurfaceGlassCompositionMath
         // 比例唯一实现 = UiScale（≤0 归一 96 ⇒ 1.0）；本处不再写 dpi/96f。
         return UiScale.FromDpi(backdropDpi).DipToPx(dip);
     }
+
+    /// <summary>
+    /// 卡片左上角在**裁片像素坐标**中的原点（GPU 的 <c>Backdrop.xy</c> 同口径）：
+    /// <c>(cardOriginDip − cropOriginDip) × dpi/96</c>。
+    /// <para><b>唯一真源</b>：GPU 着色器、CPU 光栅与对拍用例都只经本方法求「卡片相对裁片原点」，
+    /// 不再各自组合 <see cref="CardRelativeOrigin"/> 与 <see cref="ToBackdropPixels"/>（组合顺序不同会差一个 DPI 倍率）。</para>
+    /// <para>裁片原点来自实际可用区（视图 <c>SourceBounds</c> 的左上角），因此触边裁切后左右/上下余量天然不等，
+    /// 消费方不得再用「卡片两侧等宽」的对称假设反推。</para>
+    /// </summary>
+    /// <param name="cropOriginDip">裁片左上角的屏幕 DIP（= 背景帧 <c>OriginX/Y</c>）。</param>
+    /// <param name="cardOriginDip">卡片左上角的屏幕 DIP。</param>
+    /// <param name="backdropDpi">裁片/背景自身 DPI（≤0 ⇒ 96）。</param>
+    public static float CardOriginInBackdropPixels(float cropOriginDip, double cardOriginDip, int backdropDpi)
+        => ToBackdropPixels(CardRelativeOrigin(cropOriginDip, cardOriginDip), backdropDpi);
 }

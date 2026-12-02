@@ -324,9 +324,9 @@ internal static class SurfacePresentHost
 
         if (!Hooks.TryGetValue(form, out var hook))
         {
-            // 账本缺席（本窗未接整窗合成）：内容归 legacy 自绘，这里仍须以页底承接，
+            // 账本缺席（本窗未接整窗合成）：内容归 legacy 自绘，这里仍须铺页面场承接，
             // 否则 AllPaintingInWmPaint 下留纯黑。呈现账在本窗口不可读，读方渲染 absent（不是 0）。
-            SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
+            PaintHostBackground(form, graphics, client);
             return;
         }
         // 上屏事实的唯一判据 = 本方法是否真的把合成图贴到了窗口，而不是「有没有合成过」。
@@ -334,7 +334,7 @@ internal static class SurfacePresentHost
         var outcome = EnsureComposite(form, hook, client);
         if (outcome == CompositeOutcome.Missing)
         {
-            SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
+            PaintHostBackground(form, graphics, client);
             return;
         }
 
@@ -346,8 +346,8 @@ internal static class SurfacePresentHost
         if (!SurfaceCompositePresenter.Instance.TryPresentWindow(
                 graphics, hook.Composite!, client, out var presentReason))
         {
-            // 贴图失败仍必须有不透明像素：退回页底（与"无合成"同一出口，绝不留黑）。
-            SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
+            // 贴图失败仍必须有不透明像素：退回页面场（与"无合成"同一出口，绝不留黑）。
+            PaintHostBackground(form, graphics, client);
             ReportPresentFailedOnce(hook, "window", presentReason);
         }
         else
@@ -355,6 +355,18 @@ internal static class SurfacePresentHost
             // 真实落笔成功：与「有合成图」分列记账。
             Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPaintedBlit();
         }
+    }
+
+    /// <summary>
+    /// 无合成图时的窗口底：有环境页场（壁纸/渐变）就直接铺它，否则退回不透明页底色。
+    /// <para>启动期与 legacy 呈现模型没有快照页场，若只铺页底色，壁纸永远不会出现在窗体背景上；
+    /// 环境场景是页场的唯一像素源（同一缓存/同一光链），此处按窗体视口整窗铺一次即可。</para>
+    /// </summary>
+    private static void PaintHostBackground(Form form, Graphics graphics, Size client)
+    {
+        // 先铺不透明页底保证「绝不留黑」，有环境页场再整窗覆盖一次（场景不可用时仍是不透明底）。
+        SurfaceWindowComposition.PaintPageBase(graphics, client, form.BackColor);
+        if (SurfaceAmbient.Enabled) SurfaceAmbient.PaintHostSurface(form, graphics);
     }
 
     /// <summary>
@@ -710,6 +722,8 @@ internal static class SurfacePresentHost
         {
             // 复用 = 有图可上屏（计入交付），但不是本拍新合成；由账本唯一写点同时推进两份账。
             hook.Record(PresentOutcome.Reused);
+            // 代次关联账：该代次不会再有新像素上屏，登记为「被复用取代」。
+            SurfaceFrameGenerationLedger.NoteSuperseded(snapshot.WindowId, snapshot.Generation);
             return CompositeOutcome.Reused;
         }
 
@@ -767,6 +781,8 @@ internal static class SurfacePresentHost
         // 成功合成 = 一次申请走到「合成」阶段：账本在这一出口结账（申请/合成/交付三视图同点推进）。
         // 不再另记「重新合成次数」——同一自增点上的第二个计数只是同一事实的第二本账。
         hook.Record(PresentOutcome.Composed);
+        // 代次关联账：这是**新像素上屏**的唯一出口，闭合该代次；更早未闭合的代次一并记为被取代。
+        SurfaceFrameGenerationLedger.NoteDelivered(snapshot.WindowId, snapshot.Generation);
 
         // 单帧单代：本拍所有像素只来自这一份快照（同一窗口不会半新半旧）。
         SurfaceRefreshHost.RecordPaintedGeneration(form, snapshot.Generation);

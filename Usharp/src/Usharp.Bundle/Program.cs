@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Plate.JsonMethod.Utilities;
 using Share.HostAssembly.Commands;
 using Usharp.Adapters.Agent;
 using Usharp.Adapters.Declarations;
@@ -165,9 +166,12 @@ var host = new ConsoleCommandHost(Usage)
         output.WriteLine($"ui-program: errors={emitted.Errors} fingerprint={emitted.Fingerprint}");
         return ConsoleCommandHost.ExitOk;
     }) { ErrorLabel = "ui-program" })
-    .Register(new CommandSpec("surface", "<configRoot> <outFile> [tokensFile]", 2, (rest, output) =>
+    .Register(new CommandSpec("surface", "<configRoot> <outFile> [tokensFile] [sourceRoot]", 2, (rest, output) =>
     {
-        var emitted = DeclaredBundleBuilder.BuildSurfaceProgram(rest[0], rest.Count > 2 ? rest[2] : null);
+        var emitted = DeclaredBundleBuilder.BuildSurfaceProgram(
+            rest[0],
+            rest.Count > 2 ? rest[2] : null,
+            rest.Count > 3 ? rest[3] : null);
         if (emitted.Json is null)
         {
             Console.Error.WriteLine($"surface-program 不可产出：errors={emitted.Errors}");
@@ -179,6 +183,22 @@ var host = new ConsoleCommandHost(Usage)
         output.WriteLine($"surface-program: errors={emitted.Errors} fingerprint={emitted.Fingerprint}");
         return ConsoleCommandHost.ExitOk;
     }) { ErrorLabel = "surface-program" })
+    .Register(new CommandSpec("canonical-hash", "<file> [excludedKey]", 1, (rest, output) =>
+    {
+        // 门禁/工具复算入口：与生成器、运行期装载器共用同一 canonicalizer（禁第三份实现）。
+        var text = File.ReadAllText(rest[0]);
+        var excludedKey = rest.Count > 1 ? rest[1] : "fingerprint";
+        var status = CanonicalJson.TryExtract(text, excludedKey, out var body);
+        if (status != CanonicalJsonStatus.Ok)
+        {
+            Console.Error.WriteLine($"canonical-hash: {status}（file={rest[0]}）");
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        var consistent = string.Equals(body.Hash, body.DeclaredValue, StringComparison.Ordinal);
+        output.WriteLine($"fingerprint={body.Hash} declared={body.DeclaredValue} consistent={consistent.ToString().ToLowerInvariant()}");
+        return consistent ? ConsoleCommandHost.ExitOk : ConsoleCommandHost.ExitFailed;
+    }) { ErrorLabel = "canonical-hash" })
     .Register(new CommandSpec("surfacemap", "<configRoot> <outFile>", 2, (rest, output) =>
     {
         var emitted = DeclaredBundleBuilder.BuildSurfaceMap(rest[0]);

@@ -54,17 +54,6 @@ internal static class CardUiPlanHost
     internal static uint? PageColorArgb() => TryRoot()?.Surface.PageColorArgb;
 
     /// <summary>
-    /// 按像素归属取透明度策略（**唯一运行期读点**：<see cref="UiPlan.AlphaPolicyFor"/>）。
-    /// <para>未装载声明 ⇒ 属性面固定不透明（与旧行为逐值相同），不静默晋档。</para>
-    /// </summary>
-    /// <param name="renderOwner">像素归属词（composer / property / platform）。</param>
-    internal static UiAlphaPolicy AlphaPolicyFor(string renderOwner)
-    {
-        var plan = TryPlan();
-        return plan is null ? UiAlphaPolicy.PropertyOpaque : plan.AlphaPolicyFor(renderOwner);
-    }
-
-    /// <summary>
     /// 本进程唯一的逐槽写出口决策源（Card 计划；未装载声明 ⇒ null，禁伪造）。
     /// <para>Frame 侧只读本值：禁在宿主再判「透不透 / 用哪个出口」。</para>
     /// </summary>

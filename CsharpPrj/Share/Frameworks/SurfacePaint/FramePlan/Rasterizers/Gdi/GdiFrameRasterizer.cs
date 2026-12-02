@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using Modules.Frameworks.SurfaceFrame;
+using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Raster;
 
 namespace Share.SurfacePaint.FramePlan.Rasterizers.Gdi;
@@ -18,9 +19,10 @@ namespace Share.SurfacePaint.FramePlan.Rasterizers.Gdi;
 /// <param name="Backdrop">背板快照（可空；Blur/Image 的唯一来源）。</param>
 /// <param name="Scale">DIP→px 比例（96 DPI = 1）。</param>
 /// <param name="SourceRect">背板取样矩形（像素；null ⇒ 整图映射到 bounds）。</param>
+/// <param name="DestRect">背板落笔矩形（像素；null ⇒ 用 <paramref name="BoundsPx"/>）。裁片不对称时由调用方给出有像素的子区。</param>
 public sealed record GdiFrameTarget(
     Graphics Graphics, RectangleF BoundsPx, Image? Backdrop, float Scale,
-    RectangleF? SourceRect = null);
+    RectangleF? SourceRect = null, RectangleF? DestRect = null);
 
 /// <summary>
 /// GDI 执行器（**唯一允许在本路径使用 System.Drawing 的新执行器**）：step → GDI+ 原语。
@@ -114,7 +116,7 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
 
                 // GDI 外阴影：BlurSigmaDip 必须参与落笔（旧实现只 FillPath ⇒ 大半径影退化成硬边色板）。
                 // 做法 = 掩膜位图（形状 × 模糊，进程内按结构键复用）→ 贴回；只处理影区域，不整窗模糊。
-                var blurPx = Math.Max(0f, (p.BlurSigmaDip ?? 0f) * target.Scale);
+                var blurPx = SurfaceFaceGeometry.BlurRadiusPx(p.BlurSigmaDip ?? 0f, target.Scale);
                 if (blurPx < 1f)
                 {
                     using var brush = new SolidBrush(color);
@@ -133,7 +135,7 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
                     region.Width,
                     region.Height,
                     (int)Math.Round(Math.Max(0f, radius + spread)),
-                    (int)Math.Round(blurPx),
+                    blurPx,
                     color.ToArgb());
                 var mask = SurfaceMaskCache.Get(maskKey, () =>
                 {
@@ -152,7 +154,7 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
                         throw;
                     }
 
-                    var blurred = SurfaceRaster.Blur(layer, (int)Math.Round(blurPx));
+                    var blurred = SurfaceRaster.Blur(layer, blurPx);
                     layer.Dispose();
                     return blurred;
                 });
@@ -227,15 +229,19 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
             return false;
         }
 
-        var sigma = Math.Max(0f, (step.Params.BlurSigmaDip ?? 0f) * target.Scale);
-        using var blurred = SurfaceRaster.Blur(source, (int)Math.Round(sigma));
+        // σ→半径的唯一换算 = SurfaceFaceGeometry.BlurRadiusPx（四舍五入）；执行器不自己写 sigma×scale。
+        var sigma = SurfaceFaceGeometry.BlurRadiusPx(step.Params.BlurSigmaDip ?? 0f, target.Scale);
+        using var blurred = SurfaceRaster.Blur(source, sigma);
         using var path = RoundedPath(bounds, radius);
         var sourceRect = target.SourceRect ?? new RectangleF(0f, 0f, source.Width, source.Height);
+        // 落笔目标默认 = 卡内容区；不对称裁片（裁片原点偏向一侧）时由调用方给出**有像素的那部分**，
+        // 与 sourceRect 同比例内移，避免把缺失区拉伸进卡面。
+        var destRect = target.DestRect ?? bounds;
         var state = target.Graphics.Save();
         try
         {
             target.Graphics.SetClip(path);
-            target.Graphics.DrawImage(blurred, bounds, sourceRect, GraphicsUnit.Pixel);
+            DrawClamped(target.Graphics, blurred, sourceRect, destRect, bounds);
         }
         finally
         {
@@ -282,11 +288,12 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
 
         using var path = RoundedPath(bounds, radius);
         var sourceRect = target.SourceRect ?? new RectangleF(0f, 0f, source.Width, source.Height);
+        var destRect = target.DestRect ?? bounds;
         var state = target.Graphics.Save();
         try
         {
             target.Graphics.SetClip(path);
-            target.Graphics.DrawImage(source, bounds, sourceRect, GraphicsUnit.Pixel);
+            DrawClamped(target.Graphics, source, sourceRect, destRect, bounds);
         }
         finally
         {
@@ -294,6 +301,51 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 把源按 <paramref name="sourceRect"/> 落到 <paramref name="destRect"/>，缺失区按**边缘 clamp** 补齐。
+    /// <para>GPU 采样器在 UV 越界时 clamp 到纹理边缘；CPU 旧实现缺失区留透明，部分出窗时两条路径观感不同。
+    /// 这里用 1px 边缘条/角点重复补齐，与采样器 clamp 同一行为。</para>
+    /// </summary>
+    private static void DrawClamped(
+        Graphics graphics, Image source, RectangleF sourceRect, RectangleF destRect, RectangleF fullRect)
+    {
+        graphics.DrawImage(source, destRect, sourceRect, GraphicsUnit.Pixel);
+        if (destRect == fullRect) return;
+
+        var src = Rectangle.Round(sourceRect);
+        var dst = Rectangle.Round(destRect);
+        var full = Rectangle.Round(fullRect);
+        if (src.Width <= 0 || src.Height <= 0 || dst.Width <= 0 || dst.Height <= 0) return;
+
+        // 四边（只覆盖内区的高/宽，避免与角点重复）。
+        if (dst.Left > full.Left)
+            graphics.DrawImage(source, new Rectangle(full.Left, dst.Top, dst.Left - full.Left, dst.Height),
+                src.Left, src.Top, 1, src.Height, GraphicsUnit.Pixel);
+        if (dst.Right < full.Right)
+            graphics.DrawImage(source, new Rectangle(dst.Right, dst.Top, full.Right - dst.Right, dst.Height),
+                src.Right - 1, src.Top, 1, src.Height, GraphicsUnit.Pixel);
+        if (dst.Top > full.Top)
+            graphics.DrawImage(source, new Rectangle(dst.Left, full.Top, dst.Width, dst.Top - full.Top),
+                src.Left, src.Top, src.Width, 1, GraphicsUnit.Pixel);
+        if (dst.Bottom < full.Bottom)
+            graphics.DrawImage(source, new Rectangle(dst.Left, dst.Bottom, dst.Width, full.Bottom - dst.Bottom),
+                src.Left, src.Bottom - 1, src.Width, 1, GraphicsUnit.Pixel);
+
+        // 四角（单像素重复，等价于采样器对两个轴同时 clamp）。
+        FillCorner(graphics, source, src.Left, src.Top, full.Left, full.Top, dst.Left - full.Left, dst.Top - full.Top);
+        FillCorner(graphics, source, src.Right - 1, src.Top, dst.Right, full.Top, full.Right - dst.Right, dst.Top - full.Top);
+        FillCorner(graphics, source, src.Left, src.Bottom - 1, full.Left, dst.Bottom, dst.Left - full.Left, full.Bottom - dst.Bottom);
+        FillCorner(graphics, source, src.Right - 1, src.Bottom - 1, dst.Right, dst.Bottom, full.Right - dst.Right, full.Bottom - dst.Bottom);
+    }
+
+    private static void FillCorner(
+        Graphics graphics, Image source, int sourceX, int sourceY, int x, int y, int width, int height)
+    {
+        if (width <= 0 || height <= 0) return;
+        graphics.DrawImage(source, new Rectangle(x, y, width, height),
+            sourceX, sourceY, 1, 1, GraphicsUnit.Pixel);
     }
 
     private static Brush? FillBrush(RectangleF bounds, SurfaceDrawParams p)

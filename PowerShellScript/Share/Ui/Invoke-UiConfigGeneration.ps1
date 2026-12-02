@@ -117,7 +117,12 @@ $generatorRels = @(
     'Frame\PowerShellScript\Share\Ui\Generate-UiBundle.ps1'
     'Frame\PowerShellScript\Share\Ui\UiBundleCompiler.psm1'
     'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
+    'Frame\Usharp\BuildOutput\Debug\Usharp.Adapters.Declarations.dll'
+    'Frame\Usharp\BuildOutput\Debug\Usharp.Emit.dll'
     ("Projects\Card\BuildOutput\Declaration\{0}\Card.Declaration.dll" -f $Configuration)
+    # 校验器在 Card.Visual：只改校验规则（不改 Declaration）也必须让配置判陈旧。
+    ("Projects\Card\BuildOutput\Declaration\{0}\Card.Visual.dll" -f $Configuration)
+    ("Projects\Card\BuildOutput\Declaration\{0}\Card.Contract.dll" -f $Configuration)
 )
 
 # ── 产物面 ──
@@ -350,6 +355,72 @@ function Invoke-ArtifactRecompute {
     return [pscustomobject]@{ Drift = @($drift); Unavailable = @($unavailable) }
 }
 
+# ── 生成器自举：配置生成早于 msbuild；若生成器二进制落后于源码，会拿旧规则判新声明 ──
+# 事故：2026-12-02 校验器把 alpha_property 改为 structural，但 BuildOutput\Declaration 仍是旧 DLL，
+# 生成期以旧规则拒绝新声明（ui.decl.alpha-property）⇒ 构建在编译前中止。
+# 判据 = 源文件最新写入时间 > 二进制写入时间（与 MSBuild 增量同一语义）；命中即先构建工具。
+# 最终验收仍由内容指纹承担（record / -Check 复算），本段只负责「用当前源码的工具做生成」。
+$script:GeneratorBootstrap = @(
+    @{
+        Name = 'Card.Declaration'
+        Project = 'Projects\Card\Card.Declaration\Card.Declaration.csproj'
+        Binary = 'Projects\Card\BuildOutput\Declaration\{configuration}\Card.Declaration.dll'
+        Sources = @(
+            'Projects\Card\Card.Declaration'
+            'Projects\Card\Card.Visual'
+            'Projects\Card\Card.Contract'
+            'Projects\Card\Card.Declaration.Compiler'
+        )
+        FollowConfiguration = $true
+    }
+    @{
+        # 生成脚本固定读取 Debug 路径的 Bundle（与 Configuration 无关），故此处恒 Debug。
+        Name = 'Usharp.Bundle'
+        Project = 'Frame\Usharp\src\Usharp.Bundle\Usharp.Bundle.csproj'
+        Binary = 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
+        Sources = @('Frame\Usharp\src')
+        FollowConfiguration = $false
+    }
+)
+
+function Get-GeneratorSourceWriteUtc {
+    param([string]$RepoRoot, [string[]]$RelativeRoots)
+
+    $latest = [DateTime]::MinValue
+    foreach ($rel in $RelativeRoots) {
+        $dir = Join-Path $RepoRoot $rel
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue)) {
+            if (@('.cs', '.csproj', '.props', '.targets') -notcontains $file.Extension) { continue }
+            if ($file.LastWriteTimeUtc -gt $latest) { $latest = $file.LastWriteTimeUtc }
+        }
+    }
+    return $latest
+}
+
+function Sync-GeneratorBinaries {
+    foreach ($generator in $script:GeneratorBootstrap) {
+        $project = Join-Path $root $generator.Project
+        if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { continue }
+        $config = if ($generator.FollowConfiguration) { $Configuration } else { 'Debug' }
+        $binaryRel = $generator.Binary.Replace('{configuration}', $config)
+        $binary = Join-Path $root $binaryRel
+        $latest = Get-GeneratorSourceWriteUtc -RepoRoot $root -RelativeRoots $generator.Sources
+        if (Test-Path -LiteralPath $binary -PathType Leaf) {
+            $binaryUtc = (Get-Item -LiteralPath $binary).LastWriteTimeUtc
+            if ($binaryUtc -ge $latest) { continue }
+        }
+
+        Write-Host ('[UiConfig] 生成器二进制落后于源码 ⇒ 先构建 {0}（{1}）' -f $generator.Name, $binaryRel) -ForegroundColor DarkYellow
+        & dotnet build $project -c $config --nologo -v:q | Out-Host
+        $rc = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+        if ($rc -ne 0) {
+            Write-Host ('[UiConfig] 生成器构建失败：{0}（exit {1}）⇒ 声明无法产出新鲜生成物' -f $generator.Name, $rc) -ForegroundColor Red
+            exit 1
+        }
+    }
+}
+
 function Invoke-Generator([string]$Label, [scriptblock]$Action) {
     Write-Host ("[UiConfig] {0} ..." -f $Label) -ForegroundColor Cyan
     & $Action
@@ -444,6 +515,8 @@ if ($null -ne $record -and -not (Test-Path -LiteralPath $cardExePath -PathType L
     exit 1
 }
 
+# 生成前自举：用当前源码的生成器（-Check 不复算前不构建，保持只读）。
+Sync-GeneratorBinaries
 Invoke-Generation
 
 $wallpaperAfter = @(Test-WallpaperSelection)

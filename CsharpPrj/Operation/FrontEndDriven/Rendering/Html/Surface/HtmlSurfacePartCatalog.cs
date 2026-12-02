@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using FrontEndDriven.InputSurface;
 using Modules.CapabilityResolution;
 using Share.SurfacePaint.Carrier;
 using SurfaceMaterial.Framework;
@@ -28,6 +29,53 @@ public static class HtmlSurfacePartCatalog
     /// <summary>HTML 部件属性名（与 §2 契约一致）。</summary>
     public const string PartAttribute = "data-surface-part";
 
+    /// <summary>
+    /// HTML 兑现入口（shadow）：控件类型 → profile → 逐部件有效出口。
+    /// <para>只解析，不产 CSS/DOM；M2 后续批次按本计划生成 <c>data-part</c> 与部件规则。</para>
+    /// </summary>
+    /// <param name="controlType">HTML 语义类型（元素构造处的词表）。</param>
+    /// <param name="multiline">是否多行（仅 textbox 有意义）。</param>
+    /// <param name="editable">控件声明的可编辑性（null ⇒ 取数据映射缺省）。</param>
+    /// <param name="hostFace">页面/宿主 face 事实。</param>
+    public static InputSurfacePlan PlanForControl(
+        string? controlType, bool multiline, bool? editable, InputHostFace hostFace)
+        => InputSurfacePolicy.PlanForControl(
+            controlType, multiline, editable, InputSurfaceCarrierKind.Html, hostFace);
+
+    /// <summary>HTML 兑现入口（按 profile）：未知 profile 显式 Unsupported，不默认成任一控件行为。</summary>
+    /// <param name="profileId">语义 profile id。</param>
+    /// <param name="editable">控制绑定声明的可编辑性。</param>
+    /// <param name="hostFace">页面/宿主 face 事实。</param>
+    public static InputSurfacePlan PlanForProfile(
+        string? profileId, bool editable, InputHostFace hostFace)
+        => InputSurfacePolicy.PlanForProfile(
+            profileId, InputSurfaceCarrierKind.Html, hostFace, editable);
+
+    /// <summary>
+    /// 元素可承载的部件名（<c>data-part</c> 的空格分隔词表）：按共享计划取「适用」部件。
+    /// <para>关闭标记开关 / 未登记类型 ⇒ null（不产键，逐字回到旧标记）。</para>
+    /// </summary>
+    /// <param name="controlType">HTML 语义类型（元素构造处的词表）。</param>
+    /// <param name="multiline">是否多行（仅 textbox 有意义）。</param>
+    /// <param name="editable">控件声明的可编辑性（null ⇒ 取数据映射缺省）。</param>
+    public static IReadOnlyList<string>? ElementParts(
+        string? controlType, bool multiline, bool? editable)
+    {
+        if (!InputSurfaceSwitches.PartMarkupEnabled) return null;
+
+        // 标记只表达「哪些部件适用」，与宿主面无关；出口/step 不进入 DOM。
+        var plan = PlanForControl(controlType, multiline, editable, InputHostFace.None);
+        if (!plan.IsSupported) return null;
+
+        var parts = new List<string>(plan.Parts.Count);
+        foreach (var part in plan.Parts)
+        {
+            if (part.Applicable) parts.Add(part.Part);
+        }
+
+        return parts;
+    }
+
     /// <summary>某材质槽对应的全部部件选择器（仅组件 id；诊断/兼容入口）。</summary>
     /// <param name="slot">材质槽。</param>
     public static IReadOnlyList<string> SelectorsForSlot(string slot)
@@ -49,7 +97,7 @@ public static class HtmlSurfacePartCatalog
     {
         if (string.IsNullOrEmpty(slot))
         {
-            Skip(skipped, "part-slot-empty");
+            Skip(skipped, HtmlPartReasons.SlotEmpty);
             return Array.Empty<HtmlSurfacePartBinding>();
         }
 
@@ -64,26 +112,24 @@ public static class HtmlSurfacePartCatalog
 
             if (binding.ComponentId.Length == 0)
             {
-                Skip(skipped, "part-component-empty:" + binding.TargetSelector);
+                Skip(skipped, HtmlPartReasons.ComponentEmpty + ":" + binding.TargetSelector);
                 continue;
             }
 
             // 最低档执行：L3 及以下（数值更大）不再是 HTML 可兑现的面，显式跳过。
             if ((int)binding.MinimumStep > (int)SurfaceFallbackStep.L2SolidFace)
             {
-                Skip(skipped, "part-minimum-step:" + binding.ComponentId + ":" + binding.MinimumStep);
+                Skip(skipped, HtmlPartReasons.MinimumStep + ":" + binding.ComponentId + ":" + binding.MinimumStep);
                 continue;
             }
 
             if (byComponent.TryGetValue(binding.ComponentId, out var existing))
             {
-                var owned = existing.Participation == SurfaceParticipation.Owned
-                            || binding.Participation == SurfaceParticipation.Owned;
                 var minimum = (int)existing.MinimumStep <= (int)binding.MinimumStep
                     ? existing.MinimumStep
                     : binding.MinimumStep;
                 byComponent[binding.ComponentId] = (
-                    owned ? SurfaceParticipation.Owned : SurfaceParticipation.Borrowed, minimum);
+                    SurfaceParticipationRules.Merge(existing.Participation, binding.Participation), minimum);
             }
             else
             {
@@ -93,7 +139,7 @@ public static class HtmlSurfacePartCatalog
 
         if (!any)
         {
-            Skip(skipped, "part-catalog-empty:" + slot);
+            Skip(skipped, HtmlPartReasons.CatalogEmpty + ":" + slot);
             return Array.Empty<HtmlSurfacePartBinding>();
         }
 
@@ -101,7 +147,7 @@ public static class HtmlSurfacePartCatalog
         {
             // 目录非空但该槽没有可用部件：不得压平成静默空集（E-05）。
             // 与「全目录为空」区分开：诊断据此区分结构槽无部件与声明缺陷过滤殆尽。
-            Skip(skipped, "part-slot-unbound:" + slot);
+            Skip(skipped, HtmlPartReasons.SlotUnbound + ":" + slot);
             return Array.Empty<HtmlSurfacePartBinding>();
         }
 
@@ -119,4 +165,14 @@ public static class HtmlSurfacePartCatalog
     }
 
     private static void Skip(ICollection<string>? skipped, string reason) => skipped?.Add(reason);
+
+    /// <summary>HTML 部件目录私有原因码（含 part 前缀；语义登记于此）。</summary>
+    private static class HtmlPartReasons
+    {
+        internal const string SlotEmpty = "part-slot-empty";
+        internal const string ComponentEmpty = "part-component-empty";
+        internal const string MinimumStep = "part-minimum-step";
+        internal const string CatalogEmpty = "part-catalog-empty";
+        internal const string SlotUnbound = "part-slot-unbound";
+    }
 }

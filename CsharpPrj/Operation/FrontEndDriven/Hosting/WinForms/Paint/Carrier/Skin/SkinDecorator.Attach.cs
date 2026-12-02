@@ -135,6 +135,8 @@ public static partial class SkinDecorator
         // 自绘外壳族改用「属性面材质色（familyDraw）+ 原生文字」，文字永不经过材质绘制。
         if (channel == SurfaceChannelKind.Property)
         {
+            // C2：文本输入路径 shadow 接线（只算决策/记账，不写像素；默认关闭 ⇒ P1）。
+            TextInputPathBinding.Observe(control);
             int? tint = null;
             ResolvedMaterial? propertyMaterial;
             // 属性通道材质（限制项按它枚举）：通道限制只能由属性通道的解析结果给出。

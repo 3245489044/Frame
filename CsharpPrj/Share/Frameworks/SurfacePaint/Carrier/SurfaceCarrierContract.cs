@@ -29,6 +29,18 @@ public enum SurfaceParticipation
     Platform = 3,
 }
 
+/// <summary>参与方式合并（唯一裁决）：同部件多条声明时，任一声明 Owned 即 Owned（自建背板不得被覆盖）。</summary>
+public static class SurfaceParticipationRules
+{
+    /// <summary>合并两条参与方式（非 Owned 一律收敛为 Borrowed，与投影器历史语义一致）。</summary>
+    /// <param name="left">声明一。</param>
+    /// <param name="right">声明二。</param>
+    public static SurfaceParticipation Merge(SurfaceParticipation left, SurfaceParticipation right)
+        => left == SurfaceParticipation.Owned || right == SurfaceParticipation.Owned
+            ? SurfaceParticipation.Owned
+            : SurfaceParticipation.Borrowed;
+}
+
 /// <summary>face 形态（L3）：五种形态共享 MaterialId / Step / Revision。</summary>
 public enum SurfaceFaceForm
 {
@@ -129,14 +141,14 @@ public sealed record CarrierCapabilitySpec(
     /// <summary>取出口能力（未登记 ⇒ 不接受 alpha + <c>outlet-unregistered</c>）。</summary>
     /// <param name="outlet">写出口。</param>
     public OutletCap OutletOf(UiWriteOutlet outlet)
-        => Outlets.TryGetValue(outlet, out var cap) ? cap : OutletCap.OpaqueOnly("outlet-unregistered");
+        => Outlets.TryGetValue(outlet, out var cap) ? cap : OutletCap.OpaqueOnly(SurfaceCarrierReasons.OutletUnregistered);
 
     /// <summary>取图元能力（未登记 ⇒ Unsupported）。</summary>
     /// <param name="primitive">图元。</param>
     public PrimitiveCap PrimitiveOf(LayerPrimitive primitive)
         => Primitives.TryGetValue(primitive, out var cap)
             ? cap
-            : new PrimitiveCap(primitive, UiCapabilityLevel.Unsupported, false, "primitive-unregistered");
+            : new PrimitiveCap(primitive, UiCapabilityLevel.Unsupported, false, SurfaceCarrierReasons.PrimitiveUnregistered);
 }
 
 /// <summary>窗口作用域键（多窗口命名空间：BackdropField / BlurCache / FaceCache / Viewport 共用）。</summary>
@@ -226,6 +238,22 @@ public sealed record SurfacePaintContract(
 {
     /// <summary>圆角半径（DIP；0 ⇒ 直角）。载体按自身 DPI 换算，不在声明侧写像素。</summary>
     public float CornerRadiusDip { get; init; }
+
+    /// <summary>
+    /// 属性面契约（唯一构造点）：只落不透明底色 + 原生文本，圆角留给位图出口。
+    /// <para>区序与内容类型在此单点声明，调用方不得各自再写一份常量。</para>
+    /// </summary>
+    /// <param name="componentId">两载体共用部件 id。</param>
+    public static SurfacePaintContract PropertyFace(string componentId)
+        => new(
+            SurfaceParticipation.Owned,
+            UiWriteOutlet.ControlBackColor,
+            SurfaceWriterKind.Property,
+            new[] { SurfacePaintZone.Fill, SurfacePaintZone.Content },
+            SurfaceContentKind.Text,
+            OwnsBackColor: true,
+            SurfaceEdgeMode.Native,
+            componentId);
 }
 
 /// <summary>失效范围（载体决定如何落地；<see cref="FlagsAttribute"/> 允许组合）。</summary>

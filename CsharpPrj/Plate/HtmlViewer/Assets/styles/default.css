@@ -369,38 +369,6 @@ details.fold[data-category="diagnostic"][open] > summary.fold-summary::before { 
     [class*="material-"]::after { display: none; }
 }
 
-/* ── 输入控件部件（C1：父级玻璃承载面）──
-   面透明由组件模块 inputFace 统一声明；此处只管 caret / placeholder / selection / 滚动条。
-   input/textarea 不支持 ::before/::after，部件只能用伪元素与原生属性表达。 */
-:is(.input, .input-lg, .ui-field-input, .edit-surface-text, .code-input, .ws-source-text,
-    .ws-input, .ws-filter-input, .facet-text[contenteditable='true']) {
-    caret-color: var(--fg);
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--border) 85%, transparent) transparent;
-}
-:is(.input, .input-lg, .ui-field-input, .edit-surface-text, .code-input, .ws-source-text,
-    .ws-input, .ws-filter-input, .facet-text[contenteditable='true'])::placeholder {
-    color: var(--muted);
-    opacity: 1;
-}
-:is(.input, .input-lg, .ui-field-input, .edit-surface-text, .code-input, .ws-source-text,
-    .ws-input, .ws-filter-input, .facet-text[contenteditable='true'])::selection {
-    background-color: color-mix(in srgb, var(--accent) 34%, transparent);
-    color: var(--fg);
-}
-:is(.input, .input-lg, .ui-field-input, .edit-surface-text, .code-input, .ws-source-text,
-    .ws-input, .ws-filter-input, .facet-text[contenteditable='true'])::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-}
-:is(.input, .input-lg, .ui-field-input, .edit-surface-text, .code-input, .ws-source-text,
-    .ws-input, .ws-filter-input, .facet-text[contenteditable='true'])::-webkit-scrollbar-track,
-:is(.input, .input-lg, .ui-field-input, .edit-surface-text, .code-input, .ws-source-text,
-    .ws-input, .ws-filter-input, .facet-text[contenteditable='true'])::-webkit-scrollbar-corner {
-    background: transparent;
-}
-:is(.input, .input-lg, .ui-field-input, .edit-surface-text, .code-input, .ws-source-text,
-    .ws-input, .ws-filter-input, .facet-text[contenteditable='true'])::-webkit-scrollbar-thumb {
-    background-color: color-mix(in srgb, var(--border) 80%, transparent);
-    border-radius: 4px;
-}
+/* ── 输入控件部件（C1）：单源 = components.json 的 inputFace 模块 ──
+   面透明、placeholder、selection、caret、滚动条按元素语义统一定义；
+   本文件不再保留输入类名清单，避免第二份写者。 */

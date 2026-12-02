@@ -33,6 +33,7 @@ public sealed class SurfaceContractCatalog
     private readonly IReadOnlyDictionary<string, SurfaceMaterialSpec> _materials;
     private readonly IReadOnlyDictionary<string, SurfaceBinding> _bindings;
     private readonly IReadOnlyDictionary<string, CarrierCapabilitySpec> _carriers;
+    private readonly IReadOnlyList<string> _inputProfileIssues;
 
     private SurfaceContractCatalog(
         IReadOnlyDictionary<string, SurfaceMaterialSpec> materials,
@@ -46,6 +47,7 @@ public sealed class SurfaceContractCatalog
         _carriers = carriers;
         Budget = budget;
         Issues = issues;
+        _inputProfileIssues = InputSurfaceProfiles.Validate();
     }
 
     /// <summary>本声明生效的预算（来自 <c>surface_engine_quality</c>；缺省 = 平衡档）。</summary>
@@ -62,6 +64,19 @@ public sealed class SurfaceContractCatalog
 
     /// <summary>全部载体能力（声明序）。</summary>
     public IEnumerable<CarrierCapabilitySpec> Carriers => _carriers.Values;
+
+    /// <summary>
+    /// 全部输入面语义 profile（5 个；27 个部件行）。
+    /// <para>与 <see cref="Bindings"/> 共用 <c>ComponentId</c> 空间：绑定提供 face，profile 提供 Content/Chrome 部件。</para>
+    /// </summary>
+    public IReadOnlyCollection<InputSurfaceProfile> InputProfiles => InputSurfaceProfiles.All;
+
+    /// <summary>输入 profile 结构自检问题（空 = 5 profile / 27 部件 / 各部件结构合法）。</summary>
+    public IReadOnlyList<string> InputProfileIssues => _inputProfileIssues;
+
+    /// <summary>按语义 id 取输入 profile（未登记 ⇒ null）。</summary>
+    /// <param name="componentId">语义 profile id（如 <c>field.text.single</c>）。</param>
+    public InputSurfaceProfile? InputProfile(string? componentId) => InputSurfaceProfiles.Profile(componentId);
 
     /// <summary>发布目录（唯一写入口；null = 回到空目录）。</summary>
     /// <param name="catalog">目录。</param>

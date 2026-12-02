@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Card.Contract.Plan;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.InputSurface;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Adapter;
 using MathematicalAlgorithms.Surface;
@@ -134,7 +135,7 @@ public static class WinFormsPropertyProjector
                     // 控件拒绝 alpha（能力声明与平台实现不一致）：记一次并负缓存，下一拍起按不透明合成；
                     // 本方法不写第二次色（唯一材质写点，禁兜底制造第二写者）。
                     RefusedTransparentBackColor.AddOrUpdate(control, TransparentRefusedMarker);
-                    reason = "alpha-rejected";
+                    reason = SurfaceCarrierReasons.AlphaRejected;
                     return false;
                 }
             }
@@ -146,17 +147,9 @@ public static class WinFormsPropertyProjector
         return true;
     }
 
-    /// <summary>属性出口的绘制契约（属性面只落 Fill/Content；圆角由材质声明留给位图出口）。</summary>
+    /// <summary>属性出口的绘制契约（唯一构造点在 <see cref="SurfacePaintContract.PropertyFace"/>）。</summary>
     private static SurfacePaintContract BackColorContract(Control control)
-        => new(
-            SurfaceParticipation.Owned,
-            UiWriteOutlet.ControlBackColor,
-            SurfaceWriterKind.Property,
-            new[] { SurfacePaintZone.Fill, SurfacePaintZone.Content },
-            SurfaceContentKind.Text,
-            true,
-            SurfaceEdgeMode.Native,
-            SkinDecorator.SlotOf(control));
+        => SurfacePaintContract.PropertyFace(SkinDecorator.SlotOf(control));
 
     /// <summary>
     /// 属性面能否承载声明描边（**唯一能力判据**）：只有 <see cref="ButtonBase"/> 有可写的
@@ -378,8 +371,21 @@ public static class WinFormsPropertyProjector
     /// <para>无决策源（未装载声明 / 探针 / 单测）时走 <see cref="UiAlphaRules"/> 的已登记降级口径；
     /// 控件不能兑现透明背景时降为预合成不透明（能力单源 = 族声明 <see cref="SurfaceControlFamilySpec.SupportsTransparentBackColor"/>）。</para>
     /// </summary>
-    private static UiAlphaHandling ResolveAlpha(Control control)
+    internal static UiAlphaHandling ResolveAlpha(Control control)
     {
+        // M3-a：输入面（文本/选择）的 alpha 以共享计划为唯一来源；能力不足仍收束到预合成。
+        // 只接管属性出口（ControlBackColor）；HostUnderlay 等由执行端（P2b/P3）接管，属性通道不越权。
+        // 关闭开关 ⇒ 逐字回到旧 Card 决策路径（可回滚）。
+        if (InputSurfaceSwitches.WinFormsPlanEnabled
+            && TextInputPathBinding.TryGet(control, out var planned)
+            && planned.Face.ConcreteOutlet == UiWriteOutlet.ControlBackColor)
+        {
+            var plannedAlpha = planned.Face.Alpha;
+            return plannedAlpha == UiAlphaHandling.Preserve && !CanCarryTransparentBackColor(control)
+                ? UiAlphaHandling.PrecompositeOpaque
+                : plannedAlpha;
+        }
+
         var decision = SkinDecorator.DecisionOf(control);
         var alpha = decision?.Alpha
                     ?? UiAlphaRules.Decide(faceAvailable: true, faceAcceptsAlpha: true);

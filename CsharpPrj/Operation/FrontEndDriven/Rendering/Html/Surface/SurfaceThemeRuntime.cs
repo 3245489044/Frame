@@ -41,6 +41,8 @@ public static partial class SurfaceThemeRuntime
     static SurfaceThemeRuntime()
     {
         HtmlSurfacePartResolver.Configure(type => SurfaceContractCatalog.Current.Binding(type)?.ComponentId);
+        // 部件词表同源：DOM 的 data-part 与 CSS 部件态都读同一份输入面计划。
+        HtmlSurfacePartResolver.ConfigureParts(HtmlSurfacePartCatalog.ElementParts);
     }
 
     /// <summary>已绑定键（声明指纹 + 档 + 光样签名）；同键第二次绑定被抑制。</summary>

@@ -1493,6 +1493,15 @@
         "carrier"
       ]
     },
+    "surface.capability": {
+      "template": "[表面] 能力裁决 — window={window}, generation={generation}, backend={backend}, admission={admission}, identity={identity}, tier={tier}, effects={effects}, limiter={limiter}, ledger={ledger}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail",
+      "factKey": [
+        "window"
+      ]
+    },
     "surface.card-face.transient": {
       "template": "[表面] 瞬态缺面（本拍不出帧，上一帧继续留在屏上）— slot={slot}, card={card}, materialSlot={materialSlot}, reason={reason}, verdict={verdict}",
       "category": "FrontEndDriven.Skin",
@@ -1928,6 +1937,12 @@
     },
     "SkinDecorator_property_face": {
       "template": "[皮肤] 属性面归属结论（逐控件同结论一条）— type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
+      "level": "Debug",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail"
+    },
+    "TextInputPath_decision": {
+      "template": "[文本路径] shadow 决策 — component={component}, path={path}, cost={cost}, alpha={alpha}, step={step}, face={face}, realtime={realtime}, budget={budget}, applied={applied}, reasons={reasons}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"

@@ -217,6 +217,8 @@ public sealed class SurfaceGlassDegradationLedger
         IReadOnlyList<SurfaceGlassEffectState> effects)
     {
         var list = new List<SurfaceGlassOpticsDegrade>(3);
+        // 账本按**轴**唯一：同一 (Key, Actual) 只保留首条（逐效果事实仍在 Effects 表里，逐项可读）。
+        var axes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var state in effects)
         {
             if (state.Active) continue;
@@ -227,6 +229,9 @@ public sealed class SurfaceGlassDegradationLedger
             {
                 continue;
             }
+
+            var axis = state.LimiterKey + "=" + state.LimiterActual;
+            if (!axes.Add(axis)) continue;
 
             list.Add(new SurfaceGlassOpticsDegrade(
                 state.Effect,

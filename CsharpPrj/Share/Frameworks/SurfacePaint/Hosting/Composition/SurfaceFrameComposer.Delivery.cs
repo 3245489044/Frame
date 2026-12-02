@@ -869,6 +869,42 @@ public sealed partial class SurfaceFrameComposer
                 // 采样折叠的帧数由 generation 的跳变体现（generation 单调）；不新增字段以免破坏既有 template→行匹配。
             });
 
+            // 单源能力观测行（doc 01 M1）：把**本帧实际后端**与声明期准入/档位/逐效果同列输出，
+            // 让「声明值」与「像素真相」在一行内可对拍；字段全部来自事实，无载体特例。
+            if (gather.Facts?.Glass.Spec is { } capabilitySpec)
+            {
+                var effectsText = string.Join(",",
+                    new[] { SurfaceGlassFeature.Blur, SurfaceGlassFeature.Refract, SurfaceGlassFeature.Dispersion }
+                        .Select(feature => feature.ToString().ToLowerInvariant()
+                            + ":" + (capabilitySpec.EffectActive(feature) ? "1" : "0")));
+                var limiterText = "-";
+                foreach (var effect in capabilitySpec.Effects)
+                {
+                    if (effect.Active || string.IsNullOrEmpty(effect.LimiterKey)) continue;
+                    limiterText = effect.LimiterKey + "=" + effect.LimiterActual;
+                    break;
+                }
+
+                if (limiterText == "-" && !string.IsNullOrEmpty(capabilitySpec.Reason))
+                {
+                    limiterText = capabilitySpec.Reason;
+                }
+
+                _log.Write("surface.capability", new
+                {
+                    window = snapshot.WindowId,
+                    generation,
+                    backend = backend.Kind.ToString().ToLowerInvariant(),
+                    admission = capabilitySpec.Admission.ToString().ToLowerInvariant(),
+                    identity = capabilitySpec.Identity.ToString(),
+                    tier = SurfaceGlassDeliveryView.TierToken(capabilitySpec.Tier),
+                    effects = effectsText,
+                    limiter = limiterText,
+                    ledger = string.Join(",", capabilitySpec.OpticsDegrades
+                        .Select(degrade => degrade.Key + "=" + degrade.Actual)),
+                });
+            }
+
             // 逐卡缺面归因行：与 composed 行同一次放行（不按帧刷屏），每张缺面卡一行、字段可直接过滤。
             foreach (var face in faces.Values)
             {

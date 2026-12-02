@@ -20,6 +20,7 @@ namespace UiBackend;
 /// <param name="DependsOnBackdrop">是否依赖背板像素（必须与 <see cref="SurfaceGlassOpticsDependency"/> 同源）。</param>
 /// <param name="RequiresDirectionalContent">是否要求方向性/高频内容（折射 / 色散；低频谱只够模糊）。</param>
 /// <param name="MinimumQuality">该效果允许的最低画质档（预算未声明时不参与）。</param>
+/// <param name="RequiredPrecision">该效果生效所需的兑现精度（只对依赖背板的效果求值）。</param>
 /// <param name="DeliversOnCpu">
 /// 是否在 CPU / CSS 路径有独立像素产出点（决定兑现表「声明缺席」兜底状态）。
 /// <para>引擎路径写满全部登记项，故只有这一列需要逐项声明；兜底逻辑遍历本表，不再按 <see cref="SurfaceGlassFeature.Blur"/> 手写分支。</para>
@@ -35,6 +36,7 @@ public readonly record struct SurfaceGlassParameter(
     bool DependsOnBackdrop,
     bool RequiresDirectionalContent,
     SurfaceFrameQuality MinimumQuality,
+    SurfacePrecision RequiredPrecision,
     bool DeliversOnCpu,
     string Consumer);
 
@@ -49,19 +51,19 @@ public static class SurfaceGlassParameterRegistry
     {
         new SurfaceGlassParameter(
             SurfaceGlassFeature.Blur, "glass_blur_sigma", "blur", "dip", 0f, 32f, true,
-            false, SurfaceFrameQuality.Minimal, true,
+            false, SurfaceFrameQuality.Minimal, SurfacePrecision.Emulated, true,
             "SurfaceFrameComposer（σ 走 SurfaceRaster.Blur） / SurfaceEngineFramePump.BuildItems（Params.x）"),
         new SurfaceGlassParameter(
             SurfaceGlassFeature.Refract, "glass_refract_strength", "refract", "ratio", 0f, 1f, true,
-            true, SurfaceFrameQuality.Balanced, false,
+            true, SurfaceFrameQuality.Balanced, SurfacePrecision.Exact, false,
             "SurfaceEngineFramePump.BuildItems（Params.y）"),
         new SurfaceGlassParameter(
             SurfaceGlassFeature.Dispersion, "glass_dispersion", "dispersion", "ratio", 0f, 1f, true,
-            true, SurfaceFrameQuality.Full, false,
+            true, SurfaceFrameQuality.Full, SurfacePrecision.Exact, false,
             "SurfaceEngineFramePump.BuildItems（Params.z）"),
         new SurfaceGlassParameter(
             SurfaceGlassFeature.Fresnel, "glass_fresnel_strength", "fresnel", "ratio", 0f, 1f, false,
-            false, SurfaceFrameQuality.Minimal, false,
+            false, SurfaceFrameQuality.Minimal, SurfacePrecision.Emulated, false,
             "SurfaceEngineFramePump.BuildItems（Params.w）"),
     };
 

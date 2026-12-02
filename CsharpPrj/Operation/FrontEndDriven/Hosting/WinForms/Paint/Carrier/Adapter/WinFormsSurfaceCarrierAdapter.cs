@@ -13,6 +13,7 @@ using Share.SurfacePaint;
 using Share.SurfacePaint.Carrier;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Hosting;
+using SurfaceMaterial.Framework;
 using UiBackend;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Adapter;
@@ -42,7 +43,8 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
     public string CarrierId => "winforms";
 
     /// <inheritdoc />
-    public CarrierCapabilitySpec Capabilities { get; } = BuildCapabilities();
+    /// <remarks>能力来自共享唯一读取面（声明权威、缺失 fail-closed）；本类不再持有第二份能力表。</remarks>
+    public CarrierCapabilitySpec Capabilities => SurfaceCarrierCapabilities.Read(CarrierId);
 
     /// <inheritdoc />
     public WindowSurfaceKey? WindowOf(object target)
@@ -64,41 +66,22 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         reason = string.Empty;
         if (target is not Control control)
         {
-            reason = "target-not-control";
+            reason = SurfaceCarrierReasons.TargetNotControl;
             return false;
         }
 
         if (control.IsDisposed)
         {
-            reason = "target-disposed";
+            reason = SurfaceCarrierReasons.TargetDisposed;
             return false;
         }
 
         // 无写入的分支必须返回 false：true 在调用方语义里是「已落笔」，据此更新缓存/失效会失真。
-        if (contract.Participation is SurfaceParticipation.Inherited or SurfaceParticipation.Platform)
+        // 参与方式/写者/出口的合法性 = 载体无关裁决（单实现在 SurfaceCarrierAdmission），本类只负责落笔。
+        var admission = SurfaceCarrierAdmission.Decide(contract);
+        if (!admission.Allowed)
         {
-            reason = contract.Participation == SurfaceParticipation.Inherited ? "inherited-no-write" : "platform-no-write";
-            return false;
-        }
-
-        if (contract.Writer == SurfaceWriterKind.Platform)
-        {
-            reason = "platform-writer-no-write";
-            return false;
-        }
-
-        // Writer ↔ Outlet 约束（见 SurfaceWriterKind 契约）：Composer 的控件不得再写 BackColor，
-        // Property 的控件不得再贴切片/位图面。声明面已存在，执行面必须在此拒掉，否则像素所有权被旁路。
-        if (contract.Writer == SurfaceWriterKind.Composer && contract.Outlet == UiWriteOutlet.ControlBackColor)
-        {
-            reason = "composer-no-backcolor";
-            return false;
-        }
-
-        if (contract.Writer == SurfaceWriterKind.Property
-            && contract.Outlet is UiWriteOutlet.CompositeSlice or UiWriteOutlet.BitmapFace)
-        {
-            reason = "property-no-image";
+            reason = admission.Reason;
             return false;
         }
 
@@ -108,8 +91,8 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
             UiWriteOutlet.CompositeSlice or UiWriteOutlet.BitmapFace =>
                 ApplyImage(control, face, contract, out reason),
             UiWriteOutlet.CssBackground or UiWriteOutlet.WebViewController =>
-                Fail("outlet-not-winforms", out reason),
-            _ => Fail("outlet-unregistered", out reason),
+                Fail(WinFormsReasons.OutletNotWinForms, out reason),
+            _ => Fail(SurfaceCarrierReasons.OutletUnregistered, out reason),
         };
     }
 
@@ -145,7 +128,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         // 故显式拒绝（fail-closed），由调用方改走可承载圆角的位图出口。
         if (contract.CornerRadiusDip > 0f)
         {
-            reason = "backcolor-no-corner-radius";
+            reason = SurfaceCarrierReasons.BackColorNoCornerRadius;
             return false;
         }
 
@@ -153,7 +136,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         if (face.Form == SurfaceFaceForm.Solid)
         {
             argb = face.Argb;
-            reason = "solid-face";
+            reason = SurfaceCarrierReasons.SolidFace;
         }
         else if (face.Pixels is not null)
         {
@@ -170,23 +153,23 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
                 return false;
             }
 
-            reason = "precomposite-opaque";
+            reason = SurfaceCarrierReasons.PrecompositeOpaque;
         }
         else if (WinFormsSurfaceBackdropSampler.TryAverage(control, out var sampled, out var sampleReason))
         {
             argb = sampled;
-            reason = "sampled-parent:" + sampleReason;
+            reason = SurfaceCarrierReasons.SampledParent + ":" + sampleReason;
         }
         else
         {
-            reason = "sample-unavailable:" + sampleReason;
+            reason = SurfaceCarrierReasons.SampleUnavailable + ":" + sampleReason;
             return false;
         }
 
         var color = Color.FromArgb(unchecked(argb));
         WriteOpaqueBackColor(control, argb);
-        if (color.A != 255 && reason.IndexOf("opaque", StringComparison.Ordinal) < 0)
-            reason += ":precomposite-opaque";
+        if (color.A != 255 && reason.IndexOf(SurfaceCarrierReasons.PrecompositeOpaque, StringComparison.Ordinal) < 0)
+            reason += ":" + SurfaceCarrierReasons.PrecompositeOpaque;
         return true;
     }
 
@@ -203,25 +186,25 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         reason = string.Empty;
         if (control is null || control.IsDisposed)
         {
-            reason = "target-disposed";
+            reason = SurfaceCarrierReasons.TargetDisposed;
             return false;
         }
 
         if (contract.Outlet != UiWriteOutlet.ControlBackColor)
         {
-            reason = "outlet-mismatch";
+            reason = SurfaceCarrierReasons.OutletMismatch;
             return false;
         }
 
         if (contract.CornerRadiusDip > 0f)
         {
-            reason = "backcolor-no-corner-radius";
+            reason = SurfaceCarrierReasons.BackColorNoCornerRadius;
             return false;
         }
 
         var color = Color.FromArgb(unchecked(argb));
         WriteOpaqueBackColor(control, argb);
-        reason = color.A == 255 ? "solid-face" : "precomposite-opaque";
+        reason = color.A == 255 ? SurfaceCarrierReasons.SolidFace : SurfaceCarrierReasons.PrecompositeOpaque;
         return true;
     }
 
@@ -246,7 +229,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         }
 
         Bitmap? bitmap = null;
-        var sourceReason = "face-pixels";
+        var sourceReason = SurfaceCarrierReasons.FacePixels;
         var solid = face.Form == SurfaceFaceForm.Solid;
         var pixelsProvided = false;
         if (solid)
@@ -258,7 +241,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
                 graphics.Clear(Color.FromArgb(unchecked(face.Argb)));
             }
 
-            sourceReason = "solid-face";
+            sourceReason = SurfaceCarrierReasons.SolidFace;
         }
         else if (face.Pixels is not null)
         {
@@ -273,12 +256,14 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         else if (WinFormsSurfaceBackdropSampler.TryCapture(control, out var sampled, out var sampleReason))
         {
             bitmap = sampled;
-            sourceReason = "sampled-parent:" + sampleReason;
+            sourceReason = SurfaceCarrierReasons.SampledParent + ":" + sampleReason;
         }
 
         if (bitmap is null)
         {
-            reason = face.Pixels is null ? "pixels-unavailable" : "bitmap-convert-failed";
+            reason = face.Pixels is null
+                ? SurfaceCarrierReasons.PixelsUnavailable
+                : SurfaceCarrierReasons.BitmapConvertFailed;
             return false;
         }
 
@@ -334,7 +319,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         catch (Exception error)
         {
             bitmap.Dispose();
-            reason = "apply-failed:" + error.GetType().Name;
+            reason = SurfaceCarrierReasons.ApplyFailed + ":" + error.GetType().Name;
             return false;
         }
     }
@@ -351,21 +336,21 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
             && faceWindowId.StartsWith(WinFormsWindowIdPrefix, StringComparison.Ordinal)
             && !string.Equals(faceWindowId, window.WindowId, StringComparison.Ordinal))
         {
-            reason = "window-id-mismatch(" + faceWindowId + "->" + window.WindowId + ")";
+            reason = SurfaceCarrierReasons.WindowIdMismatch + "(" + faceWindowId + "->" + window.WindowId + ")";
             return false;
         }
 
         if (face.Window.WidthPx > 0 && face.Window.HeightPx > 0
             && (face.Window.WidthPx != window.WidthPx || face.Window.HeightPx != window.HeightPx))
         {
-            reason = "window-geometry-mismatch(" + face.Window.WidthPx + "x" + face.Window.HeightPx
+            reason = SurfaceCarrierReasons.WindowGeometryMismatch + "(" + face.Window.WidthPx + "x" + face.Window.HeightPx
                      + "->" + window.WidthPx + "x" + window.HeightPx + ")";
             return false;
         }
 
         if (face.Window.Dpi > 0 && face.Window.Dpi != window.Dpi)
         {
-            reason = "dpi-mismatch(" + face.Window.Dpi + "->" + window.Dpi + ")";
+            reason = SurfaceCarrierReasons.DpiMismatch + "(" + face.Window.Dpi + "->" + window.Dpi + ")";
             return false;
         }
 
@@ -435,7 +420,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
                 }
 
                 face.Dispose();
-                reason = "flattened-below:" + sampleReason;
+                reason = SurfaceCarrierReasons.FlattenedBelow + ":" + sampleReason;
                 return below;
             }
             catch
@@ -455,7 +440,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
             }
 
             face.Dispose();
-            reason = "flattened-backcolor";
+            reason = SurfaceCarrierReasons.FlattenedBackColor;
             return canvas;
         }
         catch
@@ -470,7 +455,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         reason = string.Empty;
         if (face.Pixels is not { } pixels)
         {
-            reason = "pixels-unavailable";
+            reason = SurfaceCarrierReasons.PixelsUnavailable;
             return null;
         }
 
@@ -484,7 +469,7 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         {
             // 源矩形与帧不相交 ⇒ 明确的几何错误，不能悄悄整帧落笔。
             bitmap.Dispose();
-            reason = "source-out-of-bounds";
+            reason = SurfaceCarrierReasons.SourceOutOfBounds;
             return null;
         }
 
@@ -540,46 +525,11 @@ public sealed class WinFormsSurfaceCarrierAdapter : ISurfaceCarrierAdapter
         return false;
     }
 
-    private static CarrierCapabilitySpec BuildCapabilities()
+    /// <summary>WinForms 私有原因码（含载体名的细化码；语义登记于此，禁止散落字面量）。</summary>
+    private static class WinFormsReasons
     {
-        var outlets = new Dictionary<UiWriteOutlet, OutletCap>
-        {
-            [UiWriteOutlet.CompositeSlice] = new(true, "background-image-alpha"),
-            [UiWriteOutlet.BitmapFace] = new(true, "background-image-alpha"),
-            [UiWriteOutlet.ControlBackColor] = OutletCap.OpaqueOnly("winforms-backcolor-no-alpha"),
-            [UiWriteOutlet.Platform] = new(false, "no-write"),
-        };
-
-        var primitives = new Dictionary<LayerPrimitive, PrimitiveCap>
-        {
-            [LayerPrimitive.Backdrop] = new(LayerPrimitive.Backdrop, UiCapabilityLevel.Emulated, false, "parent-sample-no-desktop"),
-            [LayerPrimitive.Fill] = new(LayerPrimitive.Fill, UiCapabilityLevel.Supported, true, "gdi-fill"),
-            [LayerPrimitive.Gradient] = new(LayerPrimitive.Gradient, UiCapabilityLevel.Supported, true, "gdi-gradient"),
-            [LayerPrimitive.Texture] = new(LayerPrimitive.Texture, UiCapabilityLevel.Supported, true, "gdi-image"),
-            [LayerPrimitive.Stroke] = new(LayerPrimitive.Stroke, UiCapabilityLevel.Supported, true, "gdi-stroke"),
-            [LayerPrimitive.InnerShadow] = new(LayerPrimitive.InnerShadow, UiCapabilityLevel.Emulated, true, "gdi-approx"),
-            [LayerPrimitive.Specular] = new(LayerPrimitive.Specular, UiCapabilityLevel.Emulated, true, "gdi-sheen"),
-        };
-
-        var kinds = new HashSet<UiBackdropKind>
-        {
-            UiBackdropKind.None,
-            UiBackdropKind.PageField,
-            UiBackdropKind.ParentSnapshot,
-            UiBackdropKind.ParentComposite,
-            UiBackdropKind.WindowComposite,
-        };
-
-        return new CarrierCapabilitySpec(
-            "winforms",
-            SurfaceCompositionMode.None,
-            SurfaceAlphaMode.Ignore,
-            SupportsOwnerDraw: true,
-            SupportsGpuComposition: false,
-            SupportsDesktopBackdrop: false,
-            outlets,
-            primitives,
-            kinds);
+        /// <summary>出口属于 HTML 侧，WinForms 无法落笔。</summary>
+        internal const string OutletNotWinForms = "outlet-not-winforms";
     }
 
     private sealed class AppliedImage

@@ -187,6 +187,41 @@ public readonly record struct SurfaceGlassBackdropFacts(
     IReadOnlyList<SurfaceGlassFeature> Stripped);
 
 /// <summary>
+/// 兑现**精度**（与 <c>SurfaceBackdropAdmission</c> 的「准入等级」是两个正交事实）：
+/// <see cref="Emulated"/> 能近似兑现，<see cref="Exact"/> 才能精确兑现。
+/// <para>语义：精度参与**逐效果**最小元，而不是把整档二值否决。近似通道仍可放行只要求近似的效果
+/// （如模糊），但要求精确的效果（折射/色散）必须单独被摘除并记账。</para>
+/// <para>未判定（<c>Unknown</c>）不得升为 <see cref="Exact"/>：按 <see cref="Emulated"/> 处理。</para>
+/// </summary>
+public enum SurfacePrecision
+{
+    /// <summary>该通道做不到（该效果不得生效）。</summary>
+    Unsupported = 0,
+
+    /// <summary>近似兑现（可放行只要求近似的效果，必须记账）。</summary>
+    Emulated = 1,
+
+    /// <summary>原生精确兑现。</summary>
+    Exact = 2,
+}
+
+/// <summary>
+/// 准入等级 → 精度（**唯一映射点**）：下游不得再各自把 <c>Emulated</c> 解释成「降一档」或「不降档」。
+/// </summary>
+public static class SurfacePrecisionRules
+{
+    /// <summary>把载体对 <c>backdrop</c> 的准入等级投影为兑现精度。</summary>
+    /// <param name="admission">本载体在本通道上的准入等级。</param>
+    public static SurfacePrecision Of(SurfaceBackdropAdmission admission) => admission switch
+    {
+        SurfaceBackdropAdmission.Supported => SurfacePrecision.Exact,
+        // 近似与未判定同属「非精确」：Unknown 永远不能被提升为 Exact（I5）。
+        SurfaceBackdropAdmission.Emulated or SurfaceBackdropAdmission.Unknown => SurfacePrecision.Emulated,
+        _ => SurfacePrecision.Unsupported,
+    };
+}
+
+/// <summary>
 /// 单个光学项的能力依赖（**声明式表**）：每项自己声明「是否要方向性结构 / 最低质量档」。
 /// <para>「是否要背板像素」不在这里：唯一字面量在 <see cref="SurfaceGlassParameterRegistry"/>，
 /// 否则同一句事实会有两份声明且只有一份被校验。</para>
@@ -197,10 +232,12 @@ public readonly record struct SurfaceGlassBackdropFacts(
 /// <param name="Effect">光学项。</param>
 /// <param name="RequiresDirectionalContent">是否要求方向性/高频内容（折射 / 色散；低频谱只够模糊）。</param>
 /// <param name="MinimumQuality">该效果允许的最低画质档（预算未声明时不参与）。</param>
+/// <param name="RequiredPrecision">该效果生效所需的兑现精度（由登记表声明；只对依赖背板的效果求值）。</param>
 public readonly record struct SurfaceGlassEffectRule(
     SurfaceGlassFeature Effect,
     bool RequiresDirectionalContent,
-    SurfaceFrameQuality MinimumQuality);
+    SurfaceFrameQuality MinimumQuality,
+    SurfacePrecision RequiredPrecision);
 
 /// <summary>
 /// 光学项的能力声明（固定序 = 名字可排序、可对拍的序）。
@@ -232,7 +269,8 @@ public static class SurfaceGlassEffectRules
         {
             var parameter = all[i];
             rules[i] = new SurfaceGlassEffectRule(
-                parameter.Feature, parameter.RequiresDirectionalContent, parameter.MinimumQuality);
+                parameter.Feature, parameter.RequiresDirectionalContent, parameter.MinimumQuality,
+                parameter.RequiredPrecision);
         }
 
         return rules;
@@ -1335,6 +1373,16 @@ public sealed record SurfaceGlassSpec(
                     limiterKey = limiter.Key;
                     limiterActual = limiter.Actual;
                 }
+            }
+            else if (dependsOnBackdrop
+                     && rule.RequiredPrecision != SurfacePrecision.Unsupported
+                     && SurfacePrecisionRules.Of(admission) < rule.RequiredPrecision)
+            {
+                // 精度轴参与**逐效果**最小元：近似通道只能放行要求近似的效果，要求精确的（折射/色散）逐项摘除。
+                // 放在最后：档位/预算/来源/内容已能解释的降级优先报原原因，精度只解释其余项。
+                active = false;
+                limiterKey = "admission.precision";
+                limiterActual = admission.ToString();
             }
 
             states.Add(new SurfaceGlassEffectState(

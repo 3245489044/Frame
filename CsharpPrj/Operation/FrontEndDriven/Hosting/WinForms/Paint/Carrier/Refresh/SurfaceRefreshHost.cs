@@ -167,6 +167,12 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private readonly System.Threading.CancellationTokenSource _life = new();
 
+    /// <summary>帧域身份（载体 id + 窗口 id）：窗口差异只体现在这里，不进入调度分支。</summary>
+    private readonly FrameDomainKey _frameDomain;
+
+    /// <summary>调度拍序号（每次询问推进协议自增；日志与后续提交物按拍对齐的口径）。</summary>
+    private long _frameTickSequence;
+
     /// <summary>最近一次推进判定形状（decision|reason）：只在结论变化时落一行，避免 1s/200ms 刷屏。</summary>
     private string _lastAdvanceShape = string.Empty;
 
@@ -179,10 +185,19 @@ internal sealed class SurfaceRefreshHost
     {
         if (snapshot is null) return SurfaceFrameAdvanceDecision.Halt;
 
-        // 可见性门：隐藏/最小化窗口不再推进（推进只为屏幕上还要变的像素服务）。
-        if (!_form.IsHandleCreated || !_form.Visible)
+        var tick = new FrameTickId(_frameDomain, Interlocked.Increment(ref _frameTickSequence));
+
+        // 可见性门：载体事实由适配器读取，调度器只消费门结论（隐藏/最小化不造拍；零客户区无像素）。
+        var visibility = FrameVisibilityGate.Evaluate(WinFormsTargetState.Read(_form));
+        if (visibility != FrameVisibilityDecision.Allow)
         {
             _frameAdvance.Complete();
+            EmitAdvance(
+                tick,
+                SurfaceFrameAdvanceDecision.Halt,
+                visibility == FrameVisibilityDecision.Suppress ? "visibility-hidden" : "client-empty",
+                facts: null,
+                visibility);
             return SurfaceFrameAdvanceDecision.Halt;
         }
 
@@ -201,27 +216,7 @@ internal sealed class SurfaceRefreshHost
             NowMs: Environment.TickCount64);
 
         var decision = _frameAdvance.Decide(facts, out var reason);
-        var shape = decision.ToString() + "|" + reason;
-        if (!string.Equals(shape, _lastAdvanceShape, StringComparison.Ordinal))
-        {
-            _lastAdvanceShape = shape;
-            FrontEndDrivenLog.Log("surface.frame.advance", new
-            {
-                window = _windowId,
-                decision = decision.ToString().ToLowerInvariant(),
-                reason,
-                beats = _frameAdvance.EpisodeBeats,
-                noProgress = _frameAdvance.NoProgressBeats,
-                budget = _frameAdvance.RemainingBudget,
-                missing = facts.MissingFaces,
-                signature = facts.MissingSignature,
-                absence = facts.Absence.Render(),
-                pendingRenders = facts.PendingRenders,
-                // 像素滞后的卡数（回执口径）；与 fidelity 不同源，不再用它冒充像素兑现。
-                staleFaces = facts.StaleFaces,
-                declaresGlass = facts.DeclaresGlass,
-            });
-        }
+        EmitAdvance(tick, decision, reason, facts, visibility);
 
         if (decision != SurfaceFrameAdvanceDecision.Advance) return decision;
 
@@ -267,6 +262,42 @@ internal sealed class SurfaceRefreshHost
             if (!posted.Accepted) _frameAdvance.Complete();
         });
         return decision;
+    }
+
+    /// <summary>
+    /// 推进判定落一行（形状变化才发；隐藏/无像素与常规判定同一出口，避免两处口径）。
+    /// <para><paramref name="facts"/> 为 null ⇒ 本拍未进入采事实（可见性门已拦），字段按缺省显式给出。</para>
+    /// </summary>
+    private void EmitAdvance(
+        FrameTickId tick,
+        SurfaceFrameAdvanceDecision decision,
+        string reason,
+        SurfaceFrameAdvanceFacts? facts,
+        FrameVisibilityDecision visibility)
+    {
+        var shape = decision.ToString() + "|" + reason;
+        if (string.Equals(shape, _lastAdvanceShape, StringComparison.Ordinal)) return;
+        _lastAdvanceShape = shape;
+        FrontEndDrivenLog.Log("surface.frame.advance", new
+        {
+            window = _windowId,
+            domain = tick.Domain.ToString(),
+            tickId = tick.Sequence,
+            decision = decision.ToString().ToLowerInvariant(),
+            reason,
+            beats = _frameAdvance.EpisodeBeats,
+            noProgress = _frameAdvance.NoProgressBeats,
+            budget = _frameAdvance.RemainingBudget,
+            missing = facts is { } missing ? missing.MissingFaces : 0,
+            signature = facts is { } signature ? signature.MissingSignature : 0,
+            absence = facts is { } absence ? absence.Absence.Render() : "absent",
+            pendingRenders = facts is { } pending ? pending.PendingRenders : 0,
+            // 像素滞后的卡数（回执口径）；与 fidelity 不同源，不再用它冒充像素兑现。
+            staleFaces = facts is { } stale ? stale.StaleFaces : 0,
+            declaresGlass = facts is { } glass && glass.DeclaresGlass,
+            visibility = FrameVisibilityGate.Code(visibility),
+            backpressure = facts is { } pressure && pressure.ReadbackBackpressured ? "soft" : "normal",
+        });
     }
 
     /// <summary>
@@ -813,6 +844,7 @@ internal sealed class SurfaceRefreshHost
     {
         _form = form;
         _windowId = SurfaceAmbient.IdOf(form);
+        _frameDomain = WinFormsTargetState.DomainOf(_windowId);
         _slotKey = "surface:" + _windowId;
         _presentationState = new SurfaceWindowState(_windowId);
         _windowScope = new WindowSurfaceScope(

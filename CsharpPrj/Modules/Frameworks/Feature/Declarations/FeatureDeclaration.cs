@@ -38,6 +38,9 @@ public sealed record FeatureOptionDeclaration(
     int Order);
 
 /// <summary>声明面：facet 条目（<c>[Table] EditSurfaceFacet</c> 的冻结投影）。</summary>
+/// <param name="Edge">关系边名（仅 selection；空 = 普通选择）。</param>
+/// <param name="Direction">关系方向（inbound/outbound；仅诊断/门禁用）。</param>
+/// <param name="TargetKinds">目标类型（逗号分隔；空 = 不限）。</param>
 public sealed record FeatureFacetDeclaration(
     string Block,
     string Facet,
@@ -48,7 +51,10 @@ public sealed record FeatureFacetDeclaration(
     string Slot,
     string Cardinality,
     string Reason,
-    int Order)
+    int Order,
+    string Edge = "",
+    string Direction = "",
+    string TargetKinds = "")
 {
     /// <summary>解析为 facet 形态（未知词 ⇒ false，调用方必须给显式拒绝）。</summary>
     public bool TryKind(out FeatureFacetKind kind)
@@ -90,4 +96,21 @@ public sealed record FeatureFacetDeclaration(
     /// <summary>是否可写文本 facet（声明面判据：kind=text ∧ target≠∅）。</summary>
     public bool IsWritableText => string.Equals(Kind, "text", StringComparison.Ordinal)
         && !string.IsNullOrWhiteSpace(Target);
+
+    /// <summary>是否关系 facet（kind=selection ∧ edge≠∅）：关系写回仍走 selection 侧车。</summary>
+    public bool IsRelationFacet => string.Equals(Kind, "selection", StringComparison.Ordinal)
+        && !string.IsNullOrWhiteSpace(Edge);
 }
+
+/// <summary>
+/// 声明面：关系来源（<c>[Table] EditSurfaceRelation</c>）：sourceId ↔ facet 的 1:1 元数据。
+/// <para><see cref="Edge"/>/<see cref="Direction"/> 只作门禁/诊断；运行期按 <see cref="SourceId"/> 解析 provider。</para>
+/// </summary>
+public sealed record FeatureRelationDeclaration(
+    string SourceId,
+    string Edge,
+    string Direction,
+    string Cardinality,
+    string CandidateScope,
+    string ApplyEffect,
+    int Order);

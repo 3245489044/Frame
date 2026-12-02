@@ -187,7 +187,7 @@ internal static partial class FeatureParserLines
             if (!string.Equals(block.BlockId, blockId, StringComparison.Ordinal)) continue;
             foreach (var facet in block.Facets)
             {
-                if (!FeatureProjection.IsSourceFacet(facet)) continue;
+                if (!FeatureProjection.IsSourceFacet(facet, baseline.SourcePolicy)) continue;
                 if (string.Equals(facet.FacetId, candidate, StringComparison.Ordinal)) return candidate;
             }
         }
@@ -212,7 +212,7 @@ internal static partial class FeatureParserLines
             if (!string.Equals(block.BlockId, blockId, StringComparison.Ordinal)) continue;
             foreach (var facet in block.Facets)
             {
-                if (FeatureProjection.IsSourceFacet(facet)) continue;
+                if (FeatureProjection.IsSourceFacet(facet, baseline.SourcePolicy)) continue;
                 if (string.Equals(facet.FacetId, candidate, StringComparison.Ordinal)) return candidate;
             }
         }
@@ -226,7 +226,7 @@ internal static partial class FeatureParserLines
         foreach (var block in baseline.Blocks)
         {
             if (!string.Equals(block.BlockId, blockId, StringComparison.Ordinal)) continue;
-            return !FeatureProjection.IsSourceBlock(block);
+            return !FeatureProjection.IsSourceBlock(block, baseline.SourcePolicy);
         }
 
         return false;

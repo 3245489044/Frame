@@ -106,6 +106,13 @@ public static class UsharpRoundSpecEmitter
             NullablePorts = node.NullablePorts,
             ConditionalPorts = node.ConditionalPorts,
             InputSources = node.InputSources,
+            // 上下文槽位（[Node] context= 原文）：随节点契约发布，Agent 内核绑定阶段解析/供给/编码。
+            ContextSlots = node.ContextSlots,
+            // 机读步骤契约（在 [Node] 声明面编译进 spec；执行器据此校验 required/outports 并驱动适配器）。
+            RequiredPorts = node.RequiredPorts,
+            ResultAdapter = node.ResultAdapter,
+            DecisionAdapter = node.DecisionAdapter,
+            ErrorMap = node.ErrorMap,
         };
 
     /// <summary>解析 <c>success=</c> 字段（<c>run_to_end</c> → RunToEnd；<c>decision</c>/缺省 → DecisionWord；未知值报 US5003 并回退 DecisionWord）。</summary>

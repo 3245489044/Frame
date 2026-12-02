@@ -43,6 +43,8 @@ public sealed class LogScope : IDisposable
         var state = new LogContextState
         {
             TraceId = effectiveTrace,
+            RunId = current?.RunId,
+            RoundId = current?.RoundId,
             FactKey = current?.FactKey,
             Phase = phase ?? current?.Phase,
             Subject = subject ?? current?.Subject,
@@ -63,6 +65,8 @@ public sealed class LogScope : IDisposable
             var state = new LogContextState
             {
                 TraceId = current.TraceId,
+                RunId = current.RunId,
+                RoundId = current.RoundId,
                 FactKey = factKey ?? current.FactKey,
                 Phase = current.Phase,
                 Subject = current.Subject,

@@ -667,6 +667,18 @@ public static class UsharpLanguage
     /// <summary>[Flow] 必填提示词端口（<c>required_prompt_ports=system,l1,l2</c>；缺省 = 不覆盖执行体底线）。</summary>
     public const string FieldRequiredPromptPorts = "required_prompt_ports";
 
+    /// <summary><c>[Node]</c> 必填端口（<c>required=system,l1</c>）：绑定前须实际注入（机读步骤契约）。</summary>
+    public const string FieldRequiredPorts = "required";
+
+    /// <summary><c>[Node]</c> 结果适配器名（<c>result_adapter=return-spec</c>）：函数返回值 → 归一结果。</summary>
+    public const string FieldResultAdapter = "result_adapter";
+
+    /// <summary><c>[Node]</c> 决策适配器名（<c>decision_adapter=rule-decision</c>）：域决策词 → stop/continue/error。</summary>
+    public const string FieldDecisionAdapter = "decision_adapter";
+
+    /// <summary><c>[Node]</c> 错误映射（<c>error_map=key=code,…</c>）：函数错误键 → 框架错误码。</summary>
+    public const string FieldErrorMap = "error_map";
+
     /// <summary>流步骤行的行首标记（<c>step &lt;key&gt;</c> / <c>step: &lt;key&gt;</c> / <c>step=&lt;key&gt;</c>）。</summary>
     public const string StepMarker = "step";
 

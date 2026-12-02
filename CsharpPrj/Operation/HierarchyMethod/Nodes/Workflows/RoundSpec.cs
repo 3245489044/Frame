@@ -48,6 +48,13 @@ namespace Operation.HierarchyMethod.Nodes.Workflows
     public IReadOnlyList<string> Emits { get; init; } = Array.Empty<string>();
 
     /// <summary>
+    /// 上下文槽位声明（<c>[Node] context=</c> 的原文；形如 <c>port:scope:command:role:format[:key]</c>，逗号分隔）。
+    /// <para>框架只承载声明文本（零 Agent 语义）；解析/供给/编码由 Agent 层内核在绑定阶段完成。</para>
+    /// 加法式扩展：缺省空，旧模板/内置骨架零影响。
+    /// </summary>
+    public IReadOnlyList<string> ContextSlots { get; init; } = Array.Empty<string>();
+
+    /// <summary>
     /// 声明式执行体分类（<c>[Node] kind=</c>；G-2）：<c>internal</c>/<c>external</c>/<c>composition</c>；
     /// 缺省 null = 不注入（零回归）。由 <see cref="UsharpNodeSpec.Kind"/> 经发射器传播，
     /// 供 <c>call_func</c> 声明驱动分派消费（RoundStepInvoker 在 fn=call_func 时注入入参 kind）。
@@ -138,6 +145,22 @@ namespace Operation.HierarchyMethod.Nodes.Workflows
         /// <summary>有效条件产出端口集（判据唯一来源；缺省空）。</summary>
         public IReadOnlyCollection<string> EffectiveConditionalPorts
             => ConditionalPorts ?? Array.Empty<string>();
+
+        /// <summary>
+        /// 必填端口（<c>[Node] required=</c> 编译产物）：绑定前须满足 <c>required ⊆ 实际注入</c>。
+        /// 缺省空 = 无必填约束（零回归）。框架只校验集合关系，不解释端口语义。
+        /// </summary>
+        public IReadOnlyList<string> RequiredPorts { get; init; } = Array.Empty<string>();
+
+        /// <summary>结果适配器名（<c>[Node] result_adapter=</c>）：把函数返回值归一成 <c>StepResult</c>；null = 不归一。</summary>
+        public string? ResultAdapter { get; init; }
+
+        /// <summary>决策适配器名（<c>[Node] decision_adapter=</c>）：把域决策词映射成 stop/continue/error；null = 不映射。</summary>
+        public string? DecisionAdapter { get; init; }
+
+        /// <summary>错误映射（<c>[Node] error_map=</c>）：函数错误键 → 框架错误码；缺省空 = 不映射。</summary>
+        public IReadOnlyDictionary<string, string> ErrorMap { get; init; }
+            = new Dictionary<string, string>(StringComparer.Ordinal);
 
         /// <summary>转换为共享绑定契约（供 DataContainerBinder 消费）。</summary>
         public BindingStep ToBindingStep() => new()

@@ -4,6 +4,7 @@
     #   核心键（文件内必填）：Domain（∈ directory-map.json 的 gateDomains 键集）/ Note（该件守什么，禁空）
     #   默认可省键：Tier（默认 full；fast = 只跑读产物类轻量件）/ Args（默认 @{}）/ Expect（默认 0）
     #   分类轴（成对出现，仅呈现域 Agent / Ui 适用）：Family（判据面）/ Form（判据形态）
+    #   执行模式（可选）：Mode ∈ {Check, Report}（缺省 Check；Report = 报告模式，不计入 executed 覆盖账）
     #   说明（可选，无机器消费）：Carrier（判据载体）
     #   未声明键 = 登记错误（守卫 T8 即红）；「缺键取默认」分支禁写进消费者，一律经 Import-GateManifest 归一。
     #   目录重扫：Gate\Spec\*.gate.psd1（Schema='gate-spec-v1'）自描述登记；清单无同 Id 行时自动入册，
@@ -106,6 +107,22 @@
       Tier   = 'fast'
       Expect = 0
       Note   = '回放单入口（F4）：WorkReplay 定义=1 / 回放实现不触网不引 Cline / raw_ref+proposal_hash 齐备 / 负对照必红'
+  }
+
+  FoundationSingleSource = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = 'B1 基础单源：日志机制入口=1（LogCore）/ 7 门面薄委托 / Axioms 不引 Observe / 哈希入口=1（F0 ContentHash）/ proposal_hash 只经内容哈希 / 其余 SHA256 与 Console 出口按基线只降不升 / 负对照必红'
+  }
+
+  ConfigRootSingleSource = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = 'B2 配置根单源：静态根直读=1（ConfigRootProvider 默认提供者）/ 配置路径经 ConfigSourceResolver / 凭据常量与候选链单源 / Foundation 不引 Session+Skill / 负对照必红'
   }
 
   FlowViewWiring = @{
@@ -1015,6 +1032,7 @@
         Form   = 'SingleSource'
         Args   = @{ NegativeControl = $true }
         Tier   = 'fast'
+        Mode   = 'Report'
         Expect = 0
         Note   = 'JSON 出口单源（N-12）：JsonDocument.Parse / new JsonSerializerOptions / JsonSerializer 直呼 = 0（豁免 ConversationJson.cs / Modules.Node）；默认 shadow 报告，-All 扩面；负对照必红'
     }
@@ -3456,6 +3474,26 @@
         Note   = '类型目录守卫 TC1–TC5：声明↔生成物三方差集=0 / 三件套（carrier/validator/values）齐备 / 哨兵 agent-types-v1 / 负对照（缺 validator 样本必红）'
     }
 
+    DataKindCoverage = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '数据分类完备 T1–T7（02 §10）：kind 覆盖/level 映射/10 维完备/引用棘轮/bundle 覆盖/引用边声明/facet 形态；负对照必红'
+    }
+
+    UnknownFailsClosed = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'Consistency'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '未知项 fail-closed（I8）：未知选择桶/未知 facet 必须显式失败并带原因码；log+drop 与 FallbackText 必红；负对照必红'
+    }
+
     ComputeCoreSingle = @{
         Domain = 'Declarations'
         Family = 'Declaration'
@@ -4344,6 +4382,16 @@
         Tier   = 'fast'
         Expect = 0
         Note   = '节点/轮次重构为任务（A0）：流三向闭合 / 零业务分支 / task 写点=1 / verdict 写点=1 / 空因可见 / 负对照必红'
+    }
+
+    WorkRouteParity = @{
+        Domain = 'Agent'
+        Family = 'Contract'
+        Form   = 'Consistency'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '工作路由声明/执行体对账（F8）：work.route.ushar 与 WorkRouteTable.cs 的 kind/status/verdict/flow/priority 双向一致；未命中 ⇒ block'
     }
 
     LogBudget = @{

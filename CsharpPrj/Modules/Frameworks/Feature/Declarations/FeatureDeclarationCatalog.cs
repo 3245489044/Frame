@@ -11,13 +11,15 @@ namespace Feature;
 public sealed partial class FeatureDeclarationCatalog : IStructurePolicy
 {
     /// <summary>产物 schema 哨兵（唯一权威；与发射器一致）。</summary>
-    public const string Schema = "feature-v2";
+    public const string Schema = "feature-v3";
 
     private readonly List<FeatureBlockDeclaration> _blocks = new();
     private readonly List<FeatureFacetDeclaration> _facets = new();
     private readonly List<FeatureOptionDeclaration> _options = new();
     private readonly List<FeatureStructureRuleDeclaration> _structureRules = new();
     private readonly List<FeatureMergeRuleDeclaration> _mergeRules = new();
+    private readonly List<FeatureRelationDeclaration> _relations = new();
+    private readonly Dictionary<string, FeatureRelationDeclaration> _bySourceId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FeatureBlockDeclaration> _byBlock = new(StringComparer.Ordinal);
 
     private FeatureDeclarationCatalog()
@@ -38,6 +40,9 @@ public sealed partial class FeatureDeclarationCatalog : IStructurePolicy
 
     /// <summary>全部合并规则（声明序）。</summary>
     public IReadOnlyList<FeatureMergeRuleDeclaration> MergeRules => _mergeRules;
+
+    /// <summary>全部关系来源（声明序）。</summary>
+    public IReadOnlyList<FeatureRelationDeclaration> Relations => _relations;
 
     /// <summary>可写文本 facet 数（目录判据的 writableFacetCount 来源）。</summary>
     public int WritableFacetCount
@@ -107,7 +112,10 @@ public sealed partial class FeatureDeclarationCatalog : IStructurePolicy
                     Str(item, "slot"),
                     Str(item, "cardinality"),
                     Str(item, "reason"),
-                    Int(item, "order"));
+                    Int(item, "order"),
+                    Str(item, "edge"),
+                    Str(item, "direction"),
+                    Str(item, "targetKinds"));
 
                 if (string.IsNullOrWhiteSpace(declaration.Facet))
                     throw new InvalidOperationException(Schema + ":empty-facet-id");
@@ -168,6 +176,29 @@ public sealed partial class FeatureDeclarationCatalog : IStructurePolicy
                     throw new InvalidOperationException(Schema + ":merge-rule-shape");
 
                 catalog._mergeRules.Add(declaration);
+            }
+        }
+
+        if (root.TryGetProperty("relations", out var relations) && relations.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in relations.EnumerateArray())
+            {
+                var declaration = new FeatureRelationDeclaration(
+                    Str(item, "sourceId"),
+                    Str(item, "edge"),
+                    Str(item, "direction"),
+                    Str(item, "cardinality"),
+                    Str(item, "candidateScope"),
+                    Str(item, "applyEffect"),
+                    Int(item, "order"));
+
+                if (string.IsNullOrWhiteSpace(declaration.SourceId))
+                    throw new InvalidOperationException(Schema + ":relation-source-id");
+                if (catalog._bySourceId.ContainsKey(declaration.SourceId))
+                    throw new InvalidOperationException(Schema + ":duplicate-relation:" + declaration.SourceId);
+
+                catalog._bySourceId[declaration.SourceId] = declaration;
+                catalog._relations.Add(declaration);
             }
         }
 

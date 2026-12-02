@@ -121,6 +121,7 @@
     "Gather": "Modules\\Orchestration\\Gather\\Gather.csproj",
     "InternalStorage": "Modules\\Foundations\\InternalStorage\\InternalStorage.csproj",
     "KeySpace": "Modules\\Data\\KeySpace\\Modules.KeySpace.csproj",
+    "Canon": "Modules\\Data\\Canon\\Canon.csproj",
     "Wiring": "Modules\\Composition\\Wiring\\Modules.Wiring.csproj",
     "LogicComposition": "Modules\\Frameworks\\LogicComposition\\LogicComposition.csproj",
     "LogicComposition.Conversion": "Modules\\Frameworks\\LogicComposition\\Conversion\\LogicComposition.Conversion.csproj",

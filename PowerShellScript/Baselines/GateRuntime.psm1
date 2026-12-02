@@ -63,7 +63,13 @@ function Find-GateSpec {
     if ($Name -match '[\\/:*?"<>|]') { return '' }
     $specRoot = Join-Path (Get-MappedPath -Key 'CentralTestGate') 'Spec'
     $path = Join-Path $specRoot ($Name + '.gate.psd1')
-    if (-not (Test-Path -LiteralPath $path)) { return '' }
+    if (-not (Test-Path -LiteralPath $path)) {
+        # 归档后 spec 位于 Spec\<Domain>\；按名递归兜底（同名歧义即抛，与 Find-GateScript 同口径）。
+        $hits = @(Get-ChildItem -LiteralPath $specRoot -Recurse -Filter ($Name + '.gate.psd1') -File -ErrorAction SilentlyContinue)
+        if ($hits.Count -eq 0) { return '' }
+        if ($hits.Count -gt 1) { throw "spec 歧义（重名 >1）：$Name → $($hits.FullName -join ' / ')" }
+        $path = $hits[0].FullName
+    }
     return (Resolve-Path -LiteralPath $path).Path
 }
 

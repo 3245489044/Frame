@@ -658,7 +658,8 @@ public static class DeclaredBundleBuilder
                     step.FuncName,
                     step.ParameterKeys,
                     step.ResultKeys,
-                    next));
+                    next,
+                    step.ContextSlots.Count == 0 ? null : step.ContextSlots));
             }
             spec[flow.FlowId] = steps;
         }
@@ -749,5 +750,11 @@ public static class DeclaredBundleBuilder
 
     // ---- round-spec 紧凑结构（flowId → 步骤表；不落 NodeConfig 样板）----
     private sealed record ManifestRoundStep(
-        string Key, string Fn, IReadOnlyList<string> Inports, IReadOnlyList<string> Outports, string? Next);
+        string Key,
+        string Fn,
+        IReadOnlyList<string> Inports,
+        IReadOnlyList<string> Outports,
+        string? Next,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<string>? ContextSlots = null);
 }

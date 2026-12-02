@@ -2,14 +2,14 @@
 
 > 与 `Share\ShareDefinition.md` 同构：先按职责分组，再按模块落工程，模块内按架构角色切子目录。
 > 分组 = 职责分类，不是严格依赖分层；成员以磁盘目录与 `modules.json` 登记为准。
-> 共 50 个一级模块目录 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 52 个模块工程（不含 `Modules.csproj` 聚合工程）。
+> 共 51 个一级模块目录 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 53 个模块工程（不含 `Modules.csproj` 聚合工程）。
 
 ## 分组总览
 
 | 分组 | 模块数 | 定位 |
 |---|---:|---|
 | `Foundations` | 14 | 基础内核：计算、并发、契约、治理、存储、线程、诊断基础设施 |
-| `Data` | 7 | 数据与键空间：组件数据、数据流、图、键、解析、节点 |
+| `Data` | 8 | 数据与键空间：组件数据、数据流、图、键、解析、节点、分类与绑定 |
 | `Frameworks` | 20 | 通用框架：能力解析、事件、执行、帧/表面、逻辑组合、观测、同步、校验、排布、顶层功能、上下文面等 |
 | `Composition` | 6 | 组合与接线：元命令、参数解析、管线、注册表、端口接盒 |
 | `Orchestration` | 3 | 运行期编排：采集、维护、插件宿主 |
@@ -36,6 +36,7 @@
 | `KeySpace` | `Modules\Data\KeySpace` | 键族/身份/三态值/集合策略/端口契约/读写同源 |
 | `Parsing` | `Modules\Data\Parsing` | 解析抽象/适配/标记/模型；含 `Keys` 键文法内核子模块 |
 | `Node` | `Modules\Data\Node` | 与位置无关的节点与帧框架（Key + JSON + Placement） |
+| `Canon` | `Modules\Data\Canon` | 数据分类与绑定内核：层集/实体类型 facet/关系类型 Class/声明索引/版本门（BCL-only、零引用、零域词） |
 
 ## Frameworks（通用框架）
 

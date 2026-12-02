@@ -98,11 +98,19 @@ internal static partial class FeatureParserLines
 
         foreach (var block in baseline.Blocks)
         {
-            // 非源块不在源码面：缺席不是缺失，也不校验块头/句柄（写面只收可写）。
-            if (!FeatureProjection.IsSourceBlock(block)) continue;
+            // 非源块不在源码面：缺席不是缺失，也不校验块头/句柄（写面只收源 facet）。
+            if (!FeatureProjection.IsSourceBlock(block, baseline.SourcePolicy)) continue;
 
             if (!parsedById.TryGetValue(block.BlockId, out var actual))
             {
+                // 只读块（源面可见但无可写 facet）被删：显式拒绝（可见但不可删），不得静默零 op。
+                if (!FeatureProjection.IsWritableBlock(block))
+                {
+                    faults.Add(new FeatureFault(
+                        FeatureCodes.BlockReadonlyRemoveRejected, block.BlockId, block.BlockId, null));
+                    continue;
+                }
+
                 // 补丁模式：未出现的块 = 未变（「只输出更改的部分」），不构成缺失。
                 if (patchMode) continue;
                 // 缺块：仅当声明允许该块类型 remove 时豁免；否则保持原判据。
@@ -122,7 +130,7 @@ internal static partial class FeatureParserLines
 
             foreach (var facet in block.Facets)
             {
-                if (!FeatureProjection.IsSourceFacet(facet)) continue;
+                if (!FeatureProjection.IsSourceFacet(facet, baseline.SourcePolicy)) continue;
 
                 var content = actual.ContentOf(facet.FacetId);
                 if (content is null)

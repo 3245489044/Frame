@@ -66,6 +66,9 @@ public static partial class UsharpEditSurfaceEmitter
             ["slot"] = UsharpRecordJson.Str(record.Body, "slot", string.Empty),
             ["cardinality"] = UsharpRecordJson.Str(record.Body, "cardinality", string.Empty),
             ["reason"] = UsharpRecordJson.Str(record.Body, "reason", string.Empty),
+            ["edge"] = UsharpRecordJson.Str(record.Body, "edge", string.Empty),
+            ["direction"] = UsharpRecordJson.Str(record.Body, "direction", string.Empty),
+            ["targetKinds"] = UsharpRecordJson.Str(record.Body, "targetKinds", string.Empty),
             ["order"] = order,
         };
         return (doc, order, block + "/" + facet);
@@ -152,6 +155,35 @@ public static partial class UsharpEditSurfaceEmitter
             ["order"] = order,
         };
         return (doc, order, block);
+    }
+
+    private static (JsonObject Doc, int Order, string Key)? ReadRelation(
+        UsharpRecordDecl record,
+        List<UsharpDiagnostic> diagnostics)
+    {
+        if (!TryRecord(record, RelationTable, diagnostics)) return null;
+
+        var sourceId = UsharpRecordJson.Str(record.Body, "sourceId", string.Empty);
+        if (string.IsNullOrWhiteSpace(sourceId))
+        {
+            diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                $"[Record] {record.RecordId}: 缺 sourceId 值", record.SourceFile, record.LineNumber));
+            return null;
+        }
+
+        if (!TryInt(record, "order", out var order, diagnostics)) return null;
+
+        var doc = new JsonObject
+        {
+            ["sourceId"] = sourceId,
+            ["edge"] = UsharpRecordJson.Str(record.Body, "edge", string.Empty),
+            ["direction"] = UsharpRecordJson.Str(record.Body, "direction", string.Empty),
+            ["cardinality"] = UsharpRecordJson.Str(record.Body, "cardinality", string.Empty),
+            ["candidateScope"] = UsharpRecordJson.Str(record.Body, "candidateScope", string.Empty),
+            ["applyEffect"] = UsharpRecordJson.Str(record.Body, "applyEffect", string.Empty),
+            ["order"] = order,
+        };
+        return (doc, order, sourceId);
     }
 
     private static bool TryRecord(UsharpRecordDecl record, string table, List<UsharpDiagnostic> diagnostics)

@@ -47,6 +47,25 @@ public sealed record UsharpNodeSpec(
     /// </summary>
     public IReadOnlyDictionary<string, string> InputSources { get; init; }
         = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>必填端口（<c>required=</c>）：绑定前须实际注入（机读步骤契约；缺省空 = 无约束）。</summary>
+    public IReadOnlyList<string> RequiredPorts { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// 上下文槽位原文（<c>context=port:scope:command:role:format[:key]</c>，逗号分隔）。
+    /// <para>框架只承载声明文本；Agent 内核在绑定阶段解析并按声明供给/编码。</para>
+    /// </summary>
+    public IReadOnlyList<string> ContextSlots { get; init; } = Array.Empty<string>();
+
+    /// <summary>结果适配器名（<c>result_adapter=</c>）：函数返回值归一；缺省 null = 不归一。</summary>
+    public string? ResultAdapter { get; init; }
+
+    /// <summary>决策适配器名（<c>decision_adapter=</c>）：域决策词映射；缺省 null = 不映射。</summary>
+    public string? DecisionAdapter { get; init; }
+
+    /// <summary>错误映射（<c>error_map=</c>）：函数错误键 → 框架错误码；缺省空。</summary>
+    public IReadOnlyDictionary<string, string> ErrorMap { get; init; }
+        = new Dictionary<string, string>(StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -108,6 +127,11 @@ public static class UsharpNodePortReader
                 Idempotent = string.IsNullOrWhiteSpace(idempotent) ? null : idempotent.Trim(),
                 Tier = string.IsNullOrWhiteSpace(tier) ? null : tier.Trim(),
                 InputSources = ParseInputSources(decl.Field(UsharpLanguage.FieldInBindings)),
+                RequiredPorts = ParsePortNames(decl.Field(UsharpLanguage.FieldRequiredPorts)),
+                ContextSlots = ParsePortNames(decl.Field(UsharpLanguage.FieldContext)),
+                ResultAdapter = NullIfBlank(decl.Field(UsharpLanguage.FieldResultAdapter)),
+                DecisionAdapter = NullIfBlank(decl.Field(UsharpLanguage.FieldDecisionAdapter)),
+                ErrorMap = ParseErrorMap(decl.Field(UsharpLanguage.FieldErrorMap)),
             };
             map.TryAdd(decl.Name, spec);
         }
@@ -130,6 +154,28 @@ public static class UsharpNodePortReader
             map[key] = source;
         }
 
+        return map;
+    }
+
+    /// <summary>空/空白 ⇒ null（未声明与声明空串同义）。</summary>
+    private static string? NullIfBlank(string? field)
+        => string.IsNullOrWhiteSpace(field) ? null : field.Trim();
+
+    /// <summary>解析错误映射（<c>错误键=框架码</c>，逗号分隔；形状不合法项跳过，由闸A判红）。</summary>
+    private static IReadOnlyDictionary<string, string> ParseErrorMap(string? field)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(field)) return map;
+
+        foreach (var pair in field.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var eq = pair.IndexOf('=');
+            if (eq <= 0 || eq >= pair.Length - 1) continue;
+            var key = pair[..eq].Trim();
+            var code = pair[(eq + 1)..].Trim();
+            if (key.Length == 0 || code.Length == 0) continue;
+            map[key] = code;
+        }
         return map;
     }
 

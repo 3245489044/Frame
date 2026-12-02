@@ -46,7 +46,7 @@ public sealed class AxiomContext : ILoopState
         _flag = flag ?? new ControlFlag();
     }
 
-    /// <summary>当前轮次号（从 1 起）。</summary>
+    /// <summary>当前轮次号（**租约 0 基执行游标**；对外 1 基轮号一律经 <c>RoundIdentity.Of</c> 派生）。</summary>
     public int Round { get; set; }
 
     /// <summary>用户输入（主循环入口参数）。</summary>

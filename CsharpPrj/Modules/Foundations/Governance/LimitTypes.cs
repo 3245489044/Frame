@@ -9,6 +9,9 @@ public static class ResourceKeys
     public const string LlmCalls = "llm.calls";
     public const string LlmInputTokens = "llm.tokens.input";
     public const string LlmOutputTokens = "llm.tokens.output";
+
+    /// <summary>令牌预算总量（输入+输出合并口径；预算维度 = <c>Tokens</c> 的唯一计量资源）。</summary>
+    public const string LlmTokens = "llm.tokens";
     public const string ToolCalls = "tool.calls";
     public const string WallMs = "time.wall_ms";
     public const string CpuMs = "cpu.ms";

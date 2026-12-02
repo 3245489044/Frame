@@ -26,6 +26,12 @@ public enum SelectionCardinality
     Multiple = 1,
 }
 
+/// <summary>
+/// 引用值（一等值）：可点锚点载体。<see cref="Kind"/> 是不透明标签（域词只在事实源/渲染宿主），
+/// <see cref="Key"/> 是目标实体键，<see cref="Label"/> 是显示文本（空 ⇒ 用 Key）。
+/// </summary>
+public sealed record FeatureRelationRef(string Kind, string Key, string Label);
+
 /// <summary>文本 facet 规格。</summary>
 /// <param name="Text">正文（原文逐行；LF 归一由 Compose 承担）。</param>
 /// <param name="Editable">是否可写；false ⇒ 父级 facet 必须给 <c>ReadonlyReason</c>。</param>
@@ -52,6 +58,12 @@ public sealed record FeatureFacet(
     FeatureSelectionFacet? Selection,
     string? ReadonlyReason)
 {
+    /// <summary>
+    /// 引用锚点（只由事实源填充；内核不解释 <see cref="FeatureRelationRef.Kind"/> 语义）。
+    /// <para>渲染侧编码为 <c>data-ref-*</c>；空 = 无锚点。</para>
+    /// </summary>
+    public IReadOnlyList<FeatureRelationRef>? Refs { get; init; }
+
     /// <summary>形态合法：三态恰居其一（<c>FacetAmbiguous</c> 的唯一判据）。</summary>
     public bool IsWellFormed(out string? reason)
     {

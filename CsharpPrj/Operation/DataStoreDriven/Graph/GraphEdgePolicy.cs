@@ -1,3 +1,4 @@
+using Modules.Canon;
 using Operation.DataStoreDriven.ReferenceSchema;
 
 namespace Operation.DataStoreDriven.Graph;
@@ -125,6 +126,12 @@ public interface IGraphEdgePolicy
 /// </summary>
 public sealed class DeclaredGraphEdgePolicy : IGraphEdgePolicy
 {
+    /// <summary>当前边声明版本（单源）。</summary>
+    public const int CurrentEdgeSchemaVersion = 1;
+
+    /// <summary>最低可读边声明版本。</summary>
+    public const int MinSupportedEdgeSchemaVersion = 1;
+
     private readonly IReferenceTypeRegistry? _registry;
     private readonly IGraphPolicyDecider? _decider;
 
@@ -190,6 +197,15 @@ public sealed class DeclaredGraphEdgePolicy : IGraphEdgePolicy
     /// <inheritdoc />
     public GraphWriteVerdict Admit(GraphWriteIntent intent)
     {
+        // 边声明版本门：已声明但版本不受支持 ⇒ 拒绝（未知版本不得按当前版解释）；
+        // 未声明 = 纯词汇表条目，沿用既有缺省（零回归）。
+        var declaredEdge = GraphEdgeNames.FindEdge(_registry, intent.RefType);
+        if (declaredEdge is not null
+            && !VersionedRead.Decide(declaredEdge.Version, CurrentEdgeSchemaVersion, MinSupportedEdgeSchemaVersion).IsReadable)
+        {
+            return GraphWriteVerdict.Deny;
+        }
+
         // 规则表装载后为唯一裁决面（声明驱动）；未装载 ⇒ 内置四态（零回归）。
         if (_decider is not null) return _decider.Decide(intent);
 

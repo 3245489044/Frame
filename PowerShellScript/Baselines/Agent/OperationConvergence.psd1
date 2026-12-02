@@ -40,10 +40,10 @@
         ApplyCalls                   = @{ Value = 0; Target = 1; Origin = 'Derived'; DueWhen = 'G3：Entry 不再直调；recipe 末段调用（上限 1）' }
 
         # ── 通用上下文转换框架（C1–C4）──
-        # 每个 FormatId 恰一个 codec（workflow + cline；claude = 预留注册位，实现落地时同步上调）
-        ContextCodecImpls            = @{ Value = 2; Target = 2; Origin = 'Derived'; DueWhen = '新增格式 codec 时同步上调（一个 FormatId 一个实现）' }
+        # 每个 FormatId 恰一个 codec（program + workflow + chat + template + cline）
+        ContextCodecImpls            = @{ Value = 5; Target = 5; Origin = 'Derived'; DueWhen = 'P4 上下文供给：新增 chat/template 格式后实测 5（一个 FormatId 一个实现）' }
         ContextCodecRegistries       = @{ Value = 1; Target = 1; Origin = 'Derived'; DueWhen = '注册表唯一构造点（组合根）' }
-        ContextCodecRegistrations    = @{ Value = 2; Target = 2; Origin = 'Derived'; DueWhen = '每个已实现 codec 恰一次注册' }
+        ContextCodecRegistrations    = @{ Value = 5; Target = 5; Origin = 'Derived'; DueWhen = 'P4 上下文供给：5 个已实现 codec 各注册一次' }
         ContextConversionPipelines   = @{ Value = 1; Target = 1; Origin = 'Derived'; DueWhen = '流水线唯一构造点' }
         ResultProjectionImpls        = @{ Value = 1; Target = 1; Origin = 'Derived'; DueWhen = 'IOperationResultProjection 唯一实现' }
         EmptyResultVisible           = @{ Value = 1; Target = 1; Origin = 'Derived'; DueWhen = '空结果原因码生产点（result-projection-empty）' }

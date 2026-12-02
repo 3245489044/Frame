@@ -18,6 +18,7 @@ public static class EditSurfaceRenderer
     /// <summary>渲染单一编辑面（视图模型 = 唯一输入）。</summary>
     public static string Render(EditSurfaceViewModel model, string cssClass = "edit-surface")
     {
+        var refCommand = model.RefCommand;
         var sb = new StringBuilder();
         sb.Append("<div class=\"").Append(UiMarkup.FromText(cssClass).Html).Append("\" data-edit-surface=\"1\" data-digest=\"")
             .Append(UiMarkup.FromText(model.Digest).Html).Append("\">");
@@ -27,11 +28,11 @@ public static class EditSurfaceRenderer
             // 整篇模式：文本 facet 全部进正文（块头/句柄 = 语法）；选择/派生仍在框外（textarea 表达不了候选集）。
             AppendHint(sb, model);
             sb.Append(EditSurfaceTextarea.Render(model.WholeText, model.Digest));
-            AppendNonTextFacets(sb, model.Blocks);
+            AppendNonTextFacets(sb, model.Blocks, refCommand);
         }
         else
         {
-            foreach (var block in model.Blocks) AppendBlock(sb, block);
+            foreach (var block in model.Blocks) AppendBlock(sb, block, refCommand);
         }
 
         sb.Append("</div>");
@@ -79,7 +80,8 @@ public static class EditSurfaceRenderer
     }
 
     /// <summary>整篇模式下仍需渲染的非文本 facet（选择候选 + 只读派生），按块分组；无则零产出。</summary>
-    private static void AppendNonTextFacets(StringBuilder sb, IReadOnlyList<EditSurfaceBlockView> blocks)
+    private static void AppendNonTextFacets(
+        StringBuilder sb, IReadOnlyList<EditSurfaceBlockView> blocks, string? refCommand)
     {
         foreach (var block in blocks)
         {
@@ -99,14 +101,15 @@ public static class EditSurfaceRenderer
                     started = true;
                 }
 
-                AppendNonTextFacet(sb, block.BlockKey, facet);
+                AppendNonTextFacet(sb, block.BlockKey, facet, refCommand);
+                AppendRefs(sb, facet, refCommand);
             }
 
             if (started) sb.Append("</section>");
         }
     }
 
-    private static void AppendBlock(StringBuilder sb, EditSurfaceBlockView block)
+    private static void AppendBlock(StringBuilder sb, EditSurfaceBlockView block, string? refCommand)
     {
         sb.Append("<section class=\"edit-block\" data-block=\"").Append(UiMarkup.FromText(block.BlockKey).Html).Append("\">");
         sb.Append("<header class=\"edit-block-header\">").Append(UiMarkup.FromText(block.Label).Html);
@@ -119,13 +122,15 @@ public static class EditSurfaceRenderer
         foreach (var facet in block.Facets)
         {
             if (facet.Kind == EditFacetViewKind.Text) sb.Append(TextFacetControl.Render(block.BlockKey, facet));
-            else AppendNonTextFacet(sb, block.BlockKey, facet);
+            else AppendNonTextFacet(sb, block.BlockKey, facet, refCommand);
+            AppendRefs(sb, facet, refCommand);
         }
 
         sb.Append("</section>");
     }
 
-    private static void AppendNonTextFacet(StringBuilder sb, string blockKey, EditFacetView facet)
+    private static void AppendNonTextFacet(
+        StringBuilder sb, string blockKey, EditFacetView facet, string? refCommand)
     {
         switch (facet.Kind)
         {
@@ -147,6 +152,32 @@ public static class EditSurfaceRenderer
                     .Append("\">").Append(UiMarkup.FromText(facet.Value).Html).Append("</div>");
                 break;
         }
+    }
+
+    /// <summary>引用锚点渲染：kind/key/label 全经编码；命令 id 由宿主注入（未注入 ⇒ 只出数据属性，零点击行为）。</summary>
+    private static void AppendRefs(StringBuilder sb, EditFacetView facet, string? refCommand)
+    {
+        if (facet.Refs is not { Count: > 0 } refs) return;
+
+        sb.Append("<span class=\"facet-refs\" data-refs=\"").Append(refs.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\">");
+        foreach (var item in refs)
+        {
+            sb.Append("<a class=\"ref-chip\" data-ref-kind=\"").Append(UiMarkup.FromText(item.Kind).Html)
+                .Append("\" data-ref-key=\"").Append(UiMarkup.FromText(item.Key).Html).Append('"');
+            if (!string.IsNullOrWhiteSpace(refCommand))
+            {
+                var payload = "{\"kind\":\"" + item.Kind.Replace("\"", "\\\"", StringComparison.Ordinal)
+                    + "\",\"key\":\"" + item.Key.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"}";
+                sb.Append(" data-cmd=\"").Append(UiMarkup.FromText(refCommand).Html).Append('"')
+                    .Append(" data-payload=\"").Append(UiMarkup.FromText(payload).Html).Append('"');
+            }
+
+            sb.Append('>')
+                .Append(UiMarkup.FromText(string.IsNullOrWhiteSpace(item.Label) ? item.Key : item.Label).Html)
+                .Append("</a>");
+        }
+
+        sb.Append("</span>");
     }
 
     /// <summary>视图面：只读格（一格一组），不含任何编辑控件。</summary>

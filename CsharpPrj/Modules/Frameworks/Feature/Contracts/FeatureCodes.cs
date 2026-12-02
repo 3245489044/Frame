@@ -39,6 +39,9 @@ public static class FeatureCodes
     /// <summary>只读 facet 被改写。</summary>
     public const string FacetReadonlyEdited = "feature-facet-readonly-edited";
 
+    /// <summary>源面可见但无可写 facet 的块被删除（只读块可见但不可删）。</summary>
+    public const string BlockReadonlyRemoveRejected = "feature-block-readonly-remove-rejected";
+
     /// <summary>facet 形态非法（Text/Selection 二义，或 Derived 无原因）。</summary>
     public const string FacetAmbiguous = "feature-facet-ambiguous";
 

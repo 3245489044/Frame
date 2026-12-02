@@ -48,6 +48,10 @@ public static class FeatureDiffer
                         break;
                     }
 
+                    case FeatureFacetKind.Text:
+                        // 只读 Text 可进源码面（策略开启）但永不产 op：修改由解析期 FacetReadonlyEdited 拒绝。
+                        break;
+
                     case FeatureFacetKind.Selection:
                     {
                         // 选择与源码面解耦：块整块不进源码（prompt）时仍须比较写回。
@@ -134,8 +138,8 @@ public static class FeatureDiffer
 
             foreach (var block in baseline.Blocks)
             {
-                // 删除判定只对源块：非源块从未出现在源码面，缺席不是「被删」。
-                if (!FeatureProjection.IsSourceBlock(block)) continue;
+                // 删除判定只对可写源块：只读块可见但删除被解析期显式拒绝（BlockReadonlyRemoveRejected）。
+                if (!FeatureProjection.IsWritableBlock(block)) continue;
                 if (parsed.Find(block.BlockId) is not null) continue;
                 if (!policy.Allows(block.Kind, "remove")) continue;
 

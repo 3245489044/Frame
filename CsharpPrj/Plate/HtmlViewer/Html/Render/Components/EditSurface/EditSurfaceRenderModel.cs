@@ -17,6 +17,9 @@ public enum EditFacetViewKind
     Derived = 2,
 }
 
+/// <summary>引用锚点视图（<c>data-ref-*</c> 的唯一载体；宿主决定命令 id）。</summary>
+public sealed record EditRefView(string Kind, string Key, string Label);
+
 /// <summary>facet 视图行（只读投影）。</summary>
 public sealed record EditFacetView(
     string FacetId,
@@ -28,7 +31,8 @@ public sealed record EditFacetView(
     IReadOnlyList<string>? SelectedKeys = null,
     IReadOnlyList<TextSelectionOptionView>? Options = null,
     bool Single = true,
-    string? EmptyReason = null);
+    string? EmptyReason = null,
+    IReadOnlyList<EditRefView>? Refs = null);
 
 /// <summary>块视图（一格一组或一块一组）。</summary>
 public sealed record EditSurfaceBlockView(
@@ -50,6 +54,9 @@ public sealed record EditSurfaceViewModel(string Digest, IReadOnlyList<EditSurfa
 {
     /// <summary>整篇 canonical 文本（初值 = 草稿优先，否则合成文本）。</summary>
     public string? WholeText { get; init; }
+
+    /// <summary>引用跳转命令 id（宿主注入；空 ⇒ 锚点只出数据属性，零点击行为）。</summary>
+    public string? RefCommand { get; init; }
 
     /// <summary>整篇模式顶部语法提示（文案由宿主 loc 注入；空 ⇒ 不渲染）。</summary>
     public string? Hint { get; init; }

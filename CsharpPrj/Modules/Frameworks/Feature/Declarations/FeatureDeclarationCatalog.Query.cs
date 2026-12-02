@@ -157,6 +157,22 @@ public sealed partial class FeatureDeclarationCatalog
         return false;
     }
 
+    /// <summary>按 sourceId 查关系声明（缺失 ⇒ false）。</summary>
+    public bool TryGetRelation(string sourceId, out FeatureRelationDeclaration declaration)
+    {
+        if (string.IsNullOrWhiteSpace(sourceId))
+        {
+            declaration = null!;
+            return false;
+        }
+
+        return _bySourceId.TryGetValue(sourceId, out declaration!);
+    }
+
+    /// <summary>关系来源（未声明 ⇒ null）。</summary>
+    public FeatureRelationDeclaration? RelationOf(string sourceId)
+        => TryGetRelation(sourceId, out var declaration) ? declaration : null;
+
     private static string Str(JsonElement element, string property)
         => element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? string.Empty

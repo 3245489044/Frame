@@ -63,4 +63,11 @@ public interface ITaskHistoryCommandPort
 
     /// <summary>解除 task 与指定历史的归拢边（先证归属，未归拢不报成功）。</summary>
     Task<TaskHistoryResult> DetachAsync(string taskKey, string historyId, CancellationToken ct = default);
+
+    /// <summary>
+    /// 换父（唯一带补偿的移动）：`from` 为空 = 未归属直接挂载；`from` 与现父不符 ⇒ 拒绝并回显现父；
+    /// 执行 `Detach(from)` → `Attach(to)`，`Attach` 失败尝试回挂 `from`（回执 Partial，禁「失败但已丢归属」）。
+    /// </summary>
+    Task<TaskHistoryResult> MoveAsync(
+        string taskKey, string? fromHistoryId, string toHistoryId, CancellationToken ct = default);
 }

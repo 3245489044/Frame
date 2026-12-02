@@ -221,7 +221,7 @@
             GeneratorArgs      = @{ OutFile = '{TEMP}'; Target = 'feature' }
             Kind               = 'Json'
             IgnoreJsonFields   = @()
-            SentinelPattern    = 'feature-v2'
+            SentinelPattern    = 'feature-v3'
             FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1 -Target feature -Apply'
             Origin             = 'Derived'
             DueWhen            = ''

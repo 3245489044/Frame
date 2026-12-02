@@ -19,6 +19,7 @@ public static class FeatureComposer
 
         var ordered = Order(facts.Blocks);
         Validate(ordered);
+        var policy = facts.SourcePolicy ?? FeatureSourcePolicy.Default;
 
         var text = new StringBuilder(1024);
         text.Append(FeatureFormat.DocumentHeader)
@@ -39,8 +40,8 @@ public static class FeatureComposer
                     FeatureFormat.NormalizeKeys(facet.Selection?.SelectedKeys);
             }
 
-            // 写面只收可写：无任一可写 Text facet 的块整块不进源码（含块头），但仍留在 Blocks 供读面。
-            if (!FeatureProjection.IsSourceBlock(block)) continue;
+            // 写面只收源 facet（默认可写；策略允许时含只读 Text）：无源 facet 的块整块不进源码（含块头），仍留在 Blocks 供读面。
+            if (!FeatureProjection.IsSourceBlock(block, policy)) continue;
 
             text.Append(FeatureFormat.BlockHeader).Append(' ')
                 .Append(block.BlockId).Append(' ')
@@ -51,7 +52,7 @@ public static class FeatureComposer
 
             foreach (var facet in block.Facets)
             {
-                if (!FeatureProjection.IsSourceFacet(facet)) continue;
+                if (!FeatureProjection.IsSourceFacet(facet, policy)) continue;
 
                 text.Append(FeatureFormat.FacetHeader).Append(' ')
                     .Append(facet.FacetId).Append(FeatureFormat.NewLine);
@@ -71,7 +72,10 @@ public static class FeatureComposer
             ordered,
             selections,
             FeatureFormat.DigestOf(composed, selections),
-            facts.Revision);
+            facts.Revision)
+        {
+            SourcePolicy = policy,
+        };
     }
 
     /// <summary>稳定序（Order 升序 → BlockId 序数）：排序单点，解析器/投影器共用同一序。</summary>

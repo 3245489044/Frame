@@ -26,7 +26,7 @@ public sealed record UsharpEditSurfaceResult(
 public static partial class UsharpEditSurfaceEmitter
 {
     /// <summary>产物 schema 哨兵（唯一权威）。</summary>
-    public const string Schema = "feature-v2";
+    public const string Schema = "feature-v3";
 
     /// <summary>块记录前缀。</summary>
     public const string BlockRecordPrefix = "esblock_";
@@ -42,6 +42,12 @@ public static partial class UsharpEditSurfaceEmitter
 
     /// <summary>合并规则记录前缀。</summary>
     public const string MergeRuleRecordPrefix = "esmerge_";
+
+    /// <summary>关系记录前缀。</summary>
+    public const string RelationRecordPrefix = "esrel_";
+
+    /// <summary>关系表名。</summary>
+    public const string RelationTable = "EditSurfaceRelation";
 
     /// <summary>块表名。</summary>
     public const string BlockTable = "EditSurfaceBlock";
@@ -92,6 +98,7 @@ public static partial class UsharpEditSurfaceEmitter
         var options = new List<(JsonObject Doc, int Order, string Key)>();
         var structureRules = new List<(JsonObject Doc, int Order, string Key)>();
         var mergeRules = new List<(JsonObject Doc, int Order, string Key)>();
+        var relations = new List<(JsonObject Doc, int Order, string Key)>();
 
         foreach (var record in compilation.Records)
         {
@@ -120,6 +127,13 @@ public static partial class UsharpEditSurfaceEmitter
             {
                 var entry = ReadMergeRule(record, diagnostics);
                 if (entry is not null) mergeRules.Add(entry.Value);
+                continue;
+            }
+
+            if (record.RecordId.StartsWith(RelationRecordPrefix, StringComparison.Ordinal))
+            {
+                var entry = ReadRelation(record, diagnostics);
+                if (entry is not null) relations.Add(entry.Value);
                 continue;
             }
 
@@ -158,6 +172,10 @@ public static partial class UsharpEditSurfaceEmitter
         foreach (var item in mergeRules.OrderBy(o => o.Order).ThenBy(o => o.Key, StringComparer.Ordinal))
             mergeRulesArray.Add(item.Doc);
 
+        var relationsArray = new JsonArray();
+        foreach (var item in relations.OrderBy(o => o.Order).ThenBy(o => o.Key, StringComparer.Ordinal))
+            relationsArray.Add(item.Doc);
+
         var body = new JsonObject
         {
             ["schema"] = Schema,
@@ -166,6 +184,7 @@ public static partial class UsharpEditSurfaceEmitter
             ["options"] = optionsArray,
             ["structureRules"] = structureRulesArray,
             ["mergeRules"] = mergeRulesArray,
+            ["relations"] = relationsArray,
         };
 
         var compactJson = body.ToJsonString(CompactOptions);

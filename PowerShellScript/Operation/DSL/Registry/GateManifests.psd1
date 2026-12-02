@@ -125,6 +125,14 @@
       Note   = 'B2 配置根单源：静态根直读=1（ConfigRootProvider 默认提供者）/ 配置路径经 ConfigSourceResolver / 凭据常量与候选链单源 / Foundation 不引 Session+Skill / 负对照必红'
   }
 
+  FoundationLayering = @{
+      Domain = 'Agent'
+      Args   = @{ Check = $true; ShowDetail = $true }
+      Tier   = 'fast'
+      Expect = 0
+      Note   = 'B0 分层基线：秩声明完备 / 秩上升边只降不升 / 跨工程同名类型只降不升 / 零外部消费接口只降不升 / 负对照必红'
+  }
+
   FlowViewWiring = @{
       Domain = 'Agent'
       Args   = @{ Check = $true }

@@ -256,9 +256,46 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <summary>本拍帧内卡片数。**null = 本拍未完成合成**（0 是合法空集，不得与「未合成」同形）。</summary>
     public int? LastCards { get; private set; }
 
-    /// <summary>已确认过的「四输入 + 档位」组合（进程内）：同形只报一次，避免健康帧刷屏。</summary>
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> HostFactsReadySignatures =
+    /// <summary>
+    /// 宿主事实的**唯一发射闸**：签名（全部结论字段）变化必发；签名不变时按窗口限频。
+    /// <para>为什么不是「每拍一条」：宿主事实是诊断期的**状态**，不是事件——同形重复不携带信息，
+    /// 而 10Hz 逐拍记录会把同一段降级刷成数百行（2026-12-03 实测 60s ≈ 600 条 / ≈420KB）。</para>
+    /// </summary>
+    private const int HostFactsMinIntervalMs = 10_000;
+
+    /// <summary>发射状态（按槽分桶：多槽/多窗口交替时不得互相踢成「签名变化」而每拍都发）。</summary>
+    private sealed class HostFactsEmission
+    {
+        internal string Signature = string.Empty;
+        internal long AtMs;
+    }
+
+    /// <summary>受控桶上限（有界：超限整表清空，仅重置限频起点，不丢事实）。</summary>
+    private const int HostFactsEmissionCapacity = 256;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, HostFactsEmission> HostFactsEmissions =
         new(StringComparer.Ordinal);
+
+    private static bool ShouldEmitHostFacts(string slotKey, string signature)
+    {
+        if (HostFactsEmissions.Count >= HostFactsEmissionCapacity) HostFactsEmissions.Clear();
+
+        var entry = HostFactsEmissions.GetOrAdd(slotKey, static _ => new HostFactsEmission());
+        var now = Environment.TickCount64;
+        lock (entry)
+        {
+            if (!string.Equals(signature, entry.Signature, StringComparison.Ordinal))
+            {
+                entry.Signature = signature;
+                entry.AtMs = now;
+                return true;
+            }
+
+            if (now - entry.AtMs < HostFactsMinIntervalMs) return false;
+            entry.AtMs = now;
+            return true;
+        }
+    }
 
     /// <summary>
     /// 每槽每帧输出一条宿主事实结论（诊断期可观测面）。
@@ -279,20 +316,16 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         var carrierText = string.IsNullOrEmpty(carrier) ? "-" : carrier;
         var tier = spec.Tier.ToString();
 
-        // 结论级（Info，一次/进程）：直接给出四项输入与档位，无需从其它行反推「到底有没有值」。
-        var signature = string.Join("|", carrierText, declared, look, composition, admission, tier);
-        if (HostFactsReadySignatures.TryAdd(signature, 0))
-        {
-            Share.SurfacePaint.Compat.SurfaceCompatLog.Log("surface.frame.host_facts.ready", new
-            {
-                carrier = carrierText,
-                declared,
-                look,
-                composition,
-                admission,
-                tier,
-            });
-        }
+        // 发射闸（唯一）：签名含**全部结论字段**（不只是六个输入），因此降级/档位/光学项任何变化都必发；
+        // 签名不变时按窗口限频（10s），把稳态 10Hz 的逐拍详情压到 0.1Hz。
+        // 旧实现把「输入六元组」单独打一条 .ready（一次/进程）+ 详情行无闸直发：同一事实两套消息，
+        // 且详情行是 Warning 级 —— 稳态降级事实会把真正的告警淹掉。
+        var signature = string.Join("|",
+            carrierText, declared, look, composition, admission, tier,
+            facts.Glass.Reason, spec.BlurSigma, spec.RefractStrength, spec.Dispersion,
+            spec.EffectActive(SurfaceGlassFeature.Blur), spec.EffectActive(SurfaceGlassFeature.Refract),
+            string.Join(",", facts.Degradations));
+        if (!ShouldEmitHostFacts(SlotKey, signature)) return;
 
         var layers = "composition=" + host.LayerOf(SurfaceHostFactField.Composition)
             + ";backdrop=" + host.LayerOf(SurfaceHostFactField.Backdrop)

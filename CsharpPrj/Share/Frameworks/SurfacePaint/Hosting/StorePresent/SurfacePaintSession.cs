@@ -213,7 +213,7 @@ public sealed class SurfacePaintSession : IDisposable
         if (card is not null)
         {
             // 帧存储淘汰旧代可能已释放面位图；已释放的 Face 不能参与尺寸/贴图判定。
-            if (card.Face is not null && !IsUsableBitmap(card.Face)) card = card with { Face = null };
+            if (card.Face is not null && !SurfaceFaceVisibility.IsUsable(card.Face)) card = card with { Face = null };
 
             if (card.Inherited)
             {
@@ -305,24 +305,6 @@ public sealed class SurfacePaintSession : IDisposable
         return new SurfaceFrameResult(_frame, _lastReport, false);
     }
 
-    /// <summary>位图是否仍可用（已释放的 GDI+ 位图访问 Width 会抛 ArgumentException）。</summary>
-    private static bool IsUsableBitmap(Bitmap bitmap)
-    {
-        try
-        {
-            _ = bitmap.Width;
-            return true;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        catch (ObjectDisposedException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>模拟面落笔证据。</summary>
     /// <param name="Tint">是否落了声明填充（叠色）。</param>
     /// <param name="Stroke">是否落了声明主描边。</param>
@@ -393,7 +375,7 @@ public sealed class SurfacePaintSession : IDisposable
 
         // 页场来源：快照页场优先；缺席时向环境场景取同一切片（legacy 仍是像素生产者）。
         Bitmap? pageField = snapshot?.PageField;
-        if (pageField is not null && !IsUsableBitmap(pageField)) pageField = null;
+        if (pageField is not null && !SurfaceFaceVisibility.IsUsable(pageField)) pageField = null;
         var ambientFallback = pageField is null && SurfaceAmbientScene.Enabled && viewport.IsValid;
         var sourceSlice = Rectangle.Empty;
         var destSlice = Rectangle.Empty;

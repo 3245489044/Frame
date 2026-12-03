@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using Card.Contract.Plan;
 using MathematicalAlgorithms.Surface;
 using Share.Conversation.Rendering.Surface;
@@ -194,27 +195,123 @@ public static class SurfaceFaceVisibility
     /// <param name="viewport">视口（提供 DIP→px 比例）。</param>
     public static bool IsPresentable(SurfaceCardFace card, Bitmap? pageField, SurfaceViewport viewport)
     {
-        // 帧存储会淘汰旧代号位图；UI 线程若仍持有上一代快照，Width/GetPixel 会抛
-        // ArgumentException（"Parameter is not valid"）。此时按"不可呈现"降级自绘，
-        // 绝不能让异常穿透 WmPaint。
+        // 面位图的**抽样**已收敛到 SampleOf：每张 Bitmap 只读取一次 GDI+，结果以不可变数组缓存，
+        // UI 线程之后只读数组。这样既消除了「10Hz × 每拍 64 次跨线程读」的竞态窗口，
+        // 也保证 GDI+ 的并发异常不会第二次出现。
+        // 剩余两类失败（帧存储淘汰旧代 / 面被外部释放 / 参数无效）统一在下面一条出口降级为
+        // 「不可呈现」，由调用方走模拟面自绘（AX.NoSilentOutlet 的显式降级档），绝不穿透 WmPaint。
+        // InvalidOperationException 必须列入：GDI+ 在被另一线程使用时抛的正是
+        // "Object is currently in use elsewhere"（Image.get_Width / Bitmap.GetPixel），
+        // 漏掉它会让 UI 线程收到未处理异常（2026-12-03 实测 Executor_UIThreadException）。
         try
         {
             return IsPresentableCore(card, pageField, viewport);
         }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        catch (ObjectDisposedException)
+        catch (Exception ex) when (IsGdiFailure(ex))
         {
             return false;
         }
     }
 
+    /// <summary>
+    /// GDI+ 不可用异常集（**唯一分类点**）：本类抽样与帧存储可用性判定共用。
+    /// <para>三者同源：已释放（<see cref="ObjectDisposedException"/>/参数无效）与并发占用
+    /// （<c>Object is currently in use elsewhere</c> ⇒ <see cref="InvalidOperationException"/>）
+    /// 都表示「此刻不能读这张位图」，不是「面是空的」。禁在调用点各写一份 catch 列表 ——
+    /// 2026-12-03 的 UI ThreadException 正是「一处补了、另一处没补」造成的穿透。</para>
+    /// </summary>
+    private static bool IsGdiFailure(Exception ex)
+        => ex is ArgumentException or ObjectDisposedException or InvalidOperationException;
+
+    /// <summary>
+    /// 位图当前是否可读（**唯一探测实现**）：已释放 / 并发占用 / 参数无效 ⇒ false。
+    /// <para>调用方（面可用性判定、页场可用性判定）只读本方法，不得自行
+    /// <c>try { _ = bmp.Width }</c> —— 各自实现的 catch 集必然漂移。</para>
+    /// </summary>
+    internal static bool IsUsable(Bitmap? bitmap)
+    {
+        if (bitmap is null) return false;
+        try
+        {
+            _ = bitmap.Width;
+            return true;
+        }
+        catch (Exception ex) when (IsGdiFailure(ex))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 面像素的不可变抽样（**每 Bitmap 只产一次**）。
+    /// <para>为什么是抽样缓存而不是每次直接读：<c>Bitmap.Width/GetPixel</c> 是跨线程不安全的 GDI+ 调用，
+    /// 合成线程还在使用面位图时，UI 线程的 WmPaint 里读它就会得到
+    /// <c>Object is currently in use elsewhere</c>。把读取压到「面首次被判定时一次」，
+    /// 之后所有帧都只读 <see cref="Grid"/> 数组，跨线程共享的是值而不是 GDI 对象。</para>
+    /// <para>失败（并发/已释放/参数无效）⇒ <see cref="Ok"/> = false；调用方按「不可判定 ⇒ 不可呈现」处理，
+    /// 不得把失败当成「面是空的」以外的任何结论（不猜、不默认通过）。</para>
+    /// </summary>
+    private sealed class FacePixels
+    {
+        internal FacePixels(bool ok, Color[] grid)
+        {
+            Ok = ok;
+            Grid = grid;
+        }
+
+        internal bool Ok { get; }
+
+        internal Color[] Grid { get; }
+    }
+
+    private static readonly ConditionalWeakTable<Bitmap, FacePixels> PixelSamples = new();
+
+    private static FacePixels SampleOf(Bitmap bitmap)
+    {
+        if (PixelSamples.TryGetValue(bitmap, out var cached)) return cached;
+
+        FacePixels sample;
+        try
+        {
+            var width = bitmap.Width;
+            var height = bitmap.Height;
+            if (width < 2 || height < 2)
+            {
+                sample = new FacePixels(false, Array.Empty<Color>());
+            }
+            else
+            {
+                var grid = new Color[Grid * Grid];
+                for (var gy = 0; gy < Grid; gy++)
+                {
+                    var fy = 1 + (gy * (height - 2)) / (Grid - 1);
+                    for (var gx = 0; gx < Grid; gx++)
+                    {
+                        var fx = 1 + (gx * (width - 2)) / (Grid - 1);
+                        grid[gy * Grid + gx] = bitmap.GetPixel(fx, fy);
+                    }
+                }
+
+                sample = new FacePixels(true, grid);
+            }
+        }
+        catch (Exception)
+        {
+            // 并发（Object is currently in use elsewhere）/ 已释放 / 参数无效：面不可判定。
+            sample = new FacePixels(false, Array.Empty<Color>());
+        }
+
+        PixelSamples.AddOrUpdate(bitmap, sample);
+        return sample;
+    }
+
     private static bool IsPresentableCore(SurfaceCardFace card, Bitmap? pageField, SurfaceViewport viewport)
     {
         var face = card.Face;
-        if (face is null || face.Width < 2 || face.Height < 2) return false;
+        if (face is null) return false;
+
+        var pixels = SampleOf(face);
+        if (!pixels.Ok) return false;
 
         var scale = viewport.Scale > 0f ? viewport.Scale : 1f;
         var pageX = (int)Math.Round(card.Bounds.X * scale);
@@ -228,11 +325,9 @@ public static class SurfaceFaceVisibility
 
         for (var gy = 0; gy < Grid; gy++)
         {
-            var fy = 1 + (gy * (face.Height - 2)) / (Grid - 1);
             for (var gx = 0; gx < Grid; gx++)
             {
-                var fx = 1 + (gx * (face.Width - 2)) / (Grid - 1);
-                var faceColor = face.GetPixel(fx, fy);
+                var faceColor = pixels.Grid[(gy * Grid) + gx];
                 if (faceColor.A > AlphaFloor) anyAlpha = true;
 
                 if (!comparable) continue;

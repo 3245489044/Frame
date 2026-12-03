@@ -1480,18 +1480,9 @@
     },
     "surface.frame.host_facts": {
       "template": "[表面] 帧宿主事实 — slot={slot}, carrier={carrier}, view={view}, declared={declared}, look={look}, composition={composition}, admission={admission}, budget={budget}, layers={layers}, tier={tier}, reason={reason}, blur={blur}, refract={refract}, dispersion={dispersion}, blurActive={blurActive}, refractActive={refractActive}, degradations={degradations}",
-      "level": "Warning",
-      "category": "FrontEndDriven.Skin",
-      "role": "fact.detail"
-    },
-    "surface.frame.host_facts.ready": {
-      "template": "[表面] 帧宿主事实就绪 — carrier={carrier}, declared={declared}, look={look}, composition={composition}, admission={admission}, tier={tier}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
-      "role": "fact.terminal",
-      "factKey": [
-        "carrier"
-      ]
+      "role": "fact.detail"
     },
     "surface.capability": {
       "template": "[表面] 能力裁决 — window={window}, generation={generation}, backend={backend}, admission={admission}, identity={identity}, tier={tier}, effects={effects}, limiter={limiter}, ledger={ledger}",
@@ -1509,7 +1500,7 @@
       "role": "fact.detail"
     },
     "surface.face.absence": {
-      "template": "[表面] 逐卡缺面 — window={window}, generation={generation}, card={card}, slot={slot}, stage={stage}, reason={reason}, backend={backend}, material={material}, role={role}, frameLayered={frameLayered}",
+      "template": "[表面] 逐卡缺面 — window={window}, generation={generation}, card={card}, slot={slot}, stage={stage}, reason={reason}, slotDisabled={slotDisabled}, backend={backend}, material={material}, role={role}, frameLayered={frameLayered}",
       "category": "FrontEndDriven.Skin",
       "level": "Warning",
       "role": "fact.detail"

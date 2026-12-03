@@ -26,6 +26,8 @@ namespace Share.SurfacePaint.Hosting;
 /// </para>
 /// <para>
 /// 内容签名保持既有 FNV-1a 口径，仅作为帧缓存身份使用，不参与像素决策。
+/// 注意：本实现的 offset basis 与 <c>MathematicalAlgorithms.Core.ContentSignature</c> 不同，
+/// 不得互换；互换会改变签名、进而改变缓存命中（像素不变但重建节奏变）。
 /// </para>
 /// </summary>
 public static class BackdropContentSampling

@@ -12,8 +12,11 @@ internal enum SurfaceFrameComposeStatus
     /// <summary>产出了成品帧（可能含缺面/降级，但仍是可交付的帧）。</summary>
     Completed = 0,
 
-    /// <summary>非玻璃的帧级失败（装配错误 / 光学提交失败 / 单卡异常）：本拍无成品。</summary>
+    /// <summary>非玻璃的帧级失败（装配错误 / 光学提交失败 / 设备级失败）：本拍无成品。</summary>
     Aborted = 1,
+
+    /// <summary>部分交付：有卡失败（缺面/异常）但仍有可交付成品（M4：micro 失败不升级为 macro 失败）。</summary>
+    Partial = 2,
 }
 
 /// <summary>
@@ -72,6 +75,14 @@ internal sealed class SurfaceFrameComposeAttempt
         IReadOnlyDictionary<string, SurfaceCardFace> faces, Bitmap? pageField,
         List<SurfaceDegradation> degradations)
         => new(SurfaceFrameComposeStatus.Completed, snapshot, string.Empty, glassSlotDisabled,
+            faces, pageField, degradations);
+
+    /// <summary>部分交付帧（有成品；失败卡缺面，原因必须可见）。</summary>
+    public static SurfaceFrameComposeAttempt Partial(
+        string reason, SurfaceFrameSnapshot snapshot, int glassSlotDisabled,
+        IReadOnlyDictionary<string, SurfaceCardFace> faces, Bitmap? pageField,
+        List<SurfaceDegradation> degradations)
+        => new(SurfaceFrameComposeStatus.Partial, snapshot, reason, glassSlotDisabled,
             faces, pageField, degradations);
 
     /// <summary>失败帧（无成品；调用方必须释放自有像素）。</summary>

@@ -69,13 +69,21 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                     Message = errorMsg
                 });
             });
+
+            // 启动 fail-fast（可配置降级）：strict 档下“坏条目”不得逐条跳过活到生产。
+            // 复用既有 WF_LOG_CONTRACT_STRICT（单一开关，避免第二套环境变量）。
+            if (LogContractSelfCheck.StrictEnabled && loader.LastLoad is { HasRejected: true } load)
+            {
+                var first = load.Rejected[0];
+                throw new InvalidOperationException(
+                    $"[LogMessageLoader] 词表存在被拒绝条目，strict 模式拒绝启动: file='{jsonFilePath}', "
+                    + $"accepted={load.Accepted}, rejected={load.Rejected.Count}, "
+                    + $"first='{first.MsgId}:{first.Reason}'");
+            }
         }
 
         // 定义缺失负缓存：同一 (keyPrefix|msgId) 只上报一次；后续 Log 直接短路（不再每次查表重报 30+ 行）。
         private static readonly ConcurrentDictionary<string, byte> _missingDefinitions = new();
-
-        // 角色/级别非法组合负缓存：同一 (keyPrefix|msgId) 只发一条可见 ERROR（登记即拒绝，不静默降级）。
-        private static readonly ConcurrentDictionary<string, byte> _definitionViolations = new();
 
         /// <summary>
         /// 元日志出口档：ledger（默认）= 只登记 + 启动/退出汇总；inline = 保留逐键 WARN（排障对照）。
@@ -177,7 +185,12 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         {
             if (LogLevelPolicy.ValidateDefinition(definition.Role, definition.Level, out var violation)) return false;
 
-            if (_definitionViolations.TryAdd($"{keyPrefix}|{msgId}|{violation}", 0))
+            // 唯一违例账本：role/level 冲突不再自持第二套负缓存（原 _definitionViolations 已删除）。
+            var occurrences = LogContractViolations.Register(
+                LogContractViolationKind.RoleLevelConflict, msgId, keyPrefix,
+                unbound: null, unused: null, callSiteFactory: GetCallerInfo, detail: violation);
+
+            if (occurrences == 1)
             {
                 LogRepository.Write("ERROR", "System", moduleName,
                     $"[{LogContractViolations.Marker}] code=role-level-conflict msgId='{msgId}', keyPrefix='{keyPrefix}', "

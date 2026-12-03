@@ -8,9 +8,9 @@ namespace Share.SurfacePaint.Hosting;
 /// <summary>
 /// 一次背板采集的**结构证据**（页面级，不是逐卡）：与页底色的差分 + 相邻采样对的细节。
 /// <para>只带可在同一张背板位图上复算的计数器，不带任何执行者叙述；分类只由这张表决定。</para>
-/// <para>为什么没有「控件落笔数」：背板的唯一生产者是声明页场，控件层不进入背板（见
-/// <c>SurfaceWindowBackdropSource</c> 类注释）。曾经存在的 <c>Painted/Failed/ContentDiffering</c>
-/// 属于已废除的控件树采集层，从未有生产者，恒为 0 却决定光学总闸，已删除。</para>
+/// <para>背板内容来源 = 页底色 + 声明页场 + 非玻璃控件层（排除玻璃面及其子树）。
+/// 控件落笔数（<c>Painted/Excluded/Failed</c>）只进事实明细，不参与本分类：
+/// 分类只回答「这张背板有没有可折射结构」，不回答「控件树画了几张」。</para>
 /// </summary>
 /// <param name="Differing">相对页底色（不透明页色）有差分的采样点数（&gt;0 = 页场真的落成了像素）。</param>
 /// <param name="Pairs">参与细节判定的相邻采样对总数（横向 + 纵向）。</param>
@@ -35,13 +35,16 @@ public readonly record struct SurfaceContentVerdict(
 /// 同一事实两条路径 ⇒ 新增一种内容态必须同时改两处，且跨层字面量无法被编译器约束。</para>
 /// <para>判据（封闭枚举，逐行可判）：</para>
 /// <list type="bullet">
-/// <item><c>Differing == 0</c> ⇒ <see cref="SurfaceBackdropContent.Flat"/>（有像素但整层等于页底色）；</item>
+/// <item><c>Differing == 0</c> ⇒ <see cref="SurfaceCaptureVerdict.Content"/> + <see cref="SurfaceBackdropContent.Flat"/>
+/// （有像素但整层等于页底色；像素必须保留，供光学层自行决定摘哪些项）；</item>
 /// <item><c>Differing &gt; 0</c> 且细节占比 ≥ <see cref="DetailPercent"/> ⇒
 /// <see cref="SurfaceBackdropContent.Present"/>（可支撑折射/色散）；</item>
 /// <item>其余 ⇒ <see cref="SurfaceBackdropContent.LowFrequency"/>（可卷积但无方向性细节，只给 blur）。</item>
 /// </list>
 /// <para><see cref="SurfaceBackdropContent.Empty"/> 不由本分类器产出：页场不可得是**供给轴**事实
 /// （帧显式不可用 + <c>backdrop.state</c>），R3 已规定内容事实缺失不得拿来降级。</para>
+/// <para>Flat 是「成功但没有结构」，不是失败：判 <see cref="SurfaceCaptureVerdict.Unavailable"/> 会让生产者
+/// 销毁位图，下游 blur/折射同时失去输入（G1/G3 的根因）。</para>
 /// </summary>
 public static class SurfaceBackdropContentClassifier
 {
@@ -66,11 +69,14 @@ public static class SurfaceBackdropContentClassifier
     {
         if (evidence.Differing <= 0)
         {
-            // 有像素层但与页底色零差分：卷积/折射都没有可观测输入。
+            // 有像素层但与页底色零差分：判成功 + 内容态 Flat，位图必须保留。
+            // 是否摘除 blur/折射由光学层按内容态决定，供给层不得替它销毁像素。
             return new SurfaceContentVerdict(
-                SurfaceCaptureVerdict.Unavailable, SurfaceCaptureReason.ContentFlat, SurfaceBackdropContent.Flat);
+                SurfaceCaptureVerdict.Content, SurfaceCaptureReason.None, SurfaceBackdropContent.Flat);
         }
 
+        // Pairs == 0 只说明本拍没有相邻采样对（极小窗口/全同色），不是「低频内容」：
+        // 仍落 LowFrequency 只为词表闭合，诊断日志必须按「无样本」读。
         var detailed = evidence.Pairs > 0
                        && evidence.Detailed * 100 >= evidence.Pairs * DetailPercent;
 

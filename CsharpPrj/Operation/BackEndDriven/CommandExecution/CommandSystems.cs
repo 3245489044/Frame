@@ -502,6 +502,9 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
             // 结果级内容断言（expectedContains，可选用）：对函数返回文本做包含校验（忽略大小写）。
             // 失配/空期望 → SetFailure fail-fast，杜绝「函数返回即 success 但业务未达标仍全绿」。
             var actualOutput = result.Output?.ToString() ?? string.Empty;
+            // M1：事实信封（command-result-v1）参与断言时，expectedContains 只看 Facts 文本，
+            // 不对 HTML/视图投影做子串匹配（禁 HTML 成为断言载体）。
+            actualOutput = UnwrapEnvelopeFactsText(actualOutput) ?? actualOutput;
             if (expectedContains != null)
             {
                 if (ExpectationSpec.TryRejectEmpty(expectedContains, ExpectationSpec.ExecKeys, out var emptyExpectationError))
@@ -579,10 +582,10 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
         var text = grammar?.Trim() ?? string.Empty;
         if (text.Length == 0) { ExpectationSpec.TryRejectEmpty(string.Empty, ExpectationSpec.ExpectJsonKeys, out error); return false; }
 
-        var m = Regex.Match(text, @"^(?<field>[A-Za-z0-9_.]+)\s*(?<op>!=|=|in)\s*(?<rhs>.+)$");
+        var m = Regex.Match(text, @"^(?<field>[A-Za-z0-9_.]+)\s*(?<op>!=|=|in|~=)\s*(?<rhs>.+)$");
         if (!m.Success)
         {
-            error = $"非法 expect-json 文法 '{text}'（仅允许 field=value / field!=value / field in (a,b)）";
+            error = $"非法 expect-json 文法 '{text}'（仅允许 field=value / field!=value / field in (a,b) / field~=substring）";
             return false;
         }
 
@@ -607,6 +610,18 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
             return false;
         }
 
+        if (op == "~=")
+        {
+            var needle = rhs.Trim('"');
+            if (needle.Length == 0) { error = $"非法 ~= 文法 '{rhs}'（子串不得为空）"; return false; }
+            if (actual.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                error = $"字段 '{field}'='{actual}' 不含子串 '{needle}'";
+                return false;
+            }
+            return true;
+        }
+
         if (op == "in")
         {
             if (rhs.Length < 2 || rhs[0] != '(' || rhs[rhs.Length - 1] != ')')
@@ -629,6 +644,39 @@ public class ExecSystem : CommandSystemBase, IAsyncCommandSystem
         if (op == "=" && !equals) { error = $"字段 '{field}'='{actual}' != '{expected}'"; return false; }
         if (op == "!=" && equals) { error = $"字段 '{field}' 不应等于 '{expected}'（实际 '{actual}'）"; return false; }
         return true;
+    }
+
+    /// <summary>
+    /// 若输出是 <c>command-result-v1</c> 信封，取 <c>facts.text</c>（其次 <c>facts.summary</c>）作为文本断言面；
+    /// 非信封 ⇒ null（调用方保留原文本）。这不是第二套解析，只是窄化“可断言面”。
+    /// </summary>
+    private static string? UnwrapEnvelopeFactsText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text[0] != '{') return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (!root.TryGetProperty("schema", out var schema)
+                || schema.ValueKind != JsonValueKind.String
+                || !string.Equals(schema.GetString(), "command-result-v1", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (!root.TryGetProperty("facts", out var facts) || facts.ValueKind != JsonValueKind.Object)
+                return string.Empty;
+            if (facts.TryGetProperty("text", out var textValue) && textValue.ValueKind == JsonValueKind.String)
+                return textValue.GetString() ?? string.Empty;
+            if (facts.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String)
+                return summary.GetString() ?? string.Empty;
+            return string.Empty;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>按点分路径读取 JSON 字段（仅对象层；缺失 ⇒ false）。</summary>

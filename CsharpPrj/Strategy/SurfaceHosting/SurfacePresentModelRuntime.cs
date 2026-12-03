@@ -53,7 +53,7 @@ public sealed class SurfacePresentModelRuntime
     private const long PresentMissNoGeneration = long.MinValue;
 
     /// <summary>交付停滞阈值（拍）：连续这么多拍无一次成功上屏 ⇒ 归还自绘，不等 16.7s 的合成停滞时限。</summary>
-    private const int PresentDeliveryMissLimit = 3;
+    public const int DeliveryMissLimit = 3;
 
     private readonly IPort _port;
 
@@ -80,10 +80,13 @@ public sealed class SurfacePresentModelRuntime
     /// <summary>记录「首次合成尝试」时刻（只有第一次生效）。</summary>
     public void MarkAttempt()
     {
-        if (Interlocked.CompareExchange(ref _epochMs, Environment.TickCount64, 0) == 0) return;
+        Interlocked.CompareExchange(ref _epochMs, Environment.TickCount64, 0);
     }
 
-    /// <summary>记录「帧内容首次可用」并重置就绪钟（每窗口一次；撤销已发布的就绪超时）。</summary>
+    /// <summary>
+    /// 记录「帧内容首次可用」并重置就绪钟（每窗口一次；撤销已发布的就绪超时）。
+    /// <para>首次 ready 早于首次尝试时 <c>epoch == 0</c>，此处不写入；就绪钟仍由首次尝试建立。</para>
+    /// </summary>
     public void MarkFrameReady(long now)
     {
         var epoch = Interlocked.Read(ref _epochMs);
@@ -140,7 +143,7 @@ public sealed class SurfacePresentModelRuntime
 
         var deliveryMissStalled = !composed
             && current == SurfacePresentModel.Composed
-            && _missStreak >= PresentDeliveryMissLimit;
+            && _missStreak >= DeliveryMissLimit;
 
         var evt = deliveryMissStalled
             ? SurfacePresentModelEvent.DeliveryMissed

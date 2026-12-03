@@ -13,7 +13,7 @@ using UiBackend;
 
 namespace Share.SurfacePaint.Hosting.Backdrop;
 
-/// <summary>背板内容来源端口（载体实现；生产者只画、不认窗体）。</summary>
+/// <summary>背板内容来源端口（载体实现；生产者只画、不认窗体；实现只转发，不加判定）。</summary>
 public interface IBackdropContentSource
 {
     /// <summary>窗口是否可采（未释放且句柄存在）。</summary>
@@ -77,6 +77,9 @@ public sealed class BackdropFrameProducer
 
     private readonly object _sync = new();
 
+    /// <summary>生产单飞闸：同实例重入/并发时返回当前事实，不再分配第二张位图。</summary>
+    private int _producing;
+
     private readonly FrameSlot _slot = new();
 
     private readonly RetirementQueue<SurfaceTextureFrame> _retired = new(Policy, DisposeFrame);
@@ -98,6 +101,7 @@ public sealed class BackdropFrameProducer
     }
 
     /// <summary>当前背板事实（只读投影；不做任何采集推进）。</summary>
+    /// <remarks>优先级固定：成功帧 → 失败帧 → Unavailable；失败帧只是显式降级态，不参与缓存命中。</remarks>
     public SurfaceTextureFrame Current()
     {
         lock (_sync)
@@ -116,6 +120,8 @@ public sealed class BackdropFrameProducer
             DisposeFrame(_slot.Failure);
             _slot.Failure = null;
             _slot.PageFieldSignature = 0L;
+            _slot.HasPageField = false;
+            _slot.At = 0;
             _retired.Clear();
         }
     }
@@ -129,9 +135,28 @@ public sealed class BackdropFrameProducer
 
     /// <summary>
     /// 背板主驱动：缓存命中 → 返帧；否则按「页底 + 声明页场 + 非玻璃层」重建一帧。
-    /// <para>缓存键 = 客户区尺寸 / DPI / 屏幕原点 / 内容版本 / 页场签名 / 来源。</para>
+    /// <para>缓存键 = 客户区尺寸 / DPI / 屏幕原点 / 内容版本 / 页场签名 / 页场有无 / 来源。</para>
     /// </summary>
     public SurfaceTextureFrame Produce(SurfaceBackdropKind source, out long copyBytes, out long allocBytes)
+    {
+        if (Interlocked.CompareExchange(ref _producing, 1, 0) != 0)
+        {
+            copyBytes = 0;
+            allocBytes = 0;
+            return Current();
+        }
+
+        try
+        {
+            return ProduceCore(source, out copyBytes, out allocBytes);
+        }
+        finally
+        {
+            Volatile.Write(ref _producing, 0);
+        }
+    }
+
+    private SurfaceTextureFrame ProduceCore(SurfaceBackdropKind source, out long copyBytes, out long allocBytes)
     {
         copyBytes = 0;
         allocBytes = 0;
@@ -178,11 +203,13 @@ public sealed class BackdropFrameProducer
             var slot = _slot;
             var geometrySame = slotGeometryMatches(slot, size, dpi, origin, source);
             if (slot.At != 0
+                && slot.HasPageField == (pageField is not null)
                 && slot.PageFieldSignature == pageFieldSignature
                 && slot.ContentVersionAt == contentVersion
                 && geometrySame)
             {
-                return slot.Frame ?? slot.Failure ?? SurfaceTextureFrame.Unavailable;
+                // 失败帧不参与缓存命中：失败后下一拍必须重试，否则首拍失败会粘住整个内容版本周期。
+                return slot.Frame ?? SurfaceTextureFrame.Unavailable;
             }
 
             // 采集间隔是重建判据（帧内核单源）：几何/来源未变时，页场像素变化最多每 IntervalMs 采一次。
@@ -214,13 +241,14 @@ public sealed class BackdropFrameProducer
             }
 
             var missing = new SurfaceBackdropFacts(
-                SurfaceBackdropCodes.Of(SurfaceCaptureReason.ContentEmpty),
+                SurfaceBackdropCodes.Of(SurfaceCaptureReason.InProgress),
                 0, 0, 0, 0, 0, 0, string.Empty, 0, 0, 0)
             {
                 PageField = pageFieldState,
                 PageDiffering = -1,
             };
-            return StoreFailure(size, dpi, origin, contentVersion, now, 0L, Build(missing), source);
+            // 首拍尚未等到页场：这是「等待」，不是「不可用」；不得存失败帧，也不得推进缓存身份。
+            return Build(missing) with { Reason = SurfaceSourceStateRules.TokenPending };
         }
 
         Bitmap? bitmap = null;
@@ -273,7 +301,7 @@ public sealed class BackdropFrameProducer
             {
                 bitmap.Dispose();
                 bitmap = null;
-                return StoreFailure(size, dpi, origin, contentVersion, now, pageFieldSignature,
+                return StoreFailure(
                     Build(facts) with { ContentState = verdict.Content }, source);
             }
 
@@ -306,6 +334,7 @@ public sealed class BackdropFrameProducer
                 _slot.ContentVersionAt = contentVersion;
                 _slot.Source = source;
                 _slot.PageFieldSignature = pageFieldSignature;
+                _slot.HasPageField = pageField is not null;
                 _slot.Version = frame.Version;
                 _slot.At = now;
             }
@@ -318,7 +347,7 @@ public sealed class BackdropFrameProducer
             var facts = new SurfaceBackdropFacts(
                 SurfaceBackdropCodes.Token(SurfaceCaptureVerdict.Unavailable, SurfaceCaptureReason.Failed),
                 0, 0, 0, 0, 0, 1, ex.GetType().Name, 0, 0, 0);
-            return StoreFailure(size, dpi, origin, contentVersion, now, 0L, Build(facts), source);
+            return StoreFailure(Build(facts), source);
         }
         finally
         {
@@ -344,10 +373,7 @@ public sealed class BackdropFrameProducer
             SurfaceBackdropCodes.Of(reason),
             0, 0, 0, 0, 0, error is null ? 0 : 1, error?.GetType().Name ?? string.Empty, 0, 0, 0));
 
-    private SurfaceTextureFrame StoreFailure(
-        Size size, int dpi, Point origin, long contentVersion, long now,
-        long pageFieldSignature, SurfaceTextureFrame failure,
-        SurfaceBackdropKind source = SurfaceBackdropKind.PageField)
+    private SurfaceTextureFrame StoreFailure(SurfaceTextureFrame failure, SurfaceBackdropKind source = SurfaceBackdropKind.PageField)
     {
         failure = failure with
         {
@@ -357,19 +383,12 @@ public sealed class BackdropFrameProducer
         {
             DisposeFrame(_slot.Failure);
             _slot.Failure = failure;
-            _slot.Width = size.Width;
-            _slot.Height = size.Height;
-            _slot.Dpi = dpi;
-            _slot.ScreenOriginPx = origin;
-            _slot.ContentVersionAt = contentVersion;
-            // 失败不覆盖上一张成功帧：只有「本来就没有可用帧」时才把来源写进缓存身份。
+            // 失败不写成功缓存身份：不推进 At / 签名 / 内容版本 / 来源。
+            // 下一拍必须重新尝试；上一张成功帧保持原缓存键与年龄。
             if (_slot.Frame is null)
             {
                 _slot.Source = source;
             }
-
-            _slot.PageFieldSignature = pageFieldSignature;
-            _slot.At = now;
         }
 
         return failure;
@@ -406,6 +425,7 @@ public sealed class BackdropFrameProducer
         internal Point ScreenOriginPx;
         internal long ContentVersionAt;
         internal long PageFieldSignature;
+        internal bool HasPageField;
         internal SurfaceBackdropKind Source;
         internal long Version;
         internal long At;

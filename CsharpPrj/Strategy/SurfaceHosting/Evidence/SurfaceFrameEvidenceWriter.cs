@@ -178,7 +178,7 @@ public sealed class SurfaceFrameEvidenceWriter
 
             if (timing)
             {
-                EmitCycleTimingRow(report, facts);
+                EmitCycleTimingRow(report);
             }
 
             if (ShouldEmitHealthRow(result, gatherLate))
@@ -193,7 +193,7 @@ public sealed class SurfaceFrameEvidenceWriter
            || result.Outcome is RefreshOutcome.Failed or RefreshOutcome.Blocked;
 
     /// <summary>分段耗时行（模板已发布：占位符集合不可增删；新增字段一律新开 msgId）。</summary>
-    private void EmitCycleTimingRow(FrameBeatReport report, SurfaceFrameEvidenceFacts facts)
+    private void EmitCycleTimingRow(FrameBeatReport report)
     {
         // 本行由**已放行的形状闸**内部直接写盘：外层 EmitShapeRows 已完成限频判定，
         // 再走 Emit（Changed 类别无形状签名）会触发 evidence-shape-required。
@@ -209,7 +209,9 @@ public sealed class SurfaceFrameEvidenceWriter
             deliverMs = report.Milliseconds(report.DeliverMs),
             cycleMs = report.CycleMs,
             cards = report.CardCount(),
-            pointerPublishesDelta = TakeDelta(PointerPublishCountSource?.Invoke() ?? facts.PointerPublishCount, ref _lastEmittedPointerPublishes),
+            pointerPublishesDelta = TakeDelta(
+                PointerPublishCountSource?.Invoke() ?? _lastEmittedPointerPublishes,
+                ref _lastEmittedPointerPublishes),
             lateDeliveredDelta = TakeDelta(_renderer.LateDelivered, ref _lastEmittedLateDelivered),
             lateDroppedDelta = TakeDelta(_renderer.LateDroppedByCap, ref _lastEmittedLateDropped),
             emptySuppressed = report.EmptySuppressed,
@@ -342,11 +344,11 @@ public sealed class SurfaceFrameEvidenceWriter
     }
 
     /// <summary>采集封送耗时证据行（msgId <c>frame.pipeline.capture.wait</c>）：窗口最多一条，只记本拍成功封送事实。</summary>
-    public void EmitCaptureWait(FrameIdentity identity, bool abandoned, double? queueMs, double? execMs)
+    public void EmitCaptureWait(FrameIdentity identity, CaptureMarshalSample tickMarshal)
     {
-        if (abandoned || queueMs is null || execMs is null) return;
-        var queue = queueMs.Value;
-        var exec = execMs.Value;
+        if (tickMarshal.Abandoned || tickMarshal.QueueMs is null || tickMarshal.ExecMs is null) return;
+        var queue = tickMarshal.QueueMs.Value;
+        var exec = tickMarshal.ExecMs.Value;
 
         _evidence.Emit(_captureWaitEvidence, _ => new
         {
@@ -422,7 +424,6 @@ public sealed class SurfaceFrameEvidenceWriter
 /// </summary>
 public readonly record struct SurfaceFrameEvidenceFacts(
     int? TickCapturedCards,
-    long PointerPublishCount,
     long LateGatherBeats,
     long LateGatherDelivered,
     double? LastDeliverMs,

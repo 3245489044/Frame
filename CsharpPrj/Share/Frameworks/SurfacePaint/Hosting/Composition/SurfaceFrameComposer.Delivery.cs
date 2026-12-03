@@ -244,8 +244,9 @@ public sealed partial class SurfaceFrameComposer
             : null;
         // 取消落账用的阶段位：合成被取消时，账上必须能看出**停在哪一段**（页场 / 逐卡 / 整批）。
         var composeStage = "card-loop";
-        // 单卡确定性失败 ⇒ 帧级 Aborted（唯一出口）；已产出的卡面由入口统一释放。
+        // 设备级失败 ⇒ 帧级 Aborted；单卡失败 ⇒ Partial（M4：micro 失败不升级为 macro 失败）。
         string? abortReason = null;
+        string? partialReason = null;
         try
         {
             loopStartedMs = composeClock.Elapsed.TotalMilliseconds;
@@ -492,12 +493,15 @@ public sealed partial class SurfaceFrameComposer
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // 兜底已删除：单卡失败不再留空面继续；转为帧级 Aborted（不在此抛出，
-                    // 否则已产出的卡面与页场无法在统一出口释放）。
-                    abortReason =
+                    // M4：单卡失败降为 Partial（该卡缺面，其余卡照常交付），不否决整帧。
+                    // 失败原因必须可见（Partial 的 Reason）且逐卡登记，禁静默降级。
+                    partialReason =
                         $"surface-card-compose-failed: card={card.Key} slot={entry.MaterialSlot}: "
                         + ex.GetType().Name + ": " + ex.Message;
-                    break;
+                    degradations.Add(SurfaceDegradation.Create(
+                        SurfaceReason.CardFaceMissing, SurfaceDegradationStage.Compose,
+                        SurfaceDegradationScope.Card, subject: card.Key));
+                    continue;
                 }
                 finally
                 {
@@ -1000,6 +1004,13 @@ public sealed partial class SurfaceFrameComposer
         var degradedFrame = (SurfaceAmbientScene.Enabled && pageField is null)
                             || (renderableCards > 0 && missingFaces > 0);
         _lastComposeGateKey = degradedFrame ? null : TryBuildGateKeys(input, gather);
+
+        // 有卡失败但仍有成品 ⇒ Partial（macro 成功形态；失败卡由 degradation/PartialReason 可见化）。
+        if (!string.IsNullOrEmpty(partialReason))
+        {
+            return SurfaceFrameComposeAttempt.Partial(
+                partialReason, snapshot, glassSlotDisabled, faces, pageField, degradations);
+        }
 
         return SurfaceFrameComposeAttempt.Completed(
             snapshot, glassSlotDisabled, faces, pageField, degradations);

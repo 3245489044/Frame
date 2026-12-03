@@ -113,9 +113,11 @@ internal sealed class WinFormsSurfaceBackdropField : ISurfaceBackdropField
         var frame = SurfaceWindowBackdropSource.CaptureContentLayer(_form, kind);
         if (!frame.Available || frame.Content is not Bitmap bitmap)
         {
-            reason = string.IsNullOrEmpty(frame.Reason)
-                ? "backdrop-unavailable"
-                : frame.Reason;
+            // Flat 但无载荷 = 供给缺陷，不得折叠成普通 backdrop-unavailable：
+            // 载体必须能区分「背板平坦」与「背板缺席」，否则光学层无法给出正确降级。
+            reason = frame.ContentState == SurfaceBackdropContent.Flat
+                ? "backdrop-flat-no-payload"
+                : string.IsNullOrEmpty(frame.Reason) ? "backdrop-unavailable" : frame.Reason;
             return false;
         }
 

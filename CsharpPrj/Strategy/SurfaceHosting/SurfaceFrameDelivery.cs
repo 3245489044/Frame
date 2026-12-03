@@ -22,7 +22,7 @@ namespace Strategy.SurfaceHosting;
 /// </summary>
 public sealed class SurfaceFrameDelivery
 {
-    /// <summary>载体交付端口（唯一实现留在 WinForms 适配层）。</summary>
+    /// <summary>载体交付端口（唯一实现留在 WinForms 适配层；实现只转发，不加业务判定）。</summary>
     public interface ISurfaceFrameDeliveryPort
     {
         /// <summary>当前是否必须经 UI 投递（InvokeRequired）。</summary>
@@ -60,6 +60,10 @@ public sealed class SurfaceFrameDelivery
     private readonly GenerationGate _generationGate = new();
 
     private string? _deliveredFingerprint;
+
+    /// <summary>已投递上屏请求但尚未确认成功上屏：同指纹也要再请求一次，避免被去重永久吞掉。</summary>
+    private volatile bool _presentPending;
+
     private bool _pointerSeeded;
 
     /// <summary>最近一次交付的卡**实际落笔**矩形（窗体客户区像素）：消失卡按它擦除。</summary>
@@ -110,13 +114,10 @@ public sealed class SurfaceFrameDelivery
     {
         get
         {
-            var max = 0;
             lock (_paintedGenerations)
             {
-                if (_paintedGenerations.Count > max) max = _paintedGenerations.Count;
+                return _paintedGenerations.Count;
             }
-
-            return max;
         }
     }
 
@@ -142,7 +143,14 @@ public sealed class SurfaceFrameDelivery
     }
 
     /// <summary>呈现模型迁移时清空判重键（同一指纹迁移后仍会重新走 composed 上屏）。</summary>
-    public void InvalidateFingerprint() => _deliveredFingerprint = null;
+    public void InvalidateFingerprint()
+    {
+        _deliveredFingerprint = null;
+        _presentPending = false;
+    }
+
+    /// <summary>成功上屏确认：清掉 pending，下一次同指纹可正常去重。</summary>
+    public void NotePresentSucceeded() => _presentPending = false;
 
     /// <summary>窗口收口：摘钉、清缓存、重置代际记账。</summary>
     public void Reset()
@@ -150,6 +158,9 @@ public sealed class SurfaceFrameDelivery
         _paintSnapshot = null;
         _store.Clear();
         _generationGate.Reset(_windowId);
+        // 重挂后首帧必须重新走一次上屏：旧指纹/旧 pending 不得跨装配周期存活。
+        _deliveredFingerprint = null;
+        _presentPending = false;
         lock (_paintedGenerations)
         {
             _paintedGenerations.Clear();
@@ -200,9 +211,12 @@ public sealed class SurfaceFrameDelivery
             // 帧推进放在交付判重之前：被判重折叠的失败帧也能触发推进。
             _port.AdvanceFrame(snapshot);
 
+            // 指纹去重只有一个判定点：composed 决定「是否请求上屏」，legacy 决定「是否做失效几何」。
+            var sameFingerprint = string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal);
+
             if (_port.ComposedModel)
             {
-                if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal))
+                if (sameFingerprint && !_presentPending)
                 {
                     Interlocked.Increment(ref _deliveryFingerprintSame);
                     return;
@@ -211,10 +225,11 @@ public sealed class SurfaceFrameDelivery
                 var posted = _port.Post(_port.RequestPresent, "present-request");
                 if (!posted) return;
                 _deliveredFingerprint = snapshot.Fingerprint;
+                _presentPending = true;
                 return;
             }
 
-            if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal))
+            if (sameFingerprint)
             {
                 Interlocked.Increment(ref _deliveryFingerprintSame);
                 return;
@@ -298,7 +313,7 @@ public sealed class SurfaceFrameDelivery
         _paintSnapshot = snapshot;
     }
 
-    /// <summary>实际落笔序是否为声明序的单调子序列。</summary>
+    /// <summary>实际落笔序是否为声明序的单调子序列（声明序唯一来源 = <see cref="SurfaceFrameSnapshot.OrderedKeys"/>）。</summary>
     private static bool IsDeclaredSubsequence(List<string> painted, SurfaceFrameSnapshot snapshot)
     {
         var keys = snapshot.OrderedKeys;

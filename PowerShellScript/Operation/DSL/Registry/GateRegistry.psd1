@@ -113,6 +113,20 @@
         Layer    = 'gate'
     }
 
+    ObservabilityFrameIdentity = @{
+        Declared = ''
+        Carrier  = 'RunIdentityState/RunIdentityKey 定义 + ObservabilityFrameKeys.DisplayKey(runId,...) 重载（源码静态）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Observability/Check-ObservabilityFrameIdentity.ps1'
+        Layer    = 'gate'
+    }
+
+    CommandOutcomeSingle = @{
+        Declared = ''
+        Carrier  = 'RunJson 分发源码（BuildEnvelopeJson/OutputMode）+ connector.Project 调用点计数 + 脚本断言载体'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Ui/Surface/Check-CommandOutcomeSingle.ps1'
+        Layer    = 'gate'
+    }
+
     SurfaceFieldSingle = @{
         Declared = ''
         Carrier  = 'ISurfaceFieldKernel 实现点 / 帧通道 Publish / _channel.TryGet / Ports.Projection 消费点（源码静态计数）'

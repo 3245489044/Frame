@@ -22,7 +22,7 @@ namespace Strategy.SurfaceHosting;
 /// </summary>
 public sealed class SurfaceCaptureBeat
 {
-    /// <summary>载体能力端口（唯一实现留在 WinForms 适配层）。</summary>
+    /// <summary>载体能力端口（唯一实现留在 WinForms 适配层；实现只转发，不加业务判定）。</summary>
     public interface ISurfaceCapturePort
     {
         /// <summary>窗体条件给出的缺席（WindowDisposed 的唯一产出实现）；null = 可继续。</summary>
@@ -252,6 +252,7 @@ public sealed class SurfaceCaptureBeat
     private SurfaceCaptureAttempt Settle(CaptureSettleFact fact)
     {
         if (fact.Marshaled) Interlocked.Increment(ref _captureMarshalAttempts);
+        // BlockedMs 是实测墙钟（排队 + 执行），成功/放弃同义；健康失败只在 Abandoned 分支记。
         if (fact.BlockedMs > 0) _renderer.ReportCaptureBlocked(fact.BlockedMs);
 
         if (fact.Settlement == CaptureSettlement.Completed)

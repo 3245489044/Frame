@@ -102,6 +102,22 @@ namespace Common.PlaceholderFramework.Core
     }
 
 
+    /// <summary>一条被拒绝的词表条目（加载期结构事实；strict 模式下用于启动失败）。</summary>
+    /// <param name="MsgId">条目键（整册不可用时为 <c>&lt;vocabulary&gt;</c>）。</param>
+    /// <param name="Reason">拒绝原因（Validate 的稳定原因码）。</param>
+    public sealed record VocabularyRejection(string MsgId, string Reason);
+
+    /// <summary>一次词表加载结果（单一出口：Accepted / Rejected / File）。</summary>
+    /// <param name="Accepted">成功条目数。</param>
+    /// <param name="Rejected">被拒绝条目（逐条可见，不连坐整册）。</param>
+    /// <param name="File">词表文件路径。</param>
+    public sealed record VocabularyLoadResult(
+        int Accepted, IReadOnlyList<VocabularyRejection> Rejected, string File)
+    {
+        /// <summary>是否存在被拒绝条目。</summary>
+        public bool HasRejected => Rejected.Count > 0;
+    }
+
     public class LogMessageLoader
     {
         private static readonly Regex PlaceholderRx =
@@ -112,8 +128,12 @@ namespace Common.PlaceholderFramework.Core
         private bool _initialized;
         private string? _jsonFilePath;
         private Action<string>? _onError;
+        private VocabularyLoadResult? _lastLoad;
 
         public string? JsonFilePath => _jsonFilePath;
+
+        /// <summary>最近一次加载结果（strict 启动判定与门禁复算的唯一读取面）。</summary>
+        public VocabularyLoadResult? LastLoad => Volatile.Read(ref _lastLoad);
 
         public void Initialize(string jsonFilePath, Action<string>? onError = null)
         {
@@ -153,12 +173,17 @@ namespace Common.PlaceholderFramework.Core
                 {
                     _onError?.Invoke(
                         $"[LogMessageLoader] 词表缺少 messages 对象，整册不可用: file='{_jsonFilePath}'");
+                    Volatile.Write(ref _lastLoad, new VocabularyLoadResult(
+                        0,
+                        new[] { new VocabularyRejection("<vocabulary>", "missing-messages-object") },
+                        _jsonFilePath!));
                     PublishIfNull();
                     _initialized = true;
                     return;
                 }
 
                 var messages = new Dictionary<string, LogMessageDef>();
+                var rejected = new List<VocabularyRejection>();
                 var skipped = 0;
 
                 foreach (var prop in messagesNode.EnumerateObject())
@@ -168,6 +193,7 @@ namespace Common.PlaceholderFramework.Core
                     if (reason != null)
                     {
                         skipped++;
+                        rejected.Add(new VocabularyRejection(prop.Name, reason));
                         _onError?.Invoke(
                             $"[LogMessageLoader] 词表条目被跳过（仅该条失效，其余继续加载）: msgId='{prop.Name}', file='{_jsonFilePath}', reason={reason}");
                         continue;
@@ -181,6 +207,8 @@ namespace Common.PlaceholderFramework.Core
                 // 词表来源留痕（单一生成链的锚点）：文件、条数、坏条目、装载次数、文件 mtime。
                 // 与程序集构建时间并排后，可直接判定「跑的是旧二进制 + 新词表」这类漂移。
                 LogVocabularyFacts.Record(_jsonFilePath!, messages.Count, skipped);
+                Volatile.Write(ref _lastLoad, new VocabularyLoadResult(
+                    messages.Count, rejected.ToArray(), _jsonFilePath!));
 
                 if (skipped > 0)
                 {
@@ -191,6 +219,10 @@ namespace Common.PlaceholderFramework.Core
             catch (Exception ex)
             {
                 _onError?.Invoke($"[LogMessageLoader] Failed to initialize from '{_jsonFilePath}': {ex.Message}");
+                Volatile.Write(ref _lastLoad, new VocabularyLoadResult(
+                    0,
+                    new[] { new VocabularyRejection("<vocabulary>", ex.Message) },
+                    _jsonFilePath ?? string.Empty));
                 PublishIfNull();
                 _initialized = true;
             }

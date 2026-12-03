@@ -10,7 +10,7 @@ using Common.Diagnostics;
 
 namespace Common.PlaceholderFramework.Core;
 
-/// <summary>违例种类（**封闭三类**：只由日志绑定的三个事实推出，不设第四类）。</summary>
+/// <summary>违例种类（**封闭四类**：模板/绑定/字段/登记合法性；新增须有对应结构事实）。</summary>
 public enum LogContractViolationKind
 {
     /// <summary>模板缺失：msgId 未登记 ⇒ 该条业务消息零输出（比字段未绑定更严重）。</summary>
@@ -25,6 +25,9 @@ public enum LogContractViolationKind
     /// 未声明的一律按本类登记，不存在默认放过。</para>
     /// </summary>
     PayloadUnused,
+
+    /// <summary>登记非法：角色/级别组合不合法（如 <c>fact.detail + Info</c>）⇒ 登记即拒绝发射。</summary>
+    RoleLevelConflict,
 }
 
 /// <summary>一条日志契约违例（键 = 种类 + keyPrefix + msgId + 未绑定集）。</summary>
@@ -53,6 +56,9 @@ public sealed class LogContractViolation
     /// <summary>有界载荷样本（模板缺失/未绑定时保留“丢了什么”，供台账按引用取回）。</summary>
     public string? PayloadSample { get; internal set; }
 
+    /// <summary>登记合法性违例的稳定原因码（仅 <see cref="LogContractViolationKind.RoleLevelConflict"/> 使用）。</summary>
+    public string? Detail { get; internal set; }
+
     /// <summary>同一违例键被观察到的次数（单调递增，唯一写者是 <see cref="LogContractViolations.Register"/>）。</summary>
     public int Occurrences => Volatile.Read(ref _occurrences);
 
@@ -63,6 +69,7 @@ public sealed class LogContractViolation
         => $"{Kind} msgId='{MsgId}' keyPrefix='{KeyPrefix}'"
            + (Unbound.Count == 0 ? string.Empty : $" unbound=[{string.Join(",", Unbound)}]")
            + (Unused.Count == 0 ? string.Empty : $" unused=[{string.Join(",", Unused)}]")
+           + (string.IsNullOrEmpty(Detail) ? string.Empty : $" detail={Detail}")
            + (string.IsNullOrEmpty(PayloadSample) ? string.Empty : $" sample=[{PayloadSample}]")
            + $" occurrences={Occurrences} site={CallSite}";
 }
@@ -104,14 +111,15 @@ public static class LogContractViolations
         IReadOnlyList<string>? unbound,
         IReadOnlyList<string>? unused,
         Func<string>? callSiteFactory = null,
-        string? payloadSample = null)
+        string? payloadSample = null,
+        string? detail = null)
     {
         var unboundKeys = Normalize(unbound);
         var unusedKeys = Normalize(unused);
 
         var key = string.Concat(
             kind.ToString(), "|", keyPrefix, "|", msgId, "|",
-            string.Join(",", unboundKeys), "|", string.Join(",", unusedKeys));
+            string.Join(",", unboundKeys), "|", string.Join(",", unusedKeys), "|", detail ?? string.Empty);
 
         var row = _rows.GetOrAdd(key, _ => new LogContractViolation
         {
@@ -120,6 +128,7 @@ public static class LogContractViolations
             KeyPrefix = keyPrefix,
             Unbound = unboundKeys,
             Unused = unusedKeys,
+            Detail = detail,
         });
 
         if (row.PayloadSample is null && !string.IsNullOrEmpty(payloadSample))
@@ -187,7 +196,8 @@ public static class LogContractViolations
         {
             var fields = row.Unbound.Count == 0 ? string.Empty : $" unbound={string.Join("/", row.Unbound)}";
             var unused = row.Unused.Count == 0 ? string.Empty : $" unused={string.Join("/", row.Unused)}";
-            return $"{row.Kind}:{row.MsgId}{fields}{unused}:x{row.Occurrences}";
+            var detail = string.IsNullOrEmpty(row.Detail) ? string.Empty : $" detail={row.Detail}";
+            return $"{row.Kind}:{row.MsgId}{fields}{unused}{detail}:x{row.Occurrences}";
         }));
         if (rows.Count > MaxSummaryKeys)
             keysText += $"…(+{rows.Count - MaxSummaryKeys} keys，按 '{Marker}' 在档案逐条查回)";

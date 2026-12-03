@@ -1842,7 +1842,7 @@
 
     LogMessages = @{
         Domain = 'Declarations'
-        Args   = @{ StrictChanged = $true; StrictFields = $true; FailOnDynamic = $true }
+        Args   = @{ StrictChanged = $true; StrictFields = $true; FailOnDynamic = $true; StrictOrphans = $true }
         Expect = 0
         Note   = '基线棘轮（检查 3/4/5 计数只减不增）+ 增量红线（-StrictChanged：仅对 git 改动文件的未注册引用与字段漂移判红）+ 字段双向契约（-StrictFields，2026-11-12 E13 升档）；测试面（Environment\CentralTest）显式移出发射点扫描面；-Strict/-StrictOrphans 仍为全量严格模式；-NegativeControl 为判据自证（注入未登记 msgId 必须 exit=1）；-UpdateBaseline 为写操作，聚合器禁用'
     }
@@ -4126,7 +4126,23 @@
         Args   = @{ Check = $true }
         Family = 'Presentation'
         Form   = 'SingleSource'
-        Note   = '表面帧账：账本单写者 + 三段恒等式可判 + 帧 id 唯一'
+        Note   = '表面帧账：账本单写者 + 三段恒等式 + 交付恒等式（Composed=Delivered+Partial+Superseded+Aborted+Pending）+ 帧 id 唯一'
+    }
+    ObservabilityFrameIdentity = @{
+        Domain = 'Agent'
+        Args   = @{ Check = $true }
+        Family = 'Observability'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = 'M2b 身份：三态可分（Resolved/Missing/NotApplicable）+ 身份键 (runId,seq) 单源 + 帧键带 runId'
+    }
+    CommandOutcomeSingle = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Family = 'Presentation'
+        Form   = 'SingleSource'
+        Tier   = 'fast'
+        Note   = '命令出口分面：信封契约唯一 / connector.Project 调用点=1 / RunJson 断言只读 facts（禁 expectedContains 于视图）'
     }
     SurfaceMaterialGeneric = @{
         Domain = 'Ui'

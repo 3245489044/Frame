@@ -1458,6 +1458,12 @@
       "role": "fact.terminal",
       "factKey": [
         "window"
+      ],
+      "carried": [
+        "domain",
+        "tickId",
+        "visibility",
+        "backpressure"
       ]
     },
     "surface.frame.account": {
@@ -1480,13 +1486,13 @@
     },
     "surface.frame.host_facts": {
       "template": "[表面] 帧宿主事实 — slot={slot}, carrier={carrier}, view={view}, declared={declared}, look={look}, composition={composition}, admission={admission}, budget={budget}, layers={layers}, tier={tier}, reason={reason}, blur={blur}, refract={refract}, dispersion={dispersion}, blurActive={blurActive}, refractActive={refractActive}, degradations={degradations}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.capability": {
       "template": "[表面] 能力裁决 — window={window}, generation={generation}, backend={backend}, admission={admission}, identity={identity}, tier={tier}, effects={effects}, limiter={limiter}, ledger={ledger}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail",
       "factKey": [
@@ -1690,7 +1696,10 @@
       "factKey": [
         "coverage"
       ],
-      "level": "Info"
+      "level": "Info",
+      "carried": [
+        "sampleThread"
+      ]
     },
     "surface.light.pump_reason": {
       "template": "[表面] 光泵取帧失败 — reason={reason}, detail={detail}",

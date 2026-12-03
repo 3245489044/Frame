@@ -22,7 +22,6 @@ using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using FrontEndDriven.WinForms.Paint.Ports;
 using FrontEndDriven.WinForms.Framework;
-using PresentAttemptPhase = Strategy.SurfaceHosting.SurfacePresentModelRuntime.PresentAttemptPhase;
 using FrameworkAbstractions.ComponentRegistry;
 using MathematicalAlgorithms.Surface;
 using Modules.Gather;
@@ -443,6 +442,7 @@ internal sealed class SurfaceRefreshHost
     private long _lateGatherDelivered;
 
     /// <summary>累计「聚拢越界但仍继续」的拍数（迟到聚拢通道的使用次数）。</summary>
+    /// <remarks>证据写手只读拍起点快照（<see cref="SurfaceFrameEvidenceFacts"/>）；本属性服务健康声明，不是第二写者。</remarks>
     private long LateGatherBeats => Interlocked.Read(ref _lateGatherBeats);
 
     /// <summary>累计「聚拢越界且契约判定已交付」的次数（迟到交付，不是丢弃）。</summary>
@@ -532,7 +532,10 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     internal static long PointerSkipCount => System.Threading.Interlocked.Read(ref _pointerSkips);
 
-    /// <summary>被交付代际门拒绝的旧帧数（诊断：应恒为 0 或极小；持续增长 ⇒ 车道内并发交付失控）。</summary>
+    /// <summary>
+    /// 被交付代际门拒绝的旧帧数（诊断：应恒为 0 或极小；持续增长 ⇒ 车道内并发交付失控）。
+    /// <para>宿主只做静态转发（唯一写点在内核）；禁在本类新增同名计数字段。</para>
+    /// </summary>
     internal static long DeliverySupersededCount => SurfaceFrameDelivery.DeliverySupersededCount;
 
     /// <summary>因同指纹而不再交付的次数（已交付过同一像素；属良性命中，不是丢帧）。</summary>
@@ -542,6 +545,7 @@ internal sealed class SurfaceRefreshHost
     /// 采集封送次数（本线判据）：**只在**跨线程 <c>InvokeRequired</c> 分支自增。
     /// <para>判据可失败性：若把自增放回采集函数体内（无论是否封送都 +1），该数会永远等于
     /// <see cref="CaptureCount"/>，无法证明「增量后封送变少」——即指标恒真、不可失败。</para>
+    /// <para>宿主只做静态转发（唯一写点在内核）；禁在本类新增同名计数字段。</para>
     /// </summary>
     internal static long CaptureMarshalCount => SurfaceCaptureBeat.CaptureMarshalCount;
 
@@ -779,14 +783,17 @@ internal sealed class SurfaceRefreshHost
     /// <summary>通用帧宿主入口：控件尚未挂进窗口/句柄未就绪 ⇒ 登记延迟重试并记录原因。</summary>
     internal static void EnsureFor(Control? control) => SurfaceHostRegistry.EnsureFor(control);
 
-    /// <summary>确保窗口宿主存在并起表（幂等；UI 线程调用）。失败不静默：记录原因后返回 null。</summary>
-    internal static SurfaceRefreshHost? Ensure(Form? form)
+    /// <summary>确保窗口宿主存在并起表（幂等；UI 线程调用）。失败不静默：返回原因，不回读全局上一笔。</summary>
+    internal static SurfaceRefreshHost? Ensure(Form? form, out string reason)
     {
         if (form is null || form.IsDisposed)
         {
-            SurfaceHostRegistry.RecordEnsureFailure(form is null ? "form-null" : "form-disposed", form, null);
+            reason = form is null ? "form-null" : "form-disposed";
+            SurfaceHostRegistry.RecordEnsureFailure(reason, form, null);
             return null;
         }
+
+        reason = string.Empty;
 
         // 载体明细并入唯一健康快照（装配期一次；重复注册被 SurfaceFrameHealth 拒绝）。
         if (System.Threading.Interlocked.Exchange(ref _healthDetailRegistered, 1) == 0)
@@ -806,7 +813,8 @@ internal sealed class SurfaceRefreshHost
         {
             // 计划不可用不再静默回退 Legacy，也不得从 UI 消息泵抛异常（Ensure 契约 = 失败返回 null）。
             // 统一走失败记账：原因可检索，调用方 TryEnsureFor 按 null 分支延迟重试。
-            SurfaceHostRegistry.RecordEnsureFailure("ui-card-plan-unavailable:Card 计划未装载，呈现模型无事实来源", form, null);
+            reason = "ui-card-plan-unavailable:Card 计划未装载，呈现模型无事实来源";
+            SurfaceHostRegistry.RecordEnsureFailure(reason, form, null);
             return null;
         }
 
@@ -854,7 +862,8 @@ internal sealed class SurfaceRefreshHost
             }
             catch (Exception ex)
             {
-                SurfaceHostRegistry.RecordEnsureFailure("factory-failed", form, ex);
+                reason = "factory-failed:" + ex.GetType().Name;
+                SurfaceHostRegistry.RecordEnsureFailure(reason, form, ex);
                 return null;
             }
         }
@@ -865,7 +874,8 @@ internal sealed class SurfaceRefreshHost
         }
         catch (Exception ex)
         {
-            SurfaceHostRegistry.RecordEnsureFailure("attach-failed", form, ex);
+            reason = "attach-failed:" + ex.GetType().Name;
+            SurfaceHostRegistry.RecordEnsureFailure(reason, form, ex);
             return null;
         }
 
@@ -887,6 +897,7 @@ internal sealed class SurfaceRefreshHost
                 planFingerprint = UiRenderPlanRuntime.Current.Fingerprint,
             });
         }
+        reason = "ready";
         return host;
     }
 
@@ -1176,6 +1187,7 @@ internal sealed class SurfaceRefreshHost
 
     private void ObservePresentCore(bool composed)
     {
+        if (composed) _delivery.NotePresentSucceeded();
         _presentRuntime.Observe(composed);
     }
 
@@ -1890,7 +1902,6 @@ internal sealed class SurfaceRefreshHost
         // 一拍事实一次取齐：写手只做模板投影，不再回读宿主可变字段。
         var evidenceFacts = new SurfaceFrameEvidenceFacts(
             _captureBeat.TickCapturedCards,
-            PointerPublishCount,
             LateGatherBeats,
             LateGatherDelivered,
             _delivery.LastDeliverMs,
@@ -1899,7 +1910,7 @@ internal sealed class SurfaceRefreshHost
         // 「合成在哪个线程」是低频稳定事实：独立成 1 秒窗口证据行，不塞进每帧 timing（模板禁增删占位符）。
         _evidenceWriter.EmitComposeThread(identity, rendered);
         // 采集封送等待同理：已从 gatherMs/预算里拆出，单独 1 秒窗口可读。
-        _evidenceWriter.EmitCaptureWait(identity, _captureBeat.TickMarshal.Abandoned, _captureBeat.TickMarshal.QueueMs, _captureBeat.TickMarshal.ExecMs);
+        _evidenceWriter.EmitCaptureWait(identity, _captureBeat.TickMarshal);
         // 相位账：九相位「跑了/没跑 + 为什么」的唯一低频出口（含未结账拍，见 EmitPhaseAccount）。
         _evidenceWriter.EmitPhaseAccount(identity);
         return result.Outcome != RefreshOutcome.Failed;
@@ -2001,7 +2012,7 @@ internal sealed class SurfaceRefreshHost
                 "present-model",
                 "surface-present-model-fallback",
                 deliveryMissStalled
-                    ? "整窗合成已接管却连续 3 拍无一次成功上屏，像素所有权退回 legacy（控件恢复自绘）"
+                    ? $"整窗合成已接管却连续 {SurfacePresentModelRuntime.DeliveryMissLimit} 拍无一次成功上屏，像素所有权退回 legacy（控件恢复自绘）"
                     : $"整窗合成已接管却连续 {SurfacePresentModelMachine.StallTimeoutMs}ms 无产出，像素所有权退回 legacy（控件恢复自绘）"));
         }
 

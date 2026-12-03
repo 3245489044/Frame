@@ -27,6 +27,9 @@ internal static class SurfaceHostRegistry
 
     private static readonly ConditionalWeakTable<Control, int[]> Deferred = new();
 
+    /// <summary>延迟重试表的原子锁：事件路径与 OnIdle 的「查表 + 计数 + 移除」必须同锁。</summary>
+    private static readonly object DeferredSync = new();
+
     /// <summary>单个控件的宿主解析延迟重试上限：超限即终态放弃并上报（不再无限登记、也不再静默）。</summary>
     private const int MaxDeferredAttempts = 8;
 
@@ -75,6 +78,7 @@ internal static class SurfaceHostRegistry
     /// <summary>
     /// 通用帧宿主入口：控件尚未挂进窗口/句柄未就绪 ⇒ 登记延迟重试并记录原因，
     /// 不再静默空转后被永久掐断。
+    /// <para>本方法是唯一实现；<c>SurfaceRefreshHost.EnsureFor</c> 只是静态门面转发。</para>
     /// </summary>
     internal static void EnsureFor(Control? control)
     {
@@ -113,12 +117,11 @@ internal static class SurfaceHostRegistry
 
         // 底色的唯一真源落到窗口根：此后所有未声明控件继承页底色，实际像素与合成基准同源。
         SurfaceHostCompositor.EnsurePageBackground(form);
-        var host = SurfaceRefreshHost.Ensure(form);
+        var host = SurfaceRefreshHost.Ensure(form, out var ensureReason);
         if (host is null)
         {
-            reason = LastEnsureReason is { Length: > 0 } last && last != "ready"
-                ? "ensure-null:" + last
-                : "ensure-null";
+            // 原因来自本次 Ensure 的返回值，不再回读全局上一笔（跨窗口会拼出别人的 ready）。
+            reason = "ensure-null:" + ensureReason;
             return false;
         }
 
@@ -129,21 +132,29 @@ internal static class SurfaceHostRegistry
 
     private static void Defer(Control control, string reason)
     {
-        if (!Deferred.TryGetValue(control, out var attempts))
+        int[] attempts;
+        lock (DeferredSync)
         {
-            attempts = new int[1];
-            Deferred.Add(control, attempts);
-            control.ParentChanged += OnDeferredControlChanged;
-            control.HandleCreated += OnDeferredControlChanged;
-            control.Disposed += OnDeferredControlDisposed;
-            lock (Pending) Pending.Add(new WeakReference<Control>(control));
-            FrontEndDrivenLog.Log("surface.frame.host_deferred", new
+            if (!Deferred.TryGetValue(control, out var existing))
             {
-                window = SurfaceAmbient.IdOf(control),
-                type = control.GetType().Name,
-                name = control.Name,
-                reason,
-            });
+                attempts = new int[1];
+                Deferred.Add(control, attempts);
+                control.ParentChanged += OnDeferredControlChanged;
+                control.HandleCreated += OnDeferredControlChanged;
+                control.Disposed += OnDeferredControlDisposed;
+                lock (Pending) Pending.Add(new WeakReference<Control>(control));
+                FrontEndDrivenLog.Log("surface.frame.host_deferred", new
+                {
+                    window = SurfaceAmbient.IdOf(control),
+                    type = control.GetType().Name,
+                    name = control.Name,
+                    reason,
+                });
+            }
+            else
+            {
+                attempts = existing!;
+            }
         }
 
         // 重试次数上限：宿主长期不可解析时终态放弃并上报，而不是每帧空闲都登记一次（无界重试 = 另一种静默）。
@@ -170,14 +181,16 @@ internal static class SurfaceHostRegistry
     /// <summary>延迟重试计数与上限判定的**唯一入口**（事件/BeginInvoke/OnIdle 三条补投路径共用）。</summary>
     private static bool RecordDeferredAttempt(Control control, int[] attempts, string reason)
     {
-        if (++attempts[0] <= MaxDeferredAttempts) return true;
+        int current;
+        lock (DeferredSync) current = ++attempts[0];
+        if (current <= MaxDeferredAttempts) return true;
 
         ResolveDeferred(control);
         Volatile.Write(ref _lastEnsureReason, "exhausted:" + reason);
         FrontEndDrivenLog.Log("SurfaceRefresh_defer_exhausted", new
         {
             target = $"{control.GetType().Name}:{control.Name}",
-            attempts = attempts[0],
+            attempts = current,
             reason,
         });
         return false;
@@ -195,7 +208,11 @@ internal static class SurfaceHostRegistry
 
     private static void ResolveDeferred(Control control)
     {
-        if (!Deferred.Remove(control)) return;
+        lock (DeferredSync)
+        {
+            if (!Deferred.Remove(control)) return;
+        }
+
         control.ParentChanged -= OnDeferredControlChanged;
         control.HandleCreated -= OnDeferredControlChanged;
         control.Disposed -= OnDeferredControlDisposed;
@@ -208,7 +225,7 @@ internal static class SurfaceHostRegistry
             }
         }
 
-        if (PendingEnsureCount == 0) UnhookIdle();
+        UnhookIdleIfIdle();
     }
 
     private static void EnsureIdleHook()
@@ -252,9 +269,14 @@ internal static class SurfaceHostRegistry
                 continue;
             }
 
-            if (!Deferred.TryGetValue(control, out var attempts))
-                continue; // 事件路径已出队（注册表与弱引用队列存在短窗竞态），无可计数项
-            if (!RecordDeferredAttempt(control, attempts, reason)) continue;
+            // 查表 + 计数同锁：事件路径可能在两句之间把条目移除（E7 的短窗竞态）。
+            bool counted;
+            lock (DeferredSync)
+            {
+                counted = Deferred.TryGetValue(control, out var attempts)
+                          && RecordDeferredAttempt(control, attempts!, reason);
+            }
+            if (!counted) continue;
             remaining = true;
         }
 

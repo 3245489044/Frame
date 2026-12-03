@@ -127,6 +127,13 @@
         Layer    = 'gate'
     }
 
+    FrameDisposition = @{
+        Declared = ''
+        Carrier  = 'SurfaceFrameComposeAttempt 状态档 + SurfaceFrameAbortCause 封闭枚举 + NoteCardFailure 调用点 + surface.refresh.failed.card 双侧存在（源码静态）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Ui/Surface/Check-FrameDisposition.ps1'
+        Layer    = 'gate'
+    }
+
     SurfaceFieldSingle = @{
         Declared = ''
         Carrier  = 'ISurfaceFieldKernel 实现点 / 帧通道 Publish / _channel.TryGet / Ports.Projection 消费点（源码静态计数）'

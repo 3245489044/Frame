@@ -243,9 +243,8 @@ public sealed partial class SurfaceFrameComposer
             ? new List<SurfaceVolumeProtectedRegion>()
             : null;
         // 取消落账用的阶段位：合成被取消时，账上必须能看出**停在哪一段**（页场 / 逐卡 / 整批）。
-        var composeStage = "card-loop";
-        // 设备级失败 ⇒ 帧级 Aborted；单卡失败 ⇒ Partial（M4：micro 失败不升级为 macro 失败）。
-        string? abortReason = null;
+        var composeStage = SurfaceFrameCardFailure.StageCardLoop;
+        // 单卡失败 ⇒ Partial（micro 失败不升级为 macro 失败）；中止只来自 SurfaceFrameAbortCause。
         string? partialReason = null;
         try
         {
@@ -263,7 +262,7 @@ public sealed partial class SurfaceFrameComposer
                 // 端口快照由本卡独占、卡末必释放（外层 finally 单一释放点，含 continue/异常路径）。
                 SurfaceLowerLayerSnapshot? lowerSnapshot = null;
 
-                // 单卡异常 = 整拍失败（带卡键归因）：本层不再「留空面继续」——空面会让整帧出现半玻璃半实心。
+                // 单卡异常 ⇒ 该卡缺面 + Partial（两条通道同语义）：不否决整帧，也不改规格重跑。
                 // 玻璃槽的「背板拿不到」不走本分支：那属于效果级失败，由下方就地禁用该槽处理。
                 try
                 {
@@ -493,11 +492,11 @@ public sealed partial class SurfaceFrameComposer
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // M4：单卡失败降为 Partial（该卡缺面，其余卡照常交付），不否决整帧。
-                    // 失败原因必须可见（Partial 的 Reason）且逐卡登记，禁静默降级。
-                    partialReason =
-                        $"surface-card-compose-failed: card={card.Key} slot={entry.MaterialSlot}: "
-                        + ex.GetType().Name + ": " + ex.Message;
+                    // 单卡失败 ⇒ 该卡缺面 + Partial（其余卡照常交付），不否决整帧。
+                    // 失败事实（阶段/卡/槽/类型/消息/栈）走唯一载体，原因文本只有一个拼装点。
+                    NoteCardFailure(
+                        ref partialReason, input.WindowId, SurfaceFrameCardFailure.StageCardLoop,
+                        card.Key, entry.MaterialSlot, ex);
                     degradations.Add(SurfaceDegradation.Create(
                         SurfaceReason.CardFaceMissing, SurfaceDegradationStage.Compose,
                         SurfaceDegradationScope.Card, subject: card.Key));
@@ -510,18 +509,18 @@ public sealed partial class SurfaceFrameComposer
                 }
             }
 
-            // 一次性批量产面：失败按卡归因；玻璃槽失败 ⇒ 该槽就地禁用（不整拍作废）。
+            // 一次性批量产面：失败按卡归因（与单卡通道同语义）；玻璃槽失败 ⇒ 该槽就地禁用（不整拍作废）。
             cardLoopMs = composeClock.Elapsed.TotalMilliseconds - loopStartedMs;
-            if (abortReason is null && pendingBatch is { Count: > 0 })
+            if (pendingBatch is { Count: > 0 })
             {
                 var batchStartedMs = composeClock.Elapsed.TotalMilliseconds;
                 cardsBatched = pendingBatch.Count;
-                composeStage = "batch";
-                abortReason = FlushBatch(
+                composeStage = SurfaceFrameCardFailure.StageBatch;
+                FlushBatch(
                     pendingBatch, backend, delivery, faces, input.Viewport, ct,
                     pixelInputs, composeClock, ref cardsPrimaryMs, ref cardsRendered,
-                    ref glassSlotDisabled);
-                composeStage = "card-loop";
+                    ref glassSlotDisabled, input.WindowId, degradations, ref partialReason);
+                composeStage = SurfaceFrameCardFailure.StageCardLoop;
                 batchMs = composeClock.Elapsed.TotalMilliseconds - batchStartedMs;
             }
 
@@ -537,13 +536,8 @@ public sealed partial class SurfaceFrameComposer
             composite?.Dispose();
         }
 
-        // 单卡确定性失败：本拍无成品（唯一帧级出口）。不做「改规格重跑」——重跑只会重复同一装配错误。
-        if (abortReason is not null)
-        {
-            AbandonBeat(beatAccount, "card-loop", composeClock);
-            return SurfaceFrameComposeAttempt.Aborted(
-                abortReason, glassSlotDisabled, faces, pageField, degradations);
-        }
+        // 单卡失败在两条通道都落 Partial（见上方两个 catch）；本拍只有在完全没有成品时才由
+        // SurfaceFrameComposeAttempt.Aborted（设备/宿主级）表达，入口处统一释放像素并抛一次。
 
         // 光学场：一次 CommitFrame 产出本帧唯一快照（唯一交接点）。
         // Hub 的 Fail 路径（CommitRejected / MaterialOpticsMissing / ResolutionOverflow）
@@ -1015,6 +1009,43 @@ public sealed partial class SurfaceFrameComposer
         return SurfaceFrameComposeAttempt.Completed(
             snapshot, glassSlotDisabled, faces, pageField, degradations);
     }
+
+    /// <summary>
+    /// 单卡失败的唯一登记点（单卡/批量两条通道共用）：首个失败定 Partial 原因，逐卡另落一条诊断。
+    /// <para>为什么由首个失败定原因：一拍可能有多个失败卡，<c>Partial.Reason</c> 只能容纳一个事实；
+    /// 取首个保证同一输入可复算（后写覆盖会让原因随卡序漂移），其余失败由 degradation 与诊断日志承载。</para>
+    /// </summary>
+    private void NoteCardFailure(
+        ref string? partialReason, string windowId, string stage, string cardKey, string slot, Exception ex)
+    {
+        var failure = SurfaceFrameCardFailure.Capture(stage, cardKey, slot, ex);
+        partialReason ??= failure.ToReasonText();
+        ReportCardFailure(windowId, failure);
+    }
+
+    /// <summary>单卡失败诊断（同卡同阶段同异常类型在窗口内只带栈落一次；后续按 suppressed 计数）。</summary>
+    private void ReportCardFailure(string windowId, in SurfaceFrameCardFailure failure)
+    {
+        if (!SurfaceLogEmission.ShouldEmit(CardFailureLogId, CardFailureWindowMs, failure.LogKey)) return;
+        var suppressed = SurfaceLogEmission.ConsumeSuppressed(CardFailureLogId, failure.LogKey);
+        _log.Write(CardFailureLogId, new
+        {
+            window = windowId,
+            stage = failure.Stage,
+            card = failure.CardKey,
+            slot = failure.Slot,
+            errorType = failure.ErrorType,
+            message = failure.Message,
+            stack = failure.Stack ?? "-",
+            suppressed,
+        });
+    }
+
+    /// <summary>单卡失败诊断键（新 msgId：既有 surface.refresh.failed 模板已发布，禁改其占位符）。</summary>
+    private const string CardFailureLogId = "surface.refresh.failed.card";
+
+    /// <summary>同失败键带栈的最小间隔（首帧带栈；同键后续只计数）。</summary>
+    private const int CardFailureWindowMs = 600_000;
 
     /// <summary>批量通道的挂起卡（渲染上下文；仅无分层帧使用，裁片恒为 null）。</summary>
     private readonly record struct PendingCard(

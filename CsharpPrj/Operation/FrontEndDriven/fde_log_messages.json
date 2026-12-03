@@ -269,6 +269,16 @@
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
+    "surface.refresh.failed.card": {
+      "template": "[表面] 单卡合成失败（同卡同阶段同类型首帧带栈，后续只计数） — window={window}, stage={stage}, card={card}, slot={slot}, errorType={errorType}, message={message}, stack={stack}, suppressed={suppressed}",
+      "level": "Warning",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.detail",
+      "artifactPolicy": {
+        "maxChars": 4096,
+        "onNewline": true
+      }
+    },
     "surface.present_model.source": {
       "template": "[表面] 呈现模型来源（计划缺失/已发布都必须可指认） — reason={reason}, presentModel={presentModel}, planFingerprint={planFingerprint}",
       "category": "FrontEndDriven.Skin",

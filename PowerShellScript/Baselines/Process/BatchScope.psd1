@@ -12,7 +12,8 @@
     # 守卫实际路径 = Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1。
 
     # 2026-12-03：切换到「配置生成治理（CFG-1）」实施授权单。
-    Manifest = @{ Value = 'Docs\analysis\2026\12\12.3\2026-12-03-配置生成治理.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    # 2026-12-03 晚：切换到「UI 闪烁与玻璃失效（UI-FLICKER）」实施授权单（B1 起；CFG-1 保留在其清单，不再作为本批判据）。
+    Manifest = @{ Value = 'Docs\analysis\2026\12\12.3\2026-12-03-UI闪烁与玻璃失效.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

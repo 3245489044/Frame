@@ -21,10 +21,9 @@ internal enum SurfaceFrameComposeStatus
 
 /// <summary>
 /// 一次合成尝试的结果。
-/// <para>旧实现有两套帧级失败：光学提交返回 <c>Aborted</c>，卡异常与空计划直接 <c>throw</c>。
-/// 抛出路径不释放已产出卡面（<c>DisposeUncommitted</c> 只覆盖 Aborted），且账本在尝试前已记 Composed。
-/// 本类型把两条路径合并为「尝试 → 状态 → 边界出口」：卡异常也落到 <see cref="Aborted"/>，
-/// 由入口统一释放并抛一次。</para>
+/// <para>三条出口：<see cref="Completed"/>（干净成品）、<see cref="Partial"/>（有卡失败但仍有成品）、
+/// <see cref="Aborted"/>（设备/宿主级失败，无成品）。**单卡异常不是中止**：两条通道
+/// （单卡 / 批量）都落 <see cref="Partial"/>，由 <c>SurfaceFrameCardFailure</c> 逐卡登记失败事实。</para>
 /// <para><see cref="GlassSlotDisabled"/> = 本拍被逐槽禁用的玻璃卡数（该槽就地降为
 /// <see cref="SurfaceGlassSpec.WithoutBackdrop"/> 形态并记账；**不**作废已产出的像素）。</para>
 /// </summary>
@@ -37,7 +36,8 @@ internal sealed class SurfaceFrameComposeAttempt
         int glassSlotDisabled,
         IReadOnlyDictionary<string, SurfaceCardFace> faces,
         Bitmap? pageField,
-        List<SurfaceDegradation> degradations)
+        List<SurfaceDegradation> degradations,
+        SurfaceFrameAbortCause? abortCause = null)
     {
         Status = status;
         Snapshot = snapshot;
@@ -46,10 +46,14 @@ internal sealed class SurfaceFrameComposeAttempt
         Faces = faces;
         PageField = pageField;
         Degradations = degradations;
+        AbortCause = abortCause;
     }
 
     /// <summary>本拍终态。</summary>
     public SurfaceFrameComposeStatus Status { get; }
+
+    /// <summary>中止原因（仅 <see cref="SurfaceFrameComposeStatus.Aborted"/> 非空；封闭枚举）。</summary>
+    public SurfaceFrameAbortCause? AbortCause { get; }
 
     /// <summary>成品快照（<see cref="SurfaceFrameComposeStatus.Aborted"/> 时无意义）。</summary>
     public SurfaceFrameSnapshot Snapshot { get; }
@@ -85,13 +89,23 @@ internal sealed class SurfaceFrameComposeAttempt
         => new(SurfaceFrameComposeStatus.Partial, snapshot, reason, glassSlotDisabled,
             faces, pageField, degradations);
 
-    /// <summary>失败帧（无成品；调用方必须释放自有像素）。</summary>
+    /// <summary>
+    /// 中止帧（无成品；调用方必须释放自有像素）。
+    /// <para>实参是**封闭枚举**而不是自由文本：字符串实参会让「单卡失败」重新混进中止档
+    /// （门禁按 <c>SurfaceFrameAbortCause</c> 判定，见 <c>Check-FrameDisposition</c>）。</para>
+    /// </summary>
+    /// <param name="cause">中止原因（设备/宿主级）。</param>
+    /// <param name="detail">附加事实（可为空；不参与档位判定）。</param>
     public static SurfaceFrameComposeAttempt Aborted(
-        string reason, int glassSlotDisabled,
+        SurfaceFrameAbortCause cause, string detail, int glassSlotDisabled,
         IReadOnlyDictionary<string, SurfaceCardFace> faces, Bitmap? pageField,
         List<SurfaceDegradation> degradations)
-        => new(SurfaceFrameComposeStatus.Aborted, SurfaceFrameSnapshot.Empty, reason, glassSlotDisabled,
-            faces, pageField, degradations);
+    {
+        var code = SurfaceFrameAbortReason.Code(cause);
+        var reason = string.IsNullOrEmpty(detail) ? code : code + ":" + detail;
+        return new(SurfaceFrameComposeStatus.Aborted, SurfaceFrameSnapshot.Empty, reason, glassSlotDisabled,
+            faces, pageField, degradations, cause);
+    }
 
     /// <summary>丢弃未成品的自有像素（CPU 面 + 页场）。引擎面是借用的，不释放。</summary>
     public void ReleaseUncommitted()

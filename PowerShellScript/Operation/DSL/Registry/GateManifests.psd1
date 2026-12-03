@@ -4121,6 +4121,14 @@
         Form   = 'SingleSource'
         Note   = '表面契约单源：Clamp=1 / LegacyTestLook=0 / Negotiate=0 / Enabled 外部写=0 / 档位字面量=0（解析器除外）'
     }
+    FrameDisposition = @{
+        Domain = 'Ui'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Family = 'Presentation'
+        Form   = 'Consistency'
+        Note   = '帧级失败档（F1）：单卡失败两条通道同语义（Partial）+ Partial 原因单拼装点 + 中止档封闭枚举 + 失败归因 msgId 双侧存在；负对照必红'
+    }
     SurfaceFrameLedger = @{
         Domain = 'Ui'
         Args   = @{ Check = $true }

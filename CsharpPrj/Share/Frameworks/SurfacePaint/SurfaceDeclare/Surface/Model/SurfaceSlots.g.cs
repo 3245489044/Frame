@@ -26,7 +26,7 @@ public static class SurfaceSlotsGenerated
     public const string GeneratedFrom = "Config/ui/ui.entry.ushar";
 
     /// <summary>声明指纹（= ui.generated.json 的 fingerprint）。</summary>
-    public const string Fingerprint = "963930577ac7df784f67aab1c0a4bd591fcfde9c11e82bc3897ca71c978ea8dd";
+    public const string Fingerprint = "ce49d68b5b8bb7e6b556025ff2b35847cf3bdb12086258bb839d9303a2527c49";
 
     /// <summary>矩阵行（root/nested 已展开）。</summary>
     public static readonly IReadOnlyList<SurfaceSlotRow> Rows = new SurfaceSlotRow[]

@@ -55,11 +55,12 @@ public sealed partial class SurfaceFrameComposer
     /// <para>批量通道**自身**逐卡检查取消：跨边界调用不可拆分，但批内每卡的归因/建面都可取消。</para>
     /// <para>耗时与单卡分支同口径累加进本帧的 <c>cardsPrimaryMs</c> / <c>cardsRendered</c>（同一 <c>composeClock</c>）。</para>
     /// </summary>
-    private string? FlushBatch(
+    private void FlushBatch(
         List<PendingCard> pending, ISurfaceRenderBackend backend, SurfaceCardDelivery delivery,
         Dictionary<string, SurfaceCardFace> faces, SurfaceViewport viewport, CancellationToken ct,
         List<SurfacePixelInputs> pixelInputs, Stopwatch composeClock,
-        ref double cardsPrimaryMs, ref int cardsRendered, ref int glassSlotDisabled)
+        ref double cardsPrimaryMs, ref int cardsRendered, ref int glassSlotDisabled,
+        string windowId, List<SurfaceDegradation> degradations, ref string? partialReason)
     {
         var count = pending.Count;
         // 帧级单后端（B3）：批量通道不按「上一批未就绪」缩减提交面，整批一次提交；
@@ -123,15 +124,19 @@ public sealed partial class SurfaceFrameComposer
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // 批量通道单卡失败 ⇒ 帧级 Aborted（唯一出口），由入口统一释放已产出的卡面。
-                return $"surface-card-compose-failed: card={item.Card.Key} slot={item.Entry.MaterialSlot}: "
-                       + ex.GetType().Name + ": " + ex.Message;
+                // 单卡失败 ⇒ 该卡缺面 + Partial（与单卡通道同语义）：整帧继续交付，其余卡像素不受影响。
+                // 失败事实与原因文本走唯一载体/唯一拼装点（SurfaceFrameCardFailure / NoteCardFailure）。
+                NoteCardFailure(
+                    ref partialReason, windowId, SurfaceFrameCardFailure.StageBatch,
+                    item.Card.Key, item.Entry.MaterialSlot, ex);
+                degradations.Add(SurfaceDegradation.Create(
+                    SurfaceReason.CardFaceMissing, SurfaceDegradationStage.Compose,
+                    SurfaceDegradationScope.Card, subject: item.Card.Key));
             }
         }
 
         Interlocked.Increment(ref _batchFrames);
         Interlocked.Add(ref _batchBatchCards, submitCount);
-        return null;
     }
 
     /// <summary>

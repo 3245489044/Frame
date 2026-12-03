@@ -3068,6 +3068,31 @@
       ],
       "file": "Frame/CsharpPrj/Operation/StateHoldDriven/FunctionStorage/fs_log_messages.json",
       "note": "L2：完成键 Info 进程内一次；重复降 Debug 并带 repeatCount，不静默吞重复。"
+    },
+    {
+      "domain": "单卡合成失败归因（阶段/卡/槽/类型/消息/栈）",
+      "batch": "2026-12-03 UI 闪烁与玻璃失效（UI-FLICKER）B1",
+      "channel": "msgId",
+      "msgId": "surface.refresh.failed.card",
+      "owner": "Frame/Share/SurfacePaint（SurfaceFrameComposer.Delivery）",
+      "status": "registered",
+      "level": "Warning",
+      "template": "[表面] 单卡合成失败（同卡同阶段同类型首帧带栈，后续只计数） — window={window}, stage={stage}, card={card}, slot={slot}, errorType={errorType}, message={message}, stack={stack}, suppressed={suppressed}",
+      "placeholders": [
+        "window",
+        "stage",
+        "card",
+        "slot",
+        "errorType",
+        "message",
+        "stack",
+        "suppressed"
+      ],
+      "triggers": [
+        "SurfaceFrameComposer.NoteCardFailure（单卡通道 catch / 批量通道 catch；同 (stage,card,slot,errorType) 600s 窗口首帧带栈，其余只累计 suppressed）"
+      ],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "F1-3：既有 surface.refresh.failed 模板已发布（禁改占位符），故失败归因字段另开新 msgId。stack 为多行产物，按 artifactPolicy 外置；本键只承载单卡档，不含中止档（中止原因走 SurfaceFrameAbortCause 受控码）。"
     }
   ]
 }

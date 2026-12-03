@@ -14,6 +14,7 @@ using Share.Conversation.Rendering.Surface.Gather;
 using Share.SurfacePaint.Hosting;
 using Strategy.Refresh.Model;
 using Strategy.Refresh.Ports;
+using Strategy.SurfaceHosting.Present;
 using SurfacePaint.Contracts;
 using UiBackend;
 
@@ -43,6 +44,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     /// <summary>窗口级宿主事实源（null ⇒ 回落进程级事实）。</summary>
     private readonly ISurfaceHostFactSource? _facts;
+    private readonly ISurfaceComposeSubmitter? _composeSubmitter;
     private readonly SurfaceFrameContext _context = new();
     private readonly object _openGate = new();
     /// <summary>本拍采集输入的**唯一所有者**：清理 / 回写 / 读取三个时机都只在它内部。</summary>
@@ -79,6 +81,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <param name="moduleSource">宿主侧子模块装配端口（null ⇒ 闭合失败可见）。</param>
     /// <param name="pointerSource">指针来源（null ⇒ 显式不可用）。</param>
     /// <param name="facts">窗口级宿主事实源（null ⇒ 回落进程级事实）。</param>
+    /// <param name="composeSubmitter">合成提交面（唯一写票点；null/不可用 ⇒ 就地合成回退）。</param>
     public SurfaceFrameRefreshRenderer(
         string slotKey,
         Func<SurfaceCaptureAttempt> capture,
@@ -86,7 +89,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         ISurfaceFrameGatherSource? viewSource = null,
         ISurfaceFrameModuleSource? moduleSource = null,
         ISurfacePointerSource? pointerSource = null,
-        ISurfaceHostFactSource? facts = null)
+        ISurfaceHostFactSource? facts = null,
+        ISurfaceComposeSubmitter? composeSubmitter = null)
     {
         SlotKey = slotKey;
         _composer = composer;
@@ -97,6 +101,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         _moduleSource = moduleSource;
         _pointerSource = pointerSource ?? UnavailablePointerSource.Instance;
         _facts = facts;
+        _composeSubmitter = composeSubmitter;
     }
 
     public string SlotKey { get; }
@@ -125,8 +130,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// </summary>
     private const int ComposeExecutionMs = 10_000;
 
-    // 代次单源（K1）：本渲染器实例的工作身份权威；代次只能由它发号。
-    private readonly Modules.Frameworks.WorkIdentity.WorkIdentityAuthority _workIdentity = new();
+    // 代次与票据由合成提交面单点持有（K1/F2）；渲染器不再自建身份权威或第二张票。
 
     /// <summary>
     /// 同窗口合成票**串行提交闸**（唯一）：上一张票未落地前不投新票。
@@ -660,12 +664,12 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 return DeadlineUnchanged(CanceledReason, composeDeadline.Phase);
             }
 
-            var composeLane = ComposeLaneDisabled ? null : ThreadingBridge.Orchestration?.Lane(ThreadLane.Compose);
+            var composeSubmitter = ComposeLaneDisabled ? null : _composeSubmitter;
             var composeThreadId = 0;
             SurfaceFrameSnapshot snapshot;
-            if (composeLane is { IsInline: false } lane)
+            if (composeSubmitter is { IsAvailable: true } submitter)
             {
-                var composedOnLane = await ComposeOnLaneAsync(lane, input, gather, composeDeadline, ct).ConfigureAwait(false);
+                var composedOnLane = await ComposeOnLaneAsync(submitter, input, gather, composeDeadline, ct).ConfigureAwait(false);
                 if (composedOnLane.Snapshot is null)
                 {
                     // Superseded/Dropped/TimedOut/Cancelled（含队列拒绝）= 本拍不出帧，**不是错误**：
@@ -867,7 +871,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
 
     /// <summary>
     /// 在 Compose 车道上执行一次合成；返回 null ⇒ 本拍未产出帧（被取代/丢弃/超时/取消/队列拒绝）。
-    /// <para>票据结构事实：<c>CoalesceKey=WindowId</c>（同窗口的排队票可被更新代际合并）、
+    /// <para>票据结构事实由 <see cref="ISurfaceComposeSubmitter"/> 单点构造：阶段限定 <c>Key</c>、
     /// <c>FreshnessDeadline=ComposeExecutionMs</c>（排队超过合成预算的票只交付过时内容 ⇒ 车道判丢弃）、
     /// <c>ExecutionDeadline=ComposeExecutionMs</c>（悬挂护栏）、<c>AllowDrop=true</c>（帧可丢）。
     /// 三者同源（<see cref="ComposeExecutionMs"/>），不再拿聚拢预算 200ms 当新鲜期。</para>
@@ -879,7 +883,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// <para><c>LastComposeThreadId</c> 必须在此工作体内取：调用方线程 id 无法证明合成线程。</para>
     /// </summary>
     private async Task<(SurfaceFrameSnapshot? Snapshot, int ComposeThreadId, bool LaneCanceled)> ComposeOnLaneAsync(
-        IWorkLane lane, SurfaceFrameInput input, SurfaceGatherFrame gather, DeadlineScope composeBudget, CancellationToken ct)
+        ISurfaceComposeSubmitter submitter, SurfaceFrameInput input, SurfaceGatherFrame gather, DeadlineScope composeBudget, CancellationToken ct)
     {
         if (!await _composeSubmitGate.WaitAsync(composeBudget.Remaining, ct).ConfigureAwait(false))
         {
@@ -892,47 +896,33 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         try
         {
             var windowId = input.WindowId;
-            // 阶段限定键：上屏合成有自己的命名空间，禁与帧合成共用裸 windowId
-            // （否则车道 latest 把上游新票判成 R-DUPLICATE，2026-12-03 复发根因 R1）。
-            var workKey = SurfaceWorkKey.Frame(windowId);
-            using var lease = _workIdentity.Acquire(workKey);
-            var ticket = new WorkTicket(
-                Id: "surface.compose:frame:" + windowId,
-                Purpose: "surface.frame.compose",
-                Lane: ThreadLane.Compose,
-                Affinity: WorkAffinity.Background,
-                Cost: WorkCost.High,
-                CoalesceKey: SurfaceWorkKey.Text(workKey),
-                Generation: lease.Generation,
-                FreshnessDeadline: TimeSpan.FromMilliseconds(ComposeExecutionMs),
-                ExecutionDeadline: TimeSpan.FromMilliseconds(ComposeExecutionMs),
-                AllowDrop: true,
-                CorrelationId: SlotKey,
-                Key: workKey);
+            var budget = TimeSpan.FromMilliseconds(ComposeExecutionMs);
 
             // 产物交接：车道判 TimedOut 时**不等**工作体，产物可能晚到 ⇒ 由本对象唯一决定谁负责 ReleaseFrames。
             var handoff = new ComposeHandoff();
             Exception? fault = null;
             var composeThreadId = 0;
 
-            var result = await lane.RunAsync(ticket, laneToken =>
-            {
-                // 只取到工作体局部：与 composeMs/LastGeneration 同一拍一起发布（避免「异常拍」只更新线程 id）。
-                composeThreadId = Environment.CurrentManagedThreadId;
-                try
+            var result = await submitter.SubmitFrameAsync(
+                windowId, SlotKey, budget, budget,
+                laneToken =>
                 {
-                    var produced = _composer.Compose(input, gather, laneToken);
-                    // 交接点：返回 false ⇒ 调用方已放弃，本工作体是唯一所有者，必须立即归还。
-                    if (!handoff.Publish(produced)) produced.ReleaseFrames();
-                }
-                catch (Exception ex)
-                {
-                    fault = ex;
-                    throw;
-                }
+                    // 只取到工作体局部：与 composeMs/LastGeneration 同一拍一起发布（避免「异常拍」只更新线程 id）。
+                    composeThreadId = Environment.CurrentManagedThreadId;
+                    try
+                    {
+                        var produced = _composer.Compose(input, gather, laneToken);
+                        // 交接点：返回 false ⇒ 调用方已放弃，本工作体是唯一所有者，必须立即归还。
+                        if (!handoff.Publish(produced)) produced.ReleaseFrames();
+                    }
+                    catch (Exception ex)
+                    {
+                        fault = ex;
+                        throw;
+                    }
 
-                return ValueTask.CompletedTask;
-            }).ConfigureAwait(false);
+                    return ValueTask.CompletedTask;
+                }).ConfigureAwait(false);
 
             if (fault is { } failure)
             {
@@ -943,11 +933,11 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
                 if (failure is OperationCanceledException)
                 {
                     ct.ThrowIfCancellationRequested();
-                    AbandonComposition(handoff, lane, result, windowId, failure);
+                    AbandonComposition(handoff, submitter, result, windowId, failure);
                     return (null, 0, true);
                 }
 
-                AbandonComposition(handoff, lane, result, windowId, failure);
+                AbandonComposition(handoff, submitter, result, windowId, failure);
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
             }
 
@@ -955,7 +945,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             {
                 // 取代/丢弃/拒绝/超时/取消：本拍不交付。**晚到产物**由交接对象归还（车道不等工作体，
                 // 原先 `composed?.ReleaseFrames()` 此刻恒为 null ⇒ 整帧位图无人释放）。
-                AbandonComposition(handoff, lane, result, windowId, fault: null);
+                AbandonComposition(handoff, submitter, result, windowId, fault: null);
                 return (null, 0, false);
             }
 
@@ -1029,14 +1019,14 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// 车道生命周期停止（<c>R-LANE-STOPPED</c>）与「被新拍取代」是两件事。</para>
     /// </summary>
     private void AbandonComposition(
-        ComposeHandoff handoff, IWorkLane lane, WorkResult result, string windowId, Exception? fault)
+        ComposeHandoff handoff, ISurfaceComposeSubmitter submitter, WorkResult result, string windowId, Exception? fault)
     {
         handoff.Abandon();
 
         // 故障（非取消）走调用方通道；此处不制造「放弃」账（否则异常拍会被读成车道丢弃/故障）。
         if (fault is not null && fault is not OperationCanceledException) return;
 
-        var snapshot = lane.Snapshot();
+        var snapshot = submitter.Snapshot();
         var canceled = fault is OperationCanceledException;
         var outcome = canceled ? WorkOutcome.Cancelled : result.Outcome;
         // 取消路径的票面 Reason 常为 None ⇒ 用 CanceledReason；其余一律读票面的原因码。

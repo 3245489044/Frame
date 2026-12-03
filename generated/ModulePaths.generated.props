@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-12-03 15:42:12
+  生成时间: 2026-12-03 18:40:53
 -->
 <Project>
 
@@ -180,6 +180,7 @@
     <Mod_Share_Observe_Probing>$(CsharpPrjDir)Share\Frameworks\Observe.Probing\</Mod_Share_Observe_Probing>
     <Mod_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\</Mod_Share_ContextGeometry>
     <Mod_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\</Mod_Share_PortContext>
+    <Mod_Share_DataSlice>$(CsharpPrjDir)Share\Frameworks\DataSlice\</Mod_Share_DataSlice>
     <Mod_Share_RefreshBeat>$(CsharpPrjDir)Share\Frameworks\RefreshBeat\</Mod_Share_RefreshBeat>
     <Mod_Share_Operations>$(CsharpPrjDir)Share\Frameworks\Operations\</Mod_Share_Operations>
     <Mod_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\</Mod_Diagnostics>
@@ -361,6 +362,7 @@
     <Proj_Share_Observe_Probing>$(CsharpPrjDir)Share\Frameworks\Observe.Probing\Share.Observe.Probing.csproj</Proj_Share_Observe_Probing>
     <Proj_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\Share.ContextGeometry.csproj</Proj_Share_ContextGeometry>
     <Proj_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\Share.PortContext.csproj</Proj_Share_PortContext>
+    <Proj_Share_DataSlice>$(CsharpPrjDir)Share\Frameworks\DataSlice\Share.DataSlice.csproj</Proj_Share_DataSlice>
     <Proj_Share_RefreshBeat>$(CsharpPrjDir)Share\Frameworks\RefreshBeat\Share.RefreshBeat.csproj</Proj_Share_RefreshBeat>
     <Proj_Share_Operations>$(CsharpPrjDir)Share\Frameworks\Operations\Share.Operations.csproj</Proj_Share_Operations>
     <Proj_Diagnostics>$(CsharpPrjDir)Share\Frameworks\Diagnostics\Diagnostics.csproj</Proj_Diagnostics>

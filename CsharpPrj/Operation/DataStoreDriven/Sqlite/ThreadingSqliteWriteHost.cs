@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Modules.Threading;
 using Operation.DataStoreDriven.Abstractions;
 using UniversalWorkflowFramework.Storage;
+using UniversalWorkflowFramework.StorageFramework.Abstractions;
 using UniversalWorkflowFramework.StorageFramework.Sqlite;
 
 namespace Operation.DataStoreDriven.Sqlite;
@@ -44,6 +45,19 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
     public static ThreadingSqliteWriteHost Shared { get; } = new();
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly IReadOnlyList<IWriteConnectionObserver> _observers;
+
+    /// <summary>无观察者的默认实例（<see cref="Shared"/> 与既有装配路径的默认形态）。</summary>
+    public ThreadingSqliteWriteHost()
+        : this(Array.Empty<IWriteConnectionObserver>())
+    {
+    }
+
+    /// <summary>组合根注入写连接观察者（构造函数注入，禁静态槽）。观察者失败按自身档位处置（shadow 不阻断业务写）。</summary>
+    public ThreadingSqliteWriteHost(IReadOnlyList<IWriteConnectionObserver> observers)
+    {
+        _observers = observers ?? Array.Empty<IWriteConnectionObserver>();
+    }
 
     /// <summary>取/建库级写通道条目（端口视角）—— 与 <see cref="GetEntry"/> 同义，保留端口入口。</summary>
     public ISqliteWriteEntry GetOrCreate(string connectionString) => GetEntry(connectionString);
@@ -79,11 +93,12 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         return _entries.GetOrAdd(key, _ => CreateEntry(connectionString));
     }
 
-    private static Entry CreateEntry(string connectionString)
+    private Entry CreateEntry(string connectionString)
     {
+        var sourceKey = SqliteWriteOwnerRegistry.DbPathOf(connectionString);
         var actor = new SingleWriterActor<SQLiteConnection>(
-            create: () => OpenWriteConnection(connectionString),
-            name: "sqlite-writer:" + Path.GetFileName(SqliteWriteOwnerRegistry.DbPathOf(connectionString)),
+            create: () => OpenWriteConnection(connectionString, sourceKey),
+            name: "sqlite-writer:" + Path.GetFileName(sourceKey),
             dispose: conn =>
             {
                 try { conn.Dispose(); }
@@ -93,23 +108,29 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
                     StorageConsistencyEvents.Report(StorageConsistencyEvents.ReleaseFailed, new
                     {
                         op = "dispose",
-                        db = SqliteWriteOwnerRegistry.DbPathOf(connectionString),
+                        db = sourceKey,
                         error = ex.Message,
                     });
                 }
             },
             callerWaitTimeout: WriteExecutionTimeout);
         actor.Start();
-        return new Entry { ConnectionString = connectionString, Actor = actor };
+        return new Entry { ConnectionString = connectionString, Actor = actor, Observers = _observers, SourceKey = sourceKey };
     }
 
-    /// <summary>在 worker 线程上打开常驻写连接并初始化（WAL + busy_timeout，幂等语义 = 每次新建即设好）。</summary>
-    private static SQLiteConnection OpenWriteConnection(string connectionString)
+    /// <summary>在 worker 线程上打开常驻写连接并初始化（WAL + busy_timeout，幂等语义 = 每次新建即设好）。
+    /// 打开完成后通知观察者（唯一通知点；观察者不得在此之外订阅驱动回调）。</summary>
+    private SQLiteConnection OpenWriteConnection(string connectionString, string sourceKey)
     {
         var conn = new SQLiteConnection(connectionString);
         conn.Open();
         using (var busy = conn.CreateCommand()) { busy.CommandText = "PRAGMA busy_timeout = 5000;"; busy.ExecuteNonQuery(); }
         using (var wal = conn.CreateCommand()) { wal.CommandText = "PRAGMA journal_mode = WAL;"; wal.ExecuteNonQuery(); }
+        foreach (var observer in _observers)
+        {
+            observer.OnOpened(sourceKey, conn);
+        }
+
         return conn;
     }
 
@@ -197,6 +218,13 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
     {
         public required string ConnectionString { get; init; }
         public required SingleWriterActor<SQLiteConnection> Actor { get; init; }
+
+        /// <summary>写连接观察者（构造注入；空集 = 无观察者）。</summary>
+        public IReadOnlyList<IWriteConnectionObserver> Observers { get; init; } = Array.Empty<IWriteConnectionObserver>();
+
+        /// <summary>归一化库路径（观察者用于按源分实例）。</summary>
+        public string SourceKey { get; init; } = string.Empty;
+
         /// <summary>事务门：TxOpen 置位期间，单条 autocommit 写须等待（避免混入在途事务）。</summary>
         public readonly object Sync = new();
         public bool TxOpen;
@@ -205,16 +233,36 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         public int TxOwnerThreadId;      // 打开线程
         public long TxOpenedAtTicks;     // 打开时刻（Stopwatch 时间戳）
 
+        // 事务门通知去重：打开通知在首个语句执行时补发（此时连接可用），清除通知在 MarkTxIdle 收敛。
+        private bool _txOpenNotified;
+        private volatile SQLiteConnection? _lastConnection;
+
         public bool IsCurrentWorker => Actor.IsCurrentWorker;
 
         public void Execute(Action<SQLiteConnection> action, CancellationToken cancellationToken = default)
-            => Actor.Execute(action, cancellationToken);
+            => Actor.Execute(c =>
+            {
+                NotifyOpened(c);
+                action(c);
+                NotifyAfterStatement(c);
+            }, cancellationToken);
 
         public T Execute<T>(Func<SQLiteConnection, T> action, CancellationToken cancellationToken = default)
-            => Actor.Execute(action, cancellationToken);
+            => Actor.Execute(c =>
+            {
+                NotifyOpened(c);
+                var result = action(c);
+                NotifyAfterStatement(c);
+                return result;
+            }, cancellationToken);
 
         public Task ExecuteAsync(Action<SQLiteConnection> action, CancellationToken cancellationToken = default)
-            => Actor.ExecuteAsync(action, cancellationToken);
+            => Actor.ExecuteAsync(c =>
+            {
+                NotifyOpened(c);
+                action(c);
+                NotifyAfterStatement(c);
+            }, cancellationToken);
 
         public void MarkTxOpen(string? owner = null)
         {
@@ -224,18 +272,68 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
                 TxOwner = string.IsNullOrWhiteSpace(owner) ? $"tx@{Environment.CurrentManagedThreadId}" : owner;
                 TxOwnerThreadId = Environment.CurrentManagedThreadId;
                 TxOpenedAtTicks = Stopwatch.GetTimestamp();
+                _txOpenNotified = false;
             }
         }
 
         public void MarkTxIdle()
         {
+            bool notify;
             lock (Sync)
             {
                 TxOpen = false;
                 TxOwner = null;
                 TxOwnerThreadId = 0;
                 TxOpenedAtTicks = 0;
+                notify = _txOpenNotified;
+                _txOpenNotified = false;
                 Monitor.PulseAll(Sync);
+            }
+
+            if (!notify) return;
+            if (Observers.Count == 0 || _lastConnection is null) return;
+            try
+            {
+                // 提交行须在数据之后落账：经 actor 排队，保证与事务语句同序。
+                Actor.Execute(c => NotifyIdle(c));
+            }
+            catch (Exception)
+            {
+                // 关闭期/释放期：通道已停则不再补发（不得把释放失败升级为业务写失败）。
+            }
+        }
+
+        private void NotifyOpened(SQLiteConnection connection)
+        {
+            _lastConnection = connection;
+            bool open;
+            lock (Sync)
+            {
+                open = TxOpen && !_txOpenNotified;
+                if (open) _txOpenNotified = true;
+            }
+
+            if (!open) return;
+            foreach (var observer in Observers)
+            {
+                observer.OnTransactionOpened(SourceKey, connection);
+            }
+        }
+
+        private void NotifyAfterStatement(SQLiteConnection connection)
+        {
+            if (Observers.Count == 0) return;
+            foreach (var observer in Observers)
+            {
+                observer.AfterStatement(SourceKey, connection);
+            }
+        }
+
+        private void NotifyIdle(SQLiteConnection connection)
+        {
+            foreach (var observer in Observers)
+            {
+                observer.OnTransactionIdle(SourceKey, connection);
             }
         }
     }

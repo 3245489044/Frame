@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>数据切面适配层</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>DataCenter L3 适配层：把数据库写（行级钩子/事务边界/DDL）变成切面内核能收的变更。唯一接触连接/事务/驱动/表结构；不得定义内核语义类型，不接管投影与派发。</ModuleRule_Description>
+    <ModuleRule_Keywords>数据切面;适配;SQLite;行级钩子;事务边界;DDL</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="落表在同库 slice_* 七表（同事务原子）；不自建第二真源，业务读路径禁读 slice_*" />
+    <ModuleRule_Rule Include="捕获点唯一：写连接打开通知（IWriteConnectionObserver）+ 单一 Update 订阅；回调内只入队，禁执行 SQL" />
+    <ModuleRule_Rule Include="零语义重定义：本工程不得再定义 ChangeRecord/CommitRecord 等内核类型" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>DataCenter.Slice</RootNamespace>
+    <AssemblyName>DataCenter.Slice</AssemblyName>
+    <Description>数据切面适配层（DataCenter L3）— SQLite 行级捕获 / 事务边界 / DDL 事件 / slice_* 落表 / 只读查询</Description>
+  </PropertyGroup>
+
+  <ItemGroup Label="CsharpPrjBakedRefs">
+    <!-- 烘焙轨：DataCenter 对 CsharpPrj 只吃权威产物引用（禁 ProjectReference，避免第二构建轨） -->
+    <Reference Include="Share.DataSlice" HintPath="$(CsharpBuildOutputDir)Share.DataSlice.dll" Private="false" />
+    <Reference Include="UniversalWorkflowFramework" HintPath="$(CsharpBuildOutputDir)UniversalWorkflowFramework.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Data.SQLite.Core" Version="$(SystemDataSQLiteVersion)" />
+  </ItemGroup>
+
+</Project>

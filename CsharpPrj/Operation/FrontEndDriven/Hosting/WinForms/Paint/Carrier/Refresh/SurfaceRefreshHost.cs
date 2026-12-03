@@ -40,6 +40,7 @@ using Strategy.SurfaceHosting;
 using Strategy.SurfaceHosting.Caching;
 using Strategy.SurfaceHosting.Carrier;
 using Strategy.SurfaceHosting.Evidence;
+using Strategy.SurfaceHosting.Present;
 using Strategy.SurfaceHosting.Metrics;
 using Strategy.SurfaceHosting.Posting;
 using SurfacePaint.Contracts;
@@ -725,7 +726,8 @@ internal sealed class SurfaceRefreshHost
             SkinDecoratorPorts.Instance,
             SkinDecoratorPorts.Instance,
             WinFormsPointerSource.Instance,
-            _presentationState);
+            _presentationState,
+            AppServiceProvider.Resolve<ISurfaceComposeSubmitter>());
         _layoutSource = new SurfaceLayoutRefreshSource(form);
 
         // 采集拍与交付内核（层 3）：宿主只提供 WinForms 端口，机制不再留在本类。
@@ -1962,6 +1964,8 @@ internal sealed class SurfaceRefreshHost
 
         // 窗口结束：代际记账随窗口清除（ForgetKey 只清记账、不取消在飞项；关闭后不得再用同 key 入队新代际）。
         RefreshLane?.ForgetKey(_slotKey);
+        // 合成代次账由提交面持有：按窗口清理两个阶段的键（车道同作用域键一并清理）。
+        AppServiceProvider.Resolve<ISurfaceComposeSubmitter>()?.ForgetWindow(_windowId);
         ComposeLane?.ForgetKey(_windowId);
         // 相位中止登记按窗口键分槽，生命周期 = 窗口生命周期：窗口结束即丢弃该键，不留跨窗残留。
         SurfaceFramePhaseAccount.Forget(_slotKey);

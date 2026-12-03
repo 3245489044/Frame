@@ -33,8 +33,14 @@ public static class WorkTicketAdmission
         if (ticket.Affinity == WorkAffinity.Ui && ticket.Lane != ThreadLane.Ui)
             return AdmissionDecision.Reject(WorkReasonCode.AffinityMismatch);
 
-        if (!ticket.AllowDrop && ticket.CoalesceKey is not null)
+        if (!ticket.AllowDrop && ticket.MergeKey is not null)
             return AdmissionDecision.Reject(WorkReasonCode.CoalesceNotDroppable);
+
+        // 车道可要求类型化工作身份：只有旧字符串键 ⇒ 命名空间未分域，拒绝执行（忘记分域 = 起不来）。
+        if (ticket.Key is null
+            && options.Lanes.TryGetValue(ticket.Lane, out var laneOptions)
+            && laneOptions.RequireTypedKey)
+            return AdmissionDecision.Reject(WorkReasonCode.KeyClassMissing);
 
         if (ticket.Cost == WorkCost.High && ticket.ExecutionDeadline is null)
             return AdmissionDecision.Reject(WorkReasonCode.DeadlineMissing);

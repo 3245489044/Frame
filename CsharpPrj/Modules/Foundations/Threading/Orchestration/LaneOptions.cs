@@ -10,4 +10,5 @@ public sealed record LaneOptions(
     int MaxConcurrency,
     int QueueCapacity,
     WorkDropPolicy DropPolicy,
-    ThreadingRuntimeMode? Mode = null);
+    ThreadingRuntimeMode? Mode = null,
+    bool RequireTypedKey = false);

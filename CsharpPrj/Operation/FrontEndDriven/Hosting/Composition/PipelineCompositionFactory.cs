@@ -13,6 +13,7 @@ using UniversalMiddleware.Container;
 using UniversalMiddleware.Conversion;
 using UniversalMiddleware.Conversion.Components;
 using FrameworkAbstractions.ComponentRegistry;
+using Strategy.SurfaceHosting.Present;
 using FrontEndDriven.Implementation;
 using FrontEndDriven.Diagnostics;
 using TConfig;
@@ -239,6 +240,7 @@ public static class PipelineCompositionFactory
         if (AppServiceProvider.Resolve<IThreadingRuntime>() is { } registered)
         {
             ThreadingBridge.InitializeOrchestration(registered);
+            EnsureComposeSubmitter(registered);
             return registered;
         }
 
@@ -266,7 +268,19 @@ public static class PipelineCompositionFactory
 
         AppServiceProvider.Register<IThreadingRuntime>(runtime);
         ThreadingBridge.InitializeOrchestration(runtime);
+        EnsureComposeSubmitter(runtime);
         return runtime;
+    }
+
+    /// <summary>
+    /// 合成提交面装配（**唯一构造点**）：两个合成阶段共用同一实例，消费者拿不到 Compose 车道。
+    /// <para>幂等：已注册（容器或回退表）则复用，避免第二个实例造成两套代次账。</para>
+    /// </summary>
+    private static void EnsureComposeSubmitter(IThreadingRuntime runtime)
+    {
+        if (AppServiceProvider.IsRegistered<ISurfaceComposeSubmitter>()) return;
+
+        AppServiceProvider.Register<ISurfaceComposeSubmitter>(new SurfaceComposeSubmitter(runtime));
     }
 
     /// <summary>

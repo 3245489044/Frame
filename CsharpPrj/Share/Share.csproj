@@ -40,6 +40,8 @@
     <ProjectReference Include="$(Proj_Share_ContextGeometry)" />
     <!-- ★ 上行端口上下文内核（Share.PortContext）：容器-成员上下文唯一装配器/空因码/键轴/三出口同形，零 ProjectReference（仅 BCL） -->
     <ProjectReference Include="$(Proj_Share_PortContext)" />
+    <!-- ★ 数据切面内核（Share.DataSlice）：变更账本模型/语义/端口/内存实现/完整性纯函数，零数据库依赖 -->
+    <ProjectReference Include="$(Proj_Share_DataSlice)" />
     <!-- ★ 顶层功能维护框架（Modules\Frameworks\Feature，L1）：功能声明/事实投影/合成/解析/差量/校验/投影/单事务写回 + 功能目录；与 Pipeline 并列，不互相引用 -->
     <ProjectReference Include="$(Proj_Feature)" />
 

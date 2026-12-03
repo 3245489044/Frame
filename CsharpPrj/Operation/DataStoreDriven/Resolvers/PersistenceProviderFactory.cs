@@ -26,18 +26,18 @@ public static class PersistenceProviderFactory
     // 非 DI 的 Create 路径由调用方显式传入），Persistence 不反向引用 Agent.State。
     private delegate IPersistenceStore StoreFactory(IServiceProvider? sp, IUniversalReferenceManager? manager, PersistenceOptions options,
         ICheckpointStore? placeholderCheckpoints, ISnapshotStore? placeholderSnapshots, IReferenceTypeRegistry? referenceTypeRegistry, IDocumentCodec? codec, ITableSchemaSource? schemaSource,
-        IDbConnectionFactory? sqliteConnectionFactory);
+        IDbConnectionFactory? sqliteConnectionFactory, ISqliteWriteHost? writeHost);
 
     private static readonly IReadOnlyDictionary<PersistenceProvider, StoreFactory> _registry =
         new Dictionary<PersistenceProvider, StoreFactory>
         {
-            [PersistenceProvider.Sqlite] = (sp, manager, options, pc, ps, registry, codec, schemaSource, sqliteConnectionFactory) => new SqlitePersistenceStore(sqliteConnectionFactory ?? SqliteConnectionFactory.FromOptions(options), options, codec, schemaSource),
-            [PersistenceProvider.Graph] = (sp, manager, options, pc, ps, registry, codec, schemaSource, sqliteConnectionFactory) => new GraphPersistenceStore(
+            [PersistenceProvider.Sqlite] = (sp, manager, options, pc, ps, registry, codec, schemaSource, sqliteConnectionFactory, writeHost) => new SqlitePersistenceStore(sqliteConnectionFactory ?? SqliteConnectionFactory.FromOptions(options), options, codec, schemaSource, writeHost),
+            [PersistenceProvider.Graph] = (sp, manager, options, pc, ps, registry, codec, schemaSource, sqliteConnectionFactory, writeHost) => new GraphPersistenceStore(
                 pc ?? sp?.GetRequiredService<ICheckpointStore>()
                     ?? throw new NotSupportedException("Graph 后端需要 ICheckpointStore 占位（建议 UniversalWorkflowFramework.StorageFramework.Core.InMemoryCheckpointStore）。"),
                 ps ?? sp?.GetRequiredService<ISnapshotStore>()
                     ?? throw new NotSupportedException("Graph 后端需要 ISnapshotStore 占位（建议 UniversalWorkflowFramework.StorageFramework.Core.InMemorySnapshotStore）。")),
-            [PersistenceProvider.Local] = (sp, manager, options, pc, ps, registry, codec, schemaSource, sqliteConnectionFactory) => new LocalPersistenceStore(options,
+            [PersistenceProvider.Local] = (sp, manager, options, pc, ps, registry, codec, schemaSource, sqliteConnectionFactory, writeHost) => new LocalPersistenceStore(options,
                 pc ?? sp?.GetRequiredService<ICheckpointStore>()
                     ?? throw new NotSupportedException("Local 后端需要 ICheckpointStore 占位（建议 UniversalWorkflowFramework.StorageFramework.Core.InMemoryCheckpointStore）。"),
                 ps ?? sp?.GetRequiredService<ISnapshotStore>()
@@ -54,7 +54,7 @@ public static class PersistenceProviderFactory
         var codec = sp.GetService<IDocumentCodec>();
         var schemaSource = sp.GetService<ITableSchemaSource>();
         var sqliteConnectionFactory = sp.GetService<IDbConnectionFactory>();
-        return ResolveCore(sp, options, provider, null, null, null, null, codec, schemaSource, sqliteConnectionFactory);
+        return ResolveCore(sp, options, provider, null, null, null, null, codec, schemaSource, sqliteConnectionFactory, null);
     }
 
     /// <summary>从配置对象直接构造（供 Agent 编排器等非 ServiceCollection 组合根使用）。
@@ -63,18 +63,19 @@ public static class PersistenceProviderFactory
     /// <paramref name="sqliteConnectionFactory"/> 组合根已持有的连接工厂（Sqlite 专用）；缺省自建（测试/独立入口）。</summary>
     public static IPersistenceStore Create(PersistenceOptions options, IUniversalReferenceManager? referenceManager = null,
         ICheckpointStore? placeholderCheckpoints = null, ISnapshotStore? placeholderSnapshots = null, IReferenceTypeRegistry? referenceTypeRegistry = null,
-        IDocumentCodec? codec = null, ITableSchemaSource? schemaSource = null, IDbConnectionFactory? sqliteConnectionFactory = null)
+        IDocumentCodec? codec = null, ITableSchemaSource? schemaSource = null, IDbConnectionFactory? sqliteConnectionFactory = null,
+        ISqliteWriteHost? writeHost = null)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return ResolveCore(null, options, options.Provider, referenceManager, placeholderCheckpoints, placeholderSnapshots, referenceTypeRegistry, codec, schemaSource, sqliteConnectionFactory);
+        return ResolveCore(null, options, options.Provider, referenceManager, placeholderCheckpoints, placeholderSnapshots, referenceTypeRegistry, codec, schemaSource, sqliteConnectionFactory, writeHost);
     }
 
     private static IPersistenceStore ResolveCore(IServiceProvider? sp, PersistenceOptions options, PersistenceProvider provider,
         IUniversalReferenceManager? referenceManager, ICheckpointStore? placeholderCheckpoints, ISnapshotStore? placeholderSnapshots, IReferenceTypeRegistry? referenceTypeRegistry, IDocumentCodec? codec, ITableSchemaSource? schemaSource,
-        IDbConnectionFactory? sqliteConnectionFactory)
+        IDbConnectionFactory? sqliteConnectionFactory, ISqliteWriteHost? writeHost)
     {
         if (!_registry.TryGetValue(provider, out var factory))
             throw new NotSupportedException($"未注册的持久化后端: {provider}");
-        return factory(sp, referenceManager, options, placeholderCheckpoints, placeholderSnapshots, referenceTypeRegistry, codec, schemaSource, sqliteConnectionFactory);
+        return factory(sp, referenceManager, options, placeholderCheckpoints, placeholderSnapshots, referenceTypeRegistry, codec, schemaSource, sqliteConnectionFactory, writeHost);
     }
 }

@@ -43,12 +43,13 @@ public static class DataStoreProviderFactory
         ITableSchemaSource? schemaSource = null,
         Func<INodeStore, INodeStore>? nodeStoreDecorator = null,
         IDbConnectionFactory? sqliteConnectionFactory = null,
-        IDbCommandExecutor? channelExecutor = null)
+        IDbCommandExecutor? channelExecutor = null,
+        ISqliteWriteHost? writeHost = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         return options.Provider switch
         {
-            PersistenceProvider.Sqlite => BuildSqliteDataStore(options, sharedBackbone, grounding, codec, schemaSource, nodeStoreDecorator, sqliteConnectionFactory, channelExecutor),
+            PersistenceProvider.Sqlite => BuildSqliteDataStore(options, sharedBackbone, grounding, codec, schemaSource, nodeStoreDecorator, sqliteConnectionFactory, channelExecutor, writeHost),
             PersistenceProvider.LiteDB or PersistenceProvider.Local or PersistenceProvider.Graph
                 => BuildFacade(options, sharedBackbone, referenceManager, placeholderCheckpoints, placeholderSnapshots, referenceTypeRegistry),
             _ => throw new NotSupportedException($"未注册的持久化后端: {options.Provider}"),
@@ -70,7 +71,7 @@ public static class DataStoreProviderFactory
             disposeBackbone: sharedBackbone is null);
     }
 
-    private static IDataStore BuildSqliteDataStore(PersistenceOptions options, IPersistenceStore? sharedBackbone, IGraphGrounding? grounding, IDocumentCodec? codec, ITableSchemaSource? schemaSource, Func<INodeStore, INodeStore>? nodeStoreDecorator = null, IDbConnectionFactory? sqliteConnectionFactory = null, IDbCommandExecutor? channelExecutor = null)
+    private static IDataStore BuildSqliteDataStore(PersistenceOptions options, IPersistenceStore? sharedBackbone, IGraphGrounding? grounding, IDocumentCodec? codec, ITableSchemaSource? schemaSource, Func<INodeStore, INodeStore>? nodeStoreDecorator = null, IDbConnectionFactory? sqliteConnectionFactory = null, IDbCommandExecutor? channelExecutor = null, ISqliteWriteHost? writeHost = null)
     {
         // 连接工厂优先取组合根持有的实例（同库同一写权来源）；未注入 ⇒ 自建（测试/独立入口）。
         var factory = sqliteConnectionFactory ?? SqliteConnectionFactory.FromOptions(options);
@@ -85,7 +86,7 @@ public static class DataStoreProviderFactory
         // 消除 ur_nodes 经 DataUniversal 新连接与节点持久化事务互撞（运行期写锁长持根因）。
         // 单写会话来源：组合根经 IStorageKernelProvider.CreateChannelExecutor() 注入（与本库同一写权）；
         // 未注入（测试 / 独立入口）⇒ 仍以同一 factory 自建，行为逐位不变。
-        var executor = channelExecutor ?? new SqliteChannelSession(ThreadingSqliteWriteHost.Shared, factory);
+        var executor = channelExecutor ?? new SqliteChannelSession(writeHost ?? ThreadingSqliteWriteHost.Shared, factory);
         var nodes = new SqliteNodeStore(executor, prefix + TableNames.Nodes, codec, schemaSource);
         // 装配顺序修正（消除"绕组装漂移"）：注入引用守卫时，先建写透守卫，再以守卫为底层构造
         // Zone/Config/Checkpoint/nodes——守卫覆盖整库写面（R2 结构保证），判别类型镜像与否由守卫白名单裁决。

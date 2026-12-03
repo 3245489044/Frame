@@ -1,0 +1,59 @@
+using System.Data.SQLite;
+using Share.DataSlice;
+
+namespace DataCenter.Slice;
+
+/// <summary>捕获适配（单源运行态）：按库一个实例（写 worker 串行）。</summary>
+public sealed partial class SliceCaptureObserver
+{
+    private sealed class SourceState
+    {
+        public SourceState(string key, SQLiteConnection connection)
+        {
+            Key = key;
+            Connection = connection;
+            Store = new SqlSliceStore(connection);
+            Appender = new SliceAppender(Store, key);
+        }
+
+        public string Key { get; }
+
+        public SQLiteConnection Connection { get; }
+
+        public SqlSliceStore Store { get; }
+
+        public SliceAppender Appender { get; }
+
+        public SQLiteUpdateEventHandler? Handler { get; set; }
+
+        /// <summary>待落账行（仅写 worker 线程访问；用 Sync 保护）。</summary>
+        public readonly object Sync = new();
+
+        public readonly List<(string Table, long RowId)> Pending = new();
+
+        /// <summary>行号 → 键（仅用于删除时恢复键；驱动不提供旧值）。</summary>
+        public readonly Dictionary<(string Table, long RowId), string> RowKeys = new();
+
+        public readonly List<(string Scope, string Name)> PendingRefs = new();
+
+        public bool TxOpen;
+
+        public string? TxCommitId;
+
+        public long TxSeqLo;
+
+        public long TxSeqHi;
+
+        public CommitKind TxKind = CommitKind.Normal;
+
+        public string? LastCommitId;
+
+        public int CommitCount;
+
+        public long TxCounter;
+
+        public string MasterDigest = string.Empty;
+
+        public long LastMasterScanTicks;
+    }
+}

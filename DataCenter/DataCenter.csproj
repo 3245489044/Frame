@@ -45,6 +45,8 @@
     <ProjectReference Include="DataCenter.Hosting\DataCenter.Hosting.csproj" />
     <ProjectReference Include="DataCenter.Extensions.LoopDecision\DataCenter.Extensions.LoopDecision.csproj" />
     <ProjectReference Include="DataCenter.Extensions.Iteration\DataCenter.Extensions.Iteration.csproj" />
+    <ProjectReference Include="DataCenter.Slice\DataCenter.Slice.csproj" />
+
   </ItemGroup>
 
 </Project>

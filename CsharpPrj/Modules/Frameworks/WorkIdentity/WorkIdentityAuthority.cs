@@ -54,6 +54,10 @@ public interface IWorkIdentityAuthority
     /// <summary>该键当前最新代次（无记录 ⇒ 0）。</summary>
     /// <param name="key">工作键。</param>
     long GenerationOf(in WorkKey key);
+
+    /// <summary>释放该键的代次记账（窗口关闭时调用；只清记录，不回退已发出的代次语义）。</summary>
+    /// <param name="key">工作键。</param>
+    void Forget(in WorkKey key);
 }
 
 /// <summary>
@@ -110,6 +114,15 @@ public sealed class WorkIdentityAuthority : IWorkIdentityAuthority
         lock (_gate)
         {
             return _latest.TryGetValue(key, out var latest) ? latest : 0;
+        }
+    }
+
+    /// <inheritdoc />
+    public void Forget(in WorkKey key)
+    {
+        lock (_gate)
+        {
+            _latest.Remove(key);
         }
     }
 }

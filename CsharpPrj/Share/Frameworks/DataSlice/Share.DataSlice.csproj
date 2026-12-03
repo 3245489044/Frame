@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>数据切面内核</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>数据变更切面（DataSlice）通用内核：内容寻址、逻辑时钟 seq、切片区间、回放、差分、保留/归档语义与端口。零存储引擎依赖、零业务术语——不认识任何数据库、表名或运行期领域概念。</ModuleRule_Description>
+    <ModuleRule_Keywords>数据切面;变更账本;内容寻址;逻辑时钟;切片;回放;差分</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="SL1 内容寻址唯一：ContentId = SHA-256；同内容只存一份（唯一哈希实现 = Share.ContextGeometry.ContentHash，禁新增第二处）" />
+    <ModuleRule_Rule Include="SL6 不是真相源：本内核只提供 Append，不提供 Set/Overwrite/Restore 类覆盖写当前状态的 API" />
+    <ModuleRule_Rule Include="SL8 零领域词：不得出现任何业务术语、存储引擎类型名或账本表名" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Share.DataSlice</RootNamespace>
+    <AssemblyName>Share.DataSlice</AssemblyName>
+    <Description>数据切面内核 — 变更账本模型/语义/端口/内存实现/完整性纯函数（零数据库依赖）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 哈希单源（D-S3）：仅此一条引用；禁止在本工程内自写 SHA-256（F12 / SL1） -->
+    <ProjectReference Include="$(Proj_Share_ContextGeometry)" />
+  </ItemGroup>
+
+</Project>

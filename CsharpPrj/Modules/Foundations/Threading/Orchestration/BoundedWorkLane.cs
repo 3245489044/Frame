@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Modules.Frameworks.WorkIdentity;
 
 namespace Modules.Threading.Orchestration;
 
@@ -8,7 +9,7 @@ namespace Modules.Threading.Orchestration;
 /// <c>CancelAfter</c>，工作体按令牌自行退出，车道侧不再另立时间判据；worker 线程模型对齐
 /// <see cref="SingleWriterActor{TResource}"/>（专用后台线程，工作体以同步执行为主）；
 /// 不新建线程池、不接管消息泵。</para>
-/// <para><b>合并语义（同 <see cref="WorkTicket.CoalesceKey"/>）——执行中的票不受后续票影响</b>：</para>
+/// <para><b>合并语义（同 <see cref="WorkTicket.MergeKey"/>）——执行中的票不受后续票影响</b>：</para>
 /// <list type="bullet">
 /// <item>排队中遇到同键更新代际 ⇒ 旧票被取代（<see cref="WorkOutcome.Superseded"/>），只做一次。</item>
 /// <item>正在执行的票已由 worker 在 <see cref="_sync"/> 内移出 <see cref="_queue"/>，
@@ -37,7 +38,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
     private readonly IWorkTraceSink? _traceSink;
     private readonly object _sync = new();
     private readonly LinkedList<WorkItem> _queue = new();
-    private readonly Dictionary<string, long> _latest = new(StringComparer.Ordinal);
+    private readonly Dictionary<WorkKey, long> _latest = new();
     private readonly SemaphoreSlim _items = new(0);
     private readonly SemaphoreSlim _space;
     private readonly CancellationTokenSource _cts = new();
@@ -149,16 +150,27 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
     }
 
     /// <summary>
-    /// 释放某合并键的代际记账（窗口关闭时调用，避免 <see cref="_latest"/> 随窗口反复创建而缓慢增长）。
+    /// 释放某作用域的代际记账（窗口关闭时调用，避免 <see cref="_latest"/> 随窗口反复创建而缓慢增长）。
     /// <para>只移除记账；已入队/在飞工作不受影响，清理后同键可从任意代际重新开始（不再判回退/重复）。</para>
+    /// <para>键形态是类型化的：按旧字符串调用时，既清理 legacy 键，也清理所有同作用域标识的类型化键。</para>
     /// </summary>
     public void ForgetKey(string key)
     {
-        if (string.IsNullOrEmpty(key)) return;
+        if (string.IsNullOrWhiteSpace(key)) return;
 
         lock (_sync)
         {
-            _latest.Remove(key);
+            _latest.Remove(WorkKey.Legacy(key));
+
+            List<WorkKey>? scoped = null;
+            foreach (var candidate in _latest.Keys)
+            {
+                if (string.Equals(candidate.Scope.Id, key, StringComparison.Ordinal))
+                    (scoped ??= new List<WorkKey>()).Add(candidate);
+            }
+
+            if (scoped is null) return;
+            foreach (var candidate in scoped) _latest.Remove(candidate);
         }
     }
 
@@ -286,7 +298,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
         immediate = default;
         var mergeKey = MergeKeyOf(in ticket);
         if (mergeKey is null) return true;
-        if (!_latest.TryGetValue(mergeKey, out var latest)) return true;
+        if (!_latest.TryGetValue(mergeKey.Value, out var latest)) return true;
 
         if (ticket.Generation < latest)
         {
@@ -304,13 +316,13 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
     }
 
     /// <summary>取走队列里第一张同键待执行票（若有）；执行中的票不在队列内，故天然不在取代面。</summary>
-    private WorkItem? TakeQueuedKeyLocked(string? coalesceKey)
+    private WorkItem? TakeQueuedKeyLocked(WorkKey? mergeKey)
     {
-        if (string.IsNullOrEmpty(coalesceKey)) return null;
+        if (mergeKey is null) return null;
 
         for (var node = _queue.First; node is not null; node = node.Next)
         {
-            if (!string.Equals(MergeKeyOf(node.Value.Ticket), coalesceKey, StringComparison.Ordinal)) continue;
+            if (MergeKeyOf(node.Value.Ticket) != mergeKey) continue;
 
             _queue.Remove(node);
             Interlocked.Decrement(ref _queued);
@@ -330,16 +342,15 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
         if (mergeKey is null) return;
 
         // 只进不退（INV-10）：DropOldest 的重试窗口内别的生产者可能已把同键代际推得更高。
-        if (!_latest.TryGetValue(mergeKey, out var latest) || ticket.Generation > latest)
-            _latest[mergeKey] = ticket.Generation;
+        if (!_latest.TryGetValue(mergeKey.Value, out var latest) || ticket.Generation > latest)
+            _latest[mergeKey.Value] = ticket.Generation;
     }
 
     /// <summary>
-    /// 合并键（车道内部规范形）：类型化工作键优先，旧字符串键仅作迁移回退。
+    /// 合并键（车道内部规范形）：类型化工作键优先，旧字符串键显式降级为 <see cref="WorkKey.Legacy"/>。
     /// <para>空键 ⇒ null（不参与合并/代次账，保持既有「无键票互不影响」语义）。</para>
     /// </summary>
-    private static string? MergeKeyOf(in WorkTicket ticket)
-        => ticket.Key is { } key ? key.ToString() : (string.IsNullOrEmpty(ticket.CoalesceKey) ? null : ticket.CoalesceKey);
+    private static WorkKey? MergeKeyOf(in WorkTicket ticket) => ticket.MergeKey;
 
     private void CompleteSuperseded(WorkItem? superseded)
     {
@@ -405,7 +416,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
 
         var queueMs = ElapsedMs(item.EnqueuedTimestamp);
         if (queueMs <= freshness.TotalMilliseconds) return false;
-        if (!HasQueuedNewerGeneration(mergeKey, item.Ticket.Generation)) return false;
+        if (!HasQueuedNewerGeneration(mergeKey.Value, item.Ticket.Generation)) return false;
 
         Interlocked.Increment(ref _dropped);
         var error = $"陈旧票被丢弃（排队 {queueMs:F0}ms > 新鲜期 {freshness.TotalMilliseconds:F0}ms，且同键已有更新代际）";
@@ -418,13 +429,13 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
     }
 
     /// <summary>同键是否还有更高代际在队列里（决定「陈旧票可丢」而不是「唯一票必须执行」）。</summary>
-    private bool HasQueuedNewerGeneration(string coalesceKey, long generation)
+    private bool HasQueuedNewerGeneration(WorkKey mergeKey, long generation)
     {
         lock (_sync)
         {
             foreach (var node in _queue)
             {
-                if (string.Equals(MergeKeyOf(node.Ticket), coalesceKey, StringComparison.Ordinal)
+                if (MergeKeyOf(node.Ticket) == mergeKey
                     && node.Ticket.Generation > generation) return true;
             }
         }
@@ -535,15 +546,15 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
     }
 
     /// <summary>把同键待执行票提到队首（只影响排队顺序，不改变任何票的结果/计数）。</summary>
-    private void PromoteQueuedKeyHead(string? coalesceKey)
+    private void PromoteQueuedKeyHead(WorkKey? mergeKey)
     {
-        if (string.IsNullOrEmpty(coalesceKey)) return;
+        if (mergeKey is null) return;
 
         lock (_sync)
         {
             for (var node = _queue.First; node is not null; node = node.Next)
             {
-                if (!string.Equals(MergeKeyOf(node.Value.Ticket), coalesceKey, StringComparison.Ordinal)) continue;
+                if (MergeKeyOf(node.Value.Ticket) != mergeKey) continue;
                 if (!ReferenceEquals(node, _queue.First))
                 {
                     _queue.Remove(node);

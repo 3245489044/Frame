@@ -21,11 +21,11 @@ public sealed class SqlitePersistenceStore : PersistenceStoreFacade
     private readonly SqliteConnectionFactory _factory;
     private readonly PersistenceOptions _options;
 
-    public SqlitePersistenceStore(IDbConnectionFactory connectionFactory, PersistenceOptions options, IDocumentCodec? codec = null, ITableSchemaSource? schemaSource = null)
+    public SqlitePersistenceStore(IDbConnectionFactory connectionFactory, PersistenceOptions options, IDocumentCodec? codec = null, ITableSchemaSource? schemaSource = null, ISqliteWriteHost? writeHost = null)
         : base(new InMemoryCheckpointStore(),
                BuildSchema(connectionFactory, options, schemaSource),
                ct => Task.FromResult<ITransaction>(new SqliteTransaction(
-                   ThreadingSqliteWriteHost.Shared, connectionFactory.ConnectionString, "persist:facade")),
+                   writeHost ?? ThreadingSqliteWriteHost.Shared, connectionFactory.ConnectionString, "persist:facade")),
                BuildSnapshots(connectionFactory, options, codec))
     {
         _factory = connectionFactory as SqliteConnectionFactory
@@ -33,12 +33,13 @@ public sealed class SqlitePersistenceStore : PersistenceStoreFacade
         _options = options ?? throw new ArgumentNullException(nameof(options));
     }
 
-    /// <summary>面向组合根便捷构造：直接由配置 + 基路径创建（codec 缺省 JSON）。</summary>
-    public static IPersistenceStore Create(PersistenceOptions options, string? basePath = null, IDocumentCodec? codec = null, ITableSchemaSource? schemaSource = null)
+    /// <summary>面向组合根便捷构造：直接由配置 + 基路径创建（codec 缺省 JSON）。
+    /// <paramref name="writeHost"/> 缺省 = 进程共享单写 host；组合根装配观察者时显式注入同一实例。</summary>
+    public static IPersistenceStore Create(PersistenceOptions options, string? basePath = null, IDocumentCodec? codec = null, ITableSchemaSource? schemaSource = null, ISqliteWriteHost? writeHost = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         var factory = SqliteConnectionFactory.FromOptions(options, basePath);
-        return new SqlitePersistenceStore(factory, options, codec, schemaSource);
+        return new SqlitePersistenceStore(factory, options, codec, schemaSource, writeHost);
     }
 
     public override async Task InitializeAsync(CancellationToken ct = default)

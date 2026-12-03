@@ -37,7 +37,7 @@ public sealed class ThreadingRuntimeOptions
         {
             [ThreadLane.Ui] = new(ThreadLane.Ui, 1, 1, WorkDropPolicy.RejectNewest),
             [ThreadLane.Refresh] = new(ThreadLane.Refresh, 1, 2, WorkDropPolicy.DropOldest),
-            [ThreadLane.Compose] = new(ThreadLane.Compose, 1, 2, WorkDropPolicy.DropOldest),
+            [ThreadLane.Compose] = new(ThreadLane.Compose, 1, 2, WorkDropPolicy.DropOldest, RequireTypedKey: true),
             [ThreadLane.Layout] = new(ThreadLane.Layout, 1, 4, WorkDropPolicy.DropOldest),
             [ThreadLane.EngineIo] = new(ThreadLane.EngineIo, 2, 8, WorkDropPolicy.RejectNewest),
             [ThreadLane.Background] = new(ThreadLane.Background, background, 16, WorkDropPolicy.DropOldest)

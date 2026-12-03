@@ -57,6 +57,6 @@
   <ItemGroup Label="GlobalUsings">
     <Compile Include="$(MSBuildThisFileDirectory)GlobalUsings\Usings.System.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)GlobalUsings\Usings.External.cs"
-             Condition="'$(MSBuildProjectName)' != 'DataCenter.Abstractions' and '$(MSBuildProjectName)' != 'DataCenter.Protocol' and '$(MSBuildProjectName)' != 'DataCenter.Standards'" />
+             Condition="'$(MSBuildProjectName)' != 'DataCenter.Abstractions' and '$(MSBuildProjectName)' != 'DataCenter.Protocol' and '$(MSBuildProjectName)' != 'DataCenter.Standards' and '$(MSBuildProjectName)' != 'DataCenter.Slice'" />
   </ItemGroup>
 </Project>

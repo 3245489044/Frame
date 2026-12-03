@@ -259,4 +259,18 @@
         Impl     = 'Environment/CentralTest/Tools/Gate/Ui/Surface/Check-UiFactOwnership.ps1'
         Layer    = 'gate'
     }
+
+    DataSliceLayering = @{
+        Declared = 'DataSliceLayering'
+        Carrier  = '源码文本/类型声明计数（内核零数据库词 ∧ 同名类型=0 ∧ OnOpened=1 ∧ Update 订阅=1 ∧ 业务引用 slice_*=0）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-DataSliceLayering.ps1'
+        Layer    = 'gate'
+    }
+
+    SliceIntegrity = @{
+        Declared = 'SliceIntegrity'
+        Carrier  = 'slice_* 表结构事实（seq 连续/链连续/gap 覆盖/blob 齐备/提交区间/锚点摘要/源覆盖/引用终裁齐全）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-SliceIntegrity.ps1'
+        Layer    = 'gate'
+    }
 }

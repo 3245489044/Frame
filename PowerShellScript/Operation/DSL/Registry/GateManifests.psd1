@@ -1316,6 +1316,22 @@
         Note   = '统一数据传递标准一致性：RoundKeys.<Name> 使用点须已在 DataContractRegistrar.RegisterAll 登记'
     }
 
+    DataSliceLayering = @{
+        Domain = 'Data'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '数据切面层边界（L1–L5）：内核零数据库/领域词 · 适配层零同名类型 · OnOpened=1 ∧ Update 订阅=1 · 写 host 内 slice≤1 · 业务侧引用 slice_*=0 · 正/负对照'
+    }
+
+    SliceIntegrity = @{
+        Domain = 'Data'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '切片账本完整性（S1–S9/S11）：连续性/链连续/缺口可见/锚点摘要/去重与 blob 齐备/提交区间/因果覆盖/源全覆盖/归档守恒 · 引用终裁齐全且无重复 · 判据单源=Share.DataSlice.SliceIntegrity · 负对照必红'
+    }
+
     SpecBoundary = @{
         Domain = 'Spec'
         Args   = @{ Check = $true }

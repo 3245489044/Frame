@@ -10,6 +10,7 @@ using Operation.DataStoreDriven.ReferenceSchema;
 using UniversalWorkflowFramework.StorageFramework.Abstractions;
 using UniversalWorkflowFramework.StorageFramework.Configuration;
 using UniversalWorkflowFramework.StorageFramework.Core;
+using UniversalWorkflowFramework.StorageFramework.Sqlite;
 
 namespace Operation.DataStoreDriven.Resolvers;
 
@@ -81,6 +82,7 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
     private readonly IGraphKeyGrammar? _keyGrammar;
     private readonly Func<INodeStore, INodeStore>? _nodeStoreDecorator;
     private readonly Func<ReferenceGraphCoordinator, IGraphGrounding> _groundingFactory;
+    private readonly ISqliteWriteHost? _writeHost;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private StorageCoreBundle? _bundle;
 
@@ -97,7 +99,8 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
         Func<ReferenceGraphCoordinator, IGraphGrounding>? groundingFactory = null,
         IGraphPolicyDecider? policyDecider = null,
         IGraphKeyGrammar? keyGrammar = null,
-        Func<INodeStore, INodeStore>? nodeStoreDecorator = null)
+        Func<INodeStore, INodeStore>? nodeStoreDecorator = null,
+        ISqliteWriteHost? writeHost = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         ArgumentException.ThrowIfNullOrWhiteSpace(sqlitePath);
@@ -114,6 +117,8 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
         _policyDecider = policyDecider;
         _keyGrammar = keyGrammar;
         _nodeStoreDecorator = nodeStoreDecorator;
+        // 写连接观察者装配点（可空）：注入带观察者的单写 host 时，整条写链（骨干事务 + 节点通道）共用同一实例。
+        _writeHost = writeHost;
         // 控制反转：缺省用通用 GraphGrounding（无域语义）；域宿主注入 Domains 的 ReferenceGrounding 门面。
         _groundingFactory = groundingFactory ?? (coordinator => new GraphGrounding(coordinator));
     }
@@ -156,7 +161,7 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
 
             // ③ 持久化骨干 + 数据驱动层（复用骨干；守卫覆盖整库写面）。
             // 内核单点持有连接工厂：骨干/数据驱动层一律复用它，禁各自按 options 重建（SW2 只减不增）。
-            var kernel = new StorageKernelHost(_options, codec: _codec);
+            var kernel = new StorageKernelHost(_options, codec: _codec, writeHost: _writeHost);
             // 库路径单源校验：内核从 options 推导的路径必须与组合根显式解析一致（禁静默分叉）。
             if (kernel.DatabasePath is { } kernelDbPath
                 && !string.Equals(Path.GetFullPath(kernelDbPath), _sqlitePath, StringComparison.OrdinalIgnoreCase))
@@ -164,14 +169,15 @@ public sealed class StorageCoreCompositionRoot : IStorageCompositionRoot
                     $"[Storage] 内核库路径与组合根路径不一致（禁静默分叉）：kernel={kernelDbPath} | root={_sqlitePath}");
             IDbConnectionFactory? connectionFactory = kernel.IsSqlite ? kernel.ConnectionFactory : null;
             var persistence = PersistenceProviderFactory.Create(
-                _options, codec: _codec, schemaSource: _schemaSource, sqliteConnectionFactory: connectionFactory);
+                _options, codec: _codec, schemaSource: _schemaSource, sqliteConnectionFactory: connectionFactory, writeHost: _writeHost);
             await persistence.InitializeAsync(ct).ConfigureAwait(false);
             var dataStore = DataStoreProviderFactory.Create(
                 _options, sharedBackbone: persistence, grounding: grounding,
                 codec: _codec, schemaSource: _schemaSource,
                 nodeStoreDecorator: _nodeStoreDecorator,
                 sqliteConnectionFactory: connectionFactory,
-                channelExecutor: connectionFactory is null ? null : kernel.CreateChannelExecutor());
+                channelExecutor: connectionFactory is null ? null : kernel.CreateChannelExecutor(),
+                writeHost: _writeHost);
 
             // ④ 写单元 + 一致性守护（Outbox 与图同库同 owner ⇒ 不引入第二介质）。
             var writeUnit = new CompositeWriteUnit(graph);

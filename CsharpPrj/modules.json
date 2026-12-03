@@ -234,6 +234,7 @@
     "Share.Observe.Probing": "Share\\Frameworks\\Observe.Probing\\Share.Observe.Probing.csproj",
     "Share.ContextGeometry": "Share\\Frameworks\\ContextGeometry\\Share.ContextGeometry.csproj",
     "Share.PortContext": "Share\\Frameworks\\PortContext\\Share.PortContext.csproj",
+    "Share.DataSlice": "Share\\Frameworks\\DataSlice\\Share.DataSlice.csproj",
     "Share.RefreshBeat": "Share\\Frameworks\\RefreshBeat\\Share.RefreshBeat.csproj",
     "Share.Operations": "Share\\Frameworks\\Operations\\Share.Operations.csproj",
 

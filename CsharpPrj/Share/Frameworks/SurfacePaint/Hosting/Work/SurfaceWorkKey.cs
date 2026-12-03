@@ -33,9 +33,6 @@ public static class SurfaceWorkKey
             new WorkPurpose("surface.compose"),
             SurfaceComposeStageText.Of(stage));
     }
-
-    /// <summary>旧字符串形态（迁移通道：票据 CoalesceKey 与日志口径；新代码以 <see cref="WorkKey"/> 为准）。</summary>
-    public static string Text(in WorkKey key) => key.Scope.Id + "|" + key.Stage;
 }
 
 /// <summary>表面合成阶段（车道具名空间的身份维度；不是「由谁提交」）。</summary>

@@ -10,4 +10,6 @@
   <Project Path="DataCenter.Hosting/DataCenter.Hosting.csproj" />
   <Project Path="DataCenter.Extensions.LoopDecision/DataCenter.Extensions.LoopDecision.csproj" />
   <Project Path="DataCenter.Extensions.Iteration/DataCenter.Extensions.Iteration.csproj" />
+  <Project Path="DataCenter.Slice/DataCenter.Slice.csproj" />
+
 </Solution>

@@ -14,6 +14,7 @@ using System.Windows.Forms;
 using Common.Diagnostics;
 using Common.PlaceholderFramework.Core;
 using ContractFramework.Runtime;
+using FrameworkAbstractions.ComponentRegistry;
 using FrontEndDriven.WinForms.Paint.Ports;
 using MathematicalAlgorithms.Surface;
 using Modules.Threading;
@@ -48,16 +49,11 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 internal static class SurfacePresentHost
 {
     /// <summary>
-    /// 整窗合成已移到 Compose 车道：本类不再需要向推进协议询问（单拍单问，唯一询问点 = 心跳末与交付）。
+    /// 合成提交面（唯一写票点）：本类不再解析/持有 Compose 车道，避免构造第二张同窗口票。
+    /// 组合根装配一次；未装配 ⇒ null，走就地合成回退。
     /// </summary>
-    private static IWorkLane? ResolveComposeLane()
-    {
-        var runtime = ThreadingBridge.Orchestration;
-        if (runtime is null || runtime.IsDisposed) return null;
-
-        var lane = runtime.Lane(ThreadLane.Compose);
-        return lane is null || lane.IsInline ? null : lane;
-    }
+    private static ISurfaceComposeSubmitter? ResolveComposeSubmitter()
+        => AppServiceProvider.Resolve<ISurfaceComposeSubmitter>();
 
     // 键是 Form、值是每窗口账本；被**多个线程**读（UI 线程落笔、刷新线程发健康/采集行、心跳线程采样），
     // 因此必须是线程安全的映射（与 SurfaceRefreshHost.Hosts 同一选择），不能是普通 Dictionary：
@@ -916,8 +912,8 @@ internal static class SurfacePresentHost
             ? new DirtyResult(true, Rectangle.Empty)
             : ComputeDirty(hook, request.Snapshot, BuildPublishedCards(request.Cards), request.HoverKey, request.PressKey);
 
-        var lane = ResolveComposeLane();
-        if (lane is null)
+        var submitter = ResolveComposeSubmitter();
+        if (submitter is null || !submitter.IsAvailable)
         {
             var failFast = ComposeLaneFailFast;
             Strategy.SurfaceHosting.SurfaceFrameHealth.RecordComposeLaneFallback(failFast ? "fail-fast" : "inline");
@@ -951,7 +947,7 @@ internal static class SurfacePresentHost
             return;
         }
 
-        _ = RunComposeOnLaneAsync(lane, form, hook, request);
+        _ = RunComposeOnLaneAsync(submitter, form, hook, request);
     }
 
     /// <summary>
@@ -976,36 +972,23 @@ internal static class SurfacePresentHost
 
     /// <summary>合成车道执行（唯一异步入口）：车道未执行时保留上一张图，由下一次驱动重试。</summary>
     private static async Task RunComposeOnLaneAsync(
-        IWorkLane lane, Form form, Hook hook, ComposeRequest request)
+        ISurfaceComposeSubmitter submitter, Form form, Hook hook, ComposeRequest request)
     {
         var executed = false;
         string? error = null;
         try
         {
-            // 阶段限定键：与帧合成分属不同命名空间，二者同窗不再互判 R-DUPLICATE（R1）。
-            var workKey = SurfaceWorkKey.Present(hook.WindowId);
-            using var lease = hook.WorkIdentity.Acquire(workKey);
-            var ticket = new WorkTicket(
-                Id: "surface.compose:present:" + hook.WindowId,
-                // 阶段身份写进 Purpose：本票产的是「快照 → 整窗位图」，与帧合成的用途不是同一事实。
-                Purpose: "surface.frame.present",
-                Lane: lane.Lane,
-                Affinity: WorkAffinity.Background,
-                Cost: WorkCost.High,
-                CoalesceKey: SurfaceWorkKey.Text(workKey),
-                Generation: lease.Generation,
-                ExecutionDeadline: TimeSpan.FromMilliseconds(ComposeExecutionBudgetMs),
-                AllowDrop: true,
-                CorrelationId: hook.WindowId,
-                Key: workKey);
-
-            await lane.RunAsync(ticket, token =>
-            {
-                token.ThrowIfCancellationRequested();
-                ExecuteComposeBody(request, token);
-                executed = true;
-                return ValueTask.CompletedTask;
-            }).ConfigureAwait(false);
+            await submitter.SubmitPresentAsync(
+                hook.WindowId,
+                hook.WindowId,
+                TimeSpan.FromMilliseconds(ComposeExecutionBudgetMs),
+                token =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    ExecuteComposeBody(request, token);
+                    executed = true;
+                    return ValueTask.CompletedTask;
+                }).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -1743,9 +1726,6 @@ internal static class SurfacePresentHost
 
         /// <summary>合成期间到达的最新请求（只留一张；启动前按当前已发布像素重算脏区）。</summary>
         internal ComposeRequest? PendingCompose { get; set; }
-
-        /// <summary>工作身份权威（K1）：本窗口合成票的代次只能由它发号。</summary>
-        internal Modules.Frameworks.WorkIdentity.WorkIdentityAuthority WorkIdentity = new();
 
         // —— 本窗口的呈现账（唯一写入者 = 本窗口上屏段；不再用进程静态计数冒充窗口事实）——
         // 账本 = 不可变快照，写入 = 整本替换：读方只会看到「同一时点」的整本账（申请/合成/交付同时推进）。

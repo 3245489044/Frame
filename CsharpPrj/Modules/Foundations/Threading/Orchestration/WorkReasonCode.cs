@@ -24,6 +24,12 @@ public enum WorkReasonCode
     LaneStopped,
     RuntimeDisposed,
 
+    /// <summary>车道要求类型化工作身份，票据只给了旧字符串键（或没有键）：拒绝执行（L2 准入）。</summary>
+    KeyClassMissing,
+
+    /// <summary>提交者解析不到可用车道（运行时未装配/已释放/车道为 inline）：调用方须走就地回退。</summary>
+    LaneUnavailable,
+
     /// <summary>
     /// 调用方作用域未解析（由宿主渲染桥显式归因，不由车道/准入产生）。
     /// <para>用于「空 scope 不再静默全量」的可审计原因码；文本一经发布不得改名。</para>
@@ -51,6 +57,8 @@ public static class WorkReasonCodeExtensions
         WorkReasonCode.QueueEvicted => "R-QUEUE-EVICTED",
         WorkReasonCode.LaneStopped => "R-LANE-STOPPED",
         WorkReasonCode.RuntimeDisposed => "R-RUNTIME-DISPOSED",
+        WorkReasonCode.KeyClassMissing => "R-KEY-CLASS-MISSING",
+        WorkReasonCode.LaneUnavailable => "R-LANE-UNAVAILABLE",
         WorkReasonCode.ScopeUnresolved => "R-SCOPE-UNRESOLVED",
         _ => "R-UNKNOWN"
     };

@@ -80,8 +80,8 @@ public sealed record SurfaceFrameLedgerFacts(
     long Aborted,
     IReadOnlyDictionary<SurfaceBlockedKind, long> Blocked)
 {
-    /// <summary>恒等式是否成立。</summary>
-    public bool IdentityHolds => Started == Composed + Skipped + Aborted;
+    /// <summary>恒等式是否成立（转发帧原语内核的判定，不重算）。</summary>
+    public bool IdentityHolds => FrameLedger.IdentityHolds;
 
     /// <summary>唯一允许升级为「帧源失活」的类别计数。</summary>
     public long NoUiOpportunity => Blocked.TryGetValue(SurfaceBlockedKind.NoUiOpportunity, out var value) ? value : 0;

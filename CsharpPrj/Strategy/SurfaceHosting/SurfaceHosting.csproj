@@ -37,6 +37,12 @@
     <ProjectReference Include="$(Proj_Observe)" />
     <!-- U-1 统一时间预算（BCL-only 执行作用域）。 -->
     <ProjectReference Include="$(Proj_Threading)" />
+    <!-- 工作身份内核（L1，BCL-only）：表面工作键三元组 / 代次发号（替代渲染器/宿主的私有计数器）。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_WorkIdentity)" />
+    <!-- 失败节律内核（L1，BCL-only）：上屏合成退避与抑制计数（替代域内私有退避结构）。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_FailurePolicy)" />
+    <!-- 资源所有权内核（L1，BCL-only）：上屏像素单写者租约（PresentLease 的底层）。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_Ownership)" />
     <!-- 占位词单源（UnknownTokens，layer=1 且零依赖）：缺值一律经 UnknownTokens.Dash/Narrow，
          禁在本工程裸写 "-"/"未知"（axioms:Type.UnknownTokens）。 -->
     <ProjectReference Include="$(Proj_ContractFramework)" />

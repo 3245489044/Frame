@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.FailurePolicy - 失败节律内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>失败策略单端口：同失败键 1s→2s→4s→8s 退避，换键/成功重置；抑制计数由内核产出（不会出现「已退避但账本看不见」）；重试入口只有策略端口。</ModuleRule_Description>
+    <ModuleRule_Keywords>失败策略;退避;抑制;重试;节律</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 using System.Drawing / System.Windows.Forms / Html* / UiBackend / Share.* / Strategy.* / Operation.*；本工程零 ProjectReference" />
+    <ModuleRule_Rule Include="零域类型：不出现 surface/slot/material/glass/backdrop/card/html 等领域词（键为开放四元组）" />
+    <ModuleRule_Rule Include="退避单源：阶梯与上限只在本工程；域侧不得各写一套重试间隔" />
+    <ModuleRule_Rule Include="抑制可见：退避期被拒的发起点计入 SuppressedRetries，由内核产出" />
+    <ModuleRule_Rule Include="无静态可变状态：实例持有账本（CF-W-09）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.FailurePolicy</RootNamespace>
+    <AssemblyName>Modules.Frameworks.FailurePolicy</AssemblyName>
+    <Description>失败节律内核 — 失败键 / 退避 / 抑制计数（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

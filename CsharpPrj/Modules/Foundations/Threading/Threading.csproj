@@ -27,4 +27,9 @@
     <Optimize>true</Optimize>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- 类型化工作键（合并/代次命名空间）：车道的合并判据以键三元组为唯一主键。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_WorkIdentity)" />
+  </ItemGroup>
+
 </Project>

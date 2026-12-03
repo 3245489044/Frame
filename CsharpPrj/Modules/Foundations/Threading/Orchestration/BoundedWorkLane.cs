@@ -196,7 +196,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
                 // 所以这里任何一次命中的都是「尚未开始的排队票」。若把执行中的票也纳入取代面，
                 // 正在算的结果会被丢弃而调用方只看得到 Superseded —— 这正是「票永远被顶掉」的形态。
                 // 取走与放置同临界区：一旦取走，本票必定放得下（容量减一），无中间态。
-                superseded = TakeQueuedKeyLocked(ticket.CoalesceKey);
+                superseded = TakeQueuedKeyLocked(MergeKeyOf(in ticket));
 
                 if (_queue.Count < _options.QueueCapacity)
                 {
@@ -284,8 +284,9 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
     private bool TryAdmitGenerationLocked(in WorkTicket ticket, out WorkResult immediate)
     {
         immediate = default;
-        if (string.IsNullOrEmpty(ticket.CoalesceKey)) return true;
-        if (!_latest.TryGetValue(ticket.CoalesceKey!, out var latest)) return true;
+        var mergeKey = MergeKeyOf(in ticket);
+        if (mergeKey is null) return true;
+        if (!_latest.TryGetValue(mergeKey, out var latest)) return true;
 
         if (ticket.Generation < latest)
         {
@@ -309,7 +310,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
 
         for (var node = _queue.First; node is not null; node = node.Next)
         {
-            if (!string.Equals(node.Value.Ticket.CoalesceKey, coalesceKey, StringComparison.Ordinal)) continue;
+            if (!string.Equals(MergeKeyOf(node.Value.Ticket), coalesceKey, StringComparison.Ordinal)) continue;
 
             _queue.Remove(node);
             Interlocked.Decrement(ref _queued);
@@ -325,12 +326,20 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
         _queue.AddLast(item);
         Interlocked.Increment(ref _queued);
 
-        if (string.IsNullOrEmpty(ticket.CoalesceKey)) return;
+        var mergeKey = MergeKeyOf(in ticket);
+        if (mergeKey is null) return;
 
         // 只进不退（INV-10）：DropOldest 的重试窗口内别的生产者可能已把同键代际推得更高。
-        if (!_latest.TryGetValue(ticket.CoalesceKey!, out var latest) || ticket.Generation > latest)
-            _latest[ticket.CoalesceKey!] = ticket.Generation;
+        if (!_latest.TryGetValue(mergeKey, out var latest) || ticket.Generation > latest)
+            _latest[mergeKey] = ticket.Generation;
     }
+
+    /// <summary>
+    /// 合并键（车道内部规范形）：类型化工作键优先，旧字符串键仅作迁移回退。
+    /// <para>空键 ⇒ null（不参与合并/代次账，保持既有「无键票互不影响」语义）。</para>
+    /// </summary>
+    private static string? MergeKeyOf(in WorkTicket ticket)
+        => ticket.Key is { } key ? key.ToString() : (string.IsNullOrEmpty(ticket.CoalesceKey) ? null : ticket.CoalesceKey);
 
     private void CompleteSuperseded(WorkItem? superseded)
     {
@@ -391,11 +400,12 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
     {
         result = default;
         if (item.Ticket.FreshnessDeadline is not { } freshness) return false;
-        if (string.IsNullOrEmpty(item.Ticket.CoalesceKey)) return false;
+        var mergeKey = MergeKeyOf(item.Ticket);
+        if (mergeKey is null) return false;
 
         var queueMs = ElapsedMs(item.EnqueuedTimestamp);
         if (queueMs <= freshness.TotalMilliseconds) return false;
-        if (!HasQueuedNewerGeneration(item.Ticket.CoalesceKey!, item.Ticket.Generation)) return false;
+        if (!HasQueuedNewerGeneration(mergeKey, item.Ticket.Generation)) return false;
 
         Interlocked.Increment(ref _dropped);
         var error = $"陈旧票被丢弃（排队 {queueMs:F0}ms > 新鲜期 {freshness.TotalMilliseconds:F0}ms，且同键已有更新代际）";
@@ -414,7 +424,8 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
         {
             foreach (var node in _queue)
             {
-                if (node.Ticket.CoalesceKey == coalesceKey && node.Ticket.Generation > generation) return true;
+                if (string.Equals(MergeKeyOf(node.Ticket), coalesceKey, StringComparison.Ordinal)
+                    && node.Ticket.Generation > generation) return true;
             }
         }
 
@@ -519,7 +530,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
             item.Completion.TrySetResult(new WorkResult(outcome, item.Ticket.Generation, reason, error, queueMs, runMs, threadId));
 
             // 同键旧票落地 ⇒ 同键待执行票提到队首：后到的新票是「合并等待」，不在别的键后面干等。
-            PromoteQueuedKeyHead(item.Ticket.CoalesceKey);
+            PromoteQueuedKeyHead(MergeKeyOf(item.Ticket));
         }
     }
 
@@ -532,7 +543,7 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
         {
             for (var node = _queue.First; node is not null; node = node.Next)
             {
-                if (!string.Equals(node.Value.Ticket.CoalesceKey, coalesceKey, StringComparison.Ordinal)) continue;
+                if (!string.Equals(MergeKeyOf(node.Value.Ticket), coalesceKey, StringComparison.Ordinal)) continue;
                 if (!ReferenceEquals(node, _queue.First))
                 {
                     _queue.Remove(node);

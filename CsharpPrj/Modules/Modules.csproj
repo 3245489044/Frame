@@ -121,6 +121,27 @@
          载体侧帧泵只做领域装配，禁止各自维护第二套拍账或配对判据。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FrameLink)" />
 
+    <!-- 工作身份内核（Modules\Frameworks\WorkIdentity，L1、BCL-only、零 ProjectReference）：
+         工作键 = 作用域/用途/阶段三元组；代次只能由内核发号；准入按三元组比较。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_WorkIdentity)" />
+    <Compile Remove="Frameworks\WorkIdentity\**\*.cs" />
+    <!-- 交付生命周期内核（Modules\Frameworks\DeliveryChain，L1、BCL-only、零 ProjectReference）：
+         提交 → 发布 → 落屏令牌状态机；计数恒等式单点实现。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_DeliveryChain)" />
+    <Compile Remove="Frameworks\DeliveryChain\**\*.cs" />
+    <!-- 资源所有权内核（Modules\Frameworks\Ownership，L1、BCL-only、零 ProjectReference）：
+         单区域单写者；写像素/写 GDI 必须持 ResourceLease。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_Ownership)" />
+    <Compile Remove="Frameworks\Ownership\**\*.cs" />
+    <!-- 决策轴分离内核（Modules\Frameworks\DecisionAxes，L1、BCL-only、零 ProjectReference）：
+         身份/需求/推进三轴；推进入口只接受身份类型（需求轴无法劫持推进）。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_DecisionAxes)" />
+    <Compile Remove="Frameworks\DecisionAxes\**\*.cs" />
+    <!-- 失败节律内核（Modules\Frameworks\FailurePolicy，L1、BCL-only、零 ProjectReference）：
+         失败键退避 1s→2s→4s→8s；抑制计数内核产出；重试唯一端口。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_FailurePolicy)" />
+    <Compile Remove="Frameworks\FailurePolicy\**\*.cs" />
+
     <!-- 分级通用框架（Modules\Frameworks\Leveling，L2、BCL-only、零 ProjectReference）：
          级别声明（目录/glob → core/semi-core/other）/ 静态越级检测 / 运行期唯一守卫；未定级即报错 -->
     <ProjectReference Include="$(Proj_Leveling)" />

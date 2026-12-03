@@ -130,7 +130,8 @@ public readonly record struct PresentFacts(
     long CardBlits,
     long EvalRuns,
     long EvalTiles,
-    long EvalFailures)
+    long EvalFailures,
+    long ComposeSuppressedRetries)
 {
     /// <summary>申请：本窗口上屏段的每一次尝试（三驱动同口径，含入口即退）。</summary>
     public long PresentRequests => Ledger.Requests;

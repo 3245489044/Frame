@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.WorkIdentity - 工作身份内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>工作身份与准入：工作键 = 命名空间/标识 + 用途 + 阶段三元组；代次只能由内核发号；准入按三元组比较（跨阶段天然不同键）。域侧只写适配器，不得自拼字符串键。</ModuleRule_Description>
+    <ModuleRule_Keywords>工作身份;工作键;准入;代次;租约;合并键</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 using System.Drawing / System.Windows.Forms / Html* / UiBackend / Share.* / Strategy.* / Operation.*；本工程零 ProjectReference" />
+    <ModuleRule_Rule Include="零域类型：不出现 surface/slot/material/glass/backdrop/card/html 等领域词；域侧只写适配器" />
+    <ModuleRule_Rule Include="键单源：WorkKey 只由三元组构造；裸字符串键在 API 上不存在（迁移期只保留 Legacy 工厂）" />
+    <ModuleRule_Rule Include="代次单源：Generation 只能由 Authority 发号，调用方不得传入" />
+    <ModuleRule_Rule Include="无静态可变状态：内核实例持有账本，禁止静态计数器（CF-W-09）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.WorkIdentity</RootNamespace>
+    <AssemblyName>Modules.Frameworks.WorkIdentity</AssemblyName>
+    <Description>工作身份内核 — 键三元组 / 准入 / 代次发号（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

@@ -224,6 +224,8 @@ internal static class SurfacePresentHost
         hook.ShownHandler = null;
         hook.DisposedHandler = null;
         SurfacePresentWatch.Stop(form);
+        // 窗口没了 ⇒ 未闭合的代次永远等不到上屏：显式收口为 Abandoned（禁止靠人眼对差额）。
+        SurfaceFrameGenerationLedger.NoteAbandonedOpen(hook.WindowId, "window-detached");
         hook.Dispose();
         Hooks.Remove(form);
 
@@ -337,6 +339,8 @@ internal static class SurfacePresentHost
         // 只有从未有过可用图时才铺页底。尺寸不符不算有效图（避免拉伸残影）。
         if (!HasUsableComposite(hook, client))
         {
+            // 不可用分支必须有受控事实：否则「合成图存在但尺寸/状态不匹配」只能在日志上反推。
+            ReportPresentFailedOnce(hook, "window", "composite-unusable");
             PaintHostBackground(form, graphics, client);
             return;
         }
@@ -586,12 +590,25 @@ internal static class SurfacePresentHost
                 || (cardNow.Glass
                     && !SurfaceFaceVisibility.IsPresentable(cardNow, snapshotNow.PageField, snapshotNow.Viewport));
 
-            if (faceUnusable && !HasCoveringFace(snapshotNow, cardNow))
+            if (faceUnusable)
             {
-                reason = cardNow.Inherited
-                    ? "inherited-face-missing"
-                    : cardNow.Face is null ? "composed-face-missing" : "blank-face";
-                return false;
+                // 像素来源唯一裁决：容器缺面仍贴切片（页场/父面），只有叶子回退自绘。
+                var pixelSource = SurfacePixelSourceRules.Decide(
+                    faceUnusable: true,
+                    hasCoveringFace: HasCoveringFace(snapshotNow, cardNow),
+                    isContainer: control.Controls.Count > 0);
+                if (pixelSource == SurfacePixelSource.LeafSelfDraw)
+                {
+                    reason = cardNow.Inherited
+                        ? "inherited-face-missing"
+                        : cardNow.Face is null ? "composed-face-missing" : "blank-face";
+                    return false;
+                }
+
+                // 容器/有覆盖祖先：继续贴本区域切片（reason 仅诊断，不改变来源）。
+                Interlocked.Increment(ref hook.ContainerSliceCount);
+                reason = "container-slice:"
+                         + SurfacePixelSourceRules.Of(SurfacePixelSource.CompositeSlice);
             }
         }
 
@@ -729,6 +746,18 @@ internal static class SurfacePresentHost
         // 有内容可用 = 引擎已给出可上屏的帧：就绪预算从此刻起算（引擎预热期不计入呈现层超时）。
         SurfaceRefreshHost.MarkFrameReady(form);
 
+        // 失败退避：同一失败键在退避窗口内不再发起合成；抑制本身进入账本（不静默）。
+        if (!hook.ComposeBackoff.CanStart(Environment.TickCount64))
+        {
+            // 抑制计数由内核策略产出（唯一来源），本处只把它投影到窗口账字段。
+            hook.ComposeBackoff.NoteSuppressed();
+            hook.ComposeSuppressedRetries = hook.ComposeBackoff.SuppressedRetries;
+            var heldOk = hook.Composite is { } held
+                         && held.Width == client.Width && held.Height == client.Height;
+            hook.Record(heldOk ? PresentOutcome.Reused : PresentOutcome.EmptyNoContent);
+            return heldOk ? CompositeOutcome.Reused : CompositeOutcome.Missing;
+        }
+
         // 交互相位在**呈现时刻**取实时指针（不是合成时刻的快照样本）：悬停/按下是呈现级状态，
         // 等新帧才更新会把「指到按钮」拖到下一帧甚至丢整拍。
         var livePointer = WinFormsPointerSource.Instance.Read();
@@ -841,7 +870,6 @@ internal static class SurfacePresentHost
         internal int Ordered;
         internal int Unordered;
         internal DirtyResult Dirty;
-        internal Bitmap? BaseImage;
         internal Bitmap? Target;
     }
 
@@ -875,7 +903,15 @@ internal static class SurfacePresentHost
         hook.ComposeInFlight = true;
         hook.InFlightCompose = request;
         request.Target = back;
-        request.BaseImage = resized ? null : hook.Composite;
+        // GDI 所有权（B4）：上一张已发布图只供 UI 读，**不得**作为车道基底跨线程共享。
+        // 局部合成的种子像素在 UI 线程一次性拷入目标，车道此后只触碰 target。
+        if (!resized && hook.Composite is { } published && published.Size == request.Client)
+        {
+            using var seed = Graphics.FromImage(back);
+            seed.CompositingMode = CompositingMode.SourceCopy;
+            seed.DrawImageUnscaled(published, 0, 0);
+        }
+
         request.Dirty = resized
             ? new DirtyResult(true, Rectangle.Empty)
             : ComputeDirty(hook, request.Snapshot, BuildPublishedCards(request.Cards), request.HoverKey, request.PressKey);
@@ -919,20 +955,13 @@ internal static class SurfacePresentHost
     }
 
     /// <summary>
-    /// 合成体（只在 Compose 车道或容量回退路径执行）：局部合成先把上一张已发布图拷入目标，
-    /// 再按脏区落笔；整窗脏区直接由 <see cref="SurfaceWindowComposition.Compose"/> 铺满。
+    /// 合成体（只在 Compose 车道或容量回退路径执行）：按脏区把目标铺满。
+    /// <para>基底像素已在 UI 线程拷入目标（见 <see cref="StartCompose"/>）；本方法不读已发布图，
+    /// 因此不存在「UI 读同一张 Bitmap、车道同时 DrawImageUnscaled」的跨线程所有权冲突。</para>
     /// </summary>
     private static void ExecuteComposeBody(ComposeRequest request, CancellationToken token)
     {
         var target = request.Target ?? throw new InvalidOperationException("compose-target-missing");
-
-        // 局部合成的前提 = 目标里已有上一张完整像素；拷贝在车道内完成，UI 线程不参与。
-        if (request.BaseImage is { } baseImage && baseImage.Size == target.Size)
-        {
-            using var copy = Graphics.FromImage(target);
-            copy.CompositingMode = CompositingMode.SourceCopy;
-            copy.DrawImageUnscaled(baseImage, 0, 0);
-        }
 
         token.ThrowIfCancellationRequested();
 
@@ -953,6 +982,9 @@ internal static class SurfacePresentHost
         string? error = null;
         try
         {
+            // 阶段限定键：与帧合成分属不同命名空间，二者同窗不再互判 R-DUPLICATE（R1）。
+            var workKey = SurfaceWorkKey.Present(hook.WindowId);
+            using var lease = hook.WorkIdentity.Acquire(workKey);
             var ticket = new WorkTicket(
                 Id: "surface.compose:present:" + hook.WindowId,
                 // 阶段身份写进 Purpose：本票产的是「快照 → 整窗位图」，与帧合成的用途不是同一事实。
@@ -960,12 +992,12 @@ internal static class SurfacePresentHost
                 Lane: lane.Lane,
                 Affinity: WorkAffinity.Background,
                 Cost: WorkCost.High,
-                // 阶段限定键：与帧合成分属不同命名空间，二者同窗不再互判 R-DUPLICATE（R1）。
-                CoalesceKey: SurfaceWorkKey.Present(hook.WindowId),
-                Generation: Interlocked.Increment(ref hook.ComposeTicketGeneration),
+                CoalesceKey: SurfaceWorkKey.Text(workKey),
+                Generation: lease.Generation,
                 ExecutionDeadline: TimeSpan.FromMilliseconds(ComposeExecutionBudgetMs),
                 AllowDrop: true,
-                CorrelationId: hook.WindowId);
+                CorrelationId: hook.WindowId,
+                Key: workKey);
 
             await lane.RunAsync(ticket, token =>
             {
@@ -1026,15 +1058,22 @@ internal static class SurfacePresentHost
         var mounted = !form.IsDisposed
                       && Hooks.TryGetValue(form, out var current)
                       && ReferenceEquals(current, hook);
+        var restart = mounted;
         if (!mounted || !success)
         {
             ReleaseComposeTarget(request);
             if (mounted && !success && error is not null)
+            {
                 ReportComposeFailedOnce(hook, error);
-            if (mounted) StartPendingCompose(form, hook);
-            return;
+                // 失败键 = 窗口|阶段|错误类型；同键连续失败才升级退避（换键从 1s 重计）。
+                hook.ComposeBackoff.NoteFailure(
+                    hook.WindowId + "|present|" + FailureTypeOf(error),
+                    Environment.TickCount64);
+            }
         }
-
+        else
+        {
+        hook.ComposeBackoff.NoteSuccess();
         var target = request.Target!;
         request.Target = null;
         var previous = hook.Composite;
@@ -1073,8 +1112,10 @@ internal static class SurfacePresentHost
 
         // 证据面：只有「合成真的完成」才允许呈现模型迁移到 composed。
         SurfaceRefreshHost.ObservePresent(form, composed: true);
+        }
 
-        StartPendingCompose(form, hook);
+        // 唯一重投入口（失败分支与成功分支共用；重投必须经退避策略端口）。
+        if (restart) StartPendingCompose(form, hook);
     }
 
     /// <summary>合并期间到达的最新请求：按当前已发布像素重算脏区后再启动（不得沿用旧脏区）。</summary>
@@ -1083,6 +1124,10 @@ internal static class SurfacePresentHost
         if (hook.ComposeInFlight) return;
         var pending = hook.PendingCompose;
         if (pending is null) return;
+
+        // 退避期保留 pending（不得清空）：到期后的下一拍再启动；抑制已计入 ComposeSuppressedRetries。
+        if (!hook.ComposeBackoff.CanStart(Environment.TickCount64)) return;
+
         hook.PendingCompose = null;
 
         if (form.IsDisposed || !form.IsHandleCreated) return;
@@ -1114,6 +1159,13 @@ internal static class SurfacePresentHost
         JudgmentHub.Publish(JudgmentFact.Fail(
             "surface", "present-compose", "surface-compose-lane-failed",
             $"整窗合成车道执行失败：{reason}；保留上一张已知正确像素，下一次驱动重试"));
+    }
+
+    /// <summary>失败键的错误类型（去掉消息：同类型不同文本属同一失败键，避免退避被文本抖动重置）。</summary>
+    private static string FailureTypeOf(string error)
+    {
+        var colon = error.IndexOf(':', StringComparison.Ordinal);
+        return colon > 0 ? error[..colon] : error;
     }
 
     /// <summary>
@@ -1692,8 +1744,8 @@ internal static class SurfacePresentHost
         /// <summary>合成期间到达的最新请求（只留一张；启动前按当前已发布像素重算脏区）。</summary>
         internal ComposeRequest? PendingCompose { get; set; }
 
-        /// <summary>合成票据代际（车道合并键内单调递增，只增不复用）。</summary>
-        internal long ComposeTicketGeneration;
+        /// <summary>工作身份权威（K1）：本窗口合成票的代次只能由它发号。</summary>
+        internal Modules.Frameworks.WorkIdentity.WorkIdentityAuthority WorkIdentity = new();
 
         // —— 本窗口的呈现账（唯一写入者 = 本窗口上屏段；不再用进程静态计数冒充窗口事实）——
         // 账本 = 不可变快照，写入 = 整本替换：读方只会看到「同一时点」的整本账（申请/合成/交付同时推进）。
@@ -1707,6 +1759,11 @@ internal static class SurfacePresentHost
         internal long EvalRunCount;
         internal long EvalComposedTileCount;
         internal long EvalFailureCount;
+        internal long ContainerSliceCount;
+        internal long ComposeSuppressedRetries;
+
+        /// <summary>整窗上屏合成的失败退避（UI 线程独占写；跨线程只读抑制计数）。</summary>
+        internal SurfaceComposeBackoff ComposeBackoff;
 
         /// <summary>本窗口账本当前快照（跨线程读；写者唯一 = UI 线程，故整本替换即保证同一时点）。</summary>
         internal PresentLedger Ledger => Volatile.Read(ref _ledger);
@@ -1736,7 +1793,8 @@ internal static class SurfacePresentHost
             Interlocked.Read(ref CardBlitsCount),
             Interlocked.Read(ref EvalRunCount),
             Interlocked.Read(ref EvalComposedTileCount),
-            Interlocked.Read(ref EvalFailureCount));
+            Interlocked.Read(ref EvalFailureCount),
+            Interlocked.Read(ref ComposeSuppressedRetries));
 
         /// <summary>
         /// 本挂载实例的发射作用域（「每窗口一次」事实的唯一一次性状态寄存在发射闸里；

@@ -264,7 +264,7 @@ public sealed partial class SurfaceFrameComposer
         // 效果失败不再整帧作废重跑：玻璃槽的失败在卡循环内就地降级为该槽的
         // `WithoutBackdrop` 形态并记账，其余槽与已产出的像素保持本拍成品。
         // M4：交付单账本（每次尝试恰落一档；异常路径也记 Aborted，恒等式不悬空）。
-        SurfaceFrameDeliveryLedger.Begin();
+        var delivery = SurfaceFrameDeliveryLedger.Begin();
         SurfaceFrameComposeAttempt attempt;
         try
         {
@@ -272,7 +272,7 @@ public sealed partial class SurfaceFrameComposer
         }
         catch
         {
-            SurfaceFrameDeliveryLedger.Record(SurfaceFrameDeliveryKind.Aborted);
+            SurfaceFrameDeliveryLedger.Record(in delivery, SurfaceFrameDeliveryKind.Aborted);
             throw;
         }
 
@@ -280,12 +280,12 @@ public sealed partial class SurfaceFrameComposer
         {
             // 设备/宿主级整帧失败：仍是帧级失败，但不走「改规格重跑」，
             // 因为重跑只会把同一装配错误再执行一遍。已产出的自有像素在这里统一释放。
-            SurfaceFrameDeliveryLedger.Record(SurfaceFrameDeliveryKind.Aborted);
+            SurfaceFrameDeliveryLedger.Record(in delivery, SurfaceFrameDeliveryKind.Aborted);
             attempt.ReleaseUncommitted();
             throw new InvalidOperationException("surface-frame-aborted: " + attempt.Reason);
         }
 
-        SurfaceFrameDeliveryLedger.Record(attempt.Status == SurfaceFrameComposeStatus.Partial
+        SurfaceFrameDeliveryLedger.Record(in delivery, attempt.Status == SurfaceFrameComposeStatus.Partial
             ? SurfaceFrameDeliveryKind.Partial
             : SurfaceFrameDeliveryKind.Delivered);
         ticket.Composed();

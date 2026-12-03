@@ -125,7 +125,8 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// </summary>
     private const int ComposeExecutionMs = 10_000;
 
-    private long _composeGeneration;
+    // 代次单源（K1）：本渲染器实例的工作身份权威；代次只能由它发号。
+    private readonly Modules.Frameworks.WorkIdentity.WorkIdentityAuthority _workIdentity = new();
 
     /// <summary>
     /// 同窗口合成票**串行提交闸**（唯一）：上一张票未落地前不投新票。
@@ -891,20 +892,23 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         try
         {
             var windowId = input.WindowId;
+            // 阶段限定键：上屏合成有自己的命名空间，禁与帧合成共用裸 windowId
+            // （否则车道 latest 把上游新票判成 R-DUPLICATE，2026-12-03 复发根因 R1）。
+            var workKey = SurfaceWorkKey.Frame(windowId);
+            using var lease = _workIdentity.Acquire(workKey);
             var ticket = new WorkTicket(
                 Id: "surface.compose:frame:" + windowId,
                 Purpose: "surface.frame.compose",
                 Lane: ThreadLane.Compose,
                 Affinity: WorkAffinity.Background,
                 Cost: WorkCost.High,
-                // 阶段限定键：上屏合成有自己的命名空间，禁与帧合成共用裸 windowId
-                // （否则车道 latest 把上游新票判成 R-DUPLICATE，2026-12-03 复发根因 R1）。
-                CoalesceKey: SurfaceWorkKey.Frame(windowId),
-                Generation: Interlocked.Increment(ref _composeGeneration),
+                CoalesceKey: SurfaceWorkKey.Text(workKey),
+                Generation: lease.Generation,
                 FreshnessDeadline: TimeSpan.FromMilliseconds(ComposeExecutionMs),
                 ExecutionDeadline: TimeSpan.FromMilliseconds(ComposeExecutionMs),
                 AllowDrop: true,
-                CorrelationId: SlotKey);
+                CorrelationId: SlotKey,
+                Key: workKey);
 
             // 产物交接：车道判 TimedOut 时**不等**工作体，产物可能晚到 ⇒ 由本对象唯一决定谁负责 ReleaseFrames。
             var handoff = new ComposeHandoff();

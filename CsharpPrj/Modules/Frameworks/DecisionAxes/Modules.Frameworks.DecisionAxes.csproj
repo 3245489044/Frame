@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.DecisionAxes - 决策轴分离内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>身份 / 需求 / 推进三轴分离：决策同时产出三轴，但推进判定入口只接受身份类型（类型上拿不到需求）；原因码由策略单源产出，投影层不得覆写。</ModuleRule_Description>
+    <ModuleRule_Keywords>决策轴;身份;需求;推进;原因码</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 using System.Drawing / System.Windows.Forms / Html* / UiBackend / Share.* / Strategy.* / Operation.*；本工程零 ProjectReference" />
+    <ModuleRule_Rule Include="零域类型：不出现 surface/slot/material/glass/backdrop/card/html 等领域词（三轴类型为开放泛型）" />
+    <ModuleRule_Rule Include="轴不可互换：IAdvancePolicy&lt;TIdentity&gt; 的签名不含 TDemand ⇒ 需求轴无法决定推进" />
+    <ModuleRule_Rule Include="原因单源：Reason 只能由策略产出；AxisDecision 不提供投影层写入口" />
+    <ModuleRule_Rule Include="无静态可变状态（CF-W-09）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.DecisionAxes</RootNamespace>
+    <AssemblyName>Modules.Frameworks.DecisionAxes</AssemblyName>
+    <Description>决策轴分离内核 — 身份/需求/推进三轴 / 原因单源（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

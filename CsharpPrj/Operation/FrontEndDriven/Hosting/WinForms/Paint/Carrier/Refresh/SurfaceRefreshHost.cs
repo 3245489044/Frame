@@ -150,8 +150,12 @@ internal sealed class SurfaceRefreshHost
 
         // 恢复事实唯一来源 = 合成器的恢复状态（同一份事实，宿主不再从降级集合重算）。
         var recovery = _renderer.RecoveryFacts;
+        // 身份轴（K4 投影）：推进只读身份轴；内容态只进入需求轴，不得决定「要不要推进」。
+        var glassAxes = snapshot.Facts?.Glass.Spec is { } glassSpec
+            ? UiBackend.SurfaceGlassAxes.FromSpec(glassSpec)
+            : UiBackend.SurfaceGlassAxes.None;
         var facts = new SurfaceFrameAdvanceFacts(
-            DeclaresGlass: snapshot.Facts?.Glass.Spec is { EmitsBackdrop: true },
+            DeclaresGlass: glassAxes.Advance,
             MissingFaces: snapshot.FaceSources.MissingFaces,
             MissingSignature: snapshot.FaceSources.MissingSignature,
             Absence: snapshot.FaceSources.Absence,
@@ -325,7 +329,7 @@ internal sealed class SurfaceRefreshHost
             processComposeGap = composed - Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
             processComposeGapReused = frameDelivered
                                - Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
-            // 代次关联账：回答「第 N 拍去了哪」——未闭合集合 + 最近合成/上屏代次 + 取代计数。
+            // 代次关联账：回答「第 N 拍去了哪」——未闭合集合 + 最近合成/上屏代次 + 取代/放弃计数。
             composeOpen = generations.OpenCount,
             composeOpenOldest = generations.OpenOldest,
             composeOpenNewest = generations.OpenNewest,
@@ -333,6 +337,10 @@ internal sealed class SurfaceRefreshHost
             presentGeneration = generations.LastDelivered,
             composedGenerations = generations.Delivered,
             supersededGenerations = generations.Superseded,
+            abandonedGenerations = generations.Abandoned,
+            abandonedCause = generations.LastAbandonCause,
+            generationIdentityHolds = generations.IdentityHolds,
+            composeSuppressedRetries = present is { } p ? p.ComposeSuppressedRetries : (long?)null,
             fingerprintSame = Strategy.SurfaceHosting.SurfaceFrameRefreshRenderer.FingerprintSameBeats
                               + DeliveryFingerprintSameCount,
             deliverySuperseded = DeliverySupersededCount,

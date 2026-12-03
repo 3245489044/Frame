@@ -22,7 +22,7 @@ public enum SurfaceFrameAdvanceDecision
 /// 帧推进的事实输入（一次性结构事实；由宿主从快照与帧泵投影，协议不读全局状态）。
 /// <para>拆成事实而不是回调：同一帧的判据输入只取一次，避免「判据读到的缺面数」与「日志里的缺面数」不同源。</para>
 /// </summary>
-/// <param name="DeclaresGlass">本帧声明需要背板像素（<c>SurfaceGlassSpec.EmitsBackdrop</c>）；false ⇒ 无需推进。</param>
+/// <param name="DeclaresGlass">本帧身份轴仍是玻璃（<c>SurfaceGlassSpec.IsGlass</c>：声明 × 档位，内容态不参与）；false ⇒ 无需推进。</param>
 /// <param name="MissingFaces">本帧缺面卡数。</param>
 /// <param name="MissingSignature">缺面集合签名（卡键 + 环节）。</param>
 /// <param name="Absence">缺面五类分布（未结算回读的判据来源）。</param>

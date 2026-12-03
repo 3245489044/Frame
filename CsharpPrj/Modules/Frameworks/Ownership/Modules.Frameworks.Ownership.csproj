@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.Ownership - 资源所有权内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>资源所有权与写者仲裁：同一资源单写者、读者可并发；写入口必须持 ResourceLease；跨线程读须先取读租约。域侧只写适配器，禁止直接读写资源。</ModuleRule_Description>
+    <ModuleRule_Keywords>所有权;租约;写者仲裁;资源;并发</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 using System.Drawing / System.Windows.Forms / Html* / UiBackend / Share.* / Strategy.* / Operation.*；本工程零 ProjectReference" />
+    <ModuleRule_Rule Include="零域类型：不出现 surface/slot/material/glass/backdrop/card/html 等领域词；资源以 Namespace/Id 不透明标识" />
+    <ModuleRule_Rule Include="单写者：同一 ResourceId 的写租约唯一；第二写者必须失败（TryClaimWriter=false）或抛（Acquire），不得静默并存" />
+    <ModuleRule_Rule Include="读并发：无写者时读者可并发；写者存活时读者必须失败（同 owner 重入除外）" />
+    <ModuleRule_Rule Include="无静态可变状态：实例持有账本（CF-W-09）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.Ownership</RootNamespace>
+    <AssemblyName>Modules.Frameworks.Ownership</AssemblyName>
+    <Description>资源所有权内核 — 写者仲裁 / 读写租约（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.DeliveryChain - 交付生命周期内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>交付生命周期：提交 → 发布 → 落屏（Apply）→ 终态；令牌驱动状态机；未提交不可发布、未发布不可落屏；计数恒等式由内核单点实现（交付类事实的唯一账本）。</ModuleRule_Description>
+    <ModuleRule_Keywords>交付;生命周期;令牌;恒等式;发布;落屏</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：禁止 using System.Drawing / System.Windows.Forms / Html* / UiBackend / Share.* / Strategy.* / Operation.*；本工程零 ProjectReference" />
+    <ModuleRule_Rule Include="零域类型：不出现 surface/slot/material/glass/backdrop/card/html 等领域词；Subject 由域侧以不透明标识给出" />
+    <ModuleRule_Rule Include="状态机唯一：Submit → Publish → Apply；Abandon/Supersede 只作用于非终态令牌；非法转换抛（fail-fast），不静默返回 false" />
+    <ModuleRule_Rule Include="恒等式单实现：Submitted == Applied + Superseded + Abandoned + Pending + PublishedLive；ApplyMatchesPublish = Applied &lt;= Published" />
+    <ModuleRule_Rule Include="无静态可变状态：实例持有账本（CF-W-09）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Modules.Frameworks.DeliveryChain</RootNamespace>
+    <AssemblyName>Modules.Frameworks.DeliveryChain</AssemblyName>
+    <Description>交付生命周期内核 — 令牌状态机 / 计数恒等式（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

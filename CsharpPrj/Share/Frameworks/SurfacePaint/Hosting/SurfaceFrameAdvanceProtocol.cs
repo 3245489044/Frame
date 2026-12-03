@@ -84,10 +84,15 @@ public readonly record struct SurfaceFrameAdvanceKey(
 /// </summary>
 public sealed class SurfaceFrameAdvanceProtocol
 {
-    /// <summary>一次调度的间隔（毫秒）：跨过引擎/呈现的瞬态，又不让恢复延迟成为可感卡顿。</summary>
+    /// <summary>一次调度的常规间隔（毫秒）：跨过引擎/呈现的瞬态，又不让恢复延迟成为可感卡顿。</summary>
     public const int BeatIntervalMs = 200;
 
-    /// <summary>回读积压时的调度间隔（毫秒）：不再以常规节奏叠加已过时的提交。</summary>
+    /// <summary>
+    /// 同一事实键**连续无进展**时的间隔（毫秒）：有进展就按常规节拍走。
+    /// <para>旧判据是全局「在途数 ≥ 2」，23 卡页面在多卡并行在途时恒成立 ⇒ 整页被压到 1fps。
+    /// 现在只由「本拍是否带来新事实」（<see cref="SurfaceFrameAdvanceKey"/> 是否变化）决定，
+    /// 与在途总数解耦；在途仍计入 <see cref="SurfaceFrameAdvanceFacts.ReadbackBackpressured"/> 供观测。</para>
+    /// </summary>
     public const int BackpressureIntervalMs = 1000;
 
     /// <summary>帧泵在途达到该值即视为回读积压（与「被拒回读」同一条背压判据）。</summary>
@@ -104,6 +109,7 @@ public sealed class SurfaceFrameAdvanceProtocol
 
     private int _scheduled;
     private long _scheduledAt;
+    private int _nextIntervalMs = BeatIntervalMs;
     // 决策计数（周期账导出用；只增，不参与判定）：回答「一共问了几拍、造了几拍、停了几拍」。
     private long _advanceDecisions;
     private long _holdDecisions;
@@ -125,6 +131,12 @@ public sealed class SurfaceFrameAdvanceProtocol
 
     /// <summary>本轮剩余可推进拍数（诊断用；0 = 已用尽）。</summary>
     public int RemainingBudget => Math.Max(0, MaxBeatsPerEpisode - Volatile.Read(ref _episodeBeats));
+
+    /// <summary>
+    /// 最近一次 <see cref="Decide"/> 判为 <see cref="SurfaceFrameAdvanceDecision.Advance"/> 时应采用的间隔（毫秒）。
+    /// <para>单一所有者：间隔由协议决定，调用方不再用「全局在途数」二次选择（见 <see cref="BackpressureIntervalMs"/>）。</para>
+    /// </summary>
+    public int NextIntervalMs => Volatile.Read(ref _nextIntervalMs);
 
     /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Advance"/> 的次数（周期账导出用）。</summary>
     public long AdvanceDecisions => Interlocked.Read(ref _advanceDecisions);
@@ -228,6 +240,8 @@ public sealed class SurfaceFrameAdvanceProtocol
         if (!isNewKey) Interlocked.Increment(ref _noProgressBeats);
 
         reason = facts.HasUnsettledReadback ? "unsettled-readback" : "target-unmet";
+        // 节拍只由「本拍是否带来新事实」决定：新键 ⇒ 常规间隔；同键重复 ⇒ 拉长（避免空转）。
+        Volatile.Write(ref _nextIntervalMs, isNewKey ? BeatIntervalMs : BackpressureIntervalMs);
         Interlocked.Increment(ref _advanceDecisions);
         return SurfaceFrameAdvanceDecision.Advance;
     }
@@ -252,6 +266,7 @@ public sealed class SurfaceFrameAdvanceProtocol
         _hasLastKey = false;
         Interlocked.Exchange(ref _episodeBeats, 0);
         Interlocked.Exchange(ref _noProgressBeats, 0);
+        Volatile.Write(ref _nextIntervalMs, BeatIntervalMs);
         Interlocked.Exchange(ref _scheduled, 0);
     }
 }

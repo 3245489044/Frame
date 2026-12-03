@@ -48,6 +48,15 @@ public class UIConfiguration
     [JsonPropertyName("intents")]
     public List<string>? Intents { get; set; }
 
+    /// <summary>
+    /// 页面种类声明（启动路由唯一分类载体）：<c>shell</c> / <c>content</c> / <c>selftest</c>。
+    /// <para>由页面自身声明「我是谁」，框架不再按文件名识别自检页（禁领域词进框架）；
+    /// 消费方 = <c>BootRoutePlanner</c>（boot 禁自检页、CLI 自检入口须声明 selftest）。缺省 null = 未声明。</para>
+    /// </summary>
+    [JsonPropertyName("pageKind")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PageKind { get; set; }
+
     /// <summary>页面组件声明（M2/M6）：由 <c>HtmlDeclarationParser.ExtractHtmlPage</c> 从 htmlPage 复制，
     /// 供渲染器经 <c>HtmlUiHost.PageDeclaration</c> 读取。</summary>
     [JsonPropertyName("components")]
@@ -74,6 +83,12 @@ public class BootPhase
     public string Scope { get; set; } = string.Empty;
 
     public string Host { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 相位种类声明（可选）：<c>shell</c> / <c>content</c>；<c>selftest</c> 在 boot 内一律非法。
+    /// <para>缺省空 = 由页面 <see cref="UIConfiguration.PageKind"/> 推断；两处都声明且冲突 ⇒ fail-fast。</para>
+    /// </summary>
+    public string? Kind { get; set; }
 }
 
 public class LifecycleHooks

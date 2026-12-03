@@ -2,6 +2,7 @@
 #nullable enable
 
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using FrameworkAbstractions.ComponentRegistry;
 using FrontEndDriven.Diagnostics;
@@ -20,14 +21,48 @@ namespace FrontEndDriven.Lifecycle;
 public sealed class ConfigurationLifecycleManager
 {
     public async Task BootstrapAsync(UIConfiguration bootConfig)
+        => await BootstrapAsync(bootConfig, BootRouteRequest.None, pageKindOf: null).ConfigureAwait(true);
+
+    /// <summary>
+    /// 启动编排（**唯一消费方** = 本方法）：boot 声明只作为「默认路由」，显式路由（CLI）由
+    /// <see cref="BootRoutePlanner"/> 统一裁决后再执行——启动页选择权不再散落在调用方。
+    /// </summary>
+    /// <param name="bootConfig">主布局配置（只读 boot 段）。</param>
+    /// <param name="request">显式路由请求（<c>--config</c> / <c>--self-test</c>）。</param>
+    /// <param name="pageKindOf">按配置文件名取页面 <c>pageKind</c>（未声明 ⇒ null）。</param>
+    /// <returns>本次实际执行的启动计划（供启动日志/验收逐拍对账）。</returns>
+    public async Task<BootRoutePlan> BootstrapAsync(
+        UIConfiguration bootConfig,
+        BootRouteRequest request,
+        Func<string, string?>? pageKindOf)
     {
         ArgumentNullException.ThrowIfNull(bootConfig);
 
-        if (bootConfig.Boot is not { Count: > 0 })
-            return;
+        // 规划先于任何渲染：冲突/自检页混入 boot 必须在窗口装内容前 fail-fast（不留半成品首屏）。
+        var plan = BootRoutePlanner.Plan(bootConfig.Boot, request, pageKindOf);
+        FrontEndDrivenLog.Log("ConfigurationLifecycleManager_boot_route",
+            new
+            {
+                contentPage = plan.ContentPage ?? "(none)",
+                contentSource = plan.ContentSource,
+                contentKind = BootRoutePlanner.CodeOf(plan.ContentKind),
+                selfTest = plan.IsSelfTest,
+                steps = plan.Steps.Select(step => new
+                {
+                    step.Id,
+                    step.Load,
+                    step.Scope,
+                    step.Host,
+                    kind = BootRoutePlanner.CodeOf(step.Kind),
+                    step.Source,
+                }).ToArray(),
+            });
+
+        if (plan.Steps.Count == 0)
+            return plan;
 
         var queue = ResolveQueue();
-        foreach (var phase in bootConfig.Boot)
+        foreach (var phase in plan.Steps)
         {
             // F5（boot 串行就绪闸门）：await EnqueueFullLoad 的结果契约保证——
             // 下一 phase 在上一 phase 完整渲染挂载（StateCenter 落 Loaded/Mounted）后才入队其宿主解析，
@@ -58,6 +93,8 @@ public sealed class ConfigurationLifecycleManager
             throw new InvalidOperationException(
                 $"boot 阶段渲染失败：phase={phase.Id}, scope={phase.Scope}, config={phase.Load}, error={error}");
         }
+
+        return plan;
     }
 
     private static RenderRequestQueue ResolveQueue()

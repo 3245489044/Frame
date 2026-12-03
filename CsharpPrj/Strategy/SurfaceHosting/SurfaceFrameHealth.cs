@@ -56,6 +56,36 @@ public static class SurfaceFrameHealth
     private static long _cycles;
     private static CycleProjection? _lastCycle;
 
+    /// <summary>
+    /// 最近一次帧推进判定（**唯一写者** = <c>SurfaceRefreshHost.EmitAdvance</c>）。
+    /// <para>存在理由：E-03/E-07 只能从代码推断「是否积压」，日志里没有可直接复算的判据与间隔读数。
+    /// 这里只投影宿主已有的同一份事实（判定/原因/间隔/在途/背压），不新造计数器。</para>
+    /// </summary>
+    private static AdvanceProjection? _lastAdvance;
+
+    private sealed record AdvanceProjection(
+        string Decision,
+        string Reason,
+        int IntervalMs,
+        int PendingRenderCount,
+        bool Backpressured);
+
+    /// <summary>登记最近一次帧推进判定（调用点 = 推进日志同一出口；同形状不重复记录由调用方保证）。</summary>
+    public static void RecordAdvance(
+        SurfaceFrameAdvanceDecision decision,
+        string reason,
+        int intervalMs,
+        int pendingRenderCount,
+        bool backpressured)
+    {
+        Volatile.Write(ref _lastAdvance, new AdvanceProjection(
+            decision.ToString().ToLowerInvariant(),
+            reason,
+            intervalMs,
+            pendingRenderCount,
+            backpressured));
+    }
+
     // 上屏终态（**唯一写入者** = 载体上屏账的唯一写点 SurfacePresentHost.Hook.Record，逐终态归账）：
     // 与「合成了几帧」分开记账——合成成功不等于 present 段拿到了可上屏的图，健康面必须能分别读出这两件事。
     // 交付语义唯一裁决 = PresentOutcomeSemantics（Strategy.SurfaceHosting.Present），本类不自带解释：
@@ -69,6 +99,25 @@ public static class SurfaceFrameHealth
     // 真实落笔（blit 成功）次数：与「有可上屏合成图」分列，回答「是否真的画到了屏幕」。
     // deliveredFrames 只回答「present 段产出过可上屏的图」，不能冒充已贴屏（2026-11-30 健康面歧义）。
     private static long _paintedBlits;
+
+    /// <summary>
+    /// 合成车道不可用 ⇒ 就地合成（回退）次数（**唯一写者** = <c>SurfacePresentHost.StartCompose</c>）。
+    /// <para>回退本身是「UI 线程同步整窗合成」，违反「单一落笔」；此前只在代码里能看出来，健康面没有出口。
+    /// 策略档由 <c>WF_SURFACE_COMPOSE_LANE_POLICY</c> 声明（<c>inline</c> 默认 / <c>fail-fast</c>），
+    /// 二者都记本账——否则「回退已消失」与「没接过车道」不可分辨。</para>
+    /// </summary>
+    private static long _composeLaneFallbacks;
+    private static string _composeLanePolicy = "unknown";
+
+    /// <summary>记一次合成车道回退（<paramref name="policy"/> = 当前策略档受控词）。</summary>
+    public static void RecordComposeLaneFallback(string policy)
+    {
+        Interlocked.Increment(ref _composeLaneFallbacks);
+        Volatile.Write(ref _composeLanePolicy, policy);
+    }
+
+    /// <summary>合成车道回退累计次数（crit:micro）。</summary>
+    public static long ComposeLaneFallbacks => Interlocked.Read(ref _composeLaneFallbacks);
 
     // 阶段身份：三本账各有唯一生产者，不得跨阶段直接比较（StageChain 是唯一合法投影口）。
     private static readonly StageId CompositionStage =
@@ -496,6 +545,7 @@ public static class SurfaceFrameHealth
     private static SurfaceFrameHealthSnapshot Build(WindowLedger ledger)
     {
         var cycle = Volatile.Read(ref ledger.LastCycle);
+        var advance = Volatile.Read(ref _lastAdvance);
         var chain = ChainOf(ledger);
         var process = string.Equals(ledger.Window, ProcessWindow, StringComparison.Ordinal);
         return new SurfaceFrameHealthSnapshot
@@ -524,9 +574,16 @@ public static class SurfaceFrameHealth
             LastCycleFailureSubject = cycle?.FailureSubject,
             LastCycleFailureDetail = cycle?.FailureDetail,
             LastCycleFailureRetryClass = cycle?.FailureRetryClass,
+            LastAdvanceDecision = advance?.Decision,
+            LastAdvanceReason = advance?.Reason,
+            AdvanceIntervalMs = advance?.IntervalMs,
+            PendingRenderCount = advance?.PendingRenderCount,
+            ReadbackBackpressured = advance?.Backpressured,
             DeliveredFrames = Interlocked.Read(ref ledger.DeliveredFrames),
             FreshDeliveredFrames = Interlocked.Read(ref ledger.FreshDeliveredFrames),
             PaintedBlits = Interlocked.Read(ref ledger.PaintedBlits),
+            ComposeLaneFallbacks = ComposeLaneFallbacks,
+            ComposeLanePolicy = Volatile.Read(ref _composeLanePolicy),
             PresentationEntries = Interlocked.Read(ref ledger.PresentationEntries),
             PresentationChain = chain,
             LastDeliveredAgeMs = LastDeliveredAgeOf(ledger),
@@ -545,7 +602,7 @@ public static class SurfaceFrameHealth
 public sealed record SurfaceFrameHealthSnapshot
 {
     /// <summary>当前 schema 版本；字段增删必须递增。</summary>
-    public const string CurrentSchema = "surface-frame-health-v2";
+    public const string CurrentSchema = "surface-frame-health-v4";
 
     /// <summary>schema 版本。</summary>
     public string Schema { get; init; } = CurrentSchema;
@@ -622,6 +679,21 @@ public sealed record SurfaceFrameHealthSnapshot
     /// <summary>最近一拍失败重试分类。</summary>
     public string? LastCycleFailureRetryClass { get; init; }
 
+    /// <summary>最近一次帧推进判定（advance / hold / halt；null = 尚未判定）。</summary>
+    public string? LastAdvanceDecision { get; init; }
+
+    /// <summary>最近一次推进判定的原因码（受控词表）。</summary>
+    public string? LastAdvanceReason { get; init; }
+
+    /// <summary>最近一次推进判为 advance 时采用的间隔（毫秒）。</summary>
+    public int? AdvanceIntervalMs { get; init; }
+
+    /// <summary>判定时帧泵在途键数（与判定同源，不从别处再读一次）。</summary>
+    public int? PendingRenderCount { get; init; }
+
+    /// <summary>判定时的回读背压读数（观测用；不再决定整页节拍）。</summary>
+    public bool? ReadbackBackpressured { get; init; }
+
     /// <summary>上屏终态计数（含同代复用）。</summary>
     public long DeliveredFrames { get; init; }
 
@@ -630,6 +702,12 @@ public sealed record SurfaceFrameHealthSnapshot
 
     /// <summary>真实落笔次数。</summary>
     public long PaintedBlits { get; init; }
+
+    /// <summary>合成车道不可用 ⇒ 就地合成（回退）累计次数。</summary>
+    public long ComposeLaneFallbacks { get; init; }
+
+    /// <summary>最近一次回退时的策略档（inline / fail-fast；unknown = 尚未回退）。</summary>
+    public string ComposeLanePolicy { get; init; } = "unknown";
 
     /// <summary>上屏段入口次数。</summary>
     public long PresentationEntries { get; init; }
@@ -673,9 +751,16 @@ public sealed record SurfaceFrameHealthSnapshot
         ["lastCycleFailureSubject"] = LastCycleFailureSubject ?? UnknownTokens.Dash,
         ["lastCycleFailureDetail"] = LastCycleFailureDetail ?? UnknownTokens.Dash,
         ["lastCycleFailureRetryClass"] = LastCycleFailureRetryClass ?? UnknownTokens.Dash,
+        ["lastAdvanceDecision"] = LastAdvanceDecision ?? UnknownTokens.Dash,
+        ["lastAdvanceReason"] = LastAdvanceReason ?? UnknownTokens.Dash,
+        ["advanceIntervalMs"] = AdvanceIntervalMs is { } interval ? (object)interval : UnknownTokens.Dash,
+        ["pendingRenderCount"] = PendingRenderCount is { } pending ? (object)pending : UnknownTokens.Dash,
+        ["readbackBackpressured"] = ReadbackBackpressured is { } backpressured ? (object)backpressured : UnknownTokens.Dash,
         ["deliveredFrames"] = DeliveredFrames,
         ["freshDeliveredFrames"] = FreshDeliveredFrames,
         ["paintedBlits"] = PaintedBlits,
+        ["composeLaneFallbacks"] = ComposeLaneFallbacks,
+        ["composeLanePolicy"] = ComposeLanePolicy,
         ["presentationEntries"] = PresentationEntries,
         ["presentationChain"] = PresentationChain.State,
         ["presentationBreakStage"] = PresentationChain.BreakStage ?? UnknownTokens.Dash,

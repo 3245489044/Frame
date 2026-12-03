@@ -22,6 +22,7 @@ using FrontEndDriven.WinForms.Paint.Carrier.Present;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using FrontEndDriven.WinForms.Paint.Ports;
 using FrontEndDriven.WinForms.Framework;
+using PresentAttemptPhase = Strategy.SurfaceHosting.SurfacePresentModelRuntime.PresentAttemptPhase;
 using FrameworkAbstractions.ComponentRegistry;
 using MathematicalAlgorithms.Surface;
 using Modules.Gather;
@@ -56,25 +57,8 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 /// </summary>
 internal sealed class SurfaceRefreshHost
 {
-    private static readonly ConditionalWeakTable<Form, SurfaceRefreshHost> Hosts = new();
-
-    /// <summary>尚未挂进窗口/句柄未就绪的待挂控件（弱引用；空闲时重试一次即可解析）。</summary>
-    private static readonly List<WeakReference<Control>> Pending = new();
-
-    private static readonly ConditionalWeakTable<Control, int[]> Deferred = new();
-
-    /// <summary>单个控件的宿主解析延迟重试上限：超限即终态放弃并上报（不再无限登记、也不再静默）。</summary>
-    private const int MaxDeferredAttempts = 8;
-
-    /// <summary>采集封送证据行的受控键（msgId，同时用作沿用拍变化必发闸的键：同一事实只用一个键）。</summary>
-    private const string CaptureMarshalTimingMsgId = "surface.capture.marshal.timing";
-
     /// <summary>UI 投递与空闲钩子的唯一实现（L2；载体范围内不再出现裸 <c>BeginInvoke</c>/<c>Application.Idle</c>）。</summary>
     private static readonly WinFormsUiPost UiPost = WinFormsUiPost.Instance;
-
-    private static long _ensureAttempts;
-    private static long _ensureFailures;
-    private static string _lastEnsureReason = "not-called";
 
     /// <summary>载体明细是否已注册进唯一健康快照（只注册一次）。</summary>
     private static int _healthDetailRegistered;
@@ -115,45 +99,9 @@ internal sealed class SurfaceRefreshHost
     private static bool ComposedIntent => UiRenderPlanRuntime.Current.IsComposed;
 
     /// <summary>
-    /// 当前呈现模型（<see cref="SurfacePresentModel"/> 的整型值）。
-    /// <para>唯一写者是 UI 线程的上屏段回报（<see cref="ObservePresent"/>）；刷新线程只读（整窗/增量失效口径）。</para>
+    /// 呈现模型运行时（层 3）：状态机、就绪/停滞判据与计数都在这里；宿主只提供载体端口。
     /// </summary>
-    private int _presentModel;
-
-    /// <summary>进入 composed 后连续「本拍没有成功上屏」的拍数（单拍缺失是节奏，连续多拍才是真空）。</summary>
-    private int _presentMissStreak;
-
-    /// <summary>「从未计入过」的哨兵：代次与拍标识各自独立，不再用 -1 同时冒充「无快照」与「无上次帧」。</summary>
-    private const long PresentMissNoGeneration = long.MinValue;
-
-    /// <summary>上一次已计入 <see cref="_presentMissStreak"/> 的快照代次（按帧去重：同一帧内多控件各失败一次只算 1）。</summary>
-    private long _presentMissGeneration = PresentMissNoGeneration;
-
-    /// <summary>
-    /// 无快照时的拍标识（本窗口上屏尝试序号）：无代次可去重时用它区分相邻拍，
-    /// 使「composed 已接管但产不出快照」的连续缺失也能累计到 <see cref="PresentDeliveryMissLimit"/>。
-    /// </summary>
-    private long _presentMissAttempt = PresentMissNoGeneration;
-
-    /// <summary>交付停滞阈值（拍）：连续这么多拍无一次成功上屏 ⇒ 归还自绘，不等 16.7s 的合成停滞时限。</summary>
-    private const int PresentDeliveryMissLimit = 3;
-
-    /// <summary>
-    /// 就绪计时起点 = **首次合成尝试**时刻（0 = 尚未尝试）。
-    /// <para>不以挂载为起点：挂载后 UI 线程可能被更长任务占住（实测 OnLoad 3807ms），期间管线没有任何
-    /// 「尝试」的机会，把这段阻塞算进就绪窗口等于把「没机会」判成「不可兑现」。</para>
-    /// </summary>
-    private long _presentModelEpochMs;
-
-    /// <summary>最近一次成功合成时刻（0 = 从未成功）。</summary>
-    private long _lastComposeMs;
-
-    /// <summary>
-    /// 本窗口连续成功合成帧数（重入迟滞的判据载体）：成功 +1，任何缺产出帧清零。
-    /// <para>回退过 legacy 之后，只有连续 <see cref="SurfacePresentModelMachine.ReentrySuccessStreak"/> 帧成功才重新接管，
-    /// 否则「卡顿 → 退回 → 下一帧成功 → 再接管 → 再卡顿」会产生可见的玻璃闪烁。</para>
-    /// </summary>
-    private int _composeSuccessStreak;
+    private readonly SurfacePresentModelRuntime _presentRuntime;
 
     /// <summary>
     /// 帧推进协议（**唯一所有者**）：本窗口唯一的预算/进度/在途状态。
@@ -221,10 +169,8 @@ internal sealed class SurfaceRefreshHost
         if (decision != SurfaceFrameAdvanceDecision.Advance) return decision;
 
         // 唯一调度点：延迟一个节拍后走既有 MarkDirty → RefreshScheduler（单飞合并）。
-        // 回读积压时退化到更长间隔，避免「提交—拒绝—发布上一帧」按常规节奏重复。
-        var delayMs = facts.ReadbackBackpressured
-            ? SurfaceFrameAdvanceProtocol.BackpressureIntervalMs
-            : SurfaceFrameAdvanceProtocol.BeatIntervalMs;
+        // 间隔由协议唯一决定（本拍有无新事实），不再读全局在途数——23 卡页面的整页节拍不再被单泳道积压拖到 1fps。
+        var delayMs = _frameAdvance.NextIntervalMs;
         var form = _form;
         var life = _life.Token;
         _ = System.Threading.Tasks.Task.Run(async () =>
@@ -276,6 +222,13 @@ internal sealed class SurfaceRefreshHost
         FrameVisibilityDecision visibility)
     {
         var shape = decision.ToString() + "|" + reason;
+        // 健康面唯一投影点：每次判定都登记（同形状只是不落日志，不是不记事实）。
+        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordAdvance(
+            decision,
+            reason,
+            _frameAdvance.NextIntervalMs,
+            facts?.PendingRenders ?? 0,
+            facts?.ReadbackBackpressured ?? false);
         if (string.Equals(shape, _lastAdvanceShape, StringComparison.Ordinal)) return;
         _lastAdvanceShape = shape;
         FrontEndDrivenLog.Log("surface.frame.advance", new
@@ -451,9 +404,7 @@ internal sealed class SurfaceRefreshHost
         }
     }
 
-    /// <summary>就绪超时事实是否已上报（每窗口一次）。</summary>
-    private int _readyTimeoutReported;
-
+    /// <summary>就绪超时事实是否已上报（每窗口一次；事实源已上移到呈现运行时）。</summary>
     /// <summary>帧内容首次可用时刻（0 = 引擎尚未给出任何带内容的帧；就绪钟的重置锚点）。</summary>
     private long _frameReadyMs;
 
@@ -471,42 +422,12 @@ internal sealed class SurfaceRefreshHost
     private readonly SurfaceLightRefreshSource _lightSource = new();
     private readonly SurfaceLayoutRefreshSource _layoutSource;
     private readonly WindowEvidenceEmitter _evidence;
-    private readonly EvidenceDeclaration _timingEvidence;
-    private readonly EvidenceDeclaration _healthEvidence;
-    private readonly EvidenceDeclaration _phaseEvidence;
-    private readonly EvidenceDeclaration _captureWaitEvidence;
-    private readonly EvidenceDeclaration _composeThreadEvidence;
-    private readonly EvidenceDeclaration _captureMarshalEvidence;
-    private readonly EvidenceDeclaration _backdropEvidence;
-    private readonly EvidenceDeclaration _captureTimeoutEvidence;
-    private readonly EvidenceDeclaration _sourceInactiveEvidence;
-    private readonly EvidenceDeclaration _pointerCoalesceEvidence;
+    private readonly SurfaceFrameEvidenceWriter _evidenceWriter;
     private RefreshService? _service;
 
     /// <summary>正在装配的服务（失败回滚用；成功装配后清空）。</summary>
     private RefreshService? _pendingService;
-    private string? _deliveredFingerprint;
-
-
-    private bool _pointerSeeded;
     private bool _attachLogged;
-
-    /// <summary>
-    /// 最近一次交付的卡**实际落笔**矩形（窗体客户区像素）：卡片消失后没有新几何，旧像素只能按它擦除。
-    /// <para>为什么不是 <c>FaceBoundsDip</c>：面矩形不含轮廓越界，且「面尺寸反推」与 band 的取整不是同一份
-    /// 几何（03 §3.1）；落笔矩形由卡矩形像素 + 面位图尺寸正算，band 被它完全包含。</para>
-    /// </summary>
-    private readonly Dictionary<string, Rectangle> _deliveredPaintedPx = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// 本拍已交付、正在被绘制的快照（单帧单代：一个 Paint 周期内所有消费方只读这一代）。
-    /// <para>只由 <see cref="Deliver"/> 在交付线程换钉（随后 BeginInvoke 失效，消息队列构成发布屏障），
-    /// 读方（UI 的绘制回调）不写；null ⇒ 首次交付前，回落到 store 的最新代。</para>
-    /// </summary>
-    private volatile SurfaceFrameSnapshot? _paintSnapshot;
-
-    /// <summary>本 Paint 周期内各消费方实际绑定的代次（判据 C 载体；周期边界 = 换钉）。</summary>
-    private readonly HashSet<long> _paintedGenerations = new();
 
     /// <summary>
     /// 本窗口投影尾随合并闸（作用域 = 本宿主）：窗口收口只清自己的占位，不影响其他窗口的尾随键。
@@ -515,27 +436,8 @@ internal sealed class SurfaceRefreshHost
     private readonly KeyedPostGate _projectionTail = new();
 
     /// <summary>
-    /// 本 Paint 周期内逐控件**实际落笔**顺序（键；仅逐控件路径记录）。
-    /// <para>判据 A 在 legacy 路径上的载体：控件按 z 序自绘，顺序是否与声明一致只能靠实拍记录，
-    /// 不能靠「排序函数写对了」自证。</para>
-    /// </summary>
-    private readonly List<string> _paintedOrder = new();
-
-    private static long _mixedGenerationFrames;
-    private static long _orderMismatchFrames;
-
-    /// <summary>
-    /// 最近一次交付里「落笔矩形两两相交」的卡对数（载体 z 序是否构成第二套叠放真源的判据）。
-    /// <para><c>null = 本拍未作判断</c>（卡数超上界 / 尚无交付），与「相交 0 对」严格区分；
-    /// 对外发布时渲染为占位词单源 <c>UnknownTokens.Dash</c>，不再用 -1 冒充。</para>
-    /// </summary>
-    private int? _lastPaintedOverlapPairs;
-
-    /// <summary>
     /// 迟到聚拢通道的累计分账（**契约派生**）：拍数 = 渲染器标记本拍聚拢越界但继续；
     /// 交付数 = 这些拍里契约判定 <see cref="RefreshCycleResult.Delivered"/> 为真。
-    /// <para>两个数放在一起才可判定「迟到交付而不是丢弃」：<c>beats &gt; delivered</c> 的部分是
-    /// 「迟到但本拍没有新内容」，仍不是丢弃（丢弃时 beats 也不会增加）。</para>
     /// </summary>
     private long _lateGatherBeats;
     private long _lateGatherDelivered;
@@ -546,73 +448,31 @@ internal sealed class SurfaceRefreshHost
     /// <summary>累计「聚拢越界且契约判定已交付」的次数（迟到交付，不是丢弃）。</summary>
     private long LateGatherDelivered => Interlocked.Read(ref _lateGatherDelivered);
 
-    /// <summary>本拍脏源标签（**只进日志**：不参与取数过滤，也不再作为调度器的 scope 键）。</summary>
-    private string _dirtyReason = "full";
-
-    /// <summary>
-    /// 采集封送上界（E-13 的声明式形态）：到点即本拍无输入，刷新线程不再被 UI 线程按住。
-    /// <para>与裸 <c>WaitOne(500)</c> 的差别：上界是显式声明（<see cref="WaitBound"/>），结果统一为
-    /// <see cref="TimeoutResult{T}"/> 的 <see cref="TimeoutOutcome.Abandoned"/>，与其它封送点同一出口。</para>
-    /// </summary>
-    private static readonly WaitBound CaptureMarshalBound =
-        WaitBound.Bounded("surface.capture.marshal.timing", CaptureMarshalTimeoutMs);
-
-    /// <summary>连续采集超时判「帧源失活」的拍数（L3 参数；单拍有界 ≠ 整体有界）。</summary>
-    private const int CaptureTimeoutStreakLimit = 3;
-
-    /// <summary>本窗口连续采集超时拍数（成功取到输入即归零）。</summary>
-    private int _captureTimeoutStreak;
-
-    /// <summary>本窗口帧源失活裁决是否已发（同一连续段只发一次，避免逐拍刷裁决）。</summary>
-    private int _frameSourceInactiveReported;
-
-    /// <summary>
-    /// T2·交付代际门：车道化后生产顺序不再等于完成顺序，UI 交付只接受单调递增代际（旧帧不得覆盖新帧）。
-    /// 键 = 窗口 id（窗口关闭时 Reset，避免字典长存）。
-    /// </summary>
-    private readonly GenerationGate _generationGate = new();
-
-    private static long _deliverySuperseded;
-
-    /// <summary>「本拍快照指纹与已交付指纹相同」而不再交付的次数（进程级；周期账用它解释合成→上屏差额）。</summary>
-    private static long _deliveryFingerprintSame;
-
     /// <summary>
     /// 本窗口的卡片几何缓存（跨线程封送的唯一数据源）：把「每帧全表同步采集」收敛为「只算脏控件」。
     /// 只在 UI 线程（控件事件 / Attach / 采集封送体内）改写，刷新线程只读 CanSkip。
     /// </summary>
     private readonly KeyedChangeCache<Control, SurfaceCardGeometry> _cards = new(card => card.Key);
 
+    /// <summary>采集拍内核（层 3）：结算/计数/连续段/健康面/采集证据的唯一实现。</summary>
+    private readonly SurfaceCaptureBeat _captureBeat;
+
+    /// <summary>交付内核（层 3）：代际门/指纹去重/单帧单代/增量失效几何的唯一实现。</summary>
+    private readonly SurfaceFrameDelivery _delivery;
+
     private static long _pushes;
     private static long _unchanged;
     private static long _pointerPublishes;
     private static long _pointerKicks;
     private static long _pointerSkips;
-    private static long _captureMarshals;
-    private static long _captureCount;
-    private static long _captureSkips;
-    private static long _captureDirtyControls;
-    private static long _captureComputedControls;
-    private static long _deltaDeliveries;
-    private static long _fullDeliveries;
-
-    private static long _invalidatedCardControls;
-    private static long _invalidatedAreaPx;
-    private static long _captureTimeouts;
-    /// <summary>
-    /// 跨线程封送**尝试**次数（= 成功 + 超时放弃）。唯一用途：让 <see cref="_captureMarshals"/>
-    /// 只在成功出口 +1 时，读数不会把「两次封送都超时」显示成「从未封送」（2026-11-14 实证：
-    /// captureMarshalCount=0 与 marshal_timeout×2 并存）。恒等式 <c>Attempts = Marshals + Timeouts</c> 由构造保证。
-    /// </summary>
-    private static long _captureMarshalAttempts;
     private static long _projectionEchoEvents;
     private static long _projectionFlushes;
 
     /// <summary>增量交付次数（只失效本帧变更卡 + 变更矩形；判据：静止/单卡变化时本数应占绝大多数）。</summary>
-    internal static long DeltaDeliveryCount => System.Threading.Interlocked.Read(ref _deltaDeliveries);
+    internal static long DeltaDeliveryCount => SurfaceFrameDelivery.DeltaDeliveryCount;
 
     /// <summary>全量交付次数（首帧 / 窗口几何变化 / 无卡级增量且指纹变了：整窗体客户区失效）。</summary>
-    internal static long FullDeliveryCount => System.Threading.Interlocked.Read(ref _fullDeliveries);
+    internal static long FullDeliveryCount => SurfaceFrameDelivery.FullDeliveryCount;
 
     /// <summary>
     /// 该窗口「present 段产出可上屏合成图」的次数（未挂载 ⇒ 0）。
@@ -631,13 +491,13 @@ internal sealed class SurfaceRefreshHost
     /// <param name="form">窗口根。</param>
     internal static bool ReadyTimeoutReported(Form? form)
         => form is not null && Hosts.TryGetValue(form, out var host)
-            && System.Threading.Volatile.Read(ref host._readyTimeoutReported) != 0;
+            && host._presentRuntime.ReadyTimeoutReported;
 
     /// <summary>累计被逐卡失效的控件数（判据分母：单卡变化时应为 Δ 而不是 N）。</summary>
-    internal static long InvalidatedCardControlCount => System.Threading.Interlocked.Read(ref _invalidatedCardControls);
+    internal static long InvalidatedCardControlCount => SurfaceFrameDelivery.InvalidatedCardControlCount;
 
     /// <summary>累计失效像素面积（判据：增量交付的面积应远小于客户区面积 × 交付次数）。</summary>
-    internal static long InvalidatedAreaPx => System.Threading.Interlocked.Read(ref _invalidatedAreaPx);
+    internal static long InvalidatedAreaPx => SurfaceFrameDelivery.InvalidatedAreaPx;
 
     /// <summary>Kick 被在飞一拍的重入闸挡回的次数（这些拍**不**推进已服务序号；账本在 SingleFlightPump）。</summary>
     internal static long KickSkippedCount => WindowRefreshCarrier<Form>.SkippedTotal;
@@ -646,7 +506,7 @@ internal sealed class SurfaceRefreshHost
     internal static long KickExecutedCount => WindowRefreshCarrier<Form>.ExecutedTotal;
 
     /// <summary>采集封送超时次数（E-13 兜底：超时即本拍无输入并计数，不再无限等待 UI 线程）。</summary>
-    internal static long CaptureTimeoutCount => System.Threading.Interlocked.Read(ref _captureTimeouts);
+    internal static long CaptureTimeoutCount => SurfaceCaptureBeat.CaptureTimeoutCount;
 
     /// <summary>投影期几何回声事件数（E-02 分子：投影写回的 SetBounds 触发的控件几何事件）。</summary>
     internal static long ProjectionEchoEventCount => System.Threading.Interlocked.Read(ref _projectionEchoEvents);
@@ -673,41 +533,41 @@ internal sealed class SurfaceRefreshHost
     internal static long PointerSkipCount => System.Threading.Interlocked.Read(ref _pointerSkips);
 
     /// <summary>被交付代际门拒绝的旧帧数（诊断：应恒为 0 或极小；持续增长 ⇒ 车道内并发交付失控）。</summary>
-    internal static long DeliverySupersededCount => System.Threading.Interlocked.Read(ref _deliverySuperseded);
+    internal static long DeliverySupersededCount => SurfaceFrameDelivery.DeliverySupersededCount;
 
     /// <summary>因同指纹而不再交付的次数（已交付过同一像素；属良性命中，不是丢帧）。</summary>
-    internal static long DeliveryFingerprintSameCount => System.Threading.Interlocked.Read(ref _deliveryFingerprintSame);
+    internal static long DeliveryFingerprintSameCount => SurfaceFrameDelivery.DeliveryFingerprintSameCount;
 
     /// <summary>
     /// 采集封送次数（本线判据）：**只在**跨线程 <c>InvokeRequired</c> 分支自增。
     /// <para>判据可失败性：若把自增放回采集函数体内（无论是否封送都 +1），该数会永远等于
     /// <see cref="CaptureCount"/>，无法证明「增量后封送变少」——即指标恒真、不可失败。</para>
     /// </summary>
-    internal static long CaptureMarshalCount => System.Threading.Interlocked.Read(ref _captureMarshals);
+    internal static long CaptureMarshalCount => SurfaceCaptureBeat.CaptureMarshalCount;
 
     /// <summary>
     /// 跨线程封送尝试次数（成功 + 超时放弃，**唯一**由两个互斥出口各 +1 写入）。
     /// <para>判据：<c>CaptureMarshalAttemptCount = CaptureMarshalCount + CaptureTimeoutCount</c>；
     /// 不成立即说明有第三个写者或漏记了一个出口。</para>
     /// </summary>
-    internal static long CaptureMarshalAttemptCount => System.Threading.Interlocked.Read(ref _captureMarshalAttempts);
+    internal static long CaptureMarshalAttemptCount => SurfaceCaptureBeat.CaptureMarshalAttemptCount;
 
     /// <summary>采集执行次数（含 UI 线程直采与跨线程封送），判据分母：`CaptureCount = MarshalCount + 直采次数`。</summary>
-    internal static long CaptureCount => System.Threading.Interlocked.Read(ref _captureCount);
+    internal static long CaptureCount => SurfaceCaptureBeat.CaptureCount;
 
     /// <summary>
     /// 零封送复用次数（与 <see cref="CaptureCount"/> 对照：`CaptureCount + CaptureSkipCount = 采集请求数`）。
     /// </summary>
-    internal static long CaptureSkipCount => System.Threading.Interlocked.Read(ref _captureSkips);
+    internal static long CaptureSkipCount => SurfaceCaptureBeat.CaptureSkipCount;
 
     /// <summary>累计进入封送的脏控件数（判据「每次封送处理的控件数」，应远小于窗口内卡片总数）。</summary>
-    internal static long CaptureDirtyControlCount => System.Threading.Interlocked.Read(ref _captureDirtyControls);
+    internal static long CaptureDirtyControlCount => SurfaceCaptureBeat.CaptureDirtyControlCount;
 
     /// <summary>
     /// 累计真正做了 Win32 坐标换算的控件数（精确口径：增量模式下 ≈ 脏控件数，全量模式下 = 已挂控件总数）。
     /// <para>与 <see cref="CaptureMarshalCount"/> 相除即「每次封送处理的控件数」，是本线唯一的放大倍数判据。</para>
     /// </summary>
-    internal static long CaptureComputedControlCount => System.Threading.Interlocked.Read(ref _captureComputedControls);
+    internal static long CaptureComputedControlCount => SurfaceCaptureBeat.CaptureComputedControlCount;
 
     private static int _forceFullOverride;
 
@@ -724,16 +584,7 @@ internal sealed class SurfaceRefreshHost
     private static bool ForceFullCapture => ForceFullCaptureOverride;
 
     /// <summary>清零采集封送判据计数（同一进程内做「前 / 后」对照用；不影响任何运行状态）。</summary>
-    internal static void ResetCaptureCounters()
-    {
-        System.Threading.Interlocked.Exchange(ref _captureMarshals, 0);
-        System.Threading.Interlocked.Exchange(ref _captureMarshalAttempts, 0);
-        System.Threading.Interlocked.Exchange(ref _captureTimeouts, 0);
-        System.Threading.Interlocked.Exchange(ref _captureCount, 0);
-        System.Threading.Interlocked.Exchange(ref _captureSkips, 0);
-        System.Threading.Interlocked.Exchange(ref _captureDirtyControls, 0);
-        System.Threading.Interlocked.Exchange(ref _captureComputedControls, 0);
-    }
+    internal static void ResetCaptureCounters() => SurfaceCaptureBeat.ResetCounters();
 
     /// <summary>组合根身份结论是否已上报（进程内一次；判据本身仍由守卫按需重试）。</summary>
     private static int _volumeIdentityReported;
@@ -834,12 +685,6 @@ internal sealed class SurfaceRefreshHost
         _ => "正交事实",
     };
 
-    /// <summary>显示层折叠账的 source（与闸的窗口抑制分开归因；数字 = LogCollapser 实际丢弃条数）。</summary>
-    private const string CollapseAccountSource = "surface.log.collapser";
-
-    /// <summary>上次发布折叠账的 tick（<see cref="EmitCollapseAccount"/> 的窗口起点）。</summary>
-    private long _lastCollapseAccountMs;
-
     private SurfaceRefreshHost(Form form)
     {
         _form = form;
@@ -853,21 +698,9 @@ internal sealed class SurfaceRefreshHost
             ClientDipOf(form),
             ((ISurfacePresentationSource)_presentationState).Current.NormalizedQuality);
         WindowSurfaceScopeRegistry.Register(_windowScope);
-        _lastCollapseAccountMs = Environment.TickCount64;
         // 每窗证据出口：一事实一 msgId、一 msgId 一闸类别；折叠账按本窗口独立记账。
         _evidence = new WindowEvidenceEmitter(_windowId, SurfaceEvidenceSink.Instance);
-        _timingEvidence = _evidence.Declare(SurfaceLogEmission.FrameTimingKey, GateKind.Changed);
-        _healthEvidence = _evidence.Declare(SurfaceLogEmission.HealthKey, GateKind.Conclusion);
-        _phaseEvidence = _evidence.Declare(SurfaceLogEmission.PhaseAccountKey, GateKind.Conclusion);
-        _captureWaitEvidence = _evidence.Declare(SurfaceLogEmission.CaptureWaitKey, GateKind.Windowed);
-        _composeThreadEvidence = _evidence.Declare(SurfaceLogEmission.ComposeThreadKey, GateKind.Shape);
-        _captureMarshalEvidence = _evidence.Declare(CaptureMarshalTimingMsgId, GateKind.Conditional);
-        _backdropEvidence = _evidence.Declare("surface.backdrop.sample", GateKind.Conditional);
-        _captureTimeoutEvidence = _evidence.Declare("surface.capture.marshal_timeout.queue", GateKind.Conditional);
-        _sourceInactiveEvidence = _evidence.Declare("surface.capture.source_inactive", GateKind.Conditional);
-        _pointerCoalesceEvidence = _evidence.Declare(SurfaceLogEmission.PointerCoalesceKey, GateKind.Conditional);
         // 构造期不缓存「申请」：像素所有权由呈现模型状态机按证据迁移，申请值每次问唯一计划。
-        _sink = new SurfaceFrameRefreshSink(Deliver);
         _renderer = new SurfaceFrameRefreshRenderer(
             _slotKey,
             CaptureInput,
@@ -882,6 +715,24 @@ internal sealed class SurfaceRefreshHost
             WinFormsPointerSource.Instance,
             _presentationState);
         _layoutSource = new SurfaceLayoutRefreshSource(form);
+
+        // 采集拍与交付内核（层 3）：宿主只提供 WinForms 端口，机制不再留在本类。
+        _captureBeat = new SurfaceCaptureBeat(_windowId, _evidence, _renderer, new WinFormsCapturePort(this));
+        _delivery = new SurfaceFrameDelivery(_windowId, _store, new WinFormsDeliveryPort(this));
+        _presentRuntime = new SurfacePresentModelRuntime(new WinFormsPresentPort(this));
+        _sink = new SurfaceFrameRefreshSink(snapshot => _delivery.Deliver(snapshot));
+
+        // 证据写手（层 3）：只做模板投影；宿主注入日志出口与进程级计数事实，机制不再留在本类。
+        _evidenceWriter = new SurfaceFrameEvidenceWriter(
+            _windowId,
+            _evidence,
+            SurfaceEvidenceSink.Instance,
+            _renderer,
+            () => LogCollapser.ConsumeSuppressed())
+        {
+            PointerPublishCountSource = () => PointerPublishCount,
+            CaptureMarshalCountSource = () => CaptureMarshalCount,
+        };
         // 窗口几何/DPI 变化 ⇒ 全部 DIP 边界失效（缓存只能全量重算）；由 UI 线程直接告知，
         // 刷新线程不需要为了「视口是否变化」再读一次窗体属性（跨线程读 UI 属性属违规）。
         _form.SizeChanged += OnWindowGeometryChanged;
@@ -912,231 +763,28 @@ internal sealed class SurfaceRefreshHost
             0f, 0f, ui.PxToDip(form.ClientSize.Width), ui.PxToDip(form.ClientSize.Height));
     }
 
+
     /// <summary>确保帧宿主启动的尝试次数（诊断；含延迟挂起）。</summary>
-    internal static long EnsureAttemptCount => System.Threading.Interlocked.Read(ref _ensureAttempts);
+    internal static long EnsureAttemptCount => SurfaceHostRegistry.EnsureAttemptCount;
 
     /// <summary>帧宿主启动失败次数（诊断；静默跳过已消除）。</summary>
-    internal static long EnsureFailureCount => System.Threading.Interlocked.Read(ref _ensureFailures);
+    internal static long EnsureFailureCount => SurfaceHostRegistry.EnsureFailureCount;
 
     /// <summary>最近一次宿主启动判定（ready / deferred:&lt;原因&gt; / &lt;失败原因&gt;）。</summary>
-    internal static string LastEnsureReason => System.Threading.Volatile.Read(ref _lastEnsureReason);
+    internal static string LastEnsureReason => SurfaceHostRegistry.LastEnsureReason;
 
     /// <summary>仍待窗口就绪的控件数（诊断）。</summary>
-    internal static int PendingEnsureCount
-    {
-        get { lock (Pending) return Pending.Count; }
-    }
+    internal static int PendingEnsureCount => SurfaceHostRegistry.PendingEnsureCount;
 
-    /// <summary>
-    /// 通用帧宿主入口：控件尚未挂进窗口/句柄未就绪 ⇒ 登记延迟重试并记录原因，
-    /// 不再静默空转后被永久掐断。
-    /// </summary>
-    internal static void EnsureFor(Control? control)
-    {
-        if (control is null || control.IsDisposed) return;
-        System.Threading.Interlocked.Increment(ref _ensureAttempts);
-        if (TryEnsureFor(control, out var reason))
-        {
-            ResolveDeferred(control);
-            return;
-        }
-        Defer(control, reason);
-    }
-
-    private static bool TryEnsureFor(Control control, out string reason)
-    {
-        if (control.IsDisposed)
-        {
-            reason = "disposed";
-            return false;
-        }
-        var form = control.FindForm();
-        if (form is null)
-        {
-            reason = "form-missing";
-            return false;
-        }
-        // 句柄未建也允许启动（宿主不依赖绘制句柄）；仅当已建句柄且确实跨线程时才延迟。
-        if (control.IsHandleCreated && control.InvokeRequired)
-        {
-            reason = "off-ui-thread";
-            return false;
-        }
-        // Ensure 返回 null 表示宿主确实没起来（原因已由 RecordEnsureFailure 记录）：
-        // 旧实现忽略返回值仍返回 true ⇒ 上层把「未解析」当成「已解析」，控件永久失帧且无后续重试。
-        // 底色的唯一真源落到窗口根：此后所有未声明控件继承页底色，实际像素与合成基准同源。
-        SurfaceHostCompositor.EnsurePageBackground(form);
-        var host = Ensure(form);
-        if (host is null)
-        {
-            reason = LastEnsureReason is { Length: > 0 } last && last != "ready"
-                ? "ensure-null:" + last
-                : "ensure-null";
-            return false;
-        }
-        MarkDirty(control, "theme");
-        reason = string.Empty;
-        return true;
-    }
-
-    private static void Defer(Control control, string reason)
-    {
-        if (!Deferred.TryGetValue(control, out var attempts))
-        {
-            attempts = new int[1];
-            Deferred.Add(control, attempts);
-            control.ParentChanged += OnDeferredControlChanged;
-            control.HandleCreated += OnDeferredControlChanged;
-            control.Disposed += OnDeferredControlDisposed;
-            lock (Pending) Pending.Add(new WeakReference<Control>(control));
-            FrontEndDrivenLog.Log("surface.frame.host_deferred", new
-            {
-                window = SurfaceAmbient.IdOf(control),
-                type = control.GetType().Name,
-                name = control.Name,
-                reason,
-            });
-        }
-
-        // 重试次数上限：宿主长期不可解析时终态放弃并上报，而不是每帧空闲都登记一次（无界重试 = 另一种静默）。
-        // E08：计数与耗尽判定收敛到 RecordDeferredAttempt，事件/BeginInvoke/OnIdle 三条补投路径共用同一上限。
-        if (!RecordDeferredAttempt(control, attempts, reason)) return;
-
-        Volatile.Write(ref _lastEnsureReason, "deferred:" + reason);
-
-        if (control.IsHandleCreated && !control.InvokeRequired)
-        {
-            // 已在句柄所属的 UI 线程：空闲时重试，覆盖「祖先稍后挂进窗口」这类叶子控件无事件的情形。
-            EnsureIdleHook();
-            return;
-        }
-
-        // 已在句柄所属线程之外：投递一次到 UI 线程重试（UI 线程尚无消息循环时会拒绝，交由控件事件兜底）。
-        if (control.IsHandleCreated && !control.IsDisposed)
-        {
-            // E08：不再空 catch。投递被拒绝（消息循环不在/句柄竞态销毁）必须留下可核对的失败记录，
-            // 否则「交由控件事件兜底」只是注释里的说法。
-            var posted = UiPost.Post(control, () => EnsureFor(control), "ensure-retry");
-            if (posted.Rejected)
-                RecordEnsureFailure("begininvoke-failed:" + posted.Failure, control.FindForm(), null);
-        }
-    }
-
-    /// <summary>
-    /// 延迟重试计数与上限判定的**唯一入口**（E08）：Defer（登记即首试）、OnIdle（空闲补投）共用，
-    /// 不存在绕过 <see cref="MaxDeferredAttempts"/> 的旁路。
-    /// </summary>
-    /// <returns>true = 仍可继续重试；false = 已耗尽并已出队（终态放弃，已落日志）。</returns>
-    private static bool RecordDeferredAttempt(Control control, int[] attempts, string reason)
-    {
-        if (++attempts[0] <= MaxDeferredAttempts) return true;
-
-        ResolveDeferred(control);
-        Volatile.Write(ref _lastEnsureReason, "exhausted:" + reason);
-        FrontEndDrivenLog.Log("SurfaceRefresh_defer_exhausted", new
-        {
-            target = $"{control.GetType().Name}:{control.Name}",
-            attempts = attempts[0],
-            reason,
-        });
-        return false;
-    }
-
-    private static void OnDeferredControlChanged(object? sender, EventArgs e)
-    {
-        if (sender is Control control) EnsureFor(control);
-    }
-
-    private static void OnDeferredControlDisposed(object? sender, EventArgs e)
-    {
-        if (sender is Control control) ResolveDeferred(control);
-    }
-
-    private static void ResolveDeferred(Control control)
-    {
-        if (!Deferred.Remove(control)) return;
-        control.ParentChanged -= OnDeferredControlChanged;
-        control.HandleCreated -= OnDeferredControlChanged;
-        control.Disposed -= OnDeferredControlDisposed;
-        lock (Pending)
-        {
-            for (var i = Pending.Count - 1; i >= 0; i--)
-            {
-                if (!Pending[i].TryGetTarget(out var target) || ReferenceEquals(target, control))
-                    Pending.RemoveAt(i);
-            }
-        }
-        if (PendingEnsureCount == 0) UnhookIdle();
-    }
-
-    private static void EnsureIdleHook()
-    {
-        // 幂等由投递端口保证：重复挂载不会产生第二份 Application.Idle 订阅。
-        UiPost.HookIdle(OnIdle);
-    }
-
-    private static void UnhookIdle()
-    {
-        UiPost.UnhookIdle(OnIdle);
-    }
-
-    private static void OnIdle()
-    {
-        Control[] snapshot;
-        lock (Pending)
-        {
-            if (Pending.Count == 0)
-            {
-                UnhookIdle();
-                return;
-            }
-            var live = new List<Control>(Pending.Count);
-            for (var i = Pending.Count - 1; i >= 0; i--)
-            {
-                if (Pending[i].TryGetTarget(out var target)) live.Add(target);
-                else Pending.RemoveAt(i);
-            }
-            snapshot = live.ToArray();
-        }
-
-        var remaining = false;
-        foreach (var control in snapshot)
-        {
-            if (control.IsDisposed || TryEnsureFor(control, out var reason))
-            {
-                ResolveDeferred(control);
-                continue;
-            }
-
-            // E08：空闲补投同样计入重试上限（旧实现直接 TryEnsureFor 后继续留在队列里，等价于无界重试，
-            // 让 Defer 里的上限形同虚设）。已耗尽则由 RecordDeferredAttempt 出队并落日志。
-            if (!Deferred.TryGetValue(control, out var attempts))
-                continue; // 事件路径已出队（注册表与弱引用队列存在短窗竞态），无可计数项
-            if (!RecordDeferredAttempt(control, attempts, reason)) continue;
-            remaining = true;
-        }
-        if (!remaining) UnhookIdle();
-    }
-
-    private static void RecordEnsureFailure(string reason, Form? form, Exception? exception)
-    {
-        System.Threading.Interlocked.Increment(ref _ensureFailures);
-        Volatile.Write(ref _lastEnsureReason, reason);
-        FrontEndDrivenLog.Log("surface.frame.host_unavailable", new
-        {
-            window = form is null ? string.Empty : SurfaceAmbient.IdOf(form),
-            type = form?.GetType().Name ?? string.Empty,
-            reason,
-            exception = exception is null ? string.Empty : exception.GetType().Name + ":" + exception.Message,
-        });
-    }
+    /// <summary>通用帧宿主入口：控件尚未挂进窗口/句柄未就绪 ⇒ 登记延迟重试并记录原因。</summary>
+    internal static void EnsureFor(Control? control) => SurfaceHostRegistry.EnsureFor(control);
 
     /// <summary>确保窗口宿主存在并起表（幂等；UI 线程调用）。失败不静默：记录原因后返回 null。</summary>
     internal static SurfaceRefreshHost? Ensure(Form? form)
     {
         if (form is null || form.IsDisposed)
         {
-            RecordEnsureFailure(form is null ? "form-null" : "form-disposed", form, null);
+            SurfaceHostRegistry.RecordEnsureFailure(form is null ? "form-null" : "form-disposed", form, null);
             return null;
         }
 
@@ -1158,7 +806,7 @@ internal sealed class SurfaceRefreshHost
         {
             // 计划不可用不再静默回退 Legacy，也不得从 UI 消息泵抛异常（Ensure 契约 = 失败返回 null）。
             // 统一走失败记账：原因可检索，调用方 TryEnsureFor 按 null 分支延迟重试。
-            RecordEnsureFailure("ui-card-plan-unavailable:Card 计划未装载，呈现模型无事实来源", form, null);
+            SurfaceHostRegistry.RecordEnsureFailure("ui-card-plan-unavailable:Card 计划未装载，呈现模型无事实来源", form, null);
             return null;
         }
 
@@ -1197,16 +845,16 @@ internal sealed class SurfaceRefreshHost
             }
         }
 
-        if (!Hosts.TryGetValue(form, out var host))
+        if (!SurfaceHostRegistry.TryGet(form, out var host))
         {
             try
             {
                 host = new SurfaceRefreshHost(form);
-                Hosts.Add(form, host);
+                SurfaceHostRegistry.Add(form, host);
             }
             catch (Exception ex)
             {
-                RecordEnsureFailure("factory-failed", form, ex);
+                SurfaceHostRegistry.RecordEnsureFailure("factory-failed", form, ex);
                 return null;
             }
         }
@@ -1217,7 +865,7 @@ internal sealed class SurfaceRefreshHost
         }
         catch (Exception ex)
         {
-            RecordEnsureFailure("attach-failed", form, ex);
+            SurfaceHostRegistry.RecordEnsureFailure("attach-failed", form, ex);
             return null;
         }
 
@@ -1234,7 +882,7 @@ internal sealed class SurfaceRefreshHost
                 // 显式呈现模型：不再靠 surface-volume:verified 反推窗口走的是哪条路径。
                 // intent = 申请的路径（唯一计划裁决）；model = 当前生效的像素所有者（由证据迁移）。
                 presentIntent = SurfacePresentModelText.Of(ComposedIntent),
-                presentModel = ((SurfacePresentModel)System.Threading.Volatile.Read(ref host._presentModel)).ToString().ToLowerInvariant(),
+                presentModel = ((SurfacePresentModel)host._presentRuntime.Model).ToString().ToLowerInvariant(),
                 // 申请档的唯一来源 = Card 计划：指纹与 Card 计划对账，禁据日志反推第二份声明。
                 planFingerprint = UiRenderPlanRuntime.Current.Fingerprint,
             });
@@ -1317,7 +965,7 @@ internal sealed class SurfaceRefreshHost
 
         // 单帧单代：同一 Paint 周期内所有消费方只读**本拍已交付**的那一代（Deliver 换钉）。
         // 旧实现每个控件各自读「当时最新」（后台线程可能已发布下一代）⇒ 同屏出现两个代次的面与几何。
-        var snapshot = host._paintSnapshot ?? host._store.Read(host._windowId);
+        var snapshot = host._delivery.PaintSnapshot ?? host._store.Read(host._windowId);
         return snapshot is null
             ? new SurfaceSnapshotLookup(SurfaceSnapshotKind.NotProduced, null)
             : new SurfaceSnapshotLookup(SurfaceSnapshotKind.Available, snapshot);
@@ -1331,7 +979,7 @@ internal sealed class SurfaceRefreshHost
     internal static void RecordPaintedGeneration(Form? form, long generation)
     {
         if (form is null || !Hosts.TryGetValue(form, out var host)) return;
-        lock (host._paintedGenerations) host._paintedGenerations.Add(generation);
+        host._delivery.NotePaintedGeneration(generation);
     }
 
     /// <summary>上一个 Paint 周期内出现过的快照代次数（稳态 1；&gt;1 = 同屏混代）。</summary>
@@ -1342,7 +990,7 @@ internal sealed class SurfaceRefreshHost
             var total = 0;
             foreach (var pair in Hosts)
             {
-                lock (pair.Value._paintedGenerations) total = Math.Max(total, pair.Value._paintedGenerations.Count);
+                total = Math.Max(total, pair.Value._delivery.PaintedGenerationCount);
             }
 
             return total;
@@ -1350,7 +998,7 @@ internal sealed class SurfaceRefreshHost
     }
 
     /// <summary>累计「一个 Paint 周期内绑定 ≥2 个快照代次」的次数（判据 C：当前应为 0）。</summary>
-    internal static long MixedGenerationFrameCount => System.Threading.Interlocked.Read(ref _mixedGenerationFrames);
+    internal static long MixedGenerationFrameCount => SurfaceFrameDelivery.MixedGenerationFrameCount;
 
     /// <summary>
     /// 记录一次逐控件落笔（键）。
@@ -1362,7 +1010,7 @@ internal sealed class SurfaceRefreshHost
     {
         if (form is null || string.IsNullOrEmpty(key)) return;
         if (!Hosts.TryGetValue(form, out var host)) return;
-        lock (host._paintedGenerations) host._paintedOrder.Add(key);
+        host._delivery.NotePainted(key);
     }
 
     /// <summary>
@@ -1370,7 +1018,7 @@ internal sealed class SurfaceRefreshHost
     /// <para>为什么以「相交」为前提：不相交的卡先后落笔不改变任何像素，此时 z 序不承载叠放语义。
     /// 相交时才必须与 <see cref="SurfaceFrameSnapshot.OrderedKeys"/> 保持单调 —— 这条当前会红。</para>
     /// </summary>
-    internal static long OrderMismatchFrameCount => System.Threading.Interlocked.Read(ref _orderMismatchFrames);
+    internal static long OrderMismatchFrameCount => SurfaceFrameDelivery.OrderMismatchFrameCount;
 
     /// <summary>
     /// 该窗口当前**生效**的呈现模型：true = 整窗合成（控件应退化为命中区）；false = 逐控件自绘。
@@ -1381,7 +1029,7 @@ internal sealed class SurfaceRefreshHost
     internal static bool ComposedWindow(Form? form)
         => form is not null
            && Hosts.TryGetValue(form, out var host)
-           && Volatile.Read(ref host._presentModel) == (int)SurfacePresentModel.Composed;
+           && host._presentRuntime.Model == (int)SurfacePresentModel.Composed;
 
     /// <summary>
     /// 进程内「申请」汇总（唯一来源 = 渲染计划；无计划 ⇒ legacy）。
@@ -1396,7 +1044,7 @@ internal sealed class SurfaceRefreshHost
     {
         foreach (var pair in Hosts)
         {
-            if (Volatile.Read(ref pair.Value._presentModel) == (int)SurfacePresentModel.Composed)
+            if (pair.Value._presentRuntime.Model == (int)SurfacePresentModel.Composed)
             {
                 return "composed";
             }
@@ -1432,7 +1080,7 @@ internal sealed class SurfaceRefreshHost
     internal static void MarkPresentAttempt(Form? form)
     {
         if (form is null || !Hosts.TryGetValue(form, out var host)) return;
-        if (host._presentModelEpochMs == 0) host._presentModelEpochMs = Environment.TickCount64;
+        host._presentRuntime.MarkAttempt();
     }
 
     /// <summary>
@@ -1448,29 +1096,14 @@ internal sealed class SurfaceRefreshHost
         var now = Environment.TickCount64;
         if (System.Threading.Interlocked.CompareExchange(ref host._frameReadyMs, now, 0) != 0) return;
 
-        if (host._presentModelEpochMs != 0) host._presentModelEpochMs = now;
-        System.Threading.Interlocked.Exchange(ref host._readyTimeoutReported, 0);
+        host._presentRuntime.MarkFrameReady(now);
     }
 
     /// <summary>就绪窗口已流逝毫秒（0 = 尚未发生首次合成尝试 ⇒ 本判据不适用，不是「刚超时」）。</summary>
     internal static long PresentAttemptElapsedMs(Form? form)
     {
         if (form is null || !Hosts.TryGetValue(form, out var host)) return 0;
-        var epoch = host._presentModelEpochMs;
-        return epoch == 0 ? 0 : Environment.TickCount64 - epoch;
-    }
-
-    /// <summary>呈现尝试相位（**三态**：「未尝试」与「尝试未成功」不是同一事实，不压成 bool）。</summary>
-    internal enum PresentAttemptPhase
-    {
-        /// <summary>挂载未到上界、尚无首次尝试（管线还没等到机会）。</summary>
-        NotAttempted = 0,
-
-        /// <summary>已有首次尝试（就绪计时已起，由 ready-timeout 判据接管）。</summary>
-        Attempting = 1,
-
-        /// <summary>超过上界仍无首次尝试：UI 线程从未给过管线机会（与「尝试后无产出」分列）。</summary>
-        AttemptExpired = 2,
+        return host._presentRuntime.PresentAttemptElapsedMs();
     }
 
     /// <summary>
@@ -1493,18 +1126,18 @@ internal sealed class SurfaceRefreshHost
     /// <param name="form">窗口根。</param>
     /// <param name="mountedMs">挂载时刻（<c>TickCount64</c>）。</param>
     /// <returns>本拍相位（判据与证据共用同一判定，不各算一套）。</returns>
-    internal static PresentAttemptPhase EvaluatePresentAttempt(Form? form, long mountedMs)
+    internal static SurfacePresentModelRuntime.PresentAttemptPhase EvaluatePresentAttempt(Form? form, long mountedMs)
     {
-        if (form is null) return PresentAttemptPhase.NotAttempted;
+        if (form is null) return SurfacePresentModelRuntime.PresentAttemptPhase.NotAttempted;
 
         if (!Hosts.TryGetValue(form, out var host))
         {
             // E10：无宿主账本 ≠「尝试中」。旧实现把「账本缺失」并进 Attempting，等于永不判定「从未尝试」、
             // 也永不告警——结论与事实相反。账本缺失是「未尝试」的最强形态：EnsureFor 从未执行过（或宿主已释放）。
-            if (!form.Visible) return PresentAttemptPhase.NotAttempted;
+            if (!form.Visible) return SurfacePresentModelRuntime.PresentAttemptPhase.NotAttempted;
 
             var noLedgerElapsed = Environment.TickCount64 - mountedMs;
-            if (noLedgerElapsed < NeverAttemptedTimeoutMs) return PresentAttemptPhase.NotAttempted;
+            if (noLedgerElapsed < NeverAttemptedTimeoutMs) return SurfacePresentModelRuntime.PresentAttemptPhase.NotAttempted;
 
             if (LogEmissionGate.ShouldEmitOnce(
                     "window:" + SurfaceAmbient.IdOf(form), "surface-present-never-attempted-noledger"))
@@ -1518,14 +1151,14 @@ internal sealed class SurfaceRefreshHost
                     JudgmentCounts.Of(("sinceMountMs", (int)noLedgerElapsed), ("timeoutMs", NeverAttemptedTimeoutMs))));
             }
 
-            return PresentAttemptPhase.AttemptExpired;
+            return SurfacePresentModelRuntime.PresentAttemptPhase.AttemptExpired;
         }
 
-        if (host._presentModelEpochMs != 0) return PresentAttemptPhase.Attempting;
-        if (!form.Visible) return PresentAttemptPhase.NotAttempted;
+        if (host._presentRuntime.EpochMs != 0) return SurfacePresentModelRuntime.PresentAttemptPhase.Attempting;
+        if (!form.Visible) return SurfacePresentModelRuntime.PresentAttemptPhase.NotAttempted;
 
         var elapsed = Environment.TickCount64 - mountedMs;
-        if (elapsed < NeverAttemptedTimeoutMs) return PresentAttemptPhase.NotAttempted;
+        if (elapsed < NeverAttemptedTimeoutMs) return SurfacePresentModelRuntime.PresentAttemptPhase.NotAttempted;
 
         if (System.Threading.Interlocked.Exchange(ref host._neverAttemptedReported, 1) == 0)
         {
@@ -1538,122 +1171,12 @@ internal sealed class SurfaceRefreshHost
                 JudgmentCounts.Of(("sinceMountMs", (int)elapsed), ("timeoutMs", NeverAttemptedTimeoutMs))));
         }
 
-        return PresentAttemptPhase.AttemptExpired;
+        return SurfacePresentModelRuntime.PresentAttemptPhase.AttemptExpired;
     }
 
     private void ObservePresentCore(bool composed)
     {
-        var now = Environment.TickCount64;
-        var current = (SurfacePresentModel)Volatile.Read(ref _presentModel);
-        if (composed)
-        {
-            _lastComposeMs = now;
-            _composeSuccessStreak++;
-            _presentMissStreak = 0;
-            _presentMissGeneration = PresentMissNoGeneration;
-            _presentMissAttempt = PresentMissNoGeneration;
-        }
-        else
-        {
-            _composeSuccessStreak = 0;
-            // 已接管像素所有权后连续多拍没有一次成功上屏：这是「所有权在、产能没了」的真空前兆。
-            // 单帧缺失属正常节奏（引擎瞬态），连续 3 **帧**才按键；与 StallTimeoutMs 的 16.7s 分轴——
-            // 后者防「合法 UI 阻塞误退」，本键防「每拍都失败却因 compose 成功时间被刷新而永不退」。
-            // **按帧去重**：同一快照代次内多个 PaintFree 控件各失败一次不得叠加（计量单位=帧，不是控件落笔次数）。
-            // 无快照时没有代次可用：改用本窗口「上屏尝试序号」当拍标识（同拍多控件共享，下一拍前进）。
-            long missGeneration;
-            long missAttempt;
-            if (LookupSnapshot(_form).Snapshot is { } missSnapshot)
-            {
-                missGeneration = missSnapshot.Generation;
-                missAttempt = PresentMissNoGeneration;
-            }
-            else
-            {
-                missGeneration = PresentMissNoGeneration;
-                missAttempt = SurfacePresentHost.FactsOf(_form)?.PresentRequests ?? 0L;
-            }
-
-            if (_presentMissGeneration != missGeneration || _presentMissAttempt != missAttempt)
-            {
-                _presentMissStreak++;
-                _presentMissGeneration = missGeneration;
-                _presentMissAttempt = missAttempt;
-            }
-        }
-
-        // 重入迟滞：回退过 legacy 之后，单帧成功不足以重新交出绘制权（连续成功帧数达标才接管）。
-        var reentryPending = composed
-            && current == SurfacePresentModel.Legacy
-            && Volatile.Read(ref _presentModelFallbacks) > 0
-            && _composeSuccessStreak < SurfacePresentModelMachine.ReentrySuccessStreak;
-
-        var deliveryMissStalled = !composed
-            && current == SurfacePresentModel.Composed
-            && _presentMissStreak >= PresentDeliveryMissLimit;
-
-        var evt = deliveryMissStalled
-            ? SurfacePresentModelEvent.DeliveryMissed
-            : composed
-            ? (reentryPending
-                ? SurfacePresentModelEvent.ComposeSucceededPendingReentry
-                : SurfacePresentModelEvent.ComposeSucceeded)
-            : current == SurfacePresentModel.Composed
-                ? (now - _lastComposeMs >= SurfacePresentModelMachine.StallTimeoutMs
-                    ? SurfacePresentModelEvent.Stalled
-                    : SurfacePresentModelEvent.ComposeMissing)
-                // 未尝试过 ⇒ 只有「缺一帧」，没有「就绪超时」：判据只在被给过机会后成立。
-                : (_presentModelEpochMs != 0
-                   && now - _presentModelEpochMs >= SurfacePresentModelMachine.ReadyTimeoutMs
-                    ? SurfacePresentModelEvent.ReadyExpired
-                    : SurfacePresentModelEvent.ComposeMissing);
-
-        var decision = SurfacePresentModelMachine.Decide(current, evt);
-
-        switch (decision.Transition)
-        {
-            case SurfacePresentModelTransition.EnterComposed:
-                Volatile.Write(ref _presentModel, (int)decision.Model);
-                _presentMissStreak = 0;
-                // 像素所有权换了人：清空判重键，允许同一指纹在 composed 下重新上屏一次（迁移首帧不被去重挡住）。
-                _deliveredFingerprint = null;
-                // 像素所有权迁移：已挂控件置为「不擦底 + 不自绘」（绘制回调空转），新挂控件经 ComposedWindow 直接进入命中区。
-                SkinDecorator.EnterComposedWindow(_form);
-                ReportPresentModel(current, decision);
-                MarkWindowDirty("present-model");
-                break;
-
-            case SurfacePresentModelTransition.FallBackLegacy:
-                Volatile.Write(ref _presentModel, (int)decision.Model);
-                System.Threading.Interlocked.Increment(ref _presentModelFallbacks);
-                // 归还自绘：同一指纹必须在 legacy 下重新交付一次（composed 的交付不代表自绘已擦除）。
-                _deliveredFingerprint = null;
-                // 归还自绘：不归还就是「不擦底 + 不自绘 + 无人贴图」的三重真空（纯黑）。
-                SkinDecorator.ExitComposedWindow(_form);
-                ReportPresentModel(current, decision);
-                JudgmentHub.Publish(JudgmentFact.Fail(
-                    "surface",
-                    "present-model",
-                    "surface-present-model-fallback",
-                    deliveryMissStalled
-                        ? $"整窗合成已接管却连续 {PresentDeliveryMissLimit} 拍无一次成功上屏，像素所有权退回 legacy（控件恢复自绘）"
-                        : $"整窗合成已接管却连续 {SurfacePresentModelMachine.StallTimeoutMs}ms 无产出，像素所有权退回 legacy（控件恢复自绘）"));
-                MarkWindowDirty("present-model");
-                break;
-
-            case SurfacePresentModelTransition.None
-                when decision.Code == SurfacePresentModelMachine.CodeReadyTimeout
-                     && System.Threading.Interlocked.Exchange(ref _readyTimeoutReported, 1) == 0:
-                // 从未产出过：申请作废（不接管自绘），但把事实留成可检索证据。
-                // **不写迁移日志**：Transition=None ⇒ from==to，"迁移事实"会自我否定；
-                // 超时的证据由本裁决 + `surface.frame.present_unfulfilled`（归因/迁移条件）承载。
-                JudgmentHub.Publish(JudgmentFact.Fail(
-                    "surface",
-                    "present-model",
-                    "surface-present-ready-timeout",
-                    $"自首个可上屏帧起 {SurfacePresentModelMachine.ReadyTimeoutMs}ms 未能上屏：呈现模型暂保持 legacy（控件继续自绘）；之后若仍有成功合成仍会接管（引擎预热期不计入本预算）"));
-                break;
-        }
+        _presentRuntime.Observe(composed);
     }
 
     /// <summary>呈现模型迁移事实（每次迁移一条，不逐帧刷）。</summary>
@@ -1745,7 +1268,7 @@ internal sealed class SurfaceRefreshHost
     {
         var service = _service;
         if (service is null) return;
-        System.Threading.Volatile.Write(ref _dirtyReason, reason);
+        _evidenceWriter.NoteDirty(reason);
         service.MarkDirty();
         Kick(service);
     }
@@ -1861,9 +1384,8 @@ internal sealed class SurfaceRefreshHost
 
         // 增量基线随窗口建立：PointerPublishCount 是进程级累加，若基线留 0，新窗口首帧会把上一窗口的
         // 全部发布量记成本帧增量。renderer 是逐宿主实例，其余两个基线取它的初值（通常为 0）。
-        _lastEmittedPointerPublishes = PointerPublishCount;
-        _lastEmittedLateDelivered = _renderer.LateDelivered;
-        _lastEmittedLateDropped = _renderer.LateDroppedByCap;
+        _evidenceWriter.UiThreadId = _uiThreadId;
+        _evidenceWriter.ResetDeltas();
 
         _service = service;
         _pendingService = null;
@@ -1895,8 +1417,6 @@ internal sealed class SurfaceRefreshHost
 
     // 指针命中的几何证据：PointerGeometryUnknown = 本拍拿不到几何（没有快照/没有卡），
     // 与「命中 0 张卡」是两个不同事实（0 是合法测量），故用同一常量在写侧与读侧表达，不再各自硬写 -1。
-    private int _lastPointerHitCards = PointerGeometryUnknown;
-    private int _lastPointerDirtyCards = PointerGeometryUnknown;
 
     /// <summary>上一次发布的悬停卡键（null = 指针不在任何卡上；相位变化的比较基准）。</summary>
     private string? _lastHoverKey;
@@ -1910,19 +1430,6 @@ internal sealed class SurfaceRefreshHost
     /// <summary>交互相位踢帧计数（resize 之外，hover/down 是否真的推动了帧，用它复算）。</summary>
     internal static long PointerStateKickCount => System.Threading.Interlocked.Read(ref _pointerStateKicks);
 
-    /// <summary>
-    /// 本拍交付耗时（毫秒）。**null = 本拍无交付**（0 是合法交付耗时，不得再用 0 冒充未知）。
-    /// <para>是否「本拍有交付」的权威判据是契约字段 <see cref="RefreshCycleResult.Delivered"/>；
-    /// 本字段只在契约判定为已交付时被投影（见 <c>EmitCycleTimingRow</c>），自身不承担「有没有交付」的语义。</para>
-    /// </summary>
-    private double? _lastDeliverMs;
-
-    // 逐帧增量基线：上一次**已落盘** timing 行时的累计值。累计值若直接进逐帧行，空拍行会与上一帧行
-    // 数值逐字相同（读成「本帧也发布了 11 次指针」）；故载荷只报「距上一条已落盘行」的增量。
-    private long _lastEmittedPointerPublishes;
-    private long _lastEmittedLateDelivered;
-    private long _lastEmittedLateDropped;
-
     /// <summary>UI 线程真实 id（Attach 时在 UI 线程捕获；组合根已装配时取其记录值）。</summary>
     private int _uiThreadId;
 
@@ -1931,26 +1438,6 @@ internal sealed class SurfaceRefreshHost
     /// 帧代次由合成产出，拍序由拍起点分配，两者一起构成 <see cref="FrameIdentity"/>。
     /// </summary>
     private long _pumpSeq;
-
-    // 本拍封送计时：PushOnceAsync 每拍复位，CaptureInput 内唯一写入（成功/放弃两路写，但值只在成功态存在）。
-    // 不得从 renderer 复读上一拍成功值——否则同一秒内 capture.wait 与 marshal_timeout 会互相矛盾。
-    private CaptureMarshalSample _tickMarshal;
-
-    /// <summary>
-    /// 本拍封送计时（**唯一写入点 = <c>CaptureInput</c>；唯一读取点 = <c>EmitCaptureWaitEvidence</c>**）。
-    /// <para>排队 / 执行两个值只在**成功封送**时存在：放弃拍的上界覆盖「排队 + 执行」且被截断，两段不可分离，
-    /// 因此为 null（不可用），不以 0 冒充；放弃的代价由 <see cref="Abandoned"/> 单独表达。</para>
-    /// </summary>
-    private readonly record struct CaptureMarshalSample(bool Abandoned, double? QueueMs, double? ExecMs)
-    {
-        internal static readonly CaptureMarshalSample NotMarshaled = new(false, null, null);
-    }
-
-    /// <summary>
-    /// 本拍采集侧的卡数（null = 本拍没有采集成功，**不是 0 张卡**）。
-    /// <para>唯一写入点 = CaptureInput；健康行的 capturedCards 与采集行的 cards 都读它，两处不各自重算。</para>
-    /// </summary>
-    private int? _tickCapturedCards;
 
     // 指针合并闸的待处理位与计数（E-06）：合并 ≠ 丢弃，丢弃必须有自己的账。
     private static long _pointerPending;
@@ -2090,8 +1577,7 @@ internal sealed class SurfaceRefreshHost
         if (emitter is not { } pointerEmitter)
         {
             // 无光成员（关灯/在窗外）：只有相位变化能产生像素影响。
-            _lastPointerHitCards = 0;
-            _lastPointerDirtyCards = 0;
+            _evidenceWriter.NotePointerHits(0, 0);
         }
         else
         {
@@ -2099,8 +1585,7 @@ internal sealed class SurfaceRefreshHost
             if (!crossing)
             {
                 var hits = CountPointerHitCards(in pointerEmitter, out var dirty);
-                _lastPointerHitCards = hits;
-                _lastPointerDirtyCards = dirty;
+                _evidenceWriter.NotePointerHits(hits, dirty);
                 // 成员已生产，但命中 0 张卡面 ⇒ 有成员、无显示：与 absent 分开记账。
                 SkinDiagnostics.RecordPointerMember(
                     "winforms",
@@ -2114,8 +1599,7 @@ internal sealed class SurfaceRefreshHost
             }
             else
             {
-                _lastPointerHitCards = PointerGeometryUnknown;
-                _lastPointerDirtyCards = PointerGeometryUnknown;
+                _evidenceWriter.NotePointerHits(PointerGeometryUnknown, PointerGeometryUnknown);
                 // 进入窗口 = 成员刚被生产；离开窗口（emitter=null）已由 absent 记账，此处不重复。
                 SkinDiagnostics.RecordPointerMember(
                     "winforms", "produced",
@@ -2226,7 +1710,7 @@ internal sealed class SurfaceRefreshHost
     /// <para>为什么 2000 而不是 500：500ms 下启动/布局段（实测分段最长 8340ms）必然连续超时，
     /// 整窗合成因此从不产帧（N1）。2000 仍远小于单段合法阻塞上界，超时语义（有界等待）不变。</para>
     /// </summary>
-    internal const int CaptureMarshalTimeoutMs = 2000;
+    internal const int CaptureMarshalTimeoutMs = SurfaceCaptureBeat.CaptureMarshalTimeoutMs;
 
     /// <summary>
     /// 事件驱动踢拍：单飞 + 尾随合并（TickAsync 本身不防重入，这里负责）。
@@ -2332,7 +1816,7 @@ internal sealed class SurfaceRefreshHost
 
                 _carrier.MarkServed(target);
                 // R3：指针踢拍只对「本拍由指针唤醒」自增；旧实现无条件自增，指标无法证伪。
-                if (string.Equals(System.Threading.Volatile.Read(ref _dirtyReason), "pointer", StringComparison.Ordinal))
+                if (string.Equals(_evidenceWriter.DirtyReason, "pointer", StringComparison.Ordinal))
                     System.Threading.Interlocked.Increment(ref _pointerKicks);
                 if (_carrier.Target == target) return;
             }
@@ -2365,10 +1849,8 @@ internal sealed class SurfaceRefreshHost
         // 拍序在**拍起点**分配：本拍所有证据行的分组键，不受合成线程何时回写代次影响。
         var pumpSeq = Interlocked.Increment(ref _pumpSeq);
         // 每拍复位本拍事实：本拍没发生的事情不得沿用上一拍的值（交付/采集都按此口径）。
-        // null = 本拍无交付（不再用 -1 哨兵；见 _lastDeliverMs 声明）。
-        _lastDeliverMs = null;
-        _tickMarshal = CaptureMarshalSample.NotMarshaled;
-        _tickCapturedCards = null;
+        _delivery.ResetBeat();
+        _captureBeat.ResetBeat();
         // 作用域集合**不再携带名字**（写侧 scope 与取数侧 need.Scope 交集为 0），但必须保持「非 null 的空集合」：
         // 取数侧的复用判据是 `changed is not null && !changed.Contains(scope)`（GatherHub:153-155），
         // 传 null ⇒ unchanged 恒 false ⇒ 连 Reusable 的 need 也全量重求，等于把「按需重算」整条打回全量。
@@ -2397,419 +1879,34 @@ internal sealed class SurfaceRefreshHost
         // 契约结论的**唯一**消费者入口：健康快照聚合与两条证据行都从这里派生，禁止各自就地重算。
         SurfaceFrameHealth.RecordCycle(result);
         // 折叠账：显示层实际丢弃条数的唯一出口（与本拍是否合成无关，先于证据行发布）。
-        EmitCollapseAccount();
+        _evidenceWriter.EmitCollapseAccount();
         // 迟到聚拢的交付证据只能由契约盖章：本拍标记越界 ∧ 本拍契约判定已交付 ⇒ 迟到交付（不是丢弃）。
         if (gatherLate)
         {
             System.Threading.Interlocked.Increment(ref _lateGatherBeats);
             if (result.Delivered) System.Threading.Interlocked.Increment(ref _lateGatherDelivered);
         }
-        EmitCycleEvidence(result, identity, cycleStarted, rendered, gatherLate);
+
+        // 一拍事实一次取齐：写手只做模板投影，不再回读宿主可变字段。
+        var evidenceFacts = new SurfaceFrameEvidenceFacts(
+            _captureBeat.TickCapturedCards,
+            PointerPublishCount,
+            LateGatherBeats,
+            LateGatherDelivered,
+            _delivery.LastDeliverMs,
+            SurfacePresentHost.FactsOf(_form));
+        _evidenceWriter.EmitCycle(result, identity, cycleStarted, rendered, gatherLate, evidenceFacts);
         // 「合成在哪个线程」是低频稳定事实：独立成 1 秒窗口证据行，不塞进每帧 timing（模板禁增删占位符）。
-        EmitComposeThreadEvidence(identity, rendered);
+        _evidenceWriter.EmitComposeThread(identity, rendered);
         // 采集封送等待同理：已从 gatherMs/预算里拆出，单独 1 秒窗口可读。
-        EmitCaptureWaitEvidence(identity);
+        _evidenceWriter.EmitCaptureWait(identity, _captureBeat.TickMarshal.Abandoned, _captureBeat.TickMarshal.QueueMs, _captureBeat.TickMarshal.ExecMs);
         // 相位账：九相位「跑了/没跑 + 为什么」的唯一低频出口（含未结账拍，见 EmitPhaseAccount）。
-        EmitPhaseAccount(identity);
+        _evidenceWriter.EmitPhaseAccount(identity);
         return result.Outcome != RefreshOutcome.Failed;
     }
 
-    /// <summary>
-    /// 每拍证据（同一次限频判定、同一份契约结论）：
-    /// <list type="bullet">
-    /// <item><c>frame.pipeline.timing</c>（分段耗时；模板已发布，占位符不可增删）——
-    /// <c>produced</c> / <c>trigger</c> / <c>deliverMs</c> 全部由 <see cref="RefreshCycleResult"/> 投影，禁止就地重算。</item>
-    /// <item><c>frame.pipeline.health</c>（每拍结论）——**仅在失败/阻塞/迟到聚拢拍落盘**（正常拍由 timing 行承载），
-    /// 保留失败场景也能看见的计数（合成交付数 / 上屏请求数 / 上屏数 / 空上屏数 / 迟到聚拢事实）。</item>
-    /// </list>
-    /// <para>「无值」只有一种表达：占位词单源 <see cref="UnknownTokens.Dash"/>（不再用 -1 / 0 / null / 裸 "unknown"）。</para>
-    /// <para>折叠判据见「状态变化必发」类别（<see cref="SurfaceLogEmission.StateChangeBudgets"/>）：
-    /// 状态快照变化 ⇒ 必发；同形空拍 ⇒ 兜底窗口折叠。Skipped/Blocked/Failed 的变化即状态变化，天然逐拍可见。</para>
-    /// </summary>
-    private void EmitCycleEvidence(
-        RefreshCycleResult result,
-        FrameIdentity identity,
-        long cycleStarted,
-        bool rendered,
-        bool gatherLate)
-    {
-        var renderer = _renderer;
-        var timing = SurfaceFrameTiming.Enabled;
-        var trigger = DescribeTrigger(result.Trigger, result.Outcome);
-        // 闸的形状只吃**结构标签**（脏源类别 + 车道），不吃 #hits/#dirty 计数：
-        // 计数逐拍变，进签名等于每拍必发（本份日志 29 对 timing/health 行即此）。落盘仍用完整 trigger。
-        var triggerKind = DescribeTriggerKind(result.Trigger);
-        var outcome = OutcomeCode(result.Outcome);
-        var produced = identity.Produced;
-        // 折叠判据由「状态变化必发」类别承担（SurfaceLogEmission.StateChangeBudgets）：结构快照变化 ⇒ 必发，
-        // 同形 ⇒ 兜底窗口（1s）+ 拍级总量上限折叠。慢帧的分段成本由 compose.segments（过阈必发）承载，
-        // 不再靠「每拍两行」暗示——代次进快照会让 1s 兜底永不生效。
-        // 「本拍合成过」的唯一编码是渲染器的 LastComposedThisBeat（逐拍复位；合成身份不是耗时，
-        // 关掉计时刻度也必须可判）。判据不得读 LastGeneration：代次只在新内容成立时才赋值，
-        // 会把「跑了但输入等价」读成「没跑」，且它由合成线程回写，与拍边界不同步。
-        var composeRan = rendered && renderer.LastComposedThisBeat;
-        // 状态快照（**类别判据**，不在调用点比较）：
-        //   合成过 ⇒ composeRan=1（**不含代次**：代次是测量值，逐拍推进 ⇒ 进快照等于每拍必发）；
-        //   空拍（未产出/未合成/未交付）同形 ⇒ 由兜底窗口折叠成每秒一条。
-        var state = string.Join(
-            "|",
-            outcome,
-            triggerKind,
-            result.Delivered ? "1" : "0",
-            composeRan ? "1" : "0");
-
-        _evidence.EmitShapeRows(_timingEvidence, state, emptySuppressed =>
-        {
-            // 指针事件合并的计数是事件级的，不是日志抑制：不再落 surface.log.suppressed（那是「抑制器自述」），
-            // 改由独立 Debug 键承载——默认级别下不可见，排查指针跟手时单独打开；TH-23：计数仍有载体。
-            var pointerSuppressed = SurfaceLogEmission.ConsumePointerSuppressed(_windowId);
-            if (pointerSuppressed > 0)
-            {
-                _evidence.Emit(_pointerCoalesceEvidence, _ => new
-                {
-                    window = _windowId,
-                    dropped = pointerSuppressed,
-                    windowMs = SurfaceLogEmission.PointerCoalesceMs,
-                });
-            }
-
-            // 帧周期只测一次：timing 与 health 同源取同一值（两处各自起止计时会让同一次周期永远差几毫秒）。
-            var cycleMs = Math.Round(SurfaceFrameTiming.ElapsedMs(cycleStarted), 2);
-            // 一拍账（G4）：本拍全部证据字段在此一次取齐；发射器只做模板投影，不再各自判「本拍有没有帧」。
-            var deliverMs = result.Delivered && _lastDeliverMs is { } delivered
-                ? (double?)Math.Round(delivered, 2)
-                : null;
-            var report = FrameBeatReport.Create(
-                identity,
-                outcome,
-                result.Delivered,
-                trigger,
-                cycleMs,
-                rendered,
-                composeRan,
-                gatherLate,
-                rendered ? renderer.LastGatherMs : null,
-                rendered ? renderer.LastComposeMs : null,
-                rendered ? renderer.LastEmitMs : null,
-                deliverMs,
-                rendered ? renderer.LastCards : null,
-                gatherLate ? renderer.LastGatherOverrunMs : null,
-                string.IsNullOrEmpty(result.Fingerprint) ? UnknownTokens.Dash : result.Fingerprint!,
-                result.Failure?.Kind ?? UnknownTokens.Dash,
-                result.Failure?.Detail is { Length: > 0 } failureDetail ? failureDetail : UnknownTokens.Dash,
-                _tickCapturedCards,
-                emptySuppressed);
-
-            if (timing)
-            {
-                EmitCycleTimingRow(report);
-            }
-
-            if (ShouldEmitHealthRow(result, gatherLate))
-                EmitCycleHealthRow(report, triggerKind, composeRan);
-        });
-    }
-
-    /// <summary>
-    /// 健康行只在**结论异常**时落盘：失败/阻塞拍、或本拍迟到聚拢。
-    /// <para>它与 timing 同拍同源且共用一次放行判定；正常拍的分段、触发与结论已由 timing 行承载，
-    /// 逐拍再发一遍同一事实只是第二份字节。模板占位符不可增删（L2：已发布模板占位符集合不可变），
-    /// 故保留同一 msgId，只收缩发射条件；失败原因、迟到计数与上屏账仍在异常拍完整可见。</para>
-    /// </summary>
-    private static bool ShouldEmitHealthRow(RefreshCycleResult result, bool gatherLate)
-        => gatherLate
-           || result.Failure is not null
-           || result.Outcome is RefreshOutcome.Failed or RefreshOutcome.Blocked;
-
-    /// <summary>
-    /// 分段耗时行（模板已发布：占位符集合不可增删；新增字段一律新开 msgId）。
-    /// <para>本行所有「有没有发生」的判据都来自契约或渲染器的显式三态（null = 未执行），
-    /// 不再由 0 反推「没走这段」。</para>
-    /// </summary>
-    private void EmitCycleTimingRow(FrameBeatReport report)
-    {
-        // 本行只做模板投影：本拍是否走渲染、某个分段有没有值，均由 report 一次取齐（G4）。
-        // 指针/迟到计数的增量只在**真正落盘**时推进基线（被折叠的拍不推进，否则增量会丢）。
-        FrontEndDrivenLog.Log("frame.pipeline.timing", new
-        {
-            window = _windowId,
-            frame = Measurement(report.Identity.Frame),
-            produced = report.Produced,
-            trigger = report.Trigger,
-            gatherMs = report.Milliseconds(report.GatherMs),
-            composeMs = report.Milliseconds(report.ComposeMs),
-            emitMs = report.Milliseconds(report.EmitMs),
-            deliverMs = report.Milliseconds(report.DeliverMs),
-            cycleMs = report.CycleMs,
-            cards = report.CardCount(),
-            pointerPublishesDelta = TakeDelta(PointerPublishCount, ref _lastEmittedPointerPublishes),
-            lateDeliveredDelta = TakeDelta(_renderer.LateDelivered, ref _lastEmittedLateDelivered),
-            lateDroppedDelta = TakeDelta(_renderer.LateDroppedByCap, ref _lastEmittedLateDropped),
-            emptySuppressed = report.EmptySuppressed,
-        });
-    }
-
-    /// <summary>
-    /// 每拍健康行（<c>frame.pipeline.health</c>）：**只投影 <see cref="RefreshCycleResult"/> 与本拍实测事实**，
-    /// 让「失败拍」与「空闲拍」在观测面可区分（前者 outcome/trigger/failure 不同形）。
-    /// <para>走<b>结论闸</b>：结论键 = 结果|触发类别|失败码|交付|合成是否跑。耗时、命中数与脏控件数
-    /// 逐拍变，进键即「每拍新结论」，闸退化为直通（原实现即此）；被折叠条数按
-    /// <c>surface.log.suppressed</c> 回填，发生量不丢。</para>
-    /// </summary>
-    /// <param name="triggerKind">触发类别的结构标签（不含 #hits/#dirty 计数）。</param>
-    /// <param name="composeRan">本拍是否真合成过（合成身份，不含代次）。</param>
-    private void EmitCycleHealthRow(FrameBeatReport report, string triggerKind, bool composeRan)
-    {
-        // 呈现账按**本窗口**读：进程累计按窗口发布会把其它窗口的量算进来（单窗口读数不可复算）。
-        // 与帧账分层：present* 是窗口事实（无帧也成立），其余计数是帧账事实（无帧 ⇒ 占位词）。
-        var present = SurfacePresentHost.FactsOf(_form);
-
-        var conclusion = string.Join(
-            "|",
-            report.Outcome,
-            triggerKind,
-            report.Failure,
-            report.Delivered ? "1" : "0",
-            composeRan ? "1" : "0");
-
-        _evidence.EmitConclusion(_healthEvidence, conclusion, _ => new
-        {
-            window = _windowId,
-            outcome = report.Outcome,
-            produced = report.Produced,
-            // 派发 = 帧交付到了上屏段；与「上屏段真的贴出像素」(framePresented) 是两个事实。
-            frameDispatched = report.Delivered,
-            trigger = report.Trigger,
-            durationMs = report.CycleMs,
-            fingerprint = report.Fingerprint,
-            failure = report.Failure,
-            failureDetail = report.FailureDetail,
-            gatherLate = report.GatherLate,
-            gatherOverrunMs = report.GatherLate && report.GatherOverrunMs is { } overrun
-                ? (object)Math.Round(overrun, 2)
-                : UnknownTokens.Dash,
-            // 帧账计数：无帧 ⇒ 占位词（G4 不变量，不再出现「帧不存在却有累计计数」）。
-            lateGatherBeats = report.FrameScoped(LateGatherBeats),
-            lateGatherDelivered = report.FrameScoped(LateGatherDelivered),
-            // 本窗口上屏 = 账本的「合成 + 复用」（唯一账本派生；不再是刷新路径私有计数）。
-            framePresented = SurfacePresentHost.PresentCounterText.Of(present, x => x.Delivered),
-            presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
-            composedPresents = SurfacePresentHost.PresentCounterText.Of(present, x => x.ComposedPresents),
-            // 空交付拆成四条互斥出口：两次空交付必须能定位到具体断点，不再只给一个和。
-            emptyNoHost = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoHost),
-            emptyNoSnapshot = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoSnapshot),
-            emptyNoContent = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoContent),
-            emptyGeometryMismatch = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyGeometryMismatch),
-            emptyNoClient = SurfacePresentHost.PresentCounterText.Of(present, x => x.Ledger.EmptyNoClient),
-            // 采集侧卡数：唯一来源 = 本拍采集通道写入的 _tickCapturedCards（无采集 ⇒ 占位词，不冒充 0 张卡）。
-            capturedCards = report.CapturedCardCount(),
-        });
-    }
-
-    /// <summary>测量值 → 载荷值：未执行 ⇒ 占位词（<see cref="UnknownTokens.Dash"/>），执行过 ⇒ 数值（0 是合法值）。</summary>
-    private static object Measurement(long? value) => value is { } known ? (object)known : UnknownTokens.Dash;
-
-    private static object Measurement(int? value) => value is { } known ? (object)known : UnknownTokens.Dash;
-
-    private static object Milliseconds(double? value)
-        => value is { } known ? (object)Math.Round(known, 2) : UnknownTokens.Dash;
-
-    /// <summary>契约结论 → 受控码（每个 Outcome 各有独立码，不再把多个压成同一个标签）。</summary>
-    private static string OutcomeCode(RefreshOutcome outcome) => outcome switch
-    {
-        RefreshOutcome.Changed => "changed",
-        RefreshOutcome.Unchanged => "unchanged",
-        RefreshOutcome.Skipped => "skipped",
-        RefreshOutcome.Failed => "failed",
-        RefreshOutcome.Blocked => "blocked",
-        RefreshOutcome.Cancelled => "canceled",
-        _ => UnknownTokens.Narrow,
-    };
-
-    /// <summary>
-    /// 把累计计数换算成「距上一条已落盘行」的增量，并原位推进基线（只在真正落盘时调用）。
-    /// <para>计数被清零（<see cref="ResetCaptureCounters"/> 类入口或宿主重建）时以当前值为增量，不得输出负值。</para>
-    /// </summary>
-    private static long TakeDelta(long current, ref long last)
-    {
-        var delta = current - last;
-        if (delta < 0) delta = current;
-        last = current;
-        return delta;
-    }
-
-    /// <summary>
-    /// 折叠账的唯一出口：**逐窗口**抑制条数由 <see cref="WindowEvidenceEmitter.FlushFold"/> 按 (窗口, source) 报出；
-    /// 进程级显示层丢弃（<see cref="LogCollapser"/>）另归因到 <c>global</c>。
-    /// <para>R1：旧实现把「进程级取走并清零」的 <c>LogCollapser</c> 计数记到某一个窗口名下，
-    /// 两窗并存时先到者把另一窗的丢弃也吞掉。现在两类事实各有归属，互不冒领。</para>
-    /// </summary>
-    private void EmitCollapseAccount()
-    {
-        _evidence.FlushFold();
-
-        // 进程级显示层丢弃：LogCollapser 是进程单例，只能按「全局」归因（不得记到某一个窗口名下）。
-        var now = Environment.TickCount64;
-        if (now - _lastCollapseAccountMs < SurfaceLogEmission.BeatMs) return;
-
-        var dropped = LogCollapser.ConsumeSuppressed();
-        var windowMs = (int)Math.Min(int.MaxValue, now - _lastCollapseAccountMs);
-        _lastCollapseAccountMs = now;
-        if (dropped <= 0) return;
-
-        SurfaceLogEmission.ReportFolded("global", CollapseAccountSource, dropped);
-    }
-
-    /// <summary>
-    /// 相位账出口（msgId <c>frame.pipeline.phases</c>）：九相位「跑了 / 没跑 + 为什么」的**唯一**低频出口。
-    /// <para>为什么必须有这条出口：<c>FrameReport.Phases</c> / <c>PhaseOverruns</c> 全仓零读者，
-    /// 且「本拍没进入九相位」的那条出口连 <c>FrameReport</c> 都不产生——相位耗时与超支事实因此永远读不到。</para>
-    /// <para>不新增报告对象：泵结账时直接投影其相位行；未结账时由中止登记按**同一行类型**补齐九行
-    /// <see cref="FramePhaseStatus.NotRun"/>。两种来源共用本行与同一 schema。</para>
-    /// </summary>
-    private void EmitPhaseAccount(FrameIdentity identity)
-    {
-        var (source, _, abort, withinBudget, rows) = _renderer.ReadPhaseAccount();
-        if (rows.Count == 0) return;
-        // 本拍**真的没有结账**（未进入合成 / 输入等价跳过 / 纯 CPU）：不落行。
-        // 「无相位账」由缺行本身表达；补九行 NotRun 只是把同一结论逐字重述（且会掩盖真正的结论变化）。
-        if (string.Equals(source, SurfaceFramePhaseAccount.SourceNone, StringComparison.Ordinal)) return;
-
-        // 九行压成一条：相位=状态:明细（状态小写；ran 的明细是毫秒，其余是受控原因）。
-        var phases = string.Join(",", rows.Select(row =>
-            row.Phase + "=" + row.Status.ToString().ToLowerInvariant() + ":"
-            + (row.Status == FramePhaseStatus.Ran
-                ? Math.Round(row.ElapsedMs, 2).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                : row.DegradeReason ?? "-")));
-        var overruns = rows.Count(row => row.Over);
-
-        // 形状签名 = 来源 + 中止 + 九相位状态/原因（Ran 只记 ran，不记毫秒，也不记帧号）：
-        // 相位耗时逐拍在变，把它放进签名等于每拍一行；耗时本身仍由落盘行的 phases 字段承载（模板不变）。
-        // 预算判定是测量结果（随负载真假交替），不是结构身份：进签名会让 30s 心跳永不生效。
-        var phaseShape = string.Join(
-            "|",
-            source,
-            abort,
-            string.Join(
-                ",",
-                rows.Select(row => row.Phase + "=" + row.Status.ToString().ToLowerInvariant()
-                    + ":" + (row.Status == FramePhaseStatus.Ran ? "ran" : row.DegradeReason ?? "-"))));
-
-        _evidence.EmitConclusion(_phaseEvidence, phaseShape, _ => new
-        {
-            window = _windowId,
-            frame = Measurement(identity.Frame),
-            source,
-            abort,
-            phases,
-            phaseOverruns = overruns,
-            withinBudget = withinBudget is null ? "-" : (withinBudget.Value ? "true" : "false"),
-        });
-    }
-
-    /// <summary>
-    /// 采集封送耗时证据行（msgId <c>frame.pipeline.capture.wait</c>）：窗口最多一条，只记**本拍成功封送**事实。
-    /// <para>本行只承载「纯排队 + 执行」两个可分离量。放弃拍没有这两个量（上界覆盖排队与执行且被截断），
-    /// 其全部事实由采集点 <c>surface.capture.marshal_timeout.queue</c> 逐拍发出（同拍互斥，不另发同义行）。</para>
-    /// </summary>
-    private void EmitCaptureWaitEvidence(FrameIdentity identity)
-    {
-        // 只有成功封送才有「纯排队 + 执行」两段可分离量；放弃/未封送 ⇒ 无本行（见方法注释）。
-        var sample = _tickMarshal;
-        if (sample.Abandoned || sample.QueueMs is null || sample.ExecMs is null) return;
-        var queueMs = sample.QueueMs.Value;
-        var execMs = sample.ExecMs.Value;
-
-        _evidence.Emit(_captureWaitEvidence, _ => new
-        {
-            window = _windowId,
-            frame = Measurement(identity.Frame),
-            captureWaitMs = Math.Round(queueMs, 2),
-            // 帧账不变量（G4/B-1）：本拍无帧 ⇒ 封送累计数不得冒充本拍事实
-            //（历史缺陷：frame=absent 与 captureMarshals=8 并存）。
-            captureMarshals = identity.Frame is null ? UnknownTokens.Dash : (object)CaptureMarshalCount,
-            captureExecMs = Math.Round(execMs, 2),
-        });
-    }
-
-    /// <summary>
-    /// 「合成是否已离开 UI 线程」的证据行（msgId <c>frame.pipeline.compose.thread</c>）：窗口最多一条。
-    /// <para>取 <see cref="SurfaceFrameRefreshRenderer.LastComposeThreadId"/>—— 它在 Compose 工作体内部取，
-    /// 因此 <c>composeThreadId == uiThreadId</c> 即「合成事实仍在 UI 线程」（组合根未装配/车道 inline 的直接判据）。</para>
-    /// <para>本行只保留线程身份：同一帧的合成耗时已由 <c>frame.pipeline.timing</c> 的 composeMs 承载，
-    /// 两处写同一个值（逐字相同）只会制造「两个独立测量」的错觉。</para>
-    /// </summary>
-    /// <param name="rendered">本拍是否真的走过渲染（服务层可在渲染前早退）。</param>
-    private void EmitComposeThreadEvidence(FrameIdentity identity, bool rendered)
-    {
-        // 「本拍合成过」只有**一个**判据：LastComposeThreadId 逐拍复位，>0 即本拍确有成功合成。
-        // 不再叠加 LastComposeMs 的第二道闸：合成耗时是计时刻度的事实，关掉计时也会让本行消失
-        // （线程身份根本不是耗时测量，不该被计时开关连带）。
-        var lastThreadId = _renderer.LastComposeThreadId;
-        if (!rendered || lastThreadId <= 0) return;
-
-        var window = identity.Window;
-        var frame = Measurement(identity.Frame);
-        var uiThreadId = _uiThreadId;
-        var composeThreadId = lastThreadId;
-
-        _evidence.EmitShape(_composeThreadEvidence, uiThreadId + "|" + composeThreadId, _ => new
-        {
-            window,
-            frame,
-            uiThreadId,
-            composeThreadId,
-        });
-    }
-
-    /// <summary>
-    /// 脏源（宿主本地：pointer/light/layout/full）+ 本拍车道（**契约字段 <see cref="RefreshCycleResult.Trigger"/>**）
-    /// + 指针命中集（#skip / #hits=n / #full）+ 结论受控码；压进一个占位符，避免为诊断再加字段。
-    /// <para>车道不再读环境值 <c>RefreshCycleContext.Trigger</c>：那会把「调度器这次怎么调的」与「本拍结论」
-    /// 分成两个真相源；<paramref name="trigger"/> 来自本拍返回值，与 <c>frame.pipeline.health.trigger</c> 同源。</para>
-    /// <para>结论码覆盖全部 6 个 <see cref="RefreshOutcome"/>（changed/unchanged/skipped/failed/blocked/canceled），
-    /// 不再只把 <c>Failed</c> 加个后缀、其余同形。</para>
-    /// </summary>
-    private string DescribeTrigger(RefreshTrigger trigger, RefreshOutcome outcome)
-    {
-        // 脏源标签只来自宿主本地（**不经调度器 scope**）：写侧 6 个 scope 与取数侧 need.Scope 交集为 0，
-        // 继续把它们当过滤键只会制造「永不命中的过滤」。这里只回答「谁踢的这一拍」。
-        var source = System.Threading.Volatile.Read(ref _dirtyReason) ?? "full";
-
-        if (string.Equals(source, "pointer", StringComparison.Ordinal))
-        {
-            var hits = System.Threading.Volatile.Read(ref _lastPointerHitCards);
-            var dirty = System.Threading.Volatile.Read(ref _lastPointerDirtyCards);
-            source = hits == PointerGeometryUnknown
-                ? source + "#full"
-                : hits == 0
-                    ? source + "#skip"
-                    : source + "#hits=" + hits + "#dirty=" + dirty;
-        }
-
-        return source + "@" + trigger + "/" + OutcomeCode(outcome);
-    }
-
-    /// <summary>
-    /// 脏源**结构标签**（不含 <c>#hits=/#dirty=</c> 计数）：只供日志闸的形状签名使用。
-    /// <para>计数是测量值、逐拍变化；进签名等于每拍必发。落盘仍用 <see cref="DescribeTrigger"/>
-    /// 的完整串（诊断需要计数），两者共享同一脏源读取点，不产生第二本账。</para>
-    /// </summary>
-    private string DescribeTriggerKind(RefreshTrigger trigger)
-    {
-        var source = System.Threading.Volatile.Read(ref _dirtyReason) ?? "full";
-        // pointer-state 与 pointer 是同一个脏源**类别**（都是指针驱动），差别只是指针相位是否变化。
-        // 相位逐帧抖动时若把两者当两个类别，签名每帧都在跳 ⇒ 变化分支恒成立、闸退化为直通；
-        // 落盘仍用 DescribeTrigger 的完整串，`pointer-state` 诊断不丢。
-        if (string.Equals(source, "pointer", StringComparison.Ordinal)
-            || string.Equals(source, "pointer-state", StringComparison.Ordinal))
-        {
-            var hits = System.Threading.Volatile.Read(ref _lastPointerHitCards);
-            source = hits == PointerGeometryUnknown ? "pointer#full" : hits == 0 ? "pointer#skip" : "pointer#hit";
-        }
-
-        return source + "@" + trigger;
-    }
+    /// <summary>渲染器取数入口：转发到采集拍内核（载体只保留本句接线）。</summary>
+    private SurfaceCaptureAttempt CaptureInput() => _captureBeat.CaptureInput();
 
     private void Detach()
     {
@@ -2839,14 +1936,12 @@ internal sealed class SurfaceRefreshHost
         SurfaceLightRegistry.PublishPointer(null);
         _service?.Detach();
         _pendingService = null;
-        // 先摘掉本拍快照钉再释放帧：否则 LookupSnapshot 仍会返回 _paintSnapshot（已 ReleaseFrames 的帧），
+        // 先摘掉本拍快照钉再释放帧：否则 LookupSnapshot 仍会返回已 ReleaseFrames 的帧，
         // 窗口关闭后的绘制/探针读位图即 use-after-dispose。
-        _paintSnapshot = null;
-        _store.Clear();
+        _delivery.Reset();
         if (PendingEnsureCount == 0) UnhookIdle();
 
         // 窗口结束：代际记账随窗口清除（ForgetKey 只清记账、不取消在飞项；关闭后不得再用同 key 入队新代际）。
-        _generationGate.Reset(_windowId);
         RefreshLane?.ForgetKey(_slotKey);
         ComposeLane?.ForgetKey(_windowId);
         // 相位中止登记按窗口键分槽，生命周期 = 窗口生命周期：窗口结束即丢弃该键，不留跨窗残留。
@@ -2866,592 +1961,143 @@ internal sealed class SurfaceRefreshHost
         }
     }
 
-    /// <summary>
-    /// 本拍采集（UI 线程封送）：返回**一次尝试的完整结果**（输入，或一个显式缺席原因）。
-    /// <para>缺席原因的判定实现只有两处：窗体条件见 <see cref="SkinDecorator.WindowAbsenceOf"/>（WindowDisposed 的唯一产出实现），
-    /// 视口/空集见 <see cref="SkinDecorator.CaptureAttempt"/>；本方法只转发，不另写一份判断。</para>
-    /// <para>「沿用上一拍输入」是**产出的一种来源**（<see cref="SurfaceCaptureAttempt.IsReused"/>），与缺席正交：
-    /// 沿用拍照样走结算（解除阻塞、归零连续段）并产出背板事实，只是不推进采集/封送计数。</para>
-    /// </summary>
-    private SurfaceCaptureAttempt CaptureInput()
+    /// <summary>呈现模型运行时的 WinForms 端口实现（接管/归还绘制、标脏、裁决发布）。</summary>
+    private sealed class WinFormsPresentPort : SurfacePresentModelRuntime.IPort
     {
-        if (SkinDecorator.WindowAbsenceOf(_form) is { } windowAbsence)
+        private readonly SurfaceRefreshHost _host;
+
+        internal WinFormsPresentPort(SurfaceRefreshHost host) => _host = host;
+
+        public void ReadMissKey(out long generation, out long attempt)
         {
-            return SurfaceCaptureAttempt.Missing(windowAbsence);
+            if (LookupSnapshot(_host._form).Snapshot is { } snapshot)
+            {
+                generation = snapshot.Generation;
+                attempt = long.MinValue;
+            }
+            else
+            {
+                generation = long.MinValue;
+                attempt = SurfacePresentHost.FactsOf(_host._form)?.PresentRequests ?? 0L;
+            }
         }
 
-        // 本次采集通道开始：清空卡片级派生投影（唯一入口）。零封送复用 ⇒ 投影为空 = 「本帧无卡片变化」；
-        // 真正采集 ⇒ Store/Forget 在封送体内把变更键填回。投影与「是否需要采集」无关，后者只看 CanSkip/DirtyCount。
-        _cards.BeginPass();
+        public void InvalidateFingerprint() => _host._delivery.InvalidateFingerprint();
 
-        if (ForceFullCapture) _cards.MarkFull();
+        public void EnterComposed() => SkinDecorator.EnterComposedWindow(_host._form);
 
-        // 零封送快路径：无脏控件 + 无全量失效 + 账本里已有可用输入 ⇒ 沿用上一拍卡片。
-        // 指针是逐帧独立真值（Pointer 事件本就在 UI 线程），只换 Pointer，不重算任何几何。
-        // 这不改变「一帧」的语义：指纹只随卡片/背景/视口变化，指针变化仍会推动光斑重绘。
-        // 背板**不沿用输入里的旧引用**：源是背板事实的唯一 producer，这里投影它此刻的事实
-        // （沿用拍不驱动采集，但仍交付可消费的背板事实；见 SurfaceWindowBackdropSource.Current）。
-        if (_cards.CanSkip && _renderer.LastUsableInput is { } reusable)
+        public void ExitComposed() => SkinDecorator.ExitComposedWindow(_host._form);
+
+        public void ReportModel(SurfacePresentModel from, SurfacePresentModelDecision decision)
+            => _host.ReportPresentModel(from, decision);
+
+        public bool HasFallbacks => Volatile.Read(ref _presentModelFallbacks) > 0;
+
+        public void ReportFallback(bool deliveryMissStalled)
         {
-            System.Threading.Interlocked.Increment(ref _captureSkips);
-            var reused = reusable with
+            Interlocked.Increment(ref _presentModelFallbacks);
+            JudgmentHub.Publish(JudgmentFact.Fail(
+                "surface",
+                "present-model",
+                "surface-present-model-fallback",
+                deliveryMissStalled
+                    ? "整窗合成已接管却连续 3 拍无一次成功上屏，像素所有权退回 legacy（控件恢复自绘）"
+                    : $"整窗合成已接管却连续 {SurfacePresentModelMachine.StallTimeoutMs}ms 无产出，像素所有权退回 legacy（控件恢复自绘）"));
+        }
+
+        public void ReportReadyTimeout()
+            => JudgmentHub.Publish(JudgmentFact.Fail(
+                "surface",
+                "present-model",
+                "surface-present-ready-timeout",
+                $"自首个可上屏帧起 {SurfacePresentModelMachine.ReadyTimeoutMs}ms 未能上屏：呈现模型暂保持 legacy（控件继续自绘）；之后若仍有成功合成仍会接管（引擎预热期不计入本预算）"));
+
+        public void MarkDirty(string reason) => _host.MarkWindowDirty(reason);
+    }
+
+    /// <summary>采集拍的 WinForms 端口实现（能力注入；不改原线程边界）。</summary>
+    private sealed class WinFormsCapturePort : SurfaceCaptureBeat.ISurfaceCapturePort
+    {
+        private readonly SurfaceRefreshHost _host;
+
+        internal WinFormsCapturePort(SurfaceRefreshHost host) => _host = host;
+
+        public SurfaceCaptureAbsence? WindowAbsence => SkinDecorator.WindowAbsenceOf(_host._form);
+
+        public bool RequireMarshal => _host._form.InvokeRequired;
+
+        public IAsyncResult BeginInvokeOnUi(Action action) => _host._form.BeginInvoke(action);
+
+        public void EndInvokeOnUi(IAsyncResult ar) => _host._form.EndInvoke(ar);
+
+        public void BeginCapturePass()
+        {
+            _host._cards.BeginPass();
+            if (ForceFullCapture) _host._cards.MarkFull();
+        }
+
+        public bool CanSkip => _host._cards.CanSkip;
+
+        public int DirtyCount => _host._cards.DirtyCount;
+
+        public bool IsFull => _host._cards.IsFull;
+
+        public int LastComputed => _host._cards.LastComputed;
+
+        public SurfaceCaptureAttempt CaptureOnUi() => SkinDecorator.CaptureAttempt(_host._form, _host._cards);
+
+        public SurfaceFrameInput? LastUsableInput => _host._renderer.LastUsableInput;
+
+        public SurfaceFrameInput ReuseWithLiveFacts(SurfaceFrameInput reusable)
+            => reusable with
             {
                 Pointer = ReadPointerSample(),
-                Backdrop = SurfaceWindowBackdropSource.Current(_form),
+                Backdrop = SurfaceWindowBackdropSource.Current(_host._form),
             };
-            // 复用帧的卡数同样是本拍事实（复用不是「没有采集」，健康行不得读成 0）。
-            _tickCapturedCards = reused.Cards.Count;
-            var settledReuse = SettleCapture(CaptureSettleFact.Reused(reused));
 
-            // 沿用拍的证据行：按「背板可用性/版本」做变化必发 + 1s 兜底（持续沿用不逐拍刷屏，
-            // 但 backdropAgeMs 每秒可读——「背板在复用拍是否无界变旧」因此可判；
-            // 此前快路径直接返回，这两条证据整条缺失，「输入等价跳过」与「没有输入」在日志上同形）。
-            var backdrop = reused.Backdrop;
-            var backdropState = backdrop is { Available: true } ? "sampled" : "emulated";
-            var backdropVersion = backdrop is null
-                ? UnknownTokens.Dash
-                : backdrop.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (SurfaceLogEmission.ShouldEmitChanged(
-                    CaptureMarshalTimingMsgId,
-                    _windowId,
-                    "reused|" + backdropState + "|" + backdropVersion,
-                    SurfaceLogEmission.CaptureWaitMs))
-            {
-                // 沿用拍没有排队/执行/往返三段（本拍根本没发起封送）⇒ null，绑定期产出缺值令牌，不以 0 冒充。
-                EmitCaptureEvidence("reused", marshaled: false, dirty: 0, computed: 0, reused,
-                    queueMs: null, execMs: null, roundTripMs: null);
-            }
+        public long BackdropAgeMs => SurfaceWindowBackdropSource.LastAgeMs(_host._form);
 
-            return settledReuse;
-        }
+        public Strategy.SurfaceHosting.Present.PresentFacts? Present => SurfacePresentHost.FactsOf(_host._form);
 
-        var dirty = _cards.DirtyCount;
-        var full = _cards.IsFull;
-        var attempt = SurfaceCaptureAttempt.None;
-        var queueMs = 0.0;
-        var execMs = 0.0;
+        public long PaintedGenerationCount => SurfaceRefreshHost.PaintedGenerationCount;
 
-        // 纯封送等待 = 从发起 Invoke 到 UI 线程真正开始执行采集的时长（不含采集自身耗时）。
-        // 旧 waitMs 是 TickCount64 的整段往返（等待 + 采集执行，且粒度约 15.6ms），无法拆出「等待」。
-        var marshaled = _form.InvokeRequired;
-        var blockedStartedTick = Environment.TickCount64;
+        public long MixedGenerationFrameCount => SurfaceRefreshHost.MixedGenerationFrameCount;
 
-        void Capture() => attempt = SkinDecorator.CaptureAttempt(_form, _cards);
+        public long OrderMismatchFrameCount => SurfaceRefreshHost.OrderMismatchFrameCount;
 
-        if (marshaled)
-        {
-            // E-13：同步封送必须有界。UI 线程被长任务占住时，无超时 Invoke 会让刷新线程永久等待，
-            // 且在飞的 _ticking 一直为 1（后续 Kick 全被挡）。超时 = 本拍无输入 + 计数 + 日志，下一拍重试。
-            // 协议（投递 → 有界等待 → 超时放弃 → 迟到结果丢弃 → 完成续延回收）的唯一实现在
-            // Strategy.SurfaceHosting.BoundMarshalProtocol；本类只给载体能力（BeginInvoke/EndInvoke）。
-            // 放弃回调只**搬运事实**（协议给的原因码），不在这里写计数/健康面——那是 SettleCapture 的唯一职责。
-            string? abandonedReason = null;
-            var marshal = BoundMarshalProtocol.Run(
-                action => _form.BeginInvoke(action),
-                handle => _form.EndInvoke(handle),
-                Capture,
-                CaptureMarshalBound,
-                reason => abandonedReason = reason);
-
-            // 阻塞墙钟两路同义（自投递起到本方法返回），与计数/健康面一起由 SettleCapture 唯一入账。
-            // 放弃 / 成功在这里分叉，但两者都只交事实给唯一结算点（不各自写计数、健康面、连续段、日志）。
-            if (marshal.Kind == MarshalOutcomeKind.Abandoned)
-            {
-                return SettleCapture(CaptureSettleFact.AbandonedBy(
-                    abandonedReason!,
-                    marshal.WorkStarted,
-                    Environment.TickCount64 - blockedStartedTick,
-                    dirty,
-                    full));
-            }
-            queueMs = marshal.WaitMs;
-            execMs = marshal.ExecMs;
-        }
-        else
-        {
-            Capture();
-        }
-        // 整段往返（排队 + 执行 + 投递开销）：只作对照，**不是**「等待」。等待与执行分开上报，见下方 payload。
-        var roundTripMs = Environment.TickCount64 - blockedStartedTick;
-
-        var computed = _cards.LastComputed;
-        var captured = attempt.Input;
-        // 采集侧卡数：**本拍唯一写入点**（健康行的 capturedCards 与采集行的 cards 都读它，不各自重算）。
-        _tickCapturedCards = captured?.Cards.Count;
-        System.Threading.Interlocked.Increment(ref _captureCount);
-        System.Threading.Interlocked.Add(ref _captureDirtyControls, dirty);
-        System.Threading.Interlocked.Add(ref _captureComputedControls, computed);
-
-        // 结算（**唯一判定点 + 唯一写点**）：清阻塞 / 归零连续段 / 归零失活上报 / 封送分母 / 成功封送数 /
-        // 计时样本 / 阻塞入账，全部由这一处写，本方法不再各自落笔。
-        var settled = SettleCapture(CaptureSettleFact.Completed(attempt, marshaled, queueMs, execMs, roundTripMs));
-
-        // 采集执行拍的证据行：未封送的直采两段为 0（真实的「没有等待」），往返照实测上报。
-        EmitCaptureEvidence(
-            full ? "full" : "delta",
-            marshaled,
-            dirty,
-            computed,
-            captured,
-            marshaled ? queueMs : 0d,
-            marshaled ? execMs : 0d,
-            roundTripMs);
-
-        return settled;
+        public int? LastPaintedOverlapPairs => _host._delivery.LastPaintedOverlapPairs;
     }
 
-    /// <summary>
-    /// 采集/沿用的证据行（封送分账 + 背板来源，同一拍成对出现）。
-    /// <para>为什么提取成一处：采集执行拍与沿用拍此前各走一半——沿用拍在快路径直接返回，两条证据都没走到；
-    /// 现在两条路径共用同一发射实现，差异只由 <paramref name="kind"/> 与时间字段的「有值 / 无值」表达。</para>
-    /// </summary>
-    /// <param name="kind">full（全量）/ delta（增量）/ reused（沿用上一拍，未发起采集）。</param>
-    /// <param name="marshaled">本拍是否跨线程封送（沿用拍恒 false）。</param>
-    /// <param name="dirty">本拍脏控件数（真实值；沿用拍为 0，不是占位）。</param>
-    /// <param name="computed">本拍真正做 Win32 换算的控件数（真实值；沿用拍为 0）。</param>
-    /// <param name="input">本拍输入（采集产出或沿用；决定背板证据面的取值）。</param>
-    /// <param name="queueMs">纯排队；沿用拍 null（该段不存在），绑定期产出缺值令牌。</param>
-    /// <param name="execMs">采集体自身耗时；沿用拍 null（同上）。</param>
-    /// <param name="roundTripMs">整段往返；沿用拍 null（同上）。</param>
-    private void EmitCaptureEvidence(
-        string kind,
-        bool marshaled,
-        int dirty,
-        int computed,
-        SurfaceFrameInput? input,
-        double? queueMs,
-        double? execMs,
-        double? roundTripMs)
+    /// <summary>交付内核的 WinForms 端口实现（失效/投递/上屏请求仍在此线程边界执行）。</summary>
+    private sealed class WinFormsDeliveryPort : SurfaceFrameDelivery.ISurfaceFrameDeliveryPort
     {
-        // 本窗口呈现账一次读齐（不逐字段读静态量：那会把别的窗口算进来，也会读到不同拍的组合）。
-        var present = SurfacePresentHost.FactsOf(_form);
+        private readonly SurfaceRefreshHost _host;
 
-        // 语义边界：surface.capture.marshal.timing 只讲「采集与封送」（窗口/方式/增量规模/排队-执行-往返三段时间）；
-        // 背板来源与陈旧度是另一条语义（背面层），由紧随其后的 surface.backdrop.sample 承载。
-        _evidence.Emit(_captureMarshalEvidence, _ => new
-        {
-            window = _windowId,
-            kind,
-            marshaled,
-            dirty,
-            computed,
-            // 采集侧卡数：与健康行同源（_tickCapturedCards）；无采集 ⇒ 占位词，不冒充「0 张卡」。
-            cards = Measurement(_tickCapturedCards),
-            // 量纲分账（同一行三个数不得互相替代）：
-            //   queueMs     = 纯排队（投递 → UI 线程开始执行），未封送 ⇒ 0；
-            //   execMs      = 采集体自身耗时，未封送 ⇒ 0（计时口径与 queueMs 不同源，禁止相减得到对方）；
-            //   roundTripMs = 整段往返，含投递开销与 TickCount64 的 ~15.6ms 粒度，只作对照。
-            // 键名为什么不是 waitMs：旧键 waitMs 在历史行里是「整段往返」量纲，同名同键会让新旧行静默不可比。
-            // 沿用拍传 null ⇒ 缺值令牌（这三段根本没发生），不落成 0。
-            queueMs = Milliseconds(queueMs),
-            execMs = Milliseconds(execMs),
-            roundTripMs = Milliseconds(roundTripMs),
-            // 单帧单代（判据 C）：本 Paint 周期绑定的快照代次数；>1 即同屏混代。
-            paintedGenerations = PaintedGenerationCount,
-            mixedGenerationFrames = MixedGenerationFrameCount,
-            // 顺序证据（判据 A）：声明序条目 / 声明表外条目（后者必须为 0）；无账本 ⇒ absent（不是 0）。
-            orderedDraws = SurfacePresentHost.PresentCounterText.Of(present, x => x.OrderedDraws),
-            unorderedDraws = SurfacePresentHost.PresentCounterText.Of(present, x => x.UnorderedDraws),
-            // legacy 口径：相交卡的实际落笔序是否偏离声明序（当前会红；不相交的卡不作判断）。
-            orderMismatchFrames = OrderMismatchFrameCount,
-            // 载体 z 序是否构成第二套叠放真源：落笔盒两两相交对数（未作判断 ⇒ 占位词，不是 -1/0）。
-            paintedOverlapPairs = _lastPaintedOverlapPairs is { } overlapPairs ? (object)overlapPairs : UnknownTokens.Dash,
-            // 上屏链路证据（接管判据）：控件拷贝数，以及整屏求值执行数、产出 tile 数、失败数。
-            // （presentRequests/composedPresents 与四条空交付出口已移到每拍健康行 frame.pipeline.health：
-            //   本行只在「采集成功」路径上执行，失败拍永远看不到它们。合成次数也不再单列第二本账：
-            //   它就是 health.composedPresents。）
-            cardBlits = SurfacePresentHost.PresentCounterText.Of(present, x => x.CardBlits),
-            captureSkips = SurfacePresentHost.PresentCounterText.Of(present, x => x.CaptureSkips),
-            evalRuns = SurfacePresentHost.PresentCounterText.Of(present, x => x.EvalRuns),
-            evalTiles = SurfacePresentHost.PresentCounterText.Of(present, x => x.EvalTiles),
-            evalFailures = SurfacePresentHost.PresentCounterText.Of(present, x => x.EvalFailures),
-        });
+        internal WinFormsDeliveryPort(SurfaceRefreshHost host) => _host = host;
 
-        // 背板证据（判据 D）：是否**真采样**、来源、版本、年龄。近似路径在这里与其他 Info 同频，
-        // 不再依赖 Debug + 节流的 `SkinDecorator_skipped`（01 §3：那条被埋掉后「看起来 0」）。
-        _evidence.Emit(_backdropEvidence, _ => new
-        {
-            window = _windowId,
-            backdropSampled = input?.Backdrop is { Available: true },
-            backdropEmulated = input?.Backdrop is not { Available: true },
-            // 无背板事实 ⇒ 占位词（不把「没有版本」写成 0）。
-            backdropVersion = input?.Backdrop is { } backdrop ? (object)backdrop.Version : UnknownTokens.Dash,
-            backdropSource = input?.Backdrop?.Detail is { Length: > 0 } detail ? detail : UnknownTokens.Dash,
-            backdropAgeMs = SurfaceWindowBackdropSource.LastAgeMs(_form),
-        });
+        public bool RequiresUiPost => _host._form.InvokeRequired;
+
+        public bool CanDeliver => !_host._form.IsDisposed && _host._form.IsHandleCreated;
+
+        public bool Post(Action action, string reason) => UiPost.Post(_host._form, action, reason).Accepted;
+
+        public bool ComposedModel
+            => Volatile.Read(ref _host._presentRuntime.Model) == (int)SurfacePresentModel.Composed;
+
+        public ChangeProjection Projection => _host._cards.Projection;
+
+        public void InvalidateAll() => _host._form.Invalidate(invalidateChildren: false);
+
+        public void InvalidateRegion(Rectangle region) => _host._form.Invalidate(region, invalidateChildren: false);
+
+        public void InvalidateCards(string[] keys) => SkinDecorator.InvalidateCards(_host._form, keys);
+
+        public void RequestPresent() => SurfacePresentHost.RequestPresent(_host._form);
+
+        public void SeedPointer(SurfacePointerState pointer) => _host.PublishPointer(pointer);
+
+        public void AdvanceFrame(SurfaceFrameSnapshot snapshot) => _host.AdvanceFrame(snapshot);
     }
-
-    /// <summary>本拍采集结算的三种结论（封闭，不扩展成第四态）。</summary>
-    private enum CaptureSettlement
-    {
-        /// <summary>本拍拿到了执行权并走完了采集（结果可能是输入，也可能是显式缺席）。</summary>
-        Completed = 0,
-
-        /// <summary>本拍没有发起采集，沿用账本里上一拍可用输入（**不是缺席**）。</summary>
-        Reused,
-
-        /// <summary>封送在途超过上界，本拍放弃（迟到结果被协议丢弃）。</summary>
-        Abandoned,
-    }
-
-    /// <summary>
-    /// 本拍采集的**结算事实**（调用方只交事实，不交口径）：
-    /// 为什么（<see cref="AbandonedReason"/>）、等了多久（<see cref="BlockedMs"/>）、上界内跑没跑
-    /// （<see cref="WorkStarted"/>）、本拍脏/全量规模（<see cref="Dirty"/>/<see cref="Full"/>）。
-    /// </summary>
-    private readonly record struct CaptureSettleFact(
-        CaptureSettlement Settlement,
-        SurfaceCaptureAttempt Attempt,
-        string? AbandonedReason,
-        bool WorkStarted,
-        bool Marshaled,
-        double QueueMs,
-        double ExecMs,
-        double BlockedMs,
-        int Dirty,
-        bool Full)
-    {
-        /// <summary>完成拍：本拍走完了采集（计时/规模由封送协议给出）。</summary>
-        internal static CaptureSettleFact Completed(
-            SurfaceCaptureAttempt attempt, bool marshaled, double queueMs, double execMs, double blockedMs)
-            => new(CaptureSettlement.Completed, attempt, null, false, marshaled, queueMs, execMs, blockedMs, 0, false);
-
-        /// <summary>沿用拍：本拍没有发起采集，用账本里上一拍可用输入（不是缺席，也不是新采集）。</summary>
-        internal static CaptureSettleFact Reused(SurfaceFrameInput input)
-            => new(CaptureSettlement.Reused, SurfaceCaptureAttempt.Reused(input), null, false, false, 0, 0, 0, 0, false);
-
-        /// <summary>放弃拍：原因码来自封送协议（不在调用点另造字符串）。</summary>
-        internal static CaptureSettleFact AbandonedBy(
-            string reason, bool workStarted, double blockedMs, int dirty, bool full)
-            => new(CaptureSettlement.Abandoned, SurfaceCaptureAttempt.None, reason, workStarted, true, 0, 0, blockedMs, dirty, full);
-    }
-
-    /// <summary>
-    /// 本拍采集的**唯一判定点与唯一写点**（改前：超时计数 / 封送分母 / 计时样本 / 健康面 / 连续段由多个字段各自写）。
-    /// <para>调用方只交事实；「算不算放弃、记哪几个数、健康面怎么反映」全部在这里决定，不接收布尔口径参数。</para>
-    /// <para>阻塞墙钟两路同义（自投递起到本方法返回），在这里一次入账；放弃态的排队/执行仍为不可用（null），不以 0 冒充。</para>
-    /// </summary>
-    private SurfaceCaptureAttempt SettleCapture(CaptureSettleFact fact)
-    {
-        if (fact.Marshaled) System.Threading.Interlocked.Increment(ref _captureMarshalAttempts);
-        if (fact.BlockedMs > 0) _renderer.ReportCaptureBlocked(fact.BlockedMs);
-
-        if (fact.Settlement == CaptureSettlement.Completed)
-        {
-            if (fact.Marshaled) System.Threading.Interlocked.Increment(ref _captureMarshals);
-            _tickMarshal = fact.Marshaled
-                ? new CaptureMarshalSample(Abandoned: false, QueueMs: fact.QueueMs, ExecMs: fact.ExecMs)
-                : CaptureMarshalSample.NotMarshaled;
-            // 成功走完封送 ⇒ 解除上拍的超时阻塞（Blocked 只表达「最近一次失败原因」）。
-            SurfaceFrameHealth.ClearBlocked();
-            // 连续段结束：下一次失活判定必须重新累计 N 拍（不允许跨段沿用旧计数）。
-            _captureTimeoutStreak = 0;
-            System.Threading.Interlocked.Exchange(ref _frameSourceInactiveReported, 0);
-            return fact.Attempt;
-        }
-
-        if (fact.Settlement == CaptureSettlement.Reused)
-        {
-            // 沿用不是采集：不推进采集/封送分母（CaptureCount 的口径是「真的执行了采集体」）。
-            // 但它证明输入可用 ⇒ 与成功采集同等地解除阻塞、归零连续段——此前快路径直接返回，
-            // 一次成功沿用永远清不掉上一次超时留下的 Blocked（健康面一直停在旧失败原因）。
-            _tickMarshal = CaptureMarshalSample.NotMarshaled;
-            SurfaceFrameHealth.ClearBlocked();
-            _captureTimeoutStreak = 0;
-            System.Threading.Interlocked.Exchange(ref _frameSourceInactiveReported, 0);
-            return fact.Attempt;
-        }
-
-        // 放弃拍：迟到结果已丢弃，本拍没有可分离的排队/执行量（上界覆盖两段且被截断）。
-        System.Threading.Interlocked.Increment(ref _captureTimeouts);
-        _tickMarshal = new CaptureMarshalSample(Abandoned: true, QueueMs: null, ExecMs: null);
-        // 状态机必须反映「本拍为什么没有输入」：只记计数不置 Blocked，健康读数会是 lastBlockedReason=null。
-        SurfaceFrameHealth.RecordBlocked(fact.AbandonedReason!);
-
-        // 唯一出口：本行即超时拍的全部事实（timeoutMs/dirty/full/streak 同源），
-        // 帧管线侧不再另发一条 abandoned（同一拍同一事实，两个 msgId 会被按 msgId 计数成 2 倍）。
-        var streak = ++_captureTimeoutStreak;
-        _evidence.Emit(_captureTimeoutEvidence, _ => new
-        {
-            window = _windowId,
-            // 放弃态没有纯排队量：封送协议给的是「自投递起到放弃时刻」的截断总量（≥上界、含未知执行份额），
-            // 放进本键就是同名不同义。这里给「未知」（null），令牌由 LogAbsent 在绑定期产出；
-            // 真实总量待词表增字段后另出一列。
-            queueMs = (object?)null,
-            timeoutMs = CaptureMarshalTimeoutMs,
-            dirty = fact.Dirty,
-            full = fact.Full,
-            blocked = fact.AbandonedReason,
-            // 上界覆盖「排队 + 执行」两段，这里给出唯一可测的分界事实：
-            // false ⇒ 放弃瞬间委托尚未开始执行（本拍采集体没开跑）；true ⇒ 已开跑但未跑完。
-            workStarted = fact.WorkStarted,
-            streak,
-        });
-
-        // B5：单拍有界不等于整体有界。连续 N 拍都取不到输入 ⇒ 帧源判定失活并发裁决，
-        // 否则「每拍安静地失败一次」永远不会升级为可入账的结论（70s 不产帧场景）。
-        if (streak >= CaptureTimeoutStreakLimit
-            && System.Threading.Interlocked.Exchange(ref _frameSourceInactiveReported, 1) == 0)
-        {
-            JudgmentHub.Publish(JudgmentFact.Fail(
-                "frame", "capture", "frame-source-inactive",
-                $"连续 {streak} 拍采集封送超时（timeoutMs={CaptureMarshalTimeoutMs}）：帧源判定失活",
-                JudgmentCounts.Of(("streak", streak), ("timeouts", (int)CaptureTimeoutCount))));
-            _evidence.Emit(_sourceInactiveEvidence, _ => new
-            {
-                window = _windowId,
-                streak,
-                timeoutMs = CaptureMarshalTimeoutMs,
-                timeouts = CaptureTimeoutCount,
-            });
-        }
-
-        return SurfaceCaptureAttempt.Missing(SurfaceCaptureAbsence.MarshalTimeout);
-    }
-
-    private void Deliver(SurfaceFrameSnapshot snapshot)
-    {
-        // T2·交付代际门：只接受单调递增代际（Invoke 型消息可能乱序/重复）。
-        // 被拒帧即本帧唯一所有者 ⇒ 在此释放自有位图（借用帧由帧泵 LRU 管理，ReleaseFrames 不碰）。
-        if (!_generationGate.TryAccept(_windowId, snapshot.Generation))
-        {
-            System.Threading.Interlocked.Increment(ref _deliverySuperseded);
-            snapshot.ReleaseFrames();
-            return;
-        }
-
-        var timing = SurfaceFrameTiming.Enabled;
-        var deliverStarted = timing ? SurfaceFrameTiming.Timestamp() : 0L;
-        try
-        {
-            // 快照里的指针是帧级真值的兜底：首帧（事件尚未到达）用它把成员补进 registry，避免死字段。
-            if (!_pointerSeeded && snapshot.Pointer.Inside && SurfaceLightRegistry.Pointer is null)
-            {
-                _pointerSeeded = true;
-                var pointer = snapshot.Pointer;
-                if (_form.InvokeRequired)
-                {
-                    UiPost.Post(_form, () => PublishPointer(pointer), "pointer-seed");
-                }
-                else
-                {
-                    PublishPointer(pointer);
-                }
-            }
-
-            _store.Publish(snapshot);
-            if (_form.IsDisposed || !_form.IsHandleCreated) return;
-
-            // 换钉 + 上一 Paint 周期收口：本拍起所有消费方只读这一代（单帧单代的唯一写入点）。
-            ClosePaintCycle(snapshot);
-
-            // 帧推进：本拍仍有缺面/未结算回读/未兑现 ⇒ 由唯一协议决定是否再推一拍（有界）。
-            // 放在交付判重之前，确保被判重折叠的失败帧也能触发推进。
-            AdvanceFrame(snapshot);
-
-            // R1：交付分支只看**生效**呈现模型（像素所有权），不看「申请」——
-            // 申请 composed 但尚未兑现时控件仍在自绘，按申请分支会把失效责任交给还没接管的合成段。
-            var composedModel = System.Threading.Volatile.Read(ref _presentModel) == (int)SurfacePresentModel.Composed;
-
-            // 判重键单源（_deliveredFingerprint）：模型迁移时在 ObservePresentCore 里清空，
-            // 因此同一指纹在 legacy 交付过后，迁移首帧仍会重新走 composed 上屏（不再维护第二枚指纹）。
-            if (composedModel)
-            {
-                if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal))
-                {
-                    System.Threading.Interlocked.Increment(ref _deliveryFingerprintSame);
-                    return;
-                }
-
-                // 整窗合成申请：主驱动 = 交付（不再依赖窗体 WM_PAINT —— 客户区被 Dock=Fill 根容器
-                // 整块覆盖，窗体更新区恒为空，挂在 Paint 上等于永不执行）。
-                // 上屏段自己负责：合成 → 求值 → 窗体露出区 + 已挂控件（各自拷合成图对应区域）。
-                var form = _form;
-                var posted = UiPost.Post(form, () =>
-                {
-                    if (form.IsDisposed || !form.IsHandleCreated) return;
-                    SurfacePresentHost.RequestPresent(form);
-                }, "present-request");
-                // 投递被拒 ⇒ 指纹不推进，下一拍重试（否则该帧既未上屏也不再交付）。
-                if (!posted.Accepted) return;
-                // 只推进「已请求上屏」的键；真实上屏由 PresentTo / 控件 blit 的成功记账（paintedBlits）。
-                _deliveredFingerprint = snapshot.Fingerprint;
-                return;
-            }
-
-            // 结构与上一帧完全相同 ⇒ 不失效（空闲零重绘；渲染器已去重，这里是最后一道门）。
-            if (string.Equals(snapshot.Fingerprint, _deliveredFingerprint, StringComparison.Ordinal))
-            {
-                System.Threading.Interlocked.Increment(ref _deliveryFingerprintSame);
-                return;
-            }
-
-            // **失效口径唯一来源** = 卡片采集缓存的本帧变更投影（M3），不再用全量卡键 + 整窗失效（R-05/R-06）。
-            // 消失的键没有新几何，按上一帧交付时记下的**落笔矩形**擦除；只有「无任何卡级增量但指纹变了」
-            // （环境光/指针光斑等整窗级像素变化）与首帧/窗口几何变化才回落整窗失效。
-            // 几何真源 = 卡矩形像素 ∧ 面位图尺寸（正算落笔盒），**不用** FaceBoundsDip：
-            // 它不含轮廓越界，且「面尺寸反推」与 band 的取整不同源（03 §3.1 / §5-B）。
-            var scale = snapshot.Viewport.Scale;
-            var painted = PaintedPixels(snapshot, scale);
-            var delta = _cards.Projection;
-            var union = Rectangle.Empty;
-            if (!delta.All)
-            {
-                foreach (var key in delta.Changed)
-                {
-                    if (painted.TryGetValue(key, out var rect)) union = Union(union, rect);
-                }
-
-                foreach (var key in delta.Removed)
-                {
-                    // 消失卡：没有新面可算，只能按上一次真实落笔过的盒擦（同样 ⊇ 画过的 band）。
-                    if (_deliveredPaintedPx.TryGetValue(key, out var previous)) union = Union(union, previous);
-                }
-            }
-
-            // 载体 z 序是否构成第二套叠放真源：仅当卡与卡真的相交时「谁压谁」才有语义。
-            // 两两相交数恒为 0 ⇒ 控件 z 序不承载叠放语义，声明序（OrderedKeys）是唯一真源。
-            // 「未作判断」（超上界）⇒ null，不得与「相交 0 对」同形。
-            var overlapPairs = OverlapPairs(painted.Values);
-            _lastPaintedOverlapPairs = overlapPairs >= 0 ? overlapPairs : null;
-
-            _deliveredPaintedPx.Clear();
-            foreach (var pair in painted) _deliveredPaintedPx[pair.Key] = pair.Value;
-
-            var full = delta.All || union.Width <= 0 || union.Height <= 0;
-            var keys = full ? snapshot.Cards.Keys.ToArray() : delta.Changed.ToArray();
-            var invalidatePosted = UiPost.Post(_form, () =>
-            {
-                if (_form.IsDisposed) return;
-                if (full)
-                {
-                    System.Threading.Interlocked.Increment(ref _fullDeliveries);
-                    _form.Invalidate(invalidateChildren: false);
-                }
-                else
-                {
-                    System.Threading.Interlocked.Increment(ref _deltaDeliveries);
-                    System.Threading.Interlocked.Add(ref _invalidatedAreaPx, (long)union.Width * union.Height);
-                    _form.Invalidate(union, invalidateChildren: false);
-                }
-
-                if (keys.Length == 0) return;
-                System.Threading.Interlocked.Add(ref _invalidatedCardControls, keys.Length);
-                SkinDecorator.InvalidateCards(_form, keys);
-            }, "deliver-invalidate");
-            // 投递被拒 ⇒ 指纹不推进，下一拍重试（否则该帧既未失效也不再交付）。
-            if (!invalidatePosted.Accepted) return;
-            _deliveredFingerprint = snapshot.Fingerprint;
-        }
-        finally
-        {
-            if (timing) _lastDeliverMs = SurfaceFrameTiming.ElapsedMs(deliverStarted);
-            if (timing) SurfaceFrameStageAccount.RecordUi(_windowId, _lastDeliverMs.Value);
-        }
-    }
-
-    private static Rectangle Union(Rectangle a, Rectangle b)
-        => a.Width <= 0 || a.Height <= 0 ? b : Rectangle.Union(a, b);
-
-    /// <summary>
-    /// 换钉：把 <paramref name="snapshot"/> 定为本拍唯一可读代，并收口上一个 Paint 周期。
-    /// <para>周期内出现过 ≥2 个代次 ⇒ 计一次混代（判据 C：单帧单代；当前实现应为 0）。</para>
-    /// </summary>
-    /// <param name="snapshot">本次交付的快照。</param>
-    private void ClosePaintCycle(SurfaceFrameSnapshot snapshot)
-    {
-        lock (_paintedGenerations)
-        {
-            if (_paintedGenerations.Count > 1) System.Threading.Interlocked.Increment(ref _mixedGenerationFrames);
-            _paintedGenerations.Clear();
-
-            // 判据 A（legacy 口径）：相交的卡必须按声明序落笔。不相交 ⇒ 先后不改变像素，不作判断；
-            // -1（卡数超统计上界，未算）同样不作判断，不当成 0。
-            if (_paintedOrder.Count > 1 && _lastPaintedOverlapPairs is > 0 && !IsDeclaredSubsequence(_paintedOrder, snapshot))
-            {
-                System.Threading.Interlocked.Increment(ref _orderMismatchFrames);
-            }
-
-            _paintedOrder.Clear();
-        }
-
-        _paintSnapshot = snapshot;
-    }
-
-    /// <summary>实际落笔序是否为声明序（<see cref="SurfaceFrameSnapshot.OrderedKeys"/>）的单调子序列。</summary>
-    /// <param name="painted">实际落笔键序。</param>
-    /// <param name="snapshot">提供声明序。</param>
-    private static bool IsDeclaredSubsequence(List<string> painted, SurfaceFrameSnapshot snapshot)
-    {
-        var keys = snapshot.OrderedKeys;
-        var rank = new Dictionary<string, int>(keys.Count, StringComparer.Ordinal);
-        for (var i = 0; i < keys.Count; i++) rank.TryAdd(keys[i], i);
-
-        var last = -1;
-        for (var i = 0; i < painted.Count; i++)
-        {
-            // 声明表里没有的键：顺序无从比较，按「不是子序列」处理（不静默放行）。
-            if (!rank.TryGetValue(painted[i], out var value)) return false;
-            if (value < last) return false;
-            last = value;
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// 本帧每张卡在**窗体客户区像素**里的实际落笔盒（判据 B 的载体）：卡矩形像素 ⊕ 面位图尺寸，再外扩 1px。
-    /// <para>为什么不用 <see cref="SurfaceCardFace.FaceBoundsDip"/>：它由材质 pad 正算，**不含**轮廓越界；
-    /// 而实际落笔盒同时是父画布外阴影带（<c>SurfaceShadowBand</c>）与控件贴图（<c>FitOfFace.OuterPx</c>）的外包盒，
-    /// 因此「失效 ⊇ 落笔」在这一个矩形上就能闭合。取整只走 <see cref="SurfaceRasterSpace"/>，不在调用点写 Floor/Ceil。</para>
-    /// </summary>
-    /// <param name="snapshot">窗口帧快照（提供卡 DIP 矩形与面位图）。</param>
-    /// <param name="scale">像素 / DIP。</param>
-    private static Dictionary<string, Rectangle> PaintedPixels(SurfaceFrameSnapshot snapshot, float scale)
-    {
-        var raster = SurfaceRasterSpace.FromRatio(scale);
-        var painted = new Dictionary<string, Rectangle>(snapshot.Cards.Count, StringComparer.Ordinal);
-        foreach (var pair in snapshot.Cards)
-        {
-            if (pair.Value.Face is not { } face || face.Width <= 0 || face.Height <= 0) continue;
-            var cardPx = raster.Rect(pair.Value.Bounds);
-            var outer = SurfaceFaceGeometry.OuterBoundsOfFace(cardPx, face.Size);
-            // 抗锯齿墨迹向声明边界外溢出不到 1px（与 InvalidationPx 外扩 1px 同一理由）。
-            painted[pair.Key] = Rectangle.Inflate(outer, 1, 1);
-        }
-
-        return painted;
-    }
-
-    /// <summary>
-    /// 落笔盒两两相交的对数（判据：卡不相交 ⇒ 载体 z 序不承载叠放语义）。
-    /// <para>负数 = 卡数超过统计上界，**不作判断**（不把「没算」写成 0）。</para>
-    /// </summary>
-    /// <param name="rects">本帧落笔盒。</param>
-    private static int OverlapPairs(IEnumerable<Rectangle> rects)
-    {
-        var list = new List<Rectangle>(rects);
-        if (list.Count < 2) return 0;
-        if (list.Count > MaxOverlapSample)
-        {
-            return -1;
-        }
-
-        var pairs = 0;
-        for (var i = 0; i < list.Count; i++)
-        {
-            for (var j = i + 1; j < list.Count; j++)
-            {
-                var hit = Rectangle.Intersect(list[i], list[j]);
-                if (hit.Width > 0 && hit.Height > 0) pairs++;
-            }
-        }
-
-        return pairs;
-    }
-
-    /// <summary>落笔盒相交统计的卡数上界（超过即返回 -1，避免 O(n²) 进热路径）。</summary>
-    private const int MaxOverlapSample = 64;
 
     /// <summary>
     /// 声明端口活引用：端口在装配期由宿主静态注入，常晚于本宿主构造。

@@ -681,7 +681,8 @@ internal static class SurfacePresentHost
     /// <summary>
     /// 保证本拍有一张可上屏的合成图（同一快照代次只合成一次）：合成 → 整屏求值 → 覆写。
     /// <para>没有快照/没有内容 ⇒ 回报 <see cref="SurfacePresentModelEvent.ComposeMissing"/> 并返回
-    /// <see cref="CompositeOutcome.Missing"/>（页底色承接，绝不留真空）。</para>
+    /// <see cref="CompositeOutcome.Missing"/>；屏幕像素由 <see cref="PresentTo"/> 决定（R2：保留上一张同尺寸有效图，
+    /// 只有从未有过可用图时才铺页底）。</para>
     /// <para>返回值同时回答两个不同问题：<see cref="CompositeOutcome.Missing"/> 之外 = 有图可贴
     /// （PresentTo 据此选择贴图/铺页底）；<see cref="CompositeOutcome.Composed"/> = 本拍是否**新**合成
     /// （心跳驱动据此决定要不要重绘）。两者由本方法唯一产出，调用方不再用计数前后值旁证。</para>
@@ -844,6 +845,20 @@ internal static class SurfacePresentHost
         internal Bitmap? Target;
     }
 
+    /// <summary>
+    /// 合成车道不可用时的处置档（声明面 = <c>WF_SURFACE_COMPOSE_LANE_POLICY</c>）：
+    /// <c>inline</c>（默认，零回归：就地合成保证不出黑屏）｜<c>fail-fast</c>（只保留上一张有效图并显式报失败）。
+    /// <para>两档都记 <see cref="Strategy.SurfaceHosting.SurfaceFrameHealth.RecordComposeLaneFallback"/>，
+    /// 因此「回退是否发生」可复算；验收线 composeLaneFallbacks=0 由 fail-fast 档 + 车道可用性判据给出。</para>
+    /// </summary>
+    private const string ComposeLanePolicyVariable = "WF_SURFACE_COMPOSE_LANE_POLICY";
+
+    private static bool ComposeLaneFailFast
+        => string.Equals(
+            Environment.GetEnvironmentVariable(ComposeLanePolicyVariable),
+            "fail-fast",
+            StringComparison.OrdinalIgnoreCase);
+
     /// <summary>启动一次整窗合成（目标缓冲与脏区在 UI 线程确定，像素在车道产出）。</summary>
     private static void StartCompose(Form form, Hook hook, ComposeRequest request)
     {
@@ -868,7 +883,25 @@ internal static class SurfacePresentHost
         var lane = ResolveComposeLane();
         if (lane is null)
         {
-            // 车道不可用：就地合成（能力回退，保证「车道坏了不出黑屏」）。不是验证期双路开关。
+            var failFast = ComposeLaneFailFast;
+            Strategy.SurfaceHosting.SurfaceFrameHealth.RecordComposeLaneFallback(failFast ? "fail-fast" : "inline");
+            if (failFast)
+            {
+                // 单一落笔：UI 线程不再同步整窗合成。保留上一张有效图（R2），失败显式可见（非静默）。
+                ReportPresentFailedOnce(hook, "compose-lane", "compose.lane-missing");
+                try
+                {
+                    CompleteCompose(form, hook, request, success: false, error: "compose.lane-missing");
+                }
+                catch (Exception ex)
+                {
+                    ReportPresentFailedOnce(hook, "compose-lane", "complete:" + ex.GetType().Name);
+                }
+
+                return;
+            }
+
+            // 车道不可用：就地合成（能力回退，保证「车道坏了不出黑屏」）。策略档见 ComposeLanePolicyVariable。
             try
             {
                 ExecuteComposeBody(request, CancellationToken.None);

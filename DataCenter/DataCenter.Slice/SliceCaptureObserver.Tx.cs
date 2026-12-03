@@ -14,7 +14,8 @@ public sealed partial class SliceCaptureObserver
         if (_disposed || _mode == SliceMode.Off) return;
         if (!_sources.TryGetValue(sourceKey, out var state)) return;
         state.TxOpen = true;
-        state.TxCommitId = NextCommitId(state);
+        state.TxCommitId = AllocateCommitId(state);
+        state.LastAttemptCommitId = state.TxCommitId;
         state.TxSeqLo = 0;
         state.TxSeqHi = 0;
         state.TxKind = CommitKind.Normal;
@@ -29,46 +30,65 @@ public sealed partial class SliceCaptureObserver
         {
             Flush(state);
 
-            if (DdlChanged(state, force: true))
+            var previousMasterDigest = state.MasterDigest;
+            try
             {
-                AppendDrafts(state, new[]
+                if (DdlChanged(state, force: true))
                 {
-                    new ChangeDraft("*", "sqlite_master", ChangeOp.Ddl, state.MasterDigest, 0, DateTimeOffset.UtcNow),
-                }, CommitKind.Ddl);
+                    AppendDrafts(state, new[]
+                    {
+                        new ChangeDraft("*", "sqlite_master", ChangeOp.Ddl, state.MasterDigest, 0, DateTimeOffset.UtcNow),
+                    }, CommitKind.Ddl);
+                }
+            }
+            catch
+            {
+                state.MasterDigest = previousMasterDigest;
+                throw;
             }
 
             var commitId = state.TxCommitId;
             var lo = state.TxSeqLo;
             var hi = state.TxSeqHi;
-            state.TxOpen = false;
 
             if (commitId is not null && lo > 0 && hi >= lo)
             {
-                state.Store.AppendCommit(new CommitRecord(
-                    commitId,
-                    lo,
-                    hi,
-                    DateTimeOffset.UtcNow,
-                    _cause.CurrentCauseJson(),
-                    null,
-                    state.TxKind));
+                // 提交行唯一写入口 = appender（禁 observer 直写 store）；失败重试一次（同 id 幂等可重放）。
+                AppendCommitRow(state, commitId, lo, hi, state.TxKind);
                 state.LastCommitId = commitId;
                 state.CommitCount++;
             }
 
             FlushRefs(state);
             MaybeAnchor(state);
-
+        }
+        catch (Exception ex)
+        {
+            if (_mode == SliceMode.Enforce) throw;
+            ReportFailure(state, ex);
+        }
+        finally
+        {
+            // 事务收尾状态无条件复位：失败后残留 TxCommitId/seq 会让下一批误用旧区间。
+            state.TxOpen = false;
             state.TxCommitId = null;
             state.TxSeqLo = 0;
             state.TxSeqHi = 0;
             state.TxKind = CommitKind.Normal;
         }
-        catch (Exception ex)
+    }
+
+    private void AppendCommitRow(SourceState state, string commitId, long seqLo, long seqHi, CommitKind kind)
+    {
+        var record = new CommitRecord(commitId, seqLo, seqHi, DateTimeOffset.UtcNow, _cause.CurrentCauseJson(), null, kind);
+        try
         {
-            state.TxOpen = false;
-            if (_mode == SliceMode.Enforce) throw;
-            ReportFailure(state, ex);
+            state.Appender.AppendCommit(record);
+        }
+        catch (Exception first)
+        {
+            SliceDiagnostics.Report("commit-row-retry", first, state.Key, commitId);
+            state.Appender.AppendCommit(record);
         }
     }
 

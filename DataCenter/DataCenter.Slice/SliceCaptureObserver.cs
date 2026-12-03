@@ -45,7 +45,7 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
 
         if (!HookSupported.Value)
         {
-            SliceDiagnostics.Report("hook-unsupported", null);
+            SliceDiagnostics.Report("hook-unsupported", null, sourceKey);
             return;
         }
 
@@ -59,7 +59,7 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
         }
         catch (Exception ex)
         {
-            SliceDiagnostics.Report("open-failed", ex);
+            SliceDiagnostics.Report("open-failed", ex, sourceKey);
             if (_mode == SliceMode.Enforce) throw;
         }
     }

@@ -18,22 +18,63 @@ public sealed partial class SliceCaptureObserver
             state.Pending.Clear();
         }
 
-        var drafts = BuildDrafts(state, pending);
-        if (drafts.Count > 0)
+        var previousMasterDigest = state.MasterDigest;
+        try
         {
-            var kind = drafts.Count == 1 && drafts[0].Op == ChangeOp.Bulk ? CommitKind.Bulk : CommitKind.Normal;
-            AppendDrafts(state, drafts, kind);
-        }
-
-        if (DdlChanged(state, force: false))
-        {
-            AppendDrafts(state, new[]
+            var drafts = BuildDrafts(state, pending);
+            if (DdlChanged(state, force: false))
             {
-                new ChangeDraft("*", "sqlite_master", ChangeOp.Ddl, state.MasterDigest, 0, DateTimeOffset.UtcNow),
-            }, CommitKind.Ddl);
+                drafts.Add(new ChangeDraft(
+                    "*", "sqlite_master", ChangeOp.Ddl, state.MasterDigest, 0, DateTimeOffset.UtcNow));
+            }
+
+            if (drafts.Count > 0)
+            {
+                AppendDrafts(state, drafts, ResolveCommitKind(drafts));
+            }
+
+            state.FlushFailures = 0;
+        }
+        catch (Exception ex)
+        {
+            // 原子批失败 ⇒ 本批未落账，可安全重放；达上限才放弃并显式可见化（禁一次失败即静默丢弃）。
+            state.MasterDigest = previousMasterDigest;
+            state.FlushFailures++;
+            if (state.FlushFailures < MaxConsecutiveFlushFailures)
+            {
+                lock (state.Sync) { state.Pending.InsertRange(0, pending); }
+            }
+            else
+            {
+                SliceDiagnostics.Report("capture-drop", ex, state.Key, state.LastAttemptCommitId);
+                state.FlushFailures = 0;
+            }
+
+            throw;
         }
 
-        if (!state.TxOpen) FlushRefs(state);
+        // 引用补写与变更批次解耦：失败不重放已落账的变更草稿，只报告。
+        if (!state.TxOpen)
+        {
+            try
+            {
+                FlushRefs(state);
+            }
+            catch (Exception ex)
+            {
+                SliceDiagnostics.Report("ref-flush-failed", ex, state.Key, state.LastAttemptCommitId);
+            }
+        }
+    }
+
+    private static CommitKind ResolveCommitKind(IReadOnlyList<ChangeDraft> drafts)
+    {
+        foreach (var draft in drafts)
+        {
+            if (draft.Op == ChangeOp.Ddl) return CommitKind.Ddl;
+        }
+
+        return drafts.Count == 1 && drafts[0].Op == ChangeOp.Bulk ? CommitKind.Bulk : CommitKind.Normal;
     }
 
     private List<ChangeDraft> BuildDrafts(SourceState state, List<(string Table, long RowId)> pending)
@@ -60,7 +101,7 @@ public sealed partial class SliceCaptureObserver
         {
             if (!SliceSchema.IsSafeIdentifier(table))
             {
-                SliceDiagnostics.Report("unsafe-table", null);
+                SliceDiagnostics.Report("unsafe-table", null, state.Key);
                 continue;
             }
 

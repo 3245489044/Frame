@@ -45,7 +45,20 @@ public interface ISliceStore : ISliceReadStore
 
     void SetHead(string table, string key, ContentId? hash, long seq);
 
+    /// <summary>提交行写入（唯一调用方 = <see cref="ISliceAppender"/>；禁观察者/业务直写）。</summary>
     void AppendCommit(CommitRecord commit);
+
+    /// <summary>
+    /// 提交号分配：由载体持久化（进程重启续号）。
+    /// <para>禁以进程内计数器当唯一来源：账本永久保留，重启从 1 重发必然与历史主键相撞。</para>
+    /// </summary>
+    long ReserveCommitOrdinal();
+
+    /// <summary>
+    /// 原子写批：成功一起可见，失败整体回滚（SQL = BEGIN IMMEDIATE/COMMIT，内存 = 快照回滚）。
+    /// 嵌套调用内联，不新开事务。
+    /// </summary>
+    void ExecuteAtomic(Action action);
 
     /// <summary>登记命名引用；同名重复 ⇒ 抛 <see cref="InvalidOperationException"/>（ref 只增不改）。</summary>
     void AppendRef(SliceRef reference);
@@ -62,6 +75,9 @@ public interface ISliceAppender
         IReadOnlyList<ChangeDraft> drafts,
         CommitDraft commit,
         CancellationToken cancellationToken = default);
+
+    /// <summary>提交行唯一写入口（事务提交后补写；调用方禁直接持有 store 写提交行）。</summary>
+    void AppendCommit(CommitRecord commit);
 }
 
 /// <summary>六个查询语义的只读出口（使用层唯一入口）。</summary>

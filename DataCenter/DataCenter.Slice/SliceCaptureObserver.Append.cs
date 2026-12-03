@@ -5,28 +5,48 @@ namespace DataCenter.Slice;
 /// <summary>捕获适配（落账/锚点/失败可见化段）。</summary>
 public sealed partial class SliceCaptureObserver
 {
+    private const int MaxConsecutiveFlushFailures = 3;
+
     private void AppendDrafts(SourceState state, IReadOnlyList<ChangeDraft> drafts, CommitKind kind)
     {
         if (drafts.Count == 0) return;
 
-        var commitId = state.TxOpen && state.TxCommitId is not null ? state.TxCommitId : NextCommitId(state);
-        var commit = new CommitDraft(commitId, DateTimeOffset.UtcNow, _cause.CurrentCauseJson(), null, kind, state.TxOpen);
-        var result = state.Appender.AppendAsync(drafts, commit).GetAwaiter().GetResult();
-        if (!result.HasChanges) return;
+        // 宿主事务在途：只记变更与 seq 区间，提交行统一在事务收尾时补写（CommitDraft.DeferCommit）。
+        if (state.TxOpen && state.TxCommitId is not null)
+        {
+            var deferred = new CommitDraft(
+                state.TxCommitId, DateTimeOffset.UtcNow, _cause.CurrentCauseJson(), null, kind, DeferCommit: true);
+            var deferredResult = state.Appender.AppendAsync(drafts, deferred).GetAwaiter().GetResult();
+            if (!deferredResult.HasChanges) return;
 
-        if (state.TxOpen)
-        {
-            if (state.TxSeqLo == 0) state.TxSeqLo = result.SeqLo;
-            state.TxSeqHi = result.SeqHi;
+            if (state.TxSeqLo == 0) state.TxSeqLo = deferredResult.SeqLo;
+            state.TxSeqHi = deferredResult.SeqHi;
             if (kind != CommitKind.Normal) state.TxKind = kind;
+            return;
         }
-        else
+
+        // 非事务批：提交号取自持久化分配器；变更/头/提交行同批原子 ⇒ 失败不留半批，也不会把变更挂到旧提交号。
+        var applied = false;
+        state.Store.ExecuteAtomic(() =>
         {
+            var commitId = AllocateCommitId(state);
+            state.LastAttemptCommitId = commitId;
+            var commit = new CommitDraft(
+                commitId, DateTimeOffset.UtcNow, _cause.CurrentCauseJson(), null, kind, DeferCommit: false);
+            var result = state.Appender.AppendAsync(drafts, commit).GetAwaiter().GetResult();
+            if (!result.HasChanges) return;
+
             state.LastCommitId = commitId;
             state.CommitCount++;
-            MaybeAnchor(state);
-        }
+            applied = true;
+        });
+
+        if (applied) MaybeAnchor(state);
     }
+
+    /// <summary>提交号 = 持久化序号 + 单一文法（禁进程内计数器当唯一来源）。</summary>
+    private static string AllocateCommitId(SourceState state)
+        => SliceCommitId.For(state.Key, state.Store.ReserveCommitOrdinal());
 
     private void FlushRefs(SourceState state)
     {
@@ -40,9 +60,32 @@ public sealed partial class SliceCaptureObserver
 
         var seq = state.Store.GetMaxSeq();
         var commitId = state.TxCommitId ?? state.LastCommitId ?? "c-ref";
-        foreach (var (scope, name) in pending)
+        var processed = 0;
+        try
         {
-            state.Store.AppendRef(new SliceRef(scope, name, seq, commitId));
+            for (; processed < pending.Count; processed++)
+            {
+                var (scope, name) = pending[processed];
+                try
+                {
+                    state.Store.AppendRef(new SliceRef(scope, name, seq, commitId));
+                }
+                catch (InvalidOperationException)
+                {
+                    // 同名已登记（ref 只增不改）⇒ 视为已达成，不因重放而失败。
+                }
+            }
+        }
+        catch
+        {
+            // 未处理项（含失败项）回填；已登记项不再重放。
+            lock (_refSync)
+            {
+                var remaining = pending.Skip(processed).ToList();
+                if (remaining.Count > 0) _refQueue.InsertRange(0, remaining);
+            }
+
+            throw;
         }
     }
 
@@ -74,24 +117,10 @@ public sealed partial class SliceCaptureObserver
         }
     }
 
-    private static string NextCommitId(SourceState state)
+    private void ReportFailure(SourceState state, Exception ex, string code = "capture-error")
     {
-        state.TxCounter++;
-        var dbKey = Path.GetFileNameWithoutExtension(state.Key);
-        return $"c-{dbKey}-{state.TxCounter}";
-    }
-
-    private void ReportFailure(SourceState state, Exception ex)
-    {
-        SliceDiagnostics.Report("capture-error", ex);
-        try
-        {
-            var seq = state.Store.GetMaxSeq();
-            state.Store.AppendGap(new GapRecord(seq + 1, seq + 1, "capture_error", DateTimeOffset.UtcNow));
-        }
-        catch (Exception gapError)
-        {
-            SliceDiagnostics.Report("gap-failed", gapError);
-        }
+        // 失败只做诊断（含源库/提交号身份）与计数；禁写「最大 seq+1」的伪 gap（后续成功变更会占用该 seq，
+        // 二者互斥 ⇒ 账本永久不可判定）。真实数据丢弃由 Flush 的丢弃分支显式记账。
+        SliceDiagnostics.Report(code, ex, state.Key, state.LastAttemptCommitId);
     }
 }

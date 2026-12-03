@@ -80,7 +80,7 @@ public static class SliceIntegrity
         ArgumentNullException.ThrowIfNull(gaps);
         if (sorted.Count <= 1) return true;
 
-        var gapList = gaps.ToList();
+        var gapList = MaterialGaps(sorted, gaps);
         for (var i = 1; i < sorted.Count; i++)
         {
             var lo = sorted[i - 1].Seq;
@@ -90,6 +90,59 @@ public static class SliceIntegrity
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 缺口是否**结构有效**：其声明的 seq 区间内确实存在未被任何变更覆盖的位置。
+    /// <para>
+    /// 为什么需要：旧实现按「写失败次数」登记 <c>seq+1..seq+1</c> 的 gap，而后续成功的变更正好占用该 seq ⇒
+    /// 同一位置既「缺」又「有」。这类陈旧/伪 gap 若参与判定，会把健康账本永久判为不可判定
+    /// （历史实现按失败次数登记，实测一次启动 265 条；读面因此长期报不可判定）。判据只承认有真实空洞支撑的 gap。
+    /// </para>
+    /// </summary>
+    /// <param name="gap">待判 gap。</param>
+    /// <param name="sorted">按 <see cref="ChangeRecord.Seq"/> 升序的变更全集（禁传过滤后的子集）。</param>
+    public static bool IsGapMaterial(GapRecord gap, IReadOnlyList<ChangeRecord> sorted)
+    {
+        ArgumentNullException.ThrowIfNull(sorted);
+        if (gap.SeqHi < gap.SeqLo) return false;
+
+        var covered = 0L;
+        var index = LowerBound(sorted, gap.SeqLo);
+        for (; index < sorted.Count && sorted[index].Seq <= gap.SeqHi; index++) covered++;
+        return covered < gap.SeqHi - gap.SeqLo + 1;
+    }
+
+    /// <summary>结构有效的缺口集合（陈旧/伪 gap 被排除；输入须按 seq 升序）。</summary>
+    public static IReadOnlyList<GapRecord> MaterialGaps(IReadOnlyList<ChangeRecord> sorted, IEnumerable<GapRecord> gaps)
+    {
+        ArgumentNullException.ThrowIfNull(sorted);
+        ArgumentNullException.ThrowIfNull(gaps);
+        var result = new List<GapRecord>();
+        foreach (var gap in gaps)
+        {
+            if (IsGapMaterial(gap, sorted)) result.Add(gap);
+        }
+
+        return result;
+    }
+
+    /// <summary>结构有效的缺口数（读面判据唯一入口：<c>gap==0</c> 只能由真实空洞驱动）。</summary>
+    public static int MaterialGapCount(IReadOnlyList<ChangeRecord> sorted, IEnumerable<GapRecord> gaps)
+        => MaterialGaps(sorted, gaps).Count;
+
+    private static int LowerBound(IReadOnlyList<ChangeRecord> sorted, long seq)
+    {
+        var lo = 0;
+        var hi = sorted.Count;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            if (sorted[mid].Seq < seq) lo = mid + 1;
+            else hi = mid;
+        }
+
+        return lo;
     }
 
     /// <summary>

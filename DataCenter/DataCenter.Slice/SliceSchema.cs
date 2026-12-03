@@ -14,6 +14,7 @@ public static class SliceSchema
     public const string RefTable = "slice_ref";
     public const string GapTable = "slice_gap";
     public const string AnchorTable = "slice_anchor";
+    public const string MetaTable = "slice_meta";
 
     public const string Ddl = """
         CREATE TABLE IF NOT EXISTS slice_change(
@@ -53,6 +54,9 @@ public static class SliceSchema
         );
         CREATE TABLE IF NOT EXISTS slice_anchor(
           seq INTEGER NOT NULL, tbl TEXT NOT NULL, key_count INTEGER NOT NULL, digest TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS slice_meta(
+          name TEXT PRIMARY KEY, value INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS slice_prune(
           seq_lo INTEGER NOT NULL, seq_hi INTEGER NOT NULL, cnt INTEGER NOT NULL,

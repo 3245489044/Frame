@@ -15,6 +15,8 @@ public sealed class InMemorySliceStore : ISliceStore
     private readonly List<AnchorRecord> _anchors = new();
     private readonly HashSet<(string Scope, string Name)> _refKeys = new();
     private long _maxSeq;
+    private long _commitOrdinal;
+    private int _atomicDepth;
 
     public bool HasBlob(ContentId id)
     {
@@ -114,7 +116,71 @@ public sealed class InMemorySliceStore : ISliceStore
 
     public void AppendCommit(CommitRecord commit)
     {
+        ArgumentNullException.ThrowIfNull(commit);
         lock (_sync) { _commits.Add(commit); }
+    }
+
+    /// <summary>提交序号（内存载体：进程内单调）。</summary>
+    public long ReserveCommitOrdinal()
+    {
+        lock (_sync) { return ++_commitOrdinal; }
+    }
+
+    /// <summary>原子写批（内存载体：快照 + 失败回滚）。</summary>
+    public void ExecuteAtomic(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        lock (_sync)
+        {
+            if (_atomicDepth > 0)
+            {
+                _atomicDepth++;
+                try { action(); }
+                finally { _atomicDepth--; }
+                return;
+            }
+
+            var changes = new List<ChangeRecord>(_changes);
+            var blobs = new Dictionary<ContentId, (string Codec, byte[] Data)>(_blobs);
+            var heads = new Dictionary<(string Table, string Key), SliceHeadRecord>(_heads);
+            var commits = new List<CommitRecord>(_commits);
+            var refs = new List<SliceRef>(_refs);
+            var gaps = new List<GapRecord>(_gaps);
+            var anchors = new List<AnchorRecord>(_anchors);
+            var refKeys = new HashSet<(string Scope, string Name)>(_refKeys);
+            var maxSeq = _maxSeq;
+            var ordinal = _commitOrdinal;
+
+            _atomicDepth = 1;
+            try
+            {
+                action();
+                _atomicDepth = 0;
+            }
+            catch
+            {
+                _changes.Clear();
+                _changes.AddRange(changes);
+                _blobs.Clear();
+                foreach (var pair in blobs) _blobs[pair.Key] = pair.Value;
+                _heads.Clear();
+                foreach (var pair in heads) _heads[pair.Key] = pair.Value;
+                _commits.Clear();
+                _commits.AddRange(commits);
+                _refs.Clear();
+                _refs.AddRange(refs);
+                _gaps.Clear();
+                _gaps.AddRange(gaps);
+                _anchors.Clear();
+                _anchors.AddRange(anchors);
+                _refKeys.Clear();
+                foreach (var key in refKeys) _refKeys.Add(key);
+                _maxSeq = maxSeq;
+                _commitOrdinal = ordinal;
+                _atomicDepth = 0;
+                throw;
+            }
+        }
     }
 
     public void AppendRef(SliceRef reference)

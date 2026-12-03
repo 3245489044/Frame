@@ -10,9 +10,19 @@ namespace DataCenter.Slice;
 internal sealed partial class SqlSliceStore : ISliceStore
 {
     private readonly SQLiteConnection _connection;
+    private int _atomicDepth;
+    private bool _schemaReady;
 
     public SqlSliceStore(SQLiteConnection connection)
         => _connection = connection ?? throw new ArgumentNullException(nameof(connection));
+
+    /// <summary>建表幂等（懒加载一次）：直接使用本载体（未走写 host 的 OnOpened）时也自足。</summary>
+    private void EnsureSchema()
+    {
+        if (_schemaReady) return;
+        SliceSchema.Ensure(_connection);
+        _schemaReady = true;
+    }
 
     private SQLiteCommand Command(string sql)
     {
@@ -85,6 +95,75 @@ internal sealed partial class SqlSliceStore : ISliceStore
         command.Parameters.AddWithValue("@p", (object?)commit.Parent ?? DBNull.Value);
         command.Parameters.AddWithValue("@k", commit.Kind.ToString());
         command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// 提交序号分配（持久化单源）：<c>slice_meta.commit_seq</c> 自增，进程重启续号。
+    /// 装载期与首写同一连接（单写 worker 串行），无需额外锁。
+    /// </summary>
+    public long ReserveCommitOrdinal()
+    {
+        EnsureSchema();
+        using (var init = Command("INSERT OR IGNORE INTO slice_meta(name,value) VALUES('commit_seq',0);"))
+        {
+            init.ExecuteNonQuery();
+        }
+
+        using (var bump = Command("UPDATE slice_meta SET value=value+1 WHERE name='commit_seq';"))
+        {
+            bump.ExecuteNonQuery();
+        }
+
+        using var read = Command("SELECT value FROM slice_meta WHERE name='commit_seq';");
+        return ToLong(read.ExecuteScalar());
+    }
+
+    /// <summary>
+    /// 原子写批：变更行/头/提交行同批可见，失败整体回滚（不再出现「变更已落账、提交行失败」的半批状态）。
+    /// 已在事务内（宿主事务/嵌套）⇒ 内联，由外层事务负责提交或回滚。
+    /// </summary>
+    public void ExecuteAtomic(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        EnsureSchema();
+        if (_atomicDepth > 0)
+        {
+            _atomicDepth++;
+            try { action(); }
+            finally { _atomicDepth--; }
+            return;
+        }
+
+        using (var begin = Command("BEGIN IMMEDIATE;"))
+        {
+            begin.ExecuteNonQuery();
+        }
+
+        _atomicDepth = 1;
+        try
+        {
+            action();
+            using var commit = Command("COMMIT;");
+            commit.ExecuteNonQuery();
+        }
+        catch
+        {
+            try
+            {
+                using var rollback = Command("ROLLBACK;");
+                rollback.ExecuteNonQuery();
+            }
+            catch (Exception)
+            {
+                // 事务已被驱动/连接收尾：保留原失败，不覆盖。
+            }
+
+            throw;
+        }
+        finally
+        {
+            _atomicDepth = 0;
+        }
     }
 
     public void AppendRef(SliceRef reference)

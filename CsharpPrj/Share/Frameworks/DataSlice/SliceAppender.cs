@@ -67,7 +67,7 @@ public sealed class SliceAppender : ISliceAppender
 
         if (!commit.DeferCommit)
         {
-            _store.AppendCommit(new CommitRecord(
+            AppendCommit(new CommitRecord(
                 commit.CommitId,
                 seqLo ?? 0,
                 seqHi,
@@ -80,5 +80,12 @@ public sealed class SliceAppender : ISliceAppender
         return Task.FromResult(seqLo is null
             ? SliceAppendResult.Empty
             : new SliceAppendResult(seqLo.Value, seqHi, drafts.Count));
+    }
+
+    /// <summary>提交行唯一写入口：本类内 <see cref="ISliceStore.AppendCommit"/> 的调用点恰 1 处。</summary>
+    public void AppendCommit(CommitRecord commit)
+    {
+        ArgumentNullException.ThrowIfNull(commit);
+        _store.AppendCommit(commit);
     }
 }

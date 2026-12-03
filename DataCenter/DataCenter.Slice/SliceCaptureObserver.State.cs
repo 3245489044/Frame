@@ -48,9 +48,13 @@ public sealed partial class SliceCaptureObserver
 
         public string? LastCommitId;
 
+        /// <summary>最近一次尝试的提交号（失败诊断的身份载体；成功不要求等于 <see cref="LastCommitId"/>）。</summary>
+        public volatile string? LastAttemptCommitId;
+
         public int CommitCount;
 
-        public long TxCounter;
+        /// <summary>连续 flush 失败次数（达上限才放弃草稿并显式记账，禁一次失败即丢弃）。</summary>
+        public int FlushFailures;
 
         public string MasterDigest = string.Empty;
 

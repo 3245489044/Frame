@@ -954,12 +954,14 @@ internal static class SurfacePresentHost
         try
         {
             var ticket = new WorkTicket(
-                Id: "surface.compose:" + hook.WindowId,
-                Purpose: "surface.frame.compose",
+                Id: "surface.compose:present:" + hook.WindowId,
+                // 阶段身份写进 Purpose：本票产的是「快照 → 整窗位图」，与帧合成的用途不是同一事实。
+                Purpose: "surface.frame.present",
                 Lane: lane.Lane,
                 Affinity: WorkAffinity.Background,
                 Cost: WorkCost.High,
-                CoalesceKey: hook.WindowId,
+                // 阶段限定键：与帧合成分属不同命名空间，二者同窗不再互判 R-DUPLICATE（R1）。
+                CoalesceKey: SurfaceWorkKey.Present(hook.WindowId),
                 Generation: Interlocked.Increment(ref hook.ComposeTicketGeneration),
                 ExecutionDeadline: TimeSpan.FromMilliseconds(ComposeExecutionBudgetMs),
                 AllowDrop: true,

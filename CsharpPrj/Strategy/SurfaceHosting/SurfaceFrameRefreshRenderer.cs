@@ -892,12 +892,14 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
         {
             var windowId = input.WindowId;
             var ticket = new WorkTicket(
-                Id: "surface.compose:" + windowId,
+                Id: "surface.compose:frame:" + windowId,
                 Purpose: "surface.frame.compose",
                 Lane: ThreadLane.Compose,
                 Affinity: WorkAffinity.Background,
                 Cost: WorkCost.High,
-                CoalesceKey: windowId,
+                // 阶段限定键：上屏合成有自己的命名空间，禁与帧合成共用裸 windowId
+                // （否则车道 latest 把上游新票判成 R-DUPLICATE，2026-12-03 复发根因 R1）。
+                CoalesceKey: SurfaceWorkKey.Frame(windowId),
                 Generation: Interlocked.Increment(ref _composeGeneration),
                 FreshnessDeadline: TimeSpan.FromMilliseconds(ComposeExecutionMs),
                 ExecutionDeadline: TimeSpan.FromMilliseconds(ComposeExecutionMs),

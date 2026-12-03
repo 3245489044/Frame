@@ -168,7 +168,13 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         var entry = GetEntry(connectionString);
         // F4.3：timeoutMs 真正生效（不再「声明但忽略」）；≤0 回退默认事务门等待。
         WaitTxIdle(entry, timeoutMs > 0 ? TimeSpan.FromMilliseconds(timeoutMs) : null);
-        entry.Actor.Execute(c => action(c), cancellationToken, "autocommit-write");
+        // 观察者接缝：autocommit 写与 Entry.Execute 同形通知（否则写链存在第四入口，切面漏捕获）。
+        entry.Actor.Execute(c =>
+        {
+            entry.NotifyOpened(c);
+            action(c);
+            entry.NotifyAfterStatement(c);
+        }, cancellationToken, "autocommit-write");
     }
 
     public T RunWrite<T>(string connectionString, Func<SQLiteConnection, T> action,
@@ -177,7 +183,13 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         ArgumentNullException.ThrowIfNull(action);
         var entry = GetEntry(connectionString);
         WaitTxIdle(entry, timeoutMs > 0 ? TimeSpan.FromMilliseconds(timeoutMs) : null);
-        return entry.Actor.Execute(c => action(c), cancellationToken, "autocommit-write");
+        return entry.Actor.Execute(c =>
+        {
+            entry.NotifyOpened(c);
+            var result = action(c);
+            entry.NotifyAfterStatement(c);
+            return result;
+        }, cancellationToken, "autocommit-write");
     }
 
     /// <summary>
@@ -303,7 +315,7 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
             }
         }
 
-        private void NotifyOpened(SQLiteConnection connection)
+        internal void NotifyOpened(SQLiteConnection connection)
         {
             _lastConnection = connection;
             bool open;
@@ -320,7 +332,7 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
             }
         }
 
-        private void NotifyAfterStatement(SQLiteConnection connection)
+        internal void NotifyAfterStatement(SQLiteConnection connection)
         {
             if (Observers.Count == 0) return;
             foreach (var observer in Observers)

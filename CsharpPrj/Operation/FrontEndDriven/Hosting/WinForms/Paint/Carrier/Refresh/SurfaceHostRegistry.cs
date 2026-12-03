@@ -9,6 +9,7 @@ using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Hosting.Surface;
 using FrontEndDriven.WinForms.Framework;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using Share.Conversation.Rendering.Surface;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;

@@ -26,6 +26,9 @@ public interface IStorageKernelProvider
     /// <summary>当前持久化后端是否为 Sqlite。</summary>
     bool IsSqlite { get; }
 
+    /// <summary>库级单写 host（组合根注入实例；实例目录/会话/骨干共用同一写权，禁各自取静态槽）。</summary>
+    ISqliteWriteHost WriteHost { get; }
+
     /// <summary>每次返回一个新的 channel executor（同库同写权；只为会话亲和，不新建连接配置）。</summary>
     IDbCommandExecutor CreateChannelExecutor();
 
@@ -71,6 +74,9 @@ public sealed class StorageKernelHost : IStorageKernelProvider
 
     /// <inheritdoc />
     public bool IsSqlite { get; }
+
+    /// <inheritdoc />
+    public ISqliteWriteHost WriteHost => _writeHost;
 
     /// <inheritdoc />
     public IDbCommandExecutor CreateChannelExecutor()

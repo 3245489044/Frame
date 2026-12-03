@@ -12,6 +12,7 @@ using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Hosting.Backdrop;
 using SurfacePaint.Contracts;
 using UiBackend;
+using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 

@@ -13,6 +13,7 @@ namespace Share.Composition.AssemblyFramework
     public sealed class KeyedDispatchRegistry<TContext>
     {
         private readonly Dictionary<string, Func<TContext, Task<string>>> _handlers;
+        private readonly Dictionary<string, Func<TContext, Task<(string Text, object? Facts)>>> _resultHandlers;
         private readonly List<string> _order = new();
         private readonly string _allowedSeparator;
 
@@ -21,6 +22,8 @@ namespace Share.Composition.AssemblyFramework
         public KeyedDispatchRegistry(IEqualityComparer<string>? comparer = null, string allowedSeparator = " | ")
         {
             _handlers = new Dictionary<string, Func<TContext, Task<string>>>(
+                comparer ?? StringComparer.OrdinalIgnoreCase);
+            _resultHandlers = new Dictionary<string, Func<TContext, Task<(string Text, object? Facts)>>>(
                 comparer ?? StringComparer.OrdinalIgnoreCase);
             _allowedSeparator = allowedSeparator;
         }
@@ -32,9 +35,22 @@ namespace Share.Composition.AssemblyFramework
             _order.Add(key);
         }
 
+        /// <summary>注册「文本 + 结构化事实」双面 handler（与 <see cref="Register"/> 同一键空间/注册序，禁并列第二张表）。</summary>
+        public void RegisterResult(string key, Func<TContext, Task<(string Text, object? Facts)>> handler)
+        {
+            ArgumentNullException.ThrowIfNull(handler);
+            _resultHandlers[key] = handler;
+            _handlers[key] = async context => (await handler(context).ConfigureAwait(false)).Text;
+            _order.Add(key);
+        }
+
         /// <summary>解析键（调用方已归一）；命中 → handler。</summary>
         public bool TryResolve(string key, out Func<TContext, Task<string>> handler)
             => _handlers.TryGetValue(key, out handler!);
+
+        /// <summary>解析双面 handler；未注册事实面 ⇒ false（调用方回退纯文本）。</summary>
+        public bool TryResolveResult(string key, out Func<TContext, Task<(string Text, object? Facts)>> handler)
+            => _resultHandlers.TryGetValue(key, out handler!);
 
         /// <summary>已注册键清单（装配对账 / 测试用；注册序）。</summary>
         public IReadOnlyList<string> Keys => _order;

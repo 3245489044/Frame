@@ -2105,7 +2105,7 @@ internal sealed class SurfaceRefreshHost
         public bool Post(Action action, string reason) => UiPost.Post(_host._form, action, reason).Accepted;
 
         public bool ComposedModel
-            => Volatile.Read(ref _host._presentRuntime.Model) == (int)SurfacePresentModel.Composed;
+            => _host._presentRuntime.Model == (int)SurfacePresentModel.Composed;
 
         public ChangeProjection Projection => _host._cards.Projection;
 

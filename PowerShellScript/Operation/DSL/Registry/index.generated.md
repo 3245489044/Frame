@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（201 件）
+## Agent（204 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -65,6 +65,7 @@
 | `FoldModeControl` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-FoldModeControl.ps1` |
 | `FoldSingleSource` | full | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-FoldSingleSource.ps1` |
 | `FoldState` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-FoldState.ps1` |
+| `FoundationLayering` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Foundation\Check-FoundationLayering.ps1` |
 | `FoundationSingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Foundation\Check-FoundationSingleSource.ps1` |
 | `FrameFieldContract` | full | 0 | Declaration | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-FrameFieldContract.ps1` |
 | `FrameIdentity` | fast | 0 | Declaration | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-FrameIdentity.ps1` |
@@ -93,6 +94,7 @@
 | `JsonSingleSource` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-JsonSingleSource.ps1` |
 | `KeyspaceMirror` | fast | 0 | Contract | Drift | `Frame\PowerShellScript\Operation\DSL\Agent\Contract\Check-KeyspaceMirror.ps1` |
 | `LaneCatalog` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-LaneCatalog.ps1` |
+| `LevelRegistry` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-LevelRegistry.ps1` |
 | `LlmControlContract` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Control\Check-LlmControlContract.ps1` |
 | `LlmControlSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Control\Check-LlmControlSingle.ps1` |
 | `LlmRoutingSurface` | full | 0 | Runtime | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-LlmRoutingSurface.ps1` |
@@ -106,6 +108,7 @@
 | `NodeChain` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-NodeChain.ps1` |
 | `NodePromptBinding` | full | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-NodePromptBinding.ps1` |
 | `NoNoneToken` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-NoNoneToken.ps1` |
+| `ObservabilityFrameIdentity` | fast | 0 | Observability | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-ObservabilityFrameIdentity.ps1` |
 | `ObservabilityPayloadSanity` | full | 0 | Observability | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-ObservabilityPayloadSanity.ps1` |
 | `OperationLayering` | fast | 0 | Boundary | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Boundary\Check-OperationLayering.ps1` |
 | `OperationRowCarriesActor` | fast | 0 | Observability | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-OperationRowCarriesActor.ps1` |
@@ -271,7 +274,7 @@
 | `FrontEndDrivenRenderingBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-FrontEndDrivenRenderingBoundary.ps1` |
 | `LayoutTextFit` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-LayoutTextFit.ps1` |
 
-## Data（29 件）
+## Data（31 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
@@ -280,6 +283,7 @@
 | `ConversationReadSingleSource` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-ConversationReadSingleSource.ps1` |
 | `DataCenterGenericity` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataCenterGenericity.ps1` |
 | `DataContracts` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataContracts.ps1` |
+| `DataSliceLayering` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataSliceLayering.ps1` |
 | `DataStoreDomainBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataStoreDomainBoundary.ps1` |
 | `DualCarrierExclusion` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DualCarrierExclusion.ps1` |
 | `EdgeAsVertex` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\Data\EdgeAsVertex.gate.psd1` |
@@ -300,6 +304,7 @@
 | `SelectionContract` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-SelectionContract.ps1` |
 | `SessionDuplication` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-SessionDuplication.ps1` |
 | `SingleWriter` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-SingleWriter.ps1` |
+| `SliceIntegrity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-SliceIntegrity.ps1` |
 | `SqliteTablePolicySingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-SqliteTablePolicySingleSource.ps1` |
 | `StorageWriteEntries` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-StorageWriteEntries.ps1` |
 | `TableConvergenceSingleEntry` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-TableConvergenceSingleEntry.ps1` |
@@ -576,13 +581,16 @@
 | `TestSourceReachable` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSourceReachable.ps1` |
 | `TestSpecsSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\TestLayout\Check-TestSpecsSource.ps1` |
 
-## Ui（38 件）
+## Ui（41 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本 |
 |---|---|---|---|---|---|
+| `BootRouteAuthority` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Ui\Hosting\Check-BootRouteAuthority.ps1` |
+| `CommandOutcomeSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-CommandOutcomeSingle.ps1` |
 | `CrossCarrierEvidence` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\CrossCarrierEvidence.gate.psd1` |
 | `CrossCarrierParity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\CrossCarrierParity.gate.psd1` |
 | `FrameCarrierLeak` | fast | 0 | Boundary | Boundary | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-FrameCarrierLeak.ps1` |
+| `FrameDisposition` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-FrameDisposition.ps1` |
 | `FramePlanCompleteness` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-FramePlanCompleteness.ps1` |
 | `PixelWriterSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Ui\Surface\Check-PixelWriterSingle.ps1` |
 | `SurfaceCacheLedger` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Spec\Ui\SurfaceCacheLedger.gate.psd1` |

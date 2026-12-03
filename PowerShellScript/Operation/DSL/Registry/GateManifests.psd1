@@ -3508,6 +3508,17 @@
         Note   = '数据分类完备 T1–T7（02 §10）：kind 覆盖/level 映射/10 维完备/引用棘轮/bundle 覆盖/引用边声明/facet 形态；负对照必红'
     }
 
+    LevelRegistry = @{
+        Domain = 'Agent'
+        Family = 'Declaration'
+        Form   = 'Closure'
+        Args   = @{ Check = $true; ShowDetail = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '层注册表守卫 L1–L6（身份单 C0-3）：层集三处相等 / facet 完备 / 层图合法 / 层字面量棘轮 / kind 可映射 / 扫描面正对照；负对照必红'
+    }
+
+
     UnknownFailsClosed = @{
         Domain = 'Agent'
         Family = 'Declaration'

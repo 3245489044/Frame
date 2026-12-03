@@ -1,32 +1,17 @@
 #nullable enable
 
+using Common.Diagnostics;
+
 namespace Common.PlaceholderFramework.Core;
 
-/// <summary>级别序与结果级级别解析（唯一实现）。</summary>
+/// <summary>级别序与结果级级别解析（唯一实现；级别序本体在 <see cref="LogLevels"/>）。</summary>
 public static class LogLevelPolicy
 {
-    private static readonly Dictionary<string, int> Ranks = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["TRACE"] = 0,
-        ["DEBUG"] = 1,
-        ["INFO"] = 2,
-        ["WARN"] = 3,
-        ["WARNING"] = 3,
-        ["ERROR"] = 4,
-        ["FATAL"] = 5,
-    };
-
     /// <summary>级别名归一（未知级别按 Info，与 <c>LogFilterLoader</c> 同口径）。</summary>
-    public static string Normalize(string? level)
-    {
-        if (string.IsNullOrWhiteSpace(level)) return "INFO";
-        var normalized = level.Trim().ToUpperInvariant();
-        return normalized == "WARNING" ? "WARN" : normalized;
-    }
+    public static string Normalize(string? level) => LogLevels.Normalize(level);
 
-    /// <summary>级别序；未知按 Info。</summary>
-    public static int Rank(string? level)
-        => Ranks.TryGetValue(Normalize(level), out var rank) ? rank : 2;
+    /// <summary>级别序；未知按 Info（单源 = <see cref="LogLevels.Rank"/>）。</summary>
+    public static int Rank(string? level) => LogLevels.Rank(level);
 
     /// <summary>
     /// 解析一条消息的实际级别：按声明顺序首条命中；未命中回退词表 <see cref="LogMessageDef.Level"/>；
@@ -44,7 +29,9 @@ public static class LogLevelPolicy
             if (string.IsNullOrWhiteSpace(rule.Field)) continue;
             if (!raw.TryGetValue(rule.Field, out var value)) continue;
             if (!Matches(rule, value)) continue;
-            return ApplyRole(definition.Role, Normalize(rule.Level));
+            // 规则命中即「显式裁决」：只有 fact.terminal 保留不可降级的地板，
+            // fact.summary 允许按声明规则降到 Debug（空拍/无变化），否则 O4 变化驱动对周期结论行永远不生效。
+            return ApplyRoleForRule(definition.Role, Normalize(rule.Level));
         }
 
         return ApplyRole(definition.Role, fallback);
@@ -67,6 +54,15 @@ public static class LogLevelPolicy
             _ => level,
         };
     }
+
+    /// <summary>
+    /// 声明规则命中时的角色收口：只有 <c>fact.terminal</c> 保留「不低于 Info」的地板
+    /// （结论行必须每次可见）；其余角色按规则给出的级别原样生效。
+    /// <para>为什么不沿用 <see cref="ApplyRole"/>：那会把 <c>fact.summary</c> 的 Debug 规则抬回 Info，
+    /// 于是「稳态/空拍降 Debug」在声明层写得出来、运行期永不生效（判据与行为矛盾）。</para>
+    /// </summary>
+    private static string ApplyRoleForRule(string? role, string level)
+        => role == "fact.terminal" && Rank(level) < 2 ? "INFO" : level;
 
     /// <summary>
     /// 登记契约校验（**运行期唯一判据**，与静态门禁 Check-LogMessages 检查 12 同口径）：

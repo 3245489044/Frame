@@ -4455,11 +4455,31 @@
 
     LogBudget = @{
         Domain = 'Meta'
-        Args   = @{ Check = $true }
+        Args   = @{ Check = $true; Latest = $true }
         Tier   = 'fast'
         Family = 'Observability'
         Form   = 'Ratchet'
-        Note   = '日志体积棘轮（L0+L5）：总字节/单键字节 ≤ 基线 / 失败全文副本 ≤1 / 同 key+identity+version 的 Info ≤1 / 新增键须声明预算；输入=已捕获日志（-LogPath），找不到日志 ⇒ exit 2 不可判定'
+        Note   = '日志体积棘轮（L0+L5）：总字节/单键字节 ≤ 基线 / 失败全文副本 ≤1 / 同 key+identity+version 的 Info ≤1 / 新增键须声明预算；输入=已捕获日志（-Latest ⇒ Data\Logs\runs\<runId>\console.log；未关闭/缺失 ⇒ exit 2 不可判定）'
+    }
+
+    LogChannelSingle = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Family = 'Observability'
+        Form   = 'SingleSource'
+        Expect = 0
+        Note   = '日志出口唯一化（G3）：白名单外 Console.Write ≤ 基线（棘轮）/ 独立设备日志开关=0 / 自有日志文件路径=0 / LogRunCapture 实现=1 ∧ ConsoleCapture=0 / 正对照 LogRepository.Write≥1'
+    }
+
+    LogEmitNoKeyBranch = @{
+        Domain = 'Meta'
+        Args   = @{ Check = $true }
+        Tier   = 'fast'
+        Family = 'Observability'
+        Form   = 'SingleSource'
+        Expect = 0
+        Note   = 'P1：发射链（PlaceholderFramework + BasicMethod.Logging）不得按 msgId 写降噪分支（msgId== / switch(msgId)）=0；正对照 msgId≥1'
     }
 }
 

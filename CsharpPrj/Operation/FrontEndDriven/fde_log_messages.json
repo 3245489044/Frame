@@ -1483,6 +1483,16 @@
       "role": "fact.summary",
       "factKey": [
         "window"
+      ],
+      "levelRules": [
+        {
+          "field": "fingerprintSame",
+          "op": "eq",
+          "values": [
+            "true"
+          ],
+          "level": "Debug"
+        }
       ]
     },
     "surface.frame.timing.stage": {
@@ -1492,6 +1502,16 @@
       "role": "fact.summary",
       "factKey": [
         "window"
+      ],
+      "levelRules": [
+        {
+          "field": "composeCount",
+          "op": "eq",
+          "values": [
+            "0"
+          ],
+          "level": "Debug"
+        }
       ]
     },
     "surface.frame.host_facts": {
@@ -1519,7 +1539,17 @@
       "template": "[表面] 逐卡缺面 — window={window}, generation={generation}, card={card}, slot={slot}, stage={stage}, reason={reason}, slotDisabled={slotDisabled}, backend={backend}, material={material}, role={role}, frameLayered={frameLayered}",
       "category": "FrontEndDriven.Skin",
       "level": "Warning",
-      "role": "fact.detail"
+      "role": "fact.detail",
+      "aggregate": {
+        "windowMs": 1000,
+        "samples": 3,
+        "distinct": [
+          "card",
+          "stage",
+          "reason"
+        ],
+        "artifact": true
+      }
     },
     "threading.work.trace": {
       "template": "[线程] 工作项追踪 — workId={workId}, lane={lane}, purpose={purpose}, affinity={affinity}, cost={cost}, generation={generation}, queueMs={queueMs}, runMs={runMs}, outcome={outcome}, reason={reason}, threadId={threadId}, uiThreadId={uiThreadId}, correlation={correlation}, error={error}",
@@ -2064,9 +2094,19 @@
       "template": "[UI] 帧事实（单事务终裁；明细见 Debug 键）— scope={scope}, controls={controls}, projected={projected}, changed={changed}, degraded={degraded}, layoutMs={layoutMs}, planMs={planMs}, appliedMs={appliedMs}, layoutScope={layoutScope}, layoutPasses={layoutPasses}, layoutRemaining={layoutRemaining}, layoutConverged={layoutConverged}, projectionPasses={projectionPasses}, targets={targets}, totalChanged={totalChanged}, projectionStable={projectionStable}, leafCalibrations={leafCalibrations}, degradedByReason={degradedByReason}, degradedSamples={degradedSamples}, themeChanged={themeChanged}, themeBytes={themeBytes}, themeViewers={themeViewers}, themeGlass={themeGlass}, anchorInside={anchorInside}, anchorLanded={anchorLanded}, anchorFallback={anchorFallback}, anchorCoords={anchorCoords}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
-      "role": "fact.terminal",
+      "role": "fact.summary",
       "factKey": [
         "scope"
+      ],
+      "levelRules": [
+        {
+          "field": "changed",
+          "op": "eq",
+          "values": [
+            "0"
+          ],
+          "level": "Debug"
+        }
       ]
     },
     "LayoutProjection_decision_trace": {

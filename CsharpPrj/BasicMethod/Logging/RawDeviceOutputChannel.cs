@@ -71,10 +71,22 @@ namespace Common.Diagnostics
             }
         }
 
+        /// <summary>正文里的分阶段标记（结构事实；<c>stage=</c> 是设备面唯一的分组维度）。</summary>
+        public const string StageMarker = "stage=";
+
         /// <summary>是否为"原始设备输出"行（可辨识即可，不做内容解析）。</summary>
         public static bool IsDeviceOutput(string line, out string level)
+            => Parse(line, out level, out _);
+
+        /// <summary>
+        /// 设备行解析的**唯一实现**：前缀判定 + 级别标记 + 阶段。
+        /// <para>为什么单源：过去前缀判定与 <c>stage=</c> 解析分散在通道与 D3D11 诊断两侧，
+        /// 同一行被解析两次；口径一改就会出现「级别按 A 判、分组按 B 判」（2026-12-03 分析 D1）。</para>
+        /// </summary>
+        public static bool Parse(string line, out string level, out string stage)
         {
             level = "INFO";
+            stage = "other";
             if (string.IsNullOrEmpty(line)) return false;
 
             var start = 0;
@@ -112,7 +124,76 @@ namespace Common.Diagnostics
                     }
                 }
             }
+
+            stage = StageOf(line);
             return true;
+        }
+
+        /// <summary>
+        /// 一批裸设备行的聚合发射（G1 的通道侧落地）：按 <c>stage=</c> 结构分组，同批同 stage 只发 1 行
+        /// （首样本 + count/samples）。分组依据是结构事实（token），不读执行者叙述，也不按 msgId 写特例。
+        /// </summary>
+        public static void EmitBatch(IReadOnlyList<string> lines, string moduleName = "Engine.Device")
+        {
+            if (lines is null || lines.Count == 0) return;
+
+            var order = new List<string>();
+            var groups = new Dictionary<string, Group>(StringComparer.Ordinal);
+            foreach (var line in lines)
+            {
+                if (string.IsNullOrEmpty(line)) continue;
+                // 单次解析：级别与阶段出自同一份判定（D1）。
+                if (!Parse(line, out var level, out var stage)) continue;
+                if (!groups.TryGetValue(stage, out var group))
+                {
+                    group = new Group();
+                    groups[stage] = group;
+                    order.Add(stage);
+                }
+
+                group.Count++;
+                if (group.Samples.Count < 3) group.Samples.Add(line);
+
+                // 组级别初值 = null：首条即其级别，之后按最大值合并。
+                // 过去以 "INFO" 作初值，纯 DEBUG 组（rank=1）永不满足 `>2` ⇒ 整组被抬成 INFO（分析 E1）。
+                if (group.Level is null || LogLevels.Rank(level) > LogLevels.Rank(group.Level)) group.Level = level;
+            }
+
+            foreach (var stage in order)
+            {
+                var group = groups[stage];
+                var text = group.Samples[0];
+                if (group.Count > 1)
+                {
+                    text += $" | device.batch count={group.Count} samples={group.Samples.Count} stage={stage}";
+                }
+
+                try
+                {
+                    LogRepository.Write(group.Level ?? "INFO", Category, moduleName, "[原始设备输出] " + text, MsgId);
+                }
+                catch
+                {
+                    // 观测失败不得影响调用方。
+                }
+            }
+        }
+
+        private sealed class Group
+        {
+            public int Count;
+            public string? Level;
+            public readonly List<string> Samples = new(3);
+        }
+
+        private static string StageOf(string line)
+        {
+            var index = line.IndexOf(StageMarker, StringComparison.Ordinal);
+            if (index < 0) return "other";
+            var start = index + StageMarker.Length;
+            var end = start;
+            while (end < line.Length && !char.IsWhiteSpace(line[end])) end++;
+            return end > start ? line.Substring(start, end - start) : "other";
         }
 
         /// <summary>把一条裸设备行转投进统一通道（时间/级别/模块/msgId/去重/折叠/档案全部由通道补齐）。</summary>

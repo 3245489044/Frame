@@ -221,6 +221,12 @@ public static class LogEmissionGate
         lock (Gate) ScopeKeys.Remove(scope);
     }
 
+    /// <summary>
+    /// 记一次外部抑制（唯一抑制账本的唯一入口）：显示层折叠/内容去重等旁路抑制也并入同一账，
+    /// 避免「抑制条数」出现第二本账（<c>Strategy.SingleImplementation</c>）。
+    /// </summary>
+    public static void NoteSuppressed() => Interlocked.Increment(ref _suppressedTotal);
+
     /// <summary>取走并清零该 key 的抑制计数（用于「首见一条 + 折叠 N 条」汇总行）。</summary>
     public static long ConsumeSuppressed(string key)
     {

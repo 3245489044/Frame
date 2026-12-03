@@ -1,5 +1,6 @@
 
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text.Json;
@@ -149,10 +150,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 // 模板缺失是整条业务消息零输出（比字段未绑定更严重）：**首次即写可见 WARN**，
                 // 不再只在退出时汇总一行（否则「事件发生了但永远看不到」）。每键一次，后续只计数。
                 LogRepository.Write("WARN", "System", moduleName,
-                    $"[{LogContractViolations.Marker}] code=template-missing msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                    ViolationHead("template-missing", msgId, keyPrefix)
                     + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
-                    + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {occurrences} 次）."
-                    + GetCallerInfo(),
+                    + ViolationTail(occurrences, callerInfo: GetCallerInfo()),
                     msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}|{msgId}");
 
                 return false;
@@ -247,12 +247,12 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             // 改模板后旧存档里同 msgId 的行不再匹配新模板，判据会静默退化为 UNDETERMINED（或被读成"没发生"）。
             // 需要新增可观测字段时，请**新开一个 msgId**（如 *.summary），不要改已发布的 template。
             var payload = LogPayloadBinder.Bind(parameters);
-            var level = LogLevelPolicy.Resolve(msgDef, payload.Raw);
-            if (!IsEmissionAllowed(level, msgDef.Category)) return true;
 
-            // 事实级去重（声明驱动）：未声明 dedup 的存量键在此零变化；
-            // 声明了就按 (keyPrefix|msgId|subject) 交给唯一闸，抑制数进 LogFactPolicy 台账（不丢发生量）。
-            if (!LogFactPolicy.ShouldEmit(msgDef, keyPrefix, msgId, payload.Raw, out _)) return true;
+            // 变化驱动（O4）：**只有声明规则真的读 __changed 才注入**。
+            // 过去对每条声明了 levelRules 的消息都注入并推进指纹——规则不读该字段时属白付，
+            // 且让「同一事实」的指纹被无关消息推走（分析 R4）。
+            var level = LogLevelPolicy.Resolve(msgDef, WithChanged(msgDef, keyPrefix, msgId, payload.Raw));
+            if (!IsEmissionAllowed(level, msgDef.Category)) return true;
 
             // 模板是运行期数据、与二进制无 schema 绑定：缺键占位符绝不允许原样落盘（见 LogTemplateBinder），
             // 缺值一律归一为 LogAbsent.Token（0 是测量值，不归一）。optional 字段缺值不构成违例。
@@ -277,11 +277,78 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             }
 
             var message = ArtifactAwareCap(msgDef, msgId, binding.Message);
+
+            Route(msgDef, moduleName, keyPrefix, msgId, payload.Raw, level, message);
+            return true;
+        }
+
+        /// <summary>
+        /// 发射路由（**三条发射路径的唯一实现**）：事实去重/聚合 → 台账 → 仓库。
+        /// <para>为什么必须单源：<see cref="Log(string,string,string,object)"/>（模板+载荷）、
+        /// <see cref="Log(string,string,string,string)"/>（预渲染文本）与
+        /// <see cref="LogPlaceholderHandlerBase.Handle"/>（占位符解析）若各走一套，
+        /// 「声明了 dedup/aggregate 的消息」只在其中一条路径生效（分析 P1）。</para>
+        /// <para>聚合明细/样本/artifact 由 <see cref="LogAggregatePolicy"/> 承担；本方法不重复实现窗口。</para>
+        /// </summary>
+        private static void Route(
+            LogMessageDef def, string moduleName, string keyPrefix, string msgId,
+            IReadOnlyDictionary<string, object?>? raw, string level, string message)
+        {
+            if (!LogFactPolicy.ShouldEmit(def, keyPrefix, msgId, raw, out var suppressed)) return;
+
+            // 抑制量必须可见（NoSilentOutlet）：窗口限频压下的条数并入本行，不再 `out _` 丢弃（分析 P2）。
+            if (suppressed > 0) message += " suppressed=" + suppressed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+            var category = def.Category ?? "System";
+
+            if (def.Aggregate is not null)
+            {
+                LogFactPolicy.NoteAggregated(def, keyPrefix, msgId, raw);
+                LogAggregatePolicy.Accept(
+                    def, keyPrefix, msgId, raw, message,
+                    text =>
+                    {
+                        LogFactPolicy.NoteEmitted(msgId, "(aggregate)");
+                        LogRepository.Write(level, category, moduleName, text, msgId);
+                    });
+                return;
+            }
+
+            // 未声明 dedup 的消息不经 ShouldEmit 记账 ⇒ 在此补齐 Emitted，台账对每条发射都成立（分析 E4）。
+            if (def.Dedup is null)
+            {
+                LogFactPolicy.NoteEmitted(msgId, LogValueText.SubjectOf(def.FactKeyFields, raw));
+            }
+
             // 折叠键与事实键同源：声明了 dedup 的事实按 (msgId|subject) 分桶，不再靠可变正文。
             LogRepository.Write(
-                level, msgDef.Category, moduleName, message, msgId,
-                LogFactPolicy.CollapseKeyOf(msgDef, keyPrefix, msgId, payload.Raw));
-            return true;
+                level, category, moduleName, message, msgId,
+                LogFactPolicy.CollapseKeyOf(def, keyPrefix, msgId, raw));
+        }
+
+        /// <summary>声明是否消费 <c>__changed</c>（唯一判定点为规则字段名）。</summary>
+        private static bool NeedsChanged(LogMessageDef def)
+        {
+            foreach (var rule in def.LevelRules)
+            {
+                if (string.Equals(rule.Field, "__changed", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>按需注入 <c>__changed</c>（未消费 ⇒ 原样返回，零分配、零指纹推进）。</summary>
+        private static IReadOnlyDictionary<string, object?>? WithChanged(
+            LogMessageDef def, string keyPrefix, string msgId, IReadOnlyDictionary<string, object?>? raw)
+        {
+            if (!NeedsChanged(def)) return raw;
+
+            var copy = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            if (raw is not null)
+            {
+                foreach (var pair in raw) copy[pair.Key] = pair.Value;
+            }
+            copy["__changed"] = LogFactPolicy.IsChanged(def, keyPrefix, msgId, raw) ? "true" : "false";
+            return copy;
         }
 
         /// <summary>
@@ -331,16 +398,26 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 detail += "多余字段在绑定期即被丢弃（正文里不存在）；";
 
             LogRepository.Write("WARN", "System", moduleName,
-                $"[{LogContractViolations.Marker}] code={code} msgId='{msgId}', keyPrefix='{keyPrefix}', "
+                ViolationHead(code, msgId, keyPrefix)
                 + $"模板要求但未提供=[{unbound}], 提供但模板未引用=[{unused}]. "
                 + detail
                 + "修法：模板补占位符，或在消息定义的 carried 节点显式声明「恒定随行但故意不渲染」。"
-                + $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{GetCallerInfo()}",
+                + ViolationTail(0, callerInfo: GetCallerInfo()),
                 // 折叠键含 msgId（2026-11-30）：旧键只到 keyPrefix，多个未绑定键会折叠成「同键打印 N 次」，
                 // 谁缺了在正文里不可见；改为每 msgId 一个桶，保证「每键首条」可枚举。
                 // 两本账（Unbound / Unused）各自计数不变，档案逐条保留。
                 msgId: null, collapseKey: $"{LogContractViolations.Marker}|binding|{keyPrefix}|{msgId}");
         }
+
+        /// <summary>契约违规行的统一前缀（单一构造点：模板缺失与绑定错配共用，禁各拼一套）。</summary>
+        private static string ViolationHead(string code, string msgId, string keyPrefix)
+            => $"[{LogContractViolations.Marker}] code={code} msgId='{msgId}', keyPrefix='{keyPrefix}', ";
+
+        /// <summary>契约违规行的统一尾串（累计口径单源；本键计数可选）。</summary>
+        private static string ViolationTail(long perKeyOccurrences, string callerInfo)
+            => perKeyOccurrences > 0
+                ? $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {perKeyOccurrences} 次）.{callerInfo}"
+                : $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{callerInfo}";
 
         public static bool Log(string msgId, string moduleName, string keyPrefix, string message)
         {
@@ -354,9 +431,11 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
             if (RejectIllegalDefinition(msgDef, msgId, moduleName, keyPrefix)) return true;
 
-            if (!IsEmissionAllowed(LogLevelPolicy.Resolve(msgDef, null), msgDef.Category)) return true;
+            var level = LogLevelPolicy.Resolve(msgDef, null);
+            if (!IsEmissionAllowed(level, msgDef.Category)) return true;
 
-            LogRepository.Write(LogLevelPolicy.Resolve(msgDef, null), msgDef.Category, moduleName, CapPayload(msgId, message), msgId);
+            // 预渲染文本同样走事实路由（dedup/aggregate/台账），不再只有 params 重载受声明约束。
+            Route(msgDef, moduleName, keyPrefix, msgId, null, level, CapPayload(msgId, message));
             return true;
         }
 
@@ -527,7 +606,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             var payload = parameters is null
                 ? LogPayload.Empty
                 : LogPayloadBinder.FromTextDictionary(parameters);
-            var level = LogLevelPolicy.Resolve(msgDef, payload.Raw);
+            var level = LogLevelPolicy.Resolve(msgDef, WithChanged(msgDef, KeyPrefix, msgId, payload.Raw));
             if (!IsEmissionAllowed(level, msgDef.Category)) return;
 
             var binding = LogTemplateBinder.Bind(
@@ -542,7 +621,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             }
 
             var message = ArtifactAwareCap(msgDef, msgId, binding.Message);
-            LogRepository.Write(level, msgDef.Category, ModuleName, message, msgId);
+            Route(msgDef, ModuleName, KeyPrefix, msgId, payload.Raw, level, message);
         }
     }
 

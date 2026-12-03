@@ -41,6 +41,13 @@
         # B4：同 key + identity + version 的 Info 行上限（version=absent 的重复视为缺陷）
         DuplicateInfoLimit = @{ Value = 1; Origin = 'Verdict'; DueWhen = 'L2 重复发射门闩落地后维持 1' }
 
+        # B5 档位：enforce=新增键未声明预算即判红；report=迁移期只列清单（必须带 DueWhen）
+        B5Mode = @{ Value = 'report'; Origin = 'Verdict'; DueWhen = 'N0 首次捕获后按 Measure-LogVolume 重冻 KeyBytes，然后翻 enforce' }
+
+        # B6 档位：enforce=高基数键未声明基数即判红；report=迁移期只列清单（必须带 DueWhen）
+        B6Mode = @{ Value = 'report'; Origin = 'Verdict'; DueWhen = '消费方按 F5 声明 dedup/aggregate 后翻 enforce' }
+        B6MaxLinesPerKey = @{ Value = 8; Origin = 'Verdict'; DueWhen = '同场景复跑后按实测收紧' }
+
         # B2/B5：单键预算表（日志中出现的键必须在此声明；Value = UTF-8 字节上限）
         KeyBytes = @{
             '(unparsed)' = @{ Value = 2187; Lines = 39; InfoLines = 0; Origin = 'Derived'; DueWhen = '' }

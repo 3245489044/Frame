@@ -1,8 +1,7 @@
 #nullable enable
 
 using System.Collections.Concurrent;
-using System.Globalization;
-using System.Text;
+using System.Collections.Generic;
 using Common.Diagnostics;
 
 namespace Common.PlaceholderFramework.Core;
@@ -36,11 +35,21 @@ public static class LogFactPolicy
 
     private static readonly object LedgerGate = new();
     private static readonly Dictionary<string, LedgerEntry> Ledger = new(StringComparer.Ordinal);
-    private static long _suppressedTotal;
     private static long _emittedTotal;
+    private static long _factSuppressed;
 
-    /// <summary>累计被事实声明压下的条数（供健康快照读取；不丢发生量）。</summary>
-    public static long SuppressedTotal => Interlocked.Read(ref _suppressedTotal);
+    /// <summary>
+    /// 累计抑制总数（**唯一抑制账本** = <see cref="LogEmissionGate.SuppressedTotal"/>）：
+    /// 口径含「声明压下 + 窗口限频 + 作用域一次性 + 显示层折叠 + 内容去重」。
+    /// </summary>
+    public static long TotalSuppressed => LogEmissionGate.SuppressedTotal;
+
+    /// <summary>
+    /// 仅由**事实声明**（<c>dedup</c>）压下的条数。
+    /// <para>与 <see cref="TotalSuppressed"/> 分账：过去同名 <c>SuppressedTotal</c> 实指总抑制，
+    /// 调用方按「被事实声明压下」解释 ⇒ 名实不符（2026-12-03 分析 E5）。两账独立、总账 = 分账 + 旁路。</para>
+    /// </summary>
+    public static long FactSuppressedTotal => Interlocked.Read(ref _factSuppressed);
 
     /// <summary>累计按事实声明放行的条数。</summary>
     public static long EmittedTotal => Interlocked.Read(ref _emittedTotal);
@@ -64,14 +73,13 @@ public static class LogFactPolicy
         suppressed = 0;
         if (def.Dedup is not { Fields.Count: > 0 } dedup) return true;
 
-        var subject = SubjectOf(dedup.Fields, raw);
-        var scope = keyPrefix + "|" + msgId;
-        var key = scope + "|" + subject;
+        var subject = LogValueText.SubjectOf(dedup.Fields, raw);
+        var key = LogFactKey.Of(keyPrefix, msgId, subject);
 
         bool emit;
         if (dedup.WindowMs <= 0)
         {
-            emit = LogEmissionGate.ShouldEmitOnce(scope, subject);
+            emit = LogEmissionGate.ShouldEmitOnce(keyPrefix + LogFactKey.Separator + msgId, subject);
         }
         else
         {
@@ -83,13 +91,34 @@ public static class LogFactPolicy
         Record(msgId, subject, emit, emit ? 0 : 1);
         if (!emit)
         {
-            Interlocked.Increment(ref _suppressedTotal);
+            // 抑制计数由发射闸单源记账（LogEmissionGate.SuppressedTotal）；
+            // 本类只另记「声明压下」分账（FactSuppressedTotal），不写第二本总账。
+            Interlocked.Increment(ref _factSuppressed);
             return IsShadow;
         }
 
         Interlocked.Increment(ref _emittedTotal);
         return true;
     }
+
+    /// <summary>
+    /// 记一次「已发射」（供不经 <see cref="ShouldEmit"/> 的发射点共用：聚合行、未被声明压制的消息）。
+    /// <para>为什么必须公开：聚合分支在 <see cref="ShouldEmit"/> 之后（未声明 dedup ⇒ 直接放行、不留账），
+    /// 若不在聚合侧补记，聚合键在台账里永远没有 <c>Emitted</c>（2026-12-03 分析 E4）。</para>
+    /// </summary>
+    public static void NoteEmitted(string msgId, string subject)
+    {
+        Record(msgId, subject, emitted: true, suppressed: 0);
+        Interlocked.Increment(ref _emittedTotal);
+    }
+
+    /// <summary>
+    /// 记一次「实例发生但未单独发射」（聚合路径）：明细并入窗口，最终由聚合行代表。
+    /// <para>只留发生痕迹（台账条目 + LastUtc），不增加 Emitted —— 发射数仍与「日志里出现几行」对账。</para>
+    /// </summary>
+    public static void NoteAggregated(
+        LogMessageDef def, string keyPrefix, string msgId, IReadOnlyDictionary<string, object?>? raw)
+        => Record(msgId, LogValueText.SubjectOf(def.FactKeyFields, raw), emitted: false, suppressed: 0);
 
     /// <summary>
     /// 事实键（供折叠器按事实分桶）：未声明 <c>dedup</c> ⇒ null（保持既有「msgId + 正文」口径）。
@@ -99,7 +128,7 @@ public static class LogFactPolicy
         LogMessageDef def, string keyPrefix, string msgId, IReadOnlyDictionary<string, object?>? raw)
     {
         if (def.Dedup is not { Fields.Count: > 0 } dedup) return null;
-        return keyPrefix + "|" + msgId + "|" + SubjectOf(dedup.Fields, raw);
+        return LogFactKey.Of(keyPrefix, msgId, LogValueText.SubjectOf(dedup.Fields, raw));
     }
 
     /// <summary>事实键（factId 派生用；无 <c>factKey</c> 声明 ⇒ null）。</summary>
@@ -107,7 +136,44 @@ public static class LogFactPolicy
         LogMessageDef def, string keyPrefix, string msgId, IReadOnlyDictionary<string, object?>? raw)
     {
         if (def.FactKeyFields.Count == 0) return null;
-        return keyPrefix + "|" + msgId + "|" + SubjectOf(def.FactKeyFields, raw);
+        return LogFactKey.Of(keyPrefix, msgId, LogValueText.SubjectOf(def.FactKeyFields, raw));
+    }
+
+    private static readonly object ChangedGate = new();
+    private static readonly Dictionary<string, string> ChangedFingerprints = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 变化驱动（O4）：同 <c>factKey</c> 的取值指纹是否变化。
+    /// <para>未声明 <c>factKey</c> ⇒ 恒 true（无可判身份，不伪造"未变化"）；首次见到某身份 ⇒ true。</para>
+    /// <para>只读 <c>factKey</c> 字段（结构事实），不读正文；消费方 = <c>levelRules[{field:"__changed"}]</c>。</para>
+    /// </summary>
+    /// <summary>
+    /// 变化驱动（O4）：同 <c>factKey</c> **身份**的取值指纹是否变化。
+    /// <para>未声明 <c>factKey</c> ⇒ 恒 true（无可判身份，不伪造"未变化"）；首次见到某身份 ⇒ true。</para>
+    /// <para>键必须含 subject：同一 msgId 的不同 card/slot 各自一格指纹；只按 <c>prefix|msgId</c> 打格会让
+    /// 多个主体交替覆盖 → 每拍都判"变化"（2026-12-03 分析 E2，与 <see cref="CollapseKeyOf"/> 同源）。</para>
+    /// <para>只读 <c>factKey</c> 字段（结构事实），不读正文；消费方 = <c>levelRules[{field:"__changed"}]</c>。</para>
+    /// </summary>
+    public static bool IsChanged(
+        LogMessageDef def, string keyPrefix, string msgId, IReadOnlyDictionary<string, object?>? raw)
+    {
+        if (def.FactKeyFields.Count == 0) return true;
+
+        var fingerprint = LogValueText.SubjectOf(def.FactKeyFields, raw);
+        var key = LogFactKey.Of(keyPrefix, msgId, fingerprint);
+
+        lock (ChangedGate)
+        {
+            if (ChangedFingerprints.TryGetValue(key, out var previous)
+                && string.Equals(previous, fingerprint, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (ChangedFingerprints.Count >= Capacity) ChangedFingerprints.Clear();
+            ChangedFingerprints[key] = fingerprint;
+            return true;
+        }
     }
 
     /// <summary>台账快照（按 MsgId + Subject 排序；供汇总行 / 健康快照读取）。</summary>
@@ -139,8 +205,9 @@ public static class LogFactPolicy
     public static void Reset()
     {
         lock (LedgerGate) Ledger.Clear();
-        Interlocked.Exchange(ref _suppressedTotal, 0);
+        lock (ChangedGate) ChangedFingerprints.Clear();
         Interlocked.Exchange(ref _emittedTotal, 0);
+        Interlocked.Exchange(ref _factSuppressed, 0);
     }
 
     private static void Record(string msgId, string subject, bool emitted, long suppressed)
@@ -159,49 +226,6 @@ public static class LogFactPolicy
             if (emitted) entry.Emitted++;
             if (suppressed > 0) entry.Suppressed += suppressed;
             entry.LastUtc = now;
-        }
-    }
-
-    /// <summary>
-    /// 主体取值：声明字段逐个取（缺值 ⇒ <see cref="LogAbsent.Token"/>，绝不静默成空串/0）。
-    /// 值形态与日志正文同口径（布尔 true/false、数值不变、字符串原样、集合按逗号）。
-    /// </summary>
-    private static string SubjectOf(IReadOnlyList<string> fields, IReadOnlyDictionary<string, object?>? raw)
-    {
-        if (fields.Count == 0) return "global";
-        var parts = new string[fields.Count];
-        for (var i = 0; i < fields.Count; i++)
-        {
-            var field = fields[i];
-            if (raw is null || !raw.TryGetValue(field, out var value)) parts[i] = LogAbsent.Token;
-            else parts[i] = ValueText(value);
-        }
-
-        return string.Join("|", parts);
-    }
-
-    private static string ValueText(object? value)
-    {
-        switch (value)
-        {
-            case null:
-                return LogAbsent.Token;
-            case string text:
-                return LogAbsent.Coerce(text);
-            case bool flag:
-                return flag ? "true" : "false";
-            case IEnumerable<string> strings:
-                return string.Join(",", strings);
-            case System.Collections.IEnumerable enumerable:
-                var sb = new StringBuilder();
-                foreach (var item in enumerable)
-                {
-                    if (sb.Length > 0) sb.Append(',');
-                    sb.Append(ValueText(item));
-                }
-                return sb.ToString();
-            default:
-                return Convert.ToString(value, CultureInfo.InvariantCulture) ?? LogAbsent.Token;
         }
     }
 }

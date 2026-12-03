@@ -91,6 +91,9 @@ namespace Common.PlaceholderFramework.Core
         /// <summary>明细去重声明（与 LogFactScope 同源）。</summary>
         public LogDedupContract? Dedup { get; set; }
 
+        /// <summary>聚合声明（G1；与 <see cref="Dedup"/> 互斥）。</summary>
+        public LogAggregateContract? Aggregate { get; set; }
+
         /// <summary>计数一致性声明。</summary>
         public LogCountContract? CountContract { get; set; }
 
@@ -264,6 +267,9 @@ namespace Common.PlaceholderFramework.Core
             var dedupReason = ReadDedup(msg, out var dedup);
             if (dedupReason != null) return dedupReason;
 
+            var aggregateReason = ReadAggregate(msg, out var aggregate);
+            if (aggregateReason != null) return aggregateReason;
+
             var countReason = ReadCountContract(msg, out var countContract);
             if (countReason != null) return countReason;
 
@@ -280,6 +286,11 @@ namespace Common.PlaceholderFramework.Core
             if (unboundPolicy != null && unboundPolicy is not ("suppress" or "render"))
                 return $"unboundPolicy 非法: '{unboundPolicy}'（suppress|render）";
 
+            if (dedup is not null && aggregate is not null)
+                return "dedup 与 aggregate 同时声明（互斥：一次/限频 vs 聚合）";
+            if (aggregate is not null && role == "fact.terminal")
+                return "role=fact.terminal 禁止 aggregate（结论行必须每次可见）";
+
             def = new LogMessageDef
             {
                 Level = level,
@@ -294,6 +305,7 @@ namespace Common.PlaceholderFramework.Core
                 FactKeyFields = factKey,
                 SummaryOf = summaryOf,
                 Dedup = dedup,
+                Aggregate = aggregate,
                 CountContract = countContract,
                 ArtifactPolicy = artifactPolicy,
                 UnboundPolicy = unboundPolicy,
@@ -531,6 +543,52 @@ namespace Common.PlaceholderFramework.Core
             }
 
             dedup = new LogDedupContract { Fields = fields, WindowMs = windowMs };
+            return null;
+        }
+
+        private static string? ReadAggregate(JsonElement msg, out LogAggregateContract? aggregate)
+        {
+            aggregate = null;
+            if (!msg.TryGetProperty("aggregate", out var node) || node.ValueKind == JsonValueKind.Null)
+                return null;
+            if (node.ValueKind != JsonValueKind.Object) return "aggregate 不是对象";
+
+            var windowMs = 1000;
+            if (node.TryGetProperty("windowMs", out var windowNode) && windowNode.ValueKind != JsonValueKind.Null)
+            {
+                if (!windowNode.TryGetInt32(out windowMs) || windowMs <= 0)
+                    return "aggregate.windowMs 必须是正整数（窗口是聚合刷新判据）";
+            }
+
+            var samples = 3;
+            if (node.TryGetProperty("samples", out var samplesNode) && samplesNode.ValueKind != JsonValueKind.Null)
+            {
+                if (!samplesNode.TryGetInt32(out samples) || samples < 0)
+                    return "aggregate.samples 必须是非负整数";
+            }
+
+            var distinctReason = ReadStringArray(node, "distinct", out var distinct);
+            if (distinctReason != null) return distinctReason;
+
+            var artifact = true;
+            if (node.TryGetProperty("artifact", out var artifactNode) && artifactNode.ValueKind != JsonValueKind.Null)
+            {
+                if (artifactNode.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    return "aggregate.artifact 必须是布尔";
+                artifact = artifactNode.GetBoolean();
+            }
+
+            // 聚合不得丢可判明细：既不落 artifact 又不留样本 ⇒ 只剩 count，不可复算。
+            if (!artifact && samples == 0)
+                return "aggregate 不得同时 artifact=false 且 samples=0（聚合不得丢可判明细）";
+
+            aggregate = new LogAggregateContract
+            {
+                WindowMs = windowMs,
+                Samples = samples,
+                Distinct = distinct,
+                Artifact = artifact,
+            };
             return null;
         }
 

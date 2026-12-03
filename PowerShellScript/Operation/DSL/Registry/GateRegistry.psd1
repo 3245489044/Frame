@@ -163,6 +163,20 @@
         Layer    = 'gate'
     }
 
+    LogChannelSingle = @{
+        Declared = ''
+        Carrier  = '源码结构计数：白名单外 Console.Write / 独立设备日志开关 / 自有日志文件路径 / LogRunCapture 与 ConsoleCapture 实现点'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Meta/Check-LogChannelSingle.ps1'
+        Layer    = 'gate'
+    }
+
+    LogEmitNoKeyBranch = @{
+        Declared = ''
+        Carrier  = '发射链源码分支语法：msgId== / switch(msgId) / case "x" 命中数'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Meta/Check-LogEmitNoKeyBranch.ps1'
+        Layer    = 'gate'
+    }
+
     # ── HTML 通道边界（C1/C4/C5；批 M0）────────────────────────────────────────
     HtmlWritePayloadSingle = @{
         Declared = 'HtmlWritePayloadSingle'

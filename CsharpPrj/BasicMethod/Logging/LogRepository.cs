@@ -34,14 +34,6 @@ namespace Common.Diagnostics
 
         private static long _nextSequence = 0;
 
-        /// <summary>去重窗口容量（有界；长跑进程不得单调增长）。</summary>
-        public const int DedupCapacity = 4096;
-
-        /// <summary>去重窗口条目数（诊断用）。</summary>
-        public static int DedupCacheCount => _writeDedupCache.Count;
-
-        private static readonly BoundedCache<string, long> _writeDedupCache = new(DedupCapacity);
-
         // ---- 发射量计数器（削减验收口径）----
         // 日志本身不能当"日志变少了"的证据，故用进程内计数：Write 调用次数 / 实际 Record 次数 / 实际格式化次数。
         private static long _writeCalls;
@@ -206,28 +198,10 @@ namespace Common.Diagnostics
                 formatted += CorrelationSuffix(entry.Extensions);
             }
 
-            var suppressed = false;
-            // 去重只影响「打印/广播」：Console 模式下不可打印条目既不打也不广播，去重键（含完整正文）纯属白付；
-            // 非 Console 模式仍会广播未过滤条目，去重口径必须保持原样。
-            if (printable || OutputMode != LogOutputMode.Console)
-            {
-                // 去重键必须覆盖被去重维度（msgId/level/module/message）：仅用正文会让不同事件同文案被误抑制
-                // ——「打印几次」就不再等于「发生几次」，折叠计数（xN）也随之失去证明力。
-                var dedupKey = $"{msgId}|{entry.Level}|{entry.Module}|{entry.Message}";
-                var nowMs = Environment.TickCount64;
-                suppressed = _writeDedupCache.TryGet(dedupKey, out var lastMs)
-                             && (nowMs - lastMs) < 100;
-
-                // E-01：去重只抑制「打印/广播」，不抑制留档（重复本身必须可审计）。
-                if (suppressed)
-                {
-                    entry.Extensions["SuppressedDuplicate"] = true;
-                }
-                else
-                {
-                    _writeDedupCache.Set(dedupKey, nowMs);
-                }
-            }
+            // 内容去重已移除：本类只做「格式化 + 落盘 + 广播」。
+            // 判定（一次/限频/聚合）唯一归属 LogFactPolicy/LogAggregatePolicy；显示折叠唯一归属 LogCollapser。
+            // 过去此处按 (msgId|level|module|正文) 做 100ms 去重，形成第四层「压多少」的实现（分析 D3），
+            // 且以正文为键绕过声明面：同一条事实在不同层被算成不同桶。
 
             // 折叠账的唯一主键：在打印/折叠之前分配（Record 复用，不二次分配），
             // 这样汇总行的「未展开 S 条」可以按 Seq 在档案里逐条查回，折叠账与档案才满足可复算等式。
@@ -266,7 +240,7 @@ namespace Common.Diagnostics
 
             if (OutputMode == LogOutputMode.Console)
             {
-                if (printable && !suppressed)
+                if (printable)
                 {
                     LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
                         CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level),
@@ -284,7 +258,7 @@ namespace Common.Diagnostics
             // 此处必须用全称比较，否则 "Error"/"Warning" 永远匹配不上 = 失败被静默吞掉。
             // "WARN" 是同一级别的另一种拼写（LogCore / Wrappers / RawDeviceOutputChannel 等直写短名，
             // LogFilterLoader 也把 WARN 与 WARNING 同判为 3 级）；只认全称会让短名告警在非 Console 模式静默。
-            if (entry.Level is "ERROR" or "WARNING" or "WARN" && printable && !suppressed)
+            if (entry.Level is "ERROR" or "WARNING" or "WARN" && printable)
             {
                 LogCollapser.Write(LogConsolePayload.Format(formatted), collapseKey,
                     CollapseSummarySuffix(collapseKey, msgId), startupDuplicateWarn: !IsHighFrequencyLevel(entry.Level),
@@ -292,11 +266,7 @@ namespace Common.Diagnostics
             }
 
             Record(entry);
-
-            if (!suppressed)
-            {
-                LogWritten?.Invoke(entry);
-            }
+            LogWritten?.Invoke(entry);
         }
 
         /// <summary>控制台行尾的关联维度（仅当存在时追加，保持既有前缀结构可解析）。</summary>
@@ -427,7 +397,6 @@ namespace Common.Diagnostics
             _categoryIndex.Clear();
             _levelIndex.Clear();
             _moduleIndex.Clear();
-            _writeDedupCache.Clear();
             Interlocked.Exchange(ref _nextSequence, 0);
         }
 

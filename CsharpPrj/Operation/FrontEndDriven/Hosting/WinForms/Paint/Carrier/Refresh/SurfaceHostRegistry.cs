@@ -7,6 +7,8 @@ using System.Threading;
 using System.Windows.Forms;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Hosting.Surface;
+using FrontEndDriven.WinForms.Framework;
+using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using Share.Conversation.Rendering.Surface;
 
 namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
@@ -63,6 +65,12 @@ internal static class SurfaceHostRegistry
     internal static void Remove(Form form) => Hosts.Remove(form);
 
     internal static void NoteReady() => Volatile.Write(ref _lastEnsureReason, "ready");
+
+    /// <summary>窗口收口后若已无待挂控件，摘掉空闲钩子（幂等）。</summary>
+    internal static void UnhookIdleIfIdle()
+    {
+        if (PendingEnsureCount == 0) UnhookIdle();
+    }
 
     /// <summary>
     /// 通用帧宿主入口：控件尚未挂进窗口/句柄未就绪 ⇒ 登记延迟重试并记录原因，

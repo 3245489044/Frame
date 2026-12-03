@@ -11,11 +11,11 @@
 | 批次 | 内容 | 状态 |
 |---|---|---|
 | B0 | 背板采样/签名收口到 `Share.SurfacePaint.Hosting.Backdrop.BackdropContentSampling` | 已完成 |
-| B1 | 证据写手外提 `SurfaceFrameEvidenceWriter` | 待执行 |
-| B2 | 采集拍与交付内核外提 `SurfaceCaptureBeat` / `SurfaceFrameDelivery` | 待执行 |
-| B3 | 呈现模型运行时外提 `SurfacePresentModelRuntime` | 待执行 |
-| B4 | 背板帧生产内核外提 `BackdropFrameProducer` | 待执行 |
-| B5 | 注册/延迟装配外提 `SurfaceHostRegistry` | 待执行 |
+| B1 | 证据写手外提 `SurfaceFrameEvidenceWriter` | 已完成 |
+| B2 | 采集拍与交付内核外提 `SurfaceCaptureBeat` / `SurfaceFrameDelivery` | 已完成 |
+| B3 | 呈现模型运行时外提 `SurfacePresentModelRuntime` | 已完成 |
+| B4 | 背板帧生产内核外提 `BackdropFrameProducer` | 已完成 |
+| B5 | 注册/延迟装配外提 `SurfaceHostRegistry` | 已完成 |
 
 B0 实现事实（供后续批次依赖）：
 - `BackdropContentSampling.cs` 已提供跨步、采样计数、差分细节与 FNV 签名；
@@ -186,3 +186,14 @@ public readonly record struct SurfaceFrameEvidenceFacts(
 2. 每批只做该批清单，不顺手优化、不改阈值、不改日志字段；
 3. 每批结束汇报：改了哪些文件、迁移了哪些成员、行数变化、契约保持点；
 4. 出现任何行为差异判断即停止该批并回报，不叠加下一批。
+
+---
+
+## 8. 完成记录
+
+- [x] B1 证据写手外提：新增 `Strategy/SurfaceHosting/Evidence/SurfaceFrameEvidenceWriter.cs`；`SurfaceRefreshHost` 删除全部 `Emit*` 模板投影与实现。
+- [x] B2 采集拍/交付内核外提：新增 `Strategy/SurfaceHosting/SurfaceCaptureBeat.cs`、`SurfaceFrameDelivery.cs`；宿主保留 `WinFormsCapturePort` / `WinFormsDeliveryPort` 两个窄端口实现。
+- [x] B3 呈现模型运行时外提：新增 `Strategy/SurfaceHosting/SurfacePresentModelRuntime.cs`；宿主只转发 `MarkPresentAttempt` / `MarkFrameReady` / `ObservePresentCore`。
+- [x] B4 背板生产内核外提：新增 `Share/.../Backdrop/BackdropFrameProducer.cs` 与 `Present/WinFormsBackdropSource.cs`；`SurfaceWindowBackdropSource` 降为静态门面。
+- [x] B5 注册/延迟装配外提：新增 `Refresh/SurfaceHostRegistry.cs`；`EnsureFor` / `Defer` / `OnIdle` 与重试上限迁出宿主。
+

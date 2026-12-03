@@ -78,14 +78,14 @@ internal sealed class SurfaceRefreshHost
     /// <para>只读入口；写入仍只经本窗口宿主。</para>
     /// </summary>
     internal static IWindowSurfaceScope? ScopeOf(Form? form)
-        => form is not null && Hosts.TryGetValue(form, out var host) ? host._windowScope : null;
+        => form is not null && SurfaceHostRegistry.TryGet(form, out var host) ? host._windowScope : null;
 
     /// <summary>
     /// 按窗口根取本窗口的 Surface 运行态（未建宿主 ⇒ null：调用方回落到进程级端口）。
     /// <para>只读入口；写入仍只经本窗口宿主。用于页色等「无显式宿主参数」的绘制路径。</para>
     /// </summary>
     internal static SurfaceWindowState? StateOf(Form? form)
-        => form is not null && Hosts.TryGetValue(form, out var host) ? host._presentationState : null;
+        => form is not null && SurfaceHostRegistry.TryGet(form, out var host) ? host._presentationState : null;
 
     /// <summary>按控件解析所属窗口的运行态（控件未挂窗体 ⇒ null）。</summary>
     internal static SurfaceWindowState? StateOfControl(Control? control) => StateOf(control?.FindForm());
@@ -259,7 +259,7 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     internal static bool RequestFrameAdvance(Form? form)
     {
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return false;
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return false;
         var snapshot = LookupSnapshot(form).Snapshot;
         return host.AdvanceFrame(snapshot) == SurfaceFrameAdvanceDecision.Advance;
     }
@@ -279,7 +279,7 @@ internal sealed class SurfaceRefreshHost
     /// <param name="sinceMountMs">自窗口挂载的毫秒数（本行时刻，不是采样周期）。</param>
     internal static void EmitFrameAccount(Form? form, long sinceMountMs)
     {
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return;
         if (!Common.Diagnostics.LogEmissionGate.ShouldEmit(
                 "surface.frame.account|" + host._windowId, FrameAccountWindowMs)) return;
         host.EmitFrameAccountCore(sinceMountMs);
@@ -490,7 +490,7 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     /// <param name="form">窗口根。</param>
     internal static bool ReadyTimeoutReported(Form? form)
-        => form is not null && Hosts.TryGetValue(form, out var host)
+        => form is not null && SurfaceHostRegistry.TryGet(form, out var host)
             && host._presentRuntime.ReadyTimeoutReported;
 
     /// <summary>累计被逐卡失效的控件数（判据分母：单卡变化时应为 Δ 而不是 N）。</summary>
@@ -872,7 +872,7 @@ internal sealed class SurfaceRefreshHost
         if (!host._attachLogged)
         {
             host._attachLogged = true;
-            Volatile.Write(ref _lastEnsureReason, "ready");
+            SurfaceHostRegistry.NoteReady();
             FrontEndDrivenLog.Log("surface.frame.host_ready", new
             {
                 window = host._windowId,
@@ -958,7 +958,7 @@ internal sealed class SurfaceRefreshHost
             return new SurfaceSnapshotLookup(SurfaceSnapshotKind.Probe, probe);
         }
 
-        if (form is null || !Hosts.TryGetValue(form, out var host))
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host))
         {
             return new SurfaceSnapshotLookup(SurfaceSnapshotKind.NoHost, null);
         }
@@ -978,7 +978,7 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     internal static void RecordPaintedGeneration(Form? form, long generation)
     {
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return;
         host._delivery.NotePaintedGeneration(generation);
     }
 
@@ -988,7 +988,7 @@ internal sealed class SurfaceRefreshHost
         get
         {
             var total = 0;
-            foreach (var pair in Hosts)
+            foreach (var pair in SurfaceHostRegistry.All)
             {
                 total = Math.Max(total, pair.Value._delivery.PaintedGenerationCount);
             }
@@ -1009,7 +1009,7 @@ internal sealed class SurfaceRefreshHost
     internal static void RecordPaintedOrder(Form? form, string key)
     {
         if (form is null || string.IsNullOrEmpty(key)) return;
-        if (!Hosts.TryGetValue(form, out var host)) return;
+        if (!SurfaceHostRegistry.TryGet(form, out var host)) return;
         host._delivery.NotePainted(key);
     }
 
@@ -1028,7 +1028,7 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     internal static bool ComposedWindow(Form? form)
         => form is not null
-           && Hosts.TryGetValue(form, out var host)
+           && SurfaceHostRegistry.TryGet(form, out var host)
            && host._presentRuntime.Model == (int)SurfacePresentModel.Composed;
 
     /// <summary>
@@ -1042,7 +1042,7 @@ internal sealed class SurfaceRefreshHost
     /// <summary>进程内生效模型汇总（任一窗口已接管 composed ⇒ composed；健康快照与用例读它）。</summary>
     internal static string CurrentPresentModelCode()
     {
-        foreach (var pair in Hosts)
+        foreach (var pair in SurfaceHostRegistry.All)
         {
             if (pair.Value._presentRuntime.Model == (int)SurfacePresentModel.Composed)
             {
@@ -1066,7 +1066,7 @@ internal sealed class SurfaceRefreshHost
     /// <param name="composed">本拍是否成功合成并上屏。</param>
     internal static void ObservePresent(Form? form, bool composed)
     {
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return;
         host.ObservePresentCore(composed);
     }
 
@@ -1079,7 +1079,7 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     internal static void MarkPresentAttempt(Form? form)
     {
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return;
         host._presentRuntime.MarkAttempt();
     }
 
@@ -1092,7 +1092,7 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     internal static void MarkFrameReady(Form? form)
     {
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return;
         var now = Environment.TickCount64;
         if (System.Threading.Interlocked.CompareExchange(ref host._frameReadyMs, now, 0) != 0) return;
 
@@ -1102,7 +1102,7 @@ internal sealed class SurfaceRefreshHost
     /// <summary>就绪窗口已流逝毫秒（0 = 尚未发生首次合成尝试 ⇒ 本判据不适用，不是「刚超时」）。</summary>
     internal static long PresentAttemptElapsedMs(Form? form)
     {
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return 0;
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return 0;
         return host._presentRuntime.PresentAttemptElapsedMs();
     }
 
@@ -1130,7 +1130,7 @@ internal sealed class SurfaceRefreshHost
     {
         if (form is null) return SurfacePresentModelRuntime.PresentAttemptPhase.NotAttempted;
 
-        if (!Hosts.TryGetValue(form, out var host))
+        if (!SurfaceHostRegistry.TryGet(form, out var host))
         {
             // E10：无宿主账本 ≠「尝试中」。旧实现把「账本缺失」并进 Attempting，等于永不判定「从未尝试」、
             // 也永不告警——结论与事实相反。账本缺失是「未尝试」的最强形态：EnsureFor 从未执行过（或宿主已释放）。
@@ -1221,7 +1221,7 @@ internal sealed class SurfaceRefreshHost
         if (control is null) return;
         var form = control.FindForm();
         if (form is null) return;
-        if (!Hosts.TryGetValue(form, out var host)) return;
+        if (!SurfaceHostRegistry.TryGet(form, out var host)) return;
         host._cards.MarkDirty(control);
         // 投影自写回声（SetBounds → LocationChanged/SizeChanged）：控件几何确实变了（卡片要重算），
         // 但**本帧不逐事件标脏/踢拍**——累计到投影结束后的下一拍统一标一次（帧边界合并，E-02）。
@@ -1250,7 +1250,7 @@ internal sealed class SurfaceRefreshHost
     {
         if (anchor is null) return;
         var form = anchor.FindForm();
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return;
 
         // 整窗全量重算：任何一张卡的窗体相对原点都变了，增量脏集无法表达「全体平移」。
         host._cards.MarkFull();
@@ -1307,7 +1307,7 @@ internal sealed class SurfaceRefreshHost
     {
         var form = control?.FindForm();
         if (form is null) return;
-        if (!Hosts.TryGetValue(form, out var host)) return;
+        if (!SurfaceHostRegistry.TryGet(form, out var host)) return;
         // 采集缓存同步收脏：只有该控件的几何/材质槽需要重算，而不是整窗全表。
         if (control is not null) host._cards.MarkDirty(control);
         // 主题切换会换掉窗口背后的底色/材质：背板必须同源换版，否则玻璃里留着上一套主题的背景。
@@ -1320,7 +1320,7 @@ internal sealed class SurfaceRefreshHost
     {
         if (snapshot is null) return;
         var form = control?.FindForm();
-        if (form is null || !Hosts.TryGetValue(form, out var host)) return;
+        if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return;
         host._store.Release(snapshot.WindowId, snapshot.Generation);
     }
 
@@ -1328,7 +1328,7 @@ internal sealed class SurfaceRefreshHost
     internal static void ReleaseConsumed(Form? form, SurfaceFrameSnapshot? snapshot)
     {
         if (snapshot is null || form is null) return;
-        if (!Hosts.TryGetValue(form, out var host)) return;
+        if (!SurfaceHostRegistry.TryGet(form, out var host)) return;
         host._store.Release(snapshot.WindowId, snapshot.Generation);
     }
 
@@ -1917,7 +1917,7 @@ internal sealed class SurfaceRefreshHost
         // 不再调用进程级 UiPost.ResetTail()——那会释放其他存活窗口的键占位，跨窗口互相干扰。
         _projectionTail.Clear();
         // 窗口结束即摘除宿主注册：此后 LookupSnapshot/ScopeOf/StateOf 不再返回已收口宿主。
-        Hosts.Remove(_form);
+        SurfaceHostRegistry.Remove(_form);
     }
 
     /// <summary>收口副作用（与装配副作用对称；重复执行幂等）。</summary>
@@ -1939,7 +1939,7 @@ internal sealed class SurfaceRefreshHost
         // 先摘掉本拍快照钉再释放帧：否则 LookupSnapshot 仍会返回已 ReleaseFrames 的帧，
         // 窗口关闭后的绘制/探针读位图即 use-after-dispose。
         _delivery.Reset();
-        if (PendingEnsureCount == 0) UnhookIdle();
+        if (PendingEnsureCount == 0) SurfaceHostRegistry.UnhookIdleIfIdle();
 
         // 窗口结束：代际记账随窗口清除（ForgetKey 只清记账、不取消在飞项；关闭后不得再用同 key 入队新代际）。
         RefreshLane?.ForgetKey(_slotKey);

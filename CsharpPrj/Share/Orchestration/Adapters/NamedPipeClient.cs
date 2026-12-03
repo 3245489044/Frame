@@ -25,20 +25,26 @@ public class NamedPipeClient : IDisposable
     public StreamWriter Writer => _writer ?? throw new InvalidOperationException("未连接到管道，请先调用 Connect()");
 
     private TextWriter? _originalConsoleOut;
+    private bool _captureOwned;
 
+    /// <summary>
+    /// 把 <c>Console.Out</c> 接到管道。必须经 <see cref="LogRunCapture.SetOuter"/>（tee 恒为外层），
+    /// 否则捕获面被顶掉（结构化日志不落 console.log）。
+    /// </summary>
     public void RedirectConsoleOut()
     {
         _originalConsoleOut = Console.Out;
-        Console.SetOut(Writer);
+        _captureOwned = LogRunCapture.SetOuter(Writer);
+        if (!_captureOwned) Console.SetOut(Writer);
     }
 
     public void RestoreConsoleOut()
     {
-        if (_originalConsoleOut != null)
-        {
-            Console.SetOut(_originalConsoleOut);
-            _originalConsoleOut = null;
-        }
+        if (_originalConsoleOut == null) return;
+        if (_captureOwned) LogRunCapture.RestoreOuter();
+        else Console.SetOut(_originalConsoleOut);
+        _originalConsoleOut = null;
+        _captureOwned = false;
     }
 
     public void WriteFallback(string message)

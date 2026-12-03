@@ -21,6 +21,8 @@
     <ProjectReference Include="$(Proj_ExecutionFramework)" />
     <ProjectReference Include="$(Proj_CommandFramework)" />
     <ProjectReference Include="$(Proj_Diagnostics)" />
+    <!-- 捕获 tee 的唯一换流入口（LogRunCapture.SetOuter）：管道重定向不得裸 SetOut。 -->
+    <ProjectReference Include="$(Proj_BasicMethod_Logging)" />
   </ItemGroup>
 
   <ItemGroup>

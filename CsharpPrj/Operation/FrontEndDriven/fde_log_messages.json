@@ -1422,6 +1422,29 @@
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
+    "raw.device.output": {
+      "template": "[原始设备输出] {line}",
+      "level": "Info",
+      "category": "System",
+      "role": "fact.detail",
+      "carried": [
+        "stage",
+        "state",
+        "count",
+        "samples",
+        "windowMs",
+        "artifactRef"
+      ],
+      "aggregate": {
+        "windowMs": 1000,
+        "samples": 3,
+        "distinct": [
+          "stage",
+          "state"
+        ],
+        "artifact": true
+      }
+    },
     "frame.pipeline.phases": {
       "template": "[帧管线] 相位账 — window={window}, frame={frame}, source={source}, abort={abort}, phases={phases}, phaseOverruns={phaseOverruns}, withinBudget={withinBudget}",
       "level": "Info",
@@ -1429,7 +1452,13 @@
       "role": "fact.terminal",
       "factKey": [
         "window"
-      ]
+      ],
+      "dedup": {
+        "fields": [
+          "window"
+        ],
+        "windowMs": 3000
+      }
     },
     "surface.backdrop.sample": {
       "template": "[表面] 背板采样证据 — window={window}, backdropSampled={backdropSampled}, backdropEmulated={backdropEmulated}, backdropVersion={backdropVersion}, backdropSource={backdropSource}, backdropAgeMs={backdropAgeMs}",
@@ -1469,6 +1498,12 @@
       "factKey": [
         "window"
       ],
+      "dedup": {
+        "fields": [
+          "window"
+        ],
+        "windowMs": 3000
+      },
       "carried": [
         "domain",
         "tickId",
@@ -1484,12 +1519,17 @@
       "factKey": [
         "window"
       ],
+      "carried": [
+        "abandonedGenerations",
+        "composeSuppressedRetries",
+        "generationIdentityHolds"
+      ],
       "levelRules": [
         {
-          "field": "fingerprintSame",
+          "field": "advance",
           "op": "eq",
           "values": [
-            "true"
+            "0"
           ],
           "level": "Debug"
         }
@@ -1576,7 +1616,13 @@
       "role": "fact.terminal",
       "factKey": [
         "window"
-      ]
+      ],
+      "dedup": {
+        "fields": [
+          "window"
+        ],
+        "windowMs": 3000
+      }
     },
     "frame.pipeline.compose.thread": {
       "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}",
@@ -1643,7 +1689,13 @@
       "role": "fact.terminal",
       "factKey": [
         "window"
-      ]
+      ],
+      "dedup": {
+        "fields": [
+          "window"
+        ],
+        "windowMs": 0
+      }
     },
     "surface.frame.present_model": {
       "template": "[表面] 呈现模型迁移 — window={window}, fromModel={fromModel}, toModel={toModel}, reason={reason}, emptyPresents={emptyPresents}",

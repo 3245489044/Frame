@@ -1,6 +1,7 @@
 
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace Common.Diagnostics
@@ -130,8 +131,10 @@ namespace Common.Diagnostics
         }
 
         /// <summary>
-        /// 一批裸设备行的聚合发射（G1 的通道侧落地）：按 <c>stage=</c> 结构分组，同批同 stage 只发 1 行
-        /// （首样本 + count/samples）。分组依据是结构事实（token），不读执行者叙述，也不按 msgId 写特例。
+        /// 一批裸设备行的发射（G1）：按 <c>stage=</c> 结构分组，接入**声明层聚合原语**
+        /// （<see cref="LogAggregatePolicy"/>；契约唯一来源 = 词表 <c>raw.device.output.aggregate</c>）。
+        /// <para><c>state=io</c> 是该族唯一权威汇总：不聚合、每次直发（禁被窗口吞掉）。
+        /// 未声明契约 ⇒ 直发（零回归，不静默丢行）。</para>
         /// </summary>
         public static void EmitBatch(IReadOnlyList<string> lines, string moduleName = "Engine.Device")
         {
@@ -153,29 +156,96 @@ namespace Common.Diagnostics
 
                 group.Count++;
                 if (group.Samples.Count < 3) group.Samples.Add(line);
+                group.States.Add(StateOf(line));
 
                 // 组级别初值 = null：首条即其级别，之后按最大值合并。
-                // 过去以 "INFO" 作初值，纯 DEBUG 组（rank=1）永不满足 `>2` ⇒ 整组被抬成 INFO（分析 E1）。
                 if (group.Level is null || LogLevels.Rank(level) > LogLevels.Rank(group.Level)) group.Level = level;
             }
+
+            var hasContract = LogAggregatePolicy.TryGetContract(MsgId, out var contract);
 
             foreach (var stage in order)
             {
                 var group = groups[stage];
                 var text = group.Samples[0];
-                if (group.Count > 1)
+
+                // state=io：族唯一权威汇总，直发（禁聚合）。
+                if (stage == "io" || !hasContract || contract is null)
                 {
-                    text += $" | device.batch count={group.Count} samples={group.Samples.Count} stage={stage}";
+                    if (group.Count > 1)
+                        text += $" | device.batch count={group.Count} samples={group.Samples.Count} stage={stage}";
+                    EmitOne(group.Level ?? "INFO", moduleName, "[原始设备输出] " + text);
+                    continue;
                 }
 
-                try
+                var state = group.States.Count == 1 ? group.States.First() : "mixed";
+                var key = MsgId + "|" + stage + "|" + state;
+                var fields = contract.Distinct;
+                var values = new string[fields.Count];
+                for (var i = 0; i < fields.Count; i++) values[i] = FieldValue(fields[i], stage, state);
+
+                LogAggregatePolicy.Accept(
+                    contract, key, fields, values, "[原始设备输出] " + text,
+                    aggregated => EmitOne(group.Level ?? "INFO", moduleName, aggregated),
+                    WriteArtifact);
+            }
+        }
+
+        /// <summary>按声明字段名取结构值（只认 stage/state；其余字段按 absent，不伪造）。</summary>
+        private static string FieldValue(string field, string stage, string state)
+        {
+            if (string.Equals(field, "stage", StringComparison.OrdinalIgnoreCase)) return stage;
+            if (string.Equals(field, "state", StringComparison.OrdinalIgnoreCase)) return state;
+            return "absent";
+        }
+
+        /// <summary>从设备行取 <c>state=</c> token（无 ⇒ absent；不读执行者叙述）。</summary>
+        private static string StateOf(string line)
+        {
+            const string marker = "state=";
+            var index = line.IndexOf(marker, StringComparison.Ordinal);
+            if (index < 0) return "absent";
+            var start = index + marker.Length;
+            var end = start;
+            while (end < line.Length && !char.IsWhiteSpace(line[end])) end++;
+            return end > start ? line.Substring(start, end - start) : "absent";
+        }
+
+        /// <summary>唯一发射点（聚合与非聚合共用；异常不外抛）。</summary>
+        private static void EmitOne(string level, string moduleName, string text)
+        {
+            try
+            {
+                LogRepository.Write(level, Category, moduleName, text, MsgId);
+            }
+            catch
+            {
+                // 观测失败不得影响调用方。
+            }
+        }
+
+        /// <summary>聚合明细外置（run 目录）；不可用 ⇒ null（聚合行显式 artifactRef=unavailable）。</summary>
+        private static LogAggregateArtifact? WriteArtifact(IReadOnlyList<string> details)
+        {
+            var dir = LogRunCapture.RunDirectory;
+            if (string.IsNullOrEmpty(dir)) return null;
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var payload = string.Join(Environment.NewLine, details);
+                var path = Path.Combine(dir!, "device-detail.log");
+                File.AppendAllText(path, payload + Environment.NewLine, new UTF8Encoding(false));
+                var bytes = Encoding.UTF8.GetByteCount(payload);
+                string fingerprint;
+                using (var sha = System.Security.Cryptography.SHA256.Create())
                 {
-                    LogRepository.Write(group.Level ?? "INFO", Category, moduleName, "[原始设备输出] " + text, MsgId);
+                    fingerprint = Convert.ToHexString(sha.ComputeHash(Encoding.UTF8.GetBytes(payload)));
                 }
-                catch
-                {
-                    // 观测失败不得影响调用方。
-                }
+                return new LogAggregateArtifact(Path.GetFileName(path), bytes, details.Count, fingerprint);
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -184,6 +254,7 @@ namespace Common.Diagnostics
             public int Count;
             public string? Level;
             public readonly List<string> Samples = new(3);
+            public readonly HashSet<string> States = new(StringComparer.Ordinal);
         }
 
         private static string StageOf(string line)

@@ -48,6 +48,14 @@
         B6Mode = @{ Value = 'report'; Origin = 'Verdict'; DueWhen = '消费方按 F5 声明 dedup/aggregate 后翻 enforce' }
         B6MaxLinesPerKey = @{ Value = 8; Origin = 'Verdict'; DueWhen = '同场景复跑后按实测收紧' }
 
+        # B0 捕获面正对照：TotalLines 低于下限 ⇒ 不可判定（exit 2），禁把残片当样本。
+        B0MinLines = @{ Value = 80; Origin = 'Verdict'; DueWhen = '同场景复跑后按实测收紧' }
+        B0RequireCaptureCounters = @{ Value = $true; Origin = 'Verdict'; DueWhen = 'B0 对账行落地后维持 true' }
+
+        # B7 单文件上限（轮转后不应超；运行时上限 = WF_LOG_MAX_FILE_BYTES，缺省 32 MiB）
+        B7MaxFileBytes = @{ Value = 33554432; Origin = 'Verdict'; DueWhen = '按实测最大单 run 日志调整' }
+        B7KeepRuns = @{ Value = 20; Origin = 'Verdict'; DueWhen = '按磁盘预算调整' }
+
         # B2/B5：单键预算表（日志中出现的键必须在此声明；Value = UTF-8 字节上限）
         KeyBytes = @{
             '(unparsed)' = @{ Value = 2187; Lines = 39; InfoLines = 0; Origin = 'Derived'; DueWhen = '' }

@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Common.Diagnostics;
 
 namespace Common.PlaceholderFramework.Core
 {
@@ -206,6 +207,12 @@ namespace Common.PlaceholderFramework.Core
                 }
 
                 Volatile.Write(ref _messages, messages);
+                // 聚合契约登记到 BasicMethod 原语（唯一来源仍为本 JSON；设备面在 BasicMethod 同层消费）。
+                foreach (var pair in messages)
+                {
+                    if (pair.Value.Aggregate is { } aggregate)
+                        Common.Diagnostics.LogAggregatePolicy.Declare(pair.Key, aggregate);
+                }
                 _initialized = true;
                 // 词表来源留痕（单一生成链的锚点）：文件、条数、坏条目、装载次数、文件 mtime。
                 // 与程序集构建时间并排后，可直接判定「跑的是旧二进制 + 新词表」这类漂移。

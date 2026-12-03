@@ -304,7 +304,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             if (def.Aggregate is not null)
             {
                 LogFactPolicy.NoteAggregated(def, keyPrefix, msgId, raw);
-                LogAggregatePolicy.Accept(
+                Common.PlaceholderFramework.Core.LogAggregatePolicy.Accept(
                     def, keyPrefix, msgId, raw, message,
                     text =>
                     {

@@ -588,7 +588,7 @@
     "WorkflowExecutionLayer_ExecuteWorkflow_failed": {
       "level": "Error",
       "category": "Workflow_Execution",
-      "template": "[WorkflowExecutionLayer] 工作流执行失败: workflowName={workflowName}, message={message}",
+      "template": "[WorkflowExecutionLayer] 工作流执行失败: workflowName={workflowName}, error={error}",
       "role": "fact.detail"
     },
     "WorkflowExecutionLayer_ReloadCache": {

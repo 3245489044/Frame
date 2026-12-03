@@ -11,7 +11,8 @@
     # （H-0a / H-1c-1 / H-1c-2 / H-2 / H-3；F 批产物保留在各自清单，不再作为本批判据）。
     # 守卫实际路径 = Environment\CentralTest\Tools\Gate\Process\Check-BatchScope.ps1。
 
-    Manifest = @{ Value = 'Docs\analysis\2026\11\11.28\2026-11-28-AgentUi-H批.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    # 2026-12-03：切换到「配置生成治理（CFG-1）」实施授权单。
+    Manifest = @{ Value = 'Docs\analysis\2026\12\12.3\2026-12-03-配置生成治理.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

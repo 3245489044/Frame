@@ -997,8 +997,15 @@ function Invoke-GlassJudgments {
         # GL4a fingerprint 自洽（手改产物）—— 复用生成器/运行期同一 canonicalizer（Usharp.Bundle canonical-hash），
         # 本门不再私拷一套 ToJsonString+SHA256 口径（第三份实现已删）。
         $productPath = [string]$Paths['Product']
-        $canonicalDll = Join-Path $RepoRoot 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
-        if (-not (Test-Path -LiteralPath $canonicalDll -PathType Leaf)) {
+        # 工具定位单源 = Baselines\Ui\GeneratorFace.psd1（禁手写 Bundle 路径）。
+        $canonicalDll = $null
+        try {
+            Import-Module (Join-Path $RepoRoot 'Frame\PowerShellScript\Baselines\Ui\GeneratorFace.psm1') -Force -DisableNameChecking
+            $faceEntry = @(Get-GeneratorFace -RepoRoot $RepoRoot) | Where-Object { [string]$_.Id -eq 'usharp-bundle' } | Select-Object -First 1
+            if ($null -ne $faceEntry) { $canonicalDll = Join-Path $RepoRoot ([string]$faceEntry.Binary) }
+        }
+        catch { $canonicalDll = $null }
+        if ([string]::IsNullOrWhiteSpace($canonicalDll) -or -not (Test-Path -LiteralPath $canonicalDll -PathType Leaf)) {
             $localViolations.Add('[GL4] canonicalizer 不可用（Usharp.Bundle 未构建；code: 待登记 glass-declaration-product-drift；不可判定 ≠ 通过）')
         }
         elseif ([string]::IsNullOrWhiteSpace($productPath) -or -not (Test-Path -LiteralPath $productPath -PathType Leaf)) {

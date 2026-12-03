@@ -71,7 +71,14 @@ $textsPath = & $resolveOut $uiRoots.Products['texts'] 'workspace-texts.generated
 $featurePath = & $resolveOut $uiRoots.Products['feature'] 'feature.generated.json'
 $axisPath = & $resolveOut $uiRoots.Products['axis'] 'ui-axis.generated.json'
 
-$toolDll = Join-Path $root 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
+# 工具定位单源 = Baselines\Ui\GeneratorFace.psd1（禁在本脚本手写 Bundle 路径）。
+Import-Module (Join-Path $root 'Frame\PowerShellScript\Baselines\Ui\GeneratorFace.psm1') -Force -DisableNameChecking
+$faceEntry = @(Get-GeneratorFace -RepoRoot $root) | Where-Object { [string]$_.Id -eq 'usharp-bundle' } | Select-Object -First 1
+if ($null -eq $faceEntry) {
+    Write-Error 'GeneratorFace 未声明 usharp-bundle（生成器面声明缺失，判据不可判）'
+    exit 2
+}
+$toolDll = Join-Path $root ([string]$faceEntry.Binary)
 if (-not (Test-Path -LiteralPath $toolDll)) {
     Write-Error "Usharp.Bundle 未构建：$toolDll（先构建 Frame\Usharp\src\Usharp.Bundle\Usharp.Bundle.csproj）"
     exit 2

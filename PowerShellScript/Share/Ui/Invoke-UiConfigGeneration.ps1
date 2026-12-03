@@ -9,12 +9,14 @@
         （依赖 Projects/Card/config/ui/ui.generated.json 作 token 源，故先重生成 uiprogram）
       · Config/ui/ui.entry.ushar                    → Config/ui/dist/ui.generated.json（+ ui.baseline.json）
       · Projects/Card/config/**                     → <Declaration>/<Cfg>/config/ui-surface.generated.json
-        （唯一生成器 = Card.Declaration.exe；exe 缺失时不可重生成）
+        （唯一写者 = Card.Declaration.csproj 的 GenerateVoxelDeclarations 目标：生成 + Sync 部署；
+          本脚本禁直写该产物，只编排与判定）
 
-    新鲜度判据（唯一权威）= 生成器复算：
-      -Check 逐链调用生成器的 -Check / 临时目录复算，产物与复算逐字节（JSON 归一）比对；漂移即 exit 1。
-      记录（ui-config-generation-v1）只承担「是否需要重生成」的触发，不再对外表达红/绿。
-      记录额外登记生成器自身摘要：生成逻辑升级而声明源不变时，Auto 仍会重生成（不再永久 Fresh）。
+    新鲜度判据（唯一验收出口）= 生成器复算 + 工具身份：
+      -Check 先判工具身份（生成器源码内容摘要 vs 记录），再逐链调用生成器的 -Check / 临时目录复算；
+      产物与复算逐字节（JSON 归一）比对；漂移即 exit 1。
+      记录（ui-config-generation-v2）只承担「是否需要重生成」的触发，不对外表达红/绿。
+      生成器面单源 = Baselines\Ui\GeneratorFace.psd1；判定词单源 = Baselines\Ui\FreshnessVerdict.psd1。
 
     壁纸校验（构建期）：page_wallpaper 令牌的所有档位值必须存在对应壁纸文件；
     设置下拉 items 必须与目录扫描清单一致（auto ∪ 目录 id ∪ off）——拼错/丢图不再静默回退程序化渐变。
@@ -54,8 +56,24 @@ if ([string]::IsNullOrWhiteSpace($RecordPath)) {
     $RecordPath = Join-Path $root ("BuildOutput\.build-gate\ui-config.generation.{0}.json" -f $Configuration)
 }
 
-$schema = 'ui-config-generation-v1'
+$schema = 'ui-config-generation-v2'
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+
+# ── 单源声明件（生成器面 / 判定词 / 工具诊断白名单）：本脚本只消费，禁复制 ──
+$baselineUi = Join-Path $root 'Frame\PowerShellScript\Baselines\Ui'
+Import-Module (Join-Path $baselineUi 'GeneratorFace.psm1') -Force -DisableNameChecking
+$faceTable = Import-PowerShellDataFile -LiteralPath (Join-Path $baselineUi 'GeneratorFace.psd1')
+$verdictTable = Import-PowerShellDataFile -LiteralPath (Join-Path $baselineUi 'FreshnessVerdict.psd1')
+$toolDiagTable = Import-PowerShellDataFile -LiteralPath (Join-Path $baselineUi 'ToolDiagnostics.psd1')
+$face = @(Get-GeneratorFace -RepoRoot $root -Configuration $Configuration)
+$faceOk = @($face | Where-Object { [string]$_.State -eq 'Ok' })
+$faceCard = $faceOk | Where-Object { [string]$_.Id -eq 'card-declaration' } | Select-Object -First 1
+$script:ToolDiagnostics = @()
+
+function Test-VerdictWord([string]$Word) {
+    if (@($verdictTable.States) -notcontains $Word) { throw ("未登记的判定词：{0}（权威 = Baselines\Ui\FreshnessVerdict.psd1）" -f $Word) }
+    return $Word
+}
 
 function Get-RepoRelative([string]$Path) {
     return ([IO.Path]::GetRelativePath($root, [IO.Path]::GetFullPath($Path))).Replace('/', '\')
@@ -108,22 +126,42 @@ if (Test-Path -LiteralPath $cardConfigRoot -PathType Container) {
         Add-Input (Get-RepoRelative $f.FullName)
     }
 }
-# surface 的 token 依赖（Card uiprogram 产物）：内容变化必须让 surface 判陈旧。
-Add-Input 'Projects\Card\config\ui\ui.generated.json'
+# surface 的 token 依赖（Card uiprogram 产物）：属「中间产物」段（既非源也非最终产物），
+# 内容变化同样必须让 surface 判陈旧；三段分离见 record v2 的 intermediates。
 
-# ── 生成器面：生成逻辑变化必须让产物判陈旧 ──
-$generatorRels = @(
-    'Frame\PowerShellScript\Share\Ui\Generate-RenderDeclarations.ps1'
-    'Frame\PowerShellScript\Share\Ui\Generate-UiBundle.ps1'
-    'Frame\PowerShellScript\Share\Ui\UiBundleCompiler.psm1'
-    'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
-    'Frame\Usharp\BuildOutput\Debug\Usharp.Adapters.Declarations.dll'
-    'Frame\Usharp\BuildOutput\Debug\Usharp.Emit.dll'
-    ("Projects\Card\BuildOutput\Declaration\{0}\Card.Declaration.dll" -f $Configuration)
-    # 校验器在 Card.Visual：只改校验规则（不改 Declaration）也必须让配置判陈旧。
-    ("Projects\Card\BuildOutput\Declaration\{0}\Card.Visual.dll" -f $Configuration)
-    ("Projects\Card\BuildOutput\Declaration\{0}\Card.Contract.dll" -f $Configuration)
-)
+# ── 生成器面：单源 = Baselines\Ui\GeneratorFace.psd1（本脚本禁手写二进制/工程清单）──
+$generatorRels = [System.Collections.Generic.List[string]]::new()
+foreach ($rel in @($faceTable.GeneratorScripts)) { [void]$generatorRels.Add([string]$rel) }
+foreach ($generator in $faceOk) {
+    foreach ($rel in @($generator.Binaries)) {
+        if (-not $generatorRels.Contains([string]$rel)) { [void]$generatorRels.Add([string]$rel) }
+    }
+}
+# 中间产物段（既非源也非最终产物）：内容变化同样使配置判陈旧。
+$intermediateRels = @('Projects\Card\config\ui\ui.generated.json')
+
+# 生成器源码内容摘要：工具身份判据（mtime 不作判据；git checkout 会重置 mtime）。
+function Get-GeneratorSourceDigest([object]$Generator) {
+    $pairs = [System.Collections.Generic.List[string]]::new()
+    foreach ($relRoot in @($Generator.Sources)) {
+        $absRoot = Join-Path $root ([string]$relRoot)
+        if (-not (Test-Path -LiteralPath $absRoot -PathType Container)) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $absRoot -Recurse -File -ErrorAction SilentlyContinue)) {
+            if (@('.cs', '.csproj', '.props', '.targets') -notcontains $file.Extension) { continue }
+            if ($file.FullName -match '\\(bin|obj|BuildOutput)\\') { continue }
+            $rel = Get-RepoRelative $file.FullName
+            $pairs.Add(('{0}={1}' -f $rel, (Get-FileDigest $rel)))
+        }
+    }
+    return (Get-TextDigest ((@($pairs | Sort-Object)) -join "`n"))
+}
+
+function Get-GeneratorFaceDigest {
+    $files = [ordered]@{}
+    foreach ($rel in ($generatorRels | Sort-Object)) { $files[$rel] = Get-FileDigest $rel }
+    foreach ($generator in $faceOk) { $files[('toolsrc:{0}' -f $generator.Id)] = Get-GeneratorSourceDigest $generator }
+    return $files
+}
 
 # ── 产物面 ──
 $cardArtifactRel = "Projects\Card\BuildOutput\Declaration\$Configuration\config\ui-surface.generated.json"
@@ -131,7 +169,6 @@ $artifactRels = [System.Collections.Generic.List[string]]::new()
 $artifactRels.Add('Config\ui\surface.generated.json')
 $artifactRels.Add('Config\ui\dist\ui.generated.json')
 $artifactRels.Add('Config\ui\dist\ui.baseline.json')
-$artifactRels.Add('Projects\Card\config\ui\ui.generated.json')
 if (Test-Path -LiteralPath (Join-Path $root $cardArtifactRel) -PathType Leaf) { $artifactRels.Add($cardArtifactRel) }
 
 function New-Snapshot {
@@ -139,21 +176,27 @@ function New-Snapshot {
     foreach ($rel in ($inputList | Sort-Object)) { $inputs[$rel] = Get-FileDigest $rel }
     $sourceDigest = Get-TextDigest ((@($inputs.Keys | ForEach-Object { '{0}={1}' -f $_, $inputs[$_] })) -join "`n")
 
+    $intermediates = [ordered]@{}
+    foreach ($rel in ($intermediateRels | Sort-Object)) { $intermediates[$rel] = Get-FileDigest $rel }
+    $intermediatesDigest = Get-TextDigest ((@($intermediates.Keys | ForEach-Object { '{0}={1}' -f $_, $intermediates[$_] })) -join "`n")
+
     $artifacts = [ordered]@{}
     foreach ($rel in ($artifactRels | Sort-Object)) { $artifacts[$rel] = Get-FileDigest $rel }
     $artifactsDigest = Get-TextDigest ((@($artifacts.Keys | ForEach-Object { '{0}={1}' -f $_, $artifacts[$_] })) -join "`n")
 
-    $generators = [ordered]@{}
-    foreach ($rel in ($generatorRels | Sort-Object)) { $generators[$rel] = Get-FileDigest $rel }
+    # 生成器面 = 二进制/闭包（内容）+ 生成器源码（内容）；两者任一变化 ⇒ 工具面变化。
+    $generators = Get-GeneratorFaceDigest
     $generatorsDigest = Get-TextDigest ((@($generators.Keys | ForEach-Object { '{0}={1}' -f $_, $generators[$_] })) -join "`n")
 
     return [pscustomobject]@{
-        Inputs           = $inputs
-        Artifacts        = $artifacts
-        Generators       = $generators
-        SourceDigest     = $sourceDigest
-        ArtifactsDigest  = $artifactsDigest
-        GeneratorsDigest = $generatorsDigest
+        Inputs             = $inputs
+        Intermediates      = $intermediates
+        Artifacts          = $artifacts
+        Generators         = $generators
+        SourceDigest       = $sourceDigest
+        IntermediatesDigest = $intermediatesDigest
+        ArtifactsDigest    = $artifactsDigest
+        GeneratorsDigest   = $generatorsDigest
     }
 }
 
@@ -195,14 +238,45 @@ function Compare-Snapshot([object]$Record, [object]$Snapshot) {
         if (-not $Snapshot.Artifacts.Contains($rel)) { $changed.Add(('产物移除: {0}' -f $rel)) }
     }
 
+    $recordIntermediates = [ordered]@{}
+    if ($null -ne $Record.PSObject.Properties['intermediates'] -and $null -ne $Record.intermediates) {
+        foreach ($p in @($Record.intermediates.PSObject.Properties)) { $recordIntermediates[$p.Name] = [string]$p.Value }
+    }
+    foreach ($rel in @($Snapshot.Intermediates.Keys)) {
+        if (-not $recordIntermediates.Contains($rel)) { $changed.Add(('中间产物新增: {0}' -f $rel)); continue }
+        if ([string]$recordIntermediates[$rel] -ne [string]$Snapshot.Intermediates[$rel]) { $changed.Add(('中间产物变化: {0}' -f $rel)) }
+    }
+    foreach ($rel in @($recordIntermediates.Keys)) {
+        if (-not $Snapshot.Intermediates.Contains($rel)) { $changed.Add(('中间产物移除: {0}' -f $rel)) }
+    }
+
     $sourceFresh = ([string]$Record.sourceDigest -eq [string]$Snapshot.SourceDigest)
+    $intermediatesFresh = ([string]$Record.intermediatesDigest -eq [string]$Snapshot.IntermediatesDigest)
     $artifactsFresh = ([string]$Record.artifactsDigest -eq [string]$Snapshot.ArtifactsDigest)
-    # 旧记录没有 generators 段 ⇒ 视为生成器面未知（触发一次重生成，避免升级后永久 Fresh）。
-    $generatorsFresh = ($null -ne $Record.PSObject.Properties['generatorsDigest']) -and
-        ([string]$Record.generatorsDigest -eq [string]$Snapshot.GeneratorsDigest)
-    if (-not $generatorsFresh) { $changed.Add('生成器变化: 生成逻辑或工具已更新') }
+
+    # 工具面：逐键比较（可列出变化键）；旧记录无 generators 段 ⇒ 工具身份未知 ⇒ 重生成。
+    $toolChanged = [System.Collections.Generic.List[string]]::new()
+    $hasGenerators = ($null -ne $Record.PSObject.Properties['generators']) -and ($null -ne $Record.generators)
+    if ($hasGenerators) {
+        $recordGenerators = @{}
+        foreach ($p in @($Record.generators.PSObject.Properties)) { $recordGenerators[$p.Name] = [string]$p.Value }
+        foreach ($rel in @($Snapshot.Generators.Keys)) {
+            if (-not $recordGenerators.ContainsKey($rel)) { $toolChanged.Add([string]$rel) }
+            elseif ([string]$recordGenerators[$rel] -ne [string]$Snapshot.Generators[$rel]) { $toolChanged.Add([string]$rel) }
+        }
+        foreach ($rel in @($recordGenerators.Keys)) {
+            if (-not $Snapshot.Generators.Contains($rel)) { $toolChanged.Add([string]$rel) }
+        }
+    }
+    else { $toolChanged.Add('generators-missing') }
+
+    $verdict = 'Fresh'
+    if (-not $sourceFresh -or -not $intermediatesFresh -or -not $artifactsFresh) { $verdict = 'Stale(config)' }
+    elseif ($toolChanged.Count -gt 0) { $verdict = 'Stale(tool)' }
+    if ($verdict -eq 'Stale(tool)') { $changed.Add('工具身份变化: 生成器源码或二进制已更新') }
     return [pscustomobject]@{
-        Fresh   = ($sourceFresh -and $artifactsFresh -and $generatorsFresh)
+        Fresh   = ($verdict -eq 'Fresh')
+        Verdict = (Test-VerdictWord $verdict)
         Changed = @($changed)
     }
 }
@@ -211,15 +285,19 @@ function Write-Record([object]$Snapshot) {
     $dir = Split-Path -Parent $RecordPath
     if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $record = [ordered]@{
-        schema           = $schema
-        generatedUtc     = [DateTime]::UtcNow.ToString('o')
-        configuration    = $Configuration
-        sourceDigest     = $Snapshot.SourceDigest
-        artifactsDigest  = $Snapshot.ArtifactsDigest
-        generatorsDigest = $Snapshot.GeneratorsDigest
-        inputs           = $Snapshot.Inputs
-        artifacts        = $Snapshot.Artifacts
-        generators       = $Snapshot.Generators
+        schema              = $schema
+        generatedUtc        = [DateTime]::UtcNow.ToString('o')
+        configuration       = $Configuration
+        verdict             = (Test-VerdictWord 'Fresh')
+        sourceDigest        = $Snapshot.SourceDigest
+        intermediatesDigest = $Snapshot.IntermediatesDigest
+        artifactsDigest     = $Snapshot.ArtifactsDigest
+        generatorsDigest    = $Snapshot.GeneratorsDigest
+        inputs              = $Snapshot.Inputs
+        intermediates       = $Snapshot.Intermediates
+        artifacts           = $Snapshot.Artifacts
+        generators          = $Snapshot.Generators
+        toolDiagnostics     = @($script:ToolDiagnostics)
     }
     [IO.File]::WriteAllText($RecordPath, (($record | ConvertTo-Json -Depth 8) + "`n"), $utf8NoBom)
 }
@@ -300,22 +378,84 @@ function Test-WallpaperSelection {
 }
 
 # ── 生成器复算（-Check 的唯一权威判据）──
+function Read-ToolDiagnostics([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
+    try {
+        $doc = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        return @($doc.entries)
+    }
+    catch { return @() }
+}
+
+function Test-ToolDiagnosticsGate([object[]]$Entries) {
+    # 白名单命中 = 已知诊断；其余按 Mode 决定红（enforce）/可见化（shadow）。
+    $knownSet = @($toolDiagTable.Known)
+    $unknown = [System.Collections.Generic.List[object]]::new()
+    $known = [System.Collections.Generic.List[object]]::new()
+    foreach ($entry in @($Entries)) {
+        $errors = 0
+        if ($null -ne $entry.PSObject.Properties['errors']) { $errors = [int]$entry.errors }
+        if ($errors -le 0) { continue }
+        $key = ('{0}:{1}' -f [string]$entry.kind, $errors)
+        if ($knownSet -contains $key) { $known.Add($entry) } else { $unknown.Add($entry) }
+    }
+    return [pscustomobject]@{
+        Enforce = ([string]$toolDiagTable.Mode -eq 'enforce')
+        Known   = @($known)
+        Unknown = @($unknown)
+    }
+}
+
 function Invoke-ArtifactRecompute {
     $drift = [System.Collections.Generic.List[string]]::new()
     $unavailable = [System.Collections.Generic.List[string]]::new()
+    $warnings = [System.Collections.Generic.List[string]]::new()
     $renderScript = Join-Path $PSScriptRoot 'Generate-RenderDeclarations.ps1'
     $bundleScript = Join-Path $PSScriptRoot 'Generate-UiBundle.ps1'
-    $cardExe = Join-Path $root ("Projects\Card\BuildOutput\Declaration\{0}\Card.Declaration.dll" -f $Configuration)
+    $cardExe = if ($null -ne $faceCard) { Join-Path $root ([string]$faceCard.Binary) } else { '' }
 
+    # ① 工具身份先判：源码/二进制摘要 ≠ 记录 ⇒ Stale(tool)（禁拿旧工具去判新产物）。
+    $record = Read-Record
+    if ($null -ne $record) {
+        if (($null -eq $record.PSObject.Properties['generators']) -or ($null -eq $record.generators)) {
+            $unavailable.Add('工具身份：记录无生成器面（旧记录，重生成后建立）')
+        }
+        else {
+            $current = Get-GeneratorFaceDigest
+            foreach ($key in @($current.Keys)) {
+                $recorded = ''
+                $prop = $record.generators.PSObject.Properties[$key]
+                if ($null -ne $prop) { $recorded = [string]$prop.Value }
+                if ($recorded -ne [string]$current[$key]) {
+                    # 验收判据 = 复算字节 + 诊断；工具身份只作 Auto 的重生成触发，此处可见化不判红
+                    # （否则构建相位刚换的生成器会让构建后断言看到「记录落后」→ 自激假红）。
+                    $warnings.Add(('工具面已更新（record 落后，Auto 将重生成）：{0}' -f $key))
+                }
+            }
+        }
+    }
+
+    $diagPath = Join-Path ([IO.Path]::GetTempPath()) ('ui-tool-diag-' + [guid]::NewGuid().ToString('N') + '.json')
     if (-not (Test-Path -LiteralPath $renderScript -PathType Leaf)) {
         $unavailable.Add($renderScript)
     }
     else {
         foreach ($target in @('uiprogram', 'surface')) {
-            & $renderScript -Check -Target $target | Out-Host
+            & $renderScript -Check -Target $target -DiagFile $diagPath | Out-Host
             if ($LASTEXITCODE -ne 0) { $drift.Add(("渲染声明复算≠产物：{0}" -f $target)) }
         }
     }
+
+    $diag = Test-ToolDiagnosticsGate -Entries @(Read-ToolDiagnostics -Path $diagPath)
+    foreach ($entry in @($diag.Unknown)) {
+        $message = ('生成器内部错误未登记：{0} errors={1}' -f [string]$entry.kind, [int]$entry.errors)
+        if ($diag.Enforce) { $drift.Add('Stale(tool-diagnostics)：' + $message) } else { $warnings.Add($message) }
+    }
+    foreach ($entry in @($diag.Known)) {
+        $warnings.Add(('已知生成器诊断：{0} errors={1}' -f [string]$entry.kind, [int]$entry.errors))
+    }
+    $script:ToolDiagnostics = @($diag.Known) + @($diag.Unknown)
+    Remove-Item -LiteralPath $diagPath -Force -ErrorAction SilentlyContinue
 
     if (-not (Test-Path -LiteralPath $bundleScript -PathType Leaf)) {
         $unavailable.Add($bundleScript)
@@ -326,10 +466,10 @@ function Invoke-ArtifactRecompute {
     }
 
     $cardArtifact = Join-Path $root $cardArtifactRel
-    if (-not (Test-Path -LiteralPath $cardExe -PathType Leaf)) {
+    if ([string]::IsNullOrWhiteSpace($cardExe) -or -not (Test-Path -LiteralPath $cardExe -PathType Leaf)) {
         # 生成器缺失：产物存在 ⇒ 不可复算（红）；产物也不存在 ⇒ 冷启动 Unrecorded。
         if (Test-Path -LiteralPath $cardArtifact -PathType Leaf) { $drift.Add(('Card 声明产物存在但生成器缺失，无法复算：{0}' -f $cardExe)) }
-        else { $unavailable.Add($cardExe) }
+        else { $unavailable.Add(('card-declaration: {0}' -f $cardExe)) }
     }
     else {
         $tempDir = Join-Path ([IO.Path]::GetTempPath()) ('ui-card-' + [guid]::NewGuid().ToString('N'))
@@ -352,34 +492,22 @@ function Invoke-ArtifactRecompute {
         }
     }
 
-    return [pscustomobject]@{ Drift = @($drift); Unavailable = @($unavailable) }
+    return [pscustomobject]@{ Drift = @($drift); Unavailable = @($unavailable); Warnings = @($warnings) }
 }
 
 # ── 生成器自举：配置生成早于 msbuild；若生成器二进制落后于源码，会拿旧规则判新声明 ──
 # 事故：2026-12-02 校验器把 alpha_property 改为 structural，但 BuildOutput\Declaration 仍是旧 DLL，
 # 生成期以旧规则拒绝新声明（ui.decl.alpha-property）⇒ 构建在编译前中止。
-# 判据 = 源文件最新写入时间 > 二进制写入时间（与 MSBuild 增量同一语义）；命中即先构建工具。
-# 最终验收仍由内容指纹承担（record / -Check 复算），本段只负责「用当前源码的工具做生成」。
+# 本段只负责「用当前源码的工具做生成」（快速自愈）；工具身份的权威判据 = 内容摘要（record / -Check）。
 $script:GeneratorBootstrap = @(
-    @{
-        Name = 'Card.Declaration'
-        Project = 'Projects\Card\Card.Declaration\Card.Declaration.csproj'
-        Binary = 'Projects\Card\BuildOutput\Declaration\{configuration}\Card.Declaration.dll'
-        Sources = @(
-            'Projects\Card\Card.Declaration'
-            'Projects\Card\Card.Visual'
-            'Projects\Card\Card.Contract'
-            'Projects\Card\Card.Declaration.Compiler'
-        )
-        FollowConfiguration = $true
-    }
-    @{
-        # 生成脚本固定读取 Debug 路径的 Bundle（与 Configuration 无关），故此处恒 Debug。
-        Name = 'Usharp.Bundle'
-        Project = 'Frame\Usharp\src\Usharp.Bundle\Usharp.Bundle.csproj'
-        Binary = 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
-        Sources = @('Frame\Usharp\src')
-        FollowConfiguration = $false
+    foreach ($generator in $faceOk) {
+        @{
+            Name                = [string]$generator.Id
+            Project             = [string]$generator.Project
+            Binary              = [string]$generator.Binary
+            Sources             = @($generator.Sources)
+            FollowConfiguration = [bool]$generator.ConfigFollow
+        }
     }
 )
 
@@ -398,12 +526,29 @@ function Get-GeneratorSourceWriteUtc {
     return $latest
 }
 
+# 受支持入口（Build-Product）在跑时，BuildGuard 全局哨兵会拒绝空会话的裸 build；
+# 配置生成持的是 BuildGate（.build-gate），此处把已登记的会话号透传，避免自锁。
+function Get-BuildGuardSessionArg {
+    $ownerFile = Join-Path $root 'BuildOutput\.build-guard\owner.json'
+    if (-not (Test-Path -LiteralPath $ownerFile -PathType Leaf)) { return @() }
+    try {
+        $text = Get-Content -LiteralPath $ownerFile -Raw -ErrorAction Stop
+        $m = [regex]::Match($text, 'session=([^;\s]+)')
+        if ($m.Success -and -not [string]::IsNullOrWhiteSpace($m.Groups[1].Value)) {
+            return @('-p:BuildGuard_GlobalSession=' + $m.Groups[1].Value)
+        }
+    }
+    catch { }
+    return @()
+}
+
 function Sync-GeneratorBinaries {
+    $guardArgs = @(Get-BuildGuardSessionArg)
     foreach ($generator in $script:GeneratorBootstrap) {
         $project = Join-Path $root $generator.Project
         if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { continue }
         $config = if ($generator.FollowConfiguration) { $Configuration } else { 'Debug' }
-        $binaryRel = $generator.Binary.Replace('{configuration}', $config)
+        $binaryRel = [string]$generator.Binary
         $binary = Join-Path $root $binaryRel
         $latest = Get-GeneratorSourceWriteUtc -RepoRoot $root -RelativeRoots $generator.Sources
         if (Test-Path -LiteralPath $binary -PathType Leaf) {
@@ -412,7 +557,7 @@ function Sync-GeneratorBinaries {
         }
 
         Write-Host ('[UiConfig] 生成器二进制落后于源码 ⇒ 先构建 {0}（{1}）' -f $generator.Name, $binaryRel) -ForegroundColor DarkYellow
-        & dotnet build $project -c $config --nologo -v:q | Out-Host
+        & dotnet build $project -c $config --nologo -v:q @guardArgs | Out-Host
         $rc = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
         if ($rc -ne 0) {
             Write-Host ('[UiConfig] 生成器构建失败：{0}（exit {1}）⇒ 声明无法产出新鲜生成物' -f $generator.Name, $rc) -ForegroundColor Red
@@ -434,51 +579,68 @@ function Invoke-Generator([string]$Label, [scriptblock]$Action) {
 function Invoke-Generation {
     $renderScript = Join-Path $PSScriptRoot 'Generate-RenderDeclarations.ps1'
     $bundleScript = Join-Path $PSScriptRoot 'Generate-UiBundle.ps1'
-    # 生成器是 Windows apphost exe：经 dotnet 执行的是同目录的 dll（与 Card.Declaration.csproj 的 Exec 同口径）。
-    $cardExe = Join-Path $root ("Projects\Card\BuildOutput\Declaration\{0}\Card.Declaration.dll" -f $Configuration)
+    $diagPath = Join-Path ([IO.Path]::GetTempPath()) ('ui-tool-diag-' + [guid]::NewGuid().ToString('N') + '.json')
+    $guardArgs = @(Get-BuildGuardSessionArg)
 
-    # 顺序即依赖：uiprogram（Card token）→ surface（消费 token）→ ui bundle（Config/ui 入口聚合）。
-    Invoke-Generator '生成 uiprogram（Card config/ui → ui.generated.json）' {
-        & $renderScript -Apply -Target uiprogram
-    }
-    Invoke-Generator '生成 surface（appearance/surface.ushar → surface.generated.json）' {
-        & $renderScript -Apply -Target surface
-    }
-    Invoke-Generator '生成 ui bundle（ui.entry.ushar → dist/ui.generated.json）' {
-        & $bundleScript -Apply
-    }
+    try {
+        # 顺序即依赖：uiprogram（Card token）→ surface（消费 token）→ ui bundle（Config/ui 入口聚合）。
+        Invoke-Generator '生成 uiprogram（Card config/ui → ui.generated.json）' {
+            & $renderScript -Apply -Target uiprogram -DiagFile $diagPath
+        }
+        Invoke-Generator '生成 surface（appearance/surface.ushar → surface.generated.json）' {
+            & $renderScript -Apply -Target surface -DiagFile $diagPath
+        }
+        Invoke-Generator '生成 ui bundle（ui.entry.ushar → dist/ui.generated.json）' {
+            & $bundleScript -Apply
+        }
 
-    if (Test-Path -LiteralPath $cardExe -PathType Leaf) {
-        $declConfigDir = Join-Path $root ("Projects\Card\BuildOutput\Declaration\{0}\config" -f $Configuration)
-        Invoke-Generator '生成 Card 声明（Projects/Card/config → ui-surface.generated.json）' {
-            & dotnet $cardExe --root $cardConfigRoot --out-dir $declConfigDir
+        # 唯一写者 = Card.Declaration.csproj 的 GenerateVoxelDeclarations（生成 + Sync 部署）；
+        # 本脚本禁直写 ui-surface.generated.json（写点=1）。
+        if ($null -ne $faceCard) {
+            $cardProject = Join-Path $root ([string]$faceCard.Project)
+            if (Test-Path -LiteralPath $cardProject -PathType Leaf) {
+                Invoke-Generator '生成 Card 声明（唯一写者 = Card.Declaration.csproj 目标）' {
+                    & dotnet build $cardProject -c $Configuration -t:GenerateVoxelDeclarations --nologo -v:q @guardArgs
+                }
+                if ((Test-Path -LiteralPath (Join-Path $root $cardArtifactRel) -PathType Leaf) -and
+                    (-not $artifactRels.Contains($cardArtifactRel))) { $artifactRels.Add($cardArtifactRel) }
+            }
+            else {
+                Write-Host ("[UiConfig] Card 声明工程缺失：{0}（无法生成）" -f $cardProject) -ForegroundColor DarkYellow
+            }
         }
-        if (Test-Path -LiteralPath (Join-Path $root $cardArtifactRel) -PathType Leaf) {
-            if (-not $artifactRels.Contains($cardArtifactRel)) { $artifactRels.Add($cardArtifactRel) }
-        }
+
+        $script:ToolDiagnostics = @(Read-ToolDiagnostics -Path $diagPath)
     }
-    else {
-        Write-Host ("[UiConfig] 跳过 Card 声明：生成器缺失（{0}）" -f $cardExe) -ForegroundColor DarkYellow
+    finally {
+        Remove-Item -LiteralPath $diagPath -Force -ErrorAction SilentlyContinue
     }
 }
 
 # ── 主流程 ──
+# 判定词单源：Auto/-Check 对外只输出 FreshnessVerdict.psd1 的受控词。
+Import-Module (Join-Path $baselineUi 'UiPipelineParity.psm1') -Force -DisableNameChecking
+
 if ($mode -eq 'Check') {
     $recompute = Invoke-ArtifactRecompute
     $wallpaperIssues = @(Test-WallpaperSelection)
-    if (@($recompute.Drift).Count -eq 0 -and $wallpaperIssues.Count -eq 0) {
+    $parityIssues = @(Get-UiPipelineParityViolations -RepoRoot $root -Configuration $Configuration)
+    foreach ($item in @($recompute.Warnings | Select-Object -First 12)) { Write-Host ('   - [warning] ' + $item) -ForegroundColor DarkYellow }
+    $red = (@($recompute.Drift).Count -gt 0) -or ($wallpaperIssues.Count -gt 0) -or ($parityIssues.Count -gt 0)
+    if (-not $red) {
         if (@($recompute.Unavailable).Count -gt 0) {
-            Write-Host ("[UiConfig] Unrecorded（生成器不可得，⊥ 不判定）：{0}" -f (@($recompute.Unavailable) -join ', ')) -ForegroundColor DarkGray
+            Write-Host ("[UiConfig] {0}：{1}" -f (Test-VerdictWord 'Unrecorded(tool)'), (@($recompute.Unavailable) -join ', ')) -ForegroundColor DarkGray
             exit 0
         }
-        Write-Host '[UiConfig] OK：声明源与生成物逐字节一致（生成器复算）。' -ForegroundColor Green
+        Write-Host ("[UiConfig] {0}：声明源与生成物逐字节一致（生成器复算 + 工具身份）。" -f (Test-VerdictWord 'Fresh')) -ForegroundColor Green
         exit 0
     }
     if (@($recompute.Drift).Count -gt 0) {
-        Write-Host '[UiConfig] 检测到配置陈旧（生成器复算 ≠ 磁盘产物）：' -ForegroundColor Red
+        Write-Host '[UiConfig] 检测到配置陈旧（判定见下）：' -ForegroundColor Red
         foreach ($item in @($recompute.Drift | Select-Object -First 40)) { Write-Host ('   - ' + $item) -ForegroundColor Red }
     }
     foreach ($item in @($wallpaperIssues | Select-Object -First 40)) { Write-Host ('   - ' + $item) -ForegroundColor Red }
+    foreach ($item in @($parityIssues | Select-Object -First 40)) { Write-Host ('   - ' + $item) -ForegroundColor Red }
     Write-Host '处置：pwsh Frame\PowerShellScript\Share\Ui\Invoke-UiConfigGeneration.ps1 -Apply' -ForegroundColor Yellow
     exit 1
 }
@@ -489,30 +651,35 @@ if ($mode -eq 'Auto' -and $null -ne $record) {
     $verdict = Compare-Snapshot -Record $record -Snapshot $snapshot
     if ($verdict.Fresh) {
         $wallpaperIssues = @(Test-WallpaperSelection)
-        if ($wallpaperIssues.Count -eq 0) { exit 0 }
-        Write-Host ('[UiConfig] 壁纸声明非法（{0} 项）⇒ 重新校验前拒绝通过' -f $wallpaperIssues.Count) -ForegroundColor Red
+        $parityIssues = @(Get-UiPipelineParityViolations -RepoRoot $root -Configuration $Configuration)
+        if ($wallpaperIssues.Count -eq 0 -and $parityIssues.Count -eq 0) { exit 0 }
+        Write-Host ('[UiConfig] {0}：壁纸/管线声明非法 ⇒ 拒绝通过' -f (Test-VerdictWord 'Stale(config)')) -ForegroundColor Red
         foreach ($item in @($wallpaperIssues | Select-Object -First 12)) { Write-Host ('   - ' + $item) -ForegroundColor Red }
+        foreach ($item in @($parityIssues | Select-Object -First 12)) { Write-Host ('   - ' + $item) -ForegroundColor Red }
         exit 1
     }
-    Write-Host ('[UiConfig] 配置陈旧（{0} 项）⇒ 重生成' -f @($verdict.Changed).Count) -ForegroundColor DarkYellow
+    Write-Host ('[UiConfig] {0}（{1} 项）⇒ 重生成' -f $verdict.Verdict, @($verdict.Changed).Count) -ForegroundColor DarkYellow
     foreach ($c in @($verdict.Changed | Select-Object -First 12)) { Write-Host ('   - ' + $c) -ForegroundColor DarkYellow }
 }
 
-# 冷启动（无记录）：生成工具未就绪时不阻断首次构建（Unrecorded，不冒充通过）。
+# 冷启动（无记录）：生成器面任一缺失 ⇒ Unrecorded(tool)（⊥，不判新鲜、不冒充通过）。
 if ($mode -eq 'Auto' -and $null -eq $record) {
-    $toolDll = Join-Path $root 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
-    if (-not (Test-Path -LiteralPath $toolDll -PathType Leaf)) {
-        Write-Host ("[UiConfig] Unrecorded：生成工具未就绪（{0}），首次构建不判配置新鲜度。" -f $toolDll) -ForegroundColor DarkGray
+    $missingTools = @($faceOk | Where-Object { -not (Test-Path -LiteralPath (Join-Path $root ([string]$_.Binary)) -PathType Leaf) })
+    if ($missingTools.Count -gt 0) {
+        $names = ($missingTools | ForEach-Object { $_.Id }) -join ', '
+        Write-Host ("[UiConfig] {0}：生成工具未就绪（{1}），首次构建不判配置新鲜度。" -f (Test-VerdictWord 'Unrecorded(tool)'), $names) -ForegroundColor DarkGray
         exit 0
     }
 }
 
-# Card 生成器缺失时：若已有记录（说明此前可生成），陈旧即不可修复 ⇒ fail-closed。
-$cardExePath = Join-Path $root ("Projects\Card\BuildOutput\Declaration\{0}\Card.Declaration.dll" -f $Configuration)
-if ($null -ne $record -and -not (Test-Path -LiteralPath $cardExePath -PathType Leaf) -and
-    (Test-Path -LiteralPath (Join-Path $root $cardArtifactRel) -PathType Leaf)) {
-    Write-Host ('[UiConfig] Card 声明生成器缺失，无法重生成陈旧产物：{0}' -f $cardExePath) -ForegroundColor Red
-    exit 1
+# 有记录且产物存在但生成器缺失：不可重生成 ⇒ fail-closed（Stale(tool)）。
+if ($null -ne $record -and $null -ne $faceCard) {
+    $cardBinary = Join-Path $root ([string]$faceCard.Binary)
+    if (-not (Test-Path -LiteralPath $cardBinary -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $root $cardArtifactRel) -PathType Leaf)) {
+        Write-Host ('[UiConfig] {0}：Card 声明生成器缺失，无法重生成陈旧产物：{1}' -f (Test-VerdictWord 'Stale(tool)'), $cardBinary) -ForegroundColor Red
+        exit 1
+    }
 }
 
 # 生成前自举：用当前源码的生成器（-Check 不复算前不构建，保持只读）。
@@ -526,6 +693,14 @@ if ($wallpaperAfter.Count -gt 0) {
     exit 1
 }
 
+# 构建期阻断 pipeline 分叉（门禁只在跑门时发现，此处提前到生成期）。
+$parityAfter = @(Get-UiPipelineParityViolations -RepoRoot $root -Configuration $Configuration)
+if ($parityAfter.Count -gt 0) {
+    Write-Host ('[UiConfig] {0}：pipeline 声明分叉（dist ≠ Card）' -f (Test-VerdictWord 'Stale(config)')) -ForegroundColor Red
+    foreach ($item in @($parityAfter | Select-Object -First 40)) { Write-Host ('   - ' + $item) -ForegroundColor Red }
+    exit 1
+}
+
 $after = New-Snapshot
 $missing = @($after.Artifacts.Keys | Where-Object { [string]$after.Artifacts[$_] -eq 'missing' })
 if ($missing.Count -gt 0) {
@@ -533,5 +708,5 @@ if ($missing.Count -gt 0) {
     exit 1
 }
 Write-Record -Snapshot $after
-Write-Host ("[UiConfig] OK：已生成 {0} 份产物（sourceDigest={1}）。" -f $after.Artifacts.Count, $after.SourceDigest.Substring(0, 12)) -ForegroundColor Green
+Write-Host ("[UiConfig] {0}：已生成 {1} 份产物（sourceDigest={2}）。" -f (Test-VerdictWord 'Fresh'), $after.Artifacts.Count, $after.SourceDigest.Substring(0, 12)) -ForegroundColor Green
 exit 0

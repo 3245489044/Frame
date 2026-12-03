@@ -50,6 +50,9 @@ $contract = Import-LaunchContract -Path $contractPath
 
 # 原生调用退出码归一单源（D-07）：空值语义只在 NativeExit 声明；启动面 Fallback=0 必须显式。
 Import-Module (Join-Path $repoRoot 'Frame\PowerShellScript\Share\BuildGeneration\Exec\NativeExit.psm1') -Force -Global -DisableNameChecking
+# 失败原因词表单源（Baselines\Build\LaunchFailureVocabulary.psd1）：生产方与消费方共用一份正则。
+Import-Module (Join-Path $repoRoot 'Frame\PowerShellScript\Baselines\Build\LaunchFailureVocabulary.psm1') -Force -Global -DisableNameChecking
+$failurePatterns = @(Get-LaunchFailurePatterns -RepoRoot $repoRoot)
 
 # 入口声明先行解析（S0 需要入口级 Environment delta；S1 再做契约合格性判定）。
 # 解析失败**不得静默吞掉**：只记录原因，等 trace 就绪后走契约错误通道（exit 2 契约码）。
@@ -650,7 +653,12 @@ if ($decision -eq 'Build') {
     # [REASON] 是计划层的人类可读信息通道（PlanReport.Write-BuildPlanResult），正常构建也会打印
     #（baseline/声明根/闭包）⇒ 不得作为失败证据，否则真实原因被信息行顶掉（2026-11-20 S4）。
     $buildReasonLines = @($buildOutput |
-        Where-Object { $_ -match '^\s*\[FAIL\]|: error [A-Z]+[0-9]+|error MSB[0-9]+|: fatal ' } |
+        Where-Object {
+            $candidate = [string]$_
+            $hit = $false
+            foreach ($pattern in $failurePatterns) { if ($candidate -match $pattern) { $hit = $true; break } }
+            $hit
+        } |
         Select-Object -Unique)
     if ($buildRc -ne 0 -and -not $buildReused) {
         # 包装器异常是本次失败的真实原因，必须排在结构化行之前（它是唯一带调用栈的出口）。

@@ -22,7 +22,9 @@ param(
     # 声明根（缺省 = Agent Config；Card 侧传 Projects\Card\config）
     [string]$ConfigRoot = '',
     # 产物根（只改落盘位置，不改声明源；缺省 = 各产物规范位置）
-    [string]$OutRoot = ''
+    [string]$OutRoot = '',
+    # 工具诊断出口（机读 JSON；调用方据此判定 errors>0，缺省不写）
+    [string]$DiagFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,7 +83,14 @@ if ($OutFile -and $Target -eq 'all') {
 }
 
 $selected = @($definitions | Where-Object { $Target -eq 'all' -or $_.Target -eq $Target })
-$toolDll = Join-Path $root 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'
+# 工具定位单源 = Baselines\Ui\GeneratorFace.psd1（禁在本脚本手写 Bundle 路径）。
+Import-Module (Join-Path $root 'Frame\PowerShellScript\Baselines\Ui\GeneratorFace.psm1') -Force -DisableNameChecking
+$faceEntry = @(Get-GeneratorFace -RepoRoot $root) | Where-Object { [string]$_.Id -eq 'usharp-bundle' } | Select-Object -First 1
+if ($null -eq $faceEntry) {
+    Write-Error 'GeneratorFace 未声明 usharp-bundle（生成器面声明缺失，判据不可判）'
+    exit 2
+}
+$toolDll = Join-Path $root ([string]$faceEntry.Binary)
 if (-not (Test-Path -LiteralPath $toolDll)) {
     Write-Error "Usharp.Bundle 未构建：$toolDll（先构建 Frame\Usharp\src\Usharp.Bundle\Usharp.Bundle.csproj）"
     exit 2
@@ -93,6 +102,7 @@ function ConvertTo-NormalizedJson([string]$text) {
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $results = @()
+$toolDiagnostics = [System.Collections.Generic.List[object]]::new()
 foreach ($definition in $selected) {
     $destination = if ($OutFile) { $OutFile } else { $definition.Out }
     $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ($definition.Target + '-' + [Guid]::NewGuid().ToString('N') + '.json')
@@ -108,7 +118,19 @@ foreach ($definition in $selected) {
             $toolArgs += $root
         }
         elseif ($tokensSpec -and (Test-Path -LiteralPath $tokensSpec)) { $toolArgs += $tokensSpec }
-        & dotnet $toolDll @toolArgs
+        # 捕获输出：既转发给人读，也解析 `<kind>: errors=N`（R2：计数不得被包装器丢弃）。
+        $toolOutput = @(& dotnet $toolDll @toolArgs 2>&1)
+        foreach ($line in $toolOutput) { Write-Host ([string]$line) }
+        foreach ($line in $toolOutput) {
+            $m = [regex]::Match(([string]$line), '^(?<kind>[A-Za-z][A-Za-z0-9-]*):\s*errors=(?<n>\d+)')
+            if ($m.Success) {
+                $toolDiagnostics.Add([pscustomobject]@{
+                        target = [string]$definition.Target
+                        kind   = [string]$m.Groups['kind'].Value
+                        errors = [int]$m.Groups['n'].Value
+                    })
+            }
+        }
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tempFile)) {
             Write-Error "$($definition.Target) 声明编译失败（声明缺项/形态非法，明细见上）"
             exit 1
@@ -118,6 +140,28 @@ foreach ($definition in $selected) {
     } finally {
         Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
     }
+}
+
+# 工具诊断落盘（机读；调用方据此判 errors>0）——同文件多次调用按 target|kind|errors 去重。
+if (-not [string]::IsNullOrWhiteSpace($DiagFile)) {
+    $existing = @()
+    if (Test-Path -LiteralPath $DiagFile -PathType Leaf) {
+        try { $existing = @((Get-Content -LiteralPath $DiagFile -Raw -Encoding UTF8 | ConvertFrom-Json).entries) }
+        catch { $existing = @() }
+    }
+    $seenDiag = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $distinct = [System.Collections.Generic.List[object]]::new()
+    foreach ($entry in @(@($existing) + @($toolDiagnostics))) {
+        if ($null -eq $entry) { continue }
+        $key = ('{0}|{1}|{2}' -f [string]$entry.target, [string]$entry.kind, [int]$entry.errors)
+        if ($seenDiag.Add($key)) { $distinct.Add($entry) }
+    }
+    $diagDoc = [ordered]@{
+        schema       = 'ui-tool-diagnostics-v1'
+        generatedUtc = [DateTime]::UtcNow.ToString('o')
+        entries      = @($distinct)
+    }
+    [System.IO.File]::WriteAllText($DiagFile, (($diagDoc | ConvertTo-Json -Depth 6) + "`n"), $utf8NoBom)
 }
 
 foreach ($stagingRoot in $stagingRoots) {

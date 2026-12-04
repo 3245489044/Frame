@@ -15,7 +15,8 @@
     # 2026-12-03 晚：切换到「UI 闪烁与玻璃失效（UI-FLICKER）」实施授权单（B1 起；CFG-1 保留在其清单，不再作为本批判据）。
     # 2026-12-03 深夜：切换到「UI 闪烁框架层重构（K 内核化）」实施授权单（K-A..K-E；UI-FLICKER 保留在其清单）。
     # 2026-12-03 追加 K-F（类型化车道键 + 合成提交面单点 + 门禁能力计数；F1/F2/F4）。
-    Manifest = @{ Value = 'Docs\analysis\2026\12\12.3\2026-12-03-UI闪烁-框架层通用框架重构.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    # 2026-12-04：切换到「声明指纹框架化（DF-B0..B5）」实施授权单（K 批保留在其清单）。
+    Manifest = @{ Value = 'Docs\analysis\2026\12\12.3\2026-12-03-声明指纹-框架层通用框架.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

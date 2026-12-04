@@ -4123,7 +4123,7 @@
         Tier   = 'fast'
         Family = 'Presentation'
         Form   = 'SingleSource'
-        Note   = 'UI 声明单源（14 号方案 M0/M1）：唯一入口 @bundle=1（ui.entry.ushar）+ include 非 optional 缺件=0 + includes≥8 正对照 + 产物 ui.generated.json/ui.baseline.json 逐字节=复算 + 基线指纹=产物指纹 + ui.generated.json 读点≤1'
+        Note   = 'UI 声明单源（14 号方案 M0/M1 + 声明指纹框架化 DF1-DF4）：唯一入口 @bundle=1（ui.entry.ushar）+ include 非 optional 缺件=0 + includes≥8 正对照 + 产物 ui.generated.json/ui.baseline.json/SurfaceSlots.g.cs 逐字节=复算 + 纯度守卫 I1（运行根文件/未登记角色⇒红）+ ui.generated.json 读点≤1；禁指纹副本（UB4 已删）'
     }
     UiConfigFreshness = @{
         Domain = 'Ui'

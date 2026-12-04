@@ -176,6 +176,7 @@
     "ReconcileDriven": "Operation\\ReconcileDriven\\ReconcileDriven.csproj",
     "WorkFlowMethod": "Operation\\WorkFlowMethod\\WorkFlowMethod.csproj",
     "DataManage": "Plate\\DataManage\\DataManage.csproj",
+    "DataManage.Sqlite": "Plate\\DataManage\\DataManage.Sqlite\\DataManage.Sqlite.csproj",
     "DataManage.PathManager": "Plate\\DataManage\\DataManage.PathManager\\DataManage.PathManager.csproj",
     "DslMethod": "Plate\\DslMethod\\DslMethod.csproj",
     "StructuralWalk": "Plate\\StructuralWalk\\StructuralWalk.csproj",

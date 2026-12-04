@@ -39,12 +39,17 @@ param(
     [Parameter(ParameterSetName = 'Auto')][switch]$Auto,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
     # 生成记录落点（缺省 = BuildOutput\.build-gate\ui-config.generation.<Cfg>.json，非入库）。
-    [string]$RecordPath = ''
+    [string]$RecordPath = '',
+    # DataRoot（缺省 = WF_DATA_ROOT else <repo>\Data；构建层用 DataRoot.psm1 解析后传入）。
+    [string]$DataRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
+# DF3：期望指纹配置落点（Data 根；Frame 不 import Projects，解析规则见 Resolve-UiFingerprintConfigPath）。
+Import-Module (Join-Path $PSScriptRoot 'UiBundleCompiler.psm1') -Force
+$fingerprintConfigPath = Resolve-UiFingerprintConfigPath -Root $root -DataRoot $DataRoot
 $mode = switch ($PSCmdlet.ParameterSetName) {
     'Check' { 'Check' }
     'Apply' { 'Apply' }
@@ -461,8 +466,8 @@ function Invoke-ArtifactRecompute {
         $unavailable.Add($bundleScript)
     }
     else {
-        & $bundleScript -Check | Out-Host
-        if ($LASTEXITCODE -ne 0) { $drift.Add('ui bundle 复算≠产物：dist/ui.generated.json + ui.baseline.json') }
+        & $bundleScript -Check -FingerprintConfigPath $fingerprintConfigPath | Out-Host
+        if ($LASTEXITCODE -ne 0) { $drift.Add('ui bundle 复算≠产物或期望指纹配置不一致：dist/ui.generated.json + ui.baseline.json（DF3）') }
     }
 
     $cardArtifact = Join-Path $root $cardArtifactRel
@@ -590,8 +595,8 @@ function Invoke-Generation {
         Invoke-Generator '生成 surface（appearance/surface.ushar → surface.generated.json）' {
             & $renderScript -Apply -Target surface -DiagFile $diagPath
         }
-        Invoke-Generator '生成 ui bundle（ui.entry.ushar → dist/ui.generated.json）' {
-            & $bundleScript -Apply
+        Invoke-Generator '生成 ui bundle（ui.entry.ushar → dist/ui.generated.json + 期望指纹配置）' {
+            & $bundleScript -Apply -FingerprintConfigPath $fingerprintConfigPath
         }
 
         # 唯一写者 = Card.Declaration.csproj 的 GenerateVoxelDeclarations（生成 + Sync 部署）；

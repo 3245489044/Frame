@@ -1,5 +1,6 @@
 using System.Data.SQLite;
 using Share.DataSlice;
+using UniversalWorkflowFramework.StorageFramework.Sqlite;
 
 namespace DataCenter.Slice;
 
@@ -10,11 +11,16 @@ namespace DataCenter.Slice;
 internal sealed partial class SqlSliceStore : ISliceStore
 {
     private readonly SQLiteConnection _connection;
-    private int _atomicDepth;
+    private readonly SqliteConnectionSession _commands;
+    private readonly SqliteAtomicBatch _atomic;
     private bool _schemaReady;
 
     public SqlSliceStore(SQLiteConnection connection)
-        => _connection = connection ?? throw new ArgumentNullException(nameof(connection));
+    {
+        _connection = connection ?? throw new ArgumentNullException(nameof(connection));
+        _commands = new SqliteConnectionSession(connection);
+        _atomic = new SqliteAtomicBatch(connection);
+    }
 
     /// <summary>建表幂等（懒加载一次）：直接使用本载体（未走写 host 的 OnOpened）时也自足。</summary>
     private void EnsureSchema()
@@ -24,19 +30,10 @@ internal sealed partial class SqlSliceStore : ISliceStore
         _schemaReady = true;
     }
 
-    private SQLiteCommand Command(string sql)
-    {
-        var command = _connection.CreateCommand();
-        command.CommandText = sql;
-        return command;
-    }
-
     public void PutBlob(ContentId id, string codec, byte[] data)
     {
-        using var command = Command("INSERT OR IGNORE INTO slice_blob(hash,codec,data) VALUES(@h,@c,@d);");
-        command.Parameters.AddWithValue("@h", id.Hash);
-        command.Parameters.AddWithValue("@c", codec);
-        command.Parameters.AddWithValue("@d", data);
+        using var command = _commands.CreateCommand("INSERT OR IGNORE INTO slice_blob(hash,codec,data) VALUES(@h,@c,@d);");
+        command.Add("@h", id.Hash).Add("@c", codec).Add("@d", data);
         command.ExecuteNonQuery();
     }
 
@@ -52,48 +49,48 @@ internal sealed partial class SqlSliceStore : ISliceStore
         DateTimeOffset at,
         string? causeJson)
     {
-        using var command = Command(
+        using var command = _commands.CreateCommand(
             "INSERT INTO slice_change(commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json) " +
             "VALUES(@c,@s,@t,@k,@o,@p,@n,@b,@a,@cause);");
-        command.Parameters.AddWithValue("@c", commitId);
-        command.Parameters.AddWithValue("@s", sourceKey);
-        command.Parameters.AddWithValue("@t", table);
-        command.Parameters.AddWithValue("@k", key);
-        command.Parameters.AddWithValue("@o", (int)op);
-        command.Parameters.AddWithValue("@p", Db(prev));
-        command.Parameters.AddWithValue("@n", Db(next));
-        command.Parameters.AddWithValue("@b", bytes);
-        command.Parameters.AddWithValue("@a", at.ToString("O"));
-        command.Parameters.AddWithValue("@cause", (object?)causeJson ?? DBNull.Value);
+        command.Add("@c", commitId);
+        command.Add("@s", sourceKey);
+        command.Add("@t", table);
+        command.Add("@k", key);
+        command.Add("@o", (int)op);
+        command.Add("@p", prev?.Hash);
+        command.Add("@n", next?.Hash);
+        command.Add("@b", bytes);
+        command.Add("@a", at.ToString("O"));
+        command.Add("@cause", causeJson);
         command.ExecuteNonQuery();
 
-        using var idCommand = Command("SELECT last_insert_rowid();");
-        return Convert.ToInt64(idCommand.ExecuteScalar());
+        using var idCommand = _commands.CreateCommand("SELECT last_insert_rowid();");
+        return SqliteValue.Long(idCommand.ExecuteScalar());
     }
 
     public void SetHead(string table, string key, ContentId? hash, long seq)
     {
-        using var command = Command(
+        using var command = _commands.CreateCommand(
             "INSERT INTO slice_head(tbl,key,hash,seq) VALUES(@t,@k,@h,@s) " +
             "ON CONFLICT(tbl,key) DO UPDATE SET hash=excluded.hash, seq=excluded.seq;");
-        command.Parameters.AddWithValue("@t", table);
-        command.Parameters.AddWithValue("@k", key);
-        command.Parameters.AddWithValue("@h", Db(hash));
-        command.Parameters.AddWithValue("@s", seq);
+        command.Add("@t", table);
+        command.Add("@k", key);
+        command.Add("@h", hash?.Hash);
+        command.Add("@s", seq);
         command.ExecuteNonQuery();
     }
 
     public void AppendCommit(CommitRecord commit)
     {
-        using var command = Command(
+        using var command = _commands.CreateCommand(
             "INSERT INTO slice_commit(commit_id,seq_lo,seq_hi,at,cause_json,parent,kind) VALUES(@c,@lo,@hi,@a,@cause,@p,@k);");
-        command.Parameters.AddWithValue("@c", commit.CommitId);
-        command.Parameters.AddWithValue("@lo", commit.SeqLo);
-        command.Parameters.AddWithValue("@hi", commit.SeqHi);
-        command.Parameters.AddWithValue("@a", commit.At.ToString("O"));
-        command.Parameters.AddWithValue("@cause", (object?)commit.CauseJson ?? DBNull.Value);
-        command.Parameters.AddWithValue("@p", (object?)commit.Parent ?? DBNull.Value);
-        command.Parameters.AddWithValue("@k", commit.Kind.ToString());
+        command.Add("@c", commit.CommitId);
+        command.Add("@lo", commit.SeqLo);
+        command.Add("@hi", commit.SeqHi);
+        command.Add("@a", commit.At.ToString("O"));
+        command.Add("@cause", commit.CauseJson);
+        command.Add("@p", commit.Parent);
+        command.Add("@k", commit.Kind.ToString());
         command.ExecuteNonQuery();
     }
 
@@ -104,18 +101,18 @@ internal sealed partial class SqlSliceStore : ISliceStore
     public long ReserveCommitOrdinal()
     {
         EnsureSchema();
-        using (var init = Command("INSERT OR IGNORE INTO slice_meta(name,value) VALUES('commit_seq',0);"))
+        using (var init = _commands.CreateCommand("INSERT OR IGNORE INTO slice_meta(name,value) VALUES('commit_seq',0);"))
         {
             init.ExecuteNonQuery();
         }
 
-        using (var bump = Command("UPDATE slice_meta SET value=value+1 WHERE name='commit_seq';"))
+        using (var bump = _commands.CreateCommand("UPDATE slice_meta SET value=value+1 WHERE name='commit_seq';"))
         {
             bump.ExecuteNonQuery();
         }
 
-        using var read = Command("SELECT value FROM slice_meta WHERE name='commit_seq';");
-        return ToLong(read.ExecuteScalar());
+        using var read = _commands.CreateCommand("SELECT value FROM slice_meta WHERE name='commit_seq';");
+        return SqliteValue.Long(read.ExecuteScalar());
     }
 
     /// <summary>
@@ -126,52 +123,14 @@ internal sealed partial class SqlSliceStore : ISliceStore
     {
         ArgumentNullException.ThrowIfNull(action);
         EnsureSchema();
-        if (_atomicDepth > 0)
-        {
-            _atomicDepth++;
-            try { action(); }
-            finally { _atomicDepth--; }
-            return;
-        }
-
-        using (var begin = Command("BEGIN IMMEDIATE;"))
-        {
-            begin.ExecuteNonQuery();
-        }
-
-        _atomicDepth = 1;
-        try
-        {
-            action();
-            using var commit = Command("COMMIT;");
-            commit.ExecuteNonQuery();
-        }
-        catch
-        {
-            try
-            {
-                using var rollback = Command("ROLLBACK;");
-                rollback.ExecuteNonQuery();
-            }
-            catch (Exception)
-            {
-                // 事务已被驱动/连接收尾：保留原失败，不覆盖。
-            }
-
-            throw;
-        }
-        finally
-        {
-            _atomicDepth = 0;
-        }
+        _atomic.Execute(action);
     }
 
     public void AppendRef(SliceRef reference)
     {
-        using (var exists = Command("SELECT 1 FROM slice_ref WHERE scope=@s AND name=@n LIMIT 1;"))
+        using (var exists = _commands.CreateCommand("SELECT 1 FROM slice_ref WHERE scope=@s AND name=@n LIMIT 1;"))
         {
-            exists.Parameters.AddWithValue("@s", reference.Scope);
-            exists.Parameters.AddWithValue("@n", reference.Name);
+            exists.Add("@s", reference.Scope).Add("@n", reference.Name);
             if (exists.ExecuteScalar() is not null)
             {
                 throw new InvalidOperationException(
@@ -179,40 +138,34 @@ internal sealed partial class SqlSliceStore : ISliceStore
             }
         }
 
-        using var command = Command("INSERT INTO slice_ref(scope,name,seq,commit_id) VALUES(@s,@n,@q,@c);");
-        command.Parameters.AddWithValue("@s", reference.Scope);
-        command.Parameters.AddWithValue("@n", reference.Name);
-        command.Parameters.AddWithValue("@q", reference.Seq);
-        command.Parameters.AddWithValue("@c", reference.CommitId);
+        using var command = _commands.CreateCommand("INSERT INTO slice_ref(scope,name,seq,commit_id) VALUES(@s,@n,@q,@c);");
+        command.Add("@s", reference.Scope);
+        command.Add("@n", reference.Name);
+        command.Add("@q", reference.Seq);
+        command.Add("@c", reference.CommitId);
         command.ExecuteNonQuery();
     }
 
     public void AppendGap(GapRecord gap)
     {
-        using var command = Command("INSERT INTO slice_gap(seq_lo,seq_hi,reason,at) VALUES(@lo,@hi,@r,@a);");
-        command.Parameters.AddWithValue("@lo", gap.SeqLo);
-        command.Parameters.AddWithValue("@hi", gap.SeqHi);
-        command.Parameters.AddWithValue("@r", gap.Reason);
-        command.Parameters.AddWithValue("@a", gap.At.ToString("O"));
+        using var command = _commands.CreateCommand("INSERT INTO slice_gap(seq_lo,seq_hi,reason,at) VALUES(@lo,@hi,@r,@a);");
+        command.Add("@lo", gap.SeqLo);
+        command.Add("@hi", gap.SeqHi);
+        command.Add("@r", gap.Reason);
+        command.Add("@a", gap.At.ToString("O"));
         command.ExecuteNonQuery();
     }
 
     public void AppendAnchor(AnchorRecord anchor)
     {
-        using var command = Command("INSERT INTO slice_anchor(seq,tbl,key_count,digest) VALUES(@s,@t,@k,@d);");
-        command.Parameters.AddWithValue("@s", anchor.Seq);
-        command.Parameters.AddWithValue("@t", anchor.Table);
-        command.Parameters.AddWithValue("@k", anchor.KeyCount);
-        command.Parameters.AddWithValue("@d", anchor.Digest.Hash);
+        using var command = _commands.CreateCommand("INSERT INTO slice_anchor(seq,tbl,key_count,digest) VALUES(@s,@t,@k,@d);");
+        command.Add("@s", anchor.Seq);
+        command.Add("@t", anchor.Table);
+        command.Add("@k", anchor.KeyCount);
+        command.Add("@d", anchor.Digest.Hash);
         command.ExecuteNonQuery();
     }
 
-    private static object Db(ContentId? id) => id is { } value ? value.Hash : DBNull.Value;
-
-    private static long ToLong(object? value) => value is null or DBNull ? 0L : Convert.ToInt64(value);
-
-    private static string ToText(object? value) => value is null or DBNull ? string.Empty : Convert.ToString(value) ?? string.Empty;
-
-    private static ContentId? ToId(object? value)
-        => value is null or DBNull || string.IsNullOrEmpty(Convert.ToString(value)) ? null : new ContentId(Convert.ToString(value)!);
+    private static ContentId? ToId(string? value)
+        => string.IsNullOrEmpty(value) ? null : new ContentId(value);
 }

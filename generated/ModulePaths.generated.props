@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-12-03 18:40:53
+  生成时间: 2026-12-04 13:26:29
 -->
 <Project>
 
@@ -123,6 +123,7 @@
     <Mod_ReconcileDriven>$(CsharpPrjDir)Operation\ReconcileDriven\</Mod_ReconcileDriven>
     <Mod_WorkFlowMethod>$(CsharpPrjDir)Operation\WorkFlowMethod\</Mod_WorkFlowMethod>
     <Mod_DataManage>$(CsharpPrjDir)Plate\DataManage\</Mod_DataManage>
+    <Mod_DataManage_Sqlite>$(CsharpPrjDir)Plate\DataManage\DataManage.Sqlite\</Mod_DataManage_Sqlite>
     <Mod_DataManage_PathManager>$(CsharpPrjDir)Plate\DataManage\DataManage.PathManager\</Mod_DataManage_PathManager>
     <Mod_DslMethod>$(CsharpPrjDir)Plate\DslMethod\</Mod_DslMethod>
     <Mod_StructuralWalk>$(CsharpPrjDir)Plate\StructuralWalk\</Mod_StructuralWalk>
@@ -305,6 +306,7 @@
     <Proj_ReconcileDriven>$(CsharpPrjDir)Operation\ReconcileDriven\ReconcileDriven.csproj</Proj_ReconcileDriven>
     <Proj_WorkFlowMethod>$(CsharpPrjDir)Operation\WorkFlowMethod\WorkFlowMethod.csproj</Proj_WorkFlowMethod>
     <Proj_DataManage>$(CsharpPrjDir)Plate\DataManage\DataManage.csproj</Proj_DataManage>
+    <Proj_DataManage_Sqlite>$(CsharpPrjDir)Plate\DataManage\DataManage.Sqlite\DataManage.Sqlite.csproj</Proj_DataManage_Sqlite>
     <Proj_DataManage_PathManager>$(CsharpPrjDir)Plate\DataManage\DataManage.PathManager\DataManage.PathManager.csproj</Proj_DataManage_PathManager>
     <Proj_DslMethod>$(CsharpPrjDir)Plate\DslMethod\DslMethod.csproj</Proj_DslMethod>
     <Proj_StructuralWalk>$(CsharpPrjDir)Plate\StructuralWalk\StructuralWalk.csproj</Proj_StructuralWalk>

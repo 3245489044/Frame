@@ -44,6 +44,130 @@ $script:RuntimeTables = @(
     @{ Symbol = 'SurfaceCompositionRoot'; Path = 'Frame\CsharpPrj\Share\Frameworks\SurfacePaint\SurfaceVolume\SurfaceCompositionRoot.cs'; Role = 'pipeline.mode-source' }
 )
 
+# ── 声明面注册（DF1/DF2/DF6）──
+# 单源 = Baselines\Declarations\DeclarationFaces.psd1：faceId → 算法 id；角色闭词表；运行角色永不参与指纹。
+$script:DeclarationFaceRegistryPath = 'Frame\PowerShellScript\Baselines\Declarations\DeclarationFaces.psd1'
+$script:DeclarationFaceRegistry = $null
+
+function Get-UiDeclarationFaceRegistry {
+    <#
+    .SYNOPSIS
+        读取声明面注册表（单源；禁在调用点手写 faceId/algorithmId/角色词）。
+    #>
+    if ($null -ne $script:DeclarationFaceRegistry) { return $script:DeclarationFaceRegistry }
+
+    $path = Join-Path (Get-UiRepoRoot -Start $PSScriptRoot) $script:DeclarationFaceRegistryPath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw ("declaration-face-registry-missing: {0}（禁以空表静默降级）" -f $path)
+    }
+
+    $script:DeclarationFaceRegistry = Import-PowerShellDataFile -LiteralPath $path
+    return $script:DeclarationFaceRegistry
+}
+
+function Get-UiFreshnessVerdictWord {
+    <#
+    .SYNOPSIS
+        判定词单源（Baselines\Ui\FreshnessVerdict.psd1）：原因码 → 受控判定词。
+    #>
+    param([Parameter(Mandatory)][string]$ReasonCode)
+
+    $path = Join-Path (Get-UiRepoRoot -Start $PSScriptRoot) 'Frame\PowerShellScript\Baselines\Ui\FreshnessVerdict.psd1'
+    $table = Import-PowerShellDataFile -LiteralPath $path
+    $map = $table.ReasonCodes
+    if (-not $map.ContainsKey($ReasonCode)) {
+        throw ("freshness-reason-code-unregistered: {0}（单源 = {1}）" -f $ReasonCode, $path)
+    }
+
+    return [string]$map[$ReasonCode]
+}
+
+function Get-UiFreshnessStateWord {
+    <#
+    .SYNOPSIS
+        判定词单源（FreshnessVerdict.psd1）：按状态名取受控词（存在性校验，禁手写字面量）。
+    #>
+    param([Parameter(Mandatory)][string]$Name)
+
+    $path = Join-Path (Get-UiRepoRoot -Start $PSScriptRoot) 'Frame\PowerShellScript\Baselines\Ui\FreshnessVerdict.psd1'
+    $table = Import-PowerShellDataFile -LiteralPath $path
+    $word = @($table.States | Where-Object { [string]$_ -eq $Name })
+    if ($word.Count -ne 1) {
+        throw ("freshness-state-unregistered: {0}（单源 = {1}）" -f $Name, $path)
+    }
+
+    return [string]$word[0]
+}
+
+function Resolve-UiFingerprintConfigPath {
+    <#
+    .SYNOPSIS
+        解析「期望指纹」配置落点（DF3）：<DataRoot>\UI\ui.bundle.fingerprint.json。
+    .DESCRIPTION
+        DataRoot 优先级：显式 -DataRoot → WF_DATA_ROOT → <repo>\Data（与 Frame 独立运行口径一致）。
+        Frame 不 import Projects；构建层负责用 DataRoot.psm1 解析后传入。
+    #>
+    param([string]$Root = '', [string]$DataRoot = '')
+
+    if ([string]::IsNullOrWhiteSpace($Root)) { $Root = Get-UiRepoRoot -Start $PSScriptRoot }
+    $resolvedDataRoot = if (-not [string]::IsNullOrWhiteSpace($DataRoot)) {
+        $DataRoot
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($env:WF_DATA_ROOT)) {
+        $env:WF_DATA_ROOT
+    }
+    else {
+        Join-Path $Root 'Data'
+    }
+
+    $registry = Get-UiDeclarationFaceRegistry
+    $relative = [string]$registry.Faces['ui.bundle'].ExpectedConfig
+    if ([string]::IsNullOrWhiteSpace($relative)) {
+        throw 'ui.bundle 未登记 ExpectedConfig（DF3 落点不可判）'
+    }
+
+    $relative = ($relative -replace '/', '\') -replace '^Data\\', ''
+    return [IO.Path]::GetFullPath((Join-Path $resolvedDataRoot $relative))
+}
+
+function Test-UiRuntimeRole {
+    <#
+    .SYNOPSIS
+        角色是否为运行角色（DF2：运行角色永不参与指纹）。
+    #>
+    param([AllowEmptyCollection()][string[]]$Roles = @())
+
+    $runtimeRoles = @((Get-UiDeclarationFaceRegistry).Roles.Runtime)
+    return @($Roles | Where-Object { $runtimeRoles -contains $_ }).Count -gt 0
+}
+
+function Get-UiFingerprintFromPairs {
+    <#
+    .SYNOPSIS
+        path-sha256 口径复算（唯一 PS 实现；一致性向量直接调用本函数）。
+    .DESCRIPTION
+        SHA256(join("\n", sortOrdinal("path|digest"* )))；entry 行与分节行同一口径。
+        分节过滤（运行角色 / optional 缺失）由调用方完成，本函数不解释角色。
+    #>
+    param(
+        [Parameter(Mandatory)][string]$EntryPath,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$EntryDigest,
+        [AllowEmptyCollection()][object[]]$Sections = @()
+    )
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add(('{0}|{1}' -f ($EntryPath -replace '\\', '/'), $EntryDigest))
+    foreach ($section in $Sections) {
+        $lines.Add(('{0}|{1}' -f ([string]$section.Path -replace '\\', '/'), [string]$section.Digest))
+    }
+
+    $payload = (($lines | Sort-Object -CaseSensitive) -join "`n")
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+
 function Get-UiRepoRoot {
     <#
     .SYNOPSIS
@@ -171,6 +295,26 @@ function Read-UiEntryManifest {
                 $knownCompat = if ($args.Contains('known-compat')) { [string]$args['known-compat'] } else { '' }
                 $exists = Test-Path -LiteralPath $abs
 
+                # DF2 纯度：角色决定身份（禁由 optional / known-compat 猜测「这个文件算不算声明」）。
+                $registry = Get-UiDeclarationFaceRegistry
+                $declarationRoles = @($registry.Roles.Declaration)
+                $runtimeRoles = @($registry.Roles.Runtime)
+                $unknownRoles = @($roles | Where-Object { ($declarationRoles -notcontains $_) -and ($runtimeRoles -notcontains $_) })
+                if ($unknownRoles.Count -gt 0) {
+                    $errors.Add(("[I1] 角色词未登记：{0} → {1}（闭词表单源 = {2}）" -f $rel, ($unknownRoles -join ','), $script:DeclarationFaceRegistryPath))
+                }
+
+                $runtimeHits = @($roles | Where-Object { $runtimeRoles -contains $_ })
+                $declarationHits = @($roles | Where-Object { $declarationRoles -contains $_ })
+                $isRuntime = ($runtimeHits.Count -gt 0)
+                $relNorm = ($rel -replace '\\', '/')
+                if ($isRuntime -and $declarationHits.Count -gt 0) {
+                    $errors.Add(("[I1] 分节同时标注声明角色与运行角色：{0}（声明面与运行域必须分离）" -f $relNorm))
+                }
+                if (-not $isRuntime -and $relNorm -like 'Data/*') {
+                    $errors.Add(("[I1] ANTI-DECLARATION-IMPURITY：运行根文件登记为声明分节：{0}（须标运行角色 userState|telemetry|session，或移出入口）" -f $relNorm))
+                }
+
                 if (-not $exists -and -not $optional) {
                     $errors.Add("[UB2] include 缺失（非 optional）：$rel")
                 }
@@ -182,6 +326,7 @@ function Read-UiEntryManifest {
                         Optional    = $optional
                         KnownCompat = $knownCompat
                         Exists      = $exists
+                        IsRuntime   = $isRuntime
                         Sha256      = if ($exists) { Get-UiFileSha256 -Path $abs } else { '' }
                         Bytes       = if ($exists) { (Get-Item -LiteralPath $abs).Length } else { 0 }
                     })
@@ -284,27 +429,37 @@ function Read-UiEntryManifest {
 function Get-UiBundleFingerprint {
     <#
     .SYNOPSIS
-        合成总指纹：entry + 各 include 的「相对路径|sha256」按 ordinal 排序后 SHA256。
+        ui.bundle 声明指纹（DF1/DF2/DF6）：entry + 声明分节，ordinal 排序后 SHA256。
 
     .DESCRIPTION
-        只看内容，不看时间/顺序/机器；缺件（optional 未落地）以 'missing' 参与，
-        保证「同一输入 ⇒ 同一指纹」且「删一条声明 ⇒ 指纹必变」。
+        参与面 = entry + 声明分节（roles ∌ runtimeRoles ∧ ¬(optional ∧ ¬exists)）。
+        运行角色分节永不参与（DF2）；非 optional 缺失分节以 'missing' 参与（删一条声明 ⇒ 指纹必变）。
+        本函数是 path-sha256 的唯一 PS 实现；一致性向量经 Get-UiFingerprintFromPairs 对拍。
     #>
-    param([Parameter(Mandatory)]$Manifest)
+    param(
+        [Parameter(Mandatory)]$Manifest,
+        [string]$AlgorithmId = ''
+    )
 
-    $lines = [System.Collections.Generic.List[string]]::new()
-    $lines.Add(('{0}|{1}' -f ($Manifest.EntryRelativePath -replace '\\', '/'), $Manifest.EntrySha256))
-    foreach ($inc in ($Manifest.Includes | Where-Object { -not $_.Optional -or $_.Exists })) {
-        $hash = if ($inc.Exists) { $inc.Sha256 } else { 'missing' }
-        $lines.Add(('{0}|{1}' -f ($inc.Path -replace '\\', '/'), $hash))
+    $registry = Get-UiDeclarationFaceRegistry
+    $declaredAlgorithm = [string]$registry.Faces['ui.bundle'].AlgorithmId
+    if ([string]::IsNullOrWhiteSpace($AlgorithmId)) { $AlgorithmId = $declaredAlgorithm }
+    if ($AlgorithmId -ne 'decl-face.path-sha256.v1' -or $declaredAlgorithm -ne $AlgorithmId) {
+        throw ("ui-bundle-fingerprint-algorithm-mismatch: 请求 '{0}' / 注册 '{1}'（PS 侧实现 = decl-face.path-sha256.v1）" -f $AlgorithmId, $declaredAlgorithm)
     }
 
-    $sorted = ($lines | Sort-Object -CaseSensitive)
-    $payload = ($sorted -join "`n")
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try { return ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant() }
-    finally { $sha.Dispose() }
+    $sections = [System.Collections.Generic.List[object]]::new()
+    foreach ($inc in $Manifest.Includes) {
+        $isRuntime = ($null -ne $inc.PSObject.Properties['IsRuntime']) -and [bool]$inc.IsRuntime
+        if ($isRuntime) { continue }
+        if ($inc.Optional -and -not $inc.Exists) { continue }
+        $sections.Add([pscustomobject]@{
+                Path   = [string]$inc.Path
+                Digest = if ($inc.Exists) { [string]$inc.Sha256 } else { 'missing' }
+            })
+    }
+
+    return Get-UiFingerprintFromPairs -EntryPath $Manifest.EntryRelativePath -EntryDigest $Manifest.EntrySha256 -Sections $sections.ToArray()
 }
 
 function Get-UiDeclaredFacts {
@@ -360,7 +515,8 @@ function New-UiGeneratedArtifact {
     param([Parameter(Mandatory)]$Manifest)
 
     $facts = Get-UiDeclaredFacts -Manifest $Manifest
-    $fingerprint = Get-UiBundleFingerprint -Manifest $Manifest
+    $algorithmId = [string](Get-UiDeclarationFaceRegistry).Faces['ui.bundle'].AlgorithmId
+    $fingerprint = Get-UiBundleFingerprint -Manifest $Manifest -AlgorithmId $algorithmId
 
     $includeRows = @($Manifest.Includes | ForEach-Object {
             [ordered]@{
@@ -399,8 +555,9 @@ function New-UiGeneratedArtifact {
         generator        = $script:GeneratorId
         generatedFrom    = ($script:EntryRelativePath -replace '\\', '/')
         entryFingerprint = $Manifest.EntrySha256
+        algorithmId      = $algorithmId
         fingerprint      = $fingerprint
-        fingerprintScope = 'entry + includes（path|sha256，ordinal 排序）'
+        fingerprintScope = 'entry + 声明分节（roles ∩ runtimeRoles 不参与；optional 缺失不参与；path|sha256，ordinal 排序）'
         bundle           = [ordered]@{ includeOrder = $Manifest.IncludeOrder; includes = $includeRows }
         pipeline         = $Manifest.Pipeline
         derived          = [ordered]@{
@@ -433,6 +590,7 @@ function New-UiGeneratedArtifact {
     return [pscustomobject]@{
         Text        = ($artifact | ConvertTo-Json -Depth 20 -Compress)
         Fingerprint = $fingerprint
+        AlgorithmId = $algorithmId
         Counts      = $artifact.counts
         SlotValues  = $slotValues
         RoleSlotValues = $slotList
@@ -494,9 +652,6 @@ function New-SurfaceSlotsArtifact {
     $lines.Add('')
     $lines.Add('    /// <summary>唯一入口（相对仓库根）。</summary>')
     $lines.Add('    public const string GeneratedFrom = "Config/ui/ui.entry.ushar";')
-    $lines.Add('')
-    $lines.Add('    /// <summary>声明指纹（= ui.generated.json 的 fingerprint）。</summary>')
-    $lines.Add(('    public const string Fingerprint = "{0}";' -f $Generated.Fingerprint))
     $lines.Add('')
     $lines.Add('    /// <summary>矩阵行（root/nested 已展开）。</summary>')
     $lines.Add('    public static readonly IReadOnlyList<SurfaceSlotRow> Rows = new SurfaceSlotRow[]')
@@ -579,10 +734,9 @@ function New-UiBaselineArtifact {
     $slotValues = @($Generated.SlotValues)
 
     $baseline = [ordered]@{
-        schema                   = $script:SchemaBaseline
-        generatedFrom            = ($script:GeneratedRelativePath -replace '\\', '/')
-        generatedFromFingerprint = $Generated.Fingerprint
-        ratchet                  = [ordered]@{
+        schema      = $script:SchemaBaseline
+        generatedFrom = ($script:GeneratedRelativePath -replace '\\', '/')
+        ratchet     = [ordered]@{
             includes  = [int]$Generated.Counts.includes
             bytes     = [int]$Generated.Counts.bytes
             slotRows  = [int]$Generated.Counts.slotRows
@@ -678,6 +832,7 @@ function New-UiInventoryArtifact {
         generator         = $script:GeneratorId
         entry             = ($Manifest.EntryRelativePath -replace '\\', '/')
         entryFingerprint  = $Manifest.EntrySha256
+        algorithmId       = [string](Get-UiDeclarationFaceRegistry).Faces['ui.bundle'].AlgorithmId
         bundleFingerprint = Get-UiBundleFingerprint -Manifest $Manifest
         sources           = $sources
         artifacts         = $artifacts
@@ -740,15 +895,109 @@ function Test-UiBundleDrift {
     return [pscustomobject]@{ Ok = $ok; Reasons = $reasons.ToArray(); Generated = $generated; Baseline = $baseline }
 }
 
+function New-UiFingerprintConfigArtifact {
+    <#
+    .SYNOPSIS
+        期望指纹配置（DF3）：<DataRoot>\UI\ui.bundle.fingerprint.json 的内容（DF1 投影，零新计算）。
+    .DESCRIPTION
+        sections = 声明分节（参与指纹）；externalRefs = 运行分节（只登记 path/roles/exists，不参与指纹）。
+    #>
+    param(
+        [Parameter(Mandatory)]$Manifest,
+        [Parameter(Mandatory)]$Generated
+    )
+
+    $sections = [System.Collections.Generic.List[object]]::new()
+    $externalRefs = [System.Collections.Generic.List[object]]::new()
+    foreach ($inc in $Manifest.Includes) {
+        $isRuntime = ($null -ne $inc.PSObject.Properties['IsRuntime']) -and [bool]$inc.IsRuntime
+        $path = ([string]$inc.Path -replace '\\', '/')
+        if ($isRuntime) {
+            $externalRefs.Add([ordered]@{
+                    path   = $path
+                    roles  = @($inc.Roles)
+                    exists = [bool]$inc.Exists
+                    note   = '运行态；仅登记，不参与指纹（DF2）'
+                })
+            continue
+        }
+        if ($inc.Optional -and -not $inc.Exists) { continue }
+        $sections.Add([ordered]@{
+                path     = $path
+                roles    = @($inc.Roles)
+                optional = [bool]$inc.Optional
+                exists   = [bool]$inc.Exists
+                digest   = if ($inc.Exists) { [string]$inc.Sha256 } else { 'missing' }
+                bytes    = [int]$inc.Bytes
+            })
+    }
+
+    $orderedSections = @($sections | Sort-Object -Property { [string]$_.path } -CaseSensitive)
+    $orderedRefs = @($externalRefs | Sort-Object -Property { [string]$_.path } -CaseSensitive)
+
+    $document = [ordered]@{
+        schema       = 'declaration-face-fingerprint-v1'
+        faceId       = 'ui.bundle'
+        algorithmId  = [string]$Generated.AlgorithmId
+        generatedFrom = ([string]$Manifest.EntryRelativePath -replace '\\', '/')
+        fingerprint  = [string]$Generated.Fingerprint
+        scope        = 'entry + declaration sections（roles ∩ runtimeRoles 不参与；path|digest，ordinal 排序）'
+        entry        = [ordered]@{
+            path   = ([string]$Manifest.EntryRelativePath -replace '\\', '/')
+            digest = [string]$Manifest.EntrySha256
+        }
+        sections     = $orderedSections
+        externalRefs = $orderedRefs
+    }
+
+    return [pscustomobject]@{
+        Text        = ($document | ConvertTo-Json -Depth 20 -Compress)
+        Fingerprint = [string]$Generated.Fingerprint
+    }
+}
+
+function Test-UiFingerprintConfig {
+    <#
+    .SYNOPSIS
+        期望指纹配置对账（DF3/DF5）：缺失 = Unrecorded(config)，不一致 = Stale(config)。
+    .DESCRIPTION
+        只作辅助判据；权威判据仍是「从 repo 声明复算 == 产物字节」（门禁不读 Data）。
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Fingerprint
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return [pscustomobject]@{ State = 'Missing'; Actual = ''; Verdict = (Get-UiFreshnessVerdictWord -ReasonCode 'no-record') }
+    }
+
+    $actual = ''
+    try {
+        $document = [System.IO.File]::ReadAllText($Path) | ConvertFrom-Json
+        $actual = [string]$document.fingerprint
+    }
+    catch {
+        return [pscustomobject]@{ State = 'Invalid'; Actual = ''; Verdict = (Get-UiFreshnessVerdictWord -ReasonCode 'artifact-changed') }
+    }
+
+    if ($actual -eq $Fingerprint) {
+        return [pscustomobject]@{ State = 'Match'; Actual = $actual; Verdict = (Get-UiFreshnessStateWord -Name 'Fresh') }
+    }
+
+    return [pscustomobject]@{ State = 'Mismatch'; Actual = $actual; Verdict = (Get-UiFreshnessVerdictWord -ReasonCode 'artifact-changed') }
+}
+
 function Write-UiBundleArtifacts {
     <#
     .SYNOPSIS
-        写盘（唯一允许的写模式 = -Apply）：ui.generated.json + ui.baseline.json。
+        写盘（唯一允许的写模式 = -Apply）：ui.generated.json + ui.baseline.json + SurfaceSlots.g.cs + 期望指纹配置。
     #>
     param(
         [Parameter(Mandatory)]$Manifest,
         [Parameter(Mandatory)]$Generated,
-        [Parameter(Mandatory)]$Baseline
+        [Parameter(Mandatory)]$Baseline,
+        [string]$FingerprintConfigPath = ''
     )
 
     $slotsCs = New-SurfaceSlotsArtifact -Manifest $Manifest -Generated $Generated
@@ -763,6 +1012,15 @@ function Write-UiBundleArtifacts {
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
         [System.IO.File]::WriteAllText($t.Path, $t.Text, $utf8NoBom)
         Write-Host ("[OK] 已生成 {0}" -f $t.Path) -ForegroundColor Green
+    }
+
+    # DF3：期望指纹配置落 Data（派生值，不入声明输入面 ⇒ 不引起自激陈旧）。
+    if (-not [string]::IsNullOrWhiteSpace($FingerprintConfigPath)) {
+        $config = New-UiFingerprintConfigArtifact -Manifest $Manifest -Generated $Generated
+        $configDir = Split-Path -Parent $FingerprintConfigPath
+        if (-not (Test-Path -LiteralPath $configDir)) { New-Item -ItemType Directory -Path $configDir -Force | Out-Null }
+        [System.IO.File]::WriteAllText($FingerprintConfigPath, $config.Text, $utf8NoBom)
+        Write-Host ("[OK] 已生成 {0}（期望指纹配置，DF3）" -f $FingerprintConfigPath) -ForegroundColor Green
     }
 }
 
@@ -787,6 +1045,12 @@ function Write-UiInventoryArtifact {
 Export-ModuleMember -Function @(
     'Get-UiRepoRoot'
     'Get-UiFileSha256'
+    'Get-UiDeclarationFaceRegistry'
+    'Get-UiFreshnessVerdictWord'
+    'Get-UiFreshnessStateWord'
+    'Resolve-UiFingerprintConfigPath'
+    'Test-UiRuntimeRole'
+    'Get-UiFingerprintFromPairs'
     'Read-UiEntryManifest'
     'Get-UiBundleFingerprint'
     'Get-UiDeclaredFacts'
@@ -794,6 +1058,8 @@ Export-ModuleMember -Function @(
     'New-SurfaceSlotsArtifact'
     'New-UiBaselineArtifact'
     'New-UiInventoryArtifact'
+    'New-UiFingerprintConfigArtifact'
+    'Test-UiFingerprintConfig'
     'Test-UiBundleDrift'
     'Write-UiBundleArtifacts'
     'Write-UiInventoryArtifact'

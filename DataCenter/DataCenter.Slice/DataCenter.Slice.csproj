@@ -26,6 +26,7 @@
     <!-- 烘焙轨：DataCenter 对 CsharpPrj 只吃权威产物引用（禁 ProjectReference，避免第二构建轨） -->
     <Reference Include="Share.DataSlice" HintPath="$(CsharpBuildOutputDir)Share.DataSlice.dll" Private="false" />
     <Reference Include="UniversalWorkflowFramework" HintPath="$(CsharpBuildOutputDir)UniversalWorkflowFramework.dll" Private="false" />
+    <Reference Include="DataManage.Sqlite" HintPath="$(CsharpBuildOutputDir)DataManage.Sqlite.dll" Private="false" />
   </ItemGroup>
 
   <ItemGroup>

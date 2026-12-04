@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
+using Modules.CapabilityResolution;
 using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.FramePlan;
@@ -21,6 +22,12 @@ public sealed record SurfaceStyleSheet(string Css, IReadOnlyList<string> Skipped
 {
     /// <summary>需要光谱 <c>::after</c> 的材质类名（样式正文由独立光谱模块文件产出）。</summary>
     public IReadOnlyList<string> SpectralClasses { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// 需要光谱 <c>::after</c> 的实际 CSS 选择器（材质类 + 通过族约束的 Owned 部件）。
+    /// <para>与 <see cref="SpectralClasses"/> 并存：旧调用方仍可只传类名；运行时把本列表交给光谱模块。</para>
+    /// </summary>
+    public IReadOnlyList<string> SpectralSelectors { get; init; } = Array.Empty<string>();
 
     /// <summary>
     /// 真正产出 <c>backdrop-filter</c> 的材质类名（**材质数**，不同于 CSS 规则条数：
@@ -170,6 +177,7 @@ public static class CssSurfaceProjector
         var emittedClasses = new HashSet<string>(StringComparer.Ordinal);
         var emittedSlots = new HashSet<string>(StringComparer.Ordinal);
         var spectral = new List<string>();
+        var spectralSelectors = new List<string>();
         var backdropMaterials = new List<string>();
 
         // 兑现路径对账（R5）：CSS 路径只保留本路径**真能兑现**的光学项（唯一入口 ForDelivery；未装配兑现表 ⇒ 原样返回）。
@@ -207,52 +215,64 @@ public static class CssSurfaceProjector
             // 同一材质一次投影：类规则保容器/光谱锚点；语义槽与部件键合到同一组选择器，复用同一份声明。
             var decls = MaterialToCss(material, light, tokens, glass, skipped, out var isSpectral);
             var emitsBackdrop = decls.Exists(pair => string.Equals(pair.Key, "backdrop-filter", StringComparison.Ordinal));
+            var classSelector = CssSelector.Class(className);
 
             if (needClassRule)
             {
-                builder.Rule(CssSelector.Class(className), decls);
-                if (isSpectral) spectral.Add(className);
+                builder.Rule(classSelector, decls);
+                if (isSpectral)
+                {
+                    AddDistinct(spectral, className);
+                    AddDistinct(spectralSelectors, classSelector);
+                }
             }
 
-            var selfFaceSelectors = 0;
             if (needSlotRule)
             {
-                // 部件键唯一来源 = 声明目录；借表面（Borrowed）不自行建背板，最低档越界显式跳过（带原因码）。
+                // 部件键与族策略唯一来源 = 声明目录；槽宿主本身不按某个组件的最低档降级。
                 var parts = HtmlSurfacePartCatalog.PartsForSlot(slot, reportPartGaps ? skipped : null);
-                var selectors = new List<string>(parts.Count + 1) { CssSelector.Attr("data-surface", slot) };
-                var borrowedParts = new List<string>();
+                var fullSelectors = new List<string>(parts.Count + 1) { CssSelector.Attr("data-surface", slot) };
+                var restrictedSelectors = new List<string>();
                 foreach (var part in parts)
                 {
-                    if (part.SelfOwned) selectors.Add(part.Selector);
-                    else borrowedParts.Add(part.Selector);
+                    var judgment = FallbackLadder.Judge(
+                        material.FallbackStep,
+                        part.MinimumStep,
+                        part.FallbackPolicy == SurfaceFallbackPolicy.RequireGlassFace);
+
+                    // 原始档越过族最低档时，CSS 不得继续发布该组件的自建背板。
+                    // 这里只撤掉光学层，fill/border/阴影等其余声明保留，避免控件整面消失。
+                    if (judgment.BelowMinimum)
+                    {
+                        restrictedSelectors.Add(part.Selector);
+                        SkipLayer(skipped, "part-minimum-step",
+                            $"{part.ComponentId}:{material.FallbackStep}>{part.MinimumStep}");
+                        continue;
+                    }
+
+                    if (!part.SelfOwned)
+                    {
+                        // 借表面只向宿主/整窗要 face：去掉自建 backdrop-filter，降级必须可见。
+                        restrictedSelectors.Add(part.Selector);
+                        if (emitsBackdrop) SkipLayer(skipped, "backdrop-borrowed", part.ComponentId);
+                        continue;
+                    }
+
+                    fullSelectors.Add(part.Selector);
+                    if (isSpectral) AddDistinct(spectralSelectors, part.Selector);
                 }
 
-                selfFaceSelectors = selectors.Count;
-                builder.Rule(string.Join(", ", selectors), decls);
-                if (isSpectral && !spectral.Contains(className)) spectral.Add(className);
+                builder.Rule(string.Join(", ", fullSelectors), decls);
+                if (isSpectral) AddDistinct(spectral, className);
 
-                if (borrowedParts.Count > 0)
+                if (restrictedSelectors.Count > 0)
                 {
-                    // 借表面只向宿主/整窗要 face：去掉自建 backdrop-filter，降级必须可见（禁静默吞掉）。
-                    var borrowedDecls = new List<KeyValuePair<string, string>>(decls.Count);
-                    foreach (var pair in decls)
-                    {
-                        if (string.Equals(pair.Key, "backdrop-filter", StringComparison.Ordinal)) continue;
-                        borrowedDecls.Add(pair);
-                    }
-
-                    builder.Rule(string.Join(", ", borrowedParts), borrowedDecls);
-                    if (emitsBackdrop)
-                    {
-                        foreach (var part in parts)
-                        {
-                            if (!part.SelfOwned) SkipLayer(skipped, "backdrop-borrowed", part.ComponentId);
-                        }
-                    }
+                    var restrictedDecls = WithoutBackdrop(decls);
+                    builder.Rule(string.Join(", ", restrictedSelectors), restrictedDecls);
                 }
             }
 
-            if (emitsBackdrop && (needClassRule || selfFaceSelectors > 0)
+            if (emitsBackdrop && (needClassRule || needSlotRule)
                 && !backdropMaterials.Contains(className))
             {
                 backdropMaterials.Add(className);

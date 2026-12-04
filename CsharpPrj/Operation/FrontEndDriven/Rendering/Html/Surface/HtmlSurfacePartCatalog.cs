@@ -110,8 +110,7 @@ public static class HtmlSurfacePartCatalog
         }
 
         var any = false;
-        var byComponent = new Dictionary<string, (SurfaceParticipation Participation, SurfaceFallbackStep MinimumStep)>(
-            StringComparer.Ordinal);
+        var byComponent = new Dictionary<string, PartBindingFacts>(StringComparer.Ordinal);
         foreach (var binding in SurfaceContractCatalog.Current.Bindings)
         {
             any = true;
@@ -124,24 +123,17 @@ public static class HtmlSurfacePartCatalog
                 continue;
             }
 
-            // 最低档执行：L3 及以下（数值更大）不再是 HTML 可兑现的面，显式跳过。
-            if ((int)binding.MinimumStep > (int)SurfaceFallbackStep.L2SolidFace)
-            {
-                Skip(skipped, HtmlPartReasons.MinimumStep + ":" + binding.ComponentId + ":" + binding.MinimumStep);
-                continue;
-            }
-
             if (byComponent.TryGetValue(binding.ComponentId, out var existing))
             {
-                var minimum = (int)existing.MinimumStep <= (int)binding.MinimumStep
-                    ? existing.MinimumStep
-                    : binding.MinimumStep;
-                byComponent[binding.ComponentId] = (
-                    SurfaceParticipationRules.Merge(existing.Participation, binding.Participation), minimum);
+                byComponent[binding.ComponentId] = new PartBindingFacts(
+                    SurfaceParticipationRules.Merge(existing.Participation, binding.Participation),
+                    StrictestMinimum(existing.MinimumStep, binding.MinimumStep),
+                    StrictestPolicy(existing.FallbackPolicy, binding.FallbackPolicy));
             }
             else
             {
-                byComponent[binding.ComponentId] = (binding.Participation, binding.MinimumStep);
+                byComponent[binding.ComponentId] = new PartBindingFacts(
+                    binding.Participation, binding.MinimumStep, binding.FallbackPolicy);
             }
         }
 
@@ -165,7 +157,9 @@ public static class HtmlSurfacePartCatalog
             parts.Add(new HtmlSurfacePartBinding(
                 pair.Key,
                 CssSelector.Attr(PartAttribute, pair.Key),
-                pair.Value.Participation == SurfaceParticipation.Owned));
+                pair.Value.Participation == SurfaceParticipation.Owned,
+                pair.Value.MinimumStep,
+                pair.Value.FallbackPolicy));
         }
 
         parts.Sort(static (left, right) => string.CompareOrdinal(left.ComponentId, right.ComponentId));
@@ -173,6 +167,26 @@ public static class HtmlSurfacePartCatalog
     }
 
     private static void Skip(ICollection<string>? skipped, string reason) => skipped?.Add(reason);
+
+    /// <summary>
+    /// 同组件多 binding 的最低档取数值最小者：<c>step &lt;= minimum</c> 才满足，
+    /// 因此 L2 比 L5 更严格；不能用较宽松的 L5 覆盖同组件的 L2 约束。
+    /// </summary>
+    private static SurfaceFallbackStep StrictestMinimum(
+        SurfaceFallbackStep left, SurfaceFallbackStep right)
+        => (int)left <= (int)right ? left : right;
+
+    /// <summary>同组件任一 binding 要求玻璃面即保留该策略；其余策略不参与额外排序。</summary>
+    private static SurfaceFallbackPolicy StrictestPolicy(
+        SurfaceFallbackPolicy left, SurfaceFallbackPolicy right)
+        => left == SurfaceFallbackPolicy.RequireGlassFace || right == SurfaceFallbackPolicy.RequireGlassFace
+            ? SurfaceFallbackPolicy.RequireGlassFace
+            : left;
+
+    private readonly record struct PartBindingFacts(
+        SurfaceParticipation Participation,
+        SurfaceFallbackStep MinimumStep,
+        SurfaceFallbackPolicy FallbackPolicy);
 
     /// <summary>HTML 部件目录私有原因码（含 part 前缀；语义登记于此）。</summary>
     private static class HtmlPartReasons

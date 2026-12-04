@@ -20,6 +20,10 @@ namespace Operation.HierarchyMethod.Nodes {
         /// <summary>产出轮次（1 起；0 = 未归属，旧行缺省）。</summary>
         public int Round { get; set; }
 
+        /// <summary>运行 id（单 trace 关联键；旧行缺省 null = 未标注，不伪造）。</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ExecutionId { get; set; }
+
         // ---- 节点信号元数据（「节点 + 信号驱动」的最近/价值/区域评判依据；可空 = 未标注）----
         /// <summary>功能模块（execution/task/plan/decide/...）。</summary>
         public string? Module { get; set; }
@@ -52,6 +56,10 @@ namespace Operation.HierarchyMethod.Nodes {
     /// <summary>单个端口值：类型名 + 序列化值（类型保真往返，支撑强类型读取）。</summary>
     public sealed class NodeOutputPortValue
     {
+        /// <summary>端口 Schema（<c>port-schema-v2</c> = JSON 权威；null/缺省 = 旧 v1 类型保真形态）。</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Schema { get; set; }
+
         /// <summary>运行时类型（AssemblyQualifiedName）；null 表示值为 null。</summary>
         public string? Type { get; set; }
 
@@ -152,11 +160,16 @@ namespace Operation.HierarchyMethod.Nodes {
         public static NodeOutputPortValue EncodeValue(object? value)
         {
             var typed = TypedJsonValueCodec.Encode(value);
-            return new NodeOutputPortValue { Type = typed.Type, Value = typed.Value };
+            return new NodeOutputPortValue { Schema = typed.Schema, Type = typed.Type, Value = typed.Value };
         }
 
         /// <summary>解码单个端口值（薄壳）：类型保真编解码单源 = <see cref="TypedJsonValueCodec.Decode"/>。</summary>
         public static object? DecodeValue(NodeOutputPortValue pv)
-            => TypedJsonValueCodec.Decode(new TypedJsonValue { Type = pv.Type, Value = pv.Value });
+            => DecodeValue(pv, null);
+
+        /// <summary>解码单个端口值（可注入类型解析器）：v2 JSON 优先，v1 按解析器还原。</summary>
+        public static object? DecodeValue(NodeOutputPortValue pv, IPortTypeResolver? resolver)
+            => TypedJsonValueCodec.Decode(
+                new TypedJsonValue { Schema = pv.Schema, Type = pv.Type, Value = pv.Value }, resolver);
     }
 }

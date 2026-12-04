@@ -21,6 +21,9 @@ public static class RoundFailureCodes
     public const string RoundCriterionUnmet = KeyReasonCodes.RoundCriterionUnmet;
     public const string ExecExecutionFailure = KeyReasonCodes.ExecExecutionFailure;
 
+    /// <summary>领域拒绝（单失败面）：业务拒绝不得再借 exec.port-missing 归因。</summary>
+    public const string ExecDomainRejected = KeyReasonCodes.ExecDomainRejected;
+
     /// <summary>提示词前置失败（B2）：提示词端口缺失（先于 T2 端口契约归因）。</summary>
     public const string PromptMissing = KeyReasonCodes.PromptMissing;
 
@@ -72,6 +75,21 @@ public sealed record RoundFailure(
 
     public static RoundFailure ExecutionFailed(string step, IReadOnlyList<string> completed, string detail)
         => new(RoundFailureCodes.ExecExecutionFailure, step, completed, None, detail);
+
+    /// <summary>
+    /// 领域拒绝（单失败面）：携带 code/key/expected/actual 结构事实，禁止压成「缺端口」。
+    /// </summary>
+    public static RoundFailure DomainRejected(
+        string step, IReadOnlyList<string> completed, IReadOnlyList<string> produced, StepRejection rejection)
+        => new(RoundFailureCodes.ExecDomainRejected, step, completed, produced,
+            $"领域拒绝: {rejection.Code} key={rejection.Key} expected={rejection.Expected} actual={rejection.Actual}",
+            Facts: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["rejectCode"] = rejection.Code,
+                ["rejectKey"] = rejection.Key,
+                ["expected"] = rejection.Expected,
+                ["actual"] = rejection.Actual,
+            });
 
     /// <summary>提示词前置失败（一等步骤失败；先于端口契约归因，避免被 exec.port-missing 覆盖）。</summary>
     public static RoundFailure PromptMissing(string step, IReadOnlyList<string> missing, string detail)

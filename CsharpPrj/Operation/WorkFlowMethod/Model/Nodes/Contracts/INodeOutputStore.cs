@@ -22,6 +22,15 @@ namespace Operation.WorkFlowMethod.Nodes.Contracts
         /// <summary>写入一个节点输出端口（null 值忽略），并声明节点可见性（对齐 C# 作用域/public，跨工作流访问须 Exported）。</summary>
         Task WriteOutputAsync(string workflowId, string nodeKey, string port, object? value, OutputVisibility visibility, CancellationToken ct = default);
 
+        /// <summary>
+        /// 写入一个节点输出端口，并携带运行 id（单 trace 关联键）。
+        /// <para>默认实现忽略 executionId（旧实现零回归）；落库实现应写入节点输出文档的 <c>ExecutionId</c>。</para>
+        /// </summary>
+        Task WriteOutputAsync(
+            string workflowId, string nodeKey, string port, object? value,
+            string? executionId, CancellationToken ct = default)
+            => WriteOutputAsync(workflowId, nodeKey, port, value, ct);
+
         /// <summary>取单个节点的完整输出（NodeOutput）；节点无输出返回 null。</summary>
         Task<NodeOutput?> TryGetNodeOutputAsync(string workflowId, string nodeKey, CancellationToken ct = default);
 

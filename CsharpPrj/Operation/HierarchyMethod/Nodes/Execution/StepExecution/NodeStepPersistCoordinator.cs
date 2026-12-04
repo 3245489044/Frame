@@ -72,7 +72,7 @@ public sealed class NodeStepPersistCoordinator
         // 未启用 Outbox → 原同步持久化（零回归；落库失败单独归类、不翻转业务 ok）。
         try
         {
-            await _service.PersistAsync(node, props, resolution, ctx.SessionId, ct).ConfigureAwait(false);
+            await _service.PersistAsync(node, props, resolution, ctx.SessionId, ct, record.ExecutionId).ConfigureAwait(false);
             // 横切持久化成功 → 登记本轮已落库端口，供终态信封补漏判定（已写则不再补写，消除 R1 双写）。
             // 失败/取消不登记：信封兜底补写，保持"guard_output 被 CanExecute 跳过仍落 safe_output"的既有语义。
             foreach (var port in props.Keys)

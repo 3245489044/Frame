@@ -2,13 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using UniversalWorkflowFramework.StorageFramework.Abstractions;
 
 namespace UniversalWorkflowFramework.StorageFramework.Sqlite;
 
 /// <summary>
 /// Sqlite 只读表浏览通用工具 —— 表名白名单（防注入）+ 行数封顶 + 结果渲染为 Markdown 表格。
 /// 下沉自 Agent.Launcher AgentUiLibraryDb 的 SQLite 只读浏览逻辑（SingleImplementation / TH-12）；
-/// 只依赖 <see cref="SqliteSession"/>（连接串由调用方构造），保持只读 SELECT，绝不写入。
+/// 只依赖命令执行抽象 <see cref="IDbCommandExecutor"/>（连接串由调用方构造），
+/// 使普通会话（<see cref="SqliteSession"/>）与库级单写通道会话（<see cref="SqliteChannelSession"/>）共用同一读器，
+/// 保持只读 SELECT，绝不写入。
 /// </summary>
 public static class SqliteTableReader
 {
@@ -20,7 +23,7 @@ public static class SqliteTableReader
 
     /// <summary>只读查询单表（表名白名单校验 + LIMIT 封顶）；表不存在/非法抛 <see cref="InvalidOperationException"/>。</summary>
     public static IReadOnlyList<IReadOnlyDictionary<string, object>> ReadRows(
-        SqliteSession session, string table, int? limit = null)
+        IDbCommandExecutor session, string table, int? limit = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         if (string.IsNullOrWhiteSpace(table))
@@ -32,7 +35,7 @@ public static class SqliteTableReader
 
     /// <summary>只读分页查询单表（offset 从 0 起；LIMIT/OFFSET 下推）；表不存在/非法抛 <see cref="InvalidOperationException"/>。</summary>
     public static IReadOnlyList<IReadOnlyDictionary<string, object>> ReadRows(
-        SqliteSession session, string table, int offset, int limit)
+        IDbCommandExecutor session, string table, int offset, int limit)
     {
         ArgumentNullException.ThrowIfNull(session);
         if (string.IsNullOrWhiteSpace(table))
@@ -45,7 +48,7 @@ public static class SqliteTableReader
     }
 
     /// <summary>渲染行集为 Markdown 表格（空集 → （空表））；表不存在/非法返回错误信息字符串。</summary>
-    public static string ReadRowsMarkdown(SqliteSession session, string table, int? limit = null)
+    public static string ReadRowsMarkdown(IDbCommandExecutor session, string table, int? limit = null)
     {
         try
         {

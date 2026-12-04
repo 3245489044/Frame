@@ -287,4 +287,47 @@
         Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-SliceIntegrity.ps1'
         Layer    = 'gate'
     }
+
+    # ── 端口/写入单源收敛（2026-12-04；声明面暂不入 formula.md，Declared 空 = 契约落地）──
+    PortEncodingSingle = @{
+        Declared = ''
+        Carrier  = 'TypedJsonValueCodec.PortSchemaV2 + IPortTypeResolver + NodeOutputPortValue.Schema（源码静态）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Port/Check-PortEncodingSingle.ps1'
+        Layer    = 'gate'
+    }
+
+    StepFailureSurface = @{
+        Declared = ''
+        Carrier  = 'StepPortResult/StepRejection 定义 + 拒绝让位分支（record.Rejection/outcome.Rejection）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Contract/Check-StepFailureSurface.ps1'
+        Layer    = 'gate'
+    }
+
+    SqliteWriteEntrySingle = @{
+        Declared = ''
+        Carrier  = 'UiStoreSessionSource.CreateChannelExecutor + StoreTableHost/SqliteTableReader 依赖 IDbCommandExecutor'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-SqliteWriteEntrySingle.ps1'
+        Layer    = 'gate'
+    }
+
+    RunTraceJoin = @{
+        Declared = ''
+        Carrier  = 'IRunTraceReader/RunTrace.Complete + RunTraceReader 实现（executionId 维度）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Agent/Trace/Check-RunTraceJoin.ps1'
+        Layer    = 'gate'
+    }
+
+    ReadCoordinateClosed = @{
+        Declared = ''
+        Carrier  = 'NodeReadRequests 四工厂 + NodeDomainPort 显式键集守卫'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Node/Check-ReadCoordinateClosed.ps1'
+        Layer    = 'gate'
+    }
+
+    IdentityPropagation = @{
+        Declared = ''
+        Carrier  = 'RunIdentity.ResolveRequired + round.identity-missing 一等码'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Process/Check-IdentityPropagation.ps1'
+        Layer    = 'gate'
+    }
 }

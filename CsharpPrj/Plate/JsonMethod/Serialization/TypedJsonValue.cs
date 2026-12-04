@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Plate.JsonMethod.Serialization
 {
@@ -12,6 +13,13 @@ namespace Plate.JsonMethod.Serialization
     /// </summary>
     public sealed class TypedJsonValue
     {
+        /// <summary>
+        /// 端口 Schema 版本（<c>port-schema-v1</c> = 类型保真旧形态；<c>port-schema-v2</c> = JSON 权威形态）。
+        /// null = 旧行（按 v1 读取）。
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Schema { get; set; }
+
         /// <summary>运行时类型（<see cref="System.Type.AssemblyQualifiedName"/>）；null 表示值为 null。</summary>
         public string? Type { get; set; }
 

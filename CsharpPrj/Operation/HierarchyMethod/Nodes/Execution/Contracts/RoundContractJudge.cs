@@ -149,6 +149,10 @@ public static class RoundContractJudge
         {
             if (!byId.TryGetValue(record.NodeKey, out var step)) continue;
 
+            // 领域拒绝（单失败面）：端口完整性由函数保证（StepPortResult.Ports），
+            // 缺端口判定让位给 exec.domain-rejected（轮末由 TerminalPolicy 归因）。
+            if (record.Rejection is not null) continue;
+
             var portInput = new JudgmentInput(JudgmentScope.Step)
             {
                 DeclaredPorts = step.ResultKeys,
@@ -193,11 +197,19 @@ public static class RoundContractJudge
     }
 
     /// <summary>步骤级契约判定（执行边界上报 Verdict 事实；动作由轮级 Apply 统一裁决）。</summary>
+    /// <param name="rejection">领域拒绝（非空 ⇒ 缺端口判定让位；端口完整性由调用方保证）。</param>
     public static RoundContractVerdict JudgeStep(
-        NodeDefinition node, IReadOnlyDictionary<string, object?> produced)
+        NodeDefinition node, IReadOnlyDictionary<string, object?> produced, StepRejection? rejection = null)
     {
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(produced);
+
+        // 领域拒绝不是「实现少返回端口」：不再产出 exec.port-missing。
+        if (rejection is not null)
+        {
+            return new RoundContractVerdict(
+                Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>());
+        }
 
         var input = new JudgmentInput(JudgmentScope.Step)
         {

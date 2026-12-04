@@ -52,10 +52,12 @@ namespace Operation.HierarchyMethod.Nodes.Workflows
             string? instanceKey = null,
             string? containerKey = null,
             IReadOnlyCollection<string>? injectedKeys = null,
-            RoundContractVerdict? contractVerdict = null)
+            RoundContractVerdict? contractVerdict = null,
+            StepRejection? rejection = null,
+            string? executionId = null)
             => new(nodeKey, workflowId, outputPorts, provenance, AtUtc: atUtc,
                 InstanceKey: instanceKey, ContainerKey: containerKey, InjectedKeys: injectedKeys,
-                ContractVerdict: contractVerdict);
+                ContractVerdict: contractVerdict, Rejection: rejection, ExecutionId: executionId);
 
         /// <summary>
         /// 执行侧构造（<c>RoundStepInvoker</c> 语义）：节点已执行完，端口/入参溯源来自执行产物。
@@ -71,11 +73,13 @@ namespace Operation.HierarchyMethod.Nodes.Workflows
             string? instanceKey = null,
             string? containerKey = null,
             IReadOnlyCollection<string>? injectedKeys = null,
-            RoundContractVerdict? contractVerdict = null)
+            RoundContractVerdict? contractVerdict = null,
+            StepRejection? rejection = null,
+            string? executionId = null)
         {
             ArgumentNullException.ThrowIfNull(outputPorts);
             ArgumentNullException.ThrowIfNull(provenance);
-            return Create(nodeKey, workflowId, outputPorts, provenance, atUtc, instanceKey, containerKey, injectedKeys, contractVerdict);
+            return Create(nodeKey, workflowId, outputPorts, provenance, atUtc, instanceKey, containerKey, injectedKeys, contractVerdict, rejection, executionId);
         }
 
         /// <summary>

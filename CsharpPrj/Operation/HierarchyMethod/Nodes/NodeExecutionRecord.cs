@@ -39,7 +39,11 @@ namespace Operation.HierarchyMethod.Nodes
         // null = 未上报 ⇒ 判据跳过（零回归：任何 INodeExecutor 实现不上报也不会失去既有保护）。
         IReadOnlyCollection<string>? InjectedKeys = null,
         // 步骤级契约结论（M5）：执行边界只上报事实，动作在轮级 Apply 统一裁决。
-        RoundContractVerdict? ContractVerdict = null)
+        RoundContractVerdict? ContractVerdict = null,
+        // 领域拒绝（单失败面）：与「实现缺端口」分离；轮末据此给 exec.domain-rejected。
+        StepRejection? Rejection = null,
+        // 运行 id（单 trace 关联键）：同一次运行的 steps/slice/output 用同一值 join。
+        string? ExecutionId = null)
     {
         /// <summary>节点级成败（单一判定点：无 Error 即成功；ErrorClass 为强类型归因）。</summary>
         public bool Ok => Error == null;

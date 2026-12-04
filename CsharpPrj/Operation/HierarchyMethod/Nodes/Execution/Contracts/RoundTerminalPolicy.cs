@@ -60,6 +60,21 @@ public static class RoundTerminalPolicy
             return new RoundTerminal(RoundTerminalKind.Failed, result.Decision, executionFailure, facts);
         }
 
+        // T1.5 领域拒绝（单失败面）：业务拒绝优先于端口/步次契约，且不得被投影成 exec.port-missing。
+        var rejectedRecord = result.Records.FirstOrDefault(static r => r.Rejection is not null);
+        if (rejectedRecord?.Rejection is { } rejection)
+        {
+            facts["stage"] = "domain";
+            facts["rejectCode"] = rejection.Code;
+            facts["rejectKey"] = rejection.Key;
+            return new RoundTerminal(RoundTerminalKind.Failed, result.Decision,
+                RoundFailure.DomainRejected(
+                    rejectedRecord.NodeKey, completed,
+                    rejectedRecord.OutputPorts.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray(),
+                    rejection),
+                facts);
+        }
+
         // 步骤契约违规（执行器绑定前后校验的统一产物）：轮末一次性报告，不再由各函数自定错误码。
         if (ctx.ContractViolations.Count > 0)
         {

@@ -45,7 +45,7 @@ namespace Operation.HierarchyMethod.Nodes {
             => Task.CompletedTask; // ur_nodes 由 SqliteNodeStore.InitializeAsync 幂等建表
 
         public Task WriteOutputAsync(string workflowId, string nodeKey, string port, object? value, CancellationToken ct = default)
-            => WriteOutputAsync(workflowId, nodeKey, port, value, OutputVisibility.WorkflowLocal, ct);
+            => WriteOutputCoreAsync(workflowId, nodeKey, port, value, OutputVisibility.WorkflowLocal, 0, null, ct);
 
         /// <summary>
         /// 写单个节点输出端口（输出并入业务节点，消除 NodeType=output 独立记录双写）：
@@ -54,21 +54,25 @@ namespace Operation.HierarchyMethod.Nodes {
         /// 既有 Symbol/RelationsJson/Status（与 NodeExecutionService.PersistNodeReferencesAsync 写标识/关系互不覆盖）。
         /// <paramref name="visibility"/> 声明节点可见性（对齐 C# 作用域/public，跨工作流访问须 Exported）。
         /// </summary>
-        public async Task WriteOutputAsync(string workflowId, string nodeKey, string port, object? value, OutputVisibility visibility, CancellationToken ct = default)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(nodeKey);
-            ArgumentException.ThrowIfNullOrWhiteSpace(port);
-            if (value is null) return;
-            var (existing, payload, doc) = await LoadForWriteAsync(workflowId, nodeKey, ct).ConfigureAwait(false);
-            doc.Ports[port] = NodeOutputCodec.EncodeValue(value);
-            doc.Visibility = visibility.ToString();
-            await PutBusinessAsync(workflowId, nodeKey, existing, payload, ct).ConfigureAwait(false);
-        }
+        public Task WriteOutputAsync(string workflowId, string nodeKey, string port, object? value, OutputVisibility visibility, CancellationToken ct = default)
+            => WriteOutputCoreAsync(workflowId, nodeKey, port, value, visibility, 0, null, ct);
+
+        /// <summary>写端口 + 运行 id（单 trace 关联键；null = 不标注）。</summary>
+        public Task WriteOutputAsync(
+            string workflowId, string nodeKey, string port, object? value,
+            string? executionId, CancellationToken ct = default)
+            => WriteOutputCoreAsync(workflowId, nodeKey, port, value, OutputVisibility.WorkflowLocal, 0, executionId, ct);
 
         /// <summary>写端口 + 产出轮次（≤0 不覆盖既有轮次；旧行缺省 0 = 未归属）。</summary>
-        public async Task WriteOutputAsync(
+        public Task WriteOutputAsync(
             string workflowId, string nodeKey, string port, object? value,
             OutputVisibility visibility, int round, CancellationToken ct = default)
+            => WriteOutputCoreAsync(workflowId, nodeKey, port, value, visibility, round, null, ct);
+
+        /// <summary>写端口单点实现：可见性/轮次/运行 id 一次落盘（null 值忽略）。</summary>
+        private async Task WriteOutputCoreAsync(
+            string workflowId, string nodeKey, string port, object? value,
+            OutputVisibility visibility, int round, string? executionId, CancellationToken ct)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(nodeKey);
             ArgumentException.ThrowIfNullOrWhiteSpace(port);
@@ -77,6 +81,7 @@ namespace Operation.HierarchyMethod.Nodes {
             doc.Ports[port] = NodeOutputCodec.EncodeValue(value);
             doc.Visibility = visibility.ToString();
             if (round > 0) doc.Round = round;
+            if (!string.IsNullOrWhiteSpace(executionId)) doc.ExecutionId = executionId;
             await PutBusinessAsync(workflowId, nodeKey, existing, payload, ct).ConfigureAwait(false);
         }
 
@@ -315,6 +320,7 @@ namespace Operation.HierarchyMethod.Nodes {
                 WorkflowId = workflowId,
                 Visibility = vis,
                 Round = doc.Round,
+                ExecutionId = doc.ExecutionId,
                 Module = doc.Module,
                 Region = doc.Region,
                 NodeType = doc.NodeType,

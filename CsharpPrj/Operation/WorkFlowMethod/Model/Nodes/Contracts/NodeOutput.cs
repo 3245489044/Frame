@@ -36,6 +36,9 @@ namespace Operation.WorkFlowMethod.Nodes.Contracts
         /// <summary>产出轮次（1 起；0 = 未归属 ⇒ 读侧按未归属轮次处理，禁伪造）。</summary>
         public int Round { get; init; }
 
+        /// <summary>运行 id（单 trace 关联键；null = 旧行未标注，读侧按不可 join 处理）。</summary>
+        public string? ExecutionId { get; init; }
+
         /// <summary>该节点产出的端口值字典（port → value）。</summary>
         public Dictionary<string, object?> OutputPorts { get; } = new(StringComparer.Ordinal);
 

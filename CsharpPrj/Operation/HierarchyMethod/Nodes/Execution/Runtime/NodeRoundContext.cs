@@ -41,6 +41,12 @@ public sealed class NodeRoundContext
     /// <summary>本轮会话作用域（taskKey，供 task→node 归属边与读侧 task 过滤）。由编排器注入。</summary>
     public string? SessionId { get; set; }
 
+    /// <summary>
+    /// 运行 id（单 trace 关联键）：由宿主注入；缺省由执行壳按 <see cref="SessionId"/> + <see cref="RoundNo"/>
+    /// 派生稳定键（session#R&lt;n&gt;），不伪造空串。
+    /// </summary>
+    public string? ExecutionId { get; set; }
+
     /// <summary>本轮所属并发组（L2）；null = 未成组。节点租约用于审计/组内可见化。</summary>
     public string? GroupKey { get; set; }
 

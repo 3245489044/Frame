@@ -355,9 +355,11 @@ namespace Operation.HierarchyMethod.Nodes.Execution
 
             // E4 运行期契约（M5：判据上报 + 动作归口）：声明 outport 必须实际产出。
             // 判据唯一实现 = RoundContractJudge.JudgeStep（Judgment 内核）；本层只上报 Verdict 事实，不 throw。
-            if (outcome.Kind == FunctionOutcomeKind.Produced && node.ResultKeys.Count > 0)
+            if (outcome.Kind == FunctionOutcomeKind.Produced
+                && outcome.Rejection is null
+                && node.ResultKeys.Count > 0)
             {
-                var verdict = RoundContractJudge.JudgeStep(node, props);
+                var verdict = RoundContractJudge.JudgeStep(node, props, outcome.Rejection);
                 if (verdict.HasViolations)
                 {
                     outcome = outcome with { ContractVerdict = verdict };
@@ -418,14 +420,15 @@ namespace Operation.HierarchyMethod.Nodes.Execution
         /// 失败由横切层单独归类、不翻转业务 ok。
         /// </summary>
         public Task PersistAsync(
-            NodeDefinition node, IReadOnlyDictionary<string, object?> props, NodeInputSnapshot input, string? taskKey, CancellationToken ct)
+            NodeDefinition node, IReadOnlyDictionary<string, object?> props, NodeInputSnapshot input, string? taskKey,
+            CancellationToken ct, string? executionId = null)
         {
             ct.ThrowIfCancellationRequested();
             // R3 单一确定性写门：业务节点持久化（ur_nodes 输出 + KeyMapping 分类写 + 引用边）全经 WriteCoordinator 串行单写——
             // 同步路径（OnAfterStepAsync）与 Outbox 后台共用同一写门，杜绝跨路径并发写持锁/读-改-写竞态（锁卡死 → StoreTimeoutException 自证）。
             return _writeCoordinator.RunWriteAsync(
                 $"persist:{node.NodeKey}",
-                t => PersistCoreAsync(node, props, input, taskKey, t),
+                t => PersistCoreAsync(node, props, input, taskKey, t, executionId),
                 ct: ct);
         }
 
@@ -445,7 +448,11 @@ namespace Operation.HierarchyMethod.Nodes.Execution
         }
 
         private Task WritePortCoreAsync(string workflowId, string nodeKey, string port, object? value, CancellationToken ct)
-            => _store!.WriteOutputAsync(workflowId, nodeKey, port, value, ct);
+            => WritePortCoreAsync(workflowId, nodeKey, port, value, ct, null);
+
+        private Task WritePortCoreAsync(
+            string workflowId, string nodeKey, string port, object? value, CancellationToken ct, string? executionId)
+            => _store!.WriteOutputAsync(workflowId, nodeKey, port, value, executionId, ct);
 
         /// <summary>
         /// 轮次产物整批落库（非步骤路径复用，CP-1 配套）：会话/折叠链路无步骤暂存（<see cref="NodeRoundContext"/>），
@@ -497,7 +504,7 @@ namespace Operation.HierarchyMethod.Nodes.Execution
                             foreach (var (port, value) in record.OutputPorts)
                                 if (value is not null)
                                 {
-                                    await WritePortCoreAsync(writeWf, storageKey, port, value, t).ConfigureAwait(false);
+                                    await WritePortCoreAsync(writeWf, storageKey, port, value, t, record.ExecutionId).ConfigureAwait(false);
                                     writtenPorts.Add(port);
                                 }
 
@@ -551,14 +558,15 @@ namespace Operation.HierarchyMethod.Nodes.Execution
         }
 
         private async Task PersistCoreAsync(
-            NodeDefinition node, IReadOnlyDictionary<string, object?> props, NodeInputSnapshot input, string? taskKey, CancellationToken ct)
+            NodeDefinition node, IReadOnlyDictionary<string, object?> props, NodeInputSnapshot input, string? taskKey,
+            CancellationToken ct, string? executionId = null)
         {
             ct.ThrowIfCancellationRequested();
 
             // R4 收敛（同库事务合并）：节点输出端口写（ur_nodes NodeType=output）+ KeyMapping 分类写（SQL）
             // 并入同一 SQLite 事务一次 commit——消除"产出落库成功但映射失败"的中间态，ur_nodes 侧原子。
             // 注入事务工厂（AgentOrchestrator 注入 BeginTransactionAsync，返回非空 ITransaction）时包事务；未注入 → 逐条直写。
-            await PersistNodeOutputsAndKeyMappingsAsync(node, props, ct).ConfigureAwait(false);
+            await PersistNodeOutputsAndKeyMappingsAsync(node, props, ct, executionId).ConfigureAwait(false);
 
             // 入参内容摘要（单飞复用键）：与端口写同载荷、同写门；旧行可空（不改 schema/不新增列）。
             if (props.Any(static kv => kv.Value is not null) && _store is INodeOutputMetadataWriter metadataWriter)
@@ -575,7 +583,7 @@ namespace Operation.HierarchyMethod.Nodes.Execution
 
         /// <summary>节点输出端口写 + KeyMapping 分类写（同库 agent.db）并入同一 SQLite 事务一次 commit（消除 R4 事务碎片）。</summary>
         private async Task PersistNodeOutputsAndKeyMappingsAsync(
-            NodeDefinition node, IReadOnlyDictionary<string, object?> props, CancellationToken ct)
+            NodeDefinition node, IReadOnlyDictionary<string, object?> props, CancellationToken ct, string? executionId = null)
         {
             var hasOutputs = _store != null && props.Any(kv => kv.Value != null);
             var hasMappings = _keyMappings != null && (node.InputMapping != null || node.OutputMapping != null);
@@ -588,7 +596,7 @@ namespace Operation.HierarchyMethod.Nodes.Execution
                 {
                     await using (tx)
                     {
-                        if (hasOutputs) await WriteNodeOutputsAsync(node, props, ct).ConfigureAwait(false);
+                        if (hasOutputs) await WriteNodeOutputsAsync(node, props, ct, executionId).ConfigureAwait(false);
                         if (hasMappings) await SaveKeyMappingsAsync(node, ct).ConfigureAwait(false);
                         await tx.CommitAsync().ConfigureAwait(false);
                     }
@@ -596,17 +604,18 @@ namespace Operation.HierarchyMethod.Nodes.Execution
                 }
             }
             // 未注入事务工厂 / 工厂返回 null → 逐条直写（兼容无持久化装配路径）
-            if (hasOutputs) await WriteNodeOutputsAsync(node, props, ct).ConfigureAwait(false);
+            if (hasOutputs) await WriteNodeOutputsAsync(node, props, ct, executionId).ConfigureAwait(false);
             if (hasMappings) await SaveKeyMappingsAsync(node, ct).ConfigureAwait(false);
         }
 
         /// <summary>节点即存储单元：全部结果以节点输出端口持久化（可按节点检索复用）。</summary>
-        private async Task WriteNodeOutputsAsync(NodeDefinition node, IReadOnlyDictionary<string, object?> props, CancellationToken ct)
+        private async Task WriteNodeOutputsAsync(
+            NodeDefinition node, IReadOnlyDictionary<string, object?> props, CancellationToken ct, string? executionId = null)
         {
             if (_store == null) return;
             foreach (var (port, value) in props)
                 if (value != null)
-                    await _store.WriteOutputAsync(node.WorkflowId, node.NodeKey, port, value, ct).ConfigureAwait(false);
+                    await _store.WriteOutputAsync(node.WorkflowId, node.NodeKey, port, value, executionId, ct).ConfigureAwait(false);
         }
 
         private async Task SaveKeyMappingsAsync(NodeDefinition node, CancellationToken ct)

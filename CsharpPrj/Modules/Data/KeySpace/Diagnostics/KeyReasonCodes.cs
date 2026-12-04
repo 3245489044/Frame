@@ -65,6 +65,8 @@ public static class KeyReasonCodes
     public const string ExecBindFailed = "exec.bind-failed";
     public const string ExecFunctionMissing = "exec.function-missing";
     public const string ExecExecutionFailure = "exec.execution-failure";
+    // 领域拒绝（单失败面）：函数以结构拒绝表达业务失败，不得再被投影成 exec.port-missing。
+    public const string ExecDomainRejected = "exec.domain-rejected";
     public const string RoundCriterionUnmet = "round.criterion-unmet";
     public const string SeedCarrierMissing = "seed.carrier-missing";
     public const string SeedPortUncovered = "seed.port-uncovered";

@@ -96,8 +96,8 @@ public static class HtmlSurfacePartCatalog
 
     /// <summary>
     /// 某材质槽对应的部件绑定（按组件 id 稳定排序）。
-    /// <para>只过滤不写像素（Inherited/Platform）与空组件键；族最低档不在目录里按固定 L2 预过滤，
-    /// 而是随绑定返回，由投影器用 <see cref="FallbackLadder.Judge"/> 对材质实际档位逐组件裁决。</para>
+    /// <para>过滤不写像素（Inherited/Platform）、空组件键，以及最低档已越过 L2 的非 HTML 面；
+    /// 其余绑定携带最低档与策略，由投影器用 <see cref="FallbackLadder.Judge"/> 对材质实际档位再裁决。</para>
     /// </summary>
     /// <param name="slot">材质槽。</param>
     /// <param name="skipped">未产出部件的可见原因码出口（null ⇒ 只返回，不记账）。</param>
@@ -120,6 +120,13 @@ public static class HtmlSurfacePartCatalog
             if (binding.ComponentId.Length == 0)
             {
                 Skip(skipped, HtmlPartReasons.ComponentEmpty + ":" + binding.TargetSelector);
+                continue;
+            }
+
+            // 既有载体边界：L3–L5 是父面/强调色/原生面，不由本槽直接发布材质 CSS。
+            if (!FallbackLadder.MeetsMinimum(binding.MinimumStep, SurfaceFallbackStep.L2SolidFace))
+            {
+                Skip(skipped, HtmlPartReasons.MinimumStep + ":" + binding.ComponentId + ":" + binding.MinimumStep);
                 continue;
             }
 

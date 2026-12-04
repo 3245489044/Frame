@@ -127,6 +127,8 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
             IsSuccess = result.IsSuccess,
             Value = result.Value,
             ErrorMessage = result.ErrorMessage,
+            ErrorCode = result.ErrorCode,
+            IsCancelled = result.IsCancelled,
             ExecutionTime = result.ExecutionTime
         };
     }
@@ -212,6 +214,10 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
         catch (Exception ex)
         {
             stopwatch.Stop();
+            var controlled = FindControlledException(ex);
+            if (controlled != null)
+                return ControlledFailure(controlled, ex, stopwatch.Elapsed);
+
             // 展开 TargetInvocationException 内层：只回传 ex.Message 会把真实类型/栈吞成
             // "Exception has been thrown by the target of an invocation."。
             return ExecutionResult.Failure(ExceptionText.Describe(ex), ex);
@@ -281,6 +287,10 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
         {
             stopwatch.Stop();
             var inner = ex.InnerException ?? ex;
+            var controlled = FindControlledException(ex);
+            if (controlled != null)
+                return ControlledFailure(controlled, ex, stopwatch.Elapsed);
+
             Trace?.Invoke("FunctionExecutor_DelegateFailed",
                 new { method = function.Method?.Name, error = inner.Message, errorType = inner.GetType().Name, elapsedMs = stopwatch.ElapsedMilliseconds });
             return ExecutionResult.Failure(ExceptionText.Describe(inner), inner);
@@ -288,11 +298,43 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
         catch (Exception ex)
         {
             stopwatch.Stop();
+            var controlled = FindControlledException(ex);
+            if (controlled != null)
+                return ControlledFailure(controlled, ex, stopwatch.Elapsed);
+
             Trace?.Invoke("FunctionExecutor_DelegateFailed",
                 new { method = function.Method?.Name, error = ex.Message, errorType = ex.GetType().Name, elapsedMs = stopwatch.ElapsedMilliseconds });
             return ExecutionResult.Failure(ExceptionText.Describe(ex), ex);
         }
     }
+
+    private static FunctionExecutionException? FindControlledException(Exception? exception)
+    {
+        // 反射/异步适配可能包一层或多层 TargetInvocationException；只按异常类型恢复受控终态，
+        // 绝不匹配错误文案，也不把任意 OperationCanceledException 误标为用户取消。
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            if (current is FunctionExecutionException controlled)
+                return controlled;
+        }
+
+        return null;
+    }
+
+    private static ExecutionResult ControlledFailure(
+        FunctionExecutionException controlled,
+        Exception original,
+        TimeSpan elapsed)
+        => new()
+        {
+            IsSuccess = false,
+            ErrorMessage = controlled.Message,
+            ErrorCode = controlled.ErrorCode
+                ?? (controlled.IsCancelled ? ExecutionErrorCodes.Cancelled : ExecutionErrorCodes.ExecutionFailed),
+            Status = controlled.IsCancelled ? ExecutionStatus.Cancelled : controlled.Status,
+            Exception = original,
+            ExecutionTime = elapsed
+        };
 
     private static async Task<object?> InvokeDelegateAsync(Delegate function, object[] args, CancellationToken cancellationToken)
     {

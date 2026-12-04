@@ -71,7 +71,8 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
         _lane = lane;
         _options = laneOptions ?? throw new ArgumentNullException(nameof(laneOptions));
         _runtimeOptions = runtimeOptions ?? throw new ArgumentNullException(nameof(runtimeOptions));
-        _traceSink = traceSink;
+        // 观测出口单源：显式参数优先，否则用运行期声明（此前只认显式参数 ⇒ 已配置的 sink 被静默丢弃）。
+        _traceSink = traceSink ?? _runtimeOptions.TraceSink;
 
         if (_options.MaxConcurrency <= 0)
             throw new ArgumentOutOfRangeException(nameof(laneOptions), "MaxConcurrency 必须 > 0（INV-2）");
@@ -481,9 +482,15 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
                 }
             }
 
+            // 结论按「取消来源」分类，而不按「工作体是否恰好正常返回」：
+            // 协作式工作体在令牌取消后通常返回已完成（不是抛 OCE），若只看 task 状态，
+            // 会把「被预算/生命周期中断」记成 Completed（静默成功）。
+            var stopped = _cts.IsCancellationRequested || item.CallerToken.IsCancellationRequested;
+            var budgetExpired = !stopped && linked.IsCancellationRequested;
+
             if (!finished)
             {
-                if (_cts.IsCancellationRequested || item.CallerToken.IsCancellationRequested)
+                if (stopped)
                 {
                     outcome = WorkOutcome.Cancelled;
                     reason = WorkReasonCode.LaneStopped;
@@ -496,6 +503,19 @@ public sealed class BoundedWorkLane : IWorkLane, IDisposable
                 }
 
                 Observe(task);
+            }
+            else if (stopped)
+            {
+                Observe(task);
+                outcome = WorkOutcome.Cancelled;
+                reason = WorkReasonCode.LaneStopped;
+                error = "取消（车道停止或调用方取消）";
+            }
+            else if (budgetExpired)
+            {
+                Observe(task);
+                outcome = WorkOutcome.TimedOut;
+                error = $"执行预算耗尽（lane:{_lane}，{executionMs}ms）";
             }
             else
             {

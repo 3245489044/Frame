@@ -25,6 +25,9 @@ public static class LogContractSelfCheck
 {
     public const string StrictEnvVar = "WF_LOG_CONTRACT_STRICT";
 
+    /// <summary>selfcheck 单条日志的最终字符硬上限；完整明细仍由 Snapshot/AssertClean 持有。</summary>
+    public const int MaxMessageChars = 1200;
+
     /// <summary>是否把违例升级为失败判据（默认关，避免把存量欠账直接变成启动崩溃）。</summary>
     public static bool StrictEnabled
     {
@@ -48,14 +51,17 @@ public static class LogContractSelfCheck
         var verdict = rows.Count == 0 ? "Green" : (strict ? "Red" : "Warn");
         var detail = Describe(rows);
 
+        var message = $"[{LogContractViolations.Marker}] selfcheck: context={context}, verdict={verdict}, "
+            + $"keys={rows.Count}, occurrences={LogContractViolations.Total}, strict={strict}, "
+            + $"vocabularyMtime={LogVocabularyFacts.LatestMtimeUtc:O}, binary=[{DescribeEntryBinary()}], "
+            + $"skew={DescribeSkew()}, detail=[{detail}]";
+        message = BoundFinalMessage(message);
+
         LogRepository.Write(
             rows.Count == 0 ? "INFO" : "WARN",
             "System",
             "LogContract",
-            $"[{LogContractViolations.Marker}] selfcheck: context={context}, verdict={verdict}, "
-            + $"keys={rows.Count}, occurrences={LogContractViolations.Total}, strict={strict}, "
-            + $"vocabularyMtime={LogVocabularyFacts.LatestMtimeUtc:O}, binary=[{DescribeEntryBinary()}], "
-            + $"skew={DescribeSkew()}, detail=[{detail}]",
+            message,
             msgId: null,
             collapseKey: $"{LogContractViolations.Marker}|selfcheck");
 
@@ -109,6 +115,15 @@ public static class LogContractSelfCheck
         {
             return "unavailable";
         }
+    }
+
+    private static string BoundFinalMessage(string message)
+    {
+        if (message.Length <= MaxMessageChars) return message;
+
+        const string note = " …[truncated; snapshot=full; use AssertClean snapshot]";
+        var keep = Math.Max(0, MaxMessageChars - note.Length);
+        return message.Substring(0, keep) + note;
     }
 
     private static string Describe(System.Collections.Generic.IReadOnlyList<LogContractViolation> rows)

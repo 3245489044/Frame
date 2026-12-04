@@ -105,11 +105,9 @@ public readonly record struct WorkKey
            && !string.IsNullOrWhiteSpace(Purpose.Text)
            && !string.IsNullOrWhiteSpace(Stage);
 
-    /// <summary>是否为旧字符串迁移键；受类型键约束的车道必须拒绝它。</summary>
+    /// <summary>是否为旧字符串迁移键；保留命名空间内的任何手写变体都不得冒充领域类型键。</summary>
     public bool IsLegacy
-        => string.Equals(Scope.Namespace, LegacyNamespace, StringComparison.Ordinal)
-           && string.Equals(Purpose.Text, LegacyPurpose, StringComparison.Ordinal)
-           && string.Equals(Stage, LegacyStage, StringComparison.Ordinal);
+        => string.Equals(Scope.Namespace, LegacyNamespace, StringComparison.Ordinal);
 
     /// <summary>是否为可用于领域分域的类型化键：完整且非 Legacy。</summary>
     public bool IsTyped => IsValid && !IsLegacy;

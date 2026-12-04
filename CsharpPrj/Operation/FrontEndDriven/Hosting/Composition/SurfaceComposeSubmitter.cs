@@ -11,7 +11,7 @@ using Strategy.SurfaceHosting;
 namespace FrontEndDriven.Pipeline;
 
 /// <summary>
-/// Surface 工作提交面实现（**唯一发号、建票与车道解析点**）。
+/// Surface 工作提交面实现（**唯一车道解析点**；票据经内核 <see cref="WorkTicketIssuer"/> 发券）。
 /// <para>四类工作共享窗口作用域，但用途/阶段不同：frame、present、refresh.kick、eval.screen
 /// 不会落进同一代次命名空间。消费者只拿到接口与 <see cref="WorkResult"/>，无法构造票据。</para>
 /// <para>每个 <see cref="IThreadingRuntime"/> 至多注册一个实例；不同 runtime（测试/宿主重建）互不影响。</para>
@@ -26,6 +26,9 @@ public sealed class SurfaceComposeSubmitter : ISurfaceComposeSubmitter
     private readonly IWorkLane _refreshLane;
     private readonly IWorkLane _evalLane;
     private readonly WorkIdentityAuthority _identity = new();
+
+    /// <summary>内核唯一发券点：本提交面不直接构造票据（跨程序集构造能力已封）。</summary>
+    private readonly WorkTicketIssuer _issuer = new();
 
     /// <summary>构造提交面并登记到 runtime；同一 runtime 的第二实例直接拒绝。</summary>
     public SurfaceComposeSubmitter(IThreadingRuntime runtime)
@@ -42,6 +45,9 @@ public sealed class SurfaceComposeSubmitter : ISurfaceComposeSubmitter
             Instances.Add(runtime, this);
         }
     }
+
+    /// <summary>是否属于指定 runtime（组合根据此区分幂等复用与 runtime 重建）。</summary>
+    internal bool Owns(IThreadingRuntime runtime) => ReferenceEquals(_runtime, runtime);
 
     /// <inheritdoc />
     public bool IsAvailable(ThreadLane lane)
@@ -153,18 +159,20 @@ public sealed class SurfaceComposeSubmitter : ISurfaceComposeSubmitter
         var key = Key(windowId, keyPurpose, stage);
         using var lease = _identity.Acquire(key);
 
-        var ticket = new WorkTicket(
-            Id: idPrefix + windowId,
-            Purpose: purpose,
-            Lane: laneId,
-            Affinity: WorkAffinity.Background,
-            Cost: cost,
-            Generation: lease.Generation,
-            FreshnessDeadline: freshnessBudget,
-            ExecutionDeadline: executionBudget,
-            AllowDrop: true,
-            CorrelationId: correlationId,
-            Key: key);
+        var ticket = _issuer.Issue(new WorkTicketSpec
+        {
+            Id = idPrefix + windowId,
+            Purpose = purpose,
+            Lane = laneId,
+            Affinity = WorkAffinity.Background,
+            Cost = cost,
+            Generation = lease.Generation,
+            FreshnessDeadline = freshnessBudget,
+            ExecutionDeadline = executionBudget,
+            AllowDrop = true,
+            CorrelationId = correlationId,
+            Key = key,
+        });
 
         return await lane.RunAsync(ticket, body, ct).ConfigureAwait(false);
     }

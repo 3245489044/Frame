@@ -48,18 +48,25 @@ public static class SpectralStyleModule
 
     /// <summary>为给定材质类生成 <c>::after</c> 光谱层；无类名 ⇒ 空串（不注册）。</summary>
     public static string Build(IReadOnlyList<string> classNames)
-    {
-        if (classNames is null || classNames.Count == 0) return string.Empty;
+        => Build(classNames, null);
 
-        var rules = new List<string>(1 + classNames.Count * 2)
+    /// <summary>
+    /// 为实际选择器（<c>.material-*</c> 与通过族约束的 <c>[data-surface-part]</c>）生成光谱层。
+    /// <paramref name="selectors"/> 为空时回退到类名入口，保持既有调用方行为。
+    /// </summary>
+    public static string Build(IReadOnlyList<string> classNames, IReadOnlyList<string>? selectors)
+    {
+        var targets = selectors is { Count: > 0 } ? selectors : ClassSelectors(classNames);
+        if (targets.Count == 0) return string.Empty;
+
+        var rules = new List<string>(1 + targets.Count * 2)
         {
             // 模块级缺省（材质规则会按声明覆盖）：`--sl-spectral-w` 必须始终有值（作 border-width 使用）。
             CompactRule(":root", Pair("--sl-spectral-w", "6px"), Pair("--sl-spectral-a", "0.5")),
         };
 
-        foreach (var className in classNames)
+        foreach (var selector in targets)
         {
-            var selector = CssSelector.Class(className);
             // ::after 需要定位上下文；isolation:isolate 让负层级的虹彩只压在本材质自身上（不穿透到页面）。
             // 只在本模块内给光谱材质补定位/隔离（不污染其它材质）。
             rules.Add(CompactRule(selector,
@@ -91,6 +98,14 @@ public static class SpectralStyleModule
         }
 
         return $"{string.Join("\n", rules)}\n";
+    }
+
+    private static IReadOnlyList<string> ClassSelectors(IReadOnlyList<string> classNames)
+    {
+        if (classNames is null || classNames.Count == 0) return System.Array.Empty<string>();
+        var selectors = new List<string>(classNames.Count);
+        foreach (var className in classNames) selectors.Add(CssSelector.Class(className));
+        return selectors;
     }
 
     /// <summary>单条规则文本（复用 plate 的 CSS 文本构建器：属性序保留、空值跳过、统一 <c>prop:value;</c>）。</summary>

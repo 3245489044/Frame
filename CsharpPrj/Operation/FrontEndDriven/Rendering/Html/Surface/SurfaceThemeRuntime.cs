@@ -608,10 +608,10 @@ public static partial class SurfaceThemeRuntime
                 // CSS 执行器只读计划参数 —— 避免同一材质两载体各自回读规格形成第二真值。
                 // 页底布尔由上方唯一裁决一次（与令牌覆盖同源），投影器不再另读窗口级上限。
                 var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), glassSpec, bodyTransparent);
-                // 产物侧计数：数已产出 CSS 里的字面量（不读 SupportsBlur / 任何 lift 结论），
+                // 产物侧计数：由投影器按实际发布的选择器累计（不读 SupportsBlur / 任何 lift 结论），
                 // 用于区分「协商说可模糊」与「像素上真有 backdrop 规则」。
-                // 规则条数 ≠ 材质数：同一材质会同时出类规则与语义槽规则，覆盖率请看 BackdropMaterials。
-                var backdropRules = CountSelectors(surfaceSheet.Css, "backdrop-filter");
+                // 受限部件的 backdrop-filter:none 不计入；规则数 ≠ 材质数，覆盖率请看 BackdropMaterials。
+                var backdropRules = surfaceSheet.ActiveBackdropRules;
                 var backdropMaterials = surfaceSheet.BackdropMaterials.Count;
                 var glassCapability = capability with
                 {
@@ -628,7 +628,8 @@ public static partial class SurfaceThemeRuntime
                 }
 
                 // 光谱样式独立模块（正文归 SpectralStyleModule，不塞进 CssSurfaceProjector 的材质方法）。
-                var spectralCss = SpectralStyleModule.Build(surfaceSheet.SpectralClasses);
+                var spectralCss = SpectralStyleModule.Build(
+                    surfaceSheet.SpectralClasses, surfaceSheet.SpectralSelectors);
                 if (spectralCss.Length > 0)
                 {
                     HtmlAssetRegistry.RegisterStyleModule(SpectralStyleModule.ModuleName, spectralCss);

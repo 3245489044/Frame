@@ -40,20 +40,40 @@ public sealed class SingleWriterActor<TResource> : IDisposable, ISingleWriterPro
         private readonly Func<TResource, T> _body;
         private readonly TaskCompletionSource<T> _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly CancellationToken _startCancel;
+        private readonly ExecutionContext? _executionContext;
 
         public Request(Func<TResource, T> body, string label, CancellationToken startCancel)
         {
             _body = body;
             Label = label;
             _startCancel = startCancel;
+            // 每个非内联工作项独立捕获提交方上下文；SuppressFlow 下 Capture 返回 null ⇒ 不还原任何上下文
+            // （直接在当前 worker 线程同步执行），不得回落到上一个工作项的残留上下文。
+            _executionContext = ExecutionContext.Capture();
         }
 
         public string Label { get; }
 
         public Task<T> Completion => _tcs.Task;
 
-        /// <summary>worker 上同步执行（无 await、不跳线程）。</summary>
+        /// <summary>worker 上同步执行（无 await、不跳线程）；结束后由 ExecutionContext.Run 还原 worker 上下文。</summary>
         public void Run(TResource resource)
+        {
+            if (_executionContext is null)
+            {
+                // Capture 为空（SuppressFlow）⇒ 无上下文可还原，直接在当前线程执行（仍不跨线程）。
+                RunCore(resource);
+                return;
+            }
+
+            ExecutionContext.Run(_executionContext, static state =>
+            {
+                var (request, currentResource) = ((Request<T> Request, TResource Resource))state!;
+                request.RunCore(currentResource);
+            }, (this, resource));
+        }
+
+        private void RunCore(TResource resource)
         {
             // 已完成（调用方已超时/取消而放弃等待）⇒ 结果丢弃，不再改 TCS（TrySet* 幂等）。
             if (_tcs.Task.IsCompleted) return;

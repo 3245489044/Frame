@@ -273,12 +273,22 @@ public static class PipelineCompositionFactory
     }
 
     /// <summary>
-    /// 合成提交面装配（**唯一构造点**）：两个合成阶段共用同一实例，消费者拿不到 Compose 车道。
-    /// <para>幂等：已注册（容器或回退表）则复用，避免第二个实例造成两套代次账。</para>
+    /// Surface 提交面装配（**唯一产品构造点**）：四类工作共用同一实例，消费者拿不到车道。
+    /// <para>同一 runtime 幂等复用；runtime 重建时替换旧实例，避免持有已释放 runtime。
+    /// 容器中的外部自定义实现不覆盖；若它不是本组合根类型，则不参与 runtime 唯一实例登记。</para>
     /// </summary>
     private static void EnsureComposeSubmitter(IThreadingRuntime runtime)
     {
-        if (AppServiceProvider.IsRegistered<ISurfaceComposeSubmitter>()) return;
+        var existing = AppServiceProvider.Resolve<ISurfaceComposeSubmitter>();
+        if (existing is SurfaceComposeSubmitter owned)
+        {
+            if (owned.Owns(runtime)) return;
+            AppServiceProvider.Unregister<ISurfaceComposeSubmitter>();
+        }
+        else if (existing is not null)
+        {
+            return;
+        }
 
         AppServiceProvider.Register<ISurfaceComposeSubmitter>(new SurfaceComposeSubmitter(runtime));
     }

@@ -36,6 +36,12 @@ public sealed record SurfaceStyleSheet(string Css, IReadOnlyList<string> Skipped
     public IReadOnlyList<string> BackdropMaterials { get; init; } = Array.Empty<string>();
 
     /// <summary>
+    /// 有效 <c>backdrop-filter</c> 规则组条数（不含受限部件用于覆盖的 <c>none</c>；
+    /// 与历史字符串计数一样，一个逗号选择器组算一条）。
+    /// </summary>
+    public int ActiveBackdropRules { get; init; }
+
+    /// <summary>
     /// 页场是否已投影到背板层（<c>body</c> / <c>html</c>）。
     /// <para>true ⇒ 运行时不得再用页色改写 body 背景，否则会重演「页场铺回面板、模糊被自身背景压掉」。</para>
     /// </summary>
@@ -179,6 +185,7 @@ public static class CssSurfaceProjector
         var spectral = new List<string>();
         var spectralSelectors = new List<string>();
         var backdropMaterials = new List<string>();
+        var activeBackdropRules = 0;
 
         // 兑现路径对账（R5）：CSS 路径只保留本路径**真能兑现**的光学项（唯一入口 ForDelivery；未装配兑现表 ⇒ 原样返回）。
         glass = glass?.ForDelivery(Ui.Vocabulary.UiGlassCompute.Css);
@@ -220,6 +227,7 @@ public static class CssSurfaceProjector
             if (needClassRule)
             {
                 builder.Rule(classSelector, decls);
+                if (emitsBackdrop) activeBackdropRules += 1;
                 if (isSpectral)
                 {
                     AddDistinct(spectral, className);
@@ -263,6 +271,7 @@ public static class CssSurfaceProjector
                 }
 
                 builder.Rule(string.Join(", ", fullSelectors), decls);
+                if (emitsBackdrop) activeBackdropRules += 1;
                 if (isSpectral) AddDistinct(spectral, className);
 
                 if (restrictedSelectors.Count > 0)
@@ -282,9 +291,41 @@ public static class CssSurfaceProjector
         return new SurfaceStyleSheet(builder.Build(), skipped.Distinct(StringComparer.Ordinal).ToArray())
         {
             SpectralClasses = spectral.ToArray(),
+            SpectralSelectors = spectralSelectors.ToArray(),
             BackdropMaterials = backdropMaterials.ToArray(),
+            ActiveBackdropRules = activeBackdropRules,
             PageFieldApplied = pageFieldApplied,
         };
+    }
+
+    /// <summary>
+    /// 生成受限部件声明：显式 <c>backdrop-filter:none</c>，而不是仅省略该属性。
+    /// <para>元素可能同时命中 <c>.material-*</c> 完整规则；只省略不会取消类规则中的 filter。</para>
+    /// </summary>
+    private static List<KeyValuePair<string, string>> WithoutBackdrop(
+        IReadOnlyList<KeyValuePair<string, string>> declarations)
+    {
+        var result = new List<KeyValuePair<string, string>>(declarations.Count + 1);
+        var replaced = false;
+        foreach (var pair in declarations)
+        {
+            if (string.Equals(pair.Key, "backdrop-filter", StringComparison.Ordinal))
+            {
+                if (!replaced) result.Add(Pair("backdrop-filter", "none"));
+                replaced = true;
+                continue;
+            }
+
+            result.Add(pair);
+        }
+
+        if (!replaced) result.Add(Pair("backdrop-filter", "none"));
+        return result;
+    }
+
+    private static void AddDistinct(List<string> values, string value)
+    {
+        if (!values.Contains(value, StringComparer.Ordinal)) values.Add(value);
     }
 
     /// <summary>运行时光态 → <c>--sl-*</c>（与采样入口共用同一套字段，不做光数学）。</summary>

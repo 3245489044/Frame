@@ -38,7 +38,10 @@ public sealed class ConditionSystem : IIntentSystem
         if (entity.SubGraph == null || entity.SubGraph.Entities.Count == 0)
             return IntentResult.Success(null);
 
-        bool conditionResult = await EvaluateConditionAsync(entity, resolvedParameters, cancellationToken);
+        var evaluation = await EvaluateConditionAsync(entity, resolvedParameters, cancellationToken);
+        if (evaluation.TerminalFailure != null)
+            return evaluation.TerminalFailure;
+        bool conditionResult = evaluation.Condition;
 
         int trueBranchCount = GetTrueBranchCount(entity, entity.SubGraph.Entities.Count);
 
@@ -68,22 +71,27 @@ public sealed class ConditionSystem : IIntentSystem
         });
     }
 
-    private async Task<bool> EvaluateConditionAsync(
+    private async Task<ConditionEvaluation> EvaluateConditionAsync(
         RgeEntity entity,
         IReadOnlyDictionary<string, object?> resolvedParameters,
         CancellationToken cancellationToken)
     {
         var funcRef = entity.FuncRef;
         if (_functionExecutor == null || string.IsNullOrEmpty(funcRef))
-            return true;
+            return new ConditionEvaluation(true, null);
 
         cancellationToken.ThrowIfCancellationRequested();
 
         var result = await _functionExecutor.ExecuteAsync(
-            funcRef, resolvedParameters.ToNonNullDictionary(), null);
+            funcRef,
+            resolvedParameters.ToNonNullDictionary(),
+            new TConfig.ExecutionContext { CancellationToken = cancellationToken });
+
+        if (result.IsCancelled)
+            return new ConditionEvaluation(false, IntentResult.Cancelled(result.ErrorMessage ?? "CANCELLED"));
 
         if (result.IsSuccess && result.Value is bool boolVal)
-            return boolVal;
+            return new ConditionEvaluation(boolVal, null);
 
         // 失败可见化：非成功（参数缺失/函数未注册/执行异常）或返回值非 bool 一律按假分支，
         // 但必须留下结构化原因（否则表现为「点击成功但视图不变」）。
@@ -96,8 +104,10 @@ public sealed class ConditionSystem : IIntentSystem
             error = result.ErrorMessage ?? string.Empty,
             parameterNames = string.Join(",", resolvedParameters.Keys)
         });
-        return false;
+        return new ConditionEvaluation(false, null);
     }
+
+    private readonly record struct ConditionEvaluation(bool Condition, IntentResult? TerminalFailure);
 
     private static int GetTrueBranchCount(RgeEntity entity, int totalCount)
     {

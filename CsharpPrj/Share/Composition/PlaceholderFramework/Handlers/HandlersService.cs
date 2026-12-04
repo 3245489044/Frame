@@ -404,7 +404,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         /// <summary>首现 WARN 的字段名单硬预算；完整名单仍写入违例账本与 Snapshot/AssertClean。</summary>
         private static string FormatBindingFieldNames(IReadOnlyList<string> names)
         {
-            if (names.Count == 0) return LogAbsent.Token;
+            if (names.Count == 0) return string.Empty;
 
             var visible = names
                 .Take(MaxReportedBindingFields)

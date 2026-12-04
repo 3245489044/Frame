@@ -133,7 +133,16 @@ public static class LogEmissionGate
     /// 这类键的变化是测量噪声，不是新结论；被压下的变化仍计入抑制数（<see cref="ConsumeSuppressed"/>）。
     /// </param>
     public static bool ShouldEmitChanged(string key, string? fingerprint, int windowMs, bool force = false, int minIntervalMs = 0)
+        => ShouldEmitChanged(key, fingerprint, windowMs, force, minIntervalMs, out _);
+
+    /// <summary>
+    /// 同 <see cref="ShouldEmitChanged(string,string?,int,bool,int)"/>，放行时取出本键自上次放行后的抑制数。
+    /// 未放行时 <paramref name="suppressed"/> 为 0，计数继续累计；调用方不得在提前返回时消费它。
+    /// </summary>
+    public static bool ShouldEmitChanged(
+        string key, string? fingerprint, int windowMs, bool force, int minIntervalMs, out long suppressed)
     {
+        suppressed = 0;
         if (string.IsNullOrEmpty(key)) return true;
 
         var now = Environment.TickCount64;
@@ -153,10 +162,10 @@ public static class LogEmissionGate
 
             if (force || !string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
             {
-                // 最小间隔：变化也要等窗口到点。指纹先推进，放行时投影的是最新状态（不做旧值复述）。
+                // Fingerprint 只记录“已放行”的状态；被最小间隔压下的新状态保留为待发差异，
+                // 否则下一次相同状态会被误判为未变化，windowMs=0 时可能永久丢失状态迁移。
                 if (!force && minIntervalMs > 0 && now - state.WindowStart < minIntervalMs)
                 {
-                    state.Fingerprint = fingerprint;
                     state.Suppressed++;
                     Interlocked.Increment(ref _suppressedTotal);
                     return false;
@@ -165,6 +174,7 @@ public static class LogEmissionGate
                 state.Fingerprint = fingerprint;
                 state.WindowStart = now;
                 state.Emitted = 1;
+                suppressed = TakeSuppressed(state);
                 return true;
             }
 
@@ -172,6 +182,7 @@ public static class LogEmissionGate
             {
                 state.WindowStart = now;
                 state.Emitted = 1;
+                suppressed = TakeSuppressed(state);
                 return true;
             }
 
@@ -234,9 +245,7 @@ public static class LogEmissionGate
         lock (Gate)
         {
             if (!States.TryGetValue(key, out var state)) return 0;
-            var value = state.Suppressed;
-            state.Suppressed = 0;
-            return value;
+            return TakeSuppressed(state);
         }
     }
 
@@ -374,6 +383,13 @@ public static class LogEmissionGate
         Interlocked.Exchange(ref _suppressedTotal, 0);
         Interlocked.Exchange(ref _capacityClears, 0);
         Interlocked.Exchange(ref _scopeClears, 0);
+    }
+
+    private static long TakeSuppressed(WindowState state)
+    {
+        var value = state.Suppressed;
+        state.Suppressed = 0;
+        return value;
     }
 
     private sealed class WindowState

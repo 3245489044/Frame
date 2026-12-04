@@ -132,7 +132,20 @@ public static class BoundMarshalProtocol
                 WorkStarted: Volatile.Read(ref workStarted) != 0);
         }
 
-        release(handle);
+        try
+        {
+            release(handle);
+        }
+        catch (Exception ex)
+        {
+            // EndInvoke 会重抛 UI 委托体异常；不能让它逃逸成 ThreadException，也不能把未确认的采集伪装成 Completed。
+            NotifyAbandoned(onAbandoned, "release-failed:" + ex.GetType().Name + ":" + ex.Message);
+            return new MarshalResult(
+                MarshalOutcomeKind.Abandoned,
+                waitMs,
+                execMs,
+                WorkStarted: Volatile.Read(ref workStarted) != 0);
+        }
         return new MarshalResult(MarshalOutcomeKind.Completed, waitMs, execMs);
     }
 

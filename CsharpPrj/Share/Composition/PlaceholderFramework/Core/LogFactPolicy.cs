@@ -143,24 +143,17 @@ public static class LogFactPolicy
     private static readonly Dictionary<string, string> ChangedFingerprints = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// 变化驱动（O4）：同 <c>factKey</c> 的取值指纹是否变化。
-    /// <para>未声明 <c>factKey</c> ⇒ 恒 true（无可判身份，不伪造"未变化"）；首次见到某身份 ⇒ true。</para>
-    /// <para>只读 <c>factKey</c> 字段（结构事实），不读正文；消费方 = <c>levelRules[{field:"__changed"}]</c>。</para>
-    /// </summary>
-    /// <summary>
-    /// 变化驱动（O4）：同 <c>factKey</c> **身份**的取值指纹是否变化。
-    /// <para>未声明 <c>factKey</c> ⇒ 恒 true（无可判身份，不伪造"未变化"）；首次见到某身份 ⇒ true。</para>
-    /// <para>键必须含 subject：同一 msgId 的不同 card/slot 各自一格指纹；只按 <c>prefix|msgId</c> 打格会让
-    /// 多个主体交替覆盖 → 每拍都判"变化"（2026-12-03 分析 E2，与 <see cref="CollapseKeyOf"/> 同源）。</para>
-    /// <para>只读 <c>factKey</c> 字段（结构事实），不读正文；消费方 = <c>levelRules[{field:"__changed"}]</c>。</para>
+    /// 变化驱动（O4）：<c>factKey</c> 只决定指纹格的主体，<c>changeFields</c> 或完整排序载荷决定内容。
+    /// 未声明 <c>factKey</c> ⇒ 恒 true（无可判身份，不伪造“未变化”）；首次见到某身份 ⇒ true。
     /// </summary>
     public static bool IsChanged(
         LogMessageDef def, string keyPrefix, string msgId, IReadOnlyDictionary<string, object?>? raw)
     {
         if (def.FactKeyFields.Count == 0) return true;
 
-        var fingerprint = LogValueText.SubjectOf(def.FactKeyFields, raw);
-        var key = LogFactKey.Of(keyPrefix, msgId, fingerprint);
+        var subject = LogValueText.SubjectOf(def.FactKeyFields, raw);
+        var fingerprint = ContentFingerprint(def, raw);
+        var key = LogFactKey.Of(keyPrefix, msgId, subject);
 
         lock (ChangedGate)
         {
@@ -175,6 +168,36 @@ public static class LogFactPolicy
             return true;
         }
     }
+
+    private static string ContentFingerprint(LogMessageDef def, IReadOnlyDictionary<string, object?>? raw)
+    {
+        if (def.ChangeFields.Count > 0)
+            return LogValueText.SubjectOf(def.ChangeFields, raw);
+        if (raw is null || raw.Count == 0) return string.Empty;
+
+        // 字典可能来自匿名对象或大小写不敏感副本；排序后再投影，避免参数声明顺序制造伪变化。
+        // 时间与调用上下文不是“事实内容”，否则 elapsedMs/tickId 会让完整载荷指纹每次都不同。
+        var pairs = new List<KeyValuePair<string, object?>>(raw);
+        pairs.RemoveAll(static pair => IsTimingOrContextField(pair.Key));
+        pairs.Sort(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
+        var builder = new System.Text.StringBuilder();
+        foreach (var pair in pairs)
+        {
+            if (builder.Length > 0) builder.Append('\u001e');
+            builder.Append(pair.Key).Append('\u001f').Append(LogValueText.Of(pair.Value));
+        }
+        return builder.ToString();
+    }
+
+    private static bool IsTimingOrContextField(string name)
+        => name.Equals("elapsedMs", StringComparison.OrdinalIgnoreCase)
+           || name.Equals("durationMs", StringComparison.OrdinalIgnoreCase)
+           || name.Equals("timestamp", StringComparison.OrdinalIgnoreCase)
+           || name.Equals("ts", StringComparison.OrdinalIgnoreCase)
+           || name.Equals("tickId", StringComparison.OrdinalIgnoreCase)
+           || name.Equals("trace", StringComparison.OrdinalIgnoreCase)
+           || name.Equals("spanId", StringComparison.OrdinalIgnoreCase)
+           || name.Equals("opId", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>台账快照（按 MsgId + Subject 排序；供汇总行 / 健康快照读取）。</summary>
     public static IReadOnlyCollection<LogFactLedgerEntry> Snapshot()

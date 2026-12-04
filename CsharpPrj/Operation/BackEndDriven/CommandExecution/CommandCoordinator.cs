@@ -566,6 +566,10 @@ public class CommandSystemCoordinator
 
                         if (run.Outcome == ExecutionBudgetOutcome.TimedOut)
                         {
+                            // 内层调用可能已先落失败终态并输出具体超时原因；协调器不得再覆盖成第二条“exec 超时”。
+                            if (_entityManager.TryGetComponent<CommandStatusComponent>(entity, out var settledTimeout)
+                                && settledTimeout.State != CommandState.Executing)
+                                return;
                             MarkFailed(entity, $"Command '{meta.Action}' 超时（{declaredMs}ms，强制退出）", sw);
                             return;
                         }

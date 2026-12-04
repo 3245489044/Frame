@@ -27,7 +27,9 @@ public sealed record DomainReadRequest(
     int? Round = null,
     IReadOnlyList<string>? ExplicitKeys = null,
     bool ExplicitFull = false,
-    IReadOnlyList<NodeProjectionItem>? Overlays = null);
+    IReadOnlyList<NodeProjectionItem>? Overlays = null,
+    int Skip = 0,
+    string? ThreadId = null);
 
 /// <summary>
 /// 节点读**单一门面**：键集（<see cref="NodeKeySetResolver"/>）→ 投影（<see cref="NodeReadProjection"/>）。
@@ -154,7 +156,9 @@ public sealed class NodeReadService
                     Limit: request.Limit,
                     Container: request.Container,
                     Round: request.Round,
-                    Keys: keySet.Keys.Count > 0 ? keySet.Keys : null),
+                    Keys: keySet.Keys.Count > 0 ? keySet.Keys : null,
+                    Skip: request.Skip,
+                    ThreadId: request.ThreadId),
                 request.Overlays,
                 ct)
             .ConfigureAwait(false);

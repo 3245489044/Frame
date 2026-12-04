@@ -1,6 +1,4 @@
 using System;
-using System.Linq;
-using System.Text;
 using Common.Diagnostics;
 
 namespace Common.PlaceholderFramework.Core;
@@ -49,12 +47,12 @@ public static class LogContractSelfCheck
         var rows = LogContractViolations.Snapshot();
         var strict = StrictEnabled;
         var verdict = rows.Count == 0 ? "Green" : (strict ? "Red" : "Warn");
-        var detail = Describe(rows);
+        var detail = rows.Count == 0 ? "clean" : "use-snapshot";
 
         var headline = $"[{LogContractViolations.Marker}] selfcheck: verdict={verdict}, "
             + $"keys={rows.Count}, occurrences={LogContractViolations.Total}, strict={strict}";
         var diagnostic = $"context={context}, vocabularyMtime={LogVocabularyFacts.LatestMtimeUtc:O}, "
-            + $"binary=[{DescribeEntryBinary()}], skew={DescribeSkew()}, detail=[{detail}]";
+            + $"binary=[{DescribeEntryBinary()}], skew={DescribeSkew()}, detail={detail}";
         var message = headline + ", " + diagnostic;
         message = BoundFinalMessage(message, headline);
 
@@ -132,22 +130,5 @@ public static class LogContractSelfCheck
         var separator = diagnosticBudget > 0 ? ", " : string.Empty;
         var keep = Math.Max(0, diagnosticBudget - separator.Length);
         return headline + separator + message[(headline.Length + 2)..(headline.Length + 2 + keep)] + note;
-    }
-
-    private static string Describe(System.Collections.Generic.IReadOnlyList<LogContractViolation> rows)
-    {
-        if (rows.Count == 0) return "clean";
-        var builder = new StringBuilder();
-        foreach (var row in rows)
-        {
-            builder.Append(row.Kind).Append(':').Append(row.MsgId);
-            if (row.Unbound.Count > 0) builder.Append(" unbound=").Append(string.Join("/", row.Unbound));
-            if (row.Unused.Count > 0) builder.Append(" unused=").Append(string.Join("/", row.Unused));
-            builder.Append(" x").Append(row.Occurrences).Append("; ");
-        }
-        var text = builder.ToString().TrimEnd(' ', ';');
-        // 自检行总预算的一部分：只保留前若干定位键，完整逐键信息由 AssertClean 异常/违例快照承载。
-        const int MaxChars = 800;
-        return text.Length <= MaxChars ? text : text.Substring(0, MaxChars) + $"…[truncated chars={text.Length}; use AssertClean snapshot]";
     }
 }

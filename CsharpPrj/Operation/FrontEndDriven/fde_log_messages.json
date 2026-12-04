@@ -1511,6 +1511,97 @@
         "backpressure"
       ]
     },
+    "surface.frame.advance.v2": {
+      "template": "[表面] 帧推进判定 — window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, staleFaces={staleFaces}, declaresGlass={declaresGlass}, haltTransitions={haltTransitions}, repeatedHaltDecisions={repeatedHaltDecisions}, unresolvedAtHalt={unresolvedAtHalt}, haltMissingFaces={haltMissingFaces}, haltSignature={haltSignature}, suppressed={suppressed}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ],
+      "changeFields": [
+        "decision",
+        "reason",
+        "beats",
+        "noProgress",
+        "budget",
+        "missing",
+        "signature",
+        "absence",
+        "pendingRenders",
+        "staleFaces",
+        "declaresGlass",
+        "visibility",
+        "backpressure",
+        "haltTransitions",
+        "unresolvedAtHalt",
+        "haltMissingFaces",
+        "haltSignature"
+      ],
+      "carried": [
+        "domain",
+        "tickId",
+        "visibility",
+        "backpressure"
+      ]
+    },
+    "surface.frame.account.v2": {
+      "template": "[表面] 帧账周期 — window={window}, counterScope={counterScope}, elapsedMs={elapsedMs}, deltaWindowMs={deltaWindowMs}, advance={advance}, hold={hold}, halt={halt}, deltaAdvance={deltaAdvance}, deltaHold={deltaHold}, deltaHalt={deltaHalt}, haltTransitions={haltTransitions}, repeatedHaltDecisions={repeatedHaltDecisions}, unresolvedAtHalt={unresolvedAtHalt}, haltMissingFaces={haltMissingFaces}, haltSignature={haltSignature}, composeEntries={composeEntries}, composed={composed}, composeSkips={composeSkips}, composeAborted={composeAborted}, deltaComposeEntries={deltaComposeEntries}, deltaComposed={deltaComposed}, deltaComposeSkips={deltaComposeSkips}, pumpBeats={pumpBeats}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpBoundaries={pumpBoundaries}, pumpSubmits={pumpSubmits}, deltaPumpBeats={deltaPumpBeats}, deltaPumpCards={deltaPumpCards}, frameDelivered={frameDelivered}, freshDelivered={freshDelivered}, presentEntries={presentEntries}, paintedBlits={paintedBlits}, presentRequests={presentRequests}, deltaFrameDelivered={deltaFrameDelivered}, deltaPresentRequests={deltaPresentRequests}, processComposeGap={processComposeGap}, processComposeGapReused={processComposeGapReused}, composeOpen={composeOpen}, composeOpenOldest={composeOpenOldest}, composeOpenNewest={composeOpenNewest}, composeGeneration={composeGeneration}, presentGeneration={presentGeneration}, composedGenerations={composedGenerations}, supersededGenerations={supersededGenerations}, fingerprintSame={fingerprintSame}, deliverySuperseded={deliverySuperseded}, glassOn={glassOn}, glassOff={glassOff}, glassOffReasons={glassOffReasons}, glassSlotsChanged={glassSlotsChanged}, glassSlots={glassSlots}, suppressed={suppressed}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.summary",
+      "factKey": [
+        "window"
+      ],
+      "changeFields": [
+        "deltaAdvance",
+        "deltaHold",
+        "haltTransitions",
+        "unresolvedAtHalt",
+        "haltMissingFaces",
+        "haltSignature",
+        "composeEntries",
+        "composed",
+        "composeSkips",
+        "composeAborted",
+        "deltaComposeEntries",
+        "deltaComposed",
+        "deltaComposeSkips",
+        "pumpBeats",
+        "pumpCards",
+        "frameDelivered",
+        "freshDelivered",
+        "presentRequests",
+        "composeOpen",
+        "composeOpenOldest",
+        "composeOpenNewest",
+        "composeGeneration",
+        "presentGeneration",
+        "composedGenerations",
+        "supersededGenerations",
+        "abandonedGenerations",
+        "abandonedCause",
+        "generationIdentityHolds",
+        "glassSlots"
+      ],
+      "carried": [
+        "counterScopes",
+        "abandonedGenerations",
+        "abandonedCause",
+        "composeSuppressedRetries",
+        "generationIdentityHolds"
+      ],
+      "levelRules": [
+        {
+          "field": "unresolvedAtHalt",
+          "op": "eq",
+          "values": [
+            "true"
+          ],
+          "level": "Warn"
+        }
+      ]
+    },
     "surface.frame.account": {
       "template": "[表面] 帧账周期 — window={window}, counterScope={counterScope}, elapsedMs={elapsedMs}, advance={advance}, hold={hold}, halt={halt}, composeEntries={composeEntries}, composed={composed}, composeSkips={composeSkips}, composeAborted={composeAborted}, pumpBeats={pumpBeats}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpBoundaries={pumpBoundaries}, pumpSubmits={pumpSubmits}, frameDelivered={frameDelivered}, freshDelivered={freshDelivered}, presentEntries={presentEntries}, paintedBlits={paintedBlits}, presentRequests={presentRequests}, processComposeGap={processComposeGap}, processComposeGapReused={processComposeGapReused}, composeOpen={composeOpen}, composeOpenOldest={composeOpenOldest}, composeOpenNewest={composeOpenNewest}, composeGeneration={composeGeneration}, presentGeneration={presentGeneration}, composedGenerations={composedGenerations}, supersededGenerations={supersededGenerations}, fingerprintSame={fingerprintSame}, deliverySuperseded={deliverySuperseded}, glassOn={glassOn}, glassOff={glassOff}, glassOffReasons={glassOffReasons}, glassSlots={glassSlots}",
       "level": "Info",

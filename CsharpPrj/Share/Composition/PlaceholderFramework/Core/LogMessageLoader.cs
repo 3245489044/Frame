@@ -86,6 +86,9 @@ namespace Common.PlaceholderFramework.Core
         /// <summary>事实键字段（同一对象/同一根因稳定；用于 factRef）。</summary>
         public IReadOnlyList<string> FactKeyFields { get; set; } = Array.Empty<string>();
 
+        /// <summary>内容变化字段；空 = 比较完整排序载荷。与 FactKeyFields（主体身份）正交，且不得重复主体字段。</summary>
+        public IReadOnlyList<string> ChangeFields { get; set; } = Array.Empty<string>();
+
         /// <summary>本消息作为摘要时覆盖的明细 msgId（静态门禁用）。</summary>
         public IReadOnlyList<string> SummaryOf { get; set; } = Array.Empty<string>();
 
@@ -266,6 +269,17 @@ namespace Common.PlaceholderFramework.Core
             var factKeyReason = ReadStringArray(msg, "factKey", out var factKey);
             if (factKeyReason != null) return factKeyReason;
 
+            var changeFieldsReason = ReadStringArray(msg, "changeFields", out var changeFields);
+            if (changeFieldsReason != null) return changeFieldsReason;
+            var availableFields = new HashSet<string>(placeholders, StringComparer.Ordinal);
+            availableFields.UnionWith(carried);
+            var unknownChangeField = changeFields.FirstOrDefault(field => !availableFields.Contains(field));
+            if (unknownChangeField is not null)
+                return $"changeFields 含未在模板/carried 声明的字段: {unknownChangeField}";
+            var identityInChangeFields = changeFields.FirstOrDefault(field => factKey.Contains(field, StringComparer.Ordinal));
+            if (identityInChangeFields is not null)
+                return $"changeFields 不得重复 factKey 主体字段: {identityInChangeFields}";
+
             var summaryReason = ReadStringArray(msg, "summaryOf", out var summaryOf);
             if (summaryReason != null) return summaryReason;
             if (summaryOf.Contains(msgId, StringComparer.Ordinal))
@@ -310,6 +324,7 @@ namespace Common.PlaceholderFramework.Core
                 RequiredPlaceholders = required,
                 OptionalPlaceholders = optional,
                 FactKeyFields = factKey,
+                ChangeFields = changeFields,
                 SummaryOf = summaryOf,
                 Dedup = dedup,
                 Aggregate = aggregate,

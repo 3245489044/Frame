@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Globalization;
 using System.Threading;
 
 namespace Share.SurfacePaint.Hosting;
@@ -64,13 +65,13 @@ public readonly record struct SurfaceFrameAdvanceFacts(
     /// <summary>进度键：只包含「这一拍能带来新信息」的事实，不含 generation（每拍必变，不能当进度）。</summary>
     public SurfaceFrameAdvanceKey Key => new(
         MissingSignature, MissingFaces, Absence.Total, Absence.SubmittedNotRead,
-        Absence.ReadbackRejected, PendingRenders, StaleFaces);
+        Absence.ReadbackRejected, PendingRenders, StaleFaces, NeedsGlassRecovery, SlotDisabled);
 }
 
 /// <summary>进度比较键（值语义；同键 = 连续多拍没有任何新事实）。</summary>
 public readonly record struct SurfaceFrameAdvanceKey(
     long Signature, int MissingFaces, int AbsenceTotal, int SubmittedNotRead, int ReadbackRejected,
-    int PendingRenders, int StaleFaces);
+    int PendingRenders, int StaleFaces, bool NeedsGlassRecovery, bool SlotDisabled);
 
 /// <summary>
 /// 帧推进协议（**唯一所有者**）：工作未完成时，由它回答「还要不要再造一拍、什么时候停」。
@@ -114,6 +115,8 @@ public sealed class SurfaceFrameAdvanceProtocol
     private long _advanceDecisions;
     private long _holdDecisions;
     private long _haltDecisions;
+    private long _haltTransitions;
+    private long _repeatedHaltDecisions;
     private int _episodeBeats;
     private int _noProgressBeats;
     private bool _hasLastKey;
@@ -122,6 +125,10 @@ public sealed class SurfaceFrameAdvanceProtocol
     private bool _hasHaltKey;
     private SurfaceFrameAdvanceKey _haltKey;
     private string _haltReason = string.Empty;
+    private bool _unresolvedAtHalt;
+    private int _haltMissingFaces;
+    private long _haltSignature;
+    private string _haltAbsence = "absent";
 
     /// <summary>本轮已推进拍数。</summary>
     public int EpisodeBeats => Volatile.Read(ref _episodeBeats);
@@ -144,14 +151,37 @@ public sealed class SurfaceFrameAdvanceProtocol
     /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Hold"/> 的次数（在途未落地）。</summary>
     public long HoldDecisions => Interlocked.Read(ref _holdDecisions);
 
-    /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Halt"/> 的次数（本拍不需要再造拍）。</summary>
+    /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Halt"/> 的次数（含重复轮询；兼容旧口径）。</summary>
     public long HaltDecisions => Interlocked.Read(ref _haltDecisions);
+
+    /// <summary>首次进入某一停止原因 + 事实键组合的次数；同键重复询问不增加。</summary>
+    public long HaltTransitions => Interlocked.Read(ref _haltTransitions);
+
+    /// <summary>已处于停止态后，以相同原因与事实键再次询问的次数。</summary>
+    public long RepeatedHaltDecisions => Interlocked.Read(ref _repeatedHaltDecisions);
 
     /// <summary>最近一次停止或复位的判据原因码（诊断用；空 = 从未判定）。</summary>
     public string HaltReason => _haltReason;
 
-    /// <summary>是否处于停止态（诊断用）。</summary>
+    /// <summary>是否处于停止态（诊断用）。目标达成也保持停止，直到新事实键允许重开。</summary>
     public bool IsHalted => _halted;
+
+    /// <summary>最近一次停止时是否仍有缺面、未结算回读、恢复或槽禁用问题。</summary>
+    public bool UnresolvedAtHalt => Volatile.Read(ref _unresolvedAtHalt);
+
+    /// <summary>最近一次停止时的缺面卡数。</summary>
+    public int HaltMissingFaces => Volatile.Read(ref _haltMissingFaces);
+
+    /// <summary>最近一次停止时的缺面集合签名（0 = 无缺面或未提供签名）。</summary>
+    public long HaltSignature => Interlocked.Read(ref _haltSignature);
+
+    /// <summary>最近一次停止时的五类缺面分布（固定文本；未判定 = absent）。</summary>
+    public string HaltAbsence => Volatile.Read(ref _haltAbsence) ?? "absent";
+
+    /// <summary>停止身份：原因 + 事实键。供日志指纹区分迁移与同键重复轮询。</summary>
+    public string HaltIdentity => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{_haltReason}|{_haltSignature}|{_haltMissingFaces}|{_haltAbsence}");
 
     /// <summary>
     /// 本拍是否应发起一次推进。返回 <see cref="SurfaceFrameAdvanceDecision.Advance"/> 时，
@@ -161,30 +191,28 @@ public sealed class SurfaceFrameAdvanceProtocol
     /// <param name="reason">判据原因码（固定词表；日志与验收读它）。</param>
     public SurfaceFrameAdvanceDecision Decide(in SurfaceFrameAdvanceFacts facts, out string reason)
     {
-        if (!facts.DeclaresGlass)
-        {
-            ResetEpisode("no-glass");
-            reason = "no-glass";
-            Interlocked.Increment(ref _haltDecisions);
-            return SurfaceFrameAdvanceDecision.Halt;
-        }
-
-        if (facts.TargetMet && !facts.HasUnsettledReadback)
-        {
-            ResetEpisode("target-met");
-            reason = "target-met";
-            Interlocked.Increment(ref _haltDecisions);
-            return SurfaceFrameAdvanceDecision.Halt;
-        }
-
         var key = facts.Key;
-        // 停止态：只有「新的事实键」才重开一轮；同键重复问不再烧预算（这就是永久锁死的解）。
+        var targetMet = facts.DeclaresGlass && facts.TargetMet && !facts.HasUnsettledReadback;
+        var haltReason = !facts.DeclaresGlass ? "no-glass" : targetMet ? "target-met" : string.Empty;
+
+        // 停止态：原因与事实键都未变 ⇒ 同一次停止的重复轮询，不重置轮次、不增加迁移数。
+        // target-met/no-glass 也必须先走这里；旧实现提前 ResetEpisode 会把已停止误当新一轮首问。
         if (_halted)
         {
-            if (_hasHaltKey && key == _haltKey)
+            // 不能只比较 key：恢复/槽禁用不进入旧 Key，target-met 后它们若重新出现，必须允许重开。
+            var sameReason = _haltReason switch
+            {
+                "target-met" => targetMet,
+                "no-glass" => !facts.DeclaresGlass,
+                // Halt 已清零本轮计数；停止后同 key 的普通未达成询问只能是上次停止的重复轮询。
+                "no-progress" or "episode-cap" => haltReason.Length == 0,
+                _ => false,
+            };
+            if (_hasHaltKey && key == _haltKey && sameReason)
             {
                 reason = _haltReason;
                 Interlocked.Increment(ref _haltDecisions);
+                Interlocked.Increment(ref _repeatedHaltDecisions);
                 return SurfaceFrameAdvanceDecision.Halt;
             }
 
@@ -193,6 +221,14 @@ public sealed class SurfaceFrameAdvanceProtocol
             _episodeBeats = 0;
             _noProgressBeats = 0;
             _hasLastKey = false;
+        }
+
+        if (haltReason.Length > 0)
+        {
+            Halt(haltReason, key, facts);
+            reason = haltReason;
+            Interlocked.Increment(ref _haltDecisions);
+            return SurfaceFrameAdvanceDecision.Halt;
         }
 
         var isNewKey = !_hasLastKey || key != _lastKey;
@@ -205,7 +241,7 @@ public sealed class SurfaceFrameAdvanceProtocol
 
         if (Volatile.Read(ref _episodeBeats) >= MaxBeatsPerEpisode)
         {
-            Halt("episode-cap", key);
+            Halt("episode-cap", key, facts);
             reason = "episode-cap";
             Interlocked.Increment(ref _haltDecisions);
             return SurfaceFrameAdvanceDecision.Halt;
@@ -213,7 +249,7 @@ public sealed class SurfaceFrameAdvanceProtocol
 
         if (Volatile.Read(ref _noProgressBeats) >= MaxNoProgressBeats)
         {
-            Halt("no-progress", key);
+            Halt("no-progress", key, facts);
             reason = "no-progress";
             Interlocked.Increment(ref _haltDecisions);
             return SurfaceFrameAdvanceDecision.Halt;
@@ -249,24 +285,25 @@ public sealed class SurfaceFrameAdvanceProtocol
     /// <summary>一次推进已落地（无论是否真的触发重采），释放在途标记。</summary>
     public void Complete() => Interlocked.Exchange(ref _scheduled, 0);
 
-    private void Halt(string reason, in SurfaceFrameAdvanceKey key)
+    private void Halt(string reason, in SurfaceFrameAdvanceKey key, in SurfaceFrameAdvanceFacts facts)
     {
         _halted = true;
         _hasHaltKey = true;
         _haltKey = key;
         _haltReason = reason;
-        Interlocked.Exchange(ref _scheduled, 0);
-    }
-
-    private void ResetEpisode(string reason)
-    {
-        _halted = false;
-        _hasHaltKey = false;
-        _haltReason = reason;
         _hasLastKey = false;
+        _unresolvedAtHalt = facts.MissingFaces > 0
+                            || facts.HasUnsettledReadback
+                            || facts.NeedsGlassRecovery
+                            || facts.SlotDisabled
+                            || facts.StaleFaces > 0;
+        _haltMissingFaces = facts.MissingFaces;
+        Interlocked.Exchange(ref _haltSignature, facts.MissingSignature);
+        _haltAbsence = facts.Absence.Render();
+        Interlocked.Increment(ref _haltTransitions);
+        Interlocked.Exchange(ref _scheduled, 0);
         Interlocked.Exchange(ref _episodeBeats, 0);
         Interlocked.Exchange(ref _noProgressBeats, 0);
         Volatile.Write(ref _nextIntervalMs, BeatIntervalMs);
-        Interlocked.Exchange(ref _scheduled, 0);
     }
 }

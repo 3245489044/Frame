@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -121,6 +122,29 @@ internal sealed class SurfaceRefreshHost
     /// <summary>调度拍序号（每次询问推进协议自增；日志与后续提交物按拍对齐的口径）。</summary>
     private long _frameTickSequence;
 
+    // advance 上次**实际放行**的指纹/时刻：最小间隔内的最后一次变化会在间隔到点后补放，
+    // 不能只依赖闸内部“被压变化已推进指纹”的行为，否则最终状态可能要等兜底才出现。
+    private string? _lastAdvanceEmittedFingerprint;
+    private long _lastAdvanceEmittedAtMs;
+    private bool _hasAdvanceEmitted;
+
+    // account 的 10 秒采样基线。采样与打印分离：即使本行被 60 秒心跳抑制，也照常更新基线，
+    // 因而 delta* 永远是“最近一个 10 秒采样窗口”的增量，不是距上次打印的 20/60 秒增量。
+    private bool _accountHasSample;
+    private long _lastAccountSampleMs;
+    private long _lastAccountAdvance;
+    private long _lastAccountHold;
+    private long _lastAccountHalt;
+    private long _lastAccountComposeEntries;
+    private long _lastAccountComposed;
+    private long _lastAccountComposeSkips;
+    private long _lastAccountPumpBeats;
+    private long _lastAccountPumpCards;
+    private long _lastAccountFrameDelivered;
+    private long _lastAccountPresentRequests;
+    private bool _accountHasEmittedGlassSlots;
+    private string? _lastAccountEmittedGlassSlots;
+
     /// <summary>
     /// 本拍是否还要再造一拍（**唯一判定点**）：事实全部来自交付快照 + 帧泵在途读数。
     /// <para>进入条件：声明需要背板像素；缺面 / 页场不可用 / 槽禁用 / 光学未兑现 / 有未结算回读。
@@ -230,38 +254,66 @@ internal sealed class SurfaceRefreshHost
             facts?.PendingRenders ?? 0,
             facts?.ReadbackBackpressured ?? false);
 
-        // 落盘判据 = 判定变化（指纹=decision）+ 最小间隔（1s）+ 兜底窗口（10s）。
-        // 旧实现按 decision|reason 逐拍比较，reason 逐拍变化时退化为每拍一行（样本 268 条/4.3s 的同族噪声）。
-        if (!Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
-                "surface.frame.advance|" + _windowId,
-                decision.ToString(),
-                FrameAccountWindowMs,
-                force: false,
-                minIntervalMs: 1000))
-        {
-            return;
-        }
+            // 指纹覆盖完整推进形状；不能包含 repeatedHaltDecisions，否则同键停止的每次 polls 都会“变化”。
+            var advanceFingerprint = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{decision}|{reason}|{_frameAdvance.EpisodeBeats}|{_frameAdvance.NoProgressBeats}|{_frameAdvance.RemainingBudget}|" +
+                $"{(facts is { } f ? f.MissingFaces : 0)}|{(facts is { } s ? s.MissingSignature : 0)}|" +
+                $"{(facts is { } a ? a.Absence.Render() : "absent")}|{(facts is { } p ? p.PendingRenders : 0)}|" +
+                $"{(facts is { } st ? st.StaleFaces : 0)}|{(facts is { } g && g.DeclaresGlass)}|" +
+                $"{(facts is { } rc && rc.NeedsGlassRecovery)}|{(facts is { } sd && sd.SlotDisabled)}|" +
+                $"{FrameVisibilityGate.Code(visibility)}|{(facts is { } bp && bp.ReadbackBackpressured ? "soft" : "normal")}|" +
+                $"{_frameAdvance.HaltTransitions}");
 
-        FrontEndDrivenLog.Log("surface.frame.advance", new
-        {
-            window = _windowId,
-            domain = tick.Domain.ToString(),
-            tickId = tick.Sequence,
-            decision = decision.ToString().ToLowerInvariant(),
-            reason,
-            beats = _frameAdvance.EpisodeBeats,
-            noProgress = _frameAdvance.NoProgressBeats,
-            budget = _frameAdvance.RemainingBudget,
-            missing = facts is { } missing ? missing.MissingFaces : 0,
-            signature = facts is { } signature ? signature.MissingSignature : 0,
-            absence = facts is { } absence ? absence.Absence.Render() : "absent",
-            pendingRenders = facts is { } pending ? pending.PendingRenders : 0,
-            // 像素滞后的卡数（回执口径）；与 fidelity 不同源，不再用它冒充像素兑现。
-            staleFaces = facts is { } stale ? stale.StaleFaces : 0,
-            declaresGlass = facts is { } glass && glass.DeclaresGlass,
-            visibility = FrameVisibilityGate.Code(visibility),
-            backpressure = facts is { } pressure && pressure.ReadbackBackpressured ? "soft" : "normal",
-        });
+            // 稳定 halt（含 target-met/no-glass/episode-cap）不做周期正文兜底；其他状态 30s 心跳。
+            var fallbackWindowMs = decision == SurfaceFrameAdvanceDecision.Halt ? 0 : FrameAdvanceHeartbeatMs;
+            var nowMs = Environment.TickCount64;
+            var pendingFinalChange = _hasAdvanceEmitted
+                                     && !string.Equals(_lastAdvanceEmittedFingerprint, advanceFingerprint, StringComparison.Ordinal)
+                                     && nowMs - _lastAdvanceEmittedAtMs >= FrameAdvanceMinIntervalMs;
+            var gateKey = "surface.frame.advance.v2|" + _windowId;
+            if (!Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
+                    gateKey,
+                    advanceFingerprint,
+                    fallbackWindowMs,
+                    force: pendingFinalChange,
+                    minIntervalMs: FrameAdvanceMinIntervalMs,
+                    out long suppressedFromGate))
+            {
+                return;
+            }
+
+            _hasAdvanceEmitted = true;
+            _lastAdvanceEmittedFingerprint = advanceFingerprint;
+            _lastAdvanceEmittedAtMs = nowMs;
+
+            FrontEndDrivenLog.Log("surface.frame.advance.v2", new
+            {
+                window = _windowId,
+                domain = tick.Domain.ToString(),
+                tickId = tick.Sequence,
+                decision = decision.ToString().ToLowerInvariant(),
+                reason,
+                beats = _frameAdvance.EpisodeBeats,
+                noProgress = _frameAdvance.NoProgressBeats,
+                budget = _frameAdvance.RemainingBudget,
+                missing = facts is { } missing ? missing.MissingFaces : 0,
+                signature = facts is { } signature ? signature.MissingSignature : 0,
+                absence = facts is { } absence ? absence.Absence.Render() : "absent",
+                pendingRenders = facts is { } pending ? pending.PendingRenders : 0,
+                // 像素滞后的卡数（回执口径）；与 fidelity 不同源，不再用它冒充像素兑现。
+                staleFaces = facts is { } stale ? stale.StaleFaces : 0,
+                declaresGlass = facts is { } glass && glass.DeclaresGlass,
+                visibility = FrameVisibilityGate.Code(visibility),
+                backpressure = facts is { } pressure && pressure.ReadbackBackpressured ? "soft" : "normal",
+                haltTransitions = _frameAdvance.HaltTransitions,
+                repeatedHaltDecisions = _frameAdvance.RepeatedHaltDecisions,
+                unresolvedAtHalt = _frameAdvance.UnresolvedAtHalt,
+                haltMissingFaces = _frameAdvance.HaltMissingFaces,
+                haltSignature = _frameAdvance.HaltSignature,
+                // v2 不声明框架 dedup；当前 HandlersService 不会对无 dedup 消息追加 suppressed。
+                suppressed = suppressedFromGate,
+            });
     }
 
     /// <summary>
@@ -275,89 +327,179 @@ internal sealed class SurfaceRefreshHost
         return host.AdvanceFrame(snapshot) == SurfaceFrameAdvanceDecision.Advance;
     }
 
-    /// <summary>帧账周期（毫秒）：一次 90s 运行至少产出 9 条，足以回答「造了几拍 / 跳过几拍 / 跨边界几次 / 上屏几帧」。</summary>
-    private const int FrameAccountWindowMs = 10_000;
+    private const int FrameAdvanceMinIntervalMs = 1_000;
+    private const int FrameAdvanceHeartbeatMs = 30_000;
+
+    /// <summary>account 采样/差分窗口：每 10 秒更新一次基线，与是否打印无关。</summary>
+    private const int FrameAccountSampleMs = 10_000;
+
+    /// <summary>account 无变化心跳：最快 10 秒随变化输出，稳定后 60 秒一行。</summary>
+    private const int FrameAccountHeartbeatMs = 60_000;
 
     /// <summary>
-    /// 周期帧账（<c>surface.frame.account</c>）：把散落在推进协议 / 合成账本 / 帧泵 / 上屏宿主的计数
-    /// 收敛成一条可对账的事实，稳态空闲时也按固定窗口落一行（不依赖「形状变化」才有输出）。
-    /// <para>为什么需要：旧观测面只有形状变化才落 <c>surface.frame.advance</c>/<c>surface.frame.composed</c>，
-    /// 稳态整段静默 ⇒「产生了几拍、跳过几拍」只能从日志行数反推，且合成拍与上屏拍无法对齐。</para>
-    /// <para>计数口径：本行全部为**进程级累计**（<paramref name="counterScope"/> 标注），窗口身份只用于定位；
-    /// 不做跨窗口归因（合成器/帧泵尚未暴露窗口身份，不得用差值假装是本窗口增量）。</para>
+    /// 周期帧账 v2：每 10 秒采样并更新 delta 基线；变化行最快 10 秒一条，无变化 60 秒心跳。
+    /// <para>累计字段保留旧口径；delta* 是最近一个 10 秒采样窗口的增量（首行=当前累计），
+    /// 心跳行重复最近采样窗口的 delta，并由 <c>deltaWindowMs=10000</c> 标明，不冒充 60 秒增量。</para>
     /// </summary>
-    /// <param name="form">窗口根（未挂载 ⇒ 无账可出）。</param>
-    /// <param name="sinceMountMs">自窗口挂载的毫秒数（本行时刻，不是采样周期）。</param>
     internal static void EmitFrameAccount(Form? form, long sinceMountMs)
     {
         if (form is null || !SurfaceHostRegistry.TryGet(form, out var host)) return;
-        if (!Common.Diagnostics.LogEmissionGate.ShouldEmit(
-                "surface.frame.account|" + host._windowId, FrameAccountWindowMs)) return;
-        host.EmitFrameAccountCore(sinceMountMs);
+        var nowMs = Environment.TickCount64;
+        if (host._accountHasSample && nowMs - host._lastAccountSampleMs < FrameAccountSampleMs) return;
+        host.EmitFrameAccountCore(sinceMountMs, nowMs);
     }
 
-    /// <summary>本窗口的周期帧账落盘体（唯一调用点 = <see cref="EmitFrameAccount"/>）。</summary>
-    private void EmitFrameAccountCore(long sinceMountMs)
+    private static long NonNegativeDelta(long current, long previous) => Math.Max(0, current - previous);
+
+    /// <summary>本窗口的周期帧账落盘体；account 是否打印不影响 stage 账的既有 drain。</summary>
+    private void EmitFrameAccountCore(long sinceMountMs, long nowMs)
     {
         var present = SurfacePresentHost.FactsOf(_form);
+        var advance = _frameAdvance.AdvanceDecisions;
+        var hold = _frameAdvance.HoldDecisions;
+        var halt = _frameAdvance.HaltDecisions;
+        var composeEntries = SurfaceFrameComposer.ComposeEntries;
         var composed = SurfaceFrameComposer.ComposeCalls;
+        var composeSkips = SurfaceFrameComposer.ComposeSkips;
+        var pumpBeats = SurfaceEngineFramePump.BeatCalls;
+        var pumpCards = SurfaceEngineFramePump.CardBeats;
         var frameDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.DeliveredFrames;
+        var presentRequests = present is { } p ? p.PresentRequests : 0;
+
+        var deltaAdvance = NonNegativeDelta(advance, _lastAccountAdvance);
+        var deltaHold = NonNegativeDelta(hold, _lastAccountHold);
+        var deltaHalt = NonNegativeDelta(halt, _lastAccountHalt);
+        var deltaComposeEntries = NonNegativeDelta(composeEntries, _lastAccountComposeEntries);
+        var deltaComposed = NonNegativeDelta(composed, _lastAccountComposed);
+        var deltaComposeSkips = NonNegativeDelta(composeSkips, _lastAccountComposeSkips);
+        var deltaPumpBeats = NonNegativeDelta(pumpBeats, _lastAccountPumpBeats);
+        var deltaPumpCards = NonNegativeDelta(pumpCards, _lastAccountPumpCards);
+        var deltaFrameDelivered = NonNegativeDelta(frameDelivered, _lastAccountFrameDelivered);
+        long? deltaPresentRequests = present is null
+            ? (long?)null
+            : NonNegativeDelta(presentRequests, _lastAccountPresentRequests);
+
+        // 先更新采样基线，再决定是否打印：被抑制的采样不能让下一次 delta 膨胀成 20/60 秒。
+        _lastAccountAdvance = advance;
+        _lastAccountHold = hold;
+        _lastAccountHalt = halt;
+        _lastAccountComposeEntries = composeEntries;
+        _lastAccountComposed = composed;
+        _lastAccountComposeSkips = composeSkips;
+        _lastAccountPumpBeats = pumpBeats;
+        _lastAccountPumpCards = pumpCards;
+        _lastAccountFrameDelivered = frameDelivered;
+        if (present is not null) _lastAccountPresentRequests = presentRequests;
+        var deltaWindowMs = _accountHasSample ? FrameAccountSampleMs : 0;
+        _accountHasSample = true;
+        _lastAccountSampleMs = nowMs;
+
         // 本窗口的代次关联账（合成器出口 + 上屏出口两条写点；读取不参与像素决策）。
         var generations = SurfaceFrameGenerationLedger.FactsOf(_windowId);
-        FrontEndDrivenLog.Log("surface.frame.account", new
+        var freshDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames;
+        var glassSlots = SurfaceFrameComposer.LastGlassSlots;
+        var glassSlotsChanged = !_accountHasEmittedGlassSlots
+                                || !string.Equals(_lastAccountEmittedGlassSlots, glassSlots, StringComparison.Ordinal);
+        // 累计 advance/hold/halt 与 repeatedHaltDecisions 会随重复询问增长，不能进入“是否新事实”指纹；
+        // 否则稳定 halt 仍每 10 秒被当成变化。deltaHalt 同理只作正文计数，不触发额外摘要。
+        var fingerprint = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{deltaAdvance}|{deltaHold}|{_frameAdvance.HaltTransitions}|" +
+            $"{_frameAdvance.UnresolvedAtHalt}|{_frameAdvance.HaltMissingFaces}|{_frameAdvance.HaltSignature}|" +
+            $"{composeEntries}|{composed}|{composeSkips}|{SurfaceFrameComposer.ComposeAborted}|" +
+            $"{pumpBeats}|{pumpCards}|{SurfaceEngineFramePump.CacheHits}|{SurfaceEngineFramePump.PortCalls}|" +
+            $"{SurfaceEngineFramePump.RenderRequests}|{frameDelivered}|{freshDelivered}|" +
+            $"{Strategy.SurfaceHosting.SurfaceFrameHealth.PresentationEntries}|" +
+            $"{Strategy.SurfaceHosting.SurfaceFrameHealth.PaintedBlits}|{presentRequests}|" +
+            $"{generations.OpenCount}|{generations.OpenOldest}|{generations.OpenNewest}|{generations.LastComposed}|" +
+            $"{generations.LastDelivered}|{generations.Delivered}|{generations.Superseded}|{generations.Abandoned}|" +
+            $"{generations.LastAbandonCause}|{generations.IdentityHolds}|{(present is { } pr ? pr.ComposeSuppressedRetries : 0)}|" +
+            $"{Strategy.SurfaceHosting.SurfaceFrameRefreshRenderer.FingerprintSameBeats + DeliveryFingerprintSameCount}|" +
+            $"{DeliverySupersededCount}|{SurfaceFrameComposer.LastGlassSlotOn}|{SurfaceFrameComposer.LastGlassSlotOff}|" +
+            $"{SurfaceFrameComposer.LastGlassSlotOffReasons}|{glassSlots}");
+
+        var accountKey = "surface.frame.account.v2|" + _windowId;
+        if (Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
+                accountKey,
+                fingerprint,
+                FrameAccountHeartbeatMs,
+                force: false,
+                minIntervalMs: 0,
+                out long suppressedFromGate))
         {
-            window = _windowId,
-            counterScope = "process",
-            elapsedMs = sinceMountMs,
-            // 推进协议：问了几拍、造了几拍、在途挡了几拍、停了几拍（halt = 本拍不需要再造拍）。
-            advance = _frameAdvance.AdvanceDecisions,
-            hold = _frameAdvance.HoldDecisions,
-            halt = _frameAdvance.HaltDecisions,
-            // 合成入口账：进入 / 真合成 / 输入等价跳过 / 未到记账点即退出。
-            composeEntries = SurfaceFrameComposer.ComposeEntries,
-            composed,
-            composeSkips = SurfaceFrameComposer.ComposeSkips,
-            composeAborted = SurfaceFrameComposer.ComposeAborted,
-            // 帧泵账：拍数 / 卡-拍数 / 缓存命中卡数 / 真正跨边界调用数 / 跨边界提交卡数。
-            pumpBeats = SurfaceEngineFramePump.BeatCalls,
-            pumpCards = SurfaceEngineFramePump.CardBeats,
-            pumpCacheHits = SurfaceEngineFramePump.CacheHits,
-            pumpBoundaries = SurfaceEngineFramePump.PortCalls,
-            pumpSubmits = SurfaceEngineFramePump.RenderRequests,
-            // 上屏账：有可上屏图 / 其中新合成 / 上屏段入口 / 真实落笔 / 本窗口上屏申请。
-            frameDelivered,
-            freshDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
-            presentEntries = Strategy.SurfaceHosting.SurfaceFrameHealth.PresentationEntries,
-            paintedBlits = Strategy.SurfaceHosting.SurfaceFrameHealth.PaintedBlits,
-            presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
-            // 合成 → 上屏差额的可对账分解：同指纹（渲染器折叠 / 交付判重）与被代际门拒绝。
-            // 口径：差额只允许用**不含复用**的 freshDelivered 做减数；复用是「有图可上屏」的另一格，
-            // 混进减数会让差额随复用拍数抖动（原本已交付的帧被算成新差）。
-            // 名字带 process 作用域：这是**进程级累计**（composed 与 freshDelivered 均为进程静态量）。
-            processComposeGap = composed - Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
-            processComposeGapReused = frameDelivered
-                               - Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames,
-            // 代次关联账：回答「第 N 拍去了哪」——未闭合集合 + 最近合成/上屏代次 + 取代/放弃计数。
-            composeOpen = generations.OpenCount,
-            composeOpenOldest = generations.OpenOldest,
-            composeOpenNewest = generations.OpenNewest,
-            composeGeneration = generations.LastComposed,
-            presentGeneration = generations.LastDelivered,
-            composedGenerations = generations.Delivered,
-            supersededGenerations = generations.Superseded,
-            abandonedGenerations = generations.Abandoned,
-            abandonedCause = generations.LastAbandonCause,
-            generationIdentityHolds = generations.IdentityHolds,
-            composeSuppressedRetries = present is { } p ? p.ComposeSuppressedRetries : (long?)null,
-            fingerprintSame = Strategy.SurfaceHosting.SurfaceFrameRefreshRenderer.FingerprintSameBeats
-                              + DeliveryFingerprintSameCount,
-            deliverySuperseded = DeliverySupersededCount,
-            // 逐槽玻璃：on/off 槽数 + 关闭原因分布 + 逐槽明细（与 surface.frame.composed 同源）。
-            glassOn = SurfaceFrameComposer.LastGlassSlotOn,
-            glassOff = SurfaceFrameComposer.LastGlassSlotOff,
-            glassOffReasons = SurfaceFrameComposer.LastGlassSlotOffReasons,
-            glassSlots = SurfaceFrameComposer.LastGlassSlots,
-        });
+            _accountHasEmittedGlassSlots = true;
+            _lastAccountEmittedGlassSlots = glassSlots;
+
+            FrontEndDrivenLog.Log("surface.frame.account.v2", new
+            {
+                window = _windowId,
+                counterScope = "mixed",
+                counterScopes = "advance=window;compose=process;present=form;frameDelivered=process;generations=window",
+                elapsedMs = sinceMountMs,
+                deltaWindowMs,
+                // 推进协议：累计决策 + 最近 10 秒采样增量。
+                advance,
+                hold,
+                halt,
+                deltaAdvance,
+                deltaHold,
+                deltaHalt,
+                haltTransitions = _frameAdvance.HaltTransitions,
+                repeatedHaltDecisions = _frameAdvance.RepeatedHaltDecisions,
+                unresolvedAtHalt = _frameAdvance.UnresolvedAtHalt,
+                haltMissingFaces = _frameAdvance.HaltMissingFaces,
+                haltSignature = _frameAdvance.HaltSignature,
+                // 合成入口账：进入 / 真合成 / 输入等价跳过 / 未到记账点即退出。
+                composeEntries,
+                composed,
+                composeSkips,
+                composeAborted = SurfaceFrameComposer.ComposeAborted,
+                deltaComposeEntries,
+                deltaComposed,
+                deltaComposeSkips,
+                // 帧泵账：拍数 / 卡-拍数 / 缓存命中卡数 / 真正跨边界调用数 / 跨边界提交卡数。
+                pumpBeats,
+                pumpCards,
+                pumpCacheHits = SurfaceEngineFramePump.CacheHits,
+                pumpBoundaries = SurfaceEngineFramePump.PortCalls,
+                pumpSubmits = SurfaceEngineFramePump.RenderRequests,
+                deltaPumpBeats,
+                deltaPumpCards,
+                // 上屏账：有可上屏图 / 其中新合成 / 上屏段入口 / 真实落笔 / 本窗口上屏申请。
+                frameDelivered,
+                freshDelivered,
+                presentEntries = Strategy.SurfaceHosting.SurfaceFrameHealth.PresentationEntries,
+                paintedBlits = Strategy.SurfaceHosting.SurfaceFrameHealth.PaintedBlits,
+                presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
+                deltaFrameDelivered,
+                deltaPresentRequests,
+                // 合成 → 上屏差额的可对账分解（进程级累计）。
+                processComposeGap = composed - freshDelivered,
+                processComposeGapReused = frameDelivered - freshDelivered,
+                // 代次关联账：未闭合集合 + 最近合成/上屏代次 + 取代/放弃计数。
+                composeOpen = generations.OpenCount,
+                composeOpenOldest = generations.OpenOldest,
+                composeOpenNewest = generations.OpenNewest,
+                composeGeneration = generations.LastComposed,
+                presentGeneration = generations.LastDelivered,
+                composedGenerations = generations.Delivered,
+                supersededGenerations = generations.Superseded,
+                abandonedGenerations = generations.Abandoned,
+                abandonedCause = generations.LastAbandonCause,
+                generationIdentityHolds = generations.IdentityHolds,
+                composeSuppressedRetries = present is { } presentFacts ? presentFacts.ComposeSuppressedRetries : (long?)null,
+                fingerprintSame = Strategy.SurfaceHosting.SurfaceFrameRefreshRenderer.FingerprintSameBeats
+                                  + DeliveryFingerprintSameCount,
+                deliverySuperseded = DeliverySupersededCount,
+                // 长逐槽文本只在变化时完整输出；心跳复用短标记。
+                glassOn = SurfaceFrameComposer.LastGlassSlotOn,
+                glassOff = SurfaceFrameComposer.LastGlassSlotOff,
+                glassOffReasons = SurfaceFrameComposer.LastGlassSlotOffReasons,
+                glassSlotsChanged,
+                glassSlots = glassSlotsChanged ? glassSlots : "unchanged",
+                suppressed = suppressedFromGate,
+            });
+        }
 
         // B0 帧阶段账：A–G 各阶段 p50/p95 + 拷贝/分配字节 + 计数器，与 surface.frame.account 同窗口同频。
         // 按窗口取走并清零（windowId 维度），不再共享进程级静态窗口。

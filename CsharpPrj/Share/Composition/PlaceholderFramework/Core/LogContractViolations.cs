@@ -179,7 +179,12 @@ public static class LogContractViolations
         var rows = Snapshot();
         if (rows.Count == 0) return;
 
-        var signature = string.Join("|", rows.Select(row => row.Kind + ":" + row.MsgId));
+        var signature = string.Join(";", rows.Select(row =>
+                row.Kind + ":" + row.KeyPrefix + ":" + row.MsgId + ":"
+                + string.Join("/", row.Unbound.OrderBy(field => field, StringComparer.Ordinal)) + ":"
+                + string.Join("/", row.Unused.OrderBy(field => field, StringComparer.Ordinal)) + ":"
+                + row.Detail)
+            .OrderBy(identity => identity, StringComparer.Ordinal));
         var unchanged = string.Equals(
             signature, Volatile.Read(ref _lastFlushedSignature), StringComparison.Ordinal);
         if (unchanged && !force) return;

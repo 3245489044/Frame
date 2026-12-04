@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using FrontEndDriven.InputSurface;
 using Modules.CapabilityResolution;
+using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Carrier;
 using SurfaceMaterial.Framework;
 using UiBackend;
@@ -14,7 +15,14 @@ namespace FrontEndDriven.HtmlViewerBridge.Surface;
 /// <param name="ComponentId">两载体共用组件 id。</param>
 /// <param name="Selector">CSS 选择器（<c>[data-surface-part="…"]</c>）。</param>
 /// <param name="SelfOwned">是否自有表面（Only Owned 可自建背板；Borrowed 只向宿主/整窗要 face）。</param>
-public readonly record struct HtmlSurfacePartBinding(string ComponentId, string Selector, bool SelfOwned);
+/// <param name="MinimumStep">该组件族声明的最低档（同组件多绑定时取最严格值）。</param>
+/// <param name="FallbackPolicy">该组件族的回落策略（是否要求玻璃面）。</param>
+public readonly record struct HtmlSurfacePartBinding(
+    string ComponentId,
+    string Selector,
+    bool SelfOwned,
+    SurfaceFallbackStep MinimumStep,
+    SurfaceFallbackPolicy FallbackPolicy);
 
 /// <summary>
 /// HTML 控件部件投影（CSS 选择器侧）：把 L1 <see cref="SurfaceBinding"/> 的槽绑定收敛成
@@ -88,8 +96,8 @@ public static class HtmlSurfacePartCatalog
 
     /// <summary>
     /// 某材质槽对应的部件绑定（按组件 id 稳定排序）。
-    /// <para>过滤执行：只保留写像素（Owned/Borrowed）且最低档不越过 L2 的绑定；
-    /// 参与方式随结果返回，由投影器对 Borrowed 去掉自建背板。</para>
+    /// <para>只过滤不写像素（Inherited/Platform）与空组件键；族最低档不在目录里按固定 L2 预过滤，
+    /// 而是随绑定返回，由投影器用 <see cref="FallbackLadder.Judge"/> 对材质实际档位逐组件裁决。</para>
     /// </summary>
     /// <param name="slot">材质槽。</param>
     /// <param name="skipped">未产出部件的可见原因码出口（null ⇒ 只返回，不记账）。</param>

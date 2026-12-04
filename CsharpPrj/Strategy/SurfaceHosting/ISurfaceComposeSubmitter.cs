@@ -9,7 +9,7 @@ namespace Strategy.SurfaceHosting;
 
 /// <summary>
 /// Surface 工作提交面（消费者唯一可见的票据能力）：帧合成、整窗上屏、刷新踢拍与屏幕求值。
-/// <para>消费者拿不到 <see cref="IWorkLane"/>，也无法构造 <c>WorkTicket</c>，因此不能绕过阶段身份
+/// <para>消费者拿不到车道执行接口，也无法构造 <c>WorkTicket</c>，因此不能绕过阶段身份
 /// 另投第二张同窗口票。实现由组合根唯一装配。</para>
 /// </summary>
 public interface ISurfaceComposeSubmitter

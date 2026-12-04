@@ -56,7 +56,7 @@ public sealed class SurfaceComposeSubmitter : ISurfaceComposeSubmitter
         Func<CancellationToken, ValueTask> body,
         CancellationToken ct = default)
         => SubmitAsync(
-            ThreadLane.Compose, "surface.compose:frame:", "surface.frame.compose",
+            ThreadLane.Compose, "surface.compose:frame:", purpose: "surface.frame.compose",
             "surface.compose", "frame", WorkCost.High,
             executionBudget, freshnessBudget, windowId, correlationId, body, ct);
 
@@ -68,7 +68,7 @@ public sealed class SurfaceComposeSubmitter : ISurfaceComposeSubmitter
         Func<CancellationToken, ValueTask> body,
         CancellationToken ct = default)
         => SubmitAsync(
-            ThreadLane.Compose, "surface.compose:present:", "surface.frame.present",
+            ThreadLane.Compose, "surface.compose:present:", purpose: "surface.frame.present",
             "surface.compose", "present", WorkCost.High,
             executionBudget, null, windowId, correlationId, body, ct);
 
@@ -80,7 +80,7 @@ public sealed class SurfaceComposeSubmitter : ISurfaceComposeSubmitter
         Func<CancellationToken, ValueTask> body,
         CancellationToken ct = default)
         => SubmitAsync(
-            ThreadLane.Refresh, "surface.refresh:", "surface.refresh.kick",
+            ThreadLane.Refresh, "surface.refresh:", purpose: "surface.refresh.kick",
             "surface.refresh", "kick", WorkCost.High,
             executionBudget, null, windowId, correlationId, body, ct);
 
@@ -91,7 +91,7 @@ public sealed class SurfaceComposeSubmitter : ISurfaceComposeSubmitter
         Func<CancellationToken, ValueTask> body,
         CancellationToken ct = default)
         => SubmitAsync(
-            ThreadLane.Background, "surface.eval:", "surface.frame.screen_eval",
+            ThreadLane.Background, "surface.eval:", purpose: "surface.frame.screen_eval",
             "surface.eval", "screen", WorkCost.MustDeliver,
             null, null, windowId, correlationId, body, ct);
 

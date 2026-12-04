@@ -22,7 +22,8 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
     /// 指纹不含 <c>GlobalKeyMapping</c>（不参与拓扑投影，仅执行期消费）。
     /// </para>
     /// <para>
-    /// 构建失败（产物图 / 环 / 拓扑违例）上抛 <see cref="InvalidOperationException"/>（Agent 侧既有契约），
+    /// 构建失败（产物图 / 环 / 拓扑违例）上抛 <see cref="RoundFlowCompilationException"/>（结构化诊断；
+    /// 派生自 <see cref="InvalidOperationException"/>，Agent 侧既有 catch 契约零改动），
     /// 由后端按门控（LogOnly 回退 / FailFast 上抛）处置；失败不写缓存（下次请求重试）。
     /// 构建体无共享可变状态，故无需全局锁（同名并发首建允许重复一次，结果等值）。
     /// </para>
@@ -59,18 +60,24 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
 
         /// <summary>
         /// 内容指纹（投影输入全集；顺序敏感）：覆盖 <see cref="RoundFlowSpecMapper.MapToRecipe"/> 的全部入参来源
-        /// （流名 / 判据 / InputPorts / 步骤有序 Id 与端口集 / **声明依赖边**），使「内容变 ⇒ 键变 ⇒ 重建」。
+        /// （流名 / 判据 / InputPorts / 步骤有序 Id 与端口集 / 声明依赖 / 必填端口 / 分支 / 分派 / 调用 /
+        /// 区域 / 受控边 / 受护，调用与区域递归含子计划），使「内容变 ⇒ 键变 ⇒ 重建」。
         /// </summary>
         internal static string Fingerprint(RoundSpec spec, bool enforceDeclaredInputs)
         {
             var sb = new StringBuilder(256);
+            AppendSpecFingerprint(sb, spec, enforceDeclaredInputs);
+            return sb.ToString();
+        }
+
+        private static void AppendSpecFingerprint(StringBuilder sb, RoundSpec spec, bool enforceDeclaredInputs)
+        {
             sb.Append(spec.Name ?? string.Empty).Append(KeySeparator)
               .Append(enforceDeclaredInputs ? '1' : '0').Append(KeySeparator)
               .Append(spec.SuccessCriterion).Append(KeySeparator);
 
             if (spec.InputPorts is { Count: > 0 })
                 foreach (var port in spec.InputPorts) sb.Append(port.Key).Append(',');
-
             sb.Append(KeySeparator);
 
             if (spec.Steps is { Count: > 0 })
@@ -83,10 +90,71 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
                     // 依赖边声明参与投影（边集/控制边由它决定）⇒ 必须进指纹，否则同名同内容键复用陈旧电路
                     sb.Append(':');
                     foreach (var pred in step.DependsOn ?? Array.Empty<string>()) sb.Append(pred).Append(',');
+                    sb.Append(':');
+                    foreach (var required in step.RequiredPorts) sb.Append(required).Append(',');
                     sb.Append(';');
                 }
+            sb.Append(KeySeparator);
 
-            return sb.ToString();
+            if (spec.Branches is { Count: > 0 })
+                foreach (var b in spec.Branches)
+                    sb.Append(b.NodeId).Append(':').Append(b.JudgeKey).Append(':')
+                      .Append(b.ThenNodeId).Append(':').Append(b.ElseNodeId).Append(';');
+            sb.Append(KeySeparator);
+
+            if (spec.Switches is { Count: > 0 })
+                foreach (var s in spec.Switches)
+                {
+                    sb.Append(s.NodeId).Append(':').Append(s.SelectorKey).Append(':').Append(s.DefaultNodeId).Append(':');
+                    foreach (var route in s.Routes) sb.Append(route.Key).Append('=').Append(route.Value).Append(',');
+                    sb.Append(';');
+                }
+            sb.Append(KeySeparator);
+
+            if (spec.Calls is { Count: > 0 })
+                foreach (var c in spec.Calls)
+                {
+                    sb.Append(c.CallerNodeId).Append(':').Append(c.EffectiveCalleeKind).Append(':');
+                    AppendBindings(sb, c.InBindings);
+                    sb.Append(':');
+                    AppendBindings(sb, c.OutBindings);
+                    sb.Append(':');
+                    AppendSpecFingerprint(sb, c.Child, enforceDeclaredInputs);
+                    sb.Append(';');
+                }
+            sb.Append(KeySeparator);
+
+            if (spec.Regions is { Count: > 0 })
+                foreach (var r in spec.Regions)
+                {
+                    sb.Append(r.NodeId).Append(':').Append(r.Iteration).Append(':')
+                      .Append(r.MaxIterations).Append(':').Append(r.JudgePort).Append(':');
+                    AppendBindings(sb, r.InBindings);
+                    sb.Append(':');
+                    AppendBindings(sb, r.OutBindings);
+                    sb.Append(':');
+                    AppendSpecFingerprint(sb, r.Child, enforceDeclaredInputs);
+                    sb.Append(';');
+                }
+            sb.Append(KeySeparator);
+
+            if (spec.Whens is { Count: > 0 })
+                foreach (var w in spec.Whens)
+                    sb.Append(w.From).Append(':').Append(w.To).Append(':').Append(w.JudgeKey).Append(';');
+            sb.Append(KeySeparator);
+
+            if (spec.Guards is { Count: > 0 })
+                foreach (var g in spec.Guards)
+                {
+                    foreach (var id in g.ProtectedNodeIds) sb.Append(id).Append(',');
+                    sb.Append(';');
+                }
+        }
+
+        private static void AppendBindings(StringBuilder sb, IReadOnlyList<RoundPortBinding>? bindings)
+        {
+            if (bindings is not { Count: > 0 }) return;
+            foreach (var b in bindings) sb.Append(b.ParentPort).Append('=').Append(b.ChildPort).Append(',');
         }
 
         private static BuiltCircuit Build(RoundSpec spec, bool enforceDeclaredInputs)
@@ -94,9 +162,7 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
             // 唯一编译入口（框架单点：配方校验 → 投影 → 编译），消费方不重排步骤序
             var recipe = RoundFlowSpecMapper.MapToRecipe(spec, enforceDeclaredInputs);
             if (!CircuitCompiler.TryCompile(recipe, out var compiled, out var diagnostics))
-                throw new InvalidOperationException(
-                    "[RoundFlow] 轮骨架编译失败（" + spec.Name + "）："
-                    + string.Join("；", diagnostics.Select(d => d.Code + " " + d.Message)));
+                throw new RoundFlowCompilationException(spec.Name, diagnostics);
             return new BuiltCircuit(compiled!.Spec, compiled.Circuit, compiled.Plan);
         }
     }

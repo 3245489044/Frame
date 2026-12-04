@@ -31,8 +31,8 @@ public enum InputBindingKind
 /// <summary>
 /// 一条输入端口绑定：目标端口名 ← 取值方式（编译期派生、执行期查表），
 /// 取代执行期逐节点重扫 Wires / EntrySymbol / 数据流符号。
-/// <para>同名端口的优先级 = 装配序（<see cref="CircuitRuntimeIndex.Build"/> 中后追加者覆盖前者）：
-/// Wire/Param → Entry → 数据流符号（显式声明优先于隐式同名供给）。</para>
+/// <para>同名端口的优先级：Wire 是显式依赖，Entry 仅作 fallback（同一 <c>(node, port)</c> 已有 Wire 时不再追加 Entry）；
+/// 数据流符号（Literal/Param/Projection/Fold/Unfold）仍按装配序覆盖同名隐式供给（显式声明优先）。</para>
 /// </summary>
 public readonly record struct InputBinding(
     string Port,
@@ -194,7 +194,7 @@ public sealed class CircuitRuntimeIndex
         return when.Contains('.') ? "$" + when : "$entry." + when;
     }
 
-    /// <summary>按电路装配索引（O(N+W) 一次）：Wire 绑定 → 入口绑定（后者覆盖前者，与既有供给优先级一致）→ 出口清单。</summary>
+    /// <summary>按电路装配索引（O(N+W) 一次）：Wire 绑定 → 入口绑定（仅作 fallback，不覆盖同端口的 Wire）→ 出口清单。</summary>
     public static CircuitRuntimeIndex Build(Circuit circuit)
     {
         ArgumentNullException.ThrowIfNull(circuit);
@@ -217,12 +217,16 @@ public sealed class CircuitRuntimeIndex
             list.Add(InputBinding.FromWire(wire.To.PortName, wire.From.NodeId, wire.From.PortName));
         }
 
-        // ② 入口绑定（仅声明了同名入端口的节点；后追加 ⇒ 与既有「入口覆盖 Wire」优先级一致）
+        // ② 入口绑定（仅声明了同名入端口的节点；Wire 是显式依赖，Entry 仅 fallback —— 同一 (node, port) 已有 Wire 时不再追加）
         foreach (var node in circuit.Nodes)
         {
             foreach (var port in node.InPorts)
             {
                 if (!entrySet.Contains(port.Name)) continue;
+                if (bindings.TryGetValue(node.Id, out var existing)
+                    && existing.Any(b => b.Kind == InputBindingKind.Wire
+                        && string.Equals(b.Port, port.Name, StringComparison.Ordinal)))
+                    continue;
                 if (!bindings.TryGetValue(node.Id, out var list))
                     bindings[node.Id] = list = new List<InputBinding>(2);
                 list.Add(InputBinding.FromEntry(port.Name));

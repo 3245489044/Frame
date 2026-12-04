@@ -124,6 +124,7 @@ public class ExecutionContext : IExecutionContext
         public const string FunctionNotExecutable = "function_not_executable";
         public const string ExecutionFailed = "execution_failed";
         public const string Cancelled = "cancelled";
+        public const string Timeout = "timeout";
         public const string Exception = "exception";
     }
 
@@ -205,7 +206,13 @@ public class ExecutionContext : IExecutionContext
             };
 
         public static ExecutionResult Timeout()
-            => new() { IsSuccess = false, ErrorMessage = "TIMEOUT" };
+            => new()
+            {
+                IsSuccess = false,
+                ErrorMessage = "TIMEOUT",
+                Status = ExecutionStatus.TimedOut,
+                ErrorCode = ExecutionErrorCodes.Timeout
+            };
 
         public static ExecutionResult Accepted(string functionName, Dictionary<string, object>? parameters = null)
             => new()

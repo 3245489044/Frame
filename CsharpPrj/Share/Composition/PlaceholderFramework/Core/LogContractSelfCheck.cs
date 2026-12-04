@@ -51,11 +51,12 @@ public static class LogContractSelfCheck
         var verdict = rows.Count == 0 ? "Green" : (strict ? "Red" : "Warn");
         var detail = Describe(rows);
 
-        var message = $"[{LogContractViolations.Marker}] selfcheck: context={context}, verdict={verdict}, "
-            + $"keys={rows.Count}, occurrences={LogContractViolations.Total}, strict={strict}, "
-            + $"vocabularyMtime={LogVocabularyFacts.LatestMtimeUtc:O}, binary=[{DescribeEntryBinary()}], "
-            + $"skew={DescribeSkew()}, detail=[{detail}]";
-        message = BoundFinalMessage(message);
+        var headline = $"[{LogContractViolations.Marker}] selfcheck: verdict={verdict}, "
+            + $"keys={rows.Count}, occurrences={LogContractViolations.Total}, strict={strict}";
+        var diagnostic = $"context={context}, vocabularyMtime={LogVocabularyFacts.LatestMtimeUtc:O}, "
+            + $"binary=[{DescribeEntryBinary()}], skew={DescribeSkew()}, detail=[{detail}]";
+        var message = headline + ", " + diagnostic;
+        message = BoundFinalMessage(message, headline);
 
         LogRepository.Write(
             rows.Count == 0 ? "INFO" : "WARN",
@@ -117,13 +118,20 @@ public static class LogContractSelfCheck
         }
     }
 
-    private static string BoundFinalMessage(string message)
+    private static string BoundFinalMessage(string message, string headline)
     {
         if (message.Length <= MaxMessageChars) return message;
 
         const string note = " …[truncated; snapshot=full; use AssertClean snapshot]";
-        var keep = Math.Max(0, MaxMessageChars - note.Length);
-        return message.Substring(0, keep) + note;
+        var diagnosticBudget = Math.Max(0, MaxMessageChars - headline.Length - note.Length - 2);
+        if (diagnosticBudget == 0)
+            return headline.Length + note.Length <= MaxMessageChars
+                ? headline + note
+                : headline[..Math.Max(0, MaxMessageChars - note.Length)] + note;
+
+        var separator = diagnosticBudget > 0 ? ", " : string.Empty;
+        var keep = Math.Max(0, diagnosticBudget - separator.Length);
+        return headline + separator + message[(headline.Length + 2)..(headline.Length + 2 + keep)] + note;
     }
 
     private static string Describe(System.Collections.Generic.IReadOnlyList<LogContractViolation> rows)

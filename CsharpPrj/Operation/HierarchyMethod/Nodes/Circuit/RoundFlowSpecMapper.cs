@@ -8,6 +8,67 @@ using Share.CircuitFramework.Symbols;
 namespace Operation.HierarchyMethod.Nodes.Circuit
 {
     /// <summary>
+    /// 端口解析 trace 的一条（Kind ∈ <c>Wire</c> / <c>Entry</c> / <c>Self</c> / <c>Missing</c>）：
+    /// <c>Wire</c> = 最近前序生产者；<c>Entry</c> = 无任何生产者（入口/种子供给）；
+    /// <c>Self</c> = 本步自产自消（carry-over）；<c>Missing</c> = 有生产者但都在本步之后（消费早于生产）。
+    /// </summary>
+    public sealed record PortResolution(
+        string ConsumerNode, string Port, string ProducerNode, int ProducerIndex, string Kind);
+
+    /// <summary>
+    /// 产物生产者索引（<c>Port → 按声明序的生产者列表</c>）：派生 Wire / 声明 Wire / Entry 推导 / trace 的
+    /// **唯一**生产者解析入口（禁再写「第一个生产者胜出」）。
+    /// </summary>
+    internal sealed class PortProducerIndex
+    {
+        private readonly Dictionary<string, List<(string StepId, int Index)>> _byPort = new(StringComparer.Ordinal);
+
+        public static PortProducerIndex Build(RoundSpec spec)
+        {
+            ArgumentNullException.ThrowIfNull(spec);
+            var index = new PortProducerIndex();
+            for (var i = 0; i < spec.Steps.Count; i++)
+            {
+                var step = spec.Steps[i];
+                foreach (var port in step.ResultKeys)
+                {
+                    if (string.IsNullOrWhiteSpace(port)) continue;
+                    if (!index._byPort.TryGetValue(port, out var list))
+                        index._byPort[port] = list = new List<(string, int)>(2);
+                    list.Add((step.EffectiveNodeId, i));
+                }
+            }
+
+            return index;
+        }
+
+        /// <summary>最近的前序生产者：<c>index &lt; consumerIndex</c> 中最大的 index。</summary>
+        public bool TryResolveNearest(string port, int consumerIndex, out (string StepId, int Index) producer)
+        {
+            producer = default;
+            if (string.IsNullOrWhiteSpace(port) || !_byPort.TryGetValue(port, out var list)) return false;
+
+            var found = false;
+            foreach (var entry in list)
+            {
+                if (entry.Index >= consumerIndex) continue;
+                if (found && entry.Index < producer.Index) continue;
+                producer = entry;
+                found = true;
+            }
+
+            return found;
+        }
+
+        /// <summary>是否存在任何生产者（含本步之后）—— 用于区分 <c>Entry</c>（无生产者）与 <c>Missing</c>（生产者在后）。</summary>
+        public bool HasAny(string port)
+            => !string.IsNullOrWhiteSpace(port) && _byPort.ContainsKey(port);
+
+        /// <summary>是否存在前序生产者（Entry 推导口径：消费时没有前序生产者 ⇒ 必须由入口/种子供给）。</summary>
+        public bool HasPrior(string port, int consumerIndex) => TryResolveNearest(port, consumerIndex, out _);
+    }
+
+    /// <summary>
     /// 轮骨架 → 电路配方（RoundSpec → CircuitRecipeSpec）：步骤 = 节点（Id = EffectiveNodeId，
     /// 节点实现键，保证同名函数多次出现可解析到具体实例），ResultKeys = 出端口、ParameterKeys = 入端口。
     /// <para>
@@ -20,25 +81,32 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
     /// 父出口并入承载节点出端口（<c>"NodeId.Port"</c>）、子计划出口并入各区域出映射子端口 ——
     /// 复刻手建区域配方的父/子端口契约（判据载体扇入扇出两端对齐，CFG-020/CFG-023）。</para>
     /// 接线规则（**边声明化**）：<see cref="RoundStep.DependsOn"/> 有声明 ⇒ 以**声明**为准 ——
-    /// Wire 只在「声明的前驱 → 后继」之间按端口交集（前驱 ResultKeys ∩ 后继 ParameterKeys）生成；
-    /// 无共同数据键的声明边 = **控制边**（仅约束先后），投影为 Sequence 镜像（不产 Wire）；
-    /// 未声明的真数据依赖（消费键由更早步骤产出）⇒ 编译期判红（禁隐式调用边）。
+    /// 每个消费键选「最近声明前驱中产出该键者」一条 Wire（禁 fan-in）；无共同数据键的声明边 = **控制边**（仅约束先后，
+    /// 投影为 Sequence 镜像，不产 Wire）；消费键的最近前序生产者未被声明 ⇒ 编译期判红（禁隐式调用边）。
     /// <para>
-    /// 未声明依赖（全 null）⇒ 回退既有键名派生（链序内「前驱产出 → 后继消费」，同节点自产自消不接线），
-    /// 旧模板/内置骨架行为逐字不变。流内无人产出的消费键 = EntryPorts；决策出口 = 产出 decision 的步骤的 decision 端口。
+    /// 未声明依赖（全 null）⇒ 键名派生（链序内「最近前序生产者 → 后继消费」，同节点自产自消不接线），
+    /// 与执行面「后写覆盖先写」同构。消费时无前序生产者 = EntryPorts；决策出口 = 最后产出 decision 的步骤。
     /// </para>
     /// </summary>
     public static class RoundFlowSpecMapper
     {
         public static CircuitRecipeSpec MapToRecipe(
             RoundSpec spec, bool enforceDeclaredInputs = false, bool useFuncNameForKind = false)
+            => MapToRecipeWithTrace(spec, enforceDeclaredInputs, useFuncNameForKind, out _);
+
+        /// <summary>
+        /// 与 <see cref="MapToRecipe"/> 同源（单实现）；额外产出每个消费键的解析 trace
+        /// （唯一消费者 = 探针 / 编译失败诊断；禁第二份映射算法）。
+        /// </summary>
+        public static CircuitRecipeSpec MapToRecipeWithTrace(
+            RoundSpec spec, bool enforceDeclaredInputs, bool useFuncNameForKind,
+            out IReadOnlyList<PortResolution> trace)
         {
             ArgumentNullException.ThrowIfNull(spec);
             if (spec.Steps is not { Count: > 0 })
                 throw new ArgumentException("RoundSpec.Steps 不能为空", nameof(spec));
 
             var steps = new List<CircuitStepSpec>(spec.Steps.Count);
-            var producers = new Dictionary<string, (string StepId, int Index)>(StringComparer.Ordinal);
             for (var i = 0; i < spec.Steps.Count; i++)
             {
                 var s = spec.Steps[i];
@@ -46,8 +114,6 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
                 // Gap 1：区域电路声明面加载路径用 FuncName（完整实现键）为 StepKind；其余保持既有 EffectiveNodeId 口径。
                 var nodeKind = useFuncNameForKind && !string.IsNullOrWhiteSpace(s.FuncName) ? s.FuncName : nodeId;
                 steps.Add(new CircuitStepSpec(nodeId, nodeKind, s.ParameterKeys, s.ResultKeys));
-                foreach (var rk in s.ResultKeys)
-                    producers.TryAdd(rk, (nodeId, i));
             }
 
             var duplicates = steps.GroupBy(s => s.Id, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
@@ -55,15 +121,14 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
                 throw new InvalidOperationException(
                     $"[RoundFlow] 工作流 '{spec.Name}' 存在重复节点 Id '{duplicates.Key}'（EffectiveNodeId 必须唯一）。");
 
-            var stepsById = new Dictionary<string, RoundStep>(StringComparer.Ordinal);
+            var producers = PortProducerIndex.Build(spec);
+
             var indexById = new Dictionary<string, int>(StringComparer.Ordinal);
             for (var i = 0; i < spec.Steps.Count; i++)
-            {
-                stepsById[spec.Steps[i].EffectiveNodeId] = spec.Steps[i];
                 indexById[spec.Steps[i].EffectiveNodeId] = i;
-            }
 
-            var flows = BuildFlows(spec, stepsById, indexById, producers, out var controlEdges);
+            var traceList = new List<PortResolution>();
+            var flows = BuildFlows(spec, indexById, producers, traceList, out var controlEdges);
             var entries = BuildEntries(spec, producers);
             EnforceDeclaredInputContract(spec, entries, enforceDeclaredInputs);
             var exits = BuildExits(spec);
@@ -92,6 +157,7 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
             // 复刻手建区域配方（父单节点 run/send）的端口契约（扇入扇出两端对齐，CFG-020/CFG-023）。
             ReconcileRegionShell(spec, steps, regions, entries, exits);
 
+            trace = traceList;
             return new CircuitRecipeSpec(spec.Name, entries, exits, steps, effectiveFlows,
                 ControlEdges: controlEdges, Branches: branches, Switches: switches, Calls: calls,
                 Regions: regions, Guards: guards);
@@ -237,61 +303,79 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
             => new(guard.ProtectedNodeIds);
 
         /// <summary>
-        /// 边集合构造：声明模式（任一步骤声明 <see cref="RoundStep.DependsOn"/>）以声明为准，否则回退键名派生。
+        /// 边集合构造：声明模式（任一步骤声明 <see cref="RoundStep.DependsOn"/>）以声明为准，否则键名派生。
         /// 控制边（声明的前驱与后继无共同数据键）计入 <paramref name="controlEdges"/>（不产 Wire）。
         /// </summary>
         private static List<CircuitFlowSpec> BuildFlows(
             RoundSpec spec,
-            IReadOnlyDictionary<string, RoundStep> stepsById,
             IReadOnlyDictionary<string, int> indexById,
-            IReadOnlyDictionary<string, (string StepId, int Index)> producers,
+            PortProducerIndex producers,
+            List<PortResolution> trace,
             out List<CircuitControlEdgeSpec> controlEdges)
         {
             var flows = new List<CircuitFlowSpec>();
             controlEdges = new List<CircuitControlEdgeSpec>();
             if (spec.Steps.Any(s => s.DependsOn is { Count: > 0 }))
             {
-                BuildDeclaredFlows(spec, stepsById, indexById, controlEdges, flows);
-                EnforceDeclaredEdgeCoverage(spec, producers);
+                BuildDeclaredFlows(spec, indexById, producers, controlEdges, flows, trace);
                 return flows;
             }
 
-            BuildDerivedFlows(spec, producers, flows);
+            BuildDerivedFlows(spec, producers, flows, trace);
             return flows;
         }
 
-        /// <summary>键名派生（未声明依赖时的既有行为）：链序内「前驱产出 → 后继消费」；同节点自产自消不接线。</summary>
+        /// <summary>键名派生（未声明依赖）：链序内「最近前序生产者 → 后继消费」；同节点自产自消不接线。</summary>
         private static void BuildDerivedFlows(
-            RoundSpec spec, IReadOnlyDictionary<string, (string StepId, int Index)> producers, List<CircuitFlowSpec> flows)
+            RoundSpec spec, PortProducerIndex producers, List<CircuitFlowSpec> flows, List<PortResolution> trace)
         {
             for (var ti = 0; ti < spec.Steps.Count; ti++)
             {
                 var t = spec.Steps[ti];
                 var tNode = t.EffectiveNodeId;
-                foreach (var p in t.ParameterKeys)
+                foreach (var p in t.ParameterKeys.Distinct(StringComparer.Ordinal))
                 {
-                    if (!producers.TryGetValue(p, out var prod) || prod.StepId == tNode || prod.Index >= ti) continue;
+                    if (string.IsNullOrWhiteSpace(p)) continue;
+
+                    if (!producers.TryResolveNearest(p, ti, out var prod))
+                    {
+                        // 无前序生产者：必填端口 = Missing（消费早于生产，硬错误）；可选端口 = Entry（入口/种子供给）。
+                        trace.Add(new PortResolution(tNode, p, string.Empty, -1,
+                            t.RequiredPorts.Contains(p, StringComparer.Ordinal) ? "Missing" : "Entry"));
+                        continue;
+                    }
+
+                    if (string.Equals(prod.StepId, tNode, StringComparison.Ordinal))
+                    {
+                        trace.Add(new PortResolution(tNode, p, prod.StepId, prod.Index, "Self"));
+                        continue;
+                    }
+
                     flows.Add(new CircuitFlowSpec(prod.StepId, p, tNode, p));
+                    trace.Add(new PortResolution(tNode, p, prod.StepId, prod.Index, "Wire"));
                 }
             }
         }
 
         /// <summary>
-        /// 声明模式：逐声明边生成 Wire（端口对 = 前驱 ResultKeys ∩ 后继 ParameterKeys）；
-        /// 无交集 = 控制边（值面走 ctx/KeyMapping，图以 Sequence 镜像可见）。
-        /// 判据（编译期）：声明边端点须为流内步骤键 ∧ 前驱须早于后继（声明序是声明边 DAG 的线性扩展）。
+        /// 声明模式：每个消费键只连一条 Wire —— 在「最近前序生产者」中取该生产者（禁 fan-in）；
+        /// 消费键的最近前序生产者未声明为依赖 ⇒ 编译期判红（禁隐式调用边）。
+        /// 声明边端点须为流内步骤键 ∧ 前驱须早于后继（声明序是声明边 DAG 的线性扩展）。
+        /// 无共同数据键的声明边 = 控制边（值面走 ctx/KeyMapping，图以 Sequence 镜像可见）。
         /// </summary>
         private static void BuildDeclaredFlows(
             RoundSpec spec,
-            IReadOnlyDictionary<string, RoundStep> stepsById,
             IReadOnlyDictionary<string, int> indexById,
+            PortProducerIndex producers,
             List<CircuitControlEdgeSpec> controlEdges,
-            List<CircuitFlowSpec> flows)
+            List<CircuitFlowSpec> flows,
+            List<PortResolution> trace)
         {
             for (var ti = 0; ti < spec.Steps.Count; ti++)
             {
                 var t = spec.Steps[ti];
                 var tNode = t.EffectiveNodeId;
+                var declared = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var raw in t.DependsOn ?? Array.Empty<string>())
                 {
                     var pred = (raw ?? string.Empty).Trim();
@@ -301,55 +385,52 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
                     if (pi >= ti)
                         throw new InvalidOperationException(
                             $"[RoundFlow] 工作流 '{spec.Name}' 声明边 '{pred} → {tNode}' 与步骤序矛盾（前驱须早于后继）。");
+                    declared.Add(pred);
+                }
 
-                    var keys = t.ParameterKeys
-                        .Where(k => stepsById[pred].ResultKeys.Contains(k, StringComparer.Ordinal))
-                        .ToList();
-                    if (keys.Count == 0)
+                foreach (var p in t.ParameterKeys.Distinct(StringComparer.Ordinal))
+                {
+                    if (string.IsNullOrWhiteSpace(p)) continue;
+
+                    if (!producers.TryResolveNearest(p, ti, out var prod))
                     {
-                        controlEdges.Add(new CircuitControlEdgeSpec(pred, tNode));
+                        // 无前序生产者：必填端口 = Missing（消费早于生产，硬错误）；可选端口 = Entry（入口/种子供给）。
+                        trace.Add(new PortResolution(tNode, p, string.Empty, -1,
+                            t.RequiredPorts.Contains(p, StringComparer.Ordinal) ? "Missing" : "Entry"));
                         continue;
                     }
 
-                    foreach (var k in keys)
-                        flows.Add(new CircuitFlowSpec(pred, k, tNode, k));
+                    if (string.Equals(prod.StepId, tNode, StringComparison.Ordinal))
+                    {
+                        trace.Add(new PortResolution(tNode, p, prod.StepId, prod.Index, "Self"));
+                        continue;
+                    }
+
+                    if (!declared.Contains(prod.StepId))
+                        throw new InvalidOperationException(
+                            $"[RoundFlow] 工作流 '{spec.Name}' 步骤 '{tNode}' 消费键 '{p}' 的最近前序生产者 '{prod.StepId}'"
+                            + $"（#{prod.Index}）未声明为依赖边：声明面须覆盖最近生产者（禁隐式调用边）。");
+
+                    flows.Add(new CircuitFlowSpec(prod.StepId, p, tNode, p));
+                    trace.Add(new PortResolution(tNode, p, prod.StepId, prod.Index, "Wire"));
                 }
+
+                // 无共同数据键的声明边 = 控制边（仅约束先后，不产 Wire）。
+                foreach (var pred in declared)
+                    if (!flows.Any(f => string.Equals(f.FromNode, pred, StringComparison.Ordinal)
+                            && string.Equals(f.ToNode, tNode, StringComparison.Ordinal)))
+                        controlEdges.Add(new CircuitControlEdgeSpec(pred, tNode));
             }
         }
 
-        /// <summary>
-        /// 声明覆盖判据（仅声明模式）：真数据依赖（消费键由更早步骤产出）必须已声明 ——
-        /// 否则「图上没这条边、值面却在用」= 隐式调用边（按函数名写死的回灌/解析即此形态）。
-        /// </summary>
-        private static void EnforceDeclaredEdgeCoverage(
-            RoundSpec spec, IReadOnlyDictionary<string, (string StepId, int Index)> producers)
+        private static List<string> BuildEntries(RoundSpec spec, PortProducerIndex producers)
         {
+            var entries = new SortedSet<string>(StringComparer.Ordinal);
             for (var ti = 0; ti < spec.Steps.Count; ti++)
-            {
-                var t = spec.Steps[ti];
-                var tNode = t.EffectiveNodeId;
-                var declared = (t.DependsOn ?? Array.Empty<string>())
-                    .Select(p => (p ?? string.Empty).Trim())
-                    .ToHashSet(StringComparer.Ordinal);
-
-                foreach (var key in t.ParameterKeys)
-                {
-                    if (!producers.TryGetValue(key, out var prod)) continue;
-                    if (prod.StepId == tNode || prod.Index >= ti) continue;
-                    if (declared.Contains(prod.StepId)) continue;
-                    throw new InvalidOperationException(
-                        $"[RoundFlow] 工作流 '{spec.Name}' 步骤 '{tNode}' 消费键 '{key}'（由更早步骤 '{prod.StepId}' 产出）"
-                        + "但未声明依赖边：谁调谁须由声明面给出（禁隐式调用边）。");
-                }
-            }
-        }
-
-        private static List<string> BuildEntries(
-            RoundSpec spec, IReadOnlyDictionary<string, (string StepId, int Index)> producers)
-        {
-            var consumed = spec.Steps.SelectMany(s => s.ParameterKeys).Distinct().ToHashSet(StringComparer.Ordinal);
-            var produced = producers.Keys.ToHashSet(StringComparer.Ordinal);
-            return consumed.Except(produced).OrderBy(k => k, StringComparer.Ordinal).ToList();
+                foreach (var p in spec.Steps[ti].ParameterKeys.Distinct(StringComparer.Ordinal))
+                    if (!string.IsNullOrWhiteSpace(p) && !producers.HasPrior(p, ti))
+                        entries.Add(p);
+            return entries.ToList();
         }
 
         private static void EnforceDeclaredInputContract(

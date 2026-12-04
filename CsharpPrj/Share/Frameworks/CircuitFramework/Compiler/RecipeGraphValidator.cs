@@ -5,12 +5,13 @@ namespace Share.CircuitFramework.Compiler;
 /// <summary>
 /// 装配配方产物图校验（声明层判据，线程非安全、装配期调用一次）：
 /// <list type="bullet">
-///   <item>同一产物被多步骤产出 → Error（产物唯一）；</item>
-///   <item>Wire 依赖了「无人产出且非入口绑定」的产物 → Error（缺失产物）；</item>
-///   <item>步骤输入端口无人供给（无 Wire 进入、非入口绑定、非常量注入、无人产出）→ Error（缺失产物）。</item>
+///   <item>产物身份 = <c>(NodeId, Port)</c>：同一步骤内 outport 重复 → Error；跨步骤同名合法（与运行时 <c>$node.port</c> 同构）；</item>
+///   <item>Wire 源 <c>(FromNode, FromPort)</c> 必须由该节点声明产出 → 否则 Error（缺失产物）；</item>
+///   <item>输入端口必须显式供给（Wire / Entry / Literal / 本步自产）→ 否则 Error（inport-unwired）。</item>
 /// </list>
 /// 与 <see cref="CircuitValidator"/> 分工：环 / 端口解析 / fan-in 由电路框架管；
-/// 「产物唯一」与「缺失产物」是配方域 invariant（产物端口名在电路内部是节点局部概念，须在配方语义层收口）。
+/// 「产物身份 / 显式供给」是配方域 invariant。图校验器不感知声明序，只认显式供给；
+/// 「最近前序生产者」的语义由 <c>RoundFlowSpecMapper</c> 生成 Wire 时负责（禁在 validator 猜）。
 /// </summary>
 public static class RecipeGraphValidator
 {
@@ -19,36 +20,38 @@ public static class RecipeGraphValidator
         ArgumentNullException.ThrowIfNull(spec);
         var errors = new List<string>();
 
-        // ① 产物唯一：每只产物恰有一只产出者
-        var producers = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var s in spec.Steps)
-            foreach (var p in s.OutPorts)
-                if (!producers.TryAdd(p, s.Id))
-                    errors.Add($"产物 '{p}' 被多步骤产出（'{producers[p]}' 与 '{s.Id}'）：装配产物必须唯一。");
-
-        var entry = spec.EntryPorts.ToHashSet(StringComparer.Ordinal);
-
-        // ② 缺失产物：Wire 源端口须有产出者，或由入口按同名端口绑定
-        var stepIds = spec.Steps.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var f in spec.Flows)
+        // ① 产物身份 = (NodeId, Port)：同一步骤内重复 outport 非法；跨步骤同名合法。
+        var producers = new Dictionary<(string Node, string Port), int>();
+        for (var i = 0; i < spec.Steps.Count; i++)
         {
-            if (entry.Contains(f.FromPort)) continue;
-            if (stepIds.Contains(f.FromNode) && producers.ContainsKey(f.FromPort)) continue;
-            errors.Add($"依赖产物 '{f.FromPort}'（{f.FromNode}.{f.FromPort} → {f.ToNode}.{f.ToPort}）无任何产出者且非入口绑定：缺失产物。");
+            var s = spec.Steps[i];
+            var withinStep = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var p in s.OutPorts)
+            {
+                if (!withinStep.Add(p))
+                    errors.Add($"duplicate-outport-within-step: {s.Id}.{p}（同一步骤的输出端口重复声明：产物必须唯一）");
+                producers[(s.Id, p)] = i;
+            }
         }
+
+        // ② 缺失产物：Wire 源必须由指定节点产出（不再接受「任意步骤同名产出」的隐式供给）。
+        foreach (var f in spec.Flows)
+            if (!producers.ContainsKey((f.FromNode, f.FromPort)))
+                errors.Add($"wire-source-unproduced: {f.FromNode}.{f.FromPort} -> {f.ToNode}.{f.ToPort}（依赖产物无任何产出者）");
 
         // ③ 输入未供给：判据单一来源 = IsSupplied（区域判定端口 CFG-020 复用同一探针，禁第二份实现）
         foreach (var s in spec.Steps)
             foreach (var p in s.InPorts)
                 if (!IsSupplied(spec, s.Id, p))
-                    errors.Add($"步骤 '{s.Id}' 的输入端口 '{p}' 无任何 Wire 进入、非入口绑定、非常量注入、亦无人产出：缺失产物。");
+                    errors.Add($"inport-unwired: {s.Id}.{p}（无 Wire 进入、非入口绑定、非常量注入、非本步自产）");
 
         return errors;
     }
 
     /// <summary>
     /// 输入端口是否已供给 ——「缺失产物 / 输入未供给」判据的**单一来源**（配方域 ③ 与区域域 CFG-020 共用）：
-    /// Wire 进入 ∨ 入口同名绑定 ∨ 常量注入 ∨ 有人产出（同名端口即产物）。
+    /// Wire 进入 ∨ 入口同名绑定 ∨ 常量注入 ∨ 本步自产（carry-over）。
+    /// 不再接受「其它步骤隐式产出同名端口」：显式供给使「编译绿 ⇒ 图上依赖完整」可判、可复算。
     /// </summary>
     /// <param name="excludeSelfProducer">true = 不计**承载节点自产**（区域条件迭代的判定端口用严格口径：
     /// 判定值须来自上游/入口/常量；自产即等于把判定值接到自己的输出上、无外部事实来源）。</param>
@@ -68,8 +71,10 @@ public static class RecipeGraphValidator
                 && string.Equals(l.Port, port, StringComparison.Ordinal)))
             return true;
 
+        if (excludeSelfProducer) return false;
+
         return spec.Steps.Any(s =>
-            (!excludeSelfProducer || !string.Equals(s.Id, nodeId, StringComparison.Ordinal))
+            string.Equals(s.Id, nodeId, StringComparison.Ordinal)
             && s.OutPorts.Contains(port, StringComparer.Ordinal));
     }
 

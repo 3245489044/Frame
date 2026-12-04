@@ -465,6 +465,14 @@
         Note   = 'UPC D-F1 声明-消费：每个 [Flow] 入口方法（受控映射表）在生产源码有调用点 ≥1，或行内声明 Dead=<reason>；负对照零调用样本必红'
     }
 
+    WorkflowProjectionContract = @{
+        Domain = 'Declarations'
+        Args   = @{ Check = $true; NegativeControl = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '可投影性：同步骤重复 outport / success=decision 无生产者；负对照样本必红（消费早于生产由加载期 WorkflowPortContracts 单源判定）'
+    }
+
     FactProducerSingle = @{
         Domain = 'Declarations'
         Args   = @{ Check = $true; NegativeControl = $true }

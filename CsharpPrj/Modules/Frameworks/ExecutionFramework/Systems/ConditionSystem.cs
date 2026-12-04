@@ -52,7 +52,8 @@ public sealed class ConditionSystem : IIntentSystem
         var results = new List<IntentResult>();
         foreach (var child in branchEntities)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                return IntentResult.Cancelled("CANCELLED");
 
             var result = await _helper.ExecuteEntityAsync(child, entity.SubGraph!, cancellationToken);
             if (!result.IsSuccess)
@@ -80,7 +81,8 @@ public sealed class ConditionSystem : IIntentSystem
         if (_functionExecutor == null || string.IsNullOrEmpty(funcRef))
             return new ConditionEvaluation(true, null);
 
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+            return new ConditionEvaluation(false, IntentResult.Cancelled("CANCELLED"));
 
         var result = await _functionExecutor.ExecuteAsync(
             funcRef,

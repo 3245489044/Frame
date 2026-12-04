@@ -214,9 +214,8 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
         catch (Exception ex)
         {
             stopwatch.Stop();
-            var controlled = FindControlledException(ex);
-            if (controlled != null)
-                return ControlledFailure(controlled, ex, stopwatch.Elapsed);
+            var special = ClassifyWrappedControlFlow(ex, cts, context.CancellationToken, stopwatch.Elapsed);
+            if (special != null) return special;
 
             // 展开 TargetInvocationException 内层：只回传 ex.Message 会把真实类型/栈吞成
             // "Exception has been thrown by the target of an invocation."。
@@ -287,9 +286,8 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
         {
             stopwatch.Stop();
             var inner = ex.InnerException ?? ex;
-            var controlled = FindControlledException(ex);
-            if (controlled != null)
-                return ControlledFailure(controlled, ex, stopwatch.Elapsed);
+            var special = ClassifyWrappedControlFlow(ex, cts, cancellationToken, stopwatch.Elapsed);
+            if (special != null) return special;
 
             Trace?.Invoke("FunctionExecutor_DelegateFailed",
                 new { method = function.Method?.Name, error = inner.Message, errorType = inner.GetType().Name, elapsedMs = stopwatch.ElapsedMilliseconds });
@@ -298,14 +296,42 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
         catch (Exception ex)
         {
             stopwatch.Stop();
-            var controlled = FindControlledException(ex);
-            if (controlled != null)
-                return ControlledFailure(controlled, ex, stopwatch.Elapsed);
+            var special = ClassifyWrappedControlFlow(ex, cts, cancellationToken, stopwatch.Elapsed);
+            if (special != null) return special;
 
             Trace?.Invoke("FunctionExecutor_DelegateFailed",
                 new { method = function.Method?.Name, error = ex.Message, errorType = ex.GetType().Name, elapsedMs = stopwatch.ElapsedMilliseconds });
             return ExecutionResult.Failure(ExceptionText.Describe(ex), ex);
         }
+    }
+
+    private static ExecutionResult? ClassifyWrappedControlFlow(
+        Exception exception,
+        CancellationTokenSource cts,
+        CancellationToken externalToken,
+        TimeSpan elapsed)
+    {
+        var controlled = FindControlledException(exception);
+        if (controlled != null)
+            return ControlledFailure(controlled, exception, elapsed);
+
+        var hasTimeout = HasInner<TimeoutException>(exception);
+        var hasCancellation = HasInner<OperationCanceledException>(exception);
+        if (hasTimeout || (hasCancellation && cts.IsCancellationRequested && !externalToken.IsCancellationRequested))
+            return ExecutionResult.Timeout();
+        if (hasCancellation || externalToken.IsCancellationRequested)
+            return ExecutionResult.Cancelled();
+
+        return null;
+    }
+
+    private static bool HasInner<T>(Exception? exception) where T : Exception
+    {
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            if (current is T) return true;
+        }
+        return false;
     }
 
     private static FunctionExecutionException? FindControlledException(Exception? exception)

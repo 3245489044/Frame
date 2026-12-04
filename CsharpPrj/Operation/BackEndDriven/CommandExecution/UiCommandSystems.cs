@@ -124,6 +124,10 @@ public class AssertSystem : CommandSystemBase
                     AssertTextContains(entity, meta);
                     break;
 
+                case "text-not-contains":
+                    AssertTextNotContains(entity, meta);
+                    break;
+
                 case "skin-binding":
                     AssertSkinBinding(entity, meta);
                     break;
@@ -153,7 +157,7 @@ public class AssertSystem : CommandSystemBase
                     break;
 
                 default:
-                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/skin-binding/skin-channel/skin-pixels/skin-region/pixel-region/frame-health）");
+                    SetFailure(entity, $"assert: 未知断言子命令 '{subAction}'（支持 event-bound/openforms/text-empty/container/text-contains/text-not-contains/skin-binding/skin-channel/skin-pixels/skin-region/pixel-region/frame-health）");
                     break;
             }
         }
@@ -330,6 +334,52 @@ public class AssertSystem : CommandSystemBase
         }
 
         BackEndLog.Log("Command_Assert_TextContains", new { controlName, expected });
+        SetSuccess(entity, controlName);
+    }
+
+    /// <summary>
+    /// 文本**不包含**断言（结构失败面负判据）：校验某控件当前文本**不含**指定子串（忽略大小写）。
+    /// 语法: assert text-not-contains &lt;controlName&gt; &lt;forbiddenSubstring...&gt;
+    /// <para>用途：把"编译失败不得出现"这类否定判据变成可复算断言（否则只能靠人工读回显）。
+    /// 空期望恒真 ⇒ 拒绝静默通过；控件的文本读取与截断口径与 <see cref="AssertTextContains"/> 同源。</para>
+    /// </summary>
+    private void AssertTextNotContains(Entity entity, CommandMetaComponent meta)
+    {
+        var rest = ExtractSubTarget(meta, "text-not-contains") ?? "";
+        var firstSpace = rest.IndexOf(' ');
+        var controlName = (firstSpace < 0 ? rest : rest[..firstSpace]).Trim();
+        var forbidden = firstSpace < 0 ? "" : rest[(firstSpace + 1)..];
+
+        if (string.IsNullOrWhiteSpace(controlName))
+        {
+            SetFailure(entity, "assert-text-not-contains: 缺少控件名");
+            return;
+        }
+
+        if (forbidden.Length == 0)
+        {
+            SetFailure(entity, "assert-text-not-contains: 缺少禁止子串（空期望恒真，拒绝静默通过）");
+            return;
+        }
+
+        var ctl = _controlFinder?.FindByName<Control>(controlName);
+        if (ctl == null)
+        {
+            SetFailure(entity, $"assert-text-not-contains: 未找到控件 '{controlName}'");
+            return;
+        }
+
+        var actual = ReadControlValue(ctl, controlName) ?? string.Empty;
+        if (actual.IndexOf(forbidden, StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            var actualForLog = LogTextTruncation.TruncateForAssert(actual);
+            BackEndLog.Log("Command_Assert_TextNotContains_Mismatch",
+                new { controlName, forbidden, len = actual.Length });
+            SetFailure(entity, $"assert-text-not-contains: 控件 '{controlName}' 文本含有禁止子串 '{forbidden}' — 实际（长度 {actual.Length} 字符）'{actualForLog}'");
+            return;
+        }
+
+        BackEndLog.Log("Command_Assert_TextNotContains", new { controlName, forbidden });
         SetSuccess(entity, controlName);
     }
 

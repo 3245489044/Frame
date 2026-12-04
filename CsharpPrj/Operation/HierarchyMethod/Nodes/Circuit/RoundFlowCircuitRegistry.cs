@@ -17,9 +17,11 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
     /// 旧实现自行重排「产物图校验 → 投影 → 编译」三步，与框架 <c>CircuitAssemblyRunner</c> 单点并存 = 漂移面（已删）。
     /// </para>
     /// <para>
-    /// 缓存键 = **内容指纹**（投影输入全集：流名 / 判据 / InputPorts / 有序步骤端口集），而非 <c>spec.Name</c>：
+    /// 缓存键 = **内容指纹**（投影输入全集：流名 / 判据 / InputPorts / 有序步骤 Id 与端口集 / 声明依赖 /
+    /// 分支 / 分派 / 调用 / 区域 / 受控边 / 受护，调用与区域递归含子计划），而非 <c>spec.Name</c>：
     /// 同名不同内容（.ushar 热改、模板派生、多宿主同名流）必须重建，否则会执行陈旧拓扑。
-    /// 指纹不含 <c>GlobalKeyMapping</c>（不参与拓扑投影，仅执行期消费）。
+    /// 指纹不含 <c>GlobalKeyMapping</c>（不参与拓扑投影，仅执行期消费）与 <c>RequiredPorts</c>
+    /// （只进加载期契约与 trace，不改变 Flows/Entries/ExitPorts 投影）。
     /// </para>
     /// <para>
     /// 构建失败（产物图 / 环 / 拓扑违例）上抛 <see cref="RoundFlowCompilationException"/>（结构化诊断；
@@ -60,8 +62,9 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
 
         /// <summary>
         /// 内容指纹（投影输入全集；顺序敏感）：覆盖 <see cref="RoundFlowSpecMapper.MapToRecipe"/> 的全部入参来源
-        /// （流名 / 判据 / InputPorts / 步骤有序 Id 与端口集 / 声明依赖 / 必填端口 / 分支 / 分派 / 调用 /
+        /// （流名 / 判据 / InputPorts / 步骤有序 Id 与端口集 / 声明依赖 / 分支 / 分派 / 调用 /
         /// 区域 / 受控边 / 受护，调用与区域递归含子计划），使「内容变 ⇒ 键变 ⇒ 重建」。
+        /// <para><c>RequiredPorts</c> 不进指纹：它只参与加载期契约与端口 trace，不改变投影产物。</para>
         /// </summary>
         internal static string Fingerprint(RoundSpec spec, bool enforceDeclaredInputs)
         {
@@ -90,8 +93,7 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
                     // 依赖边声明参与投影（边集/控制边由它决定）⇒ 必须进指纹，否则同名同内容键复用陈旧电路
                     sb.Append(':');
                     foreach (var pred in step.DependsOn ?? Array.Empty<string>()) sb.Append(pred).Append(',');
-                    sb.Append(':');
-                    foreach (var required in step.RequiredPorts) sb.Append(required).Append(',');
+                    // RequiredPorts 不进指纹：只参与加载期契约与 trace，不改变 Flows/Entries/ExitPorts。
                     sb.Append(';');
                 }
             sb.Append(KeySeparator);
@@ -159,10 +161,12 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
 
         private static BuiltCircuit Build(RoundSpec spec, bool enforceDeclaredInputs)
         {
-            // 唯一编译入口（框架单点：配方校验 → 投影 → 编译），消费方不重排步骤序
-            var recipe = RoundFlowSpecMapper.MapToRecipe(spec, enforceDeclaredInputs);
+            // 唯一编译入口（框架单点：配方校验 → 投影 → 编译），消费方不重排步骤序。
+            // trace 随失败信封上行（生产消费者 = 编译失败诊断），不再是仅测试可读的死数据。
+            var recipe = RoundFlowSpecMapper.MapToRecipeWithTrace(
+                spec, enforceDeclaredInputs, useFuncNameForKind: false, out var trace);
             if (!CircuitCompiler.TryCompile(recipe, out var compiled, out var diagnostics))
-                throw new RoundFlowCompilationException(spec.Name, diagnostics);
+                throw new RoundFlowCompilationException(spec.Name, diagnostics, trace);
             return new BuiltCircuit(compiled!.Spec, compiled.Circuit, compiled.Plan);
         }
     }

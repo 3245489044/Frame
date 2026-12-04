@@ -31,6 +31,7 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
         private readonly INodeExecutorHooks? _hooks;
         private readonly IWorkflowDecisionPolicy? _decisions;
         private readonly bool _failFast;
+        private readonly bool _enforceDeclaredInputs;
         private readonly NodeGraphOrchestrator? _fallback;
         // 诊断可见化端口（缺省空实现 = 不记）：分层无环——框架只依赖 IDiagnosticsSink，宿主日志门面经组合根绑定。
         private readonly IDiagnosticsSink? _diagnostics;
@@ -42,7 +43,8 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
             IRoundStatePort? statePort = null,
             bool failFast = true,
             NodeGraphOrchestrator? fallback = null,
-            IDiagnosticsSink? diagnostics = null)
+            IDiagnosticsSink? diagnostics = null,
+            bool enforceDeclaredInputs = true)
         {
             _executor = executor ?? throw new ArgumentNullException(nameof(executor));
             _hooks = hooks;
@@ -50,6 +52,8 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
             // statePort 保留形参仅为装配兼容：seed/harvest 已上移 RoundContractBackend（单一裁决点）。
             _ = statePort;
             _failFast = failFast;
+            // 声明输入契约强校验 = 显式开关（不从 failFast 推导：两个开关语义不同，推导会产生隐式耦合）。
+            _enforceDeclaredInputs = enforceDeclaredInputs;
             _fallback = fallback;
             _diagnostics = diagnostics;
         }
@@ -65,7 +69,7 @@ namespace Operation.HierarchyMethod.Nodes.Circuit
             RoundFlowCircuitRegistry.BuiltCircuit built;
             try
             {
-                built = RoundFlowCircuitRegistry.GetOrBuild(spec, enforceDeclaredInputs: _failFast);
+                built = RoundFlowCircuitRegistry.GetOrBuild(spec, enforceDeclaredInputs: _enforceDeclaredInputs);
             }
             catch (Exception ex) when (!_failFast && _fallback is not null)
             {

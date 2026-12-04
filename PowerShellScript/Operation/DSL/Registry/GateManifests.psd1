@@ -470,7 +470,7 @@
         Args   = @{ Check = $true; NegativeControl = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '可投影性：同步骤重复 outport / success=decision 无生产者；负对照样本必红（消费早于生产由加载期 WorkflowPortContracts 单源判定）'
+        Note   = '可投影性：success=decision 无生产者；负对照样本必红（同步骤重复 outport 由 DC3 单源判定，消费早于生产由加载期 WorkflowPortContracts 单源判定）'
     }
 
     FactProducerSingle = @{

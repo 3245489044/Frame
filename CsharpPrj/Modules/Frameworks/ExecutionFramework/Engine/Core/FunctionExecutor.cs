@@ -307,7 +307,7 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
 
     private static ExecutionResult? ClassifyWrappedControlFlow(
         Exception exception,
-        CancellationTokenSource cts,
+        CancellationTokenSource? cts,
         CancellationToken externalToken,
         TimeSpan elapsed)
     {
@@ -317,7 +317,7 @@ public class FunctionExecutor : TConfig.IFunctionExecutor
 
         var hasTimeout = HasInner<TimeoutException>(exception);
         var hasCancellation = HasInner<OperationCanceledException>(exception);
-        if (hasTimeout || (hasCancellation && cts.IsCancellationRequested && !externalToken.IsCancellationRequested))
+        if (hasTimeout || (hasCancellation && cts is { IsCancellationRequested: true } && !externalToken.IsCancellationRequested))
             return ExecutionResult.Timeout();
         if (hasCancellation || externalToken.IsCancellationRequested)
             return ExecutionResult.Cancelled();

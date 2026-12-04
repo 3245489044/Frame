@@ -21,13 +21,16 @@ public static class RecipeGraphValidator
         var errors = new List<string>();
 
         // ① 产物身份 = (NodeId, Port)：同一步骤内重复 outport 非法；跨步骤同名合法。
+        // 端口名统一 Trim 后比较：与加载期 WorkflowPortContracts / DC3 门禁同一归一（禁三处各写一套）。
         var producers = new Dictionary<(string Node, string Port), int>();
         for (var i = 0; i < spec.Steps.Count; i++)
         {
             var s = spec.Steps[i];
             var withinStep = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var p in s.OutPorts)
+            foreach (var rawPort in s.OutPorts)
             {
+                var p = (rawPort ?? string.Empty).Trim();
+                if (p.Length == 0) continue;
                 if (!withinStep.Add(p))
                     errors.Add($"duplicate-outport-within-step: {s.Id}.{p}（同一步骤的输出端口重复声明：产物必须唯一）");
                 producers[(s.Id, p)] = i;
@@ -36,7 +39,7 @@ public static class RecipeGraphValidator
 
         // ② 缺失产物：Wire 源必须由指定节点产出（不再接受「任意步骤同名产出」的隐式供给）。
         foreach (var f in spec.Flows)
-            if (!producers.ContainsKey((f.FromNode, f.FromPort)))
+            if (!producers.ContainsKey((f.FromNode, (f.FromPort ?? string.Empty).Trim())))
                 errors.Add($"wire-source-unproduced: {f.FromNode}.{f.FromPort} -> {f.ToNode}.{f.ToPort}（依赖产物无任何产出者）");
 
         // ③ 输入未供给：判据单一来源 = IsSupplied（区域判定端口 CFG-020 复用同一探针，禁第二份实现）
@@ -58,24 +61,25 @@ public static class RecipeGraphValidator
     public static bool IsSupplied(CircuitRecipeSpec spec, string nodeId, string port, bool excludeSelfProducer = false)
     {
         ArgumentNullException.ThrowIfNull(spec);
+        var key = (port ?? string.Empty).Trim();
 
         if (spec.Flows.Any(f =>
                 string.Equals(f.ToNode, nodeId, StringComparison.Ordinal)
-                && string.Equals(f.ToPort, port, StringComparison.Ordinal)))
+                && string.Equals((f.ToPort ?? string.Empty).Trim(), key, StringComparison.Ordinal)))
             return true;
 
-        if (spec.EntryPorts.Contains(port, StringComparer.Ordinal)) return true;
+        if (spec.EntryPorts.Any(e => string.Equals((e ?? string.Empty).Trim(), key, StringComparison.Ordinal))) return true;
 
         if ((spec.Literals ?? Array.Empty<CircuitLiteralSpec>()).Any(l =>
                 string.Equals(l.NodeId, nodeId, StringComparison.Ordinal)
-                && string.Equals(l.Port, port, StringComparison.Ordinal)))
+                && string.Equals((l.Port ?? string.Empty).Trim(), key, StringComparison.Ordinal)))
             return true;
 
         if (excludeSelfProducer) return false;
 
         return spec.Steps.Any(s =>
             string.Equals(s.Id, nodeId, StringComparison.Ordinal)
-            && s.OutPorts.Contains(port, StringComparer.Ordinal));
+            && s.OutPorts.Any(o => string.Equals((o ?? string.Empty).Trim(), key, StringComparison.Ordinal)));
     }
 
     /// <summary>是否无 Error 级问题。</summary>

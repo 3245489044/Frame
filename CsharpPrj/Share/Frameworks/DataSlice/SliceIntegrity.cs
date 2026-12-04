@@ -147,7 +147,8 @@ public static class SliceIntegrity
     /// 读面统一裁决（gap/hole/重复的单一入口）：三处读面（history/timeline/continuity）共用，禁各自物化。
     /// <paramref name="allChanges"/> 必须是「判据区间内的全部变更」（禁传按键过滤后的子集，否则真实缺口会被判成陈旧）。
     /// </summary>
-    public static SliceGapVerdict GapVerdict(IReadOnlyList<ChangeRecord> allChanges, IEnumerable<GapRecord> gaps)
+    public static SliceGapVerdict GapVerdict(
+        IReadOnlyList<ChangeRecord> allChanges, IEnumerable<GapRecord> gaps, long lo, long hi)
     {
         ArgumentNullException.ThrowIfNull(allChanges);
         ArgumentNullException.ThrowIfNull(gaps);
@@ -163,7 +164,15 @@ public static class SliceIntegrity
             distinct.Add(record);
         }
 
-        var material = MaterialGaps(distinct, gaps);
+        // 判据区间外的 legacy gap 与本次读数无关：若不过滤，窗口内没有对应变更 ⇒ 每条区间外 gap 都会被判 material
+        // （2026-12-12 实测：history 只含 2 条变更却报 gap=268 = 区间外 gap 数）。
+        var inRange = new List<GapRecord>();
+        foreach (var gap in gaps)
+        {
+            if (gap.SeqHi >= lo && gap.SeqLo <= hi) inRange.Add(gap);
+        }
+
+        var material = MaterialGaps(distinct, inRange);
         var duplicates = allChanges.Count - distinct.Count;
         var holes = 0;
         for (var i = 1; i < distinct.Count; i++)

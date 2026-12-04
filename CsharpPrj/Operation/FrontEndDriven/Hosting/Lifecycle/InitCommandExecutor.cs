@@ -10,7 +10,9 @@ using FrameworkAbstractions.WinFormsAbstractions;
 using FrontEndDriven.ControlInteraction.Output;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.Eventing;
+using Share.EventBindingOrchestrator.Abstractions;
 using Share.EventBindingOrchestrator.Execution;
+using Share.EventBindingOrchestrator.Invocation;
 using TConfig;
 
 namespace FrontEndDriven.Lifecycle;
@@ -104,7 +106,7 @@ public static class InitCommandExecutor
     }
 
     /// <summary>执行单条命令：`exec ...` 走 exec 解析；否则按裸函数名执行。</summary>
-    public static async Task ExecuteAsync(EventPlatform platform, string entry, string scope)
+    public static async Task ExecuteAsync(IEventPlatform platform, string entry, string scope)
     {
         var command = (entry ?? string.Empty).Trim();
         if (command.Length == 0)
@@ -120,7 +122,7 @@ public static class InitCommandExecutor
             source: "LifecycleHook", timeoutMs: 30_000, scope: scope).ConfigureAwait(false);
     }
 
-    private static async Task ExecuteExecAsync(EventPlatform platform, string entry, string scope)
+    private static async Task ExecuteExecAsync(IEventPlatform platform, string entry, string scope)
     {
         // 唯一分词实现（D2 收敛）：引号感知分词，与命令条（UIToolbox.ParseCommandLine）共用。
         var tokens = CommandLineTokenizer.Tokenize(entry);
@@ -148,14 +150,41 @@ public static class InitCommandExecutor
             return;
         }
 
-        FrontEndDrivenLog.Log("InitCommandExecutor_function_failed",
-            new { scope, symbol, error = result.ErrorMessage });
+        if (!TryGetWorkflowFallbackReason(result, out var fallbackReason))
+        {
+            // 执行、参数绑定、契约、超时、渲染等真实失败不得再执行一次工作流（避免副作用重复与错误掩盖）。
+            FrontEndDrivenLog.Log("InitCommandExecutor_function_failed",
+                new { scope, symbol, outcome = result.Outcome, errorCode = result.ErrorCode, error = result.ErrorMessage });
+            return;
+        }
+
+        FrontEndDrivenLog.Log("InitCommandExecutor_workflow_fallback",
+            new { scope, symbol, reason = fallbackReason });
         await ExecuteWorkflowAsync(platform, symbol, namedParams, scope).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 只有“符号未找到/不可作为函数执行”才允许回退到同名工作流；超时、取消、参数/契约/执行失败一律不回退。
+    /// 错误码是唯一判据，禁止匹配本地化错误文本。
+    /// </summary>
+    public static bool TryGetWorkflowFallbackReason(FunctionCallFacadeResult result, out string reason)
+    {
+        if (!result.IsSuccess
+            && result.Outcome == InvocationOutcome.FunctionFault
+            && (string.Equals(result.ErrorCode, ExecutionErrorCodes.FunctionNotFound, StringComparison.Ordinal)
+                || string.Equals(result.ErrorCode, ExecutionErrorCodes.FunctionNotExecutable, StringComparison.Ordinal)))
+        {
+            reason = result.ErrorCode!;
+            return true;
+        }
+
+        reason = string.Empty;
+        return false;
     }
 
     /// <summary>经统一函数通道执行工作流（ExecuteWorkflow，input 组装为 JSON 以携带 _stepSelector 等命名参数）。</summary>
     private static async Task ExecuteWorkflowAsync(
-        EventPlatform platform, string workflowName, Dictionary<string, object?> namedParams, string scope)
+        IEventPlatform platform, string workflowName, Dictionary<string, object?> namedParams, string scope)
     {
         var input = namedParams.Count > 0 ? JsonSerializer.Serialize(namedParams) : "{}";
 

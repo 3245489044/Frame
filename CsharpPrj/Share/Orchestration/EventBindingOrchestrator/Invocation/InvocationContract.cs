@@ -62,6 +62,9 @@ public class InvocationFaultException : Exception
         => Outcome = outcome;
 
     public InvocationOutcome Outcome { get; }
+
+    /// <summary>可选受控错误码（如 function_not_found）；仅用于结构化决策，不匹配错误文案。</summary>
+    public string? ErrorCode { get; init; }
 }
 
 /// <summary>
@@ -105,6 +108,9 @@ public sealed record FunctionInvocationResult(
     IReadOnlyList<InvocationStage>? Stages = null,
     string? FunctionName = null)
 {
+    /// <summary>受控错误码（如 function_not_found）；仅供结构化决策，不匹配本地化错误文案。</summary>
+    public string? ErrorCode { get; init; }
+
     /// <summary>终态一行式（观测：grep 单个 opId 即可判定责任方）。</summary>
     public string ToTraceLine() =>
         $"Invocation.End {{ opId={OpId}, fn={FunctionName ?? "-"}, outcome={Outcome}, " +

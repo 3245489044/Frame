@@ -117,6 +117,16 @@ public class ExecutionContext : IExecutionContext
 }
 
 
+    /// <summary>执行边界受控错误码：调用方据此做结构化决策，禁止匹配本地化错误文案。</summary>
+    public static class ExecutionErrorCodes
+    {
+        public const string FunctionNotFound = "function_not_found";
+        public const string FunctionNotExecutable = "function_not_executable";
+        public const string ExecutionFailed = "execution_failed";
+        public const string Cancelled = "cancelled";
+        public const string Exception = "exception";
+    }
+
     public class ExecutionResult
     {
         public bool IsSuccess { get; set; }
@@ -124,6 +134,9 @@ public class ExecutionContext : IExecutionContext
         public object? Value { get; set; }
 
         public string? ErrorMessage { get; set; }
+
+        /// <summary>可选受控错误码；旧生产路径未分类时为 null，不得用文案猜测补齐。</summary>
+        public string? ErrorCode { get; set; }
 
         public Exception? Exception { get; set; }
 

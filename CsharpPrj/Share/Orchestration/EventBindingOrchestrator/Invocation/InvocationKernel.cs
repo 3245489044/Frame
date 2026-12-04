@@ -157,7 +157,8 @@ public static class InvocationKernel
         {
             sw.Stop();
             return new FunctionInvocationResult(opId, ex.Outcome, false, null,
-                ex.Message, sw.ElapsedMilliseconds, stages, request.FunctionName);
+                ex.Message, sw.ElapsedMilliseconds, stages, request.FunctionName)
+            { ErrorCode = ex.ErrorCode };
         }
         catch (OperationCanceledException) when (
             request.CallerToken is { } caller && caller.IsCancellationRequested)
@@ -212,7 +213,8 @@ public static class InvocationKernel
         {
             sw.Stop();
             return new FunctionInvocationResult(opId, ex.Outcome,
-                false, null, ex.Message, sw.ElapsedMilliseconds, stages, request.FunctionName);
+                false, null, ex.Message, sw.ElapsedMilliseconds, stages, request.FunctionName)
+            { ErrorCode = ex.ErrorCode };
         }
         catch (OperationCanceledException) when (
             request.CallerToken is { } caller && caller.IsCancellationRequested)
@@ -270,7 +272,8 @@ public static class InvocationKernel
         // 结构化失败优先于成功影子：调度器成功但函数返回失败时，归因不丢。
         if (fault is not null)
             return new FunctionInvocationResult(opId, fault.Outcome, false,
-                null, fault.Message, aef.ElapsedMs, stages, request.FunctionName);
+                null, fault.Message, aef.ElapsedMs, stages, request.FunctionName)
+            { ErrorCode = fault.ErrorCode };
 
         var (outcome, error) = Classify(request, aef, stages);
         var success = outcome == InvocationOutcome.Completed;

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>通用图内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>零依赖图机制：确定性索引、多源遍历、拓扑排序、关系闭包、字段路径与声明文本原语。不含 DataCenter/Agent/Usharp 领域词汇，不负责图存储、事务、事件或序列化。</ModuleRule_Description>
+    <ModuleRule_Keywords>图;遍历;拓扑;闭包;字段匹配;幂等键;零依赖</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="零 ProjectReference、零第三方包、零 IO；领域边族、诊断编码、预算状态由消费方适配" />
+    <ModuleRule_Rule Include="平行边逐条参与拓扑入度；自环是环；遍历必须显式返回截断与成环状态" />
+    <ModuleRule_Rule Include="同一图算法只在本工程保留一份实现，GraphFoundation/DeclarativeLedger/DataCenter 只做领域适配" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>BasicMethod.GraphKernel</RootNamespace>
+    <AssemblyName>BasicMethod.GraphKernel</AssemblyName>
+    <Description>通用图内核 —— 遍历 / 拓扑 / 关系闭包 / 字段与声明文本原语（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

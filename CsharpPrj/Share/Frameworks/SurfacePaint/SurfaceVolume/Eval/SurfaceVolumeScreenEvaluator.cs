@@ -17,6 +17,7 @@ public sealed class SurfaceVolumeScreenEvaluator
 {
     private readonly ISurfaceVolumeCompositor _compositor;
     private readonly List<SurfaceEvalTilePlan> _plan = new();
+    private readonly List<SurfaceEvalTilePlan> _processingPlan = new();
 
     // tile → 是否保留已烘像素（1 = 保留）：缝只在「覆写 tile 与保留 tile 相接」时存在。
     private int[] _keptByTile = Array.Empty<int>();
@@ -80,21 +81,22 @@ public sealed class SurfaceVolumeScreenEvaluator
                 $"档位上限 {maxTier} 无法满足：{summary.UnsatisfiableTiles} 个 tile 深度复杂度超限且无精确降档" +
                 "（不得以低档结果替代；须提档或改走既有整窗合成路径）");
 
-        FillKeptLookup(in grid, table.TileCount, protectedRegions);
+        var excludedProtectedTiles = FillKeptLookup(
+            in grid, table.TileCount, protectedRegions, out var excludedProtectedPixels);
 
         var keptTiles = 0;
         var noCandidateTiles = 0;
         var bakedFaceTiles = 0;
         var composedTiles = 0;
         var skippedTiles = 0;
-        var protectedTiles = 0;
+        var protectedTiles = excludedProtectedTiles;
         long evaluatedPixels = 0;
-        long protectedPixels = 0;
+        long protectedPixels = excludedProtectedPixels;
         var seam = SurfaceEvalSeamReport.None;
 
-        for (var i = 0; i < _plan.Count; i++)
+        for (var i = 0; i < _processingPlan.Count; i++)
         {
-            var entry = _plan[i];
+            var entry = _processingPlan[i];
             switch (entry.Tier)
             {
                 case SurfaceEvalDepthTier.PageField:
@@ -171,49 +173,97 @@ public sealed class SurfaceVolumeScreenEvaluator
             parameters.BlurBands,
             SurfaceEvalFrameLedger.EngineSubmissionsPerFrame,
             maxTier,
-            seam);
+            seam)
+        {
+            ExcludedProtectedTiles = excludedProtectedTiles,
+            CandidateTiles = _processingPlan.Count,
+            ProcessedTiles = _processingPlan.Count,
+        };
     }
 
     /// <summary>
     /// 预计算每个 tile 最终是否保留已烘像素：D≤1 恒保留；D≥2 仅当与继承面保护相交时保留。
+    /// 单个非空保护矩形完整包含查询矩形时，该 tile 同时从活动处理清单排除（不发起 KeepComposed/Compose），
+    /// 但仍保留 kept=1 供相邻覆写 tile 的缝测量，并计入 protected 总账。
     /// </summary>
-    private void FillKeptLookup(
-        in SurfaceEvalTileGrid grid, int tileCount, ReadOnlySpan<SurfaceVolumeProtectedRegion> protectedRegions)
+    private int FillKeptLookup(
+        in SurfaceEvalTileGrid grid,
+        int tileCount,
+        ReadOnlySpan<SurfaceVolumeProtectedRegion> protectedRegions,
+        out long excludedProtectedPixels)
     {
         if (_keptByTile.Length < tileCount) _keptByTile = new int[tileCount];
         for (var i = 0; i < tileCount; i++) _keptByTile[i] = 0;
+        _processingPlan.Clear();
+        excludedProtectedPixels = 0;
+        var excluded = 0;
 
         for (var i = 0; i < _plan.Count; i++)
         {
             var entry = _plan[i];
-            var kept = entry.Tier != SurfaceEvalDepthTier.Composite
-                || IsProtected(in grid, entry.PixelBounds, protectedRegions);
-            _keptByTile[entry.TileIndex] = kept ? 1 : 0;
+            if (entry.Tier != SurfaceEvalDepthTier.Composite)
+            {
+                _keptByTile[entry.TileIndex] = 1;
+                _processingPlan.Add(entry);
+                continue;
+            }
+
+            var protection = ClassifyProtection(in grid, entry.PixelBounds, protectedRegions);
+            _keptByTile[entry.TileIndex] = protection == SurfaceTileProtection.None ? 0 : 1;
+            if (protection == SurfaceTileProtection.FullyContained)
+            {
+                excluded++;
+                excludedProtectedPixels += entry.PixelBounds.Area;
+                continue;
+            }
+
+            _processingPlan.Add(entry);
         }
+
+        return excluded;
+    }
+
+    private enum SurfaceTileProtection
+    {
+        None,
+        Intersects,
+        FullyContained,
     }
 
     /// <summary>
-    /// tile 是否与任一保护矩形相交：像素矩形按 DpiScale 反算 DIP 并向外取整（≤1px），只多报不漏报。
+    /// tile 与保护矩形的关系：像素矩形按 DpiScale 反算 DIP 并向外取整（≤1px），只多报不漏报。
+    /// 只有**单个非空区域完整包含查询矩形**才返回 <see cref="SurfaceTileProtection.FullyContained"/>；
+    /// 多区并集覆盖、边界贴合与部分相交均只算 Intersects，不做未证明的几何近似。
     /// </summary>
-    private static bool IsProtected(
+    private static SurfaceTileProtection ClassifyProtection(
         in SurfaceEvalTileGrid grid,
         SurfaceEvalPixelRect pixelBounds,
         ReadOnlySpan<SurfaceVolumeProtectedRegion> protectedRegions)
     {
-        if (protectedRegions.IsEmpty || pixelBounds.IsEmpty) return false;
+        if (protectedRegions.IsEmpty || pixelBounds.IsEmpty) return SurfaceTileProtection.None;
 
         var scale = grid.DpiScale;
         var minXDip = MathF.Floor(pixelBounds.X / scale);
         var minYDip = MathF.Floor(pixelBounds.Y / scale);
         var maxXDip = MathF.Ceiling(pixelBounds.Right / scale);
         var maxYDip = MathF.Ceiling(pixelBounds.Bottom / scale);
+        var anyIntersection = false;
 
         for (var i = 0; i < protectedRegions.Length; i++)
         {
-            if (protectedRegions[i].Intersects(minXDip, minYDip, maxXDip, maxYDip)) return true;
+            var region = protectedRegions[i];
+            if (!region.Intersects(minXDip, minYDip, maxXDip, maxYDip)) continue;
+            anyIntersection = true;
+
+            if (!region.IsEmpty
+                && region.MinXDip <= minXDip && region.MinYDip <= minYDip
+                && region.MaxXDip >= maxXDip && region.MaxYDip >= maxYDip)
+            {
+                return SurfaceTileProtection.FullyContained;
+            }
         }
 
-        return false;
+        return anyIntersection ? SurfaceTileProtection.Intersects : SurfaceTileProtection.None;
     }
 
     /// <summary>

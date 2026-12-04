@@ -47,6 +47,7 @@
        JSON 机制（容错读取 / 元素原语 / 重复键扫描 / schema 子集校验）唯一实现于 Plate.JsonMethod。 -->
   <ItemGroup Label="CsharpPrjBakedRefs">
     <Reference Include="BasicMethod.Declarative.Ledger" HintPath="$(CsharpBuildOutputDir)BasicMethod.Declarative.Ledger.dll" Private="false" />
+    <Reference Include="BasicMethod.GraphKernel" HintPath="$(CsharpBuildOutputDir)BasicMethod.GraphKernel.dll" Private="false" />
     <Reference Include="BasicMethod.Declarative.StructuralWalk" HintPath="$(CsharpBuildOutputDir)BasicMethod.Declarative.StructuralWalk.dll" Private="false" />
     <Reference Include="Plate.JsonMethod" HintPath="$(CsharpBuildOutputDir)Plate.JsonMethod.dll" Private="false" />
   </ItemGroup>
@@ -56,6 +57,7 @@
   <ItemGroup Label="CsharpPrjBuildOrderOnly"
             Condition="'$(DataCenterBakeClosure)' == 'true' Or '$(SolutionName)' != 'DataCenter'">
     <ProjectReference Include="$(Proj_DeclarativeLedger)" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(Proj_GraphKernel)" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="$(Proj_StructuralWalk)" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="$(Proj_JsonMethod)" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>

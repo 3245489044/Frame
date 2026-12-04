@@ -24,7 +24,11 @@ public sealed record FunctionCallFacadeResult(
     InvocationOutcome Outcome = InvocationOutcome.Completed,
     // D10 依赖：输出落地需原始对象（RenderOutput 计划），不得只剩 ToString 文本。
     object? RawOutput = null,
-    Guid OpId = default);
+    Guid OpId = default)
+{
+    /// <summary>受控错误码（如 function_not_found）；旧路径未分类时为 null。</summary>
+    public string? ErrorCode { get; init; }
+}
 
 public interface IEventPlatform
 {

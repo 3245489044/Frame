@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using BasicMethod.GraphKernel;
 using DataCenter.Protocol.Dataflow;
 
 namespace DataCenter.Core.Dataflow;
@@ -29,7 +30,7 @@ public sealed class RecomputePlanner : IRecomputePlanner
         if (!_schema.TryGetProduct(root, out _))
             return new RecomputePlan([], false, GraphQueryStatus.Undetermined, $"product-not-registered:{root}");
 
-        return BuildPlan([root], AllEdges());
+        return BuildPlan([root], DataflowEdgeSet.Load(_schema.Schema, _provenance));
     }
 
     public RecomputePlan PlanFromField(string fieldPath)
@@ -37,9 +38,10 @@ public sealed class RecomputePlanner : IRecomputePlanner
         ArgumentException.ThrowIfNullOrWhiteSpace(fieldPath);
 
         var target = fieldPath.Trim();
-        var edges = AllEdges();
+        var edges = DataflowEdgeSet.Load(_schema.Schema, _provenance);
         var roots = edges
-            .Where(e => MatchesField(e.FromFields, target) || MatchesField(e.ToFields, target))
+            .Where(e => DataflowEdgeSet.MatchesField(e.FromFields, target)
+                        || DataflowEdgeSet.MatchesField(e.ToFields, target))
             .Select(e => e.FromProductId)
             .Distinct(StringComparer.Ordinal)
             .OrderBy(id => id, StringComparer.Ordinal)
@@ -65,131 +67,39 @@ public sealed class RecomputePlanner : IRecomputePlanner
 
     private RecomputePlan BuildPlan(IReadOnlyList<string> roots, IReadOnlyList<DataDependencyEdge> edges)
     {
-        var adjacency = edges
-            .GroupBy(e => e.FromProductId, StringComparer.Ordinal)
-            .ToDictionary(
-                g => g.Key,
-                g => g.Select(e => e.ToProductId).Distinct(StringComparer.Ordinal).OrderBy(v => v, StringComparer.Ordinal).ToArray(),
-                StringComparer.Ordinal);
+        var registeredNodes = _schema.Schema.Products.Select(product => product.ProductId)
+            .Concat(edges.SelectMany(edge => new[] { edge.FromProductId, edge.ToProductId }))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var walk = GraphTraversal.BreadthFirst(
+            registeredNodes,
+            DataflowEdgeSet.ToArcs(edges),
+            roots,
+            new GraphWalkOptions(
+                _schema.Schema.MaxNodes,
+                _schema.Schema.MaxDepth,
+                IncludeRoot: true,
+                DetectCycles: false,
+                SortNeighbors: true),
+            StringComparer.Ordinal,
+            StringComparer.Ordinal);
 
-        var maxNodes = _schema.Schema.MaxNodes;
-        var maxDepth = _schema.Schema.MaxDepth;
-        var collected = new HashSet<string>(StringComparer.Ordinal);
-        var truncated = false;
+        var nodes = walk.Nodes.ToArray();
+        var topology = GraphTopologyKernel.Kahn(
+            nodes,
+            DataflowEdgeSet.ToArcs(edges),
+            StringComparer.Ordinal,
+            StringComparer.Ordinal,
+            stableReadyOrder: true,
+            sortInitialNodes: true);
 
-        var frontier = new List<(string Id, int Depth)>();
-        foreach (var root in roots)
-        {
-            if (collected.Add(root))
-                frontier.Add((root, 1));
-        }
-
-        while (frontier.Count > 0)
-        {
-            var next = new List<(string Id, int Depth)>();
-            foreach (var (id, depth) in frontier.OrderBy(f => f.Id, StringComparer.Ordinal))
-            {
-                if (!adjacency.TryGetValue(id, out var downstream))
-                    continue;
-
-                if (depth >= maxDepth)
-                {
-                    if (downstream.Any(child => !collected.Contains(child)))
-                        truncated = true;
-                    continue;
-                }
-
-                foreach (var child in downstream)
-                {
-                    if (collected.Count >= maxNodes)
-                    {
-                        truncated = true;
-                        break;
-                    }
-
-                    if (collected.Add(child))
-                        next.Add((child, depth + 1));
-                }
-            }
-
-            frontier = next;
-        }
-
-        var nodes = collected.OrderBy(v => v, StringComparer.Ordinal).ToArray();
-        var (ordered, cyclic) = Topological(nodes, edges);
-
-        var steps = ordered.Select((id, index) => new RecomputeStep(id, index)).ToArray();
-        var status = cyclic
+        var steps = topology.Ordered.Select((id, index) => new RecomputeStep(id, index)).ToArray();
+        var status = topology.HasCycle
             ? GraphQueryStatus.Skipped
-            : truncated ? GraphQueryStatus.Truncated : GraphQueryStatus.Ok;
-        var reason = cyclic ? "cycle-detected" : truncated ? "limit-truncated" : null;
+            : walk.IsTruncated ? GraphQueryStatus.Truncated : GraphQueryStatus.Ok;
+        var reason = topology.HasCycle ? "cycle-detected" : walk.IsTruncated ? "limit-truncated" : null;
 
-        return new RecomputePlan(steps, truncated, status, reason);
+        return new RecomputePlan(steps, walk.IsTruncated, status, reason);
     }
 
-    /// <summary>Kahn 拓扑序（同层按 Ordinal 升序 ⇒ 输出确定；剩余节点非空 ⇒ 成环）。</summary>
-    private static (IReadOnlyList<string> Ordered, bool Cyclic) Topological(
-        IReadOnlyList<string> nodes,
-        IReadOnlyList<DataDependencyEdge> edges)
-    {
-        var inSet = new HashSet<string>(nodes, StringComparer.Ordinal);
-        var indegree = nodes.ToDictionary(n => n, _ => 0, StringComparer.Ordinal);
-        var outgoing = nodes.ToDictionary(n => n, _ => new List<string>(), StringComparer.Ordinal);
-
-        foreach (var edge in edges)
-        {
-            if (!inSet.Contains(edge.FromProductId) || !inSet.Contains(edge.ToProductId))
-                continue;
-            if (string.Equals(edge.FromProductId, edge.ToProductId, StringComparison.Ordinal))
-                continue;
-
-            outgoing[edge.FromProductId].Add(edge.ToProductId);
-            indegree[edge.ToProductId]++;
-        }
-
-        var ready = new SortedSet<string>(nodes.Where(n => indegree[n] == 0), StringComparer.Ordinal);
-        var ordered = new List<string>(nodes.Count);
-
-        while (ready.Count > 0)
-        {
-            var current = ready.Min!;
-            ready.Remove(current);
-            ordered.Add(current);
-
-            foreach (var next in outgoing[current])
-            {
-                if (--indegree[next] == 0)
-                    ready.Add(next);
-            }
-        }
-
-        return (ordered, ordered.Count < nodes.Count);
-    }
-
-    private IReadOnlyList<DataDependencyEdge> AllEdges()
-    {
-        var merged = new Dictionary<string, DataDependencyEdge>(StringComparer.Ordinal);
-
-        foreach (var edge in _schema.Schema.DeclaredEdges)
-        {
-            if (IsDataEdge(edge.EdgeKind))
-                merged[edge.EdgeId] = edge;
-        }
-
-        foreach (var edge in _provenance.ObservedEdges())
-        {
-            if (IsDataEdge(edge.EdgeKind))
-                merged[edge.EdgeId] = edge;
-        }
-
-        return merged.Values.OrderBy(e => e.EdgeId, StringComparer.Ordinal).ToArray();
-    }
-
-    private static bool IsDataEdge(string kind)
-        => string.Equals(kind, DataEdgeKinds.Derives, StringComparison.Ordinal)
-           || string.Equals(kind, DataEdgeKinds.Aggregates, StringComparison.Ordinal);
-
-    private static bool MatchesField(IReadOnlyList<string> fields, string target)
-        => fields.Any(f => string.Equals(f, target, StringComparison.Ordinal)
-                           || f.EndsWith("." + target, StringComparison.Ordinal));
 }

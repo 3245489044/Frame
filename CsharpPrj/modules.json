@@ -91,6 +91,7 @@
     "DeclarativeLedger": "Plate\\DeclarativeLedger\\DeclarativeLedger.csproj",
     "Functor": "BasicMethod\\Map\\Functor\\Functor.csproj",
     "GraphFoundation": "BasicMethod\\Map\\GraphFoundation\\GraphFoundation.csproj",
+    "GraphKernel": "BasicMethod\\GraphKernel\\GraphKernel.csproj",
     "Queue": "BasicMethod\\Map\\Queue\\Queue.csproj",
     "SortMent": "BasicMethod\\Map\\SortMent\\SortMent.csproj",
     "StateMachine": "BasicMethod\\Map\\StateMachine\\StateMachine.csproj",

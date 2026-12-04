@@ -22,6 +22,9 @@ public sealed partial class FeatureDeclarationCatalog : IStructurePolicy
     private readonly Dictionary<string, FeatureRelationDeclaration> _bySourceId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FeatureBlockDeclaration> _byBlock = new(StringComparer.Ordinal);
 
+    /// <summary>生成产物声明的语义 fingerprint；旧产物缺失时为空，诊断可回退到原文 SHA-256。</summary>
+    public string Fingerprint { get; private set; } = string.Empty;
+
     private FeatureDeclarationCatalog()
     {
     }
@@ -74,6 +77,11 @@ public sealed partial class FeatureDeclarationCatalog : IStructurePolicy
             throw new InvalidOperationException(FeatureCodes.DeclarationSchemaMismatch + ":" + (schema ?? "(missing)"));
 
         var catalog = new FeatureDeclarationCatalog();
+        if (root.TryGetProperty("fingerprint", out var fingerprintNode)
+            && fingerprintNode.ValueKind == JsonValueKind.String)
+        {
+            catalog.Fingerprint = fingerprintNode.GetString() ?? string.Empty;
+        }
 
         if (root.TryGetProperty("blocks", out var blocks) && blocks.ValueKind == JsonValueKind.Array)
         {

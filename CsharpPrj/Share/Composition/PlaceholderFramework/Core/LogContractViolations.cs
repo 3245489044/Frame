@@ -180,10 +180,9 @@ public static class LogContractViolations
         if (rows.Count == 0) return;
 
         var signature = string.Join("|", rows.Select(row => row.Kind + ":" + row.MsgId));
-        if (!force && string.Equals(signature, Volatile.Read(ref _lastFlushedSignature), StringComparison.Ordinal))
-        {
-            return;
-        }
+        var unchanged = string.Equals(
+            signature, Volatile.Read(ref _lastFlushedSignature), StringComparison.Ordinal);
+        if (unchanged && !force) return;
 
         Volatile.Write(ref _lastFlushedSignature, signature);
 
@@ -191,6 +190,16 @@ public static class LogContractViolations
         var builder = new StringBuilder();
         builder.Append('[').Append(Marker).Append("] summary: keys=")
             .Append(rows.Count).Append(", occurrences=").Append(total);
+
+        if (unchanged)
+        {
+            // 重复 force/退出 flush 只更新总计数，不重复长键表；完整明细仍在 Snapshot()/AssertClean。
+            builder.Append(", changed=false, detail=use-snapshot");
+            LogRepository.Write("WARN", "System", "LogContract", builder.ToString(), msgId: null,
+                collapseKey: $"{Marker}|summary");
+            LogConsistencyViolations.FlushSummary();
+            return;
+        }
 
         // 全量可枚举（2026-11-30）：旧实现 Take(8) 使 14 键中 6 键的 msgId 永远不可见，
         // 现场无法回答「还坏了哪些」。现按上界列全，超出部分显式给出差额与 artifact 提示。
@@ -205,7 +214,7 @@ public static class LogContractViolations
         if (rows.Count > MaxSummaryKeys)
             keysText += $"…(+{rows.Count - MaxSummaryKeys} keys，按 '{Marker}' 在档案逐条查回)";
         // 单行预算：超长时显式截断（保留前段可枚举面，其余按 Marker 查档案），不让一条汇总爆掉通道。
-        const int MaxSummaryChars = 1600;
+        const int MaxSummaryChars = 800;
         if (keysText.Length > MaxSummaryChars)
             keysText = keysText.Substring(0, MaxSummaryChars) + $"…[truncated keys chars={keysText.Length}]";
         builder.Append(", keys=[").Append(keysText).Append(']');

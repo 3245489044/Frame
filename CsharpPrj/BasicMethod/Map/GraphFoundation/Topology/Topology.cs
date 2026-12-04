@@ -1,6 +1,7 @@
 
 #nullable enable
 
+using BasicMethod.GraphKernel;
 using GraphFoundation.Abstractions;
 
 namespace GraphFoundation.Topology
@@ -21,19 +22,15 @@ namespace GraphFoundation.Topology
 
     public static class GraphTopology
     {
-        private static (Dictionary<TKey, List<TKey>> Adjacency, Dictionary<TKey, int>? InDegree) BuildAdjacency<TKey, TNodeData, TEdgeData>(
-            IReadOnlyGraph<TKey, TNodeData, TEdgeData> graph, bool trackInDegree)
+        private static Dictionary<TKey, List<TKey>> BuildAdjacency<TKey, TNodeData, TEdgeData>(
+            IReadOnlyGraph<TKey, TNodeData, TEdgeData> graph)
             where TKey : notnull
             where TNodeData : class
         {
             var adjacency = new Dictionary<TKey, List<TKey>>();
-            var inDegree = trackInDegree ? new Dictionary<TKey, int>() : null;
 
             foreach (var key in graph.GetAllNodeKeys())
-            {
                 adjacency[key] = new List<TKey>();
-                if (trackInDegree) inDegree![key] = 0;
-            }
 
             foreach (var edgeId in graph.GetAllEdgeIds())
             {
@@ -42,12 +39,9 @@ namespace GraphFoundation.Topology
 
                 if (adjacency.ContainsKey(source))
                     adjacency[source].Add(target);
-
-                if (trackInDegree && inDegree!.ContainsKey(target))
-                    inDegree[target]++;
             }
 
-            return (adjacency, inDegree);
+            return adjacency;
         }
 
         private static Dictionary<TKey, List<TKey>> BuildUndirectedAdjacency<TKey, TNodeData, TEdgeData>(
@@ -78,41 +72,15 @@ namespace GraphFoundation.Topology
             where TKey : notnull
             where TNodeData : class
         {
-            var (adjacency, inDegree) = BuildAdjacency(graph, trackInDegree: true);
+            var nodes = graph.GetAllNodeKeys().ToArray();
+            var arcs = graph.GetAllEdgeIds()
+                .Select(edgeId => new GraphArc<TKey>(graph.GetEdgeSource(edgeId), graph.GetEdgeTarget(edgeId)));
+            var topology = GraphTopologyKernel.Kahn(
+                nodes, arcs, equality: null, order: null, stableReadyOrder: false, sortInitialNodes: false);
 
-            var queue = new Queue<TKey>();
-            foreach (var kvp in inDegree!)
-            {
-                if (kvp.Value == 0)
-                    queue.Enqueue(kvp.Key);
-            }
-
-            var sorted = new List<TKey>();
-            while (queue.Count > 0)
-            {
-                var node = queue.Dequeue();
-                sorted.Add(node);
-
-                if (adjacency.TryGetValue(node, out var neighbors))
-                {
-                    foreach (var neighbor in neighbors)
-                    {
-                        inDegree[neighbor]--;
-                        if (inDegree[neighbor] == 0)
-                            queue.Enqueue(neighbor);
-                    }
-                }
-            }
-
-            if (sorted.Count != graph.GetAllNodeKeys().Count)
-            {
-                var cycleNodes = inDegree.Where(kvp => kvp.Value > 0)
-                                         .Select(kvp => kvp.Key)
-                                         .ToList();
-                return new TopologyResult<TKey>(sorted, true, cycleNodes);
-            }
-
-            return new TopologyResult<TKey>(sorted);
+            return topology.HasCycle
+                ? new TopologyResult<TKey>(topology.Ordered, true, topology.Remaining)
+                : new TopologyResult<TKey>(topology.Ordered);
         }
 
         public static TopologyResult<TKey> TopologicalSortDFS<TKey, TNodeData, TEdgeData>(
@@ -126,7 +94,7 @@ namespace GraphFoundation.Topology
             var cyclePath = new List<TKey>();
             var hasCycle = false;
 
-            var (adjacency, _) = BuildAdjacency(graph, trackInDegree: false);
+            var adjacency = BuildAdjacency(graph);
 
             void Dfs(TKey node)
             {

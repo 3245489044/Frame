@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>DataManage SQLite 连接绑定基础件</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>零业务语义的 SQLite 命令、参数、行值、标识符、只读连接与同连接原子批基础件；不包含任何 Slice 表名、记录映射或捕获策略。</ModuleRule_Description>
+    <ModuleRule_Keywords>SQLite;ADO.NET;参数绑定;行映射;事务;DataManage</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>DataManage.Sqlite</AssemblyName>
+    <RootNamespace>UniversalWorkflowFramework.StorageFramework.Sqlite</RootNamespace>
+    <Description>DataManage SQLite 通用访问基础件 — 绑定现有连接、参数/行值转换、只读连接与嵌套原子批</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Data.SQLite.Core" Version="$(SystemDataSQLiteVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(Proj_UniversalWorkflowFramework)" />
+  </ItemGroup>
+
+</Project>

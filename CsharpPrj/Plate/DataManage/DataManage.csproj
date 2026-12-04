@@ -20,11 +20,14 @@
     <None Remove="Tests\**" />
   </ItemGroup>
 
-  <!-- 排除 DataManage.PathManager 子目录，因为其类型由 DataManage.PathManager.csproj 独立编译 -->
+  <!-- 排除独立子项目目录，避免 SDK 默认递归 glob 把其源码重复编入 DataManage 主程序集 -->
   <ItemGroup>
     <Compile Remove="DataManage.PathManager\**" />
     <EmbeddedResource Remove="DataManage.PathManager\**" />
     <None Remove="DataManage.PathManager\**" />
+    <Compile Remove="DataManage.Sqlite\**" />
+    <EmbeddedResource Remove="DataManage.Sqlite\**" />
+    <None Remove="DataManage.Sqlite\**" />
   </ItemGroup>
 
   <ItemGroup>
@@ -36,6 +39,7 @@
     <ProjectReference Include="$(Proj_UniversalWorkflowFramework)" />
     <ProjectReference Include="$(Proj_BasicMethod)" />
     <ProjectReference Include="$(Proj_DataManage_PathManager)" />
+    <ProjectReference Include="$(Proj_DataManage_Sqlite)" />
   </ItemGroup>
 
 </Project>

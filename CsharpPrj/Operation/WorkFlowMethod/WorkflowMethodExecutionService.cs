@@ -67,9 +67,14 @@ namespace WorkFlowMethod.Usage
                             functionName,
                             suggestion = "请确保 FunctionHub 已正确初始化并注册了工作流定义"
                         });
-                        return ExecutionResult.Failure(
-                            $"Workflow definition '{functionName}' not found. " +
-                            "All functions must be registered as workflows before execution.");
+                        return new ExecutionResult
+                        {
+                            IsSuccess = false,
+                            ErrorMessage =
+                                $"Workflow definition '{functionName}' not found. " +
+                                "All functions must be registered as workflows before execution.",
+                            ErrorCode = ExecutionErrorCodes.FunctionNotFound
+                        };
                     }
 
                     return await ExecuteWorkflowAsync(plan.WorkflowDef, namedParameters, cancellationToken);

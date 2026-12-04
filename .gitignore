@@ -122,6 +122,10 @@ logs/
 # Database files
 *.db
 *.sqlite
+# 例外：DataManage.Sqlite 是 C# 源码项目目录名，不是 SQLite 数据库文件
+!CsharpPrj/Plate/DataManage/DataManage.Sqlite/
+!CsharpPrj/Plate/DataManage/DataManage.Sqlite/*.cs
+!CsharpPrj/Plate/DataManage/DataManage.Sqlite/*.csproj
 
 # SQLite WAL / shared-memory / rollback journal companion files
 *.db-shm

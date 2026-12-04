@@ -1,3 +1,4 @@
+using BasicMethod.GraphKernel;
 using DataCenter.Protocol.Standards;
 
 namespace DataCenter.Standards;
@@ -48,46 +49,40 @@ public sealed record RelationEdge(string From, string To, RelationKind Kind, str
 /// </summary>
 public sealed class RelationGraph
 {
-    private readonly IReadOnlyList<RelationEdge> _edges;
+    private readonly RelationGraphCore<RelationEdge> _core;
     private readonly IReadOnlySet<string> _existingSchemaNodes;
-    private readonly IReadOnlyDictionary<string, IReadOnlyList<RelationEdge>> _outgoing;
-    private readonly IReadOnlyDictionary<string, IReadOnlyList<RelationEdge>> _incoming;
 
     internal RelationGraph(
         IReadOnlyList<RelationEdge> edges,
         IReadOnlySet<string> existingSchemaNodes,
         IReadOnlySet<string> boundSchemaNodes)
     {
-        _edges = edges;
         _existingSchemaNodes = existingSchemaNodes;
         BoundSchemaNodes = boundSchemaNodes;
-        _outgoing = Index(edges, edge => edge.From);
-        _incoming = Index(edges, edge => edge.To);
-        Nodes = edges.SelectMany(edge => new[] { edge.From, edge.To })
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(node => node, StringComparer.Ordinal)
-            .ToArray();
+        _core = new RelationGraphCore<RelationEdge>(
+            existingSchemaNodes,
+            edges,
+            edge => new GraphArc<string>(edge.From, edge.To),
+            StringComparer.Ordinal);
     }
 
     /// <summary>全部边（登记序 = 家族登记序，确定性）。</summary>
-    public IReadOnlyList<RelationEdge> Edges => _edges;
+    public IReadOnlyList<RelationEdge> Edges => _core.Edges;
 
     /// <summary>全部节点（Ordinal 升序，去重）。</summary>
-    public IReadOnlyList<string> Nodes { get; }
+    public IReadOnlyList<string> Nodes => _core.Nodes;
 
     /// <summary>有词表派生绑定的结构门节点（判定源 = <see cref="SchemaEnumSynchronizer"/>；防「结构门手写漂移」）。</summary>
     public IReadOnlySet<string> BoundSchemaNodes { get; }
 
     /// <summary>给定节点的出边（登记序）。</summary>
-    public IReadOnlyList<RelationEdge> Outgoing(string node)
-        => _outgoing.TryGetValue(node, out var edges) ? edges : Array.Empty<RelationEdge>();
+    public IReadOnlyList<RelationEdge> Outgoing(string node) => _core.Outgoing(node);
 
     /// <summary>给定节点的入边（登记序）。</summary>
-    public IReadOnlyList<RelationEdge> Incoming(string node)
-        => _incoming.TryGetValue(node, out var edges) ? edges : Array.Empty<RelationEdge>();
+    public IReadOnlyList<RelationEdge> Incoming(string node) => _core.Incoming(node);
 
     /// <summary>悬空引用：结构门指针在**内嵌单源**中不存在的边（空 = 无悬空）。</summary>
-    public IReadOnlyList<RelationEdge> Dangling => _edges
+    public IReadOnlyList<RelationEdge> Dangling => _core.Edges
         .Where(edge => edge.Kind == RelationKind.WordSchema && !_existingSchemaNodes.Contains(edge.To))
         .ToArray();
 
@@ -95,36 +90,18 @@ public sealed class RelationGraph
     /// 影响分析（改 <paramref name="node"/> 波及谁）：沿出边求传递闭包（不含起点；Ordinal 升序，去重）。
     /// 未知节点 → 空集（查询面不承担校验职责，不抛）。
     /// </summary>
-    public IReadOnlyList<string> Impact(string node)
-    {
-        var reached = new HashSet<string>(StringComparer.Ordinal);
-        var queue = new Queue<string>();
-        queue.Enqueue(node);
-
-        while (queue.Count > 0)
-            foreach (var edge in Outgoing(queue.Dequeue()))
-                if (reached.Add(edge.To))
-                    queue.Enqueue(edge.To);
-
-        reached.Remove(node);
-        return reached.OrderBy(item => item, StringComparer.Ordinal).ToArray();
-    }
+    public IReadOnlyList<string> Impact(string node) => _core.Reach(node, sortResult: true);
 
     /// <summary>文本视图（诊断 / 基线条目用）。</summary>
     public string Render()
     {
         var builder = new System.Text.StringBuilder();
-        foreach (var edge in _edges)
+        foreach (var edge in _core.Edges)
             builder.AppendLine($"{edge.From} -[{edge.Kind}]-> {edge.To}"
                                + (edge.Detail is null ? string.Empty : $"  // {edge.Detail}"));
 
         return builder.ToString();
     }
-
-    private static IReadOnlyDictionary<string, IReadOnlyList<RelationEdge>> Index(
-        IReadOnlyList<RelationEdge> edges, Func<RelationEdge, string> key)
-        => edges.GroupBy(key, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => (IReadOnlyList<RelationEdge>)group.ToArray(), StringComparer.Ordinal);
 }
 
 /// <summary>

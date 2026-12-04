@@ -1,3 +1,4 @@
+using BasicMethod.GraphKernel;
 using DataCenter.Protocol.Dataflow;
 using DataCenter.Protocol.Generation;
 
@@ -53,7 +54,7 @@ public sealed class GraphQuery : IGraphQuery
         var selected = nodes.Take(limit).Select(p => p.ProductId).ToArray();
         var selectedSet = new HashSet<string>(selected, StringComparer.Ordinal);
 
-        var edges = DataEdges()
+        var edges = DataflowEdgeSet.Load(_schema.Schema, _provenance)
             .Where(e => selectedSet.Contains(e.FromProductId) && selectedSet.Contains(e.ToProductId))
             .ToArray();
 
@@ -84,13 +85,13 @@ public sealed class GraphQuery : IGraphQuery
         var target = fieldPath.Trim();
         var links = new List<FieldLineageLink>();
 
-        foreach (var edge in DataEdges())
+        foreach (var edge in DataflowEdgeSet.Load(_schema.Schema, _provenance))
         {
             foreach (var from in edge.FromFields)
             {
                 foreach (var to in edge.ToFields)
                 {
-                    if (!Matches(from, target) && !Matches(to, target))
+                    if (!FieldPathMatcher.Matches(from, target) && !FieldPathMatcher.Matches(to, target))
                         continue;
                     links.Add(new FieldLineageLink($"{edge.FromProductId}.{from}", $"{edge.ToProductId}.{to}", edge.EdgeId, edge.Assertion));
                 }
@@ -149,99 +150,28 @@ public sealed class GraphQuery : IGraphQuery
         ArgumentException.ThrowIfNullOrWhiteSpace(productId);
 
         var start = productId.Trim();
-        var maxNodes = _schema.Schema.MaxNodes;
-        var maxDepth = _schema.Schema.MaxDepth;
+        var options = new GraphWalkOptions(
+            _schema.Schema.MaxNodes,
+            _schema.Schema.MaxDepth,
+            IncludeRoot: false,
+            DetectCycles: true,
+            SortNeighbors: true);
 
-        var adjacency = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var declaration in _store.Declarations(DataEdgeKinds.StructureOwns))
-        {
-            var from = ancestors ? declaration.ToId : declaration.FromId;
-            var to = ancestors ? declaration.FromId : declaration.ToId;
-            if (!adjacency.TryGetValue(from, out var list))
-                adjacency[from] = list = [];
-            list.Add(to);
-        }
+        var arcs = _store.Declarations(DataEdgeKinds.StructureOwns)
+            .Select(declaration => new GraphArc<string>(
+                ancestors ? declaration.ToId : declaration.FromId,
+                ancestors ? declaration.FromId : declaration.ToId))
+            .ToArray();
+        var nodes = arcs.SelectMany(arc => new[] { arc.From, arc.To }).Append(start).Distinct(StringComparer.Ordinal);
+        var walk = GraphTraversal.DepthFirst(
+            nodes, arcs, [start], options, StringComparer.Ordinal, StringComparer.Ordinal);
 
-        var visited = new HashSet<string>(StringComparer.Ordinal) { start };
-        var onPath = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<string>();
-        var truncated = false;
-        string? cycleNode = null;
+        if (walk.HasCycle)
+            return new HierarchyWalkResult(walk.Nodes, walk.IsTruncated, GraphQueryStatus.Skipped, "cycle-detected");
 
-        void Visit(string node, int depth)
-        {
-            onPath.Add(node);
-
-            if (adjacency.TryGetValue(node, out var nextLinks))
-            {
-                if (depth >= maxDepth)
-                {
-                    if (nextLinks.Any(link => !visited.Contains(link)))
-                        truncated = true;
-                }
-                else
-                {
-                    foreach (var child in nextLinks.OrderBy(v => v, StringComparer.Ordinal))
-                    {
-                        if (onPath.Contains(child))
-                        {
-                            cycleNode = child;
-                            break;
-                        }
-
-                        if (!visited.Add(child))
-                            continue;
-
-                        if (result.Count >= maxNodes)
-                        {
-                            truncated = true;
-                            break;
-                        }
-
-                        result.Add(child);
-                        Visit(child, depth + 1);
-
-                        if (cycleNode is not null || truncated)
-                            break;
-                    }
-                }
-            }
-
-            onPath.Remove(node);
-        }
-
-        Visit(start, 1);
-
-        if (cycleNode is not null)
-            return new HierarchyWalkResult(result.ToArray(), truncated, GraphQueryStatus.Skipped, "cycle-detected");
-
-        return truncated
-            ? new HierarchyWalkResult(result.ToArray(), true, GraphQueryStatus.Truncated, "limit-truncated")
-            : new HierarchyWalkResult(result.ToArray(), false, GraphQueryStatus.Ok);
+        return walk.IsTruncated
+            ? new HierarchyWalkResult(walk.Nodes, true, GraphQueryStatus.Truncated, "limit-truncated")
+            : new HierarchyWalkResult(walk.Nodes, false, GraphQueryStatus.Ok);
     }
 
-    private IReadOnlyList<DataDependencyEdge> DataEdges()
-    {
-        var merged = new Dictionary<string, DataDependencyEdge>(StringComparer.Ordinal);
-
-        foreach (var edge in _schema.Schema.DeclaredEdges)
-        {
-            if (IsData(edge.EdgeKind)) merged[edge.EdgeId] = edge;
-        }
-
-        foreach (var edge in _provenance.ObservedEdges())
-        {
-            if (IsData(edge.EdgeKind)) merged[edge.EdgeId] = edge;
-        }
-
-        return merged.Values.OrderBy(e => e.EdgeId, StringComparer.Ordinal).ToArray();
-    }
-
-    private static bool IsData(string kind)
-        => string.Equals(kind, DataEdgeKinds.Derives, StringComparison.Ordinal)
-           || string.Equals(kind, DataEdgeKinds.Aggregates, StringComparison.Ordinal);
-
-    private static bool Matches(string field, string target)
-        => string.Equals(field, target, StringComparison.Ordinal)
-           || field.EndsWith("." + target, StringComparison.Ordinal);
 }

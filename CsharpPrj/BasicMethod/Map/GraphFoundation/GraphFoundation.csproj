@@ -14,6 +14,10 @@
     <PackageReference Include="System.Reactive" Version="$(SystemReactiveVersion)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="$(Proj_GraphKernel)" />
+  </ItemGroup>
+
   <!-- Normalization 层已移除对 System.Reactive 和 DeepCloner 的依赖 -->
   <!-- 使用内置的 GraphObservableExtensions 替代 System.Reactive -->
   <!-- 使用 JsonCloner/DeepCopyUtility 替代 DeepCloner -->

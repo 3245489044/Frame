@@ -144,15 +144,13 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 if (!_missingDefinitions.TryAdd($"{keyPrefix}|{msgId}", 0))
                     return false;
 
-                var jsonFile = loader.JsonFilePath ?? "(未知)";
                 PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record("placeholder.log.message_not_found", new { msgId, keyPrefix });
 
                 // 模板缺失是整条业务消息零输出（比字段未绑定更严重）：**首次即写可见 WARN**，
                 // 不再只在退出时汇总一行（否则「事件发生了但永远看不到」）。每键一次，后续只计数。
                 LogRepository.Write("WARN", "System", moduleName,
                     ViolationHead("template-missing", msgId, keyPrefix)
-                    + $"应添加到文件 '{jsonFile}' 的 messages 节点中（模板缺失整条业务消息不渲染）。"
-                    + ViolationTail(occurrences, callerInfo: GetCallerInfo()),
+                    + ViolationTail(occurrences),
                     msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}|{msgId}");
 
                 return false;
@@ -193,10 +191,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             if (occurrences == 1)
             {
                 LogRepository.Write("ERROR", "System", moduleName,
-                    $"[{LogContractViolations.Marker}] code=role-level-conflict msgId='{msgId}', keyPrefix='{keyPrefix}', "
-                    + $"violation={violation}, role={definition.Role}, level={definition.Level}. "
-                    + "登记即拒绝：该事件不发射。修法：结论类改 fact.terminal/fact.summary 且 Info 起；明细类改 Debug/Warn/Error。"
-                    + GetCallerInfo(),
+                    ViolationHead("role-level-conflict", msgId, keyPrefix)
+                    + $"violation={violation}, role={definition.Role}, level={definition.Level}, emitted=false",
                     msgId: null, collapseKey: $"{LogContractViolations.Marker}|role-level|{keyPrefix}");
             }
 
@@ -391,18 +387,10 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             var code = binding.Unbound.Count > 0
                 ? (binding.Unused.Count > 0 ? "placeholder-unbound+payload-unused" : "placeholder-unbound")
                 : "payload-unused";
-            var detail = binding.Unbound.Count > 0
-                ? $"未绑定占位符已渲染为 '{{name{LogTemplateBinder.UnboundSuffix}}}'（保留字段名，不静默成空串/0）；"
-                : string.Empty;
-            if (binding.Unused.Count > 0)
-                detail += "多余字段在绑定期即被丢弃（正文里不存在）；";
-
             LogRepository.Write("WARN", "System", moduleName,
                 ViolationHead(code, msgId, keyPrefix)
-                + $"模板要求但未提供=[{unbound}], 提供但模板未引用=[{unused}]. "
-                + detail
-                + "修法：模板补占位符，或在消息定义的 carried 节点显式声明「恒定随行但故意不渲染」。"
-                + ViolationTail(0, callerInfo: GetCallerInfo()),
+                + $"unbound=[{unbound}], unused=[{unused}], "
+                + ViolationTail(0),
                 // 折叠键含 msgId（2026-11-30）：旧键只到 keyPrefix，多个未绑定键会折叠成「同键打印 N 次」，
                 // 谁缺了在正文里不可见；改为每 msgId 一个桶，保证「每键首条」可枚举。
                 // 两本账（Unbound / Unused）各自计数不变，档案逐条保留。
@@ -414,10 +402,13 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             => $"[{LogContractViolations.Marker}] code={code} msgId='{msgId}', keyPrefix='{keyPrefix}', ";
 
         /// <summary>契约违规行的统一尾串（累计口径单源；本键计数可选）。</summary>
-        private static string ViolationTail(long perKeyOccurrences, string callerInfo)
-            => perKeyOccurrences > 0
-                ? $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数；本键 {perKeyOccurrences} 次）.{callerInfo}"
-                : $"累计={LogContractViolations.Total} 次 / {LogContractViolations.Count} 键（每键一次，后续只计数）.{callerInfo}";
+        private static string ViolationTail(long perKeyOccurrences)
+        {
+            // 主日志只留短计数；调用点/载荷样本/完整修法由违例账本与 strict 异常快照承载，避免每键重复长路径。
+            return perKeyOccurrences > 0
+                ? $"occurrences={perKeyOccurrences}, total={LogContractViolations.Total}, keys={LogContractViolations.Count}"
+                : $"total={LogContractViolations.Total}, keys={LogContractViolations.Count}";
+        }
 
         public static bool Log(string msgId, string moduleName, string keyPrefix, string message)
         {

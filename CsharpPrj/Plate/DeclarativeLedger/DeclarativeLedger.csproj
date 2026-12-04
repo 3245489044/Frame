@@ -3,7 +3,7 @@
   <PropertyGroup Label="ModuleRule">
     <ModuleRule_Title>通用声明式契约台账机制</ModuleRule_Title>
     <ModuleRule_Layer>1</ModuleRule_Layer>
-    <ModuleRule_Description>通用声明式契约台账机制（收敛治理型）—— 键控目录（确定性排序 + 键唯一 + 原文随行）/ 判据接口 ILedgerRule（编号 + 跨项 + 一次报全）/ 判据宿主 LedgerConsistency（阻断不 warn）/ 违规异常 DeclarationViolationException（非 sealed，供消费侧派生保留身份）/ **台账文本口径 PsJsonText（生成式机制：与 PowerShell ConvertTo-Json 逐字节同口径，2 空格缩进 + CRLF + 无尾换行 + 数值原文 + 转义同 Newtonsoft 默认；供离线写入器重组分片与产物）**。零项目引用（仅 BCL）：JSON 读取与结构校验机制归平台 JSON 框架 Plate.JsonMethod，本工程只承载台账治理机制。</ModuleRule_Description>
+    <ModuleRule_Description>通用声明式契约台账机制（收敛治理型）—— 键控目录（确定性排序 + 键唯一 + 原文随行）/ 判据接口 ILedgerRule（编号 + 跨项 + 一次报全）/ 判据宿主 LedgerConsistency（阻断不 warn）/ 违规异常 DeclarationViolationException（非 sealed，供消费侧派生保留身份）/ **台账文本口径 PsJsonText（生成式机制：与 PowerShell ConvertTo-Json 逐字节同口径，2 空格缩进 + CRLF + 无尾换行 + 数值原文 + 转义同 Newtonsoft 默认；供离线写入器重组分片与产物）**。零 ProjectReference；图索引与传递闭包复用零依赖烘焙件 BasicMethod.GraphKernel。JSON 读取与结构校验机制归平台 JSON 框架 Plate.JsonMethod，本工程只承载台账治理机制。</ModuleRule_Description>
     <ModuleRule_Keywords>声明式;契约台账;键控目录;判据;一致性;收敛治理;文本口径;字节对拍;零依赖</ModuleRule_Keywords>
   </PropertyGroup>
 
@@ -38,10 +38,18 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>BasicMethod.Declarative.Ledger</RootNamespace>
     <AssemblyName>BasicMethod.Declarative.Ledger</AssemblyName>
-    <Description>通用声明式契约台账机制（收敛治理型）—— 键控目录 / 判据接口 / 判据宿主 / 违规异常；零项目引用（仅 BCL）</Description>
+    <Description>通用声明式契约台账机制（收敛治理型）—— 键控目录 / 判据接口 / 判据宿主 / 违规异常；零 ProjectReference，仅引用零依赖 GraphKernel 烘焙件</Description>
   </PropertyGroup>
 
-  <!-- 零 ProjectReference 为硬约束：消费方（如只引纯契约的标准层）不得经本工程拖入任何外部依赖链。
-       JSON 机制（容错读取 / 元素原语 / 重复键扫描 / schema 子集校验）归属 Plate.JsonMethod，由使用端直接复用。 -->
+  <ItemGroup Label="GraphKernelBakedRefs">
+    <Reference Include="BasicMethod.GraphKernel" HintPath="$(CsharpBuildOutputDir)BasicMethod.GraphKernel.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Label="GraphKernelBuildOrder">
+    <ProjectReference Include="$(Proj_GraphKernel)" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <!-- 零 ProjectReference 程序集引用为硬约束：唯一例外是 GraphKernel 的 ReferenceOutputAssembly=false 顺序边。
+       GraphKernel 为 BCL-only 烘焙件，仅提供图算法；JSON 机制归属 Plate.JsonMethod，由使用端直接复用。 -->
 
 </Project>

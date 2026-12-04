@@ -54,7 +54,7 @@ public static class LogContractSelfCheck
             "LogContract",
             $"[{LogContractViolations.Marker}] selfcheck: context={context}, verdict={verdict}, "
             + $"keys={rows.Count}, occurrences={LogContractViolations.Total}, strict={strict}, "
-            + $"vocabulary=[{LogVocabularyFacts.Describe()}], binary=[{DescribeEntryBinary()}], "
+            + $"vocabularyMtime={LogVocabularyFacts.LatestMtimeUtc:O}, binary=[{DescribeEntryBinary()}], "
             + $"skew={DescribeSkew()}, detail=[{detail}]",
             msgId: null,
             collapseKey: $"{LogContractViolations.Marker}|selfcheck");
@@ -123,7 +123,8 @@ public static class LogContractSelfCheck
             builder.Append(" x").Append(row.Occurrences).Append("; ");
         }
         var text = builder.ToString().TrimEnd(' ', ';');
-        const int MaxChars = 1600;
-        return text.Length <= MaxChars ? text : text.Substring(0, MaxChars) + $"…[truncated chars={text.Length}]";
+        // 自检行总预算的一部分：只保留前若干定位键，完整逐键信息由 AssertClean 异常/违例快照承载。
+        const int MaxChars = 800;
+        return text.Length <= MaxChars ? text : text.Substring(0, MaxChars) + $"…[truncated chars={text.Length}; use AssertClean snapshot]";
     }
 }

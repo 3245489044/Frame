@@ -104,7 +104,10 @@ public static class FunctionCallFacade
             // E4：归因分类与原始输出不再在门面边界丢失（框架错/函数错可区分，落地计划不退化文本）。
             result.Outcome,
             result.Output,
-            result.OpId);
+            result.OpId)
+        {
+            ErrorCode = result.ErrorCode
+        };
     }
 
     public static FunctionCallFacadeResult ExecuteSyncRequest(FunctionCallRequest request)

@@ -225,9 +225,9 @@ internal static class SurfacePresentHost
         hook.Dispose();
         Hooks.Remove(form);
 
-        // 合并键的生命期跟着窗口：不清记账会让车道按「已销毁窗口的键」记代际，
-        // 而同 id 的新窗口从 1 起算就会被判「代际回退」（INV-10）而永远投不进去。
-        ForgetEvalKey(hook.WindowId);
+        // 工作键的生命期跟着窗口：由提交面统一清理 Surface 各阶段代次账，
+        // 避免同 id 新窗口被旧代次判回退（INV-10）。
+        ResolveComposeSubmitter()?.ForgetWindow(hook.WindowId);
         // 帧通道与发布方同实例：清理入口只有这一处（禁并行保留第二份 Forget）。
         Share.SurfaceVolume.SurfaceCompositionRoot.Ports.FrameChannel?.Forget(hook.WindowId);
     }
@@ -913,7 +913,7 @@ internal static class SurfacePresentHost
             : ComputeDirty(hook, request.Snapshot, BuildPublishedCards(request.Cards), request.HoverKey, request.PressKey);
 
         var submitter = ResolveComposeSubmitter();
-        if (submitter is null || !submitter.IsAvailable)
+        if (submitter is null || !submitter.IsAvailable(ThreadLane.Compose))
         {
             var failFast = ComposeLaneFailFast;
             Strategy.SurfaceHosting.SurfaceFrameHealth.RecordComposeLaneFallback(failFast ? "fail-fast" : "inline");
@@ -1376,36 +1376,15 @@ internal static class SurfacePresentHost
     /// </summary>
     private static void SubmitEval(Form form, Hook hook, SurfaceEvalJob job)
     {
-        var lane = ResolveEvalLane();
-        if (lane is null)
+        var submitter = ResolveComposeSubmitter();
+        if (submitter is null || !submitter.IsAvailable(ThreadLane.Background))
         {
             job.Dispose();
             ReportEvalLaneUnavailableOnce(hook);
             return;
         }
 
-        _ = RunEvalOnLaneAsync(lane, form, hook, job);
-    }
-
-    /// <summary>
-    /// 求值车道解析（**唯一解析点**：提交与记账清理共用）。
-    /// <para>返回 null = 没有可用后台车道（运行时未装配/已释放/退化为内联）。
-    /// 刻意选后台车道而不是帧合成车道：求值是秒级纯 CPU 工作，压到合成车道会把下一帧合成整段饿死。</para>
-    /// </summary>
-    private static IWorkLane? ResolveEvalLane()
-    {
-        var runtime = ThreadingBridge.Orchestration;
-        if (runtime is null || runtime.IsDisposed) return null;
-
-        var lane = runtime.Lane(ThreadLane.Background);
-        return lane is null || lane.IsInline ? null : lane;
-    }
-
-    /// <summary>窗口销毁时释放合并键记账（车道实现自己保证不取消在飞工作）。</summary>
-    private static void ForgetEvalKey(string windowId)
-    {
-        if (string.IsNullOrEmpty(windowId)) return;
-        ResolveEvalLane()?.ForgetKey(windowId);
+        _ = RunEvalOnLaneAsync(submitter, form, hook, job);
     }
 
     /// <summary>
@@ -1420,30 +1399,21 @@ internal static class SurfacePresentHost
     /// 「带合并键必须可丢」的准入规则——队列满时它确实可能被挤掉，所以未执行必须收成可见事实。</para>
     /// <para>不抛到消息泵：车道拒绝/取代/停止都要收成可见事实（见 <see cref="AbandonScreenEval"/>）。</para>
     /// </summary>
-    private static async Task RunEvalOnLaneAsync(IWorkLane lane, Form form, Hook hook, SurfaceEvalJob job)
+    private static async Task RunEvalOnLaneAsync(
+        ISurfaceComposeSubmitter submitter, Form form, Hook hook, SurfaceEvalJob job)
     {
         SurfaceEvalProduct? produced = null;
         WorkResult result;
         try
         {
-            var ticket = new WorkTicket(
-                Id: "surface.eval:" + job.WindowId,
-                Purpose: "surface.frame.screen_eval",
-                Lane: lane.Lane,
-                Affinity: WorkAffinity.Background,
-                Cost: WorkCost.MustDeliver,
-                CoalesceKey: job.WindowId,
-                Generation: Interlocked.Increment(ref hook.EvalTicketGeneration),
-                FreshnessDeadline: null,
-                ExecutionDeadline: null,
-                AllowDrop: true,
-                CorrelationId: job.WindowId);
-
-            result = await lane.RunAsync(ticket, _ =>
-            {
-                produced = SurfaceEvalProducer.Produce(job);
-                return ValueTask.CompletedTask;
-            }).ConfigureAwait(false);
+            result = await submitter.SubmitEvalAsync(
+                job.WindowId,
+                job.WindowId,
+                _ =>
+                {
+                    produced = SurfaceEvalProducer.Produce(job);
+                    return ValueTask.CompletedTask;
+                }).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -1799,9 +1769,6 @@ internal static class SurfacePresentHost
 
         /// <summary>该代次投递时的像素/DIP 比（DPI 变化但客户区像素不变时也必须重投）。</summary>
         internal float EvalRequestedScale { get; set; }
-
-        /// <summary>求值票据代际（同键单调递增，INV-10；只增不复用）。</summary>
-        internal long EvalTicketGeneration;
 
         /// <summary>求值叠加层（透明底；只有 D≥2 覆写的 tile 有像素）。所有权在本账本。</summary>
         internal Bitmap? EvalOverlay { get; set; }

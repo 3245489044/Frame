@@ -36,10 +36,10 @@ public static class WorkTicketAdmission
         if (!ticket.AllowDrop && ticket.MergeKey is not null)
             return AdmissionDecision.Reject(WorkReasonCode.CoalesceNotDroppable);
 
-        // 车道可要求类型化工作身份：只有旧字符串键 ⇒ 命名空间未分域，拒绝执行（忘记分域 = 起不来）。
-        if (ticket.Key is null
-            && options.Lanes.TryGetValue(ticket.Lane, out var laneOptions)
-            && laneOptions.RequireTypedKey)
+        // 车道可要求有效的领域类型键：无 Key、显式 Legacy、default/残缺键都等于未分域，拒绝执行。
+        if (options.Lanes.TryGetValue(ticket.Lane, out var laneOptions)
+            && laneOptions.RequireTypedKey
+            && ticket.Key is not { IsTyped: true })
             return AdmissionDecision.Reject(WorkReasonCode.KeyClassMissing);
 
         if (ticket.Cost == WorkCost.High && ticket.ExecutionDeadline is null)

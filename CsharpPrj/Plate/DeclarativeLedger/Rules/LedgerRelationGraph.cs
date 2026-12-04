@@ -1,4 +1,4 @@
-using BasicMethod.GraphKernel;
+using GraphFoundation.Kernel;
 
 namespace BasicMethod.Declarative.Ledger;
 

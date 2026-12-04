@@ -1,4 +1,4 @@
-namespace BasicMethod.GraphKernel;
+namespace GraphFoundation.Kernel;
 
 /// <summary>通用有向边。Id 仅用于调用方标识/诊断，不参与图算法去重。</summary>
 public sealed record GraphArc<TNode>(TNode From, TNode To, string? Id = null);

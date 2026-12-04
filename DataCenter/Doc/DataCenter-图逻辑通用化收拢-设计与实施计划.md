@@ -9,7 +9,7 @@
 
 **Goal：** 同一类图算法、血缘解析和声明规则在仓内只有一个实现；DataCenter 各图模型只保留领域事实、边族策略、诊断编码和公共契约。
 
-**Architecture：** 新建零依赖 `BasicMethod.GraphKernel`，承载图索引、遍历、拓扑排序、关系闭包、字段匹配、字段对语法及通用声明文本规则。`GraphFoundation` 保留可变图、存储、事务、事件和快照；DataCenter `Protocol/Core/Standards` 与 `DeclarativeLedger` 只做领域适配。所有产品血缘在进入 `GraphSchemaSpec` 前完成唯一一次降级，运行期查询只认统一边视图。
+**Architecture：** 通用图机制统一承载于 `GraphFoundation.Kernel`，包括图索引、遍历、拓扑排序、关系闭包、字段匹配、字段对语法及通用声明文本规则。`GraphFoundation` 同时保留可变图、存储、事务、事件和快照；DataCenter `Protocol/Core/Standards` 与 `DeclarativeLedger` 只做领域适配。所有产品血缘在进入 `GraphSchemaSpec` 前完成唯一一次降级，运行期查询只认统一边视图。
 
 **Tech Stack：** .NET 10、C#、MSBuild 烘焙二进制引用、MSTest、既有 `invoke-verify` 验证流程。
 
@@ -96,51 +96,41 @@
 
 ### 3.1 唯一内核的位置
 
-新建：
+当前位置（2026-12-04 起）：
 
 ```text
-Frame\CsharpPrj\BasicMethod\GraphKernel\
-├── GraphKernel.csproj
-├── GraphIndex.cs
+Frame\CsharpPrj\BasicMethod\Map\GraphFoundation\Kernel\
+├── GraphArc.cs
 ├── GraphTraversal.cs
 ├── GraphTopologyKernel.cs
 ├── RelationGraphCore.cs
-├── FieldPathMatcher.cs
-├── FieldPairExpression.cs
-├── NodeIdRules.cs
-├── FieldContractRules.cs
-└── IdempotencyKeyRules.cs
+└── DeclarationTextRules.cs
 ```
 
-程序集与根命名空间：
+程序集与命名空间：
 
 ```text
-BasicMethod.GraphKernel
+GraphFoundation
+GraphFoundation.Kernel
 ```
 
-硬约束：
+Kernel 目录仍遵守以下硬约束：
 
-- `net10.0-windows`，与同层工程一致；
-- 零 `ProjectReference`、零第三方包、零 IO；
 - 不知道 DataCenter、Agent、Usharp、Iteration、LoopDecision；
+- 不使用 IO，不引入新的第三方包或 ProjectReference；
 - 不含 `data.derives`、`structure.owns`、C16/C17 等领域常量；
 - 不复制 `CoreGraph` 的存储、锁、事务和事件。
 
-选择这里而不是直接扩建 `GraphFoundation` 的原因：
+**结构修订：** B1 最初建立独立 `BasicMethod.GraphKernel` 工程；同日按用户要求并入既有 `GraphFoundation` 工程。原独立模块路径、程序集和烘焙项已删除，源码与算法不变。`GraphFoundation` 原有的 `System.Reactive` 依赖和可变图/存储模型不向 Kernel 源码扩散；消费方只使用上述 Kernel 类型。
 
-- `GraphFoundation` 引用 `System.Reactive`，并携带可变图/存储/事务模型；
-- `DataCenter.Protocol` 是纯契约层，不应为了字段匹配引用整套重图模型；
-- `DataCenter.Standards` 只引用 Protocol 和零依赖机制，新内核必须满足同等轻量约束；
-- Usharp 可经现有烘焙二进制清单消费，不需要 ProjectReference CsharpPrj 源码。
-
-`Frame\CsharpPrj\modules.json` 增加 `GraphKernel` 模块路径，并运行既有 `Generate-ModulePaths.ps1` 更新生成的路径 props。生成文件不手工编辑。
+`Frame\CsharpPrj\modules.json` 只保留 `GraphFoundation` 模块路径；变更后运行既有 `Generate-ModulePaths.ps1` 更新生成的路径 props。生成文件不手工编辑。
 
 ### 3.2 依赖方向
 
 ```text
-BasicMethod.GraphKernel  ← 零依赖图机制
+GraphFoundation.Kernel  ← 通用图机制（位于 GraphFoundation 程序集）
         ↑
-        ├── GraphFoundation（拓扑/导航薄适配；保留原公共 API）
+        ├── GraphFoundation.Topology / Navigation（薄适配；保留原公共 API）
         ├── BasicMethod.Declarative.Ledger（LedgerRelationGraph 薄适配）
         ├── DataCenter.Protocol（字段/Id/字段对通用原语）
         ├── DataCenter.Core（边视图、遍历、拓扑、降级、Diff）
@@ -151,14 +141,14 @@ BasicMethod.GraphKernel  ← 零依赖图机制
 
 `DataCenter.Core` 不被 `DataCenter.Standards` 反向引用。共享规则只能放在 Kernel 或 Protocol；需要状态/ provenance 的实现留在 Core。
 
-`CsharpBakeRefs.props` 增加 `BasicMethod.GraphKernel` 烘焙项。DataCenter 各工程按实际使用显式添加 `<Reference Include="BasicMethod.GraphKernel" ... Private="false" />`；不要依赖二进制引用的传递性。
+`CsharpBakeRefs.props` 保留既有 `GraphFoundation` 烘焙项，不再单列 `BasicMethod.GraphKernel`。DataCenter 各工程按实际使用显式添加 `<Reference Include="GraphFoundation" ... Private="false" />`；不要依赖二进制引用的传递性。
 
 ### 3.3 内核 API 基线
 
 以下签名是实施基线；可增加重载，但不得再在消费工程复制同义算法。
 
 ```csharp
-namespace BasicMethod.GraphKernel;
+namespace GraphFoundation.Kernel;
 
 public sealed record GraphArc<TNode>(
     TNode From,
@@ -460,7 +450,7 @@ string? Derives = null
 - `Dangling()` 仍按 `LedgerEdge.Detail` 判定，这是台账策略，不移入 Kernel；
 - 更新 `DeclarativeLedger.csproj` 增加 Kernel 的烘焙/项目引用后，仍需修改框架自守卫中“零 ProjectReference”的表述和断言。
 
-**依赖裁决：** 若继续要求 `DeclarativeLedger` 零 ProjectReference，则改用与 DataCenter 相同的 `<Reference Include="BasicMethod.GraphKernel">` 烘焙引用，并把守卫改为“零 ProjectReference + 仅允许白名单零依赖烘焙件”。不得通过复制 `RelationGraphCore` 来维持名义上的零依赖。
+**依赖裁决：** `DeclarativeLedger` 保持零程序集 ProjectReference，使用 `<Reference Include="GraphFoundation">` 烘焙引用，并以 `ReferenceOutputAssembly="false"` 的 GraphFoundation 顺序边保证构建顺序；守卫只允许这一例外。不得通过复制 `RelationGraphCore` 来维持名义上的零依赖。
 
 ### 7.3 Standards
 
@@ -512,7 +502,10 @@ Usharp 使用 `CsharpBakeRefsGlob=true`，新增 Kernel 烘焙产物后应确认
 
 ### B1 · 建立 GraphKernel
 
-**新增：** 第 3.1 节全部工程文件。  
+> 结构更新：独立 `GraphKernel.csproj` 已在 B2/B3 完成后并入 `GraphFoundation/Kernel`；本节保留首批实施名称，当前文件位置和依赖以第 3.1、3.2 节为准。
+
+**新增：** 第 3.1 节所列 Kernel 源文件（最初为独立工程，现并入 GraphFoundation）。
+
 **修改：** `Frame/CsharpPrj/modules.json`、共享烘焙清单、必要的模块路径生成结果。
 
 **测试：** 在 `Environment/CentralTest/Frame/CSharpTest/Operation.Tests/DataCenter.Tests/` 新增 `GraphKernelRulesTests.cs` 与纯算法测试文件，覆盖 B0 中所有不依赖 DataCenter 类型的案例，并额外验证空图、未知根、环、平行边、确定性顺序。若 Kernel 被 DataCenter 以外的多个平台消费，B7 再将这些纯算法测试迁到独立 `GraphKernel.Tests`；B1 不新建测试工程和解决方案接线。
@@ -611,7 +604,7 @@ Usharp 使用 `CsharpBakeRefsGlob=true`，新增 Kernel 烘焙产物后应确认
 - Standards/Iteration/Usharp 再声明幂等词表或 `derives` 分隔符；
 - Agent 在 `GraphWiring.Build` 后再次调用 `DeclarativeTopologyLineage.Project`；
 - 新代码直接遍历 `DependsOn` 计算影响面；
-- `GraphKernel` 出现领域命名空间或 IO/第三方依赖。
+- `GraphFoundation.Kernel` 出现领域命名空间或新增 IO/第三方依赖。
 
 守卫应针对明确文件和语义模式，避免把合理的适配层调用误判为重复。
 
@@ -705,10 +698,37 @@ AgentRunner.Assembly.cs
 
 B1 完成，进入 B2。
 
-### B2 代码状态（待验证）
+### 2026-12-04 · B2/B3
+
+已落盘：
 
 - `RelationGraphCore` 泛型化以保留各域原始边类型，并保留非泛型字符串便捷形式。
 - `LedgerRelationGraph`、Standards `RelationGraph` 已删除私有邻接索引与 BFS，改为内核薄适配；公共 API 不变。
-- `GraphTopology.TopologicalSort` 的 Kahn 主循环已委托内核，保留原节点枚举顺序与 `CycleNodes` 剩余集语义。
-- `GraphFoundation` 使用 ProjectReference；`DeclarativeLedger` 保持零 ProjectReference，仅使用 Kernel 烘焙引用；Standards 增加 Kernel 烘焙引用和顺序边。
-- 尚未执行 B2 构建/测试：验证授权询问未获得明确选择，停在 B2 代码完成点，未进入 B3。
+- `GraphTopology.TopologicalSort` 的 Kahn 主循环已委托内核，保留原节点枚举顺序与 `CycleNodes` 剩余集语义；`BuildAdjacency` 仅保留 DFS 所需邻接表，删除已无调用的入度分支。
+- `GraphFoundation` 使用 ProjectReference；`DeclarativeLedger` 保持零程序集 ProjectReference，仅使用 Kernel 烘焙引用和 `ReferenceOutputAssembly=false` 顺序边；Standards 增加 Kernel 烘焙引用和顺序边。
+- B3 新增 `DataflowEdgeSet`：声明边与 observed 边按 EdgeId 实时合并，仅保留 `data.derives` / `data.aggregates`。`GraphQuery` 的字段血缘和归属遍历、`RecomputePlanner` 的根选择/BFS/Kahn 已改用 Kernel；自环按环处理，根计入节点预算，环优先于截断。
+- `LineageProjector` 未改用合并边视图：CanonicalForm 仍需分别保留 declared / observed 证据，且投影覆盖所有边族。
+
+验证事实：
+
+1. 冻结计划 `Data/Tests/graph-kernel-b2-b3.verify-plan.json`。首次编译发现 `RelationGraphCore<TEdge>` 为 sealed，无法由非泛型便捷类继承；已改为可继承类。第二次 Invoke-Verify 中 CsharpPrj / DataCenter 权威烘焙及两个测试工程均编译成功，但在测试执行前因 `Agent.Launcher.dll` 测试装载面不一致被阻断。
+2. 经运行器 `-SyncTestFace` 整铺 14 件后，DataCenter.Tests 208 项：203 通过、4 失败、1 跳过；Declarative.Ledger.Tests 99 项：96 通过、2 失败、1 跳过。图相关新增/修改断言中，B3 的自环、预算、并行边、观测覆盖、字段匹配、环状态和多根预算均通过；当时剩余的图相关失败为 B4 D06 易变键、B6 完整 Diff，以及多标签边 Id 新测试。后者经核实并非产品缺陷：当前 `EdgeIdOf` 已包含 Label，失败仅因测试期望把手写边族写成 `derives`，而权威常量为 `data.derives`；测试期望已改用真实 Id 字面量 `alpha.raw|data.derives|beta.view|first/second`。
+3. 另外三项失败为：`ReadModelHostTests.Read_SameVersion_HitsCache_SecondCallDoesNotProject`、`LedgerEnumPlanTests.Apply_SecondEditRelocatesAfterFirst`、`LedgerFrameworkGuardTests.ExportedSurface_IsStable`。前两项的产品实现及对应测试不在本批改动面；缓存失败可定位为 `ReadModelHost.CacheKey` 值类型被装箱后交给基于 `ConditionalWeakTable` 的 `VersionedSnapshotCache`，不同装箱对象无相同引用身份。导出面差集为 19 个既有 Reconcile/Health 公开类型，本批未给 Ledger 增加公开类型。未修改这些范围外实现，也未登记 known-fail。
+4. `DataCenter.Standards.Tests.StandardRelationsTests` 6 项全部通过。GraphFoundation 已随 CsharpPrj 解决方案编译；未找到直接针对 `GraphTopology` 的独立测试工程，因此不宣称其未覆盖的 DFS / 连通分量 / 最短路径已有专项测试。
+5. 删除 Foundation 入度死分支后，`Build-Product` 曾在 Usharp 闭包因 GraphFoundation 作用域陈旧触发 BAKE001；改经 `Bake-CsharpPrj.ps1` 完成权威烘焙、manifest/stamp 与构建身份刷新，CsharpPrj 188 个程序集和 DataCenter 均为 0 错误。
+6. 多标签边 Id 测试修正期望后单独复跑通过。`Agent.Launcher.Tests.InvalidationDiffTests` 2 项全部通过，字段级失效集与声明血缘对拍未回归。
+
+### 2026-12-04 · GraphKernel 并入 GraphFoundation
+
+按用户明确要求，将原 `BasicMethod/GraphKernel` 的 5 个源文件迁入 `BasicMethod/Map/GraphFoundation/Kernel`，命名空间统一为 `GraphFoundation.Kernel`，算法内容不变。删除独立 `GraphKernel.csproj`、`BasicMethod.GraphKernel` 程序集及烘焙项；`modules.json` 重新生成后为 180 个模块。
+
+DataCenter Core/Standards、DeclarativeLedger、DataCenter.Tests 均改为引用 `GraphFoundation.dll`。Ledger 仍保持零程序集 ProjectReference，仅保留 `ReferenceOutputAssembly=false` 的 GraphFoundation 顺序边；框架守卫同步更新。旧权威输出与测试装载面中的 `BasicMethod.GraphKernel.*` 已删除，防止旧副本被误加载。
+
+验证事实：
+
+- CsharpPrj 解决方案编译 0 错误（35 个既有警告），权威 manifest 记录 182 个程序集；反射确认 `GraphFoundation.dll` 同时包含 `GraphFoundation.Kernel` 与原有 `GraphFoundation.Topology` 类型，旧 `BasicMethod.GraphKernel` 命名空间不存在。
+- `GraphKernelRulesTests|DataflowQueryTests|DataflowRecomputeTests` 共 31 项：30 通过，唯一失败为已登记的 B6 `Diff_SameVersionButFieldAndEdgeShapeChanged_ReportsChanges` 未来断言，无新增失败。
+- 首次整包收尾发现 `DataCenter.Standards.dll` 未随解决方案重编且晚于其工程文件；`Build-Product -TargetIds datacenter` 随后完成 DataCenter 全部 10 个工程及 Agent 消费闭包，均为 0 错误。为更新工程注释造成的时间戳，最后再经 `Bake-CsharpPrj.ps1` 刷新 CsharpPrj 指纹，并再次执行 DataCenter 目标；DataCenter、Agent 闭包均为 0 错误。
+- 逐文件与 Git 索引中的移动前版本比较，5 个 Kernel 源文件除 `BasicMethod.GraphKernel` → `GraphFoundation.Kernel` 外内容一致（忽略行尾与末尾换行），算法未改。
+- `StandardRelationsTests` 6/6 通过；Ledger 的 `LedgerRelationGraphTests` 与修改后的 `Csproj_HasNoProjectReference`、`Sources_ReferenceNoConsumerNamespace` 共 8/8 通过（测试装载面同步 49 件后执行）。
+- Agent 失效集首次复跑未进入测试：其他并行 `Invoke-Verify` 更新了权威 provenance，Agent 工程的全量 BAKE001 判定失败。只读分程序集检查中，`GraphFoundation`、`BasicMethod.Declarative.Ledger`、`DataCenter.Core`、`DataCenter.Standards` 均为 Fresh；因此该阻断不归因于本次合并，也未使用跳过新鲜度参数。构建门空闲后重试结果待填写。

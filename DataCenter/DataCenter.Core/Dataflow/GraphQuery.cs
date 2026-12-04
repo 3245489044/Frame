@@ -1,4 +1,4 @@
-using BasicMethod.GraphKernel;
+using GraphFoundation.Kernel;
 using DataCenter.Protocol.Dataflow;
 using DataCenter.Protocol.Generation;
 

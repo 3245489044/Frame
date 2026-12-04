@@ -156,8 +156,17 @@ namespace WorkFlowMethod.Usage
 
                 if (!result.IsSuccess)
                 {
-                    return ExecutionResult.Failure(
-                        $"Workflow '{workflowDef.Name}' failed: {result.ErrorMessage}");
+                    if (result.IsCancelled)
+                        return ExecutionResult.Cancelled();
+
+                    return new ExecutionResult
+                    {
+                        IsSuccess = false,
+                        ErrorMessage = $"Workflow '{workflowDef.Name}' failed: {result.ErrorMessage}",
+                        ErrorCode = result.ErrorCode,
+                        Status = result.Status,
+                        Exception = result.Exception
+                    };
                 }
 
                 return result;
@@ -166,6 +175,18 @@ namespace WorkFlowMethod.Usage
             {
                 // 取消/超时是框架终态，不得被包装成函数失败（E3）。
                 throw;
+            }
+            catch (FunctionExecutionException ex)
+            {
+                if (ex.IsCancelled) return ExecutionResult.Cancelled();
+                return new ExecutionResult
+                {
+                    IsSuccess = false,
+                    ErrorMessage = ex.Message,
+                    ErrorCode = ex.ErrorCode,
+                    Status = ex.Status,
+                    Exception = ex
+                };
             }
             catch (Exception ex)
             {
@@ -329,6 +350,8 @@ namespace WorkFlowMethod.Usage
                 IsSuccess = result.IsSuccess,
                 Value = result.Value,
                 ErrorMessage = result.ErrorMessage,
+                ErrorCode = result.ErrorCode,
+                IsCancelled = result.IsCancelled,
                 ExecutionTime = result.ExecutionTime
             };
         }

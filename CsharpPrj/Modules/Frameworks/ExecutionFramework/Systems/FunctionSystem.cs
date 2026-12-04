@@ -70,7 +70,12 @@ public sealed class FunctionSystem : IIntentSystem
                 return IntentResult.Failure("函数执行器返回空结果");
 
             if (!result.IsSuccess)
-                return IntentResult.Failure(result.ErrorMessage ?? $"函数 '{funcRef}' 执行失败");
+            {
+                var errorMessage = result.ErrorMessage ?? $"函数 '{funcRef}' 执行失败";
+                if (result.IsCancelled)
+                    return IntentResult.Cancelled(errorMessage, result.ErrorCode ?? TConfig.ExecutionErrorCodes.Cancelled);
+                return IntentResult.Failure(errorMessage, result.ErrorCode);
+            }
 
             var outputKey = entity.OutputKey;
 
@@ -86,13 +91,20 @@ public sealed class FunctionSystem : IIntentSystem
 
             return IntentResult.Success(result.Value, outputs);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return IntentResult.Failure("执行已取消");
+            // 外部取消必须穿透调度器并由工作流出口映射为 Cancelled，不能降级成普通函数失败。
+            throw;
+        }
+        catch (TConfig.FunctionExecutionException ex)
+        {
+            if (ex.IsCancelled)
+                return IntentResult.Cancelled(ex.Message, ex.ErrorCode ?? TConfig.ExecutionErrorCodes.Cancelled);
+            return IntentResult.Failure(ex.Message, ex.ErrorCode);
         }
         catch (Exception ex)
         {
-            return IntentResult.Failure($"函数 '{funcRef}' 执行异常: {ExceptionText.Describe(ex)}");
+            return IntentResult.Failure($"函数 '{funcRef}' 执行异常: {ExceptionText.Describe(ex)}", TConfig.ExecutionErrorCodes.Exception);
         }
     }
 }

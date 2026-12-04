@@ -98,6 +98,26 @@ public readonly record struct WorkKey
     /// <summary>阶段受控词。</summary>
     public string Stage { get; }
 
+    /// <summary>是否为完整构造的工作键（default 结构与缺字段键为 false）。</summary>
+    public bool IsValid
+        => !string.IsNullOrWhiteSpace(Scope.Namespace)
+           && !string.IsNullOrWhiteSpace(Scope.Id)
+           && !string.IsNullOrWhiteSpace(Purpose.Text)
+           && !string.IsNullOrWhiteSpace(Stage);
+
+    /// <summary>是否为旧字符串迁移键；受类型键约束的车道必须拒绝它。</summary>
+    public bool IsLegacy
+        => string.Equals(Scope.Namespace, LegacyNamespace, StringComparison.Ordinal)
+           && string.Equals(Purpose.Text, LegacyPurpose, StringComparison.Ordinal)
+           && string.Equals(Stage, LegacyStage, StringComparison.Ordinal);
+
+    /// <summary>是否为可用于领域分域的类型化键：完整且非 Legacy。</summary>
+    public bool IsTyped => IsValid && !IsLegacy;
+
+    internal const string LegacyNamespace = "legacy";
+    internal const string LegacyPurpose = "legacy";
+    internal const string LegacyStage = "legacy";
+
     /// <summary>
     /// 旧字符串键的显式迁移通道（一版后删除）：语义 = 单一命名空间内的裸键。
     /// <para>只允许存量调用点使用；新代码必须给出 Scope/Purpose/Stage。</para>
@@ -110,7 +130,7 @@ public readonly record struct WorkKey
             throw new ArgumentException("旧合并键不能为空", nameof(coalesceKey));
         }
 
-        return new WorkKey(new WorkScope("legacy", coalesceKey), new WorkPurpose("legacy"), "legacy");
+        return new WorkKey(new WorkScope(LegacyNamespace, coalesceKey), new WorkPurpose(LegacyPurpose), LegacyStage);
     }
 
     /// <inheritdoc />

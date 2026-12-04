@@ -117,7 +117,13 @@ public sealed class RgeGraphScheduler
             {
                 entity.Executed = false;
                 entity.ExecutionError = entityResult.ErrorMessage ?? "执行失败";
-                result.AddFailure(entity.Name, entity.FuncRef ?? string.Empty, entity.ExecutionError);
+                result.AddFailure(
+                    entity.Name,
+                    entity.FuncRef ?? string.Empty,
+                    entity.ExecutionError,
+                    isDependencyError: false,
+                    errorCode: entityResult.ErrorCode,
+                    isCancelled: entityResult.IsCancelled);
                 // 失败不中断：记录失败但不加入 failedEntities，避免后继步骤因 failedPredecessor 被跳过。
                 if (!ContinueOnFailure)
                     failedEntities.Add(entity.Uid);

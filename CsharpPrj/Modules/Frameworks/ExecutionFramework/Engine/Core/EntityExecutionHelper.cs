@@ -43,7 +43,10 @@ public sealed class EntityExecutionHelper
         var result = await system.ExecuteAsync(child, parameters, graph, cancellationToken);
 
         if (!result.IsSuccess)
-            return IntentResult.Failure(result.ErrorMessage ?? "子实体执行失败");
+            return IntentResult.Failure(
+                result.ErrorMessage ?? "子实体执行失败",
+                result.ErrorCode,
+                result.IsCancelled);
 
         child.Value = result.Value;
         if (result.Outputs != null)

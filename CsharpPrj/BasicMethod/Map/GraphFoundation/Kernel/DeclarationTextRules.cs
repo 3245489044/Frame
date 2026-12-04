@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace BasicMethod.GraphKernel;
+namespace GraphFoundation.Kernel;
 
 /// <summary>产品/层等点分标识符的通用形态；不包含 Usharp DeriveId 的单词标识规则。</summary>
 public static partial class NodeIdRules

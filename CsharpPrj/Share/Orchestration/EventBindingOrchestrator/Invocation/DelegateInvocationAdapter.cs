@@ -25,19 +25,42 @@ public sealed class DelegateInvocationAdapter : IInvocationAdapter
                 "IEventExecutionService 未注册到 AppServiceProvider");
 
         var parameters = new Dictionary<string, object?>(request.Parameters);
-        var result = await svc.ExecuteFunctionAsync(request.FunctionName, parameters, ctx.CancellationToken)
-            .ConfigureAwait(false);
+        TConfig.ExecutionResult? result;
+        try
+        {
+            result = await svc.ExecuteFunctionAsync(request.FunctionName, parameters, ctx.CancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (FunctionExecutionException ex)
+        {
+            throw new InvocationFaultException(
+                ex.IsCancelled ? InvocationOutcome.Cancelled : InvocationOutcome.FunctionFault,
+                ex.Message,
+                ex)
+            {
+                ErrorCode = ex.ErrorCode
+            };
+        }
+        catch (FunctionNotFoundException ex)
+        {
+            throw new InvocationFaultException(InvocationOutcome.FunctionFault, ex.Message, ex)
+            {
+                ErrorCode = ExecutionErrorCodes.FunctionNotFound
+            };
+        }
 
-        // 执行服务返回失败：抛结构化失败（携带 FunctionFault），由内核直接采信；
-        // 不再用无分类的 InvalidOperationException 让归因在中途丢失（E2）。
+        // 执行服务返回失败：抛结构化失败，由内核直接采信；取消与普通函数失败不得混同。
         if (result != null && !result.IsSuccess)
         {
+            var executionException = result.Exception as FunctionExecutionException;
+            var cancelled = result.IsCancelled || executionException?.IsCancelled == true;
             var errorCode = result.ErrorCode
+                ?? executionException?.ErrorCode
                 ?? (result.Exception is FunctionNotFoundException
                     ? ExecutionErrorCodes.FunctionNotFound
                     : null);
             throw new InvocationFaultException(
-                InvocationOutcome.FunctionFault,
+                cancelled ? InvocationOutcome.Cancelled : InvocationOutcome.FunctionFault,
                 string.IsNullOrWhiteSpace(result.ErrorMessage)
                     ? $"函数 '{request.FunctionName}' 执行失败"
                     : result.ErrorMessage,

@@ -1,4 +1,4 @@
-namespace BasicMethod.GraphKernel;
+namespace GraphFoundation.Kernel;
 
 /// <summary>只读关系图索引与传递闭包。边保留输入顺序；节点比较默认 Ordinal。</summary>
 public class RelationGraphCore<TEdge>

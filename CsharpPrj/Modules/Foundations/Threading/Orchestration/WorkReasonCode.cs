@@ -24,7 +24,7 @@ public enum WorkReasonCode
     LaneStopped,
     RuntimeDisposed,
 
-    /// <summary>车道要求类型化工作身份，票据只给了旧字符串键（或没有键）：拒绝执行（L2 准入）。</summary>
+    /// <summary>车道要求有效的领域类型键，票据无键、只有 Legacy 键或键结构残缺：拒绝执行（L2 准入）。</summary>
     KeyClassMissing,
 
     /// <summary>提交者解析不到可用车道（运行时未装配/已释放/车道为 inline）：调用方须走就地回退。</summary>

@@ -162,9 +162,12 @@ public class ExecutionContext : IExecutionContext
 
         public bool IsAccepted { get; internal set; }
 
-        public bool IsCancelled => ErrorMessage == "CANCELLED";
+        public bool IsCancelled => ErrorMessage == "CANCELLED"
+            || Status == ExecutionStatus.Cancelled
+            || ErrorCode == ExecutionErrorCodes.Cancelled;
 
-        public bool IsTimedOut => ErrorMessage == "TIMEOUT";
+        public bool IsTimedOut => ErrorMessage == "TIMEOUT"
+            || Status is ExecutionStatus.Timeout or ExecutionStatus.TimedOut;
 
         public ExecutionStatus Status { get; set; }
 
@@ -193,7 +196,13 @@ public class ExecutionContext : IExecutionContext
             => new() { IsSuccess = true, Value = value, ExecutionTime = executionTime ?? TimeSpan.Zero };
 
         public static ExecutionResult Cancelled()
-            => new() { IsSuccess = false, ErrorMessage = "CANCELLED" };
+            => new()
+            {
+                IsSuccess = false,
+                ErrorMessage = "CANCELLED",
+                Status = ExecutionStatus.Cancelled,
+                ErrorCode = ExecutionErrorCodes.Cancelled
+            };
 
         public static ExecutionResult Timeout()
             => new() { IsSuccess = false, ErrorMessage = "TIMEOUT" };

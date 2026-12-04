@@ -48,10 +48,24 @@ public sealed class RgeExecutionOrchestrator : IExecutionOrchestrator
 
             if (!graphResult.IsSuccess)
             {
-                return TConfig.ExecutionResult.Failure(BuildErrorMessage(graphResult));
+                if (graphResult.IsCancelled)
+                    return TConfig.ExecutionResult.Cancelled();
+
+                return new TConfig.ExecutionResult
+                {
+                    IsSuccess = false,
+                    ErrorMessage = BuildErrorMessage(graphResult),
+                    ErrorCode = graphResult.ErrorCode,
+                    Status = TConfig.ExecutionStatus.Failed
+                };
             }
 
             return AdaptSuccessResult(plan, graphResult);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 调度前或执行中取消统一为受控 Cancelled 结果；普通超时/异常不得进入此分支。
+            return TConfig.ExecutionResult.Cancelled();
         }
         finally
         {

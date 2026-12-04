@@ -75,8 +75,6 @@
     <ProjectReference Include="$(Proj_Share_ConfigurationModels)" />
     <ProjectReference Include="$(Proj_LayoutAnalysis)" />
     <ProjectReference Include="$(Proj_GraphFoundation)" />
-    <!-- 零依赖通用图内核：遍历/拓扑/关系闭包/声明文本规则的唯一实现 -->
-    <ProjectReference Include="$(Proj_GraphKernel)" />
     <ProjectReference Include="$(Proj_ContextFrame)" />
     <!-- ★ 整合 BasicMethod 子项目（方案B：先整合再精简） -->
     <ProjectReference Include="$(Proj_BasicMethod_Framework_Abstractions)" />

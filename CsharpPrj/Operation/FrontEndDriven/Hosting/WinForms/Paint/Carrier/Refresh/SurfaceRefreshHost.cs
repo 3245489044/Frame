@@ -1707,25 +1707,10 @@ internal sealed class SurfaceRefreshHost
     private readonly WindowRefreshCarrier<Form> _carrier = new(WinFormsWindowCarrier.Instance);
 
     /// <summary>
-    /// 刷新车道解析（惰性）：组合根可能晚于本宿主构造，故不缓存 null（未装配 ⇒ 每拍查一次，直到装配完成）。
+    /// Surface 工作提交面（惰性解析）：组合根可能晚于本宿主构造，故不缓存 null。
+    /// 消费者不持有任何车道或票据构造能力。
     /// </summary>
-    private IWorkLane? _refreshLane;
-    private IWorkLane? _composeLane;
-
-    /// <summary>
-    /// 解析可用运行时：摘注册不等于回收实例，因此 Resolve 到的实例必须自查 <see cref="IThreadingRuntime.IsDisposed"/>，
-    /// 否则会拿到已释放运行时、车道一律回 <c>Rejected(RuntimeDisposed)</c>。
-    /// </summary>
-    private static IThreadingRuntime? ResolveRuntime()
-    {
-        var runtime = ThreadingBridge.Orchestration ?? AppServiceProvider.Resolve<IThreadingRuntime>();
-        return runtime is { IsDisposed: false } ? runtime : null;
-    }
-
-    private IWorkLane? RefreshLane => _refreshLane ??= ResolveRuntime()?.Lane(ThreadLane.Refresh);
-
-    /// <summary>Compose 车道（仅用于窗口关闭时的合并键清理；合成提交在渲染器内）。</summary>
-    private IWorkLane? ComposeLane => _composeLane ??= ResolveRuntime()?.Lane(ThreadLane.Compose);
+    private static ISurfaceComposeSubmitter? Submitter => AppServiceProvider.Resolve<ISurfaceComposeSubmitter>();
 
     /// <summary>车道执行预算（悬挂护栏，不是合成预算）：Refresh 一拍正常 &lt;10s，超此值判 TimedOut 并记录。</summary>
     private const int KickExecutionBudgetMs = 30_000;
@@ -1756,9 +1741,10 @@ internal sealed class SurfaceRefreshHost
         // Request 同时累加请求数并尝试取得在飞权；拿不到 ⇒ 已有拍在飞，尾随合并交给它的 Release。
         if (!_carrier.RequestKick()) return;
 
-        if (RefreshLane is { IsInline: false } lane)
+        var submitter = Submitter;
+        if (submitter is not null && submitter.IsAvailable(ThreadLane.Refresh))
         {
-            _ = SubmitKickAsync(lane, service);
+            _ = SubmitKickAsync(submitter, service);
             return;
         }
 
@@ -1782,24 +1768,16 @@ internal sealed class SurfaceRefreshHost
     /// 把一拍提交给 Refresh 车道。票据结构事实：Purpose/车道/亲和/成本/合并键/执行预算全部显式
     /// （准入按此判定，不在调用点散写策略）。单飞仍由 <see cref="SingleFlightPump"/> 持有，车道合并键只用于记账/清理。
     /// </summary>
-    private async Task SubmitKickAsync(IWorkLane lane, RefreshService service)
+    private async Task SubmitKickAsync(ISurfaceComposeSubmitter submitter, RefreshService service)
     {
-        var ticket = new WorkTicket(
-            Id: "surface.refresh:" + _windowId,
-            Purpose: "surface.refresh.kick",
-            Lane: ThreadLane.Refresh,
-            Affinity: WorkAffinity.Background,
-            Cost: WorkCost.High,
-            CoalesceKey: _slotKey,
-            Generation: _carrier.NextGeneration(),
-            ExecutionDeadline: TimeSpan.FromMilliseconds(KickExecutionBudgetMs),
-            AllowDrop: true,
-            CorrelationId: _windowId);
-
         WorkResult result;
         try
         {
-            result = await lane.RunAsync(ticket, _ => new ValueTask(KickAsync(service))).ConfigureAwait(false);
+            result = await submitter.SubmitRefreshAsync(
+                _windowId,
+                _windowId,
+                TimeSpan.FromMilliseconds(KickExecutionBudgetMs),
+                _ => new ValueTask(KickAsync(service))).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -1969,11 +1947,8 @@ internal sealed class SurfaceRefreshHost
         _delivery.Reset();
         if (PendingEnsureCount == 0) SurfaceHostRegistry.UnhookIdleIfIdle();
 
-        // 窗口结束：代际记账随窗口清除（ForgetKey 只清记账、不取消在飞项；关闭后不得再用同 key 入队新代际）。
-        RefreshLane?.ForgetKey(_slotKey);
-        // 合成代次账由提交面持有：按窗口清理两个阶段的键（车道同作用域键一并清理）。
-        AppServiceProvider.Resolve<ISurfaceComposeSubmitter>()?.ForgetWindow(_windowId);
-        ComposeLane?.ForgetKey(_windowId);
+        // 窗口结束：提交面统一清理 Frame/Present/Refresh/Eval 的代次账（只清记账，不取消在飞项）。
+        Submitter?.ForgetWindow(_windowId);
         // 相位中止登记按窗口键分槽，生命周期 = 窗口生命周期：窗口结束即丢弃该键，不留跨窗残留。
         SurfaceFramePhaseAccount.Forget(_slotKey);
         // 阶段样本账同样按窗口生命周期回收（Drain 只在发射点发生，窗口中途销毁时须显式丢弃）。

@@ -1,7 +1,7 @@
 
 #nullable enable
 
-using BasicMethod.GraphKernel;
+using GraphFoundation.Kernel;
 using GraphFoundation.Abstractions;
 
 namespace GraphFoundation.Topology

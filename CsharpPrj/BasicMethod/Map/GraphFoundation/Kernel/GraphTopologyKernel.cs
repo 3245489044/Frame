@@ -1,4 +1,4 @@
-namespace BasicMethod.GraphKernel;
+namespace GraphFoundation.Kernel;
 
 /// <summary>无领域语义的 Kahn 拓扑排序。每条弧都独立计入入度，平行边不会被错误合并。</summary>
 public static class GraphTopologyKernel

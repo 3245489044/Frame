@@ -72,7 +72,10 @@ public sealed class LoopSystem : IIntentSystem
 
             var result = await _helper.ExecuteEntityAsync(child, subGraph, cancellationToken);
             if (!result.IsSuccess)
-                return IntentResult.Failure(result.ErrorMessage ?? "子实体执行失败");
+                return IntentResult.Failure(
+                    result.ErrorMessage ?? "子实体执行失败",
+                    result.ErrorCode,
+                    result.IsCancelled);
 
             lastValue = result.Value;
         }

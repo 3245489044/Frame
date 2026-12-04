@@ -52,7 +52,10 @@ public sealed class ParallelSystem : IIntentSystem
 
             var failed = results.FirstOrDefault(r => !r.IsSuccess);
             if (failed != null)
-                return IntentResult.Failure(failed.ErrorMessage ?? "并行子任务执行失败");
+                return IntentResult.Failure(
+                    failed.ErrorMessage ?? "并行子任务执行失败",
+                    failed.ErrorCode,
+                    failed.IsCancelled);
 
             for (int i = 0; i < results.Length; i++)
             {

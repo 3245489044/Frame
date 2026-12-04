@@ -53,7 +53,10 @@ public sealed class ConditionSystem : IIntentSystem
 
             var result = await _helper.ExecuteEntityAsync(child, entity.SubGraph!, cancellationToken);
             if (!result.IsSuccess)
-                return IntentResult.Failure(result.ErrorMessage ?? "分支子实体执行失败");
+                return IntentResult.Failure(
+                    result.ErrorMessage ?? "分支子实体执行失败",
+                    result.ErrorCode,
+                    result.IsCancelled);
 
             results.Add(result);
         }

@@ -30,6 +30,10 @@ public class FunctionExecutionResult
 
     public string? ErrorMessage { get; init; }
 
+    public string? ErrorCode { get; init; }
+
+    public bool IsCancelled { get; init; }
+
     public TimeSpan ExecutionTime { get; init; }
 
     public static FunctionExecutionResult Success(object? value = null, TimeSpan? executionTime = null)

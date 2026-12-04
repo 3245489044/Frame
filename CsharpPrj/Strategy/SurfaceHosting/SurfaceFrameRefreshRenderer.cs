@@ -667,7 +667,7 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
             var composeSubmitter = ComposeLaneDisabled ? null : _composeSubmitter;
             var composeThreadId = 0;
             SurfaceFrameSnapshot snapshot;
-            if (composeSubmitter is { IsAvailable: true } submitter)
+            if (composeSubmitter is { } submitter && submitter.IsAvailable(ThreadLane.Compose))
             {
                 var composedOnLane = await ComposeOnLaneAsync(submitter, input, gather, composeDeadline, ct).ConfigureAwait(false);
                 if (composedOnLane.Snapshot is null)

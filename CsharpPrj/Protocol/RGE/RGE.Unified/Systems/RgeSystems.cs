@@ -13,11 +13,31 @@ public sealed class IntentResult
 
     public string? ErrorMessage { get; init; }
 
+    /// <summary>受控错误码（如 cancelled/function_not_found）；旧路径未分类时为 null。</summary>
+    public string? ErrorCode { get; init; }
+
+    public bool IsCancelled { get; init; }
+
     public static IntentResult Success(object? value, IReadOnlyDictionary<string, object?>? outputs = null) =>
         new() { IsSuccess = true, Value = value, Outputs = outputs };
 
-    public static IntentResult Failure(string error) =>
-        new() { IsSuccess = false, ErrorMessage = error };
+    public static IntentResult Failure(string error, string? errorCode = null, bool isCancelled = false) =>
+        new()
+        {
+            IsSuccess = false,
+            ErrorMessage = error,
+            ErrorCode = errorCode,
+            IsCancelled = isCancelled
+        };
+
+    public static IntentResult Cancelled(string error = "CANCELLED", string? errorCode = "cancelled") =>
+        new()
+        {
+            IsSuccess = false,
+            ErrorMessage = error,
+            ErrorCode = errorCode,
+            IsCancelled = true
+        };
 }
 
 public interface IIntentSystem

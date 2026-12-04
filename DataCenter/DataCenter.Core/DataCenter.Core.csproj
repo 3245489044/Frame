@@ -37,7 +37,7 @@
          实现 IStateCenter 必须解析这些类型；G5 契约收口（Share 降纯契约）后可消除。 -->
     <Reference Include="BasicMethod.Block" HintPath="$(CsharpBuildOutputDir)BasicMethod.Block.dll" Private="false" />
     <!-- 通用图内核：字段匹配 / 多源遍历 / Kahn / 关系闭包的唯一实现。 -->
-    <Reference Include="BasicMethod.GraphKernel" HintPath="$(CsharpBuildOutputDir)BasicMethod.GraphKernel.dll" Private="false" />
+    <Reference Include="GraphFoundation" HintPath="$(CsharpBuildOutputDir)GraphFoundation.dll" Private="false" />
   </ItemGroup>
 
   <!-- ★ 仅顺序边（ReferenceOutputAssembly=false）：二进制引用无 MSBuild 顺序边，而本工程处于 MainProj.sln 烘焙闭包内
@@ -49,7 +49,7 @@
     <ProjectReference Include="$(Proj_StateManagement)" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="$(Proj_TConfig)" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="$(Proj_Block)" ReferenceOutputAssembly="false" Private="false" />
-    <ProjectReference Include="$(Proj_GraphKernel)" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(Proj_GraphFoundation)" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
   <ItemGroup>

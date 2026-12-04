@@ -359,8 +359,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         {
             if (!binding.HasMismatch) return;
 
-            var unbound = binding.Unbound.Count == 0 ? LogAbsent.Token : string.Join(",", binding.Unbound);
-            var unused = binding.Unused.Count == 0 ? LogAbsent.Token : string.Join(",", binding.Unused);
+            var unbound = FormatBindingFieldNames(binding.Unbound);
+            var unused = FormatBindingFieldNames(binding.Unused);
 
             PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record(
                 "placeholder.log.template_binding_mismatch",
@@ -397,9 +397,37 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                 msgId: null, collapseKey: $"{LogContractViolations.Marker}|binding|{keyPrefix}|{msgId}");
         }
 
+        private const int MaxReportedBindingFields = 8;
+        private const int MaxBindingFieldNameChars = 80;
+        private const int MaxViolationIdentityChars = 120;
+
+        /// <summary>首现 WARN 的字段名单硬预算；完整名单仍写入违例账本与 Snapshot/AssertClean。</summary>
+        private static string FormatBindingFieldNames(IReadOnlyList<string> names)
+        {
+            if (names.Count == 0) return LogAbsent.Token;
+
+            var visible = names
+                .Take(MaxReportedBindingFields)
+                .Select(name => name.Length <= MaxBindingFieldNameChars
+                    ? name
+                    : name[..MaxBindingFieldNameChars] + "…")
+                .ToArray();
+            var text = string.Join(",", visible);
+            if (names.Count > MaxReportedBindingFields)
+                text += $",+{names.Count - MaxReportedBindingFields}-of-{names.Count}-more,snapshot=full";
+            return text;
+        }
+
         /// <summary>契约违规行的统一前缀（单一构造点：模板缺失与绑定错配共用，禁各拼一套）。</summary>
         private static string ViolationHead(string code, string msgId, string keyPrefix)
-            => $"[{LogContractViolations.Marker}] code={code} msgId='{msgId}', keyPrefix='{keyPrefix}', ";
+        {
+            static string Bound(string value)
+                => value.Length <= MaxViolationIdentityChars
+                    ? value
+                    : value[..MaxViolationIdentityChars] + "…(snapshot=full)";
+
+            return $"[{LogContractViolations.Marker}] code={code} msgId='{Bound(msgId)}', keyPrefix='{Bound(keyPrefix)}', ";
+        }
 
         /// <summary>契约违规行的统一尾串（累计口径单源；本键计数可选）。</summary>
         private static string ViolationTail(long perKeyOccurrences)

@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-12-04 15:10:09
+  生成时间: 2026-12-04 17:33:20
 -->
 <Project>
 
@@ -39,7 +39,6 @@
     <Mod_DeclarativeLedger>$(CsharpPrjDir)Plate\DeclarativeLedger\</Mod_DeclarativeLedger>
     <Mod_Functor>$(CsharpPrjDir)BasicMethod\Map\Functor\</Mod_Functor>
     <Mod_GraphFoundation>$(CsharpPrjDir)BasicMethod\Map\GraphFoundation\</Mod_GraphFoundation>
-    <Mod_GraphKernel>$(CsharpPrjDir)BasicMethod\GraphKernel\</Mod_GraphKernel>
     <Mod_Queue>$(CsharpPrjDir)BasicMethod\Map\Queue\</Mod_Queue>
     <Mod_SortMent>$(CsharpPrjDir)BasicMethod\Map\SortMent\</Mod_SortMent>
     <Mod_StateMachine>$(CsharpPrjDir)BasicMethod\Map\StateMachine\</Mod_StateMachine>
@@ -223,7 +222,6 @@
     <Proj_DeclarativeLedger>$(CsharpPrjDir)Plate\DeclarativeLedger\DeclarativeLedger.csproj</Proj_DeclarativeLedger>
     <Proj_Functor>$(CsharpPrjDir)BasicMethod\Map\Functor\Functor.csproj</Proj_Functor>
     <Proj_GraphFoundation>$(CsharpPrjDir)BasicMethod\Map\GraphFoundation\GraphFoundation.csproj</Proj_GraphFoundation>
-    <Proj_GraphKernel>$(CsharpPrjDir)BasicMethod\GraphKernel\GraphKernel.csproj</Proj_GraphKernel>
     <Proj_Queue>$(CsharpPrjDir)BasicMethod\Map\Queue\Queue.csproj</Proj_Queue>
     <Proj_SortMent>$(CsharpPrjDir)BasicMethod\Map\SortMent\SortMent.csproj</Proj_SortMent>
     <Proj_StateMachine>$(CsharpPrjDir)BasicMethod\Map\StateMachine\StateMachine.csproj</Proj_StateMachine>

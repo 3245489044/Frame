@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using BasicMethod.GraphKernel;
+using GraphFoundation.Kernel;
 using DataCenter.Protocol.Dataflow;
 
 namespace DataCenter.Core.Dataflow;

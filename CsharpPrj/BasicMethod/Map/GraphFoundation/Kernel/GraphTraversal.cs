@@ -1,4 +1,4 @@
-namespace BasicMethod.GraphKernel;
+namespace GraphFoundation.Kernel;
 
 /// <summary>多源有向图遍历。根计入预算；IncludeRoot 只控制结果列表是否包含根。</summary>
 public static class GraphTraversal

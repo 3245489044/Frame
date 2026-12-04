@@ -12,14 +12,28 @@ public sealed class GraphExecutionResult
 
     public bool IsSuccess => !HasErrors;
 
-    public void AddFailure(string stepName, string funcName, string error, bool isDependencyError = false)
+    /// <summary>首个真实失败的受控错误码（依赖跳过错误不参与裁决）；旧路径未分类时为 null。</summary>
+    public string? ErrorCode => FailedSteps.FirstOrDefault(f => !f.IsDependencyError && f.ErrorCode is not null)?.ErrorCode;
+
+    /// <summary>任一真实实体以取消终态结束；不能用本地化错误文本猜测。</summary>
+    public bool IsCancelled => FailedSteps.Any(f => !f.IsDependencyError && f.IsCancelled);
+
+    public void AddFailure(
+        string stepName,
+        string funcName,
+        string error,
+        bool isDependencyError = false,
+        string? errorCode = null,
+        bool isCancelled = false)
     {
         FailedSteps.Add(new StepFailureRecord
         {
             StepName = stepName,
             FuncName = funcName,
             Error = error,
-            IsDependencyError = isDependencyError
+            IsDependencyError = isDependencyError,
+            ErrorCode = errorCode,
+            IsCancelled = isCancelled
         });
     }
 
@@ -63,4 +77,8 @@ public sealed class StepFailureRecord
     public string Error { get; set; } = string.Empty;
 
     public bool IsDependencyError { get; set; }
+
+    public string? ErrorCode { get; set; }
+
+    public bool IsCancelled { get; set; }
 }

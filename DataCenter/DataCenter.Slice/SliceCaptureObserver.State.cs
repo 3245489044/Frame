@@ -34,8 +34,6 @@ public sealed partial class SliceCaptureObserver
         /// <summary>行号 → 键（仅用于删除时恢复键；驱动不提供旧值）。</summary>
         public readonly Dictionary<(string Table, long RowId), string> RowKeys = new();
 
-        public readonly List<(string Scope, string Name)> PendingRefs = new();
-
         public bool TxOpen;
 
         public string? TxCommitId;

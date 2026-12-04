@@ -16,6 +16,24 @@ public static class SliceSchema
     public const string AnchorTable = "slice_anchor";
     public const string MetaTable = "slice_meta";
 
+    /// <summary>
+    /// 各表列清单（门禁脚本的唯一列名来源：SELECT/INSERT 由本清单拼接；禁脚本另写一份）。
+    /// 与 <see cref="Ddl"/> 的一致性由 DataSlice.Tests 断言（列名必须出现在 DDL 文本中）。
+    /// </summary>
+    public static string[] ChangeColumns { get; } = new[]
+        { "seq", "commit_id", "src", "tbl", "key", "op", "prev_hash", "new_hash", "bytes", "at", "cause_json" };
+
+    public static string[] BlobColumns { get; } = new[] { "hash", "codec", "data" };
+
+    public static string[] HeadColumns { get; } = new[] { "tbl", "key", "hash", "seq" };
+
+    public static string[] CommitColumns { get; } = new[]
+        { "commit_id", "seq_lo", "seq_hi", "at", "cause_json", "parent", "kind" };
+
+    public static string[] RefColumns { get; } = new[] { "scope", "name", "seq", "commit_id" };
+
+    public static string[] AnchorColumns { get; } = new[] { "seq", "tbl", "key_count", "digest" };
+
     public const string Ddl = """
         CREATE TABLE IF NOT EXISTS slice_change(
           seq        INTEGER PRIMARY KEY AUTOINCREMENT,

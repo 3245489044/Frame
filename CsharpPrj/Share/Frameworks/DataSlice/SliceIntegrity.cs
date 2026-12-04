@@ -45,6 +45,20 @@ public static class SliceIntegrity
         return ContentId.FromText(builder.ToString());
     }
 
+    /// <summary>判据前置：material gap 的计算要求严格升序且无重复（LowerBound 假设）。</summary>
+    private static void EnsureSortedUnique(IReadOnlyList<ChangeRecord> sorted)
+    {
+        for (var i = 1; i < sorted.Count; i++)
+        {
+            if (sorted[i].Seq <= sorted[i - 1].Seq)
+            {
+                throw new ArgumentException(
+                    $"material gap 判据要求 seq 严格升序且无重复（index {i}: {sorted[i - 1].Seq} -> {sorted[i].Seq}）。",
+                    nameof(sorted));
+            }
+        }
+    }
+
     /// <summary>非空 cause 占比（SL7 判据输入）。</summary>
     public static double CauseCoverage(IEnumerable<ChangeRecord> changes)
     {
@@ -105,6 +119,7 @@ public static class SliceIntegrity
     public static bool IsGapMaterial(GapRecord gap, IReadOnlyList<ChangeRecord> sorted)
     {
         ArgumentNullException.ThrowIfNull(sorted);
+        EnsureSortedUnique(sorted);
         if (gap.SeqHi < gap.SeqLo) return false;
 
         var covered = 0L;
@@ -113,11 +128,12 @@ public static class SliceIntegrity
         return covered < gap.SeqHi - gap.SeqLo + 1;
     }
 
-    /// <summary>结构有效的缺口集合（陈旧/伪 gap 被排除；输入须按 seq 升序）。</summary>
+    /// <summary>结构有效的缺口集合（陈旧/伪 gap 被排除；输入须按 seq 严格升序）。</summary>
     public static IReadOnlyList<GapRecord> MaterialGaps(IReadOnlyList<ChangeRecord> sorted, IEnumerable<GapRecord> gaps)
     {
         ArgumentNullException.ThrowIfNull(sorted);
         ArgumentNullException.ThrowIfNull(gaps);
+        EnsureSortedUnique(sorted);
         var result = new List<GapRecord>();
         foreach (var gap in gaps)
         {
@@ -127,9 +143,51 @@ public static class SliceIntegrity
         return result;
     }
 
-    /// <summary>结构有效的缺口数（读面判据唯一入口：<c>gap==0</c> 只能由真实空洞驱动）。</summary>
-    public static int MaterialGapCount(IReadOnlyList<ChangeRecord> sorted, IEnumerable<GapRecord> gaps)
-        => MaterialGaps(sorted, gaps).Count;
+    /// <summary>
+    /// 读面统一裁决（gap/hole/重复的单一入口）：三处读面（history/timeline/continuity）共用，禁各自物化。
+    /// <paramref name="allChanges"/> 必须是「判据区间内的全部变更」（禁传按键过滤后的子集，否则真实缺口会被判成陈旧）。
+    /// </summary>
+    public static SliceGapVerdict GapVerdict(IReadOnlyList<ChangeRecord> allChanges, IEnumerable<GapRecord> gaps)
+    {
+        ArgumentNullException.ThrowIfNull(allChanges);
+        ArgumentNullException.ThrowIfNull(gaps);
+        EnsureNonDecreasing(allChanges);
+
+        // 重复 seq = 账本损坏（红），不是不可判定：去重投影后仍给出 material gap/hole，重复数单独计数。
+        var distinct = new List<ChangeRecord>(allChanges.Count);
+        var previous = long.MinValue;
+        foreach (var record in allChanges)
+        {
+            if (record.Seq == previous) continue;
+            previous = record.Seq;
+            distinct.Add(record);
+        }
+
+        var material = MaterialGaps(distinct, gaps);
+        var duplicates = allChanges.Count - distinct.Count;
+        var holes = 0;
+        for (var i = 1; i < distinct.Count; i++)
+        {
+            if (distinct[i].Seq == distinct[i - 1].Seq + 1) continue;
+            if (CountGapsIntersecting(material, distinct[i - 1].Seq, distinct[i].Seq) == 0) holes++;
+        }
+
+        return new SliceGapVerdict(material.Count, holes, duplicates);
+    }
+
+    /// <summary>判据前置：输入必须按 seq 非降序（乱序会让「缺口」判定失真 ⇒ 直接拒绝，禁静默降级）。</summary>
+    private static void EnsureNonDecreasing(IReadOnlyList<ChangeRecord> sorted)
+    {
+        for (var i = 1; i < sorted.Count; i++)
+        {
+            if (sorted[i].Seq < sorted[i - 1].Seq)
+            {
+                throw new ArgumentException(
+                    $"变更集合必须按 seq 升序（index {i}: {sorted[i - 1].Seq} -> {sorted[i].Seq}）；禁传乱序子集。",
+                    nameof(sorted));
+            }
+        }
+    }
 
     private static int LowerBound(IReadOnlyList<ChangeRecord> sorted, long seq)
     {

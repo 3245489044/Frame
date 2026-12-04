@@ -169,12 +169,7 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         // F4.3：timeoutMs 真正生效（不再「声明但忽略」）；≤0 回退默认事务门等待。
         WaitTxIdle(entry, timeoutMs > 0 ? TimeSpan.FromMilliseconds(timeoutMs) : null);
         // 观察者接缝：autocommit 写与 Entry.Execute 同形通知（否则写链存在第四入口，切面漏捕获）。
-        entry.Actor.Execute(c =>
-        {
-            entry.NotifyOpened(c);
-            action(c);
-            entry.NotifyAfterStatement(c);
-        }, cancellationToken, "autocommit-write");
+        entry.Actor.Execute(c => entry.RunObserved(c, action), cancellationToken, "autocommit-write");
     }
 
     public T RunWrite<T>(string connectionString, Func<SQLiteConnection, T> action,
@@ -183,13 +178,7 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         ArgumentNullException.ThrowIfNull(action);
         var entry = GetEntry(connectionString);
         WaitTxIdle(entry, timeoutMs > 0 ? TimeSpan.FromMilliseconds(timeoutMs) : null);
-        return entry.Actor.Execute(c =>
-        {
-            entry.NotifyOpened(c);
-            var result = action(c);
-            entry.NotifyAfterStatement(c);
-            return result;
-        }, cancellationToken, "autocommit-write");
+        return entry.Actor.Execute(c => entry.RunObserved(c, action), cancellationToken, "autocommit-write");
     }
 
     /// <summary>
@@ -252,29 +241,29 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         public bool IsCurrentWorker => Actor.IsCurrentWorker;
 
         public void Execute(Action<SQLiteConnection> action, CancellationToken cancellationToken = default)
-            => Actor.Execute(c =>
-            {
-                NotifyOpened(c);
-                action(c);
-                NotifyAfterStatement(c);
-            }, cancellationToken);
+            => Actor.Execute(c => RunObserved(c, action), cancellationToken);
 
         public T Execute<T>(Func<SQLiteConnection, T> action, CancellationToken cancellationToken = default)
-            => Actor.Execute(c =>
-            {
-                NotifyOpened(c);
-                var result = action(c);
-                NotifyAfterStatement(c);
-                return result;
-            }, cancellationToken);
+            => Actor.Execute(c => RunObserved(c, action), cancellationToken);
 
         public Task ExecuteAsync(Action<SQLiteConnection> action, CancellationToken cancellationToken = default)
-            => Actor.ExecuteAsync(c =>
-            {
-                NotifyOpened(c);
-                action(c);
-                NotifyAfterStatement(c);
-            }, cancellationToken);
+            => Actor.ExecuteAsync(c => RunObserved(c, action), cancellationToken);
+
+        /// <summary>观察者接缝的唯一实现：打开通知 → 执行体 → 语句后通知（5 个入口共用，禁逐入口复制）。</summary>
+        internal void RunObserved(SQLiteConnection connection, Action<SQLiteConnection> body)
+        {
+            NotifyOpened(connection);
+            body(connection);
+            NotifyAfterStatement(connection);
+        }
+
+        internal T RunObserved<T>(SQLiteConnection connection, Func<SQLiteConnection, T> body)
+        {
+            NotifyOpened(connection);
+            var result = body(connection);
+            NotifyAfterStatement(connection);
+            return result;
+        }
 
         public void MarkTxOpen(string? owner = null)
         {
@@ -326,27 +315,24 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
             }
 
             if (!open) return;
-            foreach (var observer in Observers)
-            {
-                observer.OnTransactionOpened(SourceKey, connection);
-            }
+            NotifyAll(observer => observer.OnTransactionOpened(SourceKey, connection));
         }
 
         internal void NotifyAfterStatement(SQLiteConnection connection)
         {
             if (Observers.Count == 0) return;
-            foreach (var observer in Observers)
-            {
-                observer.AfterStatement(SourceKey, connection);
-            }
+            NotifyAll(observer => observer.AfterStatement(SourceKey, connection));
         }
 
         private void NotifyIdle(SQLiteConnection connection)
         {
-            foreach (var observer in Observers)
-            {
-                observer.OnTransactionIdle(SourceKey, connection);
-            }
+            NotifyAll(observer => observer.OnTransactionIdle(SourceKey, connection));
+        }
+
+        /// <summary>观察者扇出的唯一实现（生命周期 3 点共用；新增观察者接口只改这一处）。</summary>
+        private void NotifyAll(Action<IWriteConnectionObserver> notify)
+        {
+            foreach (var observer in Observers) notify(observer);
         }
     }
 }

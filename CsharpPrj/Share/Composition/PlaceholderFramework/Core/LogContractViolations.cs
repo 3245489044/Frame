@@ -83,6 +83,9 @@ public sealed class LogContractViolation
 /// 任何门禁/测试调用它即失败，脚本也可按 <see cref="Marker"/> 直接判红。</para>
 /// <para>为什么不存"键名清单"：行内容**只**来自 <see cref="Register"/> 收到的绑定结果
 /// （msgId / 未绑定集 / 未使用集），本类不维护任何手写词表，因此不会与模板文件漂移成第二份清单。</para>
+/// <para>cross-ref（D8 正交登记，不合并）：<c>DataCenter.Slice.SliceDiagnostics</c> 复用同一「首现 + 周期汇总 +
+/// 退出钩子」骨架，但输入域不相交（日志模板契约 vs 切片捕获失败）、聚合键/阈值/出口不同、无共用参数面；
+/// 合并会引入跨所有权依赖链且不消除任何第二真值。</para>
 /// </summary>
 public static class LogContractViolations
 {

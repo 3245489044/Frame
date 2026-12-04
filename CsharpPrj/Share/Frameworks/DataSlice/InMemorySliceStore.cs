@@ -61,6 +61,19 @@ public sealed class InMemorySliceStore : ISliceStore
         lock (_sync) { return _commits.ToList(); }
     }
 
+    public CommitRecord? GetCommit(string commitId)
+    {
+        lock (_sync)
+        {
+            foreach (var commit in _commits)
+            {
+                if (string.Equals(commit.CommitId, commitId, StringComparison.Ordinal)) return commit;
+            }
+
+            return null;
+        }
+    }
+
     public IReadOnlyList<SliceRef> GetRefs()
     {
         lock (_sync) { return _refs.ToList(); }

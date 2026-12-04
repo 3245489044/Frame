@@ -68,6 +68,22 @@ internal sealed partial class SqlSliceStore
 
         return result;
     }
+    public CommitRecord? GetCommit(string commitId)
+    {
+        using var command = Command(
+            "SELECT commit_id,seq_lo,seq_hi,at,cause_json,parent,kind FROM slice_commit WHERE commit_id=@c LIMIT 1;");
+        command.Parameters.AddWithValue("@c", commitId);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return null;
+        return new CommitRecord(
+            ToText(reader.GetValue(0)),
+            ToLong(reader.GetValue(1)),
+            ToLong(reader.GetValue(2)),
+            DateTimeOffset.Parse(ToText(reader.GetValue(3))),
+            reader.IsDBNull(4) ? null : reader.GetString(4),
+            reader.IsDBNull(5) ? null : reader.GetString(5),
+            Enum.TryParse<CommitKind>(ToText(reader.GetValue(6)), out var kind) ? kind : CommitKind.Normal);
+    }
 
     public IReadOnlyList<SliceRef> GetRefs()
     {

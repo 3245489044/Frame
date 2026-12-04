@@ -16,7 +16,7 @@ public sealed class SliceHost : IDisposable
     public SliceHost(SliceOptions options, ISliceCauseSource? causeSource = null)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _catalog = options.Catalog ?? SliceScopeCatalog.Default;
+        _catalog = options.Catalog;
         _observer = new SliceCaptureObserver(
             options.Mode,
             options.BulkRowThreshold,
@@ -34,8 +34,6 @@ public sealed class SliceHost : IDisposable
 
     /// <summary>注入写 host 的观察者列表（恰一个）。</summary>
     public IReadOnlyList<IWriteConnectionObserver> Observers => new[] { _observer };
-
-    public IReadOnlyCollection<string> AttachedSources => _observer.AttachedSources;
 
     /// <summary>登记命名切片引用（run/round/iter/cand 边界调用）。</summary>
     public void Mark(string scope, string name) => _observer.Mark(scope, name);

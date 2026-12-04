@@ -16,6 +16,9 @@ public interface ISliceReadStore
 
     IReadOnlyList<CommitRecord> GetCommits();
 
+    /// <summary>按提交号取提交行（提交行幂等判据的唯一读取入口；不存在 ⇒ null）。</summary>
+    CommitRecord? GetCommit(string commitId);
+
     IReadOnlyList<SliceRef> GetRefs();
 
     IReadOnlyList<GapRecord> GetGaps();
@@ -102,24 +105,5 @@ public interface ISliceMaterializeSink
     void Write(string table, string key, byte[] content);
 }
 
-/// <summary>保留/归档与采样策略（声明值，禁硬编码）。</summary>
-public interface ISlicePolicy
-{
-    TimeSpan RetentionWindow { get; }
-
-    string? ArchiveTarget { get; }
-
-    int BulkRowThreshold { get; }
-
-    int AnchorEveryNCommits { get; }
-}
-
-/// <summary>策略默认值。</summary>
-public sealed record SlicePolicy(
-    TimeSpan RetentionWindow,
-    string? ArchiveTarget,
-    int BulkRowThreshold,
-    int AnchorEveryNCommits) : ISlicePolicy
-{
-    public static SlicePolicy Default { get; } = new(TimeSpan.FromDays(14), null, 500, 1000);
-}
+// 保留/归档策略（ISlicePolicy/SlicePolicy）已删除：全仓零消费者，且默认值属声明面（Scope.json）。
+// 保留窗口数值若将来需要，应由声明面单源提供并由宿主显式接线，禁在此处再放一份默认值。

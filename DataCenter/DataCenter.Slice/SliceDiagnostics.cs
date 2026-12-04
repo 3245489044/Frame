@@ -22,6 +22,12 @@ public sealed record SliceDiagnosticEvent(
 /// （2026-12-04 实测 268 条/4.3s，sha256 全同，无法归因）。聚合键 = code + 源库 + 异常类型 + 归一化消息；
 /// 首现即时可见（含 commit 身份），后续只推高计数，周期汇总给总量。
 /// </para>
+/// <para>
+/// 与 <c>PlaceholderFramework.Core.LogContractViolations</c> 的关系（D8 正交登记，不合并）：
+/// 输入域不相交（切片捕获失败 vs 日志模板契约违例）、聚合键/阈值/出口不同（诊断事件 vs 契约台账 + AssertClean）、
+/// 无共用参数面；合并需把日志框架的依赖链拖进 DataCenter 适配层，属跨所有权改动且引入运行时装载风险。
+/// 共同点仅是「首现 + 周期汇总 + 退出钩子」三行调度骨架，按 §0.3 判正交（保留两份，登记 cross-ref）。
+/// </para>
 /// </summary>
 public static class SliceDiagnostics
 {

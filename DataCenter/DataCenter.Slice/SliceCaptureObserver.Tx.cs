@@ -33,12 +33,10 @@ public sealed partial class SliceCaptureObserver
             var previousMasterDigest = state.MasterDigest;
             try
             {
-                if (DdlChanged(state, force: true))
+                var ddlDrafts = new List<ChangeDraft>();
+                if (TryAddDdlDraft(state, force: true, ddlDrafts))
                 {
-                    AppendDrafts(state, new[]
-                    {
-                        new ChangeDraft("*", "sqlite_master", ChangeOp.Ddl, state.MasterDigest, 0, DateTimeOffset.UtcNow),
-                    }, CommitKind.Ddl);
+                    AppendDrafts(state, ddlDrafts, CommitKind.Ddl);
                 }
             }
             catch
@@ -53,19 +51,18 @@ public sealed partial class SliceCaptureObserver
 
             if (commitId is not null && lo > 0 && hi >= lo)
             {
-                // 提交行唯一写入口 = appender（禁 observer 直写 store）；失败重试一次（同 id 幂等可重放）。
+                // 提交行唯一写入口 = appender；同 id 同内容幂等（重试安全），不同内容抛 commit-id-conflict（见 SliceAppender.AppendCommit）。
                 AppendCommitRow(state, commitId, lo, hi, state.TxKind);
                 state.LastCommitId = commitId;
                 state.CommitCount++;
             }
 
             FlushRefs(state);
-            MaybeAnchor(state);
+            TryAnchor(state);
         }
         catch (Exception ex)
         {
-            if (_mode == SliceMode.Enforce) throw;
-            ReportFailure(state, ex);
+            if (!HandleCaptureFailure(state, state.Key, ex, "capture-error")) throw;
         }
         finally
         {
@@ -112,8 +109,7 @@ public sealed partial class SliceCaptureObserver
         }
         catch (Exception ex)
         {
-            if (_mode == SliceMode.Enforce) throw;
-            ReportFailure(state, ex);
+            if (!HandleCaptureFailure(state, state.Key, ex, "capture-error")) throw;
             return false;
         }
     }

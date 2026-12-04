@@ -22,11 +22,7 @@ public sealed partial class SliceCaptureObserver
         try
         {
             var drafts = BuildDrafts(state, pending);
-            if (DdlChanged(state, force: false))
-            {
-                drafts.Add(new ChangeDraft(
-                    "*", "sqlite_master", ChangeOp.Ddl, state.MasterDigest, 0, DateTimeOffset.UtcNow));
-            }
+            TryAddDdlDraft(state, force: false, drafts);
 
             if (drafts.Count > 0)
             {

@@ -121,9 +121,6 @@ internal sealed class SurfaceRefreshHost
     /// <summary>调度拍序号（每次询问推进协议自增；日志与后续提交物按拍对齐的口径）。</summary>
     private long _frameTickSequence;
 
-    /// <summary>最近一次推进判定形状（decision|reason）：只在结论变化时落一行，避免 1s/200ms 刷屏。</summary>
-    private string _lastAdvanceShape = string.Empty;
-
     /// <summary>
     /// 本拍是否还要再造一拍（**唯一判定点**）：事实全部来自交付快照 + 帧泵在途读数。
     /// <para>进入条件：声明需要背板像素；缺面 / 页场不可用 / 槽禁用 / 光学未兑现 / 有未结算回读。
@@ -225,7 +222,6 @@ internal sealed class SurfaceRefreshHost
         SurfaceFrameAdvanceFacts? facts,
         FrameVisibilityDecision visibility)
     {
-        var shape = decision.ToString() + "|" + reason;
         // 健康面唯一投影点：每次判定都登记（同形状只是不落日志，不是不记事实）。
         Strategy.SurfaceHosting.SurfaceFrameHealth.RecordAdvance(
             decision,
@@ -233,8 +229,19 @@ internal sealed class SurfaceRefreshHost
             _frameAdvance.NextIntervalMs,
             facts?.PendingRenders ?? 0,
             facts?.ReadbackBackpressured ?? false);
-        if (string.Equals(shape, _lastAdvanceShape, StringComparison.Ordinal)) return;
-        _lastAdvanceShape = shape;
+
+        // 落盘判据 = 判定变化（指纹=decision）+ 最小间隔（1s）+ 兜底窗口（10s）。
+        // 旧实现按 decision|reason 逐拍比较，reason 逐拍变化时退化为每拍一行（样本 268 条/4.3s 的同族噪声）。
+        if (!Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
+                "surface.frame.advance|" + _windowId,
+                decision.ToString(),
+                FrameAccountWindowMs,
+                force: false,
+                minIntervalMs: 1000))
+        {
+            return;
+        }
+
         FrontEndDrivenLog.Log("surface.frame.advance", new
         {
             window = _windowId,

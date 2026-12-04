@@ -41,7 +41,54 @@ public sealed partial class SliceCaptureObserver
             applied = true;
         });
 
-        if (applied) MaybeAnchor(state);
+        if (applied) TryAnchor(state);
+    }
+
+    /// <summary>
+    /// 锚点写失败只可见化，不得升级为「整批失败」：原子批此时已提交，若走上抛路径，
+    /// <see cref="Flush"/> 会回填 pending 并把同一内容再落一次账（重复 change 行 + head 反复推进）。
+    /// </summary>
+    private void TryAnchor(SourceState state)
+    {
+        try
+        {
+            MaybeAnchor(state);
+        }
+        catch (Exception ex)
+        {
+            SliceDiagnostics.Report("anchor-failed", ex, state.Key, state.LastCommitId);
+        }
+    }
+
+    /// <summary>捕获失败统一处置（Enforce 抛出 / 否则诊断）。返回 false ⇒ 调用方须 `throw;`。</summary>
+    private bool HandleCaptureFailure(SourceState? state, string? sourceKey, Exception ex, string code)
+    {
+        if (_mode == SliceMode.Enforce) return false;
+        if (state is not null) ReportFailure(state, ex, code);
+        else SliceDiagnostics.Report(code, ex, sourceKey);
+        return true;
+    }
+
+    /// <summary>
+    /// DDL 变化识别与草稿追加的唯一实现（摘要回滚由调用方按批失败语义处理）。
+    /// 两处消费：<see cref="Flush"/>（force=false，与行变更同批）与事务收尾（force=true）。
+    /// </summary>
+    private bool TryAddDdlDraft(SourceState state, bool force, List<ChangeDraft> drafts)
+    {
+        var previousMasterDigest = state.MasterDigest;
+        try
+        {
+            if (!DdlChanged(state, force)) return false;
+        }
+        catch
+        {
+            state.MasterDigest = previousMasterDigest;
+            throw;
+        }
+
+        drafts.Add(new ChangeDraft(
+            "*", "sqlite_master", ChangeOp.Ddl, state.MasterDigest, 0, DateTimeOffset.UtcNow));
+        return true;
     }
 
     /// <summary>提交号 = 持久化序号 + 单一文法（禁进程内计数器当唯一来源）。</summary>

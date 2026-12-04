@@ -34,6 +34,8 @@ public sealed class SqlSliceReadStore : ISliceReadStore
 
     public IReadOnlyList<CommitRecord> GetCommits() => With(store => store.GetCommits());
 
+    public CommitRecord? GetCommit(string commitId) => With(store => store.GetCommit(commitId));
+
     public IReadOnlyList<SliceRef> GetRefs() => With(store => store.GetRefs());
 
     public IReadOnlyList<GapRecord> GetGaps() => With(store => store.GetGaps());

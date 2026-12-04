@@ -23,19 +23,22 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
 
     public SliceCaptureObserver(
         SliceMode mode,
-        int bulkRowThreshold = 500,
-        int anchorEveryN = 1000,
+        int bulkRowThreshold,
+        int anchorEveryN,
         ISliceCauseSource? cause = null,
         Func<string, bool>? inScope = null)
     {
         _mode = mode;
-        _bulkRowThreshold = bulkRowThreshold <= 0 ? 500 : bulkRowThreshold;
-        _anchorEveryN = anchorEveryN <= 0 ? 1000 : anchorEveryN;
+        // 数值唯一来源 = 声明面（Scope.json → SliceDeclaration）；非法值 fail-fast，禁把非法入参洗成默认值。
+        _bulkRowThreshold = mode == SliceMode.Off
+            ? 0
+            : bulkRowThreshold > 0 ? bulkRowThreshold : throw new ArgumentOutOfRangeException(nameof(bulkRowThreshold), bulkRowThreshold, "bulkRowThreshold 必须为正（声明面提供）。");
+        _anchorEveryN = mode == SliceMode.Off
+            ? 0
+            : anchorEveryN > 0 ? anchorEveryN : throw new ArgumentOutOfRangeException(nameof(anchorEveryN), anchorEveryN, "anchorEveryN 必须为正（声明面提供）。");
         _cause = cause ?? NullSliceCauseSource.Instance;
         _inScope = inScope ?? (_ => true);
     }
-
-    public IReadOnlyCollection<string> AttachedSources => _sources.Keys.ToList();
 
     public void OnOpened(string sourceKey, DbConnection connection)
     {
@@ -59,8 +62,7 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
         }
         catch (Exception ex)
         {
-            SliceDiagnostics.Report("open-failed", ex, sourceKey);
-            if (_mode == SliceMode.Enforce) throw;
+            if (!HandleCaptureFailure(null, sourceKey, ex, "open-failed")) throw;
         }
     }
 
@@ -75,8 +77,7 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
         }
         catch (Exception ex)
         {
-            if (_mode == SliceMode.Enforce) throw;
-            ReportFailure(state, ex);
+            if (!HandleCaptureFailure(state, state.Key, ex, "capture-error")) throw;
         }
     }
 

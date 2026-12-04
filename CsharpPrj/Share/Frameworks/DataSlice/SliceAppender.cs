@@ -27,9 +27,10 @@ public sealed class SliceAppender : ISliceAppender
         ArgumentNullException.ThrowIfNull(commit);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (drafts.Count == 0 && commit.Kind == CommitKind.Normal)
+        if (drafts.Count == 0)
         {
-            return Task.FromResult(SliceAppendResult.Empty);
+            // 旧实现在此静默返回空结果（新增 AppendCommit 后该分支已不可达）；静默成功会掩盖「空批/漏草稿」。
+            throw new InvalidOperationException("空草稿批：无变更不得写提交行（调用方须先判 drafts.Count）。");
         }
 
         long? seqLo = null;
@@ -82,10 +83,29 @@ public sealed class SliceAppender : ISliceAppender
             : new SliceAppendResult(seqLo.Value, seqHi, drafts.Count));
     }
 
-    /// <summary>提交行唯一写入口：本类内 <see cref="ISliceStore.AppendCommit"/> 的调用点恰 1 处。</summary>
+    /// <summary>
+    /// 提交行唯一写入口：同 id 同内容 ⇒ 幂等（重试安全）；同 id 不同内容 ⇒ 抛冲突（禁静默覆盖）。
+    /// <para>判据载体 = 载体中的已有提交行（<see cref="ISliceReadStore.GetCommit"/>）；比较字段不含 <c>At</c>（重试时钟不同）。</para>
+    /// </summary>
     public void AppendCommit(CommitRecord commit)
     {
         ArgumentNullException.ThrowIfNull(commit);
+        var existing = _store.GetCommit(commit.CommitId);
+        if (existing is not null)
+        {
+            if (SameCommit(existing, commit)) return;
+            throw new InvalidOperationException(
+                $"commit-id-conflict: 提交行 '{commit.CommitId}' 已存在且内容不同（" +
+                $"existing={existing.SeqLo}-{existing.SeqHi}/{existing.Kind}，requested={commit.SeqLo}-{commit.SeqHi}/{commit.Kind}）。");
+        }
+
         _store.AppendCommit(commit);
     }
+
+    private static bool SameCommit(CommitRecord left, CommitRecord right)
+        => left.SeqLo == right.SeqLo
+           && left.SeqHi == right.SeqHi
+           && left.Kind == right.Kind
+           && string.Equals(left.CauseJson, right.CauseJson, StringComparison.Ordinal)
+           && string.Equals(left.Parent, right.Parent, StringComparison.Ordinal);
 }

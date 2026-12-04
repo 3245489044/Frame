@@ -107,3 +107,6 @@ public sealed record SliceDiff(bool Decidable, string? Reason, IReadOnlyList<Sli
 
 /// <summary>回放结果。</summary>
 public sealed record SliceMaterializeResult(bool Ok, string? Reason, int KeysWritten);
+
+/// <summary>读面缺口裁决（material gap / holes / duplicates 的单一载体；三处读面共用）。</summary>
+public sealed record SliceGapVerdict(int MaterialGapCount, int Holes, int Duplicates);

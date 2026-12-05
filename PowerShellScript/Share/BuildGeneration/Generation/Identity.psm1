@@ -172,8 +172,9 @@ function Get-ProvenanceIndexedFileHashes {
     .SYNOPSIS
         内容索引加速的**逐文件**摘要表（与 Get-ProvenanceDigest 同一阶梯、同一 sha256）。
     .DESCRIPTION
-        判定阶梯：length+mtimeUtc 未变 → 复用 sha256；否则算 quick（首尾 64KB + 长度）；
-        quick 未变 → 复用 sha256；quick 变 → 唯一全量读（算 sha256）。
+        判定阶梯：length+mtimeTicks 未变 → 复用 sha256；否则重新计算完整 sha256。
+        quick（首尾 64KB + 长度）只保留为观测字段，不能证明文件中间内容未变，
+        因而不得作为免全量哈希或复用旧 sha256 的依据。
         -FullHash 绕过缓存（怀疑索引与内容不一致时的唯一复算手段），并重建索引。
     .OUTPUTS
         PSCustomObject { Entries = 有序表(rel → {length,mtimeUtc,quick,sha256}); Count }
@@ -219,7 +220,6 @@ function Get-ProvenanceIndexedFileHashes {
         $hash = ''
         $quick = ''
         $fromIndex = $false
-        $fromQuick = $false
         if (-not $FullHash -and $null -ne $cached -and [int64]$cached.length -eq $length) {
             # 时间戳按 ticks 比较（ConvertFrom-Json 会把 ISO 串转成 DateTime；字符串比较恒不等）。
             # 数值已是 ticks（v3 索引形态）⇒ 直取；非数值（旧索引 mtimeUtc 串）才走归一函数。
@@ -233,13 +233,8 @@ function Get-ProvenanceIndexedFileHashes {
             }
         }
         if ([string]::IsNullOrWhiteSpace($quick)) { $quick = Get-ProvenanceQuickHash -Path $f }
-        if ([string]::IsNullOrWhiteSpace($hash) -and -not $FullHash -and $null -ne $cached -and
-            [string]$cached.quick -eq $quick -and -not [string]::IsNullOrWhiteSpace([string]$cached.sha256)) {
-            $hash = [string]$cached.sha256
-            $fromQuick = $true
-        }
         if ([string]::IsNullOrWhiteSpace($hash)) { $hash = Get-ProvenanceFileHash -Path $f }
-        if ($fromIndex) { $hits++ } elseif ($fromQuick) { $quickHits++ } else { $hashed++ }
+        if ($fromIndex) { $hits++ } else { $hashed++ }
 
         $next[$rel] = [ordered]@{ length = $length; mtimeUtc = $mtime; mtimeTicks = $mtimeTicks; quick = $quick; sha256 = $hash }
     }
@@ -266,8 +261,8 @@ function Get-ProvenanceIndexedFileHashes {
         Hits      = $hits
         QuickHits = $quickHits
         Hashed    = $hashed
-        # miss = 未能按 ticks 复用（quick 命中或全量重算），是「索引键/时间戳不一致」的唯一可观测代理。
-        Misses    = ($quickHits + $hashed)
+        # miss = 未能按 ticks 复用而执行全量 SHA256；QuickHits 保留为兼容观测字段，恒为 0。
+        Misses    = $hashed
     }
 }
 

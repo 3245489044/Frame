@@ -613,6 +613,17 @@ $staleConsumers = @($consumerRows | Where-Object { $_.State -eq 'Stale' })
 $unrecordedConsumers = @($consumerRows | Where-Object { $_.State -eq 'Unrecorded' })
 $degenerateConsumers = @($consumerRows | Where-Object { $_.State -eq 'Degenerate' })
 
+# reason 主行只承载不同项目：同一程序集可有多条上游/证据行，重复记录数不等于项目数。
+# HashSet 仅用于判重；名称列表保留首次出现顺序（禁 Sort-Object 改变日志原有次序）。
+$staleProjectNames = [System.Collections.Generic.List[string]]::new()
+$staleProjectSeen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($consumer in $staleConsumers) {
+    $name = [string]$consumer.Name
+    if ($staleProjectSeen.Add($name)) { $staleProjectNames.Add($name) }
+}
+$changedProjectCount = $staleProjectNames.Count
+$staleProjectDetail = $staleProjectNames -join ','
+
 if ($unresolvedAll.Count -gt 0) {
     # 工作树判据不可得 ⇒ Refuse：既不能证明「与产物同代」，也不能靠全量构建掩盖（用户裁决 2026-11-17）。
     $decision = 'Refuse'
@@ -636,7 +647,7 @@ elseif ($degenerateConsumers.Count -gt 0) {
 elseif ($staleConsumers.Count -gt 0 -and $dirtyRepos.Count -gt 0) {
     # A2 裁决：脏 ⇒ 不自动编译（2026-11-05 策略）；跨代 ⇒ 拒绝启动（2026-11-15 裁决，禁混合代运行）
     $decision = 'Refuse'
-    $reason = (New-BuildReasonText -Name StaleGeneration -Detail (($staleConsumers | ForEach-Object { $_.Name }) -join ',')) + '|' +
+    $reason = (New-BuildReasonText -Name StaleGeneration -Detail $staleProjectDetail) + '|' +
         (New-BuildReasonText -Name WorktreeDirty -Detail ($dirtyRepos -join ','))
 }
 # 优先级（2026-11-19 修复）：显式重建请求 / 构建中断 / 关键产物缺失必须先于「脏 ⇒ Skip」。
@@ -656,7 +667,7 @@ elseif ($dirtyRepos.Count -gt 0) {
     $reason = New-BuildReasonText -Name WorktreeDirty -Detail ($dirtyRepos -join ',')
 }
 elseif ($staleConsumers.Count -gt 0) {
-    $reason = New-BuildReasonText -Name UpstreamGenerationNewer -Detail (($staleConsumers | ForEach-Object { $_.Name }) -join ',')
+    $reason = New-BuildReasonText -Name UpstreamGenerationNewer -Detail $staleProjectDetail
 }
 # 判定原因优先级（2026-11-30）：记录 ⊥（unrecorded）不再排在账本比对之前。
 # 理由：二者都判 Build，但账本差异（commit-changed / source-drift）是可直接行动的事实；
@@ -707,6 +718,11 @@ else {
     }
 }
 
+# 计数只描述携带 stale 项目清单的 reason；rebuild-required/fresh 等判定不得借用 stale 行数冒充项目数。
+$reasonWithProjects = $reason.StartsWith((Get-BuildReasonCode -Name UpstreamGenerationNewer) + ':') -or
+    $reason.StartsWith((Get-BuildReasonCode -Name StaleGeneration) + ':')
+if (-not $reasonWithProjects) { $changedProjectCount = $null }
+
 # ---- 判定层边界：本件只判「是否构建」，不再计算构建范围 ----
 # 作用域（该建哪些工程）唯一实现 = 计划层 Resolve-BuildRunScope → BuildDecision；
 # 本件输出 buildTargets 会让同一事实出现第二套实现（见 2026-11-18 判定收敛方案 D1）。
@@ -724,24 +740,25 @@ $decisionId = Get-Sha256Hex -Text ((@(
 $scopeFiles = @()
 $scopeAttribution = 'not-computed'
 $decisionDoc = [ordered]@{
-    schema           = 'build-decision-v2'
-    planId           = $decisionId
-    at               = (Get-Date).ToString('o')
-    configuration    = $Configuration
-    repoRoot         = $RepoRoot
-    decision         = $decision
-    reasonCode       = $reason
-    artifactsMissing = @($missing)
-    staleConsumers   = @($staleConsumers | ForEach-Object {
+    schema              = 'build-decision-v2'
+    planId              = $decisionId
+    at                  = (Get-Date).ToString('o')
+    configuration       = $Configuration
+    repoRoot            = $RepoRoot
+    decision            = $decision
+    reasonCode          = $reason
+    artifactsMissing    = @($missing)
+    changedProjectCount = $changedProjectCount
+    staleConsumers      = @($staleConsumers | ForEach-Object {
             [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State; reason = $_.Reason; evidence = @($_.Evidence) }
         })
-    unrecorded       = @($unrecordedConsumers | ForEach-Object {
+    unrecorded          = @($unrecordedConsumers | ForEach-Object {
             [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State; reason = $_.Reason; missingSide = $_.MissingSide; evidence = @($_.Evidence) }
         })
-    degenerate       = @($degenerateConsumers | ForEach-Object { [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State } })
-    repos            = $evidence
-    scope            = [ordered]@{ changedFiles = @($scopeFiles); attribution = $scopeAttribution }
-    acceptance       = if ($null -ne $acceptanceDoc) { [ordered]@{ state = [string]$acceptanceDoc.state; reason = [string]$acceptanceDoc.reason; at = [string]$acceptanceDoc.at } } else { $null }
+    degenerate          = @($degenerateConsumers | ForEach-Object { [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State } })
+    repos               = $evidence
+    scope               = [ordered]@{ changedFiles = @($scopeFiles); attribution = $scopeAttribution }
+    acceptance          = if ($null -ne $acceptanceDoc) { [ordered]@{ state = [string]$acceptanceDoc.state; reason = [string]$acceptanceDoc.reason; at = [string]$acceptanceDoc.at } } else { $null }
 }
 $decisionFile = Join-Path $stampDir 'decision.json'
 if ($Decide) {

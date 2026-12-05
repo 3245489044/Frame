@@ -360,7 +360,7 @@ internal static class SurfacePresentHost
             SurfaceFrameStageAccount.RecordPresentWindow(windowId, presentMs, 4L * client.Width * client.Height);
             // 真实落笔成功：T_interval 只在**实际上屏**处推进（合成完成但未贴图不计入），
             // 与上面的上屏耗时样本同点；落笔计数仍走既有单一账 paintedBlits。
-            SurfaceFrameStageAccount.RecordDelivered(windowId);
+            hook.RecordWindowDelivered();
             Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPaintedBlit();
         }
     }
@@ -665,9 +665,15 @@ internal static class SurfacePresentHost
                 graphics, overlay, source, control.ClientRectangle, control.ClientSize, out _);
         }
 
+        var windowId = SurfaceAmbient.IdOf(form);
         SurfaceFrameStageAccount.RecordPresentRegion(
-            SurfaceAmbient.IdOf(form), presentMs,
+            windowId, presentMs,
             4L * control.ClientSize.Width * control.ClientSize.Height);
+
+        // 区域呈现是本进程的实际 on-screen 路径：每个内容代只记一次整帧交付与 interval，
+        // 不能每个控件都调 RecordDelivered（否则一帧会被记成几十帧），也不能把旧代重绘记成新帧。
+        if (current is not null && hook.CompositeGeneration == current.Generation)
+            hook.RecordWindowDelivered();
 
         Interlocked.Increment(ref hook.CardBlitsCount);
         Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPaintedBlit();
@@ -1662,6 +1668,9 @@ internal static class SurfacePresentHost
         /// <summary><see cref="Composite"/> 对应的快照代次。</summary>
         internal long CompositeGeneration { get; set; } = -1;
 
+        /// <summary>已写入阶段交付账的合成代次；-2 = 尚未记账。仅 UI 线程访问。</summary>
+        internal long DeliveredAccountGeneration { get; set; } = -2;
+
         /// <summary>
         /// 与 <see cref="Composite"/> 同源发布的「卡键 → 矩形（窗体客户区像素）」。
         /// <para>切片裁剪的唯一原点：控件当前矩形可能已被布局移动，任一「按当前矩形裁旧图」都会取到相邻区域。</para>
@@ -1729,6 +1738,14 @@ internal static class SurfacePresentHost
             // 交付账唯一出口：窗口账与进程账在同一写点推进；出口处不得再各记一次（审计 X2/D2）。
             Volatile.Write(ref _ledger, _ledger.Record(outcome, Environment.TickCount64));
             Strategy.SurfaceHosting.SurfaceFrameHealth.RecordPresent(outcome);
+        }
+
+        /// <summary>整窗/区域共用的阶段交付账：同一有效合成代只记一次，避免两条呈现路径同代双计。</summary>
+        internal void RecordWindowDelivered()
+        {
+            if (CompositeGeneration < 0 || DeliveredAccountGeneration == CompositeGeneration) return;
+            DeliveredAccountGeneration = CompositeGeneration;
+            SurfaceFrameStageAccount.RecordDelivered(WindowId);
         }
 
         /// <summary>

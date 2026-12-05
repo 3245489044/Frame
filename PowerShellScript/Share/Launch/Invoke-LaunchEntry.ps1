@@ -109,8 +109,29 @@ function Write-LaunchConsole {
 # 判定行唯一格式化/发布点（D10）：trace、控制台、子进程日志（FILEDRIVEN_LAUNCH_DECISION）三处同字。
 # 改判（如 Refuse ⇒ fail-open 跳过）后必须用同一函数重算（E3：先写 env 再改 decision 会留下两行矛盾事实）。
 function Format-LaunchDecisionLine {
-    param([string]$Decision, [string]$Reason, [int]$TookMs)
-    return ("[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $Decision, $Reason, $TookMs)
+    param(
+        [string]$Decision,
+        [string]$Reason,
+        [int]$TookMs,
+        [Nullable[int]]$ChangedProjectCount = $null
+    )
+    $line = "[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $Decision, $Reason, $TookMs
+    if ($null -ne $ChangedProjectCount) {
+        $line += (' changedProjectCount={0}' -f [int]$ChangedProjectCount)
+    }
+    return $line
+}
+
+# 构建事实只在当前启动进程及其子进程可见；不写用户级/机器级环境变量。
+# 仅 ok=passed、fail=failed；reused/skipped/未构建必须清空，避免继承到旧状态或冒充构建通过。
+function Set-LaunchBuildResultEnvironment {
+    param([AllowEmptyString()][string]$BuildResult = '')
+    $value = switch ([string]$BuildResult) {
+        'ok' { 'passed' }
+        'fail' { 'failed' }
+        default { $null }
+    }
+    [Environment]::SetEnvironmentVariable('FILEDRIVEN_BUILD_RESULT', $value, [EnvironmentVariableTarget]::Process)
 }
 
 function Publish-LaunchDecision {
@@ -423,6 +444,8 @@ $skipReason = ''
 $commandOkCode = 0
 
 # ---- S3 构建判定（唯一判定件 Test-BuildGate，只消费其 JSON）----
+# 每次启动先清除可能继承的旧值；只有 S4 实际得到 ok/fail 才重新发布。
+Set-LaunchBuildResultEnvironment -BuildResult 'skipped'
 $gateScript = Join-Path $repoRoot 'Frame\PowerShellScript\Share\Build\Test-BuildGate.ps1'
 if (-not (Test-Path -LiteralPath $gateScript)) {
     Write-LaunchTrace 'ERROR' ("[S3] 判定：fail 缺失判定件 {0}" -f $gateScript)
@@ -434,6 +457,7 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $decision = 'Build'
 $reason = 'gate-unreadable'
 $gateJson = $null
+$changedProjectCount = $null
 # --no-build：判定本身没有意义（不构建），直接短路 —— 省一次全仓扫描，且不再输出「判定 Build 后又 Skip」的自相矛盾。
 if ($options.NoBuild) {
     $decision = 'Skip'
@@ -448,6 +472,10 @@ else {
         if ($null -ne $gateJson) {
             $decision = [string]$gateJson.decision
             $reason = [string]$gateJson.reasonCode
+            $countProperty = $gateJson.PSObject.Properties['changedProjectCount']
+            if ($null -ne $countProperty -and $null -ne $countProperty.Value) {
+                $changedProjectCount = [int]$countProperty.Value
+            }
         }
     }
     catch {
@@ -482,7 +510,7 @@ $sw.Stop()
 # 判定层只回答「是否构建」；作用域恒按改动归属收敛（全量入口与 scope_mode 均已删除）。
 
 # 判定行的**单一格式化点**：trace 文件、控制台、子进程日志（经 FILEDRIVEN_LAUNCH_DECISION）三处同字。
-$decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $reason -TookMs ([int]$sw.Elapsed.TotalMilliseconds)
+$decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $reason -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
 # 交互入口不 tee 子进程输出（控制台句柄独占），trace 文件因此不与应用日志合并；
 # 决策行必须同时进控制台，否则「本次为什么构建/跳过」在交互日志里不可见。
 # 跨进程可见：应用侧日志窗口只收本进程日志，读该环境变量落一条同形行（见宿主日志初始化件）。
@@ -543,7 +571,7 @@ if ($decision -eq 'Refuse') {
         $decision = 'Skip'
         $skipReason = 'stale-generation'
         # E3：改判后重算并重发判定行（trace/控制台/env 同源）；否则仍写着 decision=Build 而实际跳过构建。
-        $decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $skipReason -TookMs ([int]$sw.Elapsed.TotalMilliseconds)
+        $decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $skipReason -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
         Publish-LaunchDecision -Line $decisionLine
     }
     else {
@@ -672,6 +700,7 @@ if ($decision -eq 'Build') {
     $buildReasonHead = if ($buildReasonLines.Count -gt 0) { ([string]$buildReasonLines[0]).Trim() } else { '未在输出中捕获（详见 trace）' }
 
     $buildResult = if ($buildReused) { 'reused' } elseif ($buildRc -eq 0) { 'ok' } else { 'fail' }
+    Set-LaunchBuildResultEnvironment -BuildResult $buildResult
     Write-LaunchTrace 'STEP' ("[S4] 构建：result={0} exit={1} took_ms={2} scope={3} faulted={4}" -f $buildResult, $buildRc, [int]$sw.Elapsed.TotalMilliseconds, $buildScopeText, $buildFaulted)
     # 事实入载体（只写不渲染）：渲染单出口 = Write-LaunchVerdict（S5 之后一次）。
     # 包装器崩溃 ≠ 构建器返回码：code=4 是本入口归一的契约码，faulted=true 标明「未完成构建」。

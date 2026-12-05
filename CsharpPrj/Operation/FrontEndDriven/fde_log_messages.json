@@ -2222,7 +2222,7 @@
       "role": "fact.detail"
     },
     "surface.capture.marshal_timeout.queue": {
-      "template": "[表面] 帧采集封送超时（纯排队口径）— window={window}, queueMs={queueMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, workStarted={workStarted}, streak={streak}",
+      "template": "[表面] 帧采集封送放弃 — window={window}, queueMs={queueMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, reason={reason}, captureId={captureId}, workStarted={workStarted}, streak={streak}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"

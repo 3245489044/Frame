@@ -730,7 +730,12 @@ function Test-ProvenanceLoadGroupAlignment {
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [string]$Configuration = 'Debug',
         # 既定差异许可账（声明面；缺省 ⇒ 不豁免任何差异，全部判 Stale）。
-        [string]$AcceptedDriftPath = ''
+        [string]$AcceptedDriftPath = '',
+        # 产物指纹快照；缺省 = BuildOutput\.build-gate\artifact-fingerprint.json。
+        # 显式传 '' 也使用缺省路径；条目失效时由 AssemblyClosure 逐件回退实时读取。
+        [string]$FingerprintSnapshotPath = '',
+        # 可选：调用方已枚举的组状态；传入时本次判定不再重复扫描。
+        [object[]]$States = @()
     )
 
     $result = [pscustomobject]@{ Ok = $false; Reason = ''; Groups = @(); Rows = @() }
@@ -755,9 +760,16 @@ function Test-ProvenanceLoadGroupAlignment {
     }
 
     Import-Module $modulePath -Force -DisableNameChecking
+    if ([string]::IsNullOrWhiteSpace($FingerprintSnapshotPath)) {
+        $FingerprintSnapshotPath = Get-ClosureArtifactSnapshotPath -RepoRoot $RepoRoot
+    }
     try {
-        $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath)
-        $drift = @(Get-ClosureDuplicateAssemblyDrift -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath)
+        if ($States.Count -eq 0) {
+            $States = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath)
+        }
+        $states = @($States)
+        $drift = @(Get-ClosureDuplicateAssemblyDrift -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath `
+            -FingerprintSnapshotPath $FingerprintSnapshotPath -States $states)
     }
     catch {
         $result.Reason = ('closure-scan-exception:' + $_.Exception.Message)

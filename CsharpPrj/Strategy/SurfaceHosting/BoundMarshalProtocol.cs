@@ -35,7 +35,9 @@ public readonly record struct MarshalResult(
     MarshalOutcomeKind Kind,
     double WaitMs,
     double ExecMs,
-    bool WorkStarted = false);
+    bool WorkStarted = false,
+    string? AbandonReason = null,
+    string? Detail = null);
 
 /// <summary>
 /// 有界采集封送的**协议实现**（载体无关）：投递 → 有界等待 → 超时置放弃 → 迟到结果丢弃 → 完成续延回收。
@@ -129,7 +131,9 @@ public static class BoundMarshalProtocol
                 MarshalOutcomeKind.Abandoned,
                 SurfaceFrameTiming.ElapsedMs(started),
                 0,
-                WorkStarted: Volatile.Read(ref workStarted) != 0);
+                WorkStarted: Volatile.Read(ref workStarted) != 0,
+                AbandonReason: "wait-timeout",
+                Detail: $"{bound.Label}-timeout");
         }
 
         try
@@ -139,12 +143,15 @@ public static class BoundMarshalProtocol
         catch (Exception ex)
         {
             // EndInvoke 会重抛 UI 委托体异常；不能让它逃逸成 ThreadException，也不能把未确认的采集伪装成 Completed。
-            NotifyAbandoned(onAbandoned, "release-failed:" + ex.GetType().Name + ":" + ex.Message);
+            var detail = "release-failed:" + ex.GetType().Name + ":" + ex.Message;
+            NotifyAbandoned(onAbandoned, detail);
             return new MarshalResult(
                 MarshalOutcomeKind.Abandoned,
                 waitMs,
                 execMs,
-                WorkStarted: Volatile.Read(ref workStarted) != 0);
+                WorkStarted: Volatile.Read(ref workStarted) != 0,
+                AbandonReason: "release-failed",
+                Detail: detail);
         }
         return new MarshalResult(MarshalOutcomeKind.Completed, waitMs, execMs);
     }

@@ -122,6 +122,7 @@ public sealed class SurfaceCaptureBeat
 
     private int _captureTimeoutStreak;
     private int _frameSourceInactiveReported;
+    private long _captureSequence;
 
     public SurfaceCaptureBeat(
         string windowId,
@@ -197,6 +198,7 @@ public sealed class SurfaceCaptureBeat
 
         if (marshaled)
         {
+            var captureId = $"{WindowIdOf()}:{Interlocked.Increment(ref _captureSequence):D6}";
             string? abandonedReason = null;
             var marshal = BoundMarshalProtocol.Run(
                 action => _port.BeginInvokeOnUi(action),
@@ -208,11 +210,13 @@ public sealed class SurfaceCaptureBeat
             if (marshal.Kind == MarshalOutcomeKind.Abandoned)
             {
                 return Settle(CaptureSettleFact.AbandonedBy(
-                    abandonedReason!,
+                    marshal.Detail ?? abandonedReason ?? marshal.AbandonReason ?? "abandoned",
                     marshal.WorkStarted,
                     Environment.TickCount64 - blockedStartedTick,
                     dirty,
-                    full));
+                    full,
+                    marshal.AbandonReason ?? "abandoned",
+                    captureId));
             }
 
             queueMs = marshal.WaitMs;
@@ -289,6 +293,8 @@ public sealed class SurfaceCaptureBeat
             dirty = fact.Dirty,
             full = fact.Full,
             blocked = fact.AbandonedReason,
+            reason = fact.AbandonKind,
+            captureId = fact.CaptureId,
             workStarted = fact.WorkStarted,
             streak,
         });
@@ -396,7 +402,9 @@ public readonly record struct CaptureSettleFact(
     double ExecMs,
     double BlockedMs,
     int Dirty,
-    bool Full)
+    bool Full,
+    string? AbandonKind = null,
+    string? CaptureId = null)
 {
     internal static CaptureSettleFact Completed(
         SurfaceCaptureAttempt attempt, bool marshaled, double queueMs, double execMs, double blockedMs)
@@ -406,6 +414,8 @@ public readonly record struct CaptureSettleFact(
         => new(CaptureSettlement.Reused, SurfaceCaptureAttempt.Reused(input), null, false, false, 0, 0, 0, 0, false);
 
     internal static CaptureSettleFact AbandonedBy(
-        string reason, bool workStarted, double blockedMs, int dirty, bool full)
-        => new(CaptureSettlement.Abandoned, SurfaceCaptureAttempt.None, reason, workStarted, true, 0, 0, blockedMs, dirty, full);
+        string reason, bool workStarted, double blockedMs, int dirty, bool full,
+        string abandonKind, string captureId)
+        => new(CaptureSettlement.Abandoned, SurfaceCaptureAttempt.None, reason, workStarted, true, 0, 0, blockedMs, dirty, full,
+            abandonKind, captureId);
 }

@@ -9,6 +9,9 @@ public sealed record UsharpFlowStep(string Key, string? SubFlow)
     /// <summary>本步发射的事件分类（<c>emit=</c> 缺省 → 空表 = 不发射）。</summary>
     public IReadOnlyList<string> Emits { get; init; } = Array.Empty<string>();
 
+    /// <summary>步骤所在原始续行行号（0 = 未提供；诊断回退声明头）。</summary>
+    public int LineNumber { get; init; }
+
     public static UsharpFlowStep? Parse(string line)
     {
         var text = line.Trim();
@@ -118,14 +121,28 @@ public sealed record UsharpFlowDecl(
     /// </summary>
     public string? ViewId { get; init; }
 
+    /// <summary>无法解析为步骤的非空续行（原文 + 原始行号；注释/空行不算坏行）。</summary>
+    public IReadOnlyList<UsharpLineIssue> UnparsedLineIssues { get; init; } = Array.Empty<UsharpLineIssue>();
+
+    /// <summary>坏续行原文兼容视图。</summary>
+    public IReadOnlyList<string> UnparsedLines
+        => UnparsedLineIssues.Select(i => i.Text).ToList();
+
     public static UsharpFlowDecl? From(DslDeclaration d)
     {
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         var steps = new List<UsharpFlowStep>();
-        foreach (var raw in d.Continuation)
+        var unparsed = new List<UsharpLineIssue>();
+        for (var index = 0; index < d.Continuation.Count; index++)
         {
-            var step = UsharpFlowStep.Parse(raw);
-            if (step is not null) steps.Add(step);
+            var raw = d.Continuation[index];
+            var text = (raw ?? string.Empty).Trim();
+            if (text.Length == 0 || text[0] == '#') continue;
+
+            var lineNumber = d.ContinuationLineAt(index);
+            var step = UsharpFlowStep.Parse(text);
+            if (step is not null) steps.Add(step with { LineNumber = lineNumber });
+            else unparsed.Add(new UsharpLineIssue(text, lineNumber));
         }
         var over = d.Field(UsharpLanguage.FieldOver);
         var success = d.Field(UsharpLanguage.FieldSuccess);
@@ -160,6 +177,7 @@ public sealed record UsharpFlowDecl(
                 ? d.Field(UsharpLanguage.FieldRequiredPromptPorts)
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 : Array.Empty<string>(),
+            UnparsedLineIssues = unparsed,
         };
     }
 }

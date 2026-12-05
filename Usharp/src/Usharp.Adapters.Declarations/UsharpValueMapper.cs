@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using FrameworkAbstractions.Converters;
 using Plate.DslMethod.Usharp;
 using Usharp.Semantics;
@@ -102,7 +103,13 @@ public static class UsharpValueMapper
 
     /// <summary>USharp 数据值 → 指定类型实例（尽力映射；不可映射 ⇒ null）。</summary>
     public static object? ToObject(UsharpValue value, Type target)
-        => ToObject(value, target, failures: null, path: string.Empty, depth: 0);
+    {
+        // 即使调用方不读取失败报告，内部也始终记录失败，供“失败后禁止写入”判据使用。
+        var failures = new List<UsharpFailure>();
+        var converted = ToObject(value, target, failures, path: string.Empty, depth: 0);
+        // 公共无报告入口同样不得把部分构造对象/已写入一半的集合交给调用方。
+        return failures.Count == 0 ? converted : null;
+    }
 
     /// <summary>
     /// 失败可见的映射入口：返回 value + 失败报告（不抛、不静默吞）。
@@ -148,7 +155,12 @@ public static class UsharpValueMapper
     {
         if (target == typeof(object)) return Uncooked(scalar);
         var t = Nullable.GetUnderlyingType(target) ?? target;
-        if (scalar.Kind == UsharpScalarKind.Null) return null;
+        if (scalar.Kind == UsharpScalarKind.Null)
+        {
+            if (target.IsValueType && Nullable.GetUnderlyingType(target) is null)
+                return Fail("null-for-nonnullable-value-type", path, failures);
+            return null;
+        }
         if (t == typeof(string)) return scalar.Text;
         if (t == typeof(bool))
             return UsharpLineReader.TryBool(scalar.Text, UsharpBoolLexicon.Extended, out var b)
@@ -206,7 +218,20 @@ public static class UsharpValueMapper
             var elem = target.GetElementType()!;
             var arr = Array.CreateInstance(elem, list.Items.Count);
             for (var i = 0; i < list.Items.Count; i++)
-                arr.SetValue(ToObject(list.Items[i], elem, failures, $"{path}[{i}]", depth + 1), i);
+            {
+                var itemPath = $"{path}[{i}]";
+                var before = failures?.Count ?? 0;
+                var item = ToObject(list.Items[i], elem, failures, itemPath, depth + 1);
+                if (FailedSince(failures, before)) return Array.CreateInstance(elem, 0);
+                if (item is null && elem.IsValueType && Nullable.GetUnderlyingType(elem) is null)
+                {
+                    Fail("converted-null-for-nonnullable", itemPath, failures);
+                    return Array.CreateInstance(elem, 0);
+                }
+
+                arr.SetValue(item, i);
+            }
+
             return arr;
         }
 
@@ -215,7 +240,20 @@ public static class UsharpValueMapper
 
         var result = new List<object?>(list.Items.Count);
         for (var i = 0; i < list.Items.Count; i++)
-            result.Add(ToObject(list.Items[i], itemType, failures, $"{path}[{i}]", depth + 1));
+        {
+            var before = failures?.Count ?? 0;
+            var itemPath = $"{path}[{i}]";
+            var item = ToObject(list.Items[i], itemType, failures, itemPath, depth + 1);
+            // 转换失败时禁止把 null/默认值加入集合，也不再构造强类型列表。
+            if (FailedSince(failures, before)) return result;
+            if (item is null && itemType.IsValueType && Nullable.GetUnderlyingType(itemType) is null)
+            {
+                Fail("converted-null-for-nonnullable", itemPath, failures);
+                return result;
+            }
+
+            result.Add(item);
+        }
 
         if (target == typeof(object) || target.IsAssignableFrom(typeof(List<object?>))) return result;
         var listType = typeof(List<>).MakeGenericType(itemType);
@@ -252,22 +290,36 @@ public static class UsharpValueMapper
             {
                 var map = (IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(keyType, valueType))!;
                 foreach (var f in record.Fields)
-                    map[f.Key] = ToObject(f.Value, valueType, failures, $"{path}.{f.Key}", depth + 1);
+                {
+                    var before = failures?.Count ?? 0;
+                    var value = ToObject(f.Value, valueType, failures, $"{path}.{f.Key}", depth + 1);
+                    if (FailedSince(failures, before)) return map;
+                    map[f.Key] = value;
+                }
+
                 return map;
             }
         }
 
         if (target == typeof(object) || target.IsAbstract || target.IsInterface)
-            return RecordToDictionary(record, failures, path);
+            return RecordToDictionary(record, failures, path, depth);
 
         var plan = GetPlan(target);
-        if (plan.Ctor is null) return RecordToDictionary(record, failures, path);
+        if (plan.Ctor is null) return RecordToDictionary(record, failures, path, depth);
 
         // 无参构造：逐属性注入。
         if (plan.CtorParams is null or { Length: 0 })
         {
-            var instance = plan.Ctor.Invoke(null);
-            if (instance is null) return RecordToDictionary(record, failures, path);
+            object instance;
+            try
+            {
+                instance = plan.Ctor.Invoke(null);
+            }
+            catch (Exception ex)
+            {
+                return Fail($"ctor-failed({ex.GetType().Name})", path, failures)!;
+            }
+
             foreach (var f in record.Fields)
             {
                 if (!plan.ByName.TryGetValue(f.Key, out var m)) continue;
@@ -281,14 +333,55 @@ public static class UsharpValueMapper
         for (var i = 0; i < plan.CtorParams.Length; i++)
         {
             var p = plan.CtorParams[i];
+            UsharpValue? fieldValue = null;
             foreach (var f in record.Fields)
             {
                 if (!string.Equals(f.Key, p.Name, StringComparison.OrdinalIgnoreCase)) continue;
-                ctorArgs[i] = ToObject(f.Value, p.ParameterType, failures, $"{path}.{p.Name}", depth + 1);
+                fieldValue = f.Value;
                 break;
             }
+
+            var parameterPath = $"{path}.{p.Name}";
+            if (fieldValue is null)
+            {
+                if (p.HasDefaultValue)
+                {
+                    ctorArgs[i] = p.DefaultValue;
+                    continue;
+                }
+
+                if (AllowsMissingCtorArgument(p))
+                {
+                    // 可空引用、Nullable<T> 或可选参数允许缺省；无默认值的普通引用参数仍是必填。
+                    ctorArgs[i] = null;
+                    continue;
+                }
+
+                Fail($"ctor-required-missing({p.Name})", path, failures);
+                return null!;
+            }
+
+            var before = failures?.Count ?? 0;
+            var converted = ToObject(fieldValue, p.ParameterType, failures, parameterPath, depth + 1);
+            if (FailedSince(failures, before)) return null!;
+            if (converted is null && IsRequiredNonNullable(p))
+            {
+                Fail("converted-null-for-nonnullable", parameterPath, failures);
+                return null!;
+            }
+
+            ctorArgs[i] = converted;
         }
-        return plan.Ctor.Invoke(ctorArgs) ?? (object)RecordToDictionary(record, failures, path);
+
+        try
+        {
+            return plan.Ctor.Invoke(ctorArgs)
+                   ?? (object)RecordToDictionary(record, failures, path, depth);
+        }
+        catch (Exception ex)
+        {
+            return Fail($"ctor-failed({ex.GetType().Name})", path, failures)!;
+        }
     }
 
     /// <summary>
@@ -305,12 +398,21 @@ public static class UsharpValueMapper
         List<UsharpFailure>? failures, string path)
     {
         var setterFailed = false;
+        var beforeConversion = failures?.Count ?? 0;
+        var converted = ToObject(value, member.Type, failures, path, depth + 1);
+        if (FailedSince(failures, beforeConversion)) return;
+
+        if (converted is null && IsRequiredNonNullable(member.Property, member.Type))
+        {
+            Fail("converted-null-for-nonnullable", path, failures);
+            return;
+        }
 
         if (member.Set is not null)
         {
             try
             {
-                member.Set(instance, ToObject(value, member.Type, failures, path, depth + 1));
+                member.Set(instance, converted);
                 return;
             }
             catch (Exception ex)
@@ -325,7 +427,7 @@ public static class UsharpValueMapper
         {
             try
             {
-                setter.Invoke(instance, new[] { ToObject(value, member.Type, failures, path, depth + 1) });
+                setter.Invoke(instance, new[] { converted });
                 return;
             }
             catch (Exception ex)
@@ -363,7 +465,13 @@ public static class UsharpValueMapper
                 if (target is IDictionary<string, object> objectMap)
                 {
                     foreach (var f in record.Fields)
-                        objectMap[f.Key] = ToObject(f.Value, typeof(object), failures, $"{path}.{f.Key}", depth + 1)!;
+                    {
+                        var before = failures?.Count ?? 0;
+                        var item = ToObject(f.Value, typeof(object), failures, $"{path}.{f.Key}", depth + 1);
+                        if (FailedSince(failures, before)) return;
+                        objectMap[f.Key] = item!;
+                    }
+
                     return;
                 }
 
@@ -372,7 +480,19 @@ public static class UsharpValueMapper
                 {
                     var valueType = GetDictionaryValueType(declaredType);
                     foreach (var f in record.Fields)
-                        map[f.Key] = ToObject(f.Value, valueType, failures, $"{path}.{f.Key}", depth + 1);
+                    {
+                        var before = failures?.Count ?? 0;
+                        var item = ToObject(f.Value, valueType, failures, $"{path}.{f.Key}", depth + 1);
+                        if (FailedSince(failures, before)) return;
+                        if (item is null && valueType.IsValueType && Nullable.GetUnderlyingType(valueType) is null)
+                        {
+                            Fail("converted-null-for-nonnullable", $"{path}.{f.Key}", failures);
+                            return;
+                        }
+
+                        map[f.Key] = item;
+                    }
+
                     return;
                 }
 
@@ -393,7 +513,19 @@ public static class UsharpValueMapper
                     listTarget.Clear();
                     var index = 0;
                     foreach (var item in list.Items)
-                        listTarget.Add(ToObject(item, itemType, failures, $"{path}[{index++}]", depth + 1));
+                    {
+                        var before = failures?.Count ?? 0;
+                        var converted = ToObject(item, itemType, failures, $"{path}[{index}]", depth + 1);
+                        if (FailedSince(failures, before)) return;
+                        if (converted is null && itemType.IsValueType && Nullable.GetUnderlyingType(itemType) is null)
+                        {
+                            Fail("converted-null-for-nonnullable", $"{path}[{index}]", failures);
+                            return;
+                        }
+
+                        listTarget.Add(converted);
+                        index++;
+                    }
                 }
                 return;
         }
@@ -421,11 +553,61 @@ public static class UsharpValueMapper
     }
 
     private static Dictionary<string, object?> RecordToDictionary(
-        UsharpRecord record, List<UsharpFailure>? failures = null, string path = "")
+        UsharpRecord record, List<UsharpFailure>? failures, string path, int depth)
     {
         var dict = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var f in record.Fields)
-            dict[f.Key] = ToObject(f.Value, typeof(object), failures, $"{path}.{f.Key}", depth: 0);
+        {
+            var before = failures?.Count ?? 0;
+            var value = ToObject(f.Value, typeof(object), failures, $"{path}.{f.Key}", depth + 1);
+            if (FailedSince(failures, before)) return dict;
+            dict[f.Key] = value;
+        }
+
         return dict;
     }
+
+    private static bool FailedSince(List<UsharpFailure>? failures, int before)
+        => failures is not null && failures.Count > before;
+
+    /// <summary>缺少字段时是否可传 null：Nullable&lt;T&gt;、明确可空引用，或未标注 non-null 的历史引用 DTO。</summary>
+    private static bool AllowsMissingCtorArgument(ParameterInfo parameter)
+    {
+        var type = parameter.ParameterType;
+        if (!type.IsValueType)
+        {
+            var nullable = FindNullableAttribute(parameter);
+            if (nullable is null) return false; // 无注解的历史必填引用参数：缺字段仍按必填失败。
+            var flags = nullable.GetType().GetField("NullableFlags")?.GetValue(nullable) as byte[];
+            return flags is { Length: > 0 } && flags[0] == 2;
+        }
+
+        return Nullable.GetUnderlyingType(type) is not null;
+    }
+
+    /// <summary>
+    /// 显式 null 是否应拒绝：非空值类型始终拒绝；引用类型仅在元数据明确标注 NonNull 时拒绝。
+    /// 未启用 nullable 的历史 DTO 没有该标注，保留旧的 null 兼容行为。
+    /// </summary>
+    private static bool IsRequiredNonNullable(ParameterInfo parameter)
+        => IsRequiredNonNullable(parameter.ParameterType, parameter);
+
+    private static bool IsRequiredNonNullable(PropertyInfo? property, Type type)
+        => IsRequiredNonNullable(type, property);
+
+    private static bool IsRequiredNonNullable(Type type, ICustomAttributeProvider? metadata)
+    {
+        if (type.IsValueType) return Nullable.GetUnderlyingType(type) is null;
+        var nullable = FindNullableAttribute(metadata);
+        if (nullable is null) return false;
+
+        var flags = nullable.GetType().GetField("NullableFlags")?.GetValue(nullable) as byte[];
+        // 1 = non-null；2 = nullable。泛型参数的容器注解不在这里展开，只判断顶层参数。
+        return flags is { Length: > 0 } && flags[0] == 1;
+    }
+
+    private static Attribute? FindNullableAttribute(ICustomAttributeProvider? metadata)
+        => metadata?.GetCustomAttributes(inherit: false)
+            .OfType<Attribute>()
+            .FirstOrDefault(a => a.GetType().FullName == "System.Runtime.CompilerServices.NullableAttribute");
 }

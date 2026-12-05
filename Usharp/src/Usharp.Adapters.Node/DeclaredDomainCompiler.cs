@@ -51,12 +51,20 @@ public static class DeclaredDomainCompiler
         DomainCompileProfile profile,
         string? keyspaceDirectory)
     {
-        var context = profile == DomainCompileProfile.SingleFileWithKeyspace && !string.IsNullOrWhiteSpace(keyspaceDirectory)
-            ? LoadKeyspaceContext(keyspaceDirectory!)
+        ArgumentException.ThrowIfNullOrWhiteSpace(domainPath);
+        var normalizedDomainPath = Path.GetFullPath(domainPath);
+        var normalizedKeyspaceDirectory = profile == DomainCompileProfile.SingleFileWithKeyspace
+                                          && !string.IsNullOrWhiteSpace(keyspaceDirectory)
+            ? Path.GetFullPath(keyspaceDirectory!)
+            : null;
+
+        var context = normalizedKeyspaceDirectory is not null
+            ? LoadKeyspaceContext(normalizedKeyspaceDirectory)
             : Array.Empty<(string Path, string Text)>();
 
-        var text = File.ReadAllText(domainPath);
-        var key = Key(domainPath, text, profile, context);
+        var text = File.ReadAllText(normalizedDomainPath);
+        var cacheRoot = normalizedKeyspaceDirectory ?? Path.GetDirectoryName(normalizedDomainPath)!;
+        var key = Key(normalizedDomainPath, text, domainKey, profile, normalizedKeyspaceDirectory, context);
 
         if (Cache.TryGet(key, out var hit) && hit is not null)
         {
@@ -65,9 +73,13 @@ public static class DeclaredDomainCompiler
 
         var documents = new List<(string Path, string Text)>(context.Count + 1);
         documents.AddRange(context);
-        documents.Add((domainPath, text));
+        documents.Add((normalizedDomainPath, text));
 
-        var compilation = UsharpCompilation.Compile(documents);
+        var sources = documents
+            .Select(static d => new UsharpSourceFile(d.Path, d.Text))
+            .ToArray();
+        var compilation = UsharpCompilationHost.Shared.Resolve(
+            DeclarationClosures.FromSources(sources, identity: "domain:" + normalizedDomainPath, root: cacheRoot));
         if (compilation.HasErrors)
         {
             return Store(key, new DomainCompileOutcome(null, compilation.Diagnostics, false, "compile-errors"));
@@ -146,19 +158,30 @@ public static class DeclaredDomainCompiler
     }
 
     private static string Key(
-        string path,
-        string text,
+        string domainPath,
+        string domainText,
+        string domainKey,
         DomainCompileProfile profile,
+        string? keyspaceDirectory,
         IReadOnlyList<(string Path, string Text)> context)
     {
         var builder = new StringBuilder();
-        builder.Append(path).Append('|').Append(profile).Append('|');
+        AppendKeyPart(builder, "domain-path", domainPath);
+        AppendKeyPart(builder, "domain-key", domainKey);
+        AppendKeyPart(builder, "profile", profile.ToString());
+        AppendKeyPart(builder, "keyspace-root", keyspaceDirectory ?? string.Empty);
         foreach (var doc in context)
         {
-            builder.Append(Path.GetFileName(doc.Path)).Append('|').Append(doc.Text).Append('\n');
+            AppendKeyPart(builder, "context-path", Path.GetFullPath(doc.Path));
+            AppendKeyPart(builder, "context-text", doc.Text);
         }
 
-        builder.Append("--domain--|").Append(text);
+        AppendKeyPart(builder, "domain-text", domainText);
         return ContentHash.Sha256Hex(builder.ToString());
+    }
+
+    private static void AppendKeyPart(StringBuilder builder, string name, string value)
+    {
+        builder.Append(name).Append(':').Append(value.Length).Append(':').Append(value).Append('\n');
     }
 }

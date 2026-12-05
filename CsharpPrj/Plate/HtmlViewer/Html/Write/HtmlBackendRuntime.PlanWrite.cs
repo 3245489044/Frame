@@ -215,10 +215,13 @@ public sealed partial class HtmlBackendRuntime
         // C5 单出口：一次写回恰一条报告（裁决字段 = UiLandingVerdict 单点映射，禁各层再判）。
         // 区域明细/失败明细只在下述条件行输出（Applied 时不再重复叙述三遍）。
         var verdict = UiLandingVerdictRule.From(result);
+        var failedWithReasons = FormatTargetReasons(result.FailedTargets, result.TargetReasons);
+        var skippedWithReasons = FormatTargetReasons(result.UnchangedTargets, result.TargetReasons);
         Report("HtmlWriteReport",
             $"write kind={plan?.Kind} source={source} trace={trace} verdict={verdict} status={result.Status}, " +
             $"written={result.Written.Count}, unchanged={result.UnchangedTargets?.Count ?? 0}, failed={result.FailedTargets?.Count ?? 0}, " +
             $"conflicts={result.Conflicts?.Count ?? 0}, anomalies={result.Anomalies?.Count ?? 0}, elapsedMs={elapsed}, marshalWaitMs={marshalWait}, " +
+            $"failedTargets=[{failedWithReasons}], skippedTargets=[{skippedWithReasons}], " +
             $"documentId={(string.IsNullOrWhiteSpace(result.DocumentId) ? "-" : result.DocumentId)}");
         if (verdict != UiLandingVerdict.Applied)
             Report("EventBridge_writeback",
@@ -230,6 +233,17 @@ public sealed partial class HtmlBackendRuntime
         // 回调自身异常不得反向把成功写回改判为失败（结算方须自行保证不抛出）。
         plan?.OnSettled?.Invoke(effective ?? plan, result);
         return result;
+    }
+
+    private static string FormatTargetReasons(
+        IReadOnlyList<string>? targets,
+        IReadOnlyDictionary<string, string>? reasons)
+    {
+        if (targets is null || targets.Count == 0) return string.Empty;
+        return string.Join(",", targets.Select(target =>
+            reasons is not null && reasons.TryGetValue(target, out var reason) && !string.IsNullOrWhiteSpace(reason)
+                ? target + ":" + reason.Replace('[', '(').Replace(']', ')').Replace(',', ';')
+                : target));
     }
 
     /// <summary>帧预算（B5-3 降级链）：裁决单源 = <see cref="WriteBudgetPolicy.DecideTargets"/>；本层只负责记账与可见化。</summary>

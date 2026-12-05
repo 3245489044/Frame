@@ -11,7 +11,12 @@ public sealed record UsharpKeySurfaceDecl(
 public sealed record UsharpKeyAxisDecl(
     string FamilyId, string Name, string Shape, bool Required,
     IReadOnlyList<string> AllowedValues, IReadOnlyList<string> DisallowInfix,
-    string? Canonical = null);
+    string? Canonical = null)
+{
+    public UsharpFieldState RequiredState { get; init; } = UsharpFieldState.Valid;
+    public string? RequiredRaw { get; init; }
+    public int LineNumber { get; init; }
+}
 
 /// <summary>坐标规范规则：<c>from=&lt;前缀|*&gt; | rule=strip-prefix|identity | on-miss=Fail|Keep</c>。</summary>
 public sealed record UsharpKeyCanonicalRuleDecl(
@@ -20,7 +25,12 @@ public sealed record UsharpKeyCanonicalRuleDecl(
 /// <summary>坐标规范规则集：<c>canonical &lt;family&gt;/&lt;axis&gt;/&lt;name&gt; | idempotent=True</c>。</summary>
 public sealed record UsharpKeyCanonicalSetDecl(
     string FamilyId, string Axis, string Name, bool Idempotent,
-    IReadOnlyList<UsharpKeyCanonicalRuleDecl> Rules);
+    IReadOnlyList<UsharpKeyCanonicalRuleDecl> Rules)
+{
+    public UsharpFieldState IdempotentState { get; init; } = UsharpFieldState.Valid;
+    public string? IdempotentRaw { get; init; }
+    public int LineNumber { get; init; }
+}
 
 /// <summary>键族声明：身份模板 + 面 + 轴 + 别名 + 派生前缀（+ 可逆性与坐标规则集）。</summary>
 public sealed record UsharpKeyFamilyDecl(
@@ -31,12 +41,23 @@ public sealed record UsharpKeyFamilyDecl(
     IReadOnlyList<UsharpKeySurfaceDecl> Surfaces, IReadOnlyList<UsharpKeyAxisDecl> Axes,
     IReadOnlyDictionary<string, bool> DerivedPrefixReversibility,
     IReadOnlyList<UsharpKeyCanonicalSetDecl> CanonicalSets,
-    bool? Authority = null, string? KindLexicon = null);
+    bool? Authority = null, string? KindLexicon = null)
+{
+    public UsharpFieldState AuthorityState { get; init; } = UsharpFieldState.Missing;
+    public string? AuthorityRaw { get; init; }
+    public int AuthorityLineNumber { get; init; }
+
+}
 
 /// <summary>键端口声明：<c>port &lt;name&gt; | direction=In | family=&lt;id&gt; | required=true</c>。</summary>
 public sealed record UsharpKeyPortDecl(
     string Name, string Direction, string FamilyId, bool Required,
-    string? DefaultValue, string? Cardinality);
+    string? DefaultValue, string? Cardinality)
+{
+    public UsharpFieldState RequiredState { get; init; } = UsharpFieldState.Valid;
+    public string? RequiredRaw { get; init; }
+    public int LineNumber { get; init; }
+}
 
 /// <summary>空集策略声明：<c>policy &lt;key&gt; | value=CreateMember</c>。</summary>
 public sealed record UsharpKeyPolicyDecl(string Key, string Value);
@@ -60,6 +81,12 @@ public sealed record UsharpKeySpaceDecl(
     string SourceFile, int LineNumber,
     IReadOnlyList<UsharpKeyRequiredPolicyDecl>? RequiredPolicies = null)
 {
+    /// <summary>字段袋坏段/重复键及布尔原值非法（逐次出现，含原始行号）。</summary>
+    public IReadOnlyList<UsharpFieldIssue> FieldIssues { get; init; } = Array.Empty<UsharpFieldIssue>();
+
+    /// <summary>无法识别的整行（原文 + 原始行号）。</summary>
+    public IReadOnlyList<UsharpLineIssue> UnparsedLineIssues { get; init; } = Array.Empty<UsharpLineIssue>();
+
     /// <summary>投影单条 <c>[KeySpace]</c>（无名 ⇒ null）。</summary>
     public static UsharpKeySpaceDecl? From(DslDeclaration d)
     {
@@ -73,7 +100,26 @@ public sealed record UsharpKeySpaceDecl(
         var requiredPolicies = new List<UsharpKeyRequiredPolicyDecl>();
         var derives = new List<UsharpKeyDeriveDecl>();
         var unparsed = new List<string>();
+        var unparsedIssues = new List<UsharpLineIssue>();
+        var issues = UsharpLineReader.DuplicateHeaderFields(d).ToList();
         CanonicalBuilder? canonical = null;
+
+        void BadLine(string text, int lineNumber)
+        {
+            unparsed.Add(text);
+            unparsedIssues.Add(new UsharpLineIssue(text, lineNumber));
+        }
+
+        UsharpFieldParseResult<bool> BoolField(
+            IReadOnlyDictionary<string, string> fields, string key, int lineNumber,
+            UsharpBoolLexicon lexicon = UsharpBoolLexicon.Extended)
+        {
+            var raw = fields.TryGetValue(key, out var text) ? text : null;
+            var parsed = UsharpLineReader.ParseBoolField(raw, lexicon);
+            if (parsed.IsInvalid)
+                issues.Add(new UsharpFieldIssue(key, raw, lineNumber, UsharpFieldIssueKind.InvalidValue));
+            return parsed;
+        }
 
         FamilyBuilder Family(string id)
         {
@@ -89,27 +135,42 @@ public sealed record UsharpKeySpaceDecl(
             if (canonical is null) return;
             Family(canonical.FamilyId).CanonicalSets.Add(new UsharpKeyCanonicalSetDecl(
                 canonical.FamilyId, canonical.Axis, canonical.Name, canonical.Idempotent,
-                canonical.Rules.ToList()));
+                canonical.Rules.ToList())
+        {
+            IdempotentState = canonical.IdempotentState,
+            IdempotentRaw = canonical.IdempotentRaw,
+            LineNumber = canonical.LineNumber,
+        });
             canonical = null;
         }
 
-        foreach (var raw in d.Continuation)
+        for (var lineIndex = 0; lineIndex < d.Continuation.Count; lineIndex++)
         {
-            var line = (raw ?? string.Empty).Trim();
-            if (line.Length == 0) continue;
+            var lineNumber = d.ContinuationLineAt(lineIndex);
+            var line = (d.Continuation[lineIndex] ?? string.Empty).Trim();
+            if (line.Length == 0 || line[0] == '#') continue;
 
             var parts = UsharpLineReader.SplitParts(line);
             var head = parts[0];
-            var fields = UsharpLineReader.ParseFieldBag(parts, 1, StringComparer.OrdinalIgnoreCase);
+            var bag = UsharpLineReader.ParseFieldBagStrict(parts, 1, StringComparer.OrdinalIgnoreCase);
+            var fields = bag.Fields;
 
             // canonical 段内的规则续行（from=…）；非规则行 ⇒ 结束该段回到常规首词解析。
             if (canonical is not null)
             {
-                var ruleFields = UsharpLineReader.ParseFieldBag(parts, 0, StringComparer.OrdinalIgnoreCase);
+                var ruleBag = UsharpLineReader.ParseFieldBagStrict(parts, 0, StringComparer.OrdinalIgnoreCase);
+                var ruleFields = ruleBag.Fields;
                 if (ruleFields.TryGetValue("from", out var ruleFrom) && ruleFrom.Length > 0)
                 {
+                    // 规则首段 `rule ...` 是位置词，只严格收集其后的 |字段；
+                    // 若首段自身就是 from=...，也纳入检查。
+                    UsharpLineReader.CollectBagIssues(bag, lineNumber, issues);
+                    if (parts[0].Contains('='))
+                        UsharpLineReader.CollectBagIssues(
+                            UsharpLineReader.ParseFieldBagStrict(new[] { parts[0] }, 0,
+                                StringComparer.OrdinalIgnoreCase), lineNumber, issues);
                     var rule = UsharpLineReader.Get(ruleFields, "rule");
-                    if (string.IsNullOrWhiteSpace(rule)) { unparsed.Add(line); continue; }
+                    if (string.IsNullOrWhiteSpace(rule)) { BadLine(line, lineNumber); continue; }
                     canonical.Rules.Add(new UsharpKeyCanonicalRuleDecl(
                         ruleFrom, rule, UsharpLineReader.Get(ruleFields, "on-miss") ?? "Fail",
                         UsharpLineReader.Get(ruleFields, "family")));
@@ -118,6 +179,19 @@ public sealed record UsharpKeySpaceDecl(
 
                 FlushCanonical();
             }
+
+            var knownHead = UsharpLineReader.TryHead(head, "family", out _)
+                || UsharpLineReader.TryHead(head, "surface", out _)
+                || UsharpLineReader.TryHead(head, "axis", out _)
+                || UsharpLineReader.TryHead(head, "canonical", out _)
+                || UsharpLineReader.TryHead(head, "alias", out _)
+                || UsharpLineReader.TryHead(head, "derived", out _)
+                || UsharpLineReader.TryHead(head, "port", out _)
+                || UsharpLineReader.TryHead(head, "policy", out _)
+                || UsharpLineReader.TryHead(head, "required-policy", out _)
+                || UsharpLineReader.TryHead(head, "derive", out _);
+            if (knownHead)
+                UsharpLineReader.CollectBagIssues(bag, lineNumber, issues);
 
             if (UsharpLineReader.TryHead(head, "family", out var familyId))
             {
@@ -132,7 +206,14 @@ public sealed record UsharpKeySpaceDecl(
                 family.OrderKeys.AddRange(UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "orderKeys")));
                 family.IdentityKeys.AddRange(UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "identity")));
                 family.DerivedPrefixes.AddRange(UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "derivedPrefixes")));
-                family.Authority = ParseOptionalBool(UsharpLineReader.Get(fields, "authority")) ?? family.Authority;
+                var authority = BoolField(fields, "authority", lineNumber, UsharpBoolLexicon.NumericYes);
+                if (authority.State != UsharpFieldState.Missing)
+                {
+                    family.AuthorityState = authority.State;
+                    family.AuthorityRaw = authority.Raw;
+                    family.AuthorityLineNumber = lineNumber;
+                    if (authority.IsValid) family.Authority = authority.Value;
+                }
                 family.KindLexicon = UsharpLineReader.Get(fields, "kind-lexicon") ?? family.KindLexicon;
                 continue;
             }
@@ -140,7 +221,7 @@ public sealed record UsharpKeySpaceDecl(
             if (UsharpLineReader.TryHead(head, "surface", out var surfaceRef))
             {
                 var (family, name) = UsharpLineReader.SplitRef(surfaceRef);
-                if (family.Length == 0 || name.Length == 0) { unparsed.Add(line); continue; }
+                if (family.Length == 0 || name.Length == 0) { BadLine(line, lineNumber); continue; }
                 Family(family).Surfaces.Add(new UsharpKeySurfaceDecl(
                     family, name, UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "templates")),
                     UsharpLineReader.Get(fields, "prefix"), UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "readOnly"))));
@@ -150,12 +231,18 @@ public sealed record UsharpKeySpaceDecl(
             if (UsharpLineReader.TryHead(head, "axis", out var axisRef))
             {
                 var (family, name) = UsharpLineReader.SplitRef(axisRef);
-                if (family.Length == 0 || name.Length == 0) { unparsed.Add(line); continue; }
+                if (family.Length == 0 || name.Length == 0) { BadLine(line, lineNumber); continue; }
+                var required = BoolField(fields, "required", lineNumber);
                 Family(family).Axes.Add(new UsharpKeyAxisDecl(
                     family, name, UsharpLineReader.Get(fields, "shape") ?? "text",
-                    !string.Equals(UsharpLineReader.Get(fields, "required"), "false", StringComparison.OrdinalIgnoreCase),
+                    required.Value ?? required.IsMissing,
                     UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "allowed")), UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "disallow")),
-                    UsharpLineReader.Get(fields, "canonical")));
+                    UsharpLineReader.Get(fields, "canonical"))
+                {
+                    RequiredState = required.State,
+                    RequiredRaw = required.Raw,
+                    LineNumber = lineNumber,
+                });
                 continue;
             }
 
@@ -164,13 +251,14 @@ public sealed record UsharpKeySpaceDecl(
                 var segments = canonicalRef.Split('/', StringSplitOptions.TrimEntries);
                 if (segments.Length != 3 || segments.Any(static s => s.Length == 0))
                 {
-                    unparsed.Add(line);
+                    BadLine(line, lineNumber);
                     continue;
                 }
 
+                var idempotent = BoolField(fields, "idempotent", lineNumber);
                 canonical = new CanonicalBuilder(
                     segments[0], segments[1], segments[2],
-                    !string.Equals(UsharpLineReader.Get(fields, "idempotent"), "false", StringComparison.OrdinalIgnoreCase));
+                    idempotent.Value ?? idempotent.IsMissing, idempotent.State, idempotent.Raw, lineNumber);
                 continue;
             }
 
@@ -178,7 +266,7 @@ public sealed record UsharpKeySpaceDecl(
             {
                 var (family, _) = UsharpLineReader.SplitRef(aliasRef);
                 var template = UsharpLineReader.Get(fields, "template") ?? UsharpLineReader.Get(fields, "templates");
-                if (family.Length == 0 || string.IsNullOrWhiteSpace(template)) { unparsed.Add(line); continue; }
+                if (family.Length == 0 || string.IsNullOrWhiteSpace(template)) { BadLine(line, lineNumber); continue; }
                 Family(family).Aliases.AddRange(UsharpLineReader.SplitList(template));
                 continue;
             }
@@ -186,16 +274,16 @@ public sealed record UsharpKeySpaceDecl(
             if (UsharpLineReader.TryHead(head, "derived", out var derivedRef))
             {
                 var bag = StrictKeyValueArguments.Parse(new[] { derivedRef }, skip: 0, comparer: StringComparer.Ordinal);
-                if (bag.Fields.Count == 0) { unparsed.Add(line); continue; }
+                if (bag.Fields.Count == 0) { BadLine(line, lineNumber); continue; }
 
                 var derivedPair = bag.Fields.First();
                 var familyRole = derivedPair.Key;
                 var prefix = derivedPair.Value;
                 var slash = familyRole.IndexOf('/');
-                if (slash <= 0 || slash >= familyRole.Length - 1 || prefix.Length == 0) { unparsed.Add(line); continue; }
+                if (slash <= 0 || slash >= familyRole.Length - 1 || prefix.Length == 0) { BadLine(line, lineNumber); continue; }
                 var builder = Family(familyRole[..slash]);
-                var reversible = !string.Equals(
-                    UsharpLineReader.Get(fields, "reversible"), "false", StringComparison.OrdinalIgnoreCase);
+                var reversibleField = BoolField(fields, "reversible", lineNumber);
+                var reversible = reversibleField.Value ?? reversibleField.IsMissing;
                 if (!builder.DerivedPrefixes.Contains(prefix, StringComparer.Ordinal))
                 {
                     builder.DerivedPrefixes.Add(prefix);
@@ -207,24 +295,30 @@ public sealed record UsharpKeySpaceDecl(
 
             if (UsharpLineReader.TryHead(head, "port", out var portName))
             {
+                var required = BoolField(fields, "required", lineNumber);
                 ports.Add(new UsharpKeyPortDecl(
                     portName, UsharpLineReader.Get(fields, "direction") ?? "In", UsharpLineReader.Get(fields, "family") ?? string.Empty,
-                    !string.Equals(UsharpLineReader.Get(fields, "required"), "false", StringComparison.OrdinalIgnoreCase),
-                    UsharpLineReader.Get(fields, "default"), UsharpLineReader.Get(fields, "cardinality")));
+                    required.Value ?? required.IsMissing,
+                    UsharpLineReader.Get(fields, "default"), UsharpLineReader.Get(fields, "cardinality"))
+                {
+                    RequiredState = required.State,
+                    RequiredRaw = required.Raw,
+                    LineNumber = lineNumber,
+                });
                 continue;
             }
 
             if (UsharpLineReader.TryHead(head, "policy", out var policyKey))
             {
                 var value = UsharpLineReader.Get(fields, "value");
-                if (string.IsNullOrWhiteSpace(value)) { unparsed.Add(line); continue; }
+                if (string.IsNullOrWhiteSpace(value)) { BadLine(line, lineNumber); continue; }
                 policies.Add(new UsharpKeyPolicyDecl(policyKey, value));
                 continue;
             }
 
             if (UsharpLineReader.TryHead(head, "required-policy", out var requiredPolicyKey))
             {
-                if (string.IsNullOrWhiteSpace(requiredPolicyKey)) { unparsed.Add(line); continue; }
+                if (string.IsNullOrWhiteSpace(requiredPolicyKey)) { BadLine(line, lineNumber); continue; }
                 requiredPolicies.Add(new UsharpKeyRequiredPolicyDecl(requiredPolicyKey.Trim()));
                 continue;
             }
@@ -232,12 +326,12 @@ public sealed record UsharpKeySpaceDecl(
             if (UsharpLineReader.TryHead(head, "derive", out var deriveName))
             {
                 var chain = UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "chain"));
-                if (chain.Count == 0) { unparsed.Add(line); continue; }
+                if (chain.Count == 0) { BadLine(line, lineNumber); continue; }
                 derives.Add(new UsharpKeyDeriveDecl(deriveName, chain));
                 continue;
             }
 
-            unparsed.Add(line);
+            BadLine(line, lineNumber);
         }
 
         FlushCanonical();
@@ -245,11 +339,12 @@ public sealed record UsharpKeySpaceDecl(
         return new UsharpKeySpaceDecl(
             d.Name.Trim(), domains, families.Select(f => f.Build()).ToList(),
             ports, policies, derives, unparsed, d.SourceFile, d.LineNumber,
-            requiredPolicies.Count > 0 ? requiredPolicies : null);
+            requiredPolicies.Count > 0 ? requiredPolicies : null)
+        {
+            FieldIssues = issues,
+            UnparsedLineIssues = unparsedIssues,
+        };
     }
-
-    private static bool? ParseOptionalBool(string? value)
-        => UsharpLineReader.TryBool(value, UsharpBoolLexicon.NumericYes, out var parsed) ? parsed : null;
 
     private sealed class FamilyBuilder
     {
@@ -268,6 +363,9 @@ public sealed record UsharpKeySpaceDecl(
         public Dictionary<string, string> DerivedPrefixRoles { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, bool> DerivedPrefixReversibility { get; } = new(StringComparer.Ordinal);
         public bool? Authority { get; set; }
+        public UsharpFieldState AuthorityState { get; set; } = UsharpFieldState.Missing;
+        public string? AuthorityRaw { get; set; }
+        public int AuthorityLineNumber { get; set; }
         public string? KindLexicon { get; set; }
         public List<UsharpKeySurfaceDecl> Surfaces { get; } = new();
         public List<UsharpKeyAxisDecl> Axes { get; } = new();
@@ -276,23 +374,36 @@ public sealed record UsharpKeySpaceDecl(
         public UsharpKeyFamilyDecl Build() => new(
             Id, Template, FamilyPrefix, Relation, Cardinality, BusinessKeyTemplate,
             Aliases, OrderKeys, IdentityKeys, DomainId, DerivedPrefixes, DerivedPrefixRoles, Surfaces, Axes,
-            DerivedPrefixReversibility, CanonicalSets, Authority, KindLexicon);
+            DerivedPrefixReversibility, CanonicalSets, Authority, KindLexicon)
+        {
+            AuthorityState = AuthorityState,
+            AuthorityRaw = AuthorityRaw,
+            AuthorityLineNumber = AuthorityLineNumber,
+        };
     }
 
     private sealed class CanonicalBuilder
     {
-        public CanonicalBuilder(string familyId, string axis, string name, bool idempotent)
+        public CanonicalBuilder(
+            string familyId, string axis, string name, bool idempotent,
+            UsharpFieldState idempotentState, string? idempotentRaw, int lineNumber)
         {
             FamilyId = familyId;
             Axis = axis;
             Name = name;
             Idempotent = idempotent;
+            IdempotentState = idempotentState;
+            IdempotentRaw = idempotentRaw;
+            LineNumber = lineNumber;
         }
 
         public string FamilyId { get; }
         public string Axis { get; }
         public string Name { get; }
         public bool Idempotent { get; }
+        public UsharpFieldState IdempotentState { get; }
+        public string? IdempotentRaw { get; }
+        public int LineNumber { get; }
         public List<UsharpKeyCanonicalRuleDecl> Rules { get; } = new();
     }
 }

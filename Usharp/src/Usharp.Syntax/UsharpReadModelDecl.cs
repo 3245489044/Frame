@@ -19,6 +19,15 @@ public sealed record UsharpReadModelDecl(
     string SourceFile,
     int LineNumber)
 {
+    /// <summary>ttl= 在场状态与原文（非正整数为 Invalid；<see cref="TtlMs"/> 仅在合法正数时赋值）。</summary>
+    public UsharpFieldParseResult<int> Ttl { get; init; }
+
+    /// <summary>头部重复字段（first-winner 不变，仅诊断）。</summary>
+    public IReadOnlyList<UsharpFieldIssue> FieldIssues { get; init; } = Array.Empty<UsharpFieldIssue>();
+
+    /// <summary>无法解析续行的原始行号（与 <see cref="UnparsedLines"/> 同序）。</summary>
+    public IReadOnlyList<int> UnparsedLineNumbers { get; init; } = Array.Empty<int>();
+
     /// <summary>投影单条 <c>[ReadModel]</c>（无名 ⇒ null）。</summary>
     public static UsharpReadModelDecl? From(DslDeclaration d)
     {
@@ -31,9 +40,13 @@ public sealed record UsharpReadModelDecl(
             if (line.Length > 0) unparsed.Add(line);
         }
 
-        int? ttl = null;
-        if (int.TryParse(d.Field(UsharpLanguage.ReadModelFieldTtl), out var parsed) && parsed > 0)
-            ttl = parsed;
+        var rawTtl = d.HasField(UsharpLanguage.ReadModelFieldTtl)
+            ? d.Field(UsharpLanguage.ReadModelFieldTtl)
+            : null;
+        var ttlField = UsharpLineReader.ParseIntField(rawTtl);
+        if (ttlField is { State: UsharpFieldState.Valid, Value: <= 0 })
+            ttlField = ttlField with { State = UsharpFieldState.Invalid, Value = null };
+        int? ttl = ttlField.IsValid ? ttlField.Value : null;
 
         var rawFields = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.ReadModelFieldFields));
 
@@ -48,7 +61,12 @@ public sealed record UsharpReadModelDecl(
             rawFields is not null,
             unparsed,
             d.SourceFile,
-            d.LineNumber);
+            d.LineNumber)
+        {
+            Ttl = ttlField,
+            FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
+            UnparsedLineNumbers = UsharpLineReader.MapUnparsedLineNumbers(d, unparsed),
+        };
     }
 
     /// <summary>源键列表：逗号或 <c>+</c> 分隔（两种书写均接受，归一去空白）。</summary>

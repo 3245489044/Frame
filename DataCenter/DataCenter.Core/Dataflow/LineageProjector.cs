@@ -99,37 +99,24 @@ public sealed class LineageProjector : IGraphProjector
         ArgumentNullException.ThrowIfNull(product);
         ArgumentNullException.ThrowIfNull(edge);
 
-        if (!string.Equals(edge.EdgeKind, DataEdgeKinds.Derives, StringComparison.Ordinal) &&
-            !string.Equals(edge.EdgeKind, DataEdgeKinds.Aggregates, StringComparison.Ordinal))
-            return;
-
-        if (edge.ToFields.Count == 0)
-            throw new InvalidOperationException($"边 {edge.EdgeId} 未声明目标字段（字段级依赖须闭合到字段）。");
-
-        var declared = new HashSet<string>(product.OutFields.Select(f => f.Name), StringComparer.Ordinal);
-        foreach (var field in edge.ToFields)
-        {
-            if (!declared.Contains(field))
-                throw new InvalidOperationException(
-                    $"越权写：边 {edge.EdgeId} 的目标字段 '{field}' 未在目标产品 '{product.ProductId}' 的出字段中声明。");
-        }
+        GraphRules.EnsureTargetFieldsClosed(product, edge);
     }
 
     private void EnsureEndpointClosed(DataDependencyEdge edge)
-    {
-        if (!_schema.TryGetProduct(edge.ToProductId, out var target))
-            throw new InvalidOperationException(
-                $"越权写：边 {edge.EdgeId} 的目标产品 '{edge.ToProductId}' 未登记（DP1：端点必为已登记产品）。");
-
-        EnsureEndpointClosed(target, edge);
-    }
+        => GraphRules.EnsureEndpointsClosed(edge, _schema);
 
     private IReadOnlyList<DataProductSpec> SelectProducts(GraphProjectionRequest request)
     {
         IEnumerable<DataProductSpec> products = _schema.Schema.Products;
-        if (request.ProductIds is { Count: > 0 } requested)
+        if (!string.IsNullOrWhiteSpace(request.Scope))
         {
-            var wanted = new HashSet<string>(requested, StringComparer.Ordinal);
+            var scope = request.Scope.Trim();
+            products = products.Where(p => string.Equals(p.LevelId, scope, StringComparison.Ordinal));
+        }
+
+        if (request.ProductIds is not null)
+        {
+            var wanted = new HashSet<string>(request.ProductIds, StringComparer.Ordinal);
             products = products.Where(p => wanted.Contains(p.ProductId));
         }
 

@@ -38,16 +38,23 @@ public sealed class LoopStateStore
     private readonly StateLayerScheme _scheme;
     private readonly string _scope;
     private readonly LayeredStoreClient _client;
+    private readonly ILoopStateBatchWriter? _batchWriter;
 
     /// <param name="center">StateCenter（IStateCenter）。</param>
     /// <param name="scope">Session 层分区 scope（任务/会话标识）。</param>
     public LoopStateStore(IStateCenter center, string scope)
+        : this(center, scope, null)
+    {
+    }
+
+    public LoopStateStore(IStateCenter center, string scope, ILoopStateBatchWriter? batchWriter)
     {
         ArgumentNullException.ThrowIfNull(center);
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
         _scope = scope;
         _scheme = LoopKeys.BuildScheme();
         _client = new LayeredStoreClient(center, _scheme);
+        _batchWriter = batchWriter;
     }
 
     /// <summary>Session 分区 scope（任务/会话）。</summary>
@@ -77,11 +84,12 @@ public sealed class LoopStateStore
     private static CoreStateView DefaultView() => new(0, 0, LoopKeys.DefaultTokenMax, false, 1, EvalOutcome.None);
 
     private EvalOutcome ReadLastEval()
-        => Enum.TryParse<EvalOutcome>(_client.Read<string>(K(LoopKeys.LastEval)), ignoreCase: true, out var e) ? e : EvalOutcome.None;
+        => Enum.TryParse<EvalOutcome>(_client.Read<string>(K(LoopKeys.LastEval)), ignoreCase: true, out var e)
+            ? e : EvalOutcome.None;
 
     /// <summary>
     /// 还原内存工作副本（ILoopState），供五步裁决在副本上推进。确定性核心还原经
-    /// <see cref="DeterministicCoreCopier.CopyFromValues"/>（快照还原唯一入口，避免私有 setter 直写）。
+    /// <see cref="DeterministicCoreCopier.CopyFromValues"/>（确定性核心还原唯一入口，避免私有 setter 直写）。
     /// 未持久化时为默认初始工作态；Save 前的一切修改不触 Center 真源（未提交语义）。
     /// </summary>
     public ILoopState LoadWorking()
@@ -89,18 +97,28 @@ public sealed class LoopStateStore
         var working = new LoopWorkingState();
         if (HasPersisted())
         {
-            DeterministicCoreCopier.CopyFromValues(
-                working,
+            ApplyWorking(working,
                 _client.Read<int>(K(LoopKeys.BudgetLevel)),
                 _client.Read<int>(K(LoopKeys.TokenValue)),
                 _client.Read<int>(K(LoopKeys.TokenMax)),
-                _client.Read<bool>(K(LoopKeys.FlagHalt)));
-            working.Round = _client.Read<int>(K(LoopKeys.Round));
-            working.UserInput = _client.Read<string>(K(LoopKeys.UserInput));
-            working.LastResultText = _client.Read<string>(K(LoopKeys.LastResultText));
-            working.LastEval = ReadLastEval();
+                _client.Read<bool>(K(LoopKeys.FlagHalt)),
+                _client.Read<int>(K(LoopKeys.Round)),
+                _client.Read<string>(K(LoopKeys.UserInput)),
+                _client.Read<string>(K(LoopKeys.LastResultText)),
+                ReadLastEval());
         }
         return working;
+    }
+
+    private static void ApplyWorking(
+        ILoopState working, int budget, int tokenValue, int tokenMax, bool halt, int round,
+        string? userInput, string? lastResultText, EvalOutcome lastEval)
+    {
+        DeterministicCoreCopier.CopyFromValues(working, budget, tokenValue, tokenMax, halt);
+        working.Round = round;
+        working.UserInput = userInput;
+        working.LastResultText = lastResultText;
+        working.LastEval = lastEval;
     }
 
     /// <summary>
@@ -109,14 +127,29 @@ public sealed class LoopStateStore
     public void Save(ILoopState working)
     {
         ArgumentNullException.ThrowIfNull(working);
-        _client.Write(K(LoopKeys.BudgetLevel), working.Budget.Level);
-        _client.Write(K(LoopKeys.TokenValue), working.Token.Value);
-        _client.Write(K(LoopKeys.TokenMax), working.Token.Max);
-        _client.Write(K(LoopKeys.FlagHalt), working.Flag.Halt);
-        _client.Write(K(LoopKeys.Round), working.Round);
-        _client.Write(K(LoopKeys.UserInput), working.UserInput);
-        _client.Write(K(LoopKeys.LastResultText), working.LastResultText);
-        _client.Write(K(LoopKeys.LastEval), working.LastEval.ToString());
+        var values = new KeyValuePair<string, object?>[]
+        {
+            new(LoopKeys.BudgetLevel, working.Budget.Level),
+            new(LoopKeys.TokenValue, working.Token.Value),
+            new(LoopKeys.TokenMax, working.Token.Max),
+            new(LoopKeys.FlagHalt, working.Flag.Halt),
+            new(LoopKeys.Round, working.Round),
+            new(LoopKeys.UserInput, working.UserInput),
+            new(LoopKeys.LastResultText, working.LastResultText),
+            new(LoopKeys.LastEval, working.LastEval.ToString()),
+        };
+
+        if (_batchWriter is not null)
+        {
+            // 真正批量后端：八项同事务提交；失败直接上抛，禁止逐键补偿/重试造成混合态。
+            _batchWriter.WriteBatch(new LoopStateBatch(values));
+            return;
+        }
+
+        // 默认兼容路径：始终写原八键，保持外部投影/直接读者新鲜。
+        // 注意：这是八次独立写，不具备故障原子性；需要原子提交时必须注入真实 ILoopStateBatchWriter。
+        foreach (var (key, value) in values)
+            _client.Write(K(key), value);
     }
 
     /// <summary>重置确定性核心为默认初始（进入新任务的初始态语义）。</summary>

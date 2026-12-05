@@ -47,6 +47,7 @@ public sealed partial class HtmlBackendRuntime : ISurfaceWriter
         var unchanged = new List<string>();
         var failed = new List<string>();
         var anomalies = new List<string>();
+        var reasons = new Dictionary<string, string>(StringComparer.Ordinal);
 
         // 整页（首挂载）不可批量：单独落地，不进批量脚本。
         var sections = new List<SectionPlan>(batch.Count);
@@ -85,6 +86,7 @@ public sealed partial class HtmlBackendRuntime : ISurfaceWriter
                 // 预算丢弃 = 本拍未写（Skipped 口径），不是写失败：丢弃原因与计数已在
                 // 「节预算降级」行可见；归入 failed 会把降级抬成整次刷新 Failed。
                 unchanged.Add(d.Name);
+                reasons[d.Name] = "budget-dropped:" + (decision.DegradeReason ?? "section-budget");
                 _metrics.OnSection(d.Mode, applied: false);
                 _sectionTelemetry.OnSection(new SectionOutcome(d.Id, d.Mode, d.Nodes, d.Bytes, 0, "dropped", decision.DegradeReason));
             }
@@ -114,21 +116,21 @@ public sealed partial class HtmlBackendRuntime : ISurfaceWriter
         var pending = new List<PendingSection>(kept.Count);
         foreach (var s in kept)
         {
-            var prepared = Prepare(s, unchanged, failed);
+            var prepared = Prepare(s, unchanged, failed, reasons);
             if (prepared is null) continue;
             ops.Add(prepared.Op);
             pending.Add(prepared);
         }
 
         if (ops.Count == 0)
-            return WriteOutcome.Classify(applied, unchanged, failed, anomalies.Count > 0 ? anomalies : null).ToResult(trace);
+            return WriteOutcome.Classify(applied, unchanged, failed, anomalies.Count > 0 ? anomalies : null, reasons).ToResult(trace);
 
         var started = Environment.TickCount64;
         var script = "window.__uiReconcile.batch(" + JsonSerializer.Serialize(ops, BatchJsonOptions) + ")";
         var raw = HtmlElementNode.UnwrapString(await _channel.ExecuteScriptAsync(script, ct).ConfigureAwait(false));
         var jsMs = Environment.TickCount64 - started;
         var statuses = ParseBatchStatuses(raw, pending.Count);
-        Accumulate(pending, statuses, jsMs, applied, failed, anomalies);
+        Accumulate(pending, statuses, jsMs, applied, failed, anomalies, reasons);
         _metrics.OnBeat(SumNodes(pending, statuses), SumBytes(pending, statuses), decision.Dropped.Count, decision.DegradeReason);
         _metrics.OnQueueWait(UiThreadMarshaler.LastQueueWaitMs);
         // F-8 写后取证（只读诊断；不参与 Applied/Failed 裁决，异常自吞并可见化）。
@@ -144,7 +146,7 @@ public sealed partial class HtmlBackendRuntime : ISurfaceWriter
                 $"reason={decision.DegradeReason ?? "-"} trace={trace}");
         }
 
-        return WriteOutcome.Classify(applied, unchanged, failed, anomalies.Count > 0 ? anomalies : null).ToResult(trace);
+        return WriteOutcome.Classify(applied, unchanged, failed, anomalies.Count > 0 ? anomalies : null, reasons).ToResult(trace);
     }
 
     /// <summary>

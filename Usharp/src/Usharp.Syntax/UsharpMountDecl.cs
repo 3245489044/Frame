@@ -51,5 +51,5 @@ public sealed record UsharpMountDecl(
     }
 
     private static int ParseOrder(string? value)
-        => int.TryParse((value ?? string.Empty).Trim(), out var order) ? order : 0;
+        => UsharpLineReader.ParseIntField(value).Value ?? 0;
 }

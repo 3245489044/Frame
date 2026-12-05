@@ -291,12 +291,9 @@ public static class UsharpInterpretationEmitter
         root["selectors"] = selectors is null ? new JsonObject() : Entries(selectors);
         root["constraints"] = constraints is null ? new JsonObject() : Entries(constraints);
 
-        var body = root.ToJsonString();
-        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)))
-            .ToLower(CultureInfo.InvariantCulture);
-        root["fingerprint"] = fingerprint;
-
-        return new UsharpInterpretationResult(root.ToJsonString(), fingerprint, diagnostics);
+        var (json, fingerprint) = UsharpRecordJson.SealFingerprint(
+            root, UsharpRecordJson.CompactDefault, UsharpRecordJson.CompactDefault, fingerprintIndex: -1);
+        return new UsharpInterpretationResult(json, fingerprint, diagnostics);
     }
 
     private static UsharpConfigDecl? Find(UsharpCompilation compilation, string path)

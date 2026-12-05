@@ -32,6 +32,12 @@ public sealed record UsharpConstDecl(
     string SourceFile,
     int LineNumber)
 {
+    /// <summary>头部重复字段（first-winner 不变，仅诊断）。</summary>
+    public IReadOnlyList<UsharpFieldIssue> FieldIssues { get; init; } = Array.Empty<UsharpFieldIssue>();
+
+    /// <summary>无法解析续行的原始行号（与 <see cref="UnparsedLines"/> 同序）。</summary>
+    public IReadOnlyList<int> UnparsedLineNumbers { get; init; } = Array.Empty<int>();
+
     /// <summary>类型种类缺省值。</summary>
     public const string DefaultKind = "class";
 
@@ -64,9 +70,14 @@ public sealed record UsharpConstDecl(
 
         // 续行解析单源（与 [Config] 同一实现；禁逐类复制注释/切分逻辑）。
         var parsed = UsharpContinuation.Parse(d.Continuation);
+        var badLineNumbers = UsharpLineReader.MapUnparsedLineNumbers(d, parsed.UnparsedLines);
 
         return new UsharpConstDecl(
             target, kind, modifier, valueType,
-            parsed.Entries, parsed.UnparsedLines, d.SourceFile, d.LineNumber);
+            parsed.Entries, parsed.UnparsedLines, d.SourceFile, d.LineNumber)
+        {
+            FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
+            UnparsedLineNumbers = badLineNumbers,
+        };
     }
 }

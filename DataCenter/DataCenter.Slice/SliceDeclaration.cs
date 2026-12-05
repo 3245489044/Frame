@@ -79,7 +79,8 @@ public sealed record SliceDeclaration(
                 source.Key,
                 source.Path,
                 source.Kind ?? "sqlite",
-                source.State ?? "out"));
+                source.State ?? "out",
+                source.PathPrefix));
         }
 
         if (sources.Count == 0)

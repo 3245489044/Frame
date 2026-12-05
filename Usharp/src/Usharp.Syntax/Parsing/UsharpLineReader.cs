@@ -1,4 +1,39 @@
+using System.Globalization;
+using Plate.DslMethod.Model;
+
 namespace Usharp.Syntax;
+
+/// <summary>字段在场状态：缺省、合法、在场但非法（禁止把后两者都折叠成默认值）。</summary>
+public enum UsharpFieldState
+{
+    Missing,
+    Valid,
+    Invalid,
+}
+
+/// <summary>字段解析结果（保留原文与状态；默认值只由调用方在 Missing 时选择）。</summary>
+public readonly record struct UsharpFieldParseResult<T>(UsharpFieldState State, T? Value, string? Raw)
+    where T : struct
+{
+    public bool IsMissing => State == UsharpFieldState.Missing;
+    public bool IsValid => State == UsharpFieldState.Valid;
+    public bool IsInvalid => State == UsharpFieldState.Invalid;
+}
+
+/// <summary>一条带原始行号的声明行问题（行号缺失时回退声明头）。</summary>
+public sealed record UsharpLineIssue(string Text, int LineNumber);
+
+/// <summary>字段袋/字段值问题类别。</summary>
+public enum UsharpFieldIssueKind
+{
+    UnparsedSegment,
+    DuplicateKey,
+    InvalidValue,
+}
+
+/// <summary>一个在场但非法/重复的头字段或续行字段（行号用于精确诊断）。</summary>
+public sealed record UsharpFieldIssue(
+    string Field, string? Raw, int LineNumber, UsharpFieldIssueKind Kind);
 
 /// <summary>首词标记的边界策略（调用方显式声明，禁隐式差异）。</summary>
 public enum UsharpMarkerBoundary
@@ -57,15 +92,144 @@ public static class UsharpLineReader
     /// <summary>有序 <c>k=v</c> 字段袋（跳过前 <paramref name="skip"/> 段；比较符由调用方声明）。</summary>
     public static Dictionary<string, string> ParseFieldBag(
         IReadOnlyList<string> parts, int skip = 0, StringComparer? comparer = null)
+        => new(ParseFieldBagStrict(parts, skip, comparer).Fields, comparer ?? StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>严格字段袋：保留坏段与重复键；字段 winner 与旧实现一致（后写覆盖）。</summary>
+    public static KeyValueParseResult ParseFieldBagStrict(
+        IReadOnlyList<string> parts, int skip = 0, StringComparer? comparer = null)
+        => StrictKeyValueArguments.Parse(parts, skip, comparer ?? StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>统一布尔词法结果：缺省 / 合法 / 非法；非法时不返回任何猜测值。</summary>
+    public static UsharpFieldParseResult<bool> ParseBoolField(
+        string? raw, UsharpBoolLexicon lexicon = UsharpBoolLexicon.NumericYes)
     {
-        var map = new Dictionary<string, string>(comparer ?? StringComparer.OrdinalIgnoreCase);
-        for (var i = skip; i < parts.Count; i++)
+        if (raw is null) return new(UsharpFieldState.Missing, null, null);
+        var text = raw.Trim();
+        if (text.Length == 0) return new(UsharpFieldState.Invalid, null, raw);
+        return TryBool(text, lexicon, out var value)
+            ? new(UsharpFieldState.Valid, value, raw)
+            : new(UsharpFieldState.Invalid, null, raw);
+    }
+
+    /// <summary>统一整数字段结果（使用不变文化；缺省与非法不再共用 fallback）。</summary>
+    public static UsharpFieldParseResult<int> ParseIntField(string? raw)
+    {
+        if (raw is null) return new(UsharpFieldState.Missing, null, null);
+        var text = raw.Trim();
+        if (text.Length == 0) return new(UsharpFieldState.Invalid, null, raw);
+        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+            ? new(UsharpFieldState.Valid, value, raw)
+            : new(UsharpFieldState.Invalid, null, raw);
+    }
+
+    /// <summary>
+    /// 依据源文本中的原始缩进行，补齐 <see cref="DslDeclaration.ContinuationLineNumbers"/>。
+    /// 仅在映射缺失时执行；原有 <see cref="DslDeclaration.Continuation"/> 文本与顺序不变。
+    /// </summary>
+    public static void BindContinuationLineNumbers(DslDocument document, string? sourceText)
+    {
+        if (document is null) throw new ArgumentNullException(nameof(document));
+        if (string.IsNullOrEmpty(sourceText)) return;
+
+        var lines = sourceText.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
+        foreach (var declaration in document.Declarations)
         {
-            var eq = parts[i].IndexOf('=');
-            if (eq <= 0) continue;
-            map[parts[i][..eq].Trim()] = parts[i][(eq + 1)..].Trim();
+            if (declaration.Continuation.Count == 0 || declaration.ContinuationLineNumbers.Count > 0) continue;
+
+            var numbers = new List<int>(declaration.Continuation.Count);
+            var next = declaration.LineNumber;
+            foreach (var raw in declaration.Continuation)
+            {
+                var wanted = (raw ?? string.Empty).Trim();
+                var found = 0;
+                for (var i = next; i < lines.Length; i++)
+                {
+                    // 续行块只含缩进行（Compute 的空行除外）；遇到下一条顶格声明立即停止，禁止跨块误配。
+                    if (!string.IsNullOrWhiteSpace(lines[i])
+                        && lines[i].Length == lines[i].TrimStart().Length) break;
+                    if (wanted.Length == 0)
+                    {
+                        if (string.IsNullOrWhiteSpace(lines[i])) { found = i + 1; next = i + 1; break; }
+                        continue;
+                    }
+
+                    if (string.Equals(lines[i].Trim(), wanted, StringComparison.Ordinal))
+                    {
+                        found = i + 1;
+                        next = i + 1;
+                        break;
+                    }
+                }
+
+                numbers.Add(found == 0 ? declaration.LineNumber : found);
+            }
+
+            declaration.ContinuationLineNumbers.AddRange(numbers);
         }
-        return map;
+    }
+
+    /// <summary>把坏行原文按出现顺序映射回 Continuation 的原始行号；未匹配项回退声明头。</summary>
+    public static IReadOnlyList<int> MapUnparsedLineNumbers(
+        DslDeclaration d, IReadOnlyList<string> unparsed)
+    {
+        var numbers = new List<int>(unparsed.Count);
+        var next = 0;
+        foreach (var bad in unparsed)
+        {
+            var found = -1;
+            for (var i = next; i < d.Continuation.Count; i++)
+            {
+                if (!string.Equals((d.Continuation[i] ?? string.Empty).Trim(), bad, StringComparison.Ordinal))
+                    continue;
+                found = i;
+                break;
+            }
+
+            if (found >= 0)
+            {
+                numbers.Add(d.ContinuationLineAt(found));
+                next = found + 1;
+            }
+            else
+            {
+                numbers.Add(d.LineNumber);
+            }
+        }
+        return numbers;
+    }
+
+    /// <summary>
+    /// 头行重复字段（从 <see cref="DslDeclaration.RawLine"/> 的第一个 '|' 起；
+    /// 兼容 <c>[X] Name: |k=v</c> 与 <c>[X] Name |k=v</c>。
+    /// <see cref="DslDeclaration.Fields"/> 还合并了续行首次字段，不能直接当作头集合判重）。
+    /// winner 仍为首个，此处只报告第二次及后续出现。
+    /// </summary>
+    public static IReadOnlyList<UsharpFieldIssue> DuplicateHeaderFields(DslDeclaration d)
+    {
+        var result = new List<UsharpFieldIssue>();
+        var raw = d.RawLine ?? string.Empty;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in raw.Split('|'))
+        {
+            var eq = part.IndexOf('=');
+            if (eq <= 0) continue;
+            var key = part[..eq].Trim();
+            if (key.Length == 0) continue;
+            if (!seen.Add(key))
+                result.Add(new UsharpFieldIssue(key, part[(eq + 1)..].Trim(), d.LineNumber,
+                    UsharpFieldIssueKind.DuplicateKey));
+        }
+        return result;
+    }
+
+    /// <summary>收集一行字段袋中的坏段与重复键（重复键行可由调用方经 <see cref="DslDeclaration.ContinuationLineAt"/> 定位）。</summary>
+    public static void CollectBagIssues(
+        KeyValueParseResult bag, int lineNumber, List<UsharpFieldIssue> issues)
+    {
+        foreach (var raw in bag.Unparsed)
+            issues.Add(new UsharpFieldIssue(raw, null, lineNumber, UsharpFieldIssueKind.UnparsedSegment));
+        foreach (var key in bag.DuplicateKeys)
+            issues.Add(new UsharpFieldIssue(key, null, lineNumber, UsharpFieldIssueKind.DuplicateKey));
     }
 
     /// <summary>取非空字段值（缺省/空串 ⇒ null）。</summary>

@@ -29,13 +29,23 @@ public sealed class AgentBehaviorPack : UsharpDomainPackSpec
     /// <summary>模式词表空间 id（历史命名的内置档；通用取用时经构造参数可换）。</summary>
     public string ModeSpaceId { get; init; } = "HistoryMode";
 
+    private readonly string _cacheKey;
+
     public AgentBehaviorPack(IReadOnlyCollection<string>? knownActions = null, string? modeSpaceId = null)
+        : this(AgentPackCacheKey.Normalize(knownActions), modeSpaceId)
+    {
+    }
+
+    private AgentBehaviorPack(string[] knownActions, string? modeSpaceId)
         : base("agent.behavior",
             new IUsharpFacetProvider[] { new BehaviorFacetProvider(modeSpaceId ?? "HistoryMode") },
-            new IGateRule<UsharpGateModel>[] { new BehaviorActionGateRule(knownActions ?? Array.Empty<string>()) })
+            new IGateRule<UsharpGateModel>[] { new BehaviorActionGateRule(knownActions) })
     {
         if (!string.IsNullOrWhiteSpace(modeSpaceId)) ModeSpaceId = modeSpaceId!;
+        _cacheKey = AgentPackCacheKey.Build(GetType(), knownActions, modeSpaceId ?? ModeSpaceId);
     }
+
+    public override string CacheKey => _cacheKey;
 }
 
 /// <summary>行为面 facet（<see cref="AgentBehaviorTable"/>）。</summary>

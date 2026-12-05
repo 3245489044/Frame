@@ -116,13 +116,15 @@ public static class SurfaceFramePlanner
 
                 issues.Add(new SurfaceFrameIssue(
                     "op-downgrade", surfaceKey + ":" + layer.LayerId + ":" + op + "->" + substituted, subject));
-                steps.Add(SurfaceDrawStep.Create(substituted, layer.LayerId, layer.Params, layer.Opacity));
+                steps.Add(SurfaceDrawStep.Create(
+                    substituted, layer.LayerId, layer.Params, layer.Opacity, layer.ProjectionOwner));
                 continue;
             }
 
             if (capability.Supports(op))
             {
-                steps.Add(SurfaceDrawStep.Create(op, layer.LayerId, layer.Params, layer.Opacity));
+                steps.Add(SurfaceDrawStep.Create(
+                    op, layer.LayerId, layer.Params, layer.Opacity, layer.ProjectionOwner));
                 continue;
             }
 
@@ -130,7 +132,8 @@ public static class SurfaceFramePlanner
             {
                 issues.Add(new SurfaceFrameIssue(
                     "op-downgrade", surfaceKey + ":" + layer.LayerId + ":" + op + "->" + fallback, subject));
-                steps.Add(SurfaceDrawStep.Create(fallback, layer.LayerId, layer.Params, layer.Opacity));
+                steps.Add(SurfaceDrawStep.Create(
+                    fallback, layer.LayerId, layer.Params, layer.Opacity, layer.ProjectionOwner));
                 continue;
             }
 

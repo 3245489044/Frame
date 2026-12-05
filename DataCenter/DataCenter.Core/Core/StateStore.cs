@@ -22,7 +22,7 @@ namespace Operation.StateBlock.Core
     public class StateStore : Share.StateManagement.IStateStore, IDisposable
     {
         /// <summary>对象态（Get&lt;T&gt;/Set&lt;T&gt;/ExtendedStates）键前缀，与字符串 KV 隔离。</summary>
-        protected const string ObjectKeyPrefix = "_obj:";
+        public const string ObjectKeyPrefix = "_obj:";
 
         private readonly IDataCell _cell;
         private readonly TierStringStore _stringStore;
@@ -30,6 +30,7 @@ namespace Operation.StateBlock.Core
         private readonly IPublishDispatcher? _stateChangedDispatcher;
         private readonly IStorageCell? _legacyCell;
         private DataCellStorageView? _cellView;
+        private readonly object _disposeGate = new();
         private bool _disposed;
 
         public event Action<string, object?>? StateChanged;
@@ -126,12 +127,15 @@ namespace Operation.StateBlock.Core
         /// </summary>
         public virtual void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            lock (_disposeGate)
+            {
+                if (_disposed) return;
+                _disposed = true;
 
-            _cell.DataChanged -= OnCellDataChanged;
-            _cellView?.Dispose();
-            _cellView = null;
+                _cell.DataChanged -= OnCellDataChanged;
+                _cellView?.Dispose();
+                _cellView = null;
+            }
         }
     }
 }

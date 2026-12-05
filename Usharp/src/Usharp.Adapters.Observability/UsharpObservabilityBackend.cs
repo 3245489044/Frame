@@ -48,6 +48,20 @@ public sealed class UsharpObservabilityBackend : IUsharpObservabilityBackend
                 : UsharpRegistrationResult.Success)
             .ToArray();
 
+    /// <summary>当前登记冲突（去重契约键）；供 Analyze/CLI/门禁消费，不再只留在私有台账。</summary>
+    public IReadOnlyList<UsharpDiagnostic> RegistrationDiagnostics
+        => _ledger.Items
+            .Where(item => string.Equals(item.Code, ConflictCode, StringComparison.Ordinal))
+            .GroupBy(item => item.Key, StringComparer.Ordinal)
+            .Select(group => UsharpDiagnostic.Error(
+                "US9003",
+                $"观测契约登记冲突：契约键 '{group.Key}' 已存在或被拒绝（重复 Analyze 也会冲突）。",
+                "(observability-registry)", 0))
+            .ToArray();
+
+    /// <summary>是否存在登记冲突；调用方据此决定退出码，不能只看声明编译错误。</summary>
+    public bool HasRegistrationConflicts => _ledger.HasCode(ConflictCode);
+
     public bool IsAvailable => true;
 
     public void RegisterEvent(UsharpObsDecl decl) => Register(UsharpObsContractMapper.Event(decl));

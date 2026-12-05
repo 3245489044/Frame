@@ -82,51 +82,55 @@ public static partial class StandardJson
 
     /// <summary>端口标准（<c>ports</c> 段；键 Ordinal 升序）。</summary>
     public static IReadOnlyList<PortStandard> ReadPorts(string portsJson)
-        => ParseRoot<PortStandard[]>(portsJson, root =>
-        {
-            EnsureKnownKeys("ports.json", root, PortTopKeys);
-            if (!TrySection(root, "ports", out var ports)) return [];
+        => ParseRoot<PortStandard[]>(portsJson, ReadPorts);
 
-            return ports.EnumerateObject().Select(p =>
-            {
-                EnsureKnownKeys($"ports.{p.Name}", p.Value, PortEntryKeys);
-                return new PortStandard(
-                    p.Name,
-                    ReadInputs($"ports.{p.Name}.in", p.Value),
-                    PathStrings(p.Value, "out.fields"),
-                    Strings(p.Value, "depends"),
-                    Text(p.Value, "scope") ?? string.Empty,
-                    (int)(Number(p.Value, "version") ?? 1),
-                    Strings(p.Value, "emits"),
-                    ReadImpl(p.Name, p.Value));
-            }).OrderBy(x => x.Key, StringComparer.Ordinal).ToArray();
-        });
+    internal static IReadOnlyList<PortStandard> ReadPorts(JsonElement root)
+    {
+        EnsureKnownKeys("ports.json", root, PortTopKeys);
+        if (!TrySection(root, "ports", out var ports)) return [];
+
+        return ports.EnumerateObject().Select(p =>
+        {
+            EnsureKnownKeys($"ports.{p.Name}", p.Value, PortEntryKeys);
+            return new PortStandard(
+                p.Name,
+                ReadInputs($"ports.{p.Name}.in", p.Value),
+                PathStrings(p.Value, "out.fields"),
+                Strings(p.Value, "depends"),
+                Text(p.Value, "scope") ?? string.Empty,
+                (int)(Number(p.Value, "version") ?? 1),
+                Strings(p.Value, "emits"),
+                ReadImpl(p.Name, p.Value));
+        }).OrderBy(x => x.Key, StringComparer.Ordinal).ToArray();
+    }
 
     /// <summary>数据标准（<c>data</c> 段；键 Ordinal 升序）。</summary>
     public static IReadOnlyList<DataStandardItem> ReadData(string portsJson)
-        => ParseRoot<DataStandardItem[]>(portsJson, root =>
+        => ParseRoot<DataStandardItem[]>(portsJson, ReadData);
+
+    internal static IReadOnlyList<DataStandardItem> ReadData(JsonElement root)
+    {
+        EnsureKnownKeys("ports.json", root, PortTopKeys);
+        if (!TrySection(root, "data", out var data)) return [];
+
+        return data.EnumerateObject().Select(p =>
         {
-            EnsureKnownKeys("ports.json", root, PortTopKeys);
-            if (!TrySection(root, "data", out var data)) return [];
+            EnsureKnownKeys($"data.{p.Name}", p.Value, DataEntryKeys);
+            var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (p.Value.TryGetProperty("fields", out var f) && f.ValueKind == JsonValueKind.Object)
+                foreach (var field in f.EnumerateObject())
+                    fields[field.Name] = FieldType(field.Value);
 
-            return data.EnumerateObject().Select(p =>
-            {
-                EnsureKnownKeys($"data.{p.Name}", p.Value, DataEntryKeys);
-                var fields = new Dictionary<string, string>(StringComparer.Ordinal);
-                if (p.Value.TryGetProperty("fields", out var f) && f.ValueKind == JsonValueKind.Object)
-                    foreach (var field in f.EnumerateObject())
-                        fields[field.Name] = FieldType(field.Value);
-
-                return new DataStandardItem(
-                    p.Name,
-                    Text(p.Value, "direction") ?? string.Empty,
-                    Text(p.Value, "scope") ?? string.Empty,
-                    fields,
-                    Producers(p.Value),
-                    Strings(p.Value, "consumers"),
-                    (int)(Number(p.Value, "version") ?? 1));
-            }).OrderBy(x => x.Key, StringComparer.Ordinal).ToArray();
-        });
+            return new DataStandardItem(
+                p.Name,
+                Text(p.Value, "direction") ?? string.Empty,
+                Text(p.Value, "scope") ?? string.Empty,
+                fields,
+                Producers(p.Value),
+                Strings(p.Value, "consumers"),
+                (int)(Number(p.Value, "version") ?? 1));
+        }).OrderBy(x => x.Key, StringComparer.Ordinal).ToArray();
+    }
 
     /// <summary>事件标准（<c>events</c> 段；键 Ordinal 升序）。</summary>
     public static IReadOnlyList<EventStandard> ReadEvents(string eventsJson)
@@ -244,4 +248,65 @@ public static partial class StandardJson
         var declared = Strings(entry, "producers");
         return declared.Count > 0 ? declared : Strings(entry, "producer");
     }
+
+    // ── impl 半规则层的严格原语（缺键/JSON null → null；给了错误类型必须抛，禁止宽容读取静默改默认）──
+
+    internal static string? Str(JsonElement element, string name)
+        => TryOptional(element, name, JsonValueKind.String, out var value) ? value.GetString() : null;
+
+    internal static bool? Bool(JsonElement element, string name)
+        => TryOptional(element, name, JsonValueKind.True, out var value) ? value.GetBoolean() : null;
+
+    internal static int? Int(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null) return null;
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
+            throw TypeViolation(name, "32 位整数", value);
+        return number;
+    }
+
+    internal static IReadOnlyList<string>? StrList(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null) return null;
+        if (value.ValueKind != JsonValueKind.Array)
+            throw TypeViolation(name, "字符串数组", value);
+
+        var result = new List<string>(value.GetArrayLength());
+        var index = 0;
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+                throw new StandardViolationException(
+                    $"[port:standard] 键 '{name}[{index}]' 须为字符串，实际为 {item.ValueKind}");
+            result.Add(item.GetString()!);
+            index++;
+        }
+        return result;
+    }
+
+    internal static IReadOnlyList<JsonElement>? Elements(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null) return null;
+        if (value.ValueKind != JsonValueKind.Array)
+            throw TypeViolation(name, "数组", value);
+        return value.EnumerateArray().Select(item => item.Clone()).ToArray();
+    }
+
+    private static bool TryOptional(JsonElement element, string name, JsonValueKind expected, out JsonElement value)
+    {
+        if (!element.TryGetProperty(name, out value) || value.ValueKind == JsonValueKind.Null) return false;
+
+        var valid = expected == JsonValueKind.True
+            ? value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            : value.ValueKind == expected;
+        if (!valid)
+        {
+            var expectedText = expected == JsonValueKind.True ? "布尔" : "字符串";
+            throw TypeViolation(name, expectedText, value);
+        }
+        return true;
+    }
+
+    private static StandardViolationException TypeViolation(string name, string expected, JsonElement actual)
+        => new($"[port:standard] 键 '{name}' 须为{expected}，实际为 {actual.ValueKind}（禁止静默改默认值）");
 }

@@ -17,11 +17,15 @@ public static class UsharpParser
 
     /// <summary>解析一段 Usharp 文本（作用域 = 本包全量前缀，兼容入口）。</summary>
     public static DslDocument Parse(string text, string sourceFile, string lib = DefaultLib)
-        => DslParser.Parse(text, sourceFile, lib, UsharpPrefixes.Scope);
+        => Parse(text, sourceFile, lib, UsharpPrefixes.Scope);
 
     /// <summary>按指定前缀作用域解析（编译期按已装载包构造作用域，未装载的前缀不被识别）。</summary>
     public static DslDocument Parse(string text, string sourceFile, string lib, DslPrefixSet scope)
-        => DslParser.Parse(text, sourceFile, lib, scope);
+    {
+        var document = DslParser.Parse(text, sourceFile, lib, scope);
+        UsharpLineReader.BindContinuationLineNumbers(document, text);
+        return document;
+    }
 
     /// <summary>五前缀是否均已注册（查本包作用域；缺失即语言面未接线）。</summary>
     public static bool PrefixesRegistered()

@@ -1,10 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Plate.DslMethod.Usharp;
 using Usharp.Semantics;
@@ -40,18 +36,6 @@ public static class UsharpWorkspacePartEmitter
     /// <summary>承载面矩阵表名。</summary>
     public const string SurfaceTable = "WorkspaceSurface";
 
-    private static readonly JsonSerializerOptions Compact = new()
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        WriteIndented = false,
-    };
-
-    private static readonly JsonSerializerOptions Indented = new()
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        WriteIndented = true,
-    };
-
     /// <summary>发射工作台分区声明（缺表/无记录/无法解析的字段行 ⇒ 不产出）。</summary>
     public static UsharpWorkspacePartResult Emit(UsharpCompilation compilation)
     {
@@ -68,6 +52,7 @@ public static class UsharpWorkspacePartEmitter
         }
 
         var parts = new List<(JsonObject Doc, int Order, string Part)>();
+        var partKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var record in compilation.Records)
         {
             if (!record.RecordId.StartsWith(RecordPrefix, StringComparison.Ordinal)) continue;
@@ -80,11 +65,8 @@ public static class UsharpWorkspacePartEmitter
                 continue;
             }
 
-            foreach (var line in record.UnparsedLines)
-            {
-                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"[Record] {record.RecordId}: 无法解析的字段行 '{line}'", record.SourceFile, record.LineNumber));
-            }
+            if (!UsharpRecordJson.ReportUnparsedLines(
+                    record, diagnostics, UsharpCodes.UiDeclarationShapeInvalid)) continue;
 
             var part = UsharpRecordJson.Str(record.Body, "part", string.Empty);
             if (string.IsNullOrWhiteSpace(part))
@@ -99,6 +81,14 @@ public static class UsharpWorkspacePartEmitter
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
                     $"[Record] {record.RecordId}: order 必须为整数（实际 '{orderText}'）", record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!partKeys.Add(part))
+            {
+                diagnostics.Add(UsharpDiagnosticFactory.Create(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: part='{part}' 重复声明（运行期目录按唯一主键装载）",
+                    record.SourceFile, record.LineNumber));
                 continue;
             }
 
@@ -120,11 +110,8 @@ public static class UsharpWorkspacePartEmitter
                 continue;
             }
 
-            foreach (var line in record.UnparsedLines)
-            {
-                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"[Record] {record.RecordId}: 无法解析的字段行 '{line}'", record.SourceFile, record.LineNumber));
-            }
+            if (!UsharpRecordJson.ReportUnparsedLines(
+                    record, diagnostics, UsharpCodes.UiDeclarationShapeInvalid)) continue;
 
             var focus = UsharpRecordJson.Str(record.Body, "focus", string.Empty);
             if (string.IsNullOrWhiteSpace(focus))
@@ -203,13 +190,9 @@ public static class UsharpWorkspacePartEmitter
             ["surfaces"] = surfacesArray,
         };
 
-        var compactJson = body.ToJsonString(Compact);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compactJson))).ToLowerInvariant();
-
-        var document = JsonNode.Parse(compactJson)!.AsObject();
-        document.Insert(1, "fingerprint", hash);
-
-        return new UsharpWorkspacePartResult(document.ToJsonString(Indented), hash, diagnostics);
+        var (json, hash) = UsharpRecordJson.SealFingerprint(
+            body, UsharpRecordJson.CompactRelaxed, UsharpRecordJson.IndentedRelaxed);
+        return new UsharpWorkspacePartResult(json, hash, diagnostics);
     }
 
     private static JsonObject BuildPart(UsharpRecord body, string part, int order) => new()

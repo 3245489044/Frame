@@ -18,9 +18,13 @@ internal sealed class KeySpaceGateRule : IGateRule<UsharpGateModel>
 
         foreach (var space in model.KeySpaces)
         {
-            foreach (var line in space.UnparsedLines)
+            foreach (var line in space.UnparsedLineIssues)
                 sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.KeyLineUnparsed,
-                    $"[KeySpace] {space.Id}: 无法解析的续行 '{line}'", space.SourceFile, space.LineNumber));
+                    $"[KeySpace] {space.Id}: 无法解析的续行 '{line.Text}'",
+                    space.SourceFile, line.LineNumber > 0 ? line.LineNumber : space.LineNumber));
+
+            UsharpGateDiagnostics.ReportFieldIssues(sink, UsharpCodes.KeyLineUnparsed,
+                $"[KeySpace] {space.Id}", space.SourceFile, space.LineNumber, space.FieldIssues);
 
             foreach (var family in space.Families)
             {

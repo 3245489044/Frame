@@ -39,7 +39,14 @@ public sealed class AgentPortPack : UsharpDomainPackSpec
     /// <summary>执行体类别空间 id（会话步执行体归属类别；取值域由声明面兜）。</summary>
     public const string ExecutorKindSpaceId = "SessionStepExecutor";
 
+    private readonly string _cacheKey;
+
     public AgentPortPack(IReadOnlyCollection<string>? knownFunctions = null)
+        : this(AgentPackCacheKey.Normalize(knownFunctions))
+    {
+    }
+
+    private AgentPortPack(string[] knownFunctions)
         : base("agent.port",
             new IUsharpFacetProvider[]
             {
@@ -58,13 +65,16 @@ public sealed class AgentPortPack : UsharpDomainPackSpec
             },
             new IGateRule<UsharpGateModel>[]
             {
-                new PortFnGateRule(knownFunctions ?? Array.Empty<string>()),
+                new PortFnGateRule(knownFunctions),
                 new PortSkillGateRule(),
                 new PortExecutorExclusivityGateRule(),
                 new PortKindGateRule(),
             })
     {
+        _cacheKey = AgentPackCacheKey.Build(GetType(), knownFunctions);
     }
+
+    public override string CacheKey => _cacheKey;
 }
 
 /// <summary>US7604：<c>[Node] fn=</c> 须 ∈ 函数注册表（未注入 ⇒ 不判定）。</summary>

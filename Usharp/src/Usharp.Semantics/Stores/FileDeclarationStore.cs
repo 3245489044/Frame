@@ -12,7 +12,7 @@ namespace Usharp.Semantics;
 /// 差异仅在「逻辑名去扩展名」—— 使文件库与数据库库在装载面**同形**（同一逻辑名键域）。
 /// </para>
 /// </summary>
-public sealed class FileDeclarationStore : IDeclarationStore
+public sealed class FileDeclarationStore : IDeclarationStore, IDeclarationDeleteStore
 {
     private readonly string _root;
     private readonly Func<string, string?>? _logicalNameOf;
@@ -115,6 +115,30 @@ public sealed class FileDeclarationStore : IDeclarationStore
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
         File.WriteAllText(path, entry.Text);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task DeleteAsync(string logicalName, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(logicalName)) return Task.CompletedTask;
+        var normalized = UsharpSourceLoader.NormalizeLogicalName(logicalName);
+
+        if (_logicalNameOf is not null)
+        {
+            if (!Directory.Exists(_root)) return Task.CompletedTask;
+            foreach (var path in Directory.EnumerateFiles(_root, "*" + UsharpSourceLoader.Extension, SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (string.Equals(LogicalNameOf(path), normalized, StringComparison.OrdinalIgnoreCase))
+                    File.Delete(path);
+            }
+            return Task.CompletedTask;
+        }
+
+        var physicalPath = ToPhysicalPath(normalized);
+        if (File.Exists(physicalPath)) File.Delete(physicalPath);
         return Task.CompletedTask;
     }
 

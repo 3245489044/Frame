@@ -168,7 +168,8 @@ public static class DeclarativeGraphComposer
                     product.Version <= 0 ? 1 : product.Version,
                     product.Compatibility,
                     product.Stage,
-                    product.DependsOn,
+                    // 原始 DependsOn 只是输入提示；规范值在显式边收集后统一派生。
+                    DependsOn: null,
                     product.Migration);
 
                 productByKey[product.ProductId] = spec;
@@ -212,10 +213,28 @@ public static class DeclarativeGraphComposer
 
         ValidateClosure(edges, productByKey, diagnostics);
 
+        // DependsOn 仅保留为兼容的规范读面，由显式依赖边派生；原始提示不再作为第二张图或独立漂移源。
+        var productsById = products.ToDictionary(product => product.ProductId, StringComparer.Ordinal);
+        foreach (var edge in edges.Where(edge => GraphRules.IsDataEdge(edge.EdgeKind)))
+        {
+            if (!productsById.TryGetValue(edge.ToProductId, out var target)) continue;
+            var dependencies = target.DependsOn?.ToList() ?? [];
+            if (!dependencies.Contains(edge.FromProductId, StringComparer.Ordinal))
+                dependencies.Add(edge.FromProductId);
+            productsById[edge.ToProductId] = target with
+            {
+                DependsOn = dependencies.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
+            };
+        }
+
+        var canonicalProducts = productsById.Values
+            .OrderBy(p => p.ProductId, StringComparer.Ordinal)
+            .ToArray();
+
         var schema = new GraphSchemaSpec(
             levels.OrderBy(l => l.LevelId, StringComparer.Ordinal).ToArray(),
             BuildEdgeFamilies(),
-            products.OrderBy(p => p.ProductId, StringComparer.Ordinal).ToArray(),
+            canonicalProducts,
             edges.OrderBy(e => e.EdgeId, StringComparer.Ordinal).ToArray(),
             maxNodes,
             maxDepth);
@@ -252,10 +271,7 @@ public static class DeclarativeGraphComposer
     {
         ArgumentNullException.ThrowIfNull(edge);
 
-        var label = string.IsNullOrWhiteSpace(edge.Label) ? null : edge.Label.Trim();
-        return label is null
-            ? $"{edge.FromProductId}|{edge.EdgeKind}|{edge.ToProductId}"
-            : $"{edge.FromProductId}|{edge.EdgeKind}|{edge.ToProductId}|{label}";
+        return GraphRules.DependencyEdgeId(edge.FromProductId, edge.EdgeKind, edge.ToProductId, edge.Label);
     }
 
     /// <summary>
@@ -352,35 +368,9 @@ public static class DeclarativeGraphComposer
     {
         foreach (var edge in edges)
         {
-            if (!products.TryGetValue(edge.ToProductId, out var target))
-            {
+            foreach (var problem in GraphRules.FindEndpointProblems(edge, products))
                 diagnostics.Add(new DeclarativeGraphDiagnostic(
-                    "D04", $"边 {edge.EdgeId} 的目标产品未登记：{edge.ToProductId}。"));
-                continue;
-            }
-
-            if (!products.ContainsKey(edge.FromProductId))
-            {
-                diagnostics.Add(new DeclarativeGraphDiagnostic(
-                    "D04", $"边 {edge.EdgeId} 的源产品未登记：{edge.FromProductId}。"));
-                continue;
-            }
-
-            if (!IsDataEdge(edge.EdgeKind)) continue;
-
-            if (edge.ToFields.Count == 0)
-            {
-                diagnostics.Add(new DeclarativeGraphDiagnostic(
-                    "D05", $"边 {edge.EdgeId} 未声明目标字段（字段级依赖须闭合到字段）。"));
-                continue;
-            }
-
-            var declared = new HashSet<string>(target.OutFields.Select(f => f.Name), StringComparer.Ordinal);
-            foreach (var field in edge.ToFields.Where(f => !declared.Contains(f)))
-            {
-                diagnostics.Add(new DeclarativeGraphDiagnostic(
-                    "D05", $"越权写：边 {edge.EdgeId} 的目标字段 '{field}' 未在 {target.ProductId} 出字段中声明。"));
-            }
+                    problem.Code, $"边 {edge.EdgeId}：{problem.Message}。"));
         }
     }
 
@@ -393,9 +383,7 @@ public static class DeclarativeGraphComposer
         new(DataEdgeKinds.Aggregates, [DependencyAssertion.Declared, DependencyAssertion.Observed]),
     ];
 
-    private static bool IsDataEdge(string kind)
-        => string.Equals(kind, DataEdgeKinds.Derives, StringComparison.Ordinal)
-           || string.Equals(kind, DataEdgeKinds.Aggregates, StringComparison.Ordinal);
+    private static bool IsDataEdge(string kind) => GraphRules.IsDataEdge(kind);
 
     private static IReadOnlyList<FieldSpec> NormalizeFields(
         IReadOnlyList<FieldSpec>? fields, string? sourceId, string productId,
@@ -434,41 +422,9 @@ public static class DeclarativeGraphComposer
     }
 
     private static bool ProductShapeEquals(DataProductSpec a, DataProductSpec b)
-        => string.Equals(a.LevelId, b.LevelId, StringComparison.Ordinal)
-           && string.Equals(a.Role, b.Role, StringComparison.Ordinal)
-           && string.Equals(a.Stage, b.Stage, StringComparison.Ordinal)
-           && string.Equals(a.Compatibility, b.Compatibility, StringComparison.Ordinal)
-           && string.Equals(a.IdempotencyKey, b.IdempotencyKey, StringComparison.Ordinal)
-           && a.Version == b.Version
-           && a.OutFields.Select(f => f.Name).SequenceEqual(b.OutFields.Select(f => f.Name), StringComparer.Ordinal)
-           && a.InFields.Select(f => f.Name).SequenceEqual(b.InFields.Select(f => f.Name), StringComparer.Ordinal);
+        => GraphRules.ProductShapeEquals(a, b);
 
     private static bool EdgeShapeEquals(DataDependencyEdge a, DataDependencyEdge b)
-        => string.Equals(a.EdgeKind, b.EdgeKind, StringComparison.Ordinal)
-           && string.Equals(a.FromProductId, b.FromProductId, StringComparison.Ordinal)
-           && string.Equals(a.ToProductId, b.ToProductId, StringComparison.Ordinal)
-           && string.Equals(a.Label, b.Label, StringComparison.Ordinal)
-           && a.FromFields.SequenceEqual(b.FromFields, StringComparer.Ordinal)
-           && a.ToFields.SequenceEqual(b.ToFields, StringComparer.Ordinal)
-           && a.Assertion == b.Assertion
-           && PropertiesEqual(a.Properties, b.Properties);
-
-    /// <summary>属性集等价（null 与空集等价；逐键逐值 Ordinal 比较）。</summary>
-    private static bool PropertiesEqual(
-        IReadOnlyDictionary<string, string?>? a, IReadOnlyDictionary<string, string?>? b)
-    {
-        var leftEmpty = a is null || a.Count == 0;
-        var rightEmpty = b is null || b.Count == 0;
-        if (leftEmpty || rightEmpty) return leftEmpty && rightEmpty;
-
-        if (a!.Count != b!.Count) return false;
-        foreach (var (key, value) in a)
-        {
-            if (!b.TryGetValue(key, out var other)) return false;
-            if (!string.Equals(value, other, StringComparison.Ordinal)) return false;
-        }
-
-        return true;
-    }
+        => GraphRules.EdgeShapeEquals(a, b);
 }
 

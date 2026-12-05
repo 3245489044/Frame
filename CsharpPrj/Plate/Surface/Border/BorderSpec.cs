@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using MathematicalAlgorithms.Surface;
 
 namespace UiBackend;
 
@@ -65,6 +66,9 @@ public sealed record BorderSheen(int Z, int Argb, string Mode, float Width, floa
 {
     /// <summary>spectral 色相跨度（度；0 ⇒ 非光谱）。由材质 <c>spectrum</c> 归一化。</summary>
     public float SpectralSpan { get; init; }
+
+    /// <summary>spot 半径乘子（已按 GDI+ 同一口径夹取；非 spot 为 0）。</summary>
+    public float RadiusFactor { get; init; }
 }
 
 /// <summary>模型输入：材质层的最小只读视图（Share 适配层只做搬运，不解释语义）。</summary>
@@ -212,16 +216,20 @@ public sealed record BorderSpec(
                     // spot / band / spectral：把原先散落在两载体的角度/强度/色相跨度归一到这里。
                     var spectral = string.Equals(mode, "spectral", StringComparison.Ordinal);
                     var spectrum = Math.Clamp(FloatParam(layer, "spectrum", 140), 0, 360);
+                    var spot = string.Equals(mode, "spot", StringComparison.Ordinal);
                     sheens.Add(new BorderSheen(
                         layer.Z, argb,
-                        string.Equals(mode, "spot", StringComparison.Ordinal)
-                            ? "spot"
-                            : spectral ? "spectral" : "band",
+                        spot ? "spot" : spectral ? "spectral" : "band",
                         Math.Max(0, FloatParam(layer, "width", 2)),
                         Clamp01(FloatParam(layer, "strength", 0.65f)),
                         FloatParam(layer, "angle", 45))
                     {
                         SpectralSpan = spectral ? (spectrum > 0 ? spectrum : 140) : 0f,
+                        // 与 ResolvedLayerSpec.DefaultRadius(specular)=0.55 保持同一缺省值；
+                        // 显式 radius 由 SurfaceLayerMath 统一夹取，HTML 不再回扫原始层。
+                        RadiusFactor = spot
+                            ? SurfaceLayerMath.SpotRadiusFactor(FloatParam(layer, "radius", 0.55f))
+                            : 0f,
                     });
                     break;
                 }

@@ -27,19 +27,33 @@ public sealed class ReadModelHost
     private readonly ConcurrentDictionary<string, VersionedSnapshotCache<object>> _caches =
         new(StringComparer.Ordinal);
 
-    /// <summary>缓存键（INV-F3）：模型 + owner + 参数指纹；参数不同不得复用同 owner 的旧模型。</summary>
-    private readonly record struct CacheKey(object Owner, string ArgsHash);
+    /// <summary>
+    /// 仅 None + 未提供正 TTL 时完全绕过缓存；其他版本源可在版本不变时复用，null TTL 表示不按时间过期。
+    /// </summary>
+    private static bool CacheEnabled(ReadModelSpec spec)
+        => spec.Version != ReadModelVersionMode.None || spec.TtlMs is > 0;
 
-    /// <summary>参数指纹（键序稳定；null/空参数 ⇒ 空串，保持既有 owner 级语义）。</summary>
+    /// <summary>
+    /// 参数指纹（键序稳定；长度前缀编码，避免键/值中的分隔符造成碰撞；null/空参数 ⇒ 空串）。
+    /// </summary>
     private static string ArgsHashOf(IReadOnlyDictionary<string, string?>? args)
     {
         if (args is null || args.Count == 0) return string.Empty;
         var builder = new StringBuilder();
         foreach (var pair in args.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
-            builder.Append(pair.Key).Append('=').Append(pair.Value ?? "\u0001").Append('\u0000');
+            AppendLengthPrefixed(builder, pair.Key);
+            AppendLengthPrefixed(builder, pair.Value);
         }
         return builder.ToString();
+    }
+
+    private static void AppendLengthPrefixed(StringBuilder builder, string? value)
+    {
+        builder.Append(value is null ? -1 : value.Length).Append(':');
+        if (value is not null)
+            builder.Append(value);
+        builder.Append(';');
     }
 
     public ReadModelHost(ReadModelRegistry registry)
@@ -58,10 +72,14 @@ public sealed class ReadModelHost
             return ReadOutcome<T>.NotAttached("readmodel.not-registered:" + (modelId ?? string.Empty));
 
         var version = ReadModelVersionProbe.Resolve(spec, probe, owner);
-        var cache = _caches.GetOrAdd(spec.ModelId, _ => new VersionedSnapshotCache<object>(spec.TtlMs ?? 0));
-        var cacheKey = new CacheKey(owner, ArgsHashOf(args));
+        var cacheEnabled = CacheEnabled(spec);
+        var cache = cacheEnabled
+            ? _caches.GetOrAdd(spec.ModelId, _ => new VersionedSnapshotCache<object>(spec.TtlMs))
+            : null;
+        // 参数指纹字符串是稳定值键；owner 的 string/值类型按值共享，其他 owner 由缓存弱表隔离。
+        var cacheKey = ArgsHashOf(args);
 
-        if (cache.TryGet(cacheKey, version, out var cached))
+        if (cache is not null && cache.TryGet(owner, cacheKey, version, out var cached))
             return cached is T typed
                 ? ReadOutcome<T>.Ok(typed)
                 : ReadOutcome<T>.Violation("readmodel.type-mismatch:" + spec.ModelId);
@@ -105,7 +123,7 @@ public sealed class ReadModelHost
         if (after != version)
             return ReadOutcome<T>.Stale(value, "readmodel.version-changed:" + spec.ModelId);
 
-        cache.Put(cacheKey, version, value);
+        cache?.Put(owner, cacheKey, version, value);
         return ReadOutcome<T>.Ok(value);
     }
 
@@ -118,5 +136,5 @@ public sealed class ReadModelHost
         => !string.IsNullOrWhiteSpace(modelId)
            && owner is not null
            && _caches.TryGetValue(modelId.Trim(), out var cache)
-           && cache.LastHit(new CacheKey(owner, ArgsHashOf(args)));
+           && cache.LastHit(owner, ArgsHashOf(args));
 }

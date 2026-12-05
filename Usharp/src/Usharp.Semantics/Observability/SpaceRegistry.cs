@@ -22,16 +22,18 @@ public sealed class SpaceRegistry : IUsharpDiagnosticCarrier
 
     public IReadOnlyList<UsharpDiagnostic> Diagnostics => _diagnostics;
 
-    /// <summary>登记一个空间声明（重复空间号 → 报错并保留首个）。</summary>
+    /// <summary>登记一个空间声明（重复空间号 → 报错并保留首个；第二份声明体仍独立诊断）。</summary>
     public void Add(UsharpSpaceDecl decl)
     {
-        if (!_spaces.TryAdd(decl.SpaceId, decl))
+        var duplicate = !_spaces.TryAdd(decl.SpaceId, decl);
+        if (duplicate)
         {
             _diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.SpaceDup,
-                $"空间重复声明：{decl.SpaceId}（首个已登记）", decl.SourceFile, decl.LineNumber));
-            return;
+                $"空间重复声明：{decl.SpaceId}（首个已登记；本份不覆盖 winner，但声明体仍校验）",
+                decl.SourceFile, decl.LineNumber));
         }
 
+        // 重复声明不登记第二份对象，却继续执行下列所有声明体检查（E32）。
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var axis in decl.Axes)
             if (!seen.Add(axis.Name))
@@ -60,11 +62,21 @@ public sealed class SpaceRegistry : IUsharpDiagnosticCarrier
             }
         }
 
-        // 缩进块内不可解析的声明行 ⇒ 显式报错（禁止静默丢弃）
-        foreach (var line in decl.UnparsedLines)
-            _diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.AxisLineUnparsed,
-                $"空间 {decl.SpaceId}: 坐标行无法解析（'{line}'）——形如 <坐标>[:<值类>] 或 <坐标>:<值类>(<min>..<max>)",
-                decl.SourceFile, decl.LineNumber));
+        // 缩进块内不可解析的声明行 ⇒ 显式报错（禁止静默丢弃；优先真实续行行号）。
+        if (decl.UnparsedLineIssues.Count > 0)
+        {
+            foreach (var issue in decl.UnparsedLineIssues)
+                _diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.AxisLineUnparsed,
+                    $"空间 {decl.SpaceId}: 坐标行无法解析（'{issue.Text}'）——形如 <坐标>[:<值类>] 或 <坐标>:<值类>(<min>..<max>)",
+                    decl.SourceFile, issue.LineNumber > 0 ? issue.LineNumber : decl.LineNumber));
+        }
+        else
+        {
+            foreach (var line in decl.UnparsedLines)
+                _diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.AxisLineUnparsed,
+                    $"空间 {decl.SpaceId}: 坐标行无法解析（'{line}'）——形如 <坐标>[:<值类>] 或 <坐标>:<值类>(<min>..<max>)",
+                    decl.SourceFile, decl.LineNumber));
+        }
 
         // 空声明：非法 kind 已由 US0006 报出（坐标未装配是其后果），不再叠加第二码。
         if (decl.Axes.Count == 0 && !kindInvalid)

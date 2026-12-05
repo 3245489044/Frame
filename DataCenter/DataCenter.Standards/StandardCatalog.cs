@@ -1,5 +1,7 @@
+using System.Text.Json;
 using DataCenter.Protocol.Dataflow;
 using DataCenter.Protocol.Standards;
+using Plate.JsonMethod.Utilities;
 
 namespace DataCenter.Standards;
 
@@ -38,11 +40,11 @@ public sealed class StandardCatalog : IStandardCatalog
         EventsJson = eventsJson;
         FakesJson = fakesJson;
         ProductsJson = productsJson;
-        _ports = ports.ToDictionary(p => p.Key, StringComparer.Ordinal);
-        _data = data.ToDictionary(d => d.Key, StringComparer.Ordinal);
-        _events = events.ToDictionary(e => e.Key, StringComparer.Ordinal);
-        _fakes = fakes.ToDictionary(f => f.PortKey, StringComparer.Ordinal);
-        _products = products.ToDictionary(p => p.ProductId, StringComparer.Ordinal);
+        _ports = IndexUnique("ports", ports, p => p.Key);
+        _data = IndexUnique("data", data, d => d.Key);
+        _events = IndexUnique("events", events, e => e.Key);
+        _fakes = IndexUnique("fakes", fakes, f => f.PortKey);
+        _products = IndexUnique("products", products, p => p.ProductId);
     }
 
     public IReadOnlyList<PortStandard> Ports { get; }
@@ -75,15 +77,46 @@ public sealed class StandardCatalog : IStandardCatalog
     /// <summary>事件键集合（Ordinal 升序；C2 的取值域）。</summary>
     public IReadOnlyList<string> EventKeys => Events.Select(e => e.Key).ToArray();
 
+    /// <summary>建唯一索引；重复键在索引构造前转成统一异常（保留 C1 文案，不让 BCL ArgumentException 抢先）。</summary>
+    private static Dictionary<string, T> IndexUnique<T>(
+        string section, IReadOnlyList<T> items, Func<T, string> keySelector)
+    {
+        var duplicates = items.Select(keySelector)
+            .GroupBy(key => key, StringComparer.Ordinal)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToArray();
+        if (duplicates.Length > 0)
+        {
+            var detail = duplicates.Select(key => $"C1 键不唯一：{section} 段重复键 '{key}'").ToArray();
+            throw new StandardViolationException(
+                $"标准装载校验失败（{detail.Length} 条）：{Environment.NewLine}  "
+                + string.Join(Environment.NewLine + "  ", detail),
+                detail);
+        }
+
+        return items.ToDictionary(keySelector, StringComparer.Ordinal);
+    }
+
     /// <summary>装载三本台账（<paramref name="portsJson"/> 必给：含 ports/data 两段）。</summary>
     public static StandardCatalog Load(
         string portsJson,
         string? eventsJson = null,
         string? fakesJson = null,
         string? productsJson = null)
-        => new(
-            StandardJson.ReadPorts(portsJson),
-            StandardJson.ReadData(portsJson),
+        => LoadPortsAndData(portsJson, eventsJson, fakesJson, productsJson);
+
+    private static StandardCatalog LoadPortsAndData(
+        string portsJson, string? eventsJson, string? fakesJson, string? productsJson)
+    {
+        // 同一根文档只解析一次：ports/data 共用 JsonDocument（DC-R08 的 Standards 部分）。
+        using var document = JsonDocument.Parse(portsJson, JsonTolerantReader.Tolerant);
+        var root = document.RootElement.Clone(); // 模型保留 JsonElement 载荷；克隆一次使文档可立即释放。
+        var ports = StandardJson.ReadPorts(root);
+        var data = StandardJson.ReadData(root);
+        return new StandardCatalog(
+            ports,
+            data,
             eventsJson is null ? [] : StandardJson.ReadEvents(eventsJson),
             fakesJson is null ? [] : StandardJson.ReadFakes(fakesJson),
             productsJson is null ? [] : StandardJson.ReadProducts(productsJson),
@@ -91,6 +124,7 @@ public sealed class StandardCatalog : IStandardCatalog
             eventsJson,
             fakesJson,
             productsJson);
+    }
 
     /// <summary>装载并校验（结构门 + 语义判据；失败即抛 <see cref="StandardViolationException"/>，阻塞装载）。</summary>
     /// <param name="validateSchema">是否先跑结构门（默认 true）；置 false 可单独回退结构校验。</param>

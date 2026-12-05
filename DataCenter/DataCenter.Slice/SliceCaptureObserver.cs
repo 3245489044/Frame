@@ -53,6 +53,7 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
     {
         if (_disposed || _mode == SliceMode.Off) return;
         if (connection is not SQLiteConnection conn) return;
+        sourceKey = NormalizeSourceKey(sourceKey);
         if (!_inScope(sourceKey)) return;
 
         if (!HookSupported.Value)
@@ -64,6 +65,7 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
         try
         {
             SliceSchema.Ensure(conn);
+            sourceKey = NormalizeSourceKey(sourceKey);
             var state = new SourceState(sourceKey, conn);
             state.MasterDigest = ComputeMasterDigest(conn);
             state.Handler = SubscribeUpdate(conn, (_, e) => OnRowUpdated(state, e));
@@ -78,7 +80,8 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
     public void AfterStatement(string sourceKey, DbConnection connection)
     {
         if (_disposed || _mode == SliceMode.Off) return;
-        if (!_sources.TryGetValue(sourceKey, out var state)) return;
+        if (!_sources.TryGetValue(NormalizeSourceKey(sourceKey), out var state)) return;
+        if (state.CaptureSuspended) return;
 
         try
         {
@@ -118,7 +121,7 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
 
     private void OnRowUpdated(SourceState state, UpdateEventArgs args)
     {
-        if (_disposed) return;
+        if (_disposed || state.CaptureSuspended) return;
         lock (state.Sync)
         {
             var table = args.Table;

@@ -11,7 +11,8 @@ public sealed partial class HtmlBackendRuntime
     /// <summary>逐节结果聚合（唯一裁决在 <see cref="WriteOutcome.Classify"/>；此处只分类记账）。</summary>
     private void Accumulate(
         List<PendingSection> pending, string[] statuses, long jsMs,
-        List<string> applied, List<string> failed, List<string> anomalies)
+        List<string> applied, List<string> failed, List<string> anomalies,
+        Dictionary<string, string>? reasons = null)
     {
         for (var i = 0; i < pending.Count; i++)
         {
@@ -35,6 +36,7 @@ public sealed partial class HtmlBackendRuntime
                 if (!string.IsNullOrEmpty(p.Slot)) _ledger.MarkFailure(p.Slot, p.Fingerprint);
                 anomalies.Add($"{p.Plan.Name}:{detail}");
                 failed.Add(p.Plan.Name);
+                if (reasons is not null) reasons[p.Plan.Name] = "alignment-anomaly:" + detail;
                 _metrics.OnSection(p.Plan.Mode, applied: false);
                 _sectionTelemetry.OnSection(new SectionOutcome(p.Plan.Id, p.Plan.Mode, p.Plan.Nodes, p.Plan.Bytes, jsMs, "anomaly", detail));
                 continue;
@@ -42,6 +44,7 @@ public sealed partial class HtmlBackendRuntime
 
             if (!string.IsNullOrEmpty(p.Slot)) _ledger.MarkFailure(p.Slot, p.Fingerprint);
             failed.Add(p.Plan.Name);
+            if (reasons is not null) reasons[p.Plan.Name] = string.IsNullOrWhiteSpace(st) ? "empty-status" : st;
             _metrics.OnSection(p.Plan.Mode, applied: false);
             _sectionTelemetry.OnSection(new SectionOutcome(p.Plan.Id, p.Plan.Mode, p.Plan.Nodes, p.Plan.Bytes, jsMs, "failed", st));
         }

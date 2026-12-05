@@ -44,16 +44,25 @@ public sealed record UsharpMatrixDecl(
     /// </summary>
     public IReadOnlyList<string> RawLines { get; init; } = Array.Empty<string>();
 
+    /// <summary>无法解析为矩阵行的非空续行（原文 + 原始行号；判据行另由 Decision 解析）。</summary>
+    public IReadOnlyList<UsharpLineIssue> UnparsedLineIssues { get; init; } = Array.Empty<UsharpLineIssue>();
+
+    /// <summary>无法解析为矩阵行的续行原文（兼容视图；行号见 <see cref="UnparsedLineIssues"/>）。</summary>
+    public IReadOnlyList<string> UnparsedLines
+        => UnparsedLineIssues.Select(i => i.Text).ToList();
+
     public static UsharpMatrixDecl? From(DslDeclaration d)
     {
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         var rows = new List<UsharpMatrixRow>();
         var rawLines = new List<string>();
-        foreach (var raw in d.Continuation)
+        var unparsed = new List<UsharpLineIssue>();
+        for (var index = 0; index < d.Continuation.Count; index++)
         {
-            var line = raw.Trim();
+            var line = d.Continuation[index].Trim();
             if (line.Length == 0) continue;
             rawLines.Add(line);
+            if (line[0] == '#') continue;
 
             // 判据读法续行（layer/rule/cross）不进入线性表达式行集合：否则其 `=` 会被误切成行右式，
             // 并把伪输出键写进 UsharpGateModel 的写集（E1 施工计划 §2.2/§4）。
@@ -61,6 +70,7 @@ public sealed record UsharpMatrixDecl(
 
             var row = UsharpMatrixRow.Parse(line);
             if (row is not null) rows.Add(row);
+            else unparsed.Add(new UsharpLineIssue(line, d.ContinuationLineAt(index)));
         }
         var over = d.Field(UsharpLanguage.FieldOver);
         return new UsharpMatrixDecl(d.Name, string.IsNullOrWhiteSpace(over) ? null : over.Trim(),
@@ -70,6 +80,7 @@ public sealed record UsharpMatrixDecl(
                 ? d.Field(UsharpLanguage.FieldProcess).Trim()
                 : null,
             RawLines = rawLines,
+            UnparsedLineIssues = unparsed,
         };
     }
 

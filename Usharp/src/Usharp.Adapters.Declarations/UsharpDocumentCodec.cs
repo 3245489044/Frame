@@ -107,8 +107,17 @@ public sealed class UsharpDocumentCodec : IDocumentCodec
         var head = lines.Length > 0 ? lines[0].Trim() : string.Empty;
         if (!head.StartsWith(UsharpLanguage.RecordPrefix, StringComparison.Ordinal)) return false;
 
-        (recordId, table, key) = ParseRecordHeader(head);
-        if (recordId.Length == 0) return false;
+        var header = ParseRecordHeader(head);
+        if (header.Id.Length == 0
+            || header.Unparsed.Count > 0
+            || header.DuplicateKeys.Count > 0)
+        {
+            return false;
+        }
+
+        recordId = header.Id;
+        table = header.Table;
+        key = header.Key;
 
         var unparsed = new List<string>();
         body = UsharpValueParser.ParseRecordBlock(lines.Skip(1), unparsed);
@@ -158,21 +167,31 @@ public sealed class UsharpDocumentCodec : IDocumentCodec
         return true;
     }
 
-    /// <summary>解析记录头（<c>[Record] &lt;id&gt;: table=&lt;t&gt; | key=&lt;k&gt;</c>）：以**首个** <c>:</c> 分隔 id 与头字段。</summary>
-    private static (string Id, string? Table, string? Key) ParseRecordHeader(string head)
+    /// <summary>
+    /// 解析记录头（<c>[Record] &lt;id&gt;: table=&lt;t&gt; | key=&lt;k&gt;</c>）：以**首个** <c>:</c> 分隔 id 与头字段。
+    /// Unparsed/DuplicateKeys 原样保留给调用方失败判定，禁止坏段或重复 table/key 被静默覆盖。
+    /// </summary>
+    private static (string Id, string? Table, string? Key,
+        IReadOnlyList<string> Unparsed, IReadOnlyList<string> DuplicateKeys) ParseRecordHeader(string head)
     {
         var rest = head[UsharpLanguage.RecordPrefix.Length..].TrimStart();
         var sep = rest.IndexOf(':');
         var id = sep >= 0 ? rest[..sep].Trim() : rest.Trim();
         string? table = null, key = null;
+        IReadOnlyList<string> unparsed = Array.Empty<string>();
+        IReadOnlyList<string> duplicates = Array.Empty<string>();
         if (sep >= 0)
         {
-            var parts = rest[(sep + 1)..].Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            // 不用 RemoveEmptyEntries：空段也是不可解析事实，必须进入 Unparsed。
+            var parts = rest[(sep + 1)..].Split('|', StringSplitOptions.TrimEntries);
             var bag = StrictKeyValueArguments.Parse(parts, skip: 0, comparer: StringComparer.Ordinal);
+            unparsed = bag.Unparsed;
+            duplicates = bag.DuplicateKeys;
             if (bag.Fields.TryGetValue(UsharpLanguage.FieldTable, out var tableValue)) table = UsharpLanguage.NullIfEmpty(tableValue);
             if (bag.Fields.TryGetValue(UsharpLanguage.FieldKey, out var keyValue)) key = UsharpLanguage.NullIfEmpty(keyValue);
         }
-        return (id, table, key);
+
+        return (id, table, key, unparsed, duplicates);
     }
 
     /// <summary>解析 USharp 文档：<c>[Record]</c> 头块 或 裸值（解析失败/有未解析行 ⇒ null + complete=false）。</summary>
@@ -188,6 +207,10 @@ public sealed class UsharpDocumentCodec : IDocumentCodec
         }
 
         var lines = text.Replace("\r\n", "\n").Split('\n');
+        var header = ParseRecordHeader(lines[0].Trim());
+        if (header.Id.Length == 0 || header.Unparsed.Count > 0 || header.DuplicateKeys.Count > 0)
+            return null;
+
         var recordUnparsed = new List<string>();
         var value = UsharpValueParser.ParseRecordBlock(lines.Skip(1), recordUnparsed);
         complete = recordUnparsed.Count == 0;

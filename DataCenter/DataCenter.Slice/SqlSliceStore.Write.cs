@@ -121,6 +121,18 @@ internal sealed partial class SqlSliceStore : ISliceStore
         return SqliteValue.Long(read.ExecuteScalar());
     }
 
+    /// <summary>回滚后补齐已在本事务分配、但随回滚撤销的提交序号；只推进分配器，不写 change/commit/head。</summary>
+    public void EnsureCommitOrdinalAtLeast(long ordinal)
+    {
+        if (ordinal <= 0) return;
+        EnsureSchema();
+        using var command = _commands.CreateCommand(
+            "INSERT INTO slice_meta(name,value) VALUES('commit_seq',@v) " +
+            "ON CONFLICT(name) DO UPDATE SET value=MAX(value,@v);");
+        command.Add("@v", ordinal);
+        command.ExecuteNonQuery();
+    }
+
     /// <summary>
     /// 原子写批：变更行/头/提交行同批可见，失败整体回滚（不再出现「变更已落账、提交行失败」的半批状态）。
     /// 已在事务内（宿主事务/嵌套）⇒ 内联，由外层事务负责提交或回滚。

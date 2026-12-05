@@ -551,17 +551,28 @@ public static class StandardCompleteness
         }
 
         if (node.ValueKind == JsonValueKind.Array)
-            return (true, node.EnumerateArray()
-                .Where(value => value.ValueKind == JsonValueKind.String)
-                .Select(value => value.GetString()!)
-                .ToArray());
+        {
+            // 非字符串 enum 项不得被过滤后伪装成完整词表：返回 null = 该节点无可校验的合法词集。
+            var values = new List<string>(node.GetArrayLength());
+            foreach (var value in node.EnumerateArray())
+            {
+                if (value.ValueKind != JsonValueKind.String) return (true, null);
+                values.Add(value.GetString()!);
+            }
+            return (true, values);
+        }
 
         if (node.ValueKind != JsonValueKind.Object) return (true, null);
         if (node.TryGetProperty("enum", out var values) && values.ValueKind == JsonValueKind.Array)
-            return (true, values.EnumerateArray()
-                .Where(value => value.ValueKind == JsonValueKind.String)
-                .Select(value => value.GetString()!)
-                .ToArray());
+        {
+            var enumValues = new List<string>(values.GetArrayLength());
+            foreach (var value in values.EnumerateArray())
+            {
+                if (value.ValueKind != JsonValueKind.String) return (true, null);
+                enumValues.Add(value.GetString()!);
+            }
+            return (true, enumValues);
+        }
 
         return node.EnumerateObject().All(property => property.Value.ValueKind == JsonValueKind.Object)
             ? (true, node.EnumerateObject().Select(property => property.Name).ToArray())

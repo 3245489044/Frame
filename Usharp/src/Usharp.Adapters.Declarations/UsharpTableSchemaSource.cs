@@ -36,6 +36,12 @@ public sealed class UsharpTableSchemaSource : ITableSchemaSource
         UsharpCompilation compilation, bool includeContainerAliases = false)
     {
         ArgumentNullException.ThrowIfNull(compilation);
+        if (compilation.HasErrors)
+        {
+            UsharpProjectionDiagnostics.Report(compilation.Diagnostics);
+            return Empty;
+        }
+
         var map = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var decl in compilation.Tables)
         {

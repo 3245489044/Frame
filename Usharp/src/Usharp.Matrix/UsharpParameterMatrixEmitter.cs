@@ -49,10 +49,13 @@ public static class UsharpParameterMatrixEmitter
                     if (expression.Bias != 0.0) r.Bias(expression.Bias);
                 });
             }
-            catch (ArgumentException)
+            catch (ArgumentException ex)
             {
-                // 装载期闸A 不通过：行不入绑定（US1003/US1010/US1004 的判据与归因**唯一权威 = UsharpValidator**，
-                // 本类只做装配，不再第二次映射闸A 码 —— 同一缺陷只报一次）。
+                // E52：独立 public Emit 未必先跑过闸A；装配失败必须进入 binding/result 诊断，不能静默丢行。
+                // E51 未裁定时不额外增加 OutputKey 唯一性判据；这里只报告内核实际抛出的坐标/输出装配异常。
+                diagnostics.Add(UsharpDiagnosticFactory.Create(UsharpCodes.MatrixRowInvalid,
+                    $"[Matrix] {decl.MatrixId}: 行 '{row.OutputKey}' 装配失败（{ex.Message}）",
+                    decl.SourceFile, decl.LineNumber));
                 continue;
             }
 

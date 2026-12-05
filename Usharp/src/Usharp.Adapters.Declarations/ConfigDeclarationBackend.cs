@@ -17,7 +17,7 @@ namespace Usharp.Adapters.Declarations;
 /// </para>
 /// <para>前缀过滤在 <see cref="IConfigStore.GetAllAsync"/> 之上实现（配置端口无前缀查询原语）；只读/写经既有端口，不新增存储机制。</para>
 /// </summary>
-public sealed class ConfigDeclarationBackend : IDeclarationBackend
+public sealed class ConfigDeclarationBackend : IDeclarationDeleteBackend
 {
     private readonly IConfigStore _config;
 
@@ -45,4 +45,8 @@ public sealed class ConfigDeclarationBackend : IDeclarationBackend
     /// <inheritdoc />
     public Task PutAsync(string key, string text, CancellationToken ct = default)
         => _config.SetAsync(key, text ?? string.Empty, ct);
+
+    /// <inheritdoc />
+    public Task DeleteAsync(string key, CancellationToken ct = default)
+        => _config.DeleteAsync(key, ct);
 }

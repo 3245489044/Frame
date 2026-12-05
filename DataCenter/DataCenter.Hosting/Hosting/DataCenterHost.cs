@@ -34,6 +34,7 @@ public sealed class DataCenterHost : IAsyncDisposable
     private readonly GraphSchemaRegistry _graphSchema;
     private readonly IGraphStore _graphStore;
     private readonly IProvenanceStore _provenance;
+    private readonly GraphSnapshotHistory _graphSnapshots;
     private readonly IGraphProjector? _graphProjectorOverride;
     private readonly IGraphQuery? _graphQueryOverride;
     private readonly Func<IGraphQuery, IGraphQuery>? _graphQueryDecorator;
@@ -55,7 +56,8 @@ public sealed class DataCenterHost : IAsyncDisposable
         IStateGeneration generation,
         GraphSchemaRegistry graphSchema,
         IGraphStore graphStore,
-        IProvenanceStore provenance)
+        IProvenanceStore provenance,
+        GraphSnapshotHistory graphSnapshots)
     {
         _cell = cell;
         _center = center;
@@ -70,6 +72,7 @@ public sealed class DataCenterHost : IAsyncDisposable
         _graphSchema = graphSchema;
         _graphStore = graphStore;
         _provenance = provenance;
+        _graphSnapshots = graphSnapshots;
         _graphProjectorOverride = options.GraphProjector;
         _graphQueryOverride = options.GraphQuery;
         _graphQueryDecorator = options.GraphQueryDecorator;
@@ -144,12 +147,14 @@ public sealed class DataCenterHost : IAsyncDisposable
             // 图组件（D2/D3/D6）：schema/store/provenance 跨代复用（追溯不断链），投影器与查询面随代际重建
             var graphSchema = new GraphSchemaRegistry(options.GraphSchema);
             var graphStore = options.GraphStore ?? DelegateGraphStore.Empty;
-            var provenance = options.Provenance ?? new ProvenanceStore();
+            var provenance = options.Provenance ?? new ProvenanceStore(graphSchema);
+            var graphSnapshots = new GraphSnapshotHistory();
 
             // 单根守卫在此隐式生效：已存在存活根 → 构造抛错（不产生第二根）
             var graph = CreateGraphProjector(options.GraphProjector, graphSchema, graphStore, provenance);
+            BindProvenanceSchema(provenance, graphSchema);
             var query = CreateQuery(graphSchema, graphStore, provenance, options.Generation,
-                options.GraphQuery, options.GraphQueryDecorator);
+                options.GraphQuery, options.GraphQueryDecorator, graphSnapshots);
             var root = new DataCenterRoot(
                 cell, projector, options.Registry, options.Generation, slots,
                 graphSchema, graphStore, graph, provenance, query);
@@ -158,7 +163,7 @@ public sealed class DataCenterHost : IAsyncDisposable
             provider.Bind(root);
 
             return new DataCenterHost(options, cell, center, slots, provider, root, options.Generation,
-                graphSchema, graphStore, provenance);
+                graphSchema, graphStore, provenance, graphSnapshots);
         }
         catch (Exception assemblyFailure)
         {
@@ -207,7 +212,8 @@ public sealed class DataCenterHost : IAsyncDisposable
             // （并发同计划只装配一次；RootFactory 至多调用一次）
             if (plan.Drain is null && plan.Resume is null && plan.Export is null && plan.Import is null &&
                 plan.Fingerprint is { Length: > 0 } fingerprint &&
-                string.Equals(fingerprint, _generation.Fingerprint, StringComparison.Ordinal))
+                string.Equals(fingerprint, _generation.Fingerprint, StringComparison.Ordinal) &&
+                (plan.SchemaVersion is null || plan.SchemaVersion == _generation.SchemaVersion))
             {
                 return _root;
             }
@@ -380,11 +386,18 @@ public sealed class DataCenterHost : IAsyncDisposable
     private static IGraphQuery CreateQuery(
         IGraphSchemaRegistry schema, IGraphStore store, IProvenanceStore provenance,
         IStateGeneration generation, IGraphQuery? queryOverride,
-        Func<IGraphQuery, IGraphQuery>? decorator)
+        Func<IGraphQuery, IGraphQuery>? decorator, GraphSnapshotHistory snapshots)
     {
         var query = queryOverride
-                    ?? new GraphQuery(schema, store, provenance, new RecomputePlanner(schema, provenance), generation);
+                    ?? new GraphQuery(schema, store, provenance, new RecomputePlanner(schema, provenance),
+                        generation, snapshots);
         return decorator?.Invoke(query) ?? query;
+    }
+
+    /// <summary>内置追溯仓随代际更新当前产品集合；自定义存储自行负责其 schema 生命周期。</summary>
+    private static void BindProvenanceSchema(IProvenanceStore provenance, IGraphSchemaRegistry schema)
+    {
+        if (provenance is ProvenanceStore store) store.AttachSchema(schema);
     }
 
     /// <summary>
@@ -407,8 +420,9 @@ public sealed class DataCenterHost : IAsyncDisposable
         // F-29：投影器构造单点（原实例版重载仅透传，已收敛）
         var projector = CreateProjector(_projectorOverride, _center, _registry, _codec, generation);
         var graph = CreateGraphProjector(_graphProjectorOverride, _graphSchema, _graphStore, _provenance);
+        BindProvenanceSchema(_provenance, _graphSchema);
         var query = CreateQuery(_graphSchema, _graphStore, _provenance, generation,
-            _graphQueryOverride, _graphQueryDecorator);
+            _graphQueryOverride, _graphQueryDecorator, _graphSnapshots);
 
         return new DataCenterRoot(
             _cell, projector, _registry, generation, _slots,

@@ -25,8 +25,20 @@ var host = new ConsoleCommandHost(Usage)
     {
         var artifacts = DeclaredBundleBuilder.Build(
             rest[0], Usharp.Semantics.DeclarationLayout.FromRoot(rest[0]), AgentPacks.Create(), BuildPromptSection);
-        var normalized = KeySpaceFactsNormalizer.Normalize(artifacts.KeySpaceJson);
-        File.WriteAllText(rest[1], normalized);
+        if (artifacts.Errors > 0)
+        {
+            Console.Error.WriteLine($"keyspace-facts 不可产出：errors={artifacts.Errors}");
+            WriteErrorDiagnostics(artifacts.Diagnostics);
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        if (!KeySpaceFactsNormalizer.TryNormalize(artifacts.KeySpaceJson, out var normalized, out var normalizeError))
+        {
+            Console.Error.WriteLine("keyspace-facts 不可产出：" + normalizeError);
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        File.WriteAllText(rest[1], normalized!);
         output.WriteLine($"keyspace-facts: errors={artifacts.Errors}");
         return ConsoleCommandHost.ExitOk;
     }))
@@ -38,8 +50,13 @@ var host = new ConsoleCommandHost(Usage)
             return ConsoleCommandHost.ExitUsage;
         }
 
-        var normalized = KeySpaceFactsNormalizer.Normalize(File.ReadAllText(rest[0]));
-        File.WriteAllText(rest[1], normalized);
+        if (!KeySpaceFactsNormalizer.TryNormalize(File.ReadAllText(rest[0]), out var normalized, out var normalizeError))
+        {
+            Console.Error.WriteLine("keyspace-facts-json 不可产出：" + normalizeError);
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        File.WriteAllText(rest[1], normalized!);
         return ConsoleCommandHost.ExitOk;
     }))
     .Register(new CommandSpec("selfcheck", "[-]", 0, (_, output) =>
@@ -220,6 +237,12 @@ var host = new ConsoleCommandHost(Usage)
         {
             foreach (var diagnostic in emitted.Diagnostics) Console.Error.WriteLine("  " + diagnostic);
             Console.Error.WriteLine($"compute-manifest 不可产出：errors={emitted.Errors}");
+            return ConsoleCommandHost.ExitFailed;
+        }
+
+        if (emitted.Json is null)
+        {
+            Console.Error.WriteLine("compute-manifest 不可产出：JSON 为空。");
             return ConsoleCommandHost.ExitFailed;
         }
 

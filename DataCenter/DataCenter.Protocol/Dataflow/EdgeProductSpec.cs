@@ -85,10 +85,6 @@ public sealed record EdgeProductSpec(
     /// </summary>
     public string EdgeId(string fromId, string toId)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(fromId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(toId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(Label);
-
-        return string.Join('|', fromId, Label, toId);
+        return DataEdgeIds.EdgeProduct(fromId, Label, toId);
     }
 }

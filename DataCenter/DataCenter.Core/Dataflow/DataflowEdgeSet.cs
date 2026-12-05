@@ -16,25 +16,31 @@ internal static class DataflowEdgeSet
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(provenance);
 
+        var productIds = new HashSet<string>(
+            schema.Products.Select(product => product.ProductId), StringComparer.Ordinal);
         var merged = new Dictionary<string, DataDependencyEdge>(StringComparer.Ordinal);
         foreach (var edge in schema.DeclaredEdges)
         {
-            if (IsDataEdge(edge.EdgeKind))
-                merged[edge.EdgeId] = edge;
+            if (!IsDataEdge(edge.EdgeKind)) continue;
+            GraphRules.EnsureProductsClosed(edge, productIds);
+            merged[edge.EdgeId] = edge;
         }
 
         foreach (var edge in provenance.ObservedEdges())
         {
-            if (IsDataEdge(edge.EdgeKind))
-                merged[edge.EdgeId] = edge;
+            if (!IsDataEdge(edge.EdgeKind)) continue;
+
+            // 历史观测边可能属于已下线产品；不得因陈旧端点让当前代无关查询整体失败。
+            // 当前声明边仍在上面强制闭合，观测边也只在两端仍存在时参与当前图。
+            if (!productIds.Contains(edge.FromProductId) || !productIds.Contains(edge.ToProductId))
+                continue;
+            merged[edge.EdgeId] = edge;
         }
 
         return merged.Values.OrderBy(edge => edge.EdgeId, StringComparer.Ordinal).ToArray();
     }
 
-    public static bool IsDataEdge(string kind)
-        => string.Equals(kind, DataEdgeKinds.Derives, StringComparison.Ordinal)
-           || string.Equals(kind, DataEdgeKinds.Aggregates, StringComparison.Ordinal);
+    public static bool IsDataEdge(string kind) => GraphRules.IsDataEdge(kind);
 
     public static bool MatchesField(IEnumerable<string> fields, string target)
         => fields.Any(field => FieldPathMatcher.Matches(field, target));

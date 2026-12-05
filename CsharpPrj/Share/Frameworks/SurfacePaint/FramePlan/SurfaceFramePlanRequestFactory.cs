@@ -314,12 +314,23 @@ public static class SurfaceFramePlanRequestFactory
                 spec.Role + "#" + i,
                 spec.Z,
                 ParamsOf(spec, light, backdropSigmaDip),
-                1f));
+                1f,
+                OwnerOf(spec.Kind)));
         }
 
         issues = layerIssues is null ? Array.Empty<string>() : layerIssues;
         return layers;
     }
+
+    /// <summary>图元 → 唯一投影出口。降级只换 Op，不换 Owner；HTML 不得对同一层再做第二次翻译。</summary>
+    private static SurfaceProjectionOwner OwnerOf(LayerPrimitive kind)
+        => kind switch
+        {
+            LayerPrimitive.Stroke or LayerPrimitive.Shadow or LayerPrimitive.InnerShadow or LayerPrimitive.Specular
+                => SurfaceProjectionOwner.BorderModel,
+            LayerPrimitive.Texture or LayerPrimitive.Decal => SurfaceProjectionOwner.Texture,
+            _ => SurfaceProjectionOwner.Frame,
+        };
 
     /// <summary>图元 → 算子（闭合表；表外 ⇒ false，由调用方记层问题）。</summary>
     private static bool TryOpOf(LayerPrimitive kind, out SurfaceDrawOp op)
@@ -390,7 +401,12 @@ public static class SurfaceFramePlanRequestFactory
         var converted = new SurfaceGradientStop[stops.Count];
         for (var i = 0; i < stops.Count; i++)
         {
-            converted[i] = new SurfaceGradientStop(stops[i].Position, stops[i].Argb);
+            // 计划模型只有归一化 Offset，没有 HasPosition：未声明位置必须在这里补均匀分布，
+            // 不能把 GradientStop.Position 的缺省 0 当成显式 0%（否则 HTML/GDI 色标全堆在起点）。
+            var offset = stops[i].HasPosition || stops.Count == 1
+                ? stops[i].Position
+                : i / (float)(stops.Count - 1);
+            converted[i] = new SurfaceGradientStop(offset, stops[i].Argb);
         }
 
         return converted;

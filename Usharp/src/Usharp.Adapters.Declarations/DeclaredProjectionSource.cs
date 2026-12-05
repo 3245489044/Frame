@@ -32,6 +32,13 @@ public static class UsharpTableProjection
     public static (ITableSchemaSource Schema, ITableWriteSpecSource WriteSpec) FromCompilation(UsharpCompilation compilation)
     {
         ArgumentNullException.ThrowIfNull(compilation);
+        if (compilation.HasErrors)
+        {
+            // 双投影只发布一次诊断，避免同一坏声明重复告警。
+            UsharpProjectionDiagnostics.Report(compilation.Diagnostics);
+            return (UsharpTableSchemaSource.Empty, UsharpTableWriteSpecSource.Empty);
+        }
+
         return (UsharpTableSchemaSource.FromCompilation(compilation),
                 UsharpTableWriteSpecSource.FromCompilation(compilation));
     }

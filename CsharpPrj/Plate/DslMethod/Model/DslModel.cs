@@ -66,6 +66,18 @@ public sealed class DslDeclaration
     /// <summary>缩进续行原文（[Gate] 分支 / [SM] 状态机步骤 / [Schema] 块等；协议 DSL 吸收通道）。</summary>
     public List<string> Continuation { get; } = new();
 
+    /// <summary>
+    /// 与 <see cref="Continuation"/> 逐项对应的原始行号（1-based；0 = 未解析）。
+    /// 该映射由 Usharp 语义层依据源文本补齐；保留原列表与既有解析器行为不变。
+    /// </summary>
+    public List<int> ContinuationLineNumbers { get; } = new();
+
+    /// <summary>取续行原始行号；无映射时回退声明头行号，避免把 0 当作有效位置。</summary>
+    public int ContinuationLineAt(int index)
+        => index >= 0 && index < ContinuationLineNumbers.Count && ContinuationLineNumbers[index] > 0
+            ? ContinuationLineNumbers[index]
+            : LineNumber;
+
     /// <summary>fenced 模板块内容（[SM]/[Template] 头后 ``` 块；协议 DSL 吸收通道）。</summary>
     public string? Template { get; set; }
 
@@ -85,6 +97,18 @@ public sealed class DslDeclaration
     /// <summary>是否含某字段。</summary>
     public bool HasField(string key)
         => Fields.Any(f => string.Equals(f.Key, key, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>是否有重复字段（大小写不敏感；只看已保留的字段出现项，不改变首个 winner）。</summary>
+    public bool HasDuplicateField(string key)
+        => Fields.Count(f => string.Equals(f.Key, key, StringComparison.OrdinalIgnoreCase)) > 1;
+
+    /// <summary>重复字段键（声明序去重；供通用诊断与调用方查询）。</summary>
+    public IReadOnlyList<string> DuplicateFieldKeys
+        => Fields
+            .GroupBy(f => f.Key, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key)
+            .ToList();
 
     public override string ToString() => $"{Prefix} {Name}";
 }

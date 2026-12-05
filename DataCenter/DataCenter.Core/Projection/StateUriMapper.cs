@@ -21,18 +21,29 @@ public static class StateUriMapper
     /// <summary>合成 scope 节点键（承载"分区归属"结构边的锚点；nodeKind = state.scope）。</summary>
     public const string ScopeNodeKey = "__scope";
 
+    /// <summary>
+    /// scope 子单元中不含三段式前缀的裸键所使用的通用命名空间。物理 scope 由子单元名提供；
+    /// 该常量只让裸键获得确定的图坐标，不改变任何根全键或已有完整键的解释。
+    /// </summary>
+    public const string ScopeBareKeyNamespace = "scope";
+
     /// <summary>保留键转义前缀（<c>__</c> → <c>%5F%5F</c>）。</summary>
     private const string ReservedKeyEscape = "%5F%5F";
 
     /// <summary>
     /// 值节点 URI 的键段（F-41 保留键隔离）—— 真实状态键与 scope 锚点保留键（<see cref="ScopeNodeKey"/>）撞名时，
-    /// 对值节点做百分号转义，使「锚点」与「同名状态值」落在不同节点 ID；否则锚点先占 ID，值节点被静默丢弃
-    /// （设计文档 §5.6「静默降级」检测点）。仅对保留键转义 ⇒ 其余键的 URI 形态不变（既有产物零漂移）。
+    /// 对值节点做百分号转义，使「锚点」与「同名状态值」落在不同节点 ID；否则锚点先占 ID，值节点被静默丢弃。
+    /// 对所有字面 <c>%</c> 统一编码为 <c>%25</c>，避免 <c>__scope</c>、<c>%5F%5Fscope</c>
+    /// 与 <c>%255F%255Fscope</c> 等键在同一 URI 键段上碰撞。不含 <c>%</c> 的普通键 URI 形态不变；
+    /// 这不是完整 URL 编解码，也不改变四段式 URI 协议。
     /// </summary>
     public static string ValueKeySegment(string key)
-        => string.Equals(key, ScopeNodeKey, StringComparison.Ordinal)
-            ? ReservedKeyEscape + key[2..]
-            : key;
+    {
+        if (string.Equals(key, ScopeNodeKey, StringComparison.Ordinal))
+            return ReservedKeyEscape + key[2..];
+
+        return key.Contains('%') ? key.Replace("%", "%25", StringComparison.Ordinal) : key;
+    }
 
     private const string UriPrefix = "csg://";
 
@@ -98,8 +109,41 @@ public static class StateUriMapper
         if (segments[0].Length == 0 || segments[1].Length == 0 || segments[2].Length == 0 || key.Length == 0)
             return false;
 
-        parts = new StateUriParts(segments[0], segments[1], segments[2], key);
+        parts = new StateUriParts(segments[0], segments[1], segments[2], DecodeKeySegment(key));
         return true;
+    }
+
+    /// <summary>
+    /// <see cref="ValueKeySegment"/> 的逆变换，单遍识别 <c>%25</c> 与 <c>%5F%5F</c>。
+    /// 单遍可保证 <c>%255F%255F</c> 只还原成字面 <c>%5F%5F</c>，不会二次变成 <c>__</c>；
+    /// 其他百分号序列原样保留。锚点使用未转义的 <c>__scope</c>，解码后仍是 <c>__scope</c>。
+    /// </summary>
+    private static string DecodeKeySegment(string value)
+    {
+        if (value.IndexOf('%') < 0)
+            return value;
+
+        var builder = new System.Text.StringBuilder(value.Length);
+        for (var i = 0; i < value.Length;)
+        {
+            if (i + 3 <= value.Length && value.AsSpan(i, 3).SequenceEqual("%25"))
+            {
+                builder.Append('%');
+                i += 3;
+            }
+            else if (i == 0 && i + 6 <= value.Length && value.AsSpan(i, 6).SequenceEqual("%5F%5F"))
+            {
+                builder.Append("__");
+                i += 6;
+            }
+            else
+            {
+                builder.Append(value[i]);
+                i++;
+            }
+        }
+
+        return builder.ToString();
     }
 
     private static string DomainOf(string ns, DataTier tier, IStateRegistry? registry = null)

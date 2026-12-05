@@ -11,7 +11,7 @@ namespace Usharp.Semantics;
 /// 并承载语法所有权（前缀 / 符号种类）—— 未传前缀的包 = 纯 facet/闸包（不参与编译作用域）。
 /// <para>规则执行序 = 传入序；facet provider 序 = 传入序（保诊断归因序）。</para>
 /// </summary>
-public abstract class UsharpDomainPackSpec : IUsharpGrammarPack
+public abstract class UsharpDomainPackSpec : IUsharpGrammarPack, IUsharpPackCacheIdentity
 {
     private static readonly IReadOnlyList<string> CodePrefixes = new[] { "US" };
 
@@ -30,6 +30,12 @@ public abstract class UsharpDomainPackSpec : IUsharpGrammarPack
     }
 
     public string Id { get; }
+
+    /// <summary>
+    /// 默认使用当前实例的弱身份（保守不共享）。无配置且无状态的子类可重写为类型/Id 常量；
+    /// 含 knownTools/knownTracks/modeSpace 等配置的子类必须重写，并把稳定排序后的全部语义配置纳入键。
+    /// </summary>
+    public virtual string CacheKey => GetType().FullName + "|" + PackIdentity.ForInstance(this);
 
     public IReadOnlyList<string> DiagnosticCodePrefixes => CodePrefixes;
 

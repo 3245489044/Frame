@@ -8,7 +8,12 @@ public sealed partial class SliceCaptureObserver
 {
     private const int MaxConsecutiveFlushFailures = 3;
 
-    private void AppendDrafts(SourceState state, IReadOnlyList<ChangeDraft> drafts, CommitKind kind, SliceCause? cause)
+    private void AppendDrafts(
+        SourceState state,
+        IReadOnlyList<ChangeDraft> drafts,
+        CommitKind kind,
+        SliceCause? cause,
+        bool deferForOpenTransaction = true)
     {
         if (drafts.Count == 0) return;
 
@@ -20,7 +25,7 @@ public sealed partial class SliceCaptureObserver
         }
 
         // 宿主事务在途：只记变更与 seq 区间，提交行统一在事务收尾时补写（CommitDraft.DeferCommit）。
-        if (state.TxOpen && state.TxCommitId is not null)
+        if (deferForOpenTransaction && state.TxOpen && state.TxCommitId is not null)
         {
             var deferred = new CommitDraft(
                 state.TxCommitId, DateTimeOffset.UtcNow, cause?.Json, null, kind,
@@ -110,9 +115,9 @@ public sealed partial class SliceCaptureObserver
         List<(string Scope, string Name)> pending;
         lock (_refSync)
         {
-            if (_refQueue.Count == 0) return;
-            pending = _refQueue.ToList();
-            _refQueue.Clear();
+            if (!_refQueues.TryGetValue(state.Key, out var queue) || queue.Count == 0) return;
+            pending = queue.ToList();
+            queue.Clear();
         }
 
         var seq = state.Store.GetMaxSeq();
@@ -139,7 +144,10 @@ public sealed partial class SliceCaptureObserver
             lock (_refSync)
             {
                 var remaining = pending.Skip(processed).ToList();
-                if (remaining.Count > 0) _refQueue.InsertRange(0, remaining);
+                if (remaining.Count <= 0) return;
+                if (!_refQueues.TryGetValue(state.Key, out var queue))
+                    _refQueues[state.Key] = queue = new List<(string, string)>();
+                queue.InsertRange(0, remaining);
             }
 
             throw;

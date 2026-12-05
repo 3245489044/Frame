@@ -82,7 +82,18 @@ public static class StandardImplConsistency
     /// </summary>
     internal static void CheckC9Composed(PortStandard port, PortImplStandard? impl, List<string> violations)
     {
-        if (impl is null || !string.Equals(impl.Kind, PortImplVocabulary.KindName.Composed, StringComparison.Ordinal)) return;
+        if (impl is null) return;
+
+        if (string.Equals(impl.Kind, PortImplVocabulary.KindName.Scripted, StringComparison.Ordinal))
+        {
+            // 脚本族的 dep 来源 / 捕获计数同样是依赖引用；场景执行器使用自己的 deps，须逐案校验。
+            CheckExpressionDepIndexes(port, null, impl with { Scenarios = null }, (impl.Deps ?? []).Count, violations);
+            foreach (var (name, body) in impl.Scenarios?.Cases ?? EmptyScenarios())
+                CheckExpressionDepIndexes(port, name, ScenarioImpl(body), (body.Deps ?? []).Count, violations);
+            return;
+        }
+
+        if (!string.Equals(impl.Kind, PortImplVocabulary.KindName.Composed, StringComparison.Ordinal)) return;
 
         var deps = impl.Deps ?? [];
         var calls = impl.Calls ?? [];
@@ -97,8 +108,8 @@ public static class StandardImplConsistency
 
         for (var i = 0; i < deps.Count; i++)
             foreach (var arg in deps[i].Args ?? [])
-                if (arg.Dep is { } depIndex && depIndex >= i)
-                    violations.Add($"C9 端口[{port.Key}] 的 deps[{i}].args 引用了 dep[{depIndex}]（只可引更早的依赖）");
+                if (arg.Dep is { } depIndex && (depIndex < 0 || depIndex >= i))
+                    violations.Add($"C9 端口[{port.Key}] 的 deps[{i}].args 引用了 dep[{depIndex}]（只可引 [0,{i}) 内更早的依赖）");
 
         foreach (var field in project)
         {
@@ -106,14 +117,24 @@ public static class StandardImplConsistency
                 && !PortImplVocabulary.Selects.Contains(field.Select, StringComparer.Ordinal))
                 violations.Add($"C9 端口[{port.Key}] 的 project['{field.Field}'].select='{field.Select}' 非法（非取值法词表）");
 
-            if (string.Equals(field.Select, "fakeCount", StringComparison.Ordinal))
-                continue; // fakeCount 由 dep+method+key 定位，call 可空（校正 #5）
+            if (field.Dep is { } projectDep && (projectDep < 0 || projectDep >= deps.Count))
+                violations.Add($"C9 端口[{port.Key}] 的 project['{field.Field}'].dep={projectDep} 越界（须 ∈ [0,{deps.Count})）");
 
-            if (!string.IsNullOrWhiteSpace(field.Call) && !seen.Contains(field.Call))
+            if (field.ToCaptureExpr() is not null)
+                continue; // fakeCount / captured* 由 dep(+method/key/path) 定位，运行期不读取 call
+
+            if (string.IsNullOrWhiteSpace(field.Call))
+                violations.Add($"C9 端口[{port.Key}] 的 project['{field.Field}'].call 为空（select='{field.Select}' 须引用 calls[].as）");
+            else if (!seen.Contains(field.Call))
                 violations.Add($"C9 端口[{port.Key}] 的 project['{field.Field}'].call='{field.Call}' 未在 calls[].as 中声明");
 
-            if (field.Dep is { } projectDep && projectDep >= deps.Count)
-                violations.Add($"C9 端口[{port.Key}] 的 project['{field.Field}'].dep={projectDep} 越界（deps 共 {deps.Count} 项）");
+            if (string.Equals(field.Select, "countEqual", StringComparison.Ordinal))
+            {
+                if (string.IsNullOrWhiteSpace(field.Other))
+                    violations.Add($"C9 端口[{port.Key}] 的 project['{field.Field}'].other 为空（countEqual 须引用另一 calls[].as）");
+                else if (!seen.Contains(field.Other))
+                    violations.Add($"C9 端口[{port.Key}] 的 project['{field.Field}'].other='{field.Other}' 未在 calls[].as 中声明");
+            }
         }
     }
 
@@ -166,18 +187,33 @@ public static class StandardImplConsistency
         var scopes = new HashSet<string>(StringComparer.Ordinal);
         CollectScopeNames(impl, scopes);
 
-        StandardNodeWalk.VisitValueSources(impl, source =>
+        // 先只查端口主体；场景在下方按各自作用域独立遍历，避免合并放行与重复诊断。
+        StandardNodeWalk.VisitValueSources(impl with { Scenarios = null }, source =>
         {
             if (source.From is not ("tmpPath" or "tmpDir")) return;
 
             if (string.IsNullOrWhiteSpace(source.Scope) || !scopes.Contains(source.Scope))
                 violations.Add($"C11 端口[{port.Key}] 的取值来源 from={source.From} 引用了作用域 '{source.Scope ?? "(未给)"}'（未在 scopes[].as 声明）");
         });
+
+        // 端口级作用域对场景执行器不可见（场景会构建独立 PortExecutor），故每个场景只认自身 scopes。
+        foreach (var (name, body) in impl.Scenarios?.Cases ?? EmptyScenarios())
+            CheckScenarioScopes(port, name, body, violations);
+
+        if (impl.Scenarios?.Select is { } selector)
+        {
+            var selectorBody = new ScenarioBodyStandard(
+                Binds: new Dictionary<string, ValueSourceStandard>(StringComparer.Ordinal)
+                {
+                    ["__scenarioSelect"] = selector,
+                });
+            CheckScenarioScopes(port, string.Empty, selectorBody, violations, "scenarios.select");
+        }
     }
 
     // ---------------------------------------------------------------- C12
 
-    /// <summary>C12（依赖/替身形态）：<c>fake=∅</c> ⇒ contract/wrap/methods/values 全空；<c>fake≠∅</c> ⇒ contract 或 wrap 至少一个。
+    /// <summary>C12（依赖/替身形态）：<c>fake=∅</c> ⇒ contract/wrap/methods/values 全空；<c>fake≠∅</c> ⇒ 必填 contract（运行期代理创建无条件读取，wrap 不替代）。
     /// <para>依赖形态三选一（new/factory/fake）由读取期 <c>ReadDeps</c> 守；<c>fake∈词表</c> 由结构门守。（实测台账无 fake 依赖，本判据由用例覆盖；口径对齐 <c>Fakes\PortFake.cs</c> 的 contract/wrap 形态要求。）</para>
     /// </summary>
     internal static void CheckC12Deps(PortStandard port, PortImplStandard? impl, List<string> violations)
@@ -200,9 +236,9 @@ public static class StandardImplConsistency
                 if (hasFakeSpecific)
                     violations.Add($"C12 端口[{port.Key}] 的 deps[{index}] 未给 fake 却用了 contract/wrap/methods/values（仅 fake 形态可带）");
             }
-            else if (dep.Contract is null && dep.Wrap is null)
+            else if (string.IsNullOrWhiteSpace(dep.Contract))
             {
-                violations.Add($"C12 端口[{port.Key}] 的 deps[{index}].fake='{fake}' 须给 contract 或 wrap 至少一个");
+                violations.Add($"C12 端口[{port.Key}] 的 deps[{index}].fake='{fake}' 须给 contract 或 wrap（历史文案；按运行期真实契约仍必须给 contract，wrap 不能替代）");
             }
         }
     }
@@ -225,6 +261,10 @@ public static class StandardImplConsistency
 
         foreach (var field in OutFieldContract.Excess(outFields, (impl.ScriptProject ?? []).Select(item => item.Field)))
             violations.Add($"C13 端口[{port.Key}] 的 scriptProject 产出字段 '{field}' 未在 out.fields 声明");
+
+        foreach (var (scenario, body) in impl.Scenarios?.Cases ?? EmptyScenarios())
+        foreach (var field in OutFieldContract.Excess(outFields, (body.Project ?? []).Select(item => item.Field)))
+            violations.Add($"C13 端口[{port.Key}] 的 scenarios.cases['{scenario}'].project 产出字段 '{field}' 未在 out.fields 声明");
 
         foreach (var field in OutFieldContract.Excess(outFields, SplitProductFields(impl.ProductFields)))
             violations.Add($"C13 端口[{port.Key}] 的 productFields 含字段 '{field}' 未在 out.fields 声明");
@@ -252,12 +292,67 @@ public static class StandardImplConsistency
 
     // 唯一「父→子」规则与遍历入口 = StandardNodeWalk（契约层子槽表 + 零依赖遍历骨架）；本件只留判据体。
 
-    /// <summary>汇总端口级 + 场景级作用域名（<c>scopes[].as</c>）。</summary>
+    /// <summary>脚本表达式中的依赖下标（<c>from=dep</c> 与 capture/fakeCount）按当前执行器的 deps 边界检查。</summary>
+    private static void CheckExpressionDepIndexes(
+        PortStandard port, string? scenario, PortImplStandard impl, int depCount, List<string> violations)
+    {
+        var location = scenario is null ? "脚本表达式" : $"场景['{scenario}'] 表达式";
+        StandardNodeWalk.VisitValueSources(impl, source =>
+        {
+            if (source.From == "dep" && source.Dep is { } index && (index < 0 || index >= depCount))
+                violations.Add($"C9 端口[{port.Key}] 的 {location} from=dep 引用 dep[{index}] 越界（deps 共 {depCount} 项）");
+        });
+
+        StandardNodeWalk.Visit(impl, node =>
+        {
+            var (index, kind) = node.Expr switch
+            {
+                { Capture: { Dep: { } dep } } => ((int?)dep, "capture"),
+                { CaptureCount: { Dep: { } dep } } => ((int?)dep, "captureCount"),
+                { FakeCount: { Dep: { } dep } } => ((int?)dep, "fakeCount"),
+                _ => ((int?)null, (string?)null),
+            };
+            if (index is { } dep && (dep < 0 || dep >= depCount))
+                violations.Add($"C9 端口[{port.Key}] 的 {location}.{kind}.dep={dep} 越界（deps 共 {depCount} 项）");
+        });
+    }
+
+    private static PortImplStandard ScenarioImpl(ScenarioBodyStandard body) => new(
+        PortImplVocabulary.KindName.Scripted,
+        Binds: body.Binds,
+        Deps: body.Deps,
+        Script: body.Script,
+        ScriptProject: body.Project,
+        Deliver: body.Deliver,
+        Scopes: body.Scopes);
+
+    private static IEnumerable<KeyValuePair<string, ScenarioBodyStandard>> EmptyScenarios()
+        => Array.Empty<KeyValuePair<string, ScenarioBodyStandard>>();
+
+    /// <summary>端口级作用域名；场景体通过 <see cref="CheckScenarioScopes"/> 独立检查，不跨场景合并。</summary>
     private static void CollectScopeNames(PortImplStandard impl, HashSet<string> scopes)
     {
         foreach (var scope in impl.Scopes ?? []) if (!string.IsNullOrWhiteSpace(scope.As)) scopes.Add(scope.As);
-        foreach (var scenario in (impl.Scenarios?.Cases ?? new Dictionary<string, ScenarioBodyStandard>()).Values)
-            foreach (var scope in scenario.Scopes ?? []) if (!string.IsNullOrWhiteSpace(scope.As)) scopes.Add(scope.As);
+    }
+
+    /// <summary>遍历单个场景主体的值源（复用统一子节点投影；不经过其他场景或端口绑定）。</summary>
+    private static void CheckScenarioScopes(
+        PortStandard port, string scenario, ScenarioBodyStandard body, List<string> violations,
+        string? location = null)
+    {
+        var owner = location ?? $"场景['{scenario}']";
+        var scopes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var scope in body.Scopes ?? [])
+            if (!string.IsNullOrWhiteSpace(scope.As)) scopes.Add(scope.As);
+
+        var impl = ScenarioImpl(body);
+
+        StandardNodeWalk.VisitValueSources(impl, source =>
+        {
+            if (source.From is not ("tmpPath" or "tmpDir")) return;
+            if (string.IsNullOrWhiteSpace(source.Scope) || !scopes.Contains(source.Scope))
+                violations.Add($"C11 端口[{port.Key}] {owner} 的取值来源 from={source.From} 引用了作用域 '{source.Scope ?? "(未给)"}'（未在该执行主体 scopes[].as 声明）");
+        });
     }
 
     /// <summary>枚举场景主体内的依赖（附带其所在端口 <c>deps</c> 数组全局下标，仅用于 C12 诊断定位）。</summary>

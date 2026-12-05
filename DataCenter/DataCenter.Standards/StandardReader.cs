@@ -81,9 +81,12 @@ internal static class StandardReaderEngine
         var childContext = $"{context}.{key ?? member.Member}";
         return member.Kind switch
         {
-            MemberKind.Scalar or MemberKind.Enum => ConvertScalar(element, parameter.ParameterType),
+            MemberKind.Scalar or MemberKind.Enum => ConvertScalar(
+                element, parameter.ParameterType, childContext, member.Required, parameter),
             MemberKind.Payload => element.Clone(),
-            MemberKind.Child => ReadChild(member, element, childContext),
+            MemberKind.Child => element.ValueKind == JsonValueKind.Object
+                ? ReadChild(member, element, childContext)
+                : throw TypeMismatch(member, childContext, "对象", element.ValueKind),
             MemberKind.Children => ReadChildren(member, element, childContext),
             MemberKind.KeyedMap => ReadKeyedMap(member, element, childContext),
             MemberKind.Opaque => throw new StandardViolationException(
@@ -154,7 +157,8 @@ internal static class StandardReaderEngine
 
     private static object? ReadChildren(MemberDescriptor member, JsonElement element, string context)
     {
-        if (element.ValueKind != JsonValueKind.Array) return null;
+        if (element.ValueKind != JsonValueKind.Array)
+            throw TypeMismatch(member, context, "数组", element.ValueKind);
 
         var layer = ChildLayer(member);
         var list = (System.Collections.IList)Activator.CreateInstance(
@@ -166,7 +170,8 @@ internal static class StandardReaderEngine
 
     private static object? ReadKeyedMap(MemberDescriptor member, JsonElement element, string context)
     {
-        if (element.ValueKind != JsonValueKind.Object) return null;
+        if (element.ValueKind != JsonValueKind.Object)
+            throw TypeMismatch(member, context, "对象", element.ValueKind);
 
         LayerDescriptor? childLayer = member.ChildLayer is { } name && Registry.TryGetValue(name, out var found)
             ? found
@@ -183,27 +188,68 @@ internal static class StandardReaderEngine
         return dict;
     }
 
-    /// <summary>标量转换（按目标类型；字符串 / 布尔 / 整数 / 字符串序列）。</summary>
-    private static object? ConvertScalar(JsonElement element, Type type)
+    /// <summary>标量转换：类型不符即抛 <see cref="StandardViolationException"/>，不得静默改成 null / 默认值。</summary>
+    private static object? ConvertScalar(
+        JsonElement element, Type type, string context, bool required, ParameterInfo parameter)
     {
-        var underlying = Nullable.GetUnderlyingType(type) ?? type;
-
-        if (underlying == typeof(string)) return element.ValueKind == JsonValueKind.String ? element.GetString() : null;
-        if (underlying == typeof(bool)) return element.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? element.GetBoolean()
-            : (bool?)null;
-        if (underlying == typeof(int)) return element.ValueKind == JsonValueKind.Number ? element.GetInt32() : (int?)null;
-        if (underlying == typeof(IReadOnlyList<string>))
+        if (element.ValueKind == JsonValueKind.Null)
         {
-            if (element.ValueKind != JsonValueKind.Array) return null;
-            return element.EnumerateArray()
-                .Where(item => item.ValueKind == JsonValueKind.String)
-                .Select(item => item.GetString()!)
-                .ToList();
+            if (required)
+                throw new StandardViolationException($"[port:standard] {context} 为必填项，不得为 null");
+            return DefaultOf(parameter);
         }
 
-        return DefaultOfType(type);
+        var underlying = Nullable.GetUnderlyingType(type) ?? type;
+
+        if (underlying == typeof(string))
+        {
+            if (element.ValueKind != JsonValueKind.String)
+                throw ScalarTypeMismatch(context, "字符串", element.ValueKind);
+            return element.GetString();
+        }
+
+        if (underlying == typeof(bool))
+        {
+            if (element.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw ScalarTypeMismatch(context, "布尔", element.ValueKind);
+            return element.GetBoolean();
+        }
+
+        if (underlying == typeof(int))
+        {
+            if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out var number))
+                throw ScalarTypeMismatch(context, "32 位整数", element.ValueKind);
+            return number;
+        }
+
+        if (underlying == typeof(IReadOnlyList<string>))
+        {
+            if (element.ValueKind != JsonValueKind.Array)
+                throw ScalarTypeMismatch(context, "字符串数组", element.ValueKind);
+
+            var values = new List<string>(element.GetArrayLength());
+            var index = 0;
+            foreach (var item in element.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                    throw ScalarTypeMismatch($"{context}[{index}]", "字符串", item.ValueKind);
+                values.Add(item.GetString()!);
+                index++;
+            }
+            return values;
+        }
+
+        throw new StandardViolationException(
+            $"[port:standard] {context} 的标量类型 '{underlying.Name}' 无读取转换器（须登记，禁静默取默认值）");
     }
+
+    private static StandardViolationException TypeMismatch(
+        MemberDescriptor member, string context, string expected, JsonValueKind actual)
+        => new($"[port:standard] {context} 的成员 '{member.Member}' 须为{expected}，实际为 {actual}");
+
+    private static StandardViolationException ScalarTypeMismatch(
+        string context, string expected, JsonValueKind actual)
+        => new($"[port:standard] {context} 须为{expected}，实际为 {actual}");
 
     private static object? DefaultOf(ParameterInfo parameter)
         => parameter.HasDefaultValue ? parameter.DefaultValue : DefaultOfType(parameter.ParameterType);

@@ -14,11 +14,15 @@ namespace DataCenter.Standards;
 /// </summary>
 internal readonly record struct StandardNode(
     PortImplStandard? Impl = null,
+    DepStandard? Dep = null,
+    CallStandard? Call = null,
+    FakeCallStandard? FakeCall = null,
     ExprStandard? Expr = null,
     ValueSourceStandard? Source = null,
     StepStandard? Step = null,
     NewStandard? New = null,
     InvokeStandard? Invoke = null,
+    ThrowStandard? Throw = null,
     ChainStandard? Chain = null,
     ScopeStandard? Scope = null,
     DeliverStandard? Deliver = null,
@@ -30,11 +34,15 @@ internal readonly record struct StandardNode(
     ConcatPartStandard? ConcatPart = null)
 {
     internal static StandardNode Of(PortImplStandard v) => new(Impl: v);
+    internal static StandardNode Of(DepStandard v) => new(Dep: v);
+    internal static StandardNode Of(CallStandard v) => new(Call: v);
+    internal static StandardNode Of(FakeCallStandard v) => new(FakeCall: v);
     internal static StandardNode Of(ExprStandard v) => new(Expr: v);
     internal static StandardNode Of(ValueSourceStandard v) => new(Source: v);
     internal static StandardNode Of(StepStandard v) => new(Step: v);
     internal static StandardNode Of(NewStandard v) => new(New: v);
     internal static StandardNode Of(InvokeStandard v) => new(Invoke: v);
+    internal static StandardNode Of(ThrowStandard v) => new(Throw: v);
     internal static StandardNode Of(ChainStandard v) => new(Chain: v);
     internal static StandardNode Of(ScopeStandard v) => new(Scope: v);
     internal static StandardNode Of(DeliverStandard v) => new(Deliver: v);
@@ -54,7 +62,7 @@ internal readonly record struct StandardNode(
 /// 子层模型无节点工厂者视为**叶**（不下钻）。
 /// </para>
 /// <para>
-/// **显式特例（登记，非静默）**：① 组合族实参以**取值来源形态**合成参与遍历（只取 <c>Dep</c>/<c>Index</c>/<c>Key</c>——组合实参无 <c>from</c>，故不触发 C8，见 <see cref="AsValueSource"/>）；
+/// **显式特例（登记，非静默）**：① 组合族实参以**取值来源形态**合成参与遍历（携带 <c>Dep</c>/<c>Index</c>/<c>Key</c>/<c>ElementType</c>/<c>Value</c>；无 <c>from</c>，故不触发 C8）；
 /// ② **扁平多模型**层（<c>step</c> 四形态 + <c>foreach</c> 子层、<c>deliver.capture</c> 内联）逐字段手写；
 /// ③ **未登记层** <c>scenarioBody</c>（<c>Scenario.Cases</c> 的子层，无独立描述符）逐案展开。
 /// </para>
@@ -72,19 +80,21 @@ internal static class StandardNodeWalk
     private static readonly IReadOnlyDictionary<string, ValueSourceStandard> EmptyBinds =
         new Dictionary<string, ValueSourceStandard>(StringComparer.Ordinal);
 
-    private static readonly IReadOnlyDictionary<string, ScenarioBodyStandard> EmptyScenarios =
-        new Dictionary<string, ScenarioBodyStandard>(StringComparer.Ordinal);
 
     /// <summary>子层承载模型 → 标准节点工厂；未登记者 = 叶（不下钻）。</summary>
     private static readonly IReadOnlyDictionary<Type, Func<object, StandardNode>> NodeFactories =
         new Dictionary<Type, Func<object, StandardNode>>
         {
             [typeof(PortImplStandard)] = value => StandardNode.Of((PortImplStandard)value),
+            [typeof(DepStandard)] = value => StandardNode.Of((DepStandard)value),
+            [typeof(CallStandard)] = value => StandardNode.Of((CallStandard)value),
+            [typeof(FakeCallStandard)] = value => StandardNode.Of((FakeCallStandard)value),
             [typeof(ExprStandard)] = value => StandardNode.Of((ExprStandard)value),
             [typeof(ValueSourceStandard)] = value => StandardNode.Of((ValueSourceStandard)value),
             [typeof(StepStandard)] = value => StandardNode.Of((StepStandard)value),
             [typeof(NewStandard)] = value => StandardNode.Of((NewStandard)value),
             [typeof(InvokeStandard)] = value => StandardNode.Of((InvokeStandard)value),
+            [typeof(ThrowStandard)] = value => StandardNode.Of((ThrowStandard)value),
             [typeof(ChainStandard)] = value => StandardNode.Of((ChainStandard)value),
             [typeof(ScopeStandard)] = value => StandardNode.Of((ScopeStandard)value),
             [typeof(DeliverStandard)] = value => StandardNode.Of((DeliverStandard)value),
@@ -123,12 +133,24 @@ internal static class StandardNodeWalk
                 foreach (var child in Expand(StandardDescriptors.Impl, impl, ImplSpecials)) yield return child;
                 break;
 
+            case { Dep: { } dep }:
+                foreach (var child in Expand(StandardDescriptors.Dep, dep, DepSpecials)) yield return child;
+                break;
+
+            case { Call: { } call }:
+                foreach (var child in Expand(StandardDescriptors.Call, call, CallSpecials)) yield return child;
+                break;
+
+            case { FakeCall: { } fakeCall }:
+                if (fakeCall.ValueSource is { } valueSource) yield return StandardNode.Of(valueSource);
+                break;
+
             case { Expr: { } expr }:
                 foreach (var child in Expand(StandardDescriptors.Expr, expr)) yield return child;
                 break;
 
             case { Source: { } source }:
-                foreach (var child in Expand(StandardDescriptors.ValueSource, source)) yield return child;
+                foreach (var child in Expand(StandardDescriptors.ValueSource, source, ValueSourceSpecials)) yield return child;
                 break;
 
             case { Delegate: { } delegateNode }:
@@ -159,6 +181,11 @@ internal static class StandardNodeWalk
                 foreach (var child in Expand(StandardDescriptors.Invoke, invokeNode)) yield return child;
                 break;
 
+            case { Throw: { } throwNode }:
+                // 当前 ThrowStandard 仅 Type/Message；走描述符展开，后续若增值源/表达式子节点不会再漏。
+                foreach (var child in Expand(StandardDescriptors.Throw, throwNode)) yield return child;
+                break;
+
             case { Chain: { } chainNode }:
                 foreach (var child in Expand(StandardDescriptors.Chain, chainNode)) yield return child;
                 break;
@@ -179,6 +206,7 @@ internal static class StandardNodeWalk
             case { Scenario: { } scenarioBody }:
                 foreach (var child in ScenarioChildren(scenarioBody)) yield return child;
                 break;
+
         }
     }
 
@@ -246,10 +274,48 @@ internal static class StandardNodeWalk
         new Dictionary<string, Func<object, IEnumerable<StandardNode>>>(StringComparer.Ordinal)
         {
             [nameof(PortImplStandard.Deps)] = model =>
-                ComposedArgs(((PortImplStandard)model).Deps).Select(arg => StandardNode.Of(AsValueSource(arg))),
+                ((PortImplStandard)model).Deps?.Select(StandardNode.Of) ?? [],
             [nameof(PortImplStandard.Calls)] = model =>
-                ComposedArgs(((PortImplStandard)model).Calls).Select(arg => StandardNode.Of(AsValueSource(arg))),
-            [nameof(PortImplStandard.Scenarios)] = model => ScenarioCases(((PortImplStandard)model).Scenarios),
+                ((PortImplStandard)model).Calls?.Select(StandardNode.Of) ?? [],
+            [nameof(PortImplStandard.ScriptProject)] = model =>
+                ((PortImplStandard)model).ScriptProject is { } projections
+                    ? projections.Select(projection => StandardNode.Of(projection.Expr))
+                    : [],
+            [nameof(PortImplStandard.Scenarios)] = model => ScenarioNodes(((PortImplStandard)model).Scenarios),
+        };
+
+    /// <summary>依赖层组合族实参 / 替身应答（成员名与 Call 层相同，故必须按层分表）。</summary>
+    private static readonly IReadOnlyDictionary<string, Func<object, IEnumerable<StandardNode>>> DepSpecials =
+        new Dictionary<string, Func<object, IEnumerable<StandardNode>>>(StringComparer.Ordinal)
+        {
+            [nameof(DepStandard.Args)] = model => ComposedArgNodes(((DepStandard)model).Args),
+            [nameof(DepStandard.Calls)] = model =>
+                ((DepStandard)model).Calls?.Select(StandardNode.Of) ?? [],
+        };
+
+    /// <summary>调用层组合族实参：不是 <see cref="ValueSourceStandard"/>，只投影其类型/索引/值源伴生面。</summary>
+    private static readonly IReadOnlyDictionary<string, Func<object, IEnumerable<StandardNode>>> CallSpecials =
+        new Dictionary<string, Func<object, IEnumerable<StandardNode>>>(StringComparer.Ordinal)
+        {
+            [nameof(CallStandard.Args)] = model => ComposedArgNodes(((CallStandard)model).Args),
+        };
+
+    private static IEnumerable<StandardNode> ComposedArgNodes(IReadOnlyList<ComposedArgStandard>? args)
+        => args?.Select(arg => StandardNode.Of(new ValueSourceStandard(
+            Dep: arg.Dep,
+            Index: arg.ArgIndex,
+            Key: arg.Key,
+            ElementType: arg.ElementType,
+            Value: arg.Value))) ?? [];
+
+    /// <summary><c>map</c> 的 <see cref="PairStandard"/> 无节点工厂；键与值都必须下钻。</summary>
+    private static readonly IReadOnlyDictionary<string, Func<object, IEnumerable<StandardNode>>> ValueSourceSpecials =
+        new Dictionary<string, Func<object, IEnumerable<StandardNode>>>(StringComparer.Ordinal)
+        {
+            [nameof(ValueSourceStandard.Pairs)] = model =>
+                ((ValueSourceStandard)model).Pairs is { } pairs
+                    ? pairs.SelectMany(pair => new[] { StandardNode.Of(pair.Key), StandardNode.Of(pair.Value) })
+                    : [],
         };
 
     /// <summary>特例成员（无节点工厂）：<c>deliver.capture</c> 内联展开（扁平多模型）。</summary>
@@ -259,10 +325,12 @@ internal static class StandardNodeWalk
             [nameof(DeliverStandard.Capture)] = model => CaptureChildren(((DeliverStandard)model).Capture),
         };
 
-    /// <summary>场景表的逐案主体（开放映射 <c>scenarios.cases</c> → <c>scenarioBody</c>）。</summary>
-    private static IEnumerable<StandardNode> ScenarioCases(ScenarioStandard? scenarios)
+    /// <summary>场景选择器与逐案主体（开放映射 <c>scenarios.cases</c> → <c>scenarioBody</c>）。</summary>
+    private static IEnumerable<StandardNode> ScenarioNodes(ScenarioStandard? scenarios)
     {
-        foreach (var body in (scenarios?.Cases ?? EmptyScenarios).Values) yield return StandardNode.Of(body);
+        if (scenarios is null) yield break;
+        yield return StandardNode.Of(scenarios.Select);
+        foreach (var body in scenarios.Cases.Values) yield return StandardNode.Of(body);
     }
 
     /// <summary>issue 承载捕获（<c>deliver.capture</c>：调用体 + 门控）。</summary>
@@ -278,8 +346,10 @@ internal static class StandardNodeWalk
     private static IEnumerable<StandardNode> StepChildren(StepStandard step)
     {
         if (step.When is { } when) yield return StandardNode.Of(when);
+        if (step.Source is { } source) yield return StandardNode.Of(source);
         if (step.New is { } newStep) yield return StandardNode.Of(newStep);
         if (step.Invoke is { } invoke) yield return StandardNode.Of(invoke);
+        if (step.Throw is { } raised) yield return StandardNode.Of(raised);
         if (step.Expr is { } exprStep) yield return StandardNode.Of(exprStep);
         if (step.Foreach is { } foreachStep)
         {
@@ -293,27 +363,11 @@ internal static class StandardNodeWalk
     private static IEnumerable<StandardNode> ScenarioChildren(ScenarioBodyStandard body)
     {
         foreach (var bind in (body.Binds ?? EmptyBinds).Values) yield return StandardNode.Of(bind);
-        foreach (var depArg in ComposedArgs(body.Deps)) yield return StandardNode.Of(AsValueSource(depArg));
+        foreach (var dep in body.Deps ?? []) yield return StandardNode.Of(dep);
         foreach (var step in body.Script ?? []) yield return StandardNode.Of(step);
+        foreach (var projection in body.Project ?? []) yield return StandardNode.Of(projection.Expr);
         foreach (var scope in body.Scopes ?? []) yield return StandardNode.Of(scope);
         if (body.Deliver is { } deliver) yield return StandardNode.Of(deliver);
     }
 
-    /// <summary>组合族实参以取值来源形态参与遍历（只取其 Dep 伴生字段——组合实参无 from，故不触发 C8）。</summary>
-    private static ValueSourceStandard AsValueSource(ComposedArgStandard arg)
-        => new(Dep: arg.Dep, Index: arg.ArgIndex, Key: arg.Key);
-
-    private static IEnumerable<ComposedArgStandard> ComposedArgs(IReadOnlyList<DepStandard>? deps)
-    {
-        foreach (var dep in deps ?? [])
-            foreach (var arg in dep.Args ?? [])
-                yield return arg;
-    }
-
-    private static IEnumerable<ComposedArgStandard> ComposedArgs(IReadOnlyList<CallStandard>? calls)
-    {
-        foreach (var call in calls ?? [])
-            foreach (var arg in call.Args ?? [])
-                yield return arg;
-    }
 }

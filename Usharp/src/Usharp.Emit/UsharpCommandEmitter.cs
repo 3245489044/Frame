@@ -88,7 +88,8 @@ public static class UsharpCommandEmitter
     {
         var byKey = new Dictionary<string, UsharpSegmentDecl>(StringComparer.Ordinal);
         if (segments is not null)
-            foreach (var segment in segments) byKey[segment.Key] = segment;
+            // D07：重复段键不得由后写者静默覆盖；身份唯一性由声明闸A裁决，这里稳定保留首个投影。
+            foreach (var segment in segments) byKey.TryAdd(segment.Key, segment);
 
         var fields = new JsonArray();
         foreach (var key in model.Fields)

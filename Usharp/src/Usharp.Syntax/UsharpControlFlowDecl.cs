@@ -118,7 +118,11 @@ public sealed record UsharpRegionDecl(
         };
     }
 
-    private static int? ParseInt(string v) => int.TryParse(v, out var n) ? n : null;
+    private static int? ParseInt(string v)
+    {
+        var parsed = UsharpLineReader.ParseIntField(v);
+        return parsed.IsValid ? parsed.Value : null;
+    }
 }
 
 /// <summary>

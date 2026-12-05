@@ -39,7 +39,7 @@ public sealed class SliceHost : IDisposable
     public IReadOnlyList<IWriteConnectionObserver> Observers => new[] { _observer };
 
     /// <summary>登记命名切片引用（边界命名由消费方组合；本层不解释 scope/name 语义）。</summary>
-    public void Mark(string scope, string name) => _observer.Mark(scope, name);
+    public void Mark(string scope, string name) => _observer.Mark(_primarySourcePath, scope, name);
 
     /// <summary>引用落盘补写（边界处调用；失败在 shadow 下只记可见告警）。</summary>
     public bool TryFlushRefs() => _observer.TryFlushRefs(_primarySourcePath);

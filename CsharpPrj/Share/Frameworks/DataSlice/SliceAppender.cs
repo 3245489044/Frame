@@ -10,6 +10,7 @@ public sealed class SliceAppender : ISliceAppender
 {
     private readonly ISliceStore _store;
     private readonly string _sourceKey;
+    private readonly Dictionary<string, long> _bulkWatermarks = new(StringComparer.Ordinal);
 
     public SliceAppender(ISliceStore store, string sourceKey)
     {
@@ -42,6 +43,11 @@ public sealed class SliceAppender : ISliceAppender
             var head = _store.GetHead(draft.Table, draft.Key);
             var prev = head?.Hash;
 
+            // Bulk 降采样后，早于水位的真实键 head 不能再接新链；首次普通写从 null 重建基线。
+            // 只比较持久化 change seq，不向 head.hash 写伪哈希；Bulk 后已重建的新 head 正常续链。
+            if (draft.Op != ChangeOp.Bulk && head is not null
+                && head.Seq < GetBulkWatermark(draft.Table)) prev = null;
+
             if (next is { } id && !_store.HasBlob(id))
             {
                 _store.PutBlob(id, "raw", Encoding.UTF8.GetBytes(draft.Content!));
@@ -53,12 +59,14 @@ public sealed class SliceAppender : ISliceAppender
                 draft.Table,
                 draft.Key,
                 draft.Op,
-                prev,
+                draft.Op == ChangeOp.Bulk ? null : prev,
                 next,
                 draft.Bytes,
                 draft.At,
                 commit.CauseJson,
                 commit.Coordinates);
+
+            if (draft.Op == ChangeOp.Bulk) _bulkWatermarks[draft.Table] = seq;
 
             seqLo ??= seq;
             seqHi = seq;
@@ -101,6 +109,21 @@ public sealed class SliceAppender : ISliceAppender
         }
 
         _store.AppendCommit(commit);
+    }
+
+    /// <summary>回滚后事务内 Bulk 序号一并撤销；清空缓存，下次从已提交历史重建，避免沿用不存在的高水位。</summary>
+    public void ResetBulkWatermarksAfterRollback() => _bulkWatermarks.Clear();
+
+    private long GetBulkWatermark(string table)
+    {
+        // 每次键级追加读取该表 * 历史：Bulk 很少发生，而这里必须识别其他 Appender 实例刚写入的新 Bulk。
+        var watermark = _store.GetHistory(table, "*")
+            .Where(change => change.Op == ChangeOp.Bulk)
+            .Select(change => change.Seq)
+            .DefaultIfEmpty(0)
+            .Max();
+        _bulkWatermarks[table] = watermark;
+        return watermark;
     }
 
     private static bool SameCommit(CommitRecord left, CommitRecord right)

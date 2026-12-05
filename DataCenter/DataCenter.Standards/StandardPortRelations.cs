@@ -45,207 +45,52 @@ public static class StandardPortRelations
     private static void CollectImpl(PortImplStandard impl, List<string> symbols)
     {
         Member(symbols, impl.Target, impl.Method);
-        CollectDeps(impl.Deps, symbols);
-        CollectCalls(impl.Calls, symbols);
-        CollectSteps(impl.Script, symbols);
 
-        if (impl.Deliver is { } deliver)
+        // 类型 / 成员符号统一从 StandardNodeWalk 的唯一子节点投影收集；本方法不再另写 Step/Source/Expr 下钻树。
+        StandardNodeWalk.Visit(impl, node =>
         {
-            CollectSteps(deliver.DeferSteps, symbols);
-            if (deliver.Capture is { } capture) CollectInvoke(capture.Call, symbols);
-        }
-
-        CollectScopes(impl.Scopes, symbols);
-
-        if (impl.Scenarios is not { } scenarios) return;
-
-        foreach (var body in scenarios.Cases.Values)
-        {
-            CollectDeps(body.Deps, symbols);
-            CollectSteps(body.Script, symbols);
-            if (body.Deliver is { } scenarioDeliver) CollectSteps(scenarioDeliver.DeferSteps, symbols);
-            CollectScopes(body.Scopes, symbols);
-        }
-    }
-
-    private static void CollectDeps(IReadOnlyList<DepStandard>? deps, List<string> symbols)
-    {
-        if (deps is null) return;
-
-        foreach (var dep in deps)
-        {
-            Type(symbols, dep.New);
-
-            // 多契约（E2-b）：`|` 分隔的接口名逐个入边（单契约 = 原样）。
-            if (dep.Contract is { Length: > 0 } contract)
+            switch (node)
             {
-                foreach (var name in contract.Split(
-                             '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    Type(symbols, name);
-            }
-
-            CollectComposedArgs(dep.Args, symbols);
-        }
-    }
-
-    private static void CollectCalls(IReadOnlyList<CallStandard>? calls, List<string> symbols)
-    {
-        if (calls is null) return;
-
-        foreach (var call in calls)
-        {
-            Member(symbols, call.Target, call.Method);
-            CollectComposedArgs(call.Args, symbols);
-        }
-    }
-
-    private static void CollectComposedArgs(IReadOnlyList<ComposedArgStandard>? args, List<string> symbols)
-    {
-        if (args is null) return;
-
-        foreach (var arg in args) Type(symbols, arg.ElementType);
-    }
-
-    private static void CollectSteps(IReadOnlyList<StepStandard>? steps, List<string> symbols)
-    {
-        if (steps is null) return;
-
-        foreach (var step in steps)
-        {
-            CollectExpr(step.When, symbols);
-            CollectExpr(step.Expr, symbols);
-            if (step.New is { } construct) CollectConstruct(construct, symbols);
-            if (step.Invoke is { } invoke) CollectInvoke(invoke, symbols);
-
-            if (step.Foreach is not { } loop) continue;
-
-            CollectExpr(loop.Items, symbols);
-            CollectExpr(loop.Where, symbols);
-            CollectSteps(loop.Do, symbols);
-        }
-    }
-
-    private static void CollectConstruct(NewStandard construct, List<string> symbols)
-    {
-        Type(symbols, construct.Type);
-        CollectValues(construct.Args, symbols);
-
-        foreach (var link in construct.Chain ?? [])
-        {
-            Member(symbols, construct.Type, link.Method);
-            CollectValues(link.Args, symbols);
-        }
-
-        foreach (var init in construct.Init ?? []) CollectValueSource(init.Value, symbols);
-    }
-
-    private static void CollectInvoke(InvokeStandard invoke, List<string> symbols)
-    {
-        Member(symbols, invoke.Target, invoke.Method);
-        CollectValues(invoke.Args, symbols);
-        CollectValueSource(invoke.Value, symbols);
-    }
-
-    private static void CollectScopes(IReadOnlyList<ScopeStandard>? scopes, List<string> symbols)
-    {
-        if (scopes is null) return;
-
-        foreach (var scope in scopes)
-        {
-            if (scope.Invoke is { } invoke) CollectInvoke(invoke, symbols);
-            foreach (var save in scope.Save ?? [])
-            {
-                Member(symbols, save.Type, save.Key);
-                CollectValueSource(save.Set, symbols);
-            }
-            CollectSteps(scope.Open, symbols);
-            CollectSteps(scope.Close, symbols);
-
-            foreach (var file in scope.Files ?? [])
-            {
-                CollectValueSource(file.From, symbols);
-                CollectValueSource(file.Batch, symbols);
-                CollectExpr(file.Dir, symbols);
-                CollectExpr(file.Content, symbols);
-                CollectExpr(file.NameExpr, symbols);
-                CollectExpr(file.When, symbols);
-            }
-        }
-    }
-
-    private static void CollectValues(IReadOnlyList<ValueSourceStandard>? values, List<string> symbols)
-    {
-        if (values is null) return;
-
-        foreach (var value in values) CollectValueSource(value, symbols);
-    }
-
-    private static void CollectValueSource(ValueSourceStandard? source, List<string> symbols)
-    {
-        if (source is null) return;
-
-        Type(symbols, source.Type);
-        Type(symbols, source.ElementType);
-        if (source.Construct is { } construct) CollectConstruct(construct, symbols);
-
-        if (source.Delegate is { } handler)
-        {
-            Type(symbols, handler.Kind);
-            CollectSteps(handler.Steps, symbols);
-            CollectExpr(handler.Result, symbols);
-        }
-
-        CollectValueSource(source.Rows, symbols);
-        CollectValueSource(source.Items, symbols);
-        CollectExpr(source.RowValue, symbols);
-        CollectExpr(source.Filter, symbols);
-    }
-
-    /// <summary>表达式遍历（成员表单源 = <see cref="PortImplVocabulary.ExprSlots"/>；取值 = <c>ExprStandard</c> 同名属性）。</summary>
-    private static void CollectExpr(ExprStandard? expr, List<string> symbols)
-    {
-        if (expr is null) return;
-
-        foreach (var slot in PortImplVocabulary.ExprSlots)
-        {
-            var value = typeof(ExprStandard).GetProperty(slot.Member)?.GetValue(expr);
-            if (value is null) continue;
-
-            switch (slot.Kind)
-            {
-                case ExprSlotKind.One:
-                    if (value is ExprStandard single) CollectExpr(single, symbols);
+                case { Dep: { } dep }:
+                    Type(symbols, dep.New);
+                    if (dep.Contract is { Length: > 0 } contract)
+                        foreach (var name in contract.Split(
+                                     '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            Type(symbols, name);
                     break;
 
-                case ExprSlotKind.Many:
-                    if (value is IEnumerable<ExprStandard> many)
-                        foreach (var item in many)
-                            CollectExpr(item, symbols);
+                case { Call: { } call }:
+                    Member(symbols, call.Target, call.Method);
                     break;
 
-                case ExprSlotKind.Parts:
-                    if (value is IEnumerable<ConcatPartStandard> parts)
-                        foreach (var part in parts)
-                        {
-                            CollectExpr(part.Expr, symbols);
-                            CollectExpr(part.When, symbols);
-                        }
-
+                case { New: { } construct }:
+                    Type(symbols, construct.Type);
+                    // ChainStandard 不携带父构造类型，链方法边在此登记；链实参仍由统一遍历下钻。
+                    foreach (var link in construct.Chain ?? []) Member(symbols, construct.Type, link.Method);
                     break;
 
-                case ExprSlotKind.Source:
-                    if (value is ValueSourceStandard source) CollectValueSource(source, symbols);
+                case { Invoke: { } invoke }:
+                    Member(symbols, invoke.Target, invoke.Method);
                     break;
 
-                case ExprSlotKind.Invoke:
-                    if (value is InvokeStandard invoke) CollectInvoke(invoke, symbols);
+                case { Throw: { } raised }:
+                    Type(symbols, raised.Type);
                     break;
 
-                case ExprSlotKind.Chain:
-                    if (value is ChainStandard chain) CollectValues(chain.Args, symbols);
+                case { Save: { } save }:
+                    Member(symbols, save.Type, save.Key);
+                    break;
+
+                case { Delegate: { } handler }:
+                    Type(symbols, handler.Kind);
+                    break;
+
+                case { Source: { } source }:
+                    Type(symbols, source.Type);
+                    Type(symbols, source.ElementType);
                     break;
             }
-        }
+        });
     }
 
     // ── 符号登记（空值跳过；声明序 = 出现序） ────────────────────────────────

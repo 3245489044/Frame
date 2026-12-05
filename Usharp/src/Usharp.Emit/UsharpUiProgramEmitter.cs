@@ -3,8 +3,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
 using Plate.DslMethod.Usharp;
 using Usharp.Semantics;
@@ -61,16 +59,32 @@ public static class UsharpUiProgramEmitter
         var parts = new JsonObject();
         var aliases = new JsonObject();
         var carrierIds = new List<string>();
+        var carrierIdSet = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var record in compilation.Records)
         {
+            var isUiRecord = record.RecordId.StartsWith(TokenPrefix, StringComparison.Ordinal)
+                             || record.RecordId.StartsWith(SlotPrefix, StringComparison.Ordinal)
+                             || record.RecordId.StartsWith(SkinPrefix, StringComparison.Ordinal)
+                             || record.RecordId.StartsWith(CarrierPrefix, StringComparison.Ordinal)
+                             || record.RecordId.StartsWith(AliasPrefix, StringComparison.Ordinal)
+                             || record.RecordId.StartsWith(PartPrefix, StringComparison.Ordinal);
+            if (!isUiRecord) continue;
+
+            // E43：记录声明层的坏续行必须逐行可见；该记录不再参与产物组装。
+            if (!UsharpRecordJson.ReportUnparsedLines(
+                    record, diagnostics, UsharpCodes.UiDeclarationShapeInvalid)) continue;
+
             if (record.RecordId.StartsWith(TokenPrefix, StringComparison.Ordinal))
             {
                 var name = Name(record, TokenPrefix, "name");
-                var node = new JsonObject { ["value"] = Str(record.Body, "value", string.Empty) };
-                var kind = StrOrNull(record.Body, "kind");
+                var node = new JsonObject
+                {
+                    ["value"] = UsharpRecordJson.Str(record.Body, "value", string.Empty),
+                };
+                var kind = UsharpRecordJson.StrOrNull(record.Body, "kind");
                 if (kind is not null) node["kind"] = kind;
-                tokens[name] = node;
+                AddUnique(tokens, name, node, record, "token", diagnostics);
             }
             else if (record.RecordId.StartsWith(SlotPrefix, StringComparison.Ordinal))
             {
@@ -82,46 +96,62 @@ public static class UsharpUiProgramEmitter
                     if (pair.Value is UsharpRecord binding) carriers[pair.Key] = ScalarProps(binding);
                 }
 
-                slots[name] = carriers;
+                AddUnique(slots, name, carriers, record, "slot", diagnostics);
             }
             else if (record.RecordId.StartsWith(SkinPrefix, StringComparison.Ordinal))
             {
                 var name = Name(record, SkinPrefix, "name");
                 var node = new JsonObject();
-                var extends = StrOrNull(record.Body, "extends");
+                var extends = UsharpRecordJson.StrOrNull(record.Body, "extends");
                 if (extends is not null) node["extends"] = extends;
-                var density = StrOrNull(record.Body, "density");
+                var density = UsharpRecordJson.StrOrNull(record.Body, "density");
                 if (density is not null) node["density"] = density;
-                var isDefault = StrOrNull(record.Body, "default");
+                var isDefault = UsharpRecordJson.StrOrNull(record.Body, "default");
                 if (isDefault is not null) node["default"] = string.Equals(isDefault, "true", StringComparison.OrdinalIgnoreCase);
                 node["tokens"] = Rec(record.Body, "tokens") is { } overrides ? ScalarProps(overrides) : new JsonObject();
-                skins[name] = node;
+                AddUnique(skins, name, node, record, "skin", diagnostics);
             }
             else if (record.RecordId.StartsWith(CarrierPrefix, StringComparison.Ordinal))
             {
                 var id = Name(record, CarrierPrefix, "id");
-                if (!carrierIds.Contains(id)) carrierIds.Add(id);
+                if (!carrierIdSet.Add(id))
+                {
+                    diagnostics.Add(UsharpDiagnosticFactory.Create(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {record.RecordId}: carrier id '{id}' 重复声明（必须唯一）",
+                        record.SourceFile, record.LineNumber));
+                }
+                else
+                {
+                    carrierIds.Add(id);
+                }
             }
             else if (record.RecordId.StartsWith(AliasPrefix, StringComparison.Ordinal))
             {
                 var token = Name(record, AliasPrefix, "token");
-                var node = new JsonObject { ["var"] = Str(record.Body, "var", string.Empty) };
-                var unit = StrOrNull(record.Body, "unit");
+                var node = new JsonObject
+                {
+                    ["var"] = UsharpRecordJson.Str(record.Body, "var", string.Empty),
+                };
+                var unit = UsharpRecordJson.StrOrNull(record.Body, "unit");
                 if (unit is not null) node["unit"] = unit;
-                aliases[token] = node;
+                AddUnique(aliases, token, node, record, "alias(token)", diagnostics);
             }
             else if (record.RecordId.StartsWith(PartPrefix, StringComparison.Ordinal))
             {
                 var name = Name(record, PartPrefix, "name");
-                parts[name] = new JsonObject
+                var node = new JsonObject
                 {
-                    ["kind"] = Str(record.Body, "kind", "role"),
+                    ["kind"] = UsharpRecordJson.Str(record.Body, "kind", "role"),
                     ["slots"] = Rec(record.Body, "slots") is { } slotRefs ? ScalarProps(slotRefs) : new JsonObject(),
                     ["state"] = NestedProps(Rec(record.Body, "state")),
                     ["carriers"] = NestedProps(Rec(record.Body, "carriers")),
                 };
+                AddUnique(parts, name, node, record, "part", diagnostics);
             }
         }
+
+        if (diagnostics.Any(d => d.Severity == UsharpSeverity.Error))
+            return new UsharpUiProgramResult(null, null, diagnostics);
 
         var file = compilation.Documents.FirstOrDefault()?.FilePath ?? "(memory)";
         if (tokens.Count == 0 || slots.Count == 0 || parts.Count == 0)
@@ -143,27 +173,19 @@ public static class UsharpUiProgramEmitter
             ["carriers"] = new JsonArray(carrierIds.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()),
         };
 
-        var compact = body.ToJsonString();
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compact))).ToLowerInvariant();
-        var document = JsonNode.Parse(compact)!.AsObject();
-        document.Insert(1, "fingerprint", hash);
-
-        return new UsharpUiProgramResult(document.ToJsonString(), hash, diagnostics);
+        var (json, hash) = UsharpRecordJson.SealFingerprint(body);
+        return new UsharpUiProgramResult(json, hash, diagnostics);
     }
 
     /// <summary>记录键（显式 name 字段优先，缺省取记录 id 后缀）。</summary>
     private static string Name(UsharpRecordDecl record, string prefix, string field)
-        => Str(record.Body, field, record.RecordId[prefix.Length..]);
+        => UsharpRecordJson.Str(record.Body, field, record.RecordId[prefix.Length..]);
 
-    private static string Str(UsharpRecord record, string name, string fallback)
-        => record.TryGet(name, out var value) && value is UsharpScalar { Kind: not UsharpScalarKind.Null } scalar
-            ? scalar.Text
-            : fallback;
-
-    private static string? StrOrNull(UsharpRecord record, string name)
-        => record.TryGet(name, out var value) && value is UsharpScalar { Kind: not UsharpScalarKind.Null } scalar
-            ? scalar.Text
-            : null;
+    private static void AddUnique(
+        JsonObject target, string key, JsonNode value, UsharpRecordDecl record, string subject,
+        List<UsharpDiagnostic> diagnostics)
+        => UsharpRecordJson.TryAddUnique(
+            target, key, value, record, subject, UsharpCodes.UiDeclarationShapeInvalid, diagnostics);
 
     private static UsharpRecord? Rec(UsharpRecord record, string name)
         => record.TryGet(name, out var value) && value is UsharpRecord nested ? nested : null;

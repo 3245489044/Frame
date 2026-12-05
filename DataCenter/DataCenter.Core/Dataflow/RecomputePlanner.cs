@@ -30,7 +30,8 @@ public sealed class RecomputePlanner : IRecomputePlanner
         if (!_schema.TryGetProduct(root, out _))
             return new RecomputePlan([], false, GraphQueryStatus.Undetermined, $"product-not-registered:{root}");
 
-        return BuildPlan([root], DataflowEdgeSet.Load(_schema.Schema, _provenance));
+        var edges = DataflowEdgeSet.Load(_schema.Schema, _provenance);
+        return BuildPlan([root], edges);
     }
 
     public RecomputePlan PlanFromField(string fieldPath)
@@ -39,18 +40,29 @@ public sealed class RecomputePlanner : IRecomputePlanner
 
         var target = fieldPath.Trim();
         var edges = DataflowEdgeSet.Load(_schema.Schema, _provenance);
-        var roots = edges
-            .Where(e => DataflowEdgeSet.MatchesField(e.FromFields, target)
-                        || DataflowEdgeSet.MatchesField(e.ToFields, target))
-            .Select(e => e.FromProductId)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(id => id, StringComparer.Ordinal)
-            .ToArray();
+        var roots = new SortedSet<string>(StringComparer.Ordinal);
 
-        if (roots.Length == 0)
+        foreach (var edge in edges)
+        {
+            // 同一路径可能同时出现在两端；按“字段所属端点”选根，不能一律取 From。
+            if (DataflowEdgeSet.MatchesField(edge.FromFields, target))
+                roots.Add(edge.FromProductId);
+            if (DataflowEdgeSet.MatchesField(edge.ToFields, target))
+                roots.Add(edge.ToProductId);
+        }
+
+        // 孤立但已登记的 In/Out 字段也是合法重算起点，不能误报未登记。
+        foreach (var product in _schema.Schema.Products)
+        {
+            if (DataflowEdgeSet.MatchesField(product.InFields.Select(field => field.Name), target)
+                || DataflowEdgeSet.MatchesField(product.OutFields.Select(field => field.Name), target))
+                roots.Add(product.ProductId);
+        }
+
+        if (roots.Count == 0)
             return new RecomputePlan([], false, GraphQueryStatus.Undetermined, $"field-not-registered:{target}");
 
-        return BuildPlan(roots, edges);
+        return BuildPlan(roots.ToArray(), edges);
     }
 
     public string ComputeIdempotencyKey(DataProductSpec product)

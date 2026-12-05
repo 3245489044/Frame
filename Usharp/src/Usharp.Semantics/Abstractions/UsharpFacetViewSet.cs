@@ -75,6 +75,9 @@ public abstract class UsharpFacetViewSet : IUsharpFacetReader
     /// <summary><c>[ReadModel]</c> 读模型声明（空表 = 本编译无读模型声明面）。</summary>
     public IReadOnlyList<UsharpReadModelDecl> ReadModels => View<UsharpReadModelDecl>();
 
+    /// <summary><c>[Segment]</c> 提示词段声明（空表 = 未装载该 facet；重复键由统一身份闸报告）。</summary>
+    public IReadOnlyList<UsharpSegmentDecl> Segments => View<UsharpSegmentDecl>();
+
     /// <summary><c>[Product]</c> 产品声明（空表 = 本编译无产品声明面）。</summary>
     public IReadOnlyList<UsharpProductDecl> Products => View<UsharpProductDecl>();
 

@@ -51,13 +51,10 @@ public static class DeclaredGraphFingerprint
             Append(builder, product.Stage);
             Append(builder, product.Compatibility);
             Append(builder, product.IdempotencyKey);
+            Append(builder, product.Migration);
             AppendFields(builder, product.InFields);
             AppendFields(builder, product.OutFields);
-            foreach (var dependency in (product.DependsOn ?? Array.Empty<string>())
-                         .OrderBy(d => d, StringComparer.Ordinal))
-            {
-                Append(builder, dependency);
-            }
+            // DependsOn 不再独立参与指纹：它由显式边派生，边段才是图依赖的权威内容。
         }
 
         foreach (var level in (graph.Levels ?? Array.Empty<LevelDeclaration>())

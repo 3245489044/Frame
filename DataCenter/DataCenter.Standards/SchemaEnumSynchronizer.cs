@@ -122,13 +122,14 @@ public static class SchemaEnumSynchronizer
                 continue;
             }
 
-            var declared = ReadEnum(File.ReadAllText(path), binding.Pointer);
-            if (declared is null)
+            var read = ReadEnum(File.ReadAllText(path), binding.Pointer);
+            if (read.Status != EnumReadStatus.Ok)
             {
-                diffs.Add($"{binding.SchemaFile}#{binding.Pointer}: 未找到 enum 节点");
+                diffs.Add($"{binding.SchemaFile}#{binding.Pointer}: {DescribeReadFailure(read)}");
                 continue;
             }
 
+            var declared = read.Values!;
             var expected = binding.Vocabulary();
             if (!SameSet(declared, expected))
                 diffs.Add($"{binding.SchemaFile}#{binding.Pointer}: schema=[{string.Join(",", declared)}] 源=[{string.Join(",", expected)}]");
@@ -165,10 +166,12 @@ public static class SchemaEnumSynchronizer
         return diffs;
     }
 
-    /// <summary>写回（幂等）：逐绑定替换 enum 数组 / properties 键集的原始文本范围；返回实际改动项（空 = 已一致）。</summary>
+    /// <summary>写回（幂等）：逐绑定替换 enum 数组 / properties 键集的原始文本范围；返回实际成功改动项（空 = 已一致）。
+    /// <para>未解决节点 / 非法 enum 单独汇总并抛 <see cref="StandardViolationException"/>，不得混入成功 changes。</para></summary>
     public static IReadOnlyList<string> Sync(string schemasDirectory)
     {
         var changes = new List<string>();
+        var unresolved = new List<string>();
         var files = Bindings.Select(binding => binding.SchemaFile)
             .Concat(PropertiesBindings.Select(binding => binding.SchemaFile))
             .Distinct(StringComparer.Ordinal)
@@ -179,7 +182,7 @@ public static class SchemaEnumSynchronizer
             var path = Path.Combine(schemasDirectory, file);
             if (!File.Exists(path))
             {
-                changes.Add($"{file}: 文件不存在（{schemasDirectory}）");
+                unresolved.Add($"{file}: 文件不存在（{schemasDirectory}）");
                 continue;
             }
 
@@ -192,14 +195,14 @@ public static class SchemaEnumSynchronizer
                 var keys = binding.Keys();
                 if (!LedgerTextEditor.TryLocateValueSpan(text, binding.Pointer, out var start, out var length))
                 {
-                    changes.Add($"{file}#{binding.Pointer}: 未找到对象节点（跳过）");
+                    unresolved.Add($"{file}#{binding.Pointer}: 未找到对象节点（未写入）");
                     continue;
                 }
 
                 var current = text.Substring(start, length);
                 if (!TryReadPropertyDeclarations(current, out var declarations))
                 {
-                    changes.Add($"{file}#{binding.Pointer}: 现有声明无法解析（跳过）");
+                    unresolved.Add($"{file}#{binding.Pointer}: 现有声明无法解析（未写入）");
                     continue;
                 }
 
@@ -219,12 +222,20 @@ public static class SchemaEnumSynchronizer
                 var rendered = "[" + string.Join(", ", binding.Vocabulary().Select(v => $"\"{v}\"")) + "]";
                 if (!LedgerTextEditor.TryLocateValueSpan(text, binding.Pointer, out var start, out var length))
                 {
-                    changes.Add($"{file}#{binding.Pointer}: 未找到 enum 节点（跳过）");
+                    unresolved.Add($"{file}#{binding.Pointer}: 未找到 enum 节点（未写入）");
                     continue;
                 }
 
                 var current = text.Substring(start, length);
-                if (ReadArrayValues(current) is { } declared && SameSet(declared, binding.Vocabulary()))
+                var read = ReadArrayValues(current);
+                if (read.Status != EnumReadStatus.Ok)
+                {
+                    // 未解决项不是成功改动：单独标失败，且不得把数组替换成“看似已同步”的词表。
+                    unresolved.Add($"{file}#{binding.Pointer}: {DescribeReadFailure(read)}（未写入）");
+                    continue;
+                }
+
+                if (SameSet(read.Values!, binding.Vocabulary()))
                     continue;   // 值已一致 → 不动原文（保排版，故可重复运行）
 
                 replacements.Add(new LedgerTextReplacement(binding.Pointer, rendered));
@@ -234,6 +245,12 @@ public static class SchemaEnumSynchronizer
             if (replacements.Count > 0)
                 File.WriteAllText(path, LedgerEnumPlan.Apply(text, replacements, out _), new UTF8Encoding(HasBom(path)));
         }
+
+        if (unresolved.Count > 0)
+            throw new StandardViolationException(
+                $"schema enum 同步存在 {unresolved.Count} 个未解决项（成功改动 {changes.Count} 项；未解决项未计入 changes）："
+                + Environment.NewLine + "  " + string.Join(Environment.NewLine + "  ", unresolved),
+                unresolved);
 
         return changes;
     }
@@ -373,8 +390,21 @@ public static class SchemaEnumSynchronizer
         return stream.Read(head) == 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF;
     }
 
-    /// <summary>解析枚举数组文本（非法或非数组 → null = 视为漂移）。</summary>
-    private static IReadOnlyList<string>? ReadArrayValues(string arrayText)
+    private enum EnumReadStatus { Ok, Missing, NotArray, NonStringItem, InvalidJson }
+
+    private readonly record struct EnumReadResult(
+        EnumReadStatus Status, IReadOnlyList<string>? Values = null, int Index = -1, JsonValueKind Kind = JsonValueKind.Undefined);
+
+    private static string DescribeReadFailure(EnumReadResult read) => read.Status switch
+    {
+        EnumReadStatus.Missing => "未找到 enum 节点",
+        EnumReadStatus.NotArray => "enum 节点不是数组（未解决，不计成功改动）",
+        EnumReadStatus.NonStringItem => $"enum[{read.Index}] 为 {read.Kind}，词表只接受字符串（未解决，不计成功改动）",
+        _ => "enum 所在 JSON 无法解析（未解决，不计成功改动）",
+    };
+
+    /// <summary>解析枚举数组文本；非字符串项必须显式报告，禁止过滤后误判为一致。</summary>
+    private static EnumReadResult ReadArrayValues(string arrayText)
     {
         try
         {
@@ -382,22 +412,41 @@ public static class SchemaEnumSynchronizer
         }
         catch (JsonException)
         {
-            return null;
+            return new EnumReadResult(EnumReadStatus.InvalidJson);
         }
     }
 
-    private static IReadOnlyList<string>? ReadEnum(string text, string pointer)
+    private static EnumReadResult ReadEnum(string text, string pointer)
     {
-        using var document = JsonDocument.Parse(text, JsonTolerantReader.Tolerant);
-        var current = document.RootElement;
-        foreach (var segment in pointer.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        try
         {
-            if (current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(segment, out var next)) return null;
-            current = next;
-        }
+            using var document = JsonDocument.Parse(text, JsonTolerantReader.Tolerant);
+            var current = document.RootElement;
+            foreach (var segment in pointer.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(segment, out var next))
+                    return new EnumReadResult(EnumReadStatus.Missing);
+                current = next;
+            }
 
-        return current.ValueKind == JsonValueKind.Array
-            ? current.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToArray()
-            : null;
+            if (current.ValueKind != JsonValueKind.Array)
+                return new EnumReadResult(EnumReadStatus.NotArray);
+
+            var values = new List<string>(current.GetArrayLength());
+            var index = 0;
+            foreach (var item in current.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                    return new EnumReadResult(EnumReadStatus.NonStringItem, Index: index, Kind: item.ValueKind);
+                values.Add(item.GetString()!);
+                index++;
+            }
+
+            return new EnumReadResult(EnumReadStatus.Ok, values);
+        }
+        catch (JsonException)
+        {
+            return new EnumReadResult(EnumReadStatus.InvalidJson);
+        }
     }
 }

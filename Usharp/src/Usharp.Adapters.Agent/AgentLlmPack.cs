@@ -50,6 +50,8 @@ public sealed class AgentLlmPack : UsharpDomainPackSpec
             new IGateRule<UsharpGateModel>[] { new LlmContractGateRule() })
     {
     }
+
+    public override string CacheKey => "agent.llm";
 }
 
 /// <summary>US7301–US7304：LLM 判定契约 ↔ 装配对账（判据载体 = 声明名/字段，结构事实）。</summary>

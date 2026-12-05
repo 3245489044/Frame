@@ -7,6 +7,21 @@ using UniversalWorkflowFramework.StorageFramework.Abstractions;
 
 namespace UniversalWorkflowFramework.StorageFramework.Sqlite;
 
+/// <summary>源键规范化公共入口：复用写所有者登记的 Data Source 提取与 Path.GetFullPath 实现。</summary>
+public static class SqliteSourceKey
+{
+    public static string Normalize(string sourceKeyOrConnectionString)
+        => SqliteWriteOwnerRegistry.DbPathOf(sourceKeyOrConnectionString);
+}
+
+/// <summary>支持事务结果与无 AfterStatement 收尾的写入口（新 host 实现；旧入口保持兼容）。</summary>
+public interface ISqliteTransactionFinishEntry : ISqliteWriteEntry
+{
+    Task ExecuteTransactionFinishAsync(Action<SQLiteConnection> action);
+
+    void MarkTxFinished(bool committed);
+}
+
 /// <summary>
 /// SQLite 事务（S3 重构版）——worker 会话型，<b>同步构造</b>（在调用方 ExecutionContext 内登记环境事务，保证
 /// await 返回后调用方事务内后续写仍路由到本事务；若在异步方法内 Enter，AsyncLocal 变更不传回调用方续延上下文，
@@ -57,8 +72,12 @@ public sealed class SqliteTransaction : ITransaction
     {
         if (IsFinished) return Task.CompletedTask;
         var tx = this;
-        return _entry.ExecuteAsync(conn =>
+        var finishEntry = _entry as ISqliteTransactionFinishEntry;
+        Task RunFinish(Action<SQLiteConnection> action)
+            => finishEntry is not null ? finishEntry.ExecuteTransactionFinishAsync(action) : _entry.ExecuteAsync(action);
+        return RunFinish(conn =>
         {
+            var committed = false;
             try
             {
                 if (tx._native is not null)
@@ -66,7 +85,15 @@ public sealed class SqliteTransaction : ITransaction
                     var native = tx._native;
                     try
                     {
-                        if (commit) native.Commit(); else native.Rollback();
+                        if (commit)
+                        {
+                            native.Commit();
+                            committed = true;
+                        }
+                        else
+                        {
+                            native.Rollback();
+                        }
                     }
                     finally
                     {
@@ -74,14 +101,19 @@ public sealed class SqliteTransaction : ITransaction
                         native.Dispose();
                     }
                 }
+                else
+                {
+                    // 没有原生事务（从未执行语句）时，Commit 不产生数据库变更；按提交结果通知以清理 pending。
+                    committed = commit;
+                }
             }
             finally
             {
-                // 门释放与事务生命周期强耦合于本 worker 收尾（S4 治本）：无论 native Commit/Rollback/Dispose 是否抛错，
-                // 一旦开始 Finish 必置结束态 + MarkTxIdle —— 杜绝异常/取消路径遗留 TxOpen，使后续单条写永久等待。
+                // 只有 native.Commit 成功才允许补提交事实；Rollback/Commit 异常一律按未提交丢弃内存 pending。
                 tx._native = null;
                 tx.Complete();
-                _entry.MarkTxIdle();
+                if (finishEntry is not null) finishEntry.MarkTxFinished(committed);
+                else _entry.MarkTxIdle();
             }
         });
     }

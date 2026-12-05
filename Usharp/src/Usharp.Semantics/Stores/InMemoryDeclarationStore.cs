@@ -6,7 +6,7 @@ namespace Usharp.Semantics;
 /// 声明库的内存实现（测试 / 无宿主设施场景）：逻辑名 → 文档的内存字典，进程重启即失。
 /// <para>声明序保插入序（<see cref="ListAsync"/> 按插入序返回），保证装载复现；逻辑名按序数比较（<see cref="StringComparer.Ordinal"/>）。</para>
 /// </summary>
-public sealed class InMemoryDeclarationStore : IDeclarationStore
+public sealed class InMemoryDeclarationStore : IDeclarationStore, IDeclarationDeleteStore
 {
     private readonly Dictionary<string, DeclarationEntry> _entries = new(StringComparer.Ordinal);
     private readonly List<string> _order = new();
@@ -48,6 +48,15 @@ public sealed class InMemoryDeclarationStore : IDeclarationStore
     {
         ct.ThrowIfCancellationRequested();
         Put(entry);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task DeleteAsync(string logicalName, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(logicalName)) return Task.CompletedTask;
+        if (_entries.Remove(logicalName)) _order.Remove(logicalName);
         return Task.CompletedTask;
     }
 

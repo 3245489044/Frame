@@ -26,6 +26,18 @@ internal sealed class DeclarationIdentityGateRule : IGateRule<UsharpGateModel>
         ReportDuplicates(model.KeySpaces, k => k.Id, k => $"[KeySpace] {k.Id}",
             UsharpCodes.KeySpaceDuplicate, k => UsharpSourceRef.At(k.SourceFile, k.LineNumber), sink);
 
+        // Segment 没有独立的“段键重复”码：复用已登记的 SegmentFieldDuplicate（同属段声明唯一性）。
+        foreach (var segmentGroup in UsharpDeclarationIdIndex<UsharpSegmentDecl>.Build(
+                     model.Segments, s => s.Key,
+                     s => UsharpSourceRef.At(s.SourceFile, s.LineNumber)).Duplicates)
+        {
+            var origin = segmentGroup.Occurrences[0].At;
+            foreach (var occurrence in segmentGroup.Occurrences.Skip(1))
+                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.SegmentFieldDuplicate,
+                    $"[Segment] {segmentGroup.Id}: 段键重复声明（首次声明于 {origin.File}:{origin.Line}；统一身份索引 winner=FirstWins）",
+                    occurrence.At.File, occurrence.At.Line));
+        }
+
         ReportDuplicates(model.Tables, t => t.TableId, t => $"[Table] {t.TableId}",
             UsharpDiagnosticCatalog.TableIdDuplicate, t => UsharpSourceRef.At(t.SourceFile, t.LineNumber), sink);
 

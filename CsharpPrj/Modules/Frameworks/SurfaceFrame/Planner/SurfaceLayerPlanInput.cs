@@ -11,9 +11,25 @@ namespace Modules.Frameworks.SurfaceFrame;
 /// <param name="Depth">体积列 z 起点（声明深度单位；定序第二键）。</param>
 /// <param name="Params">已解析参数。</param>
 /// <param name="Opacity">整层不透明度（0..1）。</param>
+/// <param name="ProjectionOwner">唯一投影出口；能力降级不改变源层的专属出口。</param>
 public sealed record SurfaceLayerPlanInput(
     SurfaceDrawOp Op,
     string LayerId,
     int Depth,
     SurfaceDrawParams Params,
-    float Opacity = 1f);
+    float Opacity = 1f,
+    SurfaceProjectionOwner ProjectionOwner = SurfaceProjectionOwner.Frame)
+{
+    /// <summary>兼容旧烘焙调用方的四参构造；默认归属通用帧投影。</summary>
+    public SurfaceLayerPlanInput(SurfaceDrawOp op, string layerId, int depth, SurfaceDrawParams parameters)
+        : this(op, layerId, depth, parameters, 1f, SurfaceProjectionOwner.Frame)
+    {
+    }
+
+    /// <summary>兼容旧烘焙调用方的五参构造（含 opacity）。</summary>
+    public SurfaceLayerPlanInput(
+        SurfaceDrawOp op, string layerId, int depth, SurfaceDrawParams parameters, float opacity)
+        : this(op, layerId, depth, parameters, opacity, SurfaceProjectionOwner.Frame)
+    {
+    }
+}

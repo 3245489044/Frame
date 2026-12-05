@@ -17,7 +17,7 @@ namespace DataCenter.Protocol.Dataflow;
 /// <param name="Version">产品版本（单调不减）。</param>
 /// <param name="Stage">产品阶段（<see cref="ProductStages"/>；null = 未声明）。</param>
 /// <param name="Compatibility">兼容性声明（C15 取值域见 <see cref="ProductCompatibility"/>）。</param>
-/// <param name="DependsOn">上游产品引用（声明面血缘）。</param>
+/// <param name="DependsOn">上游提示（兼容输入；合成器以显式 data.* 边派生规范值，不单独构成图依赖）。</param>
 /// <param name="Migration">迁移声明（<see cref="ProductCompatibility.Breaking"/> 时必填）。</param>
 public sealed record ProductDeclaration(
     string ProductId,

@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json.Nodes;
 using Plate.DslMethod.Usharp;
-using Plate.JsonMethod.Utilities;
 using Usharp.Semantics;
 using Usharp.Syntax;
 
@@ -90,9 +89,17 @@ public static class UsharpSurfaceProgramEmitter
         var settings = new JsonObject();
         // 表面令牌：name → { value(缺省/主档) + tiers(档位覆盖) }；层参数只引用名字，两档取值在此。
         var surfaceTokens = new JsonObject();
+        var profileSources = new Dictionary<string, (string File, int Line)>(StringComparer.Ordinal);
+        var invalidProfiles = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var record in compilation.Records)
         {
+            if (!IsSurfaceRecord(record.RecordId)) continue;
+
+            // E43：所有 Surface 记录统一检查声明层未解析行，坏记录不得静默少字段/少条目。
+            if (!UsharpRecordJson.ReportUnparsedLines(
+                    record, diagnostics, UsharpCodes.UiDeclarationShapeInvalid)) continue;
+
             if (record.RecordId.StartsWith(MappingPrefix, StringComparison.Ordinal))
             {
                 var id = UsharpRecordJson.Str(record.Body, "id", record.RecordId[MappingPrefix.Length..]);
@@ -103,13 +110,14 @@ public static class UsharpSurfaceProgramEmitter
                     continue;
                 }
 
-                mappings[id] = new JsonObject
+                var mapping = new JsonObject
                 {
                     ["id"] = id,
                     ["target"] = UsharpRecordJson.Str(record.Body, "target", id),
                     ["kind"] = kind,
                     ["carriers"] = Carriers(record.Body),
                 };
+                AddUnique(mappings, id, mapping, record, "mapping id", diagnostics);
             }
             else if (record.RecordId.StartsWith(TokenPrefix, StringComparison.Ordinal))
             {
@@ -128,18 +136,21 @@ public static class UsharpSurfaceProgramEmitter
                     continue;
                 }
 
-                surfaceTokens[name] = new JsonObject
+                var token = new JsonObject
                 {
                     ["name"] = name,
                     ["kind"] = UsharpRecordJson.Str(record.Body, "kind", "color"),
                     ["value"] = value,
                     ["tiers"] = Nested(record.Body, "tiers"),
                 };
+                AddUnique(surfaceTokens, name, token, record, "surface token name", diagnostics);
             }
             else if (record.RecordId.StartsWith(SettingPrefix, StringComparison.Ordinal))
             {
                 var name = UsharpRecordJson.Str(record.Body, "name", record.RecordId[SettingPrefix.Length..]);
-                settings[name] = UsharpRecordJson.Str(record.Body, "value", string.Empty);
+                AddUnique(settings, name,
+                    JsonValue.Create(UsharpRecordJson.Str(record.Body, "value", string.Empty)),
+                    record, "setting name", diagnostics);
             }
             else if (record.RecordId.StartsWith(ContainerPrefix, StringComparison.Ordinal))
             {
@@ -186,14 +197,7 @@ public static class UsharpSurfaceProgramEmitter
                     node["appearance"] = UsharpRecordJson.Props(slots);
                 }
 
-                var id = view + ":" + key;
-                if (containers.ContainsKey(id))
-                {
-                    diagnostics.Add(Error(file, $"容器标识重复：{id}（view:key 必须唯一）"));
-                    continue;
-                }
-
-                containers[id] = node;
+                AddUnique(containers, view + ":" + key, node, record, "container view:key", diagnostics);
             }
             else if (record.RecordId.StartsWith(PrimitivePrefix, StringComparison.Ordinal))
             {
@@ -217,7 +221,7 @@ public static class UsharpSurfaceProgramEmitter
                 // 两者在产物里必须是不同事实，禁补默认值把「没写」压平成 0。
                 LayerVolume(layer, record.Body, diagnostics, file, name);
                 layer["params"] = Nested(record.Body, "params");
-                layers[name] = layer;
+                AddUnique(layers, name, layer, record, "layer name", diagnostics);
             }
             else if (record.RecordId.StartsWith(MaterialPrefix, StringComparison.Ordinal))
             {
@@ -260,7 +264,7 @@ public static class UsharpSurfaceProgramEmitter
                     material["values"] = Nested(record.Body, "values");
                 }
 
-                materials[name] = material;
+                AddUnique(materials, name, material, record, "material name", diagnostics);
             }
             else if (record.RecordId.StartsWith(ProfilePrefix, StringComparison.Ordinal))
             {
@@ -283,7 +287,7 @@ public static class UsharpSurfaceProgramEmitter
 
                 if (!requiresValid) continue;
 
-                profiles[name] = new JsonObject
+                var profile = new JsonObject
                 {
                     ["name"] = name,
                     ["extends"] = UsharpRecordJson.Str(record.Body, "extends", string.Empty),
@@ -291,6 +295,8 @@ public static class UsharpSurfaceProgramEmitter
                     ["values"] = Nested(record.Body, "values"),
                     ["materials"] = Nested(record.Body, "materials"),
                 };
+                if (AddUnique(profiles, name, profile, record, "profile name", diagnostics))
+                    profileSources[name] = (record.SourceFile, record.LineNumber);
             }
             else if (record.RecordId.StartsWith(AssetPrefix, StringComparison.Ordinal))
             {
@@ -309,7 +315,7 @@ public static class UsharpSurfaceProgramEmitter
                     continue;
                 }
 
-                assets[id] = new JsonObject
+                var asset = new JsonObject
                 {
                     ["id"] = id,
                     ["kind"] = kind,
@@ -318,6 +324,7 @@ public static class UsharpSurfaceProgramEmitter
                     ["repeat"] = UsharpRecordJson.Str(record.Body, "repeat", "repeat"),
                     ["anchor"] = UsharpRecordJson.Str(record.Body, "anchor", "top-left"),
                 };
+                AddUnique(assets, id, asset, record, "asset id", diagnostics);
             }
             else if (record.RecordId.StartsWith(CarrierPrefix, StringComparison.Ordinal))
             {
@@ -333,14 +340,22 @@ public static class UsharpSurfaceProgramEmitter
                     carrier["fulfillment"] = Nested(record.Body, "fulfillment");
                 }
 
-                carriers[id] = carrier;
+                AddUnique(carriers, id, carrier, record, "carrier id", diagnostics);
             }
+        }
+
+        // 继承图必须先于 token 落地校验：环/超深链不得进入 EffectiveValue 的截断路径。
+        foreach (var profileName in profiles.Select(p => p.Key).ToList())
+        {
+            ValidateProfileInheritance(
+                profileName, profiles, profileSources, invalidProfiles, diagnostics);
         }
 
         // token 值落地（发射期）：层参数换字面值（按 active_profile 档位）；同时把「令牌 → 档位 → 值」发进产物，
         // 运行期切档时由 SurfaceResolver 按当前 Profile 的 ui_skin 重新取值（两档同键两值，载体零分支）。
         var tokenTiers = new JsonObject();
-        if (tokens is not null) ApplyTokens(layers, profiles, settings, tokens, surfaceTokens, tokenTiers, diagnostics, file);
+        if (tokens is not null && invalidProfiles.Count == 0)
+            ApplyTokens(layers, profiles, settings, tokens, surfaceTokens, tokenTiers, diagnostics, file);
 
         if (containers.Count == 0)
         {
@@ -514,12 +529,9 @@ public static class UsharpSurfaceProgramEmitter
         // provenance 参与正文自哈希：手改 provenance 也会被「自洽」校验发现。
         if (provenance is not null) body.Insert(1, SurfaceProgramProvenance.PropertyName, provenance.ToJson());
 
-        // 自哈希与运行期/门禁共用同一 canonicalizer（禁再私拷 ToJsonString+SHA256 口径）。
-        var hash = CanonicalJson.HashOf(body);
-        var document = body.DeepClone().AsObject();
-        document.Insert(1, "fingerprint", hash);
-
-        return new UsharpSurfaceProgramResult(document.ToJsonString(), hash, diagnostics);
+        // 自哈希与运行期/门禁共用同一 canonicalizer 口径；provenance 已在正文中，哈希范围不变。
+        var (json, hash) = UsharpRecordJson.SealFingerprint(body);
+        return new UsharpSurfaceProgramResult(json, hash, diagnostics);
     }
 
     /// <summary>一层嵌套标量记录 → JSON 对象（params/layers/values/materials/caps）。</summary>
@@ -548,6 +560,84 @@ public static class UsharpSurfaceProgramEmitter
         }
 
         return node;
+    }
+
+    private static readonly string[] SurfaceRecordPrefixes =
+    {
+        ContainerPrefix, MappingPrefix, PrimitivePrefix, LayerPrefix, MaterialPrefix,
+        ProfilePrefix, CarrierPrefix, StatePrefix, AssetPrefix, SettingPrefix, TokenPrefix,
+    };
+
+    private static bool IsSurfaceRecord(string recordId)
+        => SurfaceRecordPrefixes.Any(prefix => recordId.StartsWith(prefix, StringComparison.Ordinal));
+
+    private static bool AddUnique(
+        JsonObject target, string key, JsonNode? value, UsharpRecordDecl record, string subject,
+        List<UsharpDiagnostic> diagnostics)
+        => UsharpRecordJson.TryAddUnique(
+            target, key, value, record, subject, UsharpCodes.UiDeclarationShapeInvalid, diagnostics);
+
+    /// <summary>继承链最多允许 16 个已解析 Profile；环与超长链均显式报错，禁止静默截断。</summary>
+    private static void ValidateProfileInheritance(
+        string start,
+        JsonObject profiles,
+        IReadOnlyDictionary<string, (string File, int Line)> sources,
+        HashSet<string> invalid,
+        List<UsharpDiagnostic> diagnostics)
+    {
+        if (invalid.Contains(start)) return;
+
+        var chain = new List<string>();
+        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
+        var current = start;
+        while (current.Length > 0)
+        {
+            // 已确认无效的后缀会让当前链同样无效；根因诊断已在首次发现处报出。
+            if (invalid.Contains(current))
+            {
+                invalid.UnionWith(chain);
+                return;
+            }
+
+            if (positions.TryGetValue(current, out var cycleStart))
+            {
+                var cycle = chain.Skip(cycleStart).Append(current);
+                AddProfileError(current,
+                    $"Profile extends 存在环：{string.Join(" -> ", cycle)}", sources, diagnostics);
+                invalid.UnionWith(chain);
+                return;
+            }
+
+            // 缺失父档由既有“extends 未声明”判据报告，不计入已解析链深度。
+            if (profiles[current] is not JsonObject node) return;
+
+            if (chain.Count >= 16)
+            {
+                AddProfileError(current,
+                    $"Profile extends 链超过 16 层（禁止截断）：{string.Join(" -> ", chain)} -> {current}",
+                    sources, diagnostics);
+                invalid.Add(current);
+                invalid.UnionWith(chain);
+                return;
+            }
+
+            positions.Add(current, chain.Count);
+            chain.Add(current);
+            current = node["extends"]?.GetValue<string>() ?? string.Empty;
+        }
+    }
+
+    private static void AddProfileError(
+        string profile,
+        string message,
+        IReadOnlyDictionary<string, (string File, int Line)> sources,
+        List<UsharpDiagnostic> diagnostics)
+    {
+        var at = sources.TryGetValue(profile, out var source)
+            ? source
+            : ("(memory)", 1);
+        diagnostics.Add(UsharpDiagnosticFactory.Create(
+            UsharpCodes.UiDeclarationShapeInvalid, message, at.File, at.Line));
     }
 
     private static UsharpDiagnostic Error(string file, string message)
@@ -660,17 +750,18 @@ public static class UsharpSurfaceProgramEmitter
         return string.Empty;
     }
 
-    /// <summary>档位值沿 <c>extends</c> 链合并（父先子后；子覆盖父）。</summary>
+    /// <summary>档位值沿 <c>extends</c> 链合并（父先子后；子覆盖父）。调用前已完成环/深度校验。</summary>
     private static string? EffectiveValue(JsonObject profiles, string? profileName, string key)
     {
         if (string.IsNullOrWhiteSpace(profileName)) return null;
 
         var chain = new List<string>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
         string? current = profileName;
-        for (var guard = 0; guard < 16 && !string.IsNullOrWhiteSpace(current); guard++)
+        while (!string.IsNullOrWhiteSpace(current) && visited.Add(current))
         {
-            if (profiles[current!] is not JsonObject node) break;
-            chain.Add(current!);
+            if (profiles[current] is not JsonObject node) break;
+            chain.Add(current);
             current = node["extends"]?.GetValue<string>();
         }
 

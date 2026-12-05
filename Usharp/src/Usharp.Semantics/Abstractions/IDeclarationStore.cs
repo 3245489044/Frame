@@ -40,3 +40,13 @@ public interface IDeclarationStore
     /// <summary>写入/覆盖一条声明文档（导入或运行期生成用；写入语义由实现约定）。</summary>
     Task PutAsync(DeclarationEntry entry, CancellationToken ct = default);
 }
+
+/// <summary>
+/// 可选删除能力：声明存储实现本接口后，可参与磁盘 → 库的全量对账。
+/// 不支持删除的 <see cref="IDeclarationStore"/> 无需实现，由同步入口显式报告未清理项。
+/// </summary>
+public interface IDeclarationDeleteStore
+{
+    /// <summary>删除一个逻辑名；不存在视为成功。</summary>
+    Task DeleteAsync(string logicalName, CancellationToken ct = default);
+}

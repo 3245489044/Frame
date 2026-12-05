@@ -46,15 +46,20 @@ namespace Share.StateManagement
             // 版本由订阅中枢在锁内原子分配（单调递增），避免并发事务版本冲突丢发布（E1）。
             foreach (var op in _ops)
             {
-                if (op.IsRemove)
+                // 与 StateCenter 普通写共享同一顺序门：Set/Remove、版本分配、入队不得交错；
+                // 最外层门释放后由 hub 统一按序投递，事务内重入也不会抢跑。
+                using (StateWriteOrder.Enter(_hub, op.Key))
                 {
-                    _cell.Remove(op.Key.FullKey, StorageLayer.Session);
-                    _hub.Publish(op.Key, null);
-                }
-                else
-                {
-                    _cell.SetObject(op.Key.FullKey, op.Value, StorageLayer.Session);
-                    _hub.Publish(op.Key, op.Value);
+                    if (op.IsRemove)
+                    {
+                        _cell.Remove(op.Key.FullKey, StorageLayer.Session);
+                        _hub.Publish(op.Key, null);
+                    }
+                    else
+                    {
+                        _cell.SetObject(op.Key.FullKey, op.Value, StorageLayer.Session);
+                        _hub.Publish(op.Key, op.Value);
+                    }
                 }
             }
 

@@ -408,3 +408,30 @@ Composer 使用 `from|kind|to[|label]`；`EdgeProductSpec` 使用 `from|label|to
 4. **最后清理低调用 API 和重复解析**：先确认公共扩展契约，避免为减少行数删除外部能力。
 
 修复后的验证应优先使用最小判别用例：回滚不得产生提交行、相对/绝对路径引用必须命中、scope 裸键必须可枚举、连续同参数读模型只能投影一次、字段 `a->c;b->d` 不得出现四条链、混合 `all/any` 必须在装载期失败。上述用例本次均未执行。
+
+## 7. 2026-12-05 实施记录（第二轮）
+
+### 7.1 已落盘的重构
+
+- **图线**：新增 `GraphRules` 统一边分类、端点闭合、字段配对和形状比较；新增 `DataEdgeIds` 兼容两类历史 ID。字段重算按实际端点选根并覆盖孤立已登记字段；Q1 支持深度限制和不可达环检测；Q3 同序配对；Diff/指纹覆盖完整字段、迁移和边；新增 `GraphSnapshotHistory` 并由宿主跨代持有；查询不再写 observed，Q6 排除查询审计；投影遵守 Scope；历史观测边遇到已删除产品时不再使全部查询失败；`ProvenanceStore.AttachSchema` 支持跨代更新。
+- **状态线**：`StateCenterEntrySource` 统一枚举根全键、scope 完整键和裸键，按“根全键 > scope 完整键 > scope 裸键”处理同 URI 竞争；`ReleaseScope` 退订并释放 Store；缓存使用稳定参数键，string/值类型 owner 按值共享，null TTL 保持“不按时间过期”；写门只负责落库、版本分配和入队，最外层统一 FIFO 排空，避免同步重入造成事件倒序；同指纹但 SchemaVersion 不同的 Swap 不再提前返回；适配器旁表按 `(key,tier)` 区分；URI 对 `%` 编码并对键段可逆解码。
+- **Standards 线**：缺 `rows/items` 改为显式违规，不再自递归；混合布尔算子被拒绝；`list/map` 纳入 Source；`concat` 不再重复完整解析；场景 `project`、`step.Source`、`save.set`、`dep.calls[].value`、`json.text/options`、`throw` 等进入统一遍历；C9 检查负下标/空引用/other，C11 按场景隔离作用域，C1 覆盖 products 和重复索引键，C12 与运行期 contract 要求对齐；读取器不再把错误类型静默改成默认值；schema 同步的未解决项不再计为成功变更。
+- **切片与决策线**：事务结果通知区分 Committed/RolledBack；回滚清理 pending、引用、RowKeys 和 DDL 摘要，不写提交行；提交成功后才补提交事实；路径经统一规范化并支持相对声明，引用队列按源隔离；`PathPrefix` 进入模型并按最具体完整路径匹配；Bulk 后真实键首次写强制重建基线；读取列复用 `SliceSchema.ChangeColumns`，修复 INTEGER `ordinal` 读取；Loop 增加可注入的八项批量写端口，同时保留原八键格式和兼容构造。
+- **回归用例**：在 `DataCenter.Tests` 增补状态、图、Standards、Slice/Loop 相关测试。Standards/Slice 因原工程未直接引用对应程序集，采用反射加载权威产物；尚未运行。
+
+### 7.2 部分完成与明确限制
+
+1. **DC-E12 / DC-R01 仅完成读面统一，未合并写 API**：根全键与 scope 子单元仍是两种物理写入口。当前投影不再丢裸键，但“跨 API 不互通”的写语义仍存在；彻底合并需要单独确认 `BeginTransaction(scope)` 的隔离与迁移兼容。
+2. **DC-E23 未获得生产级原子批量后端**：`ILoopStateBatchWriter` 可接入八项事务，但默认 `LoopStateStore.Save` 仍是八次独立写。已放弃会产生第二状态真源的单 JSON 快照方案。
+3. **DC-E19 对新 SQLite host 已精确修复**：旧 host 只有 Idle 时，能根据本事务 `slice_change` 是否仍存在判断结果；空事务且有 pending/ref、或探测失败时会挂起源捕获并报告，而不是猜测提交/回滚。
+4. **DC-E18 只解决键段碰撞与可逆解码**：domain、scope 中的 `/`、`:` 尚未做完整 URI 编码；完整字符集仍需外部规范。
+5. **DC-E13 的 FIFO 保证覆盖 `StateCenter`、`StateTransaction` 和经 `StateSubscriptionHub.Publish` 的发布者**：直接绕过 hub 的存储写不在顺序门内；异步 dispatcher 仍须遵守既有“按调用顺序串行派发”契约。
+6. **跨代快照是宿主实例内的内存历史**：不跨进程持久化；自定义 `IGraphQuery` 或自定义 `IProvenanceStore` 需自行接入对应生命周期。
+7. **DC-R09 的低调用公共 API 全部保留**，未凭仓内搜索直接删除。
+
+### 7.3 验证状态
+
+- 已做：代码复查、调用点交叉核对、IDE 诊断（返回 0 条）、限定路径 `git diff --check`（通过）。
+- **未做：编译、测试、运行程序、SQLite 故障注入、并发复现。** 因此本文中的“已修复”均指代码已实施，不代表测试已通过。
+- 待验证的优先顺序：重建相邻 CsharpPrj 权威产物 → 构建 DataCenter → 运行 DataCenter.Standards.Tests 与 DataCenter.Tests 中新增回归及相关既有测试 → 再决定是否处理存量 JSON 的新增严格校验失败。
+- 未执行 git commit、push 或任何写 git 操作。

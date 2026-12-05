@@ -2,10 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Plate.DslMethod.Usharp;
 using Usharp.Semantics;
@@ -153,17 +149,6 @@ public static class UsharpUiDeclarationEmitter
         "inline", "stacked", "none",
     };
 
-    private static readonly JsonSerializerOptions Compact = new()
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        WriteIndented = false,
-    };
-
-    private static readonly JsonSerializerOptions Indented = new()
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        WriteIndented = true,
-    };
     /// <summary>发射 UI 声明产物（缺项 ⇒ 不产出 + error）。</summary>
     public static UsharpUiDeclarationResult Emit(UsharpCompilation compilation)
     {
@@ -288,14 +273,10 @@ public static class UsharpUiDeclarationEmitter
             ["locs"] = locsArray,
         };
 
-        var compactJson = body.ToJsonString(Compact);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compactJson))).ToLowerInvariant();
-
         // 文档序 = schema / fingerprint / root / views / regions / containers / locs / defaults（产物契约）。
-        var document = JsonNode.Parse(compactJson)!.AsObject();
-        document.Insert(1, "fingerprint", hash);
-
-        return new UsharpUiDeclarationResult(document.ToJsonString(Indented), hash, diagnostics);
+        var (json, hash) = UsharpRecordJson.SealFingerprint(
+            body, UsharpRecordJson.CompactRelaxed, UsharpRecordJson.IndentedRelaxed);
+        return new UsharpUiDeclarationResult(json, hash, diagnostics);
     }
 
     /// <summary>网格记录（<c>[Record] layout_*</c> 单源）：列轨道 + 间距；<c>Rows</c>/<c>RowCount</c> 由列槽深派生。</summary>

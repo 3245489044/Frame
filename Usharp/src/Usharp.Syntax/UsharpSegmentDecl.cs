@@ -35,13 +35,40 @@ public sealed record UsharpSegmentDecl(
     string SourceFile,
     int LineNumber)
 {
+    /// <summary>order= 状态；缺省沿用 band≥0 ? band : -1，非法时 <see cref="Order"/> 保留同一回退值。</summary>
+    public UsharpFieldParseResult<int> OrderField { get; init; }
+
+    /// <summary>band= 状态；缺省/非法均不在此猜测，<see cref="Band"/> 保持 -1。</summary>
+    public UsharpFieldParseResult<int> BandField { get; init; }
+
+    /// <summary>allow_empty= 状态（OnOff 词表；非法不得静默当 false）。</summary>
+    public UsharpFieldParseResult<bool> AllowEmptyField { get; init; }
+
+    /// <summary>头部重复字段（first-winner 不变，仅诊断）。</summary>
+    public IReadOnlyList<UsharpFieldIssue> FieldIssues { get; init; } = Array.Empty<UsharpFieldIssue>();
+
     /// <summary>由 <c>[Segment]</c> 声明投影（无名 → null，由闸A 报出）。</summary>
     public static UsharpSegmentDecl? From(DslDeclaration d)
     {
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var band = ParseInt(d.Field(UsharpLanguage.SegmentFieldBand), -1);
-        var order = ParseInt(d.Field(UsharpLanguage.SegmentFieldOrder), band >= 0 ? band : -1);
+        var rawBand = d.HasField(UsharpLanguage.SegmentFieldBand)
+            ? d.Field(UsharpLanguage.SegmentFieldBand)
+            : null;
+        var bandField = UsharpLineReader.ParseIntField(rawBand);
+        var band = bandField.IsValid ? bandField.Value ?? -1 : -1;
+
+        var rawOrder = d.HasField(UsharpLanguage.SegmentFieldOrder)
+            ? d.Field(UsharpLanguage.SegmentFieldOrder)
+            : null;
+        var orderField = UsharpLineReader.ParseIntField(rawOrder);
+        var order = orderField.IsValid ? orderField.Value ?? -1 : band >= 0 ? band : -1;
+
+        var allowEmpty = UsharpLineReader.ParseBoolField(
+            d.HasField(UsharpLanguage.SegmentFieldAllowEmpty)
+                ? d.Field(UsharpLanguage.SegmentFieldAllowEmpty)
+                : null,
+            UsharpBoolLexicon.OnOff);
 
         return new UsharpSegmentDecl(
             d.Name.Trim(),
@@ -50,7 +77,7 @@ public sealed record UsharpSegmentDecl(
             order,
             UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldWhen)),
             UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldRequirement)),
-            IsOn(d.Field(UsharpLanguage.SegmentFieldAllowEmpty)),
+            allowEmpty.Value ?? false,
             SplitList(d.Field(UsharpLanguage.SegmentFieldAliases)),
             UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldToggle)),
             UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldProvider)),
@@ -60,15 +87,14 @@ public sealed record UsharpSegmentDecl(
             UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldField)),
             UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldType)),
             d.SourceFile,
-            d.LineNumber);
+            d.LineNumber)
+        {
+            OrderField = orderField,
+            BandField = bandField,
+            AllowEmptyField = allowEmpty,
+            FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
+        };
     }
-
-    private static bool IsOn(string? value)
-        => UsharpLineReader.TryBool(value, UsharpBoolLexicon.OnOff, out var parsed) && parsed;
-
-    /// <summary>数值字段（未声明/非法 ⇒ <paramref name="fallback"/>）。</summary>
-    private static int ParseInt(string? value, int fallback)
-        => int.TryParse(value?.Trim(), out var n) ? n : fallback;
 
     private static IReadOnlyList<string> SplitList(string? value)
         => UsharpLineReader.SplitList(value, ',', ' ');

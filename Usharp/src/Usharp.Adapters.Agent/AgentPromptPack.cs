@@ -22,6 +22,8 @@ public sealed class AgentPromptPack : UsharpDomainPackSpec
             Array.Empty<IGateRule<UsharpGateModel>>())
     {
     }
+
+    public override string CacheKey => "agent.prompt";
 }
 
 /// <summary>提示词面索引 facet（<see cref="AgentPromptIndex"/>）。</summary>

@@ -20,10 +20,11 @@ internal sealed partial class SqlSliceStore
         return command.ExecuteScalar() as byte[];
     }
 
+    private static readonly string ChangeSelectColumns = string.Join(",", SliceSchema.ChangeColumns);
+
     public IReadOnlyList<ChangeRecord> GetChanges(long seqLoExclusive, long seqHiInclusive)
         => _commands.Query(
-            "SELECT seq,commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json," +
-            "scope_id,segment_id,ordinal,actor_id FROM slice_change " +
+            "SELECT " + ChangeSelectColumns + " FROM slice_change " +
             "WHERE seq > @lo AND seq <= @hi ORDER BY seq;",
             MapChange,
             new Dictionary<string, object> { ["@lo"] = seqLoExclusive, ["@hi"] = seqHiInclusive });
@@ -32,8 +33,7 @@ internal sealed partial class SqlSliceStore
     public IReadOnlyList<ChangeRecord> GetChangesBySpan(
         string? scopeId, string? segmentId, int? ordinal, long seqLoExclusive, long seqHiInclusive)
     {
-        var sql = "SELECT seq,commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json," +
-                  "scope_id,segment_id,ordinal,actor_id FROM slice_change " +
+        var sql = "SELECT " + ChangeSelectColumns + " FROM slice_change " +
                   "WHERE seq > @lo AND seq <= @hi";
         var parameters = new Dictionary<string, object>
         {
@@ -64,8 +64,7 @@ internal sealed partial class SqlSliceStore
 
     public IReadOnlyList<ChangeRecord> GetHistory(string table, string key)
         => _commands.Query(
-            "SELECT seq,commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json," +
-            "scope_id,segment_id,ordinal,actor_id FROM slice_change " +
+            "SELECT " + ChangeSelectColumns + " FROM slice_change " +
             "WHERE tbl=@t AND key=@k ORDER BY seq;",
             MapChange,
             new Dictionary<string, object> { ["@t"] = table, ["@k"] = key });
@@ -118,14 +117,21 @@ internal sealed partial class SqlSliceStore
             row.Long(8),
             row.DateTimeOffset(9),
             row.NullableText(10),
-            ToCoordinates(row.NullableText(11), row.NullableText(12), row.NullableText(13), row.NullableText(14)));
+            ToCoordinates(row.NullableText(11), row.NullableText(12),
+                row.IsNull(13) ? null : row.Int32(13), row.NullableText(14)));
 
-    private static SliceCoordinates? ToCoordinates(string? scope, string? segment, string? ordinal, string? actor)
+    private static SliceCoordinates? ToCoordinates(string? scope, string? segment, int? ordinal, string? actor)
     {
         if (scope is null && segment is null && ordinal is null && actor is null) return null;
-        int? number = int.TryParse(ordinal, out var parsed) ? parsed : null;
-        return new SliceCoordinates(scope, segment, number, actor);
+        return new SliceCoordinates(scope, segment, ordinal, actor);
     }
+
+    /// <summary>旧宿主无结果通知时，用事务内账本行是否熬过收尾判断提交；查询异常由调用方按未知处理。</summary>
+    public long CountChangesForCommit(string commitId)
+        => _commands.Query(
+            "SELECT COUNT(1) FROM slice_change WHERE commit_id=@c;",
+            row => row.Long(0),
+            new Dictionary<string, object> { ["@c"] = commitId }).FirstOrDefault();
 
     private static CommitRecord MapCommit(SqliteRow row)
         => new(

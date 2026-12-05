@@ -4,6 +4,7 @@ using Plate.DslMethod;
 using Plate.DslMethod.Schema;
 using Share.HostAssembly.Commands;
 using Plate.ComputeCore;
+using Usharp.Adapters.Observability;
 using Usharp.Compute;
 using Usharp.Matrix;
 using Usharp.Semantics;
@@ -178,8 +179,23 @@ public static class UsharpCliCommands
         foreach (var notice in service.Analyze(compilation))
             output.WriteLine($"   · {notice.Code}: {notice.Message}");
 
+        // R04：消费 RegistrationResult/RegistrationDiagnostics；成功项不重复登记或输出。
+        var registrationConflictCount = 0;
+        if (backend is UsharpObservabilityBackend observability)
+        {
+            var conflicts = observability.Registrations.Count(r => !r.Registered);
+            foreach (var diagnostic in observability.RegistrationDiagnostics)
+            {
+                registrationConflictCount++;
+                output.WriteLine($"   ✗ {diagnostic.Code}: {diagnostic.Message}");
+            }
+
+            if (conflicts != registrationConflictCount)
+                output.WriteLine($"   ! 登记台账含 {conflicts} 条冲突记录（同键重复已合并显示）。");
+        }
+
         output.WriteLine(service.RenderManifest(compilation));
-        return compilation.HasErrors ? ExitFailed : ExitOk;
+        return compilation.HasErrors || registrationConflictCount > 0 ? ExitFailed : ExitOk;
     }
 
     /// <summary>
@@ -251,15 +267,21 @@ public static class UsharpCliCommands
             return ExitUsage;
         }
 
-        return suite ? VerifySuite(path, output) : Verify(path, output, emitFlows);
+        return suite ? VerifySuite(path, output, emitFlows) : Verify(path, output, emitFlows);
     }
 
     /// <summary>
     /// 回归套件：按 <c>&lt;dir&gt;/expected.tsv</c> 逐文件独立编译，断言
     /// <c>(code, severity, line, exit)</c>；可选第 6 列 <c>emit</c> 追加发射期诊断（E-18）。
     /// <para>行格式：<c>file|code|severity|line|exit[|emit]</c>；<c>#</c> 注释；line 支持 <c>*</c>。</para>
+    /// <para>同一文件的多条预期共同构成诊断白名单：每条预期仍须命中，且每个 error 都必须被某条预期覆盖；
+    /// warning/info 允许额外存在，避免把既有“附加提醒”用例全部改红。空套件、非法 exit/severity/emit 均失败。</para>
     /// </summary>
     public static int VerifySuite(string directory, TextWriter output)
+        => VerifySuite(directory, output, forceEmitFlows: false);
+
+    /// <summary>支持 <c>--emit-flows</c> 的套件重载；强制给所有文件追加发射期诊断。</summary>
+    public static int VerifySuite(string directory, TextWriter output, bool forceEmitFlows)
     {
         var manifest = Path.Combine(directory, "expected.tsv");
         if (!File.Exists(manifest))
@@ -269,65 +291,167 @@ public static class UsharpCliCommands
         }
 
         var failures = 0;
-        var cases = 0;
+        var validRows = 0;
+        // 一个文件可能有多条预期；按文件合并白名单后只编译一次，并统一检查额外 error。
+        var groups = new Dictionary<string, SuiteFileExpectation>(StringComparer.OrdinalIgnoreCase);
+        var lineNumber = 0;
 
         foreach (var raw in File.ReadAllLines(manifest))
         {
+            lineNumber++;
             var text = raw.Trim();
             if (text.Length == 0 || text.StartsWith('#')) continue;
 
             var parts = text.Split('|', StringSplitOptions.TrimEntries);
-            if (parts.Length < 5)
+            if (parts.Length is < 5 or > 6 || parts.Any(string.IsNullOrWhiteSpace))
             {
-                output.WriteLine($"   ✗ 用例格式非法：{text}");
+                output.WriteLine($"   ✗ 清单第 {lineNumber} 行格式非法：{text}");
                 failures++;
                 continue;
             }
 
-            cases++;
-            var file = Path.Combine(directory, parts[0]);
+            var file = parts[0];
+            var severity = parts[2].ToLowerInvariant() switch
+            {
+                "error" => "error",
+                "warn" or "warning" => "warn",
+                "info" => "info",
+                _ => null,
+            };
+            if (severity is null || !int.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+                && parts[3] != "*")
+            {
+                output.WriteLine($"   ✗ 清单第 {lineNumber} 行 severity/line 非法：{text}");
+                failures++;
+                continue;
+            }
+
+            if (!int.TryParse(parts[4], NumberStyles.None, CultureInfo.InvariantCulture, out var expectedExit)
+                || expectedExit is not (ExitOk or ExitFailed))
+            {
+                output.WriteLine($"   ✗ 清单第 {lineNumber} 行 exit 非法（只允许 0/1）：{text}");
+                failures++;
+                continue;
+            }
+
+            var expectEmit = forceEmitFlows;
+            if (parts.Length == 6)
+            {
+                if (!string.Equals(parts[5], "emit", StringComparison.OrdinalIgnoreCase))
+                {
+                    output.WriteLine($"   ✗ 清单第 {lineNumber} 行第 6 列只允许 emit：{text}");
+                    failures++;
+                    continue;
+                }
+
+                expectEmit = true;
+            }
+
+            if (!groups.TryGetValue(file, out var group))
+            {
+                group = new SuiteFileExpectation(file);
+                groups.Add(file, group);
+            }
+
+            group.Expectations.Add(new SuiteDiagnosticExpectation(
+                parts[1], severity, parts[3], expectedExit, lineNumber));
+            group.ExpectEmit |= expectEmit;
+            validRows++;
+        }
+
+        if (validRows == 0)
+        {
+            output.WriteLine("回归套件：清单没有任何有效用例（空/全注释/全非法均不得通过）。");
+            return ExitFailed;
+        }
+
+        var cases = groups.Count;
+        foreach (var group in groups.Values)
+        {
+            var file = Path.Combine(directory, group.File);
             if (!File.Exists(file))
             {
-                output.WriteLine($"   ✗ {parts[0]}: 文件不存在");
                 failures++;
+                output.WriteLine($"   ✗ {group.File}: 文件不存在");
                 continue;
             }
 
             var compilation = UsharpCompilation.CompileSources(UsharpSourceLoader.FromPath(file));
             var diagnostics = compilation.Diagnostics.ToList();
-            var expectEmit = parts.Length >= 6 && string.Equals(parts[5], "emit", StringComparison.OrdinalIgnoreCase);
-            if (expectEmit) diagnostics.AddRange(EmitFlowDiagnostics(compilation));
+            if (group.ExpectEmit) diagnostics.AddRange(EmitFlowDiagnostics(compilation));
 
-            var code = parts[1];
-            var severity = parts[2];
-            var line = parts[3];
-            var expectedExit = int.TryParse(parts[4], out var parsedExit) ? parsedExit : ExitFailed;
+            var covered = new bool[diagnostics.Count];
+            foreach (var expected in group.Expectations)
+            {
+                var matchIndex = -1;
+                for (var i = 0; i < diagnostics.Count; i++)
+                {
+                    var d = diagnostics[i];
+                    if (!covered[i]
+                        && string.Equals(d.Code, expected.Code, StringComparison.Ordinal)
+                        && string.Equals(SeverityText(d.Severity), expected.Severity, StringComparison.OrdinalIgnoreCase)
+                        && (expected.Line == "*" || d.LineNumber.ToString(CultureInfo.InvariantCulture) == expected.Line))
+                    {
+                        // 每条预期消费一条独立诊断，避免同一事实满足多行预期。
+                        matchIndex = i;
+                        break;
+                    }
+                }
 
-            var matched = diagnostics.Any(d =>
-                string.Equals(d.Code, code, StringComparison.Ordinal)
-                && string.Equals(SeverityText(d.Severity), severity, StringComparison.OrdinalIgnoreCase)
-                && (line == "*" || d.LineNumber.ToString() == line));
+                if (matchIndex < 0)
+                {
+                    failures++;
+                    output.WriteLine(
+                        $"   ✗ {group.File}:{expected.ManifestLine}: 未命中 {expected.Code}/{expected.Severity}@{expected.Line}"
+                        + $"（实得：{Describe(diagnostics)}）");
+                }
+                else
+                {
+                    covered[matchIndex] = true;
+                }
+            }
+
+            // 严格防止额外 error（例如未预期的 US0013）；warning/info 不要求逐行登记。
+            for (var i = 0; i < diagnostics.Count; i++)
+            {
+                if (covered[i] || diagnostics[i].Severity != UsharpSeverity.Error) continue;
+                failures++;
+                output.WriteLine($"   ✗ {group.File}: 未预期 error {Describe(new[] { diagnostics[i] })}");
+            }
+
+            var exits = group.Expectations.Select(e => e.ExpectedExit).Distinct().ToArray();
+            if (exits.Length > 1)
+            {
+                failures++;
+                output.WriteLine($"   ✗ {group.File}: 同一文件存在互相矛盾的 exit 预期 {string.Join("/", exits)}");
+                continue;
+            }
 
             var actualExit = compilation.HasErrors || diagnostics.Any(d => d.Severity == UsharpSeverity.Error)
                 ? ExitFailed
                 : ExitOk;
-
-            if (!matched)
+            if (actualExit != exits[0])
             {
                 failures++;
-                output.WriteLine($"   ✗ {parts[0]}: 未命中 {code}/{severity}@{line}（实得：{Describe(diagnostics)}）");
-            }
-
-            if (actualExit != expectedExit)
-            {
-                failures++;
-                output.WriteLine($"   ✗ {parts[0]}: 退出码期望 {expectedExit}，实得 {actualExit}");
+                output.WriteLine($"   ✗ {group.File}: 退出码期望 {exits[0]}，实得 {actualExit}");
             }
         }
 
-        output.WriteLine($"回归套件：{cases} 例 / {(failures == 0 ? "通过" : failures + " 项失败")}");
+        output.WriteLine($"回归套件：{validRows} 条预期 / {cases} 个文件 / {(failures == 0 ? "通过" : failures + " 项失败")}");
         return failures == 0 ? ExitOk : ExitFailed;
     }
+
+    private sealed class SuiteFileExpectation
+    {
+        public SuiteFileExpectation(string file) => File = file;
+
+        public string File { get; }
+        public bool ExpectEmit { get; set; }
+        public List<SuiteDiagnosticExpectation> Expectations { get; } = new();
+    }
+
+    private sealed record SuiteDiagnosticExpectation(
+        string Code, string Severity, string Line, int ExpectedExit, int ManifestLine);
 
     /// <summary>全部 <c>[Flow]</c> 的发射期诊断（去重；E-18/E-4 回归用）。</summary>
     private static IReadOnlyList<UsharpDiagnostic> EmitFlowDiagnostics(UsharpCompilation compilation)

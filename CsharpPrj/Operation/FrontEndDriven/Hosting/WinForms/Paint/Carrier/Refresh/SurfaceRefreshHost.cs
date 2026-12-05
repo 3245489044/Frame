@@ -128,8 +128,8 @@ internal sealed class SurfaceRefreshHost
     private long _lastAdvanceEmittedAtMs;
     private bool _hasAdvanceEmitted;
 
-    // account 的 10 秒采样基线。采样与打印分离：即使本行被 60 秒心跳抑制，也照常更新基线，
-    // 因而 delta* 永远是“最近一个 10 秒采样窗口”的增量，不是距上次打印的 20/60 秒增量。
+    // account 的采样基线。采样与打印分离：即使本行被 60 秒心跳抑制，也照常更新基线，
+    // 因而 delta* 是“最近一个实际采样窗口”的增量，不是距上次打印的 20/60 秒增量。
     private bool _accountHasSample;
     private long _lastAccountSampleMs;
     private long _lastAccountAdvance;
@@ -337,9 +337,9 @@ internal sealed class SurfaceRefreshHost
     private const int FrameAccountHeartbeatMs = 60_000;
 
     /// <summary>
-    /// 周期帧账 v2：每 10 秒采样并更新 delta 基线；变化行最快 10 秒一条，无变化 60 秒心跳。
-    /// <para>累计字段保留旧口径；delta* 是最近一个 10 秒采样窗口的增量（首行=当前累计），
-    /// 心跳行重复最近采样窗口的 delta，并由 <c>deltaWindowMs=10000</c> 标明，不冒充 60 秒增量。</para>
+    /// 周期帧账 v2：最快每 10 秒采样并更新 delta 基线；变化行最快 10 秒一条，无变化 60 秒心跳。
+    /// <para>累计字段保留旧口径；delta* 是最近一个实际采样窗口的增量（首行=当前累计），
+    /// 由 <c>deltaWindowMs</c> 给出真实经过毫秒；心跳行重复最近采样窗口的 delta，不冒充 60 秒增量。</para>
     /// </summary>
     internal static void EmitFrameAccount(Form? form, long sinceMountMs)
     {
@@ -348,6 +348,9 @@ internal sealed class SurfaceRefreshHost
         if (host._accountHasSample && nowMs - host._lastAccountSampleMs < FrameAccountSampleMs) return;
         host.EmitFrameAccountCore(sinceMountMs, nowMs);
     }
+
+    internal static long ActualWindowMs(bool hasPreviousSample, long previousSampleMs, long nowMs)
+        => hasPreviousSample ? Math.Max(0, nowMs - previousSampleMs) : 0;
 
     private static long NonNegativeDelta(long current, long previous) => Math.Max(0, current - previous);
 
@@ -390,7 +393,7 @@ internal sealed class SurfaceRefreshHost
         _lastAccountPumpCards = pumpCards;
         _lastAccountFrameDelivered = frameDelivered;
         if (present is not null) _lastAccountPresentRequests = presentRequests;
-        var deltaWindowMs = _accountHasSample ? FrameAccountSampleMs : 0;
+        var deltaWindowMs = ActualWindowMs(_accountHasSample, _lastAccountSampleMs, nowMs);
         _accountHasSample = true;
         _lastAccountSampleMs = nowMs;
 

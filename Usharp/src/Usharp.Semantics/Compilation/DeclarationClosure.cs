@@ -20,6 +20,7 @@ namespace Usharp.Semantics;
 /// <param name="Naming">逻辑名策略（未给 <paramref name="Scopes"/> 时生效）。</param>
 /// <param name="Exclude">排除项（按路径段；未给 <paramref name="Scopes"/> 时生效）。</param>
 /// <param name="Role">闭包号/角色归因（诊断用；未给 <paramref name="Scopes"/> 时作为单角色名）。</param>
+/// <param name="LoadDiagnostics">布局装载/路径校验诊断；由编译宿主并入每次编译结果，避免无 out 重载静默回退。</param>
 public sealed record DeclarationClosureSpec(
     string Root,
     IReadOnlyList<string> Subdirectories,
@@ -28,7 +29,8 @@ public sealed record DeclarationClosureSpec(
     IReadOnlyList<DeclarationScope>? Scopes = null,
     DeclarationNaming Naming = DeclarationNaming.FullPath,
     IReadOnlyList<string>? Exclude = null,
-    string? Role = null)
+    string? Role = null,
+    IReadOnlyList<UsharpDiagnostic>? LoadDiagnostics = null)
 {
     /// <summary>冻结产物闭包（nodes/workflows/keyspaces/commands/state/relations + 根级段声明）。</summary>
     public static DeclarationClosureSpec Bundle(string root) => DeclarationLayout.Default.Spec("core", root);
@@ -72,7 +74,7 @@ public sealed record DeclarationClosureSpec(
 /// <param name="Spec">产生本闭包的规格。</param>
 /// <param name="Sources">源集（路径序）。</param>
 /// <param name="Fingerprint">全量语料指纹（<see cref="DeclarationArtifactFingerprint.Of"/>）。</param>
-/// <param name="LogicalNames">物理路径 → 逻辑名（角色/基名策略；声明库键与诊断归因键的稳定面）。</param>
+/// <param name="LogicalNames">兼容保留：物理路径 → 逻辑名。当前声明库/诊断主链尚未消费此映射；新代码优先使用 DeclarationLayout 与 FileDeclarationStore。</param>
 public sealed record DeclarationClosure(
     string Identity,
     string Root,
@@ -81,7 +83,7 @@ public sealed record DeclarationClosure(
     string Fingerprint,
     IReadOnlyDictionary<string, string>? LogicalNames = null)
 {
-    /// <summary>取源文件的逻辑名（未登记 ⇒ null，调用方按根相对路径回退）。</summary>
+    /// <summary>兼容保留的逻辑名查询（主链尚未消费；未登记 ⇒ null，调用方按根相对路径回退）。</summary>
     /// <param name="physicalPath">源文件路径。</param>
     public string? LogicalName(string physicalPath)
         => LogicalNames is not null && physicalPath is not null
@@ -125,6 +127,11 @@ public static class DeclarationClosures
             foreach (var directory in scope.Directories ?? Array.Empty<string>())
             {
                 if (string.IsNullOrWhiteSpace(directory)) continue;
+                if (!DeclarationLayout.TryResolveWithinRoot(spec.Root, directory, out _))
+                    throw new ArgumentException(
+                        $"declaration closure: 角色 '{scope.Role}' 的目录必须是配置根内的相对路径：'{directory}'。",
+                        nameof(spec));
+
                 var fullDirectory = Path.Combine(spec.Root, directory);
                 if (!Directory.Exists(fullDirectory)) continue;
 
@@ -133,8 +140,8 @@ public static class DeclarationClosures
                              .OrderBy(p => p, StringComparer.Ordinal))
                 {
                     var relative = Path.GetRelativePath(spec.Root, path).Replace('\\', '/');
-                    if (IsExcluded(relative, scope.Exclude)) continue;
-                    if (!seen.Add(path)) continue;
+                    if (!DeclarationLayout.ScopeContains(relative, scope)) continue;
+                    if (!seen.Add(Path.GetFullPath(path))) continue;
 
                     sources.Add(new UsharpSourceFile(path, File.ReadAllText(path), null));
                     logicalNames[path] = LogicalName(path, spec.Root, scope);
@@ -145,9 +152,14 @@ public static class DeclarationClosures
         foreach (var fileName in (spec.RootFiles ?? Array.Empty<string>())
                      .Where(f => !string.IsNullOrWhiteSpace(f)))
         {
+            if (!DeclarationLayout.TryResolveWithinRoot(spec.Root, fileName, out _))
+                throw new ArgumentException(
+                    $"declaration closure: rootFiles 项必须是配置根内的相对路径：'{fileName}'。",
+                    nameof(spec));
+
             var path = Path.Combine(spec.Root, fileName);
             if (!File.Exists(path)) continue;
-            if (!seen.Add(path)) continue;
+            if (!seen.Add(Path.GetFullPath(path))) continue;
 
             sources.Add(new UsharpSourceFile(path, File.ReadAllText(path), null));
             // 根级文件逻辑名 = 相对路径去扩展名（与旧口径一致；不参与角色/基名折叠）。
@@ -156,22 +168,6 @@ public static class DeclarationClosures
 
         var fingerprint = DeclarationArtifactFingerprint.Of(sources, spec.Root);
         return new DeclarationClosure($"closure:{spec.Root}", spec.Root, spec, sources, fingerprint, logicalNames);
-    }
-
-    /// <summary>排除项按路径段匹配（如 <c>_deprecated</c> / <c>prompts</c>）。</summary>
-    private static bool IsExcluded(string relativePath, IReadOnlyList<string>? exclude)
-    {
-        if (exclude is null || exclude.Count == 0) return false;
-        var segments = relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        foreach (var item in exclude)
-        {
-            if (string.IsNullOrWhiteSpace(item)) continue;
-            foreach (var segment in segments)
-            {
-                if (string.Equals(segment, item, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-        }
-        return false;
     }
 
     private static string LogicalName(string physicalPath, string root, DeclarationScope scope)
@@ -192,14 +188,31 @@ public static class DeclarationClosures
     /// <param name="identity">闭包身份。</param>
     public static DeclarationClosure FromDocuments(
         IEnumerable<(string Path, string Text)> documents, string identity = "explicit")
+        => FromDocuments(documents, identity, lib: null);
+
+    /// <summary>由内存文档构造闭包，并为全部文档指定共同 Lib。</summary>
+    /// <param name="documents">路径 + 文本。</param>
+    /// <param name="identity">闭包身份。</param>
+    /// <param name="lib">文档共同的 Lib 归属（null = 解析器默认库）。</param>
+    public static DeclarationClosure FromDocuments(
+        IEnumerable<(string Path, string Text)> documents, string identity, string? lib)
     {
         ArgumentNullException.ThrowIfNull(documents);
         var sources = documents
-            .Select(d => new UsharpSourceFile(d.Path, d.Text ?? string.Empty, null))
+            .Select(d => new UsharpSourceFile(d.Path, d.Text ?? string.Empty, lib))
             .ToList();
-        var spec = new DeclarationClosureSpec(string.Empty, Array.Empty<string>(), Array.Empty<string>());
-        return new DeclarationClosure(identity, string.Empty, spec, sources,
-            DeclarationArtifactFingerprint.Of(sources));
+        return BuildExplicit(sources, identity, preserveFullPathsWhenRootAbsent: false);
+    }
+
+    /// <summary>由带逐文件 Lib 的内存文档构造闭包（路径 + 文本 + Lib）。</summary>
+    public static DeclarationClosure FromDocuments(
+        IEnumerable<(string Path, string Text, string? Lib)> documents, string identity = "explicit")
+    {
+        ArgumentNullException.ThrowIfNull(documents);
+        var sources = documents
+            .Select(d => new UsharpSourceFile(d.Path, d.Text ?? string.Empty, d.Lib))
+            .ToList();
+        return BuildExplicit(sources, identity, preserveFullPathsWhenRootAbsent: false);
     }
 
     /// <summary>由内存源集构造闭包（lib 逐文件保留；缓存指纹含 lib，避免同文本跨 lib 误命中）。</summary>
@@ -207,21 +220,30 @@ public static class DeclarationClosures
     /// <param name="identity">闭包身份。</param>
     public static DeclarationClosure FromSources(
         IReadOnlyList<UsharpSourceFile> sources, string identity = "sources")
+        => FromSources(sources, identity, root: null);
+
+    /// <summary>由内存源集构造闭包，并指定路径归一基/缓存根。</summary>
+    /// <param name="sources">源集。</param>
+    /// <param name="identity">闭包身份。</param>
+    /// <param name="root">可选路径归一基；null/空 = 仅文件名。Host 键还会包含该根，防止不同根下相同相对路径碰撞。</param>
+    public static DeclarationClosure FromSources(
+        IReadOnlyList<UsharpSourceFile> sources, string identity, string? root)
     {
         ArgumentNullException.ThrowIfNull(sources);
         var spec = new DeclarationClosureSpec(string.Empty, Array.Empty<string>(), Array.Empty<string>());
-        var buffer = new System.Text.StringBuilder();
-        foreach (var source in sources.OrderBy(s => s.Path, StringComparer.Ordinal))
-        {
-            buffer.Append(source.Path).Append('|')
-                  .Append(source.Lib ?? string.Empty).Append('|')
-                  .Append(source.Text ?? string.Empty).Append('\n');
-        }
+        var fingerprint = DeclarationArtifactFingerprint.Of(
+            sources,
+            string.IsNullOrWhiteSpace(root) ? null : root,
+            preserveFullPathsWhenRootAbsent: true);
+        return new DeclarationClosure(identity, root ?? string.Empty, spec, sources, fingerprint);
+    }
 
-        var fingerprint = Convert.ToHexString(
-                System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Encoding.UTF8.GetBytes(buffer.ToString())))
-            .ToLowerInvariant();
+    private static DeclarationClosure BuildExplicit(
+        IReadOnlyList<UsharpSourceFile> sources, string identity, bool preserveFullPathsWhenRootAbsent)
+    {
+        var spec = new DeclarationClosureSpec(string.Empty, Array.Empty<string>(), Array.Empty<string>());
+        var fingerprint = DeclarationArtifactFingerprint.Of(
+            sources, root: null, preserveFullPathsWhenRootAbsent);
         return new DeclarationClosure(identity, string.Empty, spec, sources, fingerprint);
     }
 

@@ -113,13 +113,29 @@ public static class UsharpDataPorts
     /// <para>缺件由 <c>DeclaredProjectionSource.CompileFiles</c> 过滤（仅编译实存文件），空集 ⇒ 空源。</para>
     /// </summary>
     private static IEnumerable<string> TableDeclarationPaths(string? configDirectory)
-        => string.IsNullOrWhiteSpace(configDirectory)
-            ? Array.Empty<string>()
-            : new[]
-            {
-                Path.Combine(configDirectory, TablesDeclarationRelativePath),
-                Path.Combine(configDirectory, TablesDeclarationLegacyRelativePath),
-            };
+    {
+        if (string.IsNullOrWhiteSpace(configDirectory)) yield break;
+
+        var preferred = Path.Combine(configDirectory, TablesDeclarationRelativePath);
+        var legacy = Path.Combine(configDirectory, TablesDeclarationLegacyRelativePath);
+        var preferredExists = File.Exists(preferred);
+        var legacyExists = File.Exists(legacy);
+        if (preferredExists && legacyExists)
+        {
+            // 迁移期双真源禁止静默混合：编译会重复声明/首胜，必须显式失败。
+            throw new InvalidOperationException(
+                $"tables.ushar 迁移冲突：新路径 '{preferred}' 与旧路径 '{legacy}' 同时存在；"
+                + "请合并为单一文件后重启。");
+        }
+
+        if (preferredExists)
+        {
+            yield return preferred;
+            yield break;
+        }
+
+        if (legacyExists) yield return legacy;
+    }
 
     /// <summary>声明入库闭环：磁盘 <c>.ushar</c> 导入配置库并返回运行期唯一声明源（库优先、磁盘回退）。</summary>
     public static Task<IDeclarationStore> DeclarationStoreAsync(

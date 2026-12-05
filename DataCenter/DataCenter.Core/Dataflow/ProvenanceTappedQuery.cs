@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using DataCenter.Protocol.Dataflow;
 
 namespace DataCenter.Core.Dataflow;
@@ -16,6 +18,7 @@ public sealed class ProvenanceTappedQuery : IGraphQuery
     /// <summary>无产品键参数时的占位产品键（Q1/Q5 等按层或代际查询；不伪造业务键）。</summary>
     public const string AnonymousProductId = "graph";
 
+    private static readonly ConditionalWeakTable<IProvenanceStore, QueryAuditRegistry> QueryAuditRegistries = new();
     private readonly IGraphQuery _inner;
     private readonly IProvenanceStore _provenance;
     private readonly string _writerPrefix;
@@ -28,13 +31,16 @@ public sealed class ProvenanceTappedQuery : IGraphQuery
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _provenance = provenance ?? throw new ArgumentNullException(nameof(provenance));
         _writerPrefix = string.IsNullOrWhiteSpace(writerPrefix) ? "graph-query" : writerPrefix.Trim();
+        QueryAuditRegistries.GetValue(provenance, static _ => new QueryAuditRegistry())
+            .Prefixes.TryAdd(_writerPrefix, 0);
     }
 
     /// <inheritdoc />
     public SubgraphResult Subgraph(string? levelId = null, int maxDepth = 0)
     {
         var result = _inner.Subgraph(levelId, maxDepth);
-        Record("Q1", levelId, maxDepth, result.Edges);
+        // 查询结果里的声明边不是本次实测 observed；Q1 审计只记录读动作，不伪造依赖证据。
+        Record("Q1", levelId, result.ProductIds.Count, null);
         return result;
     }
 
@@ -86,6 +92,36 @@ public sealed class ProvenanceTappedQuery : IGraphQuery
         return result;
     }
 
+    /// <summary>识别写入指定追溯仓的查询审计，Q6 跳过它们，避免读操作污染最近业务记录。</summary>
+    internal static bool IsQueryAudit(ProvenanceRecord record, IProvenanceStore store)
+    {
+        var writer = record.Stamp?.Writer;
+        if (writer is null || !HasQuestionSuffix(writer)) return false;
+        if (!QueryAuditRegistries.TryGetValue(store, out var registry)) return false;
+
+        foreach (var prefix in registry.Prefixes.Keys)
+        {
+            if (writer.StartsWith(prefix + ":Q", StringComparison.Ordinal)) return true;
+        }
+
+        return false;
+    }
+
+    internal static bool IsQueryAuditWriter(string writer, IProvenanceStore store)
+    {
+        if (!HasQuestionSuffix(writer) || !QueryAuditRegistries.TryGetValue(store, out var registry)) return false;
+        foreach (var prefix in registry.Prefixes.Keys)
+        {
+            if (writer.StartsWith(prefix + ":Q", StringComparison.Ordinal)) return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasQuestionSuffix(string writer)
+        => writer.Length >= 3
+           && writer[^3] == ':' && writer[^2] == 'Q' && char.IsAsciiDigit(writer[^1]);
+
     /// <summary>盖章（一次读 = 一条记录；observed 边仅取数据依赖族）。</summary>
     private void Record(string question, string? subject, int depth, IReadOnlyList<DataDependencyEdge>? edges)
     {
@@ -97,7 +133,10 @@ public sealed class ProvenanceTappedQuery : IGraphQuery
         _provenance.Record(productId, $"{_writerPrefix}:{question}", subject, Math.Max(depth, 0), observed);
     }
 
-    private static bool IsObservableDataEdge(string kind)
-        => string.Equals(kind, DataEdgeKinds.Derives, StringComparison.Ordinal)
-           || string.Equals(kind, DataEdgeKinds.Aggregates, StringComparison.Ordinal);
+    private static bool IsObservableDataEdge(string kind) => DataEdgeKinds.IsData(kind);
+
+    private sealed class QueryAuditRegistry
+    {
+        public ConcurrentDictionary<string, byte> Prefixes { get; } = new(StringComparer.Ordinal);
+    }
 }

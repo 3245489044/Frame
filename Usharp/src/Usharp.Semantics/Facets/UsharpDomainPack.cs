@@ -10,7 +10,7 @@ namespace Usharp.Semantics;
 /// 绑定为可注册单元（实现内核 <see cref="IDomainPack{TModel}"/> + Usharp <see cref="IUsharpDomainPack"/>）。
 /// 规则执行序 = 声明序，与既有校验顺序逐字一致；facet provider 序 = 既有编译流序（保诊断归因序）。
 /// </summary>
-public sealed class UsharpDomainPack : IDomainPack<UsharpGateModel>, IUsharpGrammarPack
+public sealed class UsharpDomainPack : IDomainPack<UsharpGateModel>, IUsharpGrammarPack, IUsharpPackCacheIdentity
 {
     /// <summary>单例（规则集/facet 集无状态，可安全复用）。</summary>
     public static readonly UsharpDomainPack Instance = new();
@@ -56,6 +56,8 @@ public sealed class UsharpDomainPack : IDomainPack<UsharpGateModel>, IUsharpGram
     }
 
     public string Id => "usharp";
+
+    public string CacheKey => "usharp";
 
     public IReadOnlyList<string> DiagnosticCodePrefixes => CodePrefixes;
 

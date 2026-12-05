@@ -24,9 +24,16 @@ public sealed class AgentSkillPack : UsharpDomainPackSpec
     /// <summary>US7603：<c>[Profile] base=on</c> 的框架常驻段声明须 <c>bands</c> 非空。</summary>
     public const string CodeBaseBandMissing = UsharpCodes.SkillBaseBandMissing;
 
+    private readonly string _cacheKey;
+
     public AgentSkillPack(
         IReadOnlyCollection<string>? knownTools = null,
         IReadOnlyCollection<string>? knownBands = null)
+        : this(AgentPackCacheKey.Normalize(knownTools), AgentPackCacheKey.Normalize(knownBands))
+    {
+    }
+
+    private AgentSkillPack(string[] knownTools, string[] knownBands)
         : base("agent.skill",
             new IUsharpFacetProvider[]
             {
@@ -37,12 +44,16 @@ public sealed class AgentSkillPack : UsharpDomainPackSpec
             },
             new IGateRule<UsharpGateModel>[]
             {
-                new SkillBackendGateRule(knownTools ?? Array.Empty<string>()),
-                new ProfileBandGateRule(knownBands ?? Array.Empty<string>()),
+                new SkillBackendGateRule(knownTools),
+                new ProfileBandGateRule(knownBands),
                 new ProfileBaseGateRule(),
             })
     {
+        _cacheKey = AgentPackCacheKey.Build(GetType(), knownTools, "tools");
+        _cacheKey += AgentPackCacheKey.Build(typeof(AgentSkillPack), knownBands, "bands");
     }
+
+    public override string CacheKey => _cacheKey;
 }
 
 /// <summary>US7601：<c>[Skill] backend=</c> 须 ∈ 工具注册表（未注入注册表 ⇒ 不判定，避免误红）。</summary>

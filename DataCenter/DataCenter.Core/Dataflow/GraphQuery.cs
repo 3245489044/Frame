@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using GraphFoundation.Kernel;
 using DataCenter.Protocol.Dataflow;
 using DataCenter.Protocol.Generation;
@@ -11,8 +12,9 @@ namespace DataCenter.Core.Dataflow;
 /// </summary>
 public sealed class GraphQuery : IGraphQuery
 {
-    private readonly object _gate = new();
-    private readonly Dictionary<int, GraphSchemaSpec> _snapshots = new();
+    // 旧构造未显式给历史时，保留同 registry 新建查询面的共享语义；跨代 registry 由宿主显式传入实例历史。
+    private static readonly ConditionalWeakTable<IGraphSchemaRegistry, GraphSnapshotHistory> Histories = new();
+    private readonly GraphSnapshotHistory _history;
     private readonly IGraphSchemaRegistry _schema;
     private readonly IGraphStore _store;
     private readonly IProvenanceStore _provenance;
@@ -23,43 +25,91 @@ public sealed class GraphQuery : IGraphQuery
         IGraphStore store,
         IProvenanceStore provenance,
         IRecomputePlanner planner,
-        IStateGeneration? generation = null)
+        IStateGeneration? generation = null,
+        GraphSnapshotHistory? snapshotHistory = null)
     {
         _schema = schema ?? throw new ArgumentNullException(nameof(schema));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _provenance = provenance ?? throw new ArgumentNullException(nameof(provenance));
         _planner = planner ?? throw new ArgumentNullException(nameof(planner));
+        _history = snapshotHistory ?? Histories.GetValue(schema, static _ => new GraphSnapshotHistory());
 
         if (generation is not null)
-            _snapshots[generation.Generation] = schema.Schema;
+            RegisterSnapshot(generation.Generation, schema.Schema);
     }
 
     /// <summary>登记某代模式快照（跨代 diff 的唯一数据来源；未登记代际 ⇒ 显式不可比）。</summary>
     public void RegisterSnapshot(int generation, GraphSchemaSpec schema)
     {
         ArgumentNullException.ThrowIfNull(schema);
-        lock (_gate) _snapshots[generation] = schema;
+        _history.Register(generation, schema);
     }
 
     public SubgraphResult Subgraph(string? levelId = null, int maxDepth = 0)
     {
+        if (maxDepth < 0) throw new ArgumentOutOfRangeException(nameof(maxDepth), maxDepth, "maxDepth 不得为负。");
+
         var depthBudget = maxDepth > 0 ? maxDepth : _schema.Schema.MaxDepth;
-        var nodes = _schema.Schema.Products
-            .Where(p => levelId is null || string.Equals(p.LevelId, levelId, StringComparison.Ordinal))
-            .OrderBy(p => p.ProductId, StringComparer.Ordinal)
+        if (depthBudget < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxDepth), "模式 MaxDepth 必须为正。");
+
+        var allProducts = _schema.Schema.Products
+            .Where(product => levelId is null
+                              || string.Equals(product.LevelId, levelId.Trim(), StringComparison.Ordinal))
+            .Select(product => product.ProductId)
+            .OrderBy(id => id, StringComparer.Ordinal)
             .ToArray();
+        var edges = DataflowEdgeSet.Load(_schema.Schema, _provenance);
+        var selectedSetForRoots = allProducts.ToHashSet(StringComparer.Ordinal);
+        var internalEdges = edges
+            .Where(edge => selectedSetForRoots.Contains(edge.FromProductId)
+                           && selectedSetForRoots.Contains(edge.ToProductId))
+            .ToArray();
+        var topology = GraphTopologyKernel.Kahn(
+            allProducts,
+            DataflowEdgeSet.ToArcs(internalEdges),
+            StringComparer.Ordinal,
+            StringComparer.Ordinal,
+            stableReadyOrder: true,
+            sortInitialNodes: true);
+        var productsWithIncoming = internalEdges
+            .Select(edge => edge.ToProductId)
+            .ToHashSet(StringComparer.Ordinal);
+        var roots = topology.Ordered.Where(id => !productsWithIncoming.Contains(id))
+            .Concat(topology.Remaining)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToArray();
+        var walk = GraphTraversal.BreadthFirst(
+            allProducts,
+            DataflowEdgeSet.ToArcs(internalEdges),
+            roots,
+            new GraphWalkOptions(
+                _schema.Schema.MaxNodes,
+                depthBudget,
+                IncludeRoot: true,
+                DetectCycles: true,
+                SortNeighbors: true),
+            StringComparer.Ordinal,
+            StringComparer.Ordinal);
 
-        var limit = _schema.Schema.MaxNodes;
-        var truncated = nodes.Length > limit || depthBudget < 1;
-        var selected = nodes.Take(limit).Select(p => p.ProductId).ToArray();
-        var selectedSet = new HashSet<string>(selected, StringComparer.Ordinal);
-
-        var edges = DataflowEdgeSet.Load(_schema.Schema, _provenance)
+        var selectedSet = new HashSet<string>(walk.Nodes, StringComparer.Ordinal);
+        var selectedEdges = internalEdges
             .Where(e => selectedSet.Contains(e.FromProductId) && selectedSet.Contains(e.ToProductId))
+            .OrderBy(e => e.EdgeId, StringComparer.Ordinal)
             .ToArray();
+        // Kahn 剩余节点全部补根：环本身及环下游不会因从源点不可达而静默消失。
+        var hasCycle = topology.HasCycle;
+        var status = hasCycle
+            ? GraphQueryStatus.Skipped
+            : walk.IsTruncated ? GraphQueryStatus.Truncated : GraphQueryStatus.Ok;
+        var reason = hasCycle
+            ? "cycle-detected"
+            : walk.IsTruncated
+                ? walk.Nodes.Count < _schema.Schema.MaxNodes ? "depth-limit-truncated" : "limit-truncated"
+                : null;
 
-        var status = truncated ? GraphQueryStatus.Truncated : GraphQueryStatus.Ok;
-        return new SubgraphResult(selected, edges, truncated, status, truncated ? "limit-truncated" : null);
+        return new SubgraphResult(walk.Nodes.ToArray(), selectedEdges, walk.IsTruncated, status, reason);
     }
 
     public HierarchyWalkResult Ancestors(string productId) => Walk(productId, ancestors: true);
@@ -84,36 +134,45 @@ public sealed class GraphQuery : IGraphQuery
 
         var target = fieldPath.Trim();
         var links = new List<FieldLineageLink>();
+        var mismatchedEdges = new SortedSet<string>(StringComparer.Ordinal);
 
         foreach (var edge in DataflowEdgeSet.Load(_schema.Schema, _provenance))
         {
-            foreach (var from in edge.FromFields)
+            var targetTouchesEdge = DataflowEdgeSet.MatchesField(edge.FromFields, target)
+                                    || DataflowEdgeSet.MatchesField(edge.ToFields, target);
+            var pairs = GraphRules.PairFields(edge.FromFields, edge.ToFields, out var lengthMismatch);
+            if (lengthMismatch && targetTouchesEdge) mismatchedEdges.Add(edge.EdgeId);
+
+            foreach (var (from, to) in pairs)
             {
-                foreach (var to in edge.ToFields)
-                {
-                    if (!FieldPathMatcher.Matches(from, target) && !FieldPathMatcher.Matches(to, target))
-                        continue;
-                    links.Add(new FieldLineageLink($"{edge.FromProductId}.{from}", $"{edge.ToProductId}.{to}", edge.EdgeId, edge.Assertion));
-                }
+                if (!FieldPathMatcher.Matches(from, target) && !FieldPathMatcher.Matches(to, target))
+                    continue;
+                links.Add(new FieldLineageLink($"{edge.FromProductId}.{from}", $"{edge.ToProductId}.{to}", edge.EdgeId, edge.Assertion));
             }
         }
 
+        var mismatchReason = mismatchedEdges.Count == 0
+            ? null
+            : $"field-pair-length-mismatch:{string.Join(",", mismatchedEdges)}";
+
         if (links.Count == 0)
-            return new FieldLineageResult([], GraphQueryStatus.Undetermined, $"field-lineage-undetermined:{target}");
+        {
+            return new FieldLineageResult(
+                [],
+                GraphQueryStatus.Undetermined,
+                mismatchReason ?? $"field-lineage-undetermined:{target}");
+        }
 
         return new FieldLineageResult(
             links.OrderBy(l => l.EdgeId, StringComparer.Ordinal).ThenBy(l => l.FromFieldPath, StringComparer.Ordinal).ToArray(),
-            GraphQueryStatus.Ok);
+            GraphQueryStatus.Ok,
+            mismatchReason);
     }
 
     public GraphDiffResult Diff(int fromGeneration, int toGeneration)
     {
-        GraphSchemaSpec? from, to;
-        lock (_gate)
-        {
-            _snapshots.TryGetValue(fromGeneration, out from);
-            _snapshots.TryGetValue(toGeneration, out to);
-        }
+        _history.TryGet(fromGeneration, out var from);
+        _history.TryGet(toGeneration, out var to);
 
         if (from is null || to is null)
         {
@@ -127,11 +186,29 @@ public sealed class GraphQuery : IGraphQuery
         var added = toProducts.Keys.Where(k => !fromProducts.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal).ToArray();
         var removed = fromProducts.Keys.Where(k => !toProducts.ContainsKey(k)).OrderBy(k => k, StringComparer.Ordinal).ToArray();
         var changed = toProducts.Keys
-            .Where(k => fromProducts.TryGetValue(k, out var previous) && previous.Version != toProducts[k].Version)
+            .Where(k => fromProducts.TryGetValue(k, out var previous)
+                        && !GraphRules.ProductShapeEquals(previous, toProducts[k]))
             .OrderBy(k => k, StringComparer.Ordinal)
-            .ToArray();
+            .ToList();
 
-        return new GraphDiffResult(fromGeneration, toGeneration, added, removed, changed, GraphQueryStatus.Ok);
+        var fromEdges = from.DeclaredEdges.ToDictionary(edge => edge.EdgeId, StringComparer.Ordinal);
+        var toEdges = to.DeclaredEdges.ToDictionary(edge => edge.EdgeId, StringComparer.Ordinal);
+        added = added.Concat(toEdges.Keys.Where(id => !fromEdges.ContainsKey(id)).Select(id => "edge:" + id))
+            .OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        removed = removed.Concat(fromEdges.Keys.Where(id => !toEdges.ContainsKey(id)).Select(id => "edge:" + id))
+            .OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        changed.AddRange(toEdges.Keys
+            .Where(fromEdges.ContainsKey)
+            .Where(id => !GraphRules.EdgeShapeEquals(fromEdges[id], toEdges[id]))
+            .Select(id => "edge:" + id));
+
+        return new GraphDiffResult(
+            fromGeneration,
+            toGeneration,
+            added,
+            removed,
+            changed.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
+            GraphQueryStatus.Ok);
     }
 
     public ProvenanceResult Provenance(string productId)
@@ -139,9 +216,11 @@ public sealed class GraphQuery : IGraphQuery
         ArgumentException.ThrowIfNullOrWhiteSpace(productId);
 
         var records = _provenance.Get(productId.Trim());
-        return records.Count == 0
+        var latestBusinessRecord = records.LastOrDefault(
+            record => !ProvenanceTappedQuery.IsQueryAudit(record, _provenance));
+        return latestBusinessRecord is null
             ? new ProvenanceResult(productId.Trim(), null, GraphQueryStatus.Undetermined, "provenance-not-recorded")
-            : new ProvenanceResult(productId.Trim(), records[^1], GraphQueryStatus.Ok);
+            : new ProvenanceResult(productId.Trim(), latestBusinessRecord, GraphQueryStatus.Ok);
     }
 
     /// <summary>归属遍历（structure.owns：From = 父 / 前驱，To = 子 / 后继）；遇环 ⇒ Skipped，预算到界 ⇒ Truncated。</summary>

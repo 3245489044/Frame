@@ -94,7 +94,11 @@ public static class SurfaceFramePlanFingerprint
                 .Append(Optional(p.Strength is { } strength ? Number(strength) : null)).Append('|')
                 .Append(p.AngleDeg is { } angle ? Number(angle) : "-").Append('|')
                 .Append(Text(p.Mode)).Append('|').Append(Text(p.AssetKey)).Append('|').Append(Text(p.Sides)).Append('|')
-                .Append(Gradient(p.Gradient)).Append('\n');
+                .Append(Gradient(p.Gradient));
+            // 默认 Frame 归属省略，保持既有计划指纹；非默认出口必须参与缓存键，防止 HTML 复用错误投影。
+            if (step.ProjectionOwner != SurfaceProjectionOwner.Frame)
+                builder.Append("|owner=").Append(((int)step.ProjectionOwner).ToString(CultureInfo.InvariantCulture));
+            builder.Append('\n');
         }
     }
 

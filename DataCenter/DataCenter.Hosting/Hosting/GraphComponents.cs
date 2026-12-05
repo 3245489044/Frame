@@ -48,7 +48,8 @@ public static class GraphWiring
         ArgumentNullException.ThrowIfNull(sources);
 
         var schema = DeclarativeGraphComposer.ComposeOrThrow(sources, maxNodes, maxDepth);
-        var resolvedProvenance = provenance ?? new ProvenanceStore();
+        var registry = new GraphSchemaRegistry(schema);
+        var resolvedProvenance = provenance ?? new ProvenanceStore(registry);
         var decorator = tapQueries
             ? (Func<IGraphQuery, IGraphQuery>)(query => new ProvenanceTappedQuery(query, resolvedProvenance))
             : null;

@@ -1,10 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Plate.DslMethod.Usharp;
 using Usharp.Semantics;
@@ -34,18 +30,6 @@ public static class UsharpWorkspaceTextEmitter
     /// <summary>声明的唯一合法表名。</summary>
     public const string Table = "WorkspaceText";
 
-    private static readonly JsonSerializerOptions Compact = new()
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        WriteIndented = false,
-    };
-
-    private static readonly JsonSerializerOptions Indented = new()
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        WriteIndented = true,
-    };
-
     /// <summary>发射工作台文本槽声明（缺表/无记录/字段无法解析 ⇒ 不产出）。</summary>
     public static UsharpWorkspaceTextResult Emit(UsharpCompilation compilation)
     {
@@ -62,6 +46,7 @@ public static class UsharpWorkspaceTextEmitter
         }
 
         var texts = new List<(JsonObject Doc, int Order, string Part, string Slot)>();
+        var textKeys = new HashSet<(string Part, string Slot)>();
         foreach (var record in compilation.Records)
         {
             if (!record.RecordId.StartsWith(RecordPrefix, StringComparison.Ordinal)) continue;
@@ -74,11 +59,8 @@ public static class UsharpWorkspaceTextEmitter
                 continue;
             }
 
-            foreach (var line in record.UnparsedLines)
-            {
-                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
-                    $"[Record] {record.RecordId}: 无法解析的字段行 '{line}'", record.SourceFile, record.LineNumber));
-            }
+            if (!UsharpRecordJson.ReportUnparsedLines(
+                    record, diagnostics, UsharpCodes.UiDeclarationShapeInvalid)) continue;
 
             var part = UsharpRecordJson.Str(record.Body, "part", string.Empty);
             var slot = UsharpRecordJson.Str(record.Body, "slot", string.Empty);
@@ -94,6 +76,22 @@ public static class UsharpWorkspaceTextEmitter
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
                     $"[Record] {record.RecordId}: order 必须为整数（实际 '{orderText}'）", record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!textKeys.Add((part, slot)))
+            {
+                diagnostics.Add(UsharpDiagnosticFactory.Create(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: (part,slot)=({part},{slot}) 重复声明（文本槽必须唯一）",
+                    record.SourceFile, record.LineNumber));
+                continue;
+            }
+
+            if (!UsharpRecordJson.TryBool(record.Body, "edit", false, out _))
+            {
+                diagnostics.Add(UsharpDiagnosticFactory.Create(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {record.RecordId}: edit 必须为布尔 true/false（实际 '{UsharpRecordJson.Str(record.Body, "edit", string.Empty)}'）",
+                    record.SourceFile, record.LineNumber));
                 continue;
             }
 
@@ -125,13 +123,9 @@ public static class UsharpWorkspaceTextEmitter
             ["texts"] = textsArray,
         };
 
-        var compactJson = body.ToJsonString(Compact);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compactJson))).ToLowerInvariant();
-
-        var document = JsonNode.Parse(compactJson)!.AsObject();
-        document.Insert(1, "fingerprint", hash);
-
-        return new UsharpWorkspaceTextResult(document.ToJsonString(Indented), hash, diagnostics);
+        var (json, hash) = UsharpRecordJson.SealFingerprint(
+            body, UsharpRecordJson.CompactRelaxed, UsharpRecordJson.IndentedRelaxed);
+        return new UsharpWorkspaceTextResult(json, hash, diagnostics);
     }
 
     private static JsonObject BuildText(UsharpRecord body, string part, string slot, int order)

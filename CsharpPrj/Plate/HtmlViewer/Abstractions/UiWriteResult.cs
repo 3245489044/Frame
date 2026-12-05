@@ -42,4 +42,8 @@ public sealed record UiWriteResult(
     IReadOnlyList<string>? UnchangedTargets = null,
     IReadOnlyList<string>? FailedTargets = null,
     IReadOnlyList<string>? Conflicts = null,
-    string? DocumentId = null);
+    string? DocumentId = null)
+{
+    /// <summary>每目标未落地原因（budget-dropped / fingerprint-unchanged / JS 原始状态等）；旧调用方缺省为 null。</summary>
+    public IReadOnlyDictionary<string, string>? TargetReasons { get; init; }
+}

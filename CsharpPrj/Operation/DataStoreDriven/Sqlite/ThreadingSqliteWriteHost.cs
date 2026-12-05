@@ -65,7 +65,7 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
     /// <summary>卸载指定库的写通道（停 worker、释放常驻写连接、移除条目）。测试/关闭用：释放后再次写入会重建。</summary>
     public void Release(string connectionString)
     {
-        var key = SqliteWriteOwnerRegistry.DbPathOf(connectionString);
+        var key = SqliteSourceKey.Normalize(connectionString);
         if (!_entries.TryRemove(key, out var entry)) return;
         try
         {
@@ -89,13 +89,13 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
     private Entry GetEntry(string connectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var key = SqliteWriteOwnerRegistry.DbPathOf(connectionString);
+        var key = SqliteSourceKey.Normalize(connectionString);
         return _entries.GetOrAdd(key, _ => CreateEntry(connectionString));
     }
 
     private Entry CreateEntry(string connectionString)
     {
-        var sourceKey = SqliteWriteOwnerRegistry.DbPathOf(connectionString);
+        var sourceKey = SqliteSourceKey.Normalize(connectionString);
         var actor = new SingleWriterActor<SQLiteConnection>(
             create: () => OpenWriteConnection(connectionString, sourceKey),
             name: "sqlite-writer:" + Path.GetFileName(sourceKey),
@@ -215,7 +215,7 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
     }
 
     /// <summary>库级写通道条目（实现 DataManage 端口 <see cref="ISqliteWriteEntry"/>）：单写 actor + 事务门。</summary>
-    internal sealed class Entry : ISqliteWriteEntry
+    internal sealed class Entry : ISqliteTransactionFinishEntry
     {
         public required string ConnectionString { get; init; }
         public required SingleWriterActor<SQLiteConnection> Actor { get; init; }
@@ -243,11 +243,20 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
         public void Execute(Action<SQLiteConnection> action, CancellationToken cancellationToken = default)
             => Actor.Execute(c => RunObserved(c, action), cancellationToken);
 
+        public void ExecuteTransactionFinish(Action<SQLiteConnection> action)
+            => Actor.Execute(c => RunWithoutAfterStatement(c, action));
+
         public T Execute<T>(Func<SQLiteConnection, T> action, CancellationToken cancellationToken = default)
             => Actor.Execute(c => RunObserved(c, action), cancellationToken);
 
         public Task ExecuteAsync(Action<SQLiteConnection> action, CancellationToken cancellationToken = default)
             => Actor.ExecuteAsync(c => RunObserved(c, action), cancellationToken);
+
+        public Task ExecuteTransactionFinishAsync(Action<SQLiteConnection> action)
+            => Actor.ExecuteAsync(c => RunWithoutAfterStatement(c, action));
+
+        private static void RunWithoutAfterStatement(SQLiteConnection connection, Action<SQLiteConnection> body)
+            => body(connection);
 
         /// <summary>观察者接缝的唯一实现：打开通知 → 执行体 → 语句后通知（5 个入口共用，禁逐入口复制）。</summary>
         internal void RunObserved(SQLiteConnection connection, Action<SQLiteConnection> body)
@@ -277,7 +286,9 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
             }
         }
 
-        public void MarkTxIdle()
+        public void MarkTxIdle() => MarkTxFinished(committed: false);
+
+        public void MarkTxFinished(bool committed)
         {
             bool notify;
             lock (Sync)
@@ -295,8 +306,9 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
             if (Observers.Count == 0 || _lastConnection is null) return;
             try
             {
-                // 提交行须在数据之后落账：经 actor 排队，保证与事务语句同序。
-                Actor.Execute(c => NotifyIdle(c));
+                // 提交/回滚后的账本收尾仍排在单写 actor 上；结果必须随通知传递，回滚不得补写提交事实。
+                var result = committed ? WriteTransactionResult.Committed : WriteTransactionResult.RolledBack;
+                Actor.Execute(c => NotifyCompleted(c, result));
             }
             catch (Exception)
             {
@@ -324,9 +336,9 @@ public sealed class ThreadingSqliteWriteHost : ISqliteWriteHost, IDisposable
             NotifyAll(observer => observer.AfterStatement(SourceKey, connection));
         }
 
-        private void NotifyIdle(SQLiteConnection connection)
+        private void NotifyCompleted(SQLiteConnection connection, WriteTransactionResult result)
         {
-            NotifyAll(observer => observer.OnTransactionIdle(SourceKey, connection));
+            NotifyAll(observer => observer.OnTransactionCompleted(SourceKey, connection, result));
         }
 
         /// <summary>观察者扇出的唯一实现（生命周期 3 点共用；新增观察者接口只改这一处）。</summary>

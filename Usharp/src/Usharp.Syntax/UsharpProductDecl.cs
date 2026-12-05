@@ -26,6 +26,15 @@ public sealed record UsharpProductDecl(
     int LineNumber)
 
 {
+    /// <summary>version= 在场状态与原文；非正整数为 Invalid，<see cref="Version"/> 保留缺省 1 兼容旧读取。</summary>
+    public UsharpFieldParseResult<int> VersionField { get; init; }
+
+    /// <summary>头部重复字段（first-winner 不变，仅诊断）。</summary>
+    public IReadOnlyList<UsharpFieldIssue> FieldIssues { get; init; } = Array.Empty<UsharpFieldIssue>();
+
+    /// <summary>无法解析续行的原始行号（与 <see cref="UnparsedLines"/> 同序）。</summary>
+    public IReadOnlyList<int> UnparsedLineNumbers { get; init; } = Array.Empty<int>();
+
     /// <summary>投影单条 <c>[Product]</c>（无名 ⇒ null）。</summary>
     public static UsharpProductDecl? From(DslDeclaration d)
     {
@@ -38,9 +47,13 @@ public sealed record UsharpProductDecl(
             if (line.Length > 0) unparsed.Add(line);
         }
 
-        var version = 1;
-        if (int.TryParse(d.Field(UsharpLanguage.ProductFieldVersion), out var parsed) && parsed > 0)
-            version = parsed;
+        var rawVersion = d.HasField(UsharpLanguage.ProductFieldVersion)
+            ? d.Field(UsharpLanguage.ProductFieldVersion)
+            : null;
+        var versionField = UsharpLineReader.ParseIntField(rawVersion);
+        if (versionField is { State: UsharpFieldState.Valid, Value: <= 0 })
+            versionField = versionField with { State = UsharpFieldState.Invalid, Value = null };
+        var version = versionField.IsValid ? versionField.Value ?? 1 : 1;
 
         return new UsharpProductDecl(
             d.Name.Trim(),
@@ -57,7 +70,12 @@ public sealed record UsharpProductDecl(
             UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.ProductFieldDerives)),
             unparsed,
             d.SourceFile,
-            d.LineNumber);
+            d.LineNumber)
+        {
+            VersionField = versionField,
+            FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
+            UnparsedLineNumbers = UsharpLineReader.MapUnparsedLineNumbers(d, unparsed),
+        };
     }
 }
 
@@ -77,6 +95,12 @@ public sealed record UsharpFaceDecl(
     string SourceFile,
     int LineNumber)
 {
+    /// <summary>头部重复字段（first-winner 不变，仅诊断）。</summary>
+    public IReadOnlyList<UsharpFieldIssue> FieldIssues { get; init; } = Array.Empty<UsharpFieldIssue>();
+
+    /// <summary>无法解析续行的原始行号（与 <see cref="UnparsedLines"/> 同序）。</summary>
+    public IReadOnlyList<int> UnparsedLineNumbers { get; init; } = Array.Empty<int>();
+
     /// <summary>投影单条 <c>[Face]</c>（无名 ⇒ null）。</summary>
     public static UsharpFaceDecl? From(DslDeclaration d)
     {
@@ -100,6 +124,10 @@ public sealed record UsharpFaceDecl(
             rawFields is not null,
             unparsed,
             d.SourceFile,
-            d.LineNumber);
+            d.LineNumber)
+        {
+            FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
+            UnparsedLineNumbers = UsharpLineReader.MapUnparsedLineNumbers(d, unparsed),
+        };
     }
 }

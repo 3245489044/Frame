@@ -28,12 +28,24 @@ public sealed class AgentToolPack : UsharpDomainPackSpec
     /// <summary>面→源 边类型。</summary>
     public const string EdgeFeeds = "feeds";
 
+    private readonly string _cacheKey;
+
     public AgentToolPack(IReadOnlyCollection<string>? knownTracks = null)
-        : base("agent.tool",
-            new IUsharpFacetProvider[] { new ToolFaceFacetProvider() },
-            new IGateRule<UsharpGateModel>[] { new ToolFaceTrackGateRule(knownTracks ?? Array.Empty<string>()) })
+        : this(AgentPackCacheKey.Normalize(knownTracks))
     {
     }
+
+    private AgentToolPack(string[] knownTracks)
+        : base("agent.tool",
+            new IUsharpFacetProvider[] { new ToolFaceFacetProvider() },
+            new IGateRule<UsharpGateModel>[] { new ToolFaceTrackGateRule(knownTracks) })
+    {
+        // 闸规则会把 '-' 规范化为 '_'；缓存身份必须使用同一规范化，避免等价配置产生无意义 miss。
+        _cacheKey = AgentPackCacheKey.Build(
+            GetType(), knownTracks.Select(static t => t.Replace('-', '_')));
+    }
+
+    public override string CacheKey => _cacheKey;
 }
 
 /// <summary>工具面边 facet（<c>IReadOnlyList&lt;AgentToolFaceEdge&gt;</c>）。</summary>

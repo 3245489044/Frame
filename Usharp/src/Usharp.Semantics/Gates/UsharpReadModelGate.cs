@@ -26,10 +26,15 @@ internal sealed class ReadModelGateRule : IGateRule<UsharpGateModel>
 
         foreach (var readModel in model.ReadModels)
         {
-            foreach (var line in readModel.UnparsedLines)
+            for (var i = 0; i < readModel.UnparsedLines.Count; i++)
+            {
+                var lineNumber = i < readModel.UnparsedLineNumbers.Count
+                    ? readModel.UnparsedLineNumbers[i]
+                    : readModel.LineNumber;
                 sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ReadModelLineUnparsed,
-                    $"[ReadModel] {readModel.ModelId}: 无法解析的续行 '{line}'",
-                    readModel.SourceFile, readModel.LineNumber));
+                    $"[ReadModel] {readModel.ModelId}: 无法解析的续行 '{readModel.UnparsedLines[i]}'",
+                    readModel.SourceFile, lineNumber > 0 ? lineNumber : readModel.LineNumber));
+            }
 
             if (!declared.Add(readModel.ModelId))
                 sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ReadModelDuplicate,
@@ -46,7 +51,15 @@ internal sealed class ReadModelGateRule : IGateRule<UsharpGateModel>
                     $"[ReadModel] {readModel.ModelId}: version='{readModel.Version}' 不在词表（None|Ttl|Event|GraphMembership|Declared）",
                     readModel.SourceFile, readModel.LineNumber));
 
-            if (string.Equals(readModel.Version, "Ttl", StringComparison.Ordinal) && readModel.TtlMs is null)
+            UsharpGateDiagnostics.ReportFieldIssues(sink, UsharpCodes.ReadModelLineUnparsed,
+                $"[ReadModel] {readModel.ModelId}", readModel.SourceFile, readModel.LineNumber,
+                readModel.FieldIssues);
+
+            if (readModel.Ttl.IsInvalid)
+                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ReadModelTtlInvalid,
+                    $"[ReadModel] {readModel.ModelId}: ttl='{readModel.Ttl.Raw}' 非法（须为正整数；任何 version 下显式非法均报错）",
+                    readModel.SourceFile, readModel.LineNumber));
+            else if (string.Equals(readModel.Version, "Ttl", StringComparison.Ordinal) && readModel.TtlMs is null)
                 sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ReadModelTtlInvalid,
                     $"[ReadModel] {readModel.ModelId}: version=Ttl 但 ttl= 缺失或非正",
                     readModel.SourceFile, readModel.LineNumber));
@@ -96,7 +109,7 @@ internal sealed class ReadModelGateRule : IGateRule<UsharpGateModel>
         if (!model.TryGetFacet<IReadOnlyList<UsharpSegmentDecl>>(out var segments)) return;
 
         var byKey = new Dictionary<string, UsharpSegmentDecl>(StringComparer.Ordinal);
-        foreach (var segment in segments) byKey[segment.Key] = segment;
+        foreach (var segment in segments) byKey.TryAdd(segment.Key, segment);
 
         foreach (var key in readModel.Fields)
         {

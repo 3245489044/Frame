@@ -78,6 +78,9 @@ public sealed record UsharpSpaceDecl(
     /// </summary>
     public IReadOnlyList<string> UnparsedLines { get; init; } = Array.Empty<string>();
 
+    /// <summary>坏坐标行及原始行号（与 <see cref="UnparsedLines"/> 同序）。</summary>
+    public IReadOnlyList<UsharpLineIssue> UnparsedLineIssues { get; init; } = Array.Empty<UsharpLineIssue>();
+
     private static readonly Regex AxisRegex = new(
         $"^(?<name>{UsharpIdentifier.Pattern})\\s*(?::\\s*(?<kind>[A-Za-z]+))?\\s*(?:\\(\\s*(?<min>-?[\\d.]+)\\s*\\.\\.\\s*(?<max>-?[\\d.]+)\\s*\\))?$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -133,32 +136,40 @@ public sealed record UsharpSpaceDecl(
 
         // kind= 在场但非法：只留诊断通道（US0006），**不做坐标装配** —— 否则非法声明会被
         // 静默降级为值型空间并照常产出一批轴，形成「已报错却仍生效」的第二真源。
-        if (declared is not null && !UsharpLanguage.SpaceKinds.Contains(declared, StringComparer.OrdinalIgnoreCase))
-        {
-            return new UsharpSpaceDecl(d.Name, UsharpSpaceKind.Values, Array.Empty<UsharpAxis>(), d.SourceFile, d.LineNumber)
-            {
-                Contains = UsharpContainmentDecl.ParseList(d.Field(UsharpLanguage.FieldContains)),
-                KindRaw = declared,
-            };
-        }
-
+        // 但坏续行仍须收集（E32），不能因提前 return 而在语法层消失。
+        var kindInvalid = declared is not null
+            && !UsharpLanguage.SpaceKinds.Contains(declared, StringComparer.OrdinalIgnoreCase);
         var kind = string.Equals(kindRaw, UsharpLanguage.KindKeys, StringComparison.OrdinalIgnoreCase) ? UsharpSpaceKind.Keys
             : string.Equals(kindRaw, UsharpLanguage.KindTerms, StringComparison.OrdinalIgnoreCase) ? UsharpSpaceKind.Terms
             : UsharpSpaceKind.Values;
 
         var axes = new List<UsharpAxis>();
         var unparsed = new List<string>();
-        foreach (var raw in d.Continuation)
+        var unparsedIssues = new List<UsharpLineIssue>();
+        for (var lineIndex = 0; lineIndex < d.Continuation.Count; lineIndex++)
         {
-            var line = raw.Trim();
-            if (line.Length == 0) continue;
+            var line = d.Continuation[lineIndex].Trim();
+            if (line.Length == 0 || line[0] == '#') continue;
+            var lineNumber = d.ContinuationLineAt(lineIndex);
+            void BadLine()
+            {
+                unparsed.Add(line);
+                unparsedIssues.Add(new UsharpLineIssue(line, lineNumber));
+            }
+
+            if (kindInvalid)
+            {
+                // 非法 kind 不装配任何轴；所有非空续行都作为该声明体的不可解析事实保留。
+                BadLine();
+                continue;
+            }
 
             if (kind == UsharpSpaceKind.Terms)
             {
                 // 词元行（独立文法，不并入 keys/values 的 AxisRegex ⇒ 既有两读法零回归）。
                 if (!TryParseTermAxis(line, out var termAxis))
                 {
-                    unparsed.Add(line);
+                    BadLine();
                     continue;
                 }
                 axes.Add(termAxis);
@@ -168,7 +179,7 @@ public sealed record UsharpSpaceDecl(
             var m = AxisRegex.Match(line);
             if (!m.Success)
             {
-                unparsed.Add(line);
+                BadLine();
                 continue;
             }
             var valueKind = kind == UsharpSpaceKind.Keys ? null
@@ -177,14 +188,14 @@ public sealed record UsharpSpaceDecl(
             if (m.Groups["min"].Success)
             {
                 if (double.TryParse(m.Groups["min"].Value, out var mn)) min = mn;
-                else unparsed.Add(line);   // 值域解析失败不得静默变「无界」（E-7）
+                else BadLine();   // 值域解析失败不得静默变「无界」（E-7）
             }
 
             double? max = null;
             if (m.Groups["max"].Success)
             {
                 if (double.TryParse(m.Groups["max"].Value, out var mx)) max = mx;
-                else unparsed.Add(line);
+                else BadLine();
             }
             axes.Add(new UsharpAxis(m.Groups["name"].Value, valueKind, min, max));
         }
@@ -193,8 +204,9 @@ public sealed record UsharpSpaceDecl(
         return new UsharpSpaceDecl(d.Name, kind, axes, d.SourceFile, d.LineNumber)
         {
             Contains = contains,
-            KindRaw = string.IsNullOrWhiteSpace(kindRaw) ? null : kindRaw,
+            KindRaw = declared,
             UnparsedLines = unparsed,
+            UnparsedLineIssues = unparsedIssues,
         };
     }
 }

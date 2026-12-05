@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Plate.DslMethod.Model;
 
 namespace Usharp.Compute;
@@ -36,10 +37,11 @@ internal sealed class ComputeLowering
 
     private sealed class Emitter
     {
-        private static readonly HashSet<string> EffectBuiltins = new(StringComparer.Ordinal)
+        private static readonly HashSet<string> StatementBuiltins = new(StringComparer.Ordinal)
         {
+            // 保留既有效果语句面；用户单元则只允许 proc / returns=unit。
             "emit", "clock_now", "rand_int", "rand_dec", "rand_bool", "rand_pick", "rand_normal",
-            "key_read", "key_write", "read_key"
+            "key_read", "key_write", "read_key", "write_key"
         };
 
         private readonly ComputeUnit _unit;
@@ -54,7 +56,6 @@ internal sealed class ComputeLowering
         private readonly List<ComputeSourceMapEntry> _sourceMap = new();
         private readonly List<ComputeLoopMeta> _loops = new();
         private readonly List<ComputeDiagnostic> _diagnostics = new();
-        private readonly List<ComputeInstruction> _instructions = new();
         private int _nextSlot;
         private bool _failed;
 
@@ -344,14 +345,25 @@ internal sealed class ComputeLowering
             long? iterations = null;
             if (fromLiteral.HasValue && toLiteral.HasValue)
             {
-                try
+                // 运行时循环条件是 i < to，每轮 i += step。用 BigInteger 计算数学次数，
+                // 避免 long 差值或 span+step-1 在 unchecked 下回绕出虚假的 0。
+                var span = (BigInteger)toLiteral.Value - fromLiteral.Value;
+                if (span <= 0)
                 {
-                    var span = toLiteral.Value - fromLiteral.Value;
-                    iterations = span <= 0 ? 0 : (span + statement.Step - 1) / statement.Step;
+                    iterations = 0;
                 }
-                catch (OverflowException)
+                else
                 {
-                    iterations = null;
+                    var count = (span + statement.Step - 1) / statement.Step;
+                    if (count <= long.MaxValue)
+                    {
+                        iterations = (long)count;
+                    }
+                    else
+                    {
+                        Error(ComputeCodes.LoopInvalid,
+                            "loop 的静态迭代次数超过 long 可表示范围，iterations 元数据记为未知", statement.Line);
+                    }
                 }
             }
 
@@ -391,8 +403,26 @@ internal sealed class ComputeLowering
 
                     Emit(ComputeInstruction.ReturnUnit(), statement.Line);
                     return;
-                case ComputeUnitKind.Fn when _header.ReturnType.Kind == ComputeTypeKind.Unit
-                                              && statement.Value is null:
+                case ComputeUnitKind.Expr or ComputeUnitKind.Fn
+                    when _header.ReturnType.Kind == ComputeTypeKind.Unit:
+                    if (statement.Value is null)
+                    {
+                        Emit(ComputeInstruction.ReturnUnit(), statement.Line);
+                        return;
+                    }
+
+                    var unitValue = EmitExpression(statement.Value, out var pushesUnit);
+                    if (unitValue is null) return;
+                    if (unitValue.Kind != ComputeTypeKind.Unit)
+                    {
+                        Error(ComputeCodes.TypeMismatch,
+                            $"return 类型不匹配：声明 {_header.ReturnType.Display}，实际 {unitValue.Display}",
+                            statement.Line);
+                        return;
+                    }
+
+                    // Unit 值没有可观察内容；统一使用 ret_unit，保证所有返回路径都不向调用方压栈。
+                    if (pushesUnit) Emit(ComputeInstruction.Pop(), statement.Line);
                     Emit(ComputeInstruction.ReturnUnit(), statement.Line);
                     return;
             }
@@ -418,21 +448,32 @@ internal sealed class ComputeLowering
 
         private void EmitCallStatement(ComputeCallStatement statement)
         {
-            if (!EffectBuiltins.Contains(statement.Call.Name))
+            var name = statement.Call.Name;
+            var isUserUnitCall = _headers.TryGetValue(name, out var callee)
+                                 && (callee.Kind == ComputeUnitKind.Proc
+                                     || callee.ReturnType.Kind == ComputeTypeKind.Unit);
+            if (!StatementBuiltins.Contains(name) && !isUserUnitCall)
             {
                 Error(ComputeCodes.BoundaryViolation,
-                    $"语句位置只允许效果调用（{string.Join('/', EffectBuiltins)}），'{statement.Call.Name}' 不可作为语句",
-                    statement.Line);
+                    $"语句位置只允许效果调用或返回 unit 的用户过程（{string.Join('/', StatementBuiltins)}），"
+                    + $"'{name}' 不可作为语句", statement.Line);
                 return;
             }
 
-            var type = EmitExpression(statement.Call);
+            var type = EmitCall(statement.Call, out var pushesResult);
             if (type is null) return;
-            Emit(ComputeInstruction.Pop(), statement.Line);
+
+            // 用户 proc / returns=unit 的 fn 由 ret_unit 返回，调用指令不压栈；
+            // emit、key_write 等内建即使返回 unit 也会压入 UnitValue，必须 pop。
+            if (pushesResult) Emit(ComputeInstruction.Pop(), statement.Line);
         }
 
         private ComputeType? EmitExpression(ComputeExpression expression)
+            => EmitExpression(expression, out _);
+
+        private ComputeType? EmitExpression(ComputeExpression expression, out bool pushesResult)
         {
+            pushesResult = true;
             switch (expression)
             {
                 case ComputeLiteralExpression literal:
@@ -442,7 +483,7 @@ internal sealed class ComputeLowering
                 case ComputeKeyReferenceExpression key:
                     return EmitKeyReference(key);
                 case ComputeCallExpression call:
-                    return EmitCall(call);
+                    return EmitCall(call, out pushesResult);
                 case ComputeUnaryExpression unary:
                     return EmitUnary(unary);
                 case ComputeBinaryExpression binary:
@@ -537,6 +578,15 @@ internal sealed class ComputeLowering
 
         private ComputeType? EmitUnary(ComputeUnaryExpression unary)
         {
+            // 词法把负号与数字分开；单独允许 -long.MinValue 的幅度 9223372036854775808，
+            // 避免它先作为正 int 字面量被拒绝。其它表达式仍走普通一元运算。
+            if (unary.Operator == "-" && TryNegativeIntLiteral(unary.Operand, out var negative)
+                && negative == long.MinValue)
+            {
+                Emit(ComputeInstruction.PushInt(negative), unary.Line);
+                return ComputeType.Int;
+            }
+
             var operand = EmitExpression(unary.Operand);
             if (operand is null) return null;
             if (unary.Operator == "-")
@@ -738,8 +788,9 @@ internal sealed class ComputeLowering
             return ComputeType.MapOf(valueType);
         }
 
-        private ComputeType? EmitCall(ComputeCallExpression call)
+        private ComputeType? EmitCall(ComputeCallExpression call, out bool pushesResult)
         {
+            pushesResult = true;
             switch (call.Name)
             {
                 case "len":
@@ -778,9 +829,10 @@ internal sealed class ComputeLowering
                 case "key_read":
                     return Error(ComputeCodes.BoundaryViolation,
                         "key_read 是内部指令；请直接使用 $Space.coord 或 read_key($Space.coord)", call.Line);
+                case "write_key":
                 case "key_write":
-                    return Error(ComputeCodes.BoundaryViolation,
-                        "key_write 是内部指令；请使用 write_key($Space.coord, 值)", call.Line);
+                    // key_write 保留为既有内部别名；两者都降级到同一个真实运行端口。
+                    return EmitWriteKey(call);
                 case "emit":
                     return EmitEmit(call);
                 case "clock_now":
@@ -805,11 +857,13 @@ internal sealed class ComputeLowering
                 args.Add(type);
             }
 
-            return EmitUnitCall(call, args);
+            return EmitUnitCall(call, args, out pushesResult);
         }
 
-        private ComputeType? EmitUnitCall(ComputeCallExpression call, IReadOnlyList<ComputeType> argTypes)
+        private ComputeType? EmitUnitCall(ComputeCallExpression call, IReadOnlyList<ComputeType> argTypes,
+            out bool pushesValue)
         {
+            pushesValue = true;
             var callee = _headers.GetValueOrDefault(call.Name);
             if (callee is null)
                 return Error(ComputeCodes.CalleeInvalid,
@@ -844,6 +898,8 @@ internal sealed class ComputeLowering
 
             _callees.Add(call.Name);
             Emit(ComputeInstruction.Call(call.Name, argTypes.Count), call.Line);
+            pushesValue = callee.Kind != ComputeUnitKind.Proc
+                          && callee.ReturnType.Kind != ComputeTypeKind.Unit;
             return callee.Kind == ComputeUnitKind.Proc ? ComputeType.Unit : callee.ReturnType;
         }
 
@@ -1086,6 +1142,28 @@ internal sealed class ComputeLowering
             return ComputeType.Host;
         }
 
+        private ComputeType? EmitWriteKey(ComputeCallExpression call)
+        {
+            if (!CheckArity(call, 2)) return null;
+            if (call.Arguments[0] is not ComputeKeyReferenceExpression key)
+                return Error(ComputeCodes.TypeMismatch,
+                    "write_key 的第一个参数必须是 $Space.coord", call.Line);
+            if (!CheckCoordinate(key.SpaceId, key.Coordinate, call.Line)) return null;
+
+            // 与参数从左到右的栈约定一致：space、coordinate、value。
+            Emit(ComputeInstruction.PushString(key.SpaceId), call.Line);
+            Emit(ComputeInstruction.PushString(key.Coordinate), call.Line);
+            var value = EmitExpression(call.Arguments[1]);
+            if (value is null) return null;
+            if (value.Kind != ComputeTypeKind.Host)
+                return Error(ComputeCodes.TypeMismatch,
+                    "write_key 的写入值必须是显式 host 值（用 to_host），实际 " + value.Display, call.Line);
+
+            RequireEffect(ComputeEffect.KeyWrite, "write_key", call.Line);
+            Emit(ComputeInstruction.Builtin("key_write", 3), call.Line);
+            return ComputeType.Unit;
+        }
+
         private ComputeType? EmitEmit(ComputeCallExpression call)
         {
             if (!CheckArity(call, 2)) return null;
@@ -1253,10 +1331,39 @@ internal sealed class ComputeLowering
         }
 
         private static long? LiteralInt(ComputeExpression expression)
-            => expression is ComputeLiteralExpression { Kind: ComputeLiteralKind.Int } literal
-               && long.TryParse(literal.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
-                ? value
-                : null;
+        {
+            if (expression is ComputeLiteralExpression { Kind: ComputeLiteralKind.Int } literal
+                && long.TryParse(literal.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+                return value;
+
+            // 一元负号在语法树中是独立节点；静态元数据需还原其字面值。
+            if (expression is ComputeUnaryExpression { Operator: "-" } unary
+                && TryNegativeIntLiteral(unary.Operand, out var negative))
+                return negative;
+
+            return null;
+        }
+
+        private static bool TryNegativeIntLiteral(ComputeExpression operand, out long value)
+        {
+            value = 0;
+            if (operand is not ComputeLiteralExpression { Kind: ComputeLiteralKind.Int } literal)
+                return false;
+
+            if (long.TryParse(literal.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var positive))
+            {
+                value = -positive;
+                return true;
+            }
+
+            if (string.Equals(literal.Text, "9223372036854775808", StringComparison.Ordinal))
+            {
+                value = long.MinValue;
+                return true;
+            }
+
+            return false;
+        }
 
         private static bool AllPathsReturn(IReadOnlyList<ComputeStatement> statements)
         {

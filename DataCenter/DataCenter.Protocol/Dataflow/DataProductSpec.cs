@@ -63,7 +63,7 @@ public static class ProductStages
 /// <param name="Version">产品版本（单调不减）。</param>
 /// <param name="Compatibility">兼容性声明（C15 取值域见 <see cref="ProductCompatibility"/>）。</param>
 /// <param name="Stage">产品阶段（见 <see cref="ProductStages"/>；null = 未声明）。</param>
-/// <param name="DependsOn">上游产品引用（声明面血缘；可为空）。</param>
+/// <param name="DependsOn">规范上游引用（合成图由显式 data.* 边派生；直接构造快照时作为产品形状比较）。</param>
 /// <param name="Migration">迁移声明（<see cref="ProductCompatibility.Breaking"/> 时必填）。</param>
 public sealed record DataProductSpec(
     string ProductId,

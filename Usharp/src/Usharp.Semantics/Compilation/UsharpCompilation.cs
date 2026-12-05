@@ -118,7 +118,8 @@ public sealed class UsharpCompilation : UsharpFacetViewSet
     /// <para><paramref name="packs"/> 为 null/空 ⇒ 默认 <c>new[] { UsharpDomainPack.Instance }</c>（单包零回归）。</para>
     /// </summary>
     internal static UsharpCompilation CompileSourcesRaw(
-        IReadOnlyList<UsharpSourceFile> sources, IReadOnlyList<IUsharpDomainPack>? packs)
+        IReadOnlyList<UsharpSourceFile> sources, IReadOnlyList<IUsharpDomainPack>? packs,
+        IReadOnlyList<UsharpDiagnostic>? loadDiagnostics = null)
     {
         ArgumentNullException.ThrowIfNull(sources);
         System.Threading.Interlocked.Increment(ref _compileCount);
@@ -135,7 +136,9 @@ public sealed class UsharpCompilation : UsharpFacetViewSet
         var index = new DslIndex();
         foreach (var source in sources)
         {
-            var doc = UsharpParser.Parse(source.Text ?? "", source.Path ?? "(memory)", source.Lib ?? UsharpParser.DefaultLib, scope);
+            var sourceText = source.Text ?? string.Empty;
+            var doc = UsharpParser.Parse(sourceText, source.Path ?? "(memory)", source.Lib ?? UsharpParser.DefaultLib, scope);
+            UsharpLineReader.BindContinuationLineNumbers(doc, sourceText);
             documents.Add(doc);
             index.AddDocument(doc);
         }
@@ -164,6 +167,7 @@ public sealed class UsharpCompilation : UsharpFacetViewSet
 
         // ⑥ 闸A + ⑦ 诊断投影
         var diagnostics = new List<UsharpDiagnostic>();
+        if (loadDiagnostics is { Count: > 0 }) diagnostics.AddRange(loadDiagnostics);
         diagnostics.AddRange(facets.Diagnostics);
         diagnostics.AddRange(UsharpValidator.Validate(documents, declarations, index, facets, effectivePacks, sources, scope));
 

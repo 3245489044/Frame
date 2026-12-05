@@ -36,12 +36,16 @@ internal sealed class ProductGateRule : IGateRule<UsharpGateModel>
         var declared = new Dictionary<string, UsharpProductDecl>(StringComparer.Ordinal);
         var deriveIds = new HashSet<string>(StringComparer.Ordinal);
 
+        var derivationIds = new HashSet<string>(
+            model.Derivations.Select(d => d.DeriveId), StringComparer.Ordinal);
+
         foreach (var product in model.Products)
         {
-            foreach (var line in product.UnparsedLines)
-                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ProductLineUnparsed,
-                    $"[Product] {product.ProductId}: 无法解析的续行 '{line}'",
-                    product.SourceFile, product.LineNumber));
+            ReportUnparsed(product.UnparsedLines, product.UnparsedLineNumbers,
+                $"[Product] {product.ProductId}", product.SourceFile, product.LineNumber, sink);
+
+            UsharpGateDiagnostics.ReportFieldIssues(sink, UsharpCodes.ProductLineUnparsed,
+                $"[Product] {product.ProductId}", product.SourceFile, product.LineNumber, product.FieldIssues);
 
             if (!declared.TryAdd(product.ProductId, product))
             {
@@ -50,16 +54,17 @@ internal sealed class ProductGateRule : IGateRule<UsharpGateModel>
                     product.SourceFile, product.LineNumber));
             }
 
-            CheckProductShape(product, model, deriveIds, sink);
+            CheckProductShape(product, model, deriveIds, derivationIds, sink);
         }
 
         var faces = new HashSet<string>(StringComparer.Ordinal);
         foreach (var face in model.Faces)
         {
-            foreach (var line in face.UnparsedLines)
-                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ProductLineUnparsed,
-                    $"[Face] {face.FaceId}: 无法解析的续行 '{line}'",
-                    face.SourceFile, face.LineNumber));
+            ReportUnparsed(face.UnparsedLines, face.UnparsedLineNumbers,
+                $"[Face] {face.FaceId}", face.SourceFile, face.LineNumber, sink);
+
+            UsharpGateDiagnostics.ReportFieldIssues(sink, UsharpCodes.ProductLineUnparsed,
+                $"[Face] {face.FaceId}", face.SourceFile, face.LineNumber, face.FieldIssues);
 
             if (!faces.Add(face.FaceId))
             {
@@ -72,9 +77,21 @@ internal sealed class ProductGateRule : IGateRule<UsharpGateModel>
         }
     }
 
+    private static void ReportUnparsed(
+        IReadOnlyList<string> lines, IReadOnlyList<int> lineNumbers, string label,
+        string file, int headerLine, IConversionDiagnosticSink sink)
+    {
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = i < lineNumbers.Count ? lineNumbers[i] : headerLine;
+            sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ProductLineUnparsed,
+                $"{label}: 无法解析的续行 '{lines[i]}'", file, line > 0 ? line : headerLine));
+        }
+    }
+
     private static void CheckProductShape(
         UsharpProductDecl product, UsharpGateModel model, HashSet<string> deriveIds,
-        IConversionDiagnosticSink sink)
+        IReadOnlySet<string> derivationIds, IConversionDiagnosticSink sink)
     {
         if (string.IsNullOrWhiteSpace(product.LevelId))
         {
@@ -103,21 +120,27 @@ internal sealed class ProductGateRule : IGateRule<UsharpGateModel>
                 product.SourceFile, product.LineNumber));
         }
 
+        if (product.VersionField.IsInvalid || product.Version < 1)
+            sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ProductFieldInvalid,
+                $"[Product] {product.ProductId}: version='{product.VersionField.Raw ?? product.Version.ToString()}' 非法（须为正整数；非法值不再静默回退为 1）",
+                product.SourceFile, product.LineNumber));
+
         if (string.IsNullOrWhiteSpace(product.IdempotencyKey))
         {
             sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ProductFieldInvalid,
                 $"[Product] {product.ProductId}: 缺 idempotency=（幂等键为结构事实）",
                 product.SourceFile, product.LineNumber));
-            return;
         }
-
-        var key = product.IdempotencyKey;
-        var volatileHit = VolatileTokens.FirstOrDefault(t => key.Contains(t, StringComparison.OrdinalIgnoreCase));
-        if (volatileHit is not null)
+        else
         {
-            sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ProductFieldInvalid,
-                $"[Product] {product.ProductId}: idempotency='{key}' 含易变分量 '{volatileHit}'（禁时间/序号/随机）",
-                product.SourceFile, product.LineNumber));
+            var key = product.IdempotencyKey;
+            var volatileHit = FindVolatileToken(key);
+            if (volatileHit is not null)
+            {
+                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ProductFieldInvalid,
+                    $"[Product] {product.ProductId}: idempotency='{key}' 含完整易变词元 '{volatileHit}'（禁时间/序号/随机）",
+                    product.SourceFile, product.LineNumber));
+            }
         }
 
         foreach (var accept in product.Accepts)
@@ -146,6 +169,11 @@ internal sealed class ProductGateRule : IGateRule<UsharpGateModel>
             return;
         }
 
+        if (!derivationIds.Contains(derive))
+            sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ProductFieldInvalid,
+                $"[Product] {product.ProductId}: derive='{derive}' 未在 model.Derivations 中声明（禁止悬空派生绑定）",
+                product.SourceFile, product.LineNumber));
+
         if (!deriveIds.Add(derive))
         {
             sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ProductFieldInvalid,
@@ -153,6 +181,36 @@ internal sealed class ProductGateRule : IGateRule<UsharpGateModel>
                 product.SourceFile, product.LineNumber));
         }
     }
+
+    /// <summary>
+    /// 完整词元匹配：分隔符 <c>.</c>/<c>_</c>/<c>-</c>/<c>:</c> 与 camelCase 边界。
+    /// <c>known</c> 不含独立 <c>now</c>，而 <c>createdAt</c> 可识别出 <c>At</c> 之外的时间词需另行显式列出；
+    /// 这里至少保证 <c>now</c> 不再因裸子串误伤普通单词。
+    /// </summary>
+    private static string? FindVolatileToken(string key)
+    {
+        foreach (var token in VolatileTokens)
+        {
+            for (var start = 0; start < key.Length; start++)
+            {
+                if (start > 0 && !IsTokenSeparator(key[start - 1]) && !IsCamelBoundary(key, start)) continue;
+                if (start + token.Length > key.Length
+                    || !string.Equals(key.Substring(start, token.Length), token, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var end = start + token.Length;
+                if (end < key.Length && !IsTokenSeparator(key[end]) && !char.IsUpper(key[end])) continue;
+                return token;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsTokenSeparator(char c) => c is '.' or '_' or '-' or ':';
+
+    private static bool IsCamelBoundary(string text, int index)
+        => index > 0 && char.IsUpper(text[index]) && !char.IsUpper(text[index - 1]);
 
     /// <summary>字段级血缘（<c>derives=</c>）：端点上唯一（<c>depends_on</c> 恰 1 项）+ 字段对形态合法。</summary>
     private static void CheckProductDerives(UsharpProductDecl product, IConversionDiagnosticSink sink)

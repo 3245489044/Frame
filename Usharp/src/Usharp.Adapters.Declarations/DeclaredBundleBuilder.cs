@@ -161,9 +161,103 @@ public static class DeclaredBundleBuilder
         IReadOnlyList<(string Path, string Text)> documents, IReadOnlyList<IUsharpDomainPack>? packs = null)
         => BuildCore(DeclarationClosures.FromDocuments(documents), null, packs, null);
 
-    /// <summary>计算层包集（与默认包组合；只在闭包含 <c>[Compute]</c> 时使用，纯声明闭包仍走默认包路径）。</summary>
+    /// <summary>独立计算清单编译使用的包集（始终含计算语法；与主构建的按需补包分开）。</summary>
     private static readonly IReadOnlyList<IUsharpDomainPack> ComputePacks =
         new IUsharpDomainPack[] { UsharpDomainPack.Instance, UsharpComputePack.Instance };
+
+    private const string CorePackId = "usharp";
+    private const string ComputePackId = "usharp.compute";
+
+    /// <summary>
+    /// 包按 Id 去重，用户包保持原序并优先；计算闭包只补缺失的核心包/计算包。
+    /// 同一 Id 的用户定制核心包不会被框架默认实例追加到后面（避免规则、前缀重复执行）。
+    /// </summary>
+    private static IReadOnlyList<IUsharpDomainPack>? ResolvePacks(
+        IReadOnlyList<IUsharpDomainPack>? packs, bool hasCompute)
+    {
+        if (packs is null && !hasCompute) return null;
+
+        var resolved = new List<IUsharpDomainPack>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        if (packs is not null)
+        {
+            foreach (var pack in ExpandPacks(packs))
+            {
+                if (pack is null || string.IsNullOrWhiteSpace(pack.Id) || !ids.Add(pack.Id)) continue;
+                resolved.Add(pack);
+            }
+        }
+
+        if (hasCompute)
+        {
+            if (ids.Add(CorePackId)) resolved.Add(UsharpDomainPack.Instance);
+            if (ids.Add(ComputePackId)) resolved.Add(UsharpComputePack.Instance);
+        }
+
+        return resolved;
+    }
+
+    /// <summary>与 <see cref="UsharpPrefixScope"/> 相同的深度优先展开序；去重只移除同 Id 的重复实例。</summary>
+    private static IEnumerable<IUsharpDomainPack> ExpandPacks(IEnumerable<IUsharpDomainPack> packs)
+    {
+        foreach (var pack in packs)
+        {
+            if (pack is CompositeDomainPack composite)
+            {
+                foreach (var inner in ExpandPacks(composite.Packs)) yield return inner;
+                continue;
+            }
+
+            yield return pack;
+        }
+    }
+
+    private static readonly DslPrefixSet ComputeDetectionScope = UsharpPrefixScope.Resolve(
+        new IUsharpDomainPack[] { UsharpComputePack.Instance });
+
+    /// <summary>
+    /// 预编译分类：只识别行首真实 Compute 声明；缩进的 Compute 续行也视为需要计算包，
+    /// 以便正式编译产生既有 US8002，而不是退回 US0013。解析失败时保留原文保守探测。
+    /// </summary>
+    private static bool DetectCompute(string? text, string path)
+    {
+        text ??= string.Empty;
+        try
+        {
+            var document = UsharpParser.Parse(
+                text, path, UsharpParser.DefaultLib, ComputeDetectionScope);
+            if (UsharpComputeClassifier.HasComputation(document)) return true;
+        }
+        catch
+        {
+            return text.Contains(UsharpComputeClassifier.ComputePrefix, StringComparison.Ordinal);
+        }
+
+        // 与 ComputeBoundaryScanner 相同的 fence 口径：只探测缩进标记，避免 fenced 示例误开计算包。
+        var fence = false;
+        using var reader = new StringReader(text);
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0) continue;
+            if (trimmed.StartsWith("```", StringComparison.Ordinal))
+            {
+                fence = !fence;
+                continue;
+            }
+
+            if (!fence
+                && line.Length != line.TrimStart().Length
+                && trimmed.StartsWith(UsharpComputeClassifier.ComputePrefix, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static UsharpDiagnostic ToUsharpDiagnostic(ComputeDiagnostic diagnostic)
+        => UsharpDiagnostic.Error(diagnostic.Code, diagnostic.Message, diagnostic.File, diagnostic.Line);
 
     private static DeclaredBundleArtifacts BuildCore(
         DeclarationClosure closure, string? configRoot, IReadOnlyList<IUsharpDomainPack>? packs,
@@ -171,32 +265,47 @@ public static class DeclaredBundleBuilder
     {
         ArgumentNullException.ThrowIfNull(closure);
 
-        var hasCompute = closure.Sources.Any(s =>
-            s.Text.Contains(UsharpComputeClassifier.ComputePrefix, StringComparison.Ordinal));
-        var effectivePacks = hasCompute
-            ? (packs ?? Array.Empty<IUsharpDomainPack>()).Concat(ComputePacks).ToArray()
-            : packs;
+        var hasCompute = closure.Sources.Any(s => DetectCompute(s.Text, s.Path));
+        var effectivePacks = ResolvePacks(packs, hasCompute);
         var compilation = effectivePacks is { Count: > 0 }
             ? UsharpCompilationHost.Shared.Resolve(closure, effectivePacks)
             : UsharpCompilationHost.Shared.Resolve(closure);
         var fingerprint = closure.Fingerprint;
         var nodes = UsharpNodePortReader.Read(compilation.Declarations);
         var manifest = BuildManifest(compilation, nodes, fingerprint, closure, promptSectionFactory);
-        var roundSpec = BuildRoundSpec(compilation);
+        var roundSpecDiagnostics = new List<UsharpDiagnostic>();
+        var roundSpec = BuildRoundSpec(compilation, roundSpecDiagnostics);
         var referenceSchema = SerializeReferenceSchema(UsharpReferenceSchemaEmitter.Emit(compilation));
+        var keyspaceRoleDirectories = closure.Spec.Scopes?
+            .Where(s => string.Equals(s.Role, "keyspaces", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(s => s.Directories)
+            .ToArray();
         var keySpace = UsharpKeySpaceEmitter.Emit(
-            compilation, DeclarationArtifactFingerprint.OfKeyspaces(closure.Sources), GeneratorVersion);
+            compilation,
+            DeclarationArtifactFingerprint.OfKeyspaces(closure.Sources, keyspaceRoleDirectories),
+            GeneratorVersion);
         var commandsJson = UsharpCommandEmitter.Emit(compilation);
 
-        var diagnostics = keySpace.Diagnostics.Count == 0
-            ? compilation.Diagnostics
-            : compilation.Diagnostics.Concat(keySpace.Diagnostics).ToList();
+        var diagnostics = compilation.Diagnostics
+            .Concat(keySpace.Diagnostics)
+            .Concat(roundSpecDiagnostics)
+            .ToList();
+        var errors = diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
 
         string? computeManifest = null;
         if (hasCompute)
         {
             var compute = UsharpComputeCompiler.Compile(compilation.Documents);
-            computeManifest = ComputeManifest.ToCanonicalJson(compilation.Documents, compute);
+            foreach (var diagnostic in compute.Diagnostics.Select(ToUsharpDiagnostic))
+            {
+                if (!diagnostics.Contains(diagnostic)) diagnostics.Add(diagnostic);
+            }
+
+            errors = diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
+            // 任一编译/计算错误都意味着清单不可信；宁可缺失，也不落半成品。
+            if (errors == 0
+                && ComputeManifest.TryToCanonicalJson(compilation.Documents, compute, out var json, out _))
+                computeManifest = json;
         }
 
         return new DeclaredBundleArtifacts(
@@ -206,7 +315,7 @@ public static class DeclaredBundleBuilder
             keySpace.Json ?? "null",
             commandsJson,
             fingerprint,
-            compilation.Errors.Count,
+            errors,
             closure.Sources.Select(s => s.Path).ToList(),
             diagnostics,
             computeManifest);
@@ -273,9 +382,11 @@ public static class DeclaredBundleBuilder
         File.WriteAllText(Path.Combine(outputDir, ReferenceSchemaFileName), artifacts.ReferenceSchemaJson, Encoding.UTF8);
         File.WriteAllText(Path.Combine(outputDir, KeySpaceFileName), artifacts.KeySpaceJson, Encoding.UTF8);
         File.WriteAllText(Path.Combine(outputDir, CommandsFileName), artifacts.CommandsJson, Encoding.UTF8);
+        var computePath = Path.Combine(outputDir, ComputeManifest.FileName);
         if (artifacts.ComputeManifestJson is not null)
-            File.WriteAllText(Path.Combine(outputDir, ComputeManifest.FileName),
-                artifacts.ComputeManifestJson, Encoding.UTF8);
+            File.WriteAllText(computePath, artifacts.ComputeManifestJson, Encoding.UTF8);
+        else if (File.Exists(computePath))
+            File.Delete(computePath); // 失败/无 Compute 的本轮不得遗留上一轮成功清单。
         WriteGzip(Path.Combine(outputDir, ManifestCompressedFileName), artifacts.ManifestJson);
     }
 
@@ -283,7 +394,7 @@ public static class DeclaredBundleBuilder
     /// 由配置根构建计算清单（<c>compute.manifest.json</c>）：编译闭包 + 计算分析，返回规范化 JSON 与诊断计数。
     /// <para>纯声明闭包也可调用（产出空 files 列表）；本方法不写盘，落盘由调用方决定（CLI/Bundle/生成器）。</para>
     /// </summary>
-    public static (string Json, int Units, int Errors, IReadOnlyList<ComputeDiagnostic> Diagnostics)
+    public static (string? Json, int Units, int Errors, IReadOnlyList<ComputeDiagnostic> Diagnostics)
         BuildComputeManifest(string configRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configRoot);
@@ -291,14 +402,22 @@ public static class DeclaredBundleBuilder
         return BuildComputeManifest(closure);
     }
 
-    private static (string Json, int Units, int Errors, IReadOnlyList<ComputeDiagnostic> Diagnostics)
+    private static (string? Json, int Units, int Errors, IReadOnlyList<ComputeDiagnostic> Diagnostics)
         BuildComputeManifest(DeclarationClosure closure)
     {
         ArgumentNullException.ThrowIfNull(closure);
         var compilation = UsharpCompilationHost.Shared.Resolve(closure, ComputePacks);
         var result = UsharpComputeCompiler.Compile(compilation.Documents);
-        var json = ComputeManifest.ToCanonicalJson(compilation.Documents, result);
-        return (json, result.Units.Count, result.Diagnostics.Count, result.Diagnostics);
+        var diagnostics = compilation.Errors
+            .Select(d => new ComputeDiagnostic(d.Code, d.Message, d.SourceFile, d.LineNumber))
+            .Concat(result.Diagnostics)
+            .GroupBy(d => (d.Code, d.Message, d.File, d.Line))
+            .Select(g => g.First())
+            .ToArray();
+        if (!ComputeManifest.TryToCanonicalJson(compilation.Documents, result, out var json, out _)
+            || compilation.HasErrors)
+            return (null, result.Units.Count, diagnostics.Length, diagnostics);
+        return (json, result.Units.Count, diagnostics.Length, diagnostics);
     }
 
     /// <summary>源指纹：委托 <see cref="DeclarationArtifactFingerprint"/>（唯一实现）。</summary>
@@ -339,7 +458,7 @@ public static class DeclaredBundleBuilder
         var compilation = UsharpCompilationHost.Shared.Resolve(closure);
         var emitted = Usharp.Emit.UsharpUiDeclarationEmitter.Emit(compilation);
         var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
-        return (emitted.Json, emitted.Fingerprint ?? string.Empty, errors, emitted.Diagnostics);
+        return (errors > 0 ? null : emitted.Json, emitted.Fingerprint ?? string.Empty, errors, emitted.Diagnostics);
     }
 
     /// <summary>
@@ -415,7 +534,7 @@ public static class DeclaredBundleBuilder
         var compilation = UsharpCompilationHost.Shared.Resolve(closure);
         var emitted = Usharp.Emit.UsharpUiProgramEmitter.Emit(compilation);
         var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
-        return (emitted.Json, emitted.Fingerprint ?? string.Empty, errors, emitted.Diagnostics);
+        return (errors > 0 ? null : emitted.Json, emitted.Fingerprint ?? string.Empty, errors, emitted.Diagnostics);
     }
 
     /// <summary>由 <c>Config\ui</c> 闭包构建表面程序（surface-v1：容器/映射/视图单一产物）。</summary>
@@ -441,7 +560,7 @@ public static class DeclaredBundleBuilder
         }
 
         var errors = compilation.Errors.Count + diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
-        return (emitted.Json, emitted.Fingerprint ?? string.Empty, errors, diagnostics);
+        return (errors > 0 ? null : emitted.Json, emitted.Fingerprint ?? string.Empty, errors, diagnostics);
     }
 
     /// <summary>
@@ -637,13 +756,14 @@ public static class DeclaredBundleBuilder
 
     /// <summary>round-spec 紧凑视图：flowId → 步骤表（键/执行体/入出端口/后继），不落 NodeConfig 样板。</summary>
     private static IReadOnlyDictionary<string, IReadOnlyList<ManifestRoundStep>> BuildRoundSpec(
-        UsharpCompilation compilation)
+        UsharpCompilation compilation, ICollection<UsharpDiagnostic> diagnostics)
     {
         var spec = new Dictionary<string, IReadOnlyList<ManifestRoundStep>>(StringComparer.Ordinal);
         foreach (var flow in compilation.Flows)
         {
             if (string.IsNullOrWhiteSpace(flow.FlowId)) continue;
             var emitted = UsharpRoundSpecEmitter.Emit(compilation, flow.FlowId);
+            foreach (var diagnostic in emitted.Diagnostics) diagnostics.Add(diagnostic);
             if (emitted.Spec is null || emitted.HasErrors || emitted.Spec.Steps.Count == 0) continue;
 
             var steps = new List<ManifestRoundStep>(emitted.Spec.Steps.Count);
@@ -672,7 +792,7 @@ public static class DeclaredBundleBuilder
         compilation.TryGetFacet<IReadOnlyList<UsharpSegmentDecl>>(out var segments);
         var byKey = new Dictionary<string, UsharpSegmentDecl>(StringComparer.Ordinal);
         if (segments is not null)
-            foreach (var segment in segments) byKey[segment.Key] = segment;
+            foreach (var segment in segments) byKey.TryAdd(segment.Key, segment);
 
         return compilation.ReadModels
             .Select(m => new ManifestReadModel(

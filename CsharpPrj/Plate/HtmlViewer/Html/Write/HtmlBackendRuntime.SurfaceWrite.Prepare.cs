@@ -9,7 +9,11 @@ public sealed partial class HtmlBackendRuntime
 {
     /// <summary>单节准入与载荷打包（去重经唯一账本 <see cref="WriteLedger"/>；Bulk 由阈值策略判定）。
     /// <paramref name="failed"/> 非空时，载荷自洽闸拒绝的节记入失败清单（可见化，不静默丢弃）。</summary>
-    private PendingSection? Prepare(SectionPlan s, List<string> unchanged, List<string>? failed = null)
+    private PendingSection? Prepare(
+        SectionPlan s,
+        List<string> unchanged,
+        List<string>? failed = null,
+        Dictionary<string, string>? reasons = null)
     {
         switch (s)
         {
@@ -18,7 +22,7 @@ public sealed partial class HtmlBackendRuntime
                 var json = JsonSerializer.Serialize(append, StreamJsonOptions);
                 var fp = _fingerprint("append|" + json);
                 var slot = StreamSlot(s.Name);
-                if (!Admit(slot, fp, s, unchanged, out var version)) return null;
+                if (!Admit(slot, fp, s, unchanged, reasons, out var version)) return null;
                 return new PendingSection(s, new { op = "append", name = s.Name, payload = (object)append }, slot, version, fp);
             }
 
@@ -27,7 +31,7 @@ public sealed partial class HtmlBackendRuntime
                 var json = JsonSerializer.Serialize(trim, StreamJsonOptions);
                 var fp = _fingerprint("trim|" + json);
                 var slot = StreamSlot(s.Name);
-                if (!Admit(slot, fp, s, unchanged, out var version)) return null;
+                if (!Admit(slot, fp, s, unchanged, reasons, out var version)) return null;
                 return new PendingSection(s, new { op = "trim", name = s.Name, payload = (object)trim }, slot, version, fp);
             }
 
@@ -47,6 +51,7 @@ public sealed partial class HtmlBackendRuntime
                     && SectionPlanAdapter.CountNodes(tree) > 1)
                 {
                     failed?.Add(s.Name);
+                    if (reasons is not null) reasons[s.Name] = "empty-payload";
                     _metrics.OnSection(mode, applied: false);
                     _sectionTelemetry.OnSection(new SectionOutcome(s.Id, mode, s.Nodes, s.Bytes, 0, "failed", "empty-payload"));
                     Report("EventBridge_writeback",
@@ -54,7 +59,7 @@ public sealed partial class HtmlBackendRuntime
                     return null;
                 }
 
-                if (!Admit(slot, fp, s, unchanged, out var version)) return null;
+                if (!Admit(slot, fp, s, unchanged, reasons, out var version)) return null;
 
                 object op = mode == SectionWriteMode.BulkReplace
                     ? new { op = "bulk", name = s.Name, html = bulkHtml }
@@ -70,7 +75,7 @@ public sealed partial class HtmlBackendRuntime
             {
                 var slot = RegionSlot(s.Name);
                 var fp = _fingerprint(html);
-                if (!Admit(slot, fp, s, unchanged, out var version)) return null;
+                if (!Admit(slot, fp, s, unchanged, reasons, out var version)) return null;
 
                 // HTML 节无旧键集合（解析成本 > 收益）⇒ 只按节点阈值判定 Bulk（比率判据对树节生效）。
                 var mode = BulkThresholdPolicy.Decide(
@@ -86,13 +91,20 @@ public sealed partial class HtmlBackendRuntime
         }
     }
 
-    private bool Admit(string slot, string fingerprint, SectionPlan s, List<string> unchanged, out long version)
+    private bool Admit(
+        string slot,
+        string fingerprint,
+        SectionPlan s,
+        List<string> unchanged,
+        Dictionary<string, string>? reasons,
+        out long version)
     {
         if (_ledger.TryAdmit(slot, fingerprint, out version)) return true;
         _metrics.OnCoalesced();
         _metrics.OnSection(s.Mode, applied: false);
         unchanged.Add(s.Name);
-        _sectionTelemetry.OnSection(new SectionOutcome(s.Id, s.Mode, s.Nodes, s.Bytes, 0, "skipped", "unchanged"));
+        if (reasons is not null) reasons[s.Name] = "fingerprint-unchanged";
+        _sectionTelemetry.OnSection(new SectionOutcome(s.Id, s.Mode, s.Nodes, s.Bytes, 0, "skipped", "fingerprint-unchanged"));
         return false;
     }
 }

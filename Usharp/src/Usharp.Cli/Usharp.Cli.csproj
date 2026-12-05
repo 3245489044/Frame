@@ -25,6 +25,8 @@
     <ProjectReference Include="..\Usharp.Matrix\Usharp.Matrix.csproj" />
     <!-- compute 子命令：计算清单/程序的唯一编译入口。 -->
     <ProjectReference Include="..\Usharp.Compute\Usharp.Compute.csproj" />
+    <!-- E56/R04：真实观测后端的登记冲突类型由适配层提供；Null/自定义后端仍只走 Semantics 端口。 -->
+    <ProjectReference Include="..\Usharp.Adapters.Observability\Usharp.Adapters.Observability.csproj" />
     <!-- 控制台命令宿主（子命令路由 / 用法 / 退出码 / 异常边界）唯一实现 -->
   </ItemGroup>
 

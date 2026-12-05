@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
-using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 
 namespace Usharp.Semantics;
@@ -10,18 +8,23 @@ namespace Usharp.Semantics;
 /// <summary>
 /// 编译宿主（**唯一编译入口**）：闭包 + 包集 → 不可变编译快照。
 /// <para>
-/// 缓存键 = 闭包指纹 ∧ 包集身份；同一进程内同闭包只编译一次（<see cref="CompileMisses"/>
-/// 即真实编译次数，取代被误读的 <c>UsharpCompilation.CompileCount</c> 作为门禁判据）。
+/// 缓存键 = 闭包指纹 ∧ 包集稳定身份；同一进程内同闭包、同包配置可复用编译结果。
+/// 未实现 <see cref="IUsharpPackCacheIdentity"/> 的包使用实例弱身份，绝不仅按类型/Id 共享。
+/// 缓存容量上限为 <see cref="Capacity"/>，按 FIFO 简单清理。
 /// </para>
-/// <para>线程安全：<see cref="ConcurrentDictionary{TKey,TValue}"/> + <see cref="Lazy{T}"/> 单次求值。</para>
+/// <para>线程安全：字典操作在锁内完成；Lazy 编译在锁外执行，保持单次求值且不阻塞其他键。</para>
 /// </summary>
 public sealed class UsharpCompilationHost
 {
     /// <summary>进程级默认宿主（组合根/声明消费方共用）。</summary>
     public static UsharpCompilationHost Shared { get; } = new();
 
-    private readonly ConcurrentDictionary<string, Lazy<UsharpCompilation>> _cache =
-        new(StringComparer.Ordinal);
+    /// <summary>编译快照缓存软/硬上限：超过后按加入顺序淘汰。</summary>
+    public const int Capacity = 256;
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Lazy<UsharpCompilation>> _cache = new(StringComparer.Ordinal);
+    private readonly Queue<string> _insertionOrder = new();
     private int _misses;
     private int _hits;
 
@@ -38,32 +41,93 @@ public sealed class UsharpCompilationHost
     {
         ArgumentNullException.ThrowIfNull(closure);
 
-        var key = closure.Fingerprint + "|" + PackKey(packs);
-        var lazy = _cache.GetOrAdd(key, _ =>
+        // Lazy 可能延迟到锁外/后续访问才执行；快照包序列，避免调用方复用并修改同一列表导致键与实际规则不一致。
+        var packSnapshot = packs is { Count: > 0 } ? packs.ToArray() : null;
+        var loadDiagnostics = closure.Spec.LoadDiagnostics ?? Array.Empty<UsharpDiagnostic>();
+        var key = closure.Fingerprint + "|root:" + (closure.Root ?? string.Empty)
+                  + "|layout:" + LayoutDiagnosticsKey(loadDiagnostics) + "|" + PackKey(packSnapshot);
+        Lazy<UsharpCompilation> lazy;
+        bool hit;
+        lock (_gate)
         {
-            Interlocked.Increment(ref _misses);
-            return new Lazy<UsharpCompilation>(
-                () => UsharpCompilation.CompileSourcesRaw(closure.Sources, packs),
-                LazyThreadSafetyMode.ExecutionAndPublication);
-        });
+            hit = _cache.TryGetValue(key, out var existing);
+            if (hit && existing is not null)
+            {
+                lazy = existing;
+            }
+            else
+            {
+                Interlocked.Increment(ref _misses);
+                lazy = new Lazy<UsharpCompilation>(
+                    () => UsharpCompilation.CompileSourcesRaw(closure.Sources, packSnapshot, loadDiagnostics),
+                    LazyThreadSafetyMode.ExecutionAndPublication);
+                _cache[key] = lazy;
+                _insertionOrder.Enqueue(key);
 
-        if (lazy.IsValueCreated) Interlocked.Increment(ref _hits);
+                while (_cache.Count > Capacity && _insertionOrder.Count > 0)
+                {
+                    var expired = _insertionOrder.Dequeue();
+                    _cache.Remove(expired);
+                }
+            }
+        }
+
+        if (hit && lazy.IsValueCreated) Interlocked.Increment(ref _hits);
         return lazy.Value;
     }
 
     /// <summary>清空缓存（测试 / 长驻进程显式失效）。</summary>
     public void Clear()
     {
-        _cache.Clear();
+        lock (_gate)
+        {
+            _cache.Clear();
+            _insertionOrder.Clear();
+        }
+
         Volatile.Write(ref _misses, 0);
         Volatile.Write(ref _hits, 0);
     }
 
+    private static string LayoutDiagnosticsKey(IReadOnlyList<UsharpDiagnostic> diagnostics)
+    {
+        if (diagnostics.Count == 0) return "ok";
+        var builder = new StringBuilder();
+        foreach (var diagnostic in diagnostics)
+        {
+            AppendKeyPart(builder, diagnostic.Code);
+            AppendKeyPart(builder, diagnostic.Message);
+            AppendKeyPart(builder, diagnostic.SourceFile);
+            builder.Append(diagnostic.LineNumber).Append(';');
+        }
+        return builder.ToString();
+    }
+
     private static string PackKey(IReadOnlyList<IUsharpDomainPack>? packs)
-        => packs is not { Count: > 0 }
-            ? "default"
-            // 包实例身份参与缓存键：同类型不同配置（如 knownTracks）不得共用编译快照。
-            : string.Join(",", packs.Select(p => p is null
-                ? "?"
-                : $"{p.GetType().FullName}#{RuntimeHelpers.GetHashCode(p)}"));
+    {
+        if (packs is not { Count: > 0 }) return "default";
+
+        var builder = new StringBuilder();
+        foreach (var pack in packs)
+        {
+            if (pack is null)
+            {
+                builder.Append("null|");
+                continue;
+            }
+
+            // 类型 + 长度前缀避免配置字符串中的分隔符造成键歧义。
+            builder.Append(pack.GetType().FullName).Append(':');
+            AppendKeyPart(builder, PackIdentity.ForCache(pack));
+            builder.Append(';');
+        }
+        return builder.ToString();
+    }
+
+    private static void AppendKeyPart(StringBuilder builder, string? key)
+    {
+        var value = key ?? string.Empty;
+        builder.Append(value.Length).Append(':').Append(value);
+    }
+
 }

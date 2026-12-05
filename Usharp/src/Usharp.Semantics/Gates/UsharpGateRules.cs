@@ -19,6 +19,24 @@ internal static class UsharpGateDiagnostics
     // Warn/Info 已删除：严重度唯一来源 = 码表（E-9）。调用点表达「希望是什么级别」无效，
     // 需要降级/升级时改 UsharpDiagnosticCatalog，而不是换 helper（禁死抽象）。
 
+    /// <summary>字段袋坏段/重复键统一报法（调用方选择各声明已登记的行错误码）。</summary>
+    public static void ReportFieldIssues(
+        IConversionDiagnosticSink sink, string code, string declarationLabel,
+        string file, int headerLine, IEnumerable<UsharpFieldIssue> issues)
+    {
+        foreach (var issue in issues)
+        {
+            var detail = issue.Kind switch
+            {
+                UsharpFieldIssueKind.DuplicateKey => $"字段 '{issue.Field}' 重复声明（first-winner 保持不变）",
+                UsharpFieldIssueKind.InvalidValue => $"字段 '{issue.Field}' 的值 '{issue.Raw}' 非法",
+                _ => $"无法解析的字段段 '{issue.Field}'（须形如 key=value，空键/无 '=' 不得静默丢弃）",
+            };
+            Report(sink, code, $"{declarationLabel}: {detail}", file,
+                issue.LineNumber > 0 ? issue.LineNumber : headerLine);
+        }
+    }
+
     /// <summary>严重度唯一来源 = 码表（E-9）；未登记码按 Error 兜底并在 verify 审计中暴露。</summary>
     private static ConversionDiagnostic Conversion(string code, string message, string file, int line)
         => UsharpDiagnosticFactory.Conversion(code, message, file, line);
@@ -68,6 +86,11 @@ internal sealed class MatrixGateRule : IGateRule<UsharpGateModel>
     {
         foreach (var m in model.Matrices)
         {
+            foreach (var issue in m.UnparsedLineIssues)
+                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.MatrixRowInvalid,
+                    $"[Matrix] {m.MatrixId}: 无法解析的矩阵行 '{issue.Text}'（须形如 <输出坐标> = <表达式>）",
+                    m.SourceFile, issue.LineNumber));
+
             if (string.IsNullOrWhiteSpace(m.OverSpaceId) || !model.Spaces.TryGet(m.OverSpaceId, out var overSpace))
             {
                 sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.SpaceUnknown,
@@ -146,6 +169,11 @@ internal sealed class FlowGateRule : IGateRule<UsharpGateModel>
     {
         foreach (var f in model.Flows)
         {
+            foreach (var issue in f.UnparsedLineIssues)
+                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.FlowStepUndeclared,
+                    $"[Flow] {f.FlowId}: 无法解析的步骤行 '{issue.Text}'（步骤键为空，或 emit= 剥离后无键）",
+                    f.SourceFile, issue.LineNumber));
+
             if (string.IsNullOrWhiteSpace(f.OverSpaceId) || !model.Spaces.TryGet(f.OverSpaceId, out _))
             {
                 sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.SpaceUnknown,
@@ -162,7 +190,7 @@ internal sealed class FlowGateRule : IGateRule<UsharpGateModel>
                 if (!model.Spaces.HasCoordinate(f.OverSpaceId, step.Key, out _))
                     sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.FlowStepUndeclared,
                         $"[Flow] {f.FlowId}: 步骤键 '{step.Key}' 未在空间 '{f.OverSpaceId}' 声明（闸A；现状等价缺陷=声明被静默丢弃）",
-                        f.SourceFile, f.LineNumber));
+                        f.SourceFile, step.LineNumber > 0 ? step.LineNumber : f.LineNumber));
                 else if (!model.NodeNames.Contains(step.Key))
                     UsharpGateDiagnostics.Report(sink, UsharpCodes.EdgePeerUnknown,
                         $"[Flow] {f.FlowId}: 步骤键 '{step.Key}' 尚无对应 [Node] 声明（可执行体未登记）——与发射层 US5002 同条件",

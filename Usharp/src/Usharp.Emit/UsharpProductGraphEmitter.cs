@@ -33,6 +33,14 @@ public static class UsharpProductGraphEmitter
             return new UsharpProductGraphResult(null, diagnostics);
         }
 
+        // 编译已有 error 时不向公共调用方输出残缺产品图。原始编译错误并入结果，
+        // 使 HasErrors/Report 与 null Json 一致；已有发射诊断（含 warning）也不丢失。
+        if (compilation.HasErrors)
+        {
+            diagnostics.AddRange(compilation.Errors);
+            return new UsharpProductGraphResult(null, diagnostics);
+        }
+
         return new UsharpProductGraphResult(Serialize(compilation), diagnostics);
     }
 

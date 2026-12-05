@@ -2,7 +2,6 @@ namespace DataCenter.Standards;
 
 using System.Text.Json;
 using DataCenter.Protocol.Standards;
-using static Plate.JsonMethod.Utilities.JsonTolerantReader;
 
 /// <summary>
 /// 脚本族 <c>impl</c> 读取（<c>bind / script / project / deliver / scopes / scenarios</c>；B3 自内核
@@ -733,16 +732,19 @@ public static partial class StandardJson
         // （内层对象即行集 / 词元集来源；见规范 §4.3/§4.4）。
         // list / map 同口径：`{ "list": { "items": [ … ] } }` / `{ "map": { "pairs": [ … ] } }`。
         var owner = element;
+        var nestedSource = false;
         if (from is null && element.TryGetProperty("table", out var table) && table.ValueKind == JsonValueKind.Object)
         {
             from = "table";
             owner = table;
+            nestedSource = true;
         }
         else if (from is null && element.TryGetProperty("presence", out var presence)
                  && presence.ValueKind == JsonValueKind.Object)
         {
             from = "presence";
             owner = presence;
+            nestedSource = true;
         }
         else if (from is null && element.TryGetProperty("list", out var listBody)
                  && listBody.ValueKind == JsonValueKind.Object)
@@ -757,8 +759,8 @@ public static partial class StandardJson
             owner = mapBody;
         }
 
-        var rows = from == "table" ? RowSource(portKey, owner, context) : null;
-        var items = from == "presence" ? TokenSource(portKey, owner, context) : null;
+        var rows = from == "table" ? RowSource(portKey, owner, nestedSource, context) : null;
+        var items = from == "presence" ? TokenSource(portKey, owner, nestedSource, context) : null;
         var listItems = from == "list" ? ListItemSources(portKey, owner, context) : null;
         var pairs = from == "map" ? PairSources(portKey, owner, context) : null;
 
@@ -894,30 +896,52 @@ public static partial class StandardJson
             : null;
     }
 
-    /// <summary>行表行集来源（<c>rows</c> 子对象优先；嵌套 <c>table</c> 简写下内层对象即行集来源）。</summary>
-    /// <remarks>
-    /// 迁移保真注记（R2-2）：原实现为 <c>ReferenceEquals(owner, element) ? throw : …</c>，而
-    /// <see cref="JsonElement"/> 是值类型 —— 装箱比较恒为 false，故「缺行集来源」分支**从未可达**。
-    /// 本处按**既有行为**（永不触发该断言）等价改写以消除 CA2013，并把该历史口径缺陷登记待裁决（见 R2 落地记录）；
-    /// 原 `element` 形参只服务于那条恒不可达的分支，随等价改写一并去除。
-    /// </remarks>
-    private static ValueSourceStandard RowSource(string portKey, JsonElement owner, string context)
+    /// <summary>行表行集来源：显式 <c>rows</c> 或 <c>{ table: { …行源… } }</c> 内层来源，二者皆缺即抛。</summary>
+    private static ValueSourceStandard RowSource(
+        string portKey, JsonElement owner, bool nestedSource, string context)
     {
         if (owner.TryGetProperty("rows", out var declared))
+        {
+            if (declared.ValueKind != JsonValueKind.Object)
+                throw MissingRows(portKey, context, "rows 须为取值来源对象");
             return ReadArg(portKey, declared, $"{context} 的行集");
+        }
 
-        return ReadArg(portKey, owner, $"{context} 的行集");
+        if (nestedSource)
+        {
+            // { table: { rows: <来源> } }：上面已返回；其余内层来源（from/with/literal/…）直接读取一次。
+            if (HasSource(owner) && !owner.TryGetProperty("rows", out _))
+                return ReadArg(portKey, owner, $"{context} 的行集");
+        }
+
+        throw MissingRows(portKey, context, "缺 rows 取值来源（不得把 table 自身递归当作行集）");
     }
 
-    /// <summary>判定表词元集来源（<c>items</c> 子对象优先；嵌套简写下内层对象即词元集来源）。</summary>
-    /// <remarks>迁移保真注记同 <see cref="RowSource"/>（原「缺词元集来源」分支对值类型恒不可达）。</remarks>
-    private static ValueSourceStandard TokenSource(string portKey, JsonElement owner, string context)
+    /// <summary>判定表词元集来源：显式 <c>items</c> 或 <c>{ presence: { …词元源… } }</c> 内层来源，二者皆缺即抛。</summary>
+    private static ValueSourceStandard TokenSource(
+        string portKey, JsonElement owner, bool nestedSource, string context)
     {
         if (owner.TryGetProperty("items", out var declared))
+        {
+            if (declared.ValueKind != JsonValueKind.Object)
+                throw MissingItems(portKey, context, "items 须为取值来源对象");
             return ReadArg(portKey, declared, $"{context} 的词元集");
+        }
 
-        return ReadArg(portKey, owner, $"{context} 的词元集");
+        if (nestedSource)
+        {
+            if (HasSource(owner) && !owner.TryGetProperty("items", out _))
+                return ReadArg(portKey, owner, $"{context} 的词元集");
+        }
+
+        throw MissingItems(portKey, context, "缺 items 取值来源（不得把 presence 自身递归当作词元集）");
     }
+
+    private static StandardViolationException MissingRows(string portKey, string context, string detail)
+        => new($"[port:standard] 端口 '{portKey}' 的 {context} 的 table 来源{detail}");
+
+    private static StandardViolationException MissingItems(string portKey, string context, string detail)
+        => new($"[port:standard] 端口 '{portKey}' 的 {context} 的 presence 来源{detail}");
 
     /// <summary>列表字面量元素（<c>from:list</c> 的 <c>items</c>：值源数组；缺 / 非数组即抛）。</summary>
     private static IReadOnlyList<ValueSourceStandard> ListItemSources(string portKey, JsonElement owner, string context)
@@ -962,6 +986,7 @@ public static partial class StandardJson
            || element.TryGetProperty("var", out _) || element.TryGetProperty("item", out _)
            || element.TryGetProperty("dep", out _) || element.TryGetProperty("literal", out _)
            || element.TryGetProperty("table", out _) || element.TryGetProperty("presence", out _)
+           || element.TryGetProperty("list", out _) || element.TryGetProperty("map", out _)
            || element.TryGetProperty("construct", out _) || element.TryGetProperty("new", out _);
 
     /// <summary>
@@ -976,9 +1001,25 @@ public static partial class StandardJson
 
         var collect = Str(element, "collect");
 
-        // all / any 双形态：数组 = 逻辑合取 / 析取（P1 谓词）；对象 = 量词（C5 既有语义）。
-        var allIsList = element.TryGetProperty("all", out var allBody) && allBody.ValueKind == JsonValueKind.Array;
-        var anyIsList = element.TryGetProperty("any", out var anyBody) && anyBody.ValueKind == JsonValueKind.Array;
+        // all / any 双形态：数组 = AllOf / AnyOf；对象 = All / Any 量词。无论形态如何，同层两个键都只能出现一个，
+        // 否则求值器按优先级静默忽略另一支（DC-E26）。
+        var hasAll = element.TryGetProperty("all", out var allBody);
+        var hasAny = element.TryGetProperty("any", out var anyBody);
+        if (hasAll && hasAny)
+            throw new StandardViolationException(
+                $"[port:standard] 端口 '{portKey}' 的 {context} 同时声明 all/allOf 与 any/anyOf（布尔算子组须恰一）");
+
+        if (hasAll && allBody.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
+            throw new StandardViolationException(
+                $"[port:standard] 端口 '{portKey}' 的 {context}.all 须为表达式数组或量词对象");
+        if (hasAny && anyBody.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
+            throw new StandardViolationException(
+                $"[port:standard] 端口 '{portKey}' 的 {context}.any 须为表达式数组或量词对象");
+
+        var allIsList = hasAll && allBody.ValueKind == JsonValueKind.Array;
+        var anyIsList = hasAny && anyBody.ValueKind == JsonValueKind.Array;
+        var allOf = allIsList ? ExprList(portKey, element, "all", context) : null;
+        var anyOf = anyIsList ? ExprList(portKey, element, "any", context) : null;
 
         string? allCall = null;
         string? allTarget = null;
@@ -1000,16 +1041,7 @@ public static partial class StandardJson
         var select = Select(portKey, element, context);
         var dict = Dict(portKey, element, context);
 
-        if (all is not null && any is not null)
-            throw new StandardViolationException(
-                $"[port:standard] 端口 '{portKey}' 的 {context} 不能同时声明 all 与 any（量词形态互斥）");
-
-        if (allIsList && anyIsList)
-            throw new StandardViolationException(
-                $"[port:standard] 端口 '{portKey}' 的 {context} 不能同时声明 all 与 any（合取 / 析取互斥）");
-
-        var concat = ExprList(portKey, element, "concat", context);
-        var parts = ReadConcatParts(portKey, element, context);
+        var concat = ReadConcat(portKey, element, context, out var parts);
         var foldOver = Fold(portKey, element, context, out var foldAs, out var foldInit, out var foldStep);
 
         return new ExprStandard(
@@ -1038,8 +1070,8 @@ public static partial class StandardJson
             Ge: Pair(portKey, element, "ge", context),
             Lt: Pair(portKey, element, "lt", context),
             Le: Pair(portKey, element, "le", context),
-            AllOf: ExprList(portKey, element, "all", context),
-            AnyOf: ExprList(portKey, element, "any", context),
+            AllOf: allOf,
+            AnyOf: anyOf,
             Invoke: element.TryGetProperty("invoke", out var call) && call.ValueKind == JsonValueKind.Object
                 ? ReadInvoke(portKey, call)
                 : null,
@@ -1120,13 +1152,17 @@ public static partial class StandardJson
     /// 拼接段读取（W19 文本模板）：<c>concat</c> 项为表达式对象时 = 无条件段；为 <c>{ expr, when }</c> 对象时 =
     /// 条件段（<c>when</c> 求值为假即省略该段）。无 <c>concat</c> / 全为普通表达式项 → null（走既有 <c>concat</c> 口径）。
     /// </summary>
-    private static IReadOnlyList<ConcatPartStandard>? ReadConcatParts(
-        string portKey, JsonElement element, string context)
+    private static IReadOnlyList<ExprStandard>? ReadConcat(
+        string portKey, JsonElement element, string context, out IReadOnlyList<ConcatPartStandard>? parts)
     {
-        if (!element.TryGetProperty("concat", out var declared) || declared.ValueKind != JsonValueKind.Array)
-            return null;
+        parts = null;
+        if (!element.TryGetProperty("concat", out var declared)) return null;
+        if (declared.ValueKind != JsonValueKind.Array)
+            throw new StandardViolationException(
+                $"[port:standard] 端口 '{portKey}' 的 {context}.concat 须为表达式数组");
 
-        var parts = new List<ConcatPartStandard>();
+        var expressions = new List<ExprStandard>(declared.GetArrayLength());
+        var parsedParts = new List<ConcatPartStandard>(declared.GetArrayLength());
         var conditional = false;
 
         foreach (var item in declared.EnumerateArray())
@@ -1134,18 +1170,28 @@ public static partial class StandardJson
             if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("expr", out var body))
             {
                 conditional = true;
-                parts.Add(new ConcatPartStandard(
-                    ReadExpr(portKey, body, $"{context}.concat.expr"),
+                var gated = ReadExpr(portKey, body, $"{context}.concat.expr");
+                expressions.Add(gated);
+                parsedParts.Add(new ConcatPartStandard(
+                    gated,
                     item.TryGetProperty("when", out var gate)
                         ? ReadExpr(portKey, gate, $"{context}.concat.when")
                         : null));
                 continue;
             }
 
-            parts.Add(new ConcatPartStandard(ReadExpr(portKey, item, $"{context}.concat")));
+            var expression = ReadExpr(portKey, item, $"{context}.concat");
+            expressions.Add(expression);
+            parsedParts.Add(new ConcatPartStandard(expression));
         }
 
-        return conditional ? parts : null;
+        if (conditional)
+        {
+            parts = parsedParts;
+            return null;
+        }
+
+        return expressions;
     }
 
     /// <summary>

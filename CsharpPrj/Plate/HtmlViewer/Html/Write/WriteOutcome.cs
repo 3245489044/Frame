@@ -49,23 +49,39 @@ public static class TargetOutcomeAlgebra
         IReadOnlyList<string> unchanged,
         IReadOnlyList<string> failed,
         IReadOnlyList<string>? anomalies = null)
+        => Classify(applied, unchanged, failed, anomalies, null);
+
+    /// <summary>带目标原因的分类重载；总体终态与原四参入口一致。</summary>
+    public static IReadOnlyList<TargetOutcome> Classify(
+        IReadOnlyList<string> applied,
+        IReadOnlyList<string> unchanged,
+        IReadOnlyList<string> failed,
+        IReadOnlyList<string>? anomalies,
+        IReadOnlyDictionary<string, string>? reasons)
     {
         var index = new Dictionary<string, int>(StringComparer.Ordinal);
         var outcomes = new List<TargetOutcome>(applied.Count + unchanged.Count + failed.Count);
 
         foreach (var name in applied) Add(name, TargetOutcomeKind.Committed, null);
-        foreach (var name in unchanged) Add(name, TargetOutcomeKind.Skipped, "unchanged");
-        foreach (var name in failed) Add(name, TargetOutcomeKind.Failed, "write-failed");
+        foreach (var name in unchanged)
+            Add(name, TargetOutcomeKind.Skipped, ReasonOr(name, "unchanged"));
+        foreach (var name in failed)
+            Add(name, TargetOutcomeKind.Failed, ReasonOr(name, "write-failed"));
         if (anomalies is not null)
         {
             foreach (var name in anomalies)
             {
                 if (index.ContainsKey(name)) continue;
-                Add(name, TargetOutcomeKind.Superseded, "alignment-anomaly");
+                Add(name, TargetOutcomeKind.Superseded, ReasonOr(name, "alignment-anomaly"));
             }
         }
 
         return outcomes;
+
+        string ReasonOr(string name, string fallback)
+            => reasons is not null && reasons.TryGetValue(name, out var reason) && !string.IsNullOrWhiteSpace(reason)
+                ? reason
+                : fallback;
 
         void Add(string? name, TargetOutcomeKind kind, string? code)
         {
@@ -124,9 +140,12 @@ public readonly record struct WriteOutcome(
     IReadOnlyList<string> Failed,
     IReadOnlyList<string>? Anomalies)
 {
+    /// <summary>可选的目标级原因；不参与总体 Kind 判定。</summary>
+    public IReadOnlyDictionary<string, string>? Reasons { get; init; }
+
     /// <summary>每目标唯一终态（F6；同拍同目标终态不唯一 ⇒ Failed/conflicting-outcome）。</summary>
     public IReadOnlyList<TargetOutcome> TargetOutcomes
-        => TargetOutcomeAlgebra.Classify(Applied, Unchanged, Failed, Anomalies);
+        => TargetOutcomeAlgebra.Classify(Applied, Unchanged, Failed, Anomalies, Reasons);
 
     /// <summary>唯一裁决点：由每目标终态反推结果种类（不另写计数判据，禁第二套聚合）。</summary>
     public static WriteOutcome Classify(
@@ -134,10 +153,20 @@ public readonly record struct WriteOutcome(
         IReadOnlyList<string> unchanged,
         IReadOnlyList<string> failed,
         IReadOnlyList<string>? anomalies = null)
+        => Classify(applied, unchanged, failed, anomalies, null);
+
+    /// <summary>带目标原因的裁决重载；总体状态仍只由 applied/unchanged/failed/anomalies 决定。</summary>
+    public static WriteOutcome Classify(
+        IReadOnlyList<string> applied,
+        IReadOnlyList<string> unchanged,
+        IReadOnlyList<string> failed,
+        IReadOnlyList<string>? anomalies,
+        IReadOnlyDictionary<string, string>? reasons)
     {
-        var outcomes = TargetOutcomeAlgebra.Classify(applied, unchanged, failed, anomalies);
+        var outcomes = TargetOutcomeAlgebra.Classify(applied, unchanged, failed, anomalies, reasons);
         return new WriteOutcome(
-            TargetOutcomeAlgebra.KindOf(outcomes), applied, unchanged, failed, anomalies);
+            TargetOutcomeAlgebra.KindOf(outcomes), applied, unchanged, failed, anomalies)
+        { Reasons = reasons };
     }
 
     /// <summary>映射为对外状态（Skipped = 未触 DOM；FailedTargets 另见 <see cref="ToResult"/>）。</summary>
@@ -158,6 +187,7 @@ public readonly record struct WriteOutcome(
         notWritten.AddRange(Failed);
         return new UiWriteResult(
             Status, Applied, notWritten, TraceId: traceId, Anomalies: Anomalies,
-            UnchangedTargets: Unchanged, FailedTargets: Failed);
+            UnchangedTargets: Unchanged, FailedTargets: Failed)
+        { TargetReasons = Reasons };
     }
 }

@@ -498,18 +498,6 @@ public static class CssSurfaceProjector
             shadows.Add($"{inset} {SurfaceColor.ToCssHexCompact(innerLight.Argb)}");
         }
 
-        // 光斑半径乘子 = 材质声明 radius（与 GDI+ PaintSpotHighlight 的 clamp(radius, 0.25, 1.2) 同一来源）。
-        var spotRadiusFactor = 0.55f;
-        foreach (var layerSpec in parsed.Specs)
-        {
-            if (layerSpec.Kind == LayerPrimitive.Specular
-                && string.Equals(layerSpec.Mode, "spot", StringComparison.Ordinal))
-            {
-                spotRadiusFactor = SurfaceLayerMath.SpotRadiusFactor(layerSpec.Radius);
-                break;
-            }
-        }
-
         foreach (var sheen in spec.Sheens)
         {
             if (string.Equals(sheen.Mode, "spectral", StringComparison.Ordinal))
@@ -537,7 +525,7 @@ public static class CssSurfaceProjector
                 {
                     // 半径 = 光斑半径 × 材质 radius 乘子（与 GDI+ PaintSpotHighlight 同一乘子）；
                     // 色标走到 100% ⇒ 视觉半径不再被旧的 70% 缩成 1.27×。
-                    declarations.Add(Pair("--sl-spot-r", CssValue.Px(lit.SpotRadiusDips * spotRadiusFactor)));
+                    declarations.Add(Pair("--sl-spot-r", CssValue.Px(lit.SpotRadiusDips * sheen.RadiusFactor)));
                     // 峰值颜色 = 材质声明色 + **两载体同一峰值公式**（不再用 --sl-tint 的 220/255 且忽略 strength/Shade）。
                     // 注意：峰值（亮度）同源；颜色仍有一档差异 —— GDI+ 的 PaintSpotHighlight 会再叠 LitColor
                     // 的 15% 光照 tint，CSS 侧只叠 alpha、不混 tint。这是**已知不对称**，别当成同色。
@@ -568,7 +556,7 @@ public static class CssSurfaceProjector
                     if (pointerPeak > 0)
                     {
                         declarations.Add(Pair("--sl-pointer-r",
-                            CssValue.Px(pointerRadius * spotRadiusFactor)));
+                            CssValue.Px(pointerRadius * sheen.RadiusFactor)));
                         var pointerColor = LightColor(sheen.Argb, pointerLight);
                         declarations.Add(Pair("--sl-pointer-color",
                             SurfaceColor.ToCssHexCompact((pointerPeak << 24) | (pointerColor & 0x00FFFFFF))));

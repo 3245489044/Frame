@@ -206,7 +206,7 @@ public static class StandardDescriptors
             new("Type", "type", MemberKind.Scalar, Required: true),
             new("Key", "key", MemberKind.Scalar, Required: true),
             new("GenericArgs", "genericArgs", MemberKind.Scalar),
-            new("Set", "set", MemberKind.Opaque, ChildLayer: "valueSource"),
+            new("Set", "set", MemberKind.Child, ChildLayer: "valueSource"),
             new("Restore", "restore", MemberKind.Scalar),
         ]);
 
@@ -361,6 +361,10 @@ public static class StandardDescriptors
             new("Named", "named", MemberKind.Scalar),
             new("Delegate", "delegate", MemberKind.Child, ChildLayer: "delegate"),
             new("Json", "json", MemberKind.Scalar),
+            // json 对象形 { text, options } 的内层来源：无平铺键，禁止进入 valueSource 白名单；
+            // 但必须是 Child，统一节点遍历才能深入其中的 dep/scope/type。
+            new("JsonText", null, MemberKind.Child, ChildLayer: "valueSource"),
+            new("JsonOptions", null, MemberKind.Child, ChildLayer: "valueSource"),
             new("Content", "content", MemberKind.Scalar),
         ],
         Ordered: false,

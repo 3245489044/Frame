@@ -88,27 +88,30 @@ public static class SurfaceHostCompositor
         public int Argb { get; }
     }
 
+    /// <summary>一次底色采样的颜色与来源，供同次属性合成和 revision 摘要复用。</summary>
+    internal readonly record struct BehindSample(int Argb, SurfaceBehindSource Source);
+
     /// <summary>
     /// 属性通道的唯一基色来源：本窗合成图局部均值 → 背板内容层 → 声明页场 → 父链不透明底。
     /// <para>顺序不可交换：合成图已含页场与下层卡面；背板只含内容层；页场是低频背景；页底色是最后的确定性下界。</para>
     /// </summary>
     /// <param name="control">目标控件。</param>
-    private static (int Argb, SurfaceBehindSource Source) BehindOf(Control control)
+    private static BehindSample BehindOf(Control control)
     {
         // 先取目标**下方真实像素**（合成图 + 父级 + 下层控件）；这是属性面唯一能表达「背后是什么」的基色。
         // 采样不可用才退回既有均值/父链不透明底（显式失败出口，不伪造）。
         if (WinFormsSurfaceBackdropSampler.TryAverage(control, out var sampled, out _))
         {
-            return (sampled, SurfaceBehindSource.Composite);
+            return new BehindSample(sampled, SurfaceBehindSource.Composite);
         }
 
         if (SurfacePresentHost.TrySampleComposite(control, out var local))
         {
-            return (local, SurfaceBehindSource.Composite);
+            return new BehindSample(local, SurfaceBehindSource.Composite);
         }
 
         // L1 磨砂采样已删除：属性面基色只允许来自本帧合成图或父链不透明底。
-        return (OpaqueBehind(control), SurfaceBehindSource.Opaque);
+        return new BehindSample(OpaqueBehind(control), SurfaceBehindSource.Opaque);
     }
 
     /// <summary>材质 → 不透明合成面（无 fill/gradient ⇒ false）。</summary>
@@ -142,7 +145,7 @@ public static class SurfaceHostCompositor
         // 预合成回退（控件不能承载透明背景时）：基色取「控件背后的真实像素」（合成图/父链），再由材质 fill 叠色。
         var behind = BehindOf(control);
         var argb = SurfaceColorComposition.Over((int)selected, behind.Argb);
-        face = new SurfaceSolidFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control))
+        face = new SurfaceSolidFace(argb, material.MaterialId, material.FallbackStep, RevisionOf(control, behind))
         {
             Source = behind.Source,
         };
@@ -181,23 +184,26 @@ public static class SurfaceHostCompositor
 
     /// <summary>宿主链底色/DPI 摘要（颜色或 DPI/尺寸变化 ⇒ revision 变；未变化 ⇒ 复用上次值）。</summary>
     /// <param name="control">目标控件。</param>
-    public static int RevisionOf(Control control)
+    public static int RevisionOf(Control control) => RevisionOf(control, BehindOf(control));
+
+    /// <summary>用调用方已取得的底色样本计算 revision；哈希仍只使用 Argb/DPI/尺寸。</summary>
+    private static int RevisionOf(Control control, BehindSample behind)
     {
         var box = Revisions.GetValue(control, static _ => new RevisionBox());
-        var behind = BehindOf(control).Argb;
+        var behindArgb = behind.Argb;
         var dpi = control.DeviceDpi;
         var width = control.Width;
         var height = control.Height;
-        if (box.Valid && box.Behind == behind && box.Dpi == dpi && box.Width == width && box.Height == height)
+        if (box.Valid && box.Behind == behindArgb && box.Dpi == dpi && box.Width == width && box.Height == height)
         {
             return box.Value;
         }
 
-        box.Behind = behind;
+        box.Behind = behindArgb;
         box.Dpi = dpi;
         box.Width = width;
         box.Height = height;
-        box.Value = HashCode.Combine(behind, dpi, width, height);
+        box.Value = HashCode.Combine(behindArgb, dpi, width, height);
         box.Valid = true;
         return box.Value;
     }

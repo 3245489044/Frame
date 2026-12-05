@@ -18,9 +18,18 @@ internal sealed class CommandGateRule : IGateRule<UsharpGateModel>
 
         foreach (var command in model.Commands)
         {
-            foreach (var line in command.UnparsedLines)
+            for (var lineIndex = 0; lineIndex < command.UnparsedLines.Count; lineIndex++)
+            {
+                var lineNumber = lineIndex < command.UnparsedLineNumbers.Count
+                    ? command.UnparsedLineNumbers[lineIndex]
+                    : command.LineNumber;
                 sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.CommandLineUnparsed,
-                    $"[Command] {command.Action}: 无法解析的续行 '{line}'", command.SourceFile, command.LineNumber));
+                    $"[Command] {command.Action}: 无法解析的续行 '{command.UnparsedLines[lineIndex]}'",
+                    command.SourceFile, lineNumber > 0 ? lineNumber : command.LineNumber));
+            }
+
+            UsharpGateDiagnostics.ReportFieldIssues(sink, UsharpCodes.CommandLineUnparsed,
+                $"[Command] {command.Action}", command.SourceFile, command.LineNumber, command.FieldIssues);
 
             if (!seenActions.Add(command.Action))
                 sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.CommandDuplicate,
@@ -42,7 +51,21 @@ internal sealed class CommandGateRule : IGateRule<UsharpGateModel>
                 }
             }
 
-            var opNames = new HashSet<string>(command.Ops.Select(o => o.Op), StringComparer.Ordinal);
+            var opIndex = UsharpDeclarationIdIndex<UsharpCommandOpDecl>.Build(
+                command.Ops, op => op.Op,
+                op => UsharpSourceRef.At(command.SourceFile,
+                    op.LineNumber > 0 ? op.LineNumber : command.LineNumber));
+            var opNames = new HashSet<string>(opIndex.Ids, StringComparer.Ordinal);
+            foreach (var group in opIndex.Duplicates)
+            {
+                var first = group.Occurrences[0].At;
+                foreach (var occurrence in group.Occurrences.Skip(1))
+                    sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.CommandDuplicate,
+                        $"[Command] {command.Action}: op '{group.Id}' 在同一 action 下重复声明"
+                        + $"（首次 @{first.File}:{first.Line}；default/key 无法唯一指向；winner 未改变）",
+                        occurrence.At.File, occurrence.At.Line));
+            }
+
             if (opNames.Contains("*") && opNames.Count > 1)
                 sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.CommandOpIncomplete,
                     $"[Command] {command.Action}: 'op *' 不得与具名 op 并存",
@@ -66,7 +89,7 @@ internal sealed class CommandGateRule : IGateRule<UsharpGateModel>
                 if (!opNames.Contains(key.Op))
                     sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.CommandOpRefUnknown,
                         $"[Command] {command.Action}: key op='{key.Op}' 未声明",
-                        command.SourceFile, command.LineNumber));
+                        command.SourceFile, key.LineNumber > 0 ? key.LineNumber : command.LineNumber));
 
                 if (!families.TryGetValue(key.Family, out var family))
                     sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.CommandKeyFamilyUnknown,

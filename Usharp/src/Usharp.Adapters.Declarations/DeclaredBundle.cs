@@ -30,7 +30,7 @@ public sealed class DeclaredBundle
     public const string ReferenceSchemaResourceName = "DeclaredBundle.ReferenceSchema";
 
     /// <summary>未装载空实例（嵌入资源缺省；不伪造事实）。</summary>
-    public static readonly DeclaredBundle Empty = new(string.Empty, string.Empty, string.Empty, false);
+    public static readonly DeclaredBundle Empty = new(string.Empty, string.Empty, string.Empty, false, false);
 
     /// <summary>顶层清单 JSON（camelCase；schema/fingerprint/flows/nodes/functions/ports）。</summary>
     public string ManifestJson { get; }
@@ -41,18 +41,37 @@ public sealed class DeclaredBundle
     /// <summary>引用词表 Schema JSON。</summary>
     public string ReferenceSchemaJson { get; }
 
-    /// <summary>是否已从嵌入资源装载（false ⇒ 调用方按既定门控回退）。</summary>
+    /// <summary>
+    /// 关键资源是否完整可用（manifest + round-spec + reference-schema 均存在且 JSON 可解析，
+    /// manifest 的 schema/fingerprint/flows 结构有效）。false ⇒ 调用方按既定门控回退磁盘/编译。
+    /// </summary>
     public bool IsLoaded { get; }
+
+    /// <summary>关键资源是否齐全且有效；含义同 <see cref="IsLoaded"/>，供新调用方显式表达。</summary>
+    public bool IsComplete => IsLoaded;
+
+    /// <summary>是否曾发现部分资源或读取/解析错误（区别于完全未装载的 <see cref="Empty"/>）。</summary>
+    public bool IsPartial { get; }
+
+    /// <summary>资源缺失、损坏或结构无效的原因；完整实例为空数组。</summary>
+    public IReadOnlyList<string> LoadErrors { get; }
+
+    /// <summary>首条装载错误（无错误为 null）；兼容只需单个原因的宿主。</summary>
+    public string? LoadError => LoadErrors.Count == 0 ? null : LoadErrors[0];
 
     /// <summary>源指纹（从 manifest 解析；缺省空串）。</summary>
     public string SourceFingerprint { get; }
 
-    private DeclaredBundle(string manifestJson, string roundSpecJson, string referenceSchemaJson, bool isLoaded)
+    private DeclaredBundle(
+        string manifestJson, string roundSpecJson, string referenceSchemaJson,
+        bool isLoaded, bool isPartial, IReadOnlyList<string>? loadErrors = null)
     {
         ManifestJson = manifestJson ?? string.Empty;
         RoundSpecJson = roundSpecJson ?? string.Empty;
         ReferenceSchemaJson = referenceSchemaJson ?? string.Empty;
         IsLoaded = isLoaded;
+        IsPartial = isPartial;
+        LoadErrors = loadErrors ?? Array.Empty<string>();
         SourceFingerprint = ExtractFingerprint(ManifestJson);
     }
 
@@ -62,12 +81,23 @@ public sealed class DeclaredBundle
     {
         assembly ??= typeof(DeclaredBundle).Assembly;
 
-        var manifest = ReadResource(assembly, ManifestResourceName);
-        var roundSpec = ReadResource(assembly, RoundSpecResourceName);
-        var referenceSchema = ReadResource(assembly, ReferenceSchemaResourceName);
+        var errors = new List<string>();
+        var manifest = ReadResource(assembly, ManifestResourceName, errors);
+        var roundSpec = ReadResource(assembly, RoundSpecResourceName, errors);
+        var referenceSchema = ReadResource(assembly, ReferenceSchemaResourceName, errors);
 
-        var loaded = manifest is not null || roundSpec is not null || referenceSchema is not null;
-        return new DeclaredBundle(manifest ?? string.Empty, roundSpec ?? string.Empty, referenceSchema ?? string.Empty, loaded);
+        var any = manifest is not null || roundSpec is not null || referenceSchema is not null;
+        if (!any) return Empty;
+
+        // 嵌入运行期按设计只携带 manifest；round-spec/schema 是磁盘门禁资产，不要求嵌入。
+        if (manifest is null) errors.Add($"关键嵌入资源缺失：{ManifestResourceName}。");
+        ValidateManifest(manifest, errors);
+        ValidateOptionalJson(roundSpec, "DeclaredBundle.RoundSpec", errors);
+        ValidateOptionalJson(referenceSchema, "DeclaredBundle.ReferenceSchema", errors);
+        var complete = any && errors.Count == 0 && !string.IsNullOrWhiteSpace(manifest);
+        return new DeclaredBundle(
+            manifest ?? string.Empty, roundSpec ?? string.Empty, referenceSchema ?? string.Empty,
+            complete, any && !complete, errors);
     }
 
     /// <summary>从磁盘目录装载（开发态 / 重生成产物：读取 <see cref="DeclaredBundleBuilder"/> 的三份文件名）。</summary>
@@ -76,12 +106,22 @@ public sealed class DeclaredBundle
     {
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return Empty;
 
-        var manifest = ReadFileIfExists(Path.Combine(directory, DeclaredBundleBuilder.ManifestFileName));
-        var roundSpec = ReadFileIfExists(Path.Combine(directory, DeclaredBundleBuilder.RoundSpecFileName));
-        var referenceSchema = ReadFileIfExists(Path.Combine(directory, DeclaredBundleBuilder.ReferenceSchemaFileName));
+        var manifestPath = Path.Combine(directory, DeclaredBundleBuilder.ManifestFileName);
+        var roundSpecPath = Path.Combine(directory, DeclaredBundleBuilder.RoundSpecFileName);
+        var schemaPath = Path.Combine(directory, DeclaredBundleBuilder.ReferenceSchemaFileName);
+        if (!File.Exists(manifestPath) && !File.Exists(roundSpecPath) && !File.Exists(schemaPath))
+            return Empty;
 
-        var loaded = manifest is not null || roundSpec is not null || referenceSchema is not null;
-        return new DeclaredBundle(manifest ?? string.Empty, roundSpec ?? string.Empty, referenceSchema ?? string.Empty, loaded);
+        var errors = new List<string>();
+        var manifest = ReadFileIfExists(manifestPath, errors);
+        var roundSpec = ReadFileIfExists(roundSpecPath, errors);
+        var referenceSchema = ReadFileIfExists(schemaPath, errors);
+
+        var any = manifest is not null || roundSpec is not null || referenceSchema is not null;
+        var complete = ValidateResources(manifest, roundSpec, referenceSchema, errors);
+        return new DeclaredBundle(
+            manifest ?? string.Empty, roundSpec ?? string.Empty, referenceSchema ?? string.Empty,
+            complete, any && !complete, errors);
     }
 
     /// <summary>解析 manifest 顶层 JSON（未装载 / 非法 ⇒ null）。</summary>
@@ -185,11 +225,92 @@ public sealed class DeclaredBundle
         catch (JsonException) { return string.Empty; }
     }
 
-    private static string? ReadResource(Assembly assembly, string resourceName)
+    private static bool ValidateResources(
+        string? manifest, string? roundSpec, string? referenceSchema, List<string> errors)
+    {
+        ValidateRequiredJson(manifest, DeclaredBundleBuilder.ManifestFileName, errors);
+        ValidateRequiredJson(roundSpec, DeclaredBundleBuilder.RoundSpecFileName, errors);
+        ValidateRequiredJson(referenceSchema, DeclaredBundleBuilder.ReferenceSchemaFileName, errors);
+        ValidateManifest(manifest, errors);
+
+        return errors.Count == 0
+               && !string.IsNullOrWhiteSpace(manifest)
+               && !string.IsNullOrWhiteSpace(roundSpec)
+               && !string.IsNullOrWhiteSpace(referenceSchema);
+    }
+
+    private static void ValidateManifest(string? manifest, List<string> errors)
+    {
+        if (string.IsNullOrWhiteSpace(manifest)) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(manifest);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"manifest 根必须是对象，实际为 {root.ValueKind}。");
+                return;
+            }
+
+            if (!root.TryGetProperty("schema", out var schema)
+                || !string.Equals(schema.GetString(), DeclaredBundleBuilder.ManifestSchema, StringComparison.Ordinal))
+            {
+                errors.Add($"manifest schema 缺失或不是 '{DeclaredBundleBuilder.ManifestSchema}'。");
+            }
+
+            if (!root.TryGetProperty("fingerprint", out var fingerprint)
+                || string.IsNullOrWhiteSpace(fingerprint.GetString()))
+            {
+                errors.Add("manifest fingerprint 缺失或为空。");
+            }
+
+            if (!root.TryGetProperty("flows", out var flows) || flows.ValueKind != JsonValueKind.Array)
+                errors.Add("manifest flows 缺失或不是数组。");
+        }
+        catch (JsonException)
+        {
+            // 已由 JSON 校验记录具体错误。
+        }
+    }
+
+    private static void ValidateRequiredJson(string? json, string resource, List<string> errors)
+    {
+        if (json is null)
+        {
+            errors.Add($"关键资源缺失：{resource}。");
+            return;
+        }
+
+        ValidateOptionalJson(json, resource, errors);
+    }
+
+    private static void ValidateOptionalJson(string? json, string resource, List<string> errors)
+    {
+        if (json is null) return;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            errors.Add($"资源为空：{resource}。");
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                errors.Add($"资源根不是对象：{resource}（实际 {doc.RootElement.ValueKind}）。");
+        }
+        catch (JsonException ex)
+        {
+            errors.Add($"资源 JSON 损坏：{resource}：{ex.Message}");
+        }
+    }
+
+    private static string? ReadResource(Assembly assembly, string resourceName, List<string> errors)
     {
         try
         {
             using var stream = assembly.GetManifestResourceStream(resourceName);
+            // 缺件是否为错误由调用方按必需/可选语义判定（嵌入模式仅 manifest 必需）。
             if (stream is null) return null;
 
             // 嵌入资源原样存储：manifest 以 gzip 落库（见 DeclaredBundleBuilder.ManifestCompressedFileName），
@@ -198,7 +319,11 @@ public sealed class DeclaredBundle
             using var reader = new StreamReader(gzip ?? stream);
             return reader.ReadToEnd();
         }
-        catch (Exception) { return null; }
+        catch (Exception ex)
+        {
+            errors.Add($"读取嵌入资源失败：{resourceName}：{ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
     }
 
     private static bool IsGzip(Stream stream)
@@ -212,6 +337,17 @@ public sealed class DeclaredBundle
         return read == 2 && header[0] == 0x1F && header[1] == 0x8B;
     }
 
-    private static string? ReadFileIfExists(string path)
-        => File.Exists(path) ? File.ReadAllText(path) : null;
+    private static string? ReadFileIfExists(string path, List<string> errors)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (Exception ex)
+        {
+            errors.Add($"读取产物失败：{Path.GetFileName(path)}：{ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
 }

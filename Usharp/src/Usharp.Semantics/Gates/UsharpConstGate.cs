@@ -137,23 +137,24 @@ internal sealed class ConstGateRule : IGateRule<UsharpGateModel>
                 continue;
             }
 
-            // C5 单元内重名
-            if (!localSeen.Add(entry.Key))
+            // C5 单元内重名：后续出现只报本单元重复，不再落入 C6 误称“另一单元”。
+            var firstInUnit = localSeen.Add(entry.Key);
+            if (!firstInUnit)
             {
                 Report(sink, UsharpCodes.ConstMemberDuplicate,
                     $"[Const] {unit.Target}: 成员 '{entry.Key}' 在本单元重复声明",
                     unit);
             }
-
-            // C6 跨单元同 target 重名
-            if (seen.TryGetValue(entry.Key, out var origin))
+            else if (seen.TryGetValue(entry.Key, out var origin))
             {
+                // C6 跨单元同 target 重名：仅本单元首次出现参与跨单元查询。
                 Report(sink, UsharpCodes.ConstMemberDuplicate,
                     $"[Const] {unit.Target}: 成员 '{entry.Key}' 与另一单元重复（首次 @{origin.File}:{origin.Line}）",
                     unit);
             }
             else
             {
+                // 仅首次出现登记来源；重复单元不得改写 origin。
                 seen[entry.Key] = (unit.SourceFile, unit.LineNumber);
             }
 
@@ -167,12 +168,17 @@ internal sealed class ConstGateRule : IGateRule<UsharpGateModel>
             }
         }
 
-        // C8 未解析续行
-        foreach (var line in unit.UnparsedLines)
+        UsharpGateDiagnostics.ReportFieldIssues(sink, UsharpCodes.ConstKindInvalid,
+            $"[Const] {unit.Target}", unit.SourceFile, unit.LineNumber, unit.FieldIssues);
+
+        // C8 未解析续行（优先使用原始行号；手工构造的旧模型回退声明头）。
+        for (var i = 0; i < unit.UnparsedLines.Count; i++)
         {
-            Report(sink, UsharpCodes.ConstLineUnparsed,
+            var line = unit.UnparsedLines[i];
+            var lineNumber = i < unit.UnparsedLineNumbers.Count ? unit.UnparsedLineNumbers[i] : unit.LineNumber;
+            sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.ConstLineUnparsed,
                 $"[Const] {unit.Target}: 无法解析的续行 '{line}'（须为 Name = Expr）",
-                unit);
+                unit.SourceFile, lineNumber > 0 ? lineNumber : unit.LineNumber));
         }
     }
 

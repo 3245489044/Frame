@@ -35,6 +35,12 @@ public sealed class UsharpTableWriteSpecSource : ITableWriteSpecSource
         UsharpCompilation compilation, bool includeContainerAliases = false)
     {
         ArgumentNullException.ThrowIfNull(compilation);
+        if (compilation.HasErrors)
+        {
+            UsharpProjectionDiagnostics.Report(compilation.Diagnostics);
+            return Empty;
+        }
+
         var map = new Dictionary<string, TableWriteSpec>(StringComparer.OrdinalIgnoreCase);
         foreach (var decl in compilation.Tables)
         {

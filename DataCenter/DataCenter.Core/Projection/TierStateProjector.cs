@@ -44,15 +44,29 @@ public sealed class TierStateProjector : IStateProjector
 
     public CanonicalForm Project(ProjectionRequest request)
     {
-        var scan = _source.Enumerate(request.Scope);
         var requestedTiers = request.Tiers is { Count: > 0 }
             ? new HashSet<string>(request.Tiers, StringComparer.Ordinal)
             : null;
 
-        var entries = new List<(StateEntry Entry, StateUriRef Ref, string TierId)>();
-        var filtered = 0;
-        foreach (var entry in scan.Entries)
+        int unparsedKeys;
+        List<(StateEntry Entry, int Priority)> sourced;
+        if (_source is StateCenterEntrySource centerSource)
         {
+            sourced = centerSource.EnumerateSourced(request.Scope, out unparsedKeys)
+                .Select(static e => (e.Entry, e.Priority)).ToList();
+        }
+        else
+        {
+            var scan = _source.Enumerate(request.Scope);
+            unparsedKeys = scan.UnparsedKeys;
+            sourced = scan.Entries.Select(static e => (e, 0)).ToList();
+        }
+
+        var entries = new List<(StateEntry Entry, StateUriRef Ref, string TierId, int Priority, int SourceOrder)>();
+        var filtered = 0;
+        for (var sourceOrder = 0; sourceOrder < sourced.Count; sourceOrder++)
+        {
+            var (entry, priority) = sourced[sourceOrder];
             var tierId = StateUriMapper.TierId(entry.Tier);
             if (requestedTiers is not null && !requestedTiers.Contains(tierId))
             {
@@ -60,10 +74,11 @@ public sealed class TierStateProjector : IStateProjector
                 continue;
             }
 
-            entries.Add((entry, StateUriMapper.Resolve(entry, _registry), tierId));
+            entries.Add((entry, StateUriMapper.Resolve(entry, _registry), tierId, priority, sourceOrder));
         }
 
-        // 确定性排序（幂等判据）：tier → scope → key → domain
+        // 确定性排序：tier → scope → key → domain → 来源优先级 → namespace → 枚举序。
+        // 同 URI 时根全键(0) > scope 完整键(1) > scope 裸键(2)，高优先级先占节点。
         entries.Sort(static (a, b) =>
         {
             var cmp = string.CompareOrdinal(a.TierId, b.TierId);
@@ -71,7 +86,13 @@ public sealed class TierStateProjector : IStateProjector
             cmp = string.CompareOrdinal(a.Ref.Scope, b.Ref.Scope);
             if (cmp != 0) return cmp;
             cmp = string.CompareOrdinal(a.Ref.Key, b.Ref.Key);
-            return cmp != 0 ? cmp : string.CompareOrdinal(a.Ref.Domain, b.Ref.Domain);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.Ref.Domain, b.Ref.Domain);
+            if (cmp != 0) return cmp;
+            cmp = a.Priority.CompareTo(b.Priority);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.Ref.Namespace, b.Ref.Namespace);
+            return cmp != 0 ? cmp : a.SourceOrder.CompareTo(b.SourceOrder);
         });
 
         var nodes = new List<CanonicalNode>(entries.Count + 1);
@@ -82,7 +103,7 @@ public sealed class TierStateProjector : IStateProjector
         var unregisteredTiers = 0;
 
         var duplicates = 0;
-        foreach (var (entry, reference, tierId) in entries)
+        foreach (var (entry, reference, tierId, _, _) in entries)
         {
             domains.Add(reference.Domain);
             scopes.Add(reference.Scope);
@@ -94,7 +115,7 @@ public sealed class TierStateProjector : IStateProjector
                 duplicates++;   // F-41：同 URI 去重显式计数（§5.6「静默降级」检测点，不再静默丢弃）
         }
 
-        return BuildForm(nodes, edges, request, scan.UnparsedKeys, unregisteredTiers, filtered, duplicates, domains, scopes);
+        return BuildForm(nodes, edges, request, unparsedKeys, unregisteredTiers, filtered, duplicates, domains, scopes);
     }
 
     private static void EmitScopeAnchor(List<CanonicalNode> nodes, HashSet<string> emitted, StateUriRef reference)

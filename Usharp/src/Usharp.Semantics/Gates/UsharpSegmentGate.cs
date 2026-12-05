@@ -21,6 +21,26 @@ internal sealed class SegmentFieldGateRule : IGateRule<UsharpGateModel>
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var segment in segments)
         {
+            UsharpGateDiagnostics.ReportFieldIssues(sink, UsharpCodes.SegmentFieldDuplicate,
+                $"[Segment] {segment.Key}", segment.SourceFile, segment.LineNumber, segment.FieldIssues);
+
+            if (segment.OrderField.IsInvalid
+                || (segment.OrderField.IsValid && segment.OrderField.Value < 0))
+                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.SegmentTypeUnknown,
+                    $"[Segment] {segment.Key}: order='{segment.OrderField.Raw ?? segment.Order.ToString()}' 非法（须为 ≥0 的整数；缺省仍由 band 推导）",
+                    segment.SourceFile, segment.LineNumber));
+
+            if (segment.BandField.IsInvalid
+                || (segment.BandField.IsValid && segment.BandField.Value < 0))
+                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.SegmentTypeUnknown,
+                    $"[Segment] {segment.Key}: band='{segment.BandField.Raw ?? segment.Band.ToString()}' 非法（须为 ≥0 的整数；缺省为 -1）",
+                    segment.SourceFile, segment.LineNumber));
+
+            if (segment.AllowEmptyField.IsInvalid)
+                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.SegmentTypeUnknown,
+                    $"[Segment] {segment.Key}: allow_empty='{segment.AllowEmptyField.Raw}' 非法（仅 on/off、true/false、1/0）",
+                    segment.SourceFile, segment.LineNumber));
+
             if (string.IsNullOrWhiteSpace(segment.Field))
             {
                 UsharpGateDiagnostics.Report(sink, UsharpCodes.SegmentFieldMissing,

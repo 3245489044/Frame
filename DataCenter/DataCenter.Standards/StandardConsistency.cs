@@ -70,6 +70,7 @@ public static class StandardConsistency
         ReportDuplicates("data", catalog.Data.Select(d => d.Key), violations);
         ReportDuplicates("events", catalog.Events.Select(e => e.Key), violations);
         ReportDuplicates("fakes", catalog.Fakes.Select(f => f.PortKey), violations);
+        ReportDuplicates("products", catalog.Products.Select(p => p.ProductId), violations);
     }
 
     /// <summary>C2：<c>ports[x].emits</c> ⊆ 事件键集。</summary>
@@ -142,6 +143,7 @@ public static class StandardConsistency
         yield return ("ports.json", catalog.PortsJson);
         if (catalog.EventsJson is { } events) yield return ("events.json", events);
         if (catalog is StandardCatalog { FakesJson: { } fakes }) yield return ("fakes.json", fakes);
+        if (catalog is StandardCatalog { ProductsJson: { } products }) yield return ("products.json", products);
     }
 
     private static void ReportDuplicates(string section, IEnumerable<string> keys, List<string> violations)

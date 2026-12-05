@@ -46,6 +46,11 @@ internal static class CssFrameRasterizer
 
         foreach (var step in face.Steps)
         {
+            // 层归属是唯一投影台账：BorderModel 由 BorderSpec 段执行，Texture/Decal 由九宫格/贴图段执行。
+            // 此处不得再把同一层翻译成 background，否则 Specular 会先整面平涂、Texture 会重复铺图。
+            // 注意：Backdrop 降级为 Tint 时仍保留 Owner=Frame，必须继续走下面的合法降级染色。
+            if (step.ProjectionOwner != SurfaceProjectionOwner.Frame) continue;
+
             var p = step.Params;
             switch (step.Op)
             {

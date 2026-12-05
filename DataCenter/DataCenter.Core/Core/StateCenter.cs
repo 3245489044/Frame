@@ -34,6 +34,7 @@ namespace Operation.StateBlock.Core
         private readonly StateStore _globalStore;
         private readonly StateOrchestrator _orchestrator;
         private readonly ConcurrentDictionary<string, ShareStateStore> _scopeStores = new(StringComparer.Ordinal);
+        private readonly object _scopeGate = new();
 
         private IScopeLifecycle? _scopeLifecycle;
         private ICompositionLifecycle? _compositionLifecycle;
@@ -94,13 +95,18 @@ namespace Operation.StateBlock.Core
             ArgumentException.ThrowIfNullOrWhiteSpace(scope);
             ThrowIfDisposed();
 
-            // scope 状态分区：根单元下派生子单元（父链读回退，等价原 StorageCell 子会话语义）；
-            // GetOrAdd 原子创建，消除原索引赋值的并发覆盖。
-            return _scopeStores.GetOrAdd(scope, s =>
+            // 创建与释放共用 scopeGate：避免 GetOrAdd 工厂并发执行时落选实例已订阅却无人 Dispose。
+            lock (_scopeGate)
             {
-                var scopeCell = _factory.CreateChild($"StateCenter.Scope.{s}", _root);
-                return new StateStore(scopeCell, _dispatcher);
-            });
+                ThrowIfDisposed();
+                if (_scopeStores.TryGetValue(scope, out var existing))
+                    return existing;
+
+                var scopeCell = _factory.CreateChild($"StateCenter.Scope.{scope}", _root);
+                var created = new StateStore(scopeCell, _dispatcher);
+                _scopeStores.TryAdd(scope, created);
+                return created;
+            }
         }
 
         /// <summary>
@@ -180,9 +186,11 @@ namespace Operation.StateBlock.Core
                 return;
             }
 
-            _root.Set(key.FullKey, value, layer.ToTier());
-            var version = _hub.GetLastVersion(key.Namespace, key.Scope) + 1;
-            _hub.Publish(key, value, version, source);
+            using (StateWriteOrder.Enter(_hub, key))
+            {
+                _root.Set(key.FullKey, value, layer.ToTier());
+                _hub.Publish(key, value, source);
+            }
         }
 
         /// <summary>
@@ -263,12 +271,15 @@ namespace Operation.StateBlock.Core
             //    否则停机后 cell 仍持有 handler（写路径继续回调已停机中心）。
             //    逐项隔离：一项失败不跳过其余，也不空吞（失败进同一本账）。
             TryDispose("subscriptions.global-store", _globalStore.Dispose);
-            foreach (var entry in _scopeStores.ToArray())
+            lock (_scopeGate)
             {
-                if (entry.Value is StateStore stateStore)
-                    TryDispose($"subscriptions.scope-store[{entry.Key}]", stateStore.Dispose);
+                foreach (var entry in _scopeStores.ToArray())
+                {
+                    if (entry.Value is StateStore stateStore)
+                        TryDispose($"subscriptions.scope-store[{entry.Key}]", stateStore.Dispose);
+                }
+                _scopeStores.Clear();
             }
-            _scopeStores.Clear();
             TryDispose("subscriptions.root-view", () => _rootView?.Dispose());
             _rootView = null;
             TryDispose("subscriptions.hub", _hub.Dispose);
@@ -282,7 +293,22 @@ namespace Operation.StateBlock.Core
             => _scopeStores.TryGetValue(scopeName, out var store) ? store : null;
 
         bool IStateManager.ReleaseScope(string scopeName)
-            => _scopeStores.TryRemove(scopeName, out _);
+        {
+            if (string.IsNullOrWhiteSpace(scopeName))
+                return false;
+
+            lock (_scopeGate)
+            {
+                if (!_scopeStores.TryRemove(scopeName, out var removed))
+                    return false;
+
+                // 在同一临界区内退订，避免旧 store 尚未断链时并发重建造成短暂双订阅。
+                // Dispose 只解绑事件与契约视图，不删除 cell 数据；异常向调用方可见，字典项已移除。
+                if (removed is StateStore stateStore)
+                    stateStore.Dispose();
+                return true;
+            }
+        }
 
         IReadOnlyCollection<string> IStateManager.GetScopeNames()
             => _scopeStores.Keys.ToArray();

@@ -79,10 +79,10 @@ public sealed record ProductGraphDocument(
         }
 
         var products = new List<ProductGraphProduct>();
-        if (root.TryGetProperty("products", out var productArray) && productArray.ValueKind == JsonValueKind.Array)
+        if (TryReadArray(root, "products", "root", out var productArray))
         {
             var index = 0;
-            foreach (var element in productArray.EnumerateArray())
+            foreach (var element in productArray!.Value.EnumerateArray())
             {
                 products.Add(ReadProduct(element, index));
                 index++;
@@ -90,10 +90,10 @@ public sealed record ProductGraphDocument(
         }
 
         var faces = new List<ProductGraphFace>();
-        if (root.TryGetProperty("faces", out var faceArray) && faceArray.ValueKind == JsonValueKind.Array)
+        if (TryReadArray(root, "faces", "root", out var faceArray))
         {
             var index = 0;
-            foreach (var element in faceArray.EnumerateArray())
+            foreach (var element in faceArray!.Value.EnumerateArray())
             {
                 faces.Add(ReadFace(element, index));
                 index++;
@@ -116,14 +116,14 @@ public sealed record ProductGraphDocument(
             productId,
             ReadString(element, "level") ?? string.Empty,
             ReadString(element, "role") ?? string.Empty,
-            ReadStringArray(element, "in"),
-            ReadStringArray(element, "out"),
+            ReadStringArray(element, "in", $"products[{index}].in"),
+            ReadStringArray(element, "out", $"products[{index}].out"),
             ReadString(element, "idempotency") ?? string.Empty,
             ReadInt32(element, "version") ?? 1,
             ReadString(element, "stage"),
             ReadString(element, "derive"),
             ReadString(element, "derives"),
-            ReadStringArray(element, "dependsOn"));
+            ReadStringArray(element, "dependsOn", $"products[{index}].dependsOn"));
     }
 
     private static ProductGraphFace ReadFace(JsonElement element, int index)
@@ -136,11 +136,9 @@ public sealed record ProductGraphDocument(
         return new ProductGraphFace(
             ReadRequiredString(element, "id", $"faces[{index}].id"),
             ReadString(element, "product") ?? string.Empty,
-            ReadStringArray(element, "owners"),
-            ReadStringArray(element, "channels"),
-            element.TryGetProperty("fields", out var fields) && fields.ValueKind == JsonValueKind.Array
-                ? ReadStringArray(element, "fields")
-                : null);
+            ReadStringArray(element, "owners", $"faces[{index}].owners"),
+            ReadStringArray(element, "channels", $"faces[{index}].channels"),
+            ReadOptionalStringArray(element, "fields", $"faces[{index}].fields"));
     }
 
     private static string ReadRequiredString(JsonElement element, string name, string location)
@@ -156,32 +154,56 @@ public sealed record ProductGraphDocument(
 
     private static string? ReadString(JsonElement element, string name)
     {
-        if (!element.TryGetProperty(name, out var property)) return null;
-        return property.ValueKind == JsonValueKind.String ? property.GetString() : null;
+        if (!element.TryGetProperty(name, out var property) || property.ValueKind == JsonValueKind.Null) return null;
+        if (property.ValueKind != JsonValueKind.String)
+            throw InvalidType(name, "string", property);
+        return property.GetString();
     }
 
     private static int? ReadInt32(JsonElement element, string name)
     {
-        if (!element.TryGetProperty(name, out var property)) return null;
-        return property.ValueKind == JsonValueKind.Number && property.TryGetInt32(out var value) ? value : null;
+        if (!element.TryGetProperty(name, out var property) || property.ValueKind == JsonValueKind.Null) return null;
+        if (property.ValueKind != JsonValueKind.Number || !property.TryGetInt32(out var value))
+            throw InvalidType(name, "int32", property);
+        return value;
     }
 
-    private static IReadOnlyList<string> ReadStringArray(JsonElement element, string name)
+    private static IReadOnlyList<string> ReadStringArray(JsonElement element, string name, string location)
+        => ReadOptionalStringArray(element, name, location) ?? [];
+
+    private static IReadOnlyList<string>? ReadOptionalStringArray(
+        JsonElement element, string name, string location)
     {
-        if (!element.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
+        if (!element.TryGetProperty(name, out var property) || property.ValueKind == JsonValueKind.Null) return null;
+        if (property.ValueKind != JsonValueKind.Array)
+            throw InvalidType(location, "array or null", property);
 
         var values = new List<string>();
+        var index = 0;
         foreach (var item in property.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.String) continue;
+            if (item.ValueKind != JsonValueKind.String)
+                throw InvalidType($"{location}[{index}]", "string", item);
             var value = item.GetString();
             if (!string.IsNullOrWhiteSpace(value)) values.Add(value);
+            index++;
         }
 
         return values;
     }
+
+    private static bool TryReadArray(
+        JsonElement element, string name, string location, out JsonElement? array)
+    {
+        array = null;
+        if (!element.TryGetProperty(name, out var property) || property.ValueKind == JsonValueKind.Null) return false;
+        if (property.ValueKind != JsonValueKind.Array)
+            throw InvalidType($"{location}.{name}", "array", property);
+        array = property;
+        return true;
+    }
+
+    private static InvalidOperationException InvalidType(string location, string expected, JsonElement actual)
+        => new($"产品图形态非法：{location} 须为 {expected}，实际为 {actual.ValueKind}");
 }
 

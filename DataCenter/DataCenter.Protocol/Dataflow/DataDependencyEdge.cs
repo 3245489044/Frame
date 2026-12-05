@@ -1,11 +1,44 @@
 namespace DataCenter.Protocol.Dataflow;
 
 /// <summary>
+/// 两类边标识的唯一生成源：依赖边使用 <c>from|kind|to[|label]</c>；
+/// 边产品的幂等标识沿用历史 <c>from|label|to</c>，二者用途不同，不互相冒充。
+/// </summary>
+public static class DataEdgeIds
+{
+    /// <summary>依赖/声明边规范 Id（无标签保持旧三段形态）。</summary>
+    public static string Dependency(string fromProductId, string kind, string toProductId, string? label = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fromProductId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(kind);
+        ArgumentException.ThrowIfNullOrWhiteSpace(toProductId);
+        var trimmedLabel = string.IsNullOrWhiteSpace(label) ? null : label.Trim();
+        return trimmedLabel is null
+            ? $"{fromProductId}|{kind}|{toProductId}"
+            : $"{fromProductId}|{kind}|{toProductId}|{trimmedLabel}";
+    }
+
+    /// <summary>边产品历史 Id 形态 <c>from|label|to</c>（保持既有仓内契约）。</summary>
+    public static string EdgeProduct(string fromId, string label, string toId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fromId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(label);
+        ArgumentException.ThrowIfNullOrWhiteSpace(toId);
+        return $"{fromId}|{label}|{toId}";
+    }
+}
+
+/// <summary>
 /// 边族与边种类取值（DP5：归属 ≠ 数据流 ≠ 顺序；一条边只能入一族）。
 /// 单源：投影、查询、门禁一律引用本常量，禁各处手写字面量。
 /// </summary>
 public static class DataEdgeKinds
 {
+    /// <summary>唯一的数据依赖边族分类（derives / aggregates）；禁止各消费方复制 Ordinal 判断。</summary>
+    public static bool IsData(string? kind)
+        => string.Equals(kind, Derives, StringComparison.Ordinal)
+           || string.Equals(kind, Aggregates, StringComparison.Ordinal);
+
     /// <summary>层级包含（part-of），唯一表达归属。</summary>
     public const string StructureOwns = "structure.owns";
 

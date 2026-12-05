@@ -34,6 +34,9 @@ public sealed partial class SliceCaptureObserver
         /// <summary>行号 → 键（仅用于删除时恢复键；驱动不提供旧值）。</summary>
         public readonly Dictionary<(string Table, long RowId), string> RowKeys = new();
 
+        /// <summary>事务开始前的行键快照；回滚时恢复，防止已回滚插入的 rowid/key 污染后续删除。</summary>
+        public Dictionary<(string Table, long RowId), string>? TxRowKeysBefore;
+
         /// <summary>已诊断过的未知表（每表一次；禁逐行刷屏）。</summary>
         public readonly HashSet<string> UnknownTables = new(StringComparer.Ordinal);
 
@@ -43,6 +46,9 @@ public sealed partial class SliceCaptureObserver
         public bool TxOpen;
 
         public string? TxCommitId;
+
+        /// <summary>本事务分配的持久化提交序号；回滚后用于保证号段不复用。</summary>
+        public long TxCommitOrdinal;
 
         public long TxSeqLo;
 
@@ -61,6 +67,12 @@ public sealed partial class SliceCaptureObserver
         public int FlushFailures;
 
         public string MasterDigest = string.Empty;
+
+        /// <summary>事务开始前的结构摘要；旧宿主判定为回滚时恢复，避免把回滚前摘要误当当前结构。</summary>
+        public string? TxMasterDigestBefore;
+
+        /// <summary>旧宿主无法判定事务结果时停止该源捕获，防止后续写入混入不确定事务。</summary>
+        public bool CaptureSuspended;
 
         public long LastMasterScanTicks;
     }

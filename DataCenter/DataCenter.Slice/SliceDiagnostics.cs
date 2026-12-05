@@ -14,7 +14,8 @@ public sealed record SliceDiagnosticEvent(
     string? ErrorMessage,
     int Occurrences,
     bool IsSummary,
-    DateTimeOffset FirstSeenUtc);
+    DateTimeOffset FirstSeenUtc,
+    string? Detail = null);
 
 /// <summary>
 /// 切片运行期诊断出口（唯一写者 + 按结构键聚合）。
@@ -46,13 +47,13 @@ public static class SliceDiagnostics
     /// <summary>
     /// 登记一次失败；返回该聚合键的累计次数（1 = 首现，已即时发射）。
     /// </summary>
-    public static int Report(string code, Exception? error, string? sourceKey = null, string? commitId = null)
+    public static int Report(string code, Exception? error, string? sourceKey = null, string? commitId = null, string? detail = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
         var errorType = error?.GetType().Name;
         var message = Normalize(error?.Message);
-        var key = string.Concat(code, "|", sourceKey ?? string.Empty, "|", errorType ?? string.Empty, "|", message);
-        var row = Rows.GetOrAdd(key, _ => new Entry(code, sourceKey, errorType, message));
+        var key = string.Concat(code, "|", sourceKey ?? string.Empty, "|", errorType ?? string.Empty, "|", message, "|", detail ?? string.Empty);
+        var row = Rows.GetOrAdd(key, _ => new Entry(code, sourceKey, errorType, message, detail));
 
         int occurrences;
         lock (row.Sync)
@@ -132,12 +133,13 @@ public static class SliceDiagnostics
     {
         private int _flushed;
 
-        public Entry(string code, string? sourceKey, string? errorType, string message)
+        public Entry(string code, string? sourceKey, string? errorType, string message, string? detail)
         {
             Code = code;
             SourceKey = sourceKey;
             ErrorType = errorType;
             Message = message;
+            Detail = detail;
             FirstSeenUtc = DateTimeOffset.UtcNow;
         }
 
@@ -148,6 +150,8 @@ public static class SliceDiagnostics
         public string? ErrorType { get; }
 
         public string Message { get; }
+
+        public string? Detail { get; }
 
         public DateTimeOffset FirstSeenUtc { get; }
 
@@ -173,7 +177,8 @@ public static class SliceDiagnostics
                 Message,
                 Volatile.Read(ref Occurrences),
                 isSummary,
-                FirstSeenUtc);
+                FirstSeenUtc,
+                Detail);
     }
 }
 

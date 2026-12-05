@@ -146,9 +146,9 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
                 PlaceholderFramework.Diagnostics.PlaceholderFrameworkDiagnosticContext.Record("placeholder.log.message_not_found", new { msgId, keyPrefix });
 
-                // 模板缺失是整条业务消息零输出（比字段未绑定更严重）：**首次即写可见 WARN**，
+                // 模板缺失是整条业务消息零输出（比字段未绑定更严重）：**首次写 DEBUG 定位，末尾 summary 保留 WARN**，
                 // 不再只在退出时汇总一行（否则「事件发生了但永远看不到」）。每键一次，后续只计数。
-                LogRepository.Write("WARN", "System", moduleName,
+                LogRepository.Write("DEBUG", "System", moduleName,
                     ViolationHead("template-missing", msgId, keyPrefix)
                     + ViolationTail(occurrences),
                     msgId: null, collapseKey: $"{LogContractViolations.Marker}|template-missing|{keyPrefix}|{msgId}");
@@ -379,7 +379,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
                     binding.Unbound, binding.Unused, GetCallerInfo, payloadSample)
                 : 0;
 
-            // 可见性对称（2026-11-30）：未绑定/未引用与模板缺失同级，**默认即逐键 inline**。
+            // 可见性对称（2026-11-30）：未绑定/未引用与模板缺失同级，**逐键首条降 DEBUG，末尾 summary 保留 WARN**。
             // 旧行为默认 ledger 档只登记不打印，导致「字段值静默错」是三类违约里唯一没有正文证据的一类；
             // 节流仍保留（每键首次一条，后续只计数），不因放开档位而放大日志。
             if (unboundOccurrences != 1 && unusedOccurrences != 1) return;
@@ -387,7 +387,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             var code = binding.Unbound.Count > 0
                 ? (binding.Unused.Count > 0 ? "placeholder-unbound+payload-unused" : "placeholder-unbound")
                 : "payload-unused";
-            LogRepository.Write("WARN", "System", moduleName,
+            LogRepository.Write("DEBUG", "System", moduleName,
                 ViolationHead(code, msgId, keyPrefix)
                 + $"unbound=[{unbound}], unused=[{unused}], "
                 + ViolationTail(0),

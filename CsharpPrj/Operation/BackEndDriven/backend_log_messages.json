@@ -345,7 +345,17 @@
       "level": "Warning",
       "category": "BackEndDriven_Execution",
       "template": "[AEF] 操作非正常终止 — name={name}, phase={phase}, elapsedMs={elapsedMs}, error={error}",
-      "role": "fact.detail"
+      "role": "fact.detail",
+      "levelRules": [
+        {
+          "field": "phase",
+          "op": "in",
+          "values": [
+            "Cancelled"
+          ],
+          "level": "Debug"
+        }
+      ]
     },
     "InvocationKernel_Terminated": {
       "level": "Warning",

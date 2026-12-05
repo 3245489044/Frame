@@ -141,7 +141,7 @@ public sealed partial class SliceCaptureObserver
         if (shape is not null) return shape;
         if (state.UnknownTables.Add(table))
         {
-            SliceDiagnostics.Report("unknown-table", null, state.Key);
+            SliceDiagnostics.Report("unknown-table", null, state.Key, detail: table);
         }
 
         return null;

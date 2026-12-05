@@ -722,9 +722,9 @@
     },
     "ConfigLoadRender_already_mounted": {
       "template": "ConfigLoadRender: 同键已挂载，跳过重复渲染 — configBaseName={configBaseName}, contentScope={contentScope}, configPath={configPath}",
-      "level": "Info",
+      "level": "Debug",
       "category": "General",
-      "role": "fact.terminal",
+      "role": "fact.detail",
       "factKey": [
         "contentScope"
       ]

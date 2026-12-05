@@ -135,6 +135,8 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
                     SliceDiagnostics.Report("unregistered-write", null, state.Key, detail: table);
                 }
 
+                // 回调节点只入队（禁回调内写库）：覆盖缺口在 AfterStatement → Flush 阶段落 slice_gap。
+                state.UnregisteredPending.Add(table);
                 return;
             }
 

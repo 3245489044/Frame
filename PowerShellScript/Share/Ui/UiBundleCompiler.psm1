@@ -99,6 +99,75 @@ function Get-UiFreshnessStateWord {
     return [string]$word[0]
 }
 
+function Get-UiRecordDiagnosticSummary {
+    <#
+    .SYNOPSIS
+        汇总生成记录中的诊断条目；错误数与“有警告的条目数”分开，不把 warning 数当错误。
+    #>
+    param([AllowNull()]$Record)
+
+    if ($null -eq $Record -or $null -eq $Record.PSObject.Properties['toolDiagnostics']) {
+        return [pscustomobject]@{ ErrorCount = 0; WarningCount = 0; State = 'not-recorded'; Entries = @() }
+    }
+
+    $errorCount = 0
+    $warningCount = 0
+    $entries = @($Record.toolDiagnostics)
+    foreach ($entry in $entries) {
+        if ($null -eq $entry) { continue }
+        $errors = 0
+        if ($null -ne $entry.PSObject.Properties['errors']) { [void][int]::TryParse([string]$entry.errors, [ref]$errors) }
+        if ($errors -gt 0) { $errorCount += $errors; continue }
+        $warnings = 0
+        if ($null -ne $entry.PSObject.Properties['warnings']) { [void][int]::TryParse([string]$entry.warnings, [ref]$warnings) }
+        if ($warnings -gt 0) { $warningCount++ }
+    }
+    $state = if ($errorCount -gt 0) { 'errors' } elseif ($warningCount -gt 0) { 'warnings' } else { 'clean' }
+    return [pscustomobject]@{
+        ErrorCount   = $errorCount
+        WarningCount = $warningCount
+        State        = $state
+        Entries      = $entries
+    }
+}
+
+function Get-UiVerificationStatus {
+    <#
+    .SYNOPSIS
+        分离“产物可复算且新鲜”与“生成器诊断干净”；非 enforce 诊断不改变构建退出语义。
+    #>
+    param(
+        [AllowEmptyCollection()][object[]]$Drift = @(),
+        [AllowEmptyCollection()][object[]]$Unavailable = @(),
+        [AllowEmptyCollection()][object[]]$Warnings = @(),
+        [int]$ErrorDiagnosticCount = 0,
+        [int]$WarningDiagnosticCount = 0
+    )
+
+    $driftCount = @($Drift).Count
+    $unavailableCount = @($Unavailable).Count
+    $outputFresh = ($driftCount -eq 0 -and $unavailableCount -eq 0)
+    $outputAvailable = ($unavailableCount -eq 0)
+    $diagnosticsClean = ($ErrorDiagnosticCount -eq 0)
+    $diagnosticState = if ($ErrorDiagnosticCount -gt 0) { 'errors' }
+        elseif ($WarningDiagnosticCount -gt 0 -or @($Warnings).Count -gt 0) { 'warnings' }
+        else { 'clean' }
+    $outputWord = if ($outputFresh) { 'Fresh' } elseif ($outputAvailable) { 'Stale' } else { 'Unrecorded' }
+    $diagnosticWord = if ($diagnosticState -eq 'errors') { "errors($ErrorDiagnosticCount)" }
+        elseif ($diagnosticState -eq 'warnings') { "warnings($(if ($WarningDiagnosticCount -gt 0) { $WarningDiagnosticCount } else { @($Warnings).Count }))" }
+        else { 'clean' }
+
+    return [pscustomobject]@{
+        OutputFresh          = $outputFresh
+        OutputAvailable      = $outputAvailable
+        DiagnosticsClean     = $diagnosticsClean
+        DiagnosticState      = $diagnosticState
+        ErrorDiagnosticCount = $ErrorDiagnosticCount
+        WarningDiagnosticCount = $WarningDiagnosticCount
+        Summary              = ("outputs={0}; diagnostics={1}" -f $outputWord, $diagnosticWord)
+    }
+}
+
 function Resolve-UiFingerprintConfigPath {
     <#
     .SYNOPSIS
@@ -1048,6 +1117,8 @@ Export-ModuleMember -Function @(
     'Get-UiDeclarationFaceRegistry'
     'Get-UiFreshnessVerdictWord'
     'Get-UiFreshnessStateWord'
+    'Get-UiRecordDiagnosticSummary'
+    'Get-UiVerificationStatus'
     'Resolve-UiFingerprintConfigPath'
     'Test-UiRuntimeRole'
     'Get-UiFingerprintFromPairs'

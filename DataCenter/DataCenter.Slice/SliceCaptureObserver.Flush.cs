@@ -8,15 +8,48 @@ namespace DataCenter.Slice;
 /// <summary>捕获适配（flush 段）：入队 → 回读 → 内容寻址 → 事务内落账。</summary>
 public sealed partial class SliceCaptureObserver
 {
+    /// <summary>
+    /// 未登记提交面 ⇒ 覆盖缺口显式登记：该表变更不进主账，但缺口必须可审计，
+    /// 否则读面会把「没有记录」当成「没有变更」（SL5）。区间取下一 seq 位（1 宽），
+    /// 后续若该位被真实变更占用，<c>SliceIntegrity.IsGapMaterial</c> 会自动判为陈旧（不误红）。
+    /// </summary>
+    private static void RecordUnregisteredGaps(SourceState state, IEnumerable<string> tables)
+    {
+        var seq = state.Store.GetMaxSeq() + 1;
+        foreach (var table in tables)
+        {
+            try
+            {
+                state.Store.AppendGap(new GapRecord(seq, seq, "unregistered-write:" + table, DateTimeOffset.UtcNow));
+            }
+            catch (Exception ex)
+            {
+                SliceDiagnostics.Report("gap-record-failed", ex, state.Key, detail: table);
+            }
+        }
+    }
+
     private void Flush(SourceState state)
     {
         List<(string Table, long RowId)> pending;
+        List<string> unregistered;
         lock (state.Sync)
         {
-            if (state.Pending.Count == 0) return;
-            pending = state.Pending.ToList();
-            state.Pending.Clear();
+            unregistered = state.UnregisteredPending.Count == 0
+                ? new List<string>()
+                : state.UnregisteredPending.Distinct(StringComparer.Ordinal).ToList();
+            state.UnregisteredPending.Clear();
+            pending = state.Pending.Count == 0 ? new List<(string, long)>() : state.Pending.ToList();
+            if (state.Pending.Count > 0) state.Pending.Clear();
         }
+
+        // 覆盖缺口先登记：未登记表的写入不进主账，但缺口必须可审计（SL5：禁以「没有记录」暗示「没有变更」）。
+        if (unregistered.Count > 0)
+        {
+            RecordUnregisteredGaps(state, unregistered);
+        }
+
+        if (pending.Count == 0) return;
 
         var previousMasterDigest = state.MasterDigest;
         var cause = _cause.CurrentCause();

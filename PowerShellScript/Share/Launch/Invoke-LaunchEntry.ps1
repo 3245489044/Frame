@@ -722,6 +722,9 @@ if ($decision -eq 'Build') {
         # 只落事实：措辞与原因由 Write-LaunchVerdict 单出口渲染（此处不再自拼一份）。
         Write-LaunchTrace 'WARN' ("[S4] 构建失败（exit {0}）：{1} ⇒ fail-open 以现有产物继续启动" -f $buildRc, $buildReasonHead)
         $script:LaunchVerdict.failOpen = $true
+        # 验收面判据（P0-3）：fail-open 是「产物面未闭环」的事实，必须对下游可见；
+        # 测试/验收出口据此判「环境降级」，不得把跨代产物上的功能异常记成 Agent 缺陷。
+        $env:FILEDRIVEN_BUILD_RESULT = 'fail-fail-open'
         # 决策行追加「本次构建失败」事实：应用侧日志只收本进程日志，不追加就会显示成「Build 成功」。
         $env:FILEDRIVEN_LAUNCH_DECISION = ('{0} build_result=fail-fail-open exit={1}' -f $decisionLine, $buildRc)
     }

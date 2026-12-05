@@ -43,6 +43,9 @@ public sealed partial class SliceCaptureObserver
         /// <summary>已诊断过的未登记提交面（每表一次）。</summary>
         public readonly HashSet<string> UnregisteredTables = new(StringComparer.Ordinal);
 
+        /// <summary>待登记覆盖缺口的未登记表（每表去重；Flush 时落 slice_gap，禁在驱动回调内写库）。</summary>
+        public readonly List<string> UnregisteredPending = new();
+
         public bool TxOpen;
 
         public string? TxCommitId;

@@ -1,12 +1,16 @@
 {
   "Schema": "commit-faces-v1",
-  "$comment": "已登记提交面（R2）：表名 + 键文法 + 生产者。物理名与逻辑名由装配期共同登记（TablePrefix + LogicalName）。",
+  "$comment": "已登记提交面（R2）：表名 + 键文法 + 生产者。物理名与逻辑名由装配期共同登记（TablePrefix + LogicalName）。未登记表在运行期只做 unregistered-write 计数、不写主账 ⇒ 登记面必须覆盖真实写面。",
   "Faces": [
     { "Table": "ur_tasks", "LogicalName": "Tasks", "KeyColumn": "NodeKey", "Producer": "TaskPool" },
     { "Table": "ur_nodes", "LogicalName": "Nodes", "KeyColumn": "NodeKey", "Producer": "NodeDomain" },
     { "Table": "ur_histories", "LogicalName": "Histories", "KeyColumn": "NodeKey", "Producer": "Conversation" },
     { "Table": "ur_sessions", "LogicalName": "Sessions", "KeyColumn": "NodeKey", "Producer": "Conversation" },
     { "Table": "ur_session_logs", "LogicalName": "SessionLogs", "KeyColumn": "NodeKey", "Producer": "Conversation" },
-    { "Table": "ur_outputs", "LogicalName": "Outputs", "KeyColumn": "NodeKey", "Producer": "TaskPool" }
+    { "Table": "ur_outputs", "LogicalName": "Outputs", "KeyColumn": "NodeKey", "Producer": "TaskPool" },
+    { "Table": "operation_output", "LogicalName": "OperationOutput", "KeyColumn": "NodeKey", "Producer": "Operation" },
+    { "Table": "ui_command", "LogicalName": "UiCommand", "Producer": "FrontEndDriven" },
+    { "Table": "ur_agent_coordination", "LogicalName": "AgentCoordination", "Producer": "Agent" },
+    { "Table": "data_change_log", "LogicalName": "DataChangeLog", "Producer": "Storage" }
   ]
 }

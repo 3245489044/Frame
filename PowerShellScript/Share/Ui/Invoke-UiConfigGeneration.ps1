@@ -497,7 +497,14 @@ function Invoke-ArtifactRecompute {
         }
     }
 
-    return [pscustomobject]@{ Drift = @($drift); Unavailable = @($unavailable); Warnings = @($warnings) }
+    $diagnosticSummary = Get-UiRecordDiagnosticSummary -Record ([pscustomobject]@{ toolDiagnostics = @($script:ToolDiagnostics) })
+    return [pscustomobject]@{
+        Drift                  = @($drift)
+        Unavailable            = @($unavailable)
+        Warnings               = @($warnings)
+        ErrorDiagnosticCount   = [int]$diagnosticSummary.ErrorCount
+        WarningDiagnosticCount = [int]$diagnosticSummary.WarningCount
+    }
 }
 
 # ── 生成器自举：配置生成早于 msbuild；若生成器二进制落后于源码，会拿旧规则判新声明 ──
@@ -632,12 +639,17 @@ if ($mode -eq 'Check') {
     $parityIssues = @(Get-UiPipelineParityViolations -RepoRoot $root -Configuration $Configuration)
     foreach ($item in @($recompute.Warnings | Select-Object -First 12)) { Write-Host ('   - [warning] ' + $item) -ForegroundColor DarkYellow }
     $red = (@($recompute.Drift).Count -gt 0) -or ($wallpaperIssues.Count -gt 0) -or ($parityIssues.Count -gt 0)
+    $verification = Get-UiVerificationStatus -Drift @($recompute.Drift) -Unavailable @($recompute.Unavailable) `
+        -Warnings @($recompute.Warnings) -ErrorDiagnosticCount ([int]$recompute.ErrorDiagnosticCount) `
+        -WarningDiagnosticCount ([int]$recompute.WarningDiagnosticCount)
     if (-not $red) {
         if (@($recompute.Unavailable).Count -gt 0) {
-            Write-Host ("[UiConfig] {0}：{1}" -f (Test-VerdictWord 'Unrecorded(tool)'), (@($recompute.Unavailable) -join ', ')) -ForegroundColor DarkGray
+            Write-Host ("[UiConfig] {0}：{1}；{2}" -f (Test-VerdictWord 'Unrecorded(tool)'), (@($recompute.Unavailable) -join ', '), $verification.Summary) -ForegroundColor DarkGray
             exit 0
         }
-        Write-Host ("[UiConfig] {0}：声明源与生成物逐字节一致（生成器复算 + 工具身份）。" -f (Test-VerdictWord 'Fresh')) -ForegroundColor Green
+        # 非 enforce 的内部诊断只可见化，不把 outputs=Fresh 冒充为 diagnostics=clean，也不升级为失败。
+        $color = if (-not $verification.DiagnosticsClean) { 'Yellow' } else { 'Green' }
+        Write-Host ("[UiConfig] {0}：声明源与生成物逐字节一致（生成器复算 + 工具身份）；{1}。" -f (Test-VerdictWord 'Fresh'), $verification.Summary) -ForegroundColor $color
         exit 0
     }
     if (@($recompute.Drift).Count -gt 0) {
@@ -657,7 +669,13 @@ if ($mode -eq 'Auto' -and $null -ne $record) {
     if ($verdict.Fresh) {
         $wallpaperIssues = @(Test-WallpaperSelection)
         $parityIssues = @(Get-UiPipelineParityViolations -RepoRoot $root -Configuration $Configuration)
-        if ($wallpaperIssues.Count -eq 0 -and $parityIssues.Count -eq 0) { exit 0 }
+        if ($wallpaperIssues.Count -eq 0 -and $parityIssues.Count -eq 0) {
+            $recordDiagnostics = Get-UiRecordDiagnosticSummary -Record $record
+            if ($recordDiagnostics.State -ne 'clean') {
+                Write-Host ("[UiConfig] {0}（record-fast-path; outputs unchanged）：diagnostics={1}" -f (Test-VerdictWord 'Fresh'), $recordDiagnostics.State) -ForegroundColor DarkYellow
+            }
+            exit 0
+        }
         Write-Host ('[UiConfig] {0}：壁纸/管线声明非法 ⇒ 拒绝通过' -f (Test-VerdictWord 'Stale(config)')) -ForegroundColor Red
         foreach ($item in @($wallpaperIssues | Select-Object -First 12)) { Write-Host ('   - ' + $item) -ForegroundColor Red }
         foreach ($item in @($parityIssues | Select-Object -First 12)) { Write-Host ('   - ' + $item) -ForegroundColor Red }

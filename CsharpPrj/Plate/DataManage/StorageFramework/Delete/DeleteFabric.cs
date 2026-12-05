@@ -208,6 +208,9 @@ public sealed class DeleteFabric : IDeleteFabric
                     }
                 }
 
+                // 非必需但未生效：可见化后不计入 executed（否则回执 cascades=… 把「没做」记成「做了」）。
+                if (outcome is null || outcome.Status == BatchItemStatus.Skipped) continue;
+
                 executed.Add(cascade.Name);
             }
         }

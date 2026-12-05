@@ -285,9 +285,19 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         return (where, ps);
     }
 
+    /// <summary>
+    /// 读侧判据与写侧同键：删除/探针/信封读取只认本池命名空间（ThreadId=taskpool），
+    /// 与 <see cref="DeleteAsync"/> 的 WHERE 谓词一致。
+    /// <para>
+    /// 只按 NodeKey 读会与删除面分叉：同键异 ThreadId 的行删不掉却被探针读到 ⇒
+    /// 删除恒判 <c>revision-unsupported</c>（`DeleteFabric` 的完成判据永不成立）。
+    /// </para>
+    /// </summary>
     private string? ReadDocText(string taskKey)
     {
-        var rows = Query(KvUsharpTable.SelectByKeySql(Table), Params(("k", taskKey)));
+        var rows = Query(
+            $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t LIMIT 1",
+            Params(("k", taskKey), ("t", PoolThreadId)));
         return rows.Count == 0 ? null : SqliteRows.Nullable(rows[0], "Doc");
     }
 

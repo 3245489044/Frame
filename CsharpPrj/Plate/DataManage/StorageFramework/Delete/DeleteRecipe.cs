@@ -7,17 +7,26 @@ using UniversalWorkflowFramework.StorageFramework.Batch;
 namespace UniversalWorkflowFramework.StorageFramework.Delete;
 
 /// <summary>
-/// 载体探针结论：是否存在 + 实际命中键 + 判据来源（结构事实）。
+/// 载体探针结论：是否存在 + 实际命中键 + 判据来源（结构事实）+ 版本。
 /// <para>探针是 <c>Ok</c> 与 <c>Skipped</c> 的唯一分界：未命中探针不得直接报成功。</para>
+/// <para><see cref="Revision"/> 是「读己之写」的判据载体：载体不支持版本时必须保持 0，
+/// 调用方据此显式声明 <c>revision-unsupported</c>（禁静默按「重查不存在」判过）。</para>
 /// </summary>
-public sealed record DeleteProbe(bool Exists, string? CarrierKey, string Evidence)
+public sealed record DeleteProbe(bool Exists, string? CarrierKey, string Evidence, long Revision = 0)
 {
+    /// <summary>版本受支持（&gt;0 才可作为完成判据）。</summary>
+    public bool RevisionSupported => Revision > 0;
+
     /// <summary>命中。</summary>
     public static DeleteProbe Found(string carrierKey, string evidence)
         => new(true, carrierKey, evidence);
 
+    /// <summary>命中（带版本；删除完成判据 = Exists=false ∨ Revision 前进）。</summary>
+    public static DeleteProbe FoundAt(string carrierKey, string evidence, long revision)
+        => new(true, carrierKey, evidence, revision);
+
     /// <summary>未命中（<paramref name="evidence"/> 记录已探测的键形态/来源，禁空）。</summary>
-    public static DeleteProbe Absent(string evidence) => new(false, null, evidence);
+    public static DeleteProbe Absent(string evidence) => new(false, null, evidence, 0);
 }
 
 /// <summary>
@@ -27,7 +36,8 @@ public sealed record DeleteProbe(bool Exists, string? CarrierKey, string Evidenc
 public sealed record DeleteCascade(
     string Name,
     IReadOnlyList<string> Requires,
-    Func<string, DeleteRequest, CancellationToken, Task<BatchItemOutcome>> Execute);
+    Func<string, DeleteRequest, CancellationToken, Task<BatchItemOutcome>> Execute,
+    bool Required = true);
 
 /// <summary>
 /// 域删除配方（域只交数据，不交流程）：

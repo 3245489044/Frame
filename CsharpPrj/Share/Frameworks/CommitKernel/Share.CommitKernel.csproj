@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>统一提交内核（UCK / CommitKernel）</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>所有「改变持久事实」的操作的唯一提交语义内核：身份三元组（LogicalKey/Generation/Digest）、幂等三态裁决、提交回执与 Revision、值与变更同源、观察者单扇出、不可判定显式出口。零领域词、零存储引擎依赖（仅 BCL）。</ModuleRule_Description>
+    <ModuleRule_Keywords>提交内核;幂等;代际;回执;变更事实;观察扇出;可判定</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="K1 单一提交入口：只暴露 ICommitKernel.CommitAsync，禁第二写入口" />
+    <ModuleRule_Rule Include="K2 幂等三态：同代同摘要=Replayed / 同代异摘要=Rejected(PayloadMismatch) / 异代=Started" />
+    <ModuleRule_Rule Include="K3 完成语义：Committed 必带 Revision&gt;0；Accepted≠Committed" />
+    <ModuleRule_Rule Include="K4 值变更同源：Changes[] 与该次提交同一临界区产出，禁观察者重建" />
+    <ModuleRule_Rule Include="K5 观察单播：观察者只见 Committed/Replayed 的 ChangeFact；观察者异常自吞并可见化，不回滚提交" />
+    <ModuleRule_Rule Include="K6 代际单调：同 LogicalKey 的 Generation 严格递增，回退即 Rejected" />
+    <ModuleRule_Rule Include="K9 不可判定不降级：Undecidable 不得转 Committed" />
+    <ModuleRule_Rule Include="零领域词：不得出现 task/round/node 等业务术语或存储引擎类型名" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Share.CommitKernel</RootNamespace>
+    <AssemblyName>Share.CommitKernel</AssemblyName>
+    <Description>统一提交内核 — 身份/幂等/完成/变更/观察/可判定（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

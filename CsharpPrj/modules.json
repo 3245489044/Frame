@@ -236,6 +236,7 @@
     "Share.ContextGeometry": "Share\\Frameworks\\ContextGeometry\\Share.ContextGeometry.csproj",
     "Share.PortContext": "Share\\Frameworks\\PortContext\\Share.PortContext.csproj",
     "Share.DataSlice": "Share\\Frameworks\\DataSlice\\Share.DataSlice.csproj",
+    "Share.CommitKernel": "Share\\Frameworks\\CommitKernel\\Share.CommitKernel.csproj",
     "Share.DataSlice.Audit": "Share\\Frameworks\\DataSlice.Audit\\Share.DataSlice.Audit.csproj",
     "Share.RefreshBeat": "Share\\Frameworks\\RefreshBeat\\Share.RefreshBeat.csproj",
     "Share.Operations": "Share\\Frameworks\\Operations\\Share.Operations.csproj",

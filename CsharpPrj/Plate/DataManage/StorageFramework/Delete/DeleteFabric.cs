@@ -24,7 +24,8 @@ public interface IDeleteFabric
 /// 删除流水线唯一实现。
 /// <para>纪律：本类不含任何具体域分支；域差异只经 <see cref="IDeleteRecipe"/> 数据表达。</para>
 /// <para>状态语义：未命中探针 ⇒ <c>Skipped</c>（已证不存在）；探针命中但删除未命中 ⇒ <c>Rejected(probe-delete-mismatch)</c>；
-/// 删除后任一声明形态仍存在 ⇒ <c>Rejected(verify:still-exists)</c>（禁「视为已删除」）。</para>
+/// 删除后任一声明形态仍存在且版本未前进 ⇒ <c>Rejected(verify:still-exists)</c>（禁「视为已删除」）；
+/// 载体版本前进（逻辑删除/墓碑）⇒ <c>Ok</c>（读己之写由版本对账承担，不靠重查碰运气）。</para>
 /// </summary>
 public sealed class DeleteFabric : IDeleteFabric
 {
@@ -123,6 +124,8 @@ public sealed class DeleteFabric : IDeleteFabric
         string carrierKey;
         string? probeEvidence = null;
         var probed = new List<string>(candidates.Length);
+        // 删除前版本快照（读己之写的另一侧）：完成判据 = 不存在 ∨ 版本已前进。
+        var presentBefore = new Dictionary<string, long>(StringComparer.Ordinal);
 
         if (recipe.ProbeRequired)
         {
@@ -132,6 +135,7 @@ public sealed class DeleteFabric : IDeleteFabric
                 var probe = await recipe.ProbeAsync(candidate, ct).ConfigureAwait(false);
                 probed.Add($"{candidate}:{(probe.Exists ? "hit" : "absent")}");
                 if (!probe.Exists) continue;
+                presentBefore[candidate] = probe.Revision;
                 hit = probe;
                 break;
             }
@@ -188,19 +192,36 @@ public sealed class DeleteFabric : IDeleteFabric
                 {
                     Report("DeleteCascade_skipped",
                         $"domain={request.Domain} carrier={carrierKey} cascade={cascade.Name} status={outcome?.Status.ToString() ?? "null"} reason={outcome?.Message ?? "no-outcome"}");
+
+                    // 必需级联未生效 ⇒ 删除不成立（完成判据纳入级联，不把「声明了但没做」当过客）。
+                    if (cascade.Required)
+                    {
+                        return DeleteItemOutcome.Rejected(
+                            requestedKey,
+                            $"cascade:{cascade.Name}:not-applied:{outcome?.Message ?? "no-outcome"}",
+                            carrierKey, probeEvidence, executed);
+                    }
                 }
 
                 executed.Add(cascade.Name);
             }
         }
 
-        // Verify：声明的每一种形态都必须不存在（防「报成功但行还在」）
+        // Verify：完成判据 = 该形态不存在 ∨ 版本已前进（逻辑删除/墓碑）。
+        // 版本为 0 表示载体不支持版本对账（revision-unsupported）：此时退回「存在即拒」，不得静默按重查判过。
         if (recipe.ProbeRequired)
         {
             foreach (var candidate in candidates)
             {
                 var after = await recipe.ProbeAsync(candidate, ct).ConfigureAwait(false);
                 if (!after.Exists) continue;
+                if (presentBefore.TryGetValue(candidate, out var beforeRevision)
+                    && beforeRevision > 0
+                    && after.Revision > beforeRevision)
+                {
+                    continue;
+                }
+
                 return DeleteItemOutcome.Rejected(
                     requestedKey, $"verify:still-exists:{candidate}", carrierKey, probeEvidence, executed);
             }

@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-12-05 13:16:39
+  生成时间: 2026-12-05 17:36:40
 -->
 <Project>
 
@@ -182,6 +182,7 @@
     <Mod_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\</Mod_Share_ContextGeometry>
     <Mod_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\</Mod_Share_PortContext>
     <Mod_Share_DataSlice>$(CsharpPrjDir)Share\Frameworks\DataSlice\</Mod_Share_DataSlice>
+    <Mod_Share_CommitKernel>$(CsharpPrjDir)Share\Frameworks\CommitKernel\</Mod_Share_CommitKernel>
     <Mod_Share_DataSlice_Audit>$(CsharpPrjDir)Share\Frameworks\DataSlice.Audit\</Mod_Share_DataSlice_Audit>
     <Mod_Share_RefreshBeat>$(CsharpPrjDir)Share\Frameworks\RefreshBeat\</Mod_Share_RefreshBeat>
     <Mod_Share_Operations>$(CsharpPrjDir)Share\Frameworks\Operations\</Mod_Share_Operations>
@@ -366,6 +367,7 @@
     <Proj_Share_ContextGeometry>$(CsharpPrjDir)Share\Frameworks\ContextGeometry\Share.ContextGeometry.csproj</Proj_Share_ContextGeometry>
     <Proj_Share_PortContext>$(CsharpPrjDir)Share\Frameworks\PortContext\Share.PortContext.csproj</Proj_Share_PortContext>
     <Proj_Share_DataSlice>$(CsharpPrjDir)Share\Frameworks\DataSlice\Share.DataSlice.csproj</Proj_Share_DataSlice>
+    <Proj_Share_CommitKernel>$(CsharpPrjDir)Share\Frameworks\CommitKernel\Share.CommitKernel.csproj</Proj_Share_CommitKernel>
     <Proj_Share_DataSlice_Audit>$(CsharpPrjDir)Share\Frameworks\DataSlice.Audit\Share.DataSlice.Audit.csproj</Proj_Share_DataSlice_Audit>
     <Proj_Share_RefreshBeat>$(CsharpPrjDir)Share\Frameworks\RefreshBeat\Share.RefreshBeat.csproj</Proj_Share_RefreshBeat>
     <Proj_Share_Operations>$(CsharpPrjDir)Share\Frameworks\Operations\Share.Operations.csproj</Proj_Share_Operations>

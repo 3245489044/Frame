@@ -28,6 +28,7 @@ public sealed class SqliteContainerRootStore : KvJsonStoreBase, IConversationLog
     private const string FieldKind = "Kind";
     private const string FieldCreatedBy = "CreatedBy";
     private const string FieldCreatedAt = "CreatedAt";
+    private const string FieldRevision = "Revision";
 
     private readonly IDocumentCodec _codec;
     private readonly ITableSchemaSource? _schemaSource;
@@ -100,6 +101,8 @@ public sealed class SqliteContainerRootStore : KvJsonStoreBase, IConversationLog
             new KeyValuePair<string, UsharpValue>(FieldKind, UsharpScalar.Str(root.Kind.ToString())),
             new KeyValuePair<string, UsharpValue>(FieldCreatedBy, UsharpScalar.Str(root.CreatedBy)),
             new KeyValuePair<string, UsharpValue>(FieldCreatedAt, UsharpScalar.Str(root.CreatedAt.ToString("O"))),
+            new KeyValuePair<string, UsharpValue>(FieldRevision,
+                new UsharpScalar(UsharpScalarKind.Int, root.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture))),
         });
         var rowKey = RowKey(root.Key);
         if (rowKey.Length == 0)
@@ -147,7 +150,12 @@ public sealed class SqliteContainerRootStore : KvJsonStoreBase, IConversationLog
         var kind = Enum.TryParse<ContainerKind>(ReadString(body, FieldKind), true, out var k) ? k : ContainerKind.User;
         var createdBy = ReadString(body, FieldCreatedBy) ?? "system";
         var createdAt = DateTimeOffset.TryParse(ReadString(body, FieldCreatedAt), out var at) ? at : DateTimeOffset.MinValue;
-        return new ContainerRoot(historyKey, string.IsNullOrWhiteSpace(name) ? identity : name, kind, createdBy, createdAt);
+        // E7：旧行缺 Revision ⇒ 0（显式 revision-unsupported）；新行由 CreateAsync/Rename 写入真实版本。
+        var revision = long.TryParse(ReadString(body, FieldRevision), System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out var rev) && rev > 0
+            ? rev
+            : 0;
+        return new ContainerRoot(historyKey, string.IsNullOrWhiteSpace(name) ? identity : name, kind, createdBy, createdAt, revision);
     }
 
     /// <summary>字段读取单源（U4）：委托 <see cref="KvPayloadReader.ReadString"/>。</summary>

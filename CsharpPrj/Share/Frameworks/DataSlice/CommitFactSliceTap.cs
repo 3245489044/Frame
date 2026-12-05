@@ -22,7 +22,7 @@ public sealed class CommitFactSliceTap : ICommitObserver
 
     /// <param name="appender">切面唯一写口。</param>
     /// <param name="drainOnCommit">
-    /// true = 提交出口内同步 drain（主账写失败对调用方可见，不隐藏后台线程）；
+    /// true = 提交出口内同步落账（主账写失败对调用方可见，不隐藏后台线程）；
     /// false = 只入队，由调用方在运行边界显式 <see cref="DrainAsync"/>。
     /// </param>
     public CommitFactSliceTap(ISliceAppender appender, bool drainOnCommit = false)
@@ -31,19 +31,22 @@ public sealed class CommitFactSliceTap : ICommitObserver
         _drainOnCommit = drainOnCommit;
     }
 
-    /// <summary>待落账提交数（诊断用；长期不为 0 说明 Drain 未接线）。</summary>
-    public int PendingCount => _pending.Count;
-
     /// <inheritdoc />
     public void OnCommitted(CommitReceipt receipt)
     {
         ArgumentNullException.ThrowIfNull(receipt);
-        // 只有已完成（Committed/Replayed）带变更事实的提交才入队；Accepted/Rejected 不产生切面。
+        // E5：只有「已完成」（Committed/Replayed 且 Revision>0）且带变更事实的提交才产生切面。
+        if (!receipt.IsCommitted) return;
         if (receipt.Changes.Count == 0) return;
-        _pending.Enqueue(receipt);
 
-        // 主账档：提交出口内同步 drain（失败上抛 ⇒ 网关观察失败计数可见；禁隐藏线程）。
-        if (_drainOnCommit) DrainAsync().GetAwaiter().GetResult();
+        // R1：主账档直接落账（队列只做一次中转、不承担异步缓冲）。
+        if (_drainOnCommit)
+        {
+            AppendReceiptAsync(receipt, CancellationToken.None).GetAwaiter().GetResult();
+            return;
+        }
+
+        _pending.Enqueue(receipt);
     }
 
     /// <summary>
@@ -55,24 +58,29 @@ public sealed class CommitFactSliceTap : ICommitObserver
         var committed = 0;
         while (_pending.TryDequeue(out var receipt))
         {
-            var drafts = BuildDrafts(receipt);
-            if (drafts.Count == 0) continue;
-
-            var first = receipt.Changes[0];
-            var commit = new CommitDraft(
-                first.CommitId,
-                first.At,
-                first.Cause,
-                Parent: null,
-                CommitKind.Normal,
-                DeferCommit: false,
-                Coordinates: null);
-
-            await _appender.AppendAsync(drafts, commit, ct).ConfigureAwait(false);
-            committed++;
+            if (await AppendReceiptAsync(receipt, ct).ConfigureAwait(false)) committed++;
         }
 
         return committed;
+    }
+
+    private async Task<bool> AppendReceiptAsync(CommitReceipt receipt, CancellationToken ct)
+    {
+        var drafts = BuildDrafts(receipt);
+        if (drafts.Count == 0) return false;
+
+        var first = receipt.Changes[0];
+        var commit = new CommitDraft(
+            first.CommitId,
+            first.At,
+            first.Cause,
+            Parent: null,
+            CommitKind.Normal,
+            DeferCommit: false,
+            Coordinates: null);
+
+        await _appender.AppendAsync(drafts, commit, ct).ConfigureAwait(false);
+        return true;
     }
 
     private static List<ChangeDraft> BuildDrafts(CommitReceipt receipt)

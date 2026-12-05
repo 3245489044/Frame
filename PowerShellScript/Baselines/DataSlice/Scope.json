@@ -1,5 +1,6 @@
 {
   "Schema": "data-slice-scope-v1",
+  "$comment": "Mode = 采集钩子档（off|shadow|enforce），与 SliceLedger.json 的 Mode（主账档）同名不同义；组合判据见 Check-SliceLedgerConsistency.ps1。",
   "Mode": "shadow",
   "BulkRowThreshold": 500,
   "AnchorEveryNCommits": 1000,

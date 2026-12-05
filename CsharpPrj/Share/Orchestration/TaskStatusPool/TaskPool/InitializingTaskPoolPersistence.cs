@@ -64,6 +64,14 @@ public sealed class InitializingTaskPoolPersistence<TItem> : ITaskPoolPersistenc
     public Task<bool> DeleteAsync(string taskKey, CancellationToken ct = default)
         => _inner.DeleteAsync(taskKey, ct);
 
+    public async Task<(bool Exists, long Revision)> ProbeAsync(string taskKey, CancellationToken ct = default)
+    {
+        // R4/E3：探针必须透传到真实载体；否则装饰器上的接口默认实现恒返回 Revision=0，
+        // 版本对账在真实装配下永久退化为 revision-unsupported（禁静默）。
+        var probe = await _inner.ProbeAsync(taskKey, ct).ConfigureAwait(false);
+        return (probe.Exists, probe.Revision);
+    }
+
     public Task<PagedTaskPool<TItem>> GetPageAsync(int offset, int pageSize, TaskExecutionStatus? status = null, CancellationToken ct = default)
         => _inner.GetPageAsync(offset, pageSize, status, ct);
 

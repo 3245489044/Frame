@@ -22,7 +22,8 @@ public sealed partial class SliceCaptureObserver
         var cause = _cause.CurrentCause();
         try
         {
-            var drafts = BuildDrafts(state, pending);
+            // E1：probe 档只做行形状探针，不读行、不写 slice_rowkey（行级主账由提交出口承担）。
+            var drafts = _probeOnly ? ProbeShapes(state, pending) : BuildDrafts(state, pending);
             TryAddDdlDraft(state, force: false, drafts);
 
             if (drafts.Count > 0)
@@ -131,6 +132,20 @@ public sealed partial class SliceCaptureObserver
         }
 
         return drafts;
+    }
+
+    /// <summary>
+    /// probe 档行探针（E1）：只校验表形状并保留 <c>unknown-table</c> 可见性，
+    /// 不读行内容、不写 <see cref="SourceState.RowKeys"/>、不写 <c>slice_rowkey</c>。
+    /// </summary>
+    private List<ChangeDraft> ProbeShapes(SourceState state, List<(string Table, long RowId)> pending)
+    {
+        foreach (var table in pending.Select(row => row.Table).Distinct(StringComparer.Ordinal))
+        {
+            _ = ResolveShape(state, table);
+        }
+
+        return new List<ChangeDraft>();
     }
 
     /// <summary>行形状解析：未注入委托 ⇒ 旧节点形（过渡）；注入但未命中 ⇒ 每表一次诊断（禁刷屏）。</summary>

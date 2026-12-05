@@ -78,7 +78,9 @@ public sealed record ReadScope(
     string? Container = null,
     int? Round = null,
     NodeSelectionSpec? Selection = null,
-    IReadOnlyList<string>? Keys = null);
+    IReadOnlyList<string>? Keys = null,
+    int Skip = 0,
+    string? ThreadId = null);
 
 /// <summary>
 /// 读投影：<c>Scope → placements → 解码 → selection → 排序 → Origin 标注</c>。
@@ -221,9 +223,24 @@ public sealed class NodeReadProjection
         var merged = Overlay(items, overlays ?? Array.Empty<NodeProjectionItem>());
         var filtered = ApplySelection(merged, targets, scope);
 
-        var ordered = filtered
+        if (scope.Skip < 0)
+            throw new ArgumentOutOfRangeException(nameof(scope), "Skip 不能为负数。");
+
+        // ThreadId 是记录级坐标（不是 payload 字段）：先精确过滤，再排序、跳过和取上限。
+        // 与 Agent 存储适配器一致，避免先 Take 导致目标线程被分页截掉。
+        var threadFiltered = string.IsNullOrWhiteSpace(scope.ThreadId)
+            ? filtered
+            : filtered.Where(item => string.Equals(
+                item.RecordMeta is not null && item.RecordMeta.TryGetValue("threadId", out var threadId)
+                    ? threadId
+                    : null,
+                scope.ThreadId.Trim(),
+                StringComparison.Ordinal));
+
+        var ordered = threadFiltered
             .OrderBy(item => item.Key, NodeKeyOrdinalComparer.Instance)
             .ThenBy(item => item.PlacementId, StringComparer.Ordinal)
+            .Skip(scope.Skip)
             .ToArray();
 
         var limited = scope.Limit is { } limit && limit > 0 && ordered.Length > limit

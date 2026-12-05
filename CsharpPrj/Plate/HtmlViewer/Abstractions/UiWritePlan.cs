@@ -89,6 +89,13 @@ public sealed record UiWritePlan(
     UiWriteSource Source = UiWriteSource.Mount,
     string? DocumentId = null)
 {
+    /// <summary>
+    /// 写回结算回调（仅进程内使用）：由唯一写协调器在拿到逐目标结果后，以**实际执行计划**与结果调用；
+    /// 异常/未执行时结果为 <see langword="null"/>。它不参与计划内容指纹与跨进程序列化。
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Action<UiWritePlan, UiWriteResult?>? OnSettled { get; init; }
+
     /// <summary>不写（显式空计划）。</summary>
     public static UiWritePlan Skip { get; } = new(UiWriteKind.Skip, Array.Empty<UiWriteTarget>());
 

@@ -238,8 +238,8 @@ function Get-ClosureDuplicateAssemblyDrift {
         # 产物指纹快照（artifact-fingerprint-v1）：条目 length+mtimeTicks 与磁盘一致时直接取其 MVID，
         # 免去重复打开 PE（构建后冷缓存 + 实时防病毒扫描时这是主要成本）。缺失/过期 ⇒ 逐件回退实时读取。
         [string]$FingerprintSnapshotPath = '',
-        # 已枚举的组状态（可选）：同一次装载组判定与 Get-ClosureStates 共享，避免重复目录扫描。
-        [object[]]$States = @(),
+        # 已枚举的组状态（可选）：$null=未提供（自动枚举），显式 @()=调用方已测得空集。
+        [AllowNull()][object[]]$States = $null,
         # 出参（可选 hashtable，按引用写回）：{ Snapshot; Hits; Misses } —— 命中率可见化。
         [hashtable]$SnapshotStats = $null
     )
@@ -251,7 +251,7 @@ function Get-ClosureDuplicateAssemblyDrift {
     $snapshotHits = 0
     $snapshotMisses = 0
 
-    if ($States.Count -eq 0) {
+    if ($null -eq $States) {
         $States = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
     }
     $states = @($States)

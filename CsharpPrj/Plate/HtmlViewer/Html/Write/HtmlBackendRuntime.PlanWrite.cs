@@ -182,9 +182,21 @@ public sealed partial class HtmlBackendRuntime
         UiThreadMarshaler.TakePeakQueueWaitMs();
         var started = Environment.TickCount64;
         // 节批量写入口（S2，灰度开关）：一拍一 batch、一次跨进程；关 ⇒ 旧逐目标路径（行为等价）。
-        var result = _options.UseSectionWriter
-            ? await SubmitAsync(SectionPlanAdapter.From(effective), source, trace, ct).ConfigureAwait(false)
-            : await WriteCoreAsync(effective, trace!, ct).ConfigureAwait(false);
+        // 结算只属于公开协调器入口；WriteCoreAsync 的递归子写不得重复结算父计划。
+        UiWriteResult result;
+        try
+        {
+            result = _options.UseSectionWriter
+                ? await SubmitAsync(SectionPlanAdapter.From(effective), source, trace, ct).ConfigureAwait(false)
+                : await WriteCoreAsync(effective, trace!, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 未拿到逐目标结果 ⇒ 一律不确认水位；调用方下一拍可安全重试。
+            plan?.OnSettled?.Invoke(effective ?? plan, null);
+            throw;
+        }
+
         var elapsed = Environment.TickCount64 - started;
         var marshalWait = UiThreadMarshaler.TakePeakQueueWaitMs();
         // C3 幂等键（TODO-11）：文档标识随计划下传（缺省 = 调用链未提供）；报告按文档聚合的唯一输入。
@@ -214,6 +226,9 @@ public sealed partial class HtmlBackendRuntime
                 $"unchanged=[{string.Join(",", result.UnchangedTargets ?? Array.Empty<string>())}], failed=[{string.Join(",", result.FailedTargets ?? Array.Empty<string>())}], " +
                 $"conflicts=[{string.Join(";", result.Conflicts ?? Array.Empty<string>())}], anomalies=[{string.Join(";", result.Anomalies ?? Array.Empty<string>())}]");
         ReportMetricsIfDue();
+        // 最后一步结算：诊断/指标异常也不能改变“DOM 已返回结果”的提交事实；
+        // 回调自身异常不得反向把成功写回改判为失败（结算方须自行保证不抛出）。
+        plan?.OnSettled?.Invoke(effective ?? plan, result);
         return result;
     }
 

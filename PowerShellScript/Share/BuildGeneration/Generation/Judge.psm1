@@ -734,8 +734,8 @@ function Test-ProvenanceLoadGroupAlignment {
         # 产物指纹快照；缺省 = BuildOutput\.build-gate\artifact-fingerprint.json。
         # 显式传 '' 也使用缺省路径；条目失效时由 AssemblyClosure 逐件回退实时读取。
         [string]$FingerprintSnapshotPath = '',
-        # 可选：调用方已枚举的组状态；传入时本次判定不再重复扫描。
-        [object[]]$States = @()
+        # 可选：调用方已枚举的组状态；$null=未提供（自动枚举），显式 @()=已测得空集。
+        [AllowNull()][object[]]$States = $null
     )
 
     $result = [pscustomobject]@{ Ok = $false; Reason = ''; Groups = @(); Rows = @() }
@@ -764,7 +764,7 @@ function Test-ProvenanceLoadGroupAlignment {
         $FingerprintSnapshotPath = Get-ClosureArtifactSnapshotPath -RepoRoot $RepoRoot
     }
     try {
-        if ($States.Count -eq 0) {
+        if ($null -eq $States) {
             $States = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath)
         }
         $states = @($States)

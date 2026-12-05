@@ -224,7 +224,7 @@ function Get-ProvenanceIndexedFileHashes {
             # 时间戳按 ticks 比较（ConvertFrom-Json 会把 ISO 串转成 DateTime；字符串比较恒不等）。
             # 数值已是 ticks（v3 索引形态）⇒ 直取；非数值（旧索引 mtimeUtc 串）才走归一函数。
             $rawTicks = $cached.mtimeTicks
-            $cachedTicks = if ($rawTicks -is [ValueType]) { [int64]$rawTicks } else { ConvertTo-ProvenanceMtimeTicks -Value $rawTicks }
+            $cachedTicks = ConvertTo-ProvenanceMtimeTicks -Value $rawTicks
             if ($cachedTicks -lt 0) { $cachedTicks = ConvertTo-ProvenanceMtimeTicks -Value $cached.mtimeUtc }
             if ($cachedTicks -eq $mtimeTicks -and -not [string]::IsNullOrWhiteSpace([string]$cached.sha256)) {
                 $hash = [string]$cached.sha256

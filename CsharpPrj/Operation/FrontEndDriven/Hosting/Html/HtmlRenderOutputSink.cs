@@ -11,8 +11,9 @@ namespace FrontEndDriven.HtmlHosting;
 
 /// <summary>
 /// HTML 写落地端口（通用实现）—— 把刷新产出的 <see cref="RenderOutput"/> 交付给 DOM 写协调器。
-/// <para>未装配执行器 / 产物非写计划 ⇒ 未送达（不推进 baseline，可重试）；
-/// Skipped/Nothing ⇒ 已送达但未变化；Applied/Partial ⇒ 已送达且内容变化（并可回调「直接写已落地」）。</para>
+/// <para>未装配执行器 / 产物非写计划 / Partial/Failed ⇒ 未完整送达（不推进整体 baseline，可重试）；
+/// Skipped/Nothing ⇒ 已确认但未变化；只有完整 Applied 才视为内容变化并回调「直接写已落地」。
+/// 部分成功目标由渲染流水线的逐目标结算自行提交，重试不会无谓重写已成功区域。</para>
 /// </summary>
 public sealed class HtmlRenderOutputSink : IRefreshSink
 {
@@ -48,16 +49,24 @@ public sealed class HtmlRenderOutputSink : IRefreshSink
         {
             // 刷新链路的产物来源 = Refresh（计划自述来源仅作对照；漂移由协调器可见化）。
             var result = await executor.ExecuteAsync(plan, UiWriteSource.Refresh, delivery.TraceId, ct).ConfigureAwait(false);
-            if (result.Status is UiWriteStatus.Applied or UiWriteStatus.Partial)
+            // 兼容其他 IUiRenderExecutor 实现：运行时通常已用“预算裁剪后的计划”结算；
+            // 流水线内部幂等，重复通知不会回退水位。
+            plan.OnSettled?.Invoke(plan, result);
+            if (result.Status == UiWriteStatus.Applied)
             {
                 _onDelivered?.Invoke(delivery.SlotKey);
                 return DeliveryResult.Changed(delivery.Fingerprint);
             }
 
+            // Skipped 兼容面可能同时包含 unchanged + failed；必须看 FailedTargets，
+            // 不能仅凭状态名把“全部失败但被聚合成 Skipped”误判为合法无变化。
+            var hasFailedTargets = result.FailedTargets is { Count: > 0 };
             return result.Status switch
             {
-                UiWriteStatus.Skipped or UiWriteStatus.Nothing => DeliveryResult.Unchanged(delivery.Fingerprint),
-                _ => DeliveryResult.NotDelivered(),
+                UiWriteStatus.Skipped or UiWriteStatus.Nothing when !hasFailedTargets
+                    => DeliveryResult.Unchanged(delivery.Fingerprint),
+                _ => DeliveryResult.NotDelivered(
+                    new InvalidOperationException($"HTML write not fully landed: {result.Status}")),
             };
         }
         catch (Exception ex)

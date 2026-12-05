@@ -236,11 +236,24 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
             ? new List<UiWriteTarget>(1) { new(rootName, new UiRegionHtml(rootHtml)) }
             : new List<UiWriteTarget>(0);
 
-        // 去重提交延迟到"计划已建成"之后：渲染失败/提前返回不推进 baseline（禁预提交）。
-        var commits = new List<(string SlotKey, long Version, string Fingerprint)>();
-        RenderOutput Done(RenderOutput output)
+        // 版本决策与提交分离：Decide 在计划生成前完成，Commit 必须等 DOM 逐目标结算。
+        // 合法空计划没有 DOM 目标，可在计划完成时提交；真实写计划由 OnSettled 结算。
+        var commits = new List<PendingCommit>();
+        var settled = false;
+        RenderOutput Done(RenderOutput output, bool commitImmediately = false)
         {
-            foreach (var c in commits) _store.Commit(c.SlotKey, c.Version, c.Fingerprint);
+            if (commitImmediately)
+            {
+                CommitAll();
+            }
+            else if (output.Plan is { } plan)
+            {
+                output = output with
+                {
+                    Plan = plan with { OnSettled = (executed, result) => Settle(executed, result) },
+                };
+            }
+
             foreach (var droppedKey in migration.Dropped)
             {
                 _onFailure?.Invoke("view_state_dropped:" + droppedKey,
@@ -250,13 +263,61 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
             return output;
         }
 
-        if (fingerprintShortCircuit && !transition.Changed
-            && !Changed(StableSlot(viewKey), _stableFingerprint(snapshot), commits))
+        void Settle(UiWritePlan executed, UiWriteResult? result)
+        {
+            // 异常/未执行（null）不确认任何水位；重复通知保持幂等。
+            if (result is null || settled) return;
+            settled = true;
+
+            var confirmed = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var name in result.Written) confirmed.Add(name);
+            foreach (var name in result.UnchangedTargets ?? Array.Empty<string>()) confirmed.Add(name);
+
+            // 整帧依赖不能被 Partial 绕过；Nothing 只有在原计划本来为空时才表示完成，
+            // 否则它可能是帧预算丢弃整计划（未触 DOM，不得推进任何指纹）。
+            var allConfirmed = result.Status is UiWriteStatus.Applied or UiWriteStatus.Skipped
+                               && result.FailedTargets is not { Count: > 0 }
+                               && executed.Targets.All(target => confirmed.Contains(target.Name ?? string.Empty));
+
+            foreach (var commit in commits)
+            {
+                var canCommit = commit.IsFrameDependency
+                    ? allConfirmed
+                    : commit.TargetName is { Length: > 0 } target && confirmed.Contains(target);
+                if (canCommit) _store.Commit(commit.SlotKey, commit.Version, commit.Fingerprint);
+            }
+
+            // 视图租约只在根投影真正落地/确认未变后推进；其他区域失败不影响视图骨架确认。
+            if (transition.Changed
+                && !string.IsNullOrEmpty(transition.RootName)
+                && confirmed.Contains(transition.RootName))
+            {
+                _viewHost.Confirm(transition.To);
+            }
+        }
+
+        void CommitAll()
+        {
+            if (settled) return;
+            settled = true;
+            foreach (var commit in commits) _store.Commit(commit.SlotKey, commit.Version, commit.Fingerprint);
+        }
+
+        // 每拍只裁决一次 stable：显式交互也在成功结算后推进水位，否则下一轮会把同一输入误当变化。
+        var stableChanged = Changed(
+            StableSlot(viewKey), _stableFingerprint(snapshot), commits, isFrameDependency: true);
+        if (fingerprintShortCircuit && !transition.Changed && !stableChanged)
         {
             // 稳定输入未变 ⇒ 区域不重渲染；仅易变叶子可能变化（心跳定点更新路径 ⇒ Tick）。
-            if (!Changed(VolatileSlot(viewKey), _volatileFingerprint(snapshot), commits)) return RenderOutput.Skip;
+            if (!Changed(
+                    VolatileSlot(viewKey), _volatileFingerprint(snapshot), commits, isFrameDependency: true))
+            {
+                return RenderOutput.Skip;
+            }
             var heartbeatLeaves = _leaves(snapshot);
-            return heartbeatLeaves is null ? RenderOutput.Skip : Done(AsTick(heartbeatLeaves));
+            return heartbeatLeaves is null
+                ? Done(RenderOutput.Skip, commitImmediately: true)
+                : Done(AsTick(heartbeatLeaves));
         }
 
         IReadOnlyDictionary<string, UiNode> regions;
@@ -272,7 +333,9 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         }
 
         // 易变指纹在本拍只裁决一次（与稳定指纹同口径，避免「叶子计划永不可达」）。
-        var volatileChanged = Changed(VolatileSlot(viewKey), _volatileFingerprint(snapshot), commits);
+        var volatileChanged = Changed(
+            VolatileSlot(viewKey), _volatileFingerprint(snapshot), commits, isFrameDependency: true);
+        // stable 已在区域渲染前裁决，此处只处理易变叶子，避免同拍重复登记。
 
         var trees = new List<UiWriteTarget>(regions.Count);
         var streamItems = new List<UiStreamItem>();
@@ -289,11 +352,19 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
                 continue;
             }
 
-            if (!Changed(RegionSlot(viewKey, region.Key), _hash(UiFragmentWriter.Serialize(bound)), commits)) continue;
+            var targetName = TargetName(region.Key);
+            if (!Changed(
+                    RegionSlot(viewKey, region.Key),
+                    _hash(UiFragmentWriter.Serialize(bound)),
+                    commits,
+                    targetName))
+            {
+                continue;
+            }
 
             // 节点已由装配层（HtmlShellProjector.ComposeMainRoot）一次构造收敛为真元素/纯文本（零 HTML→节点回解析）；
             // 本拍只做变化判定与投递（不携带 RawText，HTML 串不得以文本身份跨进程）。容器键已是 DOM 名（region-*）。
-            trees.Add(new UiWriteTarget(TargetName(region.Key), bound));
+            trees.Add(new UiWriteTarget(targetName, bound));
         }
 
         var streams = new List<UiWriteTarget>(1);
@@ -304,8 +375,14 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         {
             // 流通道无段级增量：全集聚合成一个变更判定（否则全集替换会删除未声明但未变的旧段）。
             var setFingerprint = _hash(StreamSetKey(streamItems));
-            if (Changed(StreamSlot(viewKey, streamContainer.Key), setFingerprint, commits))
+            if (Changed(
+                    StreamSlot(viewKey, streamContainer.Key),
+                    setFingerprint,
+                    commits,
+                    streamContainer.Key))
+            {
                 streams.Add(new UiWriteTarget(streamContainer.Key, UiStreamAppend.Set(streamItems)));
+            }
         }
         else if (streamItems.Count > 0)
         {
@@ -328,7 +405,8 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         // 否则稳定输入变化却无可见差异时，下一拍会再次判定「变化」并重跑昂贵的区域渲染（E-07）。
         // 渲染失败/声明缺件不在此列（上面的 early-return 不提交，交给下一拍重试）。
         // 判据单源 = TickDecision（Modules，载荷无关）：禁在本类再写第二条「全空」判定。
-        if (TickDecision.IsEmpty(hasRoots, hasTrees, hasStreams, hasLeaves)) return Done(RenderOutput.Skip);
+        if (TickDecision.IsEmpty(hasRoots, hasTrees, hasStreams, hasLeaves))
+            return Done(RenderOutput.Skip, commitImmediately: true);
 
         if (hasRoots)
         {
@@ -338,7 +416,6 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
             projected.AddRange(trees);
             projected.AddRange(streams);
             if (hasLeaves) projected.AddRange(leaves!);
-            _viewHost.Confirm(transition.To);
             return Done(RenderOutput.Write(UiWritePlan.Composite(projected, interaction, traceId, source)));
         }
 
@@ -398,13 +475,34 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         return RenderOutput.Write(plan with { Source = UiWriteSource.Tick });
     }
 
-    /// <summary>内容变化判定：变化 ⇒ true 并把「待提交」记入 <paramref name="commits"/>（计划建成后才提交）。
-    /// 未变/过期 ⇒ false（不触 DOM，也不推进 baseline）。</summary>
-    private bool Changed(string slotKey, string fingerprint, List<(string SlotKey, long Version, string Fingerprint)> commits)
+    /// <summary>待 DOM 结算的水位；整帧依赖（stable/volatile）不能被 Partial 提交。</summary>
+    private sealed class PendingCommit
+    {
+        public required string SlotKey { get; init; }
+        public required long Version { get; init; }
+        public required string Fingerprint { get; init; }
+        public string? TargetName { get; init; }
+        public bool IsFrameDependency { get; init; }
+    }
+
+    /// <summary>内容变化判定：变化 ⇒ true 并记录待提交；未变/过期 ⇒ false，不推进 baseline。</summary>
+    private bool Changed(
+        string slotKey,
+        string fingerprint,
+        List<PendingCommit> commits,
+        string? targetName = null,
+        bool isFrameDependency = false)
     {
         var version = _store.NextVersion(slotKey);
         if (_store.Decide(slotKey, version, fingerprint) == AcceptDecision.Skip) return false;
-        commits.Add((slotKey, version, fingerprint));
+        commits.Add(new PendingCommit
+        {
+            SlotKey = slotKey,
+            Version = version,
+            Fingerprint = fingerprint,
+            TargetName = targetName,
+            IsFrameDependency = isFrameDependency,
+        });
         return true;
     }
 }

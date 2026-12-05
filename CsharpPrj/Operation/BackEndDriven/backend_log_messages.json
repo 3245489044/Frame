@@ -342,7 +342,7 @@
       "role": "fact.detail"
     },
     "AEF_OpTerminated": {
-      "level": "Warning",
+      "level": "Debug",
       "category": "BackEndDriven_Execution",
       "template": "[AEF] 操作非正常终止 — name={name}, phase={phase}, elapsedMs={elapsedMs}, error={error}",
       "role": "fact.detail",
@@ -358,7 +358,7 @@
       ]
     },
     "InvocationKernel_Terminated": {
-      "level": "Warning",
+      "level": "Debug",
       "category": "BackEndDriven_Execution",
       "template": "[InvocationKernel] 函数框架态终止 — functionName={functionName}, outcome={outcome}, elapsedMs={elapsedMs}, stages={stages}, error={error}",
       "role": "fact.detail"

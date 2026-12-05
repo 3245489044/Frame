@@ -82,8 +82,9 @@ public sealed partial class HtmlBackendRuntime : ISurfaceWriter
                 $"bytes={decision.Bytes} reason={decision.DegradeReason} source={source} trace={trace}");
             foreach (var d in decision.Dropped)
             {
-                // 丢弃即失败可见（不进 unchanged：未触 DOM 不等于「内容未变」）。
-                failed.Add(d.Name);
+                // 预算丢弃 = 本拍未写（Skipped 口径），不是写失败：丢弃原因与计数已在
+                // 「节预算降级」行可见；归入 failed 会把降级抬成整次刷新 Failed。
+                unchanged.Add(d.Name);
                 _metrics.OnSection(d.Mode, applied: false);
                 _sectionTelemetry.OnSection(new SectionOutcome(d.Id, d.Mode, d.Nodes, d.Bytes, 0, "dropped", decision.DegradeReason));
             }
@@ -133,10 +134,15 @@ public sealed partial class HtmlBackendRuntime : ISurfaceWriter
         // F-8 写后取证（只读诊断；不参与 Applied/Failed 裁决，异常自吞并可见化）。
         await ProbeWriteBackAsync(pending, statuses, source, trace, ct).ConfigureAwait(false);
 
-        Report("EventBridge_writeback",
-            $"节批量写回 source={source} sections={batch.Count} kept={decision.Kept.Count} applied={applied.Count} " +
-            $"unchanged={unchanged.Count} failed={failed.Count} jsMs={jsMs} dropped={decision.Dropped.Count} " +
-            $"reason={decision.DegradeReason ?? "-"} trace={trace}");
+        // 成功路径不再重复叙述：一次写回的唯一主账 = HtmlWriteReport；本行只在发生
+        // 丢弃/失败/异常时输出（与「节预算降级」「写回未落地明细」同一事实族）。
+        if (failed.Count > 0 || decision.Dropped.Count > 0 || anomalies.Count > 0)
+        {
+            Report("EventBridge_writeback",
+                $"节批量写回 source={source} sections={batch.Count} kept={decision.Kept.Count} applied={applied.Count} " +
+                $"unchanged={unchanged.Count} failed={failed.Count} jsMs={jsMs} dropped={decision.Dropped.Count} " +
+                $"reason={decision.DegradeReason ?? "-"} trace={trace}");
+        }
 
         return WriteOutcome.Classify(applied, unchanged, failed, anomalies.Count > 0 ? anomalies : null).ToResult(trace);
     }

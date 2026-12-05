@@ -256,7 +256,7 @@ public sealed partial class HtmlBackendRuntime
         {
             _metrics.OnDegrade("oversize-single-target");
             Report("EventBridge_writeback",
-                $"帧预算超限（保留单目标落地，不丢弃）：kind={plan.Kind} kept={decision.Kept.Count} " +
+                $"帧预算超限（保留目标落地，不丢弃）：kind={plan.Kind} kept={decision.Kept.Count} " +
                 $"capOps={_options.MaxOpsPerFlush} capBytes={_options.MaxBytesPerFlush} trace={trace}");
             return plan with { Targets = decision.Kept };
         }

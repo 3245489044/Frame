@@ -23,10 +23,12 @@ public readonly record struct TargetBudgetDecision(
     string? DegradeReason);
 
 /// <summary>
-/// 每拍预算（以**节点数**为主预算，对齐设计 D4）：超限 ⇒ 先丢装饰（progressive）→ 再丢 volatile → 节点仍超才按体量裁 stable（至少留一节）→
-/// 交互拍永不丢弃（只可见化降级原因）。每次降级必带 reason（禁静默）。
-/// <para>**字节超限不整节丢弃**：字节只是辅助预算，丢整节会让界面缺块/停留旧 DOM，比慢更差；
-/// 字节超限只记账（reason=bytes-over-budget）并整节落地。</para>
+/// 每拍预算（以**节点数**为主预算，对齐设计 D4）：超限 ⇒ 先丢装饰（progressive）→ 再丢 volatile →
+/// **stable（壳/结构/内容）永不丢弃**（丢整节 = 缺块/陈旧 DOM，比慢更差）；节点仍超只记账
+/// （reason=oversize-single-section）。交互拍永不丢弃（只可见化降级原因）。每次降级必带 reason（禁静默）。
+/// <para>**字节超限不整节丢弃**：字节只是辅助预算；字节超限只记账（reason=bytes-over-budget）并整节落地。</para>
+/// <para>受害者选择单源：只有 <see cref="SurfaceStage.Decorations"/> 与 <see cref="SectionVariance.Volatile"/>
+/// 可丢；禁按体量裁 stable（主内容区通常最大，按体量裁会系统性删掉主内容）。</para>
 /// </summary>
 public static class WriteBudgetPolicy
 {
@@ -60,24 +62,10 @@ public static class WriteBudgetPolicy
 
         var reason = droppedLeaves > 0 ? "leaf-skipped" : droppedStreams > 0 ? "stream-skipped" : "over-budget";
 
-        // 多目标仍越界 ⇒ 仅按**目标数**裁剪（至少保留一个，顺序按原计划保持）；
-        // 字节超限不裁整目标：整目标丢弃会留下陈旧 DOM / 缺块，比慢更差（只记账 oversize）。
-        if (kept.Count > 1 && kept.Count > maxOps)
-        {
-            var dropCandidates = new HashSet<UiWriteTarget>();
-            var bySize = kept.OrderByDescending(estimateTargetBytes).ToList();
-            while (bySize.Count > 1 && bySize.Count > maxOps)
-            {
-                dropCandidates.Add(bySize[0]);
-                bySize.RemoveAt(0);
-            }
-
-            if (dropCandidates.Count > 0)
-            {
-                kept = kept.Where(target => !dropCandidates.Contains(target)).ToList();
-                reason = "target-pruned";
-            }
-        }
+        // 帧级同样不按体量裁整目标：整目标丢弃 = 主内容区缺块 / 陈旧 DOM，比慢更差。
+        // 目标数仍越界只记账（reason=oversize-target-kept），由 metrics 可见化；禁静默删主区。
+        if (kept.Count > maxOps)
+            reason = "oversize-target-kept";
 
         var dropped = ops - kept.Count;
         var overAfterKeep = kept.Count > maxOps || estimateBytes(kept) > maxBytes;
@@ -154,33 +142,16 @@ public static class WriteBudgetPolicy
         kept = stable;
         keptNodes = stableNodes;
         keptBytes = stableBytes;
+        if (dropped.Count > 0) reason = "decorations-over-budget";
 
-        // 2) 节点仍超 ⇒ 按体量从大到小裁 stable（至少留一节，禁整批丢光）。
-        //    仅节点预算是硬约束；字节超限不整节丢弃（见类型注释）。
-        while (kept.Count > 1 && budget.MaxNodes > 0 && keptNodes > budget.MaxNodes)
-        {
-            var largest = 0;
-            for (var i = 1; i < kept.Count; i++)
-            {
-                if (kept[i].Nodes > kept[largest].Nodes) largest = i;
-            }
-
-            var victim = kept[largest];
-            kept.RemoveAt(largest);
-            dropped.Add(victim);
-            keptNodes -= Math.Max(0, victim.Nodes);
-            keptBytes -= Math.Max(0, victim.Bytes);
-            reason = "nodes-pruned";
-        }
-
-        // 3) 单节仍超：保留落地（留陈旧 DOM 比慢更差）并可见化。
         overNodes = budget.MaxNodes > 0 && keptNodes > budget.MaxNodes;
         overBytes = budget.MaxBytes > 0 && keptBytes > budget.MaxBytes;
-        if (overNodes || overBytes)
-        {
-            reason = overNodes ? "oversize-single-section" : "bytes-over-budget-kept";
-        }
+        if (!overNodes && !overBytes)
+            return new BudgetDecision(kept, dropped, keptNodes, keptBytes, reason);
 
+        // 2) stable（壳/结构/内容）永不丢弃：按体量裁 stable 会系统性删掉最大的主内容区，
+        //    导致「主区缺块 + 整次刷新被判失败」。超限只记账，整节落地（留陈旧 DOM 比丢块更差）。
+        reason = overNodes ? "oversize-single-section" : "bytes-over-budget-kept";
         return new BudgetDecision(kept, dropped, keptNodes, keptBytes, reason);
     }
 }

@@ -74,6 +74,8 @@ public static class SectionPlanAdapter
                     });
                     break;
                 case UiWriteKind.FullDocument when target.Payload is string document:
+                    // 整页计划允许 Name=null；所有执行/结果路径统一用 body，禁止空名被结果代数忽略。
+                    name = string.IsNullOrEmpty(name) ? "body" : name;
                     list.Add(new SectionPlan(
                         new SectionId("document", name),
                         SectionWriteMode.Patch,

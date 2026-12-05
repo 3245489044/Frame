@@ -79,7 +79,13 @@ public sealed class InMemoryNodeCarrier : INodeCarrier
                 }
             }
 
-            _records[key] = new CarrierRecord(key, text, digest, DateTimeOffset.UtcNow);
+            _records[key] = new CarrierRecord(
+                key,
+                text,
+                digest,
+                DateTimeOffset.UtcNow,
+                meta?.NodeType,
+                meta?.ThreadId);
             return Task.FromResult(CarrierWriteResult.Written());
         }
     }

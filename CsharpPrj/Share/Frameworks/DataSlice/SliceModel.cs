@@ -10,6 +10,19 @@ public readonly record struct ContentId(string Hash)
     public override string ToString() => Hash;
 }
 
+/// <summary>
+/// 通用运行坐标（中性名，不解释业务语义）：作用域 / 执行段 / 段内序号 / 执行体。
+/// <para>由消费方投影到 cause_json；本内核只保存与比较，不解释任何业务边界语义。</para>
+/// </summary>
+public sealed record SliceCoordinates(
+    string? ScopeId = null,
+    string? SegmentId = null,
+    int? Ordinal = null,
+    string? ActorId = null)
+{
+    public static SliceCoordinates Empty { get; } = new();
+}
+
 /// <summary>变更操作。数值与落库编码一致（0..4）。</summary>
 public enum ChangeOp
 {
@@ -49,7 +62,8 @@ public sealed record ChangeRecord(
     ContentId? Next,
     long Bytes,
     DateTimeOffset At,
-    string? CauseJson);
+    string? CauseJson,
+    SliceCoordinates? Coordinates = null);
 
 /// <summary>一次提交（一事务 = 一提交）。</summary>
 public sealed record CommitRecord(
@@ -83,7 +97,8 @@ public sealed record CommitDraft(
     string? CauseJson,
     string? Parent,
     CommitKind Kind,
-    bool DeferCommit = false);
+    bool DeferCommit = false,
+    SliceCoordinates? Coordinates = null);
 
 /// <summary>追加结果（空结果 = 本次无变更）。</summary>
 public sealed record SliceAppendResult(long SeqLo, long SeqHi, int ChangeCount)
@@ -110,3 +125,62 @@ public sealed record SliceMaterializeResult(bool Ok, string? Reason, int KeysWri
 
 /// <summary>读面缺口裁决（material gap / holes / duplicates 的单一载体；三处读面共用）。</summary>
 public sealed record SliceGapVerdict(int MaterialGapCount, int Holes, int Duplicates);
+
+/// <summary>差值粒度：键级可判 / 只能表级（含 Bulk）· 不可判定（含真实缺口）。</summary>
+public enum SliceGranularity
+{
+    Key = 0,
+    Table = 1,
+    Undecidable = 2,
+}
+
+/// <summary>区间内单键的净差（首尾哈希 + 过程统计）。<see cref="NetNoop"/> = 有 op 但首尾相同（改了又改回）。</summary>
+public sealed record SliceDeltaEntry(
+    string Table,
+    string Key,
+    ChangeKind Kind,
+    ContentId? Before,
+    ContentId? After,
+    int Ops,
+    long Bytes,
+    long SeqLo,
+    long SeqHi,
+    int WriterCount,
+    bool NetNoop);
+
+/// <summary>区间差统计。<see cref="Changes"/> = 区间内全部 op 数；其余为键级计数。</summary>
+public sealed record SliceDeltaStats(
+    int Changes,
+    int Added,
+    int Removed,
+    int Changed,
+    int NetNoop,
+    int Tables,
+    int NonInsertOps = 0,
+    double CauseCoverage = 1.0)
+{
+    public int ChangedKeys => Added + Removed + Changed;
+}
+
+/// <summary>区间差值。<see cref="Decidable"/>=false 时 <see cref="Reason"/> 给出不可判定来源。</summary>
+public sealed record SliceDelta(
+    bool Decidable,
+    string? Reason,
+    SliceGranularity Granularity,
+    IReadOnlyList<SliceDeltaEntry> Entries,
+    SliceDeltaStats Stats)
+{
+    public static SliceDelta Undecidable(string reason)
+        => new(false, reason, SliceGranularity.Undecidable,
+            Array.Empty<SliceDeltaEntry>(), new SliceDeltaStats(0, 0, 0, 0, 0, 0));
+}
+
+/// <summary>只读快照（不写文件）：键 → 最新哈希（null = 当前不存在）。缺口 ⇒ 不可判定，不伪造空集。</summary>
+public sealed record SliceSnapshot(
+    bool Decidable,
+    string? Reason,
+    IReadOnlyDictionary<(string Table, string Key), ContentId?> Entries)
+{
+    public static SliceSnapshot Undecidable(string reason)
+        => new(false, reason, new Dictionary<(string Table, string Key), ContentId?>());
+}

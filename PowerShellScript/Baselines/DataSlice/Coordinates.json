@@ -1,0 +1,9 @@
+{
+  "schema": "data-slice-coordinates-v1",
+  "columns": {
+    "scope_id": { "causeKey": "scope", "note": "作用域（消费方投影）" },
+    "segment_id": { "causeKey": "execution_id", "note": "执行段（消费方投影）" },
+    "ordinal": { "causeKey": "round", "type": "int", "note": "段内序号" },
+    "actor_id": { "causeKey": "turn_id", "note": "执行体引用" }
+  }
+}

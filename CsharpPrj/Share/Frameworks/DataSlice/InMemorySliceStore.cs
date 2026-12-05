@@ -112,12 +112,14 @@ public sealed class InMemorySliceStore : ISliceStore
         ContentId? next,
         long bytes,
         DateTimeOffset at,
-        string? causeJson)
+        string? causeJson,
+        SliceCoordinates? coordinates = null)
     {
         lock (_sync)
         {
             var seq = ++_maxSeq;
-            _changes.Add(new ChangeRecord(seq, commitId, sourceKey, table, key, op, prev, next, bytes, at, causeJson));
+            _changes.Add(new ChangeRecord(
+                seq, commitId, sourceKey, table, key, op, prev, next, bytes, at, causeJson, coordinates));
             return seq;
         }
     }

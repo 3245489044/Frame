@@ -15,13 +15,15 @@ public static class SliceSchema
     public const string GapTable = "slice_gap";
     public const string AnchorTable = "slice_anchor";
     public const string MetaTable = "slice_meta";
+    public const string RowKeyTable = "slice_rowkey";
 
     /// <summary>
     /// 各表列清单（门禁脚本的唯一列名来源：SELECT/INSERT 由本清单拼接；禁脚本另写一份）。
     /// 与 <see cref="Ddl"/> 的一致性由 DataSlice.Tests 断言（列名必须出现在 DDL 文本中）。
     /// </summary>
     public static string[] ChangeColumns { get; } = new[]
-        { "seq", "commit_id", "src", "tbl", "key", "op", "prev_hash", "new_hash", "bytes", "at", "cause_json" };
+        { "seq", "commit_id", "src", "tbl", "key", "op", "prev_hash", "new_hash", "bytes", "at", "cause_json",
+          "scope_id", "segment_id", "ordinal", "actor_id" };
 
     public static string[] BlobColumns { get; } = new[] { "hash", "codec", "data" };
 
@@ -46,7 +48,11 @@ public static class SliceSchema
           new_hash   TEXT,
           bytes      INTEGER NOT NULL DEFAULT 0,
           at         TEXT    NOT NULL,
-          cause_json TEXT
+          cause_json TEXT,
+          scope_id   TEXT,
+          segment_id TEXT,
+          ordinal    INTEGER,
+          actor_id   TEXT
         );
         CREATE INDEX IF NOT EXISTS ix_slice_change_key    ON slice_change(tbl,key,seq);
         CREATE INDEX IF NOT EXISTS ix_slice_change_commit ON slice_change(commit_id);
@@ -80,15 +86,57 @@ public static class SliceSchema
           seq_lo INTEGER NOT NULL, seq_hi INTEGER NOT NULL, cnt INTEGER NOT NULL,
           archive_path TEXT, at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS slice_rowkey(
+          tbl TEXT NOT NULL, rowid INTEGER NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL,
+          PRIMARY KEY(tbl,rowid)
+        );
         """;
 
-    /// <summary>建表（幂等）。</summary>
+    /// <summary>坐标列（v2 追加；旧库经幂等 ALTER 补齐，旧行 NULL = 坐标未知）。</summary>
+    public static string[] CoordinateColumns { get; } = { "scope_id", "segment_id", "ordinal", "actor_id" };
+
+    /// <summary>建表（幂等）。旧库先补列，再建依赖列的索引（顺序不可交换）。</summary>
     public static void Ensure(SQLiteConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
-        using var command = connection.CreateCommand();
-        command.CommandText = Ddl;
-        command.ExecuteNonQuery();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = Ddl;
+            command.ExecuteNonQuery();
+        }
+
+        EnsureCoordinateColumns(connection);
+
+        using (var indexes = connection.CreateCommand())
+        {
+            indexes.CommandText =
+                "CREATE INDEX IF NOT EXISTS ix_slice_change_span ON slice_change(scope_id,ordinal,seq);" +
+                "CREATE INDEX IF NOT EXISTS ix_slice_change_seg  ON slice_change(segment_id,seq);";
+            indexes.ExecuteNonQuery();
+        }
+    }
+
+    private static void EnsureCoordinateColumns(SQLiteConnection connection)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var info = connection.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(slice_change);";
+            using var reader = info.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!reader.IsDBNull(1)) existing.Add(reader.GetString(1));
+            }
+        }
+
+        foreach (var column in CoordinateColumns)
+        {
+            if (existing.Contains(column)) continue;
+            var type = string.Equals(column, "ordinal", StringComparison.OrdinalIgnoreCase) ? "INTEGER" : "TEXT";
+            using var alter = connection.CreateCommand();
+            alter.CommandText = $"ALTER TABLE slice_change ADD COLUMN {column} {type};";
+            alter.ExecuteNonQuery();
+        }
     }
 
     /// <summary>自抑制判定：账本自身表不捕获（递归捕获 = 0）。</summary>

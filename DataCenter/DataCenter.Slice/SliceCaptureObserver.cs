@@ -16,6 +16,7 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
     private readonly int _bulkRowThreshold;
     private readonly int _anchorEveryN;
     private readonly ISliceCauseSource _cause;
+    private readonly Func<string, SliceRowShape?>? _rowShape;
     private readonly Func<string, bool> _inScope;
     private readonly ConcurrentDictionary<string, SourceState> _sources = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Lazy<bool> HookSupported = new(ProbeHook, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -26,7 +27,8 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
         int bulkRowThreshold,
         int anchorEveryN,
         ISliceCauseSource? cause = null,
-        Func<string, bool>? inScope = null)
+        Func<string, bool>? inScope = null,
+        Func<string, SliceRowShape?>? rowShape = null)
     {
         _mode = mode;
         // 数值唯一来源 = 声明面（Scope.json → SliceDeclaration）；非法值 fail-fast，禁把非法入参洗成默认值。
@@ -38,6 +40,7 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
             : anchorEveryN > 0 ? anchorEveryN : throw new ArgumentOutOfRangeException(nameof(anchorEveryN), anchorEveryN, "anchorEveryN 必须为正（声明面提供）。");
         _cause = cause ?? NullSliceCauseSource.Instance;
         _inScope = inScope ?? (_ => true);
+        _rowShape = rowShape;
     }
 
     public void OnOpened(string sourceKey, DbConnection connection)

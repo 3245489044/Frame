@@ -34,6 +34,9 @@ public sealed partial class SliceCaptureObserver
         /// <summary>行号 → 键（仅用于删除时恢复键；驱动不提供旧值）。</summary>
         public readonly Dictionary<(string Table, long RowId), string> RowKeys = new();
 
+        /// <summary>已诊断过的未知表（每表一次；禁逐行刷屏）。</summary>
+        public readonly HashSet<string> UnknownTables = new(StringComparer.Ordinal);
+
         public bool TxOpen;
 
         public string? TxCommitId;

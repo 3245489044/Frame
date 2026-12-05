@@ -110,6 +110,144 @@ public static class SliceQuery
         return new SliceMaterializeResult(true, null, written);
     }
 
+    /// <summary>
+    /// 区间净差（唯一差值实现）：首尾哈希 + 全量 op 统计；<c>before==after</c> 不再丢弃（标 <see cref="SliceDeltaEntry.NetNoop"/>）。
+    /// <para>含真实缺口 ⇒ 不可判定；含 Bulk ⇒ 只能表级（键级判据不得使用）。</para>
+    /// </summary>
+    public static SliceDelta Delta(ISliceReadStore store, long loExclusive, long hiInclusive)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        if (hiInclusive < loExclusive)
+        {
+            return new SliceDelta(true, null, SliceGranularity.Key,
+                Array.Empty<SliceDeltaEntry>(), new SliceDeltaStats(0, 0, 0, 0, 0, 0));
+        }
+
+        var changes = store.GetChanges(loExclusive, hiInclusive);
+        if (HasMaterialGap(store, loExclusive, hiInclusive, out var reason))
+        {
+            return SliceDelta.Undecidable(reason);
+        }
+
+        var bulk = changes.Any(static c => c.Op == ChangeOp.Bulk || string.Equals(c.Key, "*", StringComparison.Ordinal));
+        var entries = new List<SliceDeltaEntry>();
+        var added = 0;
+        var removed = 0;
+        var changed = 0;
+        var netNoop = 0;
+        var nonInsert = 0;
+
+        foreach (var group in changes
+                     .GroupBy(c => (c.Table, c.Key))
+                     .OrderBy(g => g.Key.Table, StringComparer.Ordinal)
+                     .ThenBy(g => g.Key.Key, StringComparer.Ordinal))
+        {
+            var ordered = group.OrderBy(c => c.Seq).ToList();
+            var before = ordered[0].Prev;
+            var after = ordered[^1].Next;
+            var kind = (before, after) switch
+            {
+                (null, not null) => ChangeKind.Added,
+                (not null, null) => ChangeKind.Removed,
+                _ => ChangeKind.Changed,
+            };
+
+            var isNoop = kind == ChangeKind.Changed && before == after;
+            if (isNoop) netNoop++;
+            switch (kind)
+            {
+                case ChangeKind.Added: added++; break;
+                case ChangeKind.Removed: removed++; break;
+                default: changed++; break;
+            }
+
+            nonInsert += ordered.Count(static c => c.Op != ChangeOp.Insert);
+            var writerCount = ordered
+                .Select(static c => c.Coordinates?.SegmentId)
+                .Where(static id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.Ordinal)
+                .Count();
+
+            entries.Add(new SliceDeltaEntry(
+                group.Key.Table,
+                group.Key.Key,
+                kind,
+                before,
+                after,
+                ordered.Count,
+                ordered.Sum(static c => c.Bytes),
+                ordered[0].Seq,
+                ordered[^1].Seq,
+                writerCount,
+                isNoop));
+        }
+
+        var stats = new SliceDeltaStats(
+            changes.Count,
+            added,
+            removed,
+            changed,
+            netNoop,
+            entries.Select(static e => e.Table).Distinct(StringComparer.Ordinal).Count(),
+            nonInsert,
+            SliceIntegrity.CauseCoverage(changes));
+
+        return new SliceDelta(true, null, bulk ? SliceGranularity.Table : SliceGranularity.Key, entries, stats);
+    }
+
+    /// <summary>
+    /// 只读快照（不写文件）：键 → 最新哈希（null = 当前不存在）。缺口 ⇒ 不可判定（不伪造空集）。
+    /// </summary>
+    public static SliceSnapshot Snapshot(ISliceReadStore store, long seq)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        if (HasMaterialGap(store, 0, seq, out var reason))
+        {
+            return SliceSnapshot.Undecidable(reason);
+        }
+
+        var latest = new Dictionary<(string Table, string Key), ContentId?>();
+        foreach (var change in store.GetChanges(0, seq))
+        {
+            latest[(change.Table, change.Key)] = change.Next;
+        }
+
+        return new SliceSnapshot(true, null, latest);
+    }
+
+    /// <summary>区间内是否存在真实缺口（陈旧/伪 gap 不算）。</summary>
+    private static bool HasMaterialGap(ISliceReadStore store, long lo, long hi, out string reason)
+    {
+        reason = string.Empty;
+        if (hi < lo) return false;
+
+        var candidates = new List<GapRecord>();
+        foreach (var gap in store.GetGaps())
+        {
+            if (gap.SeqHi >= lo && gap.SeqLo <= hi) candidates.Add(gap);
+        }
+
+        if (candidates.Count == 0) return false;
+
+        // MaterialGaps 要求严格升序无重复：先归一（重复 seq = 账本损坏，读取面另计，不在差值判据里抛）。
+        var all = store.GetChanges(0, hi)
+            .OrderBy(static c => c.Seq)
+            .GroupBy(static c => c.Seq)
+            .Select(static g => g.First())
+            .ToList();
+
+        foreach (var gap in SliceIntegrity.MaterialGaps(all, candidates))
+        {
+            if (gap.SeqLo <= hi && gap.SeqHi >= lo)
+            {
+                reason = $"gap:{gap.SeqLo}-{gap.SeqHi}:{gap.Reason}";
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static bool HasGap(ISliceReadStore store, long lo, long hi, out string reason)
     {
         reason = string.Empty;

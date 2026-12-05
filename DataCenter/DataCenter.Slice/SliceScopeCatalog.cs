@@ -57,7 +57,8 @@ public sealed record SliceOptions(
     int BulkRowThreshold,
     int AnchorEveryNCommits,
     SliceScopeCatalog Catalog,
-    string? PrimarySourcePath = null)
+    string? PrimarySourcePath = null,
+    Func<string, SliceRowShape?>? RowShape = null)
 {
     /// <summary>声明缺失/非法时的显式禁用档（不捕获、不建表；可见化由调用方负责）。</summary>
     public static SliceOptions Disabled { get; } = new(SliceMode.Off, 0, 0, SliceScopeCatalog.Empty);

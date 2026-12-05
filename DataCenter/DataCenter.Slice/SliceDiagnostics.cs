@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
+using Share.DataSlice;
 
 namespace DataCenter.Slice;
 
@@ -177,21 +178,24 @@ public static class SliceDiagnostics
 }
 
 
-/// <summary>因果来源端口：由宿主从 ambient 读取（内核不认识 run/round/iteration）。</summary>
+/// <summary>结构化因果：不透明 JSON（原文单源）+ 中性运行坐标（派生投影）。</summary>
+public sealed record SliceCause(string? Json, SliceCoordinates? Coordinates);
+
+/// <summary>因果来源端口：由宿主从 ambient 读取（内核不认识任何业务边界语义）。</summary>
 public interface ISliceCauseSource
 {
-    string? CurrentCauseJson();
+    SliceCause? CurrentCause();
 }
 
-/// <summary>委托实现：宿主把 ambient（如 run 作用域事实）投影为不透明 JSON，内核与适配层都不认识其字段语义。</summary>
+/// <summary>委托实现：宿主把 ambient（执行作用域事实）投影为不透明 JSON + 中性坐标，框架不认识字段语义。</summary>
 public sealed class DelegateSliceCauseSource : ISliceCauseSource
 {
-    private readonly Func<string?> _read;
+    private readonly Func<SliceCause?> _read;
 
-    public DelegateSliceCauseSource(Func<string?> read)
+    public DelegateSliceCauseSource(Func<SliceCause?> read)
         => _read = read ?? throw new ArgumentNullException(nameof(read));
 
-    public string? CurrentCauseJson() => _read();
+    public SliceCause? CurrentCause() => _read();
 }
 
 /// <summary>默认实现：无因果（空 cause 可被计数，SL7）。</summary>
@@ -199,5 +203,5 @@ public sealed class NullSliceCauseSource : ISliceCauseSource
 {
     public static NullSliceCauseSource Instance { get; } = new();
 
-    public string? CurrentCauseJson() => null;
+    public SliceCause? CurrentCause() => null;
 }

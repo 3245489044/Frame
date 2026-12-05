@@ -22,14 +22,50 @@ internal sealed partial class SqlSliceStore
 
     public IReadOnlyList<ChangeRecord> GetChanges(long seqLoExclusive, long seqHiInclusive)
         => _commands.Query(
-            "SELECT seq,commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json FROM slice_change " +
+            "SELECT seq,commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json," +
+            "scope_id,segment_id,ordinal,actor_id FROM slice_change " +
             "WHERE seq > @lo AND seq <= @hi ORDER BY seq;",
             MapChange,
             new Dictionary<string, object> { ["@lo"] = seqLoExclusive, ["@hi"] = seqHiInclusive });
 
+    /// <summary>按通用坐标取区间变更（走 ix_slice_change_span / seg；未使用的过滤参数传 null）。</summary>
+    public IReadOnlyList<ChangeRecord> GetChangesBySpan(
+        string? scopeId, string? segmentId, int? ordinal, long seqLoExclusive, long seqHiInclusive)
+    {
+        var sql = "SELECT seq,commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json," +
+                  "scope_id,segment_id,ordinal,actor_id FROM slice_change " +
+                  "WHERE seq > @lo AND seq <= @hi";
+        var parameters = new Dictionary<string, object>
+        {
+            ["@lo"] = seqLoExclusive,
+            ["@hi"] = seqHiInclusive,
+        };
+        if (scopeId is not null)
+        {
+            sql += " AND scope_id = @scope";
+            parameters["@scope"] = scopeId;
+        }
+
+        if (segmentId is not null)
+        {
+            sql += " AND segment_id = @segment";
+            parameters["@segment"] = segmentId;
+        }
+
+        if (ordinal is not null)
+        {
+            sql += " AND ordinal = @ordinal";
+            parameters["@ordinal"] = ordinal.Value;
+        }
+
+        sql += " ORDER BY seq;";
+        return _commands.Query(sql, MapChange, parameters);
+    }
+
     public IReadOnlyList<ChangeRecord> GetHistory(string table, string key)
         => _commands.Query(
-            "SELECT seq,commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json FROM slice_change " +
+            "SELECT seq,commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json," +
+            "scope_id,segment_id,ordinal,actor_id FROM slice_change " +
             "WHERE tbl=@t AND key=@k ORDER BY seq;",
             MapChange,
             new Dictionary<string, object> { ["@t"] = table, ["@k"] = key });
@@ -81,7 +117,15 @@ internal sealed partial class SqlSliceStore
             ToId(row.Text(7)),
             row.Long(8),
             row.DateTimeOffset(9),
-            row.NullableText(10));
+            row.NullableText(10),
+            ToCoordinates(row.NullableText(11), row.NullableText(12), row.NullableText(13), row.NullableText(14)));
+
+    private static SliceCoordinates? ToCoordinates(string? scope, string? segment, string? ordinal, string? actor)
+    {
+        if (scope is null && segment is null && ordinal is null && actor is null) return null;
+        int? number = int.TryParse(ordinal, out var parsed) ? parsed : null;
+        return new SliceCoordinates(scope, segment, number, actor);
+    }
 
     private static CommitRecord MapCommit(SqliteRow row)
         => new(

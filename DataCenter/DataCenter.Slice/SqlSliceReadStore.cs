@@ -7,7 +7,7 @@ namespace DataCenter.Slice;
 /// 只读载体（跨线程查询）：每次调用另开只读连接（不占写权、不参与事务门）。
 /// 查询语义仍由 <see cref="SliceQuery"/> 单源实现，本类只做连接生命周期。
 /// </summary>
-public sealed class SqlSliceReadStore : ISliceReadStore
+public sealed class SqlSliceReadStore : ISliceReadStore, ISliceSpanSource
 {
     private readonly string _connectionString;
 
@@ -43,6 +43,12 @@ public sealed class SqlSliceReadStore : ISliceReadStore
     public IReadOnlyList<AnchorRecord> GetAnchors() => With(store => store.GetAnchors());
 
     public long GetMaxSeq() => With(store => store.GetMaxSeq());
+
+    /// <summary>按通用坐标取区间变更（差值语义仍在 <see cref="SliceQuery"/>；本类只做 SQL 取数）。</summary>
+    public IReadOnlyList<ChangeRecord> GetChangesBySpan(
+        string? scopeId, string? segmentId, int? ordinal, long seqLoExclusive, long seqHiInclusive)
+        => With(store => ((SqlSliceStore)store).GetChangesBySpan(
+            scopeId, segmentId, ordinal, seqLoExclusive, seqHiInclusive));
 
     private T With<T>(Func<ISliceReadStore, T> query)
     {

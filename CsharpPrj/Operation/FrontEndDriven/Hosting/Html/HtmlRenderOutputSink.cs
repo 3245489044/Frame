@@ -60,17 +60,26 @@ public sealed class HtmlRenderOutputSink : IRefreshSink
             var written = new HashSet<string>(result.Written, StringComparer.Ordinal);
             var unchanged = new HashSet<string>(
                 result.UnchangedTargets ?? Array.Empty<string>(), StringComparer.Ordinal);
-            var targets = plan.Targets.Select(t => t.Name ?? string.Empty).ToArray();
-            var allWritten = targets.All(written.Contains);
-            var allConfirmedUnchanged = targets.All(unchanged.Contains);
-            if (allWritten && result.Status == UiWriteStatus.Applied)
+            var targets = plan.Targets.Select(t => NormalizeTarget(plan.Kind, t.Name)).ToArray();
+            var allCovered = targets.All(name => written.Contains(name) || unchanged.Contains(name));
+            var hasFailure = result.FailedTargets is { Count: > 0 }
+                             || result.Status is UiWriteStatus.Failed or UiWriteStatus.Partial
+                                 or UiWriteStatus.NotFound or UiWriteStatus.NotReady or UiWriteStatus.KeyConflict;
+            if (allCovered && !hasFailure)
             {
-                _onDelivered?.Invoke(delivery.SlotKey);
-                return DeliveryResult.Changed(delivery.Fingerprint);
+                // 同一拍可混合“区域 A 未变、区域 B 新写”；只有实际发生写入才向上报告 Changed。
+                var anyWritten = targets.Any(written.Contains);
+                if (anyWritten)
+                {
+                    _onDelivered?.Invoke(delivery.SlotKey);
+                    return DeliveryResult.Changed(delivery.Fingerprint);
+                }
+
+                return DeliveryResult.Unchanged(delivery.Fingerprint);
             }
 
-            // 空计划/纯跳过没有目标，可按合法未变收敛；非空计划必须有逐目标未变确认。
-            if (targets.Length == 0 || allConfirmedUnchanged)
+            // 空计划没有目标，也没有失败 ⇒ 合法未变；非空计划必须被 Written/Unchanged 完整覆盖。
+            if (targets.Length == 0 && !hasFailure)
                 return DeliveryResult.Unchanged(delivery.Fingerprint);
 
             return DeliveryResult.NotDelivered(
@@ -81,4 +90,8 @@ public sealed class HtmlRenderOutputSink : IRefreshSink
             return DeliveryResult.NotDelivered(ex);
         }
     }
+
+    /// <summary>整页目标在计划中允许 null；旧/批量写路径统一以 body 报告，比较前必须归一。</summary>
+    private static string NormalizeTarget(UiWriteKind kind, string? name)
+        => kind == UiWriteKind.FullDocument && string.IsNullOrEmpty(name) ? "body" : name ?? string.Empty;
 }

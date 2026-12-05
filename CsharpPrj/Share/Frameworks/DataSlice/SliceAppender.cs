@@ -57,7 +57,8 @@ public sealed class SliceAppender : ISliceAppender
                 next,
                 draft.Bytes,
                 draft.At,
-                commit.CauseJson);
+                commit.CauseJson,
+                commit.Coordinates);
 
             seqLo ??= seq;
             seqHi = seq;

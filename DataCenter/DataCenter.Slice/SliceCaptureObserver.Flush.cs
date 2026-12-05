@@ -19,6 +19,7 @@ public sealed partial class SliceCaptureObserver
         }
 
         var previousMasterDigest = state.MasterDigest;
+        var cause = _cause.CurrentCause();
         try
         {
             var drafts = BuildDrafts(state, pending);
@@ -26,7 +27,7 @@ public sealed partial class SliceCaptureObserver
 
             if (drafts.Count > 0)
             {
-                AppendDrafts(state, drafts, ResolveCommitKind(drafts));
+                AppendDrafts(state, drafts, ResolveCommitKind(drafts), cause);
             }
 
             state.FlushFailures = 0;
@@ -101,17 +102,23 @@ public sealed partial class SliceCaptureObserver
                 continue;
             }
 
-            var (key, doc) = TryReadRow(state.Connection, table, rowId);
+            var shape = ResolveShape(state, table);
+            if (shape is null) continue;
+
+            var (key, doc) = TryReadRow(state.Connection, table, shape, rowId);
             if (key is null)
             {
-                // 删除：驱动不提供旧值，键取自本次会话已见缓存；不可知则用行号占位（可见、不伪装）。
-                var delKey = state.RowKeys.TryGetValue((table, rowId), out var cached) ? cached : "#rid:" + rowId;
+                // 删除：驱动不提供旧值；键取自本会话缓存 / slice_rowkey / 行号占位（可见、不伪装）。
+                var delKey = state.RowKeys.TryGetValue((table, rowId), out var cached)
+                    ? cached
+                    : state.Store.FindRowKey(table, rowId) ?? "#rid:" + rowId;
                 drafts.Add(new ChangeDraft(table, delKey, ChangeOp.Delete, null, 0, DateTimeOffset.UtcNow));
                 state.RowKeys.Remove((table, rowId));
                 continue;
             }
 
             state.RowKeys[(table, rowId)] = key;
+            state.Store.UpsertRowKey(table, rowId, key, state.Store.GetMaxSeq());
             var head = state.Store.GetHead(table, key);
             var op = head?.Hash is null ? ChangeOp.Insert : ChangeOp.Update;
             drafts.Add(new ChangeDraft(
@@ -126,10 +133,36 @@ public sealed partial class SliceCaptureObserver
         return drafts;
     }
 
-    private static (string? Key, string? Doc) TryReadRow(SQLiteConnection connection, string table, long rowId)
+    /// <summary>行形状解析：未注入委托 ⇒ 旧节点形（过渡）；注入但未命中 ⇒ 每表一次诊断（禁刷屏）。</summary>
+    private SliceRowShape? ResolveShape(SourceState state, string table)
     {
+        if (_rowShape is null) return LegacyShape;
+        var shape = _rowShape(table);
+        if (shape is not null) return shape;
+        if (state.UnknownTables.Add(table))
+        {
+            SliceDiagnostics.Report("unknown-table", null, state.Key);
+        }
+
+        return null;
+    }
+
+    /// <summary>过渡默认形状（未注入声明时）；SQL 侧不再写死列名。</summary>
+    private static readonly SliceRowShape LegacyShape = new("NodeKey", "Doc");
+
+    private static (string? Key, string? Doc) TryReadRow(
+        SQLiteConnection connection, string table, SliceRowShape shape, long rowId)
+    {
+        if (!SliceSchema.IsSafeIdentifier(shape.KeyColumn) || !SliceSchema.IsSafeIdentifier(shape.ContentColumn))
+        {
+            SliceDiagnostics.Report("unsafe-row-shape", null, table);
+            return (null, null);
+        }
+
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT [NodeKey],[Doc] FROM [" + table + "] WHERE [Id]=@id LIMIT 1;";
+        command.CommandText =
+            "SELECT [" + shape.KeyColumn + "],[" + shape.ContentColumn + "] FROM [" + table + "] " +
+            "WHERE rowid=@id LIMIT 1;";
         command.Parameters.AddWithValue("@id", rowId);
         using var reader = command.ExecuteReader();
         if (!reader.Read()) return (null, null);

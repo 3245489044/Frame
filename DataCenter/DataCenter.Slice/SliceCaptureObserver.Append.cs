@@ -7,7 +7,7 @@ public sealed partial class SliceCaptureObserver
 {
     private const int MaxConsecutiveFlushFailures = 3;
 
-    private void AppendDrafts(SourceState state, IReadOnlyList<ChangeDraft> drafts, CommitKind kind)
+    private void AppendDrafts(SourceState state, IReadOnlyList<ChangeDraft> drafts, CommitKind kind, SliceCause? cause)
     {
         if (drafts.Count == 0) return;
 
@@ -15,7 +15,8 @@ public sealed partial class SliceCaptureObserver
         if (state.TxOpen && state.TxCommitId is not null)
         {
             var deferred = new CommitDraft(
-                state.TxCommitId, DateTimeOffset.UtcNow, _cause.CurrentCauseJson(), null, kind, DeferCommit: true);
+                state.TxCommitId, DateTimeOffset.UtcNow, cause?.Json, null, kind,
+                DeferCommit: true, Coordinates: cause?.Coordinates);
             var deferredResult = state.Appender.AppendAsync(drafts, deferred).GetAwaiter().GetResult();
             if (!deferredResult.HasChanges) return;
 
@@ -32,7 +33,8 @@ public sealed partial class SliceCaptureObserver
             var commitId = AllocateCommitId(state);
             state.LastAttemptCommitId = commitId;
             var commit = new CommitDraft(
-                commitId, DateTimeOffset.UtcNow, _cause.CurrentCauseJson(), null, kind, DeferCommit: false);
+                commitId, DateTimeOffset.UtcNow, cause?.Json, null, kind,
+                DeferCommit: false, Coordinates: cause?.Coordinates);
             var result = state.Appender.AppendAsync(drafts, commit).GetAwaiter().GetResult();
             if (!result.HasChanges) return;
 

@@ -255,4 +255,40 @@ public static class SliceIntegrity
 
         return duplicates;
     }
+
+    /// <summary>append-only 违规数：非 <see cref="ChangeOp.Insert"/> 的 op 计数（事件表纪律判据）。</summary>
+    public static int AppendOnlyViolations(IEnumerable<ChangeRecord> changes)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var violations = 0;
+        foreach (var change in changes)
+        {
+            if (change.Op != ChangeOp.Insert) violations++;
+        }
+
+        return violations;
+    }
+
+    /// <summary>同键写者计数：每个 (表,键) 的 <c>segment_id</c> 去重数（运行期单写者判据）。</summary>
+    public static IReadOnlyDictionary<(string Table, string Key), int> WriterCounts(IEnumerable<ChangeRecord> changes)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var result = new Dictionary<(string Table, string Key), int>();
+        var writers = new Dictionary<(string Table, string Key), HashSet<string>>();
+        foreach (var change in changes)
+        {
+            var key = (change.Table, change.Key);
+            if (!writers.TryGetValue(key, out var set))
+            {
+                writers[key] = set = new HashSet<string>(StringComparer.Ordinal);
+            }
+
+            var segment = change.Coordinates?.SegmentId;
+            if (string.IsNullOrWhiteSpace(segment)) continue;
+            set.Add(segment);
+            result[key] = set.Count;
+        }
+
+        return result;
+    }
 }

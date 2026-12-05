@@ -6,7 +6,8 @@
 > 权威边界：本文是「优先建什么、放在哪层、按什么顺序」的设计与实施权威；
 > 参数/阈值的数值单源仍在 `.clinerules\axioms.md` §9，本文不复制数值。
 > 关联文档：`Frame\DataCenter\Doc\DataCenter-声明式框架提取-框架优先设计与实施.md`（同体例先例）、
-> `Projects\Plug\Agent\doc\Agent-框架架构缺陷分析-2026-12-05.md`（消费方结构性缺陷背景）。
+> `Projects\Plug\Agent\doc\Agent-框架架构缺陷分析-2026-12-05.md`（消费方结构性缺陷背景）、
+> `Frame\DataCenter\Doc\DataCenter-数据切片运行差值通用框架-实施记录与后续.md`（本轮实施记录与待收口事项）。
 
 ---
 

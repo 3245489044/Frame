@@ -281,10 +281,15 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
 
             // 整帧依赖不能被 Partial 绕过；Nothing 只有在原计划本来为空时才表示完成，
             // 否则它可能是帧预算丢弃整计划（未触 DOM，不得推进任何指纹）。
-            var allConfirmed = result.Status is UiWriteStatus.Applied or UiWriteStatus.Skipped
-                               && result.FailedTargets is not { Count: > 0 }
-                               && plannedTargetNames.All(confirmed.Contains)
-                               && executed.Targets.All(target => confirmed.Contains(target.Name ?? string.Empty));
+            var emptyPlanCompleted = plannedTargetNames.Length == 0
+                                     && executed.Targets.Count == 0
+                                     && result.Status is UiWriteStatus.Nothing or UiWriteStatus.Applied or UiWriteStatus.Skipped
+                                     && result.FailedTargets is not { Count: > 0 };
+            var allConfirmed = emptyPlanCompleted
+                               || (result.Status is UiWriteStatus.Applied or UiWriteStatus.Skipped
+                                   && result.FailedTargets is not { Count: > 0 }
+                                   && plannedTargetNames.All(confirmed.Contains)
+                                   && executed.Targets.All(target => confirmed.Contains(target.Name ?? string.Empty)));
 
             foreach (var commit in commits)
             {

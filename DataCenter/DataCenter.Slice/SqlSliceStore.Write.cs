@@ -47,11 +47,13 @@ internal sealed partial class SqlSliceStore : ISliceStore
         ContentId? next,
         long bytes,
         DateTimeOffset at,
-        string? causeJson)
+        string? causeJson,
+        SliceCoordinates? coordinates = null)
     {
         using var command = _commands.CreateCommand(
-            "INSERT INTO slice_change(commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json) " +
-            "VALUES(@c,@s,@t,@k,@o,@p,@n,@b,@a,@cause);");
+            "INSERT INTO slice_change(commit_id,src,tbl,key,op,prev_hash,new_hash,bytes,at,cause_json," +
+            "scope_id,segment_id,ordinal,actor_id) " +
+            "VALUES(@c,@s,@t,@k,@o,@p,@n,@b,@a,@cause,@scope,@segment,@ordinal,@actor);");
         command.Add("@c", commitId);
         command.Add("@s", sourceKey);
         command.Add("@t", table);
@@ -62,6 +64,10 @@ internal sealed partial class SqlSliceStore : ISliceStore
         command.Add("@b", bytes);
         command.Add("@a", at.ToString("O"));
         command.Add("@cause", causeJson);
+        command.Add("@scope", coordinates?.ScopeId);
+        command.Add("@segment", coordinates?.SegmentId);
+        command.Add("@ordinal", coordinates?.Ordinal);
+        command.Add("@actor", coordinates?.ActorId);
         command.ExecuteNonQuery();
 
         using var idCommand = _commands.CreateCommand("SELECT last_insert_rowid();");
@@ -163,6 +169,35 @@ internal sealed partial class SqlSliceStore : ISliceStore
         command.Add("@t", anchor.Table);
         command.Add("@k", anchor.KeyCount);
         command.Add("@d", anchor.Digest.Hash);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>行号 → 键（删除时驱动不提供旧值，用派生索引恢复；单写者 = 捕获观察者）。</summary>
+    public void UpsertRowKey(string table, long rowId, string key, long seq)
+    {
+        using var command = _commands.CreateCommand(
+            "INSERT INTO slice_rowkey(tbl,rowid,key,seq) VALUES(@t,@r,@k,@s) " +
+            "ON CONFLICT(tbl,rowid) DO UPDATE SET key=excluded.key, seq=excluded.seq;");
+        command.Add("@t", table);
+        command.Add("@r", rowId);
+        command.Add("@k", key);
+        command.Add("@s", seq);
+        command.ExecuteNonQuery();
+    }
+
+    public string? FindRowKey(string table, long rowId)
+    {
+        using var command = _commands.CreateCommand("SELECT key FROM slice_rowkey WHERE tbl=@t AND rowid=@r LIMIT 1;");
+        command.Add("@t", table);
+        command.Add("@r", rowId);
+        return command.ExecuteScalar() as string;
+    }
+
+    public void RemoveRowKey(string table, long rowId)
+    {
+        using var command = _commands.CreateCommand("DELETE FROM slice_rowkey WHERE tbl=@t AND rowid=@r;");
+        command.Add("@t", table);
+        command.Add("@r", rowId);
         command.ExecuteNonQuery();
     }
 

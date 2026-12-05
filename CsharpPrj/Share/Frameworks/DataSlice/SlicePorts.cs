@@ -44,7 +44,8 @@ public interface ISliceStore : ISliceReadStore
         ContentId? next,
         long bytes,
         DateTimeOffset at,
-        string? causeJson);
+        string? causeJson,
+        SliceCoordinates? coordinates = null);
 
     void SetHead(string table, string key, ContentId? hash, long seq);
 

@@ -28,6 +28,7 @@ public sealed partial class SliceCaptureObserver
 
         try
         {
+            var cause = _cause.CurrentCause();
             Flush(state);
 
             var previousMasterDigest = state.MasterDigest;
@@ -36,7 +37,7 @@ public sealed partial class SliceCaptureObserver
                 var ddlDrafts = new List<ChangeDraft>();
                 if (TryAddDdlDraft(state, force: true, ddlDrafts))
                 {
-                    AppendDrafts(state, ddlDrafts, CommitKind.Ddl);
+                    AppendDrafts(state, ddlDrafts, CommitKind.Ddl, cause);
                 }
             }
             catch
@@ -77,7 +78,8 @@ public sealed partial class SliceCaptureObserver
 
     private void AppendCommitRow(SourceState state, string commitId, long seqLo, long seqHi, CommitKind kind)
     {
-        var record = new CommitRecord(commitId, seqLo, seqHi, DateTimeOffset.UtcNow, _cause.CurrentCauseJson(), null, kind);
+        var cause = _cause.CurrentCause();
+        var record = new CommitRecord(commitId, seqLo, seqHi, DateTimeOffset.UtcNow, cause?.Json, null, kind);
         try
         {
             state.Appender.AppendCommit(record);

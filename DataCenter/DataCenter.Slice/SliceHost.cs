@@ -22,7 +22,8 @@ public sealed class SliceHost : IDisposable
             options.BulkRowThreshold,
             options.AnchorEveryNCommits,
             causeSource,
-            _catalog.IsInScope);
+            _catalog.IsInScope,
+            options.RowShape);
 
         _primarySourcePath = options.PrimarySourcePath
                              ?? _catalog.Sources.FirstOrDefault(s => string.Equals(s.State, "in", StringComparison.OrdinalIgnoreCase))?.RelativePath
@@ -35,28 +36,8 @@ public sealed class SliceHost : IDisposable
     /// <summary>注入写 host 的观察者列表（恰一个）。</summary>
     public IReadOnlyList<IWriteConnectionObserver> Observers => new[] { _observer };
 
-    /// <summary>登记命名切片引用（run/round/iter/cand 边界调用）。</summary>
+    /// <summary>登记命名切片引用（边界命名由消费方组合；本层不解释 scope/name 语义）。</summary>
     public void Mark(string scope, string name) => _observer.Mark(scope, name);
-
-    /// <summary>run 边界：开始 / 结束。</summary>
-    public void MarkRunStart(string runId) => Mark(SliceRefNames.RunScope, SliceRefNames.RunStart(runId));
-
-    public void MarkRunEnd(string runId) => Mark(SliceRefNames.RunScope, SliceRefNames.RunEnd(runId));
-
-    /// <summary>轮次边界：开始 / 结束。</summary>
-    public void MarkRoundStart(string runId, int round) => Mark(SliceRefNames.RoundScope, SliceRefNames.RoundStart(runId, round));
-
-    public void MarkRoundEnd(string runId, int round) => Mark(SliceRefNames.RoundScope, SliceRefNames.RoundEnd(runId, round));
-
-    /// <summary>迭代边界：进入 / 终裁（终裁 = settle）。</summary>
-    public void MarkIterationStart(string iterationId) => Mark(SliceRefNames.IterationScope, SliceRefNames.IterationStart(iterationId));
-
-    public void MarkIterationSettle(string iterationId) => Mark(SliceRefNames.IterationScope, SliceRefNames.IterationSettle(iterationId));
-
-    /// <summary>候选边界：应用前 / 验证后（B-P4 前置）。</summary>
-    public void MarkCandidateBase(string candidateId) => Mark(SliceRefNames.CandidateScope, SliceRefNames.CandidateBase(candidateId));
-
-    public void MarkCandidateResult(string candidateId) => Mark(SliceRefNames.CandidateScope, SliceRefNames.CandidateResult(candidateId));
 
     /// <summary>引用落盘补写（边界处调用；失败在 shadow 下只记可见告警）。</summary>
     public bool TryFlushRefs() => _observer.TryFlushRefs(_primarySourcePath);

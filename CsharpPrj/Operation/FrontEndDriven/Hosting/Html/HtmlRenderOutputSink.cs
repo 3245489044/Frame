@@ -1,6 +1,8 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Strategy.Refresh.Model;
@@ -11,8 +13,8 @@ namespace FrontEndDriven.HtmlHosting;
 
 /// <summary>
 /// HTML 写落地端口（通用实现）—— 把刷新产出的 <see cref="RenderOutput"/> 交付给 DOM 写协调器。
-/// <para>未装配执行器 / 产物非写计划 / Partial/Failed ⇒ 未完整送达（不推进整体 baseline，可重试）；
-/// Skipped/Nothing ⇒ 已确认但未变化；只有完整 Applied 才视为内容变化并回调「直接写已落地」。
+/// <para>未装配执行器 / 产物非写计划 / 任一原计划目标未写且未确认不变 ⇒ 未完整送达（不推进整体 baseline，可重试）；
+/// 全部目标明确未变 ⇒ 未变化；只有原计划全部目标已写且状态为 Applied 才视为完整内容变化并回调「直接写已落地」。
 /// 部分成功目标由渲染流水线的逐目标结算自行提交，重试不会无谓重写已成功区域。</para>
 /// </summary>
 public sealed class HtmlRenderOutputSink : IRefreshSink
@@ -52,22 +54,27 @@ public sealed class HtmlRenderOutputSink : IRefreshSink
             // 兼容其他 IUiRenderExecutor 实现：运行时通常已用“预算裁剪后的计划”结算；
             // 流水线内部幂等，重复通知不会回退水位。
             plan.OnSettled?.Invoke(plan, result);
-            if (result.Status == UiWriteStatus.Applied)
+
+            // 状态名不是完整证据：帧预算可能只执行子集，Skipped 兼容面也可能混合 unchanged/failed。
+            // 以外层原始计划的每个目标逐一核对，未覆盖目标一律视为未完整送达。
+            var written = new HashSet<string>(result.Written, StringComparer.Ordinal);
+            var unchanged = new HashSet<string>(
+                result.UnchangedTargets ?? Array.Empty<string>(), StringComparer.Ordinal);
+            var targets = plan.Targets.Select(t => t.Name ?? string.Empty).ToArray();
+            var allWritten = targets.All(written.Contains);
+            var allConfirmedUnchanged = targets.All(unchanged.Contains);
+            if (allWritten && result.Status == UiWriteStatus.Applied)
             {
                 _onDelivered?.Invoke(delivery.SlotKey);
                 return DeliveryResult.Changed(delivery.Fingerprint);
             }
 
-            // Skipped 兼容面可能同时包含 unchanged + failed；必须看 FailedTargets，
-            // 不能仅凭状态名把“全部失败但被聚合成 Skipped”误判为合法无变化。
-            var hasFailedTargets = result.FailedTargets is { Count: > 0 };
-            return result.Status switch
-            {
-                UiWriteStatus.Skipped or UiWriteStatus.Nothing when !hasFailedTargets
-                    => DeliveryResult.Unchanged(delivery.Fingerprint),
-                _ => DeliveryResult.NotDelivered(
-                    new InvalidOperationException($"HTML write not fully landed: {result.Status}")),
-            };
+            // 空计划/纯跳过没有目标，可按合法未变收敛；非空计划必须有逐目标未变确认。
+            if (targets.Length == 0 || allConfirmedUnchanged)
+                return DeliveryResult.Unchanged(delivery.Fingerprint);
+
+            return DeliveryResult.NotDelivered(
+                new InvalidOperationException($"HTML write not fully landed: {result.Status}"));
         }
         catch (Exception ex)
         {

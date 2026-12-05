@@ -2504,6 +2504,12 @@
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
+    "RenderRequestQueue_dispatcher_post_rejected": {
+      "template": "[重渲染] UI 投递被拒绝，待执行请求已显式失败 — pendingScopes={pendingScopes}, reason={reason}",
+      "level": "Warning",
+      "category": "FrontEndDriven.RenderStage",
+      "role": "fact.detail"
+    },
     "ScopeLifecycleAdapter_lifecycle_hook_error": {
       "template": "[作用域] 生命周期钩子异常（已隔离）— scope={scope}, error={error}, exceptionType={exceptionType}",
       "level": "Error",

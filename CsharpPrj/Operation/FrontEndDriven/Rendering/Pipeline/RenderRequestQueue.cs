@@ -230,17 +230,31 @@ public sealed class RenderRequestQueue
             return;
         }
 
-        dispatcher.Post(() => _ = DrainAsync());
+        if (dispatcher.TryPost(() => _ = DrainAsync()))
+            return;
+
+        // 宿主关闭/句柄无效时 TryPost 返回 false：必须显式完成尚未被消费者取走的等待者。
+        // 已取走并在执行的条目不在字典中，仍由 DrainAsync 的成功/失败出口完成，不能在这里误失败。
+        Interlocked.Increment(ref _dispatcherPostRejected);
+        FrontEndDrivenLog.Log("RenderRequestQueue_dispatcher_post_rejected",
+            new { pendingScopes = _latest.Count, reason = "ui-dispatcher-post-rejected" });
+        FailAllPending("ui-dispatcher-post-rejected", countAsMissing: false);
     }
 
-    /// <summary>把当前全部待执行请求完成为显式失败（唯一出口：调度器缺失）。</summary>
-    private void FailAllPending(string reason)
+    /// <summary>UI 投递被拒绝的次数（宿主关闭/句柄无效；与“调度器未装配”分开归因）。</summary>
+    public long DispatcherPostRejectedCount => Interlocked.Read(ref _dispatcherPostRejected);
+
+    private long _dispatcherPostRejected;
+
+    /// <summary>把当前全部待执行请求完成为显式失败（调度器缺失或投递被拒绝）。</summary>
+    private void FailAllPending(string reason, bool countAsMissing = true)
     {
-        foreach (var (scope, entry, _) in _latest.Snapshot())
+        foreach (var (scope, _, version) in _latest.Snapshot())
         {
-            if (!_latest.TryRemove(scope)) continue;
-            Interlocked.Increment(ref _dispatcherMissing);
-            Complete(entry, RenderOutcome.Fail(reason));
+            // 版本校验避免误删快照之后新登记/合并的请求；若已被消费者取走，则由执行出口完成。
+            if (!_latest.TryConsumeIfLatest(scope, version, out var live)) continue;
+            if (countAsMissing) Interlocked.Increment(ref _dispatcherMissing);
+            Complete(live, RenderOutcome.Fail(reason));
         }
     }
 

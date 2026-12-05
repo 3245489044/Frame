@@ -239,9 +239,15 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         // 版本决策与提交分离：Decide 在计划生成前完成，Commit 必须等 DOM 逐目标结算。
         // 合法空计划没有 DOM 目标，可在计划完成时提交；真实写计划由 OnSettled 结算。
         var commits = new List<PendingCommit>();
+        var plannedTargetNames = Array.Empty<string>();
         var settled = false;
         RenderOutput Done(RenderOutput output, bool commitImmediately = false)
         {
+            // 保留原计划目标集：帧预算可以裁剪执行计划，但被裁掉的目标未落地，
+            // 不能因为“实际子集全部成功”就推进跨区域 stable/volatile 水位。
+            plannedTargetNames = output.Plan?.Targets
+                .Select(t => t.Name ?? string.Empty)
+                .ToArray() ?? Array.Empty<string>();
             if (commitImmediately)
             {
                 CommitAll();
@@ -277,6 +283,7 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
             // 否则它可能是帧预算丢弃整计划（未触 DOM，不得推进任何指纹）。
             var allConfirmed = result.Status is UiWriteStatus.Applied or UiWriteStatus.Skipped
                                && result.FailedTargets is not { Count: > 0 }
+                               && plannedTargetNames.All(confirmed.Contains)
                                && executed.Targets.All(target => confirmed.Contains(target.Name ?? string.Empty));
 
             foreach (var commit in commits)

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Common.Diagnostics;
@@ -54,11 +55,9 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
 
     private readonly TimeSpan _resetWindow;
 
-    // 节流拒绝 = 合并，不是丢弃：记录被合并期间的最后一个 scope，窗口结束后补投一次。
-    private volatile string? _mergedScope;
-
-    /// <summary>被合并请求的事件来源（<c>IEvent.Source</c>，真实归因；合并补投时要随 scope 一起带上）。</summary>
-    private volatile string? _mergedSource;
+    // 节流拒绝 = 合并，不是丢弃：按 scope 保留全部待补投请求；同 scope 重复事件只更新来源与计数。
+    private readonly Dictionary<string, PendingScope> _mergedScopes = new(StringComparer.Ordinal);
+    private readonly object _mergedGate = new();
 
     private int _mergedCount;
     private int _mergedScheduled;
@@ -126,12 +125,16 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
         var scope = evt.Scope;
 
         // A15：节流窗口内最多 N 次；TryEnter 拒绝时保持窗口起点不变，窗口到期自动重置。
-        // 被拒绝的事件不再「静默丢弃」：记录最后一个 scope 并在窗口末尾补投一次（合并语义）。
+        // 被拒绝的事件按 scope 全部保留，窗口末尾逐个补投，禁止后到 scope 覆盖先到 scope。
         if (!_rerenderGate.TryEnter("function-executed"))
         {
-            _mergedScope = scope;
-            _mergedSource = evt.Source;
-            Interlocked.Increment(ref _mergedCount);
+            lock (_mergedGate)
+            {
+                var key = scope ?? string.Empty;
+                _mergedScopes[key] = new PendingScope(evt.Source);
+                Interlocked.Increment(ref _mergedCount);
+            }
+
             if (Interlocked.Exchange(ref _mergedScheduled, 1) == 0)
                 _ = DrainMergedRerenderAsync();
             return Task.CompletedTask;
@@ -175,22 +178,34 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
 
                 if (!_rerenderGate.TryEnter("function-executed")) continue;
 
-                var merged = Interlocked.Exchange(ref _mergedCount, 0);
+                var batch = TakeMergedBatch();
+                if (batch.Scopes.Count == 0) return;
+
                 FrontEndDrivenLog.Log("FunctionExecutedRender_reflow_merged", new
                 {
                     windowMs = (long)_resetWindow.TotalMilliseconds,
-                    mergedTimes = merged,
+                    mergedTimes = batch.Count,
                     landed = true,
                 });
-                PostRerender(_mergedScope, _mergedSource);
+                var fullScope = batch.Scopes.FirstOrDefault(item => item.Key.Length == 0);
+                if (fullScope.Key is not null)
+                {
+                    // 全量已包含同批所有局部 scope：只投全量，避免字典顺序导致全量之后又补局部。
+                    PostRerender(string.Empty, fullScope.Value.Source);
+                }
+                else
+                {
+                    foreach (var (scope, pending) in batch.Scopes)
+                        PostRerender(scope, pending.Source);
+                }
                 return;
             }
 
-            // 连续多个窗口仍进不去：说明期间已有放行的渲染，合并请求被覆盖——记 landed=false 而不是静默丢失。
+            // 连续多个窗口仍进不去：保留待补投集合，由 finally 安排下一轮，不能清空后只记 landed=false。
             FrontEndDrivenLog.Log("FunctionExecutedRender_reflow_merged", new
             {
                 windowMs = (long)_resetWindow.TotalMilliseconds,
-                mergedTimes = Interlocked.Exchange(ref _mergedCount, 0),
+                mergedTimes = Volatile.Read(ref _mergedCount),
                 landed = false,
             });
         }
@@ -199,15 +214,35 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
             FrontEndDrivenLog.Log("FunctionExecutedRender_reflow_merged", new
             {
                 windowMs = (long)_resetWindow.TotalMilliseconds,
-                mergedTimes = Interlocked.Exchange(ref _mergedCount, 0),
+                mergedTimes = Volatile.Read(ref _mergedCount),
                 landed = false,
                 error = ex.GetType().Name + ": " + ex.Message,
             });
         }
         finally
         {
+            // 先开门再检查残留：与事件登记的 Interlocked 交接共同保证“本批取走后新到事件”也有下一轮。
             Interlocked.Exchange(ref _mergedScheduled, 0);
+            ScheduleMergedDrainContinuation();
         }
+    }
+
+    private (List<KeyValuePair<string, PendingScope>> Scopes, int Count) TakeMergedBatch()
+    {
+        lock (_mergedGate)
+        {
+            var scopes = new List<KeyValuePair<string, PendingScope>>(_mergedScopes);
+            _mergedScopes.Clear();
+            return (scopes, Interlocked.Exchange(ref _mergedCount, 0));
+        }
+    }
+
+    private void ScheduleMergedDrainContinuation()
+    {
+        // 只在 _mergedGate 内读写 Dictionary；计数用于无锁判断是否确有残留。
+        if (Volatile.Read(ref _disposed) == 1 || Volatile.Read(ref _mergedCount) == 0) return;
+        if (Interlocked.Exchange(ref _mergedScheduled, 1) == 0)
+            _ = DrainMergedRerenderAsync();
     }
 
     private void PostRerender(string? scope, string? source)

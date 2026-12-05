@@ -33,6 +33,13 @@ public interface ITaskPoolPersistence<TItem>
     /// <summary>删除一条任务（持久化清理，纯落库删除、不进入消费循环）。返回是否命中删除（不存在返回 false）。</summary>
     Task<bool> DeleteAsync(string taskKey, CancellationToken ct = default);
 
+    /// <summary>
+    /// 存在性 + 版本探针（读己之写判据）：缺省 = <see cref="GetAsync"/> + 版本不支持。
+    /// <para>存储实现若具备行版本列，应覆写为真实版本；否则保持 0（显式 revision-unsupported）。</para>
+    /// </summary>
+    async Task<(bool Exists, long Revision)> ProbeAsync(string taskKey, CancellationToken ct = default)
+        => (await GetAsync(taskKey, ct).ConfigureAwait(false) is not null, 0);
+
     /// <summary>分页读取任务（浏览/导出用）。offset 从 0 起；status 非空时按状态过滤；返回本页条目与总数。</summary>
     Task<PagedTaskPool<TItem>> GetPageAsync(int offset, int pageSize, TaskExecutionStatus? status = null, CancellationToken ct = default);
 

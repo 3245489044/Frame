@@ -25,6 +25,8 @@
   <ItemGroup>
     <!-- 哈希单源（D-S3）：仅此一条引用；禁止在本工程内自写 SHA-256（F12 / SL1） -->
     <ProjectReference Include="$(Proj_Share_ContextGeometry)" />
+    <!-- K3 观察桥：提交事实（ChangeFact）→ 切面草稿；内核为纯契约层，不反向引用本工程 -->
+    <ProjectReference Include="$(Proj_Share_CommitKernel)" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,7 @@
+{
+  "Schema": "slice-ledger-v1",
+  "$comment": "切片主账档位（单源）：shadow=提交影子账只对账；enforce=CommitFactSliceTap 写 slice_change，SQLite 钩子降为 unregistered-write 探针。",
+  "Mode": "shadow",
+  "ShadowRoot": "",
+  "DrainOnCommit": true
+}

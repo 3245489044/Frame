@@ -12,7 +12,7 @@ public enum ExecutionVerdict
     /// <summary>失败：拿到了结论，但存在断言/命令级失败（部分通过一并保留，不压成 Error）。</summary>
     Fail,
 
-    /// <summary>错误：有证据表明运行管线自身失败（管线级失败 / 预算超时截断）。</summary>
+    /// <summary>错误：有证据表明启动初始化或运行管线自身失败（初始化 / 管线级失败 / 预算超时截断）。</summary>
     Error,
 
     /// <summary>跳过：拿到了结论，但没有任何用例被执行。</summary>
@@ -45,8 +45,14 @@ public enum ExecutionFault
     /// <summary>宿主终止（关窗 / 取消）。</summary>
     ExternalStop,
 
-    /// <summary>管线级失败（脚本装载 / 解析 / 阶段）。</summary>
+    /// <summary>真实管线级失败（脚本装载 / 解析 / 阶段 / 执行管线异常）。</summary>
     Pipeline,
+
+    /// <summary>脚本管线建立前的 UI / 宿主初始化等待超时。</summary>
+    InitializationTimeout,
+
+    /// <summary>脚本管线建立前的 UI / 宿主初始化失败。</summary>
+    InitializationFailure,
 }
 
 /// <summary>
@@ -54,7 +60,7 @@ public enum ExecutionFault
 /// </summary>
 /// <param name="ResultAvailable">是否回读到完成结果（false = 连结果都拿不到）。</param>
 /// <param name="Completed">运行是否自然走完（false = 中途终止，结论不成立）。</param>
-/// <param name="PipelineFailed">管线级失败（装载 / 解析 / 阶段 / 执行异常）。</param>
+/// <param name="PipelineFailed">真实管线级失败（装载 / 解析 / 阶段 / 执行管线异常）；初始化故障不得填入。</param>
 /// <param name="Fault">失败来源分型。</param>
 /// <param name="Passed">命令级通过数。</param>
 /// <param name="Failed">命令级判据失败数。</param>
@@ -110,7 +116,7 @@ public static class ExecutionVerdictClassifier
 {
     /// <summary>
     /// 两轴合成（禁止一条分支吞并另一轴）：
-    /// <para>管线轴 = 能否拿到结论（pipeline / timeout / unavailable / incomplete）；用例轴 = 拿到后是否有失败证据。</para>
+    /// <para>管线轴 = 能否拿到结论（pipeline / initialization / timeout / unavailable / incomplete）；用例轴 = 拿到后是否有失败证据。</para>
     /// <para>用例失败证据优先于「环境降级 / 覆盖坍缩 / 中途终止」；后者进入 <see cref="ExecutionVerdictReport.Suppressed"/> 可见化，
     /// 不再把真实失败折叠成未定性（TH-23 / ANTI-NO-SILENT-SWALLOW）。</para>
     /// </summary>
@@ -129,6 +135,10 @@ public static class ExecutionVerdictClassifier
         // 管线级错误：跑了但管线自身错（有证据的 Error，不与用例失败互斥，失败计数仍原样保留）。
         if (facts.PipelineFailed)
             return Report("pipeline-failed", ExecutionVerdict.Error, facts, suppressed);
+        if (facts.Fault == ExecutionFault.InitializationTimeout)
+            return Report("initialization-timeout", ExecutionVerdict.Error, facts, suppressed);
+        if (facts.Fault == ExecutionFault.InitializationFailure)
+            return Report("initialization-failed", ExecutionVerdict.Error, facts, suppressed);
         if (facts.Fault == ExecutionFault.Timeout)
             return Report("timeout-incomplete", ExecutionVerdict.Error, facts, suppressed);
 
@@ -167,8 +177,9 @@ public static class ExecutionVerdictClassifier
     /// <summary>已登记的原因码（自检 / 文档复算用；顺序与合成分支一致）。</summary>
     public static IReadOnlyList<string> ReasonCodes { get; } = new[]
     {
-        "pipeline-failed", "timeout-incomplete", "case-failed", "result-unavailable",
-        "incomplete-result", "environment-degraded", "coverage-collapsed", "case-skipped", "case-passed",
+        "pipeline-failed", "initialization-timeout", "initialization-failed", "timeout-incomplete",
+        "case-failed", "result-unavailable", "incomplete-result", "environment-degraded",
+        "coverage-collapsed", "case-skipped", "case-passed",
     };
 }
 

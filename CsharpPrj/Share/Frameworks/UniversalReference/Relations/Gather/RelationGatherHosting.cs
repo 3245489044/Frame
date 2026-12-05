@@ -14,7 +14,8 @@ public static class RelationGatherHosting
         IRelationCommandPort commands,
         IRelationQueryPort queries,
         RelationAdapterRegistry adapters,
-        IRelationDiagnostics? diagnostics = null)
+        IRelationDiagnostics? diagnostics = null,
+        IRelationTransactionPort? transactions = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(commands);
@@ -27,7 +28,7 @@ public static class RelationGatherHosting
         if (catalog.IsEmpty)
         {
             diagnostics?.RelationPlanMissing("gather-hosting：计划为空，聚拢点将只返回 NotAssembled");
-            return new RelationGatherHostingResult(new RelationGatherPoint(commands, queries, catalog, adapters, diagnostics),
+            return new RelationGatherHostingResult(new RelationGatherPoint(commands, queries, catalog, adapters, diagnostics, transactions),
                 ready, new[] { "plan-empty" });
         }
 
@@ -41,7 +42,7 @@ public static class RelationGatherHosting
         }
 
         return new RelationGatherHostingResult(
-            new RelationGatherPoint(commands, queries, catalog, adapters, diagnostics), ready, missing);
+            new RelationGatherPoint(commands, queries, catalog, adapters, diagnostics, transactions), ready, missing);
     }
 }
 

@@ -14,19 +14,22 @@ public sealed class RelationGatherPoint : IRelationGatherPoint, IRelationGatherP
     private readonly RelationPlanCatalog _catalog;
     private readonly RelationAdapterRegistry _adapters;
     private readonly IRelationDiagnostics? _diagnostics;
+    private readonly IRelationTransactionPort? _transactions;
 
     public RelationGatherPoint(
         IRelationCommandPort commands,
         IRelationQueryPort queries,
         RelationPlanCatalog catalog,
         RelationAdapterRegistry adapters,
-        IRelationDiagnostics? diagnostics = null)
+        IRelationDiagnostics? diagnostics = null,
+        IRelationTransactionPort? transactions = null)
     {
         _commands = commands ?? throw new ArgumentNullException(nameof(commands));
         _queries = queries ?? throw new ArgumentNullException(nameof(queries));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _adapters = adapters ?? throw new ArgumentNullException(nameof(adapters));
         _diagnostics = diagnostics;
+        _transactions = transactions;
     }
 
     // 与写入口同源：命令端口的 Describe 已含 [Edge] 声明/废弃校验，禁在本层直读目录绕过策略。
@@ -78,6 +81,12 @@ public sealed class RelationGatherPoint : IRelationGatherPoint, IRelationGatherP
         if (plan is null)
             return RelationResults.Rejected(operation, null, $"operation '{operation}' 未在 [Relation] 声明");
 
+        // K4：装配了事务端口 ⇒ provision + edge 走同一事务；body 抛 ⇒ 整组回滚（禁悬挂边/漏 provision）。
+        if (intent == RelationIntent.Ensure && _transactions is { } transactions)
+        {
+            return await InvokeAtomicEnsureAsync(plan, operation, request, transactions, ct).ConfigureAwait(false);
+        }
+
         var diagnostics = new List<string>();
         // provision 只在写入方向发生（删除方向补建端点会复活镜像，语义相反）。
         if (intent == RelationIntent.Ensure)
@@ -95,6 +104,50 @@ public sealed class RelationGatherPoint : IRelationGatherPoint, IRelationGatherP
         return diagnostics.Count == 0
             ? result
             : result with { Diagnostics = result.Diagnostics.Concat(diagnostics).ToArray() };
+    }
+
+    /// <summary>
+    /// 事务内提交（K4）：provision 与 edge 同事务；provision 失败或边写失败 ⇒ body 抛 ⇒ 载体回滚。
+    /// <para>未提交 ⇒ 显式拒绝（body 的返回值不得当成功，可能已被回滚）。</para>
+    /// </summary>
+    private async Task<RelationResult> InvokeAtomicEnsureAsync(
+        RelationOperation plan, string operation, RelationRequest request,
+        IRelationTransactionPort transactions, CancellationToken ct)
+    {
+        var diagnostics = new List<string>();
+        RelationResult? captured = null;
+        string? failureReason = null;
+
+        var outcome = await transactions.ExecuteAsync(async token =>
+        {
+            var provision = await EnsureProvisionedAsync(plan, request, diagnostics, token).ConfigureAwait(false);
+            if (!provision.ok)
+            {
+                failureReason = "provision-failed";
+                throw new InvalidOperationException("relation-provision-failed");
+            }
+
+            captured = await _commands.EnsureAsync(operation, request, token).ConfigureAwait(false);
+            if (captured is { Ok: false })
+            {
+                failureReason = "edge-write-failed";
+                throw new InvalidOperationException("relation-edge-write-failed");
+            }
+        }, ct).ConfigureAwait(false);
+
+        if (!outcome.IsCommitted)
+        {
+            return RelationResults.Rejected(
+                operation, plan.Edge,
+                outcome.Reason ?? failureReason ?? "relation-transaction-rolled-back");
+        }
+
+        if (captured is null)
+            return RelationResults.Rejected(operation, plan.Edge, "relation-transaction-empty");
+
+        return diagnostics.Count == 0
+            ? captured
+            : captured with { Diagnostics = captured.Diagnostics.Concat(diagnostics).ToArray() };
     }
 
     /// <summary>

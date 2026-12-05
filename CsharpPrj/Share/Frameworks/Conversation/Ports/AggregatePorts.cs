@@ -19,6 +19,18 @@ public interface IConversationLogRootStore
     Task<ContainerRoot?> GetAsync(ContainerKey key, CancellationToken ct = default);
     Task CreateAsync(ContainerRoot root, CancellationToken ct = default);
     Task<bool> DeleteAsync(ContainerKey key, CancellationToken ct = default);
+
+    /// <summary>
+    /// 存在性 + 版本探针：缺省 = GetAsync + 记录内 Revision（旧载体无版本 ⇒ 0 = revision-unsupported）。
+    /// <para>实现若具备行版本列应覆写为真实版本；禁以 mtime/重查冒充版本对账。</para>
+    /// </summary>
+    async Task<TaskProbe> ProbeAsync(ContainerKey key, CancellationToken ct = default)
+    {
+        var root = await GetAsync(key, ct).ConfigureAwait(false);
+        return root is null
+            ? TaskProbe.Absent("ur_histories")
+            : new TaskProbe(true, root.Revision, root.Revision > 0);
+    }
 }
 
 /// <summary>会话实例注册端口（真源 = ur_sessions）。</summary>
@@ -96,10 +108,35 @@ public interface ICreationGate
         string? agent);
 }
 
+/// <summary>
+/// 任务存在性探针（带版本；与提交同一快照）。
+/// <para><see cref="RevisionSupported"/>=false ⇒ 载体无版本轴，调用方必须显式声明 <c>revision-unsupported</c>，
+/// 不得把结论伪装成版本对账通过。</para>
+/// </summary>
+public sealed record TaskProbe(bool Exists, long Revision, bool RevisionSupported, string? Reason = null)
+{
+    /// <summary>不存在。</summary>
+    public static TaskProbe Absent(string? reason = null) => new(false, 0, true, reason);
+
+    /// <summary>存在（带版本；版本 0 ⇒ 不支持）。</summary>
+    public static TaskProbe Present(long revision) => new(true, revision, revision > 0);
+}
+
 /// <summary>任务查询端口（M:N 成员/反向归属/成员复用）。</summary>
 public interface ITaskQuery
 {
     Task<bool> ExistsAsync(TaskKey key, CancellationToken ct = default);
+
+    /// <summary>
+    /// 存在性 + 版本探针（读己之写的判据载体）。
+    /// <para>缺省实现 = <see cref="ExistsAsync"/> + 版本不支持（显式 <c>revision-unsupported</c>）。</para>
+    /// </summary>
+    async Task<TaskProbe> ProbeAsync(TaskKey key, CancellationToken ct = default)
+    {
+        var exists = await ExistsAsync(key, ct).ConfigureAwait(false);
+        return new TaskProbe(exists, 0, false, "revision-unsupported");
+    }
+
     Task<IReadOnlyList<TaskKey>> GetMembersAsync(ContainerKey history, CancellationToken ct = default);
     Task<IReadOnlyList<ContainerKey>> GetHistoriesAsync(TaskKey task, CancellationToken ct = default);
     Task<TaskKey?> FindMemberAsync(ContainerKey history, string? subAgentTag, string? executorId, CancellationToken ct = default);

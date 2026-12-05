@@ -34,14 +34,15 @@ public sealed record ContainerRoot(
     string Name,
     ContainerKind Kind,
     string CreatedBy,
-    DateTimeOffset CreatedAt)
+    DateTimeOffset CreatedAt,
+    long Revision = 0)
 {
     public static ContainerRoot Create(ContainerKey key, string? name, ContainerKind kind, string createdBy)
         => new(key, string.IsNullOrWhiteSpace(name) ? key.Value : name.Trim(), kind,
-            string.IsNullOrWhiteSpace(createdBy) ? "system" : createdBy.Trim(), DateTimeOffset.UtcNow);
+            string.IsNullOrWhiteSpace(createdBy) ? "system" : createdBy.Trim(), DateTimeOffset.UtcNow, Revision: 1);
 
     public ContainerRoot Rename(string? name)
-        => this with { Name = string.IsNullOrWhiteSpace(name) ? Key.Value : name.Trim() };
+        => this with { Name = string.IsNullOrWhiteSpace(name) ? Key.Value : name.Trim(), Revision = Revision + 1 };
 }
 
 /// <summary>会话实例记录 —— 属于一个 owner（历史根或任务），不表示历史实体本身。</summary>

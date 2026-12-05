@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-03 18:56:27",
+  "timestamp": "2026-12-05 18:30:21",
   "summary": {
     "files_scanned": 6,
     "index_symbols": 295,
@@ -26,170 +26,13 @@
   "check8_param_orphan": [],
   "legacy_migrations": [],
   "reverse_references": {
-    "formula:SM.RawOutputRetention": [
-      "axioms.md:158",
-      "formula.md:370"
-    ],
-    "formula:SM.RunStateProjection": [
-      "axioms.md:55"
-    ],
-    "axioms:AX.MacroMicroSeparation": [
-      "axioms.md:49",
-      "axioms.md:50",
-      "formula.md:163",
-      "formula.md:168"
-    ],
-    "formula:SM.VerifyAlignmentFlow": [
-      "formula.md:296",
-      "formula.md:352",
-      "formula.md:355"
-    ],
-    "axioms:AX-META.MetaEvolution": [
-      "axioms.md:219"
-    ],
-    "axioms:Param.WORK_BATCH_MAX": [
-      "formula.md:251",
-      "project.md:196"
-    ],
-    "axioms:AX-CORE.AxiomHierarchyStructure": [
-      "formula.md:84"
-    ],
-    "axioms:AX.MacroFirst": [
-      "formula.md:125",
-      "formula.md:167"
-    ],
     "axioms:Param.SHELL_LOCATE_MAX_CALLS_PER_BATCH": [
       "formula.md:247"
-    ],
-    "axioms:Param.VERIFY_SINGLE_ENTRY": [
-      "formula.md:294",
-      "formula.md:352"
-    ],
-    "dsl:Sec.4.5": [
-      "axioms.md:80",
-      "formula.md:107"
-    ],
-    "axioms:Param.ZERO_YIELD_LIMIT": [
-      "formula.md:250"
-    ],
-    "axioms:Def.handle": [
-      "formula.md:219"
-    ],
-    "project:Sec.1.8": [
-      "formula.md:320"
-    ],
-    "formula:Gate.CallNecessityGate": [
-      "axioms.md:40",
-      "axioms.md:221",
-      "formula.md:249"
-    ],
-    "axioms:AX.BlastRadiusNonExemption": [
-      "axioms.md:41",
-      "axioms.md:42",
-      "formula.md:268",
-      "formula.md:273"
-    ],
-    "axioms:Param.SHELL_DENY_PATTERNS": [
-      "formula.md:246"
-    ],
-    "axioms:AX.TransientRetryNoCost": [
-      "formula.md:208"
-    ],
-    "formula:SM.RootCauseGrounding": [
-      "formula.md:370"
-    ],
-    "project:Sec.1.9": [
-      "formula.md:240",
-      "formula.md:353"
-    ],
-    "formula:Gate.FormatReassert": [
-      "axioms.md:217",
-      "axioms.md:218"
-    ],
-    "axioms:AX-META.FormatFidelity": [
-      "formula.md:145",
-      "formula.md:212",
-      "formula.md:365"
-    ],
-    "formula:Gate.CallAdmissibilityGate": [
-      "axioms.md:73",
-      "axioms.md:225"
-    ],
-    "axioms:Param.ZERO_GAIN_REPEAT_LIMIT": [
-      "formula.md:250"
-    ],
-    "axioms:Param.DIM_TARGET_LEDGERS": [
-      "formula.md:171"
-    ],
-    "axioms:Def.CostClassBoundedness": [
-      "formula.md:240"
-    ],
-    "formula:SM.DecideDrivenUpdate": [
-      "axioms.md:71",
-      "axioms.md:72"
-    ],
-    "axioms:Param.BATCH_BOUNDARY_RULE": [
-      "formula.md:352"
-    ],
-    "axioms:AX.TerminationPriority": [
-      "formula.md:192",
-      "formula.md:212"
-    ],
-    "formula:SM.FormatCheck": [
-      "logic.md:78"
-    ],
-    "axioms:Sec.9": [
-      "formula.md:130"
-    ],
-    "formula:SM.BatchEditThenTestFlow": [
-      "axioms.md:234",
-      "formula.md:294"
-    ],
-    "axioms:Param.GATE_VIOLATION_DELTA": [
-      "formula.md:248"
-    ],
-    "axioms:Strategy.LogicCorrectness": [
-      "axioms.md:42"
     ],
     "axioms:Sec.0": [
       "formula.md:4",
       "formula.md:115",
       "logic.md:4"
-    ],
-    "project:Sec.1.3": [
-      "formula.md:310"
-    ],
-    "project:Sec.2": [
-      "formula.md:333"
-    ],
-    "axioms:AX.StateRootSingleSource": [
-      "formula.md:243",
-      "formula.md:244",
-      "formula.md:266",
-      "formula.md:270",
-      "formula.md:289"
-    ],
-    "formula:Gate.DeclarativeCompletenessGate": [
-      "axioms.md:160"
-    ],
-    "axioms:Param.VERIFY_ALIGNMENT_REQUIRED": [
-      "formula.md:296",
-      "formula.md:354"
-    ],
-    "axioms:AX-META.ContextPollutionIsolation": [
-      "formula.md:339"
-    ],
-    "axioms:Param.DIAGNOSE_CALL_BUDGET_PER_BATCH": [
-      "formula.md:295",
-      "formula.md:352",
-      "formula.md:353",
-      "formula.md:356"
-    ],
-    "axioms:AX.RoundLifecycle": [
-      "formula.md:177",
-      "formula.md:186",
-      "formula.md:189",
-      "formula.md:209"
     ],
     "axioms:Strategy.SingleImplementation": [
       "axioms.md:42",
@@ -218,71 +61,55 @@
       "formula.md:297",
       "formula.md:355"
     ],
+    "axioms:Type.UnknownTokens": [
+      "formula.md:170"
+    ],
+    "formula:SM.RunStateProjection": [
+      "axioms.md:55"
+    ],
+    "axioms:Param.CALL_ECHO_RECONCILE": [
+      "formula.md:250"
+    ],
+    "axioms:AX.CallAdmissibility": [
+      "axioms.md:223",
+      "formula.md:246",
+      "formula.md:247",
+      "formula.md:249",
+      "formula.md:250",
+      "formula.md:251"
+    ],
+    "axioms:Type.TargetMetric": [
+      "formula.md:125",
+      "formula.md:165",
+      "formula.md:371"
+    ],
+    "formula:SM.ErrorHandler": [
+      "formula.md:166"
+    ],
+    "axioms:AX-META.ContextPollutionIsolation": [
+      "formula.md:339"
+    ],
+    "formula:SM.DiagnosePhaseFlow": [
+      "formula.md:295"
+    ],
+    "project:Sec.1.7": [
+      "formula.md:317"
+    ],
+    "dsl:Sec.0": [
+      "formula.md:371"
+    ],
+    "axioms:AX.EntryCondition": [
+      "formula.md:159"
+    ],
     "axioms:Gate.ClassifyError": [
       "axioms.md:51",
       "axioms.md:137",
       "formula.md:166",
       "formula.md:219"
     ],
-    "axioms:Param.TRIAL_BUDGET": [
-      "axioms.md:88"
-    ],
-    "axioms:Type.VisibleValue": [
-      "axioms.md:158",
-      "formula.md:170"
-    ],
-    "axioms:Type.Context": [
-      "formula.md:148"
-    ],
-    "formula:SM.StateValidity": [
-      "formula.md:325"
-    ],
-    "axioms:AX.FirstCallTransient": [
-      "formula.md:208"
-    ],
-    "axioms:Param.CALL_ECHO_RECONCILE": [
-      "formula.md:250"
-    ],
-    "axioms:Param.TOOL_FALLBACK_ATTEMPT": [
-      "formula.md:357"
-    ],
-    "formula:SM.ToolFallbackFlow": [
-      "axioms.md:215"
-    ],
-    "axioms:Param.CALL_DISCRIMINATION_REQUIRED": [
-      "formula.md:250"
-    ],
-    "axioms:Param.LLM_CALLS_PER_ROUND": [
-      "formula.md:251",
-      "project.md:196"
-    ],
-    "axioms:AX.SubRoundInitialState": [
-      "axioms.md:39",
-      "formula.md:211"
-    ],
-    "logic:LO.Assess": [
-      "axioms.md:98",
-      "axioms.md:142",
-      "axioms.md:163",
-      "formula.md:155",
-      "formula.md:239",
-      "formula.md:307",
-      "formula.md:354",
-      "formula.md:355",
-      "formula.md:362"
-    ],
-    "formula:Gate.LocateBatchSingleGate": [
-      "axioms.md:227"
-    ],
-    "axioms:AX.InitialState": [
-      "formula.md:192"
-    ],
-    "axioms:Sec.2": [
-      "formula.md:5"
-    ],
-    "axioms:Param.CLINE_HANDOFF_BUDGET": [
-      "formula.md:251",
-      "project.md:196"
+    "formula:Sec.0": [
+      "logic.md:5",
+      "logic.md:18"
     ],
     "logic:LO.Resolve": [
       "axioms.md:117",
@@ -381,47 +208,287 @@
       "formula.md:359",
       "formula.md:365"
     ],
-    "formula:Gate.GateViolationDeltaGate": [
-      "axioms.md:228",
-      "axioms.md:229"
+    "formula:Gate.LocateBatchSingleGate": [
+      "axioms.md:227"
     ],
-    "axioms:AX.StateMerge": [
-      "formula.md:230"
+    "axioms:Param.DIAGNOSE_CALL_BUDGET_PER_BATCH": [
+      "formula.md:295",
+      "formula.md:352",
+      "formula.md:353",
+      "formula.md:356"
     ],
-    "axioms:AX.RepeatedCallStable": [
-      "formula.md:210",
-      "formula.md:306"
+    "axioms:Param.DIM_TARGET_WRITE_PRIMITIVES": [
+      "formula.md:171"
     ],
-    "axioms:AX-META.OutputWellFormedness": [
-      "formula.md:336"
+    "axioms:AX-CORE.InformationMonotonicity": [
+      "formula.md:291",
+      "formula.md:298",
+      "formula.md:342"
     ],
-    "formula:Gate.ShouldWrite": [
-      "axioms.md:70"
+    "axioms:SEP.JudgmentCarrierStructural": [
+      "axioms.md:40",
+      "formula.md:240",
+      "formula.md:242",
+      "formula.md:245",
+      "formula.md:261",
+      "formula.md:266",
+      "formula.md:271",
+      "formula.md:274",
+      "formula.md:285",
+      "formula.md:287",
+      "formula.md:292",
+      "formula.md:297",
+      "formula.md:355",
+      "logic.md:86"
     ],
-    "logic:Sec.2": [
-      "axioms.md:4",
-      "axioms.md:31"
+    "project:Sec.1.3": [
+      "formula.md:310"
     ],
-    "axioms:SEP.DeclarativeProcessDisjoint": [
-      "formula.md:172"
+    "formula:Gate.CallShellDenyGate": [
+      "axioms.md:226",
+      "formula.md:250"
     ],
-    "theorems:TH.TH-18": [
-      "formula.md:355"
-    ],
-    "formula:SM.ShellBudgetFlow": [
-      "axioms.md:230",
-      "formula.md:294"
+    "axioms:AX.AttentionWeighting": [
+      "axioms.md:220",
+      "formula.md:203",
+      "formula.md:293",
+      "logic.md:18",
+      "logic.md:19",
+      "logic.md:46"
     ],
     "formula:Gate.EditPhaseVerifyGate": [
       "axioms.md:232",
       "axioms.md:235"
     ],
-    "formula:SM.DiagnosePhaseFlow": [
-      "formula.md:295"
+    "axioms:AX.TerminationPriority": [
+      "formula.md:192",
+      "formula.md:212"
+    ],
+    "formula:Gate.ShouldWrite": [
+      "axioms.md:70"
+    ],
+    "axioms:AX.TransientRetryNoCost": [
+      "formula.md:208"
+    ],
+    "formula:SM.FocusDecision": [
+      "axioms.md:157"
     ],
     "axioms:AX.ResultComposition": [
       "axioms.md:166",
       "formula.md:348"
+    ],
+    "formula:Gate.FormatReassert": [
+      "axioms.md:217",
+      "axioms.md:218"
+    ],
+    "theorems:TH.TH-18": [
+      "formula.md:355"
+    ],
+    "formula:SM.ToolFallbackFlow": [
+      "axioms.md:215"
+    ],
+    "axioms:Strategy.LogicCorrectness": [
+      "axioms.md:42"
+    ],
+    "formula:SM.WorkBudgetFlow": [
+      "axioms.md:247"
+    ],
+    "axioms:Param.CALL_DISCRIMINATION_REQUIRED": [
+      "formula.md:250"
+    ],
+    "axioms:SEP.DeclarativeProcessDisjoint": [
+      "formula.md:172"
+    ],
+    "axioms:Param.CLINE_HANDOFF_BUDGET": [
+      "formula.md:251",
+      "project.md:196"
+    ],
+    "axioms:AX.BlastRadiusNonExemption": [
+      "axioms.md:41",
+      "axioms.md:42",
+      "formula.md:268",
+      "formula.md:273"
+    ],
+    "axioms:AX-META.OutputWellFormedness": [
+      "formula.md:336"
+    ],
+    "logic:Sec.2": [
+      "axioms.md:4",
+      "axioms.md:31"
+    ],
+    "axioms:Sec.6": [
+      "theorems.md:4"
+    ],
+    "axioms:AX-META.FormatFidelity": [
+      "formula.md:145",
+      "formula.md:212",
+      "formula.md:365"
+    ],
+    "axioms:AX.MacroFirst": [
+      "formula.md:125",
+      "formula.md:167"
+    ],
+    "formula:Gate.DimensionReductionGate": [
+      "axioms.md:159",
+      "axioms.md:237",
+      "axioms.md:238",
+      "axioms.md:239",
+      "axioms.md:240"
+    ],
+    "axioms:Param.ZERO_GAIN_REPEAT_LIMIT": [
+      "formula.md:250"
+    ],
+    "formula:Gate.DeclarativeCompletenessGate": [
+      "axioms.md:160"
+    ],
+    "axioms:AX-META.MetaEvolution": [
+      "axioms.md:219"
+    ],
+    "formula:Gate.VerifyAlignmentGate": [
+      "axioms.md:233"
+    ],
+    "formula:SM.DecideDrivenUpdate": [
+      "axioms.md:71",
+      "axioms.md:72"
+    ],
+    "axioms:Sec.3": [
+      "formula.md:110"
+    ],
+    "axioms:AX.FirstCallTransient": [
+      "formula.md:208"
+    ],
+    "axioms:AX.FailureBudgetEscalation": [
+      "axioms.md:214",
+      "formula.md:166",
+      "formula.md:221"
+    ],
+    "axioms:AX.InitialState": [
+      "formula.md:192"
+    ],
+    "axioms:Param.WORK_BATCH_MAX": [
+      "formula.md:251",
+      "project.md:196"
+    ],
+    "formula:SM.VerifyAlignmentFlow": [
+      "formula.md:296",
+      "formula.md:352",
+      "formula.md:355"
+    ],
+    "project:Sec.1.10": [
+      "axioms.md:235",
+      "formula.md:294",
+      "formula.md:352",
+      "formula.md:353"
+    ],
+    "axioms:Type.Context": [
+      "formula.md:148"
+    ],
+    "logic:LO.Assess": [
+      "axioms.md:98",
+      "axioms.md:142",
+      "axioms.md:163",
+      "formula.md:155",
+      "formula.md:239",
+      "formula.md:307",
+      "formula.md:354",
+      "formula.md:355",
+      "formula.md:362"
+    ],
+    "formula:Gate.RunStateDisplayGate": [
+      "axioms.md:158"
+    ],
+    "formula:SM.SyncGuard": [
+      "axioms.md:133"
+    ],
+    "axioms:Param.DIM_TARGET_LEDGERS": [
+      "formula.md:171"
+    ],
+    "axioms:Param.WORK_ATTEMPTS": [
+      "formula.md:251",
+      "project.md:196"
+    ],
+    "axioms:Type.VisibleValue": [
+      "axioms.md:158",
+      "formula.md:170"
+    ],
+    "axioms:AX.MacroMicroSeparation": [
+      "axioms.md:49",
+      "axioms.md:50",
+      "formula.md:163",
+      "formula.md:168"
+    ],
+    "axioms:AX-CORE.AxiomHierarchyStructure": [
+      "formula.md:84"
+    ],
+    "formula:SM.PostProcess": [
+      "axioms.md:166"
+    ],
+    "formula:SM.ShellBudgetFlow": [
+      "axioms.md:230",
+      "formula.md:294"
+    ],
+    "formula:SM.EvaluateDrivenUpdate": [
+      "axioms.md:87",
+      "formula.md:168"
+    ],
+    "axioms:Param.VERIFY_SINGLE_ENTRY": [
+      "formula.md:294",
+      "formula.md:352"
+    ],
+    "formula:SM.CallGovernanceFlow": [
+      "axioms.md:73",
+      "axioms.md:222",
+      "axioms.md:224",
+      "formula.md:249"
+    ],
+    "axioms:Param.BATCH_BOUNDARY_RULE": [
+      "formula.md:352"
+    ],
+    "formula:Gate.GateViolationDeltaGate": [
+      "axioms.md:228",
+      "axioms.md:229"
+    ],
+    "axioms:AX.DimensionalityReduction": [
+      "formula.md:171",
+      "formula.md:213",
+      "formula.md:214",
+      "formula.md:245",
+      "formula.md:265",
+      "formula.md:284",
+      "formula.md:291"
+    ],
+    "logic:Sec.0": [
+      "formula.md:9"
+    ],
+    "dsl:Sec.4.5": [
+      "axioms.md:80",
+      "formula.md:107"
+    ],
+    "axioms:AX.ExploratoryEntry": [
+      "formula.md:159"
+    ],
+    "formula:Gate.MacroGate": [
+      "axioms.md:125",
+      "axioms.md:156"
+    ],
+    "axioms:AX.DecisionOutputSet": [
+      "axioms.md:24",
+      "formula.md:180",
+      "formula.md:216"
+    ],
+    "formula:SM.StateValidity": [
+      "formula.md:325"
+    ],
+    "axioms:AX-META.ToolCallWellFormedness": [
+      "formula.md:239",
+      "formula.md:240"
+    ],
+    "formula:SM.RawOutputRetention": [
+      "axioms.md:158",
+      "formula.md:370"
+    ],
+    "logic:Sec.3": [
+      "formula.md:177"
     ],
     "axioms:AX-FRAME.CriterionWellFormedness": [
       "axioms.md:29",
@@ -431,15 +498,75 @@
       "formula.md:257",
       "formula.md:307"
     ],
-    "formula:SM.EvaluateDrivenUpdate": [
-      "axioms.md:87",
-      "formula.md:168"
+    "formula:Sec.1.1": [
+      "logic.md:4"
     ],
-    "project:Sec.1.10": [
-      "axioms.md:235",
-      "formula.md:294",
-      "formula.md:352",
+    "axioms:Param.DIM_TARGET_FORM_CONVERSIONS": [
+      "formula.md:171"
+    ],
+    "logic:LO.Aggregate": [
+      "axioms.md:167",
+      "formula.md:150",
+      "formula.md:303",
+      "formula.md:342"
+    ],
+    "axioms:Param.SHELL_CALL_BUDGET_PER_BATCH": [
+      "formula.md:356"
+    ],
+    "axioms:AX.DependencyCycleDetection": [
+      "formula.md:322"
+    ],
+    "formula:Gate.DiagnosePhaseReadOnlyGate": [
+      "axioms.md:231",
       "formula.md:353"
+    ],
+    "axioms:Param.LLM_CALLS_PER_ROUND": [
+      "formula.md:251",
+      "project.md:196"
+    ],
+    "axioms:Type.Scope": [
+      "formula.md:122"
+    ],
+    "project:Sec.1.5": [
+      "formula.md:315"
+    ],
+    "logic:Sec.1": [
+      "formula.md:4",
+      "formula.md:5"
+    ],
+    "axioms:SEP.AxisIndependence": [
+      "formula.md:84",
+      "formula.md:115"
+    ],
+    "axioms:AX.RepeatedCallStable": [
+      "formula.md:210",
+      "formula.md:306"
+    ],
+    "axioms:Def.handle": [
+      "formula.md:219"
+    ],
+    "axioms:Param.SHELL_DENY_PATTERNS": [
+      "formula.md:246"
+    ],
+    "project:Sec.1.9": [
+      "formula.md:240",
+      "formula.md:353"
+    ],
+    "axioms:AX.StateRootSingleSource": [
+      "formula.md:243",
+      "formula.md:244",
+      "formula.md:266",
+      "formula.md:270",
+      "formula.md:289"
+    ],
+    "axioms:AX.RoundLifecycle": [
+      "formula.md:177",
+      "formula.md:186",
+      "formula.md:189",
+      "formula.md:209"
+    ],
+    "axioms:Param.CALL_JUSTIFICATION_REQUIRED": [
+      "formula.md:240"
     ],
     "axioms:AX.NoSilentOutlet": [
       "axioms.md:30",
@@ -458,39 +585,76 @@
       "formula.md:298",
       "formula.md:305"
     ],
-    "formula:Sec.0": [
-      "logic.md:5",
-      "logic.md:18"
+    "axioms:Sec.9": [
+      "formula.md:130"
     ],
-    "axioms:SEP.JudgmentCarrierStructural": [
+    "axioms:Param.TEST_FINGERPRINT_CONTENT_HASH": [
+      "formula.md:305"
+    ],
+    "axioms:Param.ZERO_YIELD_LIMIT": [
+      "formula.md:250"
+    ],
+    "axioms:Param.VERIFY_ALIGNMENT_REQUIRED": [
+      "formula.md:296",
+      "formula.md:354"
+    ],
+    "axioms:Def.GlobalDecisionKey": [
+      "axioms.md:13",
+      "formula.md:110",
+      "formula.md:227"
+    ],
+    "axioms:AX.StructuralGrounding": [
+      "formula.md:248",
+      "formula.md:252",
+      "formula.md:362"
+    ],
+    "formula:Gate.SelectionExprGate": [
+      "formula.md:370"
+    ],
+    "axioms:AX.StateMerge": [
+      "formula.md:230"
+    ],
+    "formula:Gate.CallNecessityGate": [
       "axioms.md:40",
-      "formula.md:240",
-      "formula.md:242",
-      "formula.md:245",
-      "formula.md:261",
-      "formula.md:266",
-      "formula.md:271",
-      "formula.md:274",
-      "formula.md:285",
-      "formula.md:287",
-      "formula.md:292",
-      "formula.md:297",
-      "formula.md:355",
-      "logic.md:86"
+      "axioms.md:221",
+      "formula.md:249"
     ],
-    "axioms:Param.WORK_ATTEMPTS": [
-      "formula.md:251",
-      "project.md:196"
+    "project:Sec.2": [
+      "formula.md:333"
     ],
-    "formula:SM.WorkBudgetFlow": [
-      "axioms.md:247"
+    "axioms:AX.SubRoundInitialState": [
+      "axioms.md:39",
+      "formula.md:211"
     ],
-    "formula:Gate.DiagnosePhaseReadOnlyGate": [
-      "axioms.md:231",
-      "formula.md:353"
+    "axioms:Param.GATE_VIOLATION_DELTA": [
+      "formula.md:248"
     ],
-    "axioms:Param.SHELL_CALL_BUDGET_PER_BATCH": [
-      "formula.md:356"
+    "axioms:Sec.8": [
+      "theorems.md:4"
+    ],
+    "axioms:Def.CostClassBoundedness": [
+      "formula.md:240"
+    ],
+    "formula:SM.FormatCheck": [
+      "logic.md:78"
+    ],
+    "formula:Gate.ClaimWellFormedness": [
+      "axioms.md:125"
+    ],
+    "formula:SM.RootCauseGrounding": [
+      "formula.md:370"
+    ],
+    "axioms:Sec.2": [
+      "formula.md:5"
+    ],
+    "axioms:SEP.LevelStateAxisIndependence": [
+      "formula.md:169"
+    ],
+    "project:Sec.1.8": [
+      "formula.md:320"
+    ],
+    "axioms:AX.FormatInstructionLocality": [
+      "formula.md:311"
     ],
     "axioms:AX.StateSnapshot": [
       "formula.md:152",
@@ -500,203 +664,39 @@
       "formula.md:305",
       "formula.md:354"
     ],
-    "axioms:AX-META.ToolCallWellFormedness": [
-      "formula.md:239",
-      "formula.md:240"
-    ],
-    "axioms:SEP.AxisIndependence": [
-      "formula.md:84",
-      "formula.md:115"
-    ],
-    "axioms:AX.EntryCondition": [
-      "formula.md:159"
-    ],
-    "axioms:Param.DIM_TARGET_WRITE_PRIMITIVES": [
-      "formula.md:171"
-    ],
-    "axioms:Param.CALL_JUSTIFICATION_REQUIRED": [
-      "formula.md:240"
-    ],
-    "formula:Gate.SelectionExprGate": [
-      "formula.md:370"
-    ],
-    "formula:Gate.ClaimWellFormedness": [
-      "axioms.md:125"
-    ],
-    "axioms:Param.DIM_TARGET_FORM_CONVERSIONS": [
-      "formula.md:171"
-    ],
-    "formula:SM.CallGovernanceFlow": [
-      "axioms.md:73",
-      "axioms.md:222",
-      "axioms.md:224",
-      "formula.md:249"
-    ],
-    "axioms:Sec.8": [
-      "theorems.md:4"
-    ],
     "formula:Gate.CallMergeGate": [
       "formula.md:250",
       "formula.md:356"
+    ],
+    "axioms:Param.TRIAL_BUDGET": [
+      "axioms.md:88"
+    ],
+    "axioms:Param.TOOL_FALLBACK_ATTEMPT": [
+      "formula.md:357"
     ],
     "axioms:Param.VERIFY_CALL_BUDGET_PER_BATCH": [
       "formula.md:294",
       "formula.md:352",
       "formula.md:356"
     ],
-    "axioms:AX.DependencyCycleDetection": [
-      "formula.md:322"
-    ],
-    "project:Sec.1.5": [
-      "formula.md:315"
-    ],
-    "axioms:AX.CallAdmissibility": [
-      "axioms.md:223",
-      "formula.md:246",
-      "formula.md:247",
-      "formula.md:249",
-      "formula.md:250",
-      "formula.md:251"
-    ],
-    "logic:Sec.0": [
-      "formula.md:9"
-    ],
-    "axioms:Type.Scope": [
-      "formula.md:122"
-    ],
-    "axioms:Sec.6": [
-      "theorems.md:4"
-    ],
-    "axioms:AX-CORE.InformationMonotonicity": [
-      "formula.md:291",
-      "formula.md:298",
-      "formula.md:342"
-    ],
-    "logic:Sec.3": [
-      "formula.md:177"
-    ],
-    "formula:SM.FocusDecision": [
-      "axioms.md:157"
-    ],
-    "axioms:Def.GlobalDecisionKey": [
-      "axioms.md:13",
-      "formula.md:110",
-      "formula.md:227"
-    ],
-    "axioms:AX.AttentionWeighting": [
-      "axioms.md:220",
-      "formula.md:203",
-      "formula.md:293",
-      "logic.md:18",
-      "logic.md:19",
-      "logic.md:46"
-    ],
-    "axioms:AX.DecisionOutputSet": [
-      "axioms.md:24",
-      "formula.md:180",
-      "formula.md:216"
-    ],
-    "formula:Sec.1.1": [
-      "logic.md:4"
-    ],
-    "formula:SM.ErrorHandler": [
-      "formula.md:166"
-    ],
-    "logic:Sec.1": [
-      "formula.md:4",
-      "formula.md:5"
-    ],
-    "axioms:AX.DimensionalityReduction": [
-      "formula.md:171",
-      "formula.md:213",
-      "formula.md:214",
-      "formula.md:245",
-      "formula.md:265",
-      "formula.md:284",
-      "formula.md:291"
-    ],
-    "axioms:Param.TEST_FINGERPRINT_CONTENT_HASH": [
-      "formula.md:305"
-    ],
-    "dsl:Sec.0": [
-      "formula.md:371"
-    ],
-    "axioms:SEP.LevelStateAxisIndependence": [
-      "formula.md:169"
-    ],
-    "axioms:Type.TargetMetric": [
-      "formula.md:125",
-      "formula.md:165",
-      "formula.md:371"
-    ],
-    "formula:SM.PostProcess": [
-      "axioms.md:166"
-    ],
-    "formula:Gate.RunStateDisplayGate": [
-      "axioms.md:158"
-    ],
-    "logic:LO.Aggregate": [
-      "axioms.md:167",
-      "formula.md:150",
-      "formula.md:303",
-      "formula.md:342"
+    "formula:Gate.CallAdmissibilityGate": [
+      "axioms.md:73",
+      "axioms.md:225"
     ],
     "project:Sec.1.12": [
       "formula.md:249"
-    ],
-    "project:Sec.1.6": [
-      "formula.md:316"
-    ],
-    "axioms:Sec.3": [
-      "formula.md:110"
-    ],
-    "axioms:AX.StructuralGrounding": [
-      "formula.md:248",
-      "formula.md:252",
-      "formula.md:362"
-    ],
-    "formula:Gate.MacroGate": [
-      "axioms.md:125",
-      "axioms.md:156"
-    ],
-    "formula:Gate.CallShellDenyGate": [
-      "axioms.md:226",
-      "formula.md:250"
-    ],
-    "axioms:AX.FailureBudgetEscalation": [
-      "axioms.md:214",
-      "formula.md:166",
-      "formula.md:221"
-    ],
-    "formula:SM.SyncGuard": [
-      "axioms.md:133"
-    ],
-    "formula:Gate.VerifyAlignmentGate": [
-      "axioms.md:233"
     ],
     "axioms:Strategy.RedundancyElimination": [
       "axioms.md:42",
       "formula.md:254",
       "formula.md:328"
     ],
-    "axioms:AX.ExploratoryEntry": [
-      "formula.md:159"
+    "project:Sec.1.6": [
+      "formula.md:316"
     ],
-    "project:Sec.1.7": [
-      "formula.md:317"
-    ],
-    "formula:Gate.DimensionReductionGate": [
-      "axioms.md:159",
-      "axioms.md:237",
-      "axioms.md:238",
-      "axioms.md:239",
-      "axioms.md:240"
-    ],
-    "axioms:Type.UnknownTokens": [
-      "formula.md:170"
-    ],
-    "axioms:AX.FormatInstructionLocality": [
-      "formula.md:311"
+    "formula:SM.BatchEditThenTestFlow": [
+      "axioms.md:234",
+      "formula.md:294"
     ]
   }
 }

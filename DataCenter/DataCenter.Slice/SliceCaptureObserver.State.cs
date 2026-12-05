@@ -37,6 +37,9 @@ public sealed partial class SliceCaptureObserver
         /// <summary>已诊断过的未知表（每表一次；禁逐行刷屏）。</summary>
         public readonly HashSet<string> UnknownTables = new(StringComparer.Ordinal);
 
+        /// <summary>已诊断过的未登记提交面（每表一次）。</summary>
+        public readonly HashSet<string> UnregisteredTables = new(StringComparer.Ordinal);
+
         public bool TxOpen;
 
         public string? TxCommitId;

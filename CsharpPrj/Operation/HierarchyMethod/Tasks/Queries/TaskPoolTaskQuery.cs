@@ -40,6 +40,16 @@ public sealed class TaskPoolTaskQuery<TItem> : ITaskQuery where TItem : ITaskPoo
     public async Task<bool> ExistsAsync(TaskKey key, CancellationToken ct = default)
         => !key.IsEmpty && await _persistence.GetAsync(key.Value, ct).ConfigureAwait(false) is not null;
 
+    /// <summary>存在性 + 版本探针：版本轴由持久化端口提供（0 = 不支持 ⇒ 显式 revision-unsupported）。</summary>
+    public async Task<TaskProbe> ProbeAsync(TaskKey key, CancellationToken ct = default)
+    {
+        if (key.IsEmpty) return TaskProbe.Absent("task-key-empty");
+        var probe = await _persistence.ProbeAsync(key.Value, ct).ConfigureAwait(false);
+        return probe.Exists
+            ? TaskProbe.Present(probe.Revision)
+            : TaskProbe.Absent("ur_tasks");
+    }
+
     public async Task<IReadOnlyList<TaskKey>> GetMembersAsync(ContainerKey history, CancellationToken ct = default)
     {
         // 未装配关系端口 ⇒ 不可判定（抛），不得用空集合冒充「无成员」。

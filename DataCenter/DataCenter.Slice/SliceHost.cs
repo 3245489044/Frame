@@ -23,7 +23,9 @@ public sealed class SliceHost : IDisposable
             options.AnchorEveryNCommits,
             causeSource,
             _catalog.IsInScope,
-            options.RowShape);
+            options.RowShape,
+            options.CommitFaces,
+            options.ProbeOnly);
 
         _primarySourcePath = options.PrimarySourcePath
                              ?? _catalog.Sources.FirstOrDefault(s => string.Equals(s.State, "in", StringComparison.OrdinalIgnoreCase))?.RelativePath

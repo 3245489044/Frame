@@ -1,3 +1,4 @@
+using System.Linq;
 using Share.DataSlice;
 
 namespace DataCenter.Slice;
@@ -10,6 +11,13 @@ public sealed partial class SliceCaptureObserver
     private void AppendDrafts(SourceState state, IReadOnlyList<ChangeDraft> drafts, CommitKind kind, SliceCause? cause)
     {
         if (drafts.Count == 0) return;
+
+        // enforce 档：行级主账由 CommitFactSliceTap 承担；钩子只保留 DDL（提交事实不覆盖结构变更）。
+        if (_probeOnly)
+        {
+            drafts = drafts.Where(draft => draft.Op == ChangeOp.Ddl).ToList();
+            if (drafts.Count == 0) return;
+        }
 
         // 宿主事务在途：只记变更与 seq 区间，提交行统一在事务收尾时补写（CommitDraft.DeferCommit）。
         if (state.TxOpen && state.TxCommitId is not null)

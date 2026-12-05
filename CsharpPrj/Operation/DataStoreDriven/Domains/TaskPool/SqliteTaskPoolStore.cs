@@ -35,6 +35,9 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     private const string FieldStatus = "Status";
     private const string FieldCreatedAt = "__createdAt";
     private const string FieldUpdatedAt = "__updatedAt";
+    /// <summary>真实版本轴（K3/K6）：每次成功写 +1；缺失（旧行）⇒ 0 = revision-unsupported（禁 mtime 冒充）。</summary>
+    private const string FieldRev = "__rev";
+    private const string RevPath = "$.__rev";
 
     private readonly IDocumentCodec _codec;
 
@@ -71,7 +74,8 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         var existing = ReadEnvelope(item.TaskKey);
         var createdAt = string.IsNullOrWhiteSpace(existing.CreatedAt) ? now : existing.CreatedAt!;
         var status = item is IStatusAwareTaskPoolItem sa ? sa.Status.ToString() : TaskExecutionStatus.NotStarted.ToString();
-        var text = _codec.SerializeRecord(RecordId(item.TaskKey), TableId, item.TaskKey, item, Envelope(status, createdAt, now));
+        var rev = existing.Revision > 0 ? existing.Revision + 1 : 1;
+        var text = _codec.SerializeRecord(RecordId(item.TaskKey), TableId, item.TaskKey, item, Envelope(status, createdAt, now, rev));
         var id = InsertReturningId(KvUsharpTable.UpsertSql(Table), Params(("k", item.TaskKey), ("d", text)));
         return Task.FromResult(id);
     }
@@ -116,7 +120,8 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         if (item is IStatusAwareTaskPoolItem statusItem) statusItem.Status = to;
         AssertStateConsistent(item);
         var createdAt = Str(body, FieldCreatedAt) ?? PersistenceHelper.NowIso();
-        var updated = _codec.SerializeRecord(RecordId(taskKey), TableId, taskKey, item, Envelope(to.ToString(), createdAt, PersistenceHelper.NowIso()));
+        var rev = ParseRev(Str(body, FieldRev)) + 1;
+        var updated = _codec.SerializeRecord(RecordId(taskKey), TableId, taskKey, item, Envelope(to.ToString(), createdAt, PersistenceHelper.NowIso(), rev));
         var affected = ExecuteNonQuery(
             $"UPDATE [{Table}] SET {KvUsharpTable.ColDoc}=@d " +
             $"WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t AND {Extract(UsharpRecordPaths.Status)}=@from",
@@ -152,7 +157,8 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
             statusItem.Status = parsed;
         }
         var createdAt = existing.CreatedAt ?? PersistenceHelper.NowIso();
-        var text = _codec.SerializeRecord(RecordId(taskKey), TableId, taskKey, item, Envelope(status, createdAt, PersistenceHelper.NowIso()));
+        var rev = existing.Revision > 0 ? existing.Revision + 1 : 1;
+        var text = _codec.SerializeRecord(RecordId(taskKey), TableId, taskKey, item, Envelope(status, createdAt, PersistenceHelper.NowIso(), rev));
         ExecuteNonQuery(
             $"UPDATE [{Table}] SET {KvUsharpTable.ColDoc}=@d WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t",
             Params(("d", text), ("k", taskKey), ("t", PoolThreadId)));
@@ -167,6 +173,22 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
             $"DELETE FROM [{Table}] WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t",
             Params(("k", taskKey), ("t", PoolThreadId)));
         return Task.FromResult(affected > 0);
+    }
+
+    /// <summary>
+    /// 存在性 + 真实版本探针（K3）：读 <c>[Doc]</c> 的 <c>__rev</c>。
+    /// <para>旧行缺 <c>__rev</c> ⇒ Revision=0（显式 revision-unsupported），禁用 mtime / 重查冒充版本。</para>
+    /// </summary>
+    public Task<(bool Exists, long Revision)> ProbeAsync(string taskKey, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(taskKey)) return Task.FromResult((false, 0L));
+
+        var text = ReadDocText(taskKey);
+        if (text is null) return Task.FromResult((false, 0L));
+
+        var revision = ParseRev(UsharpGet.Extract(text, RevPath));
+        return Task.FromResult((true, revision));
     }
 
     /// <summary>分页读取任务（浏览/导出用）：返回一页 <typeparamref name="TItem"/> 与总数。status 非空时按状态过滤；排序/过滤/分页 SQL 侧下推。</summary>
@@ -242,12 +264,13 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     private static string RecordId(string taskKey) => RecordEnvelope.RecordId("task", taskKey);
 
     /// <summary>记录头字段（与 TItem 字段扁平同层，供 usharp_get 过滤/排序）。</summary>
-    private static IReadOnlyList<KeyValuePair<string, UsharpValue>> Envelope(string status, string createdAt, string updatedAt) => new[]
+    private static IReadOnlyList<KeyValuePair<string, UsharpValue>> Envelope(string status, string createdAt, string updatedAt, long revision) => new[]
     {
         new KeyValuePair<string, UsharpValue>(FieldThreadId, UsharpScalar.Str(PoolThreadId)),
         new KeyValuePair<string, UsharpValue>(FieldStatus, UsharpScalar.Str(status)),
         new KeyValuePair<string, UsharpValue>(FieldCreatedAt, UsharpScalar.Str(createdAt)),
         new KeyValuePair<string, UsharpValue>(FieldUpdatedAt, UsharpScalar.Str(updatedAt)),
+        new KeyValuePair<string, UsharpValue>(FieldRev, new UsharpScalar(UsharpScalarKind.Int, revision.ToString(System.Globalization.CultureInfo.InvariantCulture))),
     };
 
     /// <summary>usharp_get 表达式（与表达式索引逐字一致）。</summary>
@@ -301,12 +324,19 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
             throw new InvalidOperationException(detail);
     }
 
-    private (string? Status, string? CreatedAt) ReadEnvelope(string taskKey)
+    private (string? Status, string? CreatedAt, long Revision) ReadEnvelope(string taskKey)
     {
         var text = ReadDocText(taskKey);
-        if (text is null || !_codec.TryDeserializeRecord(text, out _, out _, out _, out var body)) return (null, null);
-        return (Str(body, FieldStatus), Str(body, FieldCreatedAt));
+        if (text is null || !_codec.TryDeserializeRecord(text, out _, out _, out _, out var body)) return (null, null, 0);
+        return (Str(body, FieldStatus), Str(body, FieldCreatedAt), ParseRev(Str(body, FieldRev)));
     }
+
+    /// <summary>版本文本 → 数值（缺失/非法 ⇒ 0 = revision-unsupported；禁猜值）。</summary>
+    private static long ParseRev(string? text)
+        => long.TryParse(text, System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out var value) && value > 0
+            ? value
+            : 0;
 
     private static string? Str(UsharpRecord body, string name)
         => KvPayloadReader.ReadScalarText(body, name);

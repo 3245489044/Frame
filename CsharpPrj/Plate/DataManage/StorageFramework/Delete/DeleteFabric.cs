@@ -24,7 +24,7 @@ public interface IDeleteFabric
 /// 删除流水线唯一实现。
 /// <para>纪律：本类不含任何具体域分支；域差异只经 <see cref="IDeleteRecipe"/> 数据表达。</para>
 /// <para>状态语义：未命中探针 ⇒ <c>Skipped</c>（已证不存在）；探针命中但删除未命中 ⇒ <c>Rejected(probe-delete-mismatch)</c>；
-/// 删除后任一声明形态仍存在且版本未前进 ⇒ <c>Rejected(verify:still-exists)</c>（禁「视为已删除」）；
+/// 删除后任一声明形态仍存在且版本未前进 ⇒ <c>Rejected(revision-not-advanced)</c>（禁「视为已删除」）；
 /// 载体版本前进（逻辑删除/墓碑）⇒ <c>Ok</c>（读己之写由版本对账承担，不靠重查碰运气）。</para>
 /// </summary>
 public sealed class DeleteFabric : IDeleteFabric
@@ -34,6 +34,11 @@ public sealed class DeleteFabric : IDeleteFabric
     /// 导致「声明了级联但没生效」不可见。未接线时落 <see cref="System.Diagnostics.Trace"/>，绝不静默丢弃。
     /// </summary>
     public static Action<string, string>? Diagnostics;
+
+    private static long _revisionUnsupported;
+
+    /// <summary>版本轴缺失（revision-unsupported）计数：可见、可复算，禁静默。</summary>
+    public long RevisionUnsupportedCount => Interlocked.Read(ref _revisionUnsupported);
 
     private static void Report(string category, string message)
     {
@@ -208,7 +213,7 @@ public sealed class DeleteFabric : IDeleteFabric
         }
 
         // Verify：完成判据 = 该形态不存在 ∨ 版本已前进（逻辑删除/墓碑）。
-        // 版本为 0 表示载体不支持版本对账（revision-unsupported）：此时退回「存在即拒」，不得静默按重查判过。
+        // 版本为 0 表示载体不支持版本对账（revision-unsupported）：显式拒绝并计数，不得重查冒充版本。
         if (recipe.ProbeRequired)
         {
             foreach (var candidate in candidates)
@@ -222,8 +227,15 @@ public sealed class DeleteFabric : IDeleteFabric
                     continue;
                 }
 
+                if (!presentBefore.TryGetValue(candidate, out beforeRevision) || beforeRevision <= 0)
+                {
+                    Interlocked.Increment(ref _revisionUnsupported);
+                    return DeleteItemOutcome.Rejected(
+                        requestedKey, $"revision-unsupported:{candidate}", carrierKey, probeEvidence, executed);
+                }
+
                 return DeleteItemOutcome.Rejected(
-                    requestedKey, $"verify:still-exists:{candidate}", carrierKey, probeEvidence, executed);
+                    requestedKey, $"revision-not-advanced:{candidate}", carrierKey, probeEvidence, executed);
             }
         }
 

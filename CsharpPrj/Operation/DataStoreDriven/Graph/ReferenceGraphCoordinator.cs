@@ -47,6 +47,8 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
     private readonly Dictionary<string, Resource> _endpoints;             // 会话内存端点注册表（由 ur_endpoints + 边重建）
     private readonly Dictionary<string, string> _typeById;                // "{type}:{id}" -> key（端点 O(1) 查找；对齐 GetUniqueKey）
     private readonly SemaphoreSlim _gate = new(1, 1);                     // 单写
+    // K4 事务作用域：事务体已持 _gate，内部写方法不得再次取门（SemaphoreSlim 不可重入）。
+    private readonly AsyncLocal<int> _txDepth = new();
     // 词表武装（B3）：写边前校验边类型是否在词表 DSL 声明（未装配 ⇒ 不校验，零回归）。
     private readonly IReferenceTypeRegistry? _vocabulary;
     private readonly ReferenceVocabularyGate _vocabularyGate;
@@ -1386,13 +1388,54 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
     // 拖死整条 PersistAsync（OnAfterStep）→ 任务永久 Running。加有界等待，超时抛异常转非致命归类。
     private static readonly TimeSpan GateLeaseTimeout = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// 在同一个 LiteDB 事务内执行一组图写（K4）：provision + edge 同事务，body 抛 ⇒ Rollback。
+    /// <para>事务体已持单写门 ⇒ 内部 <see cref="MutateAsync(CancellationToken, Func{Task}, bool, Func{bool}?)"/> 不再取门；
+    /// 回滚后重建内存邻接（内存图不参与 LiteDB 回滚，必须从持久面重建）。</para>
+    /// </summary>
+    internal async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> body, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        if (_txDepth.Value > 0)
+            throw new InvalidOperationException("relation-transaction-nested: LiteDB 图事务不支持嵌套。");
+
+        if (!await _gate.WaitAsync(GateLeaseTimeout, ct).ConfigureAwait(false))
+            throw new TimeoutException($"LiteDB 图写门等待超时（{GateLeaseTimeout.TotalSeconds}s），疑似写门被长持未释放。");
+
+        _txDepth.Value = 1;
+        try
+        {
+            Initialize();
+            _db.BeginTrans();
+            try
+            {
+                await body(ct).ConfigureAwait(false);
+                _db.Commit();
+            }
+            catch
+            {
+                _db.Rollback();
+                // 内存邻接不参与回滚：从持久面重建，避免回滚后内存仍持有已撤销的边/端点。
+                _initialized = false;
+                Initialize();
+                throw;
+            }
+        }
+        finally
+        {
+            _txDepth.Value = 0;
+            _gate.Release();
+        }
+    }
+
     private async Task MutateAsync(
         CancellationToken ct,
         Func<Task> body,
         bool affectsMembership = false,
         Func<bool>? commit = null)
     {
-        if (!await _gate.WaitAsync(GateLeaseTimeout, ct).ConfigureAwait(false))
+        var entered = _txDepth.Value == 0;
+        if (entered && !await _gate.WaitAsync(GateLeaseTimeout, ct).ConfigureAwait(false))
             throw new TimeoutException($"LiteDB 图写门等待超时（{GateLeaseTimeout.TotalSeconds}s），疑似写门被长持未释放。");
         try
         {
@@ -1401,7 +1444,10 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
             if (affectsMembership && (commit?.Invoke() ?? true))
                 Interlocked.Increment(ref _membershipVersion);
         }
-        finally { _gate.Release(); }
+        finally
+        {
+            if (entered) _gate.Release();
+        }
     }
 
     private async Task<T> MutateAsync<T>(
@@ -1410,7 +1456,8 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
         bool affectsMembership = false,
         Func<T, bool>? commit = null)
     {
-        if (!await _gate.WaitAsync(GateLeaseTimeout, ct).ConfigureAwait(false))
+        var entered = _txDepth.Value == 0;
+        if (entered && !await _gate.WaitAsync(GateLeaseTimeout, ct).ConfigureAwait(false))
             throw new TimeoutException($"LiteDB 图写门等待超时（{GateLeaseTimeout.TotalSeconds}s），疑似写门被长持未释放。");
         try
         {
@@ -1419,7 +1466,10 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
                 Interlocked.Increment(ref _membershipVersion);
             return result;
         }
-        finally { _gate.Release(); }
+        finally
+        {
+            if (entered) _gate.Release();
+        }
     }
 
     /// <summary>该边类型是否影响树成员（唯一判据：新增成员边类型只改这里）。</summary>
@@ -1438,6 +1488,8 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
     /// 避免并发写图时读到不一致中间态或触发集合变更异常。调用方须为最外层读方法——不可在已持 <see cref="_gate"/> 的上下文内再调本助手。</summary>
     private T ReadLocked<T>(CancellationToken ct, Func<T> read)
     {
+        // 事务体内已持门：读面直接执行（同一线程单写，无并发可见性问题）。
+        if (_txDepth.Value > 0) return read();
         if (!_gate.Wait(GateLeaseTimeout))
             throw new TimeoutException($"LiteDB 图读门等待超时（{GateLeaseTimeout.TotalSeconds}s），疑似写门被长持未释放。");
         try { return read(); }

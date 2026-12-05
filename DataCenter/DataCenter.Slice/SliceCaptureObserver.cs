@@ -18,6 +18,8 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
     private readonly ISliceCauseSource _cause;
     private readonly Func<string, SliceRowShape?>? _rowShape;
     private readonly Func<string, bool> _inScope;
+    private readonly CommitFaceRegistry? _commitFaces;
+    private readonly bool _probeOnly;
     private readonly ConcurrentDictionary<string, SourceState> _sources = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Lazy<bool> HookSupported = new(ProbeHook, LazyThreadSafetyMode.ExecutionAndPublication);
     private bool _disposed;
@@ -28,9 +30,13 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
         int anchorEveryN,
         ISliceCauseSource? cause = null,
         Func<string, bool>? inScope = null,
-        Func<string, SliceRowShape?>? rowShape = null)
+        Func<string, SliceRowShape?>? rowShape = null,
+        CommitFaceRegistry? commitFaces = null,
+        bool probeOnly = false)
     {
         _mode = mode;
+        _commitFaces = commitFaces;
+        _probeOnly = probeOnly;
         // 数值唯一来源 = 声明面（Scope.json → SliceDeclaration）；非法值 fail-fast，禁把非法入参洗成默认值。
         _bulkRowThreshold = mode == SliceMode.Off
             ? 0
@@ -117,6 +123,18 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
         {
             var table = args.Table;
             if (string.IsNullOrWhiteSpace(table) || SliceSchema.IsSliceTable(table)) return;
+
+            // R2 合规探针：未登记提交面 ⇒ 计数 + 诊断，不写主账（禁把「未捕获」当「没有变更」）。
+            if (_commitFaces is not null && !_commitFaces.IsRegistered(table))
+            {
+                if (state.UnregisteredTables.Add(table))
+                {
+                    SliceDiagnostics.Report("unregistered-write", null, state.Key, detail: table);
+                }
+
+                return;
+            }
+
             state.Pending.Add((table, args.RowId));
         }
     }

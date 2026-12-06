@@ -10,13 +10,16 @@ public sealed class SliceAppender : ISliceAppender
 {
     private readonly ISliceStore _store;
     private readonly string _sourceKey;
+    private readonly ISliceContentNormalizer _normalizer;
+    private readonly object _appendGate = new();
     private readonly Dictionary<string, long> _bulkWatermarks = new(StringComparer.Ordinal);
 
-    public SliceAppender(ISliceStore store, string sourceKey)
+    public SliceAppender(ISliceStore store, string sourceKey, ISliceContentNormalizer? normalizer = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         if (string.IsNullOrWhiteSpace(sourceKey)) throw new ArgumentException("sourceKey 不能为空。", nameof(sourceKey));
         _sourceKey = sourceKey;
+        _normalizer = normalizer ?? NullSliceContentNormalizer.Instance;
     }
 
     public Task<SliceAppendResult> AppendAsync(
@@ -37,9 +40,13 @@ public sealed class SliceAppender : ISliceAppender
         long? seqLo = null;
         long seqHi = 0;
 
+        lock (_appendGate)
+        {
         foreach (var draft in drafts)
         {
-            var next = draft.Content is null ? (ContentId?)null : ContentId.FromText(draft.Content);
+            var content = draft.Content;
+            var normalized = _normalizer.Normalize(draft.Table, draft.Key, content);
+            var next = content is null ? (ContentId?)null : ContentId.FromText(normalized);
             var head = _store.GetHead(draft.Table, draft.Key);
             var prev = head?.Hash;
 
@@ -50,7 +57,8 @@ public sealed class SliceAppender : ISliceAppender
 
             if (next is { } id && !_store.HasBlob(id))
             {
-                _store.PutBlob(id, "raw", Encoding.UTF8.GetBytes(draft.Content!));
+                // W5：哈希按归一化内容计算，blob 保存原文（读历史仍拿到可读原文）。
+                _store.PutBlob(id, "raw", Encoding.UTF8.GetBytes(content ?? normalized));
             }
 
             var seq = _store.AppendChange(
@@ -65,6 +73,8 @@ public sealed class SliceAppender : ISliceAppender
                 draft.At,
                 commit.CauseJson,
                 commit.Coordinates);
+
+            WriteMeter.CountSlice(1, draft.Bytes);
 
             if (draft.Op == ChangeOp.Bulk) _bulkWatermarks[draft.Table] = seq;
 
@@ -85,11 +95,13 @@ public sealed class SliceAppender : ISliceAppender
                 commit.CauseJson,
                 commit.Parent,
                 commit.Kind));
+            WriteMeter.CountLedger();
         }
 
         return Task.FromResult(seqLo is null
             ? SliceAppendResult.Empty
             : new SliceAppendResult(seqLo.Value, seqHi, drafts.Count));
+        }
     }
 
     /// <summary>

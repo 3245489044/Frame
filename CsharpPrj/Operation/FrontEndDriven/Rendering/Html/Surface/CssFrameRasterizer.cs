@@ -59,12 +59,13 @@ internal static class CssFrameRasterizer
         bool ProjectStep(SurfaceDrawStep step)
         {
             var p = step.Params;
+            var optics = SurfaceOpticalParameters.Normalize(step);
             var projected = true;
             switch (step.Op)
             {
                 case SurfaceDrawOp.Fill:
                 {
-                    if (p.Gradient is { Count: > 0 } gradient)
+                    if (optics.Gradient is { Count: > 0 } gradient)
                     {
                         var stops = new GradientSpec(BuildStops(gradient));
                         backgrounds.Add(CssFunction.Call(
@@ -81,7 +82,7 @@ internal static class CssFrameRasterizer
                         break;
                     }
 
-                    if (p.ColorArgb is not { } argb)
+                    if (optics.ColorArgb is not { } argb)
                     {
                         projected = false;
                         break;
@@ -118,7 +119,7 @@ internal static class CssFrameRasterizer
                 case SurfaceDrawOp.Tint:
                 {
                     // 计划级降级链 Blur→Tint：背板不可用时以染色叠加兑现（保留 alpha），不再落 untranslated。
-                    if (p.ColorArgb is not { } tintArgb)
+                    if (optics.ColorArgb is not { } tintArgb)
                     {
                         skipped.Add(("tint-degraded", "no-color"));
                         projected = false;
@@ -134,7 +135,7 @@ internal static class CssFrameRasterizer
                 case SurfaceDrawOp.Overlay:
                 {
                     // Image→Overlay 的降级落点：不透明覆盖用底色兑现；无颜色 ⇒ 显式降级原因。
-                    if (p.ColorArgb is not { } overlayArgb)
+                    if (optics.ColorArgb is not { } overlayArgb)
                     {
                         skipped.Add(("overlay-degraded", "no-color"));
                         projected = false;
@@ -195,9 +196,7 @@ internal static class CssFrameRasterizer
     {
         var built = new List<GradientStop>(stops.Count);
         for (var i = 0; i < stops.Count; i++)
-        {
             built.Add(new GradientStop(stops[i].Argb, stops[i].Offset, true));
-        }
 
         return built;
     }

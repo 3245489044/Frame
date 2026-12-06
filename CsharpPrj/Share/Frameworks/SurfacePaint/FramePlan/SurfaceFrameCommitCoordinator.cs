@@ -270,6 +270,11 @@ public sealed class SurfaceFrameCommitCoordinator
         ArgumentNullException.ThrowIfNull(update);
         lock (_gate)
         {
+            // 只有已接受的整批提交才能接收逐面回执。Failed/Stale/Conflict 没有有效事务，
+            // 晚到的 OnPaint 成功不得把整帧改写成 Committed。
+            if (current.Kind is not (SurfaceFrameCommitKind.Committed or SurfaceFrameCommitKind.Partial))
+                return current;
+
             // 并发 Paint 可能持有同一个旧 current；以协调器内最新回执为基底，避免后写覆盖先回传的其他面。
             var isLatest = _latestResult is not null
                 && _latestResult.HostFrameId == current.HostFrameId

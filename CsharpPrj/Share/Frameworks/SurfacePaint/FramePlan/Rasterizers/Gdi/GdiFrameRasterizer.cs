@@ -86,7 +86,7 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
         {
             case SurfaceDrawOp.Fill:
                 using (var path = RoundedPath(bounds, radius))
-                using (var brush = FillBrush(bounds, p))
+                using (var brush = FillBrush(bounds, step))
                 {
                     if (brush is null) { issues.Add("op-unmapped:Fill:no-color"); return false; }
                     target.Graphics.FillPath(brush, path);
@@ -378,25 +378,25 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
             sourceX, sourceY, 1, 1, GraphicsUnit.Pixel);
     }
 
-    private static Brush? FillBrush(RectangleF bounds, SurfaceDrawParams p)
+    private static Brush? FillBrush(RectangleF bounds, SurfaceDrawStep step)
     {
-        var stops = p.Gradient;
+        var p = step.Params;
+        var semantics = SurfaceOpticalParameters.Normalize(step);
+        var stops = semantics.Gradient;
         if (stops is { Count: >= 2 })
         {
-            var ordered = new List<SurfaceGradientStop>(stops);
-            ordered.Sort(static (a, b) => a.Offset.CompareTo(b.Offset));
-
             var brush = new LinearGradientBrush(
                 bounds, Color.Transparent, Color.Transparent, p.AngleDeg ?? 90f);
-            var blend = new ColorBlend(ordered.Count);
-            var colors = new Color[ordered.Count];
-            var positions = new float[ordered.Count];
-            for (var i = 0; i < ordered.Count; i++)
+            var blend = new ColorBlend(stops.Count);
+            var colors = new Color[stops.Count];
+            var positions = new float[stops.Count];
+            for (var i = 0; i < stops.Count; i++)
             {
-                colors[i] = Color.FromArgb(ordered[i].Argb);
-                positions[i] = Clamp01(ordered[i].Offset);
+                colors[i] = Color.FromArgb(stops[i].Argb);
+                positions[i] = stops[i].Offset;
             }
 
+            // ColorBlend 要求首尾覆盖 0/1；这是 GDI+ 表示约束，不改变 CSS 的实际停点。
             if (positions[0] > 0f) positions[0] = 0f;
             if (positions[^1] < 1f) positions[^1] = 1f;
             blend.Colors = colors;
@@ -405,7 +405,7 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
             return brush;
         }
 
-        return p.ColorArgb is { } argb ? new SolidBrush(Color.FromArgb(argb)) : null;
+        return semantics.ColorArgb is { } argb ? new SolidBrush(Color.FromArgb(argb)) : null;
     }
 
     private static bool TryColor(in SurfaceDrawParams p, float opacity, out Color color)
@@ -413,9 +413,7 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
         color = Color.Empty;
         if (p.ColorArgb is not { } argb) return false;
 
-        var source = Color.FromArgb(argb);
-        var alpha = (int)Math.Round(source.A * Clamp01(opacity));
-        color = Color.FromArgb(alpha, source.R, source.G, source.B);
+        color = Color.FromArgb(SurfaceOpticalParameters.NormalizeColor(argb, opacity));
         return true;
     }
 
@@ -474,6 +472,4 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
     private static RectangleF Deflate(RectangleF bounds, float amount)
         => new(bounds.X + amount, bounds.Y + amount,
             Math.Max(0f, bounds.Width - amount * 2f), Math.Max(0f, bounds.Height - amount * 2f));
-
-    private static float Clamp01(float value) => value < 0f ? 0f : value > 1f ? 1f : value;
 }

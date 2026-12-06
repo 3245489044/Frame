@@ -1589,8 +1589,6 @@
         "composeOpen",
         "composeOpenOldest",
         "composeOpenNewest",
-        "composeGeneration",
-        "presentGeneration",
         "composedGenerations",
         "supersededGenerations",
         "glassSlotsChanged"
@@ -1619,6 +1617,8 @@
         "pumpSubmits",
         "deltaPumpBeats",
         "deltaPumpCards",
+        "composeGeneration",
+        "presentGeneration",
         "frameDelivered",
         "freshDelivered",
         "presentEntries",

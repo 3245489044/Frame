@@ -470,7 +470,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             if (!IsEmissionAllowed(level, msgDef.Category)) return true;
 
             // 预渲染文本同样走事实路由（dedup/aggregate/台账），不再只有 params 重载受声明约束。
-            Route(msgDef, moduleName, keyPrefix, msgId, null, level, CapPayload(msgId, message));
+            var decision = LogFactPolicy.Evaluate(msgDef, keyPrefix, msgId, null);
+            Route(msgDef, moduleName, keyPrefix, msgId, null, level, CapPayload(msgId, message), decision);
             return true;
         }
 
@@ -641,7 +642,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             var payload = parameters is null
                 ? LogPayload.Empty
                 : LogPayloadBinder.FromTextDictionary(parameters);
-            var level = LogLevelPolicy.Resolve(msgDef, WithChanged(msgDef, KeyPrefix, msgId, payload.Raw));
+            var decision = LogFactPolicy.Evaluate(msgDef, KeyPrefix, msgId, payload.Raw);
+            var level = LogLevelPolicy.Resolve(msgDef, WithChanged(msgDef, payload.Raw, decision));
             if (!IsEmissionAllowed(level, msgDef.Category)) return;
 
             var binding = LogTemplateBinder.Bind(
@@ -656,7 +658,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             }
 
             var message = ArtifactAwareCap(msgDef, msgId, binding.Message);
-            Route(msgDef, ModuleName, KeyPrefix, msgId, payload.Raw, level, message);
+            Route(msgDef, ModuleName, KeyPrefix, msgId, payload.Raw, level, message, decision);
         }
     }
 

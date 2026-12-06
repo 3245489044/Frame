@@ -18,4 +18,21 @@ function Get-LaunchFailurePatterns {
     return @($table.Patterns)
 }
 
-Export-ModuleMember -Function Get-LaunchFailurePatterns
+function Get-LaunchStalePatterns {
+    <#
+    .SYNOPSIS
+        陈旧类失败形态（StalePatterns）读取实现；与失败原因提取分账。
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$RepoRoot)
+
+    $path = Join-Path $RepoRoot 'Frame\PowerShellScript\Baselines\Build\LaunchFailureVocabulary.psd1'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ('失败原因词表缺失：{0}' -f $path) }
+    $table = Import-PowerShellDataFile -LiteralPath $path
+    if ([string]$table.Schema -ne 'launch-failure-vocabulary-v1') { throw ('词表 Schema 不支持：{0}' -f [string]$table.Schema) }
+    if (-not ($table -is [System.Collections.IDictionary])) { return @() }
+    if (-not $table.ContainsKey('StalePatterns')) { return @() }
+    return @($table['StalePatterns'])
+}
+
+Export-ModuleMember -Function Get-LaunchFailurePatterns, Get-LaunchStalePatterns

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>数据中心通用记录视图</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>数据库通用基础可视化模块：记录查询、过滤、排序、分页、分组快照与按域选择集。只依赖 Protocol/Records 端口，不引用 DataEdit、HTML、Agent 或具体存储。</ModuleRule_Description>
+    <ModuleRule_Keywords>DataCenter;DataView;记录视图;查询;分页;选择集;只读投影</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="V1：视图只读；不得出现保存、更新、删除或草稿提交方法" />
+    <ModuleRule_Rule Include="V2：选择身份必须为 RecordId（Domain+Key），禁止仅用显示键跨域选择" />
+    <ModuleRule_Rule Include="V3：空结果、无匹配、未装配、域不存在与读取故障必须可区分，失败不得伪装为空表" />
+    <ModuleRule_Rule Include="V4：渲染只消费快照，不得在渲染期修改域、筛选、页码或选择集" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>DataCenter.DataView</RootNamespace>
+    <AssemblyName>DataCenter.DataView</AssemblyName>
+    <Description>DataCenter 通用数据库视图 —— 查询、分页、选择集与只读快照</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DataCenter.Protocol\DataCenter.Protocol.csproj" />
+  </ItemGroup>
+
+  <!-- 纯 BCL 应用模块：不继承 CSG/TConfig 外部 global using。 -->
+  <ItemGroup>
+    <Compile Remove="$(MSBuildThisFileDirectory)..\GlobalUsings\Usings.External.cs" />
+  </ItemGroup>
+
+</Project>

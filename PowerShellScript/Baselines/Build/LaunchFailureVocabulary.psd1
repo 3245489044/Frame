@@ -9,5 +9,12 @@
         'error MSB[0-9]+'
         ': fatal '
     )
-    Note     = '新增失败形态只改本表；消费方 = Share\Launch\Invoke-LaunchEntry.ps1（S4 原因提取）。'
+    # 陈旧类（「产物在位但源已改」）：S4 据此进入「证据 + 人工确认重建」分支。
+    # 与 Patterns 分账：Patterns 仍只承担失败原因提取，避免把陈旧行混进通用失败形态。
+    StalePatterns = @(
+        '\bBAKE001\b'
+        '\[FAIL\]\s+stale\('
+        'bake-stale'
+    )
+    Note     = '新增失败形态只改本表；消费方 = Share\Launch\Invoke-LaunchEntry.ps1（S4 原因提取 / 陈旧分类）。'
 }

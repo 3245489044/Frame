@@ -4,6 +4,8 @@
   <Project Path="DataCenter.csproj" />
   <Project Path="DataCenter.Abstractions/DataCenter.Abstractions.csproj" />
   <Project Path="DataCenter.Protocol/DataCenter.Protocol.csproj" />
+  <Project Path="DataCenter.DataView/DataCenter.DataView.csproj" />
+  <Project Path="DataCenter.DataEdit/DataCenter.DataEdit.csproj" />
   <Project Path="DataCenter.Standards/DataCenter.Standards.csproj" />
   <Project Path="DataCenter.Core/DataCenter.Core.csproj" />
   <Project Path="DataCenter.Adapters/DataCenter.Adapters.csproj" />

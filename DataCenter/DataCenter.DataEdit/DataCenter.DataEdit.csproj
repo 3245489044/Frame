@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>数据中心通用记录编辑</ModuleRule_Title>
+    <ModuleRule_Layer>3</ModuleRule_Layer>
+    <ModuleRule_Description>数据库通用基础编辑模块：记录详读、草稿、校验、恢复、保存、删除、批量二次确认与逐项提交回执。只依赖 Protocol/Records 端口，不引用 DataView、HTML、Agent 或具体存储。</ModuleRule_Description>
+    <ModuleRule_Keywords>DataCenter;DataEdit;记录编辑;草稿;乐观并发;幂等;批量删除;提交回执</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="E1：编辑模块不引用 DataView，不维护页码、筛选、排序或列表选择集" />
+    <ModuleRule_Rule Include="E2：保存失败、冲突、已受理与结果未判定均必须保留用户草稿，不得统一报成已保存" />
+    <ModuleRule_Rule Include="E3：ExpectedRevision 只能透传给支持版本的提交适配器；不得静默忽略冲突能力" />
+    <ModuleRule_Rule Include="E4：提交重试沿用同一用户意图的 IdempotencyKey；未判定结果不得自动发起新意图" />
+    <ModuleRule_Rule Include="E5：破坏性批量操作必须校验同一命令与同一键集的二次确认；部分失败逐项可见" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>DataCenter.DataEdit</RootNamespace>
+    <AssemblyName>DataCenter.DataEdit</AssemblyName>
+    <Description>DataCenter 通用数据库编辑 —— 草稿、校验、提交、冲突与批量回执</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DataCenter.Protocol\DataCenter.Protocol.csproj" />
+  </ItemGroup>
+
+  <!-- 纯 BCL 应用模块：不继承 CSG/TConfig 外部 global using。 -->
+  <ItemGroup>
+    <Compile Remove="$(MSBuildThisFileDirectory)..\GlobalUsings\Usings.External.cs" />
+  </ItemGroup>
+
+</Project>

@@ -53,6 +53,59 @@ Import-Module (Join-Path $repoRoot 'Frame\PowerShellScript\Share\BuildGeneration
 # 失败原因词表单源（Baselines\Build\LaunchFailureVocabulary.psd1）：生产方与消费方共用一份正则。
 Import-Module (Join-Path $repoRoot 'Frame\PowerShellScript\Baselines\Build\LaunchFailureVocabulary.psm1') -Force -Global -DisableNameChecking
 $failurePatterns = @(Get-LaunchFailurePatterns -RepoRoot $repoRoot)
+$stalePatterns = @(Get-LaunchStalePatterns -RepoRoot $repoRoot)
+# 陈旧确认交互（唯一实现 = LaunchPrompt.psm1；非交互恒 Continue，禁挂起）。
+Import-Module (Join-Path $PSScriptRoot 'LaunchPrompt.psm1') -Force -DisableNameChecking
+
+# 构建派发唯一实现（首次与陈旧确认后的重试共用；禁止在调用点各写一份 try/catch 与输出收集）。
+function Invoke-LaunchBuildOnce {
+    param(
+        [Parameter(Mandatory = $true)][string]$BuildEntry,
+        [Parameter(Mandatory = $true)][hashtable]$BuildArgs
+    )
+    $output = [System.Collections.Generic.List[string]]::new()
+    $faulted = $false
+    $exception = ''
+    try {
+        # 6>&1：计划层的进度/失败行经 Write-Host（信息流）⇒ 必须并入才能提取原因；其余输出仍逐行流式。
+        & $BuildEntry @BuildArgs 6>&1 | ForEach-Object {
+            $line = if ($_ -is [System.Management.Automation.InformationRecord]) { [string]$_.MessageData } else { [string]$_ }
+            $output.Add($line)
+            $line
+        } | Out-Host
+        $rc = [int](Get-BuildNativeExitCode -Fallback 0)
+    }
+    catch {
+        # 派发异常也属构建失败：契约码 4 + 全量落 trace（本件声明「任何失败都必须留下 trace」）。
+        $rc = 4
+        $faulted = $true
+        $exception = ("构建异常：{0}（详见 trace）" -f $_.Exception.Message)
+        Write-LaunchTrace 'ERROR' ("[S4] 构建：fail exception={0}：{1}" -f $_.Exception.GetType().FullName, $_.Exception.Message)
+        foreach ($frame in @(([string]$_.ScriptStackTrace) -split "`r?`n")) {
+            if (-not [string]::IsNullOrWhiteSpace($frame)) { Write-LaunchTrace 'ERROR' ('  at ' + $frame.Trim()) }
+        }
+    }
+    return [pscustomobject]@{ Rc = $rc; Faulted = $faulted; Exception = $exception; Output = $output }
+}
+
+# 失败原因提取唯一实现（判据载体 = 构建输出的结构化行；[REASON] 只是进度信息，不作失败证据）。
+function Get-LaunchBuildReasonLines {
+    param(
+        [AllowEmptyCollection()][string[]]$Lines = @(),
+        [string]$Exception = '',
+        [AllowEmptyCollection()][string[]]$Patterns = @()
+    )
+    $hits = @($Lines | Where-Object {
+            $candidate = [string]$_
+            $hit = $false
+            foreach ($pattern in @($Patterns)) { if ($candidate -match $pattern) { $hit = $true; break } }
+            $hit
+        } | Select-Object -Unique)
+    # 包装器异常是本次失败的真实原因，必须排在结构化行之前（它是唯一带调用栈的出口）。
+    if (-not [string]::IsNullOrWhiteSpace($Exception)) { $hits = @($Exception) + @($hits) }
+    if ($hits.Count -eq 0) { $hits = @($Lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 8) }
+    return @($hits)
+}
 
 # 入口声明先行解析（S0 需要入口级 Environment delta；S1 再做契约合格性判定）。
 # 解析失败**不得静默吞掉**：只记录原因，等 trace 就绪后走契约错误通道（exit 2 契约码）。
@@ -646,35 +699,17 @@ if ($decision -eq 'Build') {
 
     # 两阶段账本由 Plan 执行层（Invoke-BuildPlan run）唯一承担：本入口只判定与派发（E-06 / D-04）
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $buildStartUtc = [DateTime]::UtcNow
     # 作用域入口 = launch 计划（kind=launch）：构建/收敛/账本/生效断言由 Plan 执行层承担；判定事实经 WF_BUILD_DECISION 贯通。
     $buildArgs = @{ Configuration = $options.Configuration; Mode = [string]$contract['Build']['Mode']; Launch = $true }
     # 全量入口已删除：在飞复用由构建入口自行判定「等待 + 复用」。
     # 无全量旁路（--full 已删除）
-    # 构建输出边流式边留证：失败时从中提取具体原因（禁只回显退出码）。
-    $buildOutput = [System.Collections.Generic.List[string]]::new()
-    # 包装器异常（本入口/构建入口抛出的异常）与「构建器返回非 0」是两件事：
-    # 前者必须单列并优先成为失败原因，否则会被计划层的正常 [REASON] 信息行挤掉（2026-11-20 S4 归因错误）。
-    $buildException = ''
-    $buildFaulted = $false
-    try {
-        # 6>&1：计划层的进度/失败行经 Write-Host（信息流）⇒ 必须并入才能提取原因；其余输出仍逐行流式。
-        & $buildEntry @buildArgs 6>&1 | ForEach-Object {
-            $line = if ($_ -is [System.Management.Automation.InformationRecord]) { [string]$_.MessageData } else { [string]$_ }
-            $buildOutput.Add($line)
-            $line
-        } | Out-Host
-        $buildRc = Get-BuildNativeExitCode -Fallback 0
-    }
-    catch {
-        # 派发异常也属构建失败：契约码 4 + 全量落 trace（本件声明「任何失败都必须留下 trace」）。
-        $buildRc = 4
-        $buildFaulted = $true
-        $buildException = ("构建异常：{0}（详见 trace）" -f $_.Exception.Message)
-        Write-LaunchTrace 'ERROR' ("[S4] 构建：fail exception={0}：{1}" -f $_.Exception.GetType().FullName, $_.Exception.Message)
-        foreach ($frame in @(([string]$_.ScriptStackTrace) -split "`r?`n")) {
-            if (-not [string]::IsNullOrWhiteSpace($frame)) { Write-LaunchTrace 'ERROR' ('  at ' + $frame.Trim()) }
-        }
-    }
+    # 构建输出边流式边留证（唯一派发实现 = Invoke-LaunchBuildOnce）。
+    $attempt = Invoke-LaunchBuildOnce -BuildEntry $buildEntry -BuildArgs $buildArgs
+    $buildOutput = $attempt.Output
+    $buildRc = [int]$attempt.Rc
+    $buildFaulted = [bool]$attempt.Faulted
+    $buildException = [string]$attempt.Exception
     $sw.Stop()
     # 10 = 构建入口判定「已在飞构建覆盖本次作用域」⇒ 复用现有产物（未构建，不是失败）。
     $buildReused = ($buildRc -eq 10)
@@ -682,22 +717,9 @@ if ($decision -eq 'Build') {
     # 失败原因（判据载体 = 构建输出的结构化行）：[FAIL]/编译错误；无命中则取尾部非空行。
     # [REASON] 是计划层的人类可读信息通道（PlanReport.Write-BuildPlanResult），正常构建也会打印
     #（baseline/声明根/闭包）⇒ 不得作为失败证据，否则真实原因被信息行顶掉（2026-11-20 S4）。
-    $buildReasonLines = @($buildOutput |
-        Where-Object {
-            $candidate = [string]$_
-            $hit = $false
-            foreach ($pattern in $failurePatterns) { if ($candidate -match $pattern) { $hit = $true; break } }
-            $hit
-        } |
-        Select-Object -Unique)
+    $buildReasonLines = @()
     if ($buildRc -ne 0 -and -not $buildReused) {
-        # 包装器异常是本次失败的真实原因，必须排在结构化行之前（它是唯一带调用栈的出口）。
-        if (-not [string]::IsNullOrWhiteSpace($buildException)) {
-            $buildReasonLines = @($buildException) + @($buildReasonLines)
-        }
-        if ($buildReasonLines.Count -eq 0) {
-            $buildReasonLines = @($buildOutput | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 8)
-        }
+        $buildReasonLines = @(Get-LaunchBuildReasonLines -Lines @($buildOutput) -Exception $buildException -Patterns $failurePatterns)
     }
     $buildReasonHead = if ($buildReasonLines.Count -gt 0) { ([string]$buildReasonLines[0]).Trim() } else { '未在输出中捕获（详见 trace）' }
 
@@ -711,6 +733,73 @@ if ($decision -eq 'Build') {
         code    = $buildRc
         faulted = [bool]$buildFaulted
         causes  = @($buildReasonLines)
+    }
+
+    # ---- 陈旧面（产物在位但源已改）：证据 + 人工确认重建（非交互不等待；只重试 1 次）----
+    # 判据载体 = 词表 StalePatterns + 本次构建期新写的 bake-stale-v1 报告（禁由叙述/旧证据推断）。
+    if ($buildRc -ne 0 -and -not $buildReused -and $failOpen -and
+        (Test-LaunchStaleCause -Lines $buildReasonLines -Patterns $stalePatterns)) {
+        $staleReport = Read-LaunchStaleReport -RepoRoot $repoRoot -NotBeforeUtc $buildStartUtc
+        $staleAssemblies = @($staleReport.changedAssemblies | Where-Object { $_ })
+        $staleProjects = @($staleReport.projects | Where-Object { $_ })
+        Write-LaunchTrace 'STEP' ("[S4] stale：detected assemblies={0} projects={1}" -f $staleAssemblies.Count, $staleProjects.Count)
+        Write-LaunchConsole '[stale] Frame 权威产物在位但陈旧（源已改、dll 未重建）：' 'Yellow'
+        if ($staleProjects.Count -gt 0) {
+            Write-LaunchConsole ('  待重建工程 {0} 个：{1}' -f $staleProjects.Count, (($staleProjects | Select-Object -First 8) -join ', ')) 'Yellow'
+        }
+        elseif ($staleAssemblies.Count -gt 0) {
+            Write-LaunchConsole ('  陈旧程序集 {0} 个：{1}' -f $staleAssemblies.Count, (($staleAssemblies | Select-Object -First 8) -join ', ')) 'Yellow'
+        }
+        if ($null -ne $staleReport) {
+            $recordedGeneration = [string]$staleReport.recordedGeneration
+            $currentGeneration = [string]$staleReport.currentGeneration
+            Write-LaunchConsole ('  记录代={0} / 当前代={1}' -f
+                $recordedGeneration.Substring(0, [Math]::Min(12, $recordedGeneration.Length)),
+                $currentGeneration.Substring(0, [Math]::Min(12, $currentGeneration.Length))) 'DarkGray'
+            Write-LaunchConsole ('  证据：{0}' -f (Join-Path $repoRoot 'BuildOutput\.build-gate')) 'DarkGray'
+        }
+        else {
+            Write-LaunchConsole '  证据：未找到本次构建期的结构化报告（见上方 stale 明细）。' 'DarkGray'
+        }
+
+        $promptAvailable = Test-LaunchPromptAvailable
+        $staleDecision = if ($promptAvailable) { Read-LaunchStaleDecision } else { 'Continue' }
+        if (-not $promptAvailable) {
+            Write-LaunchTrace 'STEP' '[S4] stale：decision=non-interactive（不等待；按运行意图以现有产物继续）'
+        }
+        if ($staleDecision -eq 'Rebuild') {
+            Write-LaunchTrace 'STEP' '[S4] stale：decision=rebuild retry=1'
+            # 重试仍走唯一构建入口（Build-Effective -Launch）：不在此处另造编译/烘焙路径。
+            $retry = Invoke-LaunchBuildOnce -BuildEntry $buildEntry -BuildArgs $buildArgs
+            $buildRc = [int]$retry.Rc
+            $buildFaulted = [bool]$retry.Faulted
+            $buildException = [string]$retry.Exception
+            $buildOutput = $retry.Output
+            if ($buildRc -ne 0) {
+                $buildReasonLines = @(Get-LaunchBuildReasonLines -Lines @($buildOutput) -Exception $buildException -Patterns $failurePatterns)
+                $buildReasonHead = if ($buildReasonLines.Count -gt 0) { ([string]$buildReasonLines[0]).Trim() } else { '未在输出中捕获（详见 trace）' }
+            }
+            else {
+                $buildReasonLines = @()
+                $buildReasonHead = ''
+            }
+            $buildResult = if ($buildRc -eq 0) { 'ok' } else { 'fail' }
+            Set-LaunchBuildResultEnvironment -BuildResult $buildResult
+            $script:LaunchVerdict.build = [ordered]@{
+                result  = $buildResult
+                code    = $buildRc
+                faulted = [bool]$buildFaulted
+                causes  = @($buildReasonLines)
+            }
+            Write-LaunchTrace 'STEP' ("[S4] stale：rebuild result={0} exit={1}" -f $buildResult, $buildRc)
+            if ($buildRc -ne 0) {
+                Write-LaunchConsole '[stale] 已重试 1 次仍未通过（不再询问）。' 'Red'
+                Write-LaunchConsole '  处置：pwsh Frame\Invoke\Invoke-Frame.ps1 -Action invoke-buildeffective -Launch' 'Yellow'
+            }
+        }
+        else {
+            Write-LaunchTrace 'STEP' '[S4] stale：decision=continue（以现有产物继续；acceptance 记 unproven）'
+        }
     }
 
     # 构建退出码 → 启动契约码：显式映射（switch = 表；新增码只加一行，禁 if 链语义降级）。

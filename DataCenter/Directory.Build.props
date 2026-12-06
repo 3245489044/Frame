@@ -52,11 +52,12 @@
 
   <!-- 全局 GlobalUsings：DataCenter 全部项目共享跨程序集公共命名空间。
        例外：DataCenter.Abstractions 为「零依赖纯端口」、DataCenter.Protocol 为「契约层（只引 CSG + Abstractions）」、
-       DataCenter.Standards 为「标准层（只引 Protocol，只用 BCL + System.Text.Json）」，
-       三者不得继承外部命名空间（CSG/TConfig），否则零引用约束被 GlobalUsings 击穿（新增同类工程沿用本豁免）。 -->
+       DataCenter.Standards 为「标准层（只引 Protocol，只用 BCL + System.Text.Json）」、
+       DataCenter.DataView/DataEdit 为「纯记录应用模块（只引 Protocol/Records + BCL）」，
+       不得继承外部命名空间（CSG/TConfig），否则零引用约束被 GlobalUsings 击穿（新增同类工程沿用本豁免）。 -->
   <ItemGroup Label="GlobalUsings">
     <Compile Include="$(MSBuildThisFileDirectory)GlobalUsings\Usings.System.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)GlobalUsings\Usings.External.cs"
-             Condition="'$(MSBuildProjectName)' != 'DataCenter.Abstractions' and '$(MSBuildProjectName)' != 'DataCenter.Protocol' and '$(MSBuildProjectName)' != 'DataCenter.Standards' and '$(MSBuildProjectName)' != 'DataCenter.Slice'" />
+             Condition="'$(MSBuildProjectName)' != 'DataCenter.Abstractions' and '$(MSBuildProjectName)' != 'DataCenter.Protocol' and '$(MSBuildProjectName)' != 'DataCenter.Standards' and '$(MSBuildProjectName)' != 'DataCenter.Slice' and '$(MSBuildProjectName)' != 'DataCenter.DataView' and '$(MSBuildProjectName)' != 'DataCenter.DataEdit'" />
   </ItemGroup>
 </Project>

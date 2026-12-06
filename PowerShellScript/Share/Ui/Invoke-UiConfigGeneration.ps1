@@ -569,7 +569,8 @@ function Sync-GeneratorBinaries {
         }
 
         Write-Host ('[UiConfig] 生成器二进制落后于源码 ⇒ 先构建 {0}（{1}）' -f $generator.Name, $binaryRel) -ForegroundColor DarkYellow
-        & dotnet build $project -c $config --nologo -v:q @guardArgs | Out-Host
+        # 自举 = 工具构建（产物由计划层唯一断言判定）⇒ 不继承跨仓新鲜度裁决（同 Build-Product.ps1 的 SkipCsharpBakeFresh 口径）。
+        & dotnet build $project -c $config --nologo -v:q @guardArgs '-p:SkipCsharpBakeFresh=true' | Out-Host
         $rc = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
         if ($rc -ne 0) {
             Write-Host ('[UiConfig] 生成器构建失败：{0}（exit {1}）⇒ 声明无法产出新鲜生成物' -f $generator.Name, $rc) -ForegroundColor Red

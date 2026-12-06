@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using Modules.Frameworks.SurfaceFrame;
 using Share.SurfacePaint.Blur;
+using Share.SurfacePaint.FramePlan;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Raster;
 
@@ -44,12 +45,21 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
 
         var issues = new List<string>();
         var painted = 0;
+        var delegated = 0;
         var smoothing = target.Graphics.SmoothingMode;
         target.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         try
         {
             for (var i = 0; i < face.Steps.Count; i++)
             {
+                var route = SurfaceStepRouter.Route(face.Steps[i]);
+                if (route is SurfaceStepRoute.DelegateBorder or SurfaceStepRoute.DelegateTexture)
+                {
+                    issues.Add(SurfaceStepRouter.DelegationIssue(face.Steps[i]));
+                    delegated++;
+                    continue;
+                }
+
                 if (Paint(target, face, face.Steps[i], issues)) painted++;
             }
         }
@@ -58,12 +68,26 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
             target.Graphics.SmoothingMode = smoothing;
         }
 
-        return SurfaceFrameRasterResult.Of(painted, face.Steps.Count - painted, issues);
+        return SurfaceFrameRasterResult.Of(
+            painted, face.Steps.Count - painted - delegated, issues, delegated);
     }
 
     private static bool Paint(
         GdiFrameTarget target, SurfaceFaceDrawPlan face, SurfaceDrawStep step, List<string> issues)
     {
+        var route = SurfaceStepRouter.Route(step);
+        if (route is SurfaceStepRoute.DelegateBorder or SurfaceStepRoute.DelegateTexture)
+        {
+            issues.Add(SurfaceStepRouter.DelegationIssue(step));
+            return false;
+        }
+
+        if (route == SurfaceStepRoute.Unsupported)
+        {
+            issues.Add(SurfaceStepRouter.DelegationIssue(step));
+            return false;
+        }
+
         var bounds = target.BoundsPx;
         var radius = face.RadiusDip * target.Scale;
         var p = step.Params;

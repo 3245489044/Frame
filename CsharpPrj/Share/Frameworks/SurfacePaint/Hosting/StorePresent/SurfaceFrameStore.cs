@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Share.SurfacePaint.FramePlan;
 
 namespace Share.SurfacePaint.Hosting;
 
@@ -15,6 +16,8 @@ public sealed class SurfaceFrameStore
     private readonly Dictionary<string, SurfaceFrameSnapshot> _latest = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SurfaceFrameSnapshot> _previous = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private readonly Dictionary<string, SurfaceFrameCommitCoordinator> _commitCoordinators =
+        new(StringComparer.Ordinal);
     private long _published;
     private long _released;
 
@@ -47,11 +50,31 @@ public sealed class SurfaceFrameStore
         => SurfacePresentVerdict.Evaluate(Read(windowId), pinnedGeneration, hasOpportunity);
 
     /// <summary>发布新快照：旧最新转为「上一代」，更早代直接丢弃引用（借用位图由泵释放）。</summary>
-    public void Publish(SurfaceFrameSnapshot snapshot)
+    public SurfaceFramePrepareResult Publish(SurfaceFrameSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        SurfaceFramePrepareResult admission;
         lock (_gate)
         {
+            if (!_commitCoordinators.TryGetValue(snapshot.WindowId, out var coordinator))
+            {
+                coordinator = new SurfaceFrameCommitCoordinator();
+                _commitCoordinators[snapshot.WindowId] = coordinator;
+            }
+
+            // 只裁决“新快照发布”；不触碰 latest/previous，因此迟到帧不会妨碍窗口重绘上一张正确图。
+            admission = coordinator.Prepare(snapshot.ToEnvelope());
+            if (admission.Kind is SurfaceFrameCommitStage.Stale or SurfaceFrameCommitStage.Conflict)
+            {
+                snapshot.Commit = new SurfaceFrameCommitResult(
+                    admission.Kind == SurfaceFrameCommitStage.Stale
+                        ? SurfaceFrameCommitKind.Stale
+                        : SurfaceFrameCommitKind.Conflict,
+                    snapshot.Generation, snapshot.Fingerprint, admission.Reason,
+                    Array.Empty<SurfaceFaceCommitResult>());
+                return admission;
+            }
+
             if (_latest.TryGetValue(snapshot.WindowId, out var current))
             {
                 if (_previous.TryGetValue(snapshot.WindowId, out var older)) older.ReleaseFrames();
@@ -59,9 +82,15 @@ public sealed class SurfaceFrameStore
             }
 
             _latest[snapshot.WindowId] = snapshot;
+            snapshot.Commit = admission.Kind == SurfaceFrameCommitStage.Duplicate
+                ? new SurfaceFrameCommitResult(SurfaceFrameCommitKind.Unchanged,
+                    snapshot.Generation, snapshot.Fingerprint, admission.Reason,
+                    Array.Empty<SurfaceFaceCommitResult>())
+                : coordinator.Commit(admission, SurfaceFrameTransportResult.Success());
         }
 
         System.Threading.Interlocked.Increment(ref _published);
+        return admission;
     }
 
     /// <summary>消费完成后释放早于 <paramref name="generation"/> 的上一代引用（幂等）。</summary>
@@ -89,6 +118,7 @@ public sealed class SurfaceFrameStore
             foreach (var snapshot in _previous.Values) snapshot.ReleaseFrames();
             _latest.Clear();
             _previous.Clear();
+            _commitCoordinators.Clear();
         }
     }
 }

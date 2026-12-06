@@ -115,7 +115,9 @@ function Format-LaunchDecisionLine {
         [int]$TookMs,
         [Nullable[int]]$ChangedProjectCount = $null
     )
-    $line = "[S3] 判定：ok decision={0} reason={1} took_ms={2}" -f $Decision, $Reason, $TookMs
+    # 受控裁决词（机器消费面；人读词不再是判据）：blocked 仅用于拒绝启动，其余一律 proceed。
+    $verdict = if ($Decision -eq 'Refuse') { 'blocked' } else { 'proceed' }
+    $line = "[S3] 判定：verdict={3} decision={0} reason={1} took_ms={2}" -f $Decision, $Reason, $TookMs, $verdict
     if ($null -ne $ChangedProjectCount) {
         $line += (' changedProjectCount={0}' -f [int]$ChangedProjectCount)
     }
@@ -714,9 +716,13 @@ if ($decision -eq 'Build') {
     # 构建退出码 → 启动契约码：显式映射（switch = 表；新增码只加一行，禁 if 链语义降级）。
     #   10=reused（在飞构建已覆盖） · 5=busy · 2=judge-unavailable ⇒ 7=refuse · 8=not-effective · 其余非 0 ⇒ 4=build
     #   fail-open（运行意图）：非 0 一律降级为可见警告并用现有产物继续；--build-only 仍走下表。
+    # 启动处置事实的默认值（后续分支可覆盖：reuse ⇒ reused）。
+    # 与 buildResult 分账：构建结论不因启动处置而改写。
+    $env:FILEDRIVEN_LAUNCH_ACTION = 'continue'
     if ($buildReused) {
         Write-LaunchTrace 'STEP' '[S4] 复用：ok source=inflight（已在飞构建覆盖本次作用域，未重复构建）'
-        $env:FILEDRIVEN_LAUNCH_DECISION = '[S3] 判定：ok decision=Skip reason=reuse-inflight took_ms=0'
+        $env:FILEDRIVEN_LAUNCH_ACTION = 'reused'
+        $env:FILEDRIVEN_LAUNCH_DECISION = '[S3] 判定：verdict=proceed decision=Skip reason=reuse-inflight took_ms=0'
     }
     elseif ($buildRc -ne 0 -and $failOpen) {
         # 只落事实：措辞与原因由 Write-LaunchVerdict 单出口渲染（此处不再自拼一份）。
@@ -724,9 +730,11 @@ if ($decision -eq 'Build') {
         $script:LaunchVerdict.failOpen = $true
         # 验收面判据（P0-3）：fail-open 是「产物面未闭环」的事实，必须对下游可见；
         # 测试/验收出口据此判「环境降级」，不得把跨代产物上的功能异常记成 Agent 缺陷。
-        $env:FILEDRIVEN_BUILD_RESULT = 'fail-fail-open'
+        # 构建事实保持受控词（passed|failed|null）：fail-open 不改写构建结论，只追加启动处置事实。
+        $env:FILEDRIVEN_BUILD_RESULT = 'failed'
+        $env:FILEDRIVEN_LAUNCH_ACTION = 'continue'
         # 决策行追加「本次构建失败」事实：应用侧日志只收本进程日志，不追加就会显示成「Build 成功」。
-        $env:FILEDRIVEN_LAUNCH_DECISION = ('{0} build_result=fail-fail-open exit={1}' -f $decisionLine, $buildRc)
+        $env:FILEDRIVEN_LAUNCH_DECISION = ('{0} build_result=failed launch_action=continue exit={1}' -f $decisionLine, $buildRc)
     }
     else {
         switch ([int]$buildRc) {

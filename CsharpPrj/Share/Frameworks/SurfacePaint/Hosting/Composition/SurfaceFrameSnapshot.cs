@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.FramePlan;
 using SurfacePaint.Contracts;
 using UiBackend;
 
@@ -157,7 +158,30 @@ public sealed record SurfaceFrameSnapshot(
     /// 落笔时须用 <see cref="CurrencyAgainst"/> 重新判定——落后只归 <see cref="SurfaceFrameCurrency.Aged"/>，
     /// **不得**进入缺失通道。</para>
     /// </summary>
-    public SurfaceFrameCurrency Currency { get; init; } = SurfaceFrameCurrency.Same;
+    public SurfaceFrameCurrency Currency { get; init; }
+
+    /// <summary>
+    /// 发布后的整帧提交回执（null = 尚未经过统一提交协调器）。
+    /// <para>它只描述帧进入可读存储及逐面执行的状态；窗口 OnPaint 对旧代缓存的重绘不改变此回执。</para>
+    /// </summary>
+    public SurfaceFrameCommitResult? Commit { get; set; }
+
+    /// <summary>发布存储绑定的逐面回执记录器；不参与序列化、像素指纹或跨窗口共享。</summary>
+    public Func<SurfaceFrameCommitResult, SurfaceFaceTransportResult, SurfaceFrameCommitResult>? CommitRecorder { get; set; }
+
+    /// <summary>从真实卡面构造统一信封；缺少托管材质文档的引擎面仍以 CardKey/Fingerprint 保留身份。</summary>
+    public SurfaceFrameEnvelope ToEnvelope()
+    {
+        var faces = Cards.Values
+            .OrderBy(card => card.Key, StringComparer.Ordinal)
+            .Select(card => card.FrameDocument ?? SurfaceMaterialFramePlanner.IdentityOnly(
+                card.Key, card.MaterialId, card.Role, card.Fingerprint))
+            .ToArray();
+        return new SurfaceFrameEnvelope(Generation, BackdropVersion, Fingerprint, faces);
+    }
+
+
+
 
     /// <summary>
     /// 当期性判定（**唯一实现**，L2 §5.2）：无图 ⇒ <see cref="SurfaceFrameCurrency.Absent"/>；

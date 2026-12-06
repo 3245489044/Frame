@@ -6,6 +6,9 @@ namespace DataCenter.Slice;
 /// <summary>捕获适配（单源运行态）：按库一个实例（写 worker 串行）。</summary>
 public sealed partial class SliceCaptureObserver
 {
+    /// <summary>批内待落账行：表 + 行号 + 驱动操作类型（历史由驱动事实表达，禁由最终行状态反推）。</summary>
+    private readonly record struct PendingRow(string Table, long RowId, ChangeOp Op);
+
     private sealed class SourceState
     {
         public SourceState(string key, SQLiteConnection connection)
@@ -29,7 +32,7 @@ public sealed partial class SliceCaptureObserver
         /// <summary>待落账行（仅写 worker 线程访问；用 Sync 保护）。</summary>
         public readonly object Sync = new();
 
-        public readonly List<(string Table, long RowId)> Pending = new();
+        public readonly List<PendingRow> Pending = new();
 
         /// <summary>行号 → 键（仅用于删除时恢复键；驱动不提供旧值）。</summary>
         public readonly Dictionary<(string Table, long RowId), string> RowKeys = new();

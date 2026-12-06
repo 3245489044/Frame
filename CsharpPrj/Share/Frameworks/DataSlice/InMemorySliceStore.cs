@@ -12,6 +12,7 @@ public sealed class InMemorySliceStore : ISliceStore
     private readonly List<CommitRecord> _commits = new();
     private readonly List<SliceRef> _refs = new();
     private readonly List<GapRecord> _gaps = new();
+    private readonly List<CoverageGapRecord> _coverageGaps = new();
     private readonly List<AnchorRecord> _anchors = new();
     private readonly HashSet<(string Scope, string Name)> _refKeys = new();
     private long _maxSeq;
@@ -82,6 +83,42 @@ public sealed class InMemorySliceStore : ISliceStore
     public IReadOnlyList<GapRecord> GetGaps()
     {
         lock (_sync) { return _gaps.ToList(); }
+    }
+
+    /// <summary>覆盖缺口登记：同 (源,表,执行) 只保留一行，重复观测递增计数（不写 seq）。</summary>
+    public void UpsertCoverageGap(CoverageGapRecord gap)
+    {
+        ArgumentNullException.ThrowIfNull(gap);
+        lock (_sync)
+        {
+            var runId = gap.RunId ?? string.Empty;
+            for (var i = 0; i < _coverageGaps.Count; i++)
+            {
+                var existing = _coverageGaps[i];
+                if (!string.Equals(existing.Source, gap.Source, StringComparison.Ordinal)
+                    || !string.Equals(existing.Table, gap.Table, StringComparison.Ordinal)
+                    || !string.Equals(existing.RunId ?? string.Empty, runId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                _coverageGaps[i] = existing with
+                {
+                    LastSeenAt = gap.LastSeenAt,
+                    CommitId = gap.CommitId,
+                    Cause = gap.Cause,
+                    OccurrenceCount = existing.OccurrenceCount + 1,
+                };
+                return;
+            }
+
+            _coverageGaps.Add(gap with { RunId = runId, OccurrenceCount = Math.Max(1, gap.OccurrenceCount) });
+        }
+    }
+
+    public IReadOnlyList<CoverageGapRecord> GetCoverageGaps()
+    {
+        lock (_sync) { return _coverageGaps.ToList(); }
     }
 
     public IReadOnlyList<AnchorRecord> GetAnchors()
@@ -161,6 +198,7 @@ public sealed class InMemorySliceStore : ISliceStore
             var commits = new List<CommitRecord>(_commits);
             var refs = new List<SliceRef>(_refs);
             var gaps = new List<GapRecord>(_gaps);
+            var coverageGaps = new List<CoverageGapRecord>(_coverageGaps);
             var anchors = new List<AnchorRecord>(_anchors);
             var refKeys = new HashSet<(string Scope, string Name)>(_refKeys);
             var maxSeq = _maxSeq;
@@ -186,6 +224,8 @@ public sealed class InMemorySliceStore : ISliceStore
                 _refs.AddRange(refs);
                 _gaps.Clear();
                 _gaps.AddRange(gaps);
+                _coverageGaps.Clear();
+                _coverageGaps.AddRange(coverageGaps);
                 _anchors.Clear();
                 _anchors.AddRange(anchors);
                 _refKeys.Clear();

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Modules.Common.Utilities;
 using Plate.HtmlViewer;
+using Share.SurfacePaint.FramePlan;
 using UiBackend.Html;
 
 namespace FrontEndDriven.HtmlViewerBridge.Surface;
@@ -34,6 +35,7 @@ public static partial class SurfaceThemeRuntime
 
         // 同一份载荷的签名与注入脚本只算一次（原实现逐 viewer 重算哈希、重建 JS 串）。
         var signature = ThemeSignature(payload);
+        var frame = _currentThemeFrame;
         var js = BuildThemePushScript(payload);
         var viewers = 0;
         foreach (var viewer in HtmlViewerLiveRegistry.Snapshot())
@@ -45,11 +47,11 @@ public static partial class SurfaceThemeRuntime
                 {
                     // 「已调度」≠「已推送」（E5）：异步分支的执行体在 UI 线程上还要过一次签名门闩，
                     // 此处计入 viewers 会把「零推送」记成「已推送」。调度事实由日志侧承载，事实账只记真实推送。
-                    viewer.BeginInvoke(new Action(() => PushThemeOneOnUi(viewer, signature, payload.Length, js, resample)));
+                    viewer.BeginInvoke(new Action(() => PushThemeOneOnUi(viewer, signature, payload.Length, js, resample, frame)));
                     continue;
                 }
 
-                if (PushThemeOneOnUi(viewer, signature, payload.Length, js, resample))
+                if (PushThemeOneOnUi(viewer, signature, payload.Length, js, resample, frame))
                     viewers++;
             }
             catch (Exception ex)
@@ -144,7 +146,9 @@ public static partial class SurfaceThemeRuntime
 
     /// <summary>UI 线程上的单 viewer 推送：CSS 文本签名门闩 + 回读实际生效值（可观测，不只“代码里写了”）。</summary>
     /// <returns>true = 本次真的发起了推送（帧事实的 viewers 只数它）。</returns>
-    private static bool PushThemeOneOnUi(HtmlViewer viewer, string signature, int payloadBytes, string js, bool resample = false)
+    private static bool PushThemeOneOnUi(
+        HtmlViewer viewer, string signature, int payloadBytes, string js, bool resample = false,
+        SurfaceFrameEnvelope? frame = null, SurfaceFramePrepareResult? prepared = null)
     {
         try
         {
@@ -169,7 +173,8 @@ public static partial class SurfaceThemeRuntime
                     {
                         return PushThemeOneOnUi(
                             viewer, currentSignature, currentPayload.Length,
-                            BuildThemePushScript(currentPayload), resample: false);
+                            BuildThemePushScript(currentPayload), resample: false,
+                            frame: _currentThemeFrame);
                     }
                 }
 
@@ -183,8 +188,18 @@ public static partial class SurfaceThemeRuntime
                 return false; // 主题未变：不碰 DOM（内容写入后的重采样走 resample=true）
             }
 
+            prepared ??= frame is null || resample
+                ? null
+                : _themeFrameCommits.GetOrAdd(viewer.InstanceId, _ => new SurfaceFrameCommitCoordinator())
+                    .PrepareContent(frame);
+            if (prepared is { Kind: SurfaceFrameCommitStage.Stale or SurfaceFrameCommitStage.Conflict })
+                return false;
+            if (prepared is { Kind: SurfaceFrameCommitStage.Duplicate })
+                return false;
+
             _pushedTheme[viewer.InstanceId] = signature;
-            _ = PushThemeAsync(viewer, ViewerLabel(viewer), signature, payloadBytes, js, resample);
+            _ = PushThemeAsync(viewer, ViewerLabel(viewer), signature, payloadBytes, js, resample,
+                frame, prepared);
             return true;
         }
         catch (Exception ex)
@@ -251,7 +266,8 @@ public static partial class SurfaceThemeRuntime
     }
 
     private static async Task PushThemeAsync(
-        HtmlViewer viewer, string label, string signature, int bytes, string js, bool resample = false)
+        HtmlViewer viewer, string label, string signature, int bytes, string js, bool resample = false,
+        SurfaceFrameEnvelope? frame = null, SurfaceFramePrepareResult? prepared = null)
     {
         try
         {
@@ -259,6 +275,12 @@ public static partial class SurfaceThemeRuntime
             if (string.IsNullOrEmpty(page) || page == "null")
             {
                 throw new InvalidOperationException("empty-execute-result");
+            }
+
+            if (frame is not null && prepared is { CanTransport: true })
+            {
+                _themeFrameCommits.GetOrAdd(viewer.InstanceId, _ => new SurfaceFrameCommitCoordinator())
+                    .Commit(prepared, SurfaceFrameTransportResult.Success());
             }
 
             // 同值重推（整页重写后）不再落事件：日志页自身重写 → 推送事件 → 再重写会形成自激刷新。
@@ -301,6 +323,12 @@ public static partial class SurfaceThemeRuntime
         }
         catch (Exception ex)
         {
+            if (frame is not null && prepared is { CanTransport: true })
+            {
+                _themeFrameCommits.GetOrAdd(viewer.InstanceId, _ => new SurfaceFrameCommitCoordinator())
+                    .Commit(prepared, SurfaceFrameTransportResult.Failure(ex.GetType().Name));
+            }
+
             _pushedTheme.TryRemove(viewer.InstanceId, out _);
             // 采样错过走专用阶段：不混入推送失败，否则失败统计会把良性错过计成推送失败。
             Observer.OnEvent(new SurfaceThemeFailedEvent(

@@ -40,6 +40,8 @@ public sealed class SqlSliceReadStore : ISliceReadStore, ISliceSpanSource
 
     public IReadOnlyList<GapRecord> GetGaps() => With(store => store.GetGaps());
 
+    public IReadOnlyList<CoverageGapRecord> GetCoverageGaps() => With(store => store.GetCoverageGaps());
+
     public IReadOnlyList<AnchorRecord> GetAnchors() => With(store => store.GetAnchors());
 
     public long GetMaxSeq() => With(store => store.GetMaxSeq());

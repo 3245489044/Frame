@@ -15,6 +15,7 @@ using Share.Conversation.Rendering.Surface.Contract;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint.Appearance;
 using Share.SurfacePaint.Compat;
+using Share.SurfacePaint.FramePlan;
 using SurfaceMaterial.Framework;
 using SurfacePaint.Contracts;
 using UiBackend;
@@ -136,6 +137,12 @@ public static partial class SurfaceThemeRuntime
 
     /// <summary>逐 viewer 上次推送的主题签名（CSS 文本哈希）；值未变不碰 DOM。</summary>
     private static readonly ConcurrentDictionary<Guid, string> _pushedTheme = new();
+
+    /// <summary>逐 WebView 的内容帧协调器；Revision/Fingerprint 只在同一 viewer 内比较。</summary>
+    private static readonly ConcurrentDictionary<Guid, SurfaceFrameCommitCoordinator> _themeFrameCommits = new();
+
+    /// <summary>当前主题材质帧信封（整份 CSS 的表面段；无材质文档时为 null）。</summary>
+    private static volatile SurfaceFrameEnvelope? _currentThemeFrame;
 
     /// <summary>
     /// 按「主题签名」记录已落事件的回读指纹（同签名跨 viewer 只落一条；回读变化仍落）。
@@ -577,6 +584,7 @@ public static partial class SurfaceThemeRuntime
             // 聚拢产物 → .material-* 规则（唯一入口 = CssSurfaceProjector.Project(bundle)）。
             // 表面段单列：它是 P2（结构/材质）产物，令牌单换档时整段不动、不重推。
             var surfaceCss = new StringBuilder();
+            SurfaceStyleSheet? surfaceSheet = null;
             if (!plan.IsDeclared)
             {
                 // 可诊断性：表面未解析时根本不会进入 LightSample，必须单独记一条原因码。
@@ -607,7 +615,7 @@ public static partial class SurfaceThemeRuntime
                 // 玻璃选层结论一并传入：σ 在计划工厂内经唯一入口（SurfaceBlurSigma.ResolveDip）解析，
                 // CSS 执行器只读计划参数 —— 避免同一材质两载体各自回读规格形成第二真值。
                 // 页底布尔由上方唯一裁决一次（与令牌覆盖同源），投影器不再另读窗口级上限。
-                var surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), glassSpec, bodyTransparent);
+                surfaceSheet = CssSurfaceProjector.Project(plan, LightSample(), glassSpec, bodyTransparent);
                 // 产物侧计数：由投影器按实际发布的选择器累计（不读 SupportsBlur / 任何 lift 结论），
                 // 用于区分「协商说可模糊」与「像素上真有 backdrop 规则」。
                 // 受限部件的 backdrop-filter:none 不计入；规则数 ≠ 材质数，覆盖率请看 BackdropMaterials。
@@ -712,6 +720,8 @@ public static partial class SurfaceThemeRuntime
 
             _lastSurfaceCss = surfaceCss.ToString();
             _lastMaterialKey = MaterialKey(surface, plan.ProfileId);
+            _currentThemeFrame = surfaceSheet is null ? null : new SurfaceFrameEnvelope(
+                0, surfaceSheet.Revision, surfaceSheet.FrameFingerprint, surfaceSheet.Documents);
             liveCss.Append(_lastSurfaceCss);
 
             _lastThemeCss = liveCss.ToString();

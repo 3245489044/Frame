@@ -236,6 +236,15 @@ public static class SurfaceMaterialFramePlanner
         return FromExecutedFace(material, specs, borderResult, plan, face, glass, decision, materialRevision);
     }
 
+    /// <summary>仅用于没有托管绘制计划的引擎面；保留稳定身份，不伪造层、边框或几何。</summary>
+    public static SurfaceMaterialFrameDocument IdentityOnly(
+        string faceId, string materialId, string slot, string fingerprint)
+        => new(materialId, materialId, slot, default, 0, fingerprint,
+            SurfaceFaceDrawPlan.None(faceId, faceId, default, default, fingerprint),
+            BorderSpec.Empty, Array.Empty<ResolvedLayerSpec>(), 0f, null,
+            Array.Empty<SurfaceTextureBinding>(), Array.Empty<SurfaceIssue>(),
+            SurfaceFrameProjectionDecision.Gdi(false, true, SurfaceFallbackStep.L0Full));
+
     /// <summary>从宿主已经构建/执行的 Face 创建文档；不得再次规划或替换几何。</summary>
     public static SurfaceMaterialFrameDocument FromExecutedFace(
         ResolvedMaterial material,

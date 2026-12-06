@@ -184,6 +184,27 @@ public static class SliceIntegrity
         return new SliceGapVerdict(material.Count, holes, duplicates);
     }
 
+    /// <summary>
+    /// 覆盖裁决（唯一三态入口）：开放覆盖缺口 ⇒ <see cref="CoverageVerdict.Incomplete"/>；登记面不可得 ⇒
+    /// <see cref="CoverageVerdict.Unknown"/>；给定必需表白名单时，名单外的缺口不计入（capture=off 的表不进判据）。
+    /// <para>与 <see cref="GapVerdict"/> 正交：本判据只看「未入账事项」，不看 seq 洞。</para>
+    /// </summary>
+    public static CoverageVerdict CoverageVerdictOf(
+        IEnumerable<CoverageGapRecord>? gaps, IReadOnlyCollection<string>? requiredTables = null)
+    {
+        if (gaps is null) return CoverageVerdict.Unknown;
+
+        var open = 0;
+        foreach (var gap in gaps)
+        {
+            if (gap.Status != CoverageGapStatus.Open) continue;
+            if (requiredTables is { Count: > 0 } && !requiredTables.Contains(gap.Table)) continue;
+            open++;
+        }
+
+        return open == 0 ? CoverageVerdict.Complete : CoverageVerdict.Incomplete;
+    }
+
     /// <summary>判据前置：输入必须按 seq 非降序（乱序会让「缺口」判定失真 ⇒ 直接拒绝，禁静默降级）。</summary>
     private static void EnsureNonDecreasing(IReadOnlyList<ChangeRecord> sorted)
     {

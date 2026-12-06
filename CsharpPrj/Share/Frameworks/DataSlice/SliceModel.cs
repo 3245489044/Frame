@@ -81,6 +81,46 @@ public sealed record SliceRef(string Scope, string Name, long Seq, string Commit
 /// <summary>缺口记录：未捕获区间必须显式登记，禁以「没有记录」暗示「没有变更」。</summary>
 public sealed record GapRecord(long SeqLo, long SeqHi, string Reason, DateTimeOffset At);
 
+/// <summary>覆盖缺口状态（开放式登记簿的生命周期）。</summary>
+public enum CoverageGapStatus
+{
+    Open = 0,
+    Acknowledged = 1,
+    Resolved = 2,
+}
+
+/// <summary>
+/// 覆盖缺口（未入账事项登记）：该表**有写入**但**未形成可重放行账**。
+/// <para>与 <see cref="GapRecord"/> 严格分离：缺口不是 seq 洞里缺失的某个序号，不占 seq、不制造序列洞。</para>
+/// <para>唯一键 = (源, 表, 执行)；同键重复观测只递增 <see cref="OccurrenceCount"/> 并推进 <see cref="LastSeenAt"/>。</para>
+/// </summary>
+public sealed record CoverageGapRecord(
+    string Source,
+    string Table,
+    DateTimeOffset FirstSeenAt,
+    DateTimeOffset LastSeenAt,
+    string? CommitId,
+    string? RunId,
+    string Cause,
+    int OccurrenceCount,
+    CoverageGapStatus Status = CoverageGapStatus.Open);
+
+/// <summary>覆盖裁决（读面唯一三态；未知 ≠ 完整）。</summary>
+public enum CoverageVerdict
+{
+    /// <summary>无开放覆盖缺口。</summary>
+    Complete = 0,
+
+    /// <summary>存在开放覆盖缺口（未捕获写入必须先可见）。</summary>
+    Incomplete,
+
+    /// <summary>该表白名单为 capture=off：不纳入捕获，也不计缺口。</summary>
+    NotApplicable,
+
+    /// <summary>登记面不可得/不可判（禁按「空集合」读成完整）。</summary>
+    Unknown,
+}
+
 /// <summary>锚点：某切片点的逐表摘要，供回放一致性比对。</summary>
 public sealed record AnchorRecord(long Seq, string Table, int KeyCount, ContentId Digest);
 

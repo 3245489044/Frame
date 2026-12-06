@@ -61,10 +61,10 @@ public sealed class HtmlRenderOutputSink : IRefreshSink
             var unchanged = new HashSet<string>(
                 result.UnchangedTargets ?? Array.Empty<string>(), StringComparer.Ordinal);
             var targets = plan.Targets.Select(t => NormalizeTarget(plan.Kind, t.Name)).ToArray();
-            var allCovered = targets.All(name => written.Contains(name) || unchanged.Contains(name));
-            var hasFailure = result.FailedTargets is { Count: > 0 }
-                             || result.Status is UiWriteStatus.Failed or UiWriteStatus.Partial
-                                 or UiWriteStatus.NotFound or UiWriteStatus.NotReady or UiWriteStatus.KeyConflict;
+            // 结算单唯一裁决（B3）：本类不再用状态枚举自拼第二套完成判据。
+            var settlement = UiLandingVerdictRule.Settle(result, targets);
+            var allCovered = settlement.FrameComplete;
+            var hasFailure = !settlement.FrameComplete;
             if (allCovered && !hasFailure)
             {
                 // 同一拍可混合“区域 A 未变、区域 B 新写”；只有实际发生写入才向上报告 Changed。

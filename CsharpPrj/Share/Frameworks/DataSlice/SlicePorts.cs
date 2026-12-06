@@ -23,6 +23,9 @@ public interface ISliceReadStore
 
     IReadOnlyList<GapRecord> GetGaps();
 
+    /// <summary>覆盖缺口（未入账事项登记；与 seq 洞无关）。</summary>
+    IReadOnlyList<CoverageGapRecord> GetCoverageGaps();
+
     IReadOnlyList<AnchorRecord> GetAnchors();
 
     long GetMaxSeq();
@@ -68,6 +71,9 @@ public interface ISliceStore : ISliceReadStore
     void AppendRef(SliceRef reference);
 
     void AppendGap(GapRecord gap);
+
+    /// <summary>覆盖缺口登记（同 (源,表,执行) 去重：计数递增而非新增行；不写 seq）。</summary>
+    void UpsertCoverageGap(CoverageGapRecord gap);
 
     void AppendAnchor(AnchorRecord anchor);
 }

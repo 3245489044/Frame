@@ -129,8 +129,8 @@ public sealed class DeleteFabric : IDeleteFabric
         string carrierKey;
         string? probeEvidence = null;
         var probed = new List<string>(candidates.Length);
-        // 删除前版本快照（读己之写的另一侧）：完成判据 = 不存在 ∨ 版本已前进。
-        var presentBefore = new Dictionary<string, long>(StringComparer.Ordinal);
+        // 删除前快照（读己之写的另一侧）：完成证据 = 不存在（AbsentAfterDelete）∨ 版本前进（RevisionAdvanced）。
+        var before = new Dictionary<string, (long Revision, bool Supported)>(StringComparer.Ordinal);
 
         if (recipe.ProbeRequired)
         {
@@ -140,16 +140,17 @@ public sealed class DeleteFabric : IDeleteFabric
                 var probe = await recipe.ProbeAsync(candidate, ct).ConfigureAwait(false);
                 probed.Add($"{candidate}:{(probe.Exists ? "hit" : "absent")}");
                 if (!probe.Exists) continue;
-                presentBefore[candidate] = probe.Revision;
-                hit = probe;
-                break;
+                // 版本支持性是探针的显式事实（不再由 revision>0 反推）。
+                before[candidate] = (probe.Revision, probe.RevisionSupported);
+                hit ??= probe;
             }
 
             if (hit is null)
             {
                 // 幂等：全部声明形态都不存在 ⇒ 已验证的跳过（带已探测键清单，禁空口报成功）
                 return DeleteItemOutcome.Skipped(
-                    requestedKey, string.Join(",", probed), "目标在全部声明载体形态下均不存在（已验证）");
+                    requestedKey, string.Join(",", probed), "目标在全部声明载体形态下均不存在（已验证）")
+                    with { Completion = new DeleteCompletion(DeleteCompletionKind.AbsentAfterDelete, "verified-absent") };
             }
 
             carrierKey = hit.CarrierKey ?? candidates[0];
@@ -192,8 +193,9 @@ public sealed class DeleteFabric : IDeleteFabric
                         requestedKey, $"cascade:{cascade.Name}:{outcome.Message}", carrierKey, probeEvidence, executed);
                 }
 
-                // Skipped/无结果 = 级联没删任何东西：必须可见（否则「已声明但未生效」无法归因）。
-                if (outcome is null || outcome.Status == BatchItemStatus.Skipped)
+                // 未生效（null / Skipped）判据只算一次（N-03）：可见化 + 必需级联拒绝 + 不计入 executed。
+                var notApplied = outcome is null || outcome.Status == BatchItemStatus.Skipped;
+                if (notApplied)
                 {
                     Report("DeleteCascade_skipped",
                         $"domain={request.Domain} carrier={carrierKey} cascade={cascade.Name} status={outcome?.Status.ToString() ?? "null"} reason={outcome?.Message ?? "no-outcome"}");
@@ -206,43 +208,64 @@ public sealed class DeleteFabric : IDeleteFabric
                             $"cascade:{cascade.Name}:not-applied:{outcome?.Message ?? "no-outcome"}",
                             carrierKey, probeEvidence, executed);
                     }
-                }
 
-                // 非必需但未生效：可见化后不计入 executed（否则回执 cascades=… 把「没做」记成「做了」）。
-                if (outcome is null || outcome.Status == BatchItemStatus.Skipped) continue;
+                    // 非必需但未生效：可见化后不计入 executed（否则回执 cascades=… 把「没做」记成「做了」）。
+                    continue;
+                }
 
                 executed.Add(cascade.Name);
             }
         }
 
-        // Verify：完成判据 = 该形态不存在 ∨ 版本已前进（逻辑删除/墓碑）。
-        // 版本为 0 表示载体不支持版本对账（revision-unsupported）：显式拒绝并计数，不得重查冒充版本。
+        // Verify：完成证据二分 —— 不存在（AbsentAfterDelete）或版本前进（RevisionAdvanced）。
+        // 版本支持性来自探针显式事实；无版本轴的载体只能走「不存在」这一支（不得重查冒充版本）。
+        var revisionAdvanced = false;
         if (recipe.ProbeRequired)
         {
             foreach (var candidate in candidates)
             {
                 var after = await recipe.ProbeAsync(candidate, ct).ConfigureAwait(false);
                 if (!after.Exists) continue;
-                if (presentBefore.TryGetValue(candidate, out var beforeRevision)
-                    && beforeRevision > 0
-                    && after.Revision > beforeRevision)
+
+                if (!before.TryGetValue(candidate, out var snapshot))
                 {
-                    continue;
+                    // 删除前未见该形态（新出现）：不得宣称版本前进 ⇒ 显式不支持。
+                    Interlocked.Increment(ref _revisionUnsupported);
+                    return DeleteItemOutcome.Rejected(
+                        requestedKey, $"revision-unsupported:{candidate}", carrierKey, probeEvidence, executed)
+                        with { Completion = new DeleteCompletion(DeleteCompletionKind.NotApplied, "revision-unsupported") };
                 }
 
-                if (!presentBefore.TryGetValue(candidate, out beforeRevision) || beforeRevision <= 0)
+                if (!snapshot.Supported && !after.RevisionSupported)
                 {
                     Interlocked.Increment(ref _revisionUnsupported);
                     return DeleteItemOutcome.Rejected(
-                        requestedKey, $"revision-unsupported:{candidate}", carrierKey, probeEvidence, executed);
+                        requestedKey, $"revision-unsupported:{candidate}", carrierKey, probeEvidence, executed)
+                        with { Completion = new DeleteCompletion(DeleteCompletionKind.NotApplied, "revision-unsupported") };
+                }
+
+                if (after.Revision > snapshot.Revision)
+                {
+                    revisionAdvanced = true;
+                    continue;
                 }
 
                 return DeleteItemOutcome.Rejected(
-                    requestedKey, $"revision-not-advanced:{candidate}", carrierKey, probeEvidence, executed);
+                    requestedKey, $"revision-not-advanced:{candidate}", carrierKey, probeEvidence, executed)
+                    with
+                    {
+                        Completion = new DeleteCompletion(
+                            DeleteCompletionKind.NotApplied, "revision-not-advanced",
+                            snapshot.Revision, after.Revision),
+                    };
             }
         }
 
-        return DeleteItemOutcome.Ok(requestedKey, carrierKey, probeEvidence, executed, primary.Message);
+        var completion = revisionAdvanced
+            ? new DeleteCompletion(DeleteCompletionKind.RevisionAdvanced)
+            : new DeleteCompletion(DeleteCompletionKind.AbsentAfterDelete, "verified-absent");
+        return DeleteItemOutcome.Ok(requestedKey, carrierKey, probeEvidence, executed, primary.Message)
+            with { Completion = completion };
     }
 
 

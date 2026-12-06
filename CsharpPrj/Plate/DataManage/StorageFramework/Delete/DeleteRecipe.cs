@@ -7,26 +7,33 @@ using UniversalWorkflowFramework.StorageFramework.Batch;
 namespace UniversalWorkflowFramework.StorageFramework.Delete;
 
 /// <summary>
-/// 载体探针结论：是否存在 + 实际命中键 + 判据来源（结构事实）+ 版本。
+/// 载体探针结论：是否存在 + 实际命中键 + 判据来源（结构事实）+ 版本 + 版本支持性。
 /// <para>探针是 <c>Ok</c> 与 <c>Skipped</c> 的唯一分界：未命中探针不得直接报成功。</para>
-/// <para><see cref="Revision"/> 是「读己之写」的判据载体：载体不支持版本时必须保持 0，
-/// 调用方据此显式声明 <c>revision-unsupported</c>（禁静默按「重查不存在」判过）。</para>
+/// <para><see cref="RevisionSupport"/> 是**显式事实**：载体是否具备可对账的版本轴。
+/// 禁止由 <c>Revision&gt;0</c> 反推（首版为 0 的载体与「无版本轴」不可区分）；无版本轴 ⇒
+/// 只能走「删除后不存在」这一条完成证据，调用方显式声明 <c>revision-unsupported</c>。</para>
 /// </summary>
-public sealed record DeleteProbe(bool Exists, string? CarrierKey, string Evidence, long Revision = 0)
+public sealed record DeleteProbe(
+    bool Exists, string? CarrierKey, string Evidence, long Revision = 0, bool RevisionSupport = false)
 {
-    /// <summary>版本受支持（&gt;0 才可作为完成判据）。</summary>
-    public bool RevisionSupported => Revision > 0;
+    /// <summary>版本受支持（显式声明；不参与推断）。</summary>
+    public bool RevisionSupported => RevisionSupport;
 
-    /// <summary>命中。</summary>
+    /// <summary>命中（未声明版本支持性 ⇒ 只承认「删除后不存在」为完成证据）。</summary>
     public static DeleteProbe Found(string carrierKey, string evidence)
-        => new(true, carrierKey, evidence);
+        => new(true, carrierKey, evidence, 0, false);
 
-    /// <summary>命中（带版本；删除完成判据 = Exists=false ∨ Revision 前进）。</summary>
+    /// <summary>命中（带版本；<paramref name="revision"/>&gt;0 即声明该载体具备版本轴）。</summary>
     public static DeleteProbe FoundAt(string carrierKey, string evidence, long revision)
-        => new(true, carrierKey, evidence, revision);
+        => new(true, carrierKey, evidence, revision, revision > 0);
+
+    /// <summary>命中（版本支持性显式给出；<paramref name="revision"/>=0 表示「支持但当前版本为 0」）。</summary>
+    public static DeleteProbe Versioned(
+        string carrierKey, string evidence, long revision, bool revisionSupport)
+        => new(true, carrierKey, evidence, revision, revisionSupport);
 
     /// <summary>未命中（<paramref name="evidence"/> 记录已探测的键形态/来源，禁空）。</summary>
-    public static DeleteProbe Absent(string evidence) => new(false, null, evidence, 0);
+    public static DeleteProbe Absent(string evidence) => new(false, null, evidence, 0, false);
 }
 
 /// <summary>

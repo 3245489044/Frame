@@ -9,29 +9,31 @@ namespace DataCenter.Slice;
 public sealed partial class SliceCaptureObserver
 {
     /// <summary>
-    /// 未登记提交面 ⇒ 覆盖缺口显式登记：该表变更不进主账，但缺口必须可审计，
-    /// 否则读面会把「没有记录」当成「没有变更」（SL5）。区间取下一 seq 位（1 宽），
-    /// 后续若该位被真实变更占用，<c>SliceIntegrity.IsGapMaterial</c> 会自动判为陈旧（不误红）。
+    /// 未登记提交面 ⇒ 覆盖缺口显式登记（<c>slice_coverage_gap</c>）：该表变更不进主账，但缺口必须可审计，
+    /// 否则读面会把「没有记录」当成「没有变更」（SL5）。
+    /// <para>不再是「下一 seq 位」的伪区间：覆盖缺口不占 seq、不制造序列洞；同 (源,表,执行) 只保留一行，
+    /// 重复观测递增 occurrence_count 并推进 last_seen_at（X-05/N-01）。</para>
     /// </summary>
-    private static void RecordUnregisteredGaps(SourceState state, IEnumerable<string> tables)
+    private static void RecordCoverageGaps(SourceState state, IEnumerable<string> tables)
     {
-        var seq = state.Store.GetMaxSeq() + 1;
+        var now = DateTimeOffset.UtcNow;
         foreach (var table in tables)
         {
             try
             {
-                state.Store.AppendGap(new GapRecord(seq, seq, "unregistered-write:" + table, DateTimeOffset.UtcNow));
+                state.Store.UpsertCoverageGap(new CoverageGapRecord(
+                    state.Key, table, now, now, state.LastAttemptCommitId, null, "unregistered-write", 1));
             }
             catch (Exception ex)
             {
-                SliceDiagnostics.Report("gap-record-failed", ex, state.Key, detail: table);
+                SliceDiagnostics.Report("coverage-gap-failed", ex, state.Key, detail: table);
             }
         }
     }
 
     private void Flush(SourceState state)
     {
-        List<(string Table, long RowId)> pending;
+        List<PendingRow> pending;
         List<string> unregistered;
         lock (state.Sync)
         {
@@ -39,14 +41,14 @@ public sealed partial class SliceCaptureObserver
                 ? new List<string>()
                 : state.UnregisteredPending.Distinct(StringComparer.Ordinal).ToList();
             state.UnregisteredPending.Clear();
-            pending = state.Pending.Count == 0 ? new List<(string, long)>() : state.Pending.ToList();
+            pending = state.Pending.Count == 0 ? new List<PendingRow>() : state.Pending.ToList();
             if (state.Pending.Count > 0) state.Pending.Clear();
         }
 
         // 覆盖缺口先登记：未登记表的写入不进主账，但缺口必须可审计（SL5：禁以「没有记录」暗示「没有变更」）。
         if (unregistered.Count > 0)
         {
-            RecordUnregisteredGaps(state, unregistered);
+            RecordCoverageGaps(state, unregistered);
         }
 
         if (pending.Count == 0) return;
@@ -108,7 +110,7 @@ public sealed partial class SliceCaptureObserver
         return drafts.Count == 1 && drafts[0].Op == ChangeOp.Bulk ? CommitKind.Bulk : CommitKind.Normal;
     }
 
-    private List<ChangeDraft> BuildDrafts(SourceState state, List<(string Table, long RowId)> pending)
+    private List<ChangeDraft> BuildDrafts(SourceState state, List<PendingRow> pending)
     {
         var drafts = new List<ChangeDraft>();
 
@@ -128,7 +130,7 @@ public sealed partial class SliceCaptureObserver
             return drafts;
         }
 
-        foreach (var (table, rowId) in pending)
+        foreach (var (table, rowId, driverOp) in pending)
         {
             if (!SliceSchema.IsSafeIdentifier(table))
             {
@@ -154,7 +156,9 @@ public sealed partial class SliceCaptureObserver
             state.RowKeys[(table, rowId)] = key;
             state.Store.UpsertRowKey(table, rowId, key, state.Store.GetMaxSeq());
             var head = state.Store.GetHead(table, key);
-            var op = head?.Hash is null ? ChangeOp.Insert : ChangeOp.Update;
+            // 操作类型 = 驱动事实（X-07）；仅「首次落账」归一为 Insert（无前值可回溯），
+            // 批内后续语句按驱动的 Insert/Update 落账，禁由最终行状态反推全部历史操作。
+            var op = driverOp == ChangeOp.Update && head?.Hash is null ? ChangeOp.Insert : driverOp;
             drafts.Add(new ChangeDraft(
                 table,
                 key,
@@ -171,7 +175,7 @@ public sealed partial class SliceCaptureObserver
     /// probe 档行探针（E1）：只校验表形状并保留 <c>unknown-table</c> 可见性，
     /// 不读行内容、不写 <see cref="SourceState.RowKeys"/>、不写 <c>slice_rowkey</c>。
     /// </summary>
-    private List<ChangeDraft> ProbeShapes(SourceState state, List<(string Table, long RowId)> pending)
+    private List<ChangeDraft> ProbeShapes(SourceState state, List<PendingRow> pending)
     {
         foreach (var table in pending.Select(row => row.Table).Distinct(StringComparer.Ordinal))
         {

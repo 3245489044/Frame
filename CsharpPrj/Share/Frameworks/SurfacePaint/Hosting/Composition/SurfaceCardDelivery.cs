@@ -8,6 +8,7 @@ using Card.Contract.Plan;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
 using Share.SurfacePaint.Engine;
+using Share.SurfacePaint.FramePlan;
 using Share.SurfacePaint.Geometry;
 using SurfacePaint.Contracts;
 using UiBackend;
@@ -154,6 +155,8 @@ internal sealed class SurfaceCardDelivery
             usedBackdrop = null;
         }
 
+        SurfaceMaterialFrameDocument? frameDocument = null;
+        job.Request.Plans?.TryLatestDocument(job.Card.Key, SurfaceBackendKind.Cpu, out frameDocument);
         var cardFace = BuildCardFace(
             job.Card, job.Entry, job.CardLight, job.Material, face, kind,
             _viewport, job.PointerTouched, usedBackdrop, job.CardLayered && usedBackdrop is not null,
@@ -161,6 +164,7 @@ internal sealed class SurfaceCardDelivery
         {
             PixelCurrent = pixelCurrent,
             PixelSource = receipt.Token,
+            FrameDocument = kind == SurfaceBackendKind.Cpu ? frameDocument : null,
         };
         // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存（内部再克隆一份）。
         // 入缓存的前提是「像素属于本拍请求」：滞后像素已由帧泵按自己的 token 落缓存，这里不得再登记一次。

@@ -563,6 +563,7 @@ public static partial class SurfaceThemeRuntime
         _pointerLocalScript.TryRemove(viewer.InstanceId, out _);
         // 整页重写会重建表头 ⇒ 主题 style 节点也丢了；清签名缓存后按最近一次绑定文本重推。
         _pushedTheme.TryRemove(viewer.InstanceId, out _);
+        _themeFrameCommits.TryRemove(viewer.InstanceId, out _);
         EnsurePointerLocalScript(viewer);
         PushAnchorToRenderedPages();
         PushThemeToRenderedPages();

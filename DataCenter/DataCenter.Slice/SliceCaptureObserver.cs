@@ -140,7 +140,17 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
                 return;
             }
 
-            state.Pending.Add((table, args.RowId));
+            state.Pending.Add(new PendingRow(table, args.RowId, MapOp(args.Event)));
         }
     }
+
+    /// <summary>驱动操作类型 → 变更操作（唯一映射；未知类型 fail-fast，禁静默归为 Update）。</summary>
+    private static ChangeOp MapOp(UpdateEvent driverOp) => driverOp switch
+    {
+        UpdateEvent.Insert => ChangeOp.Insert,
+        UpdateEvent.Update => ChangeOp.Update,
+        UpdateEvent.Delete => ChangeOp.Delete,
+        _ => throw new ArgumentOutOfRangeException(
+            nameof(driverOp), driverOp, "未知的 SQLite 驱动操作类型（禁猜测历史）。"),
+    };
 }

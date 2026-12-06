@@ -162,6 +162,9 @@ public sealed record SurfaceCardFace(
     /// <summary>缺面时的材质槽（定位用；非缺面为空）。</summary>
     public string AbsenceSlot { get; init; } = string.Empty;
 
+    /// <summary>本面真实执行所用的统一材质文档（仅 CPU/模拟面；引擎面可为 null）。</summary>
+    public SurfaceMaterialFrameDocument? FrameDocument { get; init; }
+
 
     /// <summary>继承条目（嵌套/叶子不产面）。</summary>
     /// <param name="card">卡片几何。</param>

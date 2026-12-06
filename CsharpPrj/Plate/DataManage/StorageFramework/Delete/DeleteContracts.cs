@@ -28,9 +28,35 @@ public sealed record DeleteRequest(
     public IReadOnlyList<string> SafeKeys => Keys ?? Array.Empty<string>();
 }
 
+/// <summary>删除完成证据种类（二值完成判据 + 两类拒绝；不可由 bool / 数值反推）。</summary>
+public enum DeleteCompletionKind
+{
+    /// <summary>删除后探针不存在（物理删除；不要求版本前进）。</summary>
+    AbsentAfterDelete = 0,
+
+    /// <summary>行仍存在但版本前进（逻辑删除/墓碑）。</summary>
+    RevisionAdvanced,
+
+    /// <summary>请求被拒绝（守卫/键不可解析/级联失败）。</summary>
+    Rejected,
+
+    /// <summary>已执行但完成不能成立（revision-unsupported / revision-not-advanced / 探针-删除不一致）。</summary>
+    NotApplied,
+}
+
+/// <summary>完成证据（唯一完成模型）：种类 + 可复算原因码 + 前后版本。</summary>
+public sealed record DeleteCompletion(
+    DeleteCompletionKind Kind, string? ReasonCode = null, long Before = 0, long After = 0)
+{
+    /// <summary>完成成立（AbsentAfterDelete ∨ RevisionAdvanced）。</summary>
+    public bool IsComplete => Kind is DeleteCompletionKind.AbsentAfterDelete or DeleteCompletionKind.RevisionAdvanced;
+}
+
 /// <summary>
 /// 逐项删除结果（结构事实）：请求键 / 实际命中载体键 / 状态 / 探针结论 / 已执行级联 / 可见化原因。
 /// <para>状态词表唯一来源 = <see cref="BatchItemStatus"/>；禁自造「视为已删除」等叙述替代状态。</para>
+/// <para><see cref="Completion"/> = 完成证据的唯一载体；仅在已达成判定（成功 / 探针核对）时非空，
+/// 未核对路径保持 null（不伪造证据）。</para>
 /// </summary>
 public sealed record DeleteItemOutcome(
     string RequestedKey,
@@ -40,6 +66,9 @@ public sealed record DeleteItemOutcome(
     IReadOnlyList<string> Cascades,
     string? Message)
 {
+    /// <summary>完成证据（成功项必有；拒绝/未应用项给出原因码）。</summary>
+    public DeleteCompletion? Completion { get; init; }
+
     /// <summary>是否成功（含幂等跳过）。</summary>
     public bool IsOk => Status is BatchItemStatus.Ok or BatchItemStatus.Skipped;
 

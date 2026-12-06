@@ -1,5 +1,9 @@
 #nullable enable
 
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
 namespace UiBackend.Abstractions;
 
 /// <summary>
@@ -43,10 +47,81 @@ public static class UiLandingVerdictRule
             UiWriteStatus.Nothing or UiWriteStatus.Skipped => UiLandingVerdict.Applied,
             UiWriteStatus.Applied => conflicts ? UiLandingVerdict.Partial : UiLandingVerdict.Applied,
             UiWriteStatus.Partial => UiLandingVerdict.Partial,
-            // Failed / NotFound / NotReady / KeyConflict
-            _ => UiLandingVerdict.Failed,
+            // 穷尽映射：Failed / NotFound / NotReady / KeyConflict 全部归 Failed（新增值 ⇒ 编译失败）。
+            UiWriteStatus.Failed or UiWriteStatus.NotFound or UiWriteStatus.NotReady
+                or UiWriteStatus.KeyConflict => UiLandingVerdict.Failed,
         };
     }
+
+    /// <summary>
+    /// 一次写回 → 一份结算单（B3 唯一结算点）：目标覆盖、水位资格、重试资格与会话后果。
+    /// <para>计划目标集由调用方给出（<paramref name="plannedTargets"/>）；缺省时「整帧完成」退化为
+    /// <see cref="UiLandingVerdict.Applied"/> 判定，此时预算裁掉的计划无法与「本来就没有目标」区分。</para>
+    /// <para>会话终态**不**由 UI 结算决定：Partial 只表达「可重试」，取消/超时/租约丢失仍走执行异常路径。</para>
+    /// </summary>
+    public static WriteSettlement Settle(UiWriteResult? result, IReadOnlyCollection<string>? plannedTargets = null)
+    {
+        if (result is null)
+        {
+            return new WriteSettlement(
+                null,
+                UiLandingVerdict.Failed,
+                new HashSet<string>(StringComparer.Ordinal),
+                new HashSet<string>(StringComparer.Ordinal),
+                new Dictionary<string, string>(StringComparer.Ordinal),
+                FrameComplete: false,
+                CanAdvanceBaseline: false,
+                ShouldRetry: true,
+                MustTerminateSession: false);
+        }
+
+        var failed = new HashSet<string>(result.FailedTargets ?? Array.Empty<string>(), StringComparer.Ordinal);
+        var written = new HashSet<string>(result.Written ?? Array.Empty<string>(), StringComparer.Ordinal);
+        written.ExceptWith(failed);
+
+        // Skipped 是兼容聚合面（未变 ∪ 失败）；未变面必须剔除失败面，否则同一目标两种终态并存。
+        var unchangedSource = (IEnumerable<string>?)result.UnchangedTargets
+                              ?? (result.Skipped ?? Array.Empty<string>()).Where(t => !failed.Contains(t));
+        var unchanged = new HashSet<string>(unchangedSource, StringComparer.Ordinal);
+        unchanged.ExceptWith(failed);
+        unchanged.ExceptWith(written);
+
+        // 原因码：目标级优先，缺省按状态给可复算码（禁「失败」这种不可归因文本）。
+        var failures = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var target in failed)
+            failures[target] = ReasonOf(result, target, "write-failed");
+        foreach (var conflict in result.Conflicts ?? Array.Empty<string>())
+            failures.TryAdd(conflict, "key-conflict");
+        foreach (var anomaly in result.Anomalies ?? Array.Empty<string>())
+            failures.TryAdd(anomaly, "alignment-anomaly");
+
+        var verdict = From(result);
+        var covered = new HashSet<string>(written, StringComparer.Ordinal);
+        covered.UnionWith(unchanged);
+
+        // 整帧完成 = 裁决 Applied ∧ 无失败面 ∧ 计划目标全被覆盖（预算裁掉的目标不算落地）。
+        var frameComplete = verdict == UiLandingVerdict.Applied
+                            && failures.Count == 0
+                            && (plannedTargets is null || plannedTargets.All(covered.Contains));
+
+        return new WriteSettlement(
+            result.TraceId,
+            verdict,
+            written,
+            unchanged,
+            failures,
+            FrameComplete: frameComplete,
+            CanAdvanceBaseline: frameComplete,
+            ShouldRetry: !frameComplete,
+            MustTerminateSession: false);
+    }
+
+    private static string ReasonOf(UiWriteResult result, string target, string fallback)
+        => result.TargetReasons is not null
+           && result.TargetReasons.TryGetValue(target, out var reason)
+           && !string.IsNullOrWhiteSpace(reason)
+            ? reason
+            : fallback;
 
     /// <summary>是否已落地（仅 Applied 为真；Partial/Failed/Deferred 一律非落地）。</summary>
     public static bool IsLanded(UiWriteResult? result) => From(result) == UiLandingVerdict.Applied;
@@ -59,4 +134,29 @@ public static class UiLandingVerdictRule
     /// </summary>
     public static bool Touched(UiWriteResult? result)
         => result is not null && result.Status is UiWriteStatus.Applied or UiWriteStatus.Partial;
+}
+
+/// <summary>
+/// 一次写回的**唯一结算单**（B3）：目标级覆盖、失败原因、整帧完成、baseline 资格、重试资格、会话后果。
+/// <para>唯一产生点 = <see cref="UiLandingVerdictRule.Settle"/>；消费方（渲染流水线 / 刷新落地端口 / 事件总线）
+/// 不得再用 <see cref="UiWriteStatus"/> 做第二套分支。</para>
+/// <para><see cref="TargetCount"/> 用于对账：等于本次计划目标数（Written ∪ Unchanged ∪ Failures）。</para>
+/// </summary>
+public sealed record WriteSettlement(
+    string? TraceId,
+    UiLandingVerdict Verdict,
+    IReadOnlySet<string> WrittenTargets,
+    IReadOnlySet<string> ConfirmedUnchangedTargets,
+    IReadOnlyDictionary<string, string> Failures,
+    bool FrameComplete,
+    bool CanAdvanceBaseline,
+    bool ShouldRetry,
+    bool MustTerminateSession)
+{
+    /// <summary>已结算目标数（对账用：计划目标数 == 本值）。</summary>
+    public int TargetCount => WrittenTargets.Count + ConfirmedUnchangedTargets.Count + Failures.Count;
+
+    /// <summary>目标是否已确认（已写或已确认未变）。</summary>
+    public bool IsConfirmed(string target)
+        => WrittenTargets.Contains(target) || ConfirmedUnchangedTargets.Contains(target);
 }

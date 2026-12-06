@@ -275,29 +275,20 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
             if (result is null || settled) return;
             settled = true;
 
-            var confirmed = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var name in result.Written) confirmed.Add(name);
-            foreach (var name in result.UnchangedTargets ?? Array.Empty<string>()) confirmed.Add(name);
-
-            // 整帧依赖不能被 Partial 绕过；Nothing 只有在原计划本来为空时才表示完成，
-            // 否则它可能是帧预算丢弃整计划（未触 DOM，不得推进任何指纹）。
-            var emptyPlanCompleted = plannedTargetNames.Length == 0
-                                     && executed.Targets.Count == 0
-                                     && result.Status is UiWriteStatus.Nothing or UiWriteStatus.Applied or UiWriteStatus.Skipped
-                                     && result.FailedTargets is not { Count: > 0 };
-            var allConfirmed = emptyPlanCompleted
-                               || (result.Status is UiWriteStatus.Applied or UiWriteStatus.Skipped
-                                   && result.FailedTargets is not { Count: > 0 }
-                                   && plannedTargetNames.All(confirmed.Contains)
-                                   && executed.Targets.All(target => confirmed.Contains(target.Name ?? string.Empty)));
+            // 结算单唯一裁决（B3）：本类不再用 Status/失败数自拼第二套完成判据。
+            // 计划目标集必须传入：帧预算可以裁剪执行计划，被裁掉的目标未落地，不得推进跨区域水位。
+            var settlement = UiLandingVerdictRule.Settle(result, plannedTargetNames);
+            var confirmed = new HashSet<string>(settlement.WrittenTargets, StringComparer.Ordinal);
+            foreach (var name in settlement.ConfirmedUnchangedTargets) confirmed.Add(name);
 
             foreach (var commit in commits)
             {
                 var canCommit = commit.IsFrameDependency
-                    ? allConfirmed
+                    ? settlement.FrameComplete
                     : commit.TargetName is { Length: > 0 } target && confirmed.Contains(target);
                 if (canCommit) _store.Commit(commit.SlotKey, commit.Version, commit.Fingerprint);
             }
+
 
             // 视图租约只在根投影真正落地/确认未变后推进；其他区域失败不影响视图骨架确认。
             if (transition.Changed

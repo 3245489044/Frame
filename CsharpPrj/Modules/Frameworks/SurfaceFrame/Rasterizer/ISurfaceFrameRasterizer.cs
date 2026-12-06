@@ -29,7 +29,8 @@ public interface ISurfaceFrameRasterizer<in TTarget>
 public readonly record struct SurfaceFrameRasterResult(
     int PaintedSteps,
     int DroppedSteps,
-    IReadOnlyList<string> Issues)
+    IReadOnlyList<string> Issues,
+    int DelegatedSteps = 0)
 {
     /// <summary>无落笔/无丢弃。</summary>
     public static readonly SurfaceFrameRasterResult Empty =
@@ -39,6 +40,8 @@ public readonly record struct SurfaceFrameRasterResult(
     /// <param name="painted">落笔数。</param>
     /// <param name="dropped">丢弃数。</param>
     /// <param name="issues">问题码。</param>
-    public static SurfaceFrameRasterResult Of(int painted, int dropped, IReadOnlyList<string>? issues)
-        => new(painted, dropped, issues ?? Array.Empty<string>());
+    /// <param name="delegated">已由 Border/Texture 等其他唯一出口负责的 step 数（不是丢弃）。</param>
+    public static SurfaceFrameRasterResult Of(
+        int painted, int dropped, IReadOnlyList<string>? issues, int delegated = 0)
+        => new(painted, dropped, issues ?? Array.Empty<string>(), delegated);
 }

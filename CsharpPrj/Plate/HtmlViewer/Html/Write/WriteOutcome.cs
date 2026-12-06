@@ -172,14 +172,15 @@ public readonly record struct WriteOutcome(
         { Reasons = reasons };
     }
 
-    /// <summary>映射为对外状态（Skipped = 未触 DOM；FailedTargets 另见 <see cref="ToResult"/>）。</summary>
+    /// <summary>映射为对外状态（Skipped = 未触 DOM；FailedTargets 另见 <see cref="ToResult"/>）。
+    /// <para>穷尽映射（E-04）：五种结果种类逐项列出，新增枚举值 ⇒ 编译失败；禁默认成「无动作」。</para></summary>
     public UiWriteStatus Status => Kind switch
     {
+        WriteOutcomeKind.Nothing => UiWriteStatus.Nothing,
         WriteOutcomeKind.Applied => UiWriteStatus.Applied,
         WriteOutcomeKind.Unchanged => UiWriteStatus.Skipped,
         WriteOutcomeKind.Partial => UiWriteStatus.Partial,
         WriteOutcomeKind.Failed => UiWriteStatus.Failed,
-        _ => UiWriteStatus.Nothing,
     };
 
     /// <summary>产出对外结果（Skipped 兼容面 = 未变 ∪ 失败；Unchanged/FailedTargets 精确面单列）。</summary>

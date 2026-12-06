@@ -9,7 +9,7 @@
 
   <ItemGroup Label="ModuleRule_Rules">
     <ModuleRule_Rule Include="落表在同库 slice_* 表（同事务原子）；不自建第二真源，业务读路径禁读 slice_*" />
-    <ModuleRule_Rule Include="捕获点唯一：写连接打开通知（IWriteConnectionObserver）+ 单一 Update 订阅；回调内只入队，禁执行 SQL" />
+    <ModuleRule_Rule Include="捕获点唯一：写连接打开通知（IWriteConnectionObserver）+ 单一 Update 订阅；行回调（Update）内只入队，禁执行 SQL；打开/事务回调（OnOpened / OnTransaction*）的 DDL/SELECT 属必要初始化，不适用该禁令" />
     <ModuleRule_Rule Include="零语义重定义：本工程不得再定义 ChangeRecord/CommitRecord 等内核类型" />
   </ItemGroup>
 

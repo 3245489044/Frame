@@ -13,6 +13,7 @@ public static class SliceSchema
     public const string CommitTable = "slice_commit";
     public const string RefTable = "slice_ref";
     public const string GapTable = "slice_gap";
+    public const string CoverageGapTable = "slice_coverage_gap";
     public const string AnchorTable = "slice_anchor";
     public const string MetaTable = "slice_meta";
     public const string RowKeyTable = "slice_rowkey";
@@ -35,6 +36,12 @@ public static class SliceSchema
     public static string[] RefColumns { get; } = new[] { "scope", "name", "seq", "commit_id" };
 
     public static string[] AnchorColumns { get; } = new[] { "seq", "tbl", "key_count", "digest" };
+
+    /// <summary>覆盖缺口列清单（门禁/读面共用；唯一键 = (src,tbl,run_id)）。</summary>
+    public static string[] CoverageColumns { get; } = new[]
+    {
+        "src", "tbl", "run_id", "first_seen_at", "last_seen_at", "commit_id", "cause", "occurrence_count", "status",
+    };
 
     public const string Ddl = """
         CREATE TABLE IF NOT EXISTS slice_change(
@@ -76,12 +83,26 @@ public static class SliceSchema
         CREATE TABLE IF NOT EXISTS slice_gap(
           seq_lo INTEGER NOT NULL, seq_hi INTEGER NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS slice_coverage_gap(
+          src              TEXT    NOT NULL,
+          tbl              TEXT    NOT NULL,
+          run_id           TEXT    NOT NULL DEFAULT '',
+          first_seen_at    TEXT    NOT NULL,
+          last_seen_at     TEXT    NOT NULL,
+          commit_id        TEXT,
+          cause            TEXT    NOT NULL,
+          occurrence_count INTEGER NOT NULL DEFAULT 1,
+          status           INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(src,tbl,run_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_slice_coverage_open ON slice_coverage_gap(status,tbl);
         CREATE TABLE IF NOT EXISTS slice_anchor(
           seq INTEGER NOT NULL, tbl TEXT NOT NULL, key_count INTEGER NOT NULL, digest TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS slice_meta(
           name TEXT PRIMARY KEY, value INTEGER NOT NULL
         );
+        -- 可选归档预留（E-06/U-2）：当前无 C# 写者；本表存在即「预留能力」，不构成「归档闭环已启用」。
         CREATE TABLE IF NOT EXISTS slice_prune(
           seq_lo INTEGER NOT NULL, seq_hi INTEGER NOT NULL, cnt INTEGER NOT NULL,
           archive_path TEXT, at TEXT NOT NULL

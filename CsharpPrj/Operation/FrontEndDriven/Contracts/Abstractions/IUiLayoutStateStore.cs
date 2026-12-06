@@ -92,5 +92,8 @@ namespace FrontEndDriven.Abstractions
     public readonly record struct SurfaceSelectionState(
         string Profile,
         string DeclarationFingerprint,
-        string SelectionFingerprint);
+        string SelectionFingerprint,
+        int SchemaVersion = 1,
+        string RequestedProfile = "",
+        string MigrationReason = "");
 }

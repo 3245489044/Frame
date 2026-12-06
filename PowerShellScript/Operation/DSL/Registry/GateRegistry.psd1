@@ -5,6 +5,13 @@
     #   Impl     = 仓库相对路径（'/' 分隔）
     #   Layer    = runtime（运行期 C# 门）
     # 对账脚本: Check-GateRegistry.ps1；权威声明面: .clinerules/formula.md
+    ShadowFlipBy = @{
+        Declared = 'ShadowFlipBy'
+        Carrier  = '基线 psd1 的 Mode/FlipBy 结构事实（Date 可解析且未过期）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Meta/Check-GateBaselines.ps1'
+        Layer    = 'gate'
+    }
+
     CriterionGate = @{
         Declared = 'MacroGate'
         Carrier  = 'axis/granularity/recomputeCmd（判据声明结构事实）'

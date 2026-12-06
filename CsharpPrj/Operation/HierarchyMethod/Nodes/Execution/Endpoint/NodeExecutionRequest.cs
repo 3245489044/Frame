@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Operation.HierarchyMethod.Nodes.Execution;
@@ -16,4 +17,5 @@ public sealed record NodeExecutionRequest(
     string? SessionId = null,
     string? WorkingDirectory = null,
     string? DataDirectory = null,
-    IReadOnlyDictionary<string, object?>? Extras = null);
+    IReadOnlyDictionary<string, object?>? Extras = null,
+    TimeSpan? RemainingBudget = null);

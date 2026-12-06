@@ -8,4 +8,9 @@
     Mode   = 'shadow'
     Known  = @()
     Note   = 'enforce 前须逐条核实 errors 语义；核实后按 <kind>:<N> 登记到 Known。'
+    FlipBy = @{
+        Date      = '2027-06-30'
+        Criterion = '生成器诊断 errors 语义逐条核实完毕且 Known 登记完整，-SelfTest 负对照命中'
+        Owner     = 'Ui.Config'
+    }
 }

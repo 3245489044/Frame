@@ -69,6 +69,15 @@ public sealed record DeleteItemOutcome(
     /// <summary>完成证据（成功项必有；拒绝/未应用项给出原因码）。</summary>
     public DeleteCompletion? Completion { get; init; }
 
+    /// <summary>
+    /// 重建前置阻断项（双轴语义）：级联声明 <c>MustCompleteBeforeRebuild</c> 但未生效时登记于此。
+    /// 语义 = **删除本身成立**（不抬成 Rejected），但**不得重建同键实体**；空集 = 可重建。
+    /// </summary>
+    public IReadOnlyList<string> PendingRebuildBlockers { get; init; } = Array.Empty<string>();
+
+    /// <summary>是否允许重建同键实体（重建判据 = 该属性，不是删除状态）。</summary>
+    public bool RebuildAllowed => PendingRebuildBlockers.Count == 0;
+
     /// <summary>是否成功（含幂等跳过）。</summary>
     public bool IsOk => Status is BatchItemStatus.Ok or BatchItemStatus.Skipped;
 

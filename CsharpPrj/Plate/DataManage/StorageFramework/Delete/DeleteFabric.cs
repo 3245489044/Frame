@@ -178,6 +178,7 @@ public sealed class DeleteFabric : IDeleteFabric
             return DeleteItemOutcome.Of(requestedKey, carrierKey, primary.Status, primary.Message, probeEvidence);
 
         var executed = new List<string>();
+        var pendingRebuildBlockers = new List<string>();
         if (request.Mode != DeleteMode.Direct)
         {
             var ordered = OrderCascades(recipe.Cascades, out var cycleError);
@@ -210,6 +211,9 @@ public sealed class DeleteFabric : IDeleteFabric
                     }
 
                     // 非必需但未生效：可见化后不计入 executed（否则回执 cascades=… 把「没做」记成「做了」）。
+                    // 双轴：声明 MustCompleteBeforeRebuild 的级联未生效 ⇒ 删除仍成立，但登记「不得重建」。
+                    if (cascade.MustCompleteBeforeRebuild)
+                        pendingRebuildBlockers.Add(cascade.Name);
                     continue;
                 }
 
@@ -265,7 +269,11 @@ public sealed class DeleteFabric : IDeleteFabric
             ? new DeleteCompletion(DeleteCompletionKind.RevisionAdvanced)
             : new DeleteCompletion(DeleteCompletionKind.AbsentAfterDelete, "verified-absent");
         return DeleteItemOutcome.Ok(requestedKey, carrierKey, probeEvidence, executed, primary.Message)
-            with { Completion = completion };
+            with
+            {
+                Completion = completion,
+                PendingRebuildBlockers = pendingRebuildBlockers,
+            };
     }
 
 

@@ -1519,6 +1519,14 @@
       "factKey": [
         "window"
       ],
+      "dedup": {
+        "fields": [
+          "window",
+          "decision",
+          "reason"
+        ],
+        "windowMs": 5000
+      },
       "changeFields": [
         "decision",
         "reason",
@@ -1560,18 +1568,13 @@
         "unresolvedAtHalt",
         "haltMissingFaces",
         "haltSignature",
-        "composeEntries",
-        "composed",
-        "composeSkips",
-        "composeAborted",
         "deltaComposeEntries",
         "deltaComposed",
         "deltaComposeSkips",
-        "pumpBeats",
-        "pumpCards",
-        "frameDelivered",
-        "freshDelivered",
-        "presentRequests",
+        "deltaPumpBeats",
+        "deltaPumpCards",
+        "deltaFrameDelivered",
+        "deltaPresentRequests",
         "composeOpen",
         "composeOpenOldest",
         "composeOpenNewest",
@@ -1599,6 +1602,14 @@
             "true"
           ],
           "level": "Warn"
+        },
+        {
+          "field": "__changed",
+          "op": "eq",
+          "values": [
+            "false"
+          ],
+          "level": "Debug"
         }
       ]
     },
@@ -1628,21 +1639,11 @@
     },
     "surface.frame.timing.stage": {
       "template": "[表面] 帧阶段耗时基线 — window={window}, scenario={scenario}, elapsedMs={elapsedMs}, generation={generation}, p50IntervalMs={p50IntervalMs}, p95IntervalMs={p95IntervalMs}, p50ComposeMs={p50ComposeMs}, p95ComposeMs={p95ComposeMs}, p50UiMs={p50UiMs}, p95UiMs={p95UiMs}, p50BackdropMs={p50BackdropMs}, p95BackdropMs={p95BackdropMs}, p50BlurMs={p50BlurMs}, p95BlurMs={p95BlurMs}, p50ComposeWindowMs={p50ComposeWindowMs}, p95ComposeWindowMs={p95ComposeWindowMs}, p50PresentWindowMs={p50PresentWindowMs}, p95PresentWindowMs={p95PresentWindowMs}, p50EmulatedFaceMs={p50EmulatedFaceMs}, p95EmulatedFaceMs={p95EmulatedFaceMs}, p50PaintMs={p50PaintMs}, p95PaintMs={p95PaintMs}, p50PaintExclusiveMs={p50PaintExclusiveMs}, p95PaintExclusiveMs={p95PaintExclusiveMs}, p50SubmitMs={p50SubmitMs}, p95SubmitMs={p95SubmitMs}, p50ReadbackMs={p50ReadbackMs}, p95ReadbackMs={p95ReadbackMs}, p50CopyMapMs={p50CopyMapMs}, p95CopyMapMs={p95CopyMapMs}, copyBytesBackdrop={copyBytesBackdrop}, copyBytesCompose={copyBytesCompose}, copyBytesPresent={copyBytesPresent}, copyBytesEmulated={copyBytesEmulated}, copyBytesReadback={copyBytesReadback}, allocBytes={allocBytes}, composeCount={composeCount}, deliveredCount={deliveredCount}, windowComposeGap={windowComposeGap}, degradeReasons={degradeReasons}, droppedSamples={droppedSamples}, emulatedFaceCount={emulatedFaceCount}, blurCalls={blurCalls}, blurPixels={blurPixels}, paintControls={paintControls}, presentWindows={presentWindows}, presentRegions={presentRegions}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Perf",
-      "role": "fact.summary",
+      "role": "fact.detail",
       "factKey": [
         "window"
-      ],
-      "levelRules": [
-        {
-          "field": "composeCount",
-          "op": "eq",
-          "values": [
-            "0"
-          ],
-          "level": "Debug"
-        }
       ]
     },
     "surface.frame.host_facts": {
@@ -1832,9 +1833,9 @@
     },
     "surface.frame.screen_eval": {
       "template": "[表面] 整屏求值 — window={window}, generation={generation}, tier={tier}, tiles={tiles}, composed={composed}, kept={kept}, skipped={skipped}, protectedTiles={protectedTiles}, backdrop={backdrop}, seamLevel={seamLevel}, elapsedMs={elapsedMs}",
-      "level": "Info",
+      "level": "Debug",
       "category": "FrontEndDriven.Skin",
-      "role": "fact.terminal",
+      "role": "fact.detail",
       "factKey": [
         "window"
       ]

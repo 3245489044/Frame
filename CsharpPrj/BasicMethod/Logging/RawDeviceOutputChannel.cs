@@ -271,10 +271,21 @@ namespace Common.Diagnostics
         public static void Ingest(string line, string level)
         {
             // 转投期间本线程的所有 Console 写出必须直通（否则通道自己格式化出来的行会被再判一次）。
+            var aggregatable = string.Equals(level, "INFO", System.StringComparison.OrdinalIgnoreCase)
+                               && string.Equals(StageOf(line), "pre-entry", System.StringComparison.Ordinal);
             _ingesting = true;
             try
             {
-                LogRepository.Write(level, Category, ModuleName, "[原始设备输出] " + line, MsgId);
+                // 启动装配（pre-entry）是高频同形行：接入按 stage 的聚合契约，窗口末只发 1 行；
+                // 告警/错误与其它设备阶段保持即时直发，避免延迟可见或改变故障语义。
+                if (aggregatable)
+                {
+                    EmitBatch(new[] { line }, ModuleName);
+                }
+                else
+                {
+                    LogRepository.Write(level, Category, ModuleName, "[原始设备输出] " + line, MsgId);
+                }
             }
             finally
             {

@@ -134,7 +134,7 @@ public sealed class SurfaceFrameCommitCoordinator
     /// <summary>最近一次成功整批提交的宿主帧号；尚无提交为 0。</summary>
     public long CommittedHostFrameId => Math.Max(0, _committedHostFrameId);
 
-    /// <summary>最近一次传输的整帧回执（含逐面呈现状态）。</summary>
+    /// <summary>最近一次已结算的整帧回执（含失败/陈旧状态与逐面呈现状态）。</summary>
     public SurfaceFrameCommitResult? LatestResult => _latestResult;
 
     /// <summary>为不改变材质帧身份的 tokens/parts 推送分配同源单调序列。</summary>
@@ -221,7 +221,9 @@ public sealed class SurfaceFrameCommitCoordinator
                     ? _pendingRevision != frame.Revision
                     : _pendingHostFrameId != frame.HostFrameId))
             {
-                return new(SurfaceFrameCommitKind.Stale, frame.HostFrameId, frame.Fingerprint,
+                // 这是旧事务的晚到结算，只返回它自己的 Stale 回执；不得覆盖更新帧的 latest 诊断。
+                return new SurfaceFrameCommitResult(
+                    SurfaceFrameCommitKind.Stale, frame.HostFrameId, frame.Fingerprint,
                     "superseded-before-commit", faces);
             }
 
@@ -230,11 +232,12 @@ public sealed class SurfaceFrameCommitCoordinator
                 if (prepared.OrderByRevision) _pendingRevision = long.MinValue;
                 else _pendingHostFrameId = long.MinValue;
                 _pendingTransactionId = 0;
-                return new(transport.IsStale
-                    ? SurfaceFrameCommitKind.Stale
-                    : SurfaceFrameCommitKind.Failed,
+                var rejected = new SurfaceFrameCommitResult(
+                    transport.IsStale ? SurfaceFrameCommitKind.Stale : SurfaceFrameCommitKind.Failed,
                     frame.HostFrameId, frame.Fingerprint,
                     transport.Reason ?? (transport.IsStale ? "stale-frame" : "frame-transport-failed"), faces);
+                _latestResult = rejected;
+                return rejected;
             }
 
             _committedFingerprint = frame.Fingerprint ?? string.Empty;
@@ -261,7 +264,8 @@ public sealed class SurfaceFrameCommitCoordinator
 
     /// <summary>
     /// 回填单个真实执行面结果；返回新的不可变整帧回执，供多控件并行重绘后整体替换。
-    /// <para>未报告的面保持 Pending；任何 Failed 都会让总体为 Partial（整批已发布但部分面失败）。</para>
+    /// <para>未报告的面保持 Pending；任何 Failed 都会让总体为 Partial（整批已发布但部分面失败）。
+    /// 非 Committed/Partial 回执或旧帧不会覆盖协调器的最新结果。</para>
     /// </summary>
     public SurfaceFrameCommitResult RecordFace(
         SurfaceFrameCommitResult current, SurfaceFaceTransportResult update)
@@ -279,6 +283,7 @@ public sealed class SurfaceFrameCommitCoordinator
             var isLatest = _latestResult is not null
                 && _latestResult.HostFrameId == current.HostFrameId
                 && string.Equals(_latestResult.Fingerprint, current.Fingerprint, StringComparison.Ordinal);
+            // 旧快照的正常重绘只更新自己的不可变回执；不得借用或覆盖更新帧的 latest 结果。
             var baseline = isLatest ? _latestResult! : current;
             var faces = baseline.Faces.Select(face => string.Equals(face.FaceId, update.FaceId, StringComparison.Ordinal)
                 ? new SurfaceFaceCommitResult(update.FaceId,

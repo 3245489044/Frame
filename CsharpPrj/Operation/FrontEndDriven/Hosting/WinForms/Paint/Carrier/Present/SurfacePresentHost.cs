@@ -1567,20 +1567,23 @@ internal static class SurfacePresentHost
         form.Invalidate(invalidateChildren: false);
         SkinDecorator.InvalidateComposedWindow(form);
 
-        FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.frame.screen_eval", new
+        if (SurfaceRefreshHost.FrameProfileEnabled)
         {
-            window = product.WindowId,
-            generation = product.ContentGeneration,
-            tier = product.Tier.ToString().ToLowerInvariant(),
-            tiles = product.Ledger.TileCount,
-            composed = product.Ledger.ComposedTiles,
-            kept = product.Ledger.KeptComposedTiles,
-            skipped = product.Ledger.SkippedTiles,
-            protectedTiles = product.Ledger.ProtectedTiles,
-            backdrop = product.HasPageField ? "page-field" : "page-base",
-            seamLevel = product.Ledger.Seam.MaxLevel,
-            elapsedMs = product.ElapsedMs,
-        });
+            FrontEndDriven.Diagnostics.FrontEndDrivenLog.Log("surface.frame.screen_eval", new
+            {
+                window = product.WindowId,
+                generation = product.ContentGeneration,
+                tier = product.Tier.ToString().ToLowerInvariant(),
+                tiles = product.Ledger.TileCount,
+                composed = product.Ledger.ComposedTiles,
+                kept = product.Ledger.KeptComposedTiles,
+                skipped = product.Ledger.SkippedTiles,
+                protectedTiles = product.Ledger.ProtectedTiles,
+                backdrop = product.HasPageField ? "page-field" : "page-base",
+                seamLevel = product.Ledger.Seam.MaxLevel,
+                elapsedMs = product.ElapsedMs,
+            });
+        }
     }
 
     private static void LogEvalFailed(string windowId, long generation, string detail)

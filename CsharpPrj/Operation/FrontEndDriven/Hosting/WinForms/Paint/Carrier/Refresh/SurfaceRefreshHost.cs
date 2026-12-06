@@ -257,7 +257,7 @@ internal sealed class SurfaceRefreshHost
             // 指纹覆盖完整推进形状；不能包含 repeatedHaltDecisions，否则同键停止的每次 polls 都会“变化”。
             var advanceFingerprint = string.Create(
                 CultureInfo.InvariantCulture,
-                $"{decision}|{reason}|{_frameAdvance.EpisodeBeats}|{_frameAdvance.NoProgressBeats}|{_frameAdvance.RemainingBudget}|" +
+                $"{decision}|{reason}|" +
                 $"{(facts is { } f ? f.MissingFaces : 0)}|{(facts is { } s ? s.MissingSignature : 0)}|" +
                 $"{(facts is { } a ? a.Absence.Render() : "absent")}|{(facts is { } p ? p.PendingRenders : 0)}|" +
                 $"{(facts is { } st ? st.StaleFaces : 0)}|{(facts is { } g && g.DeclaresGlass)}|" +
@@ -329,6 +329,10 @@ internal sealed class SurfaceRefreshHost
 
     private const int FrameAdvanceMinIntervalMs = 1_000;
     private const int FrameAdvanceHeartbeatMs = 30_000;
+
+    /// <summary>帧性能剖析开关（默认关闭）：timing/screen_eval 属诊断明细，需显式开启。</summary>
+    internal static readonly bool FrameProfileEnabled =
+        string.Equals(Environment.GetEnvironmentVariable("SURFACE_FRAME_PROFILE"), "1", StringComparison.Ordinal);
 
     /// <summary>account 采样/差分窗口：每 10 秒更新一次基线，与是否打印无关。</summary>
     private const int FrameAccountSampleMs = 10_000;
@@ -507,7 +511,8 @@ internal sealed class SurfaceRefreshHost
         // B0 帧阶段账：A–G 各阶段 p50/p95 + 拷贝/分配字节 + 计数器，与 surface.frame.account 同窗口同频。
         // 按窗口取走并清零（windowId 维度），不再共享进程级静态窗口。
         var stage = SurfaceFrameStageAccount.Drain(_windowId);
-        if (stage.ComposeCount > 0 || stage.DeliveredCount > 0 || stage.P50IntervalMs is not null)
+        if (FrameProfileEnabled
+            && (stage.ComposeCount > 0 || stage.DeliveredCount > 0 || stage.P50IntervalMs is not null))
         {
             FrontEndDrivenLog.Log("surface.frame.timing.stage", new
             {

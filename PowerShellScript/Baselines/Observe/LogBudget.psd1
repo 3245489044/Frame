@@ -128,6 +128,11 @@
             'surface-frame-session-open' = @{ Value = 160; Lines = 1; InfoLines = 1; Origin = 'Derived'; DueWhen = '' }
             'surface.backdrop.layer.summary' = @{ Value = 1117; Lines = 5; InfoLines = 5; Origin = 'Derived'; DueWhen = '' }
             'surface.frame.composed' = @{ Value = 1868; Lines = 5; InfoLines = 5; Origin = 'Derived'; DueWhen = '' }
+            # 2026-12-06 前端帧日志降噪：首次登记即设上限，P0 复跑后按实测收紧（只降不升）。
+            'surface.frame.advance.v2' = @{ Value = 9870; Lines = 18; InfoLines = 18; Origin = 'Derived'; DueWhen = 'P0 复跑后按实测收紧' }
+            'surface.frame.account.v2' = @{ Value = 9151; Lines = 8; InfoLines = 7; Origin = 'Derived'; DueWhen = 'P0 复跑后按实测收紧' }
+            'surface.frame.timing.stage' = @{ Value = 4586; Lines = 4; InfoLines = 4; Origin = 'Derived'; DueWhen = 'P0 复跑后按实测收紧' }
+            'surface.frame.screen_eval' = @{ Value = 557; Lines = 2; InfoLines = 2; Origin = 'Derived'; DueWhen = 'P0 复跑后按实测收紧' }
             'surface.frame.degraded' = @{ Value = 369; Lines = 2; InfoLines = 0; Origin = 'Derived'; DueWhen = '' }
             'surface.frame.host_ready' = @{ Value = 173; Lines = 1; InfoLines = 1; Origin = 'Derived'; DueWhen = '' }
             'surface.light.pump_reason' = @{ Value = 133; Lines = 1; InfoLines = 0; Origin = 'Derived'; DueWhen = '' }

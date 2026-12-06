@@ -29,6 +29,9 @@ namespace Common.Diagnostics
         /// 低于该级别的日志默认不打印，仅在排查时显式降级。</summary>
         public string Minimum { get; set; } = "INFO";
 
+        /// <summary>按分类覆盖最小级别（分类名 → 级别）；未命中时回退 <see cref="Minimum"/>。</summary>
+        public Dictionary<string, string> MinimumByCategory { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
         public List<string> AlwaysPrint { get; set; } = new() { "ERROR", "FATAL" };
     }
 
@@ -40,6 +43,7 @@ namespace Common.Diagnostics
         private static HashSet<string>? _disabledCategoryStrings;
         private static HashSet<string>? _alwaysPrintLevels;
         private static string _minimumLevel = "INFO";
+        private static Dictionary<string, string>? _minimumByCategory;
         private static bool _loaded;
         private static string? _configPath;
 
@@ -100,6 +104,15 @@ namespace Common.Diagnostics
                         ? "INFO"
                         : _config.Levels.Minimum.ToUpperInvariant();
 
+                    _minimumByCategory = _config.Levels?.MinimumByCategory
+                        ?.Where(pair => !string.IsNullOrWhiteSpace(pair.Key)
+                                        && !string.IsNullOrWhiteSpace(pair.Value))
+                        .ToDictionary(
+                            pair => pair.Key.Trim(),
+                            pair => pair.Value.Trim().ToUpperInvariant(),
+                            StringComparer.OrdinalIgnoreCase)
+                        ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
                     _loaded = true;
 
                     var disabledCount = _disabledCategoryStrings?.Count ?? 0;
@@ -107,7 +120,8 @@ namespace Common.Diagnostics
                     var alwaysPrintCount = _alwaysPrintLevels?.Count ?? 0;
                     System.Diagnostics.Debug.WriteLine(
                         $"[LogFilterLoader] 加载成功: mode={_config.Mode}, " +
-                        $"minimum={_minimumLevel}, enabled={enabledCount}, disabled={disabledCount}, " +
+                        $"minimum={_minimumLevel}, categoryOverrides={_minimumByCategory?.Count ?? 0}, " +
+                        $"enabled={enabledCount}, disabled={disabledCount}, " +
                         $"alwaysPrint={alwaysPrintCount}, path={jsonFilePath}");
 
                     return true;
@@ -154,14 +168,18 @@ namespace Common.Diagnostics
                 return true;
             }
 
-            // ★ 级别阈值：低于 Minimum 的日志（DEBUG 等）默认不打印，仅在排查时显式降级。
+            var categoryStr = string.IsNullOrEmpty(categoryString) ? "System" : categoryString;
+
+            // ★ 级别阈值：分类覆盖优先；低于阈值的日志（DEBUG 等）默认不打印，仅在排查时显式降级。
             //   先于类别过滤短路，避免对已过滤级别再做类别判断。
-            if (LevelRank(level) < LevelRank(_minimumLevel))
+            var minimum = _minimumByCategory is not null
+                          && _minimumByCategory.TryGetValue(categoryStr, out var categoryMinimum)
+                ? categoryMinimum
+                : _minimumLevel;
+            if (LevelRank(level) < LevelRank(minimum))
             {
                 return false;
             }
-
-            var categoryStr = string.IsNullOrEmpty(categoryString) ? "System" : categoryString;
 
             return _config.Mode?.ToLowerInvariant() switch
             {
@@ -211,6 +229,7 @@ namespace Common.Diagnostics
                 _disabledCategoryStrings = null;
                 _alwaysPrintLevels = null;
                 _minimumLevel = "INFO";
+                _minimumByCategory = null;
             }
         }
     }

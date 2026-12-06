@@ -72,13 +72,27 @@ public static class SurfaceResolver
         string? channel = null,
         IReadOnlyDictionary<string, UiSurfaceDecision>? decisions = null,
         Func<string, UiMaterialChoice?>? materialChooser = null,
-        SurfaceMaterialResolveOptions? options = null)
+        SurfaceMaterialResolveOptions? options = null,
+        IReadOnlyDictionary<string, string>? tokens = null,
+        IReadOnlyDictionary<string, string>? overrides = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(context);
         if (string.IsNullOrWhiteSpace(slot)) return null;
 
         var profileName = string.IsNullOrWhiteSpace(profileId) ? DefaultProfile : profileId!;
+        // 与视图解析使用同一令牌快照：调用方传入 effective tokens + 原始 alpha 覆盖；
+        // 未传时保留旧行为（仅按档读取），避免其他调用点悄悄改变。
+        var values = new Dictionary<string, string>(TokensForProfile(program, profileName), StringComparer.Ordinal);
+        if (tokens is not null)
+        {
+            foreach (var pair in tokens) values[pair.Key] = pair.Value;
+        }
+        if (overrides is not null)
+        {
+            foreach (var pair in overrides) values[pair.Key] = pair.Value;
+            SurfaceTokenAlphaOverrides.Apply(values, overrides);
+        }
         var profile = program.EffectiveProfile(profileName) ?? program.EffectiveProfile(DefaultProfile);
 
         // C3：Card 计划按槽给出「材质 + 兜底」时优先使用；未给（无决策源/档不同名）才读机制层档位映射。
@@ -97,7 +111,7 @@ public static class SurfaceResolver
             materialId!,
             context.Capabilities,
             context.LayerSpecs,
-            TokensForProfile(program, profileName),
+            values,
             string.IsNullOrWhiteSpace(channel) ? CapabilityMatrix.DefaultChannel : channel!,
             context.AssetIssuesByLayer,
             decisions,

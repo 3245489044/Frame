@@ -68,15 +68,23 @@ public static class SurfacePlanBuilder
 
         var views = new Dictionary<string, ResolvedSurface>(StringComparer.Ordinal);
         var issues = new List<SurfaceIssue>();
-        // 决策源只取一次（同一帧同一快照）；按通道取出「槽 → 决策」投影供材质解析使用。
+        // 决策源只取一次（同一帧同一快照）；只有同档 Card 计划才能参与本档解析。
+        // 跨档时同时隔离材质选择和 alpha/出口决策，禁止「深档材质 + 浅档决策」的混合计划。
         var decisionSource = decisions?.Invoke();
-        var drawDecisions = DecisionsFor(decisionSource, channel);
-        var propertyDecisions = DecisionsFor(decisionSource, propertyChannel);
-        // C3：Card 计划与机制层同档时，材质/兜底由 Card 决定；不同档 ⇒ null（保持机制层映射，禁跨档错配）。
-        Func<string, UiMaterialChoice?>? materialChooser = decisionSource is not null
-            && string.Equals(decisionSource.Profile, profile, StringComparison.OrdinalIgnoreCase)
-                ? slot => decisionSource.MaterialFor(slot, "root")
-                : null;
+        var cardProfileMatches = decisionSource is not null
+            && string.Equals(decisionSource.Profile, profile, StringComparison.OrdinalIgnoreCase);
+        if (decisionSource is not null && !cardProfileMatches)
+        {
+            issues.Add(new SurfaceIssue(
+                "card-profile-mismatch",
+                $"card={decisionSource.Profile ?? "<null>"};mechanism={profile};decisions=ignored"));
+        }
+
+        var drawDecisions = cardProfileMatches ? DecisionsFor(decisionSource, channel) : null;
+        var propertyDecisions = cardProfileMatches ? DecisionsFor(decisionSource, propertyChannel) : null;
+        Func<string, UiMaterialChoice?>? materialChooser = cardProfileMatches
+            ? slot => decisionSource!.MaterialFor(slot, "root")
+            : null;
         // 每个载体只建一次能力矩阵/层规格；契约求值与视图解析共用同一上下文（禁止第二套解析）。
         var context = SurfaceResolver.Prepare(program.Declaration);
         foreach (var view in program.Views.Keys)
@@ -130,7 +138,10 @@ public static class SurfacePlanBuilder
         {
             if (SurfaceResolver.ResolveProfileSlot(
                     program.Declaration, context, slotProfile, effectiveCarrier, slot,
-                    materialChooser: materialChooser) is { } material)
+                    decisions: drawDecisions,
+                    materialChooser: materialChooser,
+                    tokens: effective,
+                    overrides: selection.Overrides) is { } material)
             {
                 planMaterials[slot] = material;
             }
@@ -293,6 +304,9 @@ public static class SurfacePlanBuilder
             }
         }
 
+        // 覆盖表同时承载 <token>_alpha 语义；在唯一令牌快照里一次换算完成，
+        // 视图、计划级槽和 CSS 变量都读取同一份最终颜色。
+        SurfaceTokenAlphaOverrides.Apply(tokens, overrides ?? new Dictionary<string, string>());
         sources = map;
         return tokens;
     }

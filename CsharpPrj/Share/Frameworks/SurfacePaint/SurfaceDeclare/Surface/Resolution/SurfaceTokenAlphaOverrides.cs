@@ -3,12 +3,13 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using UiBackend;
 
 namespace Share.Conversation.Rendering.Surface;
 
 /// <summary>
 /// 令牌 alpha 设计值覆盖（**唯一实现**）：把 <c>&lt;token&gt;_alpha=0..255</c> 覆盖项换算成该令牌的
-/// <c>#AARRGGBB</c>（保留声明 RGB；声明缺失/非 hex ⇒ 跳过，不在缺少 RGB 的情况下造色）。
+/// <c>#RRGGBBAA</c>（保留声明 RGB；声明缺失/非 hex ⇒ 跳过，不在缺少 RGB 的情况下造色）。
 /// <para>为什么需要：设计值（透明度）应由 <c>GraphicsSettings.json</c> 声明式可调，而不是在代码里写死；
 /// 声明令牌仍是缺省值，用户态只提供 alpha 分量。</para>
 /// </summary>
@@ -33,18 +34,12 @@ internal static class SurfaceTokenAlphaOverrides
             var token = pair.Key.Substring(0, pair.Key.Length - AlphaSuffix.Length);
             if (token.Length == 0 || !values.TryGetValue(token, out var raw) || string.IsNullOrWhiteSpace(raw)) continue;
 
-            var hex = raw.Trim().TrimStart('#');
-            if (hex.Length is not (6 or 8)) continue;
-            var hexOnly = true;
-            foreach (var c in hex)
-            {
-                if (!Uri.IsHexDigit(c)) { hexOnly = false; break; }
-            }
+            // 唯一颜色协议：字符串为 #RRGGBBAA，GDI ARGB 只存在于 SurfaceColor 解析后的整数中。
+            // 先解析再替换 alpha，禁止手工按 ARGB 拼回字符串（曾导致 RGB 被覆盖、alpha 原样保留）。
+            if (!SurfaceColor.TryParseHex(raw, out var argb)) continue;
 
-            if (!hexOnly) continue;
-
-            var rgb = hex.Length == 8 ? hex.Substring(2) : hex;
-            values[token] = "#" + alpha.ToString("X2", CultureInfo.InvariantCulture) + rgb.ToUpperInvariant();
+            var rgb = argb & 0x00FFFFFF;
+            values[token] = SurfaceColor.ToCssHex(unchecked((int)((uint)rgb | ((uint)alpha << 24))));
         }
     }
 }

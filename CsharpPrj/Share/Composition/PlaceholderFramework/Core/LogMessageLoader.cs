@@ -89,6 +89,21 @@ namespace Common.PlaceholderFramework.Core
         /// <summary>内容变化字段；空 = 比较完整排序载荷。与 FactKeyFields（主体身份）正交，且不得重复主体字段。</summary>
         public IReadOnlyList<string> ChangeFields { get; set; } = Array.Empty<string>();
 
+        /// <summary>
+        /// 形状字段（参与「是否新事实」判定）：非空 ⇒ 本键由 <c>shapeFields + heartbeatMs</c> 判定，
+        /// 发射点不再自带指纹/毫秒。迁移期 <see cref="ChangeFields"/> 是其别名（缺省回落）。
+        /// </summary>
+        public IReadOnlyList<string> ShapeFields { get; set; } = Array.Empty<string>();
+
+        /// <summary>测量值字段：只进正文/artifact，永不参与发射判定（与 shape 互斥）。</summary>
+        public IReadOnlyList<string> SampleFields { get; set; } = Array.Empty<string>();
+
+        /// <summary>形状未变时的兜底心跳（毫秒；0 = 纯「形状变化才发」）。</summary>
+        public int HeartbeatMs { get; set; }
+
+        /// <summary>形状变化时也必须守住的最小间隔（毫秒；0 = 变化即发）。</summary>
+        public int MinIntervalMs { get; set; }
+
         /// <summary>本消息作为摘要时覆盖的明细 msgId（静态门禁用）。</summary>
         public IReadOnlyList<string> SummaryOf { get; set; } = Array.Empty<string>();
 
@@ -280,6 +295,41 @@ namespace Common.PlaceholderFramework.Core
             if (identityInChangeFields is not null)
                 return $"changeFields 不得重复 factKey 主体字段: {identityInChangeFields}";
 
+            var shapeReason = ReadStringArray(msg, "shapeFields", out var shapeFields);
+            if (shapeReason != null) return shapeReason;
+            var sampleReason = ReadStringArray(msg, "sampleFields", out var sampleFields);
+            if (sampleReason != null) return sampleReason;
+
+            if (shapeFields.Count == 0)
+            {
+                // 迁移期：changeFields 是 shapeFields 的别名（缺省回落），旧词表零改动。
+                shapeFields = changeFields;
+            }
+            else if (changeFields.Count > 0 && !shapeFields.SequenceEqual(changeFields, StringComparer.Ordinal))
+            {
+                return "changeFields 与 shapeFields 同时声明时必须全等（迁移别名只允许相等）";
+            }
+
+            var unknownShapeField = shapeFields.FirstOrDefault(field => !availableFields.Contains(field));
+            if (unknownShapeField is not null)
+                return $"shapeFields 含未在模板/carried 声明的字段: {unknownShapeField}";
+            var identityInShapeFields = shapeFields.FirstOrDefault(field => factKey.Contains(field, StringComparer.Ordinal));
+            if (identityInShapeFields is not null)
+                return $"shapeFields 不得重复 factKey 主体字段: {identityInShapeFields}";
+            var unknownSampleField = sampleFields.FirstOrDefault(field => !availableFields.Contains(field));
+            if (unknownSampleField is not null)
+                return $"sampleFields 含未在模板/carried 声明的字段: {unknownSampleField}";
+            var shapeSampleOverlap = shapeFields.FirstOrDefault(field => sampleFields.Contains(field, StringComparer.Ordinal));
+            if (shapeSampleOverlap is not null)
+                return $"shapeFields 与 sampleFields 重叠（同一字段不能既判定又只测量）: {shapeSampleOverlap}";
+
+            var heartbeatReason = ReadNonNegativeInt(msg, "heartbeatMs", out var heartbeatMs);
+            if (heartbeatReason != null) return heartbeatReason;
+            var minIntervalReason = ReadNonNegativeInt(msg, "minIntervalMs", out var minIntervalMs);
+            if (minIntervalReason != null) return minIntervalReason;
+            if (heartbeatMs > 0 && shapeFields.Count == 0)
+                return "heartbeatMs 需要非空 shapeFields（无形状则心跳没有判定主体）";
+
             var summaryReason = ReadStringArray(msg, "summaryOf", out var summaryOf);
             if (summaryReason != null) return summaryReason;
             if (summaryOf.Contains(msgId, StringComparer.Ordinal))
@@ -287,6 +337,8 @@ namespace Common.PlaceholderFramework.Core
 
             var dedupReason = ReadDedup(msg, out var dedup);
             if (dedupReason != null) return dedupReason;
+            if (shapeFields.Count > 0 && dedup is not null)
+                return "shapeFields 与 dedup 同时声明（同一键只允许一个判定体：形状驱动 或 事实去重）";
 
             var aggregateReason = ReadAggregate(msg, out var aggregate);
             if (aggregateReason != null) return aggregateReason;
@@ -325,6 +377,10 @@ namespace Common.PlaceholderFramework.Core
                 OptionalPlaceholders = optional,
                 FactKeyFields = factKey,
                 ChangeFields = changeFields,
+                ShapeFields = shapeFields,
+                SampleFields = sampleFields,
+                HeartbeatMs = heartbeatMs,
+                MinIntervalMs = minIntervalMs,
                 SummaryOf = summaryOf,
                 Dedup = dedup,
                 Aggregate = aggregate,
@@ -657,6 +713,15 @@ namespace Common.PlaceholderFramework.Core
             if (node.ValueKind != JsonValueKind.String) return $"{name} 不是字符串";
             var text = node.GetString();
             return string.IsNullOrWhiteSpace(text) ? null : text;
+        }
+
+        private static string? ReadNonNegativeInt(JsonElement msg, string name, out int value)
+        {
+            value = 0;
+            if (!msg.TryGetProperty(name, out var node) || node.ValueKind == JsonValueKind.Null) return null;
+            if (node.ValueKind != JsonValueKind.Number || !node.TryGetInt32(out value) || value < 0)
+                return $"{name} 必须是非负整数";
+            return null;
         }
 
         private static bool TryReadNonEmptyString(JsonElement msg, string name, out string value)

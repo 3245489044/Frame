@@ -247,7 +247,10 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             // 变化驱动（O4）：**只有声明规则真的读 __changed 才注入**。
             // 过去对每条声明了 levelRules 的消息都注入并推进指纹——规则不读该字段时属白付，
             // 且让「同一事实」的指纹被无关消息推走（分析 R4）。
-            var level = LogLevelPolicy.Resolve(msgDef, WithChanged(msgDef, keyPrefix, msgId, payload.Raw));
+            // 形状驱动判定（单闸）：声明了 shapeFields 的键在这里一次性得到「发不发 / 是否变化 / 被压条数」。
+            // 未声明 ⇒ NotApplicable，仍由 Route 内的 dedup 判定（存量键行为不变）。
+            var decision = LogFactPolicy.Evaluate(msgDef, keyPrefix, msgId, payload.Raw);
+            var level = LogLevelPolicy.Resolve(msgDef, WithChanged(msgDef, payload.Raw, decision));
             if (!IsEmissionAllowed(level, msgDef.Category)) return true;
 
             // 模板是运行期数据、与二进制无 schema 绑定：缺键占位符绝不允许原样落盘（见 LogTemplateBinder），
@@ -274,7 +277,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
             var message = ArtifactAwareCap(msgDef, msgId, binding.Message);
 
-            Route(msgDef, moduleName, keyPrefix, msgId, payload.Raw, level, message);
+            Route(msgDef, moduleName, keyPrefix, msgId, payload.Raw, level, message, decision);
             return true;
         }
 
@@ -288,9 +291,21 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
         /// </summary>
         private static void Route(
             LogMessageDef def, string moduleName, string keyPrefix, string msgId,
-            IReadOnlyDictionary<string, object?>? raw, string level, string message)
+            IReadOnlyDictionary<string, object?>? raw, string level, string message, LogFactPolicy.EmissionDecision decision)
         {
-            if (!LogFactPolicy.ShouldEmit(def, keyPrefix, msgId, raw, out var suppressed)) return;
+            bool emit;
+            long suppressed;
+            if (decision.Applicable)
+            {
+                emit = decision.Emit;
+                suppressed = decision.Suppressed;
+            }
+            else
+            {
+                emit = LogFactPolicy.ShouldEmit(def, keyPrefix, msgId, raw, out suppressed);
+            }
+
+            if (!emit) return;
 
             // 抑制量必须可见（NoSilentOutlet）：窗口限频压下的条数并入本行，不再 `out _` 丢弃（分析 P2）。
             if (suppressed > 0) message += " suppressed=" + suppressed.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -334,7 +349,7 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
 
         /// <summary>按需注入 <c>__changed</c>（未消费 ⇒ 原样返回，零分配、零指纹推进）。</summary>
         private static IReadOnlyDictionary<string, object?>? WithChanged(
-            LogMessageDef def, string keyPrefix, string msgId, IReadOnlyDictionary<string, object?>? raw)
+            LogMessageDef def, IReadOnlyDictionary<string, object?>? raw, LogFactPolicy.EmissionDecision decision)
         {
             if (!NeedsChanged(def)) return raw;
 
@@ -343,7 +358,8 @@ namespace Common.PlaceholderFramework.Integrated.Handlers
             {
                 foreach (var pair in raw) copy[pair.Key] = pair.Value;
             }
-            copy["__changed"] = LogFactPolicy.IsChanged(def, keyPrefix, msgId, raw) ? "true" : "false";
+            // 唯一写者：值来自 LogFactPolicy.Evaluate；未声明 shapeFields 的键按「恒变化」处理。
+            copy["__changed"] = (decision.Applicable ? decision.Changed : true) ? "true" : "false";
             return copy;
         }
 

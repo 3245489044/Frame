@@ -133,7 +133,7 @@ public static class LogEmissionGate
     /// 这类键的变化是测量噪声，不是新结论；被压下的变化仍计入抑制数（<see cref="ConsumeSuppressed"/>）。
     /// </param>
     public static bool ShouldEmitChanged(string key, string? fingerprint, int windowMs, bool force = false, int minIntervalMs = 0)
-        => ShouldEmitChanged(key, fingerprint, windowMs, force, minIntervalMs, out _);
+        => ShouldEmitChanged(key, fingerprint, windowMs, force, minIntervalMs, out _, out _);
 
     /// <summary>
     /// 同 <see cref="ShouldEmitChanged(string,string?,int,bool,int)"/>，放行时取出本键自上次放行后的抑制数。
@@ -141,9 +141,20 @@ public static class LogEmissionGate
     /// </summary>
     public static bool ShouldEmitChanged(
         string key, string? fingerprint, int windowMs, bool force, int minIntervalMs, out long suppressed)
+        => ShouldEmitChanged(key, fingerprint, windowMs, force, minIntervalMs, out suppressed, out _);
+
+    /// <summary>
+    /// 同 <see cref="ShouldEmitChanged(string,string?,int,bool,int)"/>，并给出本次放行是「形状变化」还是「心跳兜底」。
+    /// <para><paramref name="changed"/>=true 仅当放行由新指纹（或 force）触发；心跳放行与抑制均为 false。
+    /// 调用方据此注入 <c>__changed</c>，不再自持第二本指纹账（SingleImplementation）。</para>
+    /// </summary>
+    public static bool ShouldEmitChanged(
+        string key, string? fingerprint, int windowMs, bool force, int minIntervalMs,
+        out long suppressed, out bool changed)
     {
         suppressed = 0;
-        if (string.IsNullOrEmpty(key)) return true;
+        changed = false;
+        if (string.IsNullOrEmpty(key)) { changed = true; return true; }
 
         var now = Environment.TickCount64;
         lock (Gate)
@@ -157,6 +168,7 @@ public static class LogEmissionGate
                 }
 
                 States[key] = new WindowState { WindowStart = now, Emitted = 1, Fingerprint = fingerprint };
+                changed = true;
                 return true;
             }
 
@@ -175,6 +187,7 @@ public static class LogEmissionGate
                 state.WindowStart = now;
                 state.Emitted = 1;
                 suppressed = TakeSuppressed(state);
+                changed = true;
                 return true;
             }
 

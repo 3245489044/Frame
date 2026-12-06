@@ -78,6 +78,9 @@ public static class SurfaceLogEmission
     /// <summary>采集封送等待证据的受控键。</summary>
     public const string CaptureWaitKey = "frame.pipeline.capture.wait";
 
+    /// <summary>帧事实账（ui_frame_facts）的受控键：发射门闩的唯一声明面。</summary>
+    public const string UiFrameFactsKey = "ui_frame_facts";
+
     /// <summary>合成线程归属证据的受控键。</summary>
     public const string ComposeThreadKey = "frame.pipeline.compose.thread";
 
@@ -325,6 +328,8 @@ public static class SurfaceLogEmission
         new ShapeBudget(FaceBelowMinimumKey, DegradationHeartbeatMs, DegradationBurst),
         new ShapeBudget(PropertyFaceKey, DegradationHeartbeatMs, DegradationBurst),
         new ShapeBudget(PropertyStrokeKey, DegradationHeartbeatMs, DegradationBurst),
+        // 帧事实账：空拍/同签名不重复；有实质变更（changed/totalChanged>0）由调用点 force 必发。
+        new ShapeBudget(UiFrameFactsKey, 0),
     };
 
     /// <summary>
@@ -662,7 +667,7 @@ public static class SurfaceLogEmission
     /// <param name="subject">主体（空 ⇒ 全局桶）。</param>
     /// <param name="shape">形状签名（空串是合法形状，不得用 null 表示「未知」）。</param>
     /// <returns>true ⇒ 本条应落盘。</returns>
-    public static bool ShouldEmitOnShape(string messageId, string? subject, string shape)
+    public static bool ShouldEmitOnShape(string messageId, string? subject, string shape, bool force = false)
     {
         var budget = ShapeBudgetOf(messageId);
         var burst = budget.FirstN > 0
@@ -670,7 +675,7 @@ public static class SurfaceLogEmission
                         Key(messageId + ".burst", subject), int.MaxValue, budget.FirstN);
 
         return Common.Diagnostics.LogEmissionGate.ShouldEmitChanged(
-            Key(messageId, subject), shape, budget.HeartbeatMs, burst, budget.MinIntervalMs);
+            Key(messageId, subject), shape, budget.HeartbeatMs, force || burst, budget.MinIntervalMs);
     }
 
     /// <summary>

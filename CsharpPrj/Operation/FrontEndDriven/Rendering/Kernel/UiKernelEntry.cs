@@ -150,7 +150,8 @@ internal static class UiKernelEntry
         if (emptyBeat && !force && string.Equals(signature, _lastFactsSignature, StringComparison.Ordinal))
             return;
 
-        if (!Common.Diagnostics.LogEmissionGate.ShouldEmitChanged("fde:ui_frame_facts|" + scopeKey, signature, 0, force))
+        if (!SurfaceLogEmission.ShouldEmitOnShape(
+                SurfaceLogEmission.UiFrameFactsKey, scopeKey, signature, force))
         {
             _lastFactsSignature = signature;
             return;

@@ -1519,20 +1519,9 @@
       "factKey": [
         "window"
       ],
-      "dedup": {
-        "fields": [
-          "window",
-          "decision",
-          "reason"
-        ],
-        "windowMs": 5000
-      },
-      "changeFields": [
+      "shapeFields": [
         "decision",
         "reason",
-        "beats",
-        "noProgress",
-        "budget",
         "missing",
         "signature",
         "absence",
@@ -1541,16 +1530,47 @@
         "declaresGlass",
         "visibility",
         "backpressure",
-        "haltTransitions",
-        "unresolvedAtHalt",
-        "haltMissingFaces",
-        "haltSignature"
+        "haltTransitions"
       ],
+      "sampleFields": [
+        "beats",
+        "noProgress",
+        "budget",
+        "repeatedHaltDecisions"
+      ],
+      "heartbeatMs": 0,
       "carried": [
         "domain",
         "tickId",
         "visibility",
         "backpressure"
+      ]
+    },
+    "surface.frame.halt": {
+      "template": "[表面] 停帧 — window={window}, event={event}, reason={reason}, missing={missing}, signature={signature}, absence={absence}, unresolved={unresolved}, ageMs={ageMs}, transitions={transitions}",
+      "level": "Info",
+      "category": "FrontEndDriven.Skin",
+      "role": "fact.terminal",
+      "factKey": [
+        "window"
+      ],
+      "dedup": {
+        "fields": [
+          "window",
+          "signature",
+          "event"
+        ],
+        "windowMs": 60000
+      },
+      "levelRules": [
+        {
+          "field": "unresolved",
+          "op": "eq",
+          "values": [
+            "true"
+          ],
+          "level": "Warn"
+        }
       ]
     },
     "surface.frame.account.v2": {
@@ -1561,20 +1581,11 @@
       "factKey": [
         "window"
       ],
-      "changeFields": [
-        "deltaAdvance",
-        "deltaHold",
+      "shapeFields": [
         "haltTransitions",
         "unresolvedAtHalt",
         "haltMissingFaces",
         "haltSignature",
-        "deltaComposeEntries",
-        "deltaComposed",
-        "deltaComposeSkips",
-        "deltaPumpBeats",
-        "deltaPumpCards",
-        "deltaFrameDelivered",
-        "deltaPresentRequests",
         "composeOpen",
         "composeOpenOldest",
         "composeOpenNewest",
@@ -1582,11 +1593,44 @@
         "presentGeneration",
         "composedGenerations",
         "supersededGenerations",
-        "abandonedGenerations",
-        "abandonedCause",
-        "generationIdentityHolds",
+        "glassSlotsChanged"
+      ],
+      "sampleFields": [
+        "elapsedMs",
+        "deltaWindowMs",
+        "advance",
+        "hold",
+        "halt",
+        "deltaAdvance",
+        "deltaHold",
+        "deltaHalt",
+        "repeatedHaltDecisions",
+        "composeEntries",
+        "composed",
+        "composeSkips",
+        "composeAborted",
+        "deltaComposeEntries",
+        "deltaComposed",
+        "deltaComposeSkips",
+        "pumpBeats",
+        "pumpCards",
+        "pumpCacheHits",
+        "pumpBoundaries",
+        "pumpSubmits",
+        "deltaPumpBeats",
+        "deltaPumpCards",
+        "frameDelivered",
+        "freshDelivered",
+        "presentEntries",
+        "paintedBlits",
+        "presentRequests",
+        "deltaFrameDelivered",
+        "deltaPresentRequests",
+        "fingerprintSame",
+        "deliverySuperseded",
         "glassSlots"
       ],
+      "heartbeatMs": 60000,
       "carried": [
         "counterScopes",
         "abandonedGenerations",
@@ -1595,14 +1639,6 @@
         "generationIdentityHolds"
       ],
       "levelRules": [
-        {
-          "field": "unresolvedAtHalt",
-          "op": "eq",
-          "values": [
-            "true"
-          ],
-          "level": "Warn"
-        },
         {
           "field": "__changed",
           "op": "eq",

@@ -139,65 +139,70 @@ public static class LogFactPolicy
         return LogFactKey.Of(keyPrefix, msgId, LogValueText.SubjectOf(def.FactKeyFields, raw));
     }
 
-    private static readonly object ChangedGate = new();
-    private static readonly Dictionary<string, string> ChangedFingerprints = new(StringComparer.Ordinal);
-
     /// <summary>
-    /// 变化驱动（O4）：<c>factKey</c> 只决定指纹格的主体，<c>changeFields</c> 或完整排序载荷决定内容。
-    /// 未声明 <c>factKey</c> ⇒ 恒 true（无可判身份，不伪造“未变化”）；首次见到某身份 ⇒ true。
+    /// 一次发射判定的完整结果（单闸单账）：<see cref="Applicable"/>=false ⇒ 未声明 <c>shapeFields</c>，
+    /// 判定仍由 <see cref="ShouldEmit"/>（dedup）在 Route 内完成，存量键行为不变。
     /// </summary>
-    public static bool IsChanged(
-        LogMessageDef def, string keyPrefix, string msgId, IReadOnlyDictionary<string, object?>? raw)
+    public readonly record struct EmissionDecision(
+        bool Applicable, bool Emit, bool Changed, long Suppressed)
     {
-        if (def.FactKeyFields.Count == 0) return true;
-
-        var subject = LogValueText.SubjectOf(def.FactKeyFields, raw);
-        var fingerprint = ContentFingerprint(def, raw);
-        var key = LogFactKey.Of(keyPrefix, msgId, subject);
-
-        lock (ChangedGate)
-        {
-            if (ChangedFingerprints.TryGetValue(key, out var previous)
-                && string.Equals(previous, fingerprint, StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            if (ChangedFingerprints.Count >= Capacity) ChangedFingerprints.Clear();
-            ChangedFingerprints[key] = fingerprint;
-            return true;
-        }
+        /// <summary>未声明 shapeFields：本键不进入形状判定。</summary>
+        public static EmissionDecision NotApplicable => default;
     }
 
-    private static string ContentFingerprint(LogMessageDef def, IReadOnlyDictionary<string, object?>? raw)
+    /// <summary>
+    /// 形状驱动判定的**唯一入口**：断言了 <c>shapeFields</c> 的键在这里一次性得到
+    /// 「发不发 + 是否形状变化 + 被压条数」，执行体仍是 <see cref="LogEmissionGate.ShouldEmitChanged"/>。
+    /// <para>发射点只交载荷、不拼指纹、不调闸；<c>__changed</c> 复用本次 Changed，不再存在第二本变化账。</para>
+    /// </summary>
+    public static EmissionDecision Evaluate(
+        LogMessageDef def, string keyPrefix, string msgId, IReadOnlyDictionary<string, object?>? raw)
     {
-        if (def.ChangeFields.Count > 0)
-            return LogValueText.SubjectOf(def.ChangeFields, raw);
-        if (raw is null || raw.Count == 0) return string.Empty;
+        if (def.ShapeFields.Count == 0) return EmissionDecision.NotApplicable;
 
-        // 字典可能来自匿名对象或大小写不敏感副本；排序后再投影，避免参数声明顺序制造伪变化。
-        // 时间与调用上下文不是“事实内容”，否则 elapsedMs/tickId 会让完整载荷指纹每次都不同。
-        var pairs = new List<KeyValuePair<string, object?>>(raw);
-        pairs.RemoveAll(static pair => IsTimingOrContextField(pair.Key));
-        pairs.Sort(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
-        var builder = new System.Text.StringBuilder();
-        foreach (var pair in pairs)
+        var subject = LogValueText.SubjectOf(def.FactKeyFields, raw);
+        var key = LogFactKey.Of(keyPrefix, msgId, subject);
+        var fingerprint = ShapeFingerprintOf(def.ShapeFields, raw);
+
+        var emit = LogEmissionGate.ShouldEmitChanged(
+            key,
+            fingerprint,
+            def.HeartbeatMs,
+            force: false,
+            minIntervalMs: def.MinIntervalMs,
+            out var suppressed,
+            out var changed);
+
+        // 台账口径与 ShouldEmit 一致：每次未放行记 1 条；放行不二次累加已记数。
+        Record(msgId, subject, emit, emit ? 0 : 1);
+        if (!emit)
         {
-            if (builder.Length > 0) builder.Append('\u001e');
-            builder.Append(pair.Key).Append('\u001f').Append(LogValueText.Of(pair.Value));
+            Interlocked.Increment(ref _factSuppressed);
+            // shadow = 只记账不抑制：照常发射，并保持 Info（不把 __changed 伪造成 false）。
+            return IsShadow
+                ? new EmissionDecision(true, true, true, 0)
+                : new EmissionDecision(true, false, false, 0);
+        }
+
+        Interlocked.Increment(ref _emittedTotal);
+        return new EmissionDecision(true, true, changed, suppressed);
+    }
+
+    /// <summary>
+    /// 形状指纹：只读声明字段，按声明顺序拼接（字段名 + 0x1f + 值，0x1e 分隔），
+    /// 避免值内含分隔符时跨字段碰撞；缺值走 <see cref="LogAbsent.Token"/>（不静默成空串）。
+    /// </summary>
+    private static string ShapeFingerprintOf(
+        IReadOnlyList<string> fields, IReadOnlyDictionary<string, object?>? raw)
+    {
+        var builder = new System.Text.StringBuilder();
+        for (var i = 0; i < fields.Count; i++)
+        {
+            if (i > 0) builder.Append((char)0x1e);
+            builder.Append(fields[i]).Append((char)0x1f).Append(LogValueText.FieldOf(raw, fields[i]));
         }
         return builder.ToString();
     }
-
-    private static bool IsTimingOrContextField(string name)
-        => name.Equals("elapsedMs", StringComparison.OrdinalIgnoreCase)
-           || name.Equals("durationMs", StringComparison.OrdinalIgnoreCase)
-           || name.Equals("timestamp", StringComparison.OrdinalIgnoreCase)
-           || name.Equals("ts", StringComparison.OrdinalIgnoreCase)
-           || name.Equals("tickId", StringComparison.OrdinalIgnoreCase)
-           || name.Equals("trace", StringComparison.OrdinalIgnoreCase)
-           || name.Equals("spanId", StringComparison.OrdinalIgnoreCase)
-           || name.Equals("opId", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>台账快照（按 MsgId + Subject 排序；供汇总行 / 健康快照读取）。</summary>
     public static IReadOnlyCollection<LogFactLedgerEntry> Snapshot()
@@ -228,7 +233,6 @@ public static class LogFactPolicy
     public static void Reset()
     {
         lock (LedgerGate) Ledger.Clear();
-        lock (ChangedGate) ChangedFingerprints.Clear();
         Interlocked.Exchange(ref _emittedTotal, 0);
         Interlocked.Exchange(ref _factSuppressed, 0);
     }

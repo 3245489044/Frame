@@ -3094,6 +3094,32 @@
       ],
       "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
       "note": "F1-3：既有 surface.refresh.failed 模板已发布（禁改占位符），故失败归因字段另开新 msgId。stack 为多行产物，按 artifactPolicy 外置；本键只承载单卡档，不含中止档（中止原因走 SurfaceFrameAbortCause 受控码）。"
+    },
+    {
+      "domain": "表面帧停帧事件段（进入/持续/恢复）",
+      "batch": "2026-12-06 表面帧周期-判据双真源",
+      "channel": "msgId",
+      "msgId": "surface.frame.halt",
+      "owner": "Operation/FrontEndDriven",
+      "status": "registered",
+      "level": "Info",
+      "template": "[表面] 停帧 — window={window}, event={event}, reason={reason}, missing={missing}, signature={signature}, absence={absence}, unresolved={unresolved}, ageMs={ageMs}, transitions={transitions}",
+      "placeholders": [
+        "absence",
+        "ageMs",
+        "event",
+        "missing",
+        "reason",
+        "signature",
+        "transitions",
+        "unresolved",
+        "window"
+      ],
+      "triggers": [
+        "SurfaceRefreshHost.EmitHaltEpisode（协议 IsHalted/HaltTransitions 派生 entered | persisted | recovered；persisted 由 dedup 60s 窗口持有节奏）"
+      ],
+      "file": "Frame/CsharpPrj/Operation/FrontEndDriven/fde_log_messages.json",
+      "note": "停帧严重度绑定事件段（D4/E3）：Warn 只在 unresolved=true 的事件段成立；周期样本 surface.frame.account.v2 不再承载 unresolvedAtHalt 规则。event 取值域 entered | persisted | recovered，recovered 必发（同签名下为新主体）。"
     }
   ]
 }

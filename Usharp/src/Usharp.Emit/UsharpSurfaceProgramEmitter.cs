@@ -633,7 +633,8 @@ public static class UsharpSurfaceProgramEmitter
         IReadOnlyDictionary<string, (string File, int Line)> sources,
         List<UsharpDiagnostic> diagnostics)
     {
-        var at = sources.TryGetValue(profile, out var source)
+        // 显式目标类型：条件表达式两个分支若元素名不一致，var 会推断为 (string, int) 而丢掉 File/Line。
+        (string File, int Line) at = sources.TryGetValue(profile, out var source)
             ? source
             : ("(memory)", 1);
         diagnostics.Add(UsharpDiagnosticFactory.Create(

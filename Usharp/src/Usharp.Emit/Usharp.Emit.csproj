@@ -21,9 +21,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Usharp.Semantics\Usharp.Semantics.csproj" />
-    <!-- 通用 JSON 集合构造 + 诊断结果基座（Share 单源；显式直引，不依赖传递可见性）。 -->
+    <!-- 通用 JSON 集合构造 + 诊断结果基座（Share 单源）：经 CsharpBakeRefs 全闭包二进制引用提供，
+         本子树按约定禁止 ProjectReference CsharpPrj 源码（见 Directory.Build.props:5-8）。 -->
     <!-- 处理计划载体（HierarchyProcessPlan / ProcessBudget）：本层只装配计划数据，遍历/护栏/聚合语义仍归内核。 -->
-    <!-- 连接载体（Chain&lt;string,NodeConfig&gt; / RoundSpecChainMapper 的建链入口）：显式直引，不依赖传递可见性（设计方案 R8）。 -->
+    <!-- 连接载体（Chain&lt;string,NodeConfig&gt; / RoundSpecChainMapper 的建链入口）：来源同上（烘焙二进制引用）。 -->
   </ItemGroup>
 
 </Project>

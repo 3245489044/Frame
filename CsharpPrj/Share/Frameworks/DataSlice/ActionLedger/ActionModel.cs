@@ -35,13 +35,14 @@ public sealed record ActionRecord
 {
     public required string ActionId { get; init; }
 
-    /// <summary>因果父（step → round → run）。</summary>
+    /// <summary>因果父（子步 → 轮次 → 运行）。</summary>
     public string? ParentActionId { get; init; }
 
     /// <summary>动作词（开放键；业务词由 L3 声明面给出）。</summary>
     public required string Kind { get; init; }
 
-    public string ActorKind { get; init; } = "agent";
+    /// <summary>执行体类别（开放词，由消费方按其词表给出；空 = 未指定）。</summary>
+    public string ActorKind { get; init; } = string.Empty;
 
     public string? ActorId { get; init; }
 

@@ -48,6 +48,28 @@
         Layer    = 'runtime'
     }
 
+    # 2026-12-06 构建链路索引化：F1 通用内核验收（K1–K6；消费方零改动）
+    BuildFactKernel = @{
+        Declared = ''
+        Carrier  = 'build-fact-v1 schema + 五接口 + 合成契约 + 授权重建审计 + 消费方内容哈希零 diff + 三类负对照'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-BuildFactKernel.ps1'
+        Layer    = 'gate'
+    }
+
+    NoFullRepoScan = @{
+        Declared = ''
+        Carrier  = '构建热路径递归扫描文本命中 ≤ FullScanBaseline；新增命中文件/计数上涨即红；-Final 要求 0'
+        Impl     = 'Frame/PowerShellScript/Operation/DSL/Process/Check-NoFullRepoScan.ps1'
+        Layer    = 'gate'
+    }
+
+    BuildFactSingle = @{
+        Declared = ''
+        Carrier  = '旧哈希定义/Get-FileHash/git 元数据/旧闭包/NoCache 五项 ≤ 基线；-Final 校验唯一规范定义点'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Build/Check-BuildFactSingle.ps1'
+        Layer    = 'gate'
+    }
+
     # 构建判定收敛门（判据面 = 结构事实：符号定义点/传参点/账本 JSON）
     BuildImpactSingle = @{
         Declared = ''
@@ -292,6 +314,42 @@
         Declared = 'SliceIntegrity'
         Carrier  = 'slice_* 表结构事实（seq 连续/链连续/gap 覆盖/blob 齐备/提交区间/锚点摘要/源覆盖/引用终裁齐全）'
         Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-SliceIntegrity.ps1'
+        Layer    = 'gate'
+    }
+
+    # ── 存储面重构（2026-12-07 B0；声明面暂不入 formula.md，Declared 空 = 契约落地）──
+    DataEffectSurface = @{
+        Declared = ''
+        Carrier  = '源码结构计数（KeyEffect 定义=1 · CommitReceipt.Effects=1 · 消费文件≥基线 · bool 型删除实现≤基线）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-DataEffectSurface.ps1'
+        Layer    = 'gate'
+    }
+
+    SliceBusinessDrift = @{
+        Declared = ''
+        Carrier  = 'slice_head 存在性 vs 业务行存在（slice_rowkey 定位）· 判据单源=Share.DataSlice.SliceReconcile'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-SliceBusinessDrift.ps1'
+        Layer    = 'gate'
+    }
+
+    SliceActionEvidence = @{
+        Declared = ''
+        Carrier  = 'slice_change 删除行的 cause/effect/completion 可复算（判据单源=Share.DataSlice.SliceEffectQuery）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-SliceActionEvidence.ps1'
+        Layer    = 'gate'
+    }
+
+    ContainerScopeRead = @{
+        Declared = ''
+        Carrier  = '清理/删除模块源码计数（清理入口≥1 · 无 AllRounds 的 placement 读≤基线）'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-ContainerScopeRead.ps1'
+        Layer    = 'gate'
+    }
+
+    DeclarationRegistrationParity = @{
+        Declared = ''
+        Carrier  = 'round.ushar 位置 id ↔ RoundDomainKeys PlacementId 常量双向差集'
+        Impl     = 'Environment/CentralTest/Tools/Gate/Data/Check-DeclarationRegistrationParity.ps1'
         Layer    = 'gate'
     }
 

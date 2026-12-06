@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Card.Contract.Plan;
+using Modules.Frameworks.SurfaceEffectivePlan;
 using Share.Conversation.Rendering.Surface.Contract;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint;
@@ -50,7 +51,8 @@ public static class SurfacePlanBuilder
         string? profileOverride = null,
         string channel = "draw",
         SurfaceHostFactsSnapshot? facts = null,
-        Func<IUiSurfaceDecisionSource?>? decisions = null)
+        Func<IUiSurfaceDecisionSource?>? decisions = null,
+        SurfacePlanInputFacts? inputFacts = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(selection);
@@ -189,8 +191,44 @@ public static class SurfacePlanBuilder
         // 装配期 fail-fast：页底不变式在此自校验（唯一调用点；违例立即抛，禁运行期静默压成黑底）。
         AssertPageDecisions(windowPage, pageDecisions);
 
+        var requestFacts = inputFacts ?? SurfacePlanInputFacts.FromHostFacts(
+            resolvedFacts,
+            declarationFingerprint: program.Fingerprint);
+        if (decisionSource is not null && string.IsNullOrEmpty(requestFacts.DecisionsFingerprint))
+        {
+            // 决策字典可能随 Card 计划重生成而内容变化；不能只用 profile 名代表整份决策。
+            var decisionFields = new List<KeyValuePair<string, string?>>();
+            foreach (var pair in decisionSource.Decisions)
+            {
+                var decision = pair.Value;
+                decisionFields.Add(new("slot." + pair.Key, decision?.ToString()));
+            }
+
+            decisionFields.Add(new("pageColor", decisionSource.PageColorArgb?.ToString("X8")));
+            requestFacts = requestFacts with
+            {
+                DecisionsFingerprint = SurfacePlanFingerprint.Compute(decisionFields),
+            };
+        }
+
+        var fingerprintFields = new List<KeyValuePair<string, string?>>
+        {
+            new("selection", selection.Fingerprint),
+            new("selection.density", selection.DensityId),
+            new("profile.requested", selection.ProfileId),
+            new("profile.effective", profile),
+            new("channel.draw", channel),
+            new("channel.property", propertyChannel ?? string.Empty),
+            new("view.requested", selection.ViewKey),
+        };
+        fingerprintFields.AddRange(requestFacts.ToFields());
+        var effectiveFingerprint = SurfacePlanFingerprint.Compute(fingerprintFields);
+
         return new SurfacePlanBundle(effectiveCarrier, profile, views, Distinguish(issues))
         {
+            EffectiveInputFingerprint = effectiveFingerprint,
+            RequestedProfileId = selection.ProfileId,
+            InputRevision = requestFacts.CatalogRevision,
             Tokens = effective,
             DeclaredTokens = declared,
             TokenSources = sources,

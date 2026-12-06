@@ -16,6 +16,7 @@ using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint.Appearance;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.FramePlan;
+using Share.SurfacePaint.Materials;
 using SurfaceMaterial.Framework;
 using SurfacePaint.Contracts;
 using UiBackend;
@@ -74,6 +75,9 @@ public static partial class SurfaceThemeRuntime
 
     /// <summary>材质引用集合键（P2 结构换档判据）。</summary>
     private static volatile string _lastMaterialKey = string.Empty;
+
+    /// <summary>上次完整重投影时的计划输入指纹；P1 不得越过任何帧参数变化。</summary>
+    private static volatile string _lastPlanFingerprint = string.Empty;
 
     /// <summary>当前生效皮肤（CSS 令牌与 DOM 主题共用的唯一取值；空 ⇒ 未绑定）。</summary>
     private static string? _currentSkin;
@@ -249,8 +253,18 @@ public static partial class SurfaceThemeRuntime
     /// 同一次装配被拆成多次完整重建。光/指针的变化由 <see cref="LightBindKey"/> 单独判定。</para>
     /// </summary>
     private static string StructuralBindKey(UiDeclaration ui, SurfaceProgramDeclaration surface)
-        => "surface-theme:" + DeclarationKey(ui, surface) + ":"
-           + SurfaceSelectionProvider.Current.ProfileId + ":" + Host.CarrierId;
+    {
+        // 门闩在 ResolvePlan 之前执行，因此这里必须使用与计划构造一致的完整选择指纹；
+        // 不能只看 profile，否则 alpha/density 变化会被“结构未变”早退吞掉。
+        var selection = SurfaceSelectionProvider.Current.Select(ViewKey(), Host.CarrierId);
+        return LogicalKey.Of(
+            "surface-theme-v2",
+            DeclarationKey(ui, surface),
+            Host.CarrierId,
+            selection.Fingerprint,
+            SurfaceMaterialCatalog.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            PageColorSource.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
 
     /// <summary>
     /// 声明指纹**单源**（ui + surface）：结构键、部件类规则键、令牌键共用同一取值，
@@ -386,6 +400,13 @@ public static partial class SurfaceThemeRuntime
         if (ui is null || surface is null || !ui.IsDeclared) return false;
 
         if (!string.Equals(MaterialKey(surface, profile), _lastMaterialKey, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // 先解析同一份当前计划：alpha/density/宿主事实可能改变帧步骤，即使材质引用名没变。
+        var plan = Host.ResolvePlan(Host.CarrierId, surface);
+        if (!string.Equals(plan.EffectiveInputFingerprint, _lastPlanFingerprint, StringComparison.Ordinal))
         {
             return false;
         }
@@ -733,6 +754,7 @@ public static partial class SurfaceThemeRuntime
 
             _lastSurfaceCss = surfaceCss.ToString();
             _lastMaterialKey = MaterialKey(surface, plan.ProfileId);
+            _lastPlanFingerprint = plan.EffectiveInputFingerprint;
             _currentThemeFrame = surfaceSheet is null ? null : new SurfaceFrameEnvelope(
                 0, surfaceSheet.Revision, surfaceSheet.FrameFingerprint, surfaceSheet.Documents);
             liveCss.Append(_lastSurfaceCss);

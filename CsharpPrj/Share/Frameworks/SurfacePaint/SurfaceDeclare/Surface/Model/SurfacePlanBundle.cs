@@ -179,6 +179,15 @@ public sealed record SurfacePlanBundle(
     /// </summary>
     public UiTransparencyTable Transparency { get; init; } = UiTransparencyTable.Empty;
 
+    /// <summary>本次构建的完整输入指纹（声明 + 选择 + 作用域 + 宿主结构事实）。</summary>
+    public string EffectiveInputFingerprint { get; init; } = string.Empty;
+
+    /// <summary>请求档（装配覆盖前的选择档；用于诊断请求/生效差异）。</summary>
+    public string RequestedProfileId { get; init; } = string.Empty;
+
+    /// <summary>计划输入代次；0 表示旧调用未提供，不冒充原子发布 revision。</summary>
+    public long InputRevision { get; init; }
+
     /// <summary>按槽取透明性行（未建表/未登记 ⇒ null，调用方显式降级）。</summary>
     /// <param name="slot">材质槽。</param>
     public UiTransparencyRow? TransparencyRowFor(string slot) => Transparency.RowFor(slot);

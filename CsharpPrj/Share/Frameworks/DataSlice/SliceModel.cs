@@ -127,8 +127,16 @@ public sealed record AnchorRecord(long Seq, string Table, int KeyCount, ContentI
 /// <summary>每键最新哈希（等价索引）。<see cref="Hash"/> 为空 = 该键当前不存在（删除后）。</summary>
 public sealed record SliceHeadRecord(long Seq, ContentId? Hash);
 
-/// <summary>待追加的变更草稿（内容为原文，哈希与 blob 由追加器统一处理）。</summary>
-public sealed record ChangeDraft(string Table, string Key, ChangeOp Op, string? Content, long Bytes, DateTimeOffset At);
+/// <summary>
+/// 待追加的变更草稿（内容为原文，哈希与 blob 由追加器统一处理）。
+/// <para><see cref="CauseJson"/> 为空 ⇒ 回退提交级 cause（零回归）；非空 ⇒ 该键专属原因（效果/完成证据按键落账）。</para>
+/// <para>位置参数保持不变（二进制兼容：既有适配层按 6 参构造）；新字段以 init 属性追加。</para>
+/// </summary>
+public sealed record ChangeDraft(string Table, string Key, ChangeOp Op, string? Content, long Bytes, DateTimeOffset At)
+{
+    /// <summary>该键专属原因载荷（null ⇒ 回退提交级 cause）。</summary>
+    public string? CauseJson { get; init; }
+}
 
 /// <summary>待追加的提交草稿。<see cref="DeferCommit"/> = 只记区间、不写提交行（事务内分语句落账时使用）。</summary>
 public sealed record CommitDraft(

@@ -1,0 +1,192 @@
+{
+  "schema": "build-fact-consumer-baseline-v1",
+  "note": "F1 start content hashes; any mismatch fails K5. F3 migration must explicitly replace this baseline at the phase gate.",
+  "createdAt": "2026-12-06T23:05:33.7849444Z",
+  "sourceCommits": {
+    "main": "b07397b8b0e58595581faebe33dd699937cba009",
+    "projects": "bf06d00950d9ab5a007fc0b71ad2337dbd1505a9",
+    "frame": "825a2a9ca396d51c980e6d673b3391c1532cc577"
+  },
+  "files": [
+    {
+      "path": "Frame/PowerShellScript/Operation/DSL/Meta/Check-GenerationFace.ps1",
+      "sha256": "66ddb43cc30a707e23f1b68ce00326460d8288cba7647a74e5deee683e97b838"
+    },
+    {
+      "path": "Frame/PowerShellScript/Share/AssemblyClosure/AssemblyClosure.psm1",
+      "sha256": "a0fc5b8a0d2ef4bddaa3db7d1a7587cd234ec3e0b1c22b1359c16798fd81ca55"
+    },
+    {
+      "path": "Frame/PowerShellScript/Share/BuildGeneration/Generation/Fingerprint.psm1",
+      "sha256": "4b3956e9c867600c5d74bfc19ec40ff2a2c514e8634ba02048ef2ce47c4e8ace"
+    },
+    {
+      "path": "Frame/PowerShellScript/Share/BuildGeneration/Generation/Identity.psm1",
+      "sha256": "db64829f8e057d97879cc47ac087407bdf7340d95115cf267936119d3484fed6"
+    },
+    {
+      "path": "Frame/PowerShellScript/Share/BuildGeneration/Generation/Judge.psm1",
+      "sha256": "348113c0ce2eac19874dda3f41d9a113daeffda8758ab15f3c87d1c04a9b97ba"
+    },
+    {
+      "path": "Frame/PowerShellScript/Share/BuildGeneration/Generation/Records.psm1",
+      "sha256": "6e6b6ba70d2335e619ce6b5819c9ade63f44a2907978733d3b9c8c6cfae036ae"
+    },
+    {
+      "path": "Frame/PowerShellScript/Share/BuildGeneration/Graph/GraphModel.psm1",
+      "sha256": "7e527c79befb59dca7500a5b90adf72eeb05450a4e0cbb41e0ac301bb4e2a129"
+    },
+    {
+      "path": "Frame/PowerShellScript/Share/BuildGeneration/Graph/ProvenanceScopes.psm1",
+      "sha256": "525db276f52fa6371887ed1e101dfe62e09490e513ab9b1ef83cc924b0066240"
+    },
+    {
+      "path": "Frame/PowerShellScript/Share/BuildGeneration/Graph/ScopeAlgebra.psm1",
+      "sha256": "ea0587a92ec3b4d4d777e2bcacf7ff6217ce77b29865f8d4869e04d5cbcefc08"
+    },
+    {
+      "path": "Projects/BuildFramework/Bake/Build-AgentGeneration.ps1",
+      "sha256": "e4c54e6103ad87b954ba34c843e860061690850b23eec0d991ed2909ed3b02fb"
+    },
+    {
+      "path": "Projects/BuildFramework/Bake/Check-BakeFramework.ps1",
+      "sha256": "093764eaa8037da0a1a6dcc8aea684c286f6fb97b44ae2bde81c8d7ad476ef70"
+    },
+    {
+      "path": "Projects/BuildFramework/Bake/Migrate-ConsumedProvenance.ps1",
+      "sha256": "cd984035f5b20e3e13975a06306d58396ddfe8877f00d99e5b4f273d6ce6b56f"
+    },
+    {
+      "path": "Projects/BuildFramework/Bake/Sync-ConsumedProvenance.ps1",
+      "sha256": "5eb35428610932a92a3aea06076e231b038038111e207feccbb348860b511b8b"
+    },
+    {
+      "path": "Projects/BuildFramework/Entry/Build-Product.ps1",
+      "sha256": "e968677ac85e557f05d5b7552b36b8621f0ec4929f12fcf9213ab4605df68f40"
+    },
+    {
+      "path": "Projects/BuildFramework/Foundation/BuildIdentity.psm1",
+      "sha256": "68427287074a278852e88500aedeb7d7109e230f8a89f65fb06e6b8a03032ac9"
+    },
+    {
+      "path": "Projects/BuildFramework/Gates/Check-BuildLedgerIncremental.ps1",
+      "sha256": "f7f46261a3ca1aa90b2710962d1a86961aec60c05ecd989e42c6136fc948f839"
+    },
+    {
+      "path": "Projects/BuildFramework/Gates/Check-BuildPlanSingleActive.ps1",
+      "sha256": "18e8cb2af299eacb79e863b90d34e0cc478ea0ad843f41626f0e6e4cc121623b"
+    },
+    {
+      "path": "Projects/BuildFramework/Gates/Check-BuildReceiptSchema.ps1",
+      "sha256": "10ffe39b106b2740772d9e192109b42273f92b91353edeecb34a05ea78975391"
+    },
+    {
+      "path": "Projects/BuildFramework/Gates/Check-ConsumedClosure.ps1",
+      "sha256": "94e43270206f3638325b45b0266f3939274509499f8b8afe3185097cba628a1b"
+    },
+    {
+      "path": "Projects/BuildFramework/Mapping/BuildScope.psm1",
+      "sha256": "0fe5970d88a23d6d61165ec9a48c3abe53826837ec7f3fd612376c415da16086"
+    },
+    {
+      "path": "Projects/BuildFramework/Mapping/BuildTargetMap.psm1",
+      "sha256": "e07f38fd7f2946b973acf73002a03bbf4378b27b1417b1b080d7d4de1accb0b5"
+    },
+    {
+      "path": "Projects/BuildFramework/Mapping/DistributionPlan.psm1",
+      "sha256": "89371e305769d40b41e63b12651bb553229273bf4d600193e0bd40a315a76625"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/BuildPlanCompiler.psm1",
+      "sha256": "f9ef8e4c81b373a137788b6d2129b908c2aabbffceaad84d93cbe91c4358b6d4"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/Invoke-BuildPlan.ps1",
+      "sha256": "590cdb6c130c29a3c354f6501bd267d4a53850785b06f25dc37c25622bf7675b"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/JudgeReason.psd1",
+      "sha256": "e1f47ee211786a5ee5e0aef4d79a694884f047045ed49b8b9752e04a0c733c33"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/JudgeReason.psm1",
+      "sha256": "67282d450da1d394f2f9727f05e6166d736efd9f8bd5bdd5c70c4311f0aa3c9d"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/New-ChangeBuildPlan.ps1",
+      "sha256": "3abc437153ce6034e3f6ec11300cb55d0cf1e3c6aced297a676c79b801145e90"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/New-LaunchBuildPlan.ps1",
+      "sha256": "8794de0afa4e82befc6a54e8432c3fdbbff799c4acd8eaf30d2e2b732b47d97f"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanBaseline.psm1",
+      "sha256": "9df512ed37977cffc39b68bc525fd7bb77d292e73fe16c83efe84e29b83f7b3e"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanBuildShape.psm1",
+      "sha256": "c51f3878dd45b5e5d28a0473c91eae37b213840e290235a24e85377d2a78bb54"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanContext.psm1",
+      "sha256": "f13fb64ca867b7268a65fc648de5ccf879c4509f4797eef6f26b50de804667ad"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanContracts.psd1",
+      "sha256": "e47f1f81a8e3e76152ab92156a8c1e01dd73f4945478c0702e9a876a5f3220f1"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanConvergence.psm1",
+      "sha256": "072ea9c87d7c780e38e2132eaca2aaf98a86c68f3e41ab825f07e54f1791cdd5"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanDecide.psm1",
+      "sha256": "fdbb7137de980f1c618b0d1e95e14050cd876f4b036c82c95e344410abdd662c"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanFacts.psm1",
+      "sha256": "4df2bc0217d44c4cbc629f834d0aee6c294c7a4f8d7b3dc9f2749b7d6d52c913"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanImpact.psm1",
+      "sha256": "38027a64c7b8a5b228d11f82d74a78f7d2436088ad85347abc1cf4909488ea10"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanInputLedger.psm1",
+      "sha256": "a045a35a19cc8d901adc66878c5920d67cde87c45c29b5d4240d0b82bf24565d"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanObservation.psm1",
+      "sha256": "4effdc09a5aa60fd400fd03d995f911a04516b7d51f50b6645953a02df20733d"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanProvenance.psm1",
+      "sha256": "b02c87d94df207c0276403ec0534fe541343d0dd51e59737bc69e3d4838a8f48"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanRefIndex.psm1",
+      "sha256": "a3bd6be4396229fa290993cb7807f5bbaea2201272b07d1ea79ec51e7513a716"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanReport.psm1",
+      "sha256": "8e4d856f1abcfcde6cb6580a4888f82192a52fe223b099f0e694cb7b662c12cb"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanRun.psm1",
+      "sha256": "eee27f8acd87c97dcfd8989f968aa8eeceac998dd796ae5159fa9c65541fbac0"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/PlanSnapshotMeter.psm1",
+      "sha256": "dd2c9e9dbf4996cf52f9aa53c0b9a0edff2ed25f7a5c9f984b79ab5bd60e0644"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/Resolve-ProjectClosure.ps1",
+      "sha256": "a6fd4e02139ca4676653aea05fb432d5d08b8ab16ae0a3d937631adf8c9f4081"
+    },
+    {
+      "path": "Projects/BuildFramework/Plan/ScheduleWaves.psm1",
+      "sha256": "e1d1b9e6b1133754223c3367d601cccb16dde7c9fcc121bd99b4cdbfe5fde476"
+    }
+  ]
+}

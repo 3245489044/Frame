@@ -71,7 +71,7 @@ public sealed class SliceAppender : ISliceAppender
                 next,
                 draft.Bytes,
                 draft.At,
-                commit.CauseJson,
+                draft.CauseJson ?? commit.CauseJson,
                 commit.Coordinates);
 
             WriteMeter.CountSlice(1, draft.Bytes);

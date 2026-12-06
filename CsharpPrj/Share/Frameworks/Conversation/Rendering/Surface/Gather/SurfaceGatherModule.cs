@@ -9,6 +9,8 @@ using Modules.CapabilityResolution;
 using Modules.Gather;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Selection;
+using Share.SurfacePaint;
+using Share.SurfacePaint.Materials;
 
 namespace Share.Conversation.Rendering.Surface.Gather;
 
@@ -111,7 +113,16 @@ public sealed class SurfaceGatherModule : IGatherModule, IGatherRoundAware
         }
 
         var selection = _selection.Select(_view.View, effectiveCarrier);
-        return SurfacePlanBuilder.Build(program, effectiveCarrier, selection, decisions: _decisions);
+        return SurfacePlanBuilder.Build(
+            program,
+            effectiveCarrier,
+            selection,
+            decisions: _decisions,
+            inputFacts: SurfacePlanInputFacts.FromHostFacts(
+                null,
+                declarationFingerprint: program.Fingerprint,
+                catalogRevision: SurfaceMaterialCatalog.Revision,
+                pageRevision: PageColorSource.Revision));
     }
 
     private static CapabilityMatrix CapabilitiesOf(SurfaceProgram? program)

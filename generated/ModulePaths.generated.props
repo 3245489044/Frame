@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-12-05 17:36:40
+  生成时间: 2026-12-07 07:29:51
 -->
 <Project>
 
@@ -83,6 +83,7 @@
     <Mod_Modules_Frameworks_Signal>$(CsharpPrjDir)Modules\Frameworks\Signal\</Mod_Modules_Frameworks_Signal>
     <Mod_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\</Mod_Modules_Frameworks_FileSystemAnalysis>
     <Mod_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\</Mod_Modules_Frameworks_SurfaceFrame>
+    <Mod_Modules_Frameworks_SurfaceEffectivePlan>$(CsharpPrjDir)Modules\Frameworks\SurfaceEffectivePlan\</Mod_Modules_Frameworks_SurfaceEffectivePlan>
     <Mod_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\</Mod_Modules_Frameworks_Frame>
     <Mod_Feature>$(CsharpPrjDir)Modules\Frameworks\Feature\</Mod_Feature>
     <Mod_Modules_Frameworks_ContextPlane>$(CsharpPrjDir)Modules\Frameworks\ContextPlane\</Mod_Modules_Frameworks_ContextPlane>
@@ -268,6 +269,7 @@
     <Proj_Modules_Frameworks_Signal>$(CsharpPrjDir)Modules\Frameworks\Signal\Modules.Frameworks.Signal.csproj</Proj_Modules_Frameworks_Signal>
     <Proj_Modules_Frameworks_FileSystemAnalysis>$(CsharpPrjDir)Modules\Frameworks\FileSystemAnalysis\Modules.Frameworks.FileSystemAnalysis.csproj</Proj_Modules_Frameworks_FileSystemAnalysis>
     <Proj_Modules_Frameworks_SurfaceFrame>$(CsharpPrjDir)Modules\Frameworks\SurfaceFrame\Modules.Frameworks.SurfaceFrame.csproj</Proj_Modules_Frameworks_SurfaceFrame>
+    <Proj_Modules_Frameworks_SurfaceEffectivePlan>$(CsharpPrjDir)Modules\Frameworks\SurfaceEffectivePlan\Modules.Frameworks.SurfaceEffectivePlan.csproj</Proj_Modules_Frameworks_SurfaceEffectivePlan>
     <Proj_Modules_Frameworks_Frame>$(CsharpPrjDir)Modules\Frameworks\Frame\Modules.Frameworks.Frame.csproj</Proj_Modules_Frameworks_Frame>
     <Proj_Feature>$(CsharpPrjDir)Modules\Frameworks\Feature\Feature.csproj</Proj_Feature>
     <Proj_Modules_Frameworks_ContextPlane>$(CsharpPrjDir)Modules\Frameworks\ContextPlane\Modules.Frameworks.ContextPlane.csproj</Proj_Modules_Frameworks_ContextPlane>

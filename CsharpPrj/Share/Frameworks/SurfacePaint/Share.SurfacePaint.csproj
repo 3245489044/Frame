@@ -55,6 +55,8 @@
     <!-- 表面帧计划内核（Modules\Frameworks\SurfaceFrame，L1，BCL-only）：计划模型/规划器/能力集真源；
          本工程只做计划执行（GDI 落笔），不再内联一份计划模型。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />
+    <!-- 生效计划通用内核（L1、BCL-only）：作用域 / 规范指纹 / 原子快照 / 显式颜色边界。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceEffectivePlan)" />
 
     <!-- 2026-11-18：移除 Share.Conversation 传递引用后，源码实际使用的类型必须直接登记（禁靠传递闭包）。
          Plate.JsonMethod=JSON 原语；Common=日志/通用；CapabilityResolution=能力矩阵/档位；

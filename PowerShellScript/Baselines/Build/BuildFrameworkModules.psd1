@@ -19,6 +19,7 @@
             'M9 Scope'        = @('Scope/**')
             'M10 Accept'      = @('Accept/**')
             'M11 Identity'    = @('Identity/**')
+            'M12 BuildFact'    = @('BuildFact/**')
             'X1 Gates'        = @('Gates/**')
             'X3 Docs'         = @('README.md')
         }

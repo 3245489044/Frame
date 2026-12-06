@@ -59,7 +59,12 @@ public static class SkinAppearanceInstaller
             SurfaceSelectionProvider.Current.Select("render-surface", carrierId),
             target.PropertyChannelId,
             profileOverride: profile,
-            decisions: () => target.SurfaceDecisions);
+            decisions: () => target.SurfaceDecisions,
+            inputFacts: SurfacePlanInputFacts.FromHostFacts(
+                null,
+                declarationFingerprint: program.Fingerprint,
+                catalogRevision: SurfaceMaterialCatalog.Revision,
+                pageRevision: PageColorSource.Revision));
         // 解析摘要（additive 可观测字段）：属性面为何落 L2 可据此直接判定，不再从层栈/像素反推。
         // propertyFill = 属性通道 fill 能力词（当前声明 supported）；propertyAlpha = alpha 处理原因码（如 alpha-opaque-only）。
         SurfaceCompatLog.Log("SurfaceResolver_face_summary", new

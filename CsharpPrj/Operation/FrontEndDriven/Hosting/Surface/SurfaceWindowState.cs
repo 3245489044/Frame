@@ -78,40 +78,36 @@ internal sealed class SurfaceWindowState
 
     /// <inheritdoc />
     /// <remarks>未显式设置本窗口覆盖 ⇒ 实时回落进程级页色端口。</remarks>
-    public uint? Current
+    public uint? Current => PageSnapshot.Argb;
+
+    /// <inheritdoc />
+    public bool BodyTransparent => PageSnapshot.BodyTransparent;
+
+    /// <inheritdoc />
+    long IPageColorSource.Revision => PageSnapshot.Revision;
+
+    /// <summary>
+    /// 在一次锁内决定“本窗口完整覆盖”或“进程完整基线”，再一次性返回同代页底快照。
+    /// 不允许颜色读窗口、透明姿态读进程，或 revision 来自另一代。
+    /// </summary>
+    public PageColorSnapshot PageSnapshot
     {
         get
         {
             lock (_gate)
             {
-                return _hasPageOverride ? _pageArgbOverride : PageColorSource.Current;
+                if (_hasPageOverride)
+                {
+                    return new PageColorSnapshot(_pageArgbOverride, _bodyTransparentOverride, _pageRevision);
+                }
+
+                var baseline = PageColorSource.Snapshot;
+                return baseline with { Revision = baseline.Revision + _pageRevision };
             }
         }
     }
 
-    /// <inheritdoc />
-    public bool BodyTransparent
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _hasPageOverride ? _bodyTransparentOverride : PageColorSource.BodyTransparent;
-            }
-        }
-    }
-
-    /// <inheritdoc />
-    long IPageColorSource.Revision
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return PageColorSource.Revision + _pageRevision;
-            }
-        }
-    }
+    PageColorSnapshot IPageColorSource.Snapshot => PageSnapshot;
 
     /// <summary>设置本窗口的呈现设置（per-window 覆盖；换值即换代次）。</summary>
     public void ApplyPresentation(SurfacePresentationSettings settings)

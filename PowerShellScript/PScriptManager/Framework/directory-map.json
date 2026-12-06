@@ -37,6 +37,7 @@
     "BuildFrameworkBake": "Projects/BuildFramework/Bake",
     "BuildFrameworkDataRoot": "Projects/BuildFramework/DataRoot",
     "BuildFrameworkGates": "Projects/BuildFramework/Gates",
+    "BuildFrameworkBuildFact": "Projects/BuildFramework/BuildFact",
     "CentralTestGate": "Environment/CentralTest/Tools/Gate"
   },
   "gateDomains": {

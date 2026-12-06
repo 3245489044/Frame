@@ -15,11 +15,19 @@ public sealed record CommitReceipt(
     IReadOnlyList<string> AppliedKeys,
     IReadOnlyList<ChangeFact> Changes,
     string? TombstoneKey = null,
-    string? Reason = null)
+    string? Reason = null,
+    IReadOnlyList<KeyEffect>? Effects = null,
+    CompletionEvidence? Completion = null)
 {
     /// <summary>是否「已完成」（Committed/Replayed 且 Revision &gt; 0）。Accepted 不算完成。</summary>
     public bool IsCommitted =>
         (Outcome is CommitOutcome.Committed or CommitOutcome.Replayed) && Revision.Value > 0;
+
+    /// <summary>效果面是否可判定（Effects=null ⇒ 不可判定；禁当「全部生效」）。</summary>
+    public bool EffectsDecidable => Effects is not null;
+
+    /// <summary>全部键均已生效（缺失效果集 ⇒ false）。</summary>
+    public bool EffectsAllApplied => KeyEffects.AllApplied(Effects);
 
     /// <summary>拒绝回执（不产生 Revision 前进）。</summary>
     public static CommitReceipt Rejected(CommitIdentity identity, string reason, Revision current)

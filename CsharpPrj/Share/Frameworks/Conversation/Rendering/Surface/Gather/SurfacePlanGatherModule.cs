@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using Card.Contract.Plan;
 using Modules.Gather;
 using Share.Conversation.Rendering.Surface.Selection;
+using Share.SurfacePaint;
+using Share.SurfacePaint.Materials;
 
 namespace Share.Conversation.Rendering.Surface.Gather;
 
@@ -81,7 +83,16 @@ public sealed class SurfacePlanGatherModule : IGatherModule
             return new SurfacePlanBundle(carrier, string.Empty, EmptyViews(), Array.Empty<SurfaceIssue>());
         }
 
-        return SurfacePlanBuilder.Build(program, carrier, _selection.Select(_view.View, carrier), decisions: _decisions);
+        return SurfacePlanBuilder.Build(
+            program,
+            carrier,
+            _selection.Select(_view.View, carrier),
+            decisions: _decisions,
+            inputFacts: SurfacePlanInputFacts.FromHostFacts(
+                null,
+                declarationFingerprint: program.Fingerprint,
+                catalogRevision: SurfaceMaterialCatalog.Revision,
+                pageRevision: PageColorSource.Revision));
     }
 
     /// <summary>降级账本切片：与 <c>surface-plan</c> **逐项同源**（同一次构建的同一实例）。</summary>

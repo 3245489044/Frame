@@ -11,7 +11,7 @@ namespace Share.DataSlice;
 /// <summary>
 /// 提交事实 → 切面变更草稿（K3 观察桥）：实现 <see cref="ICommitObserver"/>，消费 <see cref="CommitReceipt.Changes"/>。
 /// <para>纪律：① 只入队，不阻塞提交主路径；② 落账由调用方显式 <see cref="DrainAsync"/> 驱动（禁隐藏后台线程，
-/// 否则观察者失败不可见）；③ 与 SQLite 钩子并存期只允许一侧为主账（对账期由装配决定，禁双写）。</para>
+/// 否则观察者失败不可见）；③ 与数据库写钩子并存期只允许一侧为主账（对账期由装配决定，禁双写）。</para>
 /// <para>映射：<see cref="CommitOp.Put"/> ⇒ <see cref="ChangeOp.Update"/>（整行 upsert）；<see cref="CommitOp.Delete"/> ⇒ <see cref="ChangeOp.Delete"/>。</para>
 /// </summary>
 public sealed class CommitFactSliceTap : ICommitObserver

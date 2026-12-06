@@ -1340,6 +1340,46 @@
         Note   = '切片账本完整性（S1–S9/S11）：连续性/链连续/缺口可见/锚点摘要/去重与 blob 齐备/提交区间/因果覆盖/源全覆盖/归档守恒 · 引用终裁齐全且无重复 · 判据单源=Share.DataSlice.SliceIntegrity · 负对照必红'
     }
 
+    DataEffectSurface = @{
+        Domain = 'Data'
+        Args   = @{}
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '效果面守卫（E1–E4）：每键效果载体单源 · 回执 Effects 字段 · 消费面存在 · bool 型删除实现只降不升；基线 = Baselines\Data\DataEffectSurface.psd1（shadow，B1 后翻 enforce）'
+    }
+
+    SliceBusinessDrift = @{
+        Domain = 'Data'
+        Args   = @{}
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '账实漂移门（S10）：slice_head 存在性 ⇔ 业务行存在（经 slice_rowkey 定位）· 三态 Match/Mismatch/Undecidable · 判据单源=Share.DataSlice.SliceReconcile；基线 = Baselines\Data\SliceBusinessDrift.psd1（shadow）'
+    }
+
+    SliceActionEvidence = @{
+        Domain = 'Data'
+        Args   = @{}
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '破坏性动作证据门（S11）：删除行必须带 cause/effect/completion · applied ⇒ affected>0 · v1 行只报不可判定；判据单源=Share.DataSlice.SliceEffectQuery；基线 = Baselines\Data\SliceActionEvidence.psd1（shadow）'
+    }
+
+    ContainerScopeRead = @{
+        Domain = 'Data'
+        Args   = @{}
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '容器读形态门（报告档）：清理入口存在 · 无 AllRounds 的 placement 读 ≤ 基线（B3 目标 0）；基线 = Baselines\Data\ContainerScopeRead.psd1'
+    }
+
+    DeclarationRegistrationParity = @{
+        Domain = 'Data'
+        Args   = @{}
+        Tier   = 'fast'
+        Expect = 0
+        Note   = '声明/常量一致性门：round.ushar 位置 id ↔ RoundDomainKeys PlacementId 双向差集=0 · 声明位置数 ≥ 基线（防扫描面坍缩）；基线 = Baselines\Data\DeclarationRegistrationParity.psd1（shadow，B3 后翻 enforce）'
+    }
+
     SpecBoundary = @{
         Domain = 'Spec'
         Args   = @{ Check = $true }
@@ -4277,6 +4317,30 @@
         Tier   = 'fast'
         Expect = 0
         Note   = '影响判定单源：Resolve-BuildImpact 定义点=1 / Resolve-BuildRunScope 只投影 / Unknown 有消费点 / 复制实现必红'
+    }
+
+    BuildFactKernel = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'F1 通用内核 K1–K6：schema/接口冻结 · 17 项合成契约 · 授权重建审计 · 消费方零改动 · 三类负对照'
+    }
+
+    NoFullRepoScan = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'F0 全仓扫描棘轮：50 处存量只降不升；未登记命中文件/总量不守恒即红；受控 rebuild 白名单；负对照必红'
+    }
+
+    BuildFactSingle = @{
+        Domain = 'Build'
+        Args   = @{ Check = $true; SelfTest = $true }
+        Tier   = 'fast'
+        Expect = 0
+        Note   = 'F0 单实现棘轮：旧哈希 5/Get-FileHash 7/git 12/旧闭包 5/NoCache 4 只降不升；-Final 校验唯一规范接口'
     }
 
     BuildScopeClosed = @{

@@ -16,6 +16,7 @@ using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Gather;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint.Appearance;
+using Share.SurfacePaint;
 using Share.SurfacePaint.Materials;
 using UiBackend.Abstractions;
 using SurfaceProgram = Share.Conversation.Rendering.Surface.SurfaceProgram;
@@ -288,7 +289,12 @@ public static class SurfaceRenderHost
             program,
             carrier,
             selection,
-            decisions: static () => UiSurfaceDecisionAccess.Current);
+            decisions: static () => UiSurfaceDecisionAccess.Current,
+            inputFacts: SurfacePlanInputFacts.FromHostFacts(
+                null,
+                declarationFingerprint: program.Fingerprint,
+                catalogRevision: SurfaceMaterialCatalog.Revision,
+                pageRevision: PageColorSource.Revision));
     }
 
     /// <summary>

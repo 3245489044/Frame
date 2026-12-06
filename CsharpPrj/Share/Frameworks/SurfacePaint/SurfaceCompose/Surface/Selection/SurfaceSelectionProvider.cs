@@ -2,83 +2,135 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
+using Modules.Frameworks.SurfaceEffectivePlan;
 
 namespace Share.Conversation.Rendering.Surface.Selection;
 
 /// <summary>
-/// 进程内选择源（**最小实现**）：当前档 + 覆盖 + 指纹。
-/// <para>M3/M4 只读默认档；M7 接入刷新（Strategy.Refresh）时只替换 <see cref="Current"/> 的档/覆盖，不改本类型契约。</para>
-/// <para>指纹 = SHA256(view|profile|carrier|覆盖键值有序)；同输入必同指纹（禁读时钟/随机）。</para>
+/// 进程内选择源：profile、density、overrides 作为一份不可变状态原子发布。
+/// 旧属性保留为兼容门面；新消费者应一次读取 <see cref="State"/>，禁止分别读取三个属性。
 /// </summary>
 public sealed class SurfaceSelectionProvider : ISurfaceSelectionSource
 {
     /// <summary>缺省档（与声明面 default 档一致）。</summary>
     public const string DefaultProfile = "default";
 
+    public sealed record SelectionState(
+        string ProfileId,
+        string DensityId,
+        IReadOnlyDictionary<string, string> Overrides,
+        long Revision);
+
     private static readonly IReadOnlyDictionary<string, string> EmptyOverrides =
         new Dictionary<string, string>(StringComparer.Ordinal);
 
-    private volatile string _profileId = DefaultProfile;
-    private volatile string _densityId = string.Empty;
-    private IReadOnlyDictionary<string, string> _overrides = EmptyOverrides;
+    private readonly AtomicSnapshot<SelectionState> _state = new(
+        new SelectionState(DefaultProfile, string.Empty, EmptyOverrides, 0));
 
     /// <summary>当前选择源（装配期注入/运行期换肤的单一访问点）。</summary>
     public static SurfaceSelectionProvider Current { get; } = new();
 
+    /// <summary>完整选择状态的一次原子读取。</summary>
+    public SelectionState State => _state.Current!.Value;
+
+    /// <summary>选择状态代次；与 <see cref="State.Revision"/> 来自同一快照。</summary>
+    public long Revision => _state.Current?.Revision ?? 0;
+
     /// <summary>当前档（空 ⇒ default）。</summary>
     public string ProfileId
     {
-        get => _profileId;
-        set => _profileId = string.IsNullOrWhiteSpace(value) ? DefaultProfile : value;
+        get => State.ProfileId;
+        set => Replace(value, State.DensityId, State.Overrides);
     }
 
     /// <summary>当前密度档（空 ⇒ 皮肤自身声明的密度；只作用于标量类令牌）。</summary>
     public string DensityId
     {
-        get => _densityId;
-        set => _densityId = value?.Trim() ?? string.Empty;
+        get => State.DensityId;
+        set => Replace(State.ProfileId, value, State.Overrides);
     }
 
     /// <summary>当前覆盖（只读快照；设置后指纹变化 ⇒ 旧缓存/旧写槽失效）。</summary>
     public IReadOnlyDictionary<string, string> Overrides
     {
-        get => _overrides;
-        set => _overrides = value is null
+        get => State.Overrides;
+        set => Replace(State.ProfileId, State.DensityId, value);
+    }
+
+    /// <summary>一次替换完整选择，避免多个属性 setter 产生中间代次。</summary>
+    public SelectionState Replace(
+        string? profileId,
+        string? densityId,
+        IReadOnlyDictionary<string, string>? overrides)
+    {
+        var previousRevision = State.Revision;
+        var profile = string.IsNullOrWhiteSpace(profileId) ? DefaultProfile : profileId.Trim();
+        var density = densityId?.Trim() ?? string.Empty;
+        var effectiveOverrides = overrides is null
             ? EmptyOverrides
-            : new Dictionary<string, string>(value, StringComparer.Ordinal);
+            : new Dictionary<string, string>(overrides, StringComparer.Ordinal);
+
+        var next = new SelectionState(profile, density, effectiveOverrides, previousRevision + 1);
+        var fingerprint = ComputeFingerprint(string.Empty, profile, string.Empty, effectiveOverrides, density);
+        _state.Publish(next, fingerprint);
+        return next;
     }
 
     /// <inheritdoc />
     public SurfaceSelection Select(string viewKey, string carrierId)
     {
+        var state = State;
         var view = viewKey ?? string.Empty;
         var carrier = carrierId ?? string.Empty;
-        var overrides = _overrides;
-        return new SurfaceSelection(view, _profileId, carrier, overrides, Fingerprint(view, _profileId, carrier, overrides));
+        return new SurfaceSelection(
+            view,
+            state.ProfileId,
+            carrier,
+            state.Overrides,
+            ComputeFingerprint(view, state.ProfileId, carrier, state.Overrides, state.DensityId),
+            state.DensityId);
     }
 
-    /// <summary>选择指纹（结构事实；同输入必同值）。</summary>
-    /// <param name="viewKey">视图键。</param>
-    /// <param name="profileId">档。</param>
-    /// <param name="carrierId">载体。</param>
-    /// <param name="overrides">覆盖。</param>
+    /// <summary>选择指纹（结构事实；同输入必同值，不含 density 的旧重载）。</summary>
     public static string Fingerprint(
         string viewKey,
         string profileId,
         string carrierId,
         IReadOnlyDictionary<string, string>? overrides)
-    {
-        var pairs = overrides is null
-            ? string.Empty
-            : string.Join(
-                ";",
-                overrides.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                    .Select(pair => pair.Key + "=" + pair.Value));
+        => ComputeFingerprint(viewKey, profileId, carrierId, overrides, string.Empty);
 
-        var text = string.Join("|", viewKey ?? string.Empty, profileId ?? string.Empty, carrierId ?? string.Empty, pairs);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+    /// <summary>完整选择指纹；density 是生效标量令牌的输入，不得漏出缓存键。</summary>
+    public static string Fingerprint(
+        string viewKey,
+        string profileId,
+        string carrierId,
+        IReadOnlyDictionary<string, string>? overrides,
+        string? densityId)
+        => ComputeFingerprint(viewKey, profileId, carrierId, overrides, densityId);
+
+    private static string ComputeFingerprint(
+        string viewKey,
+        string profileId,
+        string carrierId,
+        IReadOnlyDictionary<string, string>? overrides,
+        string? densityId)
+    {
+        var fields = new List<KeyValuePair<string, string?>>
+        {
+            new("view", viewKey ?? string.Empty),
+            new("profile", profileId ?? string.Empty),
+            new("carrier", carrierId ?? string.Empty),
+            new("density", densityId ?? string.Empty),
+        };
+
+        if (overrides is not null)
+        {
+            foreach (var pair in overrides)
+            {
+                fields.Add(new KeyValuePair<string, string?>("override:" + pair.Key, pair.Value));
+            }
+        }
+
+        return SurfacePlanFingerprint.Compute(fields);
     }
 }

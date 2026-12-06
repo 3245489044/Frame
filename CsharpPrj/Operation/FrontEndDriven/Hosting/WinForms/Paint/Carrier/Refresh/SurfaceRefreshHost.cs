@@ -61,9 +61,6 @@ internal sealed class SurfaceRefreshHost
     /// <summary>UI 投递与空闲钩子的唯一实现（L2；载体范围内不再出现裸 <c>BeginInvoke</c>/<c>Application.Idle</c>）。</summary>
     private static readonly WinFormsUiPost UiPost = WinFormsUiPost.Instance;
 
-    /// <summary>载体明细是否已注册进唯一健康快照（只注册一次）。</summary>
-    private static int _healthDetailRegistered;
-
     private readonly Form _form;
     private readonly string _windowId;
     private readonly string _slotKey;
@@ -122,29 +119,12 @@ internal sealed class SurfaceRefreshHost
     /// <summary>调度拍序号（每次询问推进协议自增；日志与后续提交物按拍对齐的口径）。</summary>
     private long _frameTickSequence;
 
-    // 停帧事件段（episode）：只记「进入/持续/恢复」与上次已发射的迁移号；
-    // 发射节奏由声明（dedup 60s）唯一决定，宿主不自持毫秒常量、不手工拼 suppressed。
+    // 停帧事件段（episode）：只记「进入/恢复」与上次已发射的迁移号；
+    // 周期打印禁令后不再有 persisted 心跳，宿主也不持毫秒常量。
     private bool _wasHalted;
     private long _haltEnteredAtMs;
     private long _lastHaltTransitionsEmitted;
     private long _lastAdvanceHaltTransitionsEmitted = -1;
-
-    // account 的采样基线。采样与打印分离：即使本行被 60 秒心跳抑制，也照常更新基线，
-    // 因而 delta* 是“最近一个实际采样窗口”的增量，不是距上次打印的 20/60 秒增量。
-    private bool _accountHasSample;
-    private long _lastAccountSampleMs;
-    private long _lastAccountAdvance;
-    private long _lastAccountHold;
-    private long _lastAccountHalt;
-    private long _lastAccountComposeEntries;
-    private long _lastAccountComposed;
-    private long _lastAccountComposeSkips;
-    private long _lastAccountPumpBeats;
-    private long _lastAccountPumpCards;
-    private long _lastAccountFrameDelivered;
-    private long _lastAccountPresentRequests;
-    private bool _accountHasEmittedGlassSlots;
-    private string? _lastAccountEmittedGlassSlots;
 
     /// <summary>
     /// 本拍是否还要再造一拍（**唯一判定点**）：事实全部来自交付快照 + 帧泵在途读数。
@@ -300,7 +280,8 @@ internal sealed class SurfaceRefreshHost
         => form is { IsDisposed: false, IsHandleCreated: true, Visible: true };
 
     /// <summary>
-    /// 停帧事件段：进入/持续/恢复三态由唯一协议的事实派生；节奏由声明（<c>surface.frame.halt</c>）唯一决定。
+    /// 停帧事件段：进入/恢复两态由唯一协议的事实派生；**不再发 persisted 心跳**
+    /// （周期打印禁令：载荷未变的重复证据一律禁止）。
     /// </summary>
     private void EmitHaltEpisode()
     {
@@ -325,12 +306,9 @@ internal sealed class SurfaceRefreshHost
 
         if (transitions != _lastHaltTransitionsEmitted)
         {
+            // 仍是同一停帧段内的新迁移：属于状态变化，允许发射一次。
             EmitHalt("entered", now);
-            return;
         }
-
-        // 同一次停帧的持续心跳：声明端 60s 窗口负责节流，宿主不持毫秒常量。
-        EmitHalt("persisted", now);
     }
 
     private void EmitHalt(string evt, long now)
@@ -361,213 +339,126 @@ internal sealed class SurfaceRefreshHost
         return host.AdvanceFrame(snapshot) == SurfaceFrameAdvanceDecision.Advance;
     }
 
-    /// <summary>帧性能剖析开关（默认关闭）：timing/screen_eval 属诊断明细，需显式开启。</summary>
+    /// <summary>
+    /// 帧性能剖析开关（默认关闭）：控制**按需采样**是否携带阶段账明细，不再控制任何周期性发射。
+    /// </summary>
     internal static readonly bool FrameProfileEnabled =
         string.Equals(Environment.GetEnvironmentVariable("SURFACE_FRAME_PROFILE"), "1", StringComparison.Ordinal);
 
-    /// <summary>account 采样/差分窗口：每 10 秒更新一次基线，与是否打印无关。</summary>
-    private const int FrameAccountSampleMs = 10_000;
-
     /// <summary>
-    /// 周期帧账 v2：最快每 10 秒采样并更新 delta 基线；变化行与心跳（60s）由声明 shapeFields/heartbeatMs 判定。
-    /// <para>累计字段保留旧口径；delta* 是最近一个实际采样窗口的增量（首行=当前累计），
-    /// 由 <c>deltaWindowMs</c> 给出真实经过毫秒；心跳行重复最近采样窗口的 delta，不冒充 60 秒增量。</para>
+    /// 本窗口帧账的**主动采样**结果（拉取式：仅在健康快照/诊断脚本读取时执行）。
+    /// <para>约束：纯读、幂等、不得重置任何账本；累计值原样给出，增量由消费方两次采样相减。</para>
     /// </summary>
-    internal static void EmitFrameAccount(Form? form, long sinceMountMs)
-    {
-        if (!IsFrameSamplingAlive(form) || !SurfaceHostRegistry.TryGet(form!, out var host)) return;
-        var nowMs = Environment.TickCount64;
-        if (host._accountHasSample && nowMs - host._lastAccountSampleMs < FrameAccountSampleMs) return;
-        host.EmitFrameAccountCore(sinceMountMs, nowMs);
-    }
-
-    internal static long ActualWindowMs(bool hasPreviousSample, long previousSampleMs, long nowMs)
-        => hasPreviousSample ? Math.Max(0, nowMs - previousSampleMs) : 0;
-
-    private static long NonNegativeDelta(long current, long previous) => Math.Max(0, current - previous);
-
-    /// <summary>本窗口的周期帧账落盘体；account 是否打印不影响 stage 账的既有 drain。</summary>
-    private void EmitFrameAccountCore(long sinceMountMs, long nowMs)
+    private IReadOnlyDictionary<string, object?> BuildFrameAccountDetail()
     {
         var present = SurfacePresentHost.FactsOf(_form);
-        var advance = _frameAdvance.AdvanceDecisions;
-        var hold = _frameAdvance.HoldDecisions;
-        var halt = _frameAdvance.HaltDecisions;
-        var composeEntries = SurfaceFrameComposer.ComposeEntries;
-        var composed = SurfaceFrameComposer.ComposeCalls;
-        var composeSkips = SurfaceFrameComposer.ComposeSkips;
-        var pumpBeats = SurfaceEngineFramePump.BeatCalls;
-        var pumpCards = SurfaceEngineFramePump.CardBeats;
-        var frameDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.DeliveredFrames;
-        var presentRequests = present is { } p ? p.PresentRequests : 0;
-
-        var deltaAdvance = NonNegativeDelta(advance, _lastAccountAdvance);
-        var deltaHold = NonNegativeDelta(hold, _lastAccountHold);
-        var deltaHalt = NonNegativeDelta(halt, _lastAccountHalt);
-        var deltaComposeEntries = NonNegativeDelta(composeEntries, _lastAccountComposeEntries);
-        var deltaComposed = NonNegativeDelta(composed, _lastAccountComposed);
-        var deltaComposeSkips = NonNegativeDelta(composeSkips, _lastAccountComposeSkips);
-        var deltaPumpBeats = NonNegativeDelta(pumpBeats, _lastAccountPumpBeats);
-        var deltaPumpCards = NonNegativeDelta(pumpCards, _lastAccountPumpCards);
-        var deltaFrameDelivered = NonNegativeDelta(frameDelivered, _lastAccountFrameDelivered);
-        long? deltaPresentRequests = present is null
-            ? (long?)null
-            : NonNegativeDelta(presentRequests, _lastAccountPresentRequests);
-
-        // 先更新采样基线，再决定是否打印：被抑制的采样不能让下一次 delta 膨胀成 20/60 秒。
-        _lastAccountAdvance = advance;
-        _lastAccountHold = hold;
-        _lastAccountHalt = halt;
-        _lastAccountComposeEntries = composeEntries;
-        _lastAccountComposed = composed;
-        _lastAccountComposeSkips = composeSkips;
-        _lastAccountPumpBeats = pumpBeats;
-        _lastAccountPumpCards = pumpCards;
-        _lastAccountFrameDelivered = frameDelivered;
-        if (present is not null) _lastAccountPresentRequests = presentRequests;
-        var deltaWindowMs = ActualWindowMs(_accountHasSample, _lastAccountSampleMs, nowMs);
-        _accountHasSample = true;
-        _lastAccountSampleMs = nowMs;
-
-        // 本窗口的代次关联账（合成器出口 + 上屏出口两条写点；读取不参与像素决策）。
         var generations = SurfaceFrameGenerationLedger.FactsOf(_windowId);
+        var frameDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.DeliveredFrames;
         var freshDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames;
-        var glassSlots = SurfaceFrameComposer.LastGlassSlots;
-        var glassSlotsChanged = !_accountHasEmittedGlassSlots
-                                || !string.Equals(_lastAccountEmittedGlassSlots, glassSlots, StringComparison.Ordinal);
-        // 发射节奏由声明（shapeFields + heartbeatMs=60s）唯一决定；宿主只交结构事实与测量值。
-        _accountHasEmittedGlassSlots = true;
-        _lastAccountEmittedGlassSlots = glassSlots;
 
-        FrontEndDrivenLog.Log("surface.frame.account.v2", new
-            {
-                window = _windowId,
-                counterScope = "mixed",
-                counterScopes = "advance=window;compose=process;present=form;frameDelivered=process;generations=window",
-                elapsedMs = sinceMountMs,
-                deltaWindowMs,
-                // 推进协议：累计决策 + 最近 10 秒采样增量。
-                advance,
-                hold,
-                halt,
-                deltaAdvance,
-                deltaHold,
-                deltaHalt,
-                haltTransitions = _frameAdvance.HaltTransitions,
-                repeatedHaltDecisions = _frameAdvance.RepeatedHaltDecisions,
-                unresolvedAtHalt = _frameAdvance.UnresolvedAtHalt,
-                haltMissingFaces = _frameAdvance.HaltMissingFaces,
-                haltSignature = _frameAdvance.HaltSignature,
-                // 合成入口账：进入 / 真合成 / 输入等价跳过 / 未到记账点即退出。
-                composeEntries,
-                composed,
-                composeSkips,
-                composeAborted = SurfaceFrameComposer.ComposeAborted,
-                deltaComposeEntries,
-                deltaComposed,
-                deltaComposeSkips,
-                // 帧泵账：拍数 / 卡-拍数 / 缓存命中卡数 / 真正跨边界调用数 / 跨边界提交卡数。
-                pumpBeats,
-                pumpCards,
-                pumpCacheHits = SurfaceEngineFramePump.CacheHits,
-                pumpBoundaries = SurfaceEngineFramePump.PortCalls,
-                pumpSubmits = SurfaceEngineFramePump.RenderRequests,
-                deltaPumpBeats,
-                deltaPumpCards,
-                // 上屏账：有可上屏图 / 其中新合成 / 上屏段入口 / 真实落笔 / 本窗口上屏申请。
-                frameDelivered,
-                freshDelivered,
-                presentEntries = Strategy.SurfaceHosting.SurfaceFrameHealth.PresentationEntries,
-                paintedBlits = Strategy.SurfaceHosting.SurfaceFrameHealth.PaintedBlits,
-                presentRequests = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
-                deltaFrameDelivered,
-                deltaPresentRequests,
-                // 合成 → 上屏差额的可对账分解（进程级累计）。
-                processComposeGap = composed - freshDelivered,
-                processComposeGapReused = frameDelivered - freshDelivered,
-                // 代次关联账：未闭合集合 + 最近合成/上屏代次 + 取代/放弃计数。
-                composeOpen = generations.OpenCount,
-                composeOpenOldest = generations.OpenOldest,
-                composeOpenNewest = generations.OpenNewest,
-                composeGeneration = generations.LastComposed,
-                presentGeneration = generations.LastDelivered,
-                composedGenerations = generations.Delivered,
-                supersededGenerations = generations.Superseded,
-                abandonedGenerations = generations.Abandoned,
-                abandonedCause = generations.LastAbandonCause,
-                generationIdentityHolds = generations.IdentityHolds,
-                composeSuppressedRetries = present is { } presentFacts ? presentFacts.ComposeSuppressedRetries : (long?)null,
-                fingerprintSame = Strategy.SurfaceHosting.SurfaceFrameRefreshRenderer.FingerprintSameBeats
-                                  + DeliveryFingerprintSameCount,
-                deliverySuperseded = DeliverySupersededCount,
-                // 长逐槽文本只在变化时完整输出；心跳复用短标记。
-                glassOn = SurfaceFrameComposer.LastGlassSlotOn,
-                glassOff = SurfaceFrameComposer.LastGlassSlotOff,
-                glassOffReasons = SurfaceFrameComposer.LastGlassSlotOffReasons,
-                glassSlotsChanged,
-                glassSlots = glassSlotsChanged ? glassSlots : "unchanged",
-            });
-
-        // B0 帧阶段账：A–G 各阶段 p50/p95 + 拷贝/分配字节 + 计数器，与 surface.frame.account 同窗口同频。
-        // 按窗口取走并清零（windowId 维度），不再共享进程级静态窗口。
-        var stage = SurfaceFrameStageAccount.Drain(_windowId);
-        if (FrameProfileEnabled
-            && (stage.ComposeCount > 0 || stage.DeliveredCount > 0 || stage.P50IntervalMs is not null))
+        var detail = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            FrontEndDrivenLog.Log("surface.frame.timing.stage", new
-            {
-                window = _windowId,
-                scenario = Environment.GetEnvironmentVariable("SURFACE_FRAME_SCENARIO") ?? "default",
-                elapsedMs = sinceMountMs,
-                generation = generations.LastComposed,
-                p50IntervalMs = stage.P50IntervalMs,
-                p95IntervalMs = stage.P95IntervalMs,
-                p50ComposeMs = stage.P50ComposeMs,
-                p95ComposeMs = stage.P95ComposeMs,
-                p50UiMs = stage.P50UiMs,
-                p95UiMs = stage.P95UiMs,
-                p50BackdropMs = stage.P50BackdropMs,
-                p95BackdropMs = stage.P95BackdropMs,
-                p50BlurMs = stage.P50BlurMs,
-                p95BlurMs = stage.P95BlurMs,
-                p50ComposeWindowMs = stage.P50ComposeWindowMs,
-                p95ComposeWindowMs = stage.P95ComposeWindowMs,
-                p50PresentWindowMs = stage.P50PresentWindowMs,
-                p95PresentWindowMs = stage.P95PresentWindowMs,
-                p50EmulatedFaceMs = stage.P50EmulatedFaceMs,
-                p95EmulatedFaceMs = stage.P95EmulatedFaceMs,
-                p50PaintMs = stage.P50PaintMs,
-                p95PaintMs = stage.P95PaintMs,
-                // 可加集合用：paint = paintExclusive + emulatedFace（paint 是父阶段，残留为模拟面）。
-                p50PaintExclusiveMs = stage.P50PaintExclusiveMs,
-                p95PaintExclusiveMs = stage.P95PaintExclusiveMs,
-                p50SubmitMs = stage.P50SubmitMs,
-                p95SubmitMs = stage.P95SubmitMs,
-                p50ReadbackMs = stage.P50ReadbackMs,
-                p95ReadbackMs = stage.P95ReadbackMs,
-                p50CopyMapMs = stage.P50CopyMapMs,
-                p95CopyMapMs = stage.P95CopyMapMs,
-                copyBytesBackdrop = stage.CopyBytesBackdrop,
-                copyBytesCompose = stage.CopyBytesCompose,
-                copyBytesPresent = stage.CopyBytesPresent,
-                copyBytesEmulated = stage.CopyBytesEmulated,
-                copyBytesReadback = stage.CopyBytesReadback,
-                allocBytes = stage.AllocBytes,
-                composeCount = stage.ComposeCount,
-                deliveredCount = stage.DeliveredCount,
-                // 窗口口径差额（本窗口 Compose − 本窗口实际上屏）；进程口径见 surface.frame.account 的 processComposeGap。
-                windowComposeGap = stage.WindowComposeGap,
-                degradeReasons = stage.DegradeReasons,
-                droppedSamples = stage.DroppedSamples,
-                emulatedFaceCount = stage.EmulatedFaceCount,
-                blurCalls = stage.BlurCalls,
-                blurPixels = stage.BlurPixels,
-                paintControls = stage.PaintControls,
-                presentWindows = stage.PresentWindows,
-                presentRegions = stage.PresentRegions,
-            });
-        }
+            ["sampledAtMs"] = Environment.TickCount64,
+            ["counterScopes"] = "advance=window;compose=process;present=form;frameDelivered=process;generations=window",
+            ["advance"] = _frameAdvance.AdvanceDecisions,
+            ["hold"] = _frameAdvance.HoldDecisions,
+            ["halt"] = _frameAdvance.HaltDecisions,
+            ["haltTransitions"] = _frameAdvance.HaltTransitions,
+            ["repeatedHaltDecisions"] = _frameAdvance.RepeatedHaltDecisions,
+            ["unresolvedAtHalt"] = _frameAdvance.UnresolvedAtHalt,
+            ["haltMissingFaces"] = _frameAdvance.HaltMissingFaces,
+            ["haltSignature"] = _frameAdvance.HaltSignature,
+            ["composeEntries"] = SurfaceFrameComposer.ComposeEntries,
+            ["composed"] = SurfaceFrameComposer.ComposeCalls,
+            ["composeSkips"] = SurfaceFrameComposer.ComposeSkips,
+            ["composeAborted"] = SurfaceFrameComposer.ComposeAborted,
+            ["pumpBeats"] = SurfaceEngineFramePump.BeatCalls,
+            ["pumpCards"] = SurfaceEngineFramePump.CardBeats,
+            ["pumpCacheHits"] = SurfaceEngineFramePump.CacheHits,
+            ["pumpBoundaries"] = SurfaceEngineFramePump.PortCalls,
+            ["pumpSubmits"] = SurfaceEngineFramePump.RenderRequests,
+            ["frameDelivered"] = frameDelivered,
+            ["freshDelivered"] = freshDelivered,
+            ["presentEntries"] = Strategy.SurfaceHosting.SurfaceFrameHealth.PresentationEntries,
+            ["paintedBlits"] = Strategy.SurfaceHosting.SurfaceFrameHealth.PaintedBlits,
+            ["presentRequests"] = SurfacePresentHost.PresentCounterText.Of(present, x => x.PresentRequests),
+            ["processComposeGap"] = SurfaceFrameComposer.ComposeCalls - freshDelivered,
+            ["processComposeGapReused"] = frameDelivered - freshDelivered,
+            ["composeOpen"] = generations.OpenCount,
+            ["composeOpenOldest"] = generations.OpenOldest,
+            ["composeOpenNewest"] = generations.OpenNewest,
+            ["composeGeneration"] = generations.LastComposed,
+            ["presentGeneration"] = generations.LastDelivered,
+            ["composedGenerations"] = generations.Delivered,
+            ["supersededGenerations"] = generations.Superseded,
+            ["abandonedGenerations"] = generations.Abandoned,
+            ["abandonedCause"] = generations.LastAbandonCause,
+            ["generationIdentityHolds"] = generations.IdentityHolds,
+            ["composeSuppressedRetries"] = present is { } presentFacts ? presentFacts.ComposeSuppressedRetries : (long?)null,
+            ["fingerprintSame"] = Strategy.SurfaceHosting.SurfaceFrameRefreshRenderer.FingerprintSameBeats
+                                  + DeliveryFingerprintSameCount,
+            ["deliverySuperseded"] = DeliverySupersededCount,
+            ["glassOn"] = SurfaceFrameComposer.LastGlassSlotOn,
+            ["glassOff"] = SurfaceFrameComposer.LastGlassSlotOff,
+            ["glassOffReasons"] = SurfaceFrameComposer.LastGlassSlotOffReasons,
+            ["glassSlots"] = SurfaceFrameComposer.LastGlassSlots,
+        };
+
+        if (FrameProfileEnabled) detail["stage"] = StageDetail(SurfaceFrameStageAccount.Peek(_windowId));
+        return detail;
     }
+
+
+
+
+    /// <summary>阶段账的只读投影（<see cref="SurfaceFrameStageAccount.Peek"/>；禁用会清零的 Drain）。</summary>
+    private static IReadOnlyDictionary<string, object?> StageDetail(SurfaceFrameStageSnapshot stage)
+        => new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["p50IntervalMs"] = stage.P50IntervalMs,
+            ["p95IntervalMs"] = stage.P95IntervalMs,
+            ["p50ComposeMs"] = stage.P50ComposeMs,
+            ["p95ComposeMs"] = stage.P95ComposeMs,
+            ["p50UiMs"] = stage.P50UiMs,
+            ["p95UiMs"] = stage.P95UiMs,
+            ["p50BackdropMs"] = stage.P50BackdropMs,
+            ["p95BackdropMs"] = stage.P95BackdropMs,
+            ["p50BlurMs"] = stage.P50BlurMs,
+            ["p95BlurMs"] = stage.P95BlurMs,
+            ["p50ComposeWindowMs"] = stage.P50ComposeWindowMs,
+            ["p95ComposeWindowMs"] = stage.P95ComposeWindowMs,
+            ["p50PresentWindowMs"] = stage.P50PresentWindowMs,
+            ["p95PresentWindowMs"] = stage.P95PresentWindowMs,
+            ["p50EmulatedFaceMs"] = stage.P50EmulatedFaceMs,
+            ["p95EmulatedFaceMs"] = stage.P95EmulatedFaceMs,
+            ["p50PaintMs"] = stage.P50PaintMs,
+            ["p95PaintMs"] = stage.P95PaintMs,
+            ["p50PaintExclusiveMs"] = stage.P50PaintExclusiveMs,
+            ["p95PaintExclusiveMs"] = stage.P95PaintExclusiveMs,
+            ["p50SubmitMs"] = stage.P50SubmitMs,
+            ["p95SubmitMs"] = stage.P95SubmitMs,
+            ["p50ReadbackMs"] = stage.P50ReadbackMs,
+            ["p95ReadbackMs"] = stage.P95ReadbackMs,
+            ["p50CopyMapMs"] = stage.P50CopyMapMs,
+            ["p95CopyMapMs"] = stage.P95CopyMapMs,
+            ["copyBytesBackdrop"] = stage.CopyBytesBackdrop,
+            ["copyBytesCompose"] = stage.CopyBytesCompose,
+            ["copyBytesPresent"] = stage.CopyBytesPresent,
+            ["copyBytesEmulated"] = stage.CopyBytesEmulated,
+            ["copyBytesReadback"] = stage.CopyBytesReadback,
+            ["allocBytes"] = stage.AllocBytes,
+            ["composeCount"] = stage.ComposeCount,
+            ["deliveredCount"] = stage.DeliveredCount,
+            ["windowComposeGap"] = stage.WindowComposeGap,
+            ["degradeReasons"] = stage.DegradeReasons,
+            ["droppedSamples"] = stage.DroppedSamples,
+            ["emulatedFaceCount"] = stage.EmulatedFaceCount,
+            ["blurCalls"] = stage.BlurCalls,
+            ["blurPixels"] = stage.BlurPixels,
+            ["paintControls"] = stage.PaintControls,
+            ["presentWindows"] = stage.PresentWindows,
+            ["presentRegions"] = stage.PresentRegions,
+        };
 
     /// <summary>就绪超时事实是否已上报（每窗口一次；事实源已上移到呈现运行时）。</summary>
     /// <summary>帧内容首次可用时刻（0 = 引擎尚未给出任何带内容的帧；就绪钟的重置锚点）。</summary>
@@ -833,9 +724,13 @@ internal sealed class SurfaceRefreshHost
         ("composeCalls", ClaimScope.Executed, () => SurfaceFrameComposer.ComposeCalls),
     };
 
-    internal static IReadOnlyDictionary<string, object?> HealthDetail()
+    /// <summary>
+    /// 本窗口健康明细（**主动采样**；装配期注册进 <see cref="SurfaceFrameHealth.RegisterWindowDetail"/>）。
+    /// <para>帧账作为嵌套子树随快照返回，不再单独发射周期日志。</para>
+    /// </summary>
+    internal IReadOnlyDictionary<string, object?> BuildHealthDetail()
     {
-        var detail = new Dictionary<string, object?>(HealthDeclarations.Length + 1, StringComparer.Ordinal);
+        var detail = new Dictionary<string, object?>(HealthDeclarations.Length + 2, StringComparer.Ordinal);
         var claims = new Dictionary<string, string>(HealthDeclarations.Length, StringComparer.Ordinal);
         foreach (var (name, claim, read) in HealthDeclarations)
         {
@@ -844,6 +739,7 @@ internal sealed class SurfaceRefreshHost
         }
 
         detail["claimScope"] = claims;
+        detail["frameAccount"] = BuildFrameAccountDetail();
         return detail;
     }
 
@@ -962,12 +858,6 @@ internal sealed class SurfaceRefreshHost
 
         reason = string.Empty;
 
-        // 载体明细并入唯一健康快照（装配期一次；重复注册被 SurfaceFrameHealth 拒绝）。
-        if (System.Threading.Interlocked.Exchange(ref _healthDetailRegistered, 1) == 0)
-        {
-            SurfaceFrameHealth.RegisterDetail(HealthDetail);
-        }
-
         SurfaceLightPump.EnsureStarted(form);
         WinFormsPointerSource.Ensure(form);
 
@@ -1026,6 +916,8 @@ internal sealed class SurfaceRefreshHost
             {
                 host = new SurfaceRefreshHost(form);
                 SurfaceHostRegistry.Add(form, host);
+                // 主动采样：按窗口注册拉取式明细（帧账随健康快照返回，不产生周期性发射）。
+                SurfaceFrameHealth.RegisterWindowDetail(host._windowId, host.BuildHealthDetail);
             }
             catch (Exception ex)
             {

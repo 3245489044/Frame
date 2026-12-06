@@ -42,25 +42,22 @@ public static class LogEmissionGate
     /// </summary>
     public static long CapacityClears => Interlocked.Read(ref _capacityClears);
 
-    /// <summary>窗口内是否允许发射（固定窗口：首条开启窗口，窗口到期重置）。</summary>
+    /// <summary>
+    /// 是否允许发射（**周期打印禁令**：声明了窗口的键不再按墙钟重置，改成「首 N 条之后永久抑制」）。
+    /// <para>禁令口径：任何「载荷未变、仅因时间窗口到期」的重复发射都必须消失；被压下的条数仍逐条计入
+    /// <see cref="SuppressedTotal"/>，保证 NoSilentOutlet（发生量可见）。</para>
+    /// </summary>
     /// <param name="key">受控键（建议 <c>{msgId}|{scope}|{subject}</c>；禁把时间戳/bounds 等易变值放进 key）。</param>
-    /// <param name="windowMs">窗口毫秒（≤0 视作不限频）。</param>
-    /// <param name="maxPerWindow">窗口内最多发射条数（默认 1）。</param>
+    /// <param name="windowMs">仅作「是否启用一次性限流」的开关（&gt;0 启用首 N 条；≤0 不限频）。</param>
+    /// <param name="maxPerWindow">该键终生最多发射条数（默认 1）。</param>
     public static bool ShouldEmit(string key, int windowMs, int maxPerWindow = 1)
     {
         if (string.IsNullOrEmpty(key) || windowMs <= 0 || maxPerWindow <= 0) return true;
 
-        var now = Environment.TickCount64;
         lock (Gate)
         {
             if (States.TryGetValue(key, out var state))
             {
-                if (now - state.WindowStart >= windowMs)
-                {
-                    state.WindowStart = now;
-                    state.Emitted = 0;
-                }
-
                 if (state.Emitted >= maxPerWindow)
                 {
                     state.Suppressed++;
@@ -78,7 +75,7 @@ public static class LogEmissionGate
                 Interlocked.Increment(ref _capacityClears);
             }
 
-            States[key] = new WindowState { WindowStart = now, Emitted = 1 };
+            States[key] = new WindowState { WindowStart = Environment.TickCount64, Emitted = 1 };
             return true;
         }
     }
@@ -97,25 +94,28 @@ public static class LogEmissionGate
         if (string.IsNullOrEmpty(key) || windowMs <= 0 || maxPerWindow <= 0) return true;
         if (!force) return ShouldEmit(key, windowMs, maxPerWindow);
 
-        var now = Environment.TickCount64;
-        lock (Gate)
+        // 周期打印禁令：force 只放宽到「该键终生 maxPerWindow 条」，不再重置窗口（禁止逐拍重复）。
+        if (States.TryGetValue(key, out var state))
         {
-            if (States.TryGetValue(key, out var state))
+            if (state.Emitted >= maxPerWindow)
             {
-                state.WindowStart = now;
-                state.Emitted = 1;
-                return true;
+                state.Suppressed++;
+                Interlocked.Increment(ref _suppressedTotal);
+                return false;
             }
 
-            if (States.Count >= Capacity)
-            {
-                States.Clear();
-                Interlocked.Increment(ref _capacityClears);
-            }
-
-            States[key] = new WindowState { WindowStart = now, Emitted = 1 };
+            state.Emitted++;
             return true;
         }
+
+        if (States.Count >= Capacity)
+        {
+            States.Clear();
+            Interlocked.Increment(ref _capacityClears);
+        }
+
+        States[key] = new WindowState { WindowStart = Environment.TickCount64, Emitted = 1 };
+        return true;
     }
 
     /// <summary>
@@ -155,6 +155,9 @@ public static class LogEmissionGate
         suppressed = 0;
         changed = false;
         if (string.IsNullOrEmpty(key)) { changed = true; return true; }
+
+        // 周期打印禁令：心跳兜底一律关闭（windowMs 只作兼容参数，不再按时钟重复）。
+        windowMs = 0;
 
         var now = Environment.TickCount64;
         lock (Gate)
@@ -294,6 +297,9 @@ public static class LogEmissionGate
     {
         delta = CodeSetDelta.Empty;
         if (string.IsNullOrEmpty(key)) return true;
+
+        // 周期打印禁令：集合未变化时不再按窗口兜底重复发射。
+        windowMs = 0;
 
         var now = Environment.TickCount64;
         var current = NormalizeCodes(codes);

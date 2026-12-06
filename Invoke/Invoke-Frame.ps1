@@ -272,7 +272,8 @@ $ledger = Open-CallLedger -Policy $callPolicy -RepoRoot $repoRoot -Batch $Batch 
 [Environment]::SetEnvironmentVariable('WF_CALL_BATCH', $Batch)
 [Environment]::SetEnvironmentVariable('WF_CALL_PHASE', $Phase)
 $admission = Resolve-CallAdmissibility -Policy $callPolicy -Ledger $ledger -Action $Action -Phase $Phase `
-    -DroppedParams $droppedParams -Ticket $Ticket -Discriminates $Discriminates
+    -DroppedParams $droppedParams -Ticket $Ticket -Discriminates $Discriminates `
+    -RepoRoot $repoRoot -Changed $Changed
 if ($admission.Hard) {
     Write-Host ("[CallGovernor][{0}] {1}" -f $admission.ReasonCode, $admission.Message) -ForegroundColor Yellow
 }

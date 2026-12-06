@@ -155,8 +155,7 @@ public static class LogContractViolations
             .ThenBy(row => row.MsgId, StringComparer.Ordinal)
             .ToArray();
 
-    private static System.Threading.Timer? _summaryTimer;
-    private static int _summaryScheduled;
+    private static int _exitHookInstalled;
     private static string _lastFlushedSignature = string.Empty;
 
     /// <summary>
@@ -232,15 +231,9 @@ public static class LogContractViolations
 
     private static void ScheduleSummary()
     {
-        // 首次登记后 5s 汇总一次；新违例到来时重新计时（同一进程不在主流程刷屏）。
-        if (Interlocked.Exchange(ref _summaryScheduled, 1) == 1)
-        {
-            _summaryTimer?.Change(5000, Timeout.Infinite);
-            return;
-        }
-
-        _summaryTimer = new System.Threading.Timer(_ => FlushSummary(), null, 5000, Timeout.Infinite);
-        // 退出前强制落一次最终账（byte 级计数不再停在首次汇总）。
+        // 周期打印禁令：不再用定时器周期汇总；只在键集合变化（由 FlushSummary 的签名判定）
+        // 与进程退场收口时各落一次。
+        if (Interlocked.Exchange(ref _exitHookInstalled, 1) != 0) return;
         AppDomain.CurrentDomain.ProcessExit += static (_, _) => FlushSummary(force: true);
     }
 
@@ -268,9 +261,7 @@ public static class LogContractViolations
         _rows.Clear();
         Interlocked.Exchange(ref _total, 0);
         Volatile.Write(ref _lastFlushedSignature, string.Empty);
-        Interlocked.Exchange(ref _summaryScheduled, 0);
-        _summaryTimer?.Dispose();
-        _summaryTimer = null;
+        Interlocked.Exchange(ref _exitHookInstalled, 0);
     }
 
     private static IReadOnlyList<string> Normalize(IReadOnlyList<string>? keys)

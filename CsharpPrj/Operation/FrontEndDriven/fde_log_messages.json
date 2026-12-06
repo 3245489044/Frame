@@ -1,33 +1,33 @@
 {
   "version": "1.3",
-  "description": "FrontEndDriven 模块日志消息注册文件 - ★ 2026-08-05 级别降噪：Skip_Child/ParentNotReady→Debug，ApplyResult_summary→Debug，RootMountedVisual→Debug，EventBindingSystem_update_start→Debug；新增 RootControlFallbackByName_debug/RenderStageRunner_ActualHostChildCount_normal 按条件分支；CsgEntryPoint_CollectSnapshot_complete 标记 dep（replaced-by CsgCollectSnapshot_summary）｜★ 2026-08-07 渲染分步成功汇总降噪：布局收敛报告/宿主基准/可见性契约/收集完成/开始应用/挂载结果/事件订阅/root挂载成功 降 Debug 并归 FrontEndDriven.RenderStage|EventBinding 分类（使 LogFilterConfig 黑名单生效）；保留 RenderPipelineComposition_Execute_summary 与 RenderRequestQueue_incremental_done 两条单行汇总为 Info｜★ 2026-08-08 级别降噪：RenderPipelineComposition_Execute_summary→Debug（Execute 仅 Load/Creation 区间，collected=0 为「区间未运行」噪音，真实渲染已由 RenderRequestQueue_incremental_done 单行承载）｜★ 2026-08-12 新增 RenderValidationStage_summary/details（RenderValidationStage 验证审计日志）｜★ 2026-08-27 布局收敛状态机门控：新增 LayoutSubsystem_reflow_converged / LayoutSubsystem_convergence_blocked / _retrying / _abandoned（确定性收敛状态机治「未就绪反复空转」——Blocked 等待挂载信号不重排、Retrying 有限递增退避、Abandoned 明确放弃）",
+  "description": "FrontEndDriven \u6A21\u5757\u65E5\u5FD7\u6D88\u606F\u6CE8\u518C\u6587\u4EF6 - \u2605 2026-08-05 \u7EA7\u522B\u964D\u566A\uFF1ASkip_Child/ParentNotReady\u2192Debug\uFF0CApplyResult_summary\u2192Debug\uFF0CRootMountedVisual\u2192Debug\uFF0CEventBindingSystem_update_start\u2192Debug\uFF1B\u65B0\u589E RootControlFallbackByName_debug/RenderStageRunner_ActualHostChildCount_normal \u6309\u6761\u4EF6\u5206\u652F\uFF1BCsgEntryPoint_CollectSnapshot_complete \u6807\u8BB0 dep\uFF08replaced-by CsgCollectSnapshot_summary\uFF09\uFF5C\u2605 2026-08-07 \u6E32\u67D3\u5206\u6B65\u6210\u529F\u6C47\u603B\u964D\u566A\uFF1A\u5E03\u5C40\u6536\u655B\u62A5\u544A/\u5BBF\u4E3B\u57FA\u51C6/\u53EF\u89C1\u6027\u5951\u7EA6/\u6536\u96C6\u5B8C\u6210/\u5F00\u59CB\u5E94\u7528/\u6302\u8F7D\u7ED3\u679C/\u4E8B\u4EF6\u8BA2\u9605/root\u6302\u8F7D\u6210\u529F \u964D Debug \u5E76\u5F52 FrontEndDriven.RenderStage|EventBinding \u5206\u7C7B\uFF08\u4F7F LogFilterConfig \u9ED1\u540D\u5355\u751F\u6548\uFF09\uFF1B\u4FDD\u7559 RenderPipelineComposition_Execute_summary \u4E0E RenderRequestQueue_incremental_done \u4E24\u6761\u5355\u884C\u6C47\u603B\u4E3A Info\uFF5C\u2605 2026-08-08 \u7EA7\u522B\u964D\u566A\uFF1ARenderPipelineComposition_Execute_summary\u2192Debug\uFF08Execute \u4EC5 Load/Creation \u533A\u95F4\uFF0Ccollected=0 \u4E3A\u300C\u533A\u95F4\u672A\u8FD0\u884C\u300D\u566A\u97F3\uFF0C\u771F\u5B9E\u6E32\u67D3\u5DF2\u7531 RenderRequestQueue_incremental_done \u5355\u884C\u627F\u8F7D\uFF09\uFF5C\u2605 2026-08-12 \u65B0\u589E RenderValidationStage_summary/details\uFF08RenderValidationStage \u9A8C\u8BC1\u5BA1\u8BA1\u65E5\u5FD7\uFF09\uFF5C\u2605 2026-08-27 \u5E03\u5C40\u6536\u655B\u72B6\u6001\u673A\u95E8\u63A7\uFF1A\u65B0\u589E LayoutSubsystem_reflow_converged / LayoutSubsystem_convergence_blocked / _retrying / _abandoned\uFF08\u786E\u5B9A\u6027\u6536\u655B\u72B6\u6001\u673A\u6CBB\u300C\u672A\u5C31\u7EEA\u53CD\u590D\u7A7A\u8F6C\u300D\u2014\u2014Blocked \u7B49\u5F85\u6302\u8F7D\u4FE1\u53F7\u4E0D\u91CD\u6392\u3001Retrying \u6709\u9650\u9012\u589E\u9000\u907F\u3001Abandoned \u660E\u786E\u653E\u5F03\uFF09",
   "messages": {
     "UiThreadMarshaler_timeout": {
-      "template": "[UI封送] 等待超时 — stage={stage}, budgetMs={budgetMs}, lastQueueWaitMs={lastQueueWaitMs}, peakQueueWaitMs={peakQueueWaitMs}, note={note}",
+      "template": "[UI\u5C01\u9001] \u7B49\u5F85\u8D85\u65F6 \u2014 stage={stage}, budgetMs={budgetMs}, lastQueueWaitMs={lastQueueWaitMs}, peakQueueWaitMs={peakQueueWaitMs}, note={note}",
       "level": "Warning",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "engine.texture.publish": {
-      "template": "[引擎] 纹理发布汇总（≥1s） — created={created}, reused={reused}, copiedBytes={copiedBytes}, size={width}x{height}, cachedSections={cached}",
+      "template": "[\u5F15\u64CE] \u7EB9\u7406\u53D1\u5E03\u6C47\u603B\uFF08\u22651s\uFF09 \u2014 created={created}, reused={reused}, copiedBytes={copiedBytes}, size={width}x{height}, cachedSections={cached}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "engine.batch": {
-      "template": "[引擎] 批量通道汇总（≥1s） — calls={calls}, cards={cards}, lastCards={lastCards}, itemsCreated={itemsCreated}, itemsReused={itemsReused}, frameCreated={frameCreated}, frameReused={frameReused}, cardFailures={cardFailures}",
+      "template": "[\u5F15\u64CE] \u6279\u91CF\u901A\u9053\u6C47\u603B\uFF08\u22651s\uFF09 \u2014 calls={calls}, cards={cards}, lastCards={lastCards}, itemsCreated={itemsCreated}, itemsReused={itemsReused}, frameCreated={frameCreated}, frameReused={frameReused}, cardFailures={cardFailures}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "engine.batch.fallback": {
-      "template": "[引擎] 批量通道不可用，回退逐卡路径 — reason={reason}",
+      "template": "[\u5F15\u64CE] \u6279\u91CF\u901A\u9053\u4E0D\u53EF\u7528\uFF0C\u56DE\u9000\u9010\u5361\u8DEF\u5F84 \u2014 reason={reason}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "engine.pool.budget": {
-      "template": "[引擎] 段池预算账（形状签名类别：容量档/登记路径变化才发 + 30s 心跳折叠计数）— generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
+      "template": "[\u5F15\u64CE] \u6BB5\u6C60\u9884\u7B97\u8D26\uFF08\u5F62\u72B6\u7B7E\u540D\u7C7B\u522B\uFF1A\u5BB9\u91CF\u6863/\u767B\u8BB0\u8DEF\u5F84\u53D8\u5316\u624D\u53D1 \u002B 30s \u5FC3\u8DF3\u6298\u53E0\u8BA1\u6570\uFF09\u2014 generation={generation}, demandMiB={demandMiB}, budgetMiB={budgetMiB}, hardMiB={hardMiB}, evictedEntries={evictedEntries}, evictedMiB={evictedMiB}, shapes={shapes}",
       "category": "General",
       "factKey": [
         "generation"
@@ -36,139 +36,139 @@
       "level": "Debug"
     },
     "engine.frame-section.fallback": {
-      "template": "[引擎] 帧段预建回退逐卡路径（慢路径）— cause={cause}, poolRejections={poolRejections}, createFailures={createFailures}, size={width}x{height}, budgetMiB={budgetMiB}, generation={generation}",
+      "template": "[\u5F15\u64CE] \u5E27\u6BB5\u9884\u5EFA\u56DE\u9000\u9010\u5361\u8DEF\u5F84\uFF08\u6162\u8DEF\u5F84\uFF09\u2014 cause={cause}, poolRejections={poolRejections}, createFailures={createFailures}, size={width}x{height}, budgetMiB={budgetMiB}, generation={generation}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "card.flight.begin": {
-      "template": "[飞行] 开始 — card={card}, face={face}, bounds={bounds}, dpi={dpi}, generation={generation}, bound={bound}",
+      "template": "[\u98DE\u884C] \u5F00\u59CB \u2014 card={card}, face={face}, bounds={bounds}, dpi={dpi}, generation={generation}, bound={bound}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "card.flight.capture": {
-      "template": "[飞行] 卡面捕获成功 — card={card}, face={w}x{h}, path={path}, ms={ms}, children={children}",
+      "template": "[\u98DE\u884C] \u5361\u9762\u6355\u83B7\u6210\u529F \u2014 card={card}, face={w}x{h}, path={path}, ms={ms}, children={children}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "card.flight.degrade.capture": {
-      "template": "[飞行] 卡面捕获降级 — card={card}, reason={reason}, children={children}, face={face}, bounds={bounds}",
+      "template": "[\u98DE\u884C] \u5361\u9762\u6355\u83B7\u964D\u7EA7 \u2014 card={card}, reason={reason}, children={children}, face={face}, bounds={bounds}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "card.flight.end": {
-      "template": "[飞行] 结束 — card={card}, updates={updates}, composeDelta={composeDelta}, writeback={writeback}, refreshed={refreshed}, bounds={bounds}",
+      "template": "[\u98DE\u884C] \u7ED3\u675F \u2014 card={card}, updates={updates}, composeDelta={composeDelta}, writeback={writeback}, refreshed={refreshed}, bounds={bounds}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "card.flight.end.unknown": {
-      "template": "[飞行] 结束未知飞行（无对应 begin） — card={card}",
+      "template": "[\u98DE\u884C] \u7ED3\u675F\u672A\u77E5\u98DE\u884C\uFF08\u65E0\u5BF9\u5E94 begin\uFF09 \u2014 card={card}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "card.flight.writeback.failed": {
-      "template": "[飞行] 布局写回失败 — card={card}, error={error}, target={target}, restored={restored}",
+      "template": "[\u98DE\u884C] \u5E03\u5C40\u5199\u56DE\u5931\u8D25 \u2014 card={card}, error={error}, target={target}, restored={restored}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "card.flight.writeback.skipped": {
-      "template": "[飞行] ECS 布局写回跳过 — card={card}, detail={detail}",
+      "template": "[\u98DE\u884C] ECS \u5E03\u5C40\u5199\u56DE\u8DF3\u8FC7 \u2014 card={card}, detail={detail}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "card.flight.cancel": {
-      "template": "[飞行] 取消（不写布局） — card={card}, updates={updates}",
+      "template": "[\u98DE\u884C] \u53D6\u6D88\uFF08\u4E0D\u5199\u5E03\u5C40\uFF09 \u2014 card={card}, updates={updates}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "card.flight.degraded": {
-      "template": "[飞行] 降级（无覆盖层，直接落位） — card={card}, reason={reason}, face={face}, bounds={bounds}",
+      "template": "[\u98DE\u884C] \u964D\u7EA7\uFF08\u65E0\u8986\u76D6\u5C42\uFF0C\u76F4\u63A5\u843D\u4F4D\uFF09 \u2014 card={card}, reason={reason}, face={face}, bounds={bounds}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "RenderCollectStage_zero_count_degraded": {
-      "template": "[渲染] 收集为空，结果判失败 — scope={scope}, note={note}",
+      "template": "[\u6E32\u67D3] \u6536\u96C6\u4E3A\u7A7A\uFF0C\u7ED3\u679C\u5224\u5931\u8D25 \u2014 scope={scope}, note={note}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "RenderValidationStage_validator_exception": {
-      "template": "[渲染] 校验器异常已隔离 — scope={scope}, type={type}, error={error}",
+      "template": "[\u6E32\u67D3] \u6821\u9A8C\u5668\u5F02\u5E38\u5DF2\u9694\u79BB \u2014 scope={scope}, type={type}, error={error}",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "SkinDecorator_unsupported": {
-      "template": "[装饰器] 不支持（未装主题） — type={type}, material={material}, channel={channel}",
+      "template": "[\u88C5\u9970\u5668] \u4E0D\u652F\u6301\uFF08\u672A\u88C5\u4E3B\u9898\uFF09 \u2014 type={type}, material={material}, channel={channel}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_frame_host_unavailable": {
-      "template": "[装饰器] 边框宿主缺边描边 — type={type}, family={family}, material={material}, reason={reason}",
+      "template": "[\u88C5\u9970\u5668] \u8FB9\u6846\u5BBF\u4E3B\u7F3A\u8FB9\u63CF\u8FB9 \u2014 type={type}, family={family}, material={material}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_issues": {
-      "template": "[装饰器] 解析期问题 — type={type}, material={material}, issues={issues}",
+      "template": "[\u88C5\u9970\u5668] \u89E3\u6790\u671F\u95EE\u9898 \u2014 type={type}, material={material}, issues={issues}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_material_unresolved": {
-      "template": "[装饰器] 材质未解析 — type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, family={family}, familySlot={familySlot}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
+      "template": "[\u88C5\u9970\u5668] \u6750\u8D28\u672A\u89E3\u6790 \u2014 type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, family={family}, familySlot={familySlot}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_material_pending": {
-      "template": "[装饰器] 材质待定（目录未就绪，非缺口） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, family={family}, familySlot={familySlot}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
+      "template": "[\u88C5\u9970\u5668] \u6750\u8D28\u5F85\u5B9A\uFF08\u76EE\u5F55\u672A\u5C31\u7EEA\uFF0C\u975E\u7F3A\u53E3\uFF09 \u2014 type={type}, descriptorType={descriptorType}, id={id}, name={name}, skinRefs={skinRefs}, family={family}, familySlot={familySlot}, catalogKey={catalogKey}, catalogMiss={catalogMiss}, catalogEntries={catalogEntries}, fallback={fallback}",
       "category": "FrontEndDriven.Skin",
       "level": "Debug",
       "role": "fact.detail"
     },
     "SkinDecorator_material_not_applicable": {
-      "template": "[装饰器] 绘制材质不适用（属性通道无需 draw 面） — type={type}, descriptorType={descriptorType}, id={id}, name={name}, channel={channel}",
+      "template": "[\u88C5\u9970\u5668] \u7ED8\u5236\u6750\u8D28\u4E0D\u9002\u7528\uFF08\u5C5E\u6027\u901A\u9053\u65E0\u9700 draw \u9762\uFF09 \u2014 type={type}, descriptorType={descriptorType}, id={id}, name={name}, channel={channel}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_material_resolved": {
-      "template": "[装饰器] 材质已解析（撤销先前未解析记录） — type={type}, name={name}",
+      "template": "[\u88C5\u9970\u5668] \u6750\u8D28\u5DF2\u89E3\u6790\uFF08\u64A4\u9500\u5148\u524D\u672A\u89E3\u6790\u8BB0\u5F55\uFF09 \u2014 type={type}, name={name}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_property_color_source": {
-      "template": "[装饰器] 属性面颜色来源（来源变化才落一条） — type={type}, control={control}, material={material}, source={source}, alpha={alpha}",
+      "template": "[\u88C5\u9970\u5668] \u5C5E\u6027\u9762\u989C\u8272\u6765\u6E90\uFF08\u6765\u6E90\u53D8\u5316\u624D\u843D\u4E00\u6761\uFF09 \u2014 type={type}, control={control}, material={material}, source={source}, alpha={alpha}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.compose.geometry_mismatch": {
-      "template": "[表面] 合成几何不一致（快照采集几何 ≠ 当前控件几何；本拍不合成、不发布，控件按代次守卫自绘） — window={window}, frame={frame}, compared={compared}, mismatched={mismatched}, total={total}, cards={cards}, samples={samples}",
+      "template": "[\u8868\u9762] \u5408\u6210\u51E0\u4F55\u4E0D\u4E00\u81F4\uFF08\u5FEB\u7167\u91C7\u96C6\u51E0\u4F55 \u2260 \u5F53\u524D\u63A7\u4EF6\u51E0\u4F55\uFF1B\u672C\u62CD\u4E0D\u5408\u6210\u3001\u4E0D\u53D1\u5E03\uFF0C\u63A7\u4EF6\u6309\u4EE3\u6B21\u5B88\u536B\u81EA\u7ED8\uFF09 \u2014 window={window}, frame={frame}, compared={compared}, mismatched={mismatched}, total={total}, cards={cards}, samples={samples}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_fallback_below_minimum": {
-      "template": "[装饰器] 回退越过最低档 — type={type}, family={family}, material={material}, step={step}, minimum={minimum}, policy={policy}",
+      "template": "[\u88C5\u9970\u5668] \u56DE\u9000\u8D8A\u8FC7\u6700\u4F4E\u6863 \u2014 type={type}, family={family}, material={material}, step={step}, minimum={minimum}, policy={policy}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_splitter_restored": {
-      "template": "[布局] 分隔条比例已恢复 — scope={scope}, control={controlName}, ratio={ratio}",
+      "template": "[\u5E03\u5C40] \u5206\u9694\u6761\u6BD4\u4F8B\u5DF2\u6062\u590D \u2014 scope={scope}, control={controlName}, ratio={ratio}",
       "level": "Info",
       "category": "FrontEndDriven.Layout",
       "role": "fact.terminal",
@@ -177,7 +177,7 @@
       ]
     },
     "ConfigDrivenControlFactory_layout_cache_stale": {
-      "template": "[布局] 用户比例缓存已失效（回退配置设计值） — scope={scope}, control={controlName}, ratio={ratio}, configured={configured}, reason={reason}",
+      "template": "[\u5E03\u5C40] \u7528\u6237\u6BD4\u4F8B\u7F13\u5B58\u5DF2\u5931\u6548\uFF08\u56DE\u9000\u914D\u7F6E\u8BBE\u8BA1\u503C\uFF09 \u2014 scope={scope}, control={controlName}, ratio={ratio}, configured={configured}, reason={reason}",
       "level": "Info",
       "category": "FrontEndDriven.Layout",
       "role": "fact.terminal",
@@ -186,7 +186,7 @@
       ]
     },
     "Ui_ResetLayoutState": {
-      "template": "[布局] 用户布局态已重置 — scope={scope}",
+      "template": "[\u5E03\u5C40] \u7528\u6237\u5E03\u5C40\u6001\u5DF2\u91CD\u7F6E \u2014 scope={scope}",
       "level": "Info",
       "category": "FrontEndDriven.Layout",
       "role": "fact.terminal",
@@ -195,55 +195,55 @@
       ]
     },
     "Layout_MinWidth_Overflow": {
-      "template": "[布局] 最小宽度溢出 — effective={effective}, nominalWidth={nominalWidth}, minWidthPx={minWidthPx}, allocatedWidth={allocatedWidth}, overflowPx={overflowPx}",
+      "template": "[\u5E03\u5C40] \u6700\u5C0F\u5BBD\u5EA6\u6EA2\u51FA \u2014 effective={effective}, nominalWidth={nominalWidth}, minWidthPx={minWidthPx}, allocatedWidth={allocatedWidth}, overflowPx={overflowPx}",
       "level": "Warn",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "Layout_Allocation_NotAdopted": {
-      "template": "[布局] 分配记录与当前父矩形不符（本趟不采用，按当前父矩形重算并套最小宽下界）— scope={scope}, count={count}, sample={sample}",
+      "template": "[\u5E03\u5C40] \u5206\u914D\u8BB0\u5F55\u4E0E\u5F53\u524D\u7236\u77E9\u5F62\u4E0D\u7B26\uFF08\u672C\u8D9F\u4E0D\u91C7\u7528\uFF0C\u6309\u5F53\u524D\u7236\u77E9\u5F62\u91CD\u7B97\u5E76\u5957\u6700\u5C0F\u5BBD\u4E0B\u754C\uFF09\u2014 scope={scope}, count={count}, sample={sample}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "Layout_Band_Overflow": {
-      "template": "[布局] 行带溢出（带级汇总，成员明细内附） — parent={parent}, bandTop={bandTop}, bandHeight={bandHeight}, parentWidth={parentWidth}, overflowPx={overflowPx}, infeasible={infeasible}, minSumPx={minSumPx}, memberCount={memberCount}, members={members}",
+      "template": "[\u5E03\u5C40] \u884C\u5E26\u6EA2\u51FA\uFF08\u5E26\u7EA7\u6C47\u603B\uFF0C\u6210\u5458\u660E\u7EC6\u5185\u9644\uFF09 \u2014 parent={parent}, bandTop={bandTop}, bandHeight={bandHeight}, parentWidth={parentWidth}, overflowPx={overflowPx}, infeasible={infeasible}, minSumPx={minSumPx}, memberCount={memberCount}, members={members}",
       "level": "Warn",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "Layout_Band_Overflow_Summary": {
-      "template": "[布局] 行带溢出汇总（父级一行；带级明细仅在结构不可容纳时另落） — parent={parent}, bandCount={bandCount}, infeasibleBands={infeasibleBands}, parentWidth={parentWidth}, maxOverflowPx={maxOverflowPx}, worstBandTop={worstBandTop}, minSumPx={minSumPx}, memberCountSum={memberCountSum}",
+      "template": "[\u5E03\u5C40] \u884C\u5E26\u6EA2\u51FA\u6C47\u603B\uFF08\u7236\u7EA7\u4E00\u884C\uFF1B\u5E26\u7EA7\u660E\u7EC6\u4EC5\u5728\u7ED3\u6784\u4E0D\u53EF\u5BB9\u7EB3\u65F6\u53E6\u843D\uFF09 \u2014 parent={parent}, bandCount={bandCount}, infeasibleBands={infeasibleBands}, parentWidth={parentWidth}, maxOverflowPx={maxOverflowPx}, worstBandTop={worstBandTop}, minSumPx={minSumPx}, memberCountSum={memberCountSum}",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail",
       "level": "Debug"
     },
     "SkinAppearance_Install": {
-      "template": "[皮肤] 外观装配完成 — enabled={enabled}, profile={profile}, carrier={carrier}, catalog={catalog}, catalogProperty={catalogProperty}, global={global}, globalProperty={globalProperty}, layers={layers}, unresolvedTokens={unresolvedTokens}",
+      "template": "[\u76AE\u80A4] \u5916\u89C2\u88C5\u914D\u5B8C\u6210 \u2014 enabled={enabled}, profile={profile}, carrier={carrier}, catalog={catalog}, catalogProperty={catalogProperty}, global={global}, globalProperty={globalProperty}, layers={layers}, unresolvedTokens={unresolvedTokens}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_consumer_failed": {
-      "template": "[皮肤] 切档后的消费方处理失败（不回滚切档结果） — profile={profile}, message={message}",
+      "template": "[\u76AE\u80A4] \u5207\u6863\u540E\u7684\u6D88\u8D39\u65B9\u5904\u7406\u5931\u8D25\uFF08\u4E0D\u56DE\u6EDA\u5207\u6863\u7ED3\u679C\uFF09 \u2014 profile={profile}, message={message}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_commit_failed": {
-      "template": "[皮肤] 外观档切换失败（已回滚，不落盘） — target={target}, carrier={carrier}, stage={stage}, previous={previous}",
+      "template": "[\u76AE\u80A4] \u5916\u89C2\u6863\u5207\u6362\u5931\u8D25\uFF08\u5DF2\u56DE\u6EDA\uFF0C\u4E0D\u843D\u76D8\uFF09 \u2014 target={target}, carrier={carrier}, stage={stage}, previous={previous}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_rollback_failed": {
-      "template": "[皮肤] 外观档回滚失败（已退化为卸载着色） — target={target}, previous={previous}, carrier={carrier}, error={error}",
+      "template": "[\u76AE\u80A4] \u5916\u89C2\u6863\u56DE\u6EDA\u5931\u8D25\uFF08\u5DF2\u9000\u5316\u4E3A\u5378\u8F7D\u7740\u8272\uFF09 \u2014 target={target}, previous={previous}, carrier={carrier}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SurfaceQualitySettings_tier_unsupported_ignored": {
-      "template": "[皮肤] 画质档 tier=Unsupported 视为未设置，回落声明默认 — scope={scope}, value={value}",
+      "template": "[\u76AE\u80A4] \u753B\u8D28\u6863 tier=Unsupported \u89C6\u4E3A\u672A\u8BBE\u7F6E\uFF0C\u56DE\u843D\u58F0\u660E\u9ED8\u8BA4 \u2014 scope={scope}, value={value}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -252,25 +252,25 @@
       ]
     },
     "surface.refresh": {
-      "template": "[表面] 窗口帧刷新调度 — name={name}, data={data}, error={error}",
+      "template": "[\u8868\u9762] \u7A97\u53E3\u5E27\u5237\u65B0\u8C03\u5EA6 \u2014 name={name}, data={data}, error={error}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.refresh.failed": {
-      "template": "[表面] 窗口帧刷新失败（已按可见降级继续） — slot={slot}, stage={stage}, subject={subject}, scope={scope}, retryClass={retryClass}, fatalToDevice={fatalToDevice}, error={error}",
+      "template": "[\u8868\u9762] \u7A97\u53E3\u5E27\u5237\u65B0\u5931\u8D25\uFF08\u5DF2\u6309\u53EF\u89C1\u964D\u7EA7\u7EE7\u7EED\uFF09 \u2014 slot={slot}, stage={stage}, subject={subject}, scope={scope}, retryClass={retryClass}, fatalToDevice={fatalToDevice}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.refresh.failed.repeat": {
-      "template": "[表面] 帧刷新失败（持续，同槽同阶段同主体） — slot={slot}, stage={stage}, count={count}, subject={subject}, scope={scope}, retryClass={retryClass}, fatalToDevice={fatalToDevice}, error={error}",
+      "template": "[\u8868\u9762] \u5E27\u5237\u65B0\u5931\u8D25\uFF08\u6301\u7EED\uFF0C\u540C\u69FD\u540C\u9636\u6BB5\u540C\u4E3B\u4F53\uFF09 \u2014 slot={slot}, stage={stage}, count={count}, subject={subject}, scope={scope}, retryClass={retryClass}, fatalToDevice={fatalToDevice}, error={error}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.refresh.failed.card": {
-      "template": "[表面] 单卡合成失败（同卡同阶段同类型首帧带栈，后续只计数） — window={window}, stage={stage}, card={card}, slot={slot}, errorType={errorType}, message={message}, stack={stack}, suppressed={suppressed}",
+      "template": "[\u8868\u9762] \u5355\u5361\u5408\u6210\u5931\u8D25\uFF08\u540C\u5361\u540C\u9636\u6BB5\u540C\u7C7B\u578B\u9996\u5E27\u5E26\u6808\uFF0C\u540E\u7EED\u53EA\u8BA1\u6570\uFF09 \u2014 window={window}, stage={stage}, card={card}, slot={slot}, errorType={errorType}, message={message}, stack={stack}, suppressed={suppressed}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail",
@@ -280,7 +280,7 @@
       }
     },
     "surface.present_model.source": {
-      "template": "[表面] 呈现模型来源（计划缺失/已发布都必须可指认） — reason={reason}, presentModel={presentModel}, planFingerprint={planFingerprint}",
+      "template": "[\u8868\u9762] \u5448\u73B0\u6A21\u578B\u6765\u6E90\uFF08\u8BA1\u5212\u7F3A\u5931/\u5DF2\u53D1\u5E03\u90FD\u5FC5\u987B\u53EF\u6307\u8BA4\uFF09 \u2014 reason={reason}, presentModel={presentModel}, planFingerprint={planFingerprint}",
       "category": "FrontEndDriven.Skin",
       "factKey": [
         "reason"
@@ -289,7 +289,7 @@
       "level": "Debug"
     },
     "SurfaceThemeRuntime_page_decision": {
-      "template": "[表面] 页底决策（同码只落一次，分码计数见快照） — reason={reason}, view={view}, body={body}, composition={composition}",
+      "template": "[\u8868\u9762] \u9875\u5E95\u51B3\u7B56\uFF08\u540C\u7801\u53EA\u843D\u4E00\u6B21\uFF0C\u5206\u7801\u8BA1\u6570\u89C1\u5FEB\u7167\uFF09 \u2014 reason={reason}, view={view}, body={body}, composition={composition}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -298,7 +298,7 @@
       ]
     },
     "surface-frame-view-warmed": {
-      "template": "[表面] 帧视图声明预热完成 — view={view}, available={available}, sourcePath={sourcePath}, fingerprint={fingerprint}, diagnostic={diagnostic}",
+      "template": "[\u8868\u9762] \u5E27\u89C6\u56FE\u58F0\u660E\u9884\u70ED\u5B8C\u6210 \u2014 view={view}, available={available}, sourcePath={sourcePath}, fingerprint={fingerprint}, diagnostic={diagnostic}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -310,13 +310,13 @@
       ]
     },
     "surface-frame-view-warm-skipped": {
-      "template": "[表面] 帧视图预热已跳过（幂等门）: repeat={repeat}",
+      "template": "[\u8868\u9762] \u5E27\u89C6\u56FE\u9884\u70ED\u5DF2\u8DF3\u8FC7\uFF08\u5E42\u7B49\u95E8\uFF09: repeat={repeat}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface-frame-view-unavailable": {
-      "template": "[表面] 帧视图声明不可用 — view={view}, available={available}, sourcePath={sourcePath}, fingerprint={fingerprint}, diagnostic={diagnostic}",
+      "template": "[\u8868\u9762] \u5E27\u89C6\u56FE\u58F0\u660E\u4E0D\u53EF\u7528 \u2014 view={view}, available={available}, sourcePath={sourcePath}, fingerprint={fingerprint}, diagnostic={diagnostic}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail",
@@ -325,7 +325,7 @@
       ]
     },
     "surface-render-host-context-unbound": {
-      "template": "[表面] 渲染宿主端口未注册（组合根缺陷，本入口可见降级） — caller={caller}",
+      "template": "[\u8868\u9762] \u6E32\u67D3\u5BBF\u4E3B\u7AEF\u53E3\u672A\u6CE8\u518C\uFF08\u7EC4\u5408\u6839\u7F3A\u9677\uFF0C\u672C\u5165\u53E3\u53EF\u89C1\u964D\u7EA7\uFF09 \u2014 caller={caller}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -334,91 +334,91 @@
       ]
     },
     "surface-render-host-context-duplicate": {
-      "template": "[表面] 渲染宿主端口重复注册（首胜，后续实例被忽略） — sameInstance={sameInstance}",
+      "template": "[\u8868\u9762] \u6E32\u67D3\u5BBF\u4E3B\u7AEF\u53E3\u91CD\u590D\u6CE8\u518C\uFF08\u9996\u80DC\uFF0C\u540E\u7EED\u5B9E\u4F8B\u88AB\u5FFD\u7565\uFF09 \u2014 sameInstance={sameInstance}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface-render-host-resolve-failed": {
-      "template": "[表面] 载体表面解析失败（保留既有路径并可见降级） — carrier={carrier}, message={message}",
+      "template": "[\u8868\u9762] \u8F7D\u4F53\u8868\u9762\u89E3\u6790\u5931\u8D25\uFF08\u4FDD\u7559\u65E2\u6709\u8DEF\u5F84\u5E76\u53EF\u89C1\u964D\u7EA7\uFF09 \u2014 carrier={carrier}, message={message}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDiagnostics_light_push_failed": {
-      "template": "[表面] 锚点推送失败（落界/落地分离判定；每 viewer 实例一条） — viewer={viewer}, instance={instance}, old={oldValue}, new={newValue}, page={pageValue}, ok={ok}, inside={inside}, landed={landed}",
+      "template": "[\u8868\u9762] \u951A\u70B9\u63A8\u9001\u5931\u8D25\uFF08\u843D\u754C/\u843D\u5730\u5206\u79BB\u5224\u5B9A\uFF1B\u6BCF viewer \u5B9E\u4F8B\u4E00\u6761\uFF09 \u2014 viewer={viewer}, instance={instance}, old={oldValue}, new={newValue}, page={pageValue}, ok={ok}, inside={inside}, landed={landed}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDiagnostics_carrier_projection": {
-      "template": "[表面] 载体投影（逐载体换算证据） — carrier={carrier}, world={world}, origin={origin}, local={local}, reconstructed={reconstructed}, rect={rect}, inside={inside}",
+      "template": "[\u8868\u9762] \u8F7D\u4F53\u6295\u5F71\uFF08\u9010\u8F7D\u4F53\u6362\u7B97\u8BC1\u636E\uFF09 \u2014 carrier={carrier}, world={world}, origin={origin}, local={local}, reconstructed={reconstructed}, rect={rect}, inside={inside}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_paint_failed": {
-      "template": "[皮肤] 绘制帧失败（已记录 Failed 报告并继续，不中断重绘） — type={type}, control={control}, material={material}, exception={exception}",
+      "template": "[\u76AE\u80A4] \u7ED8\u5236\u5E27\u5931\u8D25\uFF08\u5DF2\u8BB0\u5F55 Failed \u62A5\u544A\u5E76\u7EE7\u7EED\uFF0C\u4E0D\u4E2D\u65AD\u91CD\u7ED8\uFF09 \u2014 type={type}, control={control}, material={material}, exception={exception}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_skipped": {
-      "template": "[皮肤] 绘制跳过（无快照面，回落到属性实心面） — material={material}, skipped={skipped}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, suppressed={suppressed}",
+      "template": "[\u76AE\u80A4] \u7ED8\u5236\u8DF3\u8FC7\uFF08\u65E0\u5FEB\u7167\u9762\uFF0C\u56DE\u843D\u5230\u5C5E\u6027\u5B9E\u5FC3\u9762\uFF09 \u2014 material={material}, skipped={skipped}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, suppressed={suppressed}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_paint_free_unavailable": {
-      "template": "[皮肤] 无法置为不绘制命中区（整窗合成路径将退化为控件自绘覆盖） — type={type}, control={control}, reason={reason}",
+      "template": "[\u76AE\u80A4] \u65E0\u6CD5\u7F6E\u4E3A\u4E0D\u7ED8\u5236\u547D\u4E2D\u533A\uFF08\u6574\u7A97\u5408\u6210\u8DEF\u5F84\u5C06\u9000\u5316\u4E3A\u63A7\u4EF6\u81EA\u7ED8\u8986\u76D6\uFF09 \u2014 type={type}, control={control}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface-anchor-collision": {
-      "template": "[表面] 多 viewer 锚点值相同（疑换算共用） — signature={signature}, first={first}, second={second}",
+      "template": "[\u8868\u9762] \u591A viewer \u951A\u70B9\u503C\u76F8\u540C\uFF08\u7591\u6362\u7B97\u5171\u7528\uFF09 \u2014 signature={signature}, first={first}, second={second}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "WinFormApplier_SkinAttachFailed": {
-      "template": "[皮肤] 控件装配失败（已按可见降级继续，不中断整页渲染） — nodeId={nodeId}, type={type}, error={error}",
+      "template": "[\u76AE\u80A4] \u63A7\u4EF6\u88C5\u914D\u5931\u8D25\uFF08\u5DF2\u6309\u53EF\u89C1\u964D\u7EA7\u7EE7\u7EED\uFF0C\u4E0D\u4E2D\u65AD\u6574\u9875\u6E32\u67D3\uFF09 \u2014 nodeId={nodeId}, type={type}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "EcsGate_DoLoadAndRender_mount": {
-      "template": "EcsGate 渲染挂载统计 — scope={scope}, succeeded={succeeded}, collected={collectedCount}, applied={appliedCount}, mounted={mountedCount}, orphan={orphanCount}, hostActualChildCount={hostActualChildCount}",
+      "template": "EcsGate \u6E32\u67D3\u6302\u8F7D\u7EDF\u8BA1 \u2014 scope={scope}, succeeded={succeeded}, collected={collectedCount}, applied={appliedCount}, mounted={mountedCount}, orphan={orphanCount}, hostActualChildCount={hostActualChildCount}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "LayoutSubsystem_tracked": {
-      "template": "布局子系统：注册宿主 Resize 源 — scope={scope}, host={host}",
+      "template": "\u5E03\u5C40\u5B50\u7CFB\u7EDF\uFF1A\u6CE8\u518C\u5BBF\u4E3B Resize \u6E90 \u2014 scope={scope}, host={host}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutFirstShow_mount": {
-      "template": "首显取证·挂载入口 — scope={scope}, partRender={partRender}, host={host}, hostClient={hostClient}, layoutSubsystem={layoutSubsystem}, reflowNowInvoked={reflowNowInvoked}",
+      "template": "\u9996\u663E\u53D6\u8BC1\u00B7\u6302\u8F7D\u5165\u53E3 \u2014 scope={scope}, partRender={partRender}, host={host}, hostClient={hostClient}, layoutSubsystem={layoutSubsystem}, reflowNowInvoked={reflowNowInvoked}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutFirstShow_basis": {
-      "template": "首显取证·基准决议 — scope={scope}, host={host}, hostClient={hostClient}, basis={basis}, basisSource={basisSource}, result={result}",
+      "template": "\u9996\u663E\u53D6\u8BC1\u00B7\u57FA\u51C6\u51B3\u8BAE \u2014 scope={scope}, host={host}, hostClient={hostClient}, basis={basis}, basisSource={basisSource}, result={result}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutFirstShow_reflow": {
-      "template": "首显取证·重排执行 — scope={scope}, readiness={readiness}, hostClient={hostClient}, basisBefore={basisBefore}, basisAfter={basisAfter}, executed={executed}, updated={updated}",
+      "template": "\u9996\u663E\u53D6\u8BC1\u00B7\u91CD\u6392\u6267\u884C \u2014 scope={scope}, readiness={readiness}, hostClient={hostClient}, basisBefore={basisBefore}, basisAfter={basisAfter}, executed={executed}, updated={updated}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutFirstShow_geometry": {
-      "template": "首显取证·几何信号 — scope={scope}, hostClient={hostClient}, cachedBefore={cachedBefore}, cachedAfter={cachedAfter}, changed={changed}, quiet={quiet}, suppressed={suppressed}, scheduled={scheduled}",
+      "template": "\u9996\u663E\u53D6\u8BC1\u00B7\u51E0\u4F55\u4FE1\u53F7 \u2014 scope={scope}, hostClient={hostClient}, cachedBefore={cachedBefore}, cachedAfter={cachedAfter}, changed={changed}, quiet={quiet}, suppressed={suppressed}, scheduled={scheduled}",
       "level": "Info",
       "category": "FrontEndDriven.Layout",
       "role": "fact.terminal",
@@ -427,103 +427,103 @@
       ]
     },
     "LayoutFirstShow_project": {
-      "template": "首显取证·投影 — scope={scope}, call={call}, pass={pass}, control={control}, ecs={ecs}, rel={rel}, marker={marker}, skipped={skipped}, physical={physical}, relBasis={relBasis}, ecsBasis={ecsBasis}, physicalBasis={physicalBasis}",
+      "template": "\u9996\u663E\u53D6\u8BC1\u00B7\u6295\u5F71 \u2014 scope={scope}, call={call}, pass={pass}, control={control}, ecs={ecs}, rel={rel}, marker={marker}, skipped={skipped}, physical={physical}, relBasis={relBasis}, ecsBasis={ecsBasis}, physicalBasis={physicalBasis}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutFirstShow_splitter": {
-      "template": "首显取证·分割条 — scope={scope}, control={control}, ratio={ratio}, ecsWidth={ecsWidth}, physicalWidth={physicalWidth}, distance={distance}, physicalDistance={physicalDistance}",
+      "template": "\u9996\u663E\u53D6\u8BC1\u00B7\u5206\u5272\u6761 \u2014 scope={scope}, control={control}, ratio={ratio}, ecsWidth={ecsWidth}, physicalWidth={physicalWidth}, distance={distance}, physicalDistance={physicalDistance}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_untracked": {
-      "template": "布局子系统：退订宿主 Resize — scope={scope}",
+      "template": "\u5E03\u5C40\u5B50\u7CFB\u7EDF\uFF1A\u9000\u8BA2\u5BBF\u4E3B Resize \u2014 scope={scope}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_reflow": {
-      "template": "布局子系统反应式重排（仅 Bounds 投影） — scope={scope}, updated={updated}",
+      "template": "\u5E03\u5C40\u5B50\u7CFB\u7EDF\u53CD\u5E94\u5F0F\u91CD\u6392\uFF08\u4EC5 Bounds \u6295\u5F71\uFF09 \u2014 scope={scope}, updated={updated}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_reflow_converged": {
-      "template": "布局子系统重排已收敛（本轮投影无实际变更，幂等短路） — scope={scope}",
+      "template": "\u5E03\u5C40\u5B50\u7CFB\u7EDF\u91CD\u6392\u5DF2\u6536\u655B\uFF08\u672C\u8F6E\u6295\u5F71\u65E0\u5B9E\u9645\u53D8\u66F4\uFF0C\u5E42\u7B49\u77ED\u8DEF\uFF09 \u2014 scope={scope}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_geometry_unchanged": {
-      "template": "布局失效值差门控：宿主 Resize 提醒但几何未变，跳过重排调度 — scope={scope}, geometry={geometry}",
+      "template": "\u5E03\u5C40\u5931\u6548\u503C\u5DEE\u95E8\u63A7\uFF1A\u5BBF\u4E3B Resize \u63D0\u9192\u4F46\u51E0\u4F55\u672A\u53D8\uFF0C\u8DF3\u8FC7\u91CD\u6392\u8C03\u5EA6 \u2014 scope={scope}, geometry={geometry}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_convergence_blocked": {
-      "template": "布局收敛状态机：宿主未挂载/Form，等待挂载信号，不重排不空转 — scope={scope}, note={note}",
+      "template": "\u5E03\u5C40\u6536\u655B\u72B6\u6001\u673A\uFF1A\u5BBF\u4E3B\u672A\u6302\u8F7D/Form\uFF0C\u7B49\u5F85\u6302\u8F7D\u4FE1\u53F7\uFF0C\u4E0D\u91CD\u6392\u4E0D\u7A7A\u8F6C \u2014 scope={scope}, note={note}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_convergence_retrying": {
-      "template": "布局收敛状态机：宿主/基准瞬态未就绪，有限递增退避重试 — scope={scope}, attempt={attempt}",
+      "template": "\u5E03\u5C40\u6536\u655B\u72B6\u6001\u673A\uFF1A\u5BBF\u4E3B/\u57FA\u51C6\u77AC\u6001\u672A\u5C31\u7EEA\uFF0C\u6709\u9650\u9012\u589E\u9000\u907F\u91CD\u8BD5 \u2014 scope={scope}, attempt={attempt}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_convergence_abandoned": {
-      "template": "布局收敛状态机：宿主/基准连续未就绪，退避预算耗尽，明确放弃（有效几何或重新挂载可自愈） — scope={scope}, note={note}, attempt={attempt}, host={host}, hostClient={hostClient}, parentClient={parentClient}",
+      "template": "\u5E03\u5C40\u6536\u655B\u72B6\u6001\u673A\uFF1A\u5BBF\u4E3B/\u57FA\u51C6\u8FDE\u7EED\u672A\u5C31\u7EEA\uFF0C\u9000\u907F\u9884\u7B97\u8017\u5C3D\uFF0C\u660E\u786E\u653E\u5F03\uFF08\u6709\u6548\u51E0\u4F55\u6216\u91CD\u65B0\u6302\u8F7D\u53EF\u81EA\u6108\uFF09 \u2014 scope={scope}, note={note}, attempt={attempt}, host={host}, hostClient={hostClient}, parentClient={parentClient}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_convergence_revived": {
-      "template": "布局收敛状态机：Abandoned 隔离已解除（有效几何/有效重排请求到达） — scope={scope}, reason={reason}",
+      "template": "\u5E03\u5C40\u6536\u655B\u72B6\u6001\u673A\uFF1AAbandoned \u9694\u79BB\u5DF2\u89E3\u9664\uFF08\u6709\u6548\u51E0\u4F55/\u6709\u6548\u91CD\u6392\u8BF7\u6C42\u5230\u8FBE\uFF09 \u2014 scope={scope}, reason={reason}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_zero_yield_projection": {
-      "template": "布局投影 0 产出取证（只对 totalChanged==0 打一行，用于确认第二次投影是否来自 Reflow 收敛循环） — scope={scope}, caller={caller}, round={round}, basisFeedback={basisFeedback}",
+      "template": "\u5E03\u5C40\u6295\u5F71 0 \u4EA7\u51FA\u53D6\u8BC1\uFF08\u53EA\u5BF9 totalChanged==0 \u6253\u4E00\u884C\uFF0C\u7528\u4E8E\u786E\u8BA4\u7B2C\u4E8C\u6B21\u6295\u5F71\u662F\u5426\u6765\u81EA Reflow \u6536\u655B\u5FAA\u73AF\uFF09 \u2014 scope={scope}, caller={caller}, round={round}, basisFeedback={basisFeedback}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutScheduler_work_failed": {
-      "template": "布局调度器执行失败 — scope={scope}, error={error}",
+      "template": "\u5E03\u5C40\u8C03\u5EA6\u5668\u6267\u884C\u5931\u8D25 \u2014 scope={scope}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutScheduler_drain_budget_exhausted": {
-      "template": "布局调度器排空预算耗尽，剩余待重算作用域滞留，已重新调度 — pendingCount={pendingCount}",
+      "template": "\u5E03\u5C40\u8C03\u5EA6\u5668\u6392\u7A7A\u9884\u7B97\u8017\u5C3D\uFF0C\u5269\u4F59\u5F85\u91CD\u7B97\u4F5C\u7528\u57DF\u6EDE\u7559\uFF0C\u5DF2\u91CD\u65B0\u8C03\u5EA6 \u2014 pendingCount={pendingCount}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutScheduler_drain_reschedule_giveup": {
-      "template": "布局调度器放弃重新调度 — scope={scope}, budgetKind={budgetKind}, decision={decision}, pendingCount={pendingCount}, consecutive={consecutive}, note={note}",
+      "template": "\u5E03\u5C40\u8C03\u5EA6\u5668\u653E\u5F03\u91CD\u65B0\u8C03\u5EA6 \u2014 scope={scope}, budgetKind={budgetKind}, decision={decision}, pendingCount={pendingCount}, consecutive={consecutive}, note={note}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "VisibilityContract_self_heal_requested": {
-      "template": "可见性契约违规已入队自愈重渲染（2s 节流窗） — scope={scope}, violated={violated}, stillViolated={stillViolated}, healableViolated={healableViolated}",
+      "template": "\u53EF\u89C1\u6027\u5951\u7EA6\u8FDD\u89C4\u5DF2\u5165\u961F\u81EA\u6108\u91CD\u6E32\u67D3\uFF082s \u8282\u6D41\u7A97\uFF09 \u2014 scope={scope}, violated={violated}, stillViolated={stillViolated}, healableViolated={healableViolated}",
       "level": "Warning",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "OnSplitterMoved_truth_update": {
-      "template": "Splitter 拖拽真源回灌 — entity={entityId}, ratio={ratio}",
+      "template": "Splitter \u62D6\u62FD\u771F\u6E90\u56DE\u704C \u2014 entity={entityId}, ratio={ratio}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "ScopeLifecycleAdapter_render_outcome": {
-      "template": "ScopeLifecycleAdapter 渲染判据 — scope={scope}, config={configPath}, renderSucceeded={renderSucceeded}, rootAttached={rootAttached}, hostActualChildCount={hostActualChildCount}, contentMounted={contentMounted}, mountVisible={mountVisible}",
+      "template": "ScopeLifecycleAdapter \u6E32\u67D3\u5224\u636E \u2014 scope={scope}, config={configPath}, renderSucceeded={renderSucceeded}, rootAttached={rootAttached}, hostActualChildCount={hostActualChildCount}, contentMounted={contentMounted}, mountVisible={mountVisible}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
@@ -547,157 +547,157 @@
       "role": "fact.detail"
     },
     "CsgEntryPoint_Collect_start": {
-      "template": "CsgEntryPoint: 开始收集 ECS World 状态",
+      "template": "CsgEntryPoint: \u5F00\u59CB\u6536\u96C6 ECS World \u72B6\u6001",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "CsgEntryPoint_Collect_complete": {
-      "template": "CsgEntryPoint: ECS World 状态收集完成, entityCount={entityCount}",
+      "template": "CsgEntryPoint: ECS World \u72B6\u6001\u6536\u96C6\u5B8C\u6210, entityCount={entityCount}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsInputPort_LoadConfig_complete": {
-      "template": "EcsInputPort: UI 配置加载完成, rootEntityId={rootEntityId}",
+      "template": "EcsInputPort: UI \u914D\u7F6E\u52A0\u8F7D\u5B8C\u6210, rootEntityId={rootEntityId}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsInputPort_RegisterWorkflows": {
-      "template": "EcsInputPort: 配置侧工作流注册完成, workflowCount={workflowCount}, names={names}",
+      "template": "EcsInputPort: \u914D\u7F6E\u4FA7\u5DE5\u4F5C\u6D41\u6CE8\u518C\u5B8C\u6210, workflowCount={workflowCount}, names={names}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsInputPort_ApplyDataChange_start": {
-      "template": "EcsInputPort: 开始应用数据变更: entityId={entityId}, componentType={componentType}",
+      "template": "EcsInputPort: \u5F00\u59CB\u5E94\u7528\u6570\u636E\u53D8\u66F4: entityId={entityId}, componentType={componentType}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormsOutputPort_ApplySnapshot_start": {
-      "template": "WinFormsOutputPort: 开始应用 WinFormSnapshot, controlCount={controlCount}, relationCount={relationCount}",
+      "template": "WinFormsOutputPort: \u5F00\u59CB\u5E94\u7528 WinFormSnapshot, controlCount={controlCount}, relationCount={relationCount}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "WinFormsOutputPort_Skip_ChildNotReady": {
-      "template": "WinFormsOutputPort: 子控件未就绪跳过挂载 — childEntityId={childEntityId}, parentEntityId={parentEntityId}, note={note}",
+      "template": "WinFormsOutputPort: \u5B50\u63A7\u4EF6\u672A\u5C31\u7EEA\u8DF3\u8FC7\u6302\u8F7D \u2014 childEntityId={childEntityId}, parentEntityId={parentEntityId}, note={note}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormsOutputPort_Skip_ParentNotReady": {
-      "template": "WinFormsOutputPort: 父控件未就绪跳过挂载 — childEntityId={childEntityId}, parentEntityId={parentEntityId}, note={note}",
+      "template": "WinFormsOutputPort: \u7236\u63A7\u4EF6\u672A\u5C31\u7EEA\u8DF3\u8FC7\u6302\u8F7D \u2014 childEntityId={childEntityId}, parentEntityId={parentEntityId}, note={note}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "SyncActualContainerSizes_mismatch": {
-      "template": "SyncActualContainerSizes: 容器尺寸不一致 — entityId={entityId}, controlName={controlName}, controlType={controlType}, ecsWidth={ecsWidth}, ecsHeight={ecsHeight}, actualWidth={actualWidth}, actualHeight={actualHeight}, note={note}",
+      "template": "SyncActualContainerSizes: \u5BB9\u5668\u5C3A\u5BF8\u4E0D\u4E00\u81F4 \u2014 entityId={entityId}, controlName={controlName}, controlType={controlType}, ecsWidth={ecsWidth}, ecsHeight={ecsHeight}, actualWidth={actualWidth}, actualHeight={actualHeight}, note={note}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "SyncActualContainerSizes_combo_exempted": {
-      "template": "SyncActualContainerSizes: ComboBox DropDownList 高度平台豁免 — entityId={entityId}, controlName={controlName}, ecsWidth={ecsWidth}, ecsHeight={ecsHeight}, actualWidth={actualWidth}, actualHeight={actualHeight}",
+      "template": "SyncActualContainerSizes: ComboBox DropDownList \u9AD8\u5EA6\u5E73\u53F0\u8C41\u514D \u2014 entityId={entityId}, controlName={controlName}, ecsWidth={ecsWidth}, ecsHeight={ecsHeight}, actualWidth={actualWidth}, actualHeight={actualHeight}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "SyncActualContainerSizes_failed": {
-      "template": "SyncActualContainerSizes: 读取容器尺寸失败 — entityId={entityId}, controlName={controlName}, error={error}",
+      "template": "SyncActualContainerSizes: \u8BFB\u53D6\u5BB9\u5668\u5C3A\u5BF8\u5931\u8D25 \u2014 entityId={entityId}, controlName={controlName}, error={error}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormApplier_FindControl_ParseFailed": {
-      "template": "Apply 跳过: Entity 解析失败 — nodeId={nodeId}, name={name}",
+      "template": "Apply \u8DF3\u8FC7: Entity \u89E3\u6790\u5931\u8D25 \u2014 nodeId={nodeId}, name={name}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormApplier_Apply_skipped_empty": {
-      "template": "WinFormApplier: 空快照跳过应用",
+      "template": "WinFormApplier: \u7A7A\u5FEB\u7167\u8DF3\u8FC7\u5E94\u7528",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormApplier_Skip_CreateFailed": {
-      "template": "Apply 跳过: 控件创建失败 — nodeId={nodeId}, type={type}",
+      "template": "Apply \u8DF3\u8FC7: \u63A7\u4EF6\u521B\u5EFA\u5931\u8D25 \u2014 nodeId={nodeId}, type={type}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormApplier_Skip_RelationControlNotFound": {
-      "template": "Apply 跳过: 关系控件未找到（孤儿控件）— parentId={parentId}, childId={childId}",
+      "template": "Apply \u8DF3\u8FC7: \u5173\u7CFB\u63A7\u4EF6\u672A\u627E\u5230\uFF08\u5B64\u513F\u63A7\u4EF6\uFF09\u2014 parentId={parentId}, childId={childId}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormApplier_Skip_MountFailed": {
-      "template": "Apply 跳过: 挂载失败 — parentId={parentId}, childId={childId}, targetPanel={targetPanel}（父/子未就绪、目标面板无效、或 AddControl 失败如 TabPage 无 TabControl 宿主）",
+      "template": "Apply \u8DF3\u8FC7: \u6302\u8F7D\u5931\u8D25 \u2014 parentId={parentId}, childId={childId}, targetPanel={targetPanel}\uFF08\u7236/\u5B50\u672A\u5C31\u7EEA\u3001\u76EE\u6807\u9762\u677F\u65E0\u6548\u3001\u6216 AddControl \u5931\u8D25\u5982 TabPage \u65E0 TabControl \u5BBF\u4E3B\uFF09",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormApplier_Skip_PhysicallyNotMounted": {
-      "template": "Apply 跳过: 物理核验失败（AddControl 返回 true 但控件未实际入宿主）— parentId={parentId}, childId={childId}",
+      "template": "Apply \u8DF3\u8FC7: \u7269\u7406\u6838\u9A8C\u5931\u8D25\uFF08AddControl \u8FD4\u56DE true \u4F46\u63A7\u4EF6\u672A\u5B9E\u9645\u5165\u5BBF\u4E3B\uFF09\u2014 parentId={parentId}, childId={childId}",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormApplier_ApplyResult_summary": {
-      "template": "WinFormApplier 挂载结果: {summary}, allMounted={allMounted}",
+      "template": "WinFormApplier \u6302\u8F7D\u7ED3\u679C: {summary}, allMounted={allMounted}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "WinFormApplier_ControlTypeMismatch": {
-      "template": "Apply 跳过: 控件类型与声明不一致（热重载改类型但物理控件仍是旧类型）— nodeId={nodeId}, name={name}, declaredType={declaredType}, actualType={actualType}",
+      "template": "Apply \u8DF3\u8FC7: \u63A7\u4EF6\u7C7B\u578B\u4E0E\u58F0\u660E\u4E0D\u4E00\u81F4\uFF08\u70ED\u91CD\u8F7D\u6539\u7C7B\u578B\u4F46\u7269\u7406\u63A7\u4EF6\u4ECD\u662F\u65E7\u7C7B\u578B\uFF09\u2014 nodeId={nodeId}, name={name}, declaredType={declaredType}, actualType={actualType}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "VisibilityContract_zero_coverage": {
-      "template": "可见性契约零覆盖（与「全部通过」可区分）— scope={scope}, reason={reason}",
+      "template": "\u53EF\u89C1\u6027\u5951\u7EA6\u96F6\u8986\u76D6\uFF08\u4E0E\u300C\u5168\u90E8\u901A\u8FC7\u300D\u53EF\u533A\u5206\uFF09\u2014 scope={scope}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "HtmlChannel_attach_degraded": {
-      "template": "[HTML] 装配降级（页面可用但交互缺口，已去重）— error={error}",
+      "template": "[HTML] \u88C5\u914D\u964D\u7EA7\uFF08\u9875\u9762\u53EF\u7528\u4F46\u4EA4\u4E92\u7F3A\u53E3\uFF0C\u5DF2\u53BB\u91CD\uFF09\u2014 error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Html",
       "role": "fact.detail"
     },
     "UiCardPlan_unavailable": {
-      "template": "[卡片计划] 不可用 — reason={reason}, artifact={artifact}",
+      "template": "[\u5361\u7247\u8BA1\u5212] \u4E0D\u53EF\u7528 \u2014 reason={reason}, artifact={artifact}",
       "level": "Warning",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "UiExecutionPort_target_missing": {
-      "template": "[UI执行] 计划控件在宿主不存在（宿主事实与计划不一致）— plan={plan}, control={control}, channel={channel}, note={note}",
+      "template": "[UI\u6267\u884C] \u8BA1\u5212\u63A7\u4EF6\u5728\u5BBF\u4E3B\u4E0D\u5B58\u5728\uFF08\u5BBF\u4E3B\u4E8B\u5B9E\u4E0E\u8BA1\u5212\u4E0D\u4E00\u81F4\uFF09\u2014 plan={plan}, control={control}, channel={channel}, note={note}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "UiExecutionPort_stroke_unavailable": {
-      "template": "[UI执行] 描边能力不可用 — type={type}, control={control}, width={width}, note={note}",
+      "template": "[UI\u6267\u884C] \u63CF\u8FB9\u80FD\u529B\u4E0D\u53EF\u7528 \u2014 type={type}, control={control}, width={width}, note={note}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "RenderPipelineComposition_Execute_summary": {
-      "template": "RenderPipelineComposition: 执行管线 — scope={scope}, rootEntityId={rootEntityId}, collectedCount={collectedCount}, appliedCount={appliedCount}, elapsedMs={elapsedMs}",
+      "template": "RenderPipelineComposition: \u6267\u884C\u7BA1\u7EBF \u2014 scope={scope}, rootEntityId={rootEntityId}, collectedCount={collectedCount}, appliedCount={appliedCount}, elapsedMs={elapsedMs}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "CsgCollectSnapshot_summary": {
-      "template": "CsgEntryPoint: WinFormSnapshot 收集完成 — scope={scope}, controlCount={controlCount}, relationCount={relationCount}",
+      "template": "CsgEntryPoint: WinFormSnapshot \u6536\u96C6\u5B8C\u6210 \u2014 scope={scope}, controlCount={controlCount}, relationCount={relationCount}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
@@ -709,19 +709,19 @@
       "role": "fact.detail"
     },
     "ContainerCommandExecutor_Load_NotSucceeded": {
-      "template": "ContainerCommandExecutor: 配置加载未成功 — scope={scope}, configPath={configPath}, error={error}, nodeCount={nodeCount}, configVersion={configVersion}",
+      "template": "ContainerCommandExecutor: \u914D\u7F6E\u52A0\u8F7D\u672A\u6210\u529F \u2014 scope={scope}, configPath={configPath}, error={error}, nodeCount={nodeCount}, configVersion={configVersion}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "ConfigLoadRender_RenderIntoContent": {
-      "template": "ConfigLoadRender: 渲染进主内容区 — configBaseName={configBaseName}, contentScope={contentScope}, configPath={configPath}",
+      "template": "ConfigLoadRender: \u6E32\u67D3\u8FDB\u4E3B\u5185\u5BB9\u533A \u2014 configBaseName={configBaseName}, contentScope={contentScope}, configPath={configPath}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "ConfigLoadRender_already_mounted": {
-      "template": "ConfigLoadRender: 同键已挂载，跳过重复渲染 — configBaseName={configBaseName}, contentScope={contentScope}, configPath={configPath}",
+      "template": "ConfigLoadRender: \u540C\u952E\u5DF2\u6302\u8F7D\uFF0C\u8DF3\u8FC7\u91CD\u590D\u6E32\u67D3 \u2014 configBaseName={configBaseName}, contentScope={contentScope}, configPath={configPath}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail",
@@ -730,7 +730,7 @@
       ]
     },
     "RenderStageRunner_ActualHostChildCount": {
-      "template": "RenderStageRunner: 宿主真实子控件数 — scope={scope}, host={host}, childCount={childCount}",
+      "template": "RenderStageRunner: \u5BBF\u4E3B\u771F\u5B9E\u5B50\u63A7\u4EF6\u6570 \u2014 scope={scope}, host={host}, childCount={childCount}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -739,13 +739,13 @@
       ]
     },
     "RenderStageRunner_ActualHostChildCount_normal": {
-      "template": "RenderStageRunner: 宿主真实子控件数 — scope={scope}, host={host}, childCount={childCount}",
+      "template": "RenderStageRunner: \u5BBF\u4E3B\u771F\u5B9E\u5B50\u63A7\u4EF6\u6570 \u2014 scope={scope}, host={host}, childCount={childCount}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "RenderValidationStage_summary": {
-      "template": "RenderValidationStage 校验汇总 — scope={scope}, summary={summary}, issues={issues}",
+      "template": "RenderValidationStage \u6821\u9A8C\u6C47\u603B \u2014 scope={scope}, summary={summary}, issues={issues}",
       "level": "Info",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.terminal",
@@ -754,61 +754,61 @@
       ]
     },
     "RenderValidationStage_details": {
-      "template": "RenderValidationStage 校验详情 — scope={scope}, detail={detail}",
+      "template": "RenderValidationStage \u6821\u9A8C\u8BE6\u60C5 \u2014 scope={scope}, detail={detail}",
       "level": "Warning",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "HostMountService_NotResolved": {
-      "template": "HostMountService: 宿主未解析，root 未挂载 — scope={scope}, note={note}",
+      "template": "HostMountService: \u5BBF\u4E3B\u672A\u89E3\u6790\uFF0Croot \u672A\u6302\u8F7D \u2014 scope={scope}, note={note}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "HostMountService_RootControlFallbackByName": {
-      "template": "HostMountService: root 控件按实体未命中，退化为按名解析 — scope={scope}, rootName={rootName}, fallbackHit={fallbackHit}",
+      "template": "HostMountService: root \u63A7\u4EF6\u6309\u5B9E\u4F53\u672A\u547D\u4E2D\uFF0C\u9000\u5316\u4E3A\u6309\u540D\u89E3\u6790 \u2014 scope={scope}, rootName={rootName}, fallbackHit={fallbackHit}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "HostMountService_RootControlFallbackByName_debug": {
-      "template": "HostMountService: root 控件按实体未命中，退化为按名解析 — scope={scope}, rootName={rootName}, fallbackHit={fallbackHit}",
+      "template": "HostMountService: root \u63A7\u4EF6\u6309\u5B9E\u4F53\u672A\u547D\u4E2D\uFF0C\u9000\u5316\u4E3A\u6309\u540D\u89E3\u6790 \u2014 scope={scope}, rootName={rootName}, fallbackHit={fallbackHit}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "HostMountService_RootControlNotFound": {
-      "template": "HostMountService: root 控件不可解析，root 未挂 Form — scope={scope}, rootEntity={rootEntity}",
+      "template": "HostMountService: root \u63A7\u4EF6\u4E0D\u53EF\u89E3\u6790\uFF0Croot \u672A\u6302 Form \u2014 scope={scope}, rootEntity={rootEntity}",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "HostMountService_RootIsHost": {
-      "template": "HostMountService: root 控件==宿主，跳过物理挂载（疑似残留名字映射）— scope={scope}, note={note}",
+      "template": "HostMountService: root \u63A7\u4EF6==\u5BBF\u4E3B\uFF0C\u8DF3\u8FC7\u7269\u7406\u6302\u8F7D\uFF08\u7591\u4F3C\u6B8B\u7559\u540D\u5B57\u6620\u5C04\uFF09\u2014 scope={scope}, note={note}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "HostMountService_AttachedRoot": {
-      "template": "HostMountService: root 物理挂载成功 — scope={scope}, rootName={rootName}, hostName={hostName}",
+      "template": "HostMountService: root \u7269\u7406\u6302\u8F7D\u6210\u529F \u2014 scope={scope}, rootName={rootName}, hostName={hostName}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "HostMountService_RootMountedVisual": {
-      "template": "HostMountService: root 挂载后可见性诊断 — scope={scope}, rootName={rootName}, rootSize={rootSize}, rootDock={rootDock}, rootAnchor={rootAnchor}, rootVisible={rootVisible}, rootParent={rootParent}, hostName={hostName}, hostClient={hostClient}, hostChildCount={hostChildCount}, hostParentChain={hostParentChain}, note={note}",
+      "template": "HostMountService: root \u6302\u8F7D\u540E\u53EF\u89C1\u6027\u8BCA\u65AD \u2014 scope={scope}, rootName={rootName}, rootSize={rootSize}, rootDock={rootDock}, rootAnchor={rootAnchor}, rootVisible={rootVisible}, rootParent={rootParent}, hostName={hostName}, hostClient={hostClient}, hostChildCount={hostChildCount}, hostParentChain={hostParentChain}, note={note}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "HostMountService_selfheal_failed": {
-      "template": "HostMountService: 自愈布局失败（已忽略，不阻断挂载）— host={host}, error={error}",
+      "template": "HostMountService: \u81EA\u6108\u5E03\u5C40\u5931\u8D25\uFF08\u5DF2\u5FFD\u7565\uFF0C\u4E0D\u963B\u65AD\u6302\u8F7D\uFF09\u2014 host={host}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "Layout_Positions": {
-      "template": "布局位置报告:\n{detail}",
+      "template": "\u5E03\u5C40\u4F4D\u7F6E\u62A5\u544A:\n{detail}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -817,7 +817,7 @@
       ]
     },
     "Layout_Report": {
-      "template": "布局报告:\n表单数量: {formCount}, 控件数量: {controlCount}, 命名容器数: {containerCount}",
+      "template": "\u5E03\u5C40\u62A5\u544A:\n\u8868\u5355\u6570\u91CF: {formCount}, \u63A7\u4EF6\u6570\u91CF: {controlCount}, \u547D\u540D\u5BB9\u5668\u6570: {containerCount}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -826,7 +826,7 @@
       ]
     },
     "Layout_JsonReport": {
-      "template": "布局 JSON 报告:\n{json}",
+      "template": "\u5E03\u5C40 JSON \u62A5\u544A:\n{json}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -835,7 +835,7 @@
       ]
     },
     "Layout_Overlaps": {
-      "template": "布局重叠检测 — totalControls={totalControls}, totalPairs={totalPairs}, problematicCount={problematicCount}, hasOverlaps={hasOverlaps}",
+      "template": "\u5E03\u5C40\u91CD\u53E0\u68C0\u6D4B \u2014 totalControls={totalControls}, totalPairs={totalPairs}, problematicCount={problematicCount}, hasOverlaps={hasOverlaps}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -844,7 +844,7 @@
       ]
     },
     "Layout_Overlaps_ProblemReport": {
-      "template": "布局重叠问题报告:\n{report}",
+      "template": "\u5E03\u5C40\u91CD\u53E0\u95EE\u9898\u62A5\u544A:\n{report}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -853,49 +853,49 @@
       ]
     },
     "EventPlatform_handler_error": {
-      "template": "EventPlatform: 事件处理异常 — eventType={eventType}, source={source}, error={error}",
+      "template": "EventPlatform: \u4E8B\u4EF6\u5904\u7406\u5F02\u5E38 \u2014 eventType={eventType}, source={source}, error={error}",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsGate_audit_before": {
-      "template": "EcsGate: 审计(前) — operationName={operationName}, operationId={operationId}, timestamp={timestamp}",
+      "template": "EcsGate: \u5BA1\u8BA1(\u524D) \u2014 operationName={operationName}, operationId={operationId}, timestamp={timestamp}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsGate_audit_after": {
-      "template": "EcsGate: 审计(后) — operationName={operationName}, operationId={operationId}, elapsedMs={elapsedMs}, result={result}, detail={detail}",
+      "template": "EcsGate: \u5BA1\u8BA1(\u540E) \u2014 operationName={operationName}, operationId={operationId}, elapsedMs={elapsedMs}, result={result}, detail={detail}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsGate_audit_error": {
-      "template": "EcsGate: 审计(错误) — operationName={operationName}, operationId={operationId}, error={error}",
+      "template": "EcsGate: \u5BA1\u8BA1(\u9519\u8BEF) \u2014 operationName={operationName}, operationId={operationId}, error={error}",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "LayoutConvergenceReport": {
-      "template": "布局收敛报告 — scope={scope}, total={total}, valid={valid}, zeroSized={zeroSized}, missing={missing}",
+      "template": "\u5E03\u5C40\u6536\u655B\u62A5\u544A \u2014 scope={scope}, total={total}, valid={valid}, zeroSized={zeroSized}, missing={missing}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "LayoutConvergenceReport_violated": {
-      "template": "布局收敛报告违规 — scope={scope}, total={total}, valid={valid}, zeroSized={zeroSized}, missing={missing}, problems={problems}, problemsTruncated={problemsTruncated}, problemsTotal={problemsTotal}",
+      "template": "\u5E03\u5C40\u6536\u655B\u62A5\u544A\u8FDD\u89C4 \u2014 scope={scope}, total={total}, valid={valid}, zeroSized={zeroSized}, missing={missing}, problems={problems}, problemsTruncated={problemsTruncated}, problemsTotal={problemsTotal}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutConvergenceReport_not_computed": {
-      "template": "布局收敛结论未成立（尚无已计算布局，不作违规结论） — scope={scope}, total={total}, missing={missing}, reason={reason}",
+      "template": "\u5E03\u5C40\u6536\u655B\u7ED3\u8BBA\u672A\u6210\u7ACB\uFF08\u5C1A\u65E0\u5DF2\u8BA1\u7B97\u5E03\u5C40\uFF0C\u4E0D\u4F5C\u8FDD\u89C4\u7ED3\u8BBA\uFF09 \u2014 scope={scope}, total={total}, missing={missing}, reason={reason}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutConvergenceReport_basis_blocked": {
-      "template": "布局基准未就绪（声明值兜底被契约拒绝，保持 Pending，不计入缺失） — scope={scope}, count={count}, entities={entities}",
+      "template": "\u5E03\u5C40\u57FA\u51C6\u672A\u5C31\u7EEA\uFF08\u58F0\u660E\u503C\u515C\u5E95\u88AB\u5951\u7EA6\u62D2\u7EDD\uFF0C\u4FDD\u6301 Pending\uFF0C\u4E0D\u8BA1\u5165\u7F3A\u5931\uFF09 \u2014 scope={scope}, count={count}, entities={entities}",
       "level": "Info",
       "category": "Layout",
       "role": "fact.terminal",
@@ -904,37 +904,37 @@
       ]
     },
     "LayoutConvergenceReport_deferred": {
-      "template": "布局收敛报告延后（投影尚未完成，不产出违规结论） — scope={scope}, reason={reason}, epoch={epoch}, projectedEpoch={projectedEpoch}",
+      "template": "\u5E03\u5C40\u6536\u655B\u62A5\u544A\u5EF6\u540E\uFF08\u6295\u5F71\u5C1A\u672A\u5B8C\u6210\uFF0C\u4E0D\u4EA7\u51FA\u8FDD\u89C4\u7ED3\u8BBA\uFF09 \u2014 scope={scope}, reason={reason}, epoch={epoch}, projectedEpoch={projectedEpoch}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutConvergenceCycle_violated": {
-      "template": "布局收敛循环未收敛（达上限仍有产出） — scope={scope}, passes={passes}, maxPasses={maxPasses}, remaining={remaining}, dirty={dirty}",
+      "template": "\u5E03\u5C40\u6536\u655B\u5FAA\u73AF\u672A\u6536\u655B\uFF08\u8FBE\u4E0A\u9650\u4ECD\u6709\u4EA7\u51FA\uFF09 \u2014 scope={scope}, passes={passes}, maxPasses={maxPasses}, remaining={remaining}, dirty={dirty}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutConvergenceProjection_violated": {
-      "template": "投影收敛循环未收敛（达上限仍有变更） — scope={scope}, passes={passes}, maxPasses={maxPasses}, targets={targets}, changedLastPass={changedLastPass}, totalChanged={totalChanged}",
+      "template": "\u6295\u5F71\u6536\u655B\u5FAA\u73AF\u672A\u6536\u655B\uFF08\u8FBE\u4E0A\u9650\u4ECD\u6709\u53D8\u66F4\uFF09 \u2014 scope={scope}, passes={passes}, maxPasses={maxPasses}, targets={targets}, changedLastPass={changedLastPass}, totalChanged={totalChanged}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutContract_basis_not_host": {
-      "template": "布局契约违规·基准非物理宿主 — entity={entity}, basis={basis}, source={source}",
+      "template": "\u5E03\u5C40\u5951\u7EA6\u8FDD\u89C4\u00B7\u57FA\u51C6\u975E\u7269\u7406\u5BBF\u4E3B \u2014 entity={entity}, basis={basis}, source={source}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutContract_entry_bypassed": {
-      "template": "布局契约违规·几何重算绕过 LayoutSubsystem — scope={scope}, source={source}",
+      "template": "\u5E03\u5C40\u5951\u7EA6\u8FDD\u89C4\u00B7\u51E0\u4F55\u91CD\u7B97\u7ED5\u8FC7 LayoutSubsystem \u2014 scope={scope}, source={source}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_geometry_suppressed_in_project": {
-      "template": "投影期几何信号被静音（已记账，投影结束后按最新宿主几何补判） — scope={scope}, geometry={geometry}, deferred={deferred}",
+      "template": "\u6295\u5F71\u671F\u51E0\u4F55\u4FE1\u53F7\u88AB\u9759\u97F3\uFF08\u5DF2\u8BB0\u8D26\uFF0C\u6295\u5F71\u7ED3\u675F\u540E\u6309\u6700\u65B0\u5BBF\u4E3B\u51E0\u4F55\u8865\u5224\uFF09 \u2014 scope={scope}, geometry={geometry}, deferred={deferred}",
       "level": "Info",
       "category": "Layout",
       "role": "fact.terminal",
@@ -943,7 +943,7 @@
       ]
     },
     "LayoutSubsystem_geometry_refired_after_project": {
-      "template": "投影期发生真实宿主几何变化，投影结束后补发一次重排（绕过值差门控） — scope={scope}, suppressedChanges={suppressedChanges}",
+      "template": "\u6295\u5F71\u671F\u53D1\u751F\u771F\u5B9E\u5BBF\u4E3B\u51E0\u4F55\u53D8\u5316\uFF0C\u6295\u5F71\u7ED3\u675F\u540E\u8865\u53D1\u4E00\u6B21\u91CD\u6392\uFF08\u7ED5\u8FC7\u503C\u5DEE\u95E8\u63A7\uFF09 \u2014 scope={scope}, suppressedChanges={suppressedChanges}",
       "level": "Info",
       "category": "Layout",
       "role": "fact.terminal",
@@ -952,67 +952,67 @@
       ]
     },
     "LayoutSubsystem_basis_drift_in_reflow": {
-      "template": "投影期基准漂移（本轮使用的基准 ≠ 落定基准，已补排下一轮）— scope={scope}, used={used}, settled={settled}, updated={updated}",
+      "template": "\u6295\u5F71\u671F\u57FA\u51C6\u6F02\u79FB\uFF08\u672C\u8F6E\u4F7F\u7528\u7684\u57FA\u51C6 \u2260 \u843D\u5B9A\u57FA\u51C6\uFF0C\u5DF2\u8865\u6392\u4E0B\u4E00\u8F6E\uFF09\u2014 scope={scope}, used={used}, settled={settled}, updated={updated}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_geometry_deferred_next_round": {
-      "template": "投影期几何漂移已在本工作项内追加第 2 轮 — scope={scope}, used={used}, settled={settled}, updated={updated}",
+      "template": "\u6295\u5F71\u671F\u51E0\u4F55\u6F02\u79FB\u5DF2\u5728\u672C\u5DE5\u4F5C\u9879\u5185\u8FFD\u52A0\u7B2C 2 \u8F6E \u2014 scope={scope}, used={used}, settled={settled}, updated={updated}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_reflow_unconverged": {
-      "template": "重排两轮仍未收敛（不再自我排下一轮）— scope={scope}, rounds={rounds}, basisFeedback={basisFeedback}, geometryMoved={geometryMoved}, used={used}, settled={settled}, updated={updated}",
+      "template": "\u91CD\u6392\u4E24\u8F6E\u4ECD\u672A\u6536\u655B\uFF08\u4E0D\u518D\u81EA\u6211\u6392\u4E0B\u4E00\u8F6E\uFF09\u2014 scope={scope}, rounds={rounds}, basisFeedback={basisFeedback}, geometryMoved={geometryMoved}, used={used}, settled={settled}, updated={updated}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_geometry_deferred_drained": {
-      "template": "投影期抑制的几何信号已消费 — scope={scope}",
+      "template": "\u6295\u5F71\u671F\u6291\u5236\u7684\u51E0\u4F55\u4FE1\u53F7\u5DF2\u6D88\u8D39 \u2014 scope={scope}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis": {
-      "template": "宿主基准决议 — scope={scope}, host={host}, hostClient={hostClient}, basisSource={basisSource}",
+      "template": "\u5BBF\u4E3B\u57FA\u51C6\u51B3\u8BAE \u2014 scope={scope}, host={host}, hostClient={hostClient}, basisSource={basisSource}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis_already_aligned": {
-      "template": "宿主基准决议（已对齐跳过） — scope={scope}, host={host}, hostClient={hostClient}, basisSource={basisSource}",
+      "template": "\u5BBF\u4E3B\u57FA\u51C6\u51B3\u8BAE\uFF08\u5DF2\u5BF9\u9F50\u8DF3\u8FC7\uFF09 \u2014 scope={scope}, host={host}, hostClient={hostClient}, basisSource={basisSource}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis_skip": {
-      "template": "宿主基准决议（跳过） — scope={scope}, reason={reason}, host={host}",
+      "template": "\u5BBF\u4E3B\u57FA\u51C6\u51B3\u8BAE\uFF08\u8DF3\u8FC7\uFF09 \u2014 scope={scope}, reason={reason}, host={host}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis_root_not_found": {
-      "template": "宿主基准决议失败（root 未找到） — scope={scope}, rootName={rootName}",
+      "template": "\u5BBF\u4E3B\u57FA\u51C6\u51B3\u8BAE\u5931\u8D25\uFF08root \u672A\u627E\u5230\uFF09 \u2014 scope={scope}, rootName={rootName}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "HostBasisSystem_ResolveBasis_unavailable": {
-      "template": "宿主基准决议失败（宿主与父面板客户区均不可用） — scope={scope}, host={host}, reason={reason}",
+      "template": "\u5BBF\u4E3B\u57FA\u51C6\u51B3\u8BAE\u5931\u8D25\uFF08\u5BBF\u4E3B\u4E0E\u7236\u9762\u677F\u5BA2\u6237\u533A\u5747\u4E0D\u53EF\u7528\uFF09 \u2014 scope={scope}, host={host}, reason={reason}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "OnSplitterMoved_audit_failed": {
-      "template": "分割条拖拽审计失败 — entityId={entityId}, error={error}",
+      "template": "\u5206\u5272\u6761\u62D6\u62FD\u5BA1\u8BA1\u5931\u8D25 \u2014 entityId={entityId}, error={error}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_start": {
-      "template": "ECS 事件分发开始 — opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, budgetMs={budgetMs}",
+      "template": "ECS \u4E8B\u4EF6\u5206\u53D1\u5F00\u59CB \u2014 opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, budgetMs={budgetMs}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -1021,7 +1021,7 @@
       ]
     },
     "EcsEventBus_Dispatch_completed": {
-      "template": "ECS 事件分发完成 — opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, success={success}, landed={landed}, outcome={outcome}, elapsedMs={elapsedMs}",
+      "template": "ECS \u4E8B\u4EF6\u5206\u53D1\u5B8C\u6210 \u2014 opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, success={success}, landed={landed}, outcome={outcome}, elapsedMs={elapsedMs}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -1030,25 +1030,25 @@
       ]
     },
     "EcsEventBus_Dispatch_output_failed": {
-      "template": "ECS 事件写回阶段异常（阶段归因 OutputWrite）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, error={error}",
+      "template": "ECS \u4E8B\u4EF6\u5199\u56DE\u9636\u6BB5\u5F02\u5E38\uFF08\u9636\u6BB5\u5F52\u56E0 OutputWrite\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_scope_failed_aggregate": {
-      "template": "ECS 事件指向 Failed 作用域（已聚合跳过）— controlName={controlName}, failedScopes={failedScopes}",
+      "template": "ECS \u4E8B\u4EF6\u6307\u5411 Failed \u4F5C\u7528\u57DF\uFF08\u5DF2\u805A\u5408\u8DF3\u8FC7\uFF09\u2014 controlName={controlName}, failedScopes={failedScopes}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_empty": {
-      "template": "ECS 事件输出为空（指定输出目标但函数无输出值）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, outputType={outputType}",
+      "template": "ECS \u4E8B\u4EF6\u8F93\u51FA\u4E3A\u7A7A\uFF08\u6307\u5B9A\u8F93\u51FA\u76EE\u6807\u4F46\u51FD\u6570\u65E0\u8F93\u51FA\u503C\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, outputType={outputType}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_skip": {
-      "template": "ECS 事件输出显式跳过（RenderOutput.Skip：不写，合法决策）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}",
+      "template": "ECS \u4E8B\u4EF6\u8F93\u51FA\u663E\u5F0F\u8DF3\u8FC7\uFF08RenderOutput.Skip\uFF1A\u4E0D\u5199\uFF0C\u5408\u6CD5\u51B3\u7B56\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -1057,13 +1057,13 @@
       ]
     },
     "EcsEventBus_Dispatch_output_plan_unlanded": {
-      "template": "ECS 事件输出计划未落地（目标非 HtmlViewer / 未装配计划执行器 / 执行异常）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, targetType={targetType}, executorPresent={executorPresent}, planKind={planKind}, error={error}",
+      "template": "ECS \u4E8B\u4EF6\u8F93\u51FA\u8BA1\u5212\u672A\u843D\u5730\uFF08\u76EE\u6807\u975E HtmlViewer / \u672A\u88C5\u914D\u8BA1\u5212\u6267\u884C\u5668 / \u6267\u884C\u5F02\u5E38\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, targetType={targetType}, executorPresent={executorPresent}, planKind={planKind}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_plan_via_page": {
-      "template": "ECS 事件计划产物经页面运行时落地（未声明 output，目标=触发元素所属页面）— opId={opId}, controlName={controlName}, functionName={functionName}, planKind={planKind}, targets={targets}",
+      "template": "ECS \u4E8B\u4EF6\u8BA1\u5212\u4EA7\u7269\u7ECF\u9875\u9762\u8FD0\u884C\u65F6\u843D\u5730\uFF08\u672A\u58F0\u660E output\uFF0C\u76EE\u6807=\u89E6\u53D1\u5143\u7D20\u6240\u5C5E\u9875\u9762\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, planKind={planKind}, targets={targets}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -1072,13 +1072,13 @@
       ]
     },
     "EcsEventBus_Dispatch_output_unresolved": {
-      "template": "ECS 事件计划产物无落地目标（已丢弃）— opId={opId}, controlName={controlName}, functionName={functionName}, reason={reason}",
+      "template": "ECS \u4E8B\u4EF6\u8BA1\u5212\u4EA7\u7269\u65E0\u843D\u5730\u76EE\u6807\uFF08\u5DF2\u4E22\u5F03\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, reason={reason}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "HtmlBridge_Diagnostic": {
-      "template": "HTML 桥诊断 — category={category}, message={message}",
+      "template": "HTML \u6865\u8BCA\u65AD \u2014 category={category}, message={message}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -1087,19 +1087,19 @@
       ]
     },
     "HtmlBridge_DiagnosticProblem": {
-      "template": "HTML 桥诊断（问题）— category={category}, message={message}",
+      "template": "HTML \u6865\u8BCA\u65AD\uFF08\u95EE\u9898\uFF09\u2014 category={category}, message={message}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_no_target": {
-      "template": "ECS 事件文本产物无 output 目标（声明常态，未回写）— opId={opId}, controlName={controlName}, functionName={functionName}, outputType={outputType}",
+      "template": "ECS \u4E8B\u4EF6\u6587\u672C\u4EA7\u7269\u65E0 output \u76EE\u6807\uFF08\u58F0\u660E\u5E38\u6001\uFF0C\u672A\u56DE\u5199\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, outputType={outputType}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_appended": {
-      "template": "ECS 事件输出追加写（outputMode=append，终端语义）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}",
+      "template": "ECS \u4E8B\u4EF6\u8F93\u51FA\u8FFD\u52A0\u5199\uFF08outputMode=append\uFF0C\u7EC8\u7AEF\u8BED\u4E49\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -1108,7 +1108,7 @@
       ]
     },
     "EcsEventBus_Dispatch_output_region_written": {
-      "template": "ECS 事件输出写入页面区域 — opId={opId}, controlName={controlName}, functionName={functionName}, region={region}, append={append}, status={status}",
+      "template": "ECS \u4E8B\u4EF6\u8F93\u51FA\u5199\u5165\u9875\u9762\u533A\u57DF \u2014 opId={opId}, controlName={controlName}, functionName={functionName}, region={region}, append={append}, status={status}",
       "level": "Info",
       "category": "General",
       "role": "fact.terminal",
@@ -1117,25 +1117,25 @@
       ]
     },
     "EcsEventBus_Dispatch_output_region_rejected": {
-      "template": "ECS 事件输出区域目标被拒绝（未声明/无区域写者）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, region={region}, reason={reason}",
+      "template": "ECS \u4E8B\u4EF6\u8F93\u51FA\u533A\u57DF\u76EE\u6807\u88AB\u62D2\u7EDD\uFF08\u672A\u58F0\u660E/\u65E0\u533A\u57DF\u5199\u8005\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, region={region}, reason={reason}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_region_failed": {
-      "template": "ECS 事件输出区域写入失败 — opId={opId}, controlName={controlName}, functionName={functionName}, region={region}, error={error}",
+      "template": "ECS \u4E8B\u4EF6\u8F93\u51FA\u533A\u57DF\u5199\u5165\u5931\u8D25 \u2014 opId={opId}, controlName={controlName}, functionName={functionName}, region={region}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch": {
-      "template": "ECS 事件分发 — controlName={controlName}, eventName={eventName}, functionName={functionName}, parameters={parameters}",
+      "template": "ECS \u4E8B\u4EF6\u5206\u53D1 \u2014 controlName={controlName}, eventName={eventName}, functionName={functionName}, parameters={parameters}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_entity_not_found": {
-      "template": "ECS 事件分发失败（实体未找到） — controlName={controlName}, eventName={eventName}",
+      "template": "ECS \u4E8B\u4EF6\u5206\u53D1\u5931\u8D25\uFF08\u5B9E\u4F53\u672A\u627E\u5230\uFF09 \u2014 controlName={controlName}, eventName={eventName}",
       "category": "General",
       "role": "fact.terminal",
       "factKey": [
@@ -1144,109 +1144,109 @@
       "level": "Info"
     },
     "ScopeAwareResolver_cross_scope_fallback": {
-      "template": "跨作用域回退（目标不在活动 scope）: controlName={controlName}, activeScope={activeScope}, hitScope={hitScope}",
+      "template": "\u8DE8\u4F5C\u7528\u57DF\u56DE\u9000\uFF08\u76EE\u6807\u4E0D\u5728\u6D3B\u52A8 scope\uFF09: controlName={controlName}, activeScope={activeScope}, hitScope={hitScope}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_no_bindings": {
-      "template": "ECS 事件分发跳过（实体无事件绑定） — controlName={controlName}, eventName={eventName}, entityId={entityId}",
+      "template": "ECS \u4E8B\u4EF6\u5206\u53D1\u8DF3\u8FC7\uFF08\u5B9E\u4F53\u65E0\u4E8B\u4EF6\u7ED1\u5B9A\uFF09 \u2014 controlName={controlName}, eventName={eventName}, entityId={entityId}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_no_match": {
-      "template": "ECS 事件分发未命中订阅 — controlName={controlName}, eventName={eventName}, entityId={entityId}, availableEvents={availableEvents}",
+      "template": "ECS \u4E8B\u4EF6\u5206\u53D1\u672A\u547D\u4E2D\u8BA2\u9605 \u2014 controlName={controlName}, eventName={eventName}, entityId={entityId}, availableEvents={availableEvents}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_function_failed": {
-      "template": "ECS 事件函数执行失败 — controlName={controlName}, eventName={eventName}, functionName={functionName}, opId={opId}, outcome={outcome}, budgetMs={budgetMs}, error={error}, hint={hint}",
+      "template": "ECS \u4E8B\u4EF6\u51FD\u6570\u6267\u884C\u5931\u8D25 \u2014 controlName={controlName}, eventName={eventName}, functionName={functionName}, opId={opId}, outcome={outcome}, budgetMs={budgetMs}, error={error}, hint={hint}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_signal_lost": {
-      "template": "ECS 事件函数完成信号未落定 — opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, outcome={outcome}, elapsedMs={elapsedMs}, error={error}",
+      "template": "ECS \u4E8B\u4EF6\u51FD\u6570\u5B8C\u6210\u4FE1\u53F7\u672A\u843D\u5B9A \u2014 opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, outcome={outcome}, elapsedMs={elapsedMs}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Parameter_source_missing": {
-      "template": "ECS 事件参数源控件缺失 — controlName={controlName}, eventName={eventName}, functionName={functionName}, sourceName={sourceName}, targetName={targetName}",
+      "template": "ECS \u4E8B\u4EF6\u53C2\u6570\u6E90\u63A7\u4EF6\u7F3A\u5931 \u2014 controlName={controlName}, eventName={eventName}, functionName={functionName}, sourceName={sourceName}, targetName={targetName}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue": {
-      "template": "ECS 状态写入 — controlName={controlName}, value={value}, entityId={entityId}",
+      "template": "ECS \u72B6\u6001\u5199\u5165 \u2014 controlName={controlName}, value={value}, entityId={entityId}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsStateAccessor_AppendValue": {
-      "template": "ECS 状态追加写（终端语义） — controlName={controlName}, appendedLength={appendedLength}, totalLength={totalLength}, written={written}",
+      "template": "ECS \u72B6\u6001\u8FFD\u52A0\u5199\uFF08\u7EC8\u7AEF\u8BED\u4E49\uFF09 \u2014 controlName={controlName}, appendedLength={appendedLength}, totalLength={totalLength}, written={written}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_projection": {
-      "template": "ECS 状态写入物理投影 — controlName={controlName}, entityId={entityId}, value={value}, controlFound={controlFound}, physicalAfter={physicalAfter}, projection={projection}, error={error}",
+      "template": "ECS \u72B6\u6001\u5199\u5165\u7269\u7406\u6295\u5F71 \u2014 controlName={controlName}, entityId={entityId}, value={value}, controlFound={controlFound}, physicalAfter={physicalAfter}, projection={projection}, error={error}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_projection_failed": {
-      "template": "ECS 状态写入投影失败 — controlName={controlName}, entityId={entityId}, error={error}",
+      "template": "ECS \u72B6\u6001\u5199\u5165\u6295\u5F71\u5931\u8D25 \u2014 controlName={controlName}, entityId={entityId}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_canonical": {
-      "template": "ECS 状态写入（契约写后规范值回写） — controlName={controlName}, value={value}, canonical={canonical}",
+      "template": "ECS \u72B6\u6001\u5199\u5165\uFF08\u5951\u7EA6\u5199\u540E\u89C4\u8303\u503C\u56DE\u5199\uFF09 \u2014 controlName={controlName}, value={value}, canonical={canonical}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "ControlStaticData_applied": {
-      "template": "静态数据应用 — controlName={controlName}, controlType={controlType}, itemCount={itemCount}",
+      "template": "\u9759\u6001\u6570\u636E\u5E94\u7528 \u2014 controlName={controlName}, controlType={controlType}, itemCount={itemCount}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsStateAccessor_GetValue_contract_failed": {
-      "template": "ECS 状态读取契约失败 — controlName={controlName}, error={error}",
+      "template": "ECS \u72B6\u6001\u8BFB\u53D6\u5951\u7EA6\u5931\u8D25 \u2014 controlName={controlName}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsStateAccessor_LiveText_unavailable": {
-      "template": "DOM 承载控件活文档文本不可用，回落既有读链（ECS 快照可能陈旧） — controlName={controlName}",
+      "template": "DOM \u627F\u8F7D\u63A7\u4EF6\u6D3B\u6587\u6863\u6587\u672C\u4E0D\u53EF\u7528\uFF0C\u56DE\u843D\u65E2\u6709\u8BFB\u94FE\uFF08ECS \u5FEB\u7167\u53EF\u80FD\u9648\u65E7\uFF09 \u2014 controlName={controlName}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsStateAccessor_LiveText_failed": {
-      "template": "DOM 承载控件活文档文本读取失败，回落既有读链 — controlName={controlName}, error={error}",
+      "template": "DOM \u627F\u8F7D\u63A7\u4EF6\u6D3B\u6587\u6863\u6587\u672C\u8BFB\u53D6\u5931\u8D25\uFF0C\u56DE\u843D\u65E2\u6709\u8BFB\u94FE \u2014 controlName={controlName}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "InputCapturePort_Subscribed": {
-      "template": "输入采集端口挂接 — controlName={controlName}, entityId={entityId}, controlType={controlType}",
+      "template": "\u8F93\u5165\u91C7\u96C6\u7AEF\u53E3\u6302\u63A5 \u2014 controlName={controlName}, entityId={entityId}, controlType={controlType}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "EventBindingSystem_binding_skipped": {
-      "template": "物理事件挂接有跳过（手动点击将无响应）— entityCount={entityCount}, boundCount={boundCount}, skippedCount={skippedCount}, skipped={skipped}",
+      "template": "\u7269\u7406\u4E8B\u4EF6\u6302\u63A5\u6709\u8DF3\u8FC7\uFF08\u624B\u52A8\u70B9\u51FB\u5C06\u65E0\u54CD\u5E94\uFF09\u2014 entityCount={entityCount}, boundCount={boundCount}, skippedCount={skippedCount}, skipped={skipped}",
       "level": "Error",
       "category": "FrontEndDriven.EventBinding",
       "role": "fact.detail"
     },
     "EventBindingSystem_binding_result": {
-      "template": "物理事件挂接结果 — entityCount={entityCount}, boundCount={boundCount}, skippedCount={skippedCount}, skipped={skipped}",
+      "template": "\u7269\u7406\u4E8B\u4EF6\u6302\u63A5\u7ED3\u679C \u2014 entityCount={entityCount}, boundCount={boundCount}, skippedCount={skippedCount}, skipped={skipped}",
       "level": "Info",
       "category": "FrontEndDriven.EventBinding",
       "role": "fact.terminal",
@@ -1255,19 +1255,19 @@
       ]
     },
     "PropertyApplier_Dock_applied": {
-      "template": "原生 Dock 应用 — controlName={controlName}, dock={dock}",
+      "template": "\u539F\u751F Dock \u5E94\u7528 \u2014 controlName={controlName}, dock={dock}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "PropertyApplier_Dock_parse_failed": {
-      "template": "原生 Dock 解析失败 — controlName={controlName}, dockRaw={dockRaw}",
+      "template": "\u539F\u751F Dock \u89E3\u6790\u5931\u8D25 \u2014 controlName={controlName}, dockRaw={dockRaw}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "RenderRequestQueue_Enqueue": {
-      "template": "渲染请求入队 — scope={scope}, scopeAll={scopeAll}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
+      "template": "\u6E32\u67D3\u8BF7\u6C42\u5165\u961F \u2014 scope={scope}, scopeAll={scopeAll}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
       "category": "General",
       "factKey": [
         "scope"
@@ -1276,127 +1276,127 @@
       "level": "Debug"
     },
     "RenderRequestQueue_render_failed": {
-      "template": "渲染请求执行失败 — scope={scope}, kind={kind}, reason={reason}, error={error}",
+      "template": "\u6E32\u67D3\u8BF7\u6C42\u6267\u884C\u5931\u8D25 \u2014 scope={scope}, kind={kind}, reason={reason}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "RenderRequestQueue_render_unsuccessful": {
-      "template": "渲染请求未成功 — scope={scope}, kind={kind}, reason={reason}, error={error}",
+      "template": "\u6E32\u67D3\u8BF7\u6C42\u672A\u6210\u529F \u2014 scope={scope}, kind={kind}, reason={reason}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "RenderRequestQueue_incremental_done": {
-      "template": "增量渲染完成 — scope={scope}, reason={reason}, result={result}",
+      "template": "\u589E\u91CF\u6E32\u67D3\u5B8C\u6210 \u2014 scope={scope}, reason={reason}, result={result}",
       "level": "Debug",
       "category": "General",
       "role": "fact.detail"
     },
     "RenderRequestQueue_fullLoad_no_statecenter": {
-      "template": "FullLoad 缺少 IStateCenter — scope={scope}, configPath={configPath}",
+      "template": "FullLoad \u7F3A\u5C11 IStateCenter \u2014 scope={scope}, configPath={configPath}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "VisibilityContract_violated": {
-      "template": "可见性契约违规 — scope={scope}, controlName={controlName}, intent={intent}, size={size}, visible={visible}, inHost={inHost}, isStructural={isStructural}, parent={parent}, actualLeft={actualLeft}, actualTop={actualTop}, hostSize={hostSize}, hostRect={hostRect}, controlRect={controlRect}, ecsLayout={ecsLayout}",
+      "template": "\u53EF\u89C1\u6027\u5951\u7EA6\u8FDD\u89C4 \u2014 scope={scope}, controlName={controlName}, intent={intent}, size={size}, visible={visible}, inHost={inHost}, isStructural={isStructural}, parent={parent}, actualLeft={actualLeft}, actualTop={actualTop}, hostSize={hostSize}, hostRect={hostRect}, controlRect={controlRect}, ecsLayout={ecsLayout}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "VisibilityContract_semantic_exempt": {
-      "template": "可见性契约豁免（语义合法态） — scope={scope}, controlName={controlName}, intent={intent}",
+      "template": "\u53EF\u89C1\u6027\u5951\u7EA6\u8C41\u514D\uFF08\u8BED\u4E49\u5408\u6CD5\u6001\uFF09 \u2014 scope={scope}, controlName={controlName}, intent={intent}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "RenderVisibilityCheckStage_skipped_not_applied": {
-      "template": "可见性检查跳过（布局未应用） — scope={scope}, reason={reason}",
+      "template": "\u53EF\u89C1\u6027\u68C0\u67E5\u8DF3\u8FC7\uFF08\u5E03\u5C40\u672A\u5E94\u7528\uFF09 \u2014 scope={scope}, reason={reason}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "RenderVisibilityCheckStage_deferred_host_zero_client": {
-      "template": "可见性检查延后（宿主客户区 0×0，布局未就位） — scope={scope}, host={host}, reason={reason}",
+      "template": "\u53EF\u89C1\u6027\u68C0\u67E5\u5EF6\u540E\uFF08\u5BBF\u4E3B\u5BA2\u6237\u533A 0\u00D70\uFF0C\u5E03\u5C40\u672A\u5C31\u4F4D\uFF09 \u2014 scope={scope}, host={host}, reason={reason}",
       "level": "Debug",
       "category": "Layout",
       "role": "fact.detail"
     },
     "VisibilityContract_summary_violated": {
-      "template": "可见性契约汇总（违规） — scope={scope}, checkedCount={checkedCount}, violated={violated}, stillViolated={stillViolated}, cleared={cleared}, structuralViolated={structuralViolated}",
+      "template": "\u53EF\u89C1\u6027\u5951\u7EA6\u6C47\u603B\uFF08\u8FDD\u89C4\uFF09 \u2014 scope={scope}, checkedCount={checkedCount}, violated={violated}, stillViolated={stillViolated}, cleared={cleared}, structuralViolated={structuralViolated}",
       "level": "Warning",
       "category": "Layout",
       "role": "fact.detail"
     },
     "VisibilityContract_summary_structural": {
-      "template": "可见性契约汇总（结构类违规，不自愈）— scope={scope}, checkedCount={checkedCount}, structuralViolated={structuralViolated} — {note}（config-error：请人工修配置）",
+      "template": "\u53EF\u89C1\u6027\u5951\u7EA6\u6C47\u603B\uFF08\u7ED3\u6784\u7C7B\u8FDD\u89C4\uFF0C\u4E0D\u81EA\u6108\uFF09\u2014 scope={scope}, checkedCount={checkedCount}, structuralViolated={structuralViolated} \u2014 {note}\uFF08config-error\uFF1A\u8BF7\u4EBA\u5DE5\u4FEE\u914D\u7F6E\uFF09",
       "level": "Error",
       "category": "Layout",
       "role": "fact.detail"
     },
     "VisibilityContract_ok": {
-      "template": "可见性契约通过 — scope={scope}, checkedCount={checkedCount}, cleared={cleared}",
+      "template": "\u53EF\u89C1\u6027\u5951\u7EA6\u901A\u8FC7 \u2014 scope={scope}, checkedCount={checkedCount}, cleared={cleared}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_invalid_hiddenSemantics": {
-      "template": "hiddenSemantics 值无效 — controlName={controlName}, value={value}",
+      "template": "hiddenSemantics \u503C\u65E0\u6548 \u2014 controlName={controlName}, value={value}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_tabpage_misnested": {
-      "template": "配置结构错误：tabpage 必须嵌套于 tabcontrol 内 — controlName={controlName}, parentType={parentType}（TabPage 直接挂到 {parentType} 无 TabControl 宿主将不显示，请将该 tabpage 移入 tabcontrol 的 controls）",
+      "template": "\u914D\u7F6E\u7ED3\u6784\u9519\u8BEF\uFF1Atabpage \u5FC5\u987B\u5D4C\u5957\u4E8E tabcontrol \u5185 \u2014 controlName={controlName}, parentType={parentType}\uFF08TabPage \u76F4\u63A5\u6302\u5230 {parentType} \u65E0 TabControl \u5BBF\u4E3B\u5C06\u4E0D\u663E\u793A\uFF0C\u8BF7\u5C06\u8BE5 tabpage \u79FB\u5165 tabcontrol \u7684 controls\uFF09",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_splitterpanel_misnested": {
-      "template": "配置结构错误：splitterpanel 必须嵌套于 splitcontainer 内 — controlName={controlName}, parentType={parentType}",
+      "template": "\u914D\u7F6E\u7ED3\u6784\u9519\u8BEF\uFF1Asplitterpanel \u5FC5\u987B\u5D4C\u5957\u4E8E splitcontainer \u5185 \u2014 controlName={controlName}, parentType={parentType}",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_tabcontrol_nonpage_child": {
-      "template": "配置结构错误：tabcontrol 的直接子控件必须为 tabpage — controlName={controlName}, childType={childType}, parentType={parentType}",
+      "template": "\u914D\u7F6E\u7ED3\u6784\u9519\u8BEF\uFF1Atabcontrol \u7684\u76F4\u63A5\u5B50\u63A7\u4EF6\u5FC5\u987B\u4E3A tabpage \u2014 controlName={controlName}, childType={childType}, parentType={parentType}",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "ConfigDrivenControlFactory_container_leaf": {
-      "template": "配置结构错误：容器（tabcontrol/splitcontainer）不得作为叶子 — controlName={controlName}, type={type}（无任何子控件声明）",
+      "template": "\u914D\u7F6E\u7ED3\u6784\u9519\u8BEF\uFF1A\u5BB9\u5668\uFF08tabcontrol/splitcontainer\uFF09\u4E0D\u5F97\u4F5C\u4E3A\u53F6\u5B50 \u2014 controlName={controlName}, type={type}\uFF08\u65E0\u4EFB\u4F55\u5B50\u63A7\u4EF6\u58F0\u660E\uFF09",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "WinFormsControlAdapter_Skip_TabPageNoTabControl": {
-      "template": "挂载失败：TabPage 未嵌套于 TabControl 宿主 — parent={parent}, child={child}（配置误嵌套：TabPage 直接挂到 {parent} 无 TabControl 宿主将不显示，请将该 tabpage 移入 tabcontrol 的 controls）",
+      "template": "\u6302\u8F7D\u5931\u8D25\uFF1ATabPage \u672A\u5D4C\u5957\u4E8E TabControl \u5BBF\u4E3B \u2014 parent={parent}, child={child}\uFF08\u914D\u7F6E\u8BEF\u5D4C\u5957\uFF1ATabPage \u76F4\u63A5\u6302\u5230 {parent} \u65E0 TabControl \u5BBF\u4E3B\u5C06\u4E0D\u663E\u793A\uFF0C\u8BF7\u5C06\u8BE5 tabpage \u79FB\u5165 tabcontrol \u7684 controls\uFF09",
       "level": "Error",
       "category": "General",
       "role": "fact.detail"
     },
     "InitCommandExecutor_pending": {
-      "template": "初始化命令未达相位前置，登记 pending 待重放（B3） — scope={scope}, command={command}, requires={requires}",
+      "template": "\u521D\u59CB\u5316\u547D\u4EE4\u672A\u8FBE\u76F8\u4F4D\u524D\u7F6E\uFF0C\u767B\u8BB0 pending \u5F85\u91CD\u653E\uFF08B3\uFF09 \u2014 scope={scope}, command={command}, requires={requires}",
       "level": "Debug",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "InitCommandExecutor_ok": {
-      "template": "初始化命令执行完成 — scope={scope}, command={command}",
+      "template": "\u521D\u59CB\u5316\u547D\u4EE4\u6267\u884C\u5B8C\u6210 \u2014 scope={scope}, command={command}",
       "level": "Debug",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "ScopeLifecycleAdapter_render_rejected": {
-      "template": "ScopeLifecycleAdapter 渲染被拒绝（未进入渲染段） — scope={scope}, config={configPath}, stage={stage}, error={error}",
+      "template": "ScopeLifecycleAdapter \u6E32\u67D3\u88AB\u62D2\u7EDD\uFF08\u672A\u8FDB\u5165\u6E32\u67D3\u6BB5\uFF09 \u2014 scope={scope}, config={configPath}, stage={stage}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.State",
       "role": "fact.detail"
     },
     "ScopeReplacementLedger_end": {
-      "template": "作用域替换事务完成（提交/回滚；归属门恢复按候选判定）— scope={scope}, depth={depth}",
+      "template": "\u4F5C\u7528\u57DF\u66FF\u6362\u4E8B\u52A1\u5B8C\u6210\uFF08\u63D0\u4EA4/\u56DE\u6EDA\uFF1B\u5F52\u5C5E\u95E8\u6062\u590D\u6309\u5019\u9009\u5224\u5B9A\uFF09\u2014 scope={scope}, depth={depth}",
       "category": "FrontEndDriven.State",
       "factKey": [
         "scope"
@@ -1405,25 +1405,25 @@
       "level": "Debug"
     },
     "ControlHost_target_ambiguous": {
-      "template": "控件寻址无法判定：同一 scope 内同名可见实例多于一个，已拒绝写入 — name={name}, scope={scope}, count={count}, candidates={candidates}",
+      "template": "\u63A7\u4EF6\u5BFB\u5740\u65E0\u6CD5\u5224\u5B9A\uFF1A\u540C\u4E00 scope \u5185\u540C\u540D\u53EF\u89C1\u5B9E\u4F8B\u591A\u4E8E\u4E00\u4E2A\uFF0C\u5DF2\u62D2\u7EDD\u5199\u5165 \u2014 name={name}, scope={scope}, count={count}, candidates={candidates}",
       "level": "Error",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "ControlHost_target_invisible": {
-      "template": "控件寻址跳过：同名控件存在但均不可见，已拒绝写入 — name={name}, scope={scope}, count={count}, intent={intent}",
+      "template": "\u63A7\u4EF6\u5BFB\u5740\u8DF3\u8FC7\uFF1A\u540C\u540D\u63A7\u4EF6\u5B58\u5728\u4F46\u5747\u4E0D\u53EF\u89C1\uFF0C\u5DF2\u62D2\u7EDD\u5199\u5165 \u2014 name={name}, scope={scope}, count={count}, intent={intent}",
       "level": "Warning",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "ConfigurationLifecycleManager_bootstrap_failed": {
-      "template": "boot 阶段渲染失败，已中止后续阶段 — phase={phase}, scope={scope}, config={configPath}, error={error}",
+      "template": "boot \u9636\u6BB5\u6E32\u67D3\u5931\u8D25\uFF0C\u5DF2\u4E2D\u6B62\u540E\u7EED\u9636\u6BB5 \u2014 phase={phase}, scope={scope}, config={configPath}, error={error}",
       "level": "Error",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "raw.device.output": {
-      "template": "[原始设备输出] {line}",
+      "template": "[\u539F\u59CB\u8BBE\u5907\u8F93\u51FA] {line}",
       "level": "Info",
       "category": "System",
       "role": "fact.detail",
@@ -1446,7 +1446,7 @@
       }
     },
     "frame.pipeline.phases": {
-      "template": "[帧管线] 相位账 — window={window}, frame={frame}, source={source}, abort={abort}, phases={phases}, phaseOverruns={phaseOverruns}, withinBudget={withinBudget}",
+      "template": "[\u5E27\u7BA1\u7EBF] \u76F8\u4F4D\u8D26 \u2014 window={window}, frame={frame}, source={source}, abort={abort}, phases={phases}, phaseOverruns={phaseOverruns}, withinBudget={withinBudget}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
       "role": "fact.terminal",
@@ -1461,19 +1461,19 @@
       }
     },
     "surface.backdrop.sample": {
-      "template": "[表面] 背板采样证据 — window={window}, backdropSampled={backdropSampled}, backdropEmulated={backdropEmulated}, backdropVersion={backdropVersion}, backdropSource={backdropSource}, backdropAgeMs={backdropAgeMs}",
+      "template": "[\u8868\u9762] \u80CC\u677F\u91C7\u6837\u8BC1\u636E \u2014 window={window}, backdropSampled={backdropSampled}, backdropEmulated={backdropEmulated}, backdropVersion={backdropVersion}, backdropSource={backdropSource}, backdropAgeMs={backdropAgeMs}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.backdrop.layer": {
-      "template": "[表面] 分层背板裁片 — depth={depth}, lowerNonEmpty={lowerNonEmpty}, degraded={degraded}, version={version}, card={card}, crop={crop}, lower={lower}, window={window}",
+      "template": "[\u8868\u9762] \u5206\u5C42\u80CC\u677F\u88C1\u7247 \u2014 depth={depth}, lowerNonEmpty={lowerNonEmpty}, degraded={degraded}, version={version}, card={card}, crop={crop}, lower={lower}, window={window}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.backdrop.layer.summary": {
-      "template": "[表面] 分层背板汇总 — frame={frame}, cards={cards}, emitted={emitted}, folded={folded}, degradedFolded={degradedFolded}, lowerNonEmpty={lowerNonEmpty}, version={version}, window={window}",
+      "template": "[\u8868\u9762] \u5206\u5C42\u80CC\u677F\u6C47\u603B \u2014 frame={frame}, cards={cards}, emitted={emitted}, folded={folded}, degradedFolded={degradedFolded}, lowerNonEmpty={lowerNonEmpty}, version={version}, window={window}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1482,7 +1482,7 @@
       ]
     },
     "surface.frame.composed": {
-      "template": "[表面] 帧已合成 — window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, faceAbsence={faceAbsence}, missingFaceSignature={missingFaceSignature}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, pixels={pixels}, blur={blur}, glassSlots={glassSlots}",
+      "template": "[\u8868\u9762] \u5E27\u5DF2\u5408\u6210 \u2014 window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, faceAbsence={faceAbsence}, missingFaceSignature={missingFaceSignature}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, pixels={pixels}, blur={blur}, glassSlots={glassSlots}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1491,7 +1491,7 @@
       ]
     },
     "surface.frame.advance": {
-      "template": "[表面] 帧推进判定 — window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, staleFaces={staleFaces}, declaresGlass={declaresGlass}",
+      "template": "[\u8868\u9762] \u5E27\u63A8\u8FDB\u5224\u5B9A \u2014 window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, staleFaces={staleFaces}, declaresGlass={declaresGlass}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1512,7 +1512,7 @@
       ]
     },
     "surface.frame.advance.v2": {
-      "template": "[表面] 帧推进判定 — window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, staleFaces={staleFaces}, declaresGlass={declaresGlass}, haltTransitions={haltTransitions}, repeatedHaltDecisions={repeatedHaltDecisions}, unresolvedAtHalt={unresolvedAtHalt}, haltMissingFaces={haltMissingFaces}, haltSignature={haltSignature}",
+      "template": "[\u8868\u9762] \u5E27\u63A8\u8FDB\u5224\u5B9A \u2014 window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, staleFaces={staleFaces}, declaresGlass={declaresGlass}, haltTransitions={haltTransitions}, repeatedHaltDecisions={repeatedHaltDecisions}, unresolvedAtHalt={unresolvedAtHalt}, haltMissingFaces={haltMissingFaces}, haltSignature={haltSignature}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1547,7 +1547,7 @@
       ]
     },
     "surface.frame.halt": {
-      "template": "[表面] 停帧 — window={window}, event={event}, reason={reason}, missing={missing}, signature={signature}, absence={absence}, unresolved={unresolved}, ageMs={ageMs}, transitions={transitions}",
+      "template": "[\u8868\u9762] \u505C\u5E27 \u2014 window={window}, event={event}, reason={reason}, missing={missing}, signature={signature}, absence={absence}, unresolved={unresolved}, ageMs={ageMs}, transitions={transitions}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1573,123 +1573,14 @@
         }
       ]
     },
-    "surface.frame.account.v2": {
-      "template": "[表面] 帧账周期 — window={window}, counterScope={counterScope}, elapsedMs={elapsedMs}, deltaWindowMs={deltaWindowMs}, advance={advance}, hold={hold}, halt={halt}, deltaAdvance={deltaAdvance}, deltaHold={deltaHold}, deltaHalt={deltaHalt}, haltTransitions={haltTransitions}, repeatedHaltDecisions={repeatedHaltDecisions}, unresolvedAtHalt={unresolvedAtHalt}, haltMissingFaces={haltMissingFaces}, haltSignature={haltSignature}, composeEntries={composeEntries}, composed={composed}, composeSkips={composeSkips}, composeAborted={composeAborted}, deltaComposeEntries={deltaComposeEntries}, deltaComposed={deltaComposed}, deltaComposeSkips={deltaComposeSkips}, pumpBeats={pumpBeats}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpBoundaries={pumpBoundaries}, pumpSubmits={pumpSubmits}, deltaPumpBeats={deltaPumpBeats}, deltaPumpCards={deltaPumpCards}, frameDelivered={frameDelivered}, freshDelivered={freshDelivered}, presentEntries={presentEntries}, paintedBlits={paintedBlits}, presentRequests={presentRequests}, deltaFrameDelivered={deltaFrameDelivered}, deltaPresentRequests={deltaPresentRequests}, processComposeGap={processComposeGap}, processComposeGapReused={processComposeGapReused}, composeOpen={composeOpen}, composeOpenOldest={composeOpenOldest}, composeOpenNewest={composeOpenNewest}, composeGeneration={composeGeneration}, presentGeneration={presentGeneration}, composedGenerations={composedGenerations}, supersededGenerations={supersededGenerations}, fingerprintSame={fingerprintSame}, deliverySuperseded={deliverySuperseded}, glassOn={glassOn}, glassOff={glassOff}, glassOffReasons={glassOffReasons}, glassSlotsChanged={glassSlotsChanged}, glassSlots={glassSlots}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin",
-      "role": "fact.summary",
-      "factKey": [
-        "window"
-      ],
-      "shapeFields": [
-        "haltTransitions",
-        "unresolvedAtHalt",
-        "haltMissingFaces",
-        "haltSignature",
-        "composeOpen",
-        "composeOpenOldest",
-        "composeOpenNewest",
-        "composedGenerations",
-        "supersededGenerations",
-        "glassSlotsChanged"
-      ],
-      "sampleFields": [
-        "elapsedMs",
-        "deltaWindowMs",
-        "advance",
-        "hold",
-        "halt",
-        "deltaAdvance",
-        "deltaHold",
-        "deltaHalt",
-        "repeatedHaltDecisions",
-        "composeEntries",
-        "composed",
-        "composeSkips",
-        "composeAborted",
-        "deltaComposeEntries",
-        "deltaComposed",
-        "deltaComposeSkips",
-        "pumpBeats",
-        "pumpCards",
-        "pumpCacheHits",
-        "pumpBoundaries",
-        "pumpSubmits",
-        "deltaPumpBeats",
-        "deltaPumpCards",
-        "composeGeneration",
-        "presentGeneration",
-        "frameDelivered",
-        "freshDelivered",
-        "presentEntries",
-        "paintedBlits",
-        "presentRequests",
-        "deltaFrameDelivered",
-        "deltaPresentRequests",
-        "fingerprintSame",
-        "deliverySuperseded",
-        "glassSlots"
-      ],
-      "heartbeatMs": 60000,
-      "carried": [
-        "counterScopes",
-        "abandonedGenerations",
-        "abandonedCause",
-        "composeSuppressedRetries",
-        "generationIdentityHolds"
-      ],
-      "levelRules": [
-        {
-          "field": "__changed",
-          "op": "eq",
-          "values": [
-            "false"
-          ],
-          "level": "Debug"
-        }
-      ]
-    },
-    "surface.frame.account": {
-      "template": "[表面] 帧账周期 — window={window}, counterScope={counterScope}, elapsedMs={elapsedMs}, advance={advance}, hold={hold}, halt={halt}, composeEntries={composeEntries}, composed={composed}, composeSkips={composeSkips}, composeAborted={composeAborted}, pumpBeats={pumpBeats}, pumpCards={pumpCards}, pumpCacheHits={pumpCacheHits}, pumpBoundaries={pumpBoundaries}, pumpSubmits={pumpSubmits}, frameDelivered={frameDelivered}, freshDelivered={freshDelivered}, presentEntries={presentEntries}, paintedBlits={paintedBlits}, presentRequests={presentRequests}, processComposeGap={processComposeGap}, processComposeGapReused={processComposeGapReused}, composeOpen={composeOpen}, composeOpenOldest={composeOpenOldest}, composeOpenNewest={composeOpenNewest}, composeGeneration={composeGeneration}, presentGeneration={presentGeneration}, composedGenerations={composedGenerations}, supersededGenerations={supersededGenerations}, fingerprintSame={fingerprintSame}, deliverySuperseded={deliverySuperseded}, glassOn={glassOn}, glassOff={glassOff}, glassOffReasons={glassOffReasons}, glassSlots={glassSlots}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin",
-      "role": "fact.summary",
-      "factKey": [
-        "window"
-      ],
-      "carried": [
-        "abandonedGenerations",
-        "composeSuppressedRetries",
-        "generationIdentityHolds"
-      ],
-      "levelRules": [
-        {
-          "field": "advance",
-          "op": "eq",
-          "values": [
-            "0"
-          ],
-          "level": "Debug"
-        }
-      ]
-    },
-    "surface.frame.timing.stage": {
-      "template": "[表面] 帧阶段耗时基线 — window={window}, scenario={scenario}, elapsedMs={elapsedMs}, generation={generation}, p50IntervalMs={p50IntervalMs}, p95IntervalMs={p95IntervalMs}, p50ComposeMs={p50ComposeMs}, p95ComposeMs={p95ComposeMs}, p50UiMs={p50UiMs}, p95UiMs={p95UiMs}, p50BackdropMs={p50BackdropMs}, p95BackdropMs={p95BackdropMs}, p50BlurMs={p50BlurMs}, p95BlurMs={p95BlurMs}, p50ComposeWindowMs={p50ComposeWindowMs}, p95ComposeWindowMs={p95ComposeWindowMs}, p50PresentWindowMs={p50PresentWindowMs}, p95PresentWindowMs={p95PresentWindowMs}, p50EmulatedFaceMs={p50EmulatedFaceMs}, p95EmulatedFaceMs={p95EmulatedFaceMs}, p50PaintMs={p50PaintMs}, p95PaintMs={p95PaintMs}, p50PaintExclusiveMs={p50PaintExclusiveMs}, p95PaintExclusiveMs={p95PaintExclusiveMs}, p50SubmitMs={p50SubmitMs}, p95SubmitMs={p95SubmitMs}, p50ReadbackMs={p50ReadbackMs}, p95ReadbackMs={p95ReadbackMs}, p50CopyMapMs={p50CopyMapMs}, p95CopyMapMs={p95CopyMapMs}, copyBytesBackdrop={copyBytesBackdrop}, copyBytesCompose={copyBytesCompose}, copyBytesPresent={copyBytesPresent}, copyBytesEmulated={copyBytesEmulated}, copyBytesReadback={copyBytesReadback}, allocBytes={allocBytes}, composeCount={composeCount}, deliveredCount={deliveredCount}, windowComposeGap={windowComposeGap}, degradeReasons={degradeReasons}, droppedSamples={droppedSamples}, emulatedFaceCount={emulatedFaceCount}, blurCalls={blurCalls}, blurPixels={blurPixels}, paintControls={paintControls}, presentWindows={presentWindows}, presentRegions={presentRegions}",
-      "level": "Debug",
-      "category": "FrontEndDriven.Perf",
-      "role": "fact.detail",
-      "factKey": [
-        "window"
-      ]
-    },
     "surface.frame.host_facts": {
-      "template": "[表面] 帧宿主事实 — slot={slot}, carrier={carrier}, view={view}, declared={declared}, look={look}, composition={composition}, admission={admission}, budget={budget}, layers={layers}, tier={tier}, reason={reason}, blur={blur}, refract={refract}, dispersion={dispersion}, blurActive={blurActive}, refractActive={refractActive}, degradations={degradations}",
+      "template": "[\u8868\u9762] \u5E27\u5BBF\u4E3B\u4E8B\u5B9E \u2014 slot={slot}, carrier={carrier}, view={view}, declared={declared}, look={look}, composition={composition}, admission={admission}, budget={budget}, layers={layers}, tier={tier}, reason={reason}, blur={blur}, refract={refract}, dispersion={dispersion}, blurActive={blurActive}, refractActive={refractActive}, degradations={degradations}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.capability": {
-      "template": "[表面] 能力裁决 — window={window}, generation={generation}, backend={backend}, admission={admission}, identity={identity}, tier={tier}, effects={effects}, limiter={limiter}, ledger={ledger}",
+      "template": "[\u8868\u9762] \u80FD\u529B\u88C1\u51B3 \u2014 window={window}, generation={generation}, backend={backend}, admission={admission}, identity={identity}, tier={tier}, effects={effects}, limiter={limiter}, ledger={ledger}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail",
@@ -1698,13 +1589,13 @@
       ]
     },
     "surface.card-face.transient": {
-      "template": "[表面] 瞬态缺面（本拍不出帧，上一帧继续留在屏上）— slot={slot}, card={card}, materialSlot={materialSlot}, reason={reason}, verdict={verdict}",
+      "template": "[\u8868\u9762] \u77AC\u6001\u7F3A\u9762\uFF08\u672C\u62CD\u4E0D\u51FA\u5E27\uFF0C\u4E0A\u4E00\u5E27\u7EE7\u7EED\u7559\u5728\u5C4F\u4E0A\uFF09\u2014 slot={slot}, card={card}, materialSlot={materialSlot}, reason={reason}, verdict={verdict}",
       "category": "FrontEndDriven.Skin",
       "level": "Debug",
       "role": "fact.detail"
     },
     "surface.face.absence": {
-      "template": "[表面] 逐卡缺面 — window={window}, generation={generation}, card={card}, slot={slot}, stage={stage}, reason={reason}, slotDisabled={slotDisabled}, backend={backend}, material={material}, role={role}, frameLayered={frameLayered}",
+      "template": "[\u8868\u9762] \u9010\u5361\u7F3A\u9762 \u2014 window={window}, generation={generation}, card={card}, slot={slot}, stage={stage}, reason={reason}, slotDisabled={slotDisabled}, backend={backend}, material={material}, role={role}, frameLayered={frameLayered}",
       "category": "FrontEndDriven.Skin",
       "level": "Warning",
       "role": "fact.detail",
@@ -1720,25 +1611,25 @@
       }
     },
     "threading.work.trace": {
-      "template": "[线程] 工作项追踪 — workId={workId}, lane={lane}, purpose={purpose}, affinity={affinity}, cost={cost}, generation={generation}, queueMs={queueMs}, runMs={runMs}, outcome={outcome}, reason={reason}, threadId={threadId}, uiThreadId={uiThreadId}, correlation={correlation}, error={error}",
+      "template": "[\u7EBF\u7A0B] \u5DE5\u4F5C\u9879\u8FFD\u8E2A \u2014 workId={workId}, lane={lane}, purpose={purpose}, affinity={affinity}, cost={cost}, generation={generation}, queueMs={queueMs}, runMs={runMs}, outcome={outcome}, reason={reason}, threadId={threadId}, uiThreadId={uiThreadId}, correlation={correlation}, error={error}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "frame.pipeline.timing": {
-      "template": "[帧管线] 分段耗时 — window={window}, frame={frame}, produced={produced}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishesDelta={pointerPublishesDelta}, lateDeliveredDelta={lateDeliveredDelta}, lateDroppedDelta={lateDroppedDelta}, emptySuppressed={emptySuppressed}",
+      "template": "[\u5E27\u7BA1\u7EBF] \u5206\u6BB5\u8017\u65F6 \u2014 window={window}, frame={frame}, produced={produced}, trigger={trigger}, gatherMs={gatherMs}, composeMs={composeMs}, emitMs={emitMs}, deliverMs={deliverMs}, cycleMs={cycleMs}, cards={cards}, pointerPublishesDelta={pointerPublishesDelta}, lateDeliveredDelta={lateDeliveredDelta}, lateDroppedDelta={lateDroppedDelta}, emptySuppressed={emptySuppressed}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "surface.pointer.coalesce": {
-      "template": "[指针] 事件合并 — window={window}, dropped={dropped}, windowMs={windowMs}",
+      "template": "[\u6307\u9488] \u4E8B\u4EF6\u5408\u5E76 \u2014 window={window}, dropped={dropped}, windowMs={windowMs}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "frame.pipeline.health": {
-      "template": "[帧管线] 每拍结论 — window={window}, outcome={outcome}, produced={produced}, frameDispatched={frameDispatched}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, framePresented={framePresented}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyNoHost={emptyNoHost}, emptyNoSnapshot={emptyNoSnapshot}, emptyNoContent={emptyNoContent}, emptyGeometryMismatch={emptyGeometryMismatch}, emptyNoClient={emptyNoClient}, capturedCards={capturedCards}",
+      "template": "[\u5E27\u7BA1\u7EBF] \u6BCF\u62CD\u7ED3\u8BBA \u2014 window={window}, outcome={outcome}, produced={produced}, frameDispatched={frameDispatched}, trigger={trigger}, durationMs={durationMs}, fingerprint={fingerprint}, failure={failure}, failureDetail={failureDetail}, gatherLate={gatherLate}, gatherOverrunMs={gatherOverrunMs}, lateGatherBeats={lateGatherBeats}, lateGatherDelivered={lateGatherDelivered}, framePresented={framePresented}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyNoHost={emptyNoHost}, emptyNoSnapshot={emptyNoSnapshot}, emptyNoContent={emptyNoContent}, emptyGeometryMismatch={emptyGeometryMismatch}, emptyNoClient={emptyNoClient}, capturedCards={capturedCards}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
       "role": "fact.terminal",
@@ -1753,19 +1644,19 @@
       }
     },
     "frame.pipeline.compose.thread": {
-      "template": "[帧管线] 合成线程归属 — window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}",
+      "template": "[\u5E27\u7BA1\u7EBF] \u5408\u6210\u7EBF\u7A0B\u5F52\u5C5E \u2014 window={window}, frame={frame}, uiThreadId={uiThreadId}, composeThreadId={composeThreadId}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "frame.pipeline.capture.wait": {
-      "template": "[帧管线] 采集封送等待 — window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
+      "template": "[\u5E27\u7BA1\u7EBF] \u91C7\u96C6\u5C01\u9001\u7B49\u5F85 \u2014 window={window}, frame={frame}, captureWaitMs={captureWaitMs}, captureMarshals={captureMarshals}, captureExecMs={captureExecMs}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "frame.pipeline.compose.abandoned": {
-      "template": "[帧管线] 合成未执行 — window={window}, outcome={outcome}, reason={reason}, generation={generation}, queueMs={queueMs}, runMs={runMs}, superseded={superseded}, dropped={dropped}, rejected={rejected}, error={error}",
+      "template": "[\u5E27\u7BA1\u7EBF] \u5408\u6210\u672A\u6267\u884C \u2014 window={window}, outcome={outcome}, reason={reason}, generation={generation}, queueMs={queueMs}, runMs={runMs}, superseded={superseded}, dropped={dropped}, rejected={rejected}, error={error}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
       "role": "fact.terminal",
@@ -1774,13 +1665,13 @@
       ]
     },
     "surface.log.suppressed": {
-      "template": "[日志闸] 窗口折叠 — window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
+      "template": "[\u65E5\u5FD7\u95F8] \u7A97\u53E3\u6298\u53E0 \u2014 window={window}, source={source}, windowMs={windowMs}, suppressed={suppressed}",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail",
       "level": "Debug"
     },
     "surface.frame.compose.segments": {
-      "template": "[帧管线] 合成分段耗时 — window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardLoopMs={cardLoopMs}, cardLoopMs.cardsPrimaryMs={cardsPrimaryMs}, cardLoopMs.cardsCpuMs={cardsCpuMs}, cardLoopMs.buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
+      "template": "[\u5E27\u7BA1\u7EBF] \u5408\u6210\u5206\u6BB5\u8017\u65F6 \u2014 window={window}, frame={frame}, segmentsSumMs={segmentsSumMs}, pageMs={pageMs}, cardLoopMs={cardLoopMs}, cardLoopMs.cardsPrimaryMs={cardsPrimaryMs}, cardLoopMs.cardsCpuMs={cardsCpuMs}, cardLoopMs.buildFaceMs={buildFaceMs}, fingerprintMs={fingerprintMs}, prepMs={prepMs}, cardsRendered={cardsRendered}, cardsBatched={cardsBatched}, batchMs={batchMs}, tailMs={tailMs}, residualMs={residualMs}, gc0={gc0}, gc2={gc2}, allocKB={allocKB}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "fieldContract": {
@@ -1805,13 +1696,13 @@
       "role": "fact.detail"
     },
     "surface.frame.host_deferred": {
-      "template": "[表面] 帧宿主延迟装配 — window={window}, type={type}, name={name}, reason={reason}",
+      "template": "[\u8868\u9762] \u5E27\u5BBF\u4E3B\u5EF6\u8FDF\u88C5\u914D \u2014 window={window}, type={type}, name={name}, reason={reason}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.frame.host_ready": {
-      "template": "[表面] 帧宿主就绪 — window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}, planFingerprint={planFingerprint}",
+      "template": "[\u8868\u9762] \u5E27\u5BBF\u4E3B\u5C31\u7EEA \u2014 window={window}, tickMs={tickMs}, uiThread={uiThread}, messageLoop={messageLoop}, presentIntent={presentIntent}, presentModel={presentModel}, planFingerprint={planFingerprint}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1826,7 +1717,7 @@
       }
     },
     "surface.frame.present_model": {
-      "template": "[表面] 呈现模型迁移 — window={window}, fromModel={fromModel}, toModel={toModel}, reason={reason}, emptyPresents={emptyPresents}",
+      "template": "[\u8868\u9762] \u5448\u73B0\u6A21\u578B\u8FC1\u79FB \u2014 window={window}, fromModel={fromModel}, toModel={toModel}, reason={reason}, emptyPresents={emptyPresents}",
       "category": "FrontEndDriven.Skin",
       "factKey": [
         "window"
@@ -1835,7 +1726,7 @@
       "level": "Info"
     },
     "surface.frame.port": {
-      "template": "[表面] 帧端口状态切换 — state={state}, requests={requests}",
+      "template": "[\u8868\u9762] \u5E27\u7AEF\u53E3\u72B6\u6001\u5207\u6362 \u2014 state={state}, requests={requests}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1844,7 +1735,7 @@
       ]
     },
     "frame.ledger.divergence": {
-      "template": "[帧账] 影子对拍差异 — subject={subject}, inflight={inflight}, facet={facet}, legacy={legacy}, ledger={ledger}",
+      "template": "[\u5E27\u8D26] \u5F71\u5B50\u5BF9\u62CD\u5DEE\u5F02 \u2014 subject={subject}, inflight={inflight}, facet={facet}, legacy={legacy}, ledger={ledger}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1853,7 +1744,7 @@
       ]
     },
     "surface.frame.present_tick": {
-      "template": "[表面] 呈现心跳 — window={window}, intent={intent}, model={model}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, sinceMountMs={sinceMountMs}, chain={chain}, drove={drove}, counterScope={counterScope}",
+      "template": "[\u8868\u9762] \u5448\u73B0\u5FC3\u8DF3 \u2014 window={window}, intent={intent}, model={model}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, sinceMountMs={sinceMountMs}, chain={chain}, drove={drove}, counterScope={counterScope}",
       "category": "FrontEndDriven.Skin",
       "factKey": [
         "window"
@@ -1862,13 +1753,13 @@
       "level": "Debug"
     },
     "surface.frame.present_unfulfilled": {
-      "template": "[表面] 呈现申请未兑现 — window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, judgedBy={judgedBy}, claimScope={claimScope}, migrationCondition={migrationCondition}",
+      "template": "[\u8868\u9762] \u5448\u73B0\u7533\u8BF7\u672A\u5151\u73B0 \u2014 window={window}, intent={intent}, model={model}, sinceMountMs={sinceMountMs}, chain={chain}, presentRequests={presentRequests}, composedPresents={composedPresents}, emptyPresents={emptyPresents}, composedDeliveries={composedDeliveries}, watchDrives={watchDrives}, judgedBy={judgedBy}, claimScope={claimScope}, migrationCondition={migrationCondition}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.frame.screen_eval": {
-      "template": "[表面] 整屏求值 — window={window}, generation={generation}, tier={tier}, tiles={tiles}, composed={composed}, kept={kept}, skipped={skipped}, protectedTiles={protectedTiles}, backdrop={backdrop}, seamLevel={seamLevel}, elapsedMs={elapsedMs}",
+      "template": "[\u8868\u9762] \u6574\u5C4F\u6C42\u503C \u2014 window={window}, generation={generation}, tier={tier}, tiles={tiles}, composed={composed}, kept={kept}, skipped={skipped}, protectedTiles={protectedTiles}, backdrop={backdrop}, seamLevel={seamLevel}, elapsedMs={elapsedMs}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail",
@@ -1877,25 +1768,25 @@
       ]
     },
     "surface.eval.degraded": {
-      "template": "[表面] 求值降级 — window={window}, generation={generation}, reason={reason}, detail={detail}, kept={kept}",
+      "template": "[\u8868\u9762] \u6C42\u503C\u964D\u7EA7 \u2014 window={window}, generation={generation}, reason={reason}, detail={detail}, kept={kept}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.frame.host_unavailable": {
-      "template": "[表面] 帧宿主不可用 — window={window}, type={type}, reason={reason}, exception={exception}",
+      "template": "[\u8868\u9762] \u5E27\u5BBF\u4E3B\u4E0D\u53EF\u7528 \u2014 window={window}, type={type}, reason={reason}, exception={exception}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.frame.pending": {
-      "template": "[表面] 引擎帧待下一拍（token 未就绪） — reason={reason}, content={content}",
+      "template": "[\u8868\u9762] \u5F15\u64CE\u5E27\u5F85\u4E0B\u4E00\u62CD\uFF08token \u672A\u5C31\u7EEA\uFF09 \u2014 reason={reason}, content={content}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.light.mismatch": {
-      "template": "[表面] 光帧签名不匹配（请求≠已发布） — request={request}, registry={registry}, content={content}",
+      "template": "[\u8868\u9762] \u5149\u5E27\u7B7E\u540D\u4E0D\u5339\u914D\uFF08\u8BF7\u6C42\u2260\u5DF2\u53D1\u5E03\uFF09 \u2014 request={request}, registry={registry}, content={content}",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
       "factKey": [
@@ -1904,13 +1795,13 @@
       "level": "Info"
     },
     "surface.light.pump_null": {
-      "template": "[表面] 光泵连续无帧，发布 null（载体回退声明值） — reason={reason}, ticks={ticks}",
+      "template": "[\u8868\u9762] \u5149\u6CF5\u8FDE\u7EED\u65E0\u5E27\uFF0C\u53D1\u5E03 null\uFF08\u8F7D\u4F53\u56DE\u9000\u58F0\u660E\u503C\uFF09 \u2014 reason={reason}, ticks={ticks}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.light.pump_published": {
-      "template": "[表面] 光帧已发布 — coverage={coverage}, cells={cells}, uiThread={uiThread}",
+      "template": "[\u8868\u9762] \u5149\u5E27\u5DF2\u53D1\u5E03 \u2014 coverage={coverage}, cells={cells}, uiThread={uiThread}",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
       "factKey": [
@@ -1922,13 +1813,13 @@
       ]
     },
     "surface.light.pump_reason": {
-      "template": "[表面] 光泵取帧失败 — reason={reason}, detail={detail}",
+      "template": "[\u8868\u9762] \u5149\u6CF5\u53D6\u5E27\u5931\u8D25 \u2014 reason={reason}, detail={detail}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.light.pump_reason_ok": {
-      "template": "[表面] 光泵已发布新帧（成功路径，非失败） — reason={reason}, detail={detail}",
+      "template": "[\u8868\u9762] \u5149\u6CF5\u5DF2\u53D1\u5E03\u65B0\u5E27\uFF08\u6210\u529F\u8DEF\u5F84\uFF0C\u975E\u5931\u8D25\uFF09 \u2014 reason={reason}, detail={detail}",
       "category": "FrontEndDriven.Skin",
       "factKey": [
         "reason"
@@ -1937,7 +1828,7 @@
       "level": "Debug"
     },
     "surface.light.pump_started": {
-      "template": "[表面] 光泵启动 — started={started}, intervalMs={intervalMs}, background={background}, uiThread={uiThread}",
+      "template": "[\u8868\u9762] \u5149\u6CF5\u542F\u52A8 \u2014 started={started}, intervalMs={intervalMs}, background={background}, uiThread={uiThread}",
       "category": "FrontEndDriven.Skin",
       "factKey": [
         "started"
@@ -1946,7 +1837,7 @@
       "level": "Debug"
     },
     "surface.light.unavailable": {
-      "template": "[表面] 光帧不可用（本拍回退声明值） — reason={reason}, count={count}",
+      "template": "[\u8868\u9762] \u5149\u5E27\u4E0D\u53EF\u7528\uFF08\u672C\u62CD\u56DE\u9000\u58F0\u660E\u503C\uFF09 \u2014 reason={reason}, count={count}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -1955,19 +1846,19 @@
       ]
     },
     "surface.paint.snapshot-missing": {
-      "template": "[表面] 绘制缺卡面快照 — host={host}, edge={edge}",
+      "template": "[\u8868\u9762] \u7ED8\u5236\u7F3A\u5361\u9762\u5FEB\u7167 \u2014 host={host}, edge={edge}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.paint.emulated-face": {
-      "template": "[表面] 缺面模拟面落笔 — host={host}, tint={tint}, stroke={stroke}, backdrop={backdrop}, transmission={transmission}, contract={contract}, fill={fill}, material={material}",
+      "template": "[\u8868\u9762] \u7F3A\u9762\u6A21\u62DF\u9762\u843D\u7B14 \u2014 host={host}, tint={tint}, stroke={stroke}, backdrop={backdrop}, transmission={transmission}, contract={contract}, fill={fill}, material={material}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface-frame-session-open": {
-      "template": "[表面] 帧会话已开启 — slug={slug}, view={view}",
+      "template": "[\u8868\u9762] \u5E27\u4F1A\u8BDD\u5DF2\u5F00\u542F \u2014 slug={slug}, view={view}",
       "category": "FrontEndDriven.Skin",
       "factKey": [
         "slug"
@@ -1976,7 +1867,7 @@
       "level": "Debug"
     },
     "surface-plan-build": {
-      "template": "[表面] 计划构建 — slug={slug}, builds={builds}, degradations={degradations}",
+      "template": "[\u8868\u9762] \u8BA1\u5212\u6784\u5EFA \u2014 slug={slug}, builds={builds}, degradations={degradations}",
       "category": "FrontEndDriven.Skin",
       "factKey": [
         "slug"
@@ -1985,31 +1876,31 @@
       "level": "Debug"
     },
     "surface.frame.cache": {
-      "template": "[表面] 帧缓存周期账 — requests={requests}, hits={hits}, count={count}, bytes={bytes}, retiredBytes={retiredBytes}, evictions={evictions}, rejections={rejections}, peakBytes={peakBytes}, pairRejections={pairRejections}",
+      "template": "[\u8868\u9762] \u5E27\u7F13\u5B58\u5468\u671F\u8D26 \u2014 requests={requests}, hits={hits}, count={count}, bytes={bytes}, retiredBytes={retiredBytes}, evictions={evictions}, rejections={rejections}, peakBytes={peakBytes}, pairRejections={pairRejections}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface-frame-module-unavailable": {
-      "template": "[表面] 帧模块不可用（本拍阻塞） — slug={slug}, reason={reason}, exception={exception}",
+      "template": "[\u8868\u9762] \u5E27\u6A21\u5757\u4E0D\u53EF\u7528\uFF08\u672C\u62CD\u963B\u585E\uFF09 \u2014 slug={slug}, reason={reason}, exception={exception}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.frame.degraded": {
-      "template": "[表面] 引擎帧降级 — reason={reason}, content={content}, resubmitInFlight={resubmitInFlight}",
+      "template": "[\u8868\u9762] \u5F15\u64CE\u5E27\u964D\u7EA7 \u2014 reason={reason}, content={content}, resubmitInFlight={resubmitInFlight}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.frame.degraded.repeat": {
-      "template": "[表面] 引擎帧降级（持续） — reason={reason}, count={count}, content={content}, resubmitInFlight={resubmitInFlight}",
+      "template": "[\u8868\u9762] \u5F15\u64CE\u5E27\u964D\u7EA7\uFF08\u6301\u7EED\uFF09 \u2014 reason={reason}, count={count}, content={content}, resubmitInFlight={resubmitInFlight}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "surface.carrier.projection": {
-      "template": "[表面] 载体投影 — carrier={carrier}, anchor={anchor}, frame={frame}, point={point}",
+      "template": "[\u8868\u9762] \u8F7D\u4F53\u6295\u5F71 \u2014 carrier={carrier}, anchor={anchor}, frame={frame}, point={point}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -2018,7 +1909,7 @@
       ]
     },
     "surface.carrier.out-of-bounds": {
-      "template": "[表面] 锚点越界（只记账，不夹取） — carrier={carrier}, detail={detail}",
+      "template": "[\u8868\u9762] \u951A\u70B9\u8D8A\u754C\uFF08\u53EA\u8BB0\u8D26\uFF0C\u4E0D\u5939\u53D6\uFF09 \u2014 carrier={carrier}, detail={detail}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -2027,7 +1918,7 @@
       ]
     },
     "surface.light.degraded": {
-      "template": "[表面] 光样降级 — reason={reason}, detail={detail}",
+      "template": "[\u8868\u9762] \u5149\u6837\u964D\u7EA7 \u2014 reason={reason}, detail={detail}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -2036,7 +1927,7 @@
       ]
     },
     "surface.wallpaper": {
-      "template": "[表面] 壁纸 — code={code}, id={id}, detail={detail}",
+      "template": "[\u8868\u9762] \u58C1\u7EB8 \u2014 code={code}, id={id}, detail={detail}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -2045,79 +1936,79 @@
       ]
     },
     "JobRegistry_subscriber_failed": {
-      "template": "[任务] 快照通知订阅方异常（已隔离，其余订阅方继续，下一次发布强制重投）— jobId={jobId}, status={status}, delivered={delivered}, failed={failed}, error={error}, message={message}",
+      "template": "[\u4EFB\u52A1] \u5FEB\u7167\u901A\u77E5\u8BA2\u9605\u65B9\u5F02\u5E38\uFF08\u5DF2\u9694\u79BB\uFF0C\u5176\u4F59\u8BA2\u9605\u65B9\u7EE7\u7EED\uFF0C\u4E0B\u4E00\u6B21\u53D1\u5E03\u5F3A\u5236\u91CD\u6295\uFF09\u2014 jobId={jobId}, status={status}, delivered={delivered}, failed={failed}, error={error}, message={message}",
       "level": "Warning",
       "category": "FrontEndDriven.ProductionConsole",
       "role": "fact.detail"
     },
     "HtmlChannel_attach_failed": {
-      "template": "[HTML] 装配失败（已记为可观测失败态，禁止在旧 runtime 上继续分发）— error={error}",
+      "template": "[HTML] \u88C5\u914D\u5931\u8D25\uFF08\u5DF2\u8BB0\u4E3A\u53EF\u89C2\u6D4B\u5931\u8D25\u6001\uFF0C\u7981\u6B62\u5728\u65E7 runtime \u4E0A\u7EE7\u7EED\u5206\u53D1\uFF09\u2014 error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Html",
       "role": "fact.detail"
     },
     "LayoutScheduler_scope_isolated": {
-      "template": "布局调度器隔离作用域（work 连续失败超预算，已从待办摘除并上报，不再静默停更）— scope={scope}, failures={failures}, error={error}",
+      "template": "\u5E03\u5C40\u8C03\u5EA6\u5668\u9694\u79BB\u4F5C\u7528\u57DF\uFF08work \u8FDE\u7EED\u5931\u8D25\u8D85\u9884\u7B97\uFF0C\u5DF2\u4ECE\u5F85\u529E\u6458\u9664\u5E76\u4E0A\u62A5\uFF0C\u4E0D\u518D\u9759\u9ED8\u505C\u66F4\uFF09\u2014 scope={scope}, failures={failures}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutScheduler_scope_revived": {
-      "template": "布局调度器解除作用域隔离（新调度请求到达）— scope={scope}",
+      "template": "\u5E03\u5C40\u8C03\u5EA6\u5668\u89E3\u9664\u4F5C\u7528\u57DF\u9694\u79BB\uFF08\u65B0\u8C03\u5EA6\u8BF7\u6C42\u5230\u8FBE\uFF09\u2014 scope={scope}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "ConfigLoadRender_config_loader_crashed": {
-      "template": "配置加载器崩溃（与「非 UI 配置」不再合流）— configPath={configPath}, error={error}, message={message}",
+      "template": "\u914D\u7F6E\u52A0\u8F7D\u5668\u5D29\u6E83\uFF08\u4E0E\u300C\u975E UI \u914D\u7F6E\u300D\u4E0D\u518D\u5408\u6D41\uFF09\u2014 configPath={configPath}, error={error}, message={message}",
       "level": "Warning",
       "category": "FrontEndDriven.LoadRender",
       "role": "fact.detail"
     },
     "ConfigLoadRender_node_count_probe_failed": {
-      "template": "节点数探测失败（不再静默归零，0 无法区分空 scope 与探测异常）— scope={scope}, error={error}, message={message}",
+      "template": "\u8282\u70B9\u6570\u63A2\u6D4B\u5931\u8D25\uFF08\u4E0D\u518D\u9759\u9ED8\u5F52\u96F6\uFF0C0 \u65E0\u6CD5\u533A\u5206\u7A7A scope \u4E0E\u63A2\u6D4B\u5F02\u5E38\uFF09\u2014 scope={scope}, error={error}, message={message}",
       "level": "Warning",
       "category": "FrontEndDriven.LoadRender",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_deferred": {
-      "template": "ECS 事件输出未落地（显式 Deferred，不再折成成功）— opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, attempts={attempts}, error={error}",
+      "template": "ECS \u4E8B\u4EF6\u8F93\u51FA\u672A\u843D\u5730\uFF08\u663E\u5F0F Deferred\uFF0C\u4E0D\u518D\u6298\u6210\u6210\u529F\uFF09\u2014 opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, attempts={attempts}, error={error}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_parameter_fault": {
-      "template": "ECS 事件参数绑定失败（未调用函数）— controlName={controlName}, eventName={eventName}, functionName={functionName}, target={target}, sourceType={sourceType}, reason={reason}",
+      "template": "ECS \u4E8B\u4EF6\u53C2\u6570\u7ED1\u5B9A\u5931\u8D25\uFF08\u672A\u8C03\u7528\u51FD\u6570\uFF09\u2014 controlName={controlName}, eventName={eventName}, functionName={functionName}, target={target}, sourceType={sourceType}, reason={reason}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_source_type_unknown": {
-      "template": "ECS 事件参数 sourceType 未知（拒绝按 control 猜测）— controlName={controlName}, eventName={eventName}, target={target}, sourceType={sourceType}, accepted={accepted}",
+      "template": "ECS \u4E8B\u4EF6\u53C2\u6570 sourceType \u672A\u77E5\uFF08\u62D2\u7EDD\u6309 control \u731C\u6D4B\uFF09\u2014 controlName={controlName}, eventName={eventName}, target={target}, sourceType={sourceType}, accepted={accepted}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_scope_mismatch": {
-      "template": "ECS 事件分发拒绝跨作用域命中（严格模式）— controlName={controlName}, activeScope={activeScope}, hitScope={hitScope}",
+      "template": "ECS \u4E8B\u4EF6\u5206\u53D1\u62D2\u7EDD\u8DE8\u4F5C\u7528\u57DF\u547D\u4E2D\uFF08\u4E25\u683C\u6A21\u5F0F\uFF09\u2014 controlName={controlName}, activeScope={activeScope}, hitScope={hitScope}",
       "level": "Warning",
       "category": "General",
       "role": "fact.detail"
     },
     "SurfaceRefresh_defer_exhausted": {
-      "template": "[表面] 宿主解析延后次数耗尽（终态放弃并上报）— target={target}, attempts={attempts}, reason={reason}",
+      "template": "[\u8868\u9762] \u5BBF\u4E3B\u89E3\u6790\u5EF6\u540E\u6B21\u6570\u8017\u5C3D\uFF08\u7EC8\u6001\u653E\u5F03\u5E76\u4E0A\u62A5\uFF09\u2014 target={target}, attempts={attempts}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "ConfigurationLifecycleManager_bootstrap_phase": {
-      "template": "[启动] 配置生命周期相位完成 — phase={phase}, scope={scope}, elapsedMs={elapsedMs}, succeeded={succeeded}",
+      "template": "[\u542F\u52A8] \u914D\u7F6E\u751F\u547D\u5468\u671F\u76F8\u4F4D\u5B8C\u6210 \u2014 phase={phase}, scope={scope}, elapsedMs={elapsedMs}, succeeded={succeeded}",
       "category": "FrontEndDriven.Bootstrap",
       "level": "Debug",
       "role": "fact.detail"
     },
     "LayoutSubsystem_first_reflow_geometry": {
-      "template": "[布局] 首次回流几何快照 — scope={scope}, hostType={hostType}, hostClient={hostClient}, hostBounds={hostBounds}, hostVisible={hostVisible}, formClient={formClient}, formState={formState}, basis={basis}",
+      "template": "[\u5E03\u5C40] \u9996\u6B21\u56DE\u6D41\u51E0\u4F55\u5FEB\u7167 \u2014 scope={scope}, hostType={hostType}, hostClient={hostClient}, hostBounds={hostBounds}, hostVisible={hostVisible}, formClient={formClient}, formState={formState}, basis={basis}",
       "category": "FrontEndDriven.Layout",
       "factKey": [
         "scope"
@@ -2126,7 +2017,7 @@
       "level": "Debug"
     },
     "SkinAppearance_PointerLight": {
-      "template": "[皮肤] 指针光装配 — enabled={enabled}, weight={weight}, sigma={sigma}, specBoost={specBoost}, htmlLocal={htmlLocal}",
+      "template": "[\u76AE\u80A4] \u6307\u9488\u5149\u88C5\u914D \u2014 enabled={enabled}, weight={weight}, sigma={sigma}, specBoost={specBoost}, htmlLocal={htmlLocal}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -2135,7 +2026,7 @@
       ]
     },
     "SurfaceResolver_face_summary": {
-      "template": "[表面] 解析摘要（面能力 + alpha 处理，可判定属性面等级） — carrier={carrier}, profile={profile}, propertyChannel={propertyChannel}, propertyFill={propertyFill}, propertyAlpha={propertyAlpha}, drawFill={drawFill}, drawAlpha={drawAlpha}, views={views}, propertyViews={propertyViews}",
+      "template": "[\u8868\u9762] \u89E3\u6790\u6458\u8981\uFF08\u9762\u80FD\u529B \u002B alpha \u5904\u7406\uFF0C\u53EF\u5224\u5B9A\u5C5E\u6027\u9762\u7B49\u7EA7\uFF09 \u2014 carrier={carrier}, profile={profile}, propertyChannel={propertyChannel}, propertyFill={propertyFill}, propertyAlpha={propertyAlpha}, drawFill={drawFill}, drawAlpha={drawAlpha}, views={views}, propertyViews={propertyViews}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -2144,43 +2035,43 @@
       ]
     },
     "SkinDecorator_paint_count": {
-      "template": "[皮肤] 一次绘制的层统计 — host={host}, material={material}, paintedLayers={paintedLayers}, ok={ok}, degraded={degraded}, failed={failed}, skipped={skipped}",
+      "template": "[\u76AE\u80A4] \u4E00\u6B21\u7ED8\u5236\u7684\u5C42\u7EDF\u8BA1 \u2014 host={host}, material={material}, paintedLayers={paintedLayers}, ok={ok}, degraded={degraded}, failed={failed}, skipped={skipped}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_property_stroke_unavailable": {
-      "template": "[皮肤] 控件无法表达描边 — type={type}, material={material}, stroke={stroke}, reason={reason}",
+      "template": "[\u76AE\u80A4] \u63A7\u4EF6\u65E0\u6CD5\u8868\u8FBE\u63CF\u8FB9 \u2014 type={type}, material={material}, stroke={stroke}, reason={reason}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDecorator_property_face": {
-      "template": "[皮肤] 属性面归属结论（逐控件同结论一条）— type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
+      "template": "[\u76AE\u80A4] \u5C5E\u6027\u9762\u5F52\u5C5E\u7ED3\u8BBA\uFF08\u9010\u63A7\u4EF6\u540C\u7ED3\u8BBA\u4E00\u6761\uFF09\u2014 type={type}, control={control}, family={family}, slot={slot}, verdict={verdict}, admission={admission}, glassIntent={glassIntent}, reason={reason}, step={step}, material={material}, limits={limits}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "TextInputPath_decision": {
-      "template": "[文本路径] shadow 决策 — component={component}, path={path}, cost={cost}, alpha={alpha}, step={step}, face={face}, realtime={realtime}, budget={budget}, applied={applied}, reasons={reasons}",
+      "template": "[\u6587\u672C\u8DEF\u5F84] shadow \u51B3\u7B56 \u2014 component={component}, path={path}, cost={cost}, alpha={alpha}, step={step}, face={face}, realtime={realtime}, budget={budget}, applied={applied}, reasons={reasons}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "EcsStateAccessor_GetLiveValue_contract_failed": {
-      "template": "[交互] 控件值读取契约失败 — controlName={controlName}, error={error}",
+      "template": "[\u4EA4\u4E92] \u63A7\u4EF6\u503C\u8BFB\u53D6\u5951\u7EA6\u5931\u8D25 \u2014 controlName={controlName}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Interaction",
       "role": "fact.detail"
     },
     "FunctionExecutedRender_declined": {
-      "template": "[重渲染] 按渲染亲和度声明拒绝重渲染（入队前拒绝，非空 scope 不再隐式重绘）— scope={scope}, function={function}, affinity={affinity}, reason={reason}, source={source}",
+      "template": "[\u91CD\u6E32\u67D3] \u6309\u6E32\u67D3\u4EB2\u548C\u5EA6\u58F0\u660E\u62D2\u7EDD\u91CD\u6E32\u67D3\uFF08\u5165\u961F\u524D\u62D2\u7EDD\uFF0C\u975E\u7A7A scope \u4E0D\u518D\u9690\u5F0F\u91CD\u7ED8\uFF09\u2014 scope={scope}, function={function}, affinity={affinity}, reason={reason}, source={source}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "FunctionExecutedRender_scope_compensated": {
-      "template": "[重渲染] 空 scope 已重判补偿（不再静默跳过）— scope={scope}, kind={kind}, reason={reason}, source={source}",
+      "template": "[\u91CD\u6E32\u67D3] \u7A7A scope \u5DF2\u91CD\u5224\u8865\u507F\uFF08\u4E0D\u518D\u9759\u9ED8\u8DF3\u8FC7\uFF09\u2014 scope={scope}, kind={kind}, reason={reason}, source={source}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
       "role": "fact.terminal",
@@ -2189,50 +2080,50 @@
       ]
     },
     "FunctionExecutedRender_scope_compensation_full": {
-      "template": "[重渲染] 空 scope 无法重判，已按 source 有界全量兜底一次 — scope={scope}, reason={reason}, source={source}, fallback={fallback}",
+      "template": "[\u91CD\u6E32\u67D3] \u7A7A scope \u65E0\u6CD5\u91CD\u5224\uFF0C\u5DF2\u6309 source \u6709\u754C\u5168\u91CF\u515C\u5E95\u4E00\u6B21 \u2014 scope={scope}, reason={reason}, source={source}, fallback={fallback}",
       "level": "Warning",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "FunctionExecutedRender_scope_compensation_failed": {
-      "template": "[重渲染] 空 scope 补偿失败（重判与兜底额度均不可用，显式上报）— scope={scope}, reason={reason}, source={source}, fallback={fallback}",
+      "template": "[\u91CD\u6E32\u67D3] \u7A7A scope \u8865\u507F\u5931\u8D25\uFF08\u91CD\u5224\u4E0E\u515C\u5E95\u989D\u5EA6\u5747\u4E0D\u53EF\u7528\uFF0C\u663E\u5F0F\u4E0A\u62A5\uFF09\u2014 scope={scope}, reason={reason}, source={source}, fallback={fallback}",
       "level": "Warning",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "FunctionExecutedRender_reflow_merged": {
-      "template": "[重渲染] 节流窗口内请求已合并（不丢弃，窗口末尾补一次）— windowMs={windowMs}, mergedTimes={mergedTimes}, landed={landed}",
+      "template": "[\u91CD\u6E32\u67D3] \u8282\u6D41\u7A97\u53E3\u5185\u8BF7\u6C42\u5DF2\u5408\u5E76\uFF08\u4E0D\u4E22\u5F03\uFF0C\u7A97\u53E3\u672B\u5C3E\u8865\u4E00\u6B21\uFF09\u2014 windowMs={windowMs}, mergedTimes={mergedTimes}, landed={landed}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "LayoutProjection_basis_decoupled": {
-      "template": "[布局] 投影判据：ECS 未变但物理尺寸与基准脱钩（已回流校准，非静默） — scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
+      "template": "[\u5E03\u5C40] \u6295\u5F71\u5224\u636E\uFF1AECS \u672A\u53D8\u4F46\u7269\u7406\u5C3A\u5BF8\u4E0E\u57FA\u51C6\u8131\u94A9\uFF08\u5DF2\u56DE\u6D41\u6821\u51C6\uFF0C\u975E\u9759\u9ED8\uFF09 \u2014 scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutProjection_basis_reflow_leaf": {
-      "template": "[布局] 叶控件原生高度回流（设计行为，非脱钩） — scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
+      "template": "[\u5E03\u5C40] \u53F6\u63A7\u4EF6\u539F\u751F\u9AD8\u5EA6\u56DE\u6D41\uFF08\u8BBE\u8BA1\u884C\u4E3A\uFF0C\u975E\u8131\u94A9\uFF09 \u2014 scope={scope}, control={control}, target={target}, ecs={ecs}, projected={projected}, physical={physical}, decoupled={decoupled}, calibrated={calibrated}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutSubsystem_basis_feedback_rescheduled": {
-      "template": "[布局] 基准回流后追加一轮重排（本趟重算用的是旧基准） — scope={scope}, updated={updated}",
+      "template": "[\u5E03\u5C40] \u57FA\u51C6\u56DE\u6D41\u540E\u8FFD\u52A0\u4E00\u8F6E\u91CD\u6392\uFF08\u672C\u8D9F\u91CD\u7B97\u7528\u7684\u662F\u65E7\u57FA\u51C6\uFF09 \u2014 scope={scope}, updated={updated}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
-      "note": "2026-11-13 死登记复核：全仓 .cs 无发射点，但属 2026-11-12 布局基准回流批已登记契约、发射点由布局线在途补齐；暂留并标注，待发射点落地后销账。",
+      "note": "2026-11-13 \u6B7B\u767B\u8BB0\u590D\u6838\uFF1A\u5168\u4ED3 .cs \u65E0\u53D1\u5C04\u70B9\uFF0C\u4F46\u5C5E 2026-11-12 \u5E03\u5C40\u57FA\u51C6\u56DE\u6D41\u6279\u5DF2\u767B\u8BB0\u5951\u7EA6\u3001\u53D1\u5C04\u70B9\u7531\u5E03\u5C40\u7EBF\u5728\u9014\u8865\u9F50\uFF1B\u6682\u7559\u5E76\u6807\u6CE8\uFF0C\u5F85\u53D1\u5C04\u70B9\u843D\u5730\u540E\u9500\u8D26\u3002",
       "role": "fact.detail"
     },
     "Layout_Splitter_ContentUnderflow": {
-      "template": "[布局] 分割面板内容最小宽不足（比例合法但内容装不下） — splitter={splitter}, verdict={verdict}, splitterPx={splitterPx}, ratio={ratio}, bar={bar}, firstPanelPx={firstPanelPx}, firstMinContentPx={firstMinContentPx}, secondPanelPx={secondPanelPx}, secondMinContentPx={secondMinContentPx}, deficitPx={deficitPx}",
+      "template": "[\u5E03\u5C40] \u5206\u5272\u9762\u677F\u5185\u5BB9\u6700\u5C0F\u5BBD\u4E0D\u8DB3\uFF08\u6BD4\u4F8B\u5408\u6CD5\u4F46\u5185\u5BB9\u88C5\u4E0D\u4E0B\uFF09 \u2014 splitter={splitter}, verdict={verdict}, splitterPx={splitterPx}, ratio={ratio}, bar={bar}, firstPanelPx={firstPanelPx}, firstMinContentPx={firstMinContentPx}, secondPanelPx={secondPanelPx}, secondMinContentPx={secondMinContentPx}, deficitPx={deficitPx}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "Layout_Splitter_ContentFitClamped": {
-      "template": "[布局] 分割面板比例按内容最小宽校正（结论 → 比例写回） — splitter={splitter}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, deficitAfter={deficitAfter}, attempts={attempts}, verdictBefore={verdictBefore}, splitterPx={splitterPx}, bar={bar}, firstMinContentPx={firstMinContentPx}, secondMinContentPx={secondMinContentPx}",
+      "template": "[\u5E03\u5C40] \u5206\u5272\u9762\u677F\u6BD4\u4F8B\u6309\u5185\u5BB9\u6700\u5C0F\u5BBD\u6821\u6B63\uFF08\u7ED3\u8BBA \u2192 \u6BD4\u4F8B\u5199\u56DE\uFF09 \u2014 splitter={splitter}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, deficitAfter={deficitAfter}, attempts={attempts}, verdictBefore={verdictBefore}, splitterPx={splitterPx}, bar={bar}, firstMinContentPx={firstMinContentPx}, secondMinContentPx={secondMinContentPx}",
       "level": "Info",
       "category": "FrontEndDriven.Layout",
       "role": "fact.terminal",
@@ -2241,37 +2132,37 @@
       ]
     },
     "Layout_Splitter_ContentFitClampNoProgress": {
-      "template": "[布局] 分割面板比例校正无进展（停止校正，保留亏空） — scope={scope}, splitter={splitter}, reason={reason}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, previousDeficitPx={previousDeficitPx}, attempts={attempts}, epoch={epoch}",
+      "template": "[\u5E03\u5C40] \u5206\u5272\u9762\u677F\u6BD4\u4F8B\u6821\u6B63\u65E0\u8FDB\u5C55\uFF08\u505C\u6B62\u6821\u6B63\uFF0C\u4FDD\u7559\u4E8F\u7A7A\uFF09 \u2014 scope={scope}, splitter={splitter}, reason={reason}, beforeRatio={beforeRatio}, afterRatio={afterRatio}, deficitPx={deficitPx}, previousDeficitPx={previousDeficitPx}, attempts={attempts}, epoch={epoch}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "RenderRequestQueue_deferred_to_next_frame": {
-      "template": "[重渲染] 执行期新请求已排到下一帧（正常帧边界，非异常）— pendingScopes={pendingScopes}, suppressed={suppressed}",
+      "template": "[\u91CD\u6E32\u67D3] \u6267\u884C\u671F\u65B0\u8BF7\u6C42\u5DF2\u6392\u5230\u4E0B\u4E00\u5E27\uFF08\u6B63\u5E38\u5E27\u8FB9\u754C\uFF0C\u975E\u5F02\u5E38\uFF09\u2014 pendingScopes={pendingScopes}, suppressed={suppressed}",
       "level": "Debug",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "Layout_Pending_Unsettled": {
-      "template": "[布局] 本趟结算零产出但仍有未稳定实体（本趟未达收敛；本帧不追平；轮次耗尽另由 LayoutConvergenceCycle_violated 承载）— scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
+      "template": "[\u5E03\u5C40] \u672C\u8D9F\u7ED3\u7B97\u96F6\u4EA7\u51FA\u4F46\u4ECD\u6709\u672A\u7A33\u5B9A\u5B9E\u4F53\uFF08\u672C\u8D9F\u672A\u8FBE\u6536\u655B\uFF1B\u672C\u5E27\u4E0D\u8FFD\u5E73\uFF1B\u8F6E\u6B21\u8017\u5C3D\u53E6\u7531 LayoutConvergenceCycle_violated \u627F\u8F7D\uFF09\u2014 scope={scope}, remaining={remaining}, passes={passes}, entities={entities}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "surface.capture.marshal_timeout.queue": {
-      "template": "[表面] 帧采集封送放弃 — window={window}, queueMs={queueMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, reason={reason}, captureId={captureId}, workStarted={workStarted}, streak={streak}",
+      "template": "[\u8868\u9762] \u5E27\u91C7\u96C6\u5C01\u9001\u653E\u5F03 \u2014 window={window}, queueMs={queueMs}, timeoutMs={timeoutMs}, dirty={dirty}, full={full}, blocked={blocked}, reason={reason}, captureId={captureId}, workStarted={workStarted}, streak={streak}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "Layout_timing_by_type": {
-      "template": "[布局] 逐控件耗时按类型聚合（stage=compute 结算 / project 投影）— scope={scope}, call={call}, stage={stage}, type={type}, count={count}, totalMs={totalMs}, avgMs={avgMs}, maxMs={maxMs}",
+      "template": "[\u5E03\u5C40] \u9010\u63A7\u4EF6\u8017\u65F6\u6309\u7C7B\u578B\u805A\u5408\uFF08stage=compute \u7ED3\u7B97 / project \u6295\u5F71\uFF09\u2014 scope={scope}, call={call}, stage={stage}, type={type}, count={count}, totalMs={totalMs}, avgMs={avgMs}, maxMs={maxMs}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "ui_frame_facts": {
-      "template": "[UI] 帧事实（单事务终裁；明细见 Debug 键）— scope={scope}, controls={controls}, projected={projected}, changed={changed}, degraded={degraded}, layoutMs={layoutMs}, planMs={planMs}, appliedMs={appliedMs}, layoutScope={layoutScope}, layoutPasses={layoutPasses}, layoutRemaining={layoutRemaining}, layoutConverged={layoutConverged}, projectionPasses={projectionPasses}, targets={targets}, totalChanged={totalChanged}, projectionStable={projectionStable}, leafCalibrations={leafCalibrations}, degradedByReason={degradedByReason}, degradedSamples={degradedSamples}, themeChanged={themeChanged}, themeBytes={themeBytes}, themeViewers={themeViewers}, themeGlass={themeGlass}, anchorInside={anchorInside}, anchorLanded={anchorLanded}, anchorFallback={anchorFallback}, anchorCoords={anchorCoords}",
+      "template": "[UI] \u5E27\u4E8B\u5B9E\uFF08\u5355\u4E8B\u52A1\u7EC8\u88C1\uFF1B\u660E\u7EC6\u89C1 Debug \u952E\uFF09\u2014 scope={scope}, controls={controls}, projected={projected}, changed={changed}, degraded={degraded}, layoutMs={layoutMs}, planMs={planMs}, appliedMs={appliedMs}, layoutScope={layoutScope}, layoutPasses={layoutPasses}, layoutRemaining={layoutRemaining}, layoutConverged={layoutConverged}, projectionPasses={projectionPasses}, targets={targets}, totalChanged={totalChanged}, projectionStable={projectionStable}, leafCalibrations={leafCalibrations}, degradedByReason={degradedByReason}, degradedSamples={degradedSamples}, themeChanged={themeChanged}, themeBytes={themeBytes}, themeViewers={themeViewers}, themeGlass={themeGlass}, anchorInside={anchorInside}, anchorLanded={anchorLanded}, anchorFallback={anchorFallback}, anchorCoords={anchorCoords}",
       "level": "Info",
       "category": "FrontEndDriven.Perf",
       "role": "fact.summary",
@@ -2290,37 +2181,37 @@
       ]
     },
     "LayoutProjection_decision_trace": {
-      "template": "[布局] 投影判定逐控件单源取证（call/pass/skipped/marker 四字段 + duplicate）— scope={scope}, call={call}, pass={pass}, control={control}, type={type}, skipped={skipped}, marker={marker}, duplicate={duplicate}, ms={ms}",
+      "template": "[\u5E03\u5C40] \u6295\u5F71\u5224\u5B9A\u9010\u63A7\u4EF6\u5355\u6E90\u53D6\u8BC1\uFF08call/pass/skipped/marker \u56DB\u5B57\u6BB5 \u002B duplicate\uFF09\u2014 scope={scope}, call={call}, pass={pass}, control={control}, type={type}, skipped={skipped}, marker={marker}, duplicate={duplicate}, ms={ms}",
       "level": "Debug",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "surface.capture.marshal.timing": {
-      "template": "[表面] 采集封送（排队/执行/往返分账）— window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, queueMs={queueMs}, execMs={execMs}, roundTripMs={roundTripMs}, paintedGenerations={paintedGenerations}, mixedGenerationFrames={mixedGenerationFrames}, orderedDraws={orderedDraws}, unorderedDraws={unorderedDraws}, orderMismatchFrames={orderMismatchFrames}, paintedOverlapPairs={paintedOverlapPairs}, cardBlits={cardBlits}, captureSkips={captureSkips}, evalRuns={evalRuns}, evalTiles={evalTiles}, evalFailures={evalFailures}",
+      "template": "[\u8868\u9762] \u91C7\u96C6\u5C01\u9001\uFF08\u6392\u961F/\u6267\u884C/\u5F80\u8FD4\u5206\u8D26\uFF09\u2014 window={window}, kind={kind}, marshaled={marshaled}, dirty={dirty}, computed={computed}, cards={cards}, queueMs={queueMs}, execMs={execMs}, roundTripMs={roundTripMs}, paintedGenerations={paintedGenerations}, mixedGenerationFrames={mixedGenerationFrames}, orderedDraws={orderedDraws}, unorderedDraws={unorderedDraws}, orderMismatchFrames={orderMismatchFrames}, paintedOverlapPairs={paintedOverlapPairs}, cardBlits={cardBlits}, captureSkips={captureSkips}, evalRuns={evalRuns}, evalTiles={evalTiles}, evalFailures={evalFailures}",
       "level": "Debug",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "surface.capture.source_inactive": {
-      "template": "[表面] 帧源判定失活（连续采集封送超时） — window={window}, streak={streak}, timeoutMs={timeoutMs}, timeouts={timeouts}",
+      "template": "[\u8868\u9762] \u5E27\u6E90\u5224\u5B9A\u5931\u6D3B\uFF08\u8FDE\u7EED\u91C7\u96C6\u5C01\u9001\u8D85\u65F6\uFF09 \u2014 window={window}, streak={streak}, timeoutMs={timeoutMs}, timeouts={timeouts}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "UiDispatcher_dispatch_slow": {
-      "template": "[UI] 封送慢（超过阈值，继续等待真实完成，不截断）— sync={sync}, thresholdMs={thresholdMs}, control={control}, note={note}",
+      "template": "[UI] \u5C01\u9001\u6162\uFF08\u8D85\u8FC7\u9608\u503C\uFF0C\u7EE7\u7EED\u7B49\u5F85\u771F\u5B9E\u5B8C\u6210\uFF0C\u4E0D\u622A\u65AD\uFF09\u2014 sync={sync}, thresholdMs={thresholdMs}, control={control}, note={note}",
       "level": "Warning",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "UiDispatcher_dispatch_abandoned": {
-      "template": "[UI] 封送放弃（到上界未完成；委托可能仍在 UI 队列）— sync={sync}, bound={bound}, giveUpAfterMs={giveUpAfterMs}, elapsedMs={elapsedMs}, control={control}",
+      "template": "[UI] \u5C01\u9001\u653E\u5F03\uFF08\u5230\u4E0A\u754C\u672A\u5B8C\u6210\uFF1B\u59D4\u6258\u53EF\u80FD\u4ECD\u5728 UI \u961F\u5217\uFF09\u2014 sync={sync}, bound={bound}, giveUpAfterMs={giveUpAfterMs}, elapsedMs={elapsedMs}, control={control}",
       "level": "Warning",
       "category": "FrontEndDriven.Perf",
       "role": "fact.detail"
     },
     "capability_dropped": {
-      "template": "[控件创建] 能力被丢弃（控件仍创建，能力未生效）— entity={entity}, reason={reason}",
+      "template": "[\u63A7\u4EF6\u521B\u5EFA] \u80FD\u529B\u88AB\u4E22\u5F03\uFF08\u63A7\u4EF6\u4ECD\u521B\u5EFA\uFF0C\u80FD\u529B\u672A\u751F\u6548\uFF09\u2014 entity={entity}, reason={reason}",
       "category": "FrontEndDriven.Host",
       "role": "fact.terminal",
       "factKey": [
@@ -2329,133 +2220,133 @@
       "level": "Warning"
     },
     "CompositeValueWriter_SetValue_no_supported_writer": {
-      "template": "[值写入] 无匹配的写入器，值未写入 — controlType={controlType}",
+      "template": "[\u503C\u5199\u5165] \u65E0\u5339\u914D\u7684\u5199\u5165\u5668\uFF0C\u503C\u672A\u5199\u5165 \u2014 controlType={controlType}",
       "level": "Warning",
       "category": "FrontEndDriven.Interaction",
       "role": "fact.detail"
     },
     "ConfigLoadRender_Exception": {
-      "template": "[配置加载渲染] 异常（渲染中止，异常已归因）— scope={scope}, configPath={configPath}, error={error}, exceptionType={exceptionType}",
+      "template": "[\u914D\u7F6E\u52A0\u8F7D\u6E32\u67D3] \u5F02\u5E38\uFF08\u6E32\u67D3\u4E2D\u6B62\uFF0C\u5F02\u5E38\u5DF2\u5F52\u56E0\uFF09\u2014 scope={scope}, configPath={configPath}, error={error}, exceptionType={exceptionType}",
       "level": "Error",
       "category": "FrontEndDriven.LoadRender",
       "role": "fact.detail"
     },
     "ConfigLoadRender_IdempotentSkip": {
-      "template": "[配置加载渲染] 幂等跳过（同一配置已加载）— configBaseName={configBaseName}, configPath={configPath}, message={message}",
+      "template": "[\u914D\u7F6E\u52A0\u8F7D\u6E32\u67D3] \u5E42\u7B49\u8DF3\u8FC7\uFF08\u540C\u4E00\u914D\u7F6E\u5DF2\u52A0\u8F7D\uFF09\u2014 configBaseName={configBaseName}, configPath={configPath}, message={message}",
       "level": "Debug",
       "category": "FrontEndDriven.LoadRender",
       "role": "fact.detail"
     },
     "ConfigLoadRender_NoContentHostReadOnly": {
-      "template": "[配置加载渲染] 无内容宿主（只读，不渲染）— configBaseName={configBaseName}, configPath={configPath}, message={message}",
+      "template": "[\u914D\u7F6E\u52A0\u8F7D\u6E32\u67D3] \u65E0\u5185\u5BB9\u5BBF\u4E3B\uFF08\u53EA\u8BFB\uFF0C\u4E0D\u6E32\u67D3\uFF09\u2014 configBaseName={configBaseName}, configPath={configPath}, message={message}",
       "level": "Warning",
       "category": "FrontEndDriven.LoadRender",
       "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_EntityTreeNotReady_fallback_treewalk": {
-      "template": "[控件查找] 实体树未就绪，回退树遍历 — name={name}",
+      "template": "[\u63A7\u4EF6\u67E5\u627E] \u5B9E\u4F53\u6811\u672A\u5C31\u7EEA\uFF0C\u56DE\u9000\u6811\u904D\u5386 \u2014 name={name}",
       "level": "Warning",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_FindByName_not_found_in_entity": {
-      "template": "[控件查找] 实体树内未找到 — name={name}, rootType={rootType}",
+      "template": "[\u63A7\u4EF6\u67E5\u627E] \u5B9E\u4F53\u6811\u5185\u672A\u627E\u5230 \u2014 name={name}, rootType={rootType}",
       "level": "Debug",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_FindByName_not_found_under_root": {
-      "template": "[控件查找] 指定根下未找到 — name={name}, rootType={rootType}",
+      "template": "[\u63A7\u4EF6\u67E5\u627E] \u6307\u5B9A\u6839\u4E0B\u672A\u627E\u5230 \u2014 name={name}, rootType={rootType}",
       "level": "Debug",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "ControlRegistryAwareFinder_FindInForm_not_found_in_entity_tree": {
-      "template": "[控件查找] 窗体实体树内未找到 — formName={formName}, controlName={controlName}",
+      "template": "[\u63A7\u4EF6\u67E5\u627E] \u7A97\u4F53\u5B9E\u4F53\u6811\u5185\u672A\u627E\u5230 \u2014 formName={formName}, controlName={controlName}",
       "level": "Debug",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "ControlStaticData_dropped_no_applier": {
-      "template": "[控件创建] 静态数据无应用器，已丢弃 — controlName={controlName}, controlType={controlType}",
+      "template": "[\u63A7\u4EF6\u521B\u5EFA] \u9759\u6001\u6570\u636E\u65E0\u5E94\u7528\u5668\uFF0C\u5DF2\u4E22\u5F03 \u2014 controlName={controlName}, controlType={controlType}",
       "level": "Warning",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "CsgEntryPoint_CollectComponentData_missing_ControlInfoComponent": {
-      "template": "[CSG] 实体缺 ControlInfoComponent，已跳过 — entity={entity}, type={type}",
+      "template": "[CSG] \u5B9E\u4F53\u7F3A ControlInfoComponent\uFF0C\u5DF2\u8DF3\u8FC7 \u2014 entity={entity}, type={type}",
       "level": "Warning",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_completion_consumed": {
-      "template": "[事件总线] 派发结果未成功（已消费）— opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, kind={kind}, error={error}, outputTarget={outputTarget}",
+      "template": "[\u4E8B\u4EF6\u603B\u7EBF] \u6D3E\u53D1\u7ED3\u679C\u672A\u6210\u529F\uFF08\u5DF2\u6D88\u8D39\uFF09\u2014 opId={opId}, controlName={controlName}, eventName={eventName}, functionName={functionName}, kind={kind}, error={error}, outputTarget={outputTarget}",
       "level": "Debug",
       "category": "FrontEndDriven.EventBinding",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_failure_status_landed": {
-      "template": "[事件总线] 失败状态已落地 — opId={opId}, target={target}, attempt={attempt}, kind={kind}",
+      "template": "[\u4E8B\u4EF6\u603B\u7EBF] \u5931\u8D25\u72B6\u6001\u5DF2\u843D\u5730 \u2014 opId={opId}, target={target}, attempt={attempt}, kind={kind}",
       "level": "Warning",
       "category": "FrontEndDriven.EventBinding",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_failure_status_unlanded": {
-      "template": "[事件总线] 失败状态未能落地 — opId={opId}, target={target}, kind={kind}, text={text}, note={note}",
+      "template": "[\u4E8B\u4EF6\u603B\u7EBF] \u5931\u8D25\u72B6\u6001\u672A\u80FD\u843D\u5730 \u2014 opId={opId}, target={target}, kind={kind}, text={text}, note={note}",
       "level": "Error",
       "category": "FrontEndDriven.EventBinding",
       "role": "fact.detail"
     },
     "EcsEventBus_Dispatch_output_retried": {
-      "template": "[事件总线] 输出重试 — opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, waitMs={waitMs}, landed={landed}, firstError={firstError}, retryError={retryError}",
+      "template": "[\u4E8B\u4EF6\u603B\u7EBF] \u8F93\u51FA\u91CD\u8BD5 \u2014 opId={opId}, controlName={controlName}, functionName={functionName}, outputTarget={outputTarget}, waitMs={waitMs}, landed={landed}, firstError={firstError}, retryError={retryError}",
       "level": "Warning",
       "category": "FrontEndDriven.EventBinding",
       "role": "fact.detail"
     },
     "EcsInputPort_ApplyDataChange_failed": {
-      "template": "[ECS 输入] 应用数据变更失败 — entityId={entityId}, componentType={componentType}, error={error}",
+      "template": "[ECS \u8F93\u5165] \u5E94\u7528\u6570\u636E\u53D8\u66F4\u5931\u8D25 \u2014 entityId={entityId}, componentType={componentType}, error={error}",
       "level": "Error",
       "category": "FrontEndDriven.EventBinding",
       "role": "fact.detail"
     },
     "EcsStateAccessor_PublishValueChange_failed": {
-      "template": "[状态访问] 发布值变更失败 — controlName={controlName}, error={error}",
+      "template": "[\u72B6\u6001\u8BBF\u95EE] \u53D1\u5E03\u503C\u53D8\u66F4\u5931\u8D25 \u2014 controlName={controlName}, error={error}",
       "level": "Error",
       "category": "FrontEndDriven.State",
       "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_coalesced": {
-      "template": "[状态访问] 值写入合并（丢弃中间值）— controlName={controlName}, droppedValue={droppedValue}, version={version}, latestVersion={latestVersion}",
+      "template": "[\u72B6\u6001\u8BBF\u95EE] \u503C\u5199\u5165\u5408\u5E76\uFF08\u4E22\u5F03\u4E2D\u95F4\u503C\uFF09\u2014 controlName={controlName}, droppedValue={droppedValue}, version={version}, latestVersion={latestVersion}",
       "level": "Debug",
       "category": "FrontEndDriven.State",
       "role": "fact.detail"
     },
     "EcsStateAccessor_SetValue_no_control": {
-      "template": "[状态访问] 目标控件不存在，写入跳过 — controlName={controlName}, value={value}, entityId={entityId}, errorKind={errorKind}",
+      "template": "[\u72B6\u6001\u8BBF\u95EE] \u76EE\u6807\u63A7\u4EF6\u4E0D\u5B58\u5728\uFF0C\u5199\u5165\u8DF3\u8FC7 \u2014 controlName={controlName}, value={value}, entityId={entityId}, errorKind={errorKind}",
       "level": "Warning",
       "category": "FrontEndDriven.State",
       "role": "fact.detail"
     },
     "EntityTreeService_FindEntityByName_found": {
-      "template": "[实体树] 按名找到实体 — entity={entity}, name={name}",
+      "template": "[\u5B9E\u4F53\u6811] \u6309\u540D\u627E\u5230\u5B9E\u4F53 \u2014 entity={entity}, name={name}",
       "level": "Debug",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "FontFallback": {
-      "template": "[字体] 声明字体不可用，已回退 — declared={declared}, used={used}",
+      "template": "[\u5B57\u4F53] \u58F0\u660E\u5B57\u4F53\u4E0D\u53EF\u7528\uFF0C\u5DF2\u56DE\u9000 \u2014 declared={declared}, used={used}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "FrontEndDrivenEventBindingLogger_FlattenData_skip": {
-      "template": "[事件绑定] 载荷展开跳过（属性不可读）— property={property}, error={error}",
+      "template": "[\u4E8B\u4EF6\u7ED1\u5B9A] \u8F7D\u8377\u5C55\u5F00\u8DF3\u8FC7\uFF08\u5C5E\u6027\u4E0D\u53EF\u8BFB\uFF09\u2014 property={property}, error={error}",
       "level": "Debug",
       "category": "FrontEndDriven.EventBinding",
       "role": "fact.detail"
     },
     "HostBindingRegistrar_Override": {
-      "template": "[宿主绑定] 后注册覆盖先注册 — scope={scope}, previousHost={previousHost}, authoritativeHost={authoritativeHost}, note={note}",
+      "template": "[\u5BBF\u4E3B\u7ED1\u5B9A] \u540E\u6CE8\u518C\u8986\u76D6\u5148\u6CE8\u518C \u2014 scope={scope}, previousHost={previousHost}, authoritativeHost={authoritativeHost}, note={note}",
       "level": "Info",
       "category": "FrontEndDriven.State",
       "role": "fact.terminal",
@@ -2464,109 +2355,109 @@
       ]
     },
     "HostMountService_AdapterMissing": {
-      "template": "[宿主挂载] 适配器缺失，挂载跳过 — scope={scope}, note={note}",
+      "template": "[\u5BBF\u4E3B\u6302\u8F7D] \u9002\u914D\u5668\u7F3A\u5931\uFF0C\u6302\u8F7D\u8DF3\u8FC7 \u2014 scope={scope}, note={note}",
       "level": "Error",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "HostMountService_AddControlFailed": {
-      "template": "[宿主挂载] 控件添加失败 — scope={scope}, rootName={rootName}, hostName={hostName}",
+      "template": "[\u5BBF\u4E3B\u6302\u8F7D] \u63A7\u4EF6\u6DFB\u52A0\u5931\u8D25 \u2014 scope={scope}, rootName={rootName}, hostName={hostName}",
       "level": "Error",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "InitCommandExecutor_error": {
-      "template": "[初始化命令] 执行异常 — scope={scope}, command={command}, error={error}, exceptionType={exceptionType}",
+      "template": "[\u521D\u59CB\u5316\u547D\u4EE4] \u6267\u884C\u5F02\u5E38 \u2014 scope={scope}, command={command}, error={error}, exceptionType={exceptionType}",
       "level": "Error",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "InitCommandExecutor_function_failed": {
-      "template": "[初始化命令] 函数执行失败 — scope={scope}, symbol={symbol}, error={error}",
+      "template": "[\u521D\u59CB\u5316\u547D\u4EE4] \u51FD\u6570\u6267\u884C\u5931\u8D25 \u2014 scope={scope}, symbol={symbol}, error={error}",
       "level": "Error",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "InitCommandExecutor_output_no_accessor": {
-      "template": "[初始化命令] 输出访问器缺失，输出丢弃 — controlName={controlName}",
+      "template": "[\u521D\u59CB\u5316\u547D\u4EE4] \u8F93\u51FA\u8BBF\u95EE\u5668\u7F3A\u5931\uFF0C\u8F93\u51FA\u4E22\u5F03 \u2014 controlName={controlName}",
       "level": "Warning",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "InitCommandExecutor_output_skipped": {
-      "template": "[初始化命令] 输出类型非文本，跳过 — controlName={controlName}, type={type}",
+      "template": "[\u521D\u59CB\u5316\u547D\u4EE4] \u8F93\u51FA\u7C7B\u578B\u975E\u6587\u672C\uFF0C\u8DF3\u8FC7 \u2014 controlName={controlName}, type={type}",
       "level": "Debug",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "InitCommandExecutor_workflow_failed": {
-      "template": "[初始化命令] 工作流执行失败 — scope={scope}, workflowName={workflowName}, error={error}",
+      "template": "[\u521D\u59CB\u5316\u547D\u4EE4] \u5DE5\u4F5C\u6D41\u6267\u884C\u5931\u8D25 \u2014 scope={scope}, workflowName={workflowName}, error={error}",
       "level": "Error",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "InitCommandGate_replay_failed": {
-      "template": "[初始化命令] 回放失败 — requires={requires}, error={error}, type={type}",
+      "template": "[\u521D\u59CB\u5316\u547D\u4EE4] \u56DE\u653E\u5931\u8D25 \u2014 requires={requires}, error={error}, type={type}",
       "level": "Error",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "InputCapturePort_SubscribeValueChanged_unsupported": {
-      "template": "[输入捕获] 控件不支持值变更订阅 — controlName={controlName}, eventName={eventName}, controlType={controlType}",
+      "template": "[\u8F93\u5165\u6355\u83B7] \u63A7\u4EF6\u4E0D\u652F\u6301\u503C\u53D8\u66F4\u8BA2\u9605 \u2014 controlName={controlName}, eventName={eventName}, controlType={controlType}",
       "level": "Warning",
       "category": "FrontEndDriven.EventBinding",
       "role": "fact.detail"
     },
     "Layout_Stack_Overflow": {
-      "template": "[布局] 带级溢出（本带成员亏空，60s 窗口一条）— parent={parent}, parentWidth={parentWidth}, parentHeight={parentHeight}, overflowPx={overflowPx}, memberCount={memberCount}",
+      "template": "[\u5E03\u5C40] \u5E26\u7EA7\u6EA2\u51FA\uFF08\u672C\u5E26\u6210\u5458\u4E8F\u7A7A\uFF0C60s \u7A97\u53E3\u4E00\u6761\uFF09\u2014 parent={parent}, parentWidth={parentWidth}, parentHeight={parentHeight}, overflowPx={overflowPx}, memberCount={memberCount}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutContract_content_inset_mismatch": {
-      "template": "[布局契约] 内容内衬与声明不一致（声明为布局真源）— entity={entity}, declared={declared}, physical={physical}, note={note}",
+      "template": "[\u5E03\u5C40\u5951\u7EA6] \u5185\u5BB9\u5185\u886C\u4E0E\u58F0\u660E\u4E0D\u4E00\u81F4\uFF08\u58F0\u660E\u4E3A\u5E03\u5C40\u771F\u6E90\uFF09\u2014 entity={entity}, declared={declared}, physical={physical}, note={note}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "LayoutContract_dpi_unknown": {
-      "template": "[布局契约] 设备 DPI 未知（按契约拒绝换算）— entity={entity}, reason={reason}, enforced={enforced}",
+      "template": "[\u5E03\u5C40\u5951\u7EA6] \u8BBE\u5907 DPI \u672A\u77E5\uFF08\u6309\u5951\u7EA6\u62D2\u7EDD\u6362\u7B97\uFF09\u2014 entity={entity}, reason={reason}, enforced={enforced}",
       "level": "Warning",
       "category": "FrontEndDriven.Layout",
       "role": "fact.detail"
     },
     "RenderRequestQueue_dispatcher_missing": {
-      "template": "[重渲染] UI 调度器缺失，请求失败（不在入队线程执行）— scope={scope}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
+      "template": "[\u91CD\u6E32\u67D3] UI \u8C03\u5EA6\u5668\u7F3A\u5931\uFF0C\u8BF7\u6C42\u5931\u8D25\uFF08\u4E0D\u5728\u5165\u961F\u7EBF\u7A0B\u6267\u884C\uFF09\u2014 scope={scope}, kind={kind}, reason={reason}, pendingScopes={pendingScopes}",
       "level": "Error",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "RenderRequestQueue_dispatcher_post_rejected": {
-      "template": "[重渲染] UI 投递被拒绝，待执行请求已显式失败 — pendingScopes={pendingScopes}, reason={reason}",
+      "template": "[\u91CD\u6E32\u67D3] UI \u6295\u9012\u88AB\u62D2\u7EDD\uFF0C\u5F85\u6267\u884C\u8BF7\u6C42\u5DF2\u663E\u5F0F\u5931\u8D25 \u2014 pendingScopes={pendingScopes}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.RenderStage",
       "role": "fact.detail"
     },
     "ScopeLifecycleAdapter_lifecycle_hook_error": {
-      "template": "[作用域] 生命周期钩子异常（已隔离）— scope={scope}, error={error}, exceptionType={exceptionType}",
+      "template": "[\u4F5C\u7528\u57DF] \u751F\u547D\u5468\u671F\u94A9\u5B50\u5F02\u5E38\uFF08\u5DF2\u9694\u79BB\uFF09\u2014 scope={scope}, error={error}, exceptionType={exceptionType}",
       "level": "Error",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "ScopeLifecycleAdapter_render_host_closed": {
-      "template": "[作用域] 渲染宿主已关闭 — scope={scope}, configPath={configPath}, error={error}",
+      "template": "[\u4F5C\u7528\u57DF] \u6E32\u67D3\u5BBF\u4E3B\u5DF2\u5173\u95ED \u2014 scope={scope}, configPath={configPath}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Lifecycle",
       "role": "fact.detail"
     },
     "SkinAppearance_ContractViolation": {
-      "template": "[外观] 契约违例（安装继续，违例可见）— profile={profile}, carrier={carrier}, requires={requires}, violations={violations}",
+      "template": "[\u5916\u89C2] \u5951\u7EA6\u8FDD\u4F8B\uFF08\u5B89\u88C5\u7EE7\u7EED\uFF0C\u8FDD\u4F8B\u53EF\u89C1\uFF09\u2014 profile={profile}, carrier={carrier}, requires={requires}, violations={violations}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinAppearance_ContractVerdict": {
-      "template": "[外观] 契约裁决快照（每档一次，违例另由 ContractViolation 报）— profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carrierDegraded={carrierDegraded}, carriers={carriers}, degradations={degradations}",
+      "template": "[\u5916\u89C2] \u5951\u7EA6\u88C1\u51B3\u5FEB\u7167\uFF08\u6BCF\u6863\u4E00\u6B21\uFF0C\u8FDD\u4F8B\u53E6\u7531 ContractViolation \u62A5\uFF09\u2014 profile={profile}, carrier={carrier}, channel={channel}, backdropAdmission={backdropAdmission}, admitsGlass={admitsGlass}, requires={requires}, effectiveRequires={effectiveRequires}, unmet={unmet}, fidelity={fidelity}, slots={slots}, glassSlots={glassSlots}, glassSlotNames={glassSlotNames}, carrierUnmet={carrierUnmet}, carrierDegraded={carrierDegraded}, carriers={carriers}, degradations={degradations}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -2590,25 +2481,25 @@
       }
     },
     "SkinDecorator_doublebuffer_unavailable": {
-      "template": "[装饰器] 双缓冲不可用（回退默认绘制）— type={type}, reason={reason}",
+      "template": "[\u88C5\u9970\u5668] \u53CC\u7F13\u51B2\u4E0D\u53EF\u7528\uFF08\u56DE\u9000\u9ED8\u8BA4\u7ED8\u5236\uFF09\u2014 type={type}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDiagnostics_light_probe": {
-      "template": "[皮肤诊断] 光探针样本来源 — scope={scope}, source={source}, pointerEmitters={pointerEmitters}, pointerWeight={pointerWeight}, anchor={anchor}",
+      "template": "[\u76AE\u80A4\u8BCA\u65AD] \u5149\u63A2\u9488\u6837\u672C\u6765\u6E90 \u2014 scope={scope}, source={source}, pointerEmitters={pointerEmitters}, pointerWeight={pointerWeight}, anchor={anchor}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SkinDiagnostics_pointer_member": {
-      "template": "[皮肤诊断] 指针成员变化 — scope={scope}, state={state}, detail={detail}",
+      "template": "[\u76AE\u80A4\u8BCA\u65AD] \u6307\u9488\u6210\u5458\u53D8\u5316 \u2014 scope={scope}, state={state}, detail={detail}",
       "level": "Debug",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_committed_profile_defaulted": {
-      "template": "[外观切换] 已提交档失效，回落声明缺省 — committed={committed}, applied={applied}, carrier={carrier}",
+      "template": "[\u5916\u89C2\u5207\u6362] \u5DF2\u63D0\u4EA4\u6863\u5931\u6548\uFF0C\u56DE\u843D\u58F0\u660E\u7F3A\u7701 \u2014 committed={committed}, applied={applied}, carrier={carrier}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
@@ -2617,85 +2508,85 @@
       ]
     },
     "SurfaceAppearanceSwitch_no_declared_profile": {
-      "template": "[外观切换] 无可用声明档（切换失败）— requested={requested}, carrier={carrier}, active={active}",
+      "template": "[\u5916\u89C2\u5207\u6362] \u65E0\u53EF\u7528\u58F0\u660E\u6863\uFF08\u5207\u6362\u5931\u8D25\uFF09\u2014 requested={requested}, carrier={carrier}, active={active}",
       "level": "Error",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SurfaceAppearanceSwitch_profile_not_declared": {
-      "template": "[外观切换] 指定档未声明（不回落，返回失败）— profile={profile}, carrier={carrier}, source={source}, declared={declared}",
+      "template": "[\u5916\u89C2\u5207\u6362] \u6307\u5B9A\u6863\u672A\u58F0\u660E\uFF08\u4E0D\u56DE\u843D\uFF0C\u8FD4\u56DE\u5931\u8D25\uFF09\u2014 profile={profile}, carrier={carrier}, source={source}, declared={declared}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "SurfaceDescriptorSource_unbound": {
-      "template": "[表面描述] 描述符源未绑定 — type={type}, name={name}, reason={reason}",
+      "template": "[\u8868\u9762\u63CF\u8FF0] \u63CF\u8FF0\u7B26\u6E90\u672A\u7ED1\u5B9A \u2014 type={type}, name={name}, reason={reason}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "ui.activity_clock.start": {
-      "template": "[UI] 活动时钟启动 — source={source}, intervalMs={intervalMs}, uiThread={uiThread}, messageLoop={messageLoop}",
+      "template": "[UI] \u6D3B\u52A8\u65F6\u949F\u542F\u52A8 \u2014 source={source}, intervalMs={intervalMs}, uiThread={uiThread}, messageLoop={messageLoop}",
       "level": "Debug",
       "category": "FrontEndDriven.Interaction",
       "role": "fact.detail"
     },
     "ui.activity_clock.stop": {
-      "template": "[UI] 活动时钟停止 — source={source}, reason={reason}, ticks={ticks}, elapsedMs={elapsedMs}",
+      "template": "[UI] \u6D3B\u52A8\u65F6\u949F\u505C\u6B62 \u2014 source={source}, reason={reason}, ticks={ticks}, elapsedMs={elapsedMs}",
       "level": "Debug",
       "category": "FrontEndDriven.Interaction",
       "role": "fact.detail"
     },
     "ui.activity_clock.tick_failed": {
-      "template": "[UI] 活动时钟节拍异常（此后不再重绘）— tick={tick}, error={error}",
+      "template": "[UI] \u6D3B\u52A8\u65F6\u949F\u8282\u62CD\u5F02\u5E38\uFF08\u6B64\u540E\u4E0D\u518D\u91CD\u7ED8\uFF09\u2014 tick={tick}, error={error}",
       "level": "Warning",
       "category": "FrontEndDriven.Interaction",
       "role": "fact.detail"
     },
     "ui.drag.begin": {
-      "template": "[UI拖拽] 开始 — card={card}, hit={hit}, x={x}, y={y}, width={width}, height={height}, capture={capture}",
+      "template": "[UI\u62D6\u62FD] \u5F00\u59CB \u2014 card={card}, hit={hit}, x={x}, y={y}, width={width}, height={height}, capture={capture}",
       "level": "Debug",
       "category": "FrontEndDriven.Interaction",
       "role": "fact.detail"
     },
     "ui.drag.cancel": {
-      "template": "[UI拖拽] 取消 — card={card}, reason={reason}",
+      "template": "[UI\u62D6\u62FD] \u53D6\u6D88 \u2014 card={card}, reason={reason}",
       "level": "Debug",
       "category": "FrontEndDriven.Interaction",
       "role": "fact.detail"
     },
     "ui.drag.end": {
-      "template": "[UI拖拽] 结束 — card={card}, x={x}, y={y}, vx={vx}, vy={vy}, samples={samples}, cancelled={cancelled}",
+      "template": "[UI\u62D6\u62FD] \u7ED3\u675F \u2014 card={card}, x={x}, y={y}, vx={vx}, vy={vy}, samples={samples}, cancelled={cancelled}",
       "level": "Debug",
       "category": "FrontEndDriven.Interaction",
       "role": "fact.detail"
     },
     "Ui_SurfaceParamSave_pointer_sync_failed": {
-      "template": "[UI命令] 光源开关同步失败 — message={message}",
+      "template": "[UI\u547D\u4EE4] \u5149\u6E90\u5F00\u5173\u540C\u6B65\u5931\u8D25 \u2014 message={message}",
       "level": "Warning",
       "category": "FrontEndDriven.Skin",
       "role": "fact.detail"
     },
     "UiJsonAssist": {
-      "template": "[UI JSON 助手] {message}",
+      "template": "[UI JSON \u52A9\u624B] {message}",
       "level": "Warning",
       "category": "FrontEndDriven.ProductionConsole",
       "role": "fact.detail"
     },
     "WinFormApplier_ApplyFailed": {
-      "template": "[应用器] 节点应用失败 — nodeId={nodeId}, type={type}, error={error}",
+      "template": "[\u5E94\u7528\u5668] \u8282\u70B9\u5E94\u7528\u5931\u8D25 \u2014 nodeId={nodeId}, type={type}, error={error}",
       "level": "Error",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "WinFormApplier_Skip_Disposed": {
-      "template": "[应用器] 节点已释放，跳过 — nodeId={nodeId}, name={name}",
+      "template": "[\u5E94\u7528\u5668] \u8282\u70B9\u5DF2\u91CA\u653E\uFF0C\u8DF3\u8FC7 \u2014 nodeId={nodeId}, name={name}",
       "level": "Debug",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"
     },
     "WinFormsOutputPort_Skip_InvalidTargetPanel": {
-      "template": "[输出端口] 目标面板无效，跳过 — childEntityId={childEntityId}, parentEntityId={parentEntityId}, targetPanel={targetPanel}",
+      "template": "[\u8F93\u51FA\u7AEF\u53E3] \u76EE\u6807\u9762\u677F\u65E0\u6548\uFF0C\u8DF3\u8FC7 \u2014 childEntityId={childEntityId}, parentEntityId={parentEntityId}, targetPanel={targetPanel}",
       "level": "Warning",
       "category": "FrontEndDriven.Host",
       "role": "fact.detail"

@@ -112,12 +112,9 @@ public static class LogAggregatePolicy
         InstallExitHook();
 
         var nowMs = Environment.TickCount64;
-        var expired = new List<Bucket>();
 
         lock (Gate)
         {
-            CollectExpiredLocked(nowMs, expired);
-
             if (!Buckets.TryGetValue(key, out var bucket))
             {
                 bucket = new Bucket(contract);
@@ -141,15 +138,8 @@ public static class LogAggregatePolicy
                 if (bucket.Distinct.TryGetValue(name, out var set)) set.Add(distinctValues[i]);
             }
 
-            if (nowMs - bucket.WindowStartMs >= bucket.WindowMs)
-            {
-                Buckets.Remove(key);
-                expired.Add(bucket);
-            }
+            // 周期打印禁令：时间窗口不再触发发射；聚合只在显式 FlushAll / 进程退场时收口。
         }
-
-        // 锁外渲染/落盘：artifact 是文件 IO，锁内做 IO 会阻塞所有键的 Accept（分析 E10）。
-        EmitDetached(expired);
     }
 
     /// <summary>把当前所有窗口立即发成 1 行（宿主关闭 / 测试边界）。</summary>
@@ -179,23 +169,6 @@ public static class LogAggregatePolicy
         if (_exitHookInstalled) return;
         _exitHookInstalled = true;
         AppDomain.CurrentDomain.ProcessExit += static (_, _) => FlushAll();
-    }
-
-    private static void CollectExpiredLocked(long nowMs, List<Bucket> expired)
-    {
-        List<string>? keys = null;
-        foreach (var pair in Buckets)
-        {
-            if (nowMs - pair.Value.WindowStartMs < pair.Value.WindowMs) continue;
-            (keys ??= new List<string>()).Add(pair.Key);
-        }
-
-        if (keys is null) return;
-        foreach (var key in keys)
-        {
-            if (!Buckets.Remove(key, out var bucket)) continue;
-            expired.Add(bucket);
-        }
     }
 
     /// <summary>锁外逐桶渲染并发射（Compose 含 artifact 文件 IO，不得持有 <see cref="Gate"/>）。</summary>

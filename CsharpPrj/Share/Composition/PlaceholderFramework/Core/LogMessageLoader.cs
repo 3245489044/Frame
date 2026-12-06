@@ -325,6 +325,8 @@ namespace Common.PlaceholderFramework.Core
 
             var heartbeatReason = ReadNonNegativeInt(msg, "heartbeatMs", out var heartbeatMs);
             if (heartbeatReason != null) return heartbeatReason;
+            // 周期打印禁令：心动兜底不参与判定（声明值只作语法校验，运行期恒 0）。
+            heartbeatMs = 0;
             var minIntervalReason = ReadNonNegativeInt(msg, "minIntervalMs", out var minIntervalMs);
             if (minIntervalReason != null) return minIntervalReason;
             if (heartbeatMs > 0 && shapeFields.Count == 0)
@@ -620,6 +622,9 @@ namespace Common.PlaceholderFramework.Core
                 if (!windowNode.TryGetInt32(out windowMs) || windowMs < 0) return "dedup.windowMs 必须是非负整数";
             }
 
+            // 周期打印禁令：去重窗口不参与运行期判定（恒按「一次性」处理）。
+            windowMs = 0;
+
             dedup = new LogDedupContract { Fields = fields, WindowMs = windowMs };
             return null;
         }
@@ -637,6 +642,9 @@ namespace Common.PlaceholderFramework.Core
                 if (!windowNode.TryGetInt32(out windowMs) || windowMs <= 0)
                     return "aggregate.windowMs 必须是正整数（窗口是聚合刷新判据）";
             }
+
+            // 周期打印禁令：聚合不再按时间窗口刷新（只在显式 FlushAll / 进程退场收口）。
+            windowMs = 0;
 
             var samples = 3;
             if (node.TryGetProperty("samples", out var samplesNode) && samplesNode.ValueKind != JsonValueKind.Null)

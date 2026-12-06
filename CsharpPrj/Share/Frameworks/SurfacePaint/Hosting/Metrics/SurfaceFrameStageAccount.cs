@@ -276,56 +276,72 @@ public static class SurfaceFrameStageAccount
 
         lock (account.Gate)
         {
-            var snapshot = new SurfaceFrameStageSnapshot
-            {
-                P50IntervalMs = P50(account, StageInterval),
-                P95IntervalMs = P95(account, StageInterval),
-                P50ComposeMs = P50(account, StageCompose),
-                P95ComposeMs = P95(account, StageCompose),
-                P50UiMs = P50(account, StageUi),
-                P95UiMs = P95(account, StageUi),
-                P50BackdropMs = P50(account, StageBackdrop),
-                P95BackdropMs = P95(account, StageBackdrop),
-                P50BlurMs = P50(account, StageBlur),
-                P95BlurMs = P95(account, StageBlur),
-                P50ComposeWindowMs = P50(account, StageComposeWindow),
-                P95ComposeWindowMs = P95(account, StageComposeWindow),
-                P50PresentWindowMs = P50(account, StagePresentWindow),
-                P95PresentWindowMs = P95(account, StagePresentWindow),
-                P50EmulatedFaceMs = P50(account, StageEmulatedFace),
-                P95EmulatedFaceMs = P95(account, StageEmulatedFace),
-                P50PaintMs = P50(account, StagePaint),
-                P95PaintMs = P95(account, StagePaint),
-                P50PaintExclusiveMs = P50(account, StagePaintExclusive),
-                P95PaintExclusiveMs = P95(account, StagePaintExclusive),
-                P50SubmitMs = P50(account, StageSubmit),
-                P95SubmitMs = P95(account, StageSubmit),
-                P50ReadbackMs = P50(account, StageReadback),
-                P95ReadbackMs = P95(account, StageReadback),
-                P50CopyMapMs = P50(account, StageCopyMap),
-                P95CopyMapMs = P95(account, StageCopyMap),
-                CopyBytesBackdrop = account.CopyBytesBackdrop,
-                CopyBytesCompose = account.CopyBytesCompose,
-                CopyBytesPresent = account.CopyBytesPresent,
-                CopyBytesEmulated = account.CopyBytesEmulated,
-                CopyBytesReadback = account.CopyBytesReadback,
-                AllocBytes = account.AllocBytes,
-                ComposeCount = account.ComposeCount,
-                DeliveredCount = account.DeliveredCount,
-                WindowComposeGap = account.ComposeCount - account.DeliveredCount,
-                EmulatedFaceCount = account.EmulatedFaceCount,
-                BlurCalls = account.BlurCalls,
-                BlurPixels = account.BlurPixels,
-                PaintControls = account.PaintControls,
-                PresentWindows = account.PresentWindows,
-                PresentRegions = account.PresentRegions,
-                DroppedSamples = account.DroppedSamples,
-                DegradeReasons = RenderDegradeReasons(account.DegradeReasons),
-            };
-
+            var snapshot = BuildSnapshot(account);
             Reset(account);
             return snapshot;
         }
+    }
+
+    /// <summary>
+    /// 只读采样（**主动采样的唯一入口**）：取当前聚合结果但不重置账本。
+    /// <para>与 <see cref="Drain"/> 的差异只在「是否清零」；周期打印禁令后，健康快照按需采样必须幂等，
+    /// 否则两个消费者（健康面/脚本）会读到不同的值。</para>
+    /// </summary>
+    public static SurfaceFrameStageSnapshot Peek(string windowId)
+    {
+        var account = Get(windowId);
+        if (account is null) return SurfaceFrameStageSnapshot.Empty;
+        lock (account.Gate) return BuildSnapshot(account);
+    }
+
+    private static SurfaceFrameStageSnapshot BuildSnapshot(WindowAccount account)
+    {
+        return new SurfaceFrameStageSnapshot
+        {
+            P50IntervalMs = P50(account, StageInterval),
+            P95IntervalMs = P95(account, StageInterval),
+            P50ComposeMs = P50(account, StageCompose),
+            P95ComposeMs = P95(account, StageCompose),
+            P50UiMs = P50(account, StageUi),
+            P95UiMs = P95(account, StageUi),
+            P50BackdropMs = P50(account, StageBackdrop),
+            P95BackdropMs = P95(account, StageBackdrop),
+            P50BlurMs = P50(account, StageBlur),
+            P95BlurMs = P95(account, StageBlur),
+            P50ComposeWindowMs = P50(account, StageComposeWindow),
+            P95ComposeWindowMs = P95(account, StageComposeWindow),
+            P50PresentWindowMs = P50(account, StagePresentWindow),
+            P95PresentWindowMs = P95(account, StagePresentWindow),
+            P50EmulatedFaceMs = P50(account, StageEmulatedFace),
+            P95EmulatedFaceMs = P95(account, StageEmulatedFace),
+            P50PaintMs = P50(account, StagePaint),
+            P95PaintMs = P95(account, StagePaint),
+            P50PaintExclusiveMs = P50(account, StagePaintExclusive),
+            P95PaintExclusiveMs = P95(account, StagePaintExclusive),
+            P50SubmitMs = P50(account, StageSubmit),
+            P95SubmitMs = P95(account, StageSubmit),
+            P50ReadbackMs = P50(account, StageReadback),
+            P95ReadbackMs = P95(account, StageReadback),
+            P50CopyMapMs = P50(account, StageCopyMap),
+            P95CopyMapMs = P95(account, StageCopyMap),
+            CopyBytesBackdrop = account.CopyBytesBackdrop,
+            CopyBytesCompose = account.CopyBytesCompose,
+            CopyBytesPresent = account.CopyBytesPresent,
+            CopyBytesEmulated = account.CopyBytesEmulated,
+            CopyBytesReadback = account.CopyBytesReadback,
+            AllocBytes = account.AllocBytes,
+            ComposeCount = account.ComposeCount,
+            DeliveredCount = account.DeliveredCount,
+            WindowComposeGap = account.ComposeCount - account.DeliveredCount,
+            EmulatedFaceCount = account.EmulatedFaceCount,
+            BlurCalls = account.BlurCalls,
+            BlurPixels = account.BlurPixels,
+            PaintControls = account.PaintControls,
+            PresentWindows = account.PresentWindows,
+            PresentRegions = account.PresentRegions,
+            DroppedSamples = account.DroppedSamples,
+            DegradeReasons = RenderDegradeReasons(account.DegradeReasons),
+        };
     }
 
     /// <summary>窗口销毁：丢弃该窗口的账（生命周期 = 窗口生命周期，不留跨窗残留）。</summary>

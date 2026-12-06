@@ -43,6 +43,7 @@
         R8 = 'mergeable'          # 同批同目的可合并
         R9 = 'envelope-missing'   # 缺批次/相位（调用前凭证不完整）
         R10 = 'shell-pattern-forbidden' # 命令串命中禁用枚举/绕道模式（ANTI-SHELL-LOCATE / ANTI-RAW-SHELL-BYPASS）
+        R11 = 'verify-once-consumed'    # 同一源码状态的验证已执行过（跨批次不可重置）
     }
 
     # 分账上限（数值权威 = .clinerules\axioms.md §9；本表仅操作口径）
@@ -56,6 +57,9 @@
     # 单批批量定位上限（机制 1）：locate-batch 条目数超限 ⇒ ANTI-SHELL-LOCATE。
     # 只约束 locate-batch（符号批量定位）；locate-test/locate-build 等问题不同，不受此限。
     LocateMaxPerBatch = 1
+
+    # 验证一次性账（跨批次不可重置）：同一 (源码状态指纹, 动作) 只允许一次。
+    VerifyOncePath = 'Data\Tests\call-ledger\_verify-once.json'
 
     # 动作 → 账别（未登记动作计入 shell 总账）
     ActionClass = @{

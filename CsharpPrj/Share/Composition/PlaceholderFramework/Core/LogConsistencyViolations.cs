@@ -22,8 +22,7 @@ public static class LogConsistencyViolations
     private static readonly ConcurrentDictionary<string, int> Rows = new(StringComparer.Ordinal);
     private static int _total;
     private static int _lastFlushed;
-    private static System.Threading.Timer? _summaryTimer;
-    private static int _summaryScheduled;
+    private static int _exitHookInstalled;
 
     public static int Total => Volatile.Read(ref _total);
     public static int Count => Rows.Count;
@@ -66,20 +65,13 @@ public static class LogConsistencyViolations
         Rows.Clear();
         Interlocked.Exchange(ref _total, 0);
         Interlocked.Exchange(ref _lastFlushed, 0);
-        Interlocked.Exchange(ref _summaryScheduled, 0);
-        _summaryTimer?.Dispose();
-        _summaryTimer = null;
+        Interlocked.Exchange(ref _exitHookInstalled, 0);
     }
 
     private static void ScheduleSummary()
     {
-        if (Interlocked.Exchange(ref _summaryScheduled, 1) == 1)
-        {
-            _summaryTimer?.Change(5000, Timeout.Infinite);
-            return;
-        }
-
-        _summaryTimer = new System.Threading.Timer(_ => FlushSummary(), null, 5000, Timeout.Infinite);
+        // 周期打印禁令：定时器汇总删除；只在进程退场收口一次（变化判定由 FlushSummary 内部完成）。
+        if (Interlocked.Exchange(ref _exitHookInstalled, 1) != 0) return;
         AppDomain.CurrentDomain.ProcessExit += static (_, _) => FlushSummary();
     }
 }

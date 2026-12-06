@@ -40,8 +40,12 @@ public static class SurfaceFrameHealth
     private static WindowLedger? _activeLedger;
     private static string? _sessionView;
     private static string? _lastBlockedReason;
-    private static Func<IReadOnlyDictionary<string, object?>>? _detail;
-    private static int _detailRegistered;
+    // 按窗口注册的**拉取式**明细（主动采样）：键 = windowId，值 = 只读构建器。
+    // 周期打印禁令后，明细只在 Snapshot/SnapshotFor 被调用时计算，不存在定时器驱动的发射。
+    private static readonly ConcurrentDictionary<string, Func<IReadOnlyDictionary<string, object?>>> WindowDetails =
+        new(StringComparer.Ordinal);
+    private static readonly IReadOnlyDictionary<string, object?> EmptyDetail =
+        new Dictionary<string, object?>(StringComparer.Ordinal);
 
     // 合成未发生的分出口账（**唯一写入者** = SurfaceFrameRefreshRenderer 的 Compose 出口）。
     // 存在理由：车道把票判成 Superseded/Dropped/Rejected/... 时渲染器原本直接 Unchanged 返回，
@@ -494,15 +498,21 @@ public static class SurfaceFrameHealth
     }
 
     /// <summary>
-    /// 注册载体侧明细贡献者（装配期一次；重复注册只保留第一份，避免多份账本混入同一快照）。
+    /// 注册载体侧明细贡献者（**按窗口**；装配期一次，同窗口重复注册只保留第一份）。
+    /// <para>提供者是拉取式：仅在健康快照被读取时执行，不得自持定时器、不得重置账本。</para>
     /// </summary>
+    /// <param name="window">窗口 / 会话视图键（与快照身份同源）。</param>
     /// <param name="detail">返回「字段名 → 值」的明细（键不得与健康三事实重名；返回 null 值照原样并入）。</param>
-    public static void RegisterDetail(Func<IReadOnlyDictionary<string, object?>> detail)
+    public static void RegisterWindowDetail(string window, Func<IReadOnlyDictionary<string, object?>> detail)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(window);
         ArgumentNullException.ThrowIfNull(detail);
-        if (Interlocked.Exchange(ref _detailRegistered, 1) != 0) return;
-        Volatile.Write(ref _detail, detail);
+        WindowDetails.TryAdd(window, detail);
     }
+
+    /// <summary>进程级明细注册（兼容入口；等价于 <see cref="RegisterWindowDetail"/> 的 process 槽）。</summary>
+    public static void RegisterDetail(Func<IReadOnlyDictionary<string, object?>> detail)
+        => RegisterWindowDetail(ProcessWindow, detail);
 
     /// <summary>当前窗口的类型化快照（schema + window 身份）。</summary>
     public static SurfaceFrameHealthSnapshot SnapshotTyped() => Build(ActiveLedger);
@@ -530,16 +540,50 @@ public static class SurfaceFrameHealth
         // SnapshotFor(window) 不掺进程总量，保持「只看本窗口」的承诺（E1）。
         snapshot["composeCalls"] = ComposedFrames;
 
-        var detail = Volatile.Read(ref _detail);
-        if (detail is null) return snapshot;
+        MergeDetail(ActiveLedger.Window, snapshot);
+        return snapshot;
+    }
 
-        foreach (var pair in detail())
+    /// <summary>
+    /// 指定窗口的**主动采样**结果（类型化快照 + 该窗口的拉取式明细）。
+    /// <para>窗口从未打开 ⇒ 空字典（不得把别的窗口/进程总量当成本窗口）。</para>
+    /// </summary>
+    public static IReadOnlyDictionary<string, object?> SnapshotDetailFor(string window)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(window);
+        var typed = SnapshotFor(window);
+        if (typed is null) return EmptyDetail;
+        var snapshot = new Dictionary<string, object?>(typed.ToDictionary(), StringComparer.Ordinal);
+        MergeDetail(window, snapshot);
+        return snapshot;
+    }
+
+    private static void MergeDetail(string window, IDictionary<string, object?> snapshot)
+    {
+        var detail = DetailOf(window);
+        if (detail.Count == 0 && !string.Equals(window, ProcessWindow, StringComparison.Ordinal))
+            detail = DetailOf(ProcessWindow);
+        if (detail.Count == 0) return;
+
+        foreach (var pair in detail)
         {
             // 健康三事实是唯一真源：明细不得覆盖同名键（覆盖 = 第二账本）。
             if (!snapshot.ContainsKey(pair.Key)) snapshot[pair.Key] = pair.Value;
         }
+    }
 
-        return snapshot;
+    private static IReadOnlyDictionary<string, object?> DetailOf(string window)
+    {
+        if (!WindowDetails.TryGetValue(window, out var detail)) return EmptyDetail;
+        try
+        {
+            return detail();
+        }
+        catch
+        {
+            // 采样失败不得把健康面整体拖垮；缺失由快照消费方按 absent 处理。
+            return EmptyDetail;
+        }
     }
 
     private static SurfaceFrameHealthSnapshot Build(WindowLedger ledger)

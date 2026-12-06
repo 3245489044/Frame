@@ -155,6 +155,109 @@ function Test-CallShellCommand {
     return [pscustomobject]@{ Allowed = $true; ReasonCode = $codes.OK; Message = 'command-admitted'; MatchedPattern = '' }
 }
 
+function Get-VerifyScopeFingerprint {
+    <#
+    .SYNOPSIS
+        验证作用域指纹（**跨批次不可重置**）：动作 + 改动文件内容摘要（无改动 ⇒ HEAD + 工作区状态）。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Action,
+        [string[]]$Changed = @()
+    )
+
+    $builder = [System.Text.StringBuilder]::new()
+    if ($Changed -and $Changed.Count -gt 0) {
+        $paths = @($Changed | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+            ForEach-Object { ($_ -replace '/', '\').Trim() } | Sort-Object -Unique)
+        foreach ($rel in $paths) {
+            $full = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $RepoRoot $rel }
+            $hash = if (Test-Path -LiteralPath $full -PathType Leaf) {
+                (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
+            } else {
+                'missing'
+            }
+            [void]$builder.Append($rel.ToLowerInvariant()).Append('|').Append($hash).Append("`n")
+        }
+    }
+    else {
+        $head = ''
+        $status = @()
+        try { $head = [string](& git -C $RepoRoot rev-parse HEAD 2>$null) } catch { $head = '' }
+        try { $status = @(& git -C $RepoRoot status --porcelain 2>$null) } catch { $status = @() }
+        [void]$builder.Append('HEAD=').Append($head).Append("`n")
+        foreach ($line in ($status | Sort-Object)) { [void]$builder.Append($line).Append("`n") }
+    }
+
+    $payload = $Action + "`n" + $builder.ToString()
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+        return (@($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
+    }
+    finally { $sha.Dispose() }
+}
+
+function Test-VerifyOnceClaim {
+    <#
+    .SYNOPSIS
+        验证一次性领取（**持久化、不可按批次重置**）：同一 (指纹, 动作) 只允许一次。
+    .OUTPUTS
+        @{ Admitted = bool; Entry = 已有条目 | $null }
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Policy,
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Action,
+        [Parameter(Mandatory = $true)][string]$Fingerprint
+    )
+
+    $rel = if ($Policy.ContainsKey('VerifyOncePath') -and -not [string]::IsNullOrWhiteSpace([string]$Policy.VerifyOncePath)) {
+        [string]$Policy.VerifyOncePath
+    } else {
+        'Data\Tests\call-ledger\_verify-once.json'
+    }
+    $path = Join-Path $RepoRoot $rel
+    $dir = Split-Path -Parent $path
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+
+    $mutexName = 'Local\WFVerifyOnce_' + ([regex]::Replace($RepoRoot.ToLowerInvariant(), '[^a-z0-9]', '_'))
+    $mutex = [System.Threading.Mutex]::new($false, $mutexName)
+    $acquired = $false
+    try {
+        $acquired = $mutex.WaitOne(30000)
+        if (-not $acquired) { return [pscustomobject]@{ Admitted = $false; Entry = $null } }
+
+        $doc = $null
+        if (Test-Path -LiteralPath $path) {
+            try { $doc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { $doc = $null }
+        }
+        if ($null -eq $doc -or [string]$doc.schema -ne 'verify-once-v1') {
+            $doc = [pscustomobject]@{ schema = 'verify-once-v1'; entries = @() }
+        }
+
+        $hit = @($doc.entries | Where-Object {
+                $_ -and [string]$_.fingerprint -eq $Fingerprint -and [string]$_.action -eq $Action
+            }) | Select-Object -First 1
+        if ($null -ne $hit) {
+            return [pscustomobject]@{ Admitted = $false; Entry = $hit }
+        }
+
+        $entry = [pscustomobject]@{
+            fingerprint = $Fingerprint
+            action      = $Action
+            at          = (Get-Date).ToString('o')
+        }
+        $doc.entries = @($doc.entries) + $entry
+        $doc | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path -Encoding UTF8
+        return [pscustomobject]@{ Admitted = $true; Entry = $entry }
+    }
+    finally {
+        if ($acquired) { [void]$mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+
 function Resolve-CallAdmissibility {
     <#
     .SYNOPSIS
@@ -169,7 +272,9 @@ function Resolve-CallAdmissibility {
         [string]$Phase = '',
         [string[]]$DroppedParams = @(),
         [string]$Ticket = '',
-        [string]$Discriminates = ''
+        [string]$Discriminates = '',
+        [string]$RepoRoot = '',
+        [string[]]$Changed = @()
     )
 
     $warnings = [System.Collections.Generic.List[string]]::new()
@@ -226,6 +331,21 @@ function Resolve-CallAdmissibility {
     # R2 参数契约（未声明参数被静默丢弃 ⇒ 语义静默改变，如 -Switch value 错位）
     if (@($DroppedParams).Count -gt 0) {
         return New-Verdict $codes.R2 ("未声明参数被丢弃：{0}（禁静默改语义）" -f (@($DroppedParams) -join ', ')) $true
+    }
+
+    # R11 验证一次性（跨批次不可重置）：同一 (源码状态指纹, 动作) 只允许执行一次。
+    # 判据载体 = 改动文件内容摘要 + 动作（无改动 ⇒ HEAD + git status）；与 -Batch 无关。
+    $classForOnce = Get-CallActionClass -Policy $Policy -Action $Action
+    if ($classForOnce -eq 'verify') {
+        if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
+            return New-Verdict 'R11' '验证一次性判据缺 RepoRoot（无法计算源码状态指纹；拒绝而非放行）' $true
+        }
+        $fingerprint = Get-VerifyScopeFingerprint -RepoRoot $RepoRoot -Action $Action -Changed $Changed
+        $claim = Test-VerifyOnceClaim -Policy $Policy -RepoRoot $RepoRoot -Action $Action -Fingerprint $fingerprint
+        if (-not $claim.Admitted) {
+            $at = if ($null -ne $claim.Entry) { [string]$claim.Entry.at } else { 'unknown' }
+            return New-Verdict 'R11' ("同一源码状态的验证已执行过（action={0}, at={1}, fingerprint={2}）；永不重复：改代码产生新指纹后才允许" -f $Action, $at, $fingerprint.Substring(0, 12)) $true
+        }
     }
 
     # R4 分账预算（总账不豁免分账）
@@ -332,4 +452,5 @@ function Get-CallLedgerReport {
 }
 
 Export-ModuleMember -Function Import-CallGovernance, Open-CallLedger, Get-CallActionClass, Test-CallShellCommand,
-    Resolve-CallAdmissibility, Write-CallOutcome, Get-CallLedgerReport
+    Resolve-CallAdmissibility, Write-CallOutcome, Get-CallLedgerReport,
+    Get-VerifyScopeFingerprint, Test-VerifyOnceClaim

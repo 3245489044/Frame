@@ -314,6 +314,27 @@
             Reason             = 'composeGap 在 account 行是进程级静态量的差（composed − freshDelivered），在 timing.stage 行是窗口级计数的差，同名不同口径会被读成同一指标 ⇒ 本行显名 processComposeGap/processComposeGapReused，与 stage 的 windowComposeGap 区分。仅改名，事实与取数不变。'
             Evidence           = 'SurfaceRefreshHost.cs EmitFrameAccountCore 载荷：processComposeGap = composed − SurfaceFrameHealth.FreshDeliveredFrames（均为进程静态累计）；processComposeGapReused = frameDelivered − FreshDeliveredFrames。'
             Decided            = '2026-12-02'
+        },
+        @{
+            MsgId              = 'surface.frame.account.v2'
+            RemovedPlaceholders = @()
+            Reason             = '周期打印禁令：帧账改为主动采样（随 SurfaceFrameHealth 快照按需返回），不再存在定时器驱动的周期发射；整键退役。'
+            Evidence           = 'SurfaceRefreshHost.BuildFrameAccountDetail（拉取式、无 Timer）/ SurfaceFrameHealth.SnapshotDetailFor；发射点已删除。'
+            Decided            = '2026-12-07'
+        },
+        @{
+            MsgId              = 'surface.frame.account'
+            RemovedPlaceholders = @()
+            Reason             = '上一代周期帧账键已被 surface.frame.account.v2 取代且无发射点；随主动采样改造一并退役，避免孤儿声明。'
+            Evidence           = 'git grep surface.frame.account CsharpPrj：仅声明与文档引用，无源码发射点。'
+            Decided            = '2026-12-07'
+        },
+        @{
+            MsgId              = 'surface.frame.timing.stage'
+            RemovedPlaceholders = @()
+            Reason             = '周期打印禁令：阶段账 p50/p95 改为主动采样（SurfaceFrameStageAccount.Peek 并入健康快照），不再按 10s 周期发射。'
+            Evidence           = 'SurfaceRefreshHost.StageDetail（Peek 只读）/ SurfaceFrameStageAccount.Peek 新增；Drain 发射路径删除。'
+            Decided            = '2026-12-07'
         }
     )
 }

@@ -27,7 +27,7 @@ public sealed record ViewPage(
     ViewReadStatus Status,
     IReadOnlyList<ViewRow> Rows,
     IReadOnlyList<ViewGroup> Groups,
-    IReadOnlyDictionary<string, double?> Aggregates,
+    IReadOnlyDictionary<string, object?> Aggregates,
     int? TotalCount,
     int Page,
     int PageCount,
@@ -43,6 +43,6 @@ public sealed record ViewPage(
         string? diagnostic = null,
         bool complete = false)
         => new(status, Array.Empty<ViewRow>(), Array.Empty<ViewGroup>(),
-            new Dictionary<string, double?>(), null, page, 0,
+            new Dictionary<string, object?>(), null, page, 0,
             null, null, null, diagnostic, complete);
 }

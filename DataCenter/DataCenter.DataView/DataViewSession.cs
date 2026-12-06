@@ -1,13 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using DataCenter.Protocol.Records;
+using DataCenter.Protocol.Views;
 
 namespace DataCenter.DataView;
 
-public enum DataViewPageMove
+public enum ViewPageMove
 {
     First,
     Previous,
@@ -15,133 +14,206 @@ public enum DataViewPageMove
     Last
 }
 
-/// <summary>页面/区域作用域的视图会话；不是全局静态状态，不包含草稿或写命令。</summary>
+/// <summary>
+/// 区域/组件作用域的视图会话。所有查询变更都经 RefreshAsync 产生同一版快照；
+/// 选择变更不触发查询。会话不包含编辑草稿，也不渲染 HTML。
+/// </summary>
 public sealed class DataViewSession
 {
-    private readonly IRecordQuerySource _source;
-    private readonly RecordCatalog _catalog;
+    private readonly IViewSource _source;
+    private readonly ViewSelectionState _selection;
+    private long _refreshVersion;
 
     public DataViewState State { get; }
-    public IReadOnlyList<RecordDomainDescriptor> Domains => _catalog.FindAll();
+    public ViewSelection Selection => _selection.Snapshot();
+    public ViewSourceCapabilities Capabilities => _source.Capabilities;
+    public ViewSnapshot? Current { get; private set; }
 
     public DataViewSession(
-        IRecordQuerySource source,
-        string domain,
-        int pageSize = 100,
-        RecordCatalog? catalog = null)
+        IViewSource source,
+        ViewQuery query,
+        ViewSelectionMode selectionMode = ViewSelectionMode.Multiple,
+        bool preserveAcrossPages = true)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
-        if (pageSize <= 0) throw new ArgumentOutOfRangeException(nameof(pageSize));
-        State = new DataViewState(domain, pageSize);
-        _catalog = catalog ?? new RecordCatalog(Array.Empty<RecordDomainDescriptor>());
+        if (query is null) throw new ArgumentNullException(nameof(query));
+        if (query.Page < 0 || query.PageSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(query), "Page >= 0 and PageSize > 0 are required.");
+        State = new DataViewState(query, selectionMode);
+        _selection = new ViewSelectionState(selectionMode, preserveAcrossPages);
     }
 
-    public async Task<DataViewSnapshot> LoadAsync(CancellationToken ct = default)
+    public DataViewSession(
+        IViewSource source,
+        string dataSet,
+        int pageSize = 100,
+        ViewSelectionMode selectionMode = ViewSelectionMode.Multiple,
+        bool preserveAcrossPages = true)
+        : this(source, new ViewQuery(dataSet, PageSize: pageSize), selectionMode, preserveAcrossPages)
     {
-        RecordPage page;
-        try
+    }
+
+    public async Task<ViewSnapshot> LoadAsync(CancellationToken ct = default)
+        => await RefreshAsync(State.Query, selectionChanged: false, ct).ConfigureAwait(false);
+
+    public Task<ViewSnapshot> RefreshAsync(CancellationToken ct = default)
+        => LoadAsync(ct);
+
+    public Task<ViewSnapshot> SetQueryAsync(ViewQuery query, CancellationToken ct = default)
+    {
+        if (query is null) throw new ArgumentNullException(nameof(query));
+        if (query.Page < 0 || query.PageSize <= 0)
+            return Task.FromResult(FailureSnapshot(ViewReadStatus.InvalidQuery, "invalid-page"));
+        return RefreshAsync(query, selectionChanged: true, ct);
+    }
+
+    public Task<ViewSnapshot> SetDataSetAsync(string dataSet, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(dataSet))
+            throw new ArgumentException("DataSet is required.", nameof(dataSet));
+        _selection.Clear();
+        return RefreshAsync(State.Query with
         {
-            page = await _source.QueryAsync(State.ToQuery(), ct).ConfigureAwait(false)
-                ?? RecordPage.Failure(RecordReadStatus.Unavailable, State.Page, "empty-query-result");
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            DataSet = dataSet.Trim(), Search = null, Filters = null,
+            Sorts = null, Page = 0, Cursor = null, ParentId = null
+        }, selectionChanged: false, ct);
+    }
+
+    public Task<ViewSnapshot> MovePageAsync(ViewPageMove move, CancellationToken ct = default)
+    {
+        var page = State.Query.Page;
+        if (move == ViewPageMove.First) page = 0;
+        else if (move == ViewPageMove.Previous) page = Math.Max(0, page - 1);
+        else if (move == ViewPageMove.Next)
         {
-            throw;
+            if (Current?.Page.PageCount is > 0 && State.Query.Page >= Current.Page.PageCount - 1)
+                return Task.FromResult(Current);
+            page += 1;
         }
-        catch (Exception ex)
+        else if (move == ViewPageMove.Last && Current?.Page.PageCount is > 0)
+            page = Current.Page.PageCount - 1;
+        return SetQueryAsync(State.Query with { Page = page }, ct);
+    }
+
+    public void Select(string id)
+    {
+        _selection.Select(id);
+        SyncSelection();
+    }
+
+    public void Exclude(string id)
+    {
+        _selection.Exclude(id);
+        SyncSelection();
+    }
+
+    public void ClearSelection()
+    {
+        _selection.Clear();
+        SyncSelection();
+    }
+
+    public void SelectPage(ViewPage page)
+    {
+        _selection.SelectPage(page);
+        SyncSelection();
+    }
+
+    public void SelectCurrentPage()
+    {
+        if (Current is not null) SelectPage(Current.Page);
+    }
+
+    public void SelectMatchingQuery()
+    {
+        _selection.SelectMatchingQuery(State.Query);
+        SyncSelection();
+    }
+
+    private async Task<ViewSnapshot> RefreshAsync(
+        ViewQuery query,
+        bool selectionChanged,
+        CancellationToken ct)
+    {
+        if (selectionChanged) _selection.OnQueryChanged(query);
+        State.Query = query;
+        var requestVersion = ++_refreshVersion;
+
+        var unsupported = Capabilities.FindUnsupported(query);
+        ViewPage page;
+        if (unsupported.Count > 0)
         {
-            page = RecordPage.Failure(RecordReadStatus.Unavailable, State.Page,
-                ex.GetType().Name + ": " + ex.Message);
+            page = ViewPage.Failure(ViewReadStatus.UnsupportedQuery, query.Page,
+                "unsupported:" + string.Join(",", unsupported));
         }
-
-        State.Page = page.Page;
-        State.LastQueryRevision = page.Revision ?? State.LastQueryRevision;
-        PruneSelectionToDomain();
-        return Snapshot(page);
-    }
-
-    public Task<DataViewSnapshot> SetFilterAsync(string? filter, CancellationToken ct = default)
-    {
-        State.Filter = string.IsNullOrWhiteSpace(filter) ? null : filter.Trim();
-        State.Page = 0;
-        return LoadAsync(ct);
-    }
-
-    public Task<DataViewSnapshot> SetSortAsync(
-        string? sortKey, bool descending = false, CancellationToken ct = default)
-    {
-        State.SortKey = string.IsNullOrWhiteSpace(sortKey) ? null : sortKey.Trim();
-        State.Descending = descending;
-        State.Page = 0;
-        return LoadAsync(ct);
-    }
-
-    public Task<DataViewSnapshot> SetPageSizeAsync(int pageSize, CancellationToken ct = default)
-    {
-        if (pageSize <= 0) throw new ArgumentOutOfRangeException(nameof(pageSize));
-        State.PageSize = pageSize;
-        State.Page = 0;
-        return LoadAsync(ct);
-    }
-
-    public async Task<DataViewSnapshot> SetDomainAsync(string domain, CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(domain)) throw new ArgumentException("Domain is required.", nameof(domain));
-        State.Domain = domain.Trim();
-        State.Filter = null;
-        State.SortKey = null;
-        State.Descending = false;
-        State.Page = 0;
-        State.FocusedKey = null;
-        State.LastQueryRevision = null;
-        State.ClearSelected();
-        return await LoadAsync(ct).ConfigureAwait(false);
-    }
-
-    public async Task<DataViewSnapshot> MovePageAsync(
-        DataViewPageMove move, CancellationToken ct = default)
-    {
-        if (move == DataViewPageMove.First) State.Page = 0;
-        else if (move == DataViewPageMove.Previous) State.Page = Math.Max(0, State.Page - 1);
-        else if (move == DataViewPageMove.Next) State.Page += 1;
-        // Last：先取总数；内存源会夹取越界页，因此直接请求一个足够大的页码不可靠。
-        // 这里由 LoadAsync 用源返回的 PageCount 收敛，再装载末页。
-        if (move == DataViewPageMove.Last)
+        else
         {
-            var probe = await LoadAsync(ct).ConfigureAwait(false);
-            if (probe.Page.PageCount <= 0) return probe;
-            State.Page = probe.Page.PageCount - 1;
+            try
+            {
+                page = await _source.QueryAsync(query, ct).ConfigureAwait(false)
+                    ?? ViewPage.Failure(ViewReadStatus.Unavailable, query.Page, "null-view-page");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                page = ViewPage.Failure(ViewReadStatus.Unavailable, query.Page,
+                    ex.GetType().Name + ": " + ex.Message);
+            }
         }
 
-        return await LoadAsync(ct).ConfigureAwait(false);
-    }
+        if (requestVersion != _refreshVersion)
+            return new ViewSnapshot(query, page, Selection, Capabilities, true);
 
-    public bool ToggleSelected(RecordId id)
-    {
-        if (id.Domain != State.Domain) return false;
-        if (!State.RemoveSelected(id)) State.AddSelected(id);
-        return true;
-    }
-
-    public void SelectCurrentPage(RecordPage page)
-    {
-        foreach (var id in page.Groups.SelectMany(g => g.Rows).Select(r => r.Id))
+        if (page.PageCount > 0 && query.Page >= page.PageCount
+            && (page.TotalCount.HasValue || page.Page != query.Page))
         {
-            if (id.Domain == State.Domain) State.AddSelected(id);
+            var clamped = query with { Page = page.PageCount - 1 };
+            try
+            {
+                page = await _source.QueryAsync(clamped, ct).ConfigureAwait(false)
+                    ?? ViewPage.Failure(ViewReadStatus.Unavailable, clamped.Page, "null-view-page");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                page = ViewPage.Failure(ViewReadStatus.Unavailable, clamped.Page,
+                    ex.GetType().Name + ": " + ex.Message);
+            }
+            query = clamped;
         }
+
+        // 旧请求即使后返回，也不能覆盖较新的查询条件或发布混合快照。
+        if (requestVersion != _refreshVersion)
+        {
+            return new ViewSnapshot(query, page, Selection, Capabilities, true);
+        }
+
+        State.Query = query with { Page = page.Page };
+        SyncSelection();
+        Current = new ViewSnapshot(State.Query, page, Selection, Capabilities,
+            page.Status == ViewReadStatus.Stale);
+        return Current;
     }
 
-    public void ClearSelection() => State.ClearSelected();
-
-    public IReadOnlyList<RecordId> SelectedIds()
-        => State.SelectedItems.Where(id => id.Domain == State.Domain).ToArray();
-
-    private void PruneSelectionToDomain()
+    private void SyncSelection()
     {
-        foreach (var id in State.SelectedItems.Where(id => id.Domain != State.Domain).ToArray())
-            State.RemoveSelected(id);
+        State.Selection = Selection;
+        if (Current is not null)
+            Current = Current with { Selection = State.Selection };
     }
 
-    private DataViewSnapshot Snapshot(RecordPage page)
-        => new(State, page, State.Selected.ToHashSet(), Domains);
+    private ViewSnapshot FailureSnapshot(ViewReadStatus status, string diagnostic)
+    {
+        _refreshVersion++;
+        var page = ViewPage.Failure(status, State.Query.Page, diagnostic);
+        State.Query = State.Query with { Page = 0 };
+        Current = new ViewSnapshot(State.Query, page, Selection, Capabilities);
+        return Current;
+    }
 }

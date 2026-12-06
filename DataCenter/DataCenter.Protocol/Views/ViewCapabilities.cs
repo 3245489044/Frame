@@ -44,6 +44,7 @@ public sealed record ViewSourceCapabilities(
         if (query.Aggregates is { Count: > 0 } && !Aggregation) unsupported.Add("aggregates");
         if (query.Cursor is not null && !Cursor) unsupported.Add("cursor");
         if (query.PageSize > 0 && !Paging && query.Cursor is null) unsupported.Add("paging");
+        if (query.IncludeTotalCount && !TotalCount) unsupported.Add("total-count");
         if (query.Filters is not null) CollectUnsupportedFilters(query.Filters, unsupported);
         return unsupported;
     }

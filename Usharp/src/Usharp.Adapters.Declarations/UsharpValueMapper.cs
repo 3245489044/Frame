@@ -570,16 +570,16 @@ public static class UsharpValueMapper
     private static bool FailedSince(List<UsharpFailure>? failures, int before)
         => failures is not null && failures.Count > before;
 
-    /// <summary>缺少字段时是否可传 null：Nullable&lt;T&gt;、明确可空引用，或未标注 non-null 的历史引用 DTO。</summary>
+    /// <summary>缺少字段时是否可传 null：Nullable&lt;T&gt;、可空引用（含类型级上下文继承）。</summary>
     private static bool AllowsMissingCtorArgument(ParameterInfo parameter)
     {
         var type = parameter.ParameterType;
         if (!type.IsValueType)
         {
-            var nullable = FindNullableAttribute(parameter);
-            if (nullable is null) return false; // 无注解的历史必填引用参数：缺字段仍按必填失败。
-            var flags = nullable.GetType().GetField("NullableFlags")?.GetValue(nullable) as byte[];
-            return flags is { Length: > 0 } && flags[0] == 2;
+            // 可空标记可能来自参数自身的 NullableAttribute，也可能来自声明类型的 NullableContextAttribute
+            // （Roslyn 取多数上下文只在类型级标注）。只查前者会把「继承 context=2 的可选参数」误判为必填，
+            // 使新增可空字段后的历史行无法回读（data_change_log 的 Proposal 即此形态）。
+            return ResolveNullableFlag(parameter) == 2;
         }
 
         return Nullable.GetUnderlyingType(type) is not null;
@@ -598,16 +598,65 @@ public static class UsharpValueMapper
     private static bool IsRequiredNonNullable(Type type, ICustomAttributeProvider? metadata)
     {
         if (type.IsValueType) return Nullable.GetUnderlyingType(type) is null;
-        var nullable = FindNullableAttribute(metadata);
-        if (nullable is null) return false;
-
-        var flags = nullable.GetType().GetField("NullableFlags")?.GetValue(nullable) as byte[];
-        // 1 = non-null；2 = nullable。泛型参数的容器注解不在这里展开，只判断顶层参数。
-        return flags is { Length: > 0 } && flags[0] == 1;
+        // 1 = non-null；2 = nullable；null = 无标注（未启用 nullable 的历史 DTO，保留 null 兼容行为）。
+        // 与 AllowsMissingCtorArgument 同源解析：成员级注解 → 声明类型链上下文。
+        return ResolveNullableFlag(metadata) == 1;
     }
 
-    private static Attribute? FindNullableAttribute(ICustomAttributeProvider? metadata)
-        => metadata?.GetCustomAttributes(inherit: false)
-            .OfType<Attribute>()
-            .FirstOrDefault(a => a.GetType().FullName == "System.Runtime.CompilerServices.NullableAttribute");
+    private const string NullableAttributeName = "System.Runtime.CompilerServices.NullableAttribute";
+    private const string NullableContextAttributeName = "System.Runtime.CompilerServices.NullableContextAttribute";
+
+    /// <summary>
+    /// 解析成员的可空标记（CLR 可空元数据规则）：成员级 <c>NullableAttribute</c> 优先，
+    /// 缺省时回退到声明类型链上的 <c>NullableContextAttribute</c>（内层类型优先）。
+    /// 返回 null = 无任何标注（oblivious），由调用方保留历史兼容语义。
+    /// </summary>
+    private static byte? ResolveNullableFlag(ICustomAttributeProvider? metadata)
+    {
+        var direct = ReadNullableFlag(metadata, NullableAttributeName);
+        if (direct is not null) return direct;
+
+        for (var type = DeclaringTypeOf(metadata); type is not null; type = type.DeclaringType)
+        {
+            var context = ReadNullableFlag(type, NullableContextAttributeName);
+            if (context is not null) return context;
+        }
+
+        return null;
+    }
+
+    private static Type? DeclaringTypeOf(ICustomAttributeProvider? metadata) => metadata switch
+    {
+        ParameterInfo parameter => parameter.Member.DeclaringType,
+        MemberInfo member => member.DeclaringType,
+        _ => null,
+    };
+
+    private static byte? ReadNullableFlag(ICustomAttributeProvider? metadata, string attributeName)
+    {
+        foreach (var data in AttributeDataOf(metadata))
+        {
+            if (data.AttributeType.FullName != attributeName) continue;
+            if (data.ConstructorArguments.Count == 0) continue;
+            var value = data.ConstructorArguments[0].Value;
+            if (value is byte flag) return flag;
+            if (value is IReadOnlyCollection<CustomAttributeTypedArgument> flags && flags.Count > 0
+                && flags.First().Value is byte first)
+            {
+                return first;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>按载体取元数据：属性/参数/程序集/模块（自定义特性数据不触发实例构造）。</summary>
+    private static IEnumerable<CustomAttributeData> AttributeDataOf(ICustomAttributeProvider? metadata) => metadata switch
+    {
+        ParameterInfo parameter => parameter.GetCustomAttributesData(),
+        MemberInfo member => member.GetCustomAttributesData(),
+        Assembly assembly => assembly.GetCustomAttributesData(),
+        Module module => module.GetCustomAttributesData(),
+        _ => Array.Empty<CustomAttributeData>(),
+    };
 }

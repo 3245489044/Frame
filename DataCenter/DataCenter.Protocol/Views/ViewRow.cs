@@ -9,6 +9,7 @@ public static class ViewField
     public const string Kind = "kind";
     public const string ParentId = "parentId";
     public const string DisplayKey = "displayKey";
+    public const string Group = "group";
     public const string Revision = "revision";
 }
 

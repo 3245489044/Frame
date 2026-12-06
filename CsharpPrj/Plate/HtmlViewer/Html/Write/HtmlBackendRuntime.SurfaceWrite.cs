@@ -116,7 +116,7 @@ public sealed partial class HtmlBackendRuntime : ISurfaceWriter
         var pending = new List<PendingSection>(kept.Count);
         foreach (var s in kept)
         {
-            var prepared = Prepare(s, unchanged, failed, reasons);
+            var prepared = Prepare(s, unchanged, failed, reasons, anomalies);
             if (prepared is null) continue;
             ops.Add(prepared.Op);
             pending.Add(prepared);

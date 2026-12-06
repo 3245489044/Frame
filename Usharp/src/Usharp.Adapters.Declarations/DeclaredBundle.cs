@@ -87,7 +87,7 @@ public sealed class DeclaredBundle
         var referenceSchema = ReadResource(assembly, ReferenceSchemaResourceName, errors);
 
         var any = manifest is not null || roundSpec is not null || referenceSchema is not null;
-        if (!any) return Empty;
+        if (!any && errors.Count == 0) return Empty;
 
         // 嵌入运行期按设计只携带 manifest；round-spec/schema 是磁盘门禁资产，不要求嵌入。
         if (manifest is null) errors.Add($"关键嵌入资源缺失：{ManifestResourceName}。");
@@ -220,7 +220,11 @@ public sealed class DeclaredBundle
         try
         {
             using var doc = JsonDocument.Parse(manifestJson);
-            return doc.RootElement.TryGetProperty("fingerprint", out var fp) ? fp.GetString() ?? string.Empty : string.Empty;
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                   && doc.RootElement.TryGetProperty("fingerprint", out var fp)
+                   && fp.ValueKind == JsonValueKind.String
+                ? fp.GetString() ?? string.Empty
+                : string.Empty;
         }
         catch (JsonException) { return string.Empty; }
     }
@@ -253,15 +257,17 @@ public sealed class DeclaredBundle
             }
 
             if (!root.TryGetProperty("schema", out var schema)
+                || schema.ValueKind != JsonValueKind.String
                 || !string.Equals(schema.GetString(), DeclaredBundleBuilder.ManifestSchema, StringComparison.Ordinal))
             {
-                errors.Add($"manifest schema 缺失或不是 '{DeclaredBundleBuilder.ManifestSchema}'。");
+                errors.Add($"manifest schema 缺失或不是字符串 '{DeclaredBundleBuilder.ManifestSchema}'。");
             }
 
             if (!root.TryGetProperty("fingerprint", out var fingerprint)
+                || fingerprint.ValueKind != JsonValueKind.String
                 || string.IsNullOrWhiteSpace(fingerprint.GetString()))
             {
-                errors.Add("manifest fingerprint 缺失或为空。");
+                errors.Add("manifest fingerprint 缺失、不是字符串或为空。");
             }
 
             if (!root.TryGetProperty("flows", out var flows) || flows.ValueKind != JsonValueKind.Array)

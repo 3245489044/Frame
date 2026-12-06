@@ -8,7 +8,9 @@ using System.Drawing.Imaging;
 using System.IO;
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
+using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.FramePlan;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using Share.SurfacePaint.Raster;
@@ -79,10 +81,25 @@ public static class SurfacePaintEngine
         SurfaceLightState? light, SurfacePaintScope scope, SurfacePaintTelemetry? telemetry = null,
         SurfaceGlassSpec? glass = null)
     {
+        if (material is null)
+            return Paint(graphics, bounds, (SurfaceMaterialFrameDocument?)null, backdrop, light, scope, telemetry);
+        var capability = SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true);
+        var document = SurfaceMaterialFramePlanner.ForMaterial(
+            material, capability,
+            SurfaceFrameProjectionDecision.Gdi(material, backdrop is not null),
+            glass);
+        return Paint(graphics, bounds, document, backdrop, light, scope, telemetry);
+    }
+
+    /// <summary>绘制统一帧文档；GDI 不再解析原始材质层，也不重新决定背板/alpha 语义。</summary>
+    public static SurfacePaintReport Paint(
+        Graphics graphics, Rectangle bounds, SurfaceMaterialFrameDocument? document, Image? backdrop,
+        SurfaceLightState? light, SurfacePaintScope scope, SurfacePaintTelemetry? telemetry = null)
+    {
         var previous = SurfacePaintTelemetry.Push(telemetry ?? SurfacePaintTelemetry.None);
         try
         {
-            return PaintCore(graphics, bounds, material, backdrop, light, scope, glass);
+            return PaintCore(graphics, bounds, document, backdrop, light, scope);
         }
         finally
         {
@@ -91,11 +108,11 @@ public static class SurfacePaintEngine
     }
 
     private static SurfacePaintReport PaintCore(
-        Graphics graphics, Rectangle bounds, ResolvedMaterial? material, Image? backdrop,
-        SurfaceLightState? light, SurfacePaintScope scope, SurfaceGlassSpec? glass)
+        Graphics graphics, Rectangle bounds, SurfaceMaterialFrameDocument? document, Image? backdrop,
+        SurfaceLightState? light, SurfacePaintScope scope)
     {
         ArgumentNullException.ThrowIfNull(graphics);
-        if (material is null)
+        if (document is null)
         {
             // 无材质不是「画成功」：报告必须显式 Skipped（禁空列表冒充已绘）。
             return new SurfacePaintReport(0, 0, 0, 0, 0, SurfaceDegradationSet.FromLegacyLines(
@@ -122,12 +139,12 @@ public static class SurfacePaintEngine
             // K1：整组层一次解析并缓存（同一层栈跨帧复用），解析问题随 spec 携带；
             // 几何单源（按材质）：圆角由层声明提供，层未声明时沿用同材质内最大半径，
             // 避免「填充直角 + 描边圆角」的错位（材质 = 一个整体形状，不是各层各画各的）。
-            var specSet = ResolvedLayerSpecProjection.ParseCached(material.Layers);
-            var materialRadius = specSet.MaterialRadius;
+            var materialRadius = document.MaterialRadius;
+            var glass = document.Glass;
 
             // 落笔序列单源：Share.SurfacePaintPlan（相位→Z），载体不再自行排序。
             var ordered = SurfacePaintPlan.Order(
-                specSet.Specs,
+                document.Layers,
                 includeStatic: scope != SurfacePaintScope.Dynamic,
                 includeDynamic: scope != SurfacePaintScope.Static);
             total = ordered.Count;
@@ -140,7 +157,7 @@ public static class SurfacePaintEngine
                 try
                 {
                     outcome = PaintLayer(graphics, bounds, spec, materialRadius, details,
-                        backdrop, light, glass, out degradedLayer)
+                        backdrop, document.Backdrop, light, document.Glass, out degradedLayer)
                         ? (degradedLayer ? SurfacePaintOutcome.Degraded : SurfacePaintOutcome.Ok)
                         : SurfacePaintOutcome.Skipped;
                 }
@@ -179,14 +196,15 @@ public static class SurfacePaintEngine
         {
             // 「怎么画的」（层行如 backdrop:emulated）与「为什么」（光学项降级键）分开存，但同属本帧报告：
             // 现场看到近似落笔时，同一份对象里就能读到 backdrop.content=Flat/Empty，不必靠猜或跨面拼接。
-            GlassDegradations = glass?.OpticsDegrades ?? Array.Empty<SurfaceGlassOpticsDegrade>(),
+            GlassDegradations = document.Glass?.OpticsDegrades ?? Array.Empty<SurfaceGlassOpticsDegrade>(),
             SkippedLayers = skippedLayerIds.ToArray(),
         };
     }
 
     private static bool PaintLayer(
         Graphics graphics, Rectangle bounds, ResolvedLayerSpec spec, float materialRadius, List<string> skipped,
-        Image? backdrop, SurfaceLightState? light, SurfaceGlassSpec? glass, out bool degraded)
+        Image? backdrop, SurfaceBackdropDecision backdropDecision,
+        SurfaceLightState? light, SurfaceGlassSpec? glass, out bool degraded)
     {
         degraded = false;
         // 描边几何走 Plate.Surface 的 BorderSpec（四边宽度/颜色/圆角/DPI 浮点都在那里归一化）；
@@ -343,7 +361,8 @@ public static class SurfacePaintEngine
 
                 var color = Color.FromArgb(spec.ColorArgb);
                 using var path = SurfaceGeometry.Shaped(bounds, RadiusOf(spec, bounds, materialRadius), graphics.DpiX);
-                if (backdrop is not null && backdrop.Width > 0 && backdrop.Height > 0)
+                if (backdropDecision == SurfaceBackdropDecision.Sampled
+                    && backdrop is not null && backdrop.Width > 0 && backdrop.Height > 0)
                 {
                     // 真「采样背后 + 模糊」：只做 blur（与 CSS backdrop-filter 同一权威）；
                     // 染色由 fill 层的声明 alpha 承担，不再用固定 alpha 覆盖声明值。

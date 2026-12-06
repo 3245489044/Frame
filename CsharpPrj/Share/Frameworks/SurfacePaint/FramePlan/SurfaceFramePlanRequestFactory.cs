@@ -47,8 +47,9 @@ public static class SurfaceFramePlanRequestFactory
         var bounds = FaceBoundsDipOf(request.Card, material, viewport);
         var glassSpec = request.Facts?.Glass.Spec;
         var glass = GlassOf(request, capability, backdrop);
+        var specs = ResolvedLayerSpecProjection.ParseCached(material?.Layers).Specs;
         var layers = LayersOf(
-            material, request.Light, glassSpec, SurfaceBlurSigmaRead.Delivery, out var layerIssues);
+            material, specs, request.Light, glassSpec, SurfaceBlurSigmaRead.Delivery, out var layerIssues);
         var radius = material is null
             ? 0f
             : ResolvedLayerSpecProjection.ParseCached(material.Layers).MaterialRadius;
@@ -64,13 +65,15 @@ public static class SurfaceFramePlanRequestFactory
         var resolution = request.Plan.FaceResolutions.Of(request.Decor.MaterialSlot);
         var view = resolution?.View ?? string.Empty;
 
-        return new SurfaceFramePlanRequest(
+        var result = new SurfaceFramePlanRequest(
             string.IsNullOrEmpty(request.Plan.Carrier) ? "winforms" : request.Plan.Carrier,
             view,
             new SurfaceDipSize(clip.Width, clip.Height),
             SurfacePageFieldPlanInput.Unavailable("page-field-outside-card-request"),
             new[] { face },
             capability);
+        SurfaceFrameRequestMaterialFacts.Attach(result, material, glassSpec);
+        return result;
     }
 
     /// <summary>
@@ -90,13 +93,22 @@ public static class SurfaceFramePlanRequestFactory
     /// <param name="glassSpec">玻璃交付结论（已按算路 <c>ForDelivery</c>；null ⇒ 用层声明值）。</param>
     public static SurfaceFramePlanRequest FromMaterial(
         ResolvedMaterial material, SurfaceOpCapability capability, SurfaceGlassSpec? glassSpec)
+        => FromMaterial(material, ResolvedLayerSpecProjection.ParseCached(material.Layers), capability, glassSpec);
+
+    /// <summary>使用已解析层集构建计划；统一文档入口不得再次解析原始层。</summary>
+    public static SurfaceFramePlanRequest FromMaterial(
+        ResolvedMaterial material,
+        ResolvedLayerSpecSet parsed,
+        SurfaceOpCapability capability,
+        SurfaceGlassSpec? glassSpec)
     {
         ArgumentNullException.ThrowIfNull(material);
+        ArgumentNullException.ThrowIfNull(parsed);
         ArgumentNullException.ThrowIfNull(capability);
 
         var layers = LayersOf(
-            material, null, glassSpec, SurfaceBlurSigmaRead.Delivery, out var layerIssues);
-        var radius = ResolvedLayerSpecProjection.ParseCached(material.Layers).MaterialRadius;
+            material, parsed.Specs, null, glassSpec, SurfaceBlurSigmaRead.Delivery, out var layerIssues);
+        var radius = parsed.MaterialRadius;
         var glass = GlassOfMaterial(material, capability);
         var face = new SurfaceFacePlanInput(
             material.Slot, material.MaterialId, SurfaceDipRect.Empty, SurfaceDipRect.Empty,
@@ -279,7 +291,9 @@ public static class SurfaceFramePlanRequestFactory
     /// <param name="sigmaRead">σ 读取口径（正常路径 = 交付结论）。</param>
     /// <param name="issues">层投影问题。</param>
     private static IReadOnlyList<SurfaceLayerPlanInput> LayersOf(
-        ResolvedMaterial? material, SurfaceLightState? light, SurfaceGlassSpec? glassSpec,
+        ResolvedMaterial? material,
+        IReadOnlyList<ResolvedLayerSpec> specs,
+        SurfaceLightState? light, SurfaceGlassSpec? glassSpec,
         SurfaceBlurSigmaRead sigmaRead, out IReadOnlyList<string> issues)
     {
         if (material is null)
@@ -288,7 +302,6 @@ public static class SurfaceFramePlanRequestFactory
             return Array.Empty<SurfaceLayerPlanInput>();
         }
 
-        var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers).Specs;
         // σ 的唯一解析入口：一次求出本卡的背板模糊 σ（DIP），后续逐层只搬运，不再各算一份。
         var backdropSigmaDip = SurfaceBlurSigma.ResolveDip(glassSpec, specs, sigmaRead);
         var layers = new List<SurfaceLayerPlanInput>(specs.Count);

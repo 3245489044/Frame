@@ -4,7 +4,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Modules.Frameworks.SurfaceFrame;
+using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Hosting;
+using Share.SurfacePaint.Materials;
 using SurfacePaint.Contracts;
 using UiBackend;
 
@@ -20,8 +22,11 @@ namespace Share.SurfacePaint.FramePlan;
 public sealed class SurfaceFramePlanSession
 {
     private readonly object _gate = new();
-    private readonly Dictionary<(string Card, SurfaceBackendKind Kind, bool Sampled), SurfaceFramePlan> _plans = new();
+    private readonly Dictionary<
+        (string Card, SurfaceBackendKind Kind, bool Sampled),
+        (SurfaceFramePlan Plan, SurfaceMaterialFrameDocument? Document)> _plans = new();
     private readonly Dictionary<(string Card, SurfaceBackendKind Kind), SurfaceFramePlan> _latest = new();
+    private readonly Dictionary<(string Card, SurfaceBackendKind Kind), SurfaceMaterialFrameDocument> _latestDocument = new();
     private readonly Dictionary<(string Card, SurfaceBackendKind Kind), SurfaceBackdropFact> _facts = new();
     private long _builds;
     private long _hits;
@@ -117,23 +122,54 @@ public sealed class SurfaceFramePlanSession
         }
     }
 
+    /// <summary>读取与最新已执行计划同一次构建产生的完整材质文档。</summary>
+    public bool TryLatestDocument(
+        string cardKey, SurfaceBackendKind kind, out SurfaceMaterialFrameDocument? document)
+    {
+        lock (_gate)
+        {
+            return _latestDocument.TryGetValue((cardKey, kind), out document);
+        }
+    }
+
     private SurfaceFramePlan PlanCore(
         SurfaceBackendRequest request, SurfaceBackendKind kind, bool sampled, Func<SurfaceFramePlanRequest> build)
     {
         var key = (request.Card.Key, kind, sampled);
+        var latestKey = (request.Card.Key, kind);
         lock (_gate)
         {
             if (_plans.TryGetValue(key, out var cached))
             {
-                _latest[(request.Card.Key, kind)] = cached;
+                _latest[latestKey] = cached.Plan;
+                if (cached.Document is not null)
+                    _latestDocument[latestKey] = cached.Document;
+                else
+                    _latestDocument.Remove(latestKey);
                 Interlocked.Increment(ref _hits);
-                return cached;
+                return cached.Plan;
             }
 
             // 构建放在锁内：保证同键在本帧内恰好构建一次（并发下也不产生第二份实例）。
-            var created = SurfaceFramePlanner.Build(build());
-            _plans[key] = created;
-            _latest[(request.Card.Key, kind)] = created;
+            var planRequest = build();
+            var created = SurfaceFramePlanner.Build(planRequest);
+            SurfaceMaterialFrameDocument? document = null;
+            if (created.Faces.Count > 0
+                && SurfaceFrameRequestMaterialFacts.TryGet(planRequest, out var material, out var glass)
+                && material is not null)
+            {
+                var specs = ResolvedLayerSpecProjection.ParseCached(material.Layers);
+                document = SurfaceMaterialFramePlanner.FromExecutedFace(
+                    material, specs, BorderSpecProjection.Inspect(material), created, created.Faces[0],
+                    glass, SurfaceFrameProjectionDecision.Gdi(material, sampled),
+                    SurfaceMaterialCatalog.Revision);
+            }
+            if (document is not null)
+                _latestDocument[latestKey] = document;
+            else
+                _latestDocument.Remove(latestKey);
+            _plans[key] = (created, document);
+            _latest[latestKey] = created;
             Interlocked.Increment(ref _builds);
             return created;
         }

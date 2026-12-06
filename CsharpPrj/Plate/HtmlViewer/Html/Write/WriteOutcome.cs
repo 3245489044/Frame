@@ -100,7 +100,8 @@ public static class TargetOutcomeAlgebra
 
     /// <summary>
     /// 结果种类唯一判据：只读每目标终态（禁再读 applied/unchanged/failed 计数，禁第二套聚合）。
-    /// <para>判据：有 Failed/Superseded ⇒ <c>committed&gt;0 ? Partial : Failed</c>；否则 <c>committed&gt;0 ? Applied : (skipped&gt;0 ? Unchanged : Nothing)</c>。</para>
+    /// <para>真正 Failed ⇒ <c>committed&gt;0 ? Partial : Failed</c>；Superseded 是旧帧未提交，
+    /// 不与写失败混算；有 committed ⇒ Applied，否则有 skipped/superseded ⇒ Unchanged。</para>
     /// </summary>
     public static WriteOutcomeKind KindOf(IReadOnlyList<TargetOutcome> outcomes)
     {
@@ -110,6 +111,7 @@ public static class TargetOutcomeAlgebra
         var skipped = 0;
         var failed = 0;
         var superseded = 0;
+        var alignmentAnomalies = 0;
         foreach (var outcome in outcomes)
         {
             switch (outcome.Kind)
@@ -117,14 +119,15 @@ public static class TargetOutcomeAlgebra
                 case TargetOutcomeKind.Committed: committed++; break;
                 case TargetOutcomeKind.Skipped: skipped++; break;
                 case TargetOutcomeKind.Failed: failed++; break;
-                default: superseded++; break;
+                case TargetOutcomeKind.Superseded when outcome.Code == SurfaceFrameOutcomeVocabulary.StaleReason: superseded++; break;
+                default: alignmentAnomalies++; break;
             }
         }
 
-        if (failed > 0 || superseded > 0)
+        if (failed > 0 || alignmentAnomalies > 0)
             return committed > 0 ? WriteOutcomeKind.Partial : WriteOutcomeKind.Failed;
         if (committed > 0) return WriteOutcomeKind.Applied;
-        return skipped > 0 ? WriteOutcomeKind.Unchanged : WriteOutcomeKind.Nothing;
+        return skipped + superseded > 0 ? WriteOutcomeKind.Unchanged : WriteOutcomeKind.Nothing;
     }
 }
 

@@ -100,7 +100,9 @@ public sealed class UsharpReferenceStoreWriter
                 .Where(r => r.Identifier.ResourceType is not null
                     && managedTypes.Contains(r.Identifier.ResourceType))
                 .ToList();
-            var managedResources = typeManagedResources
+            // 来源标记是删除边界，不能再被“本轮仍存在的类型”限制：
+            // 某空间最后一个坐标消失后，其旧类型已不在 desired endpoints 中，仍必须参与对账。
+            var managedResources = allResources
                 .Where(r => BelongsToSource(r, sourceId))
                 .ToList();
             var untagged = typeManagedResources.Count(r => !HasSourceMetadata(r));

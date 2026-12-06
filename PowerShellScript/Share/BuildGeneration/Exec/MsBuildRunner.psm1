@@ -571,6 +571,25 @@ function Invoke-BuildMsBuildPhase {
     }
 }
 
+function Get-BuildConsumedBatchTiming {
+    <#
+    .SYNOPSIS
+        解析 consumed 写者最后一行摘要中的实测毫秒段；旧写者/无摘要返回 $null。
+    #>
+    param([AllowEmptyCollection()][object[]]$Output = @())
+
+    $text = (@($Output) | ForEach-Object { [string]$_ }) -join "`n"
+    $match = [regex]::Match($text, '批量写完成：[^\r\n]*?prep_ms=(\d+)\s+upstream_ms=(\d+)\s+compose_ms=(\d+)\s+write_ms=(\d+)\s+total_ms=(\d+)')
+    if (-not $match.Success) { return $null }
+    return [pscustomobject]@{
+        PrepMs     = [int]$match.Groups[1].Value
+        UpstreamMs = [int]$match.Groups[2].Value
+        ComposeMs  = [int]$match.Groups[3].Value
+        WriteMs    = [int]$match.Groups[4].Value
+        TotalMs    = [int]$match.Groups[5].Value
+    }
+}
+
 function Invoke-BuildConsumedBatchWrite {
     <#
     .SYNOPSIS
@@ -602,17 +621,21 @@ function Invoke-BuildConsumedBatchWrite {
     $written = -1
     $writtenMatch = [regex]::Match((@($batchOutput) -join "`n"), 'written=(\d+)')
     if ($writtenMatch.Success) { $written = [int]$writtenMatch.Groups[1].Value }
+    $timing = Get-BuildConsumedBatchTiming -Output $batchOutput
     if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
+        $timingSuffix = if ($null -ne $timing) {
+            ' prep_ms={0} upstream_ms={1} compose_ms={2} write_ms={3} writer_total_ms={4}' -f $timing.PrepMs, $timing.UpstreamMs, $timing.ComposeMs, $timing.WriteMs, $timing.TotalMs
+        } else { '' }
         Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value (
-            "[BuildPlan] phase={0} consumed-batch exit={1} written={2}" -f $PhaseName, $rc, $written)
+            "[BuildPlan] phase={0} consumed-batch exit={1} written={2}{3}" -f $PhaseName, $rc, $written, $timingSuffix)
     }
     if ($rc -ne 0) {
         Write-Host ("[BuildPhase] {0} 消费记录批量写失败（exit {1}）" -f $PhaseName, $rc) -ForegroundColor Red
     }
-    return [pscustomobject]@{ ExitCode = $rc; Written = $written; Skipped = $false }
+    return [pscustomobject]@{ ExitCode = $rc; Written = $written; Skipped = $false; Timing = $timing }
 }
 
 Export-ModuleMember -Function New-BuildPhaseProject, Get-BuildPhaseRestoreFingerprint, Get-BuildPhaseRestoreProjectHashes,
     Get-BuildPhaseRestoreDeclarationFingerprint, Get-BuildPhaseRestoreState,
     Test-BuildPhaseRestoreNeeded, Write-BuildPhaseRestoreFingerprint, Invoke-BuildMsBuildPhase,
-    Invoke-BuildConsumedBatchWrite
+    Get-BuildConsumedBatchTiming, Invoke-BuildConsumedBatchWrite

@@ -212,6 +212,46 @@ function Test-BuildReferenceClosed {
     return [pscustomobject]@{ Closed = ($open.Count -eq 0); Open = @($open) }
 }
 
+function Get-BuildConsumerDisplayGroups {
+    <#
+    .SYNOPSIS
+        控制台展示用聚合：按 Name/Scope/Reason 合并重复证据行，保留首次出现顺序。
+    .DESCRIPTION
+        仅用于终端摘要；调用方写 JSON 账本时仍必须保留原始 Rows 与每条 Evidence。
+        Records = 合并的消费记录行数；EvidenceCount = 各行 Evidence 数组长度之和。
+    #>
+    param([AllowEmptyCollection()][object[]]$Rows = @())
+
+    $groups = [System.Collections.Generic.List[object]]::new()
+    $indexByKey = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in @($Rows)) {
+        if ($null -eq $row) { continue }
+        $name = [string]$row.Name
+        $scope = [string]$row.Scope
+        $reason = [string]$row.Reason
+        $key = $name + [char]0x1F + $scope + [char]0x1F + $reason
+        $evidence = @($row.Evidence)
+        $index = 0
+        if ($indexByKey.TryGetValue($key, [ref]$index)) {
+            $existing = $groups[$index]
+            $existing.Records = [int]$existing.Records + 1
+            $existing.EvidenceCount = [int]$existing.EvidenceCount + $evidence.Count
+            continue
+        }
+
+        $index = $groups.Count
+        $indexByKey[$key] = $index
+        $groups.Add([pscustomobject]@{
+                Name          = $name
+                Scope         = $scope
+                Reason        = $reason
+                Records       = 1
+                EvidenceCount = $evidence.Count
+            })
+    }
+    return @($groups)
+}
+
 function Get-BuildReasonCode {
     <#
     .SYNOPSIS
@@ -249,4 +289,4 @@ function New-BuildReasonText {
 }
 
 Export-ModuleMember -Function Resolve-BuildImpact, Resolve-BuildImpactProjects, Test-BuildReferenceClosed,
-    Get-BuildImpactAbsolutePath, Get-BuildReasonCode, New-BuildReasonText
+    Get-BuildImpactAbsolutePath, Get-BuildConsumerDisplayGroups, Get-BuildReasonCode, New-BuildReasonText

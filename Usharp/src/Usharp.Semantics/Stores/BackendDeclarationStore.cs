@@ -21,6 +21,13 @@ public interface IDeclarationBackend
     Task PutAsync(string key, string text, CancellationToken ct = default);
 }
 
+/// <summary>可选后端删除能力；不支持删除的外部后端无需实现。</summary>
+public interface IDeclarationDeleteBackend : IDeclarationBackend
+{
+    /// <summary>删除完整存储键；不存在视为成功。</summary>
+    Task DeleteAsync(string key, CancellationToken ct = default);
+}
+
 /// <summary>
 /// 声明库的**后端实现**：以 <see cref="IDeclarationBackend"/> 为存储，把「前缀域 + 键」投影为逻辑名
 /// （如 前缀 <c>usharp/</c> + 键 <c>usharp/workflows/task-provision</c> ⇒ 逻辑名 <c>workflows/task-provision</c>）。

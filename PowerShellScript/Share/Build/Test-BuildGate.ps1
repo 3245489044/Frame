@@ -623,6 +623,8 @@ foreach ($consumer in $staleConsumers) {
 }
 $changedProjectCount = $staleProjectNames.Count
 $staleProjectDetail = $staleProjectNames -join ','
+# 仅控制台聚合：JSON 仍逐行保留 staleConsumers 及完整 evidence，不能用分组对象替代原始行。
+$staleDisplayGroups = @(Get-BuildConsumerDisplayGroups -Rows $staleConsumers)
 
 if ($unresolvedAll.Count -gt 0) {
     # 工作树判据不可得 ⇒ Refuse：既不能证明「与产物同代」，也不能靠全量构建掩盖（用户裁决 2026-11-17）。
@@ -792,9 +794,12 @@ if ($decision -eq 'Refuse') {
     else {
         Write-Gate '本仓产物与当前上游烘焙产物不同代（跨仓混合代）∧ 工作树有构建相关改动 ⇒ 不自动编译，且拒绝启动。' 'Yellow'
     }
-    foreach ($c in $staleConsumers) {
-        Write-Detail ("             跨代仓：{0}（{1}）" -f $c.Name, $c.Reason) 'DarkRed'
+    Write-Detail ("             跨代证据：{0} 行 / {1} 组（同名同域同原因合并；完整明细见 decision.json）" -f $staleConsumers.Count, $staleDisplayGroups.Count) 'DarkGray'
+    foreach ($c in @($staleDisplayGroups | Select-Object -First 12)) {
+        $countSuffix = if ($c.Records -gt 1) { " ×$($c.Records)" } else { '' }
+        Write-Detail ("             跨代仓：{0}（{1}）{2}" -f $c.Name, $c.Reason, $countSuffix) 'DarkRed'
     }
+    if ($staleDisplayGroups.Count -gt 12) { Write-Detail ("             … 其余 {0} 组见 decision.json" -f ($staleDisplayGroups.Count - 12)) 'DarkGray' }
     foreach ($e in @($staleConsumers | ForEach-Object { @($_.Evidence) } | Select-Object -First 6)) {
         Write-Detail ("             依据：{0}" -f $e)
     }
@@ -838,9 +843,12 @@ if ($decision -eq 'Skip') {
 Write-Gate ("decision=Build reason={0}" -f $reason) 'Yellow'
 if ($reason.StartsWith($codeUpstreamNewer + ':')) {
     Write-Gate '上游烘焙产物已换代（Frame 侧重建）而本仓产物仍是旧代 ⇒ 重建本仓产物（否则运行期按旧 AssemblyRef 解析 ⇒ TypeLoadException）。' 'DarkGray'
-    foreach ($c in $staleConsumers) {
-        Write-Detail ("             跨代仓：{0}（{1}）" -f $c.Name, $c.Reason)
+    Write-Detail ("             跨代证据：{0} 行 / {1} 组（完整明细见 decision.json）" -f $staleConsumers.Count, $staleDisplayGroups.Count) 'DarkGray'
+    foreach ($c in @($staleDisplayGroups | Select-Object -First 12)) {
+        $countSuffix = if ($c.Records -gt 1) { " ×$($c.Records)" } else { '' }
+        Write-Detail ("             跨代仓：{0}（{1}）{2}" -f $c.Name, $c.Reason, $countSuffix)
     }
+    if ($staleDisplayGroups.Count -gt 12) { Write-Detail ("             … 其余 {0} 组见 decision.json" -f ($staleDisplayGroups.Count - 12)) 'DarkGray' }
 }
 if ($reason.StartsWith($codeProvenanceUnrecorded + ':')) {
     Write-Gate '消费记录不可得（⊥）⇒ 按声明 fail-closed：先构建以产出记录（禁静默按「新鲜」放行）。' 'Yellow'

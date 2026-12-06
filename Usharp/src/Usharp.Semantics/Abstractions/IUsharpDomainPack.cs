@@ -44,7 +44,7 @@ public interface IUsharpPackCacheIdentity
 /// 多包组合（消除 H6）：把多个 <see cref="IUsharpDomainPack"/> 的规则/facet 按**包声明序**拼接。
 /// <para>规则执行序 = <c>packs.SelectMany(p =&gt; p.GateRules)</c> ⇒ 诊断序稳定且可预测。</para>
 /// </summary>
-public sealed class CompositeDomainPack : IUsharpPackCacheIdentity
+public sealed class CompositeDomainPack : IUsharpDomainPack, IUsharpPackCacheIdentity
 {
     private readonly IReadOnlyList<IUsharpDomainPack> _packs;
 

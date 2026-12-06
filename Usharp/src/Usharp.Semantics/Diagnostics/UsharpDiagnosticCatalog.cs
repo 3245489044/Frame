@@ -256,6 +256,7 @@ public static class UsharpDiagnosticCatalog
     public const string PortKindUnknown = "US7803";
     public const string GraphBackendUnavailable = "US9001";
     public const string ObsBackendUnavailable = "US9002";
+    public const string ObsRegistrationConflict = "US9003";
 
     // ── US80xx 计算层（[Compute]）静态诊断（US8xxx 计算段，独立于 US81xx 关系段）──
     public const string ComputeHeaderInvalid = "US8001";
@@ -535,6 +536,7 @@ public static class UsharpDiagnosticCatalog
 
         E(GraphBackendUnavailable, "Graph", UsharpSeverity.Info, "图后端未装配", "-"),
         E(ObsBackendUnavailable, "Obs", UsharpSeverity.Info, "观测后端未装配", "-"),
+        E(ObsRegistrationConflict, "Obs", UsharpSeverity.Error, "观测契约登记冲突", "contractKey"),
 
         E(RelationDuplicate, "Relation", UsharpSeverity.Error, "[Relation] 操作名重复声明", "operation"),
         E(RelationEdgeUndeclared, "Relation", UsharpSeverity.Error, "[Relation] edge= 未声明", "operation, edge"),

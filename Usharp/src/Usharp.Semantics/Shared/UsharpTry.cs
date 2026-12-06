@@ -26,6 +26,23 @@ public readonly record struct UsharpTry<T>(bool Ok, T Value, string? Reason)
 /// <param name="Line">归因行（可 0）。</param>
 public sealed record UsharpFailure(string Reason, string Path, string File = "", int Line = 0);
 
+/// <summary>
+/// 一次对象回填的可见化报告：成功字段数 / 是否因深度截断 / 全部失败。
+/// </summary>
+/// <param name="Applied">成功回填的成员数。</param>
+/// <param name="TruncatedAtDepth">是否触发深度上限。</param>
+/// <param name="Failures">失败列表。</param>
+public sealed record UsharpFillReport(
+    int Applied, bool TruncatedAtDepth, IReadOnlyList<UsharpFailure> Failures)
+{
+    /// <summary>空报告。</summary>
+    public static readonly UsharpFillReport Empty =
+        new(0, false, Array.Empty<UsharpFailure>());
+
+    /// <summary>是否有失败或截断（任一 ⇒ 不得静默视为成功）。</summary>
+    public bool HasIssues => TruncatedAtDepth || Failures.Count > 0;
+}
+
 /// <summary>登记类端口的统一结果（成功 / 冲突 + 冲突键）。</summary>
 /// <param name="Registered">是否登记成功。</param>
 /// <param name="ConflictId">冲突键（失败时）。</param>

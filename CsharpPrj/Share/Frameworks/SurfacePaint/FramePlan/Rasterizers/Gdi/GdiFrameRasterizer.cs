@@ -23,7 +23,11 @@ namespace Share.SurfacePaint.FramePlan.Rasterizers.Gdi;
 /// <param name="DestRect">背板落笔矩形（像素；null ⇒ 用 <paramref name="BoundsPx"/>）。裁片不对称时由调用方给出有像素的子区。</param>
 public sealed record GdiFrameTarget(
     Graphics Graphics, RectangleF BoundsPx, Image? Backdrop, float Scale,
-    RectangleF? SourceRect = null, RectangleF? DestRect = null);
+    RectangleF? SourceRect = null, RectangleF? DestRect = null)
+{
+    /// <summary>统一背板决策；外部直调默认 Sampled，生产 CPU 路径必须传入文档结论。</summary>
+    public SurfaceBackdropDecision BackdropDecision { get; init; } = SurfaceBackdropDecision.Sampled;
+}
 
 /// <summary>
 /// GDI 执行器（**唯一允许在本路径使用 System.Drawing 的新执行器**）：step → GDI+ 原语。
@@ -224,9 +228,11 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
     private static bool PaintBlurred(
         GdiFrameTarget target, SurfaceDrawStep step, RectangleF bounds, float radius, List<string> issues)
     {
-        if (target.Backdrop is not { } source)
+        if (target.BackdropDecision != SurfaceBackdropDecision.Sampled || target.Backdrop is not { } source)
         {
-            issues.Add("op-unmapped:Blur:no-backdrop");
+            issues.Add(target.BackdropDecision == SurfaceBackdropDecision.Sampled
+                ? "op-unmapped:Blur:no-backdrop"
+                : "backdrop-decision:" + target.BackdropDecision);
             return false;
         }
 

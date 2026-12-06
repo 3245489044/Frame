@@ -286,10 +286,21 @@ public static class DeclaredBundleBuilder
             GeneratorVersion);
         var commandsJson = UsharpCommandEmitter.Emit(compilation);
 
-        var diagnostics = compilation.Diagnostics
-            .Concat(keySpace.Diagnostics)
-            .Concat(roundSpecDiagnostics)
-            .ToList();
+        var diagnostics = compilation.Diagnostics.ToList();
+        foreach (var diagnostic in keySpace.Diagnostics)
+        {
+            // 身份闸已在同一第二个 [KeySpace] 上报告重复；发射器保留独立调用时的诊断，
+            // 但 Bundle 聚合不能把同一缺陷按两种消息重复计数。
+            if (diagnostic.Code == UsharpCodes.KeySpaceDuplicate
+                && compilation.Diagnostics.Any(existing =>
+                    existing.Code == diagnostic.Code
+                    && existing.SourceFile == diagnostic.SourceFile
+                    && existing.LineNumber == diagnostic.LineNumber))
+                continue;
+            if (!diagnostics.Contains(diagnostic)) diagnostics.Add(diagnostic);
+        }
+        foreach (var diagnostic in roundSpecDiagnostics)
+            if (!diagnostics.Contains(diagnostic)) diagnostics.Add(diagnostic);
         var errors = diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
 
         string? computeManifest = null;

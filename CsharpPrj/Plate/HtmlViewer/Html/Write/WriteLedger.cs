@@ -21,17 +21,24 @@ internal sealed class WriteLedger
 
     /// <summary>写准入：true = 需落地；false = 内容未变/版本过期（不触 DOM）。</summary>
     public bool TryAdmit(string slotKey, string fingerprint, out long version)
+        => TryAdmit(slotKey, fingerprint, out version, out var verdict);
+
+    /// <summary>准入并保留具体裁决，禁止把 Stale 与 fingerprint-unchanged 混成同一种跳过。</summary>
+    public bool TryAdmit(string slotKey, string fingerprint, out long version, out WriteVerdict verdict)
     {
         if (_arbiter is not null)
         {
             version = _arbiter.NextVersion(slotKey);
-            return _arbiter.Decide(slotKey, version, fingerprint) == WriteVerdict.Apply;
+            verdict = _arbiter.Decide(slotKey, version, fingerprint);
+            return verdict == WriteVerdict.Apply;
         }
 
         version = 0;
-        return !(_entries.TryGetValue(slotKey, out var prev)
-                 && prev.Ok
-                 && string.Equals(prev.Fingerprint, fingerprint, StringComparison.Ordinal));
+        var unchanged = _entries.TryGetValue(slotKey, out var prev)
+            && prev.Ok
+            && string.Equals(prev.Fingerprint, fingerprint, StringComparison.Ordinal);
+        verdict = unchanged ? WriteVerdict.Skip : WriteVerdict.Apply;
+        return !unchanged;
     }
 
     /// <summary>落地成功后提交（推进 baseline；失败路径禁调用）。</summary>

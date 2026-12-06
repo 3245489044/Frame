@@ -10,10 +10,8 @@ namespace Usharp.Adapters.Declarations;
 /// 可按键域列举/删除的后端扩展（E39）。<see cref="ConfigDeclarationBackend"/> 实现；
 /// 外部 <see cref="IDeclarationBackend"/> 不实现时，同步报告会明确列出未能清理的陈旧键。
 /// </summary>
-public interface IDeclarationDeleteBackend : IDeclarationBackend
+public interface IDeclarationDeleteBackend : Usharp.Semantics.IDeclarationDeleteBackend
 {
-    /// <summary>删除完整存储键；不存在视为成功。</summary>
-    Task DeleteAsync(string key, CancellationToken ct = default);
 }
 
 /// <summary>

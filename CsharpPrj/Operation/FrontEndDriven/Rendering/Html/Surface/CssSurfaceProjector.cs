@@ -10,6 +10,7 @@ using Modules.CapabilityResolution;
 using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.FramePlan;
+using Share.SurfacePaint.Materials;
 using UiBackend;
 using UiBackend.Css;
 
@@ -46,6 +47,16 @@ public sealed record SurfaceStyleSheet(string Css, IReadOnlyList<string> Skipped
     /// <para>true ⇒ 运行时不得再用页色改写 body 背景，否则会重演「页场铺回面板、模糊被自身背景压掉」。</para>
     /// </summary>
     public bool PageFieldApplied { get; init; }
+
+    /// <summary>本次投影使用的材质目录修订（无目录时为 0）。</summary>
+    public long Revision { get; init; }
+
+    /// <summary>统一文档指纹：材质修订 + 各面计划哈希，供发布去重/旧帧拒绝。</summary>
+    public string FrameFingerprint { get; init; } = string.Empty;
+
+    /// <summary>本次投影生成的统一材质文档（诊断与后续提交共用，不允许 CSS 再回读材质层）。</summary>
+    public IReadOnlyList<SurfaceMaterialFrameDocument> Documents { get; init; } =
+        Array.Empty<SurfaceMaterialFrameDocument>();
 }
 
 /// <summary>
@@ -186,6 +197,7 @@ public static class CssSurfaceProjector
         var spectralSelectors = new List<string>();
         var backdropMaterials = new List<string>();
         var activeBackdropRules = 0;
+        var documents = new List<SurfaceMaterialFrameDocument>();
 
         // 兑现路径对账（R5）：CSS 路径只保留本路径**真能兑现**的光学项（唯一入口 ForDelivery；未装配兑现表 ⇒ 原样返回）。
         glass = glass?.ForDelivery(Ui.Vocabulary.UiGlassCompute.Css);
@@ -219,8 +231,13 @@ public static class CssSurfaceProjector
             var needSlotRule = !string.IsNullOrEmpty(slot) && emittedSlots.Add(slot);
             if (!needClassRule && !needSlotRule) continue;
 
-            // 同一材质一次投影：类规则保容器/光谱锚点；语义槽与部件键合到同一组选择器，复用同一份声明。
-            var decls = MaterialToCss(material, light, tokens, glass, skipped, out var isSpectral);
+            // 同一材质只解析/规划一次：FacePlan、Border、纹理与决策均来自共享帧文档。
+            var document = SurfaceMaterialFramePlanner.ForMaterial(
+                material, SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true),
+                SurfaceFrameProjectionDecision.HtmlDefault with { FallbackStep = material.FallbackStep },
+                glass, SurfaceMaterialCatalog.Revision);
+            documents.Add(document);
+            var decls = MaterialToCss(document, light, tokens, skipped, out var isSpectral);
             var emitsBackdrop = decls.Exists(pair => string.Equals(pair.Key, "backdrop-filter", StringComparison.Ordinal));
             var classSelector = CssSelector.Class(className);
 
@@ -244,7 +261,7 @@ public static class CssSurfaceProjector
                 foreach (var part in parts)
                 {
                     var judgment = FallbackLadder.Judge(
-                        material.FallbackStep,
+                        document.FallbackStep,
                         part.MinimumStep,
                         part.FallbackPolicy == SurfaceFallbackPolicy.RequireGlassFace);
 
@@ -254,7 +271,7 @@ public static class CssSurfaceProjector
                     {
                         restrictedSelectors.Add(part.Selector);
                         SkipLayer(skipped, "part-minimum-step",
-                            $"{part.ComponentId}:{material.FallbackStep}>{part.MinimumStep}");
+                            $"{part.ComponentId}:{document.FallbackStep}>{part.MinimumStep}");
                         continue;
                     }
 
@@ -295,6 +312,9 @@ public static class CssSurfaceProjector
             BackdropMaterials = backdropMaterials.ToArray(),
             ActiveBackdropRules = activeBackdropRules,
             PageFieldApplied = pageFieldApplied,
+            Revision = SurfaceMaterialCatalog.Revision,
+            FrameFingerprint = SurfaceFrameDocumentFingerprint.Of(documents),
+            Documents = documents.ToArray(),
         };
     }
 
@@ -357,10 +377,9 @@ public static class CssSurfaceProjector
     /// <summary>单个材质 → 声明列表（阴影/背景多值合并；边框走 BorderSpec）。</summary>
     /// <param name="glass">玻璃选层结论（交付口径；σ 由计划工厂经唯一入口解析成计划参数，执行器不回读）。</param>
     private static List<KeyValuePair<string, string>> MaterialToCss(
-        ResolvedMaterial material,
+        SurfaceMaterialFrameDocument document,
         SurfaceLightState? light,
         IReadOnlyDictionary<string, string>? tokens,
-        SurfaceGlassSpec? glass,
         List<string> skipped,
         out bool spectral)
     {
@@ -374,20 +393,16 @@ public static class CssSurfaceProjector
         string backgroundColor = string.Empty;
         string? backdropFilter = null;
 
-        // 强类型层模型（与 WinForms 载体同一份解析）：本文件不再直接读层参数袋。
-        var parsed = ResolvedLayerSpecProjection.Parse(material.Layers);
-
-        // F4：Fill / Gradient / Backdrop 由帧计划执行器投影（层语义单源）；Texture/Decal/Stroke/高光仍由本载体段投影。
-        var layerPlan = SurfaceFramePlanner.Build(SurfaceFramePlanRequestFactory.FromMaterial(
-            material, SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true), glass));
+        // 所有语义均来自共享帧文档；CSS 只负责方言翻译。
         var backdropDegraded = false;
-        if (layerPlan.Faces.Count > 0)
         {
-            var projection = CssFrameRasterizer.Project(layerPlan.Faces[0]);
+            var projection = CssFrameRasterizer.Project(document.Face);
             backgroundColor = projection.BackgroundColor;
             backgrounds.AddRange(projection.Backgrounds);
             backgroundAttachments.AddRange(projection.Attachments);
-            backdropFilter = projection.BackdropFilter;
+            backdropFilter = document.Backdrop == SurfaceBackdropDecision.Native
+                ? projection.BackdropFilter
+                : null;
             foreach (var (kind, detail) in projection.Skipped)
             {
                 if (string.Equals(kind, "backdrop-optics-degraded", StringComparison.Ordinal))
@@ -395,78 +410,49 @@ public static class CssSurfaceProjector
                 SkipLayer(skipped, kind, detail);
             }
 
-            // E8：HTML 载体只投影第一面；其余面必须记账（禁静默截断——无记录的丢弃等于「看不见的失败」）。
-            for (var extraFace = 1; extraFace < layerPlan.Faces.Count; extraFace++)
-                SkipLayer(skipped, "multi-face-truncated", extraFace.ToString(CultureInfo.InvariantCulture));
         }
 
-        // 断言：材质层栈声明了 backdrop 层，就不得静默产出 0 条背板过滤。
-        // Blur 被上游降级成 Tint（如 FromMaterial 玻璃事实投影回归）时 rasterizer 不认识 Tint，
-        // 这里必须留下可见记账；σ 不可用已由 backdrop-optics-degraded 报过，不重复。
-        if (backdropFilter is null
-            && !backdropDegraded
-            && SurfaceCapabilityContract.HasBackdropLayer(material))
-        {
-            SkipLayer(skipped, "backdrop-filter-missing", material.MaterialId);
-        }
+        // 背板缺失检查使用计划步骤，不再回读原始材质层。
+        var hasBackdropStep = document.Face.Steps.Any(step => step.Op == SurfaceDrawOp.Blur);
+        if (backdropFilter is null && !backdropDegraded && hasBackdropStep)
+            SkipLayer(skipped, "backdrop-filter-missing", document.MaterialId);
 
-        foreach (var layerSpec in parsed.Specs)
+        foreach (var texture in document.Textures)
         {
-            switch (layerSpec.Kind)
+            if (texture.AssetKey.Length == 0)
             {
-                case LayerPrimitive.Fill:
-                case LayerPrimitive.Gradient:
-                case LayerPrimitive.Backdrop:
-                    // F4：已由 CssFrameRasterizer（帧计划）投影，此处不再重复（禁第二份层语义）。
-                    break;
+                SkipLayer(skipped, texture.IsDecal ? "decal" : "texture", texture.Role);
+                continue;
+            }
 
+            // 九宫格只用 border-image 一条路径，禁止同一张图再铺 background。
+            if (texture.SliceText.Length > 0)
+            {
+                foreach (var pair in NineSlice(texture)) extra.Add(pair);
+                continue;
+            }
 
-                case LayerPrimitive.Stroke:
-                    // 几何/颜色统一在循环后由 BorderSpec 输出（这里只标记已投影）。
-                    break;
-
-                // M6：贴图 / 贴画（资源缺失 ⇒ 无 asset ⇒ 进 Skipped，禁静默纯色）
-                case LayerPrimitive.Texture:
-                {
-                    if (layerSpec.Asset.Length == 0) break;
-                    // 九宫格只用 border-image 一条路径，禁止同一张图再铺 background（否则同图双画、边缘发虚）。
-                    if (layerSpec.SliceText.Length > 0)
-                    {
-                        foreach (var pair in NineSlice(layerSpec)) extra.Add(pair);
-                        break;
-                    }
-
-                    backgrounds.Add(CssFunction.Call("url", $"\"{layerSpec.Asset}\""));
-                    backgroundAttachments.Add("scroll");
-                    extra.Add(Pair("background-repeat", layerSpec.Repeat.Length > 0 ? layerSpec.Repeat : "repeat"));
-                    if (layerSpec.Anchor.Length > 0) extra.Add(Pair("background-position", layerSpec.Anchor));
-                    break;
-                }
-
-                case LayerPrimitive.Decal:
-                {
-                    if (layerSpec.Asset.Length == 0) break;
-                    if (layerSpec.SliceText.Length > 0)
-                    {
-                        foreach (var pair in NineSlice(layerSpec)) extra.Add(pair);
-                        break;
-                    }
-
-                    backgrounds.Add(CssFunction.Call("url", $"\"{layerSpec.Asset}\""));
-                    backgroundAttachments.Add("scroll");
-                    extra.Add(Pair("background-repeat", "no-repeat"));
-                    extra.Add(Pair("background-position", layerSpec.Anchor.Length > 0 ? layerSpec.Anchor : "center"));
-                    extra.Add(Pair("background-size", layerSpec.Size.Length > 0 ? layerSpec.Size : "contain"));
-                    break;
-                }
+            backgrounds.Add(CssFunction.Call("url", $"\"{texture.AssetKey}\""));
+            backgroundAttachments.Add("scroll");
+            if (texture.IsDecal)
+            {
+                extra.Add(Pair("background-repeat", "no-repeat"));
+                extra.Add(Pair("background-position", texture.Anchor.Length > 0 ? texture.Anchor : "center"));
+                extra.Add(Pair("background-size", texture.Size.Length > 0 ? texture.Size : "contain"));
+            }
+            else
+            {
+                extra.Add(Pair("background-repeat", texture.Repeat.Length > 0 ? texture.Repeat : "repeat"));
+                if (texture.Anchor.Length > 0) extra.Add(Pair("background-position", texture.Anchor));
             }
         }
 
-        // 解析期问题可见化（缺失 asset / 非法值 / 未换值 token 不得静默吞掉）。
-        foreach (var issue in parsed.Issues) SkipLayer(skipped, "parse", $"{issue.Code}:{issue.Detail}");
+        // 解析/边框/计划问题统一来自共享文档，不在 CSS 内重新归一化。
+        foreach (var issue in document.Issues)
+            SkipLayer(skipped, issue.Code.StartsWith("border-", StringComparison.Ordinal) ? "border" : "parse",
+                $"{issue.Code}:{issue.Detail}");
 
-        // 边框：同一模型（BorderSpec）取最大 z 的描边；多描边因 CSS 单 border 限制显式记账。
-        var spec = BorderSpecProjection.From(material);
+        var spec = document.Border;
 
         // 阴影/内高光/光泽一律从归一化产物投影（不再从原始 layer 重拼，模型改参数两载体同时生效）。
         foreach (var glow in spec.Glows)
@@ -607,7 +593,7 @@ public static class CssSurfaceProjector
 
         // chrome：留白环/外发光在 HTML 侧用「令牌内衬边 + gutter 变量」表达；页面场由 body 承载。
         // gutter/rim 必须取生效令牌（声明 + 用户覆盖），不得再引用无生产者的 --ui-* 变量。
-        if ((material.Decoration & SurfaceDecoration.Chrome) != 0)
+        if ((document.Decoration & SurfaceDecoration.Chrome) != 0)
         {
             if (tokens is not null
                 && tokens.TryGetValue("ambient_gutter", out var gutterText)
@@ -628,7 +614,7 @@ public static class CssSurfaceProjector
         // fill+radius 以 WinForms 为准：无描边材质也要圆角（材质级最大半径），否则填充直角/描边圆角错位。
         if (primary is null)
         {
-            if (parsed.MaterialRadius > 0) declarations.Add(Pair("border-radius", CssValue.Px(parsed.MaterialRadius)));
+            if (document.MaterialRadius > 0) declarations.Add(Pair("border-radius", CssValue.Px(document.MaterialRadius)));
         }
         // CSS 背景层「先写者在上」：按 z 升序收集，输出时反转，保证高 z 图元压在上面（不再后写覆盖先写）。
         if (backgrounds.Count > 0)
@@ -655,7 +641,7 @@ public static class CssSurfaceProjector
         declarations.Add(Pair("box-sizing", "border-box"));
 
         // 未投影图元可见化（texture/decal 缺件、noise/mask 等）。
-        foreach (var layerSpec in parsed.Specs)
+        foreach (var layerSpec in document.Layers)
         {
             if (layerSpec.Kind is LayerPrimitive.Texture or LayerPrimitive.Decal && layerSpec.Asset.Length == 0)
                 SkipLayer(skipped, layerSpec.Primitive, layerSpec.Role);
@@ -777,13 +763,13 @@ public static class CssSurfaceProjector
             : fallback;
 
     /// <summary>九宫格（slice 非空才产出 border-image 一套；调用方保证不再叠加 background 同图）。</summary>
-    private static IEnumerable<KeyValuePair<string, string>> NineSlice(ResolvedLayerSpec layerSpec)
+    private static IEnumerable<KeyValuePair<string, string>> NineSlice(SurfaceTextureBinding texture)
     {
-        var slice = layerSpec.SliceText;
+        var slice = texture.SliceText;
         yield return Pair("border-style", "solid");
-        yield return Pair("border-image-source", CssFunction.Call("url", $"\"{layerSpec.Asset}\""));
+        yield return Pair("border-image-source", CssFunction.Call("url", $"\"{texture.AssetKey}\""));
         yield return Pair("border-image-slice", $"{slice} fill");
-        yield return Pair("border-image-repeat", layerSpec.Repeat.Length > 0 ? layerSpec.Repeat : "stretch");
+        yield return Pair("border-image-repeat", texture.Repeat.Length > 0 ? texture.Repeat : "stretch");
         yield return Pair("border-image-width", slice);
     }
 

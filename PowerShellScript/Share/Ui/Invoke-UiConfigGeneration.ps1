@@ -672,7 +672,8 @@ if ($mode -eq 'Auto' -and $null -ne $record) {
         if ($wallpaperIssues.Count -eq 0 -and $parityIssues.Count -eq 0) {
             $recordDiagnostics = Get-UiRecordDiagnosticSummary -Record $record
             if ($recordDiagnostics.State -ne 'clean') {
-                Write-Host ("[UiConfig] {0}（record-fast-path; outputs unchanged）：diagnostics={1}" -f (Test-VerdictWord 'Fresh'), $recordDiagnostics.State) -ForegroundColor DarkYellow
+                $recordDiagnosticWord = if ($recordDiagnostics.ErrorCount -gt 0) { "errors($($recordDiagnostics.ErrorCount))" } else { "warnings($($recordDiagnostics.WarningCount))" }
+                Write-Host ("[UiConfig] {0}（record-fast-path; outputs unchanged）：outputs=Fresh; diagnostics={1}" -f (Test-VerdictWord 'Fresh'), $recordDiagnosticWord) -ForegroundColor DarkYellow
             }
             exit 0
         }

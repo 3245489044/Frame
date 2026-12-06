@@ -37,3 +37,24 @@ public interface IWriteArbiter
     void Commit(string slotKey, long version, string fingerprint);
 }
 
+/// <summary>宿主帧裁决到统一提交原因的映射；不改变各 slot 的版本域。</summary>
+public static class SurfaceFrameOutcomeVocabulary
+{
+    /// <summary>旧帧原因码。</summary>
+    public const string StaleReason = "stale-frame";
+
+    /// <summary>内容未变原因码。</summary>
+    public const string UnchangedReason = "fingerprint-unchanged";
+
+    /// <summary>裁决对应的稳定原因码；Apply 在提交前没有终态，故为 <c>null</c>。</summary>
+    public static string? ReasonOf(WriteVerdict verdict) => verdict switch
+    {
+        WriteVerdict.Stale => StaleReason,
+        WriteVerdict.Skip => UnchangedReason,
+        _ => null,
+    };
+
+    /// <summary>旧帧属于被新帧取代，不是“内容相同”。</summary>
+    public static bool IsSuperseded(WriteVerdict verdict) => verdict == WriteVerdict.Stale;
+}
+

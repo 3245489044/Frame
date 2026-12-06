@@ -54,7 +54,7 @@ public sealed class UsharpObservabilityBackend : IUsharpObservabilityBackend
             .Where(item => string.Equals(item.Code, ConflictCode, StringComparison.Ordinal))
             .GroupBy(item => item.Key, StringComparer.Ordinal)
             .Select(group => UsharpDiagnostic.Error(
-                "US9003",
+                UsharpDiagnosticCatalog.ObsRegistrationConflict,
                 $"观测契约登记冲突：契约键 '{group.Key}' 已存在或被拒绝（重复 Analyze 也会冲突）。",
                 "(observability-registry)", 0))
             .ToArray();

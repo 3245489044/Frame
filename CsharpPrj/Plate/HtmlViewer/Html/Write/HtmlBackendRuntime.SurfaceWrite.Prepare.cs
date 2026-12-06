@@ -2,6 +2,7 @@
 
 using System.Collections.Generic;
 using System.Text.Json;
+using UiBackend.Abstractions;
 
 namespace UiBackend.Html;
 
@@ -13,7 +14,8 @@ public sealed partial class HtmlBackendRuntime
         SectionPlan s,
         List<string> unchanged,
         List<string>? failed = null,
-        Dictionary<string, string>? reasons = null)
+        Dictionary<string, string>? reasons = null,
+        List<string>? anomalies = null)
     {
         switch (s)
         {
@@ -22,7 +24,7 @@ public sealed partial class HtmlBackendRuntime
                 var json = JsonSerializer.Serialize(append, StreamJsonOptions);
                 var fp = _fingerprint("append|" + json);
                 var slot = StreamSlot(s.Name);
-                if (!Admit(slot, fp, s, unchanged, reasons, out var version)) return null;
+                if (!Admit(slot, fp, s, unchanged, reasons, out var version, anomalies)) return null;
                 return new PendingSection(s, new { op = "append", name = s.Name, payload = (object)append }, slot, version, fp);
             }
 
@@ -31,7 +33,7 @@ public sealed partial class HtmlBackendRuntime
                 var json = JsonSerializer.Serialize(trim, StreamJsonOptions);
                 var fp = _fingerprint("trim|" + json);
                 var slot = StreamSlot(s.Name);
-                if (!Admit(slot, fp, s, unchanged, reasons, out var version)) return null;
+                if (!Admit(slot, fp, s, unchanged, reasons, out var version, anomalies)) return null;
                 return new PendingSection(s, new { op = "trim", name = s.Name, payload = (object)trim }, slot, version, fp);
             }
 
@@ -59,7 +61,7 @@ public sealed partial class HtmlBackendRuntime
                     return null;
                 }
 
-                if (!Admit(slot, fp, s, unchanged, reasons, out var version)) return null;
+                if (!Admit(slot, fp, s, unchanged, reasons, out var version, anomalies)) return null;
 
                 object op = mode == SectionWriteMode.BulkReplace
                     ? new { op = "bulk", name = s.Name, html = bulkHtml }
@@ -75,7 +77,7 @@ public sealed partial class HtmlBackendRuntime
             {
                 var slot = RegionSlot(s.Name);
                 var fp = _fingerprint(html);
-                if (!Admit(slot, fp, s, unchanged, reasons, out var version)) return null;
+                if (!Admit(slot, fp, s, unchanged, reasons, out var version, anomalies)) return null;
 
                 // HTML 节无旧键集合（解析成本 > 收益）⇒ 只按节点阈值判定 Bulk（比率判据对树节生效）。
                 var mode = BulkThresholdPolicy.Decide(
@@ -97,14 +99,25 @@ public sealed partial class HtmlBackendRuntime
         SectionPlan s,
         List<string> unchanged,
         Dictionary<string, string>? reasons,
-        out long version)
+        out long version,
+        List<string>? anomalies = null)
     {
-        if (_ledger.TryAdmit(slot, fingerprint, out version)) return true;
+        if (_ledger.TryAdmit(slot, fingerprint, out version, out var verdict)) return true;
         _metrics.OnCoalesced();
         _metrics.OnSection(s.Mode, applied: false);
-        unchanged.Add(s.Name);
-        if (reasons is not null) reasons[s.Name] = "fingerprint-unchanged";
-        _sectionTelemetry.OnSection(new SectionOutcome(s.Id, s.Mode, s.Nodes, s.Bytes, 0, "skipped", "fingerprint-unchanged"));
+        var reason = SurfaceFrameOutcomeVocabulary.ReasonOf(verdict) ?? SurfaceFrameOutcomeVocabulary.UnchangedReason;
+        if (SurfaceFrameOutcomeVocabulary.IsSuperseded(verdict))
+        {
+            // 旧帧是 Superseded，不是内容未变；由统一结果代数归类，禁止伪装成正常去重。
+            anomalies?.Add(s.Name);
+        }
+        else
+        {
+            unchanged.Add(s.Name);
+        }
+        if (reasons is not null) reasons[s.Name] = reason;
+        _sectionTelemetry.OnSection(new SectionOutcome(s.Id, s.Mode, s.Nodes, s.Bytes, 0,
+            SurfaceFrameOutcomeVocabulary.IsSuperseded(verdict) ? "superseded" : "skipped", reason));
         return false;
     }
 }

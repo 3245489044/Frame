@@ -163,6 +163,11 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
                     SurfaceFramePlanRequestFactory.FromCard(
                         request, SurfaceOpCapability.Full,
                         SurfaceFramePlanRequestFactory.BackdropFact(request, fact.Sampled)));
+            SurfaceMaterialFrameDocument? document = null;
+            if (session is not null)
+                session.TryLatestDocument(card.Key, SurfaceBackendKind.Cpu, out document);
+            var backdropDecision = document?.Backdrop
+                ?? SurfaceFrameProjectionDecision.Gdi(material, backdrop is not null).Backdrop;
             if (framePlan.Faces.Count > 0)
             {
                 var raster = new GdiFrameRasterizer().Rasterize(
@@ -170,6 +175,7 @@ public sealed class CpuSurfaceBackend : ISurfaceRenderBackend
                     {
                         SourceRect = backdropSource,
                         DestRect = backdropDest,
+                        BackdropDecision = backdropDecision,
                     },
                     framePlan.Faces[0]);
                 // 一步都没落笔却有丢弃 ⇒ 显式失败（禁把「执行器兑现不了」当成功）；有落笔时的丢弃由计划问题面承接。

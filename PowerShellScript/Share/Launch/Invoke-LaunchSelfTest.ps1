@@ -72,6 +72,20 @@ else {
         $forbidden = @('filedriven', 'FileDriven', 'Launcher.exe', '运行测试GUI模式')
         $hits = @($forbidden | Where-Object { $text.Contains($_) })
         Add-Result 'T6' ($hits.Count -eq 0) ($(if ($hits.Count -eq 0) { '执行体零产品字面' } else { '命中：' + ($hits -join ', ') }))
+
+        # T7 跨代处置选择原语：决定词受控（y⇒Build / n⇒Skip / 读取失败⇒Skip），禁挂起由 Test-LaunchPromptAvailable 保证。
+        $promptModule = Join-Path $PSScriptRoot 'LaunchPrompt.psm1'
+        if (-not (Test-Path -LiteralPath $promptModule)) {
+            Add-Result 'T7' $false 'LaunchPrompt.psm1 缺失'
+        }
+        else {
+            Import-Module $promptModule -Force -DisableNameChecking
+            $answerYes = Read-LaunchStaleGenerationDecision -PromptText 'x' -AnswerProvider { param($t) 'y' }
+            $answerNo = Read-LaunchStaleGenerationDecision -PromptText 'x' -AnswerProvider { param($t) 'n' }
+            $answerErr = Read-LaunchStaleGenerationDecision -PromptText 'x' -AnswerProvider { param($t) throw 'read-failure' }
+            $ok7 = ($answerYes -eq 'Build') -and ($answerNo -eq 'Skip') -and ($answerErr -eq 'Skip')
+            Add-Result 'T7' $ok7 ("yes={0} no={1} err={2}（期望 Build/Skip/Skip）" -f $answerYes, $answerNo, $answerErr)
+        }
     }
 }
 

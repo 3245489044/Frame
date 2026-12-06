@@ -56,6 +56,8 @@ $failurePatterns = @(Get-LaunchFailurePatterns -RepoRoot $repoRoot)
 $stalePatterns = @(Get-LaunchStalePatterns -RepoRoot $repoRoot)
 # 陈旧确认交互（唯一实现 = LaunchPrompt.psm1；非交互恒 Continue，禁挂起）。
 Import-Module (Join-Path $PSScriptRoot 'LaunchPrompt.psm1') -Force -DisableNameChecking
+# 启动装载面推导（唯一实现 = LaunchLoadFace.psm1）：C2 判定域 = 本次实际装载面（与装配闭包 A5 同源）。
+Import-Module (Join-Path $PSScriptRoot 'LaunchLoadFace.psm1') -Force -DisableNameChecking
 
 # 构建派发唯一实现（首次与陈旧确认后的重试共用；禁止在调用点各写一份 try/catch 与输出收集）。
 function Invoke-LaunchBuildOnce {
@@ -197,6 +199,41 @@ function Publish-LaunchDecision {
     $script:LaunchVerdict.decisionLine = $Line
     if (-not [string]::IsNullOrWhiteSpace($Decision)) { $script:LaunchVerdict.decision = $Decision }
     if (-not [string]::IsNullOrWhiteSpace($Reason)) { $script:LaunchVerdict.reasonCode = $Reason }
+}
+
+function Set-LaunchDecisionOverride {
+    <#
+    .SYNOPSIS
+        决策账改判（唯一实现）—— Stage B 的处置与 Stage A 判定不一致时，同步账本并留可追溯修订。
+    .DESCRIPTION
+        只改 decision（与可选 reasonCode），原始判定写入 decisionRevision；账本缺失/不可读 ⇒ 返回 $false（调用方可见化）。
+        为什么需要：账写 Refuse/Skip 而实际派发 Build 属「同一事实两个结论」，事后无法归因。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Decision,
+        [AllowEmptyString()][string]$ReasonCode = '',
+        [Parameter(Mandatory = $true)][string]$Kind,
+        [Parameter(Mandatory = $true)][string]$RevisionReason
+    )
+
+    $path = [string]$env:WF_BUILD_DECISION
+    if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    $doc = $null
+    try { $doc = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $false }
+    if ($null -eq $doc) { return $false }
+
+    $beforeDecision = [string]$doc.decision
+    $beforeReason = [string]$doc.reasonCode
+    if ($beforeDecision -eq $Decision -and ([string]::IsNullOrWhiteSpace($ReasonCode) -or $beforeReason -eq $ReasonCode)) { return $true }
+
+    $doc.decision = $Decision
+    if (-not [string]::IsNullOrWhiteSpace($ReasonCode)) { $doc.reasonCode = $ReasonCode }
+    $doc | Add-Member -NotePropertyName 'decisionRevision' -NotePropertyValue ([ordered]@{
+            at = (Get-Date).ToString('o'); by = 'launch:S3.5'; kind = $Kind
+            reason = $RevisionReason; gateDecision = $beforeDecision; gateReason = $beforeReason
+        }) -Force
+    try { $doc | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path -Encoding UTF8 } catch { return $false }
+    return $true
 }
 
 # ── 启动判定载体（I1：同一事实单出口）──────────────────────────────────────
@@ -495,6 +532,24 @@ else {
 $failOpen = ([bool]$contract['Build']['FailOpen']) -and (-not $options.BuildOnly)
 $skipReason = ''
 
+# ---- C2 判定域（启动装载面）----
+# 判定层与运行期必须同域：运行期只装载「启动组 + upstream 链」，故 C2 只判这些组的产物根下的消费方。
+# 推导不可得 ⇒ 不缩域（回退全仓 + 可见化），禁把「推不出来」实现成「没有问题」。
+$consumerScope = @()
+try {
+    $loadFace = Get-LaunchLoadFaceScope -RepoRoot $repoRoot -GroupId ([string]$contract['Host']['Group']) -Configuration $options.Configuration
+    if ([bool]$loadFace.Ok) {
+        $consumerScope = @($loadFace.ConsumerScopes)
+        Write-LaunchTrace 'STEP' ("[S3] 判定域=启动装载面 groups={0} scopes={1}" -f (@($loadFace.Groups) -join ','), (@($consumerScope) -join ','))
+    }
+    else {
+        Write-LaunchTrace 'WARN' ("[S3] 判定域推导不可得（{0}）⇒ 回退全仓（不缩小判定面）" -f [string]$loadFace.Reason)
+    }
+}
+catch {
+    Write-LaunchTrace 'WARN' ("[S3] 判定域推导异常（{0}）⇒ 回退全仓" -f $_.Exception.Message)
+}
+
 # 命令模式完成码（gate-only / diagnose / build-only）：0 = 命令完成，不是「进程存活」判定（后者仅 S6 产生）
 $commandOkCode = 0
 
@@ -521,7 +576,7 @@ if ($options.NoBuild) {
     [Environment]::SetEnvironmentVariable('WF_BUILD_DECISION', $null)
 }
 else {
-    $jsonText = & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -Decide
+    $jsonText = & $gateScript -RepoRoot $repoRoot -Configuration $options.Configuration -Decide -ConsumerScope $consumerScope
     try {
         $gateJson = ($jsonText | Out-String) | ConvertFrom-Json
         if ($null -ne $gateJson) {
@@ -542,22 +597,10 @@ else {
     if (Test-Path -LiteralPath $decisionFile -PathType Leaf) { $env:WF_BUILD_DECISION = $decisionFile }
     else { [Environment]::SetEnvironmentVariable('WF_BUILD_DECISION', $null) }
     # 显式 --fast 覆盖判定时必须同步决策账：否则账写 Skip、实际派发 Build（同一事实两个结论）。
-    if ($options.ForceBuild -and (Test-Path -LiteralPath $decisionFile -PathType Leaf)) {
-        try {
-            $forceDoc = Get-Content -LiteralPath $decisionFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($null -ne $forceDoc -and [string]$forceDoc.decision -ne 'Build') {
-                $gateDecisionBefore = [string]$forceDoc.decision
-                $gateReasonBefore = [string]$forceDoc.reasonCode
-                $forceDoc.decision = 'Build'
-                $forceDoc.reasonCode = 'forced'
-                $forceDoc | Add-Member -NotePropertyName 'decisionRevision' -NotePropertyValue ([ordered]@{
-                        at = (Get-Date).ToString('o'); by = 'launch:S3'; kind = 'force-build'
-                        reason = '--fast 显式覆盖判定'; gateDecision = $gateDecisionBefore; gateReason = $gateReasonBefore
-                    }) -Force
-                $forceDoc | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $decisionFile -Encoding UTF8
-            }
+    if ($options.ForceBuild) {
+        if (-not (Set-LaunchDecisionOverride -Decision 'Build' -ReasonCode 'forced' -Kind 'force-build' -RevisionReason '--fast 显式覆盖判定')) {
+            Write-LaunchTrace 'WARN' '[S3] 决策账同步失败（--fast）：账本缺失或不可读'
         }
-        catch { Write-LaunchTrace 'WARN' ("[S3] 决策账同步失败（--fast）：{0}" -f $_.Exception.Message) }
     }
 }
 $sw.Stop()
@@ -606,42 +649,100 @@ if ($options.GateOnly -or $options.Diagnose) {
     exit $commandOkCode
 }
 
-# ---- S3.5 跨仓代际拒绝（Refuse，stale-generation）：不自动编译（脏策略）；是否阻断由意图/fail-open 决定 ----
-# 本段只回答「能否继续编译」；同名程序集跨组冲突属 S5 的 load-group-drift，禁把两处措辞混成同一「混合代」。
-if ($decision -eq 'Refuse') {
-    if ($failOpen) {
-        # fail-open：跨代/判据缺口不阻断运行；只把风险打印出来，仍用现有产物启动。
-        Write-LaunchTrace 'WARN' ("[S3.5] stale-generation/判据缺口：不编译（fail-open 以现有产物启动）：{0}" -f $reason)
-        if ($reason -like 'judge-unavailable:*') {
-            Write-LaunchConsole '  [WARN] 构建判据不可得（无法判定源码↔产物是否同代）⇒ 不构建，直接以现有产物启动。' 'Yellow'
-        }
-        else {
-            Write-LaunchConsole '  [WARN] 本仓产物与上游烘焙产物不同代（stale-generation）⇒ 不自动编译，直接以现有产物启动；装配级同名冲突由 S5 load-group-drift 判。' 'Yellow'
-        }
-        foreach ($s in @($gateJson.staleConsumers)) {
+# ---- S3.5 跨代处置（策略声明 = 契约 Build.StaleGeneration；本段只呈现选择，不自选）----
+# 触发面 = 判定层已给出的跨代事实（不重跑判定）：
+#   stale-generation（跨代 ∧ 工作树有改动，Refuse）· upstream-generation-newer（跨代 ∧ 干净，Build）
+# 同名程序集跨组冲突属 S5 load-group-drift，禁与本段措辞混用。
+$staleGenerationCross = ($reason -like 'stale-generation:*') -or ($reason -like 'upstream-generation-newer:*')
+if ($staleGenerationCross) {
+    $stalePolicy = $contract['Build']['StaleGeneration']
+    $policyText = if ($null -ne $stalePolicy -and $stalePolicy.Contains('Policy')) { [string]$stalePolicy['Policy'] } else { 'skip' }
+    $nonInteractiveText = if ($null -ne $stalePolicy -and $stalePolicy.Contains('NonInteractive')) { [string]$stalePolicy['NonInteractive'] } else { 'skip' }
+
+    $choice = ''
+    $choiceSource = 'policy'
+    if ($options.BuildOnly -or $acceptIntent) {
+        # 显式构建意图 / 验收：不询问；Refuse 仍 fail-closed，Build 照常执行。
+        $choice = if ($decision -eq 'Refuse') { 'Refuse' } else { 'Build' }
+        $choiceSource = 'intent'
+    }
+    elseif (-not (Test-LaunchPromptAvailable)) {
+        $choice = if ($nonInteractiveText -eq 'refuse') { 'Refuse' } else { 'Skip' }
+        $choiceSource = 'non-interactive'
+    }
+    elseif ($policyText -eq 'refuse') { $choice = 'Refuse'; $choiceSource = 'policy' }
+    elseif ($policyText -eq 'skip') { $choice = 'Skip'; $choiceSource = 'policy' }
+    else {
+        $groupCount = @($gateJson.staleConsumers | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.name } | Select-Object -Unique).Count
+        Write-LaunchConsole ("  检测到跨代：{0} 个消费工程与上游当前产物不同代（按启动装载面判定）。" -f $groupCount) 'Yellow'
+        foreach ($s in @($gateJson.staleConsumers | Select-Object -First 8)) {
             if ($null -eq $s) { continue }
             Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
         }
-        Write-LaunchConsole '  提示：若运行期出现 TypeLoadException，重跑编排（build -Stage run）后启动。' 'DarkGray'
+        if ($groupCount -gt 8) { Write-LaunchConsole ("  …其余 {0} 项见 decision.json" -f ($groupCount - 8)) 'DarkGray' }
+        Write-LaunchConsole '  选择 [y] = 按 launch 票据闭包重建（编译）；选择 [N] = 不编译，以现有产物启动。' 'DarkGray'
+        $choice = Read-LaunchStaleGenerationDecision -PromptText '  是否按票据闭包重建（编译）？[y/N]'
+        $choiceSource = 'user'
+    }
+
+    Write-LaunchTrace 'STEP' ("[S3.5] 跨代处置：decision={0} source={1} policy={2} reason={3}" -f $choice, $choiceSource, $policyText, $reason)
+    switch ($choice) {
+        'Refuse' {
+            Write-LaunchTrace 'ERROR' ("[S3.5] 跨代拒绝启动：{0}" -f $reason)
+            if ($reason -like 'stale-generation:*') {
+                Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（stale-generation），且工作树有构建相关改动。' 'Red'
+            }
+            else {
+                Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（stale-generation）。' 'Red'
+            }
+            foreach ($s in @($gateJson.staleConsumers)) {
+                if ($null -eq $s) { continue }
+                Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
+            }
+            Write-LaunchConsole '  处置：重跑构建编排（build -Stage run）；引擎按判决表 Remediation 自愈（bootstrap / re-measure），禁人工 flag。' 'Yellow'
+            Exit-Launch -Code 7
+        }
+        'Build' {
+            if ($decision -ne 'Build') {
+                $decision = 'Build'
+                $decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $reason -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
+                Publish-LaunchDecision -Line $decisionLine
+            }
+            # 跨代且判定层原本 Refuse（脏策略）⇒ 账本改判为 Build，原始判定留修订（禁账实两结论）。
+            if ($reason -like 'stale-generation:*') {
+                if (-not (Set-LaunchDecisionOverride -Decision 'Build' -Kind 'stale-confirm' -RevisionReason '跨代：用户确认重建')) {
+                    Write-LaunchTrace 'WARN' '[S3.5] 决策账同步失败（用户确认）：账本缺失或不可读'
+                }
+            }
+            Write-LaunchConsole '  跨代处置：按选择重建（构建面 = launch 票据闭包，由计划层按跨代/改动收敛）。' 'Cyan'
+        }
+        default {
+            if ($decision -ne 'Skip') {
+                $decision = 'Skip'
+                $skipReason = 'stale-generation'
+                # 不派发构建 ⇒ 决策账不得继续传给下游（避免账写 Build 实际 Skip）。
+                [Environment]::SetEnvironmentVariable('WF_BUILD_DECISION', $null)
+                $decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $skipReason -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
+                Publish-LaunchDecision -Line $decisionLine
+            }
+            Write-LaunchConsole '  [WARN] 本仓产物与上游烘焙产物不同代 ⇒ 本次不编译，以现有产物启动；装配级同名冲突由 S5 load-group-drift 判。' 'Yellow'
+            Write-LaunchConsole '  提示：若运行期出现 TypeLoadException，重跑编排（build -Stage run）后启动。' 'DarkGray'
+        }
+    }
+}
+elseif ($decision -eq 'Refuse') {
+    # 非跨代的判据不可得（judge-unavailable / acceptance-red / degenerate）：沿用 fail-open 语义，不询问。
+    if ($failOpen) {
+        Write-LaunchTrace 'WARN' ("[S3.5] 判据缺口：不编译（fail-open 以现有产物启动）：{0}" -f $reason)
+        Write-LaunchConsole '  [WARN] 构建判据不可得（无法判定源码↔产物是否同代）⇒ 不构建，直接以现有产物启动。' 'Yellow'
         $decision = 'Skip'
         $skipReason = 'stale-generation'
-        # E3：改判后重算并重发判定行（trace/控制台/env 同源）；否则仍写着 decision=Build 而实际跳过构建。
         $decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $skipReason -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
         Publish-LaunchDecision -Line $decisionLine
     }
     else {
-        Write-LaunchTrace 'ERROR' ("[S3.5] stale-generation/判据缺口拒绝启动：{0}" -f $reason)
-        if ($reason -like 'judge-unavailable:*') {
-            Write-LaunchConsole '[launch] exit 7：构建判据不可得（无法判定源码↔产物是否同代）⇒ 拒绝启动，也不回退全量构建。' 'Red'
-        }
-        else {
-            Write-LaunchConsole '[launch] exit 7：本仓产物与当前上游烘焙产物不同代（stale-generation），且工作树有构建相关改动。' 'Red'
-        }
-        foreach ($s in @($gateJson.staleConsumers)) {
-            if ($null -eq $s) { continue }
-            Write-LaunchConsole ("  跨代仓: {0}（{1}）" -f [string]$s.name, [string]$s.reason) 'Yellow'
-        }
-        Write-LaunchConsole '  处置：重跑构建编排（build -Stage run）；引擎按判决表 Remediation 自愈（bootstrap / re-measure），禁人工 flag。' 'Yellow'
+        Write-LaunchTrace 'ERROR' ("[S3.5] 判据缺口拒绝启动：{0}" -f $reason)
+        Write-LaunchConsole '[launch] exit 7：构建判据不可得（无法判定源码↔产物是否同代）⇒ 拒绝启动，也不回退全量构建。' 'Red'
         Exit-Launch -Code 7
     }
 }

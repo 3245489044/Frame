@@ -59,7 +59,11 @@ param(
     [ValidateSet('built', 'adopted')]
     [string]$Origin = 'built',
     # 未跟踪文件纳入 B 判据的上限；超限 ⇒ 判据不可得 ⇒ Build（fail-closed，避免全树哈希）
-    [int]$UntrackedHashCap = 200
+    [int]$UntrackedHashCap = 200,
+    # C2 判定域（启动装载面）：空 = 全仓（兼容）；非空 = 只判这些 provenance 消费作用域。
+    # 域必须由声明面推导（Share\Launch\LaunchLoadFace.psm1），禁调用方手抄；
+    # 作用域不可解析 ⇒ Refuse（判据不可得），禁静默按空集判绿。
+    [AllowEmptyCollection()][string[]]$ConsumerScope = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -605,9 +609,30 @@ if ($null -ne $acceptanceDoc -and [string]$acceptanceDoc.state -eq 'red' -and $n
 }
 
 # C2 代际态：消费记录 ↔ 上游当前记录（唯一实现 = BuildGeneration.psm1；证据不可得 ⇒ Unrecorded）
+# 判定域 = 调用方声明的启动装载面（空 = 全仓）。域内的作用域名必须先经声明面校验：
+# 未登记的 scope 会让过滤结果恒空（假绿），故按「判据不可得」拒绝，禁沉默。
+$scopeUnresolved = [System.Collections.Generic.List[string]]::new()
 $consumerRows = @()
 if (Test-Path -LiteralPath $provenanceDeclarations) {
-    $consumerRows = @((Test-ProvenanceConsumerAlignment -DeclarationsPath $provenanceDeclarations -RepoRoot $RepoRoot -Configuration $Configuration).Rows)
+    $scopeNames = @($ConsumerScope | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    if ($scopeNames.Count -gt 0) {
+        try {
+            [xml]$scopeDoc = Get-Content -LiteralPath $provenanceDeclarations -Raw -Encoding UTF8
+            $declared = @($scopeDoc.SelectNodes("/Project/ItemGroup[@Label='ProvenanceScopes']/ProvenanceScope") |
+                ForEach-Object { [string]$_.GetAttribute('Include') })
+            foreach ($s in @($scopeNames)) {
+                if (@($declared | Where-Object { [string]::Equals([string]$_, [string]$s, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) {
+                    $scopeUnresolved.Add([string]$s)
+                }
+            }
+        }
+        catch { $scopeUnresolved.Add('declaration-unreadable') }
+    }
+    if ($scopeUnresolved.Count -eq 0) {
+        $alignArgs = @{ DeclarationsPath = $provenanceDeclarations; RepoRoot = $RepoRoot; Configuration = $Configuration }
+        if ($scopeNames.Count -gt 0) { $alignArgs['Scope'] = @($scopeNames) }
+        $consumerRows = @((Test-ProvenanceConsumerAlignment @alignArgs).Rows)
+    }
 }
 $staleConsumers = @($consumerRows | Where-Object { $_.State -eq 'Stale' })
 $unrecordedConsumers = @($consumerRows | Where-Object { $_.State -eq 'Unrecorded' })
@@ -630,6 +655,11 @@ if ($unresolvedAll.Count -gt 0) {
     # 工作树判据不可得 ⇒ Refuse：既不能证明「与产物同代」，也不能靠全量构建掩盖（用户裁决 2026-11-17）。
     $decision = 'Refuse'
     $reason = New-BuildReasonText -Name JudgeUnavailable -Detail ('git-state({0})' -f (($unresolvedAll | Select-Object -First 3) -join '; '))
+}
+elseif ($scopeUnresolved.Count -gt 0) {
+    # 判定域声明不可解析 ⇒ Refuse：空过滤会伪装成「无跨代」，属判据不可得。
+    $decision = 'Refuse'
+    $reason = New-BuildReasonText -Name JudgeUnavailable -Detail ('consumer-scope({0})' -f (($scopeUnresolved | Select-Object -First 3) -join '; '))
 }
 elseif ($acceptanceHeadUnverifiable) {
     # 有验收账但无逐仓 head 记录 ⇒ 无法证明「同一输入」，按判据不可得拒绝（禁静默 Build）。
@@ -751,6 +781,8 @@ $decisionDoc = [ordered]@{
     reasonCode          = $reason
     artifactsMissing    = @($missing)
     changedProjectCount = $changedProjectCount
+    # C2 判定域（空 = 全仓；非空 = 启动装载面）——审计面：同一 reasonCode 可复算判定域。
+    consumerScope       = @($ConsumerScope | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
     staleConsumers      = @($staleConsumers | ForEach-Object {
             [ordered]@{ name = $_.Name; scope = $_.Scope; state = $_.State; reason = $_.Reason; evidence = @($_.Evidence) }
         })

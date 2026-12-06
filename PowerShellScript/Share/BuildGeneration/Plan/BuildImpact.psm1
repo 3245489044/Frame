@@ -7,10 +7,12 @@
     纯函数、零判定 IO（输入全部为结构事实）：票据目标 / 票据闭包 / 消费行 / 改动归属 / 引用索引。
     判定顺序（短路，禁并列）：
       1 消费行无法归属（无程序集映射或映射出闭包）⇒ Unknown 显式（可见化），不据此扩大构建面
-      2 内容改动 → 工程 ⇒ Affected
-      3 Compile = Affected ∩ Closure（严格：票据只界定域，绝不进入构建面）
+      2 消费行可归属 ⇒ 按 ConsumerGapMode 决定是否并入 Affected（策略由声明面给出，本函数不自选）：
+         visible = 仅 Unknown 可见化；affect = 并入 Affected（域恒为闭包）
+      3 内容改动 → 工程 ⇒ Affected
+      4 Compile = Affected ∩ Closure（严格：票据只界定域，绝不进入构建面）
          AffectedProjects=$null ⇒ 未取得改动判据 ⇒ Reason='undecidable'（禁以全闭包冒充结论）
-      4 (Ticket ∪ Affected) − Closure ⇒ Gap（可见化，不阻断）
+      5 (Ticket ∪ Affected) − Closure ⇒ Gap（可见化，不阻断）
     消费方（启动门 / 计划探针 / 计划 run / 生效面断言）只投影本函数结果，禁自行拼集合。
 
     权威：«axioms:Strategy.SingleImplementation» / «axioms:AX.NoSilentOutlet»
@@ -98,7 +100,9 @@ function Resolve-BuildImpact {
         [AllowEmptyCollection()][string[]]$TicketProjects = @(),
         [AllowNull()]$AffectedProjects = $null,
         [AllowEmptyCollection()][object[]]$ConsumerRows = @(),
-        [hashtable]$AssemblyToProject = @{}
+        [hashtable]$AssemblyToProject = @{},
+        # 上游换代是否构成构建理由：策略事实来自声明面（BuildInputFacts.psd1），本函数只执行。
+        [ValidateSet('visible', 'affect')][string]$ConsumerGapMode = 'visible'
     )
 
     $root = ([IO.Path]::GetFullPath($RepoRoot)).TrimEnd('\')
@@ -113,10 +117,17 @@ function Resolve-BuildImpact {
     $attribution = Resolve-BuildImpactProjects -RepoRoot $root -Rows $ConsumerRows `
         -AssemblyToProject $AssemblyToProject -Domain @($closureList)
 
-    # 消费记录行只作可见化（Unknown）：严格口径下「记录陈旧」不构成构建理由。
     $affected = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($null -ne $AffectedProjects) {
         foreach ($p in @($AffectedProjects)) {
+            $abs = Get-BuildImpactAbsolutePath -RepoRoot $root -Path ([string]$p)
+            if (-not [string]::IsNullOrWhiteSpace($abs)) { [void]$affected.Add($abs) }
+        }
+    }
+    # 消费行归属成功 ⇒ 按声明策略并入；域已由 Resolve-BuildImpactProjects 限定为闭包，
+    # 不可归属/出域行仍只进 Unknown（禁一条孤儿记录放大成全量）。
+    if ($ConsumerGapMode -eq 'affect') {
+        foreach ($p in @($attribution.Projects)) {
             $abs = Get-BuildImpactAbsolutePath -RepoRoot $root -Path ([string]$p)
             if (-not [string]::IsNullOrWhiteSpace($abs)) { [void]$affected.Add($abs) }
         }

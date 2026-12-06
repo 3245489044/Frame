@@ -31,6 +31,14 @@
         # fail-open：构建失败 / 产物陈旧 / 跨代拒编只打印警告，仍以现有产物启动。
         # 例外：--build-only 是纯构建命令（无运行意图）⇒ 仍按构建结果返回非零。
         FailOpen      = $true
+        # 跨代（本仓产物与上游不同代）处置：Run 意图下由人选择是否编译（prompt）。
+        # Policy 受控词：prompt=交互询问 / skip=不编译 / refuse=拒绝启动；
+        # NonInteractive=不可交互（管道/自动化）时的处置（skip|refuse；禁挂起）。
+        # Accept / --build-only / --fast / --no-build 为显式意图，不询问（见执行体 S3.5）。
+        StaleGeneration = @{
+            Policy         = 'prompt'
+            NonInteractive = 'skip'
+        }
     }
 
     # 意图分道（D2）：Run = 人工开窗（允许 fail-open）/ Accept = 验收（不绿不入）/ Diagnose = 只读取证。

@@ -44,6 +44,30 @@ function Read-LaunchStaleDecision {
     return 'Continue'
 }
 
+function Read-LaunchStaleGenerationDecision {
+    <#
+    .SYNOPSIS
+        跨代处置决定（Build | Skip）—— 「是否编译」由人选择，脚本不自选。
+    .DESCRIPTION
+        不可交互（stdin 重定向 / 非 ConsoleHost）或读取失败 ⇒ 'Skip'（零等待；禁挂起自动化）。
+        决定词受控，由调用方落 trace；答案只认 y/yes 与 n/no/空。
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$PromptText = '  是否按票据闭包重建（编译）？[y/N]',
+        [scriptblock]$AnswerProvider = $null
+    )
+
+    if ($null -eq $AnswerProvider) {
+        if (-not (Test-LaunchPromptAvailable)) { return 'Skip' }
+        $AnswerProvider = { param($text) Read-Host $text }
+    }
+    $answer = ''
+    try { $answer = [string](& $AnswerProvider $PromptText) } catch { return 'Skip' }
+    if ($answer.Trim() -match '^(?i)y(es)?$') { return 'Build' }
+    return 'Skip'
+}
+
 function Test-LaunchStaleCause {
     <#
     .SYNOPSIS
@@ -87,4 +111,4 @@ function Read-LaunchStaleReport {
     catch { return $null }
 }
 
-Export-ModuleMember -Function Test-LaunchPromptAvailable, Read-LaunchStaleDecision, Test-LaunchStaleCause, Read-LaunchStaleReport
+Export-ModuleMember -Function Test-LaunchPromptAvailable, Read-LaunchStaleDecision, Read-LaunchStaleGenerationDecision, Test-LaunchStaleCause, Read-LaunchStaleReport

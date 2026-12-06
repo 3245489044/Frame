@@ -111,6 +111,26 @@ else {
     if ($instances -ne 1) { $failures.Add(("G6 模块实例数≠1：{0}" -f $instances)) }
 }
 
+# ---- G7 影响代数：消费行策略（visible=仅可见化 / affect=并入；域恒为闭包）----
+$impactModule = Join-Path $root 'Plan\BuildImpact.psm1'
+if (-not (Test-Path -LiteralPath $impactModule)) {
+    $failures.Add('G7 影响代数缺失：Plan\BuildImpact.psm1')
+}
+else {
+    Import-Module $impactModule -Force -DisableNameChecking
+    $repoProbe = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..\..'))
+    $closureProbe = @((Join-Path $repoProbe 'p\p.csproj'))
+    $rowsProbe = @([pscustomobject]@{ Name = 'X'; Scope = 's'; State = 'Stale' })
+    $mapIn = @{ 'X' = (Join-Path $repoProbe 'p\p.csproj') }
+    $mapOut = @{ 'X' = (Join-Path $repoProbe 'q\q.csproj') }
+    $visible = Resolve-BuildImpact -RepoRoot $repoProbe -Closure $closureProbe -AffectedProjects @() -ConsumerRows $rowsProbe -AssemblyToProject $mapIn -ConsumerGapMode 'visible'
+    $affect = Resolve-BuildImpact -RepoRoot $repoProbe -Closure $closureProbe -AffectedProjects @() -ConsumerRows $rowsProbe -AssemblyToProject $mapIn -ConsumerGapMode 'affect'
+    $affectOut = Resolve-BuildImpact -RepoRoot $repoProbe -Closure $closureProbe -AffectedProjects @() -ConsumerRows $rowsProbe -AssemblyToProject $mapOut -ConsumerGapMode 'affect'
+    if (@($visible.Compile).Count -ne 0) { $failures.Add(("G7 visible 模式扩大了构建面：{0}" -f @($visible.Compile).Count)) }
+    if (@($affect.Compile).Count -ne 1) { $failures.Add(("G7 affect 模式未并入归属工程：{0}" -f @($affect.Compile).Count)) }
+    if (@($affectOut.Compile).Count -ne 0) { $failures.Add(("G7 affect 越过闭包：{0}（域恒为闭包）" -f @($affectOut.Compile).Count)) }
+}
+
 if ($failures.Count -gt 0) {
     Write-Host ("[FAIL] BuildGeneration 自证：{0} 项违规" -f $failures.Count) -ForegroundColor Red
     foreach ($f in $failures) { Write-Host ("  - {0}" -f $f) -ForegroundColor Yellow }

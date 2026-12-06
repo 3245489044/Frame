@@ -248,6 +248,24 @@ function Test-LaunchContract {
         elseif ($planId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
             $v.Add(("K2 Build.PlanId：非法 token '{0}'" -f $planId))
         }
+        # 跨代处置策略（K14）：声明后必须受控词完整；缺项/越界 ⇒ 脚本会按未声明分支执行。
+        if ($build.Contains('StaleGeneration')) {
+            $staleGen = $build['StaleGeneration']
+            if ($staleGen -isnot [System.Collections.IDictionary]) {
+                $v.Add('K14 Build.StaleGeneration：须为哈希表')
+            }
+            else {
+                foreach ($key in @('Policy', 'NonInteractive')) {
+                    if (-not $staleGen.Contains($key)) { $v.Add(("K14 Build.StaleGeneration.{0}：缺省" -f $key)) }
+                }
+                if ($staleGen.Contains('Policy') -and @('prompt', 'skip', 'refuse') -notcontains [string]$staleGen['Policy']) {
+                    $v.Add(("K14 Build.StaleGeneration.Policy：须 ∈ {{prompt,skip,refuse}}（实际 '{0}'）" -f [string]$staleGen['Policy']))
+                }
+                if ($staleGen.Contains('NonInteractive') -and @('skip', 'refuse') -notcontains [string]$staleGen['NonInteractive']) {
+                    $v.Add(("K14 Build.StaleGeneration.NonInteractive：须 ∈ {{skip,refuse}}（实际 '{0}'）" -f [string]$staleGen['NonInteractive']))
+                }
+            }
+        }
     }
 
     foreach ($p in @($Contract['Preconditions'])) {

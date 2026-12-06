@@ -34,8 +34,15 @@ public sealed record BatchItemOutcome(string Key, BatchItemStatus Status, string
     /// <summary>该项是否成功（含幂等跳过）。</summary>
     public bool IsOk => Status is BatchItemStatus.Ok or BatchItemStatus.Skipped;
 
-    /// <summary>按状态建成功项。</summary>
-    public static BatchItemOutcome Ok(string key) => new(key, BatchItemStatus.Ok, null);
+    /// <summary>
+    /// 实际影响行数（0 = 未生效/未知）。只作级联取证：参与回执计数与「未生效」可见化，
+    /// 不参与 <see cref="Status"/> 判定（状态词表单源仍是 Status）。
+    /// </summary>
+    public int Affected { get; init; }
+
+    /// <summary>按状态建成功项（可带影响行数）。</summary>
+    public static BatchItemOutcome Ok(string key, int affected = 0)
+        => new(key, BatchItemStatus.Ok, null) { Affected = affected };
 
     /// <summary>按状态建失败项。</summary>
     public static BatchItemOutcome Fail(string key, BatchItemStatus status, string? message)

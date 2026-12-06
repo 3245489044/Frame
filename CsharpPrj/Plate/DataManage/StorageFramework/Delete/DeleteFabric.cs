@@ -179,25 +179,30 @@ public sealed class DeleteFabric : IDeleteFabric
 
         var executed = new List<string>();
         var pendingRebuildBlockers = new List<string>();
+        var cascadeEvidence = new List<CascadeEvidence>();
         if (request.Mode != DeleteMode.Direct)
         {
             var ordered = OrderCascades(recipe.Cascades, out var cycleError);
             if (cycleError is not null)
-                return DeleteItemOutcome.Rejected(requestedKey, cycleError, carrierKey, probeEvidence, executed);
+                return DeleteItemOutcome.Rejected(requestedKey, cycleError, carrierKey, probeEvidence, executed)
+                    with { CascadeEvidence = cascadeEvidence };
 
             foreach (var cascade in ordered)
             {
                 var outcome = await cascade.Execute(carrierKey, request, ct).ConfigureAwait(false);
                 if (outcome is not null && outcome.Status is not (BatchItemStatus.Ok or BatchItemStatus.Skipped))
                 {
+                    cascadeEvidence.Add(new CascadeEvidence(cascade.Name, outcome.Affected));
                     return DeleteItemOutcome.Rejected(
-                        requestedKey, $"cascade:{cascade.Name}:{outcome.Message}", carrierKey, probeEvidence, executed);
+                        requestedKey, $"cascade:{cascade.Name}:{outcome.Message}", carrierKey, probeEvidence, executed)
+                        with { CascadeEvidence = cascadeEvidence };
                 }
 
                 // 未生效（null / Skipped）判据只算一次（N-03）：可见化 + 必需级联拒绝 + 不计入 executed。
                 var notApplied = outcome is null || outcome.Status == BatchItemStatus.Skipped;
                 if (notApplied)
                 {
+                    cascadeEvidence.Add(new CascadeEvidence(cascade.Name, outcome?.Affected ?? 0));
                     Report("DeleteCascade_skipped",
                         $"domain={request.Domain} carrier={carrierKey} cascade={cascade.Name} status={outcome?.Status.ToString() ?? "null"} reason={outcome?.Message ?? "no-outcome"}");
 
@@ -207,7 +212,8 @@ public sealed class DeleteFabric : IDeleteFabric
                         return DeleteItemOutcome.Rejected(
                             requestedKey,
                             $"cascade:{cascade.Name}:not-applied:{outcome?.Message ?? "no-outcome"}",
-                            carrierKey, probeEvidence, executed);
+                            carrierKey, probeEvidence, executed)
+                            with { CascadeEvidence = cascadeEvidence };
                     }
 
                     // 非必需但未生效：可见化后不计入 executed（否则回执 cascades=… 把「没做」记成「做了」）。
@@ -218,12 +224,14 @@ public sealed class DeleteFabric : IDeleteFabric
                 }
 
                 executed.Add(cascade.Name);
+                cascadeEvidence.Add(new CascadeEvidence(cascade.Name, outcome!.Affected));
             }
         }
 
-        // Verify：完成证据二分 —— 不存在（AbsentAfterDelete）或版本前进（RevisionAdvanced）。
-        // 版本支持性来自探针显式事实；无版本轴的载体只能走「不存在」这一支（不得重查冒充版本）。
-        var revisionAdvanced = false;
+        // Verify：完成证据的唯一裁决 = CompletionRules.Judge（本处只提供结构快照，禁自写布尔组合）。
+        // 版本支持性来自探针显式事实；无版本轴的载体不得以「重查」冒充版本对账。
+        var completion = new DeleteCompletion(
+            DeleteCompletionKind.AbsentAfterDelete, CompletionReasonCodes.VerifiedAbsent);
         if (recipe.ProbeRequired)
         {
             foreach (var candidate in candidates)
@@ -231,48 +239,35 @@ public sealed class DeleteFabric : IDeleteFabric
                 var after = await recipe.ProbeAsync(candidate, ct).ConfigureAwait(false);
                 if (!after.Exists) continue;
 
-                if (!before.TryGetValue(candidate, out var snapshot))
-                {
-                    // 删除前未见该形态（新出现）：不得宣称版本前进 ⇒ 显式不支持。
-                    Interlocked.Increment(ref _revisionUnsupported);
-                    return DeleteItemOutcome.Rejected(
-                        requestedKey, $"revision-unsupported:{candidate}", carrierKey, probeEvidence, executed)
-                        with { Completion = new DeleteCompletion(DeleteCompletionKind.NotApplied, "revision-unsupported") };
-                }
+                var hasBefore = before.TryGetValue(candidate, out var snapshot);
+                var judged = CompletionRules.Judge(CompletionIntent.Delete, new CarrierSnapshot(
+                    ExistsAfter: true,
+                    RevisionBefore: hasBefore ? snapshot.Revision : 0,
+                    RevisionAfter: after.Revision,
+                    RevisionComparable: hasBefore && (snapshot.Supported || after.RevisionSupported),
+                    BeforeObserved: hasBefore));
 
-                if (!snapshot.Supported && !after.RevisionSupported)
+                if (judged.Kind == DeleteCompletionKind.RevisionAdvanced)
                 {
-                    Interlocked.Increment(ref _revisionUnsupported);
-                    return DeleteItemOutcome.Rejected(
-                        requestedKey, $"revision-unsupported:{candidate}", carrierKey, probeEvidence, executed)
-                        with { Completion = new DeleteCompletion(DeleteCompletionKind.NotApplied, "revision-unsupported") };
-                }
-
-                if (after.Revision > snapshot.Revision)
-                {
-                    revisionAdvanced = true;
+                    completion = judged;
                     continue;
                 }
 
+                if (string.Equals(judged.ReasonCode, CompletionReasonCodes.RevisionUnsupported, StringComparison.Ordinal))
+                    Interlocked.Increment(ref _revisionUnsupported);
+
                 return DeleteItemOutcome.Rejected(
-                    requestedKey, $"revision-not-advanced:{candidate}", carrierKey, probeEvidence, executed)
-                    with
-                    {
-                        Completion = new DeleteCompletion(
-                            DeleteCompletionKind.NotApplied, "revision-not-advanced",
-                            snapshot.Revision, after.Revision),
-                    };
+                    requestedKey, $"{judged.ReasonCode}:{candidate}", carrierKey, probeEvidence, executed)
+                    with { Completion = judged, CascadeEvidence = cascadeEvidence };
             }
         }
 
-        var completion = revisionAdvanced
-            ? new DeleteCompletion(DeleteCompletionKind.RevisionAdvanced)
-            : new DeleteCompletion(DeleteCompletionKind.AbsentAfterDelete, "verified-absent");
         return DeleteItemOutcome.Ok(requestedKey, carrierKey, probeEvidence, executed, primary.Message)
             with
             {
                 Completion = completion,
                 PendingRebuildBlockers = pendingRebuildBlockers,
+                CascadeEvidence = cascadeEvidence,
             };
     }
 

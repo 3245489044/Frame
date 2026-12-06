@@ -47,11 +47,11 @@ public static partial class SurfaceThemeRuntime
                 {
                     // 「已调度」≠「已推送」（E5）：异步分支的执行体在 UI 线程上还要过一次签名门闩，
                     // 此处计入 viewers 会把「零推送」记成「已推送」。调度事实由日志侧承载，事实账只记真实推送。
-                    viewer.BeginInvoke(new Action(() => PushThemeOneOnUi(viewer, signature, payload.Length, js, resample, frame)));
+                    viewer.BeginInvoke(new Action(() => PushThemeOneOnUi(viewer, signature, payload.Length, js, resample, frame, payload: payload)));
                     continue;
                 }
 
-                if (PushThemeOneOnUi(viewer, signature, payload.Length, js, resample, frame))
+                if (PushThemeOneOnUi(viewer, signature, payload.Length, js, resample, frame, payload: payload))
                     viewers++;
             }
             catch (Exception ex)
@@ -148,7 +148,8 @@ public static partial class SurfaceThemeRuntime
     /// <returns>true = 本次真的发起了推送（帧事实的 viewers 只数它）。</returns>
     private static bool PushThemeOneOnUi(
         HtmlViewer viewer, string signature, int payloadBytes, string js, bool resample = false,
-        SurfaceFrameEnvelope? frame = null, SurfaceFramePrepareResult? prepared = null)
+        SurfaceFrameEnvelope? frame = null, SurfaceFramePrepareResult? prepared = null,
+        string? payload = null)
     {
         try
         {
@@ -174,7 +175,7 @@ public static partial class SurfaceThemeRuntime
                         return PushThemeOneOnUi(
                             viewer, currentSignature, currentPayload.Length,
                             BuildThemePushScript(currentPayload), resample: false,
-                            frame: _currentThemeFrame);
+                            frame: _currentThemeFrame, payload: currentPayload);
                     }
                 }
 
@@ -194,8 +195,24 @@ public static partial class SurfaceThemeRuntime
                     .PrepareContent(frame);
             if (prepared is { Kind: SurfaceFrameCommitStage.Stale or SurfaceFrameCommitStage.Conflict })
                 return false;
+            var sequence = 0L;
             if (prepared is { Kind: SurfaceFrameCommitStage.Duplicate })
-                return false;
+            {
+                // 材质帧相同，但完整载荷还可能包含 tokens/parts 变化；是否完全重复由上面的 CSS 签名门判定。
+                // 仅不推进材质帧水位，仍用该 viewer 的下一个主题序列保护完整 CSS 的旧脚本覆盖。
+                var sequencer = _themeFrameCommits.GetOrAdd(
+                    viewer.InstanceId, _ => new SurfaceFrameCommitCoordinator());
+                sequence = sequencer.NextSequence();
+                prepared = null;
+                frame = null;
+            }
+            else if (prepared is { CanTransport: true })
+            {
+                sequence = prepared.TransactionId;
+            }
+
+            if (sequence > 0)
+                js = BuildThemePushScript(payload ?? string.Empty, sequence);
 
             _pushedTheme[viewer.InstanceId] = signature;
             _ = PushThemeAsync(viewer, ViewerLabel(viewer), signature, payloadBytes, js, resample,
@@ -214,9 +231,15 @@ public static partial class SurfaceThemeRuntime
     }
 
     /// <summary>主题注入脚本（同一份载荷 → 同一段脚本；逐 viewer 只重放，不重建）。</summary>
-    private static string BuildThemePushScript(string payload)
+    private static string BuildThemePushScript(string payload, long sequence = 0)
     {
         return "(()=>{const id='" + LiveThemeStyleId + "';"
+            + (sequence > 0
+                ? "const seq=" + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + ";if((window.__traeSurfaceThemeSeq||0)>seq)"
+                    + "return JSON.stringify({stale:true,seq:seq});"
+                    + "window.__traeSurfaceThemeSeq=seq;"
+                : string.Empty)
             + "let el=document.getElementById(id);"
             + "if(!el){el=document.createElement('style');el.id=id;"
             + "(document.head||document.documentElement).appendChild(el);}"
@@ -277,11 +300,17 @@ public static partial class SurfaceThemeRuntime
                 throw new InvalidOperationException("empty-execute-result");
             }
 
+            var staleInDom = page.Contains("\"stale\":true", StringComparison.OrdinalIgnoreCase);
             if (frame is not null && prepared is { CanTransport: true })
             {
                 _themeFrameCommits.GetOrAdd(viewer.InstanceId, _ => new SurfaceFrameCommitCoordinator())
-                    .Commit(prepared, SurfaceFrameTransportResult.Success());
+                    .Commit(prepared, staleInDom
+                        ? SurfaceFrameTransportResult.Stale()
+                        : SurfaceFrameTransportResult.Success());
+                if (staleInDom) _pushedTheme.TryRemove(viewer.InstanceId, out _);
             }
+
+            if (staleInDom) return;
 
             // 同值重推（整页重写后）不再落事件：日志页自身重写 → 推送事件 → 再重写会形成自激刷新。
             // 但「材质判据值发生变化」必须落事件——首帧推送常发生在页面装配前（恒 0），

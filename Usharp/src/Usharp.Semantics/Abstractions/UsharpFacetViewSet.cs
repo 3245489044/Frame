@@ -102,6 +102,9 @@ public abstract class UsharpFacetViewSet : IUsharpFacetReader
     /// <summary><c>[Mount]</c> 挂载绑定声明（空表 = 本编译无绑定面）。</summary>
     public IReadOnlyList<UsharpMountDecl> Mounts => View<UsharpMountDecl>();
 
+    /// <summary><c>[NameSpace]</c> 表命名空间声明（族 → 物理名前缀；空表 = 本编译无族声明）。</summary>
+    public IReadOnlyList<UsharpNameSpaceDecl> NameSpaces => View<UsharpNameSpaceDecl>();
+
     /// <summary><c>[Table]</c> 表结构声明（空表 = 本编译无数据层）。</summary>
     public IReadOnlyList<UsharpTableDecl> Tables => View<UsharpTableDecl>();
 

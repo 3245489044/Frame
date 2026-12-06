@@ -144,6 +144,19 @@ public static partial class SurfaceThemeRuntime
     /// <summary>当前主题材质帧信封（整份 CSS 的表面段；无材质文档时为 null）。</summary>
     private static volatile SurfaceFrameEnvelope? _currentThemeFrame;
 
+    /// <summary>查询某 WebView 最近一次主题帧提交回执（诊断/验收；不触发推送）。</summary>
+    public static bool TryLatestFrameCommit(Guid viewerInstanceId, out SurfaceFrameCommitResult? result)
+    {
+        if (_themeFrameCommits.TryGetValue(viewerInstanceId, out var coordinator))
+        {
+            result = coordinator.LatestResult;
+            return result is not null;
+        }
+
+        result = null;
+        return false;
+    }
+
     /// <summary>
     /// 按「主题签名」记录已落事件的回读指纹（同签名跨 viewer 只落一条；回读变化仍落）。
     /// <para>同一份主题会被推给多个 viewer（会话页 / 日志页 / 宿主页），逐 viewer 去重会把同一次解析记成 N 条。

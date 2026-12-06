@@ -45,27 +45,21 @@ internal static class CssFrameRasterizer
         var baseAssigned = false;
         string? backdropFilter = null;
 
-        foreach (var step in face.Steps)
+        SurfaceFrameRasterKernel.Run(
+            face,
+            (step, code) => skipped.Add((code, step.LayerId)),
+            ProjectStep,
+            (step, code) =>
+            {
+                // Border 由 BorderSpec 正常执行，不记 skipped；Texture 委派保留资产审计。
+                if (SurfaceStepRouter.Route(step) == SurfaceStepRoute.DelegateTexture)
+                    skipped.Add((code, SurfaceDrawOpVocabulary.CanonicalName(step.Op)));
+            });
+
+        bool ProjectStep(SurfaceDrawStep step)
         {
-            // 层归属是唯一投影台账：BorderModel 由 BorderSpec 段执行，Texture/Decal 由九宫格/贴图段执行。
-            // 此处不得再把同一层翻译成 background，否则 Specular 会先整面平涂、Texture 会重复铺图。
-            // 注意：Backdrop 降级为 Tint 时仍保留 Owner=Frame，必须继续走下面的合法降级染色。
-            var route = SurfaceStepRouter.Route(step);
-            if (route == SurfaceStepRoute.DelegateBorder || route == SurfaceStepRoute.DelegateTexture)
-            {
-                // 委派不是未翻译：保留一次审计项，但不得生成第二份可见背景。
-                skipped.Add((SurfaceStepRouter.DelegationIssue(step),
-                    SurfaceDrawOpVocabulary.CanonicalName(step.Op)));
-                continue;
-            }
-
-            if (route == SurfaceStepRoute.Unsupported)
-            {
-                skipped.Add((SurfaceStepRouter.DelegationIssue(step), step.LayerId));
-                continue;
-            }
-
             var p = step.Params;
+            var projected = true;
             switch (step.Op)
             {
                 case SurfaceDrawOp.Fill:
@@ -87,7 +81,11 @@ internal static class CssFrameRasterizer
                         break;
                     }
 
-                    if (p.ColorArgb is not { } argb) break;
+                    if (p.ColorArgb is not { } argb)
+                    {
+                        projected = false;
+                        break;
+                    }
                     var fillColor = SurfaceColor.ToCssHexCompact(argb);
                     if (!baseAssigned)
                     {
@@ -111,6 +109,7 @@ internal static class CssFrameRasterizer
                     else
                     {
                         skipped.Add(("backdrop-optics-degraded", "0"));
+                        projected = false;
                     }
 
                     break;
@@ -122,6 +121,7 @@ internal static class CssFrameRasterizer
                     if (p.ColorArgb is not { } tintArgb)
                     {
                         skipped.Add(("tint-degraded", "no-color"));
+                        projected = false;
                         break;
                     }
 
@@ -137,6 +137,7 @@ internal static class CssFrameRasterizer
                     if (p.ColorArgb is not { } overlayArgb)
                     {
                         skipped.Add(("overlay-degraded", "no-color"));
+                        projected = false;
                         break;
                     }
 
@@ -161,6 +162,7 @@ internal static class CssFrameRasterizer
                     if (string.IsNullOrWhiteSpace(p.AssetKey))
                     {
                         skipped.Add(("image-degraded", "no-asset"));
+                        projected = false;
                         break;
                     }
 
@@ -179,8 +181,11 @@ internal static class CssFrameRasterizer
                 default:
                     // 未来新增算子不得静默丢步：未翻译项必须留痕（与 GDI 执行器同一条约定）。
                     skipped.Add(("op-untranslated", SurfaceDrawOpVocabulary.CanonicalName(step.Op)));
+                    projected = false;
                     break;
             }
+
+            return projected;
         }
 
         return new CssLayerProjection(backgroundColor, backgrounds, attachments, backdropFilter, skipped);

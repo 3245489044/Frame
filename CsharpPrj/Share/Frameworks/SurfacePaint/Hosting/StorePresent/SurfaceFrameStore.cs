@@ -83,10 +83,13 @@ public sealed class SurfaceFrameStore
 
             _latest[snapshot.WindowId] = snapshot;
             snapshot.Commit = admission.Kind == SurfaceFrameCommitStage.Duplicate
-                ? new SurfaceFrameCommitResult(SurfaceFrameCommitKind.Unchanged,
-                    snapshot.Generation, snapshot.Fingerprint, admission.Reason,
-                    Array.Empty<SurfaceFaceCommitResult>())
+                ? coordinator.LatestResult is { } previous
+                    ? previous with { Kind = SurfaceFrameCommitKind.Unchanged, Reason = admission.Reason }
+                    : new SurfaceFrameCommitResult(SurfaceFrameCommitKind.Unchanged,
+                        snapshot.Generation, snapshot.Fingerprint, admission.Reason,
+                        Array.Empty<SurfaceFaceCommitResult>())
                 : coordinator.Commit(admission, SurfaceFrameTransportResult.Success());
+            snapshot.CommitRecorder = coordinator.RecordFace;
         }
 
         System.Threading.Interlocked.Increment(ref _published);

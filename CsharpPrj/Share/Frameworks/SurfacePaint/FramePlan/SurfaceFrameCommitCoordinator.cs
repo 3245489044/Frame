@@ -66,8 +66,12 @@ public sealed record SurfaceFaceTransportResult(
 public sealed record SurfaceFrameTransportResult(
     bool IsSuccess,
     string? Reason = null,
-    IReadOnlyList<SurfaceFaceTransportResult>? Faces = null)
+    IReadOnlyList<SurfaceFaceTransportResult>? Faces = null,
+    bool IsStale = false)
 {
+    /// <summary>脚本到达时已有更新帧；不是传输失败，也不推进已提交水位。</summary>
+    public static SurfaceFrameTransportResult Stale(string reason = "stale-frame")
+        => new(false, reason, null, true);
     /// <summary>整批传输成功，可附带逐面执行回执。</summary>
     public static SurfaceFrameTransportResult Success(IReadOnlyList<SurfaceFaceTransportResult>? faces = null)
         => new(true, null, faces);
@@ -82,7 +86,8 @@ public sealed record SurfaceFramePrepareResult(
     SurfaceFrameCommitStage Kind,
     SurfaceFrameEnvelope? Frame,
     string? Reason = null,
-    long TransactionId = 0)
+    long TransactionId = 0,
+    bool OrderByRevision = false)
 {
     /// <summary>是否允许传输。</summary>
     public bool CanTransport => Kind == SurfaceFrameCommitStage.Prepared && Frame is not null;
@@ -116,6 +121,7 @@ public sealed class SurfaceFrameCommitCoordinator
 {
     private readonly object _gate = new();
     private readonly Dictionary<long, string> _identities = new();
+    private readonly Dictionary<long, string> _contentIdentities = new();
     private long _committedHostFrameId = long.MinValue;
     private long _pendingHostFrameId = long.MinValue;
     private long _pendingTransactionId;
@@ -128,22 +134,38 @@ public sealed class SurfaceFrameCommitCoordinator
     /// <summary>最近一次成功整批提交的宿主帧号；尚无提交为 0。</summary>
     public long CommittedHostFrameId => Math.Max(0, _committedHostFrameId);
 
+    /// <summary>最近一次传输的整帧回执（含逐面呈现状态）。</summary>
+    public SurfaceFrameCommitResult? LatestResult => _latestResult;
+
+    /// <summary>为不改变材质帧身份的 tokens/parts 推送分配同源单调序列。</summary>
+    public long NextSequence()
+    {
+        lock (_gate) return ++_nextTransactionId;
+    }
+
     /// <summary>按内容 Revision 准备（HTML 等没有可信 HostFrameId 的载体）。</summary>
     public SurfaceFramePrepareResult PrepareContent(SurfaceFrameEnvelope frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
         lock (_gate)
         {
+            if (_contentIdentities.TryGetValue(frame.Revision, out var known)
+                && !string.Equals(known, frame.Fingerprint, StringComparison.Ordinal))
+                return new(SurfaceFrameCommitStage.Conflict, frame, "frame-revision-conflict");
+
             var newest = Math.Max(_committedRevision, _pendingRevision);
             if (frame.Revision < newest)
                 return new(SurfaceFrameCommitStage.Stale, frame, "stale-frame");
             if (frame.Revision == _committedRevision
                 && string.Equals(frame.Fingerprint, _committedFingerprint, StringComparison.Ordinal))
                 return new(SurfaceFrameCommitStage.Duplicate, frame, "fingerprint-unchanged");
+            if (frame.Revision == _pendingRevision && _pendingTransactionId > 0)
+                return new(SurfaceFrameCommitStage.Prepared, frame, null, _pendingTransactionId, true);
 
+            _contentIdentities[frame.Revision] = frame.Fingerprint ?? string.Empty;
             _pendingRevision = frame.Revision;
             _pendingTransactionId = ++_nextTransactionId;
-            return new(SurfaceFrameCommitStage.Prepared, frame, null, _pendingTransactionId);
+            return new(SurfaceFrameCommitStage.Prepared, frame, null, _pendingTransactionId, true);
         }
     }
 
@@ -195,7 +217,7 @@ public sealed class SurfaceFrameCommitCoordinator
         {
             if (prepared.Kind != SurfaceFrameCommitStage.Prepared
                 || _pendingTransactionId != prepared.TransactionId
-                || (frame.HostFrameId == 0
+                || (prepared.OrderByRevision
                     ? _pendingRevision != frame.Revision
                     : _pendingHostFrameId != frame.HostFrameId))
             {
@@ -205,15 +227,18 @@ public sealed class SurfaceFrameCommitCoordinator
 
             if (!transport.IsSuccess)
             {
-                if (frame.HostFrameId == 0) _pendingRevision = long.MinValue;
+                if (prepared.OrderByRevision) _pendingRevision = long.MinValue;
                 else _pendingHostFrameId = long.MinValue;
                 _pendingTransactionId = 0;
-                return new(SurfaceFrameCommitKind.Failed, frame.HostFrameId, frame.Fingerprint,
-                    transport.Reason ?? "frame-transport-failed", faces);
+                return new(transport.IsStale
+                    ? SurfaceFrameCommitKind.Stale
+                    : SurfaceFrameCommitKind.Failed,
+                    frame.HostFrameId, frame.Fingerprint,
+                    transport.Reason ?? (transport.IsStale ? "stale-frame" : "frame-transport-failed"), faces);
             }
 
             _committedFingerprint = frame.Fingerprint ?? string.Empty;
-            if (frame.HostFrameId == 0)
+            if (prepared.OrderByRevision)
             {
                 _committedRevision = frame.Revision;
                 _pendingRevision = long.MinValue;
@@ -225,14 +250,13 @@ public sealed class SurfaceFrameCommitCoordinator
             }
 
             _pendingTransactionId = 0;
+            var failed = faces.Count(face => face.State == SurfaceFaceCommitState.Failed);
+            var result = new SurfaceFrameCommitResult(
+                failed > 0 ? SurfaceFrameCommitKind.Partial : SurfaceFrameCommitKind.Committed,
+                frame.HostFrameId, frame.Fingerprint, failed > 0 ? "face-present-failed" : null, faces);
+            _latestResult = result;
+            return result;
         }
-
-        var failed = faces.Count(face => face.State == SurfaceFaceCommitState.Failed);
-        var result = new SurfaceFrameCommitResult(
-            failed > 0 ? SurfaceFrameCommitKind.Partial : SurfaceFrameCommitKind.Committed,
-            frame.HostFrameId, frame.Fingerprint, failed > 0 ? "face-present-failed" : null, faces);
-        _latestResult = result;
-        return result;
     }
 
     /// <summary>
@@ -247,11 +271,10 @@ public sealed class SurfaceFrameCommitCoordinator
         lock (_gate)
         {
             // 并发 Paint 可能持有同一个旧 current；以协调器内最新回执为基底，避免后写覆盖先回传的其他面。
-            var baseline = _latestResult is not null
+            var isLatest = _latestResult is not null
                 && _latestResult.HostFrameId == current.HostFrameId
-                && string.Equals(_latestResult.Fingerprint, current.Fingerprint, StringComparison.Ordinal)
-                ? _latestResult
-                : current;
+                && string.Equals(_latestResult.Fingerprint, current.Fingerprint, StringComparison.Ordinal);
+            var baseline = isLatest ? _latestResult! : current;
             var faces = baseline.Faces.Select(face => string.Equals(face.FaceId, update.FaceId, StringComparison.Ordinal)
                 ? new SurfaceFaceCommitResult(update.FaceId,
                     update.Fingerprint ?? face.Fingerprint, update.State, update.Reason)
@@ -269,7 +292,7 @@ public sealed class SurfaceFrameCommitCoordinator
                 Reason = failed > 0 ? "face-present-failed" : null,
                 Faces = faces,
             };
-            _latestResult = updated;
+            if (isLatest) _latestResult = updated;
             return updated;
         }
     }

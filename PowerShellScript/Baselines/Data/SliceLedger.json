@@ -1,6 +1,6 @@
 {
   "Schema": "slice-ledger-v1",
-  "$comment": "切片主账档位（单源）：shadow=提交影子账只对账；enforce=CommitFactSliceTap 写 slice_change，SQLite 钩子降为 unregistered-write 探针。注意：Scope.json 的 Mode 是采集钩子档，同名不同义；enforce 前置（CommitFaces 非空且 Scope≠off）见 Check-SliceLedgerConsistency.ps1。",
+  "$comment": "切片主账档位（单源）：shadow=提交影子账只对账；enforce=CommitFactSliceTap 写 slice_change，SQLite 钩子只保留 DDL（行级主账由提交出口承担，代码中 rowLedgerByTap 即本档投影）。capture=full 仍表示进主账，写者随本 Mode 切换，二者不是矛盾。注意：Scope.json 的 Mode 是采集钩子档，同名不同义；enforce 前置（tables.ushar 有 capture≠off 的表且 Scope≠off）见 Check-SliceLedgerConsistency.ps1。",
   "Mode": "shadow",
   "ShadowRoot": "",
   "DrainOnCommit": true

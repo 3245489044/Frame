@@ -9,24 +9,25 @@ namespace DataCenter.Slice;
 public sealed partial class SliceCaptureObserver
 {
     /// <summary>
-    /// 未登记提交面 ⇒ 覆盖缺口显式登记（<c>slice_coverage_gap</c>）：该表变更不进主账，但缺口必须可审计，
-    /// 否则读面会把「没有记录」当成「没有变更」（SL5）。
+    /// 未进主账的表 ⇒ 覆盖缺口显式登记（<c>slice_coverage_gap</c>）：未声明表与 <c>capture=probe</c> 表
+    /// 的变更不进主账，但缺口必须可审计，否则读面会把「没有记录」当成「没有变更」（SL5）。
+    /// <para><c>capture=off</c> 的表已在回调处显式排除，不会走到本方法（不记缺口）。</para>
     /// <para>不再是「下一 seq 位」的伪区间：覆盖缺口不占 seq、不制造序列洞；同 (源,表,执行) 只保留一行，
     /// 重复观测递增 occurrence_count 并推进 last_seen_at（X-05/N-01）。</para>
     /// </summary>
-    private static void RecordCoverageGaps(SourceState state, IEnumerable<string> tables)
+    private void RecordCoverageGaps(SourceState state, IEnumerable<KeyValuePair<string, string>> gaps)
     {
         var now = DateTimeOffset.UtcNow;
-        foreach (var table in tables)
+        foreach (var gap in gaps)
         {
             try
             {
                 state.Store.UpsertCoverageGap(new CoverageGapRecord(
-                    state.Key, table, now, now, state.LastAttemptCommitId, null, "unregistered-write", 1));
+                    state.Key, gap.Key, now, now, state.LastAttemptCommitId, null, gap.Value, 1));
             }
             catch (Exception ex)
             {
-                SliceDiagnostics.Report("coverage-gap-failed", ex, state.Key, detail: table);
+                SliceDiagnostics.Report("coverage-gap-failed", ex, state.Key, detail: gap.Key);
             }
         }
     }
@@ -34,12 +35,12 @@ public sealed partial class SliceCaptureObserver
     private void Flush(SourceState state)
     {
         List<PendingRow> pending;
-        List<string> unregistered;
+        List<KeyValuePair<string, string>> unregistered;
         lock (state.Sync)
         {
             unregistered = state.UnregisteredPending.Count == 0
-                ? new List<string>()
-                : state.UnregisteredPending.Distinct(StringComparer.Ordinal).ToList();
+                ? new List<KeyValuePair<string, string>>()
+                : state.UnregisteredPending.ToList();
             state.UnregisteredPending.Clear();
             pending = state.Pending.Count == 0 ? new List<PendingRow>() : state.Pending.ToList();
             if (state.Pending.Count > 0) state.Pending.Clear();
@@ -57,8 +58,8 @@ public sealed partial class SliceCaptureObserver
         var cause = _cause.CurrentCause();
         try
         {
-            // E1：probe 档只做行形状探针，不读行、不写 slice_rowkey（行级主账由提交出口承担）。
-            var drafts = _probeOnly ? ProbeShapes(state, pending) : BuildDrafts(state, pending);
+            // 主账由提交出口承担时：钩子只做行形状探针，不读行、不写 slice_rowkey。
+            var drafts = _rowLedgerByTap ? ProbeShapes(state, pending) : BuildDrafts(state, pending);
             TryAddDdlDraft(state, force: false, drafts);
 
             if (drafts.Count > 0)
@@ -139,7 +140,23 @@ public sealed partial class SliceCaptureObserver
             }
 
             var shape = ResolveShape(state, table);
-            if (shape is null) continue;
+            if (shape is null)
+            {
+                // 无行形状不得静默丢弃：落可见缺口（与 capture-probe/未登记写同表登记）。
+                try
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    state.Store.UpsertCoverageGap(new CoverageGapRecord(
+                        state.Key, table, now, now, state.LastAttemptCommitId, null,
+                        "capture-full-without-content-column", 1));
+                }
+                catch (Exception ex)
+                {
+                    SliceDiagnostics.Report("coverage-gap-failed", ex, state.Key, detail: table);
+                }
+
+                continue;
+            }
 
             var (key, doc) = TryReadRow(state.Connection, table, shape, rowId);
             if (key is null)

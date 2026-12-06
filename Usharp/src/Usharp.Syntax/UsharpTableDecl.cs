@@ -30,8 +30,9 @@ public sealed record UsharpTableWriteSpec(
 
 /// <summary>
 /// <c>[Table] Name</c> 语法视图（数据层：让数据库表结构由声明派生）。
-/// <para>书写：头 = <c>[Table] &lt;tableId&gt;: container=&lt;c&gt; | key=&lt;col&gt; | index=(&lt;a&gt;,&lt;b&gt;)</c>；
+/// <para>书写：头 = <c>[Table] &lt;tableId&gt;: container=&lt;c&gt; | key=&lt;col&gt; | ns=&lt;族&gt; | capture=full|probe|off | index=(&lt;a&gt;,&lt;b&gt;)</c>；
 /// 续行 = <c>&lt;col&gt; : &lt;type&gt; | &lt;flag&gt; …</c>（列声明序即 DDL 列序）。</para>
+/// <para><c>ns=</c> 归属族（物理名前缀唯一来源 = <c>[NameSpace]</c>）；<c>capture=</c> 是该表是否进入切面账的声明面判据。</para>
 /// </summary>
 public sealed record UsharpTableDecl(
     string TableId,
@@ -42,7 +43,10 @@ public sealed record UsharpTableDecl(
     IReadOnlyList<string> UnparsedLines,
     string SourceFile,
     int LineNumber,
-    UsharpTableWriteSpec? WriteSpec = null)
+    UsharpTableWriteSpec? WriteSpec = null,
+    string? NamespaceId = null,
+    string? Capture = null,
+    string? Kind = null)
 {
     /// <summary>投影单条 <c>[Table]</c>（无名 ⇒ null）。</summary>
     public static UsharpTableDecl? From(DslDeclaration d)
@@ -53,6 +57,10 @@ public sealed record UsharpTableDecl(
         var keyColumn = (d.Field(UsharpLanguage.FieldKey) ?? string.Empty).Trim();
         var indexRaw = (d.Field(UsharpLanguage.FieldIndex) ?? string.Empty).Trim();
         var indexColumns = SplitIndex(indexRaw);
+        // 族归属与采集策略：声明面事实（缺省 = null，由门禁判红；禁在此推断默认值）。
+        var namespaceId = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldTableNamespace)?.Trim());
+        var capture = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldCapture)?.Trim().ToLowerInvariant());
+        var kind = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldKind)?.Trim().ToLowerInvariant());
 
         var columns = new List<UsharpColumnDecl>();
         var unparsed = new List<string>();
@@ -83,7 +91,7 @@ public sealed record UsharpTableDecl(
 
         var writeSpec = writeLines.Count == 0 ? null : ParseWriteSpec(writeLines);
         return new UsharpTableDecl(d.Name, container, keyColumn, indexColumns, columns,
-            unparsed, d.SourceFile, d.LineNumber, writeSpec);
+            unparsed, d.SourceFile, d.LineNumber, writeSpec, namespaceId, capture, kind);
     }
 
     /// <summary>写面字段正文（多行以 <c>|</c> 合流）→ <see cref="UsharpTableWriteSpec"/>。</summary>

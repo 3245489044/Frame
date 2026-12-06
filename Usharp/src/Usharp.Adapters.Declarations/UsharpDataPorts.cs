@@ -103,10 +103,11 @@ public static class UsharpDataPorts
         => UsharpTableWriteSpecSource.FromFiles(TableDeclarationPaths(configDirectory));
 
     /// <summary>
-    /// 表结构 + 写面**双投影**：同一份 <c>tables.ushar</c> 只编译一次（消费方应优先用本入口）。
+    /// 表结构 + 写面 + 表描述目录**三投影**：同一份 <c>tables.ushar</c> 只编译一次
+    /// （需要表结构/写面/族与采集策略的消费方统一走本入口，禁各自再编译一份）。
     /// </summary>
-    public static (ITableSchemaSource Schema, ITableWriteSpecSource WriteSpec) TableSources(string? configDirectory)
-        => UsharpTableProjection.FromFiles(TableDeclarationPaths(configDirectory));
+    public static TableProjectionBundle TableBundle(string? configDirectory)
+        => UsharpTableProjection.FromFilesBundle(TableDeclarationPaths(configDirectory));
 
     /// <summary>
     /// 声明文件候选路径：真源 <c>nodes/foundation/tables.ushar</c> 优先，旧扁平 <c>nodes/tables.ushar</c> 兜底。

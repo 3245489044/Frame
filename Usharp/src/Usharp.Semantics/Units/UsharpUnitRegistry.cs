@@ -48,6 +48,8 @@ public static class UsharpUnitRegistry
             ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Domains)),
         new UsharpFacetProvider<UsharpGatherDecl>(DslSymbolKind.Gather,
             ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Gathers)),
+        new UsharpFacetProvider<UsharpNameSpaceDecl>(DslSymbolKind.NameSpace,
+            ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.NameSpaces)),
         new UsharpFacetProvider<UsharpTableDecl>(DslSymbolKind.Table,
             ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Tables)),
         new UsharpFacetProvider<UsharpRecordDecl>(DslSymbolKind.Record,

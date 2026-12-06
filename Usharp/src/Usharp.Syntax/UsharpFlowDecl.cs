@@ -283,6 +283,10 @@ public static class UsharpSyntaxProjector
     public static IReadOnlyList<UsharpGatherDecl> Gathers(DslDocument doc)
         => Project(doc, DslSymbolKind.Gather, UsharpGatherDecl.From);
 
+    /// <summary><c>[NameSpace]</c> 表命名空间声明（数据层：族 → 物理名前缀的唯一派生面）。</summary>
+    public static IReadOnlyList<UsharpNameSpaceDecl> NameSpaces(DslDocument doc)
+        => Project(doc, DslSymbolKind.NameSpace, UsharpNameSpaceDecl.From);
+
     /// <summary><c>[Table]</c> 表结构声明（数据层：让数据库表由声明派生）。</summary>
     public static IReadOnlyList<UsharpTableDecl> Tables(DslDocument doc)
         => Project(doc, DslSymbolKind.Table, UsharpTableDecl.From);

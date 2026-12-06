@@ -18,8 +18,8 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
     private readonly ISliceCauseSource _cause;
     private readonly Func<string, SliceRowShape?>? _rowShape;
     private readonly Func<string, bool> _inScope;
-    private readonly CommitFaceRegistry? _commitFaces;
-    private readonly bool _probeOnly;
+    private readonly Func<string, SliceCaptureMode?>? _capture;
+    private readonly bool _rowLedgerByTap;
     private readonly ConcurrentDictionary<string, SourceState> _sources = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Lazy<bool> HookSupported = new(ProbeHook, LazyThreadSafetyMode.ExecutionAndPublication);
     private bool _disposed;
@@ -31,12 +31,12 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
         ISliceCauseSource? cause = null,
         Func<string, bool>? inScope = null,
         Func<string, SliceRowShape?>? rowShape = null,
-        CommitFaceRegistry? commitFaces = null,
-        bool probeOnly = false)
+        Func<string, SliceCaptureMode?>? capture = null,
+        bool rowLedgerByTap = false)
     {
         _mode = mode;
-        _commitFaces = commitFaces;
-        _probeOnly = probeOnly;
+        _capture = capture;
+        _rowLedgerByTap = rowLedgerByTap;
         // 数值唯一来源 = 声明面（Scope.json → SliceDeclaration）；非法值 fail-fast，禁把非法入参洗成默认值。
         _bulkRowThreshold = mode == SliceMode.Off
             ? 0
@@ -127,29 +127,47 @@ public sealed partial class SliceCaptureObserver : IWriteConnectionObserver, IDi
             var table = args.Table;
             if (string.IsNullOrWhiteSpace(table) || SliceSchema.IsSliceTable(table)) return;
 
-            // R2 合规探针：未登记提交面 ⇒ 计数 + 诊断，不写主账（禁把「未捕获」当「没有变更」）。
-            if (_commitFaces is not null && !_commitFaces.IsRegistered(table))
+            // 采集策略单源 = 表声明（capture=full|probe|off）；未声明表仍按「未登记写」记缺口。
+            // 两轴分离：本判定只回答「这张表进不进账」，全局 RowLedgerByTap（SliceLedger 档）另管主账形态。
+            if (_capture is not null)
             {
-                if (state.UnregisteredTables.Add(table))
-                {
-                    SliceDiagnostics.Report("unregistered-write", null, state.Key, detail: table);
-                }
+                var capture = CaptureOf(state, table);
+                if (capture == SliceCaptureMode.Off) return;
 
-                // 回调节点只入队（禁回调内写库）：覆盖缺口在 AfterStatement → Flush 阶段落 slice_gap。
-                state.UnregisteredPending.Add(table);
-                return;
+                if (capture != SliceCaptureMode.Full)
+                {
+                    // probe = 只做形状探针；null = 未声明表。两者都不写行级主账，但缺口必须可见。
+                    var cause = capture == SliceCaptureMode.Probe ? "capture-probe" : "unregistered-write";
+                    if (state.UnregisteredTables.Add(table))
+                    {
+                        SliceDiagnostics.Report(cause, null, state.Key, detail: table);
+                    }
+
+                    // 回调节点只入队（禁回调内写库）：cause 在此定值，flush 只读（同一事实只判定一次）。
+                    state.UnregisteredPending[table] = cause;
+                    return;
+                }
             }
 
             state.Pending.Add(new PendingRow(table, args.RowId, MapOp(args.Event)));
         }
     }
 
-    /// <summary>驱动操作类型 → 变更操作（唯一映射；未知类型 fail-fast，禁静默归为 Update）。</summary>
-    private static ChangeOp MapOp(UpdateEvent driverOp) => driverOp switch
+    /// <summary>单表采集策略（每表只求值一次；声明在进程内静态，缓存不引入漂移）。</summary>
+    private SliceCaptureMode? CaptureOf(SourceState state, string table)
     {
-        UpdateEvent.Insert => ChangeOp.Insert,
-        UpdateEvent.Update => ChangeOp.Update,
-        UpdateEvent.Delete => ChangeOp.Delete,
+        if (state.CaptureCache.TryGetValue(table, out var cached)) return cached;
+        var value = _capture!(table);
+        state.CaptureCache[table] = value;
+        return value;
+    }
+
+    /// <summary>驱动操作类型 → 变更操作（唯一映射；未知类型 fail-fast，禁静默归为 Update）。</summary>
+    private static ChangeOp MapOp(UpdateEventType driverOp) => driverOp switch
+    {
+        UpdateEventType.Insert => ChangeOp.Insert,
+        UpdateEventType.Update => ChangeOp.Update,
+        UpdateEventType.Delete => ChangeOp.Delete,
         _ => throw new ArgumentOutOfRangeException(
             nameof(driverOp), driverOp, "未知的 SQLite 驱动操作类型（禁猜测历史）。"),
     };

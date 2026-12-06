@@ -75,12 +75,30 @@ public sealed record SliceDeclaration(
                     $"切片声明 Source '{source.Key}' 的 Reason 为空（门禁 S8 判据要求非空）。");
             }
 
+            var state = source.State ?? "out";
+            var tableSelection = (source.TableSelection ?? string.Empty).Trim().ToLowerInvariant();
+            if (string.Equals(state, "in", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(source.Kind ?? "sqlite", "sqlite", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!string.Equals(tableSelection, "declared", StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"切片声明 Source '{source.Key}' 为 in/sqlite，tableSelection 必须为 declared（实际='{source.TableSelection}'）。");
+                }
+            }
+            else if (tableSelection.Length > 0 && !string.Equals(tableSelection, "not-applicable", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"切片声明 Source '{source.Key}' 非 in/sqlite，tableSelection 必须为 not-applicable（实际='{source.TableSelection}'）。");
+            }
+
             sources.Add(new SliceSourceDeclaration(
                 source.Key,
                 source.Path,
                 source.Kind ?? "sqlite",
-                source.State ?? "out",
-                source.PathPrefix));
+                state,
+                source.PathPrefix,
+                tableSelection.Length == 0 ? null : tableSelection));
         }
 
         if (sources.Count == 0)
@@ -117,6 +135,9 @@ public sealed record SliceDeclaration(
         public string? State { get; set; }
 
         public string? Reason { get; set; }
+
+        /// <summary>表范围语义（<c>declared</c> | <c>not-applicable</c>；运行期校验，声明面不再是死字段）。</summary>
+        public string? TableSelection { get; set; }
 
         public string? Tables { get; set; }
 

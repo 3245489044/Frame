@@ -50,6 +50,7 @@ public sealed class SurfacePaintSession : IDisposable
     private long _frame;
     private SurfacePaintReport _lastReport = SurfacePaintReport.Empty;
     private long _missingGeneration = long.MinValue;
+    private string? _presentationReason;
 
     /// <summary>本次 <see cref="Paint(Graphics,Rectangle,SurfaceFrameSnapshot?)"/> 内进入模拟面的累计耗时（算 paint 独占量用）。</summary>
     private double _emulatedFaceMsThisPaint;
@@ -166,14 +167,21 @@ public sealed class SurfacePaintSession : IDisposable
     /// <param name="snapshot">窗口帧快照（null/无本卡 ⇒ 仍按声明材质落模拟面并记账，不再零像素返回）。</param>
     public SurfaceFrameResult Paint(Graphics graphics, Rectangle bounds, SurfaceFrameSnapshot? snapshot)
     {
-        if (!SurfaceFrameStageAccount.Enabled) return PaintCore(graphics, bounds, snapshot);
+        if (!SurfaceFrameStageAccount.Enabled)
+        {
+            var direct = PaintCore(graphics, bounds, snapshot);
+            RecordPresentation(snapshot, direct);
+            return direct;
+        }
 
         var windowId = snapshot?.WindowId;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         _emulatedFaceMsThisPaint = 0d;
         try
         {
-            return PaintCore(graphics, bounds, snapshot);
+            var result = PaintCore(graphics, bounds, snapshot);
+            RecordPresentation(snapshot, result);
+            return result;
         }
         finally
         {
@@ -189,10 +197,28 @@ public sealed class SurfacePaintSession : IDisposable
         }
     }
 
+    private void RecordPresentation(SurfaceFrameSnapshot? snapshot, SurfaceFrameResult result)
+    {
+        if (snapshot?.Commit is not { } current || snapshot.CommitRecorder is not { } recorder) return;
+        var code = _presentationReason ?? LastFailure?.Code ?? string.Empty;
+        var state = result.Report.Ok > 0
+            ? SurfaceFaceCommitState.Presented
+            : code is "snapshot-inherit" or "snapshot-missing" or "paint-no-op"
+                ? SurfaceFaceCommitState.Skipped
+                : SurfaceFaceCommitState.Failed;
+        var reason = code.Length > 0 ? code : null;
+        var update = new SurfaceFaceTransportResult(_hostId, null, state, reason);
+        snapshot.Commit = recorder(current, update);
+    }
+
     private SurfaceFrameResult PaintCore(Graphics graphics, Rectangle bounds, SurfaceFrameSnapshot? snapshot)
     {
+        _presentationReason = null;
         if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            _presentationReason = "paint-no-op";
             return new SurfaceFrameResult(_frame, SurfacePaintReport.Empty, false);
+        }
 
         // 像素归属守卫（INV-1）：本会话只允许 Composer 写像素；其余归属交属性投影/平台，禁双重写入。
         if (_renderOwner != SurfaceRenderOwner.Composer)
@@ -201,6 +227,7 @@ public sealed class SurfacePaintSession : IDisposable
             LastFailure = FailureOutcome.SkipUnit(code, _hostId, "not-pixel-owner");
             _frame++;
             _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, Detail(code));
+            _presentationReason = code;
             return new SurfaceFrameResult(_frame, _lastReport, false);
         }
 
@@ -219,6 +246,7 @@ public sealed class SurfacePaintSession : IDisposable
             {
                 _frame++;
                 _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, Detail("snapshot-inherit"));
+                _presentationReason = "snapshot-inherit";
                 LastFailure = null;
                 _missingGeneration = long.MinValue;
                 return new SurfaceFrameResult(_frame, _lastReport, false);
@@ -252,6 +280,7 @@ public sealed class SurfacePaintSession : IDisposable
                     LastFailure = FailureOutcome.SkipUnit("snapshot-face-stale", _hostId, fit.Describe());
                     _frame++;
                     _lastReport = new SurfacePaintReport(0, 0, 0, 0, 0, Detail("snapshot-face-stale"));
+                    _presentationReason = "snapshot-face-stale";
                     return new SurfaceFrameResult(_frame, _lastReport, false);
                 }
 
@@ -292,6 +321,7 @@ public sealed class SurfacePaintSession : IDisposable
 
         LastFailure = FailureOutcome.SkipUnit(
             "snapshot-missing", _hostId, snapshot is null ? "no-snapshot" : "face-missing");
+        _presentationReason = "snapshot-missing";
 
         var details = emulated.Landed
             ? Detail("snapshot-face-missing").Merge(Detail("emulated-face"))

@@ -314,6 +314,33 @@ public static class UsharpLanguage
     /// <summary>表结构声明前缀（数据层：让数据库表由声明派生；<c>[Table]</c>）。</summary>
     public const string TablePrefix = "[Table]";
 
+    /// <summary>表命名空间声明前缀（数据层：族 → 物理名前缀的唯一派生面；<c>[NameSpace]</c>）。</summary>
+    public const string NameSpacePrefix = "[NameSpace]";
+
+    /// <summary>命名空间前缀字段（<c>prefix=ur_</c>；缺省/空 = 不加前缀）。</summary>
+    public const string FieldPrefix = "prefix";
+
+    /// <summary>表归属命名空间字段（<c>ns=core</c>；缺省 = 未归属，门禁判红）。</summary>
+    public const string FieldTableNamespace = "ns";
+
+    /// <summary>表采集策略字段（<c>capture=full|probe|off</c>；门禁要求每表显式声明）。</summary>
+    public const string FieldCapture = "capture";
+
+    /// <summary>采集策略受控词：整行账 + 内容捕获。</summary>
+    public const string CaptureFull = "full";
+
+    /// <summary>采集策略受控词：只做行形状探针（不写行级主账）。</summary>
+    public const string CaptureProbe = "probe";
+
+    /// <summary>采集策略受控词：显式排除（不捕获、不记覆盖缺口）。</summary>
+    public const string CaptureOff = "off";
+
+    /// <summary>采集策略受控词表（闸A / 门禁唯一判据）。</summary>
+    public static readonly string[] CaptureKinds = { CaptureFull, CaptureProbe, CaptureOff };
+
+    /// <summary>非 SQLite 集合形态（<c>kind=litedb</c>；行形状目录按本字段排除）。</summary>
+    public const string KindLiteDb = "litedb";
+
     /// <summary>记录载荷声明前缀（数据层：行/文档的 USharp 化载体；<c>[Record]</c>）。</summary>
     public const string RecordPrefix = "[Record]";
 

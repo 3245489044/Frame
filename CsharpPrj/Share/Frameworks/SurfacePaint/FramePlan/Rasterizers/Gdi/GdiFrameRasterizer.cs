@@ -44,32 +44,22 @@ public sealed class GdiFrameRasterizer : ISurfaceFrameRasterizer<GdiFrameTarget>
         if (target.Graphics is null || face.Steps.Count == 0) return SurfaceFrameRasterResult.Empty;
 
         var issues = new List<string>();
-        var painted = 0;
-        var delegated = 0;
         var smoothing = target.Graphics.SmoothingMode;
         target.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         try
         {
-            for (var i = 0; i < face.Steps.Count; i++)
-            {
-                var route = SurfaceStepRouter.Route(face.Steps[i]);
-                if (route is SurfaceStepRoute.DelegateBorder or SurfaceStepRoute.DelegateTexture)
-                {
-                    issues.Add(SurfaceStepRouter.DelegationIssue(face.Steps[i]));
-                    delegated++;
-                    continue;
-                }
-
-                if (Paint(target, face, face.Steps[i], issues)) painted++;
-            }
+            var result = SurfaceFrameRasterKernel.Run(
+                face,
+                (_, code) => issues.Add(code),
+                step => Paint(target, face, step, issues));
+            return result with { Issues = issues };
         }
         finally
         {
             target.Graphics.SmoothingMode = smoothing;
         }
 
-        return SurfaceFrameRasterResult.Of(
-            painted, face.Steps.Count - painted - delegated, issues, delegated);
+
     }
 
     private static bool Paint(

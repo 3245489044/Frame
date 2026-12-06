@@ -46,8 +46,11 @@ public sealed partial class SliceCaptureObserver
         /// <summary>已诊断过的未登记提交面（每表一次）。</summary>
         public readonly HashSet<string> UnregisteredTables = new(StringComparer.Ordinal);
 
-        /// <summary>待登记覆盖缺口的未登记表（每表去重；Flush 时落 slice_gap，禁在驱动回调内写库）。</summary>
-        public readonly List<string> UnregisteredPending = new();
+        /// <summary>待登记覆盖缺口（表 → cause；每表去重，Flush 时落 slice_coverage_gap，禁在回调内写库）。</summary>
+        public readonly Dictionary<string, string> UnregisteredPending = new(StringComparer.Ordinal);
+
+        /// <summary>单表采集策略缓存（每表只求值一次；禁回调与 flush 各自求值导致结论漂移）。</summary>
+        public readonly Dictionary<string, SliceCaptureMode?> CaptureCache = new(StringComparer.Ordinal);
 
         public bool TxOpen;
 

@@ -17,8 +17,8 @@ public sealed partial class SliceCaptureObserver
     {
         if (drafts.Count == 0) return;
 
-        // enforce 档：行级主账由 CommitFactSliceTap 承担；钩子只保留 DDL（提交事实不覆盖结构变更）。
-        if (_probeOnly)
+        // 主账由提交出口承担：钩子只保留 DDL（提交事实不覆盖结构变更）。
+        if (_rowLedgerByTap)
         {
             drafts = drafts.Where(draft => draft.Op == ChangeOp.Ddl).ToList();
             if (drafts.Count == 0) return;

@@ -8,7 +8,8 @@ public sealed record SliceSourceDeclaration(
     string RelativePath,
     string Kind,
     string State,
-    string? PathPrefix = null);
+    string? PathPrefix = null,
+    string? TableSelection = null);
 
 /// <summary>
 /// 源注册表（运行期视图）。声明单源 = <c>Baselines\DataSlice\Scope.json</c>；本类不再持有手写镜像。
@@ -122,7 +123,34 @@ public enum SliceMode
     Enforce = 2,
 }
 
+/// <summary>声明装配状态：区分「没开(Disabled)」与「配错(Invalid)」，禁两者压成同一状态。</summary>
+public enum SliceDeclarationStatus
+{
+    /// <summary>声明可解析且通过启动前自检。</summary>
+    Valid = 0,
+
+    /// <summary>声明缺失/不可读：切片显式关闭（不建表、不捕获）。</summary>
+    Disabled = 1,
+
+    /// <summary>声明存在但非法：切片关闭，但原因可读（不得读成「没开」）。</summary>
+    Invalid = 2,
+}
+
 /// <summary>宿主装配参数（数值唯一来源 = <see cref="SliceDeclaration"/>；此处只做构造注入）。</summary>
+/// <param name="Mode">采集档。</param>
+/// <param name="BulkRowThreshold">批量行阈值。</param>
+/// <param name="AnchorEveryNCommits">锚点间隔提交数。</param>
+/// <param name="Catalog">源范围声明。</param>
+/// <param name="PrimarySourcePath">主账源路径。</param>
+/// <param name="RowShape">行形状（声明驱动；未注入 ⇒ 过渡默认形状）。</param>
+/// <param name="Capture">单表采集策略（物理表名 → 策略；null = 未声明表，记覆盖缺口）。</param>
+/// <param name="RowLedgerByTap">
+/// 行级主账由提交出口（CommitFactSliceTap）承担 ⇒ 钩子只保留 DDL。
+/// <para><c>capture=full</c> 仍表示「进主账」；主账写者由 <c>SliceLedger.Mode</c> 决定（本参数即该决定的投影），
+/// 与 <c>capture=probe</c>（表级探针）是两条轴，禁混用同一词。</para>
+/// </param>
+/// <param name="DeclarationStatus">声明装配状态（Valid/Disabled/Invalid）。</param>
+/// <param name="DeclarationError">Invalid 时的原因（可读；禁只留日志）。</param>
 public sealed record SliceOptions(
     SliceMode Mode,
     int BulkRowThreshold,
@@ -130,9 +158,18 @@ public sealed record SliceOptions(
     SliceScopeCatalog Catalog,
     string? PrimarySourcePath = null,
     Func<string, SliceRowShape?>? RowShape = null,
-    CommitFaceRegistry? CommitFaces = null,
-    bool ProbeOnly = false)
+    Func<string, SliceCaptureMode?>? Capture = null,
+    bool RowLedgerByTap = false,
+    SliceDeclarationStatus DeclarationStatus = SliceDeclarationStatus.Valid,
+    string? DeclarationError = null)
 {
-    /// <summary>声明缺失/非法时的显式禁用档（不捕获、不建表；可见化由调用方负责）。</summary>
-    public static SliceOptions Disabled { get; } = new(SliceMode.Off, 0, 0, SliceScopeCatalog.Empty);
+    /// <summary>声明缺失时的显式禁用档（不捕获、不建表；可见化由调用方负责）。</summary>
+    public static SliceOptions Disabled { get; } =
+        new(SliceMode.Off, 0, 0, SliceScopeCatalog.Empty, DeclarationStatus: SliceDeclarationStatus.Disabled);
+
+    /// <summary>声明非法时的显式禁用档（运行期仍关闭，但状态与原因可读）。</summary>
+    public static SliceOptions Invalid(string reason) =>
+        new(SliceMode.Off, 0, 0, SliceScopeCatalog.Empty,
+            DeclarationStatus: SliceDeclarationStatus.Invalid,
+            DeclarationError: reason);
 }

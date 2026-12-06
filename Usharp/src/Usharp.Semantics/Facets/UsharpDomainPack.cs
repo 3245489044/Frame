@@ -66,7 +66,7 @@ public sealed class UsharpDomainPack : IDomainPack<UsharpGateModel>, IUsharpGram
     public IReadOnlyList<IUsharpFacetProvider> FacetProviders => Providers;
 
     /// <summary>
-    /// 本包私有前缀（B1 暂为全量 25 条：核心结构 13 + 业务领域 12）。
+    /// 本包私有前缀（B1 暂为全量 35 条：核心结构 13 + 业务领域 22）。
     /// B2 拆分后降级为核心包（13 核心闸 + 核心 provider），领域前缀随各 <c>Usharp.Packs.*</c> 走。
     /// </summary>
     public IReadOnlyList<DslPrefixDef> Prefixes => UsharpPrefixes.OwnPrefixes;

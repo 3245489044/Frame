@@ -273,10 +273,10 @@ public sealed record UsharpKeySpaceDecl(
 
             if (UsharpLineReader.TryHead(head, "derived", out var derivedRef))
             {
-                var bag = StrictKeyValueArguments.Parse(new[] { derivedRef }, skip: 0, comparer: StringComparer.Ordinal);
-                if (bag.Fields.Count == 0) { BadLine(line, lineNumber); continue; }
+                var derivedBag = StrictKeyValueArguments.Parse(new[] { derivedRef }, skip: 0, comparer: StringComparer.Ordinal);
+                if (derivedBag.Fields.Count == 0) { BadLine(line, lineNumber); continue; }
 
-                var derivedPair = bag.Fields.First();
+                var derivedPair = derivedBag.Fields.First();
                 var familyRole = derivedPair.Key;
                 var prefix = derivedPair.Value;
                 var slash = familyRole.IndexOf('/');

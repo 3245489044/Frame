@@ -24,16 +24,24 @@ public sealed class SliceHost : IDisposable
             causeSource,
             _catalog.IsInScope,
             options.RowShape,
-            options.CommitFaces,
-            options.ProbeOnly);
+            options.Capture,
+            options.RowLedgerByTap);
 
         _primarySourcePath = options.PrimarySourcePath
                              ?? _catalog.Sources.FirstOrDefault(s => string.Equals(s.State, "in", StringComparison.OrdinalIgnoreCase))?.RelativePath
                              ?? string.Empty;
         Mode = options.Mode;
+        DeclarationStatus = options.DeclarationStatus;
+        DeclarationError = options.DeclarationError;
     }
 
     public SliceMode Mode { get; }
+
+    /// <summary>声明装配状态（Valid / Disabled / Invalid；读面可区分「没开」与「配错」）。</summary>
+    public SliceDeclarationStatus DeclarationStatus { get; }
+
+    /// <summary>Invalid 时的原因（其余状态为 null）。</summary>
+    public string? DeclarationError { get; }
 
     /// <summary>注入写 host 的观察者列表（恰一个）。</summary>
     public IReadOnlyList<IWriteConnectionObserver> Observers => new[] { _observer };

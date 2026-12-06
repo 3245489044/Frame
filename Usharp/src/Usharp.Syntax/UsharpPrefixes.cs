@@ -6,7 +6,7 @@ namespace Usharp.Syntax;
 
 /// <summary>
 /// Usharp 前缀作用域（领域包自持注册）：核心结构前缀 13 条（<see cref="UsharpCorePrefixes"/>）+
-/// 业务领域前缀 21 条（本类 <see cref="DomainPrefixes"/>，B2 起按域下沉到 <c>Usharp.Packs.*</c>）。
+/// 业务领域前缀 22 条（本类 <see cref="DomainPrefixes"/>，B2 起按域下沉到 <c>Usharp.Packs.*</c>）。
 /// <para>
 /// 前缀由本包自持（<b>不写入框架核心表</b> <c>DslConstants.Prefixes</c>），并注册到
 /// <see cref="DslPrefixRegistry"/>（id = <see cref="PackId"/>）。编译期作用域由
@@ -23,10 +23,11 @@ public static class UsharpPrefixes
     /// <summary>包标识（<see cref="DslPrefixRegistry"/> 注册键）。</summary>
     public const string PackId = "usharp";
 
-    /// <summary>业务领域前缀（21 条）：B2 起按域下沉到各 <c>Usharp.Packs.*</c>，本类只保留声明序真源至迁移完成。</summary>
+    /// <summary>业务领域前缀（22 条）：B2 起按域下沉到各 <c>Usharp.Packs.*</c>，本类只保留声明序真源至迁移完成。</summary>
     public static readonly IReadOnlyList<DslPrefixDef> DomainPrefixes = new DslPrefixDef[]
     {
-        // 数据层语言单元（数据即声明）：表结构 / 记录载荷
+        // 数据层语言单元（数据即声明）：表命名空间 / 表结构 / 记录载荷
+        new(UsharpLanguage.NameSpacePrefix, DslSymbolKind.NameSpace, "NameSpace"),
         new(UsharpLanguage.TablePrefix,  DslSymbolKind.Table,  "Table"),
         new(UsharpLanguage.RecordPrefix, DslSymbolKind.Record, "Record"),
         // 配置/规则语言单元（L5 配置面）：配置项 / 规则（条件→动作）
@@ -60,7 +61,7 @@ public static class UsharpPrefixes
         new(UsharpLanguage.KeyBridgePrefix,   DslSymbolKind.KeyBridge,   "KeyBridge"),
     };
 
-    /// <summary>本包全部前缀（核心结构 13 ∪ 业务领域 21 = 34）—— <c>usharp</c> 全量语法面。</summary>
+    /// <summary>本包全部前缀（核心结构 13 ∪ 业务领域 22 = 35）—— <c>usharp</c> 全量语法面。</summary>
     public static readonly IReadOnlyList<DslPrefixDef> OwnPrefixes =
         UsharpCorePrefixes.Definitions.Concat(DomainPrefixes).ToArray();
 

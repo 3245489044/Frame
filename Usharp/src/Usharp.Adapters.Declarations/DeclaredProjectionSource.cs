@@ -24,31 +24,49 @@ public static class DeclaredProjectionSource
 }
 
 /// <summary>
-/// <c>[Table]</c> 双投影工厂：**同一份 <c>tables.ushar</c> 只编译一次**，同时产出列 DDL 源与写面源。
+/// <c>[Table]</c> 三投影：**同一份 <c>tables.ushar</c> 只编译一次**，同时产出列 DDL 源、写面源与表描述目录。
+/// </summary>
+/// <param name="Schema">列 DDL 源（建表）。</param>
+/// <param name="WriteSpec">写面源（行写权限）。</param>
+/// <param name="Catalog">表描述目录（族 / 物理名 / 键列 / 内容列 / 采集策略）。</param>
+public readonly record struct TableProjectionBundle(
+    ITableSchemaSource Schema,
+    ITableWriteSpecSource WriteSpec,
+    IDataTableCatalog Catalog)
+{
+    /// <summary>空三投影（声明缺件）。</summary>
+    public static TableProjectionBundle Empty { get; } = new(
+        UsharpTableSchemaSource.Empty,
+        UsharpTableWriteSpecSource.Empty,
+        DataTableCatalog.Empty);
+}
+
+/// <summary>
+/// <c>[Table]</c> 三投影工厂：**同一份 <c>tables.ushar</c> 只编译一次**，同时产出列 DDL 源、写面源与表描述目录。
 /// </summary>
 public static class UsharpTableProjection
 {
-    /// <summary>由同一编译产物产出双投影（不重复编译）。</summary>
-    public static (ITableSchemaSource Schema, ITableWriteSpecSource WriteSpec) FromCompilation(UsharpCompilation compilation)
+    /// <summary>由同一编译产物产出三投影（不重复编译）。</summary>
+    public static TableProjectionBundle FromCompilationBundle(UsharpCompilation compilation)
     {
         ArgumentNullException.ThrowIfNull(compilation);
         if (compilation.HasErrors)
         {
-            // 双投影只发布一次诊断，避免同一坏声明重复告警。
+            // 三投影只发布一次诊断，避免同一坏声明重复告警。
             UsharpProjectionDiagnostics.Report(compilation.Diagnostics);
-            return (UsharpTableSchemaSource.Empty, UsharpTableWriteSpecSource.Empty);
+            return TableProjectionBundle.Empty;
         }
 
-        return (UsharpTableSchemaSource.FromCompilation(compilation),
-                UsharpTableWriteSpecSource.FromCompilation(compilation));
+        return new TableProjectionBundle(
+            UsharpTableSchemaSource.FromCompilation(compilation),
+            UsharpTableWriteSpecSource.FromCompilation(compilation),
+            UsharpDataTableCatalog.FromCompilation(compilation));
     }
 
-    /// <summary>由同一批源文件产出双投影（一次读盘 + 一次编译；空集 ⇒ 双空源）。</summary>
-    public static (ITableSchemaSource Schema, ITableWriteSpecSource WriteSpec) FromFiles(IEnumerable<string>? paths)
+    /// <summary>由同一批源文件产出三投影（一次读盘 + 一次编译；空集 ⇒ 空三投影）。</summary>
+    public static TableProjectionBundle FromFilesBundle(IEnumerable<string>? paths)
     {
         var compilation = DeclaredProjectionSource.CompileFiles(paths);
-        return compilation is null
-            ? (UsharpTableSchemaSource.Empty, UsharpTableWriteSpecSource.Empty)
-            : FromCompilation(compilation);
+        return compilation is null ? TableProjectionBundle.Empty : FromCompilationBundle(compilation);
     }
 }

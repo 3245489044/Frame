@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using Modules.Threading.Orchestration;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.FramePlan;
 using Share.SurfacePaint.Geometry;
 using Share.SurfacePaint.Hosting;
 using SurfacePaint.Contracts;
@@ -203,7 +204,15 @@ public sealed class SurfaceFrameDelivery
                 }
             }
 
-            _store.Publish(snapshot);
+            var admission = _store.Publish(snapshot);
+            if (admission.Kind is SurfaceFrameCommitStage.Stale or SurfaceFrameCommitStage.Conflict)
+            {
+                // 未进入 latest/previous，不能交给 Store 的换代释放；当前快照仍是唯一所有者。
+                Interlocked.Increment(ref _deliverySuperseded);
+                snapshot.ReleaseFrames();
+                return;
+            }
+
             if (!_port.CanDeliver) return;
 
             ClosePaintCycle(snapshot);

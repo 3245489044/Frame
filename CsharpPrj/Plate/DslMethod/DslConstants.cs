@@ -27,6 +27,8 @@ public enum DslSymbolKind
     // Ushar 数据层语言单元（数据即声明）：[Table] 表结构声明 / [Record] 记录载荷声明
     // （见 Frame\Usharp\README「数据层」；使编译与数据配置同语法）
     Table, Record,
+    // Ushar 表命名空间语言单元（[NameSpace]）：族 → 物理名前缀（唯一派生点；表按 ns= 归属族）。
+    NameSpace,
     // Ushar 配置/规则语言单元（[Config] 配置面 / [Rule] 规则面；见 L5 施工单 §2）
     Config, Rule,
     // Agent 技能语言单元（U-V4 唯一新增）：[Skill] 技能声明（元数据进 .ushar；正文经 body= 引用 SKILL.md，Usharp 管理引用）

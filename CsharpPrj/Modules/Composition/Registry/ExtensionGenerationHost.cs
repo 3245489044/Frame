@@ -505,8 +505,9 @@ public sealed class ExtensionLoadContext : AssemblyLoadContext
             if (stateType.GetProperty("IsAvailable") is null)
                 missing.Add("AgentCapabilityState.IsAvailable");
 
-            // 契约已换签名（Ready(capabilities, phase, failedModules)）；旧副本只有 2 参 ⇒ 扩展调用必然 Method not found。
-            if (!stateType.GetMethods().Any(m => m.Name == "Ready" && m.GetParameters().Length == 3))
+            // 跨边界稳定面 = 前 3 参形态 Ready(capabilities, phase, failedModules[, attemptState, summary])：
+            // 追加可选尾参不改调用语义；按精确元数判定会把新契约误判为旧副本（探针自身失效 ⇒ 全扩展被拒装）。
+            if (!stateType.GetMethods().Any(m => IsReadyContractShape(m)))
                 missing.Add("AgentCapabilityState.Ready(capabilities, phase, failedModules)");
         }
 
@@ -519,6 +520,21 @@ public sealed class ExtensionLoadContext : AssemblyLoadContext
             + @"处置：重编扩展（dotnet build Projects\PrjBridge\PrjBridge.sln）与宿主共享面（dotnet build Projects\FileDriven\FileDriven.sln）后重启。",
             SharedContractAssembly);
     }
+
+    /// <summary>Ready 契约形态：名称 + 前 3 参类型（可选尾参不计，向后兼容追加参数）。</summary>
+    private static bool IsReadyContractShape(MethodInfo method)
+    {
+        if (!string.Equals(method.Name, "Ready", StringComparison.Ordinal))
+            return false;
+        var parameters = method.GetParameters();
+        return parameters.Length >= 3
+            && IsReadOnlyListOf(parameters[0].ParameterType)
+            && parameters[1].ParameterType == typeof(string)
+            && IsReadOnlyListOf(parameters[2].ParameterType);
+    }
+
+    private static bool IsReadOnlyListOf(Type type)
+        => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>);
 
     protected override Assembly? Load(AssemblyName assemblyName)
     {

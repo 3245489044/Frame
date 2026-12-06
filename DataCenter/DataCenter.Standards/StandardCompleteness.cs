@@ -553,13 +553,13 @@ public static class StandardCompleteness
         if (node.ValueKind == JsonValueKind.Array)
         {
             // 非字符串 enum 项不得被过滤后伪装成完整词表：返回 null = 该节点无可校验的合法词集。
-            var values = new List<string>(node.GetArrayLength());
+            var items = new List<string>(node.GetArrayLength());
             foreach (var value in node.EnumerateArray())
             {
                 if (value.ValueKind != JsonValueKind.String) return (true, null);
-                values.Add(value.GetString()!);
+                items.Add(value.GetString()!);
             }
-            return (true, values);
+            return (true, items);
         }
 
         if (node.ValueKind != JsonValueKind.Object) return (true, null);

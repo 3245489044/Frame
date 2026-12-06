@@ -4,11 +4,6 @@ using System.Threading.Tasks;
 
 namespace DataCenter.Protocol.Records;
 
-public interface IRecordQuerySource
-{
-    Task<RecordPage> QueryAsync(RecordQuery query, CancellationToken ct = default);
-}
-
 public sealed record RecordDetail(
     RecordId Id,
     string DisplayKey,

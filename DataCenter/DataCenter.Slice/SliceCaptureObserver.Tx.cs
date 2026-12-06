@@ -71,7 +71,7 @@ public sealed partial class SliceCaptureObserver
         ResetTransaction(state);
     }
 
-    private static bool HasPendingRefsOrDrafts(SourceState state)
+    private bool HasPendingRefsOrDrafts(SourceState state)
     {
         lock (state.Sync)
         {

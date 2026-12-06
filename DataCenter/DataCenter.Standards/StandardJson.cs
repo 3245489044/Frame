@@ -84,7 +84,7 @@ public static partial class StandardJson
     public static IReadOnlyList<PortStandard> ReadPorts(string portsJson)
         => ParseRoot<PortStandard[]>(portsJson, ReadPorts);
 
-    internal static IReadOnlyList<PortStandard> ReadPorts(JsonElement root)
+    internal static PortStandard[] ReadPorts(JsonElement root)
     {
         EnsureKnownKeys("ports.json", root, PortTopKeys);
         if (!TrySection(root, "ports", out var ports)) return [];
@@ -108,7 +108,7 @@ public static partial class StandardJson
     public static IReadOnlyList<DataStandardItem> ReadData(string portsJson)
         => ParseRoot<DataStandardItem[]>(portsJson, ReadData);
 
-    internal static IReadOnlyList<DataStandardItem> ReadData(JsonElement root)
+    internal static DataStandardItem[] ReadData(JsonElement root)
     {
         EnsureKnownKeys("ports.json", root, PortTopKeys);
         if (!TrySection(root, "data", out var data)) return [];

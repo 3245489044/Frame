@@ -1,38 +1,16 @@
-using System.Collections.Generic;
-using DataCenter.Protocol.Records;
+using DataCenter.Protocol.Views;
 
 namespace DataCenter.DataView;
 
+/// <summary>可变会话状态；对外快照使用 <see cref="ViewSnapshot"/>，不暴露可变选择集合。</summary>
 public sealed class DataViewState
 {
-    public string Domain { get; internal set; }
-    public string? Filter { get; internal set; }
-    public string? SortKey { get; internal set; }
-    public bool Descending { get; internal set; }
-    public int Page { get; internal set; }
-    public int PageSize { get; internal set; }
-    public string? FocusedKey { get; internal set; }
-    public string? LastQueryRevision { get; internal set; }
-    public IReadOnlySet<RecordId> Selected => _selected;
-    private readonly HashSet<RecordId> _selected = new();
+    public ViewQuery Query { get; internal set; }
+    public ViewSelection Selection { get; internal set; }
 
-    internal DataViewState(string domain, int pageSize)
+    internal DataViewState(ViewQuery query, ViewSelectionMode selectionMode)
     {
-        Domain = domain;
-        PageSize = pageSize;
+        Query = query;
+        Selection = ViewSelection.Empty(selectionMode);
     }
-
-    internal bool AddSelected(RecordId id) => _selected.Add(id);
-    internal bool RemoveSelected(RecordId id) => _selected.Remove(id);
-    internal void ClearSelected() => _selected.Clear();
-    internal int SelectedCount => _selected.Count;
-    internal IEnumerable<RecordId> SelectedItems => _selected;
-
-    internal RecordQuery ToQuery() => new(
-        Domain,
-        Filter,
-        SortKey: SortKey,
-        Descending: Descending,
-        Page: Page,
-        PageSize: PageSize);
 }

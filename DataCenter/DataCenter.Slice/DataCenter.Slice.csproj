@@ -27,6 +27,8 @@
     <Reference Include="Share.DataSlice" HintPath="$(CsharpBuildOutputDir)Share.DataSlice.dll" Private="false" />
     <Reference Include="UniversalWorkflowFramework" HintPath="$(CsharpBuildOutputDir)UniversalWorkflowFramework.dll" Private="false" />
     <Reference Include="DataManage.Sqlite" HintPath="$(CsharpBuildOutputDir)DataManage.Sqlite.dll" Private="false" />
+    <!-- SqliteSourceKey 的承载程序集（DataManage 主程序集递归编入 StorageFramework/Sqlite） -->
+    <Reference Include="UniversalWorkflowFramework.DataManage" HintPath="$(CsharpBuildOutputDir)UniversalWorkflowFramework.DataManage.dll" Private="false" />
   </ItemGroup>
 
   <ItemGroup>

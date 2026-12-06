@@ -307,9 +307,9 @@ public static class StandardImplConsistency
         {
             var (index, kind) = node.Expr switch
             {
-                { Capture: { Dep: { } dep } } => ((int?)dep, "capture"),
-                { CaptureCount: { Dep: { } dep } } => ((int?)dep, "captureCount"),
-                { FakeCount: { Dep: { } dep } } => ((int?)dep, "fakeCount"),
+                { Capture: { Dep: { } depIndex } } => ((int?)depIndex, "capture"),
+                { CaptureCount: { Dep: { } depIndex } } => ((int?)depIndex, "captureCount"),
+                { FakeCount: { Dep: { } depIndex } } => ((int?)depIndex, "fakeCount"),
                 _ => ((int?)null, (string?)null),
             };
             if (index is { } dep && (dep < 0 || dep >= depCount))

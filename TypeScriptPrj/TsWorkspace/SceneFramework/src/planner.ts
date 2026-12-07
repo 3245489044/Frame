@@ -11,7 +11,7 @@ import { DeclaredLocProvider } from "./loc/declared.js";
 import type { LocContext, LocProvider, LocResolution, ResolvedPlacement } from "./loc/provider.js";
 import { aabbFromBox } from "./math/aabb.js";
 import { mat4TransformPoint } from "./math/mat4.js";
-import { type Vec3, toVec3, vec3 } from "./math/vec3.js";
+import { toVec3, vec3 } from "./math/vec3.js";
 import type {
   ScenePlan,
   ScenePlanAnchor,
@@ -167,5 +167,3 @@ function mergeTags(
 export function planScene(decl: SceneDecl, options?: ScenePlannerOptions): ScenePlan {
   return new ScenePlanner(decl, options).plan();
 }
-
-export type { Vec3 };

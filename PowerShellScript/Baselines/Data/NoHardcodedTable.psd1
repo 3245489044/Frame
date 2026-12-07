@@ -17,7 +17,7 @@
         'Projects\Plug\Agent\src\Agent.Operation\Agent.Operation.Adapters\Data\DataGateway.cs'             = 0
         'Projects\Plug\Agent\src\Agent.Operation\Agent.Operation.Adapters\Data\DataGateway.Commit.cs'      = 0
         'Projects\Plug\Agent\src\Agent.Operation\Agent.Operation.Adapters\Data\SliceDataChangeLog.cs'      = 0
-        'Projects\Plug\Agent\src\Agent.Modules\Framework\Round\RoundNodeSettlement.cs'                     = 1
+        'Projects\Plug\Agent\src\Agent.Modules\Framework\Round\RoundNodeSettlement.cs'                     = 0
         'Projects\Plug\Agent\src\Agent.Core\Data\Store\Delete\StoreDeleteCatalog.cs'                        = 0
     }
 }

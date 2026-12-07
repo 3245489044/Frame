@@ -17,6 +17,7 @@ import {
   type RoomArchetype,
 } from "./archetype.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
+import type { GateSide } from "./plan.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
 
 export type LayoutRole = "entry" | "main" | "branch" | "exit" | "corridor";
@@ -43,6 +44,42 @@ export interface WallSpec {
   thickness: number;
   /** 墙高（米）。 */
   height: number;
+}
+
+export type RoofStyle = "flat" | "gable" | "shed" | "none";
+
+/** 组外壳的静态档：F1 只用一档，F2 再由 shell 目录按权重抽。 */
+export interface GroupShellSpec {
+  height: number;
+  roof: RoofStyle;
+  profileKey: string;
+}
+
+/**
+ * 围合组：把房间按簇分开，簇与簇之间留出空地。
+ *
+ * 缺省不配置时，整张图就是“单组、无外壳”的退化情形，与旧行为逐位一致。
+ */
+export interface GroupSpec {
+  /** 组数。 */
+  count: CountRange;
+  /** 每组空间数。 */
+  spaces: CountRange;
+  /** 组间最小格距；多组时必须 ≥ 1。 */
+  gapCells: CountRange;
+  /** 每组外接包络尺寸（格）；缺省按房间上限推导。 */
+  envelope?: { width: CountRange; depth: CountRange };
+  /** 外壳规格；缺省仍按结构组生成外壳（否则 I5 要求对外开口，无法满足）。 */
+  shell?: GroupShellSpec;
+  /** 每组对外开口数量。 */
+  openings?: { min: number; max: number };
+}
+
+/** 场地：入口/撤离所在边与大门宽度。 */
+export interface ZoneSpec {
+  entrySides?: readonly GateSide[];
+  exitSides?: readonly GateSide[];
+  gateWidth?: number;
 }
 
 export interface DoorSpec {
@@ -153,6 +190,10 @@ export interface LayoutConfig {
   /** 房间骨架；缺省在启用 autoLayout 时用框架内置骨架。 */
   archetypes?: readonly RoomArchetype[];
   autoLayout?: AutoLayoutSpec;
+  /** 场地：入口/撤离边与大门。 */
+  zone?: ZoneSpec;
+  /** 围合组：配置后进入“多簇 + 外壳”生成；缺省为退化单组。 */
+  groups?: GroupSpec;
   loot?: LootSpec;
   spawn?: SpawnSpec;
   decor?: DecorScatterSpec;
@@ -172,6 +213,8 @@ export interface NormalizedLayoutConfig {
   readonly assets: readonly NormalizedAssetSpec[];
   readonly archetypes: readonly RoomArchetype[];
   readonly autoLayout?: Required<AutoLayoutSpec>;
+  readonly zone?: NormalizedZoneSpec;
+  readonly groups?: NormalizedGroupSpec;
   readonly loot?: LootSpec;
   readonly spawn?: SpawnSpec;
   readonly decor?: DecorScatterSpec;
@@ -184,6 +227,36 @@ export const DEFAULT_BRANCH = {
   rooms: { min: 1, max: 2 },
 } as const;
 export const DEFAULT_MARGIN = 1;
+
+export interface NormalizedGroupSpec {
+  readonly count: CountRange;
+  readonly spaces: CountRange;
+  readonly gapCells: CountRange;
+  readonly envelope: { readonly width: CountRange; readonly depth: CountRange };
+  readonly shell: GroupShellSpec;
+  readonly openings: { readonly min: number; readonly max: number };
+}
+
+export interface NormalizedZoneSpec {
+  readonly entrySides: readonly GateSide[];
+  readonly exitSides: readonly GateSide[];
+  readonly gateWidth: number;
+}
+
+export const DEFAULT_GROUP: NormalizedGroupSpec = {
+  count: { min: 2, max: 4 },
+  spaces: { min: 2, max: 4 },
+  gapCells: { min: 2, max: 4 },
+  envelope: { width: { min: 10, max: 18 }, depth: { min: 8, max: 16 } },
+  shell: { height: 6, roof: "flat", profileKey: "shell" },
+  openings: { min: 1, max: 3 },
+};
+
+export const DEFAULT_ZONE: NormalizedZoneSpec = {
+  entrySides: ["west"],
+  exitSides: ["east"],
+  gateWidth: 4,
+};
 
 /** 补齐默认值；不做合法性判断（由 validateLayoutConfig 负责）。 */
 export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConfig {
@@ -214,6 +287,33 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
     assets: normalizeAssets(input.assets ?? []),
     archetypes: input.archetypes ?? (autoLayout?.enabled ? DEFAULT_ARCHETYPES : []),
     autoLayout,
+    zone: input.zone
+      ? {
+          entrySides: input.zone.entrySides ?? DEFAULT_ZONE.entrySides,
+          exitSides: input.zone.exitSides ?? DEFAULT_ZONE.exitSides,
+          gateWidth: input.zone.gateWidth ?? DEFAULT_ZONE.gateWidth,
+        }
+      : undefined,
+    groups: input.groups
+      ? {
+          count: input.groups.count,
+          spaces: input.groups.spaces,
+          gapCells: input.groups.gapCells,
+          envelope: {
+            width: input.groups.envelope?.width ?? DEFAULT_GROUP.envelope.width,
+            depth: input.groups.envelope?.depth ?? DEFAULT_GROUP.envelope.depth,
+          },
+          shell: {
+            height: input.groups.shell?.height ?? DEFAULT_GROUP.shell.height,
+            roof: input.groups.shell?.roof ?? DEFAULT_GROUP.shell.roof,
+            profileKey: input.groups.shell?.profileKey ?? DEFAULT_GROUP.shell.profileKey,
+          },
+          openings: {
+            min: input.groups.openings?.min ?? DEFAULT_GROUP.openings.min,
+            max: input.groups.openings?.max ?? DEFAULT_GROUP.openings.max,
+          },
+        }
+      : undefined,
     loot: input.loot,
     spawn: input.spawn,
     decor: input.decor,
@@ -366,6 +466,70 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
   // 资产目录与骨架：模型无关层，单独校验（空目录只告警，不阻断）。
   bag.merge(validateAssets(config.assets));
   bag.merge(validateArchetypes(config.archetypes));
+
+  if (config.groups) {
+    const { count, spaces, gapCells, envelope, shell, openings } = config.groups;
+    const rangeOk = (range: CountRange, min: number): boolean =>
+      Number.isInteger(range.min) && Number.isInteger(range.max) && range.min >= min && range.max >= range.min;
+    if (!rangeOk(count, 1) || !rangeOk(spaces, 1) || !rangeOk(gapCells, 1)) {
+      bag.error(
+        LayoutDiagnosticCode.ConfigGroupInvalid,
+        "groups.count/spaces 必须是 ≥ 1 的整数区间，gapCells 必须是 ≥ 1 的整数区间",
+        { path: "groups" },
+      );
+    }
+    if (!rangeOk(envelope.width, 1) || !rangeOk(envelope.depth, 1)) {
+      bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.envelope.width/depth 必须是 ≥ 1 的整数区间", {
+        path: "groups.envelope",
+      });
+    } else if (sizeOk && (envelope.width.max < room.max[0] || envelope.depth.max < room.max[1])) {
+      bag.error(
+        LayoutDiagnosticCode.ConfigGroupInvalid,
+        `groups.envelope 放不下最大房间：width ≥ ${room.max[0]}、depth ≥ ${room.max[1]}`,
+        { path: "groups.envelope" },
+      );
+    } else if (gridOk && (envelope.width.max + 2 * grid.margin > grid.width || envelope.depth.max + 2 * grid.margin > grid.depth)) {
+      bag.error(
+        LayoutDiagnosticCode.ConfigGroupInvalid,
+        `groups.envelope 超过网格：width ≤ ${grid.width - 2 * grid.margin}、depth ≤ ${grid.depth - 2 * grid.margin}`,
+        { path: "groups.envelope" },
+      );
+    }
+    if (!(shell.height > 0) || shell.profileKey.length === 0 || !["flat", "gable", "shed", "none"].includes(shell.roof)) {
+      bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.shell 的 height 必须 > 0、profileKey 非空，roof 必须是合法档", {
+        path: "groups.shell",
+      });
+    }
+    if (!Number.isInteger(openings.min) || !Number.isInteger(openings.max) || openings.min < 0 || openings.max < openings.min) {
+      bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.openings 必须是非负整数区间且 min ≤ max", {
+        path: "groups.openings",
+      });
+    }
+  }
+
+  if (config.zone) {
+    const { entrySides, exitSides, gateWidth } = config.zone;
+    let sidesOk =
+      entrySides.length > 0 &&
+      exitSides.length > 0 &&
+      entrySides.every((side) => ["west", "east", "north", "south"].includes(side)) &&
+      exitSides.every((side) => ["west", "east", "north", "south"].includes(side));
+    const seen = new Set<string>();
+    for (const side of [...entrySides, ...exitSides]) {
+      if (seen.has(side)) sidesOk = false;
+      seen.add(side);
+    }
+    if (!sidesOk) {
+      bag.error(LayoutDiagnosticCode.ConfigZoneInvalid, "zone.entrySides/exitSides 必须非空、合法且互不重复", {
+        path: "zone",
+      });
+    }
+    if (!(gateWidth > 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigZoneInvalid, "zone.gateWidth 必须 > 0", { path: "zone.gateWidth" });
+    } else if (gridOk && gateWidth >= Math.min(grid.width, grid.depth) * grid.cell - 4) {
+      bag.error(LayoutDiagnosticCode.ConfigZoneInvalid, "zone.gateWidth 相对网格过大", { path: "zone.gateWidth" });
+    }
+  }
 
   if (config.autoLayout?.enabled) {
     if (!(config.autoLayout.densityScale > 0)) {

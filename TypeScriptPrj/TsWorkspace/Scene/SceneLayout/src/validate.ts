@@ -8,7 +8,7 @@
 import { DiagnosticBag, type Diagnostic } from "scene-framework";
 
 import { LayoutDiagnosticCode } from "./diagnostics.js";
-import type { LayoutPlan } from "./plan.js";
+import type { LayoutGroup, LayoutPlan } from "./plan.js";
 
 const EPS = 1e-6;
 
@@ -175,7 +175,245 @@ export function validateLayout(plan: LayoutPlan): Diagnostic[] {
     }
   }
 
+  validateSpaceStructure(plan, bag);
+
   return bag.toArray();
+}
+
+/**
+ * 围合结构不变量（I1–I5、I8）。
+ *
+ * 退化模式（没有 groups/openings/role）直接返回，保证旧计划零新增诊断。
+ */
+function validateSpaceStructure(plan: LayoutPlan, bag: DiagnosticBag): void {
+  const groups = plan.groups ?? [];
+  const openings = plan.openings ?? [];
+  const hasStructure = groups.length > 0 || openings.length > 0 || plan.walls.some((wall) => wall.role !== undefined);
+  if (!hasStructure) return;
+
+  const cell = plan.config.grid.cell;
+  const groupById = new Map(groups.map((group) => [group.id, group]));
+  const knownSpaces = new Set<string>();
+  for (const space of plan.spaces ?? []) knownSpaces.add(space.id);
+  for (const room of plan.rooms) knownSpaces.add(room.id);
+
+  // I1：空间必须属于恰好一个组，组不得引用不存在的空间。
+  const owners = new Map<string, string[]>();
+  for (const group of groups) {
+    for (const spaceId of group.spaceIds) {
+      const list = owners.get(spaceId) ?? [];
+      list.push(group.id);
+      owners.set(spaceId, list);
+    }
+  }
+  for (const spaceId of knownSpaces) {
+    const list = owners.get(spaceId) ?? [];
+    if (list.length === 0) {
+      bag.error(LayoutDiagnosticCode.SpaceOrphan, `空间 ${spaceId} 不属于任何围合组`, { path: `spaces.${spaceId}` });
+    } else if (list.length > 1) {
+      bag.error(LayoutDiagnosticCode.SpaceMultiGroup, `空间 ${spaceId} 同时属于 ${list.join(" / ")}`, {
+        path: `spaces.${spaceId}`,
+      });
+    }
+  }
+  for (const group of groups) {
+    const seen = new Set<string>();
+    for (const spaceId of group.spaceIds) {
+      if (!knownSpaces.has(spaceId)) {
+        bag.error(LayoutDiagnosticCode.GroupUnknownSpace, `组 ${group.id} 引用了不存在的空间 ${spaceId}`, {
+          path: `groups.${group.id}`,
+        });
+      }
+      if (seen.has(spaceId)) {
+        bag.error(LayoutDiagnosticCode.SpaceMultiGroup, `组 ${group.id} 重复登记空间 ${spaceId}`, {
+          path: `groups.${group.id}`,
+        });
+      }
+      seen.add(spaceId);
+    }
+    if (group.spaceIds.length === 0) {
+      bag.error(LayoutDiagnosticCode.SpaceOrphan, `组 ${group.id} 是空组`, { path: `groups.${group.id}` });
+    }
+  }
+
+  // I2：组之间不得重叠；多组时最小间距 ≥ 1 格。
+  for (let a = 0; a < groups.length; a++) {
+    for (let b = a + 1; b < groups.length; b++) {
+      const relation = rectSetRelation(groups[a].footprint, groups[b].footprint);
+      if (relation.overlap) {
+        bag.error(
+          LayoutDiagnosticCode.GroupOverlap,
+          `组 ${groups[a].id} 与 ${groups[b].id} 的占地重叠`,
+          { path: `groups.${groups[a].id}` },
+        );
+      } else if (relation.gap < 1 - EPS) {
+        bag.error(
+          LayoutDiagnosticCode.GroupGap,
+          `组 ${groups[a].id} 与 ${groups[b].id} 间距 ${round(relation.gap)} 格，小于 1`,
+          { path: `groups.${groups[a].id}` },
+        );
+      }
+    }
+  }
+
+  // I3：墙段角色完整且归属唯一。
+  if (groups.some((group) => group.shell) || plan.walls.some((wall) => wall.role !== undefined)) {
+    for (const wall of plan.walls) {
+      if (!wall.role) {
+        bag.error(LayoutDiagnosticCode.WallRoleMissing, `墙段 ${wall.id} 没有围合角色`, { path: `walls.${wall.id}` });
+        continue;
+      }
+      const group = wall.groupId ? groupById.get(wall.groupId) : undefined;
+      if (wall.role === "perimeter") {
+        if (wall.groupId || wall.roomIds.length > 0) {
+          bag.error(LayoutDiagnosticCode.WallRoleConflict, `围墙段 ${wall.id} 不应归属房间或组`, {
+            path: `walls.${wall.id}`,
+          });
+        }
+        continue;
+      }
+      if (!group) {
+        bag.error(LayoutDiagnosticCode.WallRoleConflict, `墙段 ${wall.id} 引用了不存在的组`, {
+          path: `walls.${wall.id}`,
+        });
+        continue;
+      }
+      if (wall.role === "facade" && !group.shell) {
+        bag.error(LayoutDiagnosticCode.WallRoleConflict, `墙段 ${wall.id} 标为 facade，但组 ${group.id} 没有外壳`, {
+          path: `walls.${wall.id}`,
+        });
+      }
+      if (wall.role === "partition" && wall.roomIds.length < 2) {
+        bag.error(LayoutDiagnosticCode.WallRoleConflict, `墙段 ${wall.id} 标为 partition，但只贴着 ${wall.roomIds.length} 个房间`, {
+          path: `walls.${wall.id}`,
+        });
+      }
+      if (wall.roomIds.some((roomId) => !group.spaceIds.includes(roomId))) {
+        bag.error(LayoutDiagnosticCode.WallRoleConflict, `墙段 ${wall.id} 的归属与组 ${group.id} 的空间不一致`, {
+          path: `walls.${wall.id}`,
+        });
+      }
+    }
+  }
+
+  // 开口引用完整性。
+  for (const opening of openings) {
+    if (!knownSpaces.has(opening.a)) {
+      bag.error(LayoutDiagnosticCode.OpeningUnknownSpace, `开口 ${opening.id} 引用了不存在的空间 ${opening.a}`, {
+        path: `openings.${opening.id}`,
+      });
+    }
+    if (opening.b !== null && !knownSpaces.has(opening.b)) {
+      bag.error(LayoutDiagnosticCode.OpeningUnknownSpace, `开口 ${opening.id} 引用了不存在的空间 ${opening.b}`, {
+        path: `openings.${opening.id}`,
+      });
+    }
+  }
+
+  // I4 / I5：每个 structure 组必须对外开口，且组内沿开口连通。
+  for (const group of groups) {
+    if (group.kind !== "structure") continue;
+    const entrances = openings.filter((opening) => opening.b === null && group.spaceIds.includes(opening.a));
+    if (entrances.length === 0) {
+      bag.error(LayoutDiagnosticCode.GroupSealed, `组 ${group.id} 没有任何对外开口`, { path: `groups.${group.id}` });
+    }
+    const edges = openings.length > 0
+      ? openings
+          .filter(
+            (opening) =>
+              opening.b !== null &&
+              group.spaceIds.includes(opening.a) &&
+              group.spaceIds.includes(opening.b),
+          )
+          .map((opening) => [opening.a, opening.b as string] as const)
+      : plansDoorsAsEdges(plan, group);
+    const startId = entrances[0]?.a ?? group.spaceIds[0];
+    if (!startId) continue;
+    const visited = new Set<string>([startId]);
+    const queue = [startId];
+    while (queue.length > 0) {
+      const current = queue.shift() as string;
+      for (const [a, b] of edges) {
+        const other = a === current ? b : b === current ? a : null;
+        if (!other || visited.has(other)) continue;
+        visited.add(other);
+        queue.push(other);
+      }
+    }
+    for (const spaceId of group.spaceIds) {
+      if (!visited.has(spaceId)) {
+        bag.error(
+          LayoutDiagnosticCode.GroupDisconnected,
+          `组 ${group.id} 的空间 ${spaceId} 无法从入口沿开口到达`,
+          { path: `groups.${group.id}` },
+        );
+      }
+    }
+  }
+
+  // I8：只接受整数格几何。
+  for (const group of groups) {
+    for (const rect of group.footprint) {
+      if (!isGridValue(rect.x) || !isGridValue(rect.z) || !isGridValue(rect.w) || !isGridValue(rect.d)) {
+        bag.error(LayoutDiagnosticCode.NonGridGeometry, `组 ${group.id} 的占地不是整数格`, { path: `groups.${group.id}` });
+      }
+    }
+  }
+  if (groups.length > 0) {
+    for (const wall of plan.walls) {
+      if (!isGridMeters(wall.coord, cell) || !isGridMeters(wall.from, cell) || !isGridMeters(wall.to, cell)) {
+        bag.error(LayoutDiagnosticCode.NonGridGeometry, `墙段 ${wall.id} 的坐标不在格边界上`, { path: `walls.${wall.id}` });
+      }
+    }
+    for (const opening of openings) {
+      // 开口只要求落在格墙线上；沿墙的 span 与门一样由随机宽度决定，不强制对齐格点。
+      if (!isGridMeters(opening.coord, cell)) {
+        bag.error(LayoutDiagnosticCode.NonGridGeometry, `开口 ${opening.id} 的墙线不在格边界上`, {
+          path: `openings.${opening.id}`,
+        });
+      }
+    }
+  }
+}
+
+/** 退化路径：没有 openings 时用门当组内边。 */
+function plansDoorsAsEdges(plan: LayoutPlan, group: LayoutGroup): Array<readonly [string, string]> {
+  return plan.doors
+    .filter((door) => group.spaceIds.includes(door.a) && group.spaceIds.includes(door.b))
+    .map((door) => [door.a, door.b] as const);
+}
+
+/** 两组占地的关系：是否重叠、最近间距（格）。 */
+function rectSetRelation(
+  a: readonly { readonly x: number; readonly z: number; readonly w: number; readonly d: number }[],
+  b: readonly { readonly x: number; readonly z: number; readonly w: number; readonly d: number }[],
+): { overlap: boolean; gap: number } {
+  let gap = Number.POSITIVE_INFINITY;
+  let overlap = false;
+  for (const left of a) {
+    for (const right of b) {
+      const dx = axisGap(left.x, left.x + left.w, right.x, right.x + right.w);
+      const dz = axisGap(left.z, left.z + left.d, right.z, right.z + right.d);
+      if (dx.overlap && dz.overlap) overlap = true;
+      const distance = dx.value === 0 ? dz.value : dz.value === 0 ? dx.value : Math.hypot(dx.value, dz.value);
+      gap = Math.min(gap, distance);
+    }
+  }
+  return { overlap, gap };
+}
+
+function axisGap(a0: number, a1: number, b0: number, b1: number): { value: number; overlap: boolean } {
+  if (a1 <= b0) return { value: b0 - a1, overlap: false };
+  if (b1 <= a0) return { value: a0 - b1, overlap: false };
+  return { value: 0, overlap: true };
+}
+
+function isGridValue(value: number): boolean {
+  return Math.abs(value - Math.round(value)) < 1e-6;
+}
+
+function isGridMeters(value: number, cell: number): boolean {
+  return isGridValue(value / cell);
 }
 
 function inside(

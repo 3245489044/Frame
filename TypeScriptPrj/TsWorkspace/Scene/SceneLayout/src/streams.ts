@@ -9,13 +9,14 @@
 
 import { createRng, hashSeed, type Rng } from "scene-framework";
 
-export type LayoutStreamName = "layout" | "loot" | "spawn" | "decor";
+export type LayoutStreamName = "layout" | "loot" | "spawn" | "decor" | "building";
 
 export interface LayoutStreams {
   readonly layout: Rng;
   readonly loot: Rng;
   readonly spawn: Rng;
   readonly decor: Rng;
+  readonly building: Rng;
 }
 
 /** 数字与字符串分开编码，避免 seed=1 与 seed="1" 撞同一序列。 */
@@ -30,6 +31,7 @@ export function createLayoutStreams(seed: string | number): LayoutStreams {
     loot: createRng(hashSeed("loot", key)),
     spawn: createRng(hashSeed("spawn", key)),
     decor: createRng(hashSeed("decor", key)),
+    building: createRng(hashSeed("building", key)),
   };
 }
 

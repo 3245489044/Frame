@@ -10,6 +10,7 @@ import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 
 import { makeBaseYaw, placeAnchors, type AnchorPlacement } from "./anchors.js";
 import { planAutoProps } from "./autoplace.js";
+import { buildClusterGraph } from "./clusters.js";
 import type { AutoLayoutSpec, LayoutConfig, NormalizedLayoutConfig } from "./config.js";
 import { normalizeLayoutConfig, validateLayoutConfig } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
@@ -37,9 +38,13 @@ import {
   structureDigest,
   type LayoutDoor,
   type LayoutGridInfo,
+  type LayoutGroup,
+  type LayoutOpening,
   type LayoutPlan,
   type LayoutProp,
   type LayoutRoom,
+  type LayoutWall,
+  type LayoutZone,
 } from "./plan.js";
 import type { SampleBox } from "./sampling.js";
 import { createLayoutStreams } from "./streams.js";
@@ -78,6 +83,24 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
   const seed = attempt === 0 ? config.seed : `${String(config.seed)}#retry-${attempt}`;
   const streams = createLayoutStreams(seed);
   const minOverlap = requiredOverlapCells(grid.cell, config.doors.minWidth);
+
+  // ── 围合组模式：房间按簇分开，带外壳与对外开口 ────────────
+  if (config.groups) {
+    const cluster = buildClusterGraph(config, grid, streams, minOverlap, bag);
+    if (!cluster) return emptyPlan(config, grid, bag.toArray());
+    bag.merge(cluster.diagnostics);
+    return finishPlan(
+      config,
+      grid,
+      streams,
+      cluster.rooms,
+      cluster.doors,
+      cluster.walls,
+      { groups: cluster.groups, openings: cluster.openings, zone: cluster.zone },
+      bag,
+    );
+  }
+
   const seeds: RoomSeed[] = [];
 
   // ── 主线：入口 + 逐间生长 ────────────────────────────────
@@ -220,26 +243,44 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
   }));
   const walls = buildWalls(roomsWithDoors, doors, config.wall);
 
+  return finishPlan(config, grid, streams, roomsWithDoors, doors, walls, undefined, bag);
+}
+
+interface PlanParts {
+  readonly groups: readonly LayoutGroup[];
+  readonly openings: readonly LayoutOpening[];
+  readonly zone: LayoutZone;
+}
+
+/** 内容与锚点：退化路径与簇群路径共用；parts 为空时摘要保持旧口径。 */
+function finishPlan(
+  config: NormalizedLayoutConfig,
+  grid: LayoutGridInfo,
+  streams: ReturnType<typeof createLayoutStreams>,
+  rooms: readonly LayoutRoom[],
+  doors: readonly LayoutDoor[],
+  walls: readonly LayoutWall[],
+  parts: PlanParts | undefined,
+  bag: DiagnosticBag,
+): LayoutPlan {
   // ── 内容：自动排布 / 模板 + 散件 ─────────────────────────
   //
   // 自动排布先定锚点（内容是语义，先占位），再让物件避让锚点；
   // 模板路径保持历史顺序（先物件，锚点再避开物件）。
   const autoSpec = config.autoLayout?.enabled ? config.autoLayout : null;
   const useAuto = Boolean(autoSpec && config.assets.length > 0);
-  const autoPlacement = autoSpec && useAuto
-    ? runAutoLayout(roomsWithDoors, doors, config, autoSpec, streams)
-    : null;
+  const autoPlacement = autoSpec && useAuto ? runAutoLayout(rooms, doors, config, autoSpec, streams) : null;
 
-  let finalRooms: LayoutRoom[] = roomsWithDoors;
+  let finalRooms: LayoutRoom[] = [...rooms];
   let props: readonly LayoutProp[] = autoPlacement?.props ?? [];
 
   if (!useAuto) {
     const templateByRoom = new Map<string, NonNullable<ReturnType<typeof pickTemplate>>>();
-    for (const room of roomsWithDoors) {
+    for (const room of rooms) {
       const template = pickTemplate(config.templates, room.role, room.grid, streams.layout);
       if (template) templateByRoom.set(room.id, template);
     }
-    finalRooms = roomsWithDoors.map((room) => {
+    finalRooms = rooms.map((room) => {
       const template = templateByRoom.get(room.id);
       return template ? { ...room, templateId: template.id } : room;
     });
@@ -274,7 +315,7 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
   }
   bag.merge(anchorPlacement.diagnostics);
 
-  const digest = structureDigest(finalRooms, doors, walls);
+  const digest = structureDigest(finalRooms, doors, walls, parts);
   const contentDigest = contentDigestOf(props, anchorPlacement.anchors);
   const provisional: LayoutPlan = {
     seed: String(config.seed),
@@ -288,7 +329,7 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
     props,
     anchors: anchorPlacement.anchors,
     diagnostics: bag.toArray(),
-    ...(autoPlacement?._d ? { _d: autoPlacement._d } : {}),
+    ...(parts ? { groups: parts.groups, openings: parts.openings, zone: parts.zone } : {}),
   };
 
   const validation = validateLayout(provisional);
@@ -307,7 +348,6 @@ function withRetryNote(plan: LayoutPlan, attempt: number): LayoutPlan {
 
 interface AutoPlacement extends AnchorPlacement {
   readonly props: readonly LayoutProp[];
-  readonly _d?: { decorReq: number; decorNoAsset: number; decorNoSeat: number; decorPlaced: number };
 }
 
 /**
@@ -350,7 +390,7 @@ function runAutoLayout(
   });
   bag.merge(placement.diagnostics);
 
-  return { props: placement.props, anchors: anchorPlacement.anchors, diagnostics: bag.toArray(), _d: placement._d };
+  return { props: placement.props, anchors: anchorPlacement.anchors, diagnostics: bag.toArray() };
 }
 
 /** 物件占地 → 采样禁区；footprint 优先（自动排布必填），否则退回碰撞盒平面尺寸。 */

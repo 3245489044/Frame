@@ -1,0 +1,27 @@
+{
+  "name": "destruction-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DestructionKit — 通用可破坏物内核：能力分档（L0 记录 / L1 开洞）、惰性局部矩阵（解析基底 + 稀疏编辑）、破坏判据与收集、支撑洪泛、碎片计划、贪心网格。不依赖 THREE/DOM。",
+  "types": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "engine-core-ts": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "keywords": [
+    "destruction",
+    "voxel",
+    "island",
+    "greedy-mesh"
+  ],
+  "license": "MIT"
+}

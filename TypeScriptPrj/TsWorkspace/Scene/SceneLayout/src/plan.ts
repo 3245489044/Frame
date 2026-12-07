@@ -32,6 +32,21 @@ export interface LayoutGridRect {
   readonly d: number;
 }
 
+/** 世界坐标矩形（米）。 */
+export interface LayoutRect {
+  readonly min: { readonly x: number; readonly z: number };
+  readonly max: { readonly x: number; readonly z: number };
+}
+
+/** 空间的语义类：室内房间 / 院子 / 街道。 */
+export type SpaceKind = "room" | "yard" | "street";
+
+/** 围合组：structure 有外壳（产品叫“建筑”），open 只是成组的地块。 */
+export type GroupKind = "structure" | "open";
+
+/** 墙段角色：建筑外立面 / 组内隔墙 / 场地围墙。 */
+export type EnclosureRole = "facade" | "partition" | "perimeter";
+
 export interface LayoutRoom {
   readonly id: string;
   readonly index: number;
@@ -45,6 +60,12 @@ export interface LayoutRoom {
   readonly templateId?: string;
   readonly doorIds: readonly string[];
   readonly tags: readonly string[];
+  /** 空间视图（退化模式不产出）。 */
+  readonly kind?: "room";
+  readonly rects?: readonly LayoutRect[];
+  readonly area?: number;
+  readonly groupId?: string;
+  readonly contentKey?: string;
 }
 
 export interface LayoutDoor {
@@ -76,6 +97,95 @@ export interface LayoutWall {
   readonly roomIds: readonly string[];
   /** 该墙线上被切掉的门 id，仅供调试。 */
   readonly openings: readonly string[];
+  /** 围合角色；只在“有外壳的组”模式下产出，退化模式为 undefined。 */
+  readonly role?: EnclosureRole;
+  /** 归属的围合组 id（facade/partition）。 */
+  readonly groupId?: string;
+}
+
+/** 空间：矩形集合的可用区域。单矩形时与旧 LayoutRoom 同构。 */
+export interface LayoutSpace {
+  readonly id: string;
+  readonly index: number;
+  readonly kind: SpaceKind;
+  readonly rects: readonly LayoutRect[];
+  /** 并集面积（平方米），不是矩形乘积。 */
+  readonly area: number;
+  readonly center: Vec3;
+  /** 所属围合组；户外空间指向 zone id。 */
+  readonly groupId: string;
+  /** 产品目录键，框架不解释。 */
+  readonly contentKey?: string;
+  readonly tags: readonly string[];
+}
+
+export interface LayoutRoofSpec {
+  readonly style: "flat" | "gable" | "shed" | "none";
+  /** 坡高（米）；flat/none 为 0。 */
+  readonly rise: number;
+  /** 女儿墙高度（米）；0 表示无。 */
+  readonly parapet: number;
+}
+
+/** 外壳：纯数据规格，几何由产品构建。 */
+export interface LayoutShell {
+  readonly height: number;
+  readonly roof: LayoutRoofSpec;
+  /** 立面/材质档，产品解释。 */
+  readonly profileKey: string;
+  /** 对外开口 id。 */
+  readonly openingIds: readonly string[];
+}
+
+/** 围合组：一组连通空间 + 可选外壳。 */
+export interface LayoutGroup {
+  readonly id: string;
+  readonly index: number;
+  readonly kind: GroupKind;
+  readonly spaceIds: readonly string[];
+  /** 空间并集（格），可 L/T 形。 */
+  readonly footprint: readonly LayoutGridRect[];
+  readonly shell?: LayoutShell;
+}
+
+/** 开口：b 为 null 表示通向室外。 */
+export interface LayoutOpening {
+  readonly id: string;
+  readonly index: number;
+  readonly a: string;
+  readonly b: string | null;
+  readonly wallAxis: "x" | "z";
+  readonly coord: number;
+  readonly span: readonly [number, number];
+  readonly width: number;
+  readonly height?: number;
+  /** door / shutter / gap / window，产品解释。 */
+  readonly profileKey: string;
+}
+
+export type GateSide = "west" | "east" | "north" | "south";
+
+export interface LayoutGate {
+  readonly id: string;
+  readonly side: GateSide;
+  readonly center: { readonly x: number; readonly z: number };
+  readonly width: number;
+}
+
+/** 周长设施（角楼、灯杆等）；kind 与 params 由产品解释。 */
+export interface LayoutPerimeterFeature {
+  readonly id: string;
+  readonly kind: string;
+  readonly position: Vec3;
+  readonly params: Readonly<Record<string, unknown>>;
+}
+
+/** 场地：可玩范围 + 周长设施。 */
+export interface LayoutZone {
+  readonly id: string;
+  readonly bounds: LayoutGridRect;
+  readonly gates: readonly LayoutGate[];
+  readonly features: readonly LayoutPerimeterFeature[];
 }
 
 export interface LayoutPropCollider {
@@ -121,15 +231,38 @@ export interface LayoutPlan {
   readonly props: readonly LayoutProp[];
   readonly anchors: readonly LayoutAnchor[];
   readonly diagnostics: readonly Diagnostic[];
+  /** 空间视图（含户外空间）；退化模式可缺省，房间即空间。 */
+  readonly spaces?: readonly LayoutSpace[];
+  /** 场地与周长设施；退化模式缺省。 */
+  readonly zone?: LayoutZone;
+  /** 围合组；退化模式缺省（等价于单组无外壳）。 */
+  readonly groups?: readonly LayoutGroup[];
+  /** 全部开口；doors 是其中“两侧都是房间”的子集。 */
+  readonly openings?: readonly LayoutOpening[];
 }
 
-/** 结构摘要：房间、门、墙。不含内容，改 loot/spawn/decor 不应改变它。 */
+/** 结构摘要的可选扩展部分：只有非空时才进入摘要，保证退化模式逐位一致。 */
+export interface StructureDigestParts {
+  readonly zone?: LayoutZone;
+  readonly groups?: readonly LayoutGroup[];
+  readonly openings?: readonly LayoutOpening[];
+}
+
+/** 结构摘要：房间、门、墙；有围合结构时追加 zone/groups/openings。 */
 export function structureDigest(
   rooms: readonly LayoutRoom[],
   doors: readonly LayoutDoor[],
   walls: readonly LayoutWall[],
+  parts?: StructureDigestParts,
 ): string {
-  return digestOf({ rooms, doors, walls });
+  return digestOf({
+    rooms,
+    doors,
+    walls,
+    zone: parts?.zone,
+    groups: parts?.groups && parts.groups.length > 0 ? parts.groups : undefined,
+    openings: parts?.openings && parts.openings.length > 0 ? parts.openings : undefined,
+  });
 }
 
 /** 内容摘要：物件与锚点。 */

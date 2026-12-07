@@ -60,13 +60,11 @@ export interface AutoLayoutOptions {
 export interface AutoLayoutResult {
   readonly props: readonly LayoutProp[];
   readonly diagnostics: readonly Diagnostic[];
-  readonly _d?: { decorReq: number; decorNoAsset: number; decorNoSeat: number; decorPlaced: number };
 }
 
 const MIN_ITEM_GAP = 0.12;
 /** 可穿行装饰件彼此之间的净空：小件允许更紧凑地成簇堆放。 */
 const DECOR_ITEM_GAP = 0.02;
-const autoplaceDebug = { decorVsDecor: 0, decorVsSolid: 0, solidVsDecor: 0, solidVsSolid: 0 };
 /** 散点候选席位数：实体掩体保守抽样，装饰件加密抽样以填满通行空隙。 */
 const SCATTER_SEATS = 10;
 const DECOR_SCATTER_SEATS = 40;
@@ -127,7 +125,6 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
   const keepOut = options.keepOut ?? [];
   const densityScale = options.densityScale ?? 1;
   const decorDensityScale = options.decorDensityScale ?? 1;
-  const _d = { decorReq: 0, decorNoAsset: 0, decorNoSeat: 0, decorPlaced: 0, solidReq: 0, solidNoAsset: 0, solidNoCluster: 0, solidNoSeat: 0, solidPlaced: 0, solidBudget: 0, solidGuard: 0, solidOverlap: 0 };
 
   for (const room of options.rooms) {
     const width = room.max.x - room.min.x;
@@ -166,7 +163,6 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
           rng: options.rng,
         });
         if (!choice) {
-          if (resolved.material === 'decor') _d.decorNoAsset++; else _d.solidNoAsset++;
           bag.info(
             LayoutDiagnosticCode.PropNoAsset,
             `房间 ${room.id} 的槽位 ${resolved.slot.class} 没有可用资产`,
@@ -175,7 +171,6 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
           break;
         }
         const isDecor = !choice.asset.solid;
-        if (isDecor) _d.decorReq++; else _d.solidReq++;
 
         const seats = buildSeats({
           room,
@@ -205,7 +200,6 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
         const decor = !choice.asset.solid;
         let seat: Seat | null = null;
         let budgetExhausted = false;
-        let guardBlocked = false;
         for (const candidate of ranked.slice(0, GUARD_MAX_CANDIDATES)) {
           // 可穿行装饰不计入掩体覆盖率预算：预算只约束会挡路的实体掩体。
           if (!decor) {
@@ -226,7 +220,6 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
               solid: true,
             },
           ])) {
-            guardBlocked = true;
             continue; // 会把门 / 锚点切断，换下一个座位
           }
           seat = candidate;
@@ -234,10 +227,6 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
         }
 
         if (!seat) {
-          if (isDecor) _d.decorNoSeat++; else {
-            _d.solidNoSeat++;
-            if (budgetExhausted) _d.solidBudget++; else if (guardBlocked) _d.solidGuard++; else _d.solidOverlap++;
-          }
           bag.info(
             budgetExhausted ? LayoutDiagnosticCode.PropCoverageBudget : LayoutDiagnosticCode.PropNoSeat,
             budgetExhausted
@@ -285,7 +274,6 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
         });
         // 装饰件不占用掩体覆盖率预算。
         if (!decor) covered += footprintArea;
-        if (isDecor) _d.decorPlaced++; else _d.solidPlaced++;
         uses.set(asset.id, (uses.get(asset.id) ?? 0) + 1);
 
         if (group) {
@@ -306,7 +294,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     }
   }
 
-  return { props, diagnostics: bag.toArray(), _d };
+  return { props, diagnostics: bag.toArray() };
 }
 
 /** 选资产 + 变体；同簇装满时换一个资产，避免“一簇全是同一种桶”。 */
@@ -334,7 +322,6 @@ function chooseAsset(request: {
     if (!variant) return null;
     if (asset.cluster && request.groupState && request.groupState.count >= asset.cluster.max) {
       excluded.add(asset.id);
-      if (!asset.solid) _d.decorNoAsset++; else _d.solidNoCluster++;
       continue;
     }
     return { asset, variant };
@@ -515,16 +502,12 @@ function scoreSeat(seat: Seat, context: ScoreContext): number {
   if (!insideRoom(box, context.room, context.asset.clearance)) return -Infinity;
   const decor = !context.asset.solid;
   // 装饰件之间允许轻微贴叠；装饰件仍不得压到实体掩体上。
+  // 实体掩体只与其他实体掩体做占地互斥：可穿行装饰不占碰撞空间，不能把掩体挤没。
   const gap = decor ? DECOR_ITEM_GAP : MIN_ITEM_GAP;
   for (const other of context.placed) {
+    if (!other.solid && context.asset.solid) continue;
     const otherGap = other.solid ? MIN_ITEM_GAP : gap;
-    if (boxesOverlap(box, other, otherGap)) {
-      if (!context.asset.solid && !other.solid) autoplaceDebug.decorVsDecor++;
-      else if (!context.asset.solid && other.solid) autoplaceDebug.decorVsSolid++;
-      else if (context.asset.solid && !other.solid) autoplaceDebug.solidVsDecor++;
-      else autoplaceDebug.solidVsSolid++;
-      return -Infinity;
-    }
+    if (boxesOverlap(box, other, otherGap)) return -Infinity;
   }
   if (context.doorZones.some((zone) => boxesOverlap(box, zone, 0.05))) return -Infinity;
   if (context.keepOut.some((circle) => circleHitsBox(circle, box))) return -Infinity;

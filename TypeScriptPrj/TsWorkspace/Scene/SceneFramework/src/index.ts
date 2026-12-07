@@ -101,11 +101,12 @@ export {
 } from "./math/vec3.js";
 export type { Aabb } from "./math/aabb.js";
 export { aabbEquals, aabbFromBox } from "./math/aabb.js";
+export { clamp, clampInt, damp, lerp, smoothstep, smoothstep01 } from "./math/num.js";
 
 // ─── 过程化 ──────────────────────────────────────────────────
 
 export type { Rng } from "./procedural/rng.js";
-export { createRng, hashSeed } from "./procedural/rng.js";
+export { createRng, hashSeed, parkMiller } from "./procedural/rng.js";
 export {
   clamp01,
   fbm2,

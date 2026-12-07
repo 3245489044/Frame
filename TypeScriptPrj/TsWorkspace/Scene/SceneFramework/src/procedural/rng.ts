@@ -69,3 +69,17 @@ export function createRng(seed: number | string = 1): Rng {
     },
   };
 }
+
+/**
+ * Park–Miller LCG（16807 / 2^31−1）。
+ *
+ * 程序化布点（雨丝、纸箱堆）用它而不是 createRng：只要求"同输入同结果"，
+ * 不追求统计质量。它与 createRng 的序列不通用，两者不能互相替换。
+ */
+export function parkMiller(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 16807) % 2147483647;
+    return state / 2147483647;
+  };
+}

@@ -1393,6 +1393,24 @@
         Note = 'UPC D-F1 声明-消费：每个 [Flow] 入口方法（受控映射表）在生产源码有调用点 ≥1，或行内声明 Dead=<reason>；负对照零调用样本必红'
         Tier = 'fast'
     }
+    DataKernelTables = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Data'
+        Expect = 0
+        Note = '数据面内核表自洽：预算父链可解析无环 / 原因表 framework-timeout 与 user-cancelled 分开 / 观测 id 与 MechanismIds 双向对齐 / 状态机词元闭包+终态无出边 / 受控词与枚举双向对齐 / 每表 [Config] default'
+        Tier = 'fast'
+    }
+    NoHardcodedTable = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Data'
+        Expect = 0
+        Note = '数据面源码 switch(state|kind) 计数 ≤ 基线（棘轮只降不升；基线 = Baselines\Data\NoHardcodedTable.psd1）'
+        Tier = 'fast'
+    }
     DeclaredLimitConsumer = @{
         Args = @{
             Check = $true

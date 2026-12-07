@@ -1,16 +1,18 @@
 /**
  * 纯 JS 噪声与颜色工具。与 shader 中的 sl_* 函数保持同一套值噪声语义，
  * 供贴图烘焙、过程化散布使用；不依赖 Canvas/WebGL。
+ *
+ * 数值原语一律取自 math/num，本文件只保留语义别名（历史调用点不迁就改名）。
  */
 
-export const clamp01 = (value: number): number => (value < 0 ? 0 : value > 1 ? 1 : value);
+import { clamp, lerp, smoothstep } from "../math/num.js";
 
-export const smooth01 = (edge0: number, edge1: number, value: number): number => {
-  const t = clamp01((value - edge0) / (edge1 - edge0));
-  return t * t * (3 - 2 * t);
-};
+export const clamp01 = (value: number): number => clamp(value, 0, 1);
 
-export const mixN = (a: number, b: number, t: number): number => a + (b - a) * t;
+export const smooth01 = (edge0: number, edge1: number, value: number): number =>
+  smoothstep(edge0, edge1, value);
+
+export const mixN = lerp;
 
 /** 线性空间 → sRGB，用于把采样颜色写入 8bit albedo。 */
 export const toSRGB = (c: number): number =>

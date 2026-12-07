@@ -1,0 +1,54 @@
+import type { Quality } from '../quality.js';
+
+export interface RenderTargetSizes {
+  scene: { width: number; height: number };
+  half: { width: number; height: number };
+  bloom: { width: number; height: number }[];
+  streak: { width: number; height: number };
+  reflection: { width: number; height: number };
+  sunVisibility: { width: 16; height: 9 };
+  adaptation: { width: 1; height: 1 };
+}
+
+export function msaaSamples(quality: Quality, webgl2: boolean): number {
+  if (!webgl2) return 0;
+  return quality === 'high' ? 4 : quality === 'medium' ? 2 : 0;
+}
+
+export function planarReflectionScale(quality: Quality): number {
+  return quality === 'high' ? 1 : quality === 'medium' ? 0.5 : 0;
+}
+
+/** Pure size policy extracted from PostPipeline.setSize; values remain in drawing-buffer pixels. */
+export function computeRenderTargetSizes(
+  width: number,
+  height: number,
+  quality: Quality,
+): RenderTargetSizes {
+  const w = Math.max(2, Math.floor(width));
+  const h = Math.max(2, Math.floor(height));
+  const hw = Math.max(2, Math.ceil(w / 2));
+  const hh = Math.max(2, Math.ceil(h / 2));
+  const bloom: { width: number; height: number }[] = [];
+  let dw = hw;
+  let dh = hh;
+  for (let i = 0; i < 6; i++) {
+    bloom.push({ width: dw, height: dh });
+    dw = Math.max(2, dw >> 1);
+    dh = Math.max(2, dh >> 1);
+  }
+
+  const scale = planarReflectionScale(quality);
+  return {
+    scene: { width: w, height: h },
+    half: { width: hw, height: hh },
+    bloom,
+    streak: { width: bloom[2].width, height: bloom[2].height },
+    reflection: {
+      width: Math.max(2, Math.round(w * scale)),
+      height: Math.max(2, Math.round(h * scale)),
+    },
+    sunVisibility: { width: 16, height: 9 },
+    adaptation: { width: 1, height: 1 },
+  };
+}

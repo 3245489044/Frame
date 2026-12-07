@@ -24,10 +24,22 @@ export const DEFAULT_BUDGET: Readonly<Required<Omit<SceneBudget, "preview">> & {
   maxMeshes: 400,
   maxTextureSize: 256,
   maxFileBytes: 8 * 1024 * 1024,
+  /** 默认程序化：不内嵌贴图，体积只由几何与 JSON 决定。 */
+  textures: "none",
   preview: DEFAULT_PREVIEW_BUDGET,
 };
 
 export type ResolvedBudget = typeof DEFAULT_BUDGET;
+
+/** 合并过程中的可变形态（对外仍返回只读的 ResolvedBudget）。 */
+type MutableBudget = {
+  maxTriangles: number;
+  maxMeshes: number;
+  maxTextureSize: number;
+  maxFileBytes: number;
+  textures: "none" | "embedded";
+  preview: Required<PreviewBudget>;
+};
 
 const ALLOWED_VIEWS = new Set(["iso", "front", "top", "back", "bottom"]);
 
@@ -52,11 +64,12 @@ export function normalizeTextureSize(size: number): number {
 
 export function mergeBudget(base: SceneBudget | undefined, override: SceneBudget | undefined): ResolvedBudget {
   const layers = [base, override].filter((item): item is SceneBudget => item !== undefined);
-  const result = {
+  const result: MutableBudget = {
     maxTriangles: DEFAULT_BUDGET.maxTriangles,
     maxMeshes: DEFAULT_BUDGET.maxMeshes,
     maxTextureSize: DEFAULT_BUDGET.maxTextureSize,
     maxFileBytes: DEFAULT_BUDGET.maxFileBytes,
+    textures: DEFAULT_BUDGET.textures,
     preview: { ...DEFAULT_PREVIEW_BUDGET },
   };
 
@@ -69,6 +82,16 @@ export function mergeBudget(base: SceneBudget | undefined, override: SceneBudget
     }
     if (layer.maxFileBytes !== undefined) {
       result.maxFileBytes = assertNumber("maxFileBytes", layer.maxFileBytes, 1024, 512 * 1024 * 1024);
+    }
+    if (layer.textures !== undefined) {
+      if (layer.textures !== "none" && layer.textures !== "embedded") {
+        throw new SceneBakeError(
+          "recipe/budget-invalid",
+          `budget.textures 只接受 none / embedded，实际: ${String(layer.textures)}`,
+          { textures: layer.textures },
+        );
+      }
+      result.textures = layer.textures;
     }
     if (layer.preview) {
       const preview = layer.preview;

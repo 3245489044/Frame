@@ -1,0 +1,512 @@
+/**
+ * 平滑曲面原语（「3A 基线」的几何地基）。
+ *
+ * 低模观感的根因不在三角数，而在**曲面被拆成平直大面**：90° 硬棱 + 平法线，
+ * 斜视下每个面都一块一块。真实道具的棱边是机加工圆角，光照在圆角上连续过渡。
+ *
+ * 这里给两个原语：
+ *   roundedBoxGeometry      圆角盒（6 面 + 12 棱条 + 8 角块，解析法线，接缝连续）
+ *   roundedCylinderGeometry 带端部圆角的圆柱（旋转剖面，平滑法线）
+ *
+ * 法线一律来自解析式（轴向 / 圆弧 / 球面法向），不是「先建面再平均」——
+ * 所以接缝两侧法线完全相同，不需要焊接也不会出现硬缝。
+ */
+
+import * as THREE from "three";
+
+const HALF_PI = Math.PI / 2;
+
+export interface RoundedBoxOptions {
+  readonly width: number;
+  readonly height: number;
+  readonly depth: number;
+  /** 圆角半径（米）。0 = 直角盒。 */
+  readonly radius: number;
+  /** 棱条 / 角块的弧度细分，1–8。越大越圆、越贵。 */
+  readonly segments: number;
+  /** 主面外凸量（米）：让大平面轻微鼓起，像被内容物顶起的面板。0 = 纯平。 */
+  readonly bulge?: number;
+}
+
+type Triple = [number, number, number];
+
+function boxUv(px: number, py: number, pz: number, nx: number, ny: number, nz: number, hx: number, hy: number, hz: number): [number, number] {
+  const ax = Math.abs(nx);
+  const ay = Math.abs(ny);
+  const az = Math.abs(nz);
+  if (ax >= ay && ax >= az) return [(pz + hz) / (2 * hz || 1), (py + hy) / (2 * hy || 1)];
+  if (ay >= az) return [(px + hx) / (2 * hx || 1), (pz + hz) / (2 * hz || 1)];
+  return [(px + hx) / (2 * hx || 1), (py + hy) / (2 * hy || 1)];
+}
+
+/** 圆角盒：Minkowski 和（内盒 ⊕ 球）的显式拼装。三角数 ≈ 12 + 24s + 16s²。 */
+export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeometry {
+  const { width, height, depth } = options;
+  const hx = width / 2;
+  const hy = height / 2;
+  const hz = depth / 2;
+  const limit = Math.min(width, height, depth) * 0.45;
+  const radius = Math.max(0, Math.min(options.radius, limit));
+  const segments = Math.max(1, Math.min(Math.round(options.segments), 8));
+
+  if (radius <= 1e-9) return new THREE.BoxGeometry(width, height, depth);
+
+  // 内盒半尺寸：球心所在的收缩盒。
+  const inner: Triple = [hx - radius, hy - radius, hz - radius];
+  const bulge = Math.max(0, Math.min(options.bulge ?? 0, Math.min(width, height, depth) * 0.08));
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const patch = (
+    nu: number,
+    nv: number,
+    sample: (u: number, v: number) => { p: Triple; n: Triple },
+    numeric = false,
+  ) => {
+    const base = positions.length / 3;
+    for (let j = 0; j <= nv; j++) {
+      for (let i = 0; i <= nu; i++) {
+        const { p, n } = sample(i / nu, j / nv);
+        let finalNormal: Triple = n;
+        if (numeric) {
+          // 数值法线：曲面上取两条切线做叉积，方向由解析法线纠正。
+          const du = 1 / Math.max(nu * 8, 64);
+          const dv = 1 / Math.max(nv * 8, 64);
+          const u1 = Math.min(1, i / nu + du);
+          const v1 = Math.min(1, j / nv + dv);
+          const pa = sample(i / nu, j / nv).p;
+          const pu = sample(u1, j / nv).p;
+          const pv = sample(i / nu, v1).p;
+          const t1: Triple = [pu[0] - pa[0], pu[1] - pa[1], pu[2] - pa[2]];
+          const t2: Triple = [pv[0] - pa[0], pv[1] - pa[1], pv[2] - pa[2]];
+          const c: Triple = [
+            t1[1] * t2[2] - t1[2] * t2[1],
+            t1[2] * t2[0] - t1[0] * t2[2],
+            t1[0] * t2[1] - t1[1] * t2[0],
+          ];
+          const length = Math.hypot(c[0], c[1], c[2]) || 1;
+          const unit: Triple = [c[0] / length, c[1] / length, c[2] / length];
+          finalNormal = unit[0] * n[0] + unit[1] * n[1] + unit[2] * n[2] >= 0 ? unit : [-unit[0], -unit[1], -unit[2]];
+        }
+        positions.push(p[0], p[1], p[2]);
+        normals.push(finalNormal[0], finalNormal[1], finalNormal[2]);
+        const uv = boxUv(p[0], p[1], p[2], finalNormal[0], finalNormal[1], finalNormal[2], hx, hy, hz);
+        uvs.push(uv[0], uv[1]);
+      }
+    }
+    for (let j = 0; j < nv; j++) {
+      for (let i = 0; i < nu; i++) {
+        const a = base + j * (nu + 1) + i;
+        const b = a + 1;
+        const c = a + (nu + 1);
+        const d = c + 1;
+        indices.push(a, b, d, a, d, c);
+      }
+    }
+  };
+
+  // 主面的外凸：sin² 使边界处位移与斜率都为 0，接缝不会出现折痕。
+  const dome = (u: number, v: number) => bulge * Math.sin(Math.PI * u) ** 2 * Math.sin(Math.PI * v) ** 2;
+  const faceCells = bulge > 1e-9 ? Math.max(2, Math.min(segments, 4)) : 1;
+
+  // 6 个面：无外凸时 1 格足够（解析法线恒定）；有外凸时细分并用数值法线。
+  for (const sx of [-1, 1]) {
+    patch(faceCells, faceCells, (u, v) => {
+      const d = dome(u, v);
+      return {
+        p: [sx * (hx + d), -inner[1] + 2 * inner[1] * v, -inner[2] + 2 * inner[2] * u],
+        n: [sx, 0, 0],
+      };
+    }, bulge > 1e-9);
+  }
+  for (const sy of [-1, 1]) {
+    patch(faceCells, faceCells, (u, v) => {
+      const d = dome(u, v);
+      return {
+        p: [-inner[0] + 2 * inner[0] * u, sy * (hy + d), -inner[2] + 2 * inner[2] * v],
+        n: [0, sy, 0],
+      };
+    }, bulge > 1e-9);
+  }
+  for (const sz of [-1, 1]) {
+    patch(faceCells, faceCells, (u, v) => {
+      const d = dome(u, v);
+      return {
+        p: [-inner[0] + 2 * inner[0] * u, -inner[1] + 2 * inner[1] * v, sz * (hz + d)],
+        n: [0, 0, sz],
+      };
+    }, bulge > 1e-9);
+  }
+
+  // 12 条棱条：绕某轴的 90° 圆弧 × 一条直线段。
+  for (const axis of [0, 1, 2] as const) {
+    const pa = (axis + 1) % 3;
+    const pb = (axis + 2) % 3;
+    for (const sa of [-1, 1]) {
+      for (const sb of [-1, 1]) {
+        patch(segments, 1, (u, v) => {
+          const t = u * HALF_PI;
+          const ca = Math.cos(t);
+          const sbv = Math.sin(t);
+          const p: Triple = [0, 0, 0];
+          const n: Triple = [0, 0, 0];
+          p[pa] = sa * (inner[pa] + radius * ca);
+          p[pb] = sb * (inner[pb] + radius * sbv);
+          p[axis] = -inner[axis] + 2 * inner[axis] * v;
+          n[pa] = sa * ca;
+          n[pb] = sb * sbv;
+          n[axis] = 0;
+          return { p, n };
+        });
+      }
+    }
+  }
+
+  // 8 个角块：球面八分之一（θ 从 pa 轴转向 pb 轴，φ 抬向 axis 轴）。
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        patch(segments, segments, (u, v) => {
+          const theta = u * HALF_PI;
+          const phi = v * HALF_PI;
+          const nx = sx * Math.cos(theta) * Math.cos(phi);
+          const ny = sy * Math.sin(theta) * Math.cos(phi);
+          const nz = sz * Math.sin(phi);
+          return {
+            p: [sx * inner[0] + radius * nx, sy * inner[1] + radius * ny, sz * inner[2] + radius * nz],
+            n: [nx, ny, nz],
+          };
+        });
+      }
+    }
+  }
+
+  // 统一缠绕：凸体上三角形几何法线必须与解析法线同向。
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i];
+    const b = indices[i + 1];
+    const c = indices[i + 2];
+    const e1: Triple = [positions[b * 3] - positions[a * 3], positions[b * 3 + 1] - positions[a * 3 + 1], positions[b * 3 + 2] - positions[a * 3 + 2]];
+    const e2: Triple = [positions[c * 3] - positions[a * 3], positions[c * 3 + 1] - positions[a * 3 + 1], positions[c * 3 + 2] - positions[a * 3 + 2]];
+    const g: Triple = [
+      e1[1] * e2[2] - e1[2] * e2[1],
+      e1[2] * e2[0] - e1[0] * e2[2],
+      e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    const sum: Triple = [
+      normals[a * 3] + normals[b * 3] + normals[c * 3],
+      normals[a * 3 + 1] + normals[b * 3 + 1] + normals[c * 3 + 1],
+      normals[a * 3 + 2] + normals[b * 3 + 2] + normals[c * 3 + 2],
+    ];
+    if (g[0] * sum[0] + g[1] * sum[1] + g[2] * sum[2] < 0) {
+      indices[i + 1] = c;
+      indices[i + 2] = b;
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+export interface RoundedCylinderOptions {
+  readonly radius: number;
+  readonly height: number;
+  readonly segments: number;
+  /** 端部圆角半径（米）。0 = 直角切口。 */
+  readonly fillet: number;
+}
+
+/** 带端部圆角的圆柱：沿 +Y，剖面用旋转（Lathe）生成，法线随剖面连续。 */
+export function roundedCylinderGeometry(options: RoundedCylinderOptions): THREE.BufferGeometry {
+  const radius = Math.max(1e-4, options.radius);
+  const height = Math.max(1e-4, options.height);
+  const segments = Math.max(3, Math.min(Math.round(options.segments), 64));
+  const fillet = Math.max(0, Math.min(options.fillet, Math.min(radius, height / 2) * 0.9));
+
+  if (fillet <= 1e-9) {
+    return new THREE.CylinderGeometry(radius, radius, height, segments, 1, false);
+  }
+
+  const half = height / 2;
+  const arcSteps = 3;
+  const profile: THREE.Vector2[] = [new THREE.Vector2(0, -half)];
+  for (let i = 0; i <= arcSteps; i++) {
+    const angle = (i / arcSteps) * HALF_PI;
+    profile.push(new THREE.Vector2(radius - fillet + fillet * Math.sin(angle), -half + fillet - fillet * Math.cos(angle)));
+  }
+  for (let i = 0; i <= arcSteps; i++) {
+    const angle = (i / arcSteps) * HALF_PI;
+    // 上端圆角：从侧壁 (r, h-f) 走到顶面 (r-f, h)，沿 +y 单调，Lathe 才不自交。
+    profile.push(new THREE.Vector2(radius - fillet + fillet * Math.cos(angle), half - fillet + fillet * Math.sin(angle)));
+  }
+  profile.push(new THREE.Vector2(0, half));
+
+  const geometry = new THREE.LatheGeometry(profile, segments);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// ─── 通用曲面原语（扫掠 / 旋转剖面 / 椭球）───────────────────────
+//
+// 这三种原语是「非盒状形体」的最小完备集：
+//   sweep  → 脊线 + 椭圆截面（四肢、躯干、剑刃、发束都靠它）
+//   lathe  → 任意剖面绕 Y 旋转（底座、裙摆、领口、灯罩）
+//   ellipsoid → 头、肩、关节
+// 法线一律解析求，接缝两侧同式子，所以不焊接也不会出硬缝；三角形缠绕用
+// 「闭合网格有向体积」统一纠正（体积为负即整体翻面）。
+
+/** 闭合/近闭合网格统一向外：有向体积为负就把每个三角形翻面并把法线取反。 */
+function ensureOutward(geometry: THREE.BufferGeometry): void {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const index = geometry.getIndex();
+  if (!index) return;
+  let volume = 0;
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i) * 3;
+    const b = index.getX(i + 1) * 3;
+    const c = index.getX(i + 2) * 3;
+    const ax = position.getX(a / 3);
+    const ay = position.getY(a / 3);
+    const az = position.getZ(a / 3);
+    const bx = position.getX(b / 3);
+    const by = position.getY(b / 3);
+    const bz = position.getZ(b / 3);
+    const cx = position.getX(c / 3);
+    const cy = position.getY(c / 3);
+    const cz = position.getZ(c / 3);
+    volume += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+  }
+  if (volume >= 0) return;
+  const flipped: number[] = [];
+  for (let i = 0; i < index.count; i += 3) {
+    flipped.push(index.getX(i), index.getX(i + 2), index.getX(i + 1));
+  }
+  geometry.setIndex(flipped);
+  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
+  for (let i = 0; i < normal.count; i++) {
+    normal.setXYZ(i, -normal.getX(i), -normal.getY(i), -normal.getZ(i));
+  }
+  normal.needsUpdate = true;
+}
+
+export interface LatheOptions {
+  /** 剖面点 `[半径, 高度]`，半径 ≥ 0；按数组顺序连接。 */
+  readonly profile: readonly (readonly [number, number])[];
+  /** 圆周分段。 */
+  readonly segments: number;
+}
+
+/** 任意剖面绕 +Y 旋转（Lathe）。剖面的折线即母线，法线随母线连续。 */
+export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
+  if (options.profile.length < 2) {
+    throw new Error("lathe 剖面至少需要 2 个点");
+  }
+  const profile = options.profile.map(
+    (point) => new THREE.Vector2(Math.max(0, point[0]), point[1]),
+  );
+  const segments = Math.max(3, Math.min(Math.round(options.segments), 128));
+  const geometry = new THREE.LatheGeometry(profile, segments);
+  ensureOutward(geometry);
+  return geometry;
+}
+
+export interface SweepOptions {
+  /** 脊线控制点 `[x,y,z]`，至少 2 个；曲线按折线直接连（不插值）。 */
+  readonly spine: readonly (readonly [number, number, number])[];
+  /** 与脊线等长的截面半径 `[rx, ry]`：rx 沿法向、ry 沿副法向。 */
+  readonly radii: readonly (readonly [number, number])[];
+  /** 截面圆周分段。 */
+  readonly sides: number;
+  readonly capStart?: boolean;
+  readonly capEnd?: boolean;
+}
+
+/** 沿脊线扫掠椭圆截面（平行移动坐标架，避免扭转）。 */
+export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
+  const stations = options.spine.length;
+  if (stations < 2) throw new Error("sweep 脊线至少需要 2 个点");
+  if (options.radii.length !== stations) throw new Error("sweep 半径数量必须与脊线点数一致");
+  const sides = Math.max(3, Math.min(Math.round(options.sides), 64));
+
+  const points = options.spine.map((point) => new THREE.Vector3(point[0], point[1], point[2]));
+  const tangents: THREE.Vector3[] = [];
+  for (let i = 0; i < stations; i++) {
+    const previous = points[Math.max(0, i - 1)];
+    const next = points[Math.min(stations - 1, i + 1)];
+    const tangent = new THREE.Vector3().subVectors(next, previous);
+    if (tangent.lengthSq() < 1e-12) {
+      tangents.push(tangents.length > 0 ? tangents[tangents.length - 1].clone() : new THREE.Vector3(0, 1, 0));
+    } else {
+      tangents.push(tangent.normalize());
+    }
+  }
+
+  const frames: THREE.Vector3[] = [];
+  {
+    const up = Math.abs(tangents[0].y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    frames.push(new THREE.Vector3().crossVectors(up, tangents[0]).normalize());
+  }
+  for (let i = 1; i < stations; i++) {
+    const quaternion = new THREE.Quaternion().setFromUnitVectors(tangents[i - 1], tangents[i]);
+    const carried = frames[i - 1].clone().applyQuaternion(quaternion);
+    carried.sub(tangents[i].clone().multiplyScalar(carried.dot(tangents[i])));
+    if (carried.lengthSq() < 1e-10) {
+      const up = Math.abs(tangents[i].y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      carried.copy(new THREE.Vector3().crossVectors(up, tangents[i]));
+    }
+    frames.push(carried.normalize());
+  }
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  let runLength = 0;
+  const lengths: number[] = [0];
+  for (let i = 1; i < stations; i++) {
+    runLength += points[i].distanceTo(points[i - 1]);
+    lengths.push(runLength);
+  }
+
+  for (let i = 0; i < stations; i++) {
+    const center = points[i];
+    const normalAxis = frames[i];
+    const binormalAxis = new THREE.Vector3().crossVectors(tangents[i], normalAxis).normalize();
+    const [rx, ry] = options.radii[i];
+    for (let j = 0; j <= sides; j++) {
+      const angle = (j / sides) * Math.PI * 2;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      positions.push(
+        center.x + normalAxis.x * rx * cos + binormalAxis.x * ry * sin,
+        center.y + normalAxis.y * rx * cos + binormalAxis.y * ry * sin,
+        center.z + normalAxis.z * rx * cos + binormalAxis.z * ry * sin,
+      );
+      const nx = normalAxis.x * (cos / Math.max(rx, 1e-6)) + binormalAxis.x * (sin / Math.max(ry, 1e-6));
+      const ny = normalAxis.y * (cos / Math.max(rx, 1e-6)) + binormalAxis.y * (sin / Math.max(ry, 1e-6));
+      const nz = normalAxis.z * (cos / Math.max(rx, 1e-6)) + binormalAxis.z * (sin / Math.max(ry, 1e-6));
+      const length = Math.hypot(nx, ny, nz) || 1;
+      normals.push(nx / length, ny / length, nz / length);
+      uvs.push(j / sides, runLength === 0 ? 0 : lengths[i] / runLength);
+    }
+  }
+
+  const indices: number[] = [];
+  for (let i = 0; i < stations - 1; i++) {
+    for (let j = 0; j < sides; j++) {
+      const a = i * (sides + 1) + j;
+      const b = a + 1;
+      const c = a + sides + 1;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const pushCap = (stationIndex: number, flip: boolean): void => {
+    const center = points[stationIndex];
+    const normalAxis = frames[stationIndex];
+    const binormalAxis = new THREE.Vector3().crossVectors(tangents[stationIndex], normalAxis).normalize();
+    const [rx, ry] = options.radii[stationIndex];
+    const sign = flip ? -1 : 1;
+    const base = positions.length / 3;
+    positions.push(center.x, center.y, center.z);
+    normals.push(tangents[stationIndex].x * sign, tangents[stationIndex].y * sign, tangents[stationIndex].z * sign);
+    uvs.push(0.5, 0.5);
+    for (let j = 0; j < sides; j++) {
+      const angle = (j / sides) * Math.PI * 2;
+      positions.push(
+        center.x + normalAxis.x * rx * Math.cos(angle) + binormalAxis.x * ry * Math.sin(angle),
+        center.y + normalAxis.y * rx * Math.cos(angle) + binormalAxis.y * ry * Math.sin(angle),
+        center.z + normalAxis.z * rx * Math.cos(angle) + binormalAxis.z * ry * Math.sin(angle),
+      );
+      normals.push(tangents[stationIndex].x * sign, tangents[stationIndex].y * sign, tangents[stationIndex].z * sign);
+      uvs.push(0.5 + 0.5 * Math.cos(angle), 0.5 + 0.5 * Math.sin(angle));
+    }
+    for (let j = 0; j < sides; j++) {
+      const a = base + 1 + j;
+      const b = base + 1 + ((j + 1) % sides);
+      if (flip) indices.push(base, b, a);
+      else indices.push(base, a, b);
+    }
+  };
+
+  if (options.capStart !== false) pushCap(0, true);
+  if (options.capEnd !== false) pushCap(stations - 1, false);
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  ensureOutward(geometry);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+export interface EllipsoidOptions {
+  /** 三轴半径 `[rx, ry, rz]`。 */
+  readonly radii: readonly [number, number, number];
+  /** 经度分段。 */
+  readonly segments: number;
+  /** 纬度分段。 */
+  readonly rings: number;
+}
+
+/** 椭球：UV 参数化 + 解析法线 `(x/rx², y/ry², z/rz²)`。 */
+export function ellipsoidGeometry(options: EllipsoidOptions): THREE.BufferGeometry {
+  const [rx, ry, rz] = options.radii.map((value) => Math.max(1e-4, value)) as [number, number, number];
+  const segments = Math.max(6, Math.min(Math.round(options.segments), 128));
+  const rings = Math.max(3, Math.min(Math.round(options.rings), 128));
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+
+  for (let iy = 0; iy <= rings; iy++) {
+    const phi = (iy / rings) * Math.PI;
+    const sinPhi = Math.sin(phi);
+    const cosPhi = Math.cos(phi);
+    for (let ix = 0; ix <= segments; ix++) {
+      const theta = (ix / segments) * Math.PI * 2;
+      const x = sinPhi * Math.cos(theta) * rx;
+      const y = cosPhi * ry;
+      const z = sinPhi * Math.sin(theta) * rz;
+      positions.push(x, y, z);
+      const nx = x / (rx * rx);
+      const ny = y / (ry * ry);
+      const nz = z / (rz * rz);
+      const length = Math.hypot(nx, ny, nz) || 1;
+      normals.push(nx / length, ny / length, nz / length);
+      uvs.push(ix / segments, iy / rings);
+    }
+  }
+
+  const indices: number[] = [];
+  for (let iy = 0; iy < rings; iy++) {
+    for (let ix = 0; ix < segments; ix++) {
+      const a = iy * (segments + 1) + ix;
+      const b = a + 1;
+      const c = a + segments + 1;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  ensureOutward(geometry);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}

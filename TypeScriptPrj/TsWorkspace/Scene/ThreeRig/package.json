@@ -1,0 +1,40 @@
+{
+  "name": "three-rig",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ThreeRig — 程序化几何与骨架编译（圆角盒/管/连杆 + 刚性蒙皮 + 顶点 AO）与程序化动画（弹簧、两骨 IK、四足步态）。math 层零 THREE 依赖。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "rig",
+    "skeleton",
+    "skinning",
+    "procedural",
+    "animation",
+    "three",
+    "framework"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.180.0",
+    "three": "0.180.0",
+    "typescript": "5.9.3"
+  }
+}

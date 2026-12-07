@@ -8,6 +8,7 @@
 import { join, resolve } from "node:path";
 import { readText, writeJsonAtomic } from "../io.js";
 import { sha256Hex } from "../hash.js";
+import { loadRecipe } from "../recipe/load.js";
 import { runBake } from "./bake.js";
 import { runCheck } from "./check.js";
 import { runPlan } from "./plan.js";
@@ -54,9 +55,15 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
     return bake;
   }
 
+  // 预览的尺寸/视图/间距属于配方判据的一部分（budget.preview），必须转发给渲染，
+  // 否则配方写了 views 也只会渲染默认 iso/front/top，且 check 的基线比对会与实拍视图错位。
+  const previewBudget = loadRecipe(params.recipePath).budget.preview;
   const preview = runPreview({
     glbPath: String(bake.data["glbPath"]),
     outDir: workDir,
+    size: previewBudget.size,
+    views: [...previewBudget.views],
+    gutter: previewBudget.gutter,
   });
   if (preview.status === "failure") {
     writeJsonAtomic(join(workDir, "_manifest.json"), {

@@ -115,6 +115,8 @@ export {
 } from "./procedural/noise.js";
 export type { BakedPixels, SurfaceSample } from "./procedural/surface.js";
 export { bakeMapPixels } from "./procedural/surface.js";
+export type { PresetFactory, Rgb, SurfaceFn } from "./procedural/presets.js";
+export { SURFACE_PRESET_NAMES, SURFACE_PRESETS } from "./procedural/presets.js";
 
 // ─── 物理 ────────────────────────────────────────────────────
 

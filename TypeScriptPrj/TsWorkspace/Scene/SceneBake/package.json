@@ -20,7 +20,8 @@
   },
   "scripts": {
     "build": "tsc -b tsconfig.json",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config ../../../../../Environment/CentralTest/Frame/TypeScriptTest/SceneBake.Tests/vitest.config.ts",
+    "test:watch": "vitest --config ../../../../../Environment/CentralTest/Frame/TypeScriptTest/SceneBake.Tests/vitest.config.ts"
   },
   "dependencies": {
     "scene-framework": "workspace:*",

@@ -43,11 +43,19 @@ interface GltfNode {
 
 interface GltfMaterial {
   name?: string;
-  pbrMetallicRoughness?: { baseColorFactor?: number[] };
+  pbrMetallicRoughness?: {
+    baseColorFactor?: number[];
+    metallicFactor?: number;
+    roughnessFactor?: number;
+  };
+  emissiveFactor?: number[];
+  doubleSided?: boolean;
+  /** 本包写入的扩展信息：贴图去向 / 程序化表面声明。 */
+  extras?: Record<string, unknown>;
 }
 
 export interface GltfDocument {
-  asset: { version: string; generator?: string };
+  asset: { version: string; generator?: string; extras?: Record<string, unknown> };
   scenes?: { nodes?: number[]; extras?: Record<string, unknown> }[];
   scene?: number;
   nodes?: GltfNode[];

@@ -12,6 +12,12 @@ export { BatchCollector } from "./adapter/batches.js";
 export type { BatchSpec, InstanceAttributeSpec } from "./adapter/batches.js";
 export { MaterialLibrary } from "./adapter/materials.js";
 export type { RegisterMaterialOptions } from "./adapter/materials.js";
+export {
+  applyProceduralSurface,
+  buildSurfaceTextures,
+  readSurfaceExtras,
+} from "./adapter/surfaces.js";
+export type { SurfaceExtras, SurfaceTextures } from "./adapter/surfaces.js";
 export { buildScene } from "./adapter/instance.js";
 export type { BuildSceneOptions, SceneInstance } from "./adapter/instance.js";
 

@@ -60,6 +60,8 @@ $sceneRoot = Join-Path $tsRoot 'Scene'
 $sceneBake = Join-Path $sceneRoot 'SceneBake'
 $sceneFramework = Join-Path $sceneRoot 'SceneFramework'
 $sceneFrameworkThree = Join-Path $sceneRoot 'SceneFrameworkThree'
+$renderPost = Join-Path $sceneRoot 'RenderPost'
+$threeRig = Join-Path $sceneRoot 'ThreeRig'
 
 if (-not (Test-Path -LiteralPath $sceneBake -PathType Container)) {
     throw "[scene-toolchain] 找不到 SceneBake 包目录: $sceneBake"
@@ -112,11 +114,40 @@ if (-not (Test-Path -LiteralPath $sceneBakeNodeModules -PathType Container)) {
     New-Item -ItemType Directory -Path $sceneBakeNodeModules | Out-Null
 }
 
-foreach ($name in @('three', '@types', 'typescript', 'vitest')) {
+foreach ($name in @('three', '@types', 'typescript', 'vitest', '.bin')) {
     Connect-Package (Join-Path $sceneBakeNodeModules $name) (Join-Path $donorNodeModules $name)
 }
 Connect-Package (Join-Path $sceneBakeNodeModules 'scene-framework') $sceneFramework
 Connect-Package (Join-Path $sceneBakeNodeModules 'scene-framework-three') $sceneFrameworkThree
+
+# 消费型包（RenderPost / ThreeRig）与 SceneBake 同级复用 donor：
+# three / @types / typescript / .bin —— 它们不依赖 SceneFramework，只吃 THREE。
+foreach ($consumer in @($renderPost, $threeRig)) {
+    if (-not (Test-Path -LiteralPath $consumer -PathType Container)) {
+        throw "[scene-toolchain] 找不到包目录: $consumer"
+    }
+    $consumerNodeModules = Join-Path $consumer 'node_modules'
+    if (-not (Test-Path -LiteralPath $consumerNodeModules -PathType Container)) {
+        New-Item -ItemType Directory -Path $consumerNodeModules | Out-Null
+    }
+    foreach ($name in @('three', '@types', 'typescript', '.bin')) {
+        Connect-Package (Join-Path $consumerNodeModules $name) (Join-Path $donorNodeModules $name)
+    }
+}
+
+# 零三方依赖的运行时包（RuntimeKit，直接位于 TsWorkspace 下）：
+# 只需要编译期的 typescript，不接线 three。
+$runtimeKit = Join-Path $tsRoot 'RuntimeKit'
+if (-not (Test-Path -LiteralPath $runtimeKit -PathType Container)) {
+    throw "[scene-toolchain] 找不到包目录: $runtimeKit"
+}
+$runtimeKitNodeModules = Join-Path $runtimeKit 'node_modules'
+if (-not (Test-Path -LiteralPath $runtimeKitNodeModules -PathType Container)) {
+    New-Item -ItemType Directory -Path $runtimeKitNodeModules | Out-Null
+}
+foreach ($name in @('typescript', '.bin')) {
+    Connect-Package (Join-Path $runtimeKitNodeModules $name) (Join-Path $donorNodeModules $name)
+}
 
 # ── ② 构建 ─────────────────────────────────────────────────
 $tsc = Join-Path $donorNodeModules '.bin\tsc.CMD'
@@ -165,5 +196,7 @@ if ($missing.Count -gt 0) {
 }
 
 $cliSize = (Get-Item -LiteralPath $cliPath).Length
-Write-Host ("[scene-toolchain] 就绪：cli.js {0} 字节 / node_modules 接线 {1} 项" -f $cliSize, 6) -ForegroundColor Green
+$linkCount = @(Get-ChildItem -LiteralPath $sceneBakeNodeModules -Force -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count
+Write-Host ("[scene-toolchain] 就绪：cli.js {0} 字节 / node_modules 接线 {1} 项" -f $cliSize, $linkCount) -ForegroundColor Green
 exit 0

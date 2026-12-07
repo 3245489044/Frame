@@ -3,22 +3,27 @@
  *
  * glTF 侧只需要「参数 + 三张 PNG」；THREE 材质只是 PropBuilder 的取用载体，
  * 因此两者在同一个记录里成对出现，避免再从材质对象反推参数。
+ *
+ * 表面图案定义在 scene-framework（`SURFACE_PRESETS`），运行期重建走同一份函数：
+ * 产品文件只带走预设名与参数，两端不会各自维护一份图案而悄悄分叉。
  */
 
 import * as THREE from "three";
-import {
-  type BakedPixels,
-  type SurfaceSample,
-  bakeMapPixels,
-  clamp01,
-  fbm2,
-  mixN,
-  noise2,
-  tileFbm,
-} from "scene-framework";
+import { type BakedPixels, SURFACE_PRESET_NAMES, SURFACE_PRESETS, bakeMapPixels } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { normalizeTextureSize } from "./budget.js";
 import type { MaterialDecl, SurfaceDecl, Vec3Tuple } from "./schema.js";
+
+export { SURFACE_PRESET_NAMES, SURFACE_PRESETS };
+
+export interface SurfaceMeta {
+  readonly preset: string;
+  readonly params: Readonly<Record<string, unknown>>;
+  /** 建议的重生成边长（不内嵌时只作提示，写进 GLB extras）。 */
+  readonly size: number;
+  readonly normalStrength: number;
+  readonly wrapNormals: boolean;
+}
 
 export interface BakeMaterial {
   readonly id: string;
@@ -30,116 +35,14 @@ export interface BakeMaterial {
   readonly doubleSided: boolean;
   readonly normalStrength: number;
   readonly textureSize: number;
-  /** 无 surface 声明时返回 null（不产贴图，省体积）。 */
+  /** 程序化表面的声明（无 surface 时为 null）；下游可据此在运行期重建图案。 */
+  readonly surface: SurfaceMeta | null;
+  /** 无 surface 声明、或 `budget.textures="none"` 时返回 null（不产贴图，省体积）。 */
   pixels(): BakedPixels | null;
 }
 
-type SurfaceFn = (u: number, v: number) => SurfaceSample;
-
-type PresetFactory = (params: Readonly<Record<string, unknown>>) => SurfaceFn;
-
-function num(params: Readonly<Record<string, unknown>>, key: string, fallback: number): number {
-  const value = params[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function color(params: Readonly<Record<string, unknown>>, key: string, fallback: Vec3Tuple): Vec3Tuple {
-  const value = params[key];
-  if (Array.isArray(value) && value.length === 3 && value.every((item) => typeof item === "number")) {
-    return [value[0] as number, value[1] as number, value[2] as number];
-  }
-  return fallback;
-}
-
-/** 表面预设：全部为纯函数，只依赖 (u,v) 与参数，逐像素可复现。 */
-export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
-  concrete: (params) => {
-    const base = color(params, "baseColor", [0.36, 0.36, 0.36]);
-    const scale = num(params, "scale", 6);
-    const contrast = num(params, "contrast", 1);
-    return (u, v) => {
-      const grain = tileFbm(u * scale, v * scale, 8, 4);
-      const patches = tileFbm(u * 2, v * 2, 2, 3);
-      const shade = clamp01(0.78 + 0.22 * mixN(grain, patches, 0.35) * contrast);
-      return {
-        r: base[0] * shade,
-        g: base[1] * shade,
-        b: base[2] * shade,
-        height: clamp01(0.55 * grain + 0.45 * patches),
-        rough: clamp01(0.84 + 0.08 * grain),
-        metal: 0,
-        ao: clamp01(0.72 + 0.24 * patches),
-      };
-    };
-  },
-
-  brushed_metal: (params) => {
-    const base = color(params, "baseColor", [0.62, 0.64, 0.66]);
-    const stretch = num(params, "aniso", 18);
-    return (u, v) => {
-      // 横向拉长：u 低频、v 高频 → 拉丝。
-      const streak = tileFbm(u * 1.5, v * stretch, 4, 3);
-      const macro = tileFbm(u * 3, v * 3, 3, 2);
-      const shade = clamp01(0.86 + 0.14 * streak);
-      return {
-        r: base[0] * shade + 0.04 * macro,
-        g: base[1] * shade + 0.04 * macro,
-        b: base[2] * shade + 0.05 * macro,
-        height: clamp01(0.7 * streak + 0.3 * macro),
-        rough: clamp01(0.26 + 0.14 * streak),
-        metal: 1,
-        ao: clamp01(0.8 + 0.15 * macro),
-      };
-    };
-  },
-
-  wood: (params) => {
-    const base = color(params, "baseColor", [0.42, 0.28, 0.16]);
-    const rings = num(params, "rings", 6);
-    return (u, v) => {
-      const warp = tileFbm(u * 2, v * 4, 2, 3);
-      const fine = tileFbm(u * 24, v * 6, 24, 3);
-      const ring = 0.5 + 0.5 * Math.sin((warp * rings + fine * 0.25) * Math.PI * 2);
-      const shade = clamp01(0.55 + 0.45 * ring) * (0.85 + 0.15 * fine);
-      return {
-        r: base[0] * shade,
-        g: base[1] * shade,
-        b: base[2] * shade,
-        height: clamp01(0.6 * ring + 0.4 * fine),
-        rough: clamp01(0.52 + 0.12 * fine),
-        metal: 0,
-        ao: clamp01(0.85 + 0.12 * fine),
-      };
-    };
-  },
-
-  fabric: (params) => {
-    const base = color(params, "baseColor", [0.22, 0.24, 0.28]);
-    const weave = num(params, "weave", 40);
-    return (u, v) => {
-      const wu = noise2(u * weave, v * weave * 0.6);
-      const wv = noise2(u * weave * 0.6, v * weave);
-      const fuzz = fbm2(u * 12, v * 12, 3);
-      const shade = clamp01(0.8 + 0.2 * ((wu + wv) * 0.5));
-      return {
-        r: base[0] * shade,
-        g: base[1] * shade,
-        b: base[2] * shade,
-        height: clamp01(0.45 * wu + 0.45 * wv + 0.1 * fuzz),
-        rough: clamp01(0.9 + 0.05 * fuzz),
-        metal: 0,
-        ao: clamp01(0.86 + 0.1 * fuzz),
-      };
-    };
-  },
-};
-
-export const SURFACE_PRESET_NAMES: readonly string[] = Object.keys(SURFACE_PRESETS).sort();
-
-function resolveSurface(
-  surface: SurfaceDecl,
-  maxTextureSize: number,
-): { pixels: BakedPixels; size: number; normalStrength: number } {
+/** 校验并解析 surface 声明；产不产像素由调用方（textureMode）决定。 */
+function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): SurfaceMeta {
   const factory = SURFACE_PRESETS[surface.preset];
   if (!factory) {
     throw new SceneBakeError(
@@ -159,14 +62,12 @@ function resolveSurface(
       { requested, maxTextureSize },
     );
   }
-  const size = normalizeTextureSize(requested);
-  const normalStrength = surface.normalStrength ?? 1;
-  const wrapNormals = surface.wrapNormals ?? true;
-  const sample = factory(surface.params ?? {});
   return {
-    pixels: bakeMapPixels(size, sample, wrapNormals, normalStrength),
-    size,
-    normalStrength,
+    preset: surface.preset,
+    params: surface.params ?? {},
+    size: normalizeTextureSize(requested),
+    normalStrength: surface.normalStrength ?? 1,
+    wrapNormals: surface.wrapNormals ?? true,
   };
 }
 
@@ -188,6 +89,7 @@ export interface ResolvedMaterials {
 export function resolveMaterials(
   decls: readonly MaterialDecl[],
   maxTextureSize: number,
+  textureMode: "none" | "embedded" = "none",
 ): ResolvedMaterials {
   const items: BakeMaterial[] = [];
   const index = new Map<string, BakeMaterial>();
@@ -224,10 +126,20 @@ export function resolveMaterials(
       opacity: 1,
     });
 
+    const surface = decl.surface ? resolveSurfaceMeta(decl.surface, maxTextureSize) : null;
+
     let cached: BakedPixels | null | undefined;
     const pixels = (): BakedPixels | null => {
       if (cached === undefined) {
-        cached = decl.surface ? resolveSurface(decl.surface, maxTextureSize).pixels : null;
+        if (!surface || textureMode === "none") {
+          // 程序化模式：图案留给运行期重建，这里绝不烘像素（省体积，也省 CPU）。
+          cached = null;
+        } else {
+          const factory = SURFACE_PRESETS[surface.preset];
+          cached = factory
+            ? bakeMapPixels(surface.size, factory(surface.params), surface.wrapNormals, surface.normalStrength)
+            : null;
+        }
       }
       return cached;
     };
@@ -240,8 +152,9 @@ export function resolveMaterials(
       metalness,
       emissive,
       doubleSided: decl.doubleSided ?? false,
-      normalStrength: decl.surface?.normalStrength ?? 1,
-      textureSize: decl.surface ? normalizeTextureSize(decl.surface.size ?? maxTextureSize) : 0,
+      normalStrength: surface?.normalStrength ?? 1,
+      textureSize: surface?.size ?? 0,
+      surface,
       pixels,
     };
     items.push(bakeMaterial);

@@ -31,6 +31,13 @@ export interface SceneBudget {
   maxMeshes?: number;
   maxTextureSize?: number;
   maxFileBytes?: number;
+  /**
+   * 贴图去向：
+   * - `none`（默认）程序化：GLB 不内嵌任何图片，材质只留 PBR 因子 + `extras.surface`，
+   *   由运行期按同一预设重新生成图案。单件通常只有几 KB。
+   * - `embedded`：把 albedo / normal / orm 烘成 PNG 内嵌进 GLB，自体完备但单件几十到几百 KB。
+   */
+  textures?: "none" | "embedded";
   preview?: PreviewBudget;
 }
 
@@ -103,6 +110,25 @@ export interface CustomLocRuleDecl extends LocRuleDeclBase {
 
 export type LocRuleDecl = LineLocRuleDecl | SeriesLocRuleDecl | ScatterLocRuleDecl | CustomLocRuleDecl;
 
+/** 装配条目：引用一件已烘好的 .glb 作为零件，按 loc 规则摆放。 */
+export interface ComposeItemDecl {
+  /** 零件路径：相对配方文件；不能是外部 URL（自包含纪律）。 */
+  model: string;
+  /** 用配方里的 locRules 摆放多份；缺省则按 offset/yaw 摆一份。 */
+  loc?: string;
+  /** 无 loc 时的单份位置。 */
+  offset?: Vec3Tuple;
+  /** 弧度。 */
+  yaw?: number;
+  /** 均匀缩放。 */
+  scale?: number;
+  tags?: string[];
+}
+
+export interface ComposeDecl {
+  items: ComposeItemDecl[];
+}
+
 /** 配方本体。 */
 export interface SceneRecipe {
   schema?: string;
@@ -115,7 +141,10 @@ export interface SceneRecipe {
   scope?: "prop" | "scene";
   /** 烘焙档位：props | hero | collision。 */
   profile?: string;
-  decl: SceneDecl;
+  /** 与 compose 互斥：要么按 decl 现造，要么按 parts 装配。 */
+  decl?: SceneDecl;
+  /** 装配模式：复用已烘好的零件，不重复建模。 */
+  compose?: ComposeDecl;
   locRules?: Record<string, LocRuleDecl>;
   materials?: MaterialDecl[];
   props?: { use?: string[] };

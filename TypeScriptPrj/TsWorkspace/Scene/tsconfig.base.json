@@ -1,0 +1,4 @@
+{
+  "//": "Scene 组的共享编译基线：三个包都以 ../tsconfig.base.json 继承，聚合到 TsWorkspace\\Scene 之后该相对路径要落在这里。只为转发，不定义任何新口径。",
+  "extends": "../tsconfig.base.json"
+}

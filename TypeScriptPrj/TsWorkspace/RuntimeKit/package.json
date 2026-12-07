@@ -1,0 +1,32 @@
+{
+  "name": "runtime-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "RuntimeKit — 与业务无关的运行时设施：可注入时钟的帧循环、类型化设置读写。零三方依赖，浏览器/Node 均可引用。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "runtime",
+    "frame-loop",
+    "settings",
+    "framework"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

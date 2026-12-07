@@ -15,6 +15,7 @@ import {
 import { join } from "node:path";
 import { SceneBakeError } from "../errors.js";
 import { contentHash } from "../hash.js";
+import { planCompose } from "../compose/plan.js";
 import { readJson, writeJsonAtomic } from "../io.js";
 import { type LoadedRecipe } from "../recipe/load.js";
 import type { PlanMeta } from "../recipe/schema.js";
@@ -32,6 +33,8 @@ export interface PlannedScene {
 
 /** 纯求解，不写盘。 */
 export function planRecipe(loaded: LoadedRecipe): PlannedScene {
+  if (loaded.compose) return planComposed(loaded);
+
   const provider = new CompositeLocProvider([
     new DeclaredLocProvider(loaded.decl),
     new ProceduralLocProvider(loaded.rules),
@@ -70,7 +73,14 @@ export function planRecipe(loaded: LoadedRecipe): PlannedScene {
     plan,
     meta,
     // materialHash 在 meta 里，因此它必然参与 planHash：改材质一定会重烘。
-    planHash: contentHash({ schema: PLAN_FILE_SCHEMA, plan, meta }),
+    // recipePath 必须排除：它是构建机的绝对路径，参与哈希会让「同一配方放在不同目录」产出不同
+    // planHash，进而 baked GLB 里 asset.extras 的 planHash 不同 —— 同一资产换机器/换目录就变字节。
+    // 身份只能来自内容（recipeHash / materialHash / pipelineHash），不能来自位置。
+    planHash: contentHash({
+      schema: PLAN_FILE_SCHEMA,
+      plan,
+      meta: { ...meta, recipePath: undefined },
+    }),
     diagnostics,
     errorCount,
     warningCount,
@@ -80,6 +90,51 @@ export function planRecipe(loaded: LoadedRecipe): PlannedScene {
 export interface PlanArtifacts {
   readonly planPath: string;
   readonly diagPath: string;
+}
+
+/** 装配模式的计划：结构与常规同构，只是对象来自零件节点 × 落点。 */
+function planComposed(loaded: LoadedRecipe): PlannedScene {
+  const resolved = planCompose(loaded);
+  const diagnostics: Diagnostic[] = [...loaded.issues.map((issue) => ({
+    severity: "error" as const,
+    code: issue.code,
+    message: issue.message,
+    path: issue.path,
+    loc: issue.loc,
+  })), ...resolved.diagnostics];
+
+  const plan: ScenePlan = {
+    sceneId: loaded.name,
+    version: 1,
+    objects: resolved.objects as ScenePlan["objects"],
+    anchors: resolved.anchors as ScenePlan["anchors"],
+    colliders: resolved.colliders as ScenePlan["colliders"],
+    diagnostics,
+  };
+
+  const errorCount = diagnostics.filter((item) => item.severity === "error").length;
+  const warningCount = diagnostics.filter((item) => item.severity === "warning").length;
+
+  const meta: PlanMeta = {
+    schema: "scene-plan-meta/v1",
+    name: loaded.name,
+    recipePath: loaded.path,
+    recipeHash: loaded.recipeHash,
+    materialHash: loaded.materialHash,
+    pipelineHash: loaded.pipelineHash,
+    seed: loaded.seed,
+    profile: loaded.profile,
+    scope: loaded.scope,
+  };
+
+  return {
+    plan,
+    meta,
+    planHash: contentHash({ schema: PLAN_FILE_SCHEMA, plan, meta: { ...meta, recipePath: undefined } }),
+    diagnostics,
+    errorCount,
+    warningCount,
+  };
 }
 
 export function writePlanArtifacts(workDir: string, planned: PlannedScene): PlanArtifacts {

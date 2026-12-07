@@ -68,6 +68,21 @@ function padTo(value: Uint8Array, boundary: number, filler: number): Uint8Array 
   return output;
 }
 
+/**
+ * 摆放精度固定到 1e-6（微米级，远低于任何建模意义）。
+ *
+ * 双精度尾数（0.029999999329447746）纯属 JSON 噪声：一个 16 元矩阵能吃掉 200 字节。
+ * 取整本身是确定性的，因此不影响「同配方 → 同字节」。
+ */
+function round6(value: number): number {
+  const rounded = Math.round(value * 1e6) / 1e6;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function compactMatrix(matrix: readonly number[]): number[] {
+  return matrix.map(round6);
+}
+
 export interface GlbWriteResult {
   readonly bytes: Uint8Array;
   readonly gltf: Record<string, unknown>;
@@ -164,7 +179,25 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
         extras: { textureSize: size },
       });
     } else {
-      materials.push({ name: material.id, pbrMetallicRoughness: pbr, ...extra });
+      // 程序化模式（budget.textures = none）：不写任何 image，只留 PBR 因子 +
+      // 表面声明，下游按同一预设重新生成图案 —— 同一份视觉、体积差两个数量级。
+      const extras: Record<string, unknown> = {};
+      if (material.surface) {
+        extras["surface"] = {
+          preset: material.surface.preset,
+          params: { ...material.surface.params },
+          size: material.surface.size,
+          normalStrength: material.surface.normalStrength,
+          wrapNormals: material.surface.wrapNormals,
+          procedural: true,
+        };
+      }
+      materials.push({
+        name: material.id,
+        pbrMetallicRoughness: pbr,
+        ...extra,
+        ...(Object.keys(extras).length > 0 ? { extras } : {}),
+      });
     }
   }
 
@@ -236,35 +269,35 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
   const childIndexes: number[] = [];
 
   for (const node of asset.nodes) {
+    const extras: Record<string, unknown> = {
+      id: node.id,
+      kind: node.kind,
+      loc: node.loc,
+      placementId: node.placementId,
+    };
+    if (node.tags.length > 0) extras["tags"] = [...node.tags];
     nodes.push({
       name: node.key,
       mesh: node.meshIndex,
-      matrix: [...node.matrix],
-      extras: {
-        key: node.key,
-        id: node.id,
-        kind: node.kind,
-        loc: node.loc,
-        placementId: node.placementId,
-        tags: [...node.tags],
-      },
+      matrix: compactMatrix(node.matrix),
+      extras,
     });
     childIndexes.push(nodes.length - 1);
   }
 
   for (const anchor of asset.anchors) {
+    const extras: Record<string, unknown> = {
+      id: anchor.id,
+      kind: "anchor",
+      anchorKind: anchor.kind,
+      loc: anchor.loc,
+      placementId: anchor.placementId,
+    };
+    if (anchor.tags.length > 0) extras["tags"] = [...anchor.tags];
     nodes.push({
       name: anchor.key,
-      matrix: [...anchor.matrix],
-      extras: {
-        key: anchor.key,
-        id: anchor.id,
-        kind: "anchor",
-        anchorKind: anchor.kind,
-        loc: anchor.loc,
-        placementId: anchor.placementId,
-        tags: [...anchor.tags],
-      },
+      matrix: compactMatrix(anchor.matrix),
+      extras,
     });
     childIndexes.push(nodes.length - 1);
   }
@@ -280,6 +313,7 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
     asset: {
       version: "2.0",
       generator: "SceneBake/0.1.0",
+      // 溯源信息只写一处；scenes 里不再重复一份（重复即体积）。
       extras: { ...asset.provenance, stats: { ...asset.stats } },
     },
     scene: 0,
@@ -288,12 +322,11 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
         name: asset.provenance.sceneId,
         nodes: [rootNodeIndex],
         extras: {
-          scene: { ...asset.provenance },
           colliders: asset.colliders.map((collider) => ({
             nodeId: collider.nodeId,
             placementId: collider.placementId,
-            min: [...collider.min],
-            max: [...collider.max],
+            min: compactMatrix(collider.min),
+            max: compactMatrix(collider.max),
           })),
         },
       },

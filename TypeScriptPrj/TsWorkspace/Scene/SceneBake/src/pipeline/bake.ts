@@ -9,6 +9,7 @@ import type { Diagnostic } from "scene-framework";
 import { MaterialLibrary, buildScene } from "scene-framework-three";
 import { assembleScene } from "../bake/assemble.js";
 import { createBuiltinProps } from "../bake/props.js";
+import { composeAsset } from "../compose/bake.js";
 import type { BakedAsset, BakedProvenance } from "../bake/types.js";
 import { SceneBakeError } from "../errors.js";
 import { sha256Hex } from "../hash.js";
@@ -33,6 +34,26 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
     );
   }
 
+  const provenance: BakedProvenance = {
+    name: loaded.name,
+    sceneId: planned.plan.sceneId,
+    version: planned.plan.version,
+    recipeHash: loaded.recipeHash,
+    planHash: planned.planHash,
+    pipelineHash: loaded.pipelineHash,
+    materialHash: loaded.materialHash,
+    seed: loaded.seed,
+    profile: loaded.profile,
+    scope: loaded.scope,
+  };
+
+  // 装配模式：几何来自已有零件，不走 PropRegistry / buildScene。
+  if (loaded.compose) {
+    const asset = composeAsset(loaded, provenance);
+    const { bytes, gltf } = writeGlb(asset);
+    return { asset, bytes, gltf, glbSha256: sha256Hex(bytes), diagnostics: [] };
+  }
+
   const props = createBuiltinProps();
   const library = new MaterialLibrary();
   for (const material of loaded.materials.items) library.register(material.id, material.three);
@@ -53,19 +74,6 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
         { errors: buildErrors },
       );
     }
-
-    const provenance: BakedProvenance = {
-      name: loaded.name,
-      sceneId: planned.plan.sceneId,
-      version: planned.plan.version,
-      recipeHash: loaded.recipeHash,
-      planHash: planned.planHash,
-      pipelineHash: loaded.pipelineHash,
-      materialHash: loaded.materialHash,
-      seed: loaded.seed,
-      profile: loaded.profile,
-      scope: loaded.scope,
-    };
 
     const asset = assembleScene(instance.root, {
       plan: planned.plan,

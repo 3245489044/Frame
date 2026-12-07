@@ -1,0 +1,39 @@
+{
+  "name": "render-post",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "RenderPost — 与产品无关的 Three.js 后处理管线：HDR 目标池、SSAO/体积光/Bloom/曝光/调色/终合成，平面反射以注入式 uniform 入口解耦。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "render",
+    "post-processing",
+    "three",
+    "bloom",
+    "ssao",
+    "framework"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.180.0",
+    "three": "0.180.0",
+    "typescript": "5.9.3"
+  }
+}

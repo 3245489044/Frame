@@ -1,6 +1,6 @@
 # 场景素材管线（Scene）—— Agent 操作手册
 
-本目录是「程序化场景素材构建 + 迭代」的动作面。它把 `Frame\TypeScriptPrj\TsWorkspace\SceneBake` 的 9 个动作暴露成 PowerShell 命名参数，**唯一入口**是 `Frame\Invoke\Invoke-Frame.ps1`。
+本目录是「程序化场景素材构建 + 迭代」的动作面。它把 `Frame\TypeScriptPrj\TsWorkspace\Scene\SceneBake` 的 9 个动作暴露成 PowerShell 命名参数，**唯一入口**是 `Frame\Invoke\Invoke-Frame.ps1`。
 
 ## 1. 三条硬事实（先读这一节）
 

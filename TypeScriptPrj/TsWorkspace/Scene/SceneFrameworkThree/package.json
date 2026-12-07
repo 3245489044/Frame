@@ -18,8 +18,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "watch": "tsc --watch",
-    "test": "vitest run --config vitest.config.ts",
-    "test:watch": "vitest --config vitest.config.ts"
+    "test": "vitest run --config ../../../../../Environment/CentralTest/Frame/TypeScriptTest/SceneFrameworkThree.Tests/vitest.config.ts",
+    "test:watch": "vitest --config ../../../../../Environment/CentralTest/Frame/TypeScriptTest/SceneFrameworkThree.Tests/vitest.config.ts"
   },
   "keywords": [
     "scene",

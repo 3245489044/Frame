@@ -28,3 +28,15 @@ export type { ColliderSink } from "./physics/sink.js";
 
 export type { GeometryFactoryFn } from "./geometry/factory.js";
 export { GeometryFactory, INLINE_GEOMETRY_FACTORIES, estimateTriangles } from "./geometry/factory.js";
+
+// ─── 关卡三层契约 ──────────────────────────────────────────────
+
+export type {
+  LevelAnchor,
+  LevelBuilderOptions,
+  LevelDefinition,
+  LevelInstance,
+  LevelState,
+  PropPlacement,
+} from "./world/level.js";
+export { buildLevel, createLevelState } from "./world/level.js";

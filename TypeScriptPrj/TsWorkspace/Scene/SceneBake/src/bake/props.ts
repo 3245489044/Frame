@@ -13,8 +13,17 @@ import type { ScenePlanObject } from "scene-framework";
 import { type BuildContext, type PropBuilder, PropRegistry } from "scene-framework-three";
 import { SceneBakeError } from "../errors.js";
 import { contentHash } from "../hash.js";
-import { roundedBoxGeometry, roundedCylinderGeometry, latheGeometry, sweepGeometry, ellipsoidGeometry } from "./geometry.js";
-import { applySurface, type PlateOptions, type RippleOptions } from "./surface.js";
+import type { PlateOptions, RippleOptions } from "./surface.js";
+import type { SweepWidthAxis } from "./geometry.js";
+import {
+  bakeBox,
+  bakeEllipsoid,
+  bakeLathe,
+  bakeRoundedCylinder,
+  bakeSkullCap,
+  bakeSweep,
+} from "./adapter.js";
+import { domeShellProfile } from "./cap.js";
 
 export interface PropParamSchema {
   readonly kind: string;
@@ -118,6 +127,20 @@ function readRipple(params: Readonly<Record<string, unknown>>): RippleOptions | 
     throw new SceneBakeError("props/param-invalid", `ripple.phase 必须在 [0,1]，实际: ${String(phase)}`, { value: phase });
   }
   return { amplitude, cycles, phase: typeof phase === "number" ? phase : 0 };
+}
+
+/**
+ * `widthAxis`：把截面第二半径 `radii[1]` 钉在某个世界轴上。
+ * 不写（或写 "auto"）时沿用平行移动标架，轴序会随脊线首切向翻转——
+ * 同一份 `[rx,ry]` 在竖直脊线下 rx 是厚、在斜脊线下 rx 是宽，只能靠试。
+ */
+function readWidthAxis(params: Readonly<Record<string, unknown>>): SweepWidthAxis | undefined {
+  const value = params["widthAxis"];
+  if (value === undefined || value === null || value === "auto") return undefined;
+  if (value !== "x" && value !== "y" && value !== "z") {
+    throw new SceneBakeError("props/param-invalid", `参数 widthAxis 必须是 "auto"|"x"|"y"|"z"，实际: ${String(value)}`, { value });
+  }
+  return value;
 }
 
 /**
@@ -253,7 +276,7 @@ export function createBuiltinProps(): BuiltinProps {
     },
     (ctx, params, object) => {
       const size = readSize(params, "size", [1, 1, 1]);
-      emit(ctx, "crate", params, object, () => roundedBoxGeometry({ width: size[0], height: size[1], depth: size[2], radius: readBevel(params, size), segments: readSegments(params), bulge: readBulge(params, size) }));
+      emit(ctx, "crate", params, object, () => bakeBox("crate", { width: size[0], height: size[1], depth: size[2], radius: readBevel(params, size), segments: readSegments(params), bulge: readBulge(params, size) }));
     },
   );
 
@@ -269,7 +292,7 @@ export function createBuiltinProps(): BuiltinProps {
     },
     (ctx, params, object) => {
       const size = readSize(params, "size", [2, 2, 0.2]);
-      emit(ctx, "wall", params, object, () => roundedBoxGeometry({ width: size[0], height: size[1], depth: size[2], radius: readBevel(params, size), segments: readSegments(params), bulge: readBulge(params, size) }));
+      emit(ctx, "wall", params, object, () => bakeBox("wall", { width: size[0], height: size[1], depth: size[2], radius: readBevel(params, size), segments: readSegments(params), bulge: readBulge(params, size) }));
     },
   );
 
@@ -285,7 +308,7 @@ export function createBuiltinProps(): BuiltinProps {
     },
     (ctx, params, object) => {
       const size = readSize(params, "size", [4, 0.15, 4]);
-      emit(ctx, "floor", params, object, () => roundedBoxGeometry({ width: size[0], height: size[1], depth: size[2], radius: readBevel(params, size), segments: readSegments(params), bulge: readBulge(params, size) }));
+      emit(ctx, "floor", params, object, () => bakeBox("floor", { width: size[0], height: size[1], depth: size[2], radius: readBevel(params, size), segments: readSegments(params), bulge: readBulge(params, size) }));
     },
   );
 
@@ -310,7 +333,7 @@ export function createBuiltinProps(): BuiltinProps {
         "pillar",
         params,
         object,
-        () => roundedCylinderGeometry({ radius, height, segments, fillet }),
+        () => bakeRoundedCylinder({ radius, height, segments, fillet }),
       );
     },
   );
@@ -333,7 +356,7 @@ export function createBuiltinProps(): BuiltinProps {
       const fillet = readNumber(params, "fillet", 0, 0, Math.min(radius, length / 2) * 0.9);
       emit(ctx, "pipe", params, object, () => {
         // 圆柱默认沿 +Y；旋转到 +Z，便于水平铺管。
-        const cylinder = roundedCylinderGeometry({ radius, height: length, segments, fillet });
+        const cylinder = bakeRoundedCylinder({ radius, height: length, segments, fillet });
         cylinder.rotateX(Math.PI / 2);
         return cylinder;
       });
@@ -457,10 +480,14 @@ function registerSurfaceProps(
       const profile = readProfile(params);
       const segments = Math.round(readNumber(params, "segments", 28, 3, 128));
       emit(ctx, "lathe", params, object, () =>
-        applySurface(
-          latheGeometry({ profile, segments, refine: Math.round(readNumber(params, "refine", 2, 1, 6)) }),
-          { ripple: readRipple(params), thickness: readNumber(params, "thickness", 0, 0, 0.2), plates: readPlates(params) },
-        ),
+        bakeLathe({
+          profile,
+          segments,
+          refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
+          ripple: readRipple(params),
+          thickness: readNumber(params, "thickness", 0, 0, 0.2),
+          plates: readPlates(params),
+        }),
       );
     },
   );
@@ -477,6 +504,8 @@ function registerSurfaceProps(
         { name: "thickness", type: "number", default: "0", note: "壳厚（米）：>0 时生成有边缘厚度的闭合壳" },
         { name: "ripple", type: "{amplitude,cycles,phase}", default: "关", note: "沿法线的正弦位移：布褶/瓦楞" },
         { name: "plates", type: "{bands,thickness,gap,step}", default: "关", note: "分片甲：沿脊线切 N 片、每片独立成壳（叠甲的读法）" },
+        { name: "widthAxis", type: "\"auto\"|\"x\"|\"y\"|\"z\"", default: "auto", note: "截面第二半径 radii[1] 的定向轴：显式声明后宽/厚不随脊线方向翻转" },
+        { name: "clampToSpine", type: "boolean", default: "false", note: "端点截面压平到该站 Y：保证几何端点=脊线端点（薄片用，管道别开）" },
         { name: "material", type: "string", default: "m_default", note: "材质 id" },
       ],
     },
@@ -489,17 +518,20 @@ function registerSurfaceProps(
         "sweep",
         params,
         object,
-        () => applySurface(
-          sweepGeometry({
+        () =>
+          bakeSweep({
             refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
             spine,
             radii,
             sides,
             capStart: params["capStart"] !== false,
             capEnd: params["capEnd"] !== false,
+            ripple: readRipple(params),
+            thickness: readNumber(params, "thickness", 0, 0, 0.2),
+            plates: readPlates(params),
+            widthAxis: readWidthAxis(params),
+            clampToSpine: params["clampToSpine"] === true,
           }),
-          { ripple: readRipple(params), thickness: readNumber(params, "thickness", 0, 0, 0.2), plates: readPlates(params) },
-        ),
       );
     },
   );
@@ -518,11 +550,83 @@ function registerSurfaceProps(
       const radii = readSize(params, "size", [0.2, 0.2, 0.2]);
       const segments = Math.round(readNumber(params, "segments", 24, 6, 128));
       const rings = Math.round(readNumber(params, "rings", 16, 3, 128));
-      emit(ctx, "ellipsoid", params, object, () => ellipsoidGeometry({
+      emit(ctx, "ellipsoid", params, object, () => bakeEllipsoid({
         radii: [radii[0] / 2, radii[1] / 2, radii[2] / 2],
         segments,
         rings,
       }));
+    },
+  );
+
+  add(
+    {
+      kind: "skullCap",
+      params: [
+        { name: "radii", type: "[rx,ry,rz]", default: "[0.08,0.11,0.09]", note: "颅骨半轴（米）：不是直径，不要和 ellipsoid 的 size 混用" },
+        { name: "front", type: "number", default: "62", note: "前额方向的极角（度）：越小越露额头" },
+        { name: "back", type: "number", default: "132", note: "后脑方向的极角（度）：越大越披到颈后" },
+        { name: "segments", type: "number", default: "32", note: "方位分段 8–128" },
+        { name: "rings", type: "number", default: "14", note: "纵向分段 2–96" },
+        { name: "thickness", type: "number", default: "0.012", note: "壳厚（米）：只加底口唇边" },
+        { name: "ripple", type: "{amplitude,cycles,phase}", default: "关", note: "沿法线位移；cycles 在这里等于「一圈几道发绺」" },
+        { name: "material", type: "string", default: "m_default", note: "材质 id" },
+      ],
+    },
+    (ctx, params, object) => {
+      const radii = readSize(params, "radii", [0.08, 0.11, 0.09]);
+      const front = readNumber(params, "front", 62, 10, 170);
+      const back = readNumber(params, "back", 132, 12, 178);
+      const segments = Math.round(readNumber(params, "segments", 32, 8, 128));
+      const rings = Math.round(readNumber(params, "rings", 14, 2, 96));
+      emit(ctx, "skullCap", params, object, () =>
+        bakeSkullCap({
+          radii: [radii[0], radii[1], radii[2]],
+          front,
+          back,
+          segments,
+          rings,
+          ripple: readRipple(params),
+          thickness: readNumber(params, "thickness", 0.012, 0, 0.2),
+        }),
+      );
+    },
+  );
+
+  add(
+    {
+      kind: "domeShell",
+      params: [
+        { name: "radius", type: "number", default: "0.12", note: "水平半径（米）" },
+        { name: "height", type: "number", default: "0.10", note: "顶点高出边缘的高度（米）" },
+        { name: "thetaMax", type: "number", default: "92", note: "弧终止极角（度）：90 边缘竖直，>90 内收" },
+        { name: "flange", type: "number", default: "0.018", note: "底部向外翻的唇边宽度（米）" },
+        { name: "lip", type: "number", default: "0.014", note: "唇边向下厚度（米）" },
+        { name: "samples", type: "number", default: "14", note: "弧采样点数 4–48" },
+        { name: "segments", type: "number", default: "48", note: "圆周分段 3–128" },
+        { name: "refine", type: "number", default: "1", note: "母线细分 1–6" },
+        { name: "thickness", type: "number", default: "0.012", note: "壳厚（米）" },
+        { name: "plates", type: "{bands,thickness,gap,step}", default: "关", note: "分片甲" },
+        { name: "material", type: "string", default: "m_default", note: "材质 id" },
+      ],
+    },
+    (ctx, params, object) => {
+      const radius = readNumber(params, "radius", 0.12, 0.005, 4);
+      const height = readNumber(params, "height", 0.1, 0.005, 4);
+      const thetaMax = readNumber(params, "thetaMax", 92, 30, 150);
+      const flange = readNumber(params, "flange", 0.018, 0, 0.2);
+      const lip = readNumber(params, "lip", 0.014, 0, 0.2);
+      const samples = Math.round(readNumber(params, "samples", 14, 4, 48));
+      const segments = Math.round(readNumber(params, "segments", 48, 3, 128));
+      emit(ctx, "domeShell", params, object, () =>
+        bakeLathe({
+          profile: domeShellProfile({ radius, height, thetaMax, flange, lip, samples }),
+          segments,
+          refine: Math.round(readNumber(params, "refine", 1, 1, 6)),
+          ripple: readRipple(params),
+          thickness: readNumber(params, "thickness", 0.012, 0, 0.2),
+          plates: readPlates(params),
+        }),
+      );
     },
   );
 }

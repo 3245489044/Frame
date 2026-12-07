@@ -8,14 +8,14 @@
     使 Agent 无需自己拼 node 命令行、无需自己写临时 JSON。
 
       动作（-Action）：
-        plan      配方 → plan.json + diagnostics.json（校验落点/声明，不产出模型）
-        bake      配方（+可选 plan） → 单文件 <name>.glb + build.json
+        plan      配方 → 计划/校验切片（并入聚合报告，校验落点/声明，不产出模型）
+        bake      配方（+可选 plan 切片） → 单文件 <name>.glb + 构建切片
         preview   .glb → 低分辨率三视图 PNG（从文件读回再渲染，不读内存态）
         check     .glb + plan → 门禁（预算/自包含/一致性/互穿/可达/预览/基线差异）
         catalog   扫描工作区 → 资产目录（Agent 浏览用）
         batch     清单 → 批量构建（子进程隔离 + 内容摘要缓存，未变的件不重跑）
         kinds     能力发现：可用 kind / 材质预设 / loc 规则类型 / 默认预算
-        item      单件完整闭环：plan → bake → preview → check，写 _manifest.json
+        item      单件完整闭环：plan → bake → preview → check，写唯一一份 report.json
 
     纪律（与 Frame\Invoke 的分工）：
       - 本脚本是「动作面」：解析参数 → 组装参数文件 → 调 node → 归一结果与退出码。不含业务判断。
@@ -28,11 +28,11 @@
 .PARAMETER Recipe
     配方 JSON 路径（plan / bake / check / item 用）。
 .PARAMETER OutDir
-    产物落位目录（plan.json / build.json / preview.png / check.json 都在这里）。
+    产物落位目录（聚合 report.json / preview.png 都在这里；旧分片已并入报告）。
 .PARAMETER Model
     bake 的模型输出路径覆盖（缺省 = <OutDir>\<name>.glb）。
 .PARAMETER Plan
-    bake / check 使用的 plan.json 路径（bake 缺省 = 现场重算；check 必填）。
+    bake / check 使用的计划切片或旧 plan 文件路径（bake 缺省 = 现场重算；check 必填）。
 .PARAMETER Glb
     preview / check 的模型文件路径。
 .PARAMETER Manifest

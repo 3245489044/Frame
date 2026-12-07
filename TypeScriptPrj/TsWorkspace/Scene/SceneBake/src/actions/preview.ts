@@ -1,10 +1,10 @@
-/** 动作：preview —— 从 .glb 读回并渲染低分辨率三视图。 */
+/** 动作：preview —— 从 .glb 读回并渲染低分辨率三视图；preview 段并入聚合报告。 */
 
 import { join, resolve } from "node:path";
 import type { ViewName } from "../preview/camera.js";
 import { SceneBakeError } from "../errors.js";
 import { sha256Hex } from "../hash.js";
-import { writeBytesAtomic, writeJsonAtomic } from "../io.js";
+import { writeBytesAtomic } from "../io.js";
 import { renderPreview } from "../pipeline/preview.js";
 import { DEFAULT_PREVIEW_BUDGET } from "../recipe/budget.js";
 import { type ActionResult, success } from "./types.js";
@@ -15,6 +15,20 @@ export interface PreviewParams {
   readonly size?: number;
   readonly views?: ViewName[];
   readonly gutter?: number;
+}
+
+export interface PreviewSlice {
+  readonly schema: string;
+  readonly glbPath: string;
+  readonly previewHash: string;
+  readonly pngSha256: string;
+  readonly size: number;
+  readonly gutter: number;
+  readonly views: ViewName[];
+  readonly width: number;
+  readonly height: number;
+  readonly triangleCount: number;
+  readonly viewsStats: Record<string, unknown>[];
 }
 
 function normalizeSize(size: number): number {
@@ -42,7 +56,7 @@ export function runPreview(params: PreviewParams): ActionResult {
 
   const previewHash = sha256Hex(output.png);
 
-  writeJsonAtomic(join(outDir, "preview.json"), {
+  const previewSlice: PreviewSlice = {
     schema: "scene-preview/v1",
     glbPath: resolve(params.glbPath),
     // 预览文件的字节身份：用于「预览是否变化」的判定，而不是 glb 的身份。
@@ -61,7 +75,7 @@ export function runPreview(params: PreviewParams): ActionResult {
       meanDepth: item.meanDepth,
       hash: item.hash,
     })),
-  });
+  };
 
   return success(
     `预览已生成：${output.render.width}×${output.render.height}（${views.length} 视图）`,
@@ -75,6 +89,7 @@ export function runPreview(params: PreviewParams): ActionResult {
       coverage: output.render.views.map((item) => item.coverage),
       hashes: output.render.views.map((item) => item.hash),
       triangleCount: output.triangleCount,
+      previewSlice,
     },
   );
 }

@@ -10,32 +10,32 @@ export interface Rng {
   int(min: number, max: number): number;
   /** [min, max) 浮点。 */
   float(min: number, max: number): number;
+  /** [min, max) 浮点（`range` 是 Saltline 侧别名，同一语义）。 */
+  range(min: number, max: number): number;
   /** 以概率 p 返回 true。 */
   chance(p: number): boolean;
   /** 非空数组随机取一项；空数组抛出错误，禁止静默兜底。 */
   pick<T>(items: readonly T[]): T;
   /** 派生独立子序列，salt 不同则序列不同。 */
-  fork(salt?: number): Rng;
+  fork(salt?: number | string): Rng;
 }
 
-/** FNV-1a 字符串哈希，用于把稳定名称变成 seed。 */
+/** xmur3 字符串哈希：把稳定名称变成 32 位种子，避免不同串仅因低 32 位相同而撞值。 */
 export function hashSeed(...parts: Array<string | number>): number {
-  let hash = 0x811c9dc5;
-  for (const part of parts) {
-    const text = String(part);
-    for (let index = 0; index < text.length; index++) {
-      hash ^= text.charCodeAt(index);
-      hash = Math.imul(hash, 0x01000193);
-    }
-    hash ^= 0x9e;
-    hash = Math.imul(hash, 0x01000193);
+  const text = parts.map((p) => String(p)).join("");
+  let hash = 1779033703 ^ text.length;
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 3432918353);
+    hash = (hash << 13) | (hash >>> 19);
   }
-  return hash >>> 0;
+  hash = Math.imul(hash ^ (hash >>> 16), 2246822507);
+  hash = Math.imul(hash ^ (hash >>> 13), 3266489909);
+  return (hash ^ (hash >>> 16)) >>> 0;
 }
 
 /** mulberry32：小、快、可复现。 */
-export function createRng(seed = 1): Rng {
-  let state = seed >>> 0;
+export function createRng(seed: number | string = 1): Rng {
+  let state = typeof seed === "number" ? seed >>> 0 : hashSeed(seed);
 
   const next = (): number => {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -45,6 +45,8 @@ export function createRng(seed = 1): Rng {
     return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
   };
 
+  const float = (min: number, max: number): number => min + next() * (max - min);
+
   return {
     next,
     int(min, max) {
@@ -53,9 +55,8 @@ export function createRng(seed = 1): Rng {
       if (high < low) return low;
       return low + Math.floor(next() * (high - low + 1));
     },
-    float(min, max) {
-      return min + next() * (max - min);
-    },
+    float,
+    range: float,
     chance(p) {
       return next() < p;
     },

@@ -17,7 +17,7 @@
 # 1) 能力发现：有哪些 kind、参数、材质预设、预算默认值
 .\Invoke\Invoke-Frame.ps1 -Action scene-kinds
 
-# 2) 单件闭环：plan → bake → preview → check，并写 _manifest.json
+# 2) 单件闭环：plan → bake → preview → check，聚合写唯一一份 report.json
 .\Invoke\Invoke-Frame.ps1 -Action scene-item -Recipe .\recipes\crate.json -OutDir .\out\crate
 
 # 3) 批量：清单驱动，逐件子进程隔离 + 未变的件不重跑
@@ -34,11 +34,11 @@
 | 动作 | 输入 | 产出 | 退出码语义 |
 |---|---|---|---|
 | `scene-build` | — | `build/cli.js` 可执行 + 三个包产物齐 | 0 就绪 / 非 0 装配失败 |
-| `scene-plan` | `-Recipe -OutDir` | `plan.json` + `diagnostics.json` | 0 / 1（声明或落点有错） |
-| `scene-bake` | `-Recipe -OutDir [-Plan -ModelPath]` | `<name>.glb` + `build.json` | 0 / 1 |
-| `scene-preview` | `-GlbPath -OutDir` | `preview.png` + `thumb.png` + `preview.json` | 0 / 1 |
-| `scene-check` | `-Plan -GlbPath -OutDir [-Recipe -Baseline]` | `check.json`（verdict = pass/warn/fail） | 0 通过 / 1 fail |
-| `scene-item` | `-Recipe -OutDir [-WorkDir -ModelPath -Baseline]` | 整套 + `_manifest.json` | 0 / 1 |
+| `scene-plan` | `-Recipe -OutDir` | 计划切片（并入 `report.json`） | 0 / 1（声明或落点有错） |
+| `scene-bake` | `-Recipe -OutDir [-Plan -ModelPath]` | `<name>.glb` + build 段（并入 `report.json`） | 0 / 1 |
+| `scene-preview` | `-GlbPath -OutDir` | `preview.png` + `thumb.png` + preview 段（并入 `report.json`） | 0 / 1 |
+| `scene-check` | `-Plan -GlbPath -OutDir [-Recipe -Baseline]` | check 段（并入 `report.json`，verdict = pass/warn/fail） | 0 通过 / 1 fail |
+| `scene-item` | `-Recipe -OutDir [-WorkDir -ModelPath -Baseline]` | 整套 + 唯一一份 `report.json` | 0 / 1 |
 | `scene-batch` | `-Manifest -OutDir [-Jobs]` | `models/*.glb` + `batchReport.json` | 0 / 1（任一件失败即 1） |
 | `scene-catalog` | `-Root [-Catalog -OutDir]` | `catalog.json` | 0 / 1 |
 | `scene-kinds` | `[-OutDir]` | 能力清单（stdout；给了 OutDir 另落 `kinds.json`） | 0 / 1 |
@@ -93,14 +93,14 @@
 | `check/preview-silhouette-drift` / `-coverage-drift` / `-layout-drift` | warning→error | 与基线的轮廓 IoU / 覆盖率差 / aHash 距离 |
 | `check/golden-view-mismatch` / `-size-mismatch` | error | 基线视图数或尺寸变了（须显式换基线） |
 
-判据载体 = `check.json` 的 `issues[]`。**看 code 分流，不看措辞。**
+判据载体 = `report.json` 的 `check.issues[]`。**看 code 分流，不看措辞。**
 
 ## 6. 缓存与批量
 
-- `scene-batch` 的缓存键 = `sha256(配方文件字节) + 管线版本`。命中条件：`work/<name>/_manifest.json` 的 `digest` 相同且 `ok != false` 且模型还在。命中即标 `unchanged`，不重跑、不重渲染。
+- `scene-batch` 的缓存键 = `sha256(配方文件字节) + 管线版本`。命中条件：`work/<name>/report.json` 的 `digest` 相同且 `ok != false` 且模型还在。命中即标 `unchanged`，不重跑、不重渲染。
 - 每一件跑在**独立子进程**里（`node cli.js bake-item`），一件崩了只影响这一件，其余照跑。
 - 并行度 = `-Jobs`，缺省 `min(4, CPU, 16)`。
-- 想强制重跑某件：删 `work/<name>/_manifest.json`（或改配方字节）。
+- 想强制重跑某件：删 `work/<name>/report.json`（或改配方字节）。
 
 ## 7. 扩展点（改哪里，别改哪里）
 

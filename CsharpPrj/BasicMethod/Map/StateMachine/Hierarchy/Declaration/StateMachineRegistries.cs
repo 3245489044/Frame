@@ -78,6 +78,22 @@ namespace Modules.StateMachine.Hierarchy.Declaration
         public bool TryGet(string id, out CompiledStateMachine compiled)
             => _machines.TryGetValue(id ?? string.Empty, out compiled!);
 
+        /// <summary>
+        /// 声明目录 → 运行期唯一入口：按类型 id 建子机实例（每实例键一个运行时）。
+        /// <para>未登记的机器 ⇒ false（调用方必须显式 UnhandledEvent / fail-fast，禁回退隐式默认机）。</para>
+        /// </summary>
+        public bool TryCreateRuntime(string id, string? instanceKey, out StateMachineRuntime runtime)
+        {
+            if (_machines.TryGetValue(id ?? string.Empty, out var compiled))
+            {
+                runtime = new StateMachineRuntime(compiled.Definition, instanceKey);
+                return true;
+            }
+
+            runtime = null!;
+            return false;
+        }
+
         public IReadOnlyList<CompiledStateMachine> All
             => _machines.Values.OrderBy(m => m.Declaration.Id, StringComparer.Ordinal).ToList();
 

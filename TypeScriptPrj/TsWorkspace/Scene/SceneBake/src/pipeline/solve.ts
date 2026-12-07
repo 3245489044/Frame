@@ -12,11 +12,10 @@ import {
   type ScenePlan,
   planScene,
 } from "scene-framework";
-import { join } from "node:path";
 import { SceneBakeError } from "../errors.js";
 import { contentHash } from "../hash.js";
 import { planCompose } from "../compose/plan.js";
-import { readJson, writeJsonAtomic } from "../io.js";
+import { readJson } from "../io.js";
 import { type LoadedRecipe } from "../recipe/load.js";
 import type { PlanMeta } from "../recipe/schema.js";
 
@@ -87,11 +86,6 @@ export function planRecipe(loaded: LoadedRecipe): PlannedScene {
   };
 }
 
-export interface PlanArtifacts {
-  readonly planPath: string;
-  readonly diagPath: string;
-}
-
 /** 装配模式的计划：结构与常规同构，只是对象来自零件节点 × 落点。 */
 function planComposed(loaded: LoadedRecipe): PlannedScene {
   const resolved = planCompose(loaded);
@@ -137,29 +131,40 @@ function planComposed(loaded: LoadedRecipe): PlannedScene {
   };
 }
 
-export function writePlanArtifacts(workDir: string, planned: PlannedScene): PlanArtifacts {
-  const planPath = join(workDir, "plan.json");
-  const diagPath = join(workDir, "diagnostics.json");
+/**
+ * 把计划段并入聚合报告（不单独落 plan.json / diagnostics.json）。
+ * 返回写入报告所需的 plan 段与诊断段切片。
+ */
+export function composePlanSlice(planned: PlannedScene): {
+  readonly plan: PlanFile;
+  readonly diagnostics: Record<string, unknown>;
+} {
+  return {
+    plan: {
+      schema: PLAN_FILE_SCHEMA,
+      plan: planned.plan,
+      meta: planned.meta,
+      planHash: planned.planHash,
+      errorCount: planned.errorCount,
+      warningCount: planned.warningCount,
+    },
+    diagnostics: {
+      schema: "scene-diagnostics/v1",
+      name: planned.meta.name,
+      planHash: planned.planHash,
+      errorCount: planned.errorCount,
+      warningCount: planned.warningCount,
+      items: planned.diagnostics,
+    },
+  };
+}
 
-  writeJsonAtomic(planPath, {
-    schema: PLAN_FILE_SCHEMA,
-    plan: planned.plan,
-    meta: planned.meta,
-    planHash: planned.planHash,
-    errorCount: planned.errorCount,
-    warningCount: planned.warningCount,
-  });
-
-  writeJsonAtomic(diagPath, {
-    schema: "scene-diagnostics/v1",
-    name: planned.meta.name,
-    planHash: planned.planHash,
-    errorCount: planned.errorCount,
-    warningCount: planned.warningCount,
-    items: planned.diagnostics,
-  });
-
-  return { planPath, diagPath };
+/** 从聚合报告的 plan 段还原 PlanFile（供 check 读回计划身份与诊断）。 */
+export function planFileFromReport(planSlice: unknown): PlanFile | null {
+  if (!planSlice || typeof planSlice !== "object") return null;
+  const file = planSlice as PlanFile;
+  if (file.schema !== PLAN_FILE_SCHEMA || !file.plan || !file.meta) return null;
+  return file;
 }
 
 export interface PlanFile {

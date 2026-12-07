@@ -16,8 +16,10 @@ LayoutConfig
    ▼
 generateLayout()
    ├─ seed → layout / loot / spawn / decor 四条独立流
-   ├─ 主线房间（入口 → 逐间生长 → 撤离）
-   ├─ 支线房间（从已有房间再生长）
+   ├─ 房间生长（多前沿：叶子房间优先，避免大网格退化成一条蛇）
+   ├─ 走廊（确定宽/长，贴已有房间长边）
+   ├─ 支线房间（可从主线或走廊继续生长）
+   ├─ 撤离点 = 离入口最远的非走廊房间
    ├─ 门（生成树保证连通 + 少量回路门）
    ├─ 墙（共线边合并，再按门洞切段）
    ├─ 模板物件 + 散件 + 锚点
@@ -25,6 +27,9 @@ generateLayout()
         │
         ▼  layoutToSceneDecl()
      SceneDecl → planScene() → ScenePlan（objects / colliders / anchors）
+        │
+        ▼  auditWalkability()（可选，纯数据）
+     WalkAuditResult（出生→撤离路径、锚点可达、围墙漏口）
 ```
 
 ## 空间规则
@@ -35,6 +40,8 @@ generateLayout()
 - 门宽由 `doors.minWidth/maxWidth` 夹在“共享墙长度 − 0.4m”以内；门落在共享区间的随机位置，留 0.25m 边距。
 - 墙 = 所有房间四边投影到墙线（按 `axis + coord` 去重）→ 合并共线区间 → 减去门洞。因此墙段与门宽严格互补，不会出现视觉上被墙封死的门。
 - 墙的碰撞体就是这些墙段（`layoutToSceneDecl` 里按 `axis` 对调长宽），门节点不带碰撞。
+- `roomByRole` 可按角色（`entry/main/branch/exit/corridor`）覆盖房间尺寸；走廊是固定宽/长的长条房间，方向由贴墙的长边决定。
+- `mainPath` 在生成侧表示“非走廊房间数量”，不再是一条直线链；生长先试上次房间，再随机挑叶子房间，最后全房间兜底。
 
 ## 四条随机流
 
@@ -80,6 +87,7 @@ const scene = planScene(layoutToSceneDecl(plan, { id: "raid.layout" }));
 - `validateLayout(plan)`：可对已有/篡改的计划单独复检（重叠、越界、门宽、门洞位置、连通、锚点在房内）。
 - `layoutToSceneDecl(plan, options)`：`floorKind / wallKind / doorKind / anchorKinds` 可换词表，不绑定产品素材名。
 - `structureDigest` / `contentDigestOf` / `canonical`：稳定序列化与摘要，供缓存键和回归对比。
+- `auditWalkability(boxes, options)`：把 `plan.colliders` 压成 AABB，按玩家半径做 0.5m 栅格 BFS；输入 `start / exit / points / interior`，输出 `pathDistance`、`blockedPoints`、`unreachablePoints`、`escapedInterior` 与 `issues`，纯 Node 可断言。
 
 诊断码统一以 `layout/` 开头，见 `src/diagnostics.ts`。
 
@@ -88,7 +96,8 @@ const scene = planScene(layoutToSceneDecl(plan, { id: "raid.layout" }));
 - 不做导航网格与 A*：布局只保证“门在、房间连”，不保证 AI 会绕墙。导航属于下一层（R3）。
 - 不做任意角度旋转：碰撞全是 AABB，斜放会失真。
 - 不做物件互穿检测：模板作者负责物件间距；本包只保证物件在房内、不堵门。
-- 不做走廊模板与多层：当前只有单层房间图，房间之间靠共边共享墙。
+- 不做多层：当前只有单层房间图；走廊已有，但走廊不是独立图层。
+- 不做逐格寻路：`auditWalkability` 只回答“能不能到”，不产出路径点串；AI 导航仍属 R3。
 - 不改产品场景：接入 Saltline 是下一步（`Level` 接受外部 `ScenePlan` + `RaidSession`），本包不反向依赖任何产品。
 
 ## 构建与测试
@@ -101,7 +110,7 @@ Frame\PowerShellScript\Scene\Build-SceneToolchain.ps1
 tsc -b Frame\TypeScriptPrj\TsWorkspace\Scene\SceneLayout
 ```
 
-测试在中央测试仓：`Environment\CentralTest\Frame\TypeScriptTest\SceneLayout.Tests`（6 个文件 35 例），覆盖 80 个种子的可玩性、门/墙互补、双摘要隔离、配置拒绝、计划篡改复检、模板落位与 SceneDecl 桥。跑法：
+测试在中央测试仓：`Environment\CentralTest\Frame\TypeScriptTest\SceneLayout.Tests`（8 个文件 43 例），覆盖种子可玩性、门/墙互补、双摘要隔离、配置拒绝、计划篡改复检、模板落位、大网格（60×40、40 种子）、栅格可走性（整墙/开洞/漏口/半径）与 SceneDecl 桥。跑法：
 
 ```
 cd Environment\CentralTest\Frame\TypeScriptTest\SceneLayout.Tests

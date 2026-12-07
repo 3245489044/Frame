@@ -92,15 +92,20 @@ export function placeAnchors(
   return { anchors, diagnostics: bag.toArray() };
 }
 
-/** 入口/撤离的朝向：面向“相邻房间中心”，让生成物一眼看得出该往哪走。 */
-export function makeBaseYaw(rooms: readonly LayoutRoom[]): (room: LayoutRoom) => number {
+/** 入口/撤离的朝向：优先朝向自己最近的一扇门，让生成物一眼看得出该往哪走。 */
+export function makeBaseYaw(rooms: readonly LayoutRoom[], doors: readonly LayoutDoor[] = []): (room: LayoutRoom) => number {
   return (room: LayoutRoom): number => {
+    if (room.role !== "entry" && room.role !== "exit") return 0;
+    const door = doors.find((item) => item.a === room.id || item.b === room.id);
+    if (door) {
+      const dx = door.center.x - room.center.x;
+      const dz = door.center.z - room.center.z;
+      return Math.atan2(dx, dz);
+    }
     const neighbour =
       room.role === "entry"
         ? rooms[room.index + 1] ?? rooms[1]
-        : room.role === "exit"
-          ? rooms[room.index - 1] ?? rooms[rooms.length - 2]
-          : undefined;
+        : rooms[room.index - 1] ?? rooms[rooms.length - 2];
     if (!neighbour) return 0;
     const dx = neighbour.center.x - room.center.x;
     const dz = neighbour.center.z - room.center.z;

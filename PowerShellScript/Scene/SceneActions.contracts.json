@@ -30,14 +30,14 @@
         "action": "scene.plan",
         "verb": "write",
         "object": "scene.plan",
-        "purpose": "配方 → plan.json + diagnostics.json：把声明与落点规则反解成对象/锚点/碰撞体清单，不产出模型",
+        "purpose": "配方 → 计划切片（plan/diagnostics 并入聚合报告，不再单独落 plan.json/diagnostics.json）：把声明与落点规则反解成对象/锚点/碰撞体清单，不产出模型",
         "function": "Invoke-Scene.ps1 -Action plan",
         "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
         "version": "1.0"
       },
       "params": [
         { "name": "Recipe", "type": "string", "required": true, "default": "", "constraint": "配方 JSON 路径（scene-recipe/v1）" },
-        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "plan.json / diagnostics.json 落位目录" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "计划切片并入聚合报告的工作目录" },
         { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
         { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
       ],
@@ -46,7 +46,7 @@
         "message": "string",
         "data": {
           "name": "string", "planHash": "string", "recipeHash": "string", "materialHash": "string",
-          "pipelineHash": "string", "planPath": "string", "diagPath": "string",
+          "pipelineHash": "string", "planSlice": "object", "diagnosticsSlice": "object",
           "objectCount": "int", "anchorCount": "int", "colliderCount": "int",
           "errorCount": "int", "warningCount": "int"
         },
@@ -59,15 +59,15 @@
         "action": "scene.bake",
         "verb": "write",
         "object": "scene.model",
-        "purpose": "配方（+可选 plan）→ 单文件 <name>.glb 与 build.json；一个模型一个自包含文件，字节可复现",
+        "purpose": "配方（+可选计划段）→ 单文件 <name>.glb；build 段并入聚合报告；一个模型一个自包含文件，字节可复现",
         "function": "Invoke-Scene.ps1 -Action bake",
         "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
         "version": "1.0"
       },
       "params": [
         { "name": "Recipe", "type": "string", "required": true, "default": "", "constraint": "配方 JSON 路径" },
-        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "build.json 落位目录（模型缺省也放这里）" },
-        { "name": "Plan", "type": "string", "required": false, "default": "", "constraint": "plan.json 路径；给出则校验 recipeHash 一致（不一致报 pipeline/plan-stale）" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "聚合报告工作目录（模型缺省也放这里）" },
+        { "name": "Plan", "type": "string", "required": false, "default": "", "constraint": "旧 plan.json 路径（旧兼容回读）；闭环内传 planSlice，给出则校验 recipeHash 一致（不一致报 pipeline/plan-stale）" },
         { "name": "ModelPath", "type": "string", "required": false, "default": "<OutDir>/<name>.glb", "constraint": "模型输出路径覆盖" },
         { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
         { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
@@ -89,14 +89,14 @@
         "action": "scene.preview",
         "verb": "write",
         "object": "scene.preview",
-        "purpose": "从 .glb 读回再渲染低分辨率三视图（192 默认、无 AA、字节可复现），产出 preview.png + thumb.png + preview.json",
+        "purpose": "从 .glb 读回再渲染低分辨率三视图（192 默认、无 AA、字节可复现），产出 preview.png + thumb.png，preview 段并入聚合报告",
         "function": "Invoke-Scene.ps1 -Action preview",
         "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
         "version": "1.0"
       },
       "params": [
         { "name": "GlbPath", "type": "string", "required": true, "default": "", "constraint": "待预览的 .glb（必须已是自包含文件）" },
-        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "PNG 与 preview.json 落位目录" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "PNG 与聚合报告工作目录" },
         { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
         { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
       ],
@@ -117,17 +117,17 @@
         "action": "scene.check",
         "verb": "write",
         "object": "scene.gate",
-        "purpose": "门禁：预算/自包含/计划一致性/碰撞互穿/锚点可达/预览覆盖/基线漂移；verdict=pass|warn|fail 并落 check.json",
+        "purpose": "门禁：预算/自包含/计划一致性/碰撞互穿/锚点可达/预览覆盖/基线漂移；verdict=pass|warn|fail，check 段并入聚合报告",
         "function": "Invoke-Scene.ps1 -Action check",
         "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
         "version": "1.0"
       },
       "params": [
-        { "name": "Plan", "type": "string", "required": true, "default": "", "constraint": "plan.json 路径（一致性判据来源）" },
+        { "name": "Plan", "type": "string", "required": true, "default": "", "constraint": "旧 plan.json 路径（旧兼容回读）；闭环内传 planSlice，为一致性判据来源" },
         { "name": "GlbPath", "type": "string", "required": true, "default": "", "constraint": "产品 .glb 路径" },
-        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "check.json 落位；含 preview.png 时直接复用该图" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "聚合报告工作目录；含 preview.png 时直接复用该图" },
         { "name": "Recipe", "type": "string", "required": false, "default": "", "constraint": "给出则用配方预算；缺省用默认预算（判据更宽，仅用于自检）" },
-        { "name": "Baseline", "type": "string", "required": false, "default": "", "constraint": "基线目录（含 preview.png + preview.json）" },
+        { "name": "Baseline", "type": "string", "required": false, "default": "", "constraint": "基线目录（含 preview.png 与基线快照）" },
         { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
         { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
       ],
@@ -148,7 +148,7 @@
         "action": "scene.item",
         "verb": "write",
         "object": "scene.item",
-        "purpose": "单件完整闭环：plan → bake → preview → check，并写 _manifest.json（记录 digest/planHash/glbSha256/verdict）",
+        "purpose": "单件完整闭环：plan → bake → preview → check，各段聚合进唯一一份 report.json（记录 digest/planHash/glbSha256/verdict/stats）",
         "function": "Invoke-Scene.ps1 -Action item",
         "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
         "version": "1.0"
@@ -212,7 +212,7 @@
         "version": "1.0"
       },
       "params": [
-        { "name": "Root", "type": "string", "required": true, "default": "", "constraint": "扫描根（其下每个含 build.json 的目录算一件）" },
+        { "name": "Root", "type": "string", "required": true, "default": "", "constraint": "扫描根（其下每个含 report.json 的目录算一件）" },
         { "name": "Catalog", "type": "string", "required": false, "default": "<OutDir>/catalog.json", "constraint": "目录输出路径" },
         { "name": "OutDir", "type": "string", "required": false, "default": "", "constraint": "未给 Catalog 时的落位目录" },
         { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }

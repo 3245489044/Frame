@@ -3,6 +3,7 @@
 import { join, resolve } from "node:path";
 import { exists, readJson, writeJsonAtomic } from "../io.js";
 import { readdirSync, statSync } from "node:fs";
+import { reportPath, type ItemReport } from "./report.js";
 import { type ActionResult, success } from "./types.js";
 
 export interface CatalogEntry {
@@ -18,21 +19,21 @@ export interface CatalogEntry {
   coverage: number[] | null;
 }
 
-interface BuildFile {
-  name: string;
-  glbPath: string;
-  glbSha256: string;
-  planHash: string;
+interface BuildSlice {
+  name?: string;
+  glbPath?: string;
+  glbSha256?: string;
+  planHash?: string;
   stats?: { triangleCount?: number };
   fileBytes?: number;
 }
 
-interface CheckFile {
+interface CheckSlice {
   verdict?: string;
   preview?: { coverage: number }[];
 }
 
-interface PreviewFile {
+interface PreviewSlice {
   previewHash?: string;
   viewsStats?: { coverage: number }[];
 }
@@ -43,36 +44,31 @@ export interface CatalogParams {
 }
 
 function scanEntry(workDir: string): CatalogEntry | null {
-  const buildFile = join(workDir, "build.json");
-  if (!exists(buildFile)) return null;
-  const build = readJson<BuildFile>(buildFile);
+  const reportFile = reportPath(workDir);
+  if (!exists(reportFile)) return null;
+  const report = readJson<ItemReport>(reportFile);
+  const build = (report?.build ?? {}) as BuildSlice;
   if (!build.name || !build.glbPath) return null;
 
   let verdict = "unknown";
   let coverage: number[] | null = null;
-  const checkFile = join(workDir, "check.json");
-  if (exists(checkFile)) {
-    const check = readJson<CheckFile>(checkFile);
-    verdict = check.verdict ?? "unknown";
-    if (check.preview) coverage = check.preview.map((item) => item.coverage);
-  }
+  const check = (report?.check ?? {}) as CheckSlice;
+  if (check.verdict) verdict = check.verdict;
+  if (check.preview) coverage = check.preview.map((item) => item.coverage);
 
-  let previewHash: string | null = null;
-  const previewFile = join(workDir, "preview.json");
-  if (exists(previewFile)) {
-    const preview = readJson<PreviewFile>(previewFile);
-    previewHash = preview.previewHash ?? null;
-    if (!coverage && preview.viewsStats) coverage = preview.viewsStats.map((item) => item.coverage);
-  }
+  let previewHash: string | null = report?.previewHash ?? null;
+  const preview = (report?.preview ?? {}) as PreviewSlice;
+  if (!previewHash && preview.previewHash) previewHash = preview.previewHash;
+  if (!coverage && preview.viewsStats) coverage = preview.viewsStats.map((item) => item.coverage);
 
   return {
     name: build.name,
     glbFile: build.glbPath.split(/[\\/]/).pop() ?? `${build.name}.glb`,
     glbPath: resolve(build.glbPath),
-    glbSha256: build.glbSha256,
-    planHash: build.planHash,
-    triangleCount: build.stats?.triangleCount ?? 0,
-    fileBytes: build.fileBytes ?? 0,
+    glbSha256: build.glbSha256 ?? "",
+    planHash: build.planHash ?? report?.planHash ?? "",
+    triangleCount: build.stats?.triangleCount ?? report?.stats?.["triangleCount"] ?? 0,
+    fileBytes: build.fileBytes ?? report?.stats?.["fileBytes"] ?? 0,
     verdict,
     previewHash,
     coverage,

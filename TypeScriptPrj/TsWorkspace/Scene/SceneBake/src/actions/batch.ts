@@ -6,11 +6,12 @@
 
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
-import { availableParallelism } from "node:os";
-import { exists, publishFile, readBytes, readJson, writeJsonAtomic } from "../io.js";
+import { availableParallelism, tmpdir } from "node:os";
+import { removeIfExists, exists, publishFile, readBytes, readJson, writeJsonAtomic } from "../io.js";
 import { sha256Hex } from "../hash.js";
 import { type ActionResult, type ActionIssue, success } from "./types.js";
 import { type BakeItemParams, recipeDigest, runBakeItem } from "./item.js";
+import { readReport, type ItemReport } from "./report.js";
 
 interface BatchItemDecl {
   name?: string;
@@ -26,22 +27,7 @@ interface BatchManifest {
   continueOnFail?: boolean;
 }
 
-interface ItemManifest {
-  schema: string;
-  digest: string;
-  name?: string;
-  ok?: boolean;
-  verdict?: string;
-  glbPath?: string;
-  glbSha256?: string;
-  previewHash?: string;
-  planHash?: string;
-  recipeHash?: string;
-  stats?: Record<string, number>;
-  stage?: string;
-  errors?: ActionIssue[];
-  warnings?: ActionIssue[];
-}
+type ItemManifest = ItemReport;
 
 export interface BatchParams {
   readonly manifestPath: string;
@@ -64,13 +50,7 @@ interface ItemOutcome {
 }
 
 function readItemManifest(workDir: string): ItemManifest | null {
-  const path = join(workDir, "_manifest.json");
-  if (!exists(path)) return null;
-  try {
-    return readJson<ItemManifest>(path);
-  } catch {
-    return null;
-  }
+  return readReport(workDir);
 }
 
 function defaultName(recipePath: string): string {
@@ -82,8 +62,11 @@ function runOneWithProcess(
   params: BakeItemParams,
   workDir: string,
 ): Promise<{ result: ActionResult | null; message: string }> {
-  const paramsPath = join(workDir, "_item-params.json");
-  const resultPath = join(workDir, "_item-result.json");
+  // 隔离信封走系统临时目录（按 workDir + 条目名兜底命名），不留在交付的 work 目录里，
+  // 保证工作目录里的 JSON 凭据只有一份聚合报告 report.json。
+  const stamp = `${process.pid}-${basename(workDir)}`;
+  const paramsPath = join(tmpdir(), `_scene-item-${stamp}-params.json`);
+  const resultPath = join(tmpdir(), `_scene-item-${stamp}-result.json`);
   writeJsonAtomic(paramsPath, params);
 
   return new Promise((resolvePromise) => {
@@ -95,6 +78,8 @@ function runOneWithProcess(
       stderr += String(chunk);
     });
     child.on("error", (error: Error) => {
+      removeIfExists(paramsPath);
+      removeIfExists(resultPath);
       resolvePromise({ result: null, message: `子进程启动失败: ${error.message}` });
     });
     child.on("exit", (code: number | null) => {
@@ -106,6 +91,8 @@ function runOneWithProcess(
           result = null;
         }
       }
+      removeIfExists(paramsPath);
+      removeIfExists(resultPath);
       resolvePromise({
         result,
         message: result ? result.message : stderr.trim().slice(-400) || `子进程退出码 ${String(code)}`,
@@ -159,7 +146,12 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
 
   const baseDir = dirname(manifestPath);
   const outDir = resolve(params.outDir);
-  const modelsDir = resolve(params.modelsDir ?? manifest.modelsDir ?? join(outDir, "models"));
+  // 清单里的 modelsDir 相对**配方所在目录**（与 item.recipe 同一基准），不能按 outDir 解析。
+  const modelsDir = params.modelsDir
+    ? resolve(params.modelsDir)
+    : manifest.modelsDir
+      ? resolve(baseDir, manifest.modelsDir)
+      : join(outDir, "models");
   const jobs = Math.max(1, Math.min(params.jobs ?? manifest.jobs ?? 4, availableParallelism(), 16));
 
   const cliPath = process.argv[1] ?? "";

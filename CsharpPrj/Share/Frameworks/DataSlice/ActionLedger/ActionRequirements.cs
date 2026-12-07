@@ -47,17 +47,5 @@ public sealed record ActionVerdict(
     public bool Ok => State == ActionVerdictState.Pass;
 }
 
-/// <summary>运行效果事实（runfacts/run-effect 的载荷）。</summary>
-public sealed record RunEffectFacts(
-    string RunId,
-    string GoalState,
-    string RunOutcome,
-    int ExpectedActions,
-    int ObservedActions,
-    IReadOnlyList<string> MissingActions,
-    IReadOnlyList<string> OrphanActions,
-    IReadOnlyList<string> OpenActions,
-    IReadOnlyList<string> OpenLlmCalls,
-    IReadOnlyDictionary<string, int> ExpectedGain,
-    IReadOnlyDictionary<string, int> ActualGain,
-    IReadOnlyDictionary<string, int> Efficiency);
+// RunEffectFacts 已删除（DUP-5 / X-RED-2）：全仓零运行期消费，且与数据区间增益输入域不相交。
+// 保留动作账裁决（ActionVerdict）作为唯一动作面判据；数据区间增益唯一载体 = AspectGain。

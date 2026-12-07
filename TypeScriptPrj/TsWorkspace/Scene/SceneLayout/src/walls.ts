@@ -65,7 +65,6 @@ export function buildWalls(
         const index = walls.length;
         const thickness = wall.thickness;
         const height = wall.height;
-        const length = segment.to - segment.from;
         walls.push({
           id: `wall.${index}`,
           index,

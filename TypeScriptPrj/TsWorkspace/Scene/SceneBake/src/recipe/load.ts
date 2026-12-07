@@ -14,6 +14,9 @@ import { type ResolvedBudget, mergeBudget } from "./budget.js";
 import { type CustomLocRegistry, type LocRuleIssue, bindLocRules, validateLocRules } from "./locRules.js";
 import { DEFAULT_MATERIAL, type ResolvedMaterials, resolveMaterials } from "./materials.js";
 import type { SceneRecipe, SceneBudget, ComposeDecl } from "./schema.js";
+import { resolveDerive } from "./derive.js";
+import { expandSkeleton } from "./skeleton.js";
+import { expandBoneSpines } from "./boneSpine.js";
 
 export const PIPELINE_VERSION = "scene-bake/0.1.0";
 
@@ -32,6 +35,12 @@ export interface LoadedRecipe {
   readonly profile: ProfileName;
   readonly scope: "prop" | "scene";
   readonly decl: SceneDecl;
+  /** 派生层解出的表达式条数（0 表示这份配方没有用派生）。 */
+  readonly deriveCount: number;
+  /** 骨点表条目数（0 表示这份配方没有 skeleton 段）。 */
+  readonly boneCount: number;
+  /** 沿骨段取样的脊线条数（0 表示没有节点用 spineBone）。 */
+  readonly boneSpineCount: number;
   /** 装配模式：复用已烘好的零件；与 decl 互斥。 */
   readonly compose: ComposeDecl | null;
   readonly rules: Readonly<Record<string, ProceduralLocRule>>;
@@ -133,14 +142,30 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
 
   const budget = mergeBudget(raw.budget, options.budgetOverride);
   const custom = options.customRules ?? {};
-  const rules = bindLocRules(raw.locRules, custom);
-  const issues = validateLocRules(raw.locRules, custom);
   const materials = resolveMaterials(materialDecls, budget.maxTextureSize, budget.textures);
 
   // 装配模式的 decl 是合成的空壳：类型需要它，但计划由 compose 求解。
-  const decl: SceneDecl = compose
-    ? { id: raw.id, version: raw.version ?? 1, matrix: {}, locs: {}, placements: [], nodes: [] }
-    : (raw.decl as SceneDecl);
+  //
+  // 派生层在装载阶段调用，而不是在 props 里调用：`@head.size.0 * 1.06` 必须在
+  // 计划之前就变成数字，否则同一个节点会在不同批里解出不同形状（批次缓存按键分桶）。
+  // 落点规则一起解：`@loc.headAt.origin.1` 让「头发垂到哪」锚在骨架上。
+  // 骨架先展开：`@bone.ankleL.1` 要在同一次派生里就能引用，否则「先解派生、再解骨架」
+  // 会让引用它的分量为未解，整份配方落到 derive/unresolved。
+  const bones = !compose && raw.skeleton ? expandSkeleton(raw.skeleton) : undefined;
+  const derived = compose
+    ? null
+    : resolveDerive(raw.decl as SceneDecl, raw.locRules, {
+        bones: bones as unknown as Record<string, unknown> | undefined,
+      });
+  const derivedDecl: SceneDecl = derived
+    ? derived.decl
+    : { id: raw.id, version: raw.version ?? 1, matrix: {}, locs: {}, placements: [], nodes: [] };
+  // 骨段取样必须排在派生之后：from/to 指的就是骨点表，骨架没展开时无从取值。
+  const boneSpines = bones ? expandBoneSpines(derivedDecl, bones as unknown as Record<string, number | readonly number[]>) : null;
+  const decl: SceneDecl = boneSpines ? boneSpines.decl : derivedDecl;
+  const locRuleDecls = (derived?.locRules ?? raw.locRules) as unknown as Parameters<typeof bindLocRules>[0];
+  const rules = bindLocRules(locRuleDecls, custom);
+  const issues = validateLocRules(locRuleDecls, custom);
 
   const normalized: SceneRecipe = { ...raw, materials: materialDecls, profile, seed, scope };
   const recipeHash = contentHash({ ...normalized, decl: raw.decl, compose: raw.compose });
@@ -164,12 +189,16 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     profile,
     scope,
     decl,
+    deriveCount: derived?.expressionCount ?? 0,
+    boneCount: bones ? Object.keys(bones).length : 0,
+    boneSpineCount: boneSpines?.spineCount ?? 0,
     compose,
     rules,
     materials,
     budget,
     issues,
     declDiagnostics: compose ? [] : validateSceneDecl(decl),
+    // 派生失败时 validation 之前就抛错了，因此这里只需报告「派生用了几条表达式」。
     context: { seed },
   };
 }

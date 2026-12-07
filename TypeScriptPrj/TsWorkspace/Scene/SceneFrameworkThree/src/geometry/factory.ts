@@ -109,6 +109,61 @@ function torusGeometry(params: BuilderParams): THREE.BufferGeometry {
   return new THREE.TorusGeometry(radius, tube, radial, tubular);
 }
 
+/** 圆锥/棱锥：radius 底半径、height 高、segments 圆周分段。 */
+function coneGeometry(params: BuilderParams): THREE.BufferGeometry {
+  const radius = num(params, "radius", 0.25);
+  const height = num(params, "height", 0.6);
+  const segments = Math.max(3, Math.round(num(params, "segments", 16)));
+  const geometry = new THREE.ConeGeometry(radius, height, segments);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** 扁平环/垫圈：inner/outer 半径、segments、厚度（沿 Y）。 */
+function ringGeometry(params: BuilderParams): THREE.BufferGeometry {
+  const inner = num(params, "innerRadius", 0.1);
+  const outer = num(params, "outerRadius", 0.3);
+  const segments = Math.max(3, Math.round(num(params, "segments", 32)));
+  const geometry = new THREE.RingGeometry(inner, outer, segments);
+  const thickness = num(params, "thickness", 0);
+  if (thickness > 1e-5) {
+    geometry.rotateX(-Math.PI / 2);
+    geometry.translate(0, thickness / 2, 0);
+  }
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** 沿样条曲线扫掠的圆管：points 控制点、radius、radialSegments、closed。 */
+function tubeGeometry(params: BuilderParams): THREE.BufferGeometry {
+  const points = vec3List(params, "points", []);
+  const radius = num(params, "radius", 0.03);
+  const radialSegments = Math.max(3, Math.round(num(params, "radialSegments", 8)));
+  const closed = params.closed === true;
+  const vectors = points.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+  const curve = new THREE.CatmullRomCurve3(vectors, closed, "catmullrom", num(params, "tension", 0));
+  const length = curve.getLength();
+  const tubularSegments = Math.max(2, Math.ceil(length / Math.max(0.08, radius * 3)));
+  const geometry = new THREE.TubeGeometry(curve, Math.min(tubularSegments, 400), radius, radialSegments, closed);
+  const uv = geometry.attributes.uv as THREE.BufferAttribute | undefined;
+  if (uv) {
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getX(i) * length, uv.getY(i) * Math.PI * 2 * radius);
+    }
+    uv.needsUpdate = true;
+  }
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function vec3List(params: BuilderParams, key: string, fallback: [number, number, number][]): [number, number, number][] {
+  const value = params[key];
+  if (!Array.isArray(value)) return [...fallback];
+  return value
+    .filter((p): p is [number, number, number] => Array.isArray(p) && p.length === 3 && p.every((n) => typeof n === "number"))
+    .map((p) => [p[0], p[1], p[2]] as [number, number, number]);
+}
+
 /** 内联原语表：kind → Three 工厂。 */
 export const INLINE_GEOMETRY_FACTORIES: Readonly<Record<string, GeometryFactoryFn>> = {
   box: roundedBoxGeometry,
@@ -121,6 +176,9 @@ export const INLINE_GEOMETRY_FACTORIES: Readonly<Record<string, GeometryFactoryF
   sphere: sphereGeometry,
   ellipsoid: sphereGeometry,
   torus: torusGeometry,
+  cone: coneGeometry,
+  ring: ringGeometry,
+  tube: tubeGeometry,
 };
 
 /**

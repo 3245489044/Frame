@@ -129,4 +129,21 @@ public static partial class ActionAuditEvaluator
                 return;
         }
     }
+
+    /// <summary>空孤儿白名单（只读集合；不参与任何写语义）。</summary>
+    private sealed class EmptySet : IReadOnlySet<string>
+    {
+        public static EmptySet Instance { get; } = new();
+
+        public int Count => 0;
+        public bool Contains(string item) => false;
+        public bool IsProperSubsetOf(IEnumerable<string> other) => other.Any();
+        public bool IsProperSupersetOf(IEnumerable<string> other) => false;
+        public bool IsSubsetOf(IEnumerable<string> other) => true;
+        public bool IsSupersetOf(IEnumerable<string> other) => !other.Any();
+        public bool Overlaps(IEnumerable<string> other) => false;
+        public bool SetEquals(IEnumerable<string> other) => !other.Any();
+        public IEnumerator<string> GetEnumerator() => Enumerable.Empty<string>().GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 }

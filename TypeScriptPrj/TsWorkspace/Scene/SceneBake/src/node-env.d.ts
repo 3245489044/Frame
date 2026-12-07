@@ -16,6 +16,7 @@ declare const process: {
   cwd(): string;
   exit(code?: number): never;
   exitCode?: number;
+  pid: number;
   stdout: { write(chunk: string): boolean };
   stderr: { write(chunk: string): boolean };
 };
@@ -70,6 +71,7 @@ declare module "node:url" {
 
 declare module "node:os" {
   export function availableParallelism(): number;
+  export function tmpdir(): string;
 }
 
 declare module "node:child_process" {

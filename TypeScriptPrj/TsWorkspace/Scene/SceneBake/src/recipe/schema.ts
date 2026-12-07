@@ -6,6 +6,7 @@
  */
 
 import type { SceneDecl } from "scene-framework";
+import type { SkeletonDecl } from "./skeleton.js";
 
 export type Vec3Tuple = [number, number, number];
 
@@ -154,6 +155,8 @@ export interface SceneRecipe {
   decl?: SceneDecl;
   /** 装配模式：复用已烘好的零件，不重复建模。 */
   compose?: ComposeDecl;
+  /** 骨架：全身坐标的唯一来源。节点用 `@bone.*` 引用其骨点。 */
+  skeleton?: SkeletonDecl;
   locRules?: Record<string, LocRuleDecl>;
   materials?: MaterialDecl[];
   props?: { use?: string[] };

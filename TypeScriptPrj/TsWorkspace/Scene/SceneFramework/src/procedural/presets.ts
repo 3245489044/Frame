@@ -6,7 +6,7 @@
  * 于是同一份视觉既不需要内嵌图片，也不会在两端悄悄分叉。
  */
 
-import { clamp01, fbm2, mixN, noise2, tileFbm } from "./noise.js";
+import { clamp01, fbm2, mixN, noise2, smooth01, tileFbm } from "./noise.js";
 import type { SurfaceSample } from "./surface.js";
 
 export type Rgb = readonly [number, number, number];
@@ -110,5 +110,84 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
     };
   },
 };
+
+/* ─── 内容级纯采样（Saltline 场景迁入）──────────────────────────
+ * 这些函数 (u,v) → SurfaceSample，只依赖本包噪声工具，不碰 Canvas/THREE/DOM。
+ * 它们是 content 侧的表面配方示例；框架只提供采样管线与噪声，色板/纹路归属内容层。
+ */
+
+/** 波纹金属板：肋条余弦起伏 + 纵向 streaks + 锈斑 + 搭接缝。 */
+export function corrugatedSample(u: number, v: number): SurfaceSample {
+  const TAU = Math.PI * 2;
+  const w = u * 10;
+  const cz = 0.5 + 0.5 * Math.cos(w * TAU);
+  const big = fbm2(u * 2, v * 2, 4);
+  const streak = fbm2(u * 40, v * 1, 3);
+  const streak2 = fbm2(u * 10, v * 1, 3);
+  const lapV = 1 - smooth01(0.0015, 0.004, Math.abs(v - 0.012) * 2.286);
+  const lapZone = (1 - smooth01(0, 0.32, (v - 0.012) * 2.286)) * (v >= 0.012 ? 1 : 0);
+  const fi = Math.floor(w + 0.5);
+  const onC = ((fi % 5) + 5) % 5 === 0 ? 1 : 0;
+  const fd = Math.hypot(((w - fi) / 10) * 0.762, (v - 0.5) * 2.286);
+  const fast = onC * (1 - smooth01(0.006, 0.008, fd));
+  const washer = onC * (1 - smooth01(0.011, 0.014, fd)) * (1 - fast);
+  const rg = fbm2(u * 90, v * 270, 3);
+  const which = smooth01(0.45, 0.7, fbm2(u * 3, v * 1, 3));
+  const rust = smooth01(0.5, 0.95, lapZone * which * (0.55 + 0.9 * streak) + (rg - 0.5) * 0.22) * (0.5 + 0.5 * rg);
+
+  const tone = (0.9 + 0.2 * (big - 0.5)) * (0.95 + 0.1 * (streak2 - 0.5));
+  let r = 0.43 * tone;
+  let g = 0.47 * tone;
+  let b = 0.52 * tone;
+  const white = smooth01(0.6, 0.9, streak) * 0.12;
+  r = mixN(r, 0.6, white);
+  g = mixN(g, 0.62, white);
+  b = mixN(b, 0.64, white);
+  const dirtV = (1 - cz) * smooth01(0.4, 0.75, fbm2(u * 3, v * 2, 4)) * 0.5;
+  const dirtK = dirtV * 0.6;
+  r = mixN(r, 0.25, dirtK);
+  g = mixN(g, 0.24, dirtK);
+  b = mixN(b, 0.22, dirtK);
+  const rustR = mixN(0.24, 0.42, rg);
+  const rustG = mixN(0.16, 0.28, rg);
+  const rustB = mixN(0.12, 0.17, rg);
+  r = mixN(r, rustR, rust);
+  g = mixN(g, rustG, rust);
+  b = mixN(b, rustB, rust);
+  r = mixN(r, 0.5, fast);
+  g = mixN(g, 0.52, fast);
+  b = mixN(b, 0.54, fast);
+  const shade = (1 - washer * 0.4) * (1 - lapV * 0.5);
+  r *= shade;
+  g *= shade;
+  b *= shade;
+
+  let rough = 0.5 + (streak2 - 0.5) * 0.14 + (big - 0.5) * 0.12;
+  rough = mixN(rough, 0.8, dirtV);
+  rough = mixN(rough, 0.92, rust);
+  const metal = 0.72 * (1 - rust * 0.9) * (1 - dirtV * 0.6);
+  const ao = mixN(0.72, 1.0, smooth01(0, 0.6, cz)) * (1 - lapV * 0.4);
+  const height = cz * 0.9 + (noise2(u * 160, v * 480) - 0.5) * 0.008 + fast * 0.05 - lapV * 0.03;
+  return { r, g, b, height, rough, metal, ao };
+}
+
+/** 沥青：0..1 无缝平铺，骨料 / 补丁 / 裂缝。 */
+export function asphaltSample(u: number, v: number): SurfaceSample {
+  const agg = tileFbm(u, v, 160, 3) * 0.55 + tileFbm(u, v, 420, 2) * 0.45;
+  const patch = smooth01(0.48, 0.62, tileFbm(u, v, 4, 4));
+  const crack = 1 - smooth01(0, 0.02, Math.abs(tileFbm(u, v, 6, 5) - 0.5));
+  let c = 0.085 + 0.06 * agg;
+  c *= 1 - 0.28 * patch;
+  c *= 1 - 0.4 * crack;
+  return {
+    r: c * 1.02,
+    g: c,
+    b: c * 0.97,
+    height: agg * 0.18 + patch * 0.25 - crack * 0.35,
+    rough: 0.88 - agg * 0.08 + crack * 0.06,
+    metal: 0.02,
+    ao: 1 - crack * 0.4 - patch * 0.05,
+  };
+}
 
 export const SURFACE_PRESET_NAMES: readonly string[] = Object.keys(SURFACE_PRESETS).sort();

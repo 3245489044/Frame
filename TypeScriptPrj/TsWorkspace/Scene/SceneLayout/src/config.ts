@@ -12,7 +12,7 @@ import { DiagnosticBag, type Diagnostic } from "scene-framework";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
 
-export type LayoutRole = "entry" | "main" | "branch" | "exit";
+export type LayoutRole = "entry" | "main" | "branch" | "exit" | "corridor";
 
 /** 房间尺寸区间，单位是格（不是米）。 */
 export interface RoomSizeSpec {
@@ -95,16 +95,29 @@ export interface RoomTemplate {
   tags?: readonly string[];
 }
 
+/** 走廊：狭长的连接房间，用来把大网格里的房间簇拉开距离、形成通道。 */
+export interface CorridorSpec {
+  /** 条数。 */
+  count: CountRange;
+  /** 宽度（格），建议 2 格以上以保证能开门。 */
+  width: CountRange;
+  /** 长度（格）。 */
+  length: CountRange;
+}
+
 export interface LayoutConfig {
   seed: string | number;
   grid: LayoutGridSpec;
   room: RoomSizeSpec;
+  /** 按角色覆盖房间尺寸；未列出的角色沿用 room。 */
+  roomByRole?: Partial<Record<LayoutRole, RoomSizeSpec>>;
   /** 主线房间数，含入口与撤离；min 至少为 2。 */
   mainPath: CountRange;
   branch?: {
     count: CountRange;
     rooms: CountRange;
   };
+  corridors?: CorridorSpec;
   wall?: WallSpec;
   doors?: DoorSpec;
   templates?: readonly RoomTemplate[];
@@ -117,8 +130,10 @@ export interface NormalizedLayoutConfig {
   readonly seed: string | number;
   readonly grid: Required<LayoutGridSpec>;
   readonly room: RoomSizeSpec;
+  readonly roomByRole: Partial<Record<LayoutRole, RoomSizeSpec>>;
   readonly mainPath: CountRange;
   readonly branch: { readonly count: CountRange; readonly rooms: CountRange };
+  readonly corridors?: CorridorSpec;
   readonly wall: WallSpec;
   readonly doors: DoorSpec;
   readonly templates: readonly RoomTemplate[];
@@ -146,8 +161,10 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
       margin: input.grid.margin ?? DEFAULT_MARGIN,
     },
     room: input.room,
+    roomByRole: input.roomByRole ?? {},
     mainPath: input.mainPath,
     branch: input.branch ?? DEFAULT_BRANCH,
+    corridors: input.corridors,
     wall: input.wall ?? DEFAULT_WALL,
     doors: input.doors ?? DEFAULT_DOORS,
     templates: input.templates ?? [],
@@ -217,6 +234,39 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
     bag.error(LayoutDiagnosticCode.ConfigBranchInvalid, "branch.count/rooms 必须是非负整数区间且 min ≤ max", {
       path: "branch",
     });
+  }
+
+  for (const [role, spec] of Object.entries(config.roomByRole)) {
+    if (!spec) continue;
+    if (!isPositiveInt(spec.min[0]) || !isPositiveInt(spec.min[1]) || !isPositiveInt(spec.max[0]) || !isPositiveInt(spec.max[1]) || spec.min[0] > spec.max[0] || spec.min[1] > spec.max[1]) {
+      bag.error(LayoutDiagnosticCode.ConfigRoomSizeInvalid, `roomByRole.${role} 尺寸必须是正整数且 min ≤ max`, {
+        path: `roomByRole.${role}`,
+      });
+    }
+  }
+
+  if (config.corridors) {
+    const { count, width, length } = config.corridors;
+    if (
+      !Number.isInteger(count.min) ||
+      !Number.isInteger(count.max) ||
+      count.min < 0 ||
+      count.max < count.min ||
+      !Number.isInteger(width.min) ||
+      !Number.isInteger(width.max) ||
+      width.min < 1 ||
+      width.max < width.min ||
+      !Number.isInteger(length.min) ||
+      !Number.isInteger(length.max) ||
+      length.min < 2 ||
+      length.max < length.min
+    ) {
+      bag.error(
+        LayoutDiagnosticCode.ConfigBranchInvalid,
+        "corridors.count/width/length 必须是整数区间，且 width ≥ 1、length ≥ 2",
+        { path: "corridors" },
+      );
+    }
   }
 
   if (!(wall.thickness > 0) || !(wall.height > 0) || (gridOk && wall.thickness >= grid.cell)) {

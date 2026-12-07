@@ -11,6 +11,8 @@ export {
 } from './core/renderTargetPolicy.js';
 export { createFullscreenMaterial } from './core/fullscreen.js';
 export type { FullscreenDraw } from './core/fullscreen.js';
+export type { FrameContext, PassCapabilities, RenderPass } from './core/renderPass.js';
+export { wrapLegacyPass } from './core/renderPass.js';
 export * from './shaders/index.js';
 export { BloomPass } from './passes/bloomPass.js';
 export { CompositePass } from './passes/compositePass.js';

@@ -2,7 +2,7 @@
  * 装配求解：配方 compose 段 → 落点 → ScenePlan。
  *
  * 装配模式的计划与常规模式同构（objects / anchors / colliders / diagnostics），
- * 这样 plan.json、门禁、预览、批量报告全都不需要为它开特例。
+ * 这样聚合报告、门禁、预览、批量报告全都不需要为它开特例。
  * 差别只在语义：一个 object 代表「某零件里的某个节点，被摆到某个落点上」。
  */
 

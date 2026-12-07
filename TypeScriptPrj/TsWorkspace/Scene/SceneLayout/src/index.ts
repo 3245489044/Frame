@@ -21,6 +21,7 @@ export type { LayoutDiagnosticCodeName } from "./diagnostics.js";
 
 // ─── 配置 ────────────────────────────────────────────────
 export type {
+  CorridorSpec,
   DecorScatterSpec,
   DoorSpec,
   LayoutConfig,
@@ -95,3 +96,15 @@ export {
 // ─── SceneDecl 桥 ────────────────────────────────────────
 export type { LayoutSceneOptions } from "./scene.js";
 export { layoutToSceneDecl } from "./scene.js";
+
+// ─── 可编程验收 ──────────────────────────────────────────
+export type {
+  AuditBox,
+  AuditPoint,
+  AuditRect,
+  WalkAuditIssue,
+  WalkAuditIssueCode,
+  WalkAuditOptions,
+  WalkAuditResult,
+} from "./audit.js";
+export { auditWalkability } from "./audit.js";

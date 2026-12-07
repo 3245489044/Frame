@@ -103,11 +103,13 @@ export function applyRipple(
 interface BoundaryEdge {
   readonly a: number;
   readonly b: number;
+  /** 该边所属三角形里不在边上的第三个顶点——用来判「环带该朝哪侧外翻」。 */
+  readonly opposite: number;
 }
 
-/** 收集「只被一个三角形用到」的边，保留它在该三角形里的走向（a→b）。 */
+/** 收集「只被一个三角形用到」的边，保留它在该三角形里的走向（a→b）与对顶点。 */
 function collectBoundaryEdges(indices: readonly number[], vertexCount: number): BoundaryEdge[] {
-  const seen = new Map<string, { a: number; b: number; count: number }>();
+  const seen = new Map<string, { a: number; b: number; count: number; opposite: number }>();
   for (let index = 0; index < indices.length; index += 3) {
     const trio = [indices[index], indices[index + 1], indices[index + 2]];
     for (let corner = 0; corner < 3; corner++) {
@@ -119,14 +121,14 @@ function collectBoundaryEdges(indices: readonly number[], vertexCount: number): 
       if (entry) {
         entry.count += 1;
       } else {
-        seen.set(key, { a, b, count: 1 });
+        seen.set(key, { a, b, count: 1, opposite: trio[(corner + 2) % 3] });
       }
     }
   }
 
   const boundary: BoundaryEdge[] = [];
   for (const entry of seen.values()) {
-    if (entry.count === 1) boundary.push({ a: entry.a, b: entry.b });
+    if (entry.count === 1) boundary.push({ a: entry.a, b: entry.b, opposite: entry.opposite });
   }
   return boundary;
 }
@@ -199,19 +201,6 @@ export function applyShell(geometry: THREE.BufferGeometry, options: ShellOptions
 
   const boundary = collectBoundaryEdges(Array.from(source as ArrayLike<number>), vertexCount);
 
-  // 环带法线的朝向判据：远离壳心。凸长条（四肢/甲片）的开口环带自然指向端部外侧。
-  let centerX = 0;
-  let centerY = 0;
-  let centerZ = 0;
-  for (let index = 0; index < vertexCount; index++) {
-    centerX += positionAttr.getX(index);
-    centerY += positionAttr.getY(index);
-    centerZ += positionAttr.getZ(index);
-  }
-  centerX /= vertexCount;
-  centerY /= vertexCount;
-  centerZ /= vertexCount;
-
   for (const edge of boundary) {
     const ax = positionAttr.getX(edge.a);
     const ay = positionAttr.getY(edge.a);
@@ -226,14 +215,16 @@ export function applyShell(geometry: THREE.BufferGeometry, options: ShellOptions
     const ny = (normalAttr.getY(edge.a) + normalAttr.getY(edge.b)) / 2;
     const nz = (normalAttr.getZ(edge.a) + normalAttr.getZ(edge.b)) / 2;
 
-    // rim 法线 = 边方向 × 表面法线，再按「远离壳心」定向。
+    // rim 法线 = 边方向 × 表面法线，再朝「该三角形的对顶点」的反方向翻出去。
+    // 用对顶点而不是「远离壳心」判朝向：壳心判据在曲率平缓的环带上（穹顶、胴甲）
+    // 逐边符号会来回翻，环带明暗就成锯齿；对顶点是同一侧的内点，方向稳定。
     let mx = ey * nz - ez * ny;
     let my = ez * nx - ex * nz;
     let mz = ex * ny - ey * nx;
-    const midX = (ax + bx) / 2 - centerX;
-    const midY = (ay + by) / 2 - centerY;
-    const midZ = (az + bz) / 2 - centerZ;
-    if (mx * midX + my * midY + mz * midZ < 0) {
+    const inwardX = positionAttr.getX(edge.opposite) - (ax + bx) / 2;
+    const inwardY = positionAttr.getY(edge.opposite) - (ay + by) / 2;
+    const inwardZ = positionAttr.getZ(edge.opposite) - (az + bz) / 2;
+    if (mx * inwardX + my * inwardY + mz * inwardZ > 0) {
       mx = -mx;
       my = -my;
       mz = -mz;
@@ -280,7 +271,81 @@ export function applyShell(geometry: THREE.BufferGeometry, options: ShellOptions
   return shell;
 }
 
-/** 按 uv.y 区间切出子网格（保留原顶点共享关系，所以切口的边才是真正的边界边）。 */
+/**
+ * 按 uv.y 区间切出子网格：在边界上**真正裁剪三角**，而不是丢掉整块三角。
+ *
+ * 丢整块的做法要求每片至少含一圈完整环，否则该片会空掉——配方写「4 片」结果出来 2 片
+ * 甚至 0 片，而且没有任何报错。裁剪把跨越边界的三角切成多边形再扇形三角化，切口落在
+ * 精确的 v 值上：片边是直的，且与网格密度无关。
+ */
+interface BandVertex {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly nx: number;
+  readonly ny: number;
+  readonly nz: number;
+  readonly u: number;
+  readonly v: number;
+}
+
+function bandVertex(
+  position: THREE.BufferAttribute,
+  normal: THREE.BufferAttribute,
+  uv: THREE.BufferAttribute,
+  index: number,
+): BandVertex {
+  let nx = normal.getX(index);
+  let ny = normal.getY(index);
+  let nz = normal.getZ(index);
+  const length = Math.hypot(nx, ny, nz) || 1;
+  nx /= length;
+  ny /= length;
+  nz /= length;
+  return {
+    x: position.getX(index),
+    y: position.getY(index),
+    z: position.getZ(index),
+    nx,
+    ny,
+    nz,
+    u: uv.getX(index),
+    v: uv.getY(index),
+  };
+}
+
+function interpolateBandVertex(a: BandVertex, b: BandVertex, t: number, v: number): BandVertex {
+  return {
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    z: a.z + (b.z - a.z) * t,
+    nx: a.nx + (b.nx - a.nx) * t,
+    ny: a.ny + (b.ny - a.ny) * t,
+    nz: a.nz + (b.nz - a.nz) * t,
+    u: a.u + (b.u - a.u) * t,
+    v,
+  };
+}
+
+/** 多边形按 v 半空间裁剪（Sutherland–Hodgman 的一维版本）。 */
+function clipBand(polygon: readonly BandVertex[], bound: number, keepGreater: boolean): BandVertex[] {
+  const output: BandVertex[] = [];
+  for (let index = 0; index < polygon.length; index++) {
+    const current = polygon[index];
+    const next = polygon[(index + 1) % polygon.length];
+    const currentIn = keepGreater ? current.v >= bound : current.v <= bound;
+    const nextIn = keepGreater ? next.v >= bound : next.v <= bound;
+    if (currentIn) output.push(current);
+    if (currentIn !== nextIn) {
+      const denominator = next.v - current.v;
+      if (Math.abs(denominator) < 1e-12) continue;
+      const t = (bound - current.v) / denominator;
+      output.push(interpolateBandVertex(current, next, t, bound));
+    }
+  }
+  return output;
+}
+
 function sliceBand(
   position: THREE.BufferAttribute,
   normal: THREE.BufferAttribute,
@@ -290,41 +355,42 @@ function sliceBand(
   vHi: number,
   outward: number,
 ): THREE.BufferGeometry | undefined {
-  const remap = new Map<number, number>();
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
   const bandIndices: number[] = [];
+  const remap = new Map<string, number>();
 
-  const local = (source: number): number => {
-    const existing = remap.get(source);
+  const local = (vertex: BandVertex): number => {
+    // 相邻三角裁出来的同一个切口点必须合并，否则切口内部会被当成边界边、补出一圈假环带。
+    const key = `${vertex.x.toFixed(6)},${vertex.y.toFixed(6)},${vertex.z.toFixed(6)}|${vertex.u.toFixed(5)},${vertex.v.toFixed(5)}`;
+    const existing = remap.get(key);
     if (existing !== undefined) return existing;
     const index = positions.length / 3;
-    let nx = normal.getX(source);
-    let ny = normal.getY(source);
-    let nz = normal.getZ(source);
-    const length = Math.hypot(nx, ny, nz) || 1;
-    nx /= length;
-    ny /= length;
-    nz /= length;
     positions.push(
-      position.getX(source) + nx * outward,
-      position.getY(source) + ny * outward,
-      position.getZ(source) + nz * outward,
+      vertex.x + vertex.nx * outward,
+      vertex.y + vertex.ny * outward,
+      vertex.z + vertex.nz * outward,
     );
-    normals.push(nx, ny, nz);
-    uvs.push(uv.getX(source), uv.getY(source));
-    remap.set(source, index);
+    normals.push(vertex.nx, vertex.ny, vertex.nz);
+    uvs.push(vertex.u, vertex.v);
+    remap.set(key, index);
     return index;
   };
 
   for (let index = 0; index < indices.length; index += 3) {
-    const a = indices[index];
-    const b = indices[index + 1];
-    const c = indices[index + 2];
-    const vAvg = (uv.getY(a) + uv.getY(b) + uv.getY(c)) / 3;
-    if (vAvg < vLo || vAvg > vHi) continue;
-    bandIndices.push(local(a), local(b), local(c));
+    const triangle = [
+      bandVertex(position, normal, uv, indices[index]),
+      bandVertex(position, normal, uv, indices[index + 1]),
+      bandVertex(position, normal, uv, indices[index + 2]),
+    ];
+    let polygon = clipBand(triangle, vLo, true);
+    if (polygon.length < 3) continue;
+    polygon = clipBand(polygon, vHi, false);
+    if (polygon.length < 3) continue;
+    for (let corner = 1; corner < polygon.length - 1; corner++) {
+      bandIndices.push(local(polygon[0]), local(polygon[corner]), local(polygon[corner + 1]));
+    }
   }
 
   if (bandIndices.length === 0) return undefined;
@@ -335,7 +401,6 @@ function sliceBand(
   geometry.setIndex(bandIndices);
   return geometry;
 }
-
 /**
  * 分片甲：沿 V 切 `bands` 片，每片独立 `applyShell`，第 k 片沿法线外扩 `k * step`。
  *

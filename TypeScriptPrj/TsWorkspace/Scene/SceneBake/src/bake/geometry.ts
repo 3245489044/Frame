@@ -370,10 +370,14 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
   return geometry;
 }
 
+/** 截面第二半径（`radii[1]`）的定向轴。 */
+export type SweepWidthAxis = "auto" | "x" | "y" | "z";
+
 export interface SweepOptions {
   /** 脊线控制点 `[x,y,z]`，至少 2 个；曲线按折线直接连（不插值）。 */
   readonly spine: readonly (readonly [number, number, number])[];
-  /** 与脊线等长的截面半径 `[rx, ry]`：rx 沿法向、ry 沿副法向。 */
+  /** 与脊线等长的截面半径 `[rx, ry]`。`widthAxis="auto"` 时 rx 沿法向、ry 沿副法向；
+   *  显式指定宽度轴时 ry 沿该轴、rx 沿其垂直方向。 */
   readonly radii: readonly (readonly [number, number])[];
   /** 截面圆周分段。 */
   readonly sides: number;
@@ -381,6 +385,17 @@ export interface SweepOptions {
   readonly refine?: number;
   readonly capStart?: boolean;
   readonly capEnd?: boolean;
+  /**
+   * 截面第二半径 `radii[1]` 落在哪个世界轴上。
+   * `"auto"`（默认）沿用平行移动标架，轴序会随脊线首切向翻转（同一种 `[rx,ry]` 写法
+   * 在竖直脊线与斜脊线下含义相反）；显式声明后轴序固定，宽度不再需要试。
+   */
+  readonly widthAxis?: SweepWidthAxis;
+  /**
+   * 端点截面压平：首末两站的截面顶点强制落在该站脊线的 Y 高度上，
+   * 保证"几何端点 = 脊线端点"。适合布片/发片这类薄片；管道类不要开（会切斜截面）。
+   */
+  readonly clampToSpine?: boolean;
 }
 
 /** 沿脊线扫掠椭圆截面（平行移动坐标架，避免扭转）。 */
@@ -435,6 +450,37 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     frames.push(carried.normalize());
   }
 
+  // 截面基：auto 沿用平行移动标架（rx 沿法轴、ry 沿副法轴）；显式 widthAxis 时
+  // 把 ry 钉在指定世界轴上、rx 取其垂直方向，轴序不再随首切向翻转。
+  const widthAxisOption = options.widthAxis ?? "auto";
+  const axisVector =
+    widthAxisOption === "x"
+      ? new THREE.Vector3(1, 0, 0)
+      : widthAxisOption === "y"
+        ? new THREE.Vector3(0, 1, 0)
+        : widthAxisOption === "z"
+          ? new THREE.Vector3(0, 0, 1)
+          : null;
+  const clampToSpine = options.clampToSpine === true;
+  const rxAxes: THREE.Vector3[] = [];
+  const ryAxes: THREE.Vector3[] = [];
+  for (let i = 0; i < stations; i++) {
+    if (!axisVector) {
+      rxAxes.push(frames[i].clone());
+      ryAxes.push(new THREE.Vector3().crossVectors(tangents[i], frames[i]).normalize());
+      continue;
+    }
+    const width = axisVector
+      .clone()
+      .sub(tangents[i].clone().multiplyScalar(axisVector.dot(tangents[i])));
+    if (width.lengthSq() < 1e-8) width.copy(frames[i]);
+    if (width.lengthSq() < 1e-8) width.set(0, 0, 1);
+    width.normalize();
+    if (i > 0 && width.dot(ryAxes[i - 1]) < 0) width.negate();
+    ryAxes.push(width);
+    rxAxes.push(new THREE.Vector3().crossVectors(tangents[i], width).normalize());
+  }
+
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
@@ -447,8 +493,9 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
 
   for (let i = 0; i < stations; i++) {
     const center = points[i];
-    const normalAxis = frames[i];
-    const binormalAxis = new THREE.Vector3().crossVectors(tangents[i], normalAxis).normalize();
+    const normalAxis = rxAxes[i];
+    const binormalAxis = ryAxes[i];
+    const flatY = clampToSpine && (i === 0 || i === stations - 1) ? center.y : null;
     const [rx, ry] = stationRadii[i];
     for (let j = 0; j <= sides; j++) {
       const angle = (j / sides) * Math.PI * 2;
@@ -456,7 +503,7 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
       const sin = Math.sin(angle);
       positions.push(
         center.x + normalAxis.x * rx * cos + binormalAxis.x * ry * sin,
-        center.y + normalAxis.y * rx * cos + binormalAxis.y * ry * sin,
+        flatY === null ? center.y + normalAxis.y * rx * cos + binormalAxis.y * ry * sin : flatY,
         center.z + normalAxis.z * rx * cos + binormalAxis.z * ry * sin,
       );
       const nx = normalAxis.x * (cos / Math.max(rx, 1e-6)) + binormalAxis.x * (sin / Math.max(ry, 1e-6));
@@ -481,8 +528,9 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
 
   const pushCap = (stationIndex: number, flip: boolean): void => {
     const center = points[stationIndex];
-    const normalAxis = frames[stationIndex];
-    const binormalAxis = new THREE.Vector3().crossVectors(tangents[stationIndex], normalAxis).normalize();
+    const normalAxis = rxAxes[stationIndex];
+    const binormalAxis = ryAxes[stationIndex];
+    const flatY = clampToSpine ? center.y : null;
     const [rx, ry] = stationRadii[stationIndex];
     const sign = flip ? -1 : 1;
     const base = positions.length / 3;
@@ -493,7 +541,7 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
       const angle = (j / sides) * Math.PI * 2;
       positions.push(
         center.x + normalAxis.x * rx * Math.cos(angle) + binormalAxis.x * ry * Math.sin(angle),
-        center.y + normalAxis.y * rx * Math.cos(angle) + binormalAxis.y * ry * Math.sin(angle),
+        flatY === null ? center.y + normalAxis.y * rx * Math.cos(angle) + binormalAxis.y * ry * Math.sin(angle) : flatY,
         center.z + normalAxis.z * rx * Math.cos(angle) + binormalAxis.z * ry * Math.sin(angle),
       );
       normals.push(tangents[stationIndex].x * sign, tangents[stationIndex].y * sign, tangents[stationIndex].z * sign);

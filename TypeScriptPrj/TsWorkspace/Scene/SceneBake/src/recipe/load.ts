@@ -16,9 +16,10 @@ import { DEFAULT_MATERIAL, type ResolvedMaterials, resolveMaterials } from "./ma
 import type { SceneRecipe, SceneBudget, ComposeDecl } from "./schema.js";
 import { expandCompactRecipe, isCompactRecipe } from "./compact.js";
 import { resolveDerive } from "./derive.js";
-import { expandSkeleton } from "./skeleton.js";
+import { expandSkeleton, expandSilhouette, type SilhouetteTargets } from "./skeleton.js";
 import { expandBoneSpines } from "./boneSpine.js";
 import { expandRepeats } from "./repeat.js";
+import { checkLocRuleUsage, checkParamUnits } from "../check/units.js";
 
 export const PIPELINE_VERSION = "scene-bake/0.4.3";
 
@@ -45,6 +46,8 @@ export interface LoadedRecipe {
   readonly boneCount: number;
   /** 沿骨段取样的脊线条数（0 表示没有节点用 spineBone）。 */
   readonly boneSpineCount: number;
+  /** 剪影目标（`skeleton.silhouette` 的函数模型采样）；缺省 = 门禁不比对剪影。 */
+  readonly silhouette: SilhouetteTargets | undefined;
   /** 装配模式：复用已烘好的零件；与 decl 互斥。 */
   readonly compose: ComposeDecl | null;
   readonly rules: Readonly<Record<string, ProceduralLocRule>>;
@@ -98,6 +101,59 @@ function normalizeCompose(value: unknown, decl: unknown, recipePath: string): Co
   for (const item of compose.items as Record<string, unknown>[]) {
     if (!item || typeof item.model !== "string" || item.model.length === 0) {
       throw new SceneBakeError("recipe/compose-invalid", "compose.items[].model 必须是非空字符串", { item });
+    }
+    if (item.id !== undefined && (typeof item.id !== "string" || item.id.length === 0)) {
+      throw new SceneBakeError("recipe/compose-invalid", "compose.items[].id 必须是非空字符串", { item });
+    }
+    if (item.bindings !== undefined) {
+      if (!item.bindings || typeof item.bindings !== "object" || Array.isArray(item.bindings)) {
+        throw new SceneBakeError("recipe/compose-invalid", "compose.items[].bindings 必须是对象", { item });
+      }
+      for (const [name, value] of Object.entries(item.bindings as Record<string, unknown>)) {
+        if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+          throw new SceneBakeError(
+            "recipe/compose-invalid",
+            `compose.items[].bindings.${name} 只能是字符串/数字/布尔（不进函数、不进嵌套）`,
+            { item, binding: name },
+          );
+        }
+      }
+    }
+    if (item.constraints !== undefined) {
+      if (!Array.isArray(item.constraints)) {
+        throw new SceneBakeError("recipe/compose-invalid", "compose.items[].constraints 必须是数组", { item });
+      }
+      for (const constraint of item.constraints as Record<string, unknown>[]) {
+        if (
+          !constraint ||
+          constraint.kind !== "align" &&
+          constraint.kind !== "butt" &&
+          constraint.kind !== "fit" &&
+          constraint.kind !== "mirror"
+        ) {
+          throw new SceneBakeError(
+            "recipe/compose-invalid",
+            "compose.items[].constraints[].kind 只能是 align / butt / fit / mirror（fit/mirror 由求解层拒绝）",
+            { item, constraint },
+          );
+        }
+        if (typeof constraint.target !== "string" || constraint.target.length === 0) {
+          throw new SceneBakeError("recipe/compose-invalid", "compose.items[].constraints[].target 必须是非空字符串", {
+            item,
+            constraint,
+          });
+        }
+        for (const axisKey of ["axis", "targetAxis"] as const) {
+          const axis = constraint[axisKey];
+          if (axis !== undefined && axis !== "x" && axis !== "y" && axis !== "z") {
+            throw new SceneBakeError(
+              "recipe/compose-invalid",
+              `compose.items[].constraints[].${axisKey} 只能是 x / y / z`,
+              { item, constraint },
+            );
+          }
+        }
+      }
     }
   }
   return compose as unknown as ComposeDecl;
@@ -213,9 +269,12 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   // 骨架先展开：`@bone.ankleL.1` 要在同一次派生里就能引用，否则「先解派生、再解骨架」
   // 会让引用它的分量为未解，整份配方落到 derive/unresolved。
   const bones = !compose && raw.skeleton ? expandSkeleton(raw.skeleton) : undefined;
+  const silhouette = !compose && raw.skeleton ? expandSilhouette(raw.skeleton.silhouette) : undefined;
   const expanded = compose
     ? null
     : expandRepeats(raw.decl as SceneDecl, raw.repeat, raw.vars ?? {});
+  // 单位校验必须发生在派生之前：`@x.size.0` 解成数字之后，「这是直径还是半径」就无从判断了。
+  const unitIssues = expanded ? checkParamUnits(expanded.decl) : [];
   const derived = compose
     ? null
     : resolveDerive(expanded!.decl, raw.locRules, {
@@ -231,6 +290,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   const locRuleDecls = (derived?.locRules ?? raw.locRules) as unknown as Parameters<typeof bindLocRules>[0];
   const rules = bindLocRules(locRuleDecls, custom);
   const issues = validateLocRules(locRuleDecls, custom);
+  const deadIssues = checkLocRuleUsage(decl, locRuleDecls);
 
   const normalized: SceneRecipe = { ...raw, materials: materialDecls, profile, seed, scope };
   const recipeHash = contentHash({ ...normalized, decl: raw.decl, compose: raw.compose });
@@ -258,12 +318,13 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     repeatCount: expanded?.count ?? 0,
     boneCount: bones ? Object.keys(bones).length : 0,
     boneSpineCount: boneSpines?.spineCount ?? 0,
+    silhouette,
     compose,
     rules,
     materials,
     budget,
     issues,
-    declDiagnostics: compose ? [] : validateSceneDecl(decl),
+    declDiagnostics: compose ? [] : [...validateSceneDecl(decl), ...unitIssues, ...deadIssues],
     // 派生失败时 validation 之前就抛错了，因此这里只需报告「派生用了几条表达式」。
     context: { seed },
   };

@@ -1,0 +1,294 @@
+/**
+ * 资产目录：把“模型”拆成排布引擎能读的元数据。
+ *
+ * 框架不认识任何具体模型名：排布只依赖 size / classes / affinity / weight / variants。
+ * 产品新增模型 = 在目录里加一条 AssetSpec（渲染侧注册一个 builder），排布自动生效，
+ * 不需要为它手写模板、坐标或计数器。
+ *
+ * 三条设计原则：
+ * - 一条资产描述“占多大、能填什么槽、偏好贴哪里”，不描述“叫什么模型”；
+ * - 数量由“覆盖率预算 + 槽位密度”推导，大模型自然少放、小模型自然多放；
+ * - 颜色/朝向/层数属于 variant，由 decor 流抽，与形状解耦。
+ */
+
+import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
+
+import type { LayoutRole } from "./config.js";
+import { LayoutDiagnosticCode } from "./diagnostics.js";
+import type { Vec2Tuple, Vec3Tuple } from "./types.js";
+
+/** 物件与房间空间的关系偏好。 */
+export type PropAffinity = "wall" | "corner" | "center" | "line" | "cluster" | "scatter";
+
+/** 标准槽位类别。产品可以自定义字符串，这里只是公共词表。 */
+export const PROP_CLASS = {
+  /** 大体量掩体：集装箱、废车、设备柜。 */
+  mass: "cover.mass",
+  /** 低矮掩体：水马、管堆、沙袋。 */
+  low: "cover.low",
+  /** 竖向物件：灯杆、立柱、货架。 */
+  tall: "prop.tall",
+  /** 装饰散件：桶、箱、轮胎、锥桶。 */
+  decor: "prop.decor",
+} as const;
+
+/** 变体：同一个模型的不同规格/颜色/朝向，不改变排布尺寸语义（scale 除外）。 */
+export interface AssetVariantSpec {
+  /** 相对权重，默认 1。 */
+  weight?: number;
+  /** 固定朝向（弧度）。缺省由排布引擎按 rotatable 抽。 */
+  yaw?: number;
+  /** 叠层数。必须落在 asset.stack.maxLayers 之内。 */
+  layers?: number;
+  /** 尺寸缩放（同模型的不同规格，如 20ft / 40ft）。会同步缩放占地与碰撞盒。 */
+  scale?: number;
+  /** 透传到 ScenePlan.objects[].params 的附加参数（颜色名、材质变体等）。 */
+  params?: Readonly<Record<string, unknown>>;
+}
+
+export interface AssetSpec {
+  /** 目录内唯一 id，用于日志与对拍。 */
+  readonly id: string;
+  /** 落到 ScenePlan 的 kind，渲染侧据此分发 builder。 */
+  readonly kind: string;
+  readonly name?: string;
+  /** 未旋转时的占地尺寸（米）：[沿 x, 沿 z]。 */
+  readonly size: Vec2Tuple;
+  /** 未旋转高度（米），用于碰撞盒与叠层，默认 1。 */
+  readonly height?: number;
+  /** 与墙、门洞的最小净空（米），默认 0.35。 */
+  readonly clearance?: number;
+  /** 能填的槽位类别，与 RoomArchetype.slots[].class 对齐。 */
+  readonly classes: readonly string[];
+  /** 允许出现的房间角色；缺省不限。 */
+  readonly roles?: readonly LayoutRole[];
+  /** 基础权重，默认 1。 */
+  readonly weight?: number;
+  /** 按角色覆写权重，用于“仓库里多箱子、支线里多杂物”。 */
+  readonly weightByRole?: Partial<Record<LayoutRole, number>>;
+  /** 正交旋转：false 固定朝向，true 允许 0°/90°，默认 true。 */
+  readonly rotatable?: boolean;
+  /** 是否产生碰撞。默认 true；小装饰可以设 false，导航会直接穿过。 */
+  readonly solid?: boolean;
+  /** 可叠层：maxLayers ≥ 1。layerHeight 用于碰撞盒高度。 */
+  readonly stack?: { readonly maxLayers: number; readonly layerHeight: number };
+  /** 可成簇：同簇最多 max 件，簇半径 spread（米）。 */
+  readonly cluster?: { readonly max: number; readonly spread: number };
+  /** 占地覆盖率权重：默认 1；>1 表示同样面积下更“占地方”，会更早触顶预算。 */
+  readonly coverageWeight?: number;
+  /** 碰撞盒尺寸与偏移；缺省按 size/height/layers 推导。 */
+  readonly collider?: { readonly size: Vec3Tuple; readonly offset?: Vec3Tuple };
+  readonly variants?: readonly AssetVariantSpec[];
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly tags?: readonly string[];
+}
+
+export interface NormalizedVariantSpec {
+  readonly weight: number;
+  readonly yaw?: number;
+  readonly layers?: number;
+  readonly scale: number;
+  readonly params: Readonly<Record<string, unknown>>;
+}
+
+export interface NormalizedAssetSpec {
+  readonly id: string;
+  readonly kind: string;
+  readonly name?: string;
+  readonly size: Vec2Tuple;
+  readonly height: number;
+  readonly clearance: number;
+  readonly classes: readonly string[];
+  readonly roles?: readonly LayoutRole[];
+  readonly weight: number;
+  readonly weightByRole: Partial<Record<LayoutRole, number>>;
+  readonly rotatable: boolean;
+  readonly solid: boolean;
+  readonly stack?: { readonly maxLayers: number; readonly layerHeight: number };
+  readonly cluster?: { readonly max: number; readonly spread: number };
+  readonly coverageWeight: number;
+  readonly collider?: { readonly size: Vec3Tuple; readonly offset?: Vec3Tuple };
+  readonly variants: readonly NormalizedVariantSpec[];
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly tags: readonly string[];
+}
+
+const DEFAULT_CLEARANCE = 0.35;
+const MIN_SIZE = 0.05;
+
+export function normalizeAsset(spec: AssetSpec): NormalizedAssetSpec {
+  const size: Vec2Tuple = [Math.max(MIN_SIZE, spec.size[0]), Math.max(MIN_SIZE, spec.size[1])];
+  const stack = spec.stack
+    ? { maxLayers: Math.max(1, Math.floor(spec.stack.maxLayers)), layerHeight: Math.max(0.01, spec.stack.layerHeight) }
+    : undefined;
+  return {
+    id: spec.id,
+    kind: spec.kind,
+    ...(spec.name ? { name: spec.name } : {}),
+    size,
+    height: Math.max(0.01, spec.height ?? Math.max(size[0], size[1]) * 0.5),
+    clearance: Math.max(0, spec.clearance ?? DEFAULT_CLEARANCE),
+    classes: spec.classes,
+    ...(spec.roles ? { roles: spec.roles } : {}),
+    weight: Math.max(0.0001, spec.weight ?? 1),
+    weightByRole: spec.weightByRole ?? {},
+    rotatable: spec.rotatable ?? true,
+    solid: spec.solid ?? true,
+    ...(stack ? { stack } : {}),
+    ...(spec.cluster ? { cluster: { max: Math.max(1, spec.cluster.max), spread: Math.max(0.2, spec.cluster.spread) } } : {}),
+    coverageWeight: Math.max(0.01, spec.coverageWeight ?? 1),
+    ...(spec.collider ? { collider: spec.collider } : {}),
+    variants: (spec.variants ?? []).map((variant) => ({
+      weight: Math.max(0.0001, variant.weight ?? 1),
+      ...(variant.yaw !== undefined ? { yaw: variant.yaw } : {}),
+      ...(variant.layers !== undefined ? { layers: Math.max(1, Math.floor(variant.layers)) } : {}),
+      scale: Math.max(0.01, variant.scale ?? 1),
+      params: variant.params ?? {},
+    })),
+    params: spec.params ?? {},
+    tags: spec.tags ?? [],
+  };
+}
+
+export function normalizeAssets(specs: readonly AssetSpec[]): NormalizedAssetSpec[] {
+  return specs.map(normalizeAsset);
+}
+
+export function validateAssets(specs: readonly NormalizedAssetSpec[]): Diagnostic[] {
+  const bag = new DiagnosticBag();
+  const ids = new Set<string>();
+
+  if (specs.length === 0) {
+    bag.warning(LayoutDiagnosticCode.ConfigAssetInvalid, "assets 为空，自动排布不会产出任何物件", { path: "assets" });
+    return bag.toArray();
+  }
+
+  for (const spec of specs) {
+    const path = `assets.${spec.id}`;
+    if (!spec.id || ids.has(spec.id)) {
+      bag.error(LayoutDiagnosticCode.ConfigAssetInvalid, `资产 id 为空或重复：${spec.id}`, { path });
+      continue;
+    }
+    ids.add(spec.id);
+    if (!spec.kind) bag.error(LayoutDiagnosticCode.ConfigAssetInvalid, `资产 ${spec.id} 缺少 kind`, { path });
+    if (!(spec.size[0] >= MIN_SIZE) || !(spec.size[1] >= MIN_SIZE)) {
+      bag.error(LayoutDiagnosticCode.ConfigAssetInvalid, `资产 ${spec.id} 的 size 必须 > 0`, { path });
+    }
+    if (spec.classes.length === 0) {
+      bag.error(LayoutDiagnosticCode.ConfigAssetInvalid, `资产 ${spec.id} 没有声明 classes，永远不会被选中`, { path });
+    }
+    if (spec.stack && spec.stack.maxLayers < 1) {
+      bag.error(LayoutDiagnosticCode.ConfigAssetInvalid, `资产 ${spec.id} 的 stack.maxLayers 必须 ≥ 1`, { path });
+    }
+    for (const variant of spec.variants) {
+      if (variant.layers !== undefined && spec.stack && variant.layers > spec.stack.maxLayers) {
+        bag.error(
+          LayoutDiagnosticCode.ConfigAssetInvalid,
+          `资产 ${spec.id} 的变体层数 ${variant.layers} 超过 stack.maxLayers ${spec.stack.maxLayers}`,
+          { path },
+        );
+      }
+    }
+  }
+
+  return bag.toArray();
+}
+
+/** 该资产允许的朝向集合（弧度，正交）。 */
+export function yawOptionsOf(asset: NormalizedAssetSpec, variant?: NormalizedVariantSpec): number[] {
+  if (variant?.yaw !== undefined) return [variant.yaw];
+  return asset.rotatable ? [0, Math.PI / 2] : [0];
+}
+
+/** 同一模型可能带多个颜色/规格变体；缺省补一个空变体，选择逻辑无需分支。 */
+export function variantOf(asset: NormalizedAssetSpec): readonly NormalizedVariantSpec[] {
+  return asset.variants.length > 0
+    ? asset.variants
+    : [{ weight: 1, scale: 1, params: {} }];
+}
+
+/** 给定朝向的占地半宽半深（米）。 */
+export function extentOf(asset: NormalizedAssetSpec, yaw: number, scale = 1): { ex: number; ez: number } {
+  const w = asset.size[0] * scale;
+  const d = asset.size[1] * scale;
+  const quarterTurn = Math.abs(Math.cos(yaw)) < 0.5;
+  return quarterTurn ? { ex: d / 2, ez: w / 2 } : { ex: w / 2, ez: d / 2 };
+}
+
+/** 占地矩形面积（用于覆盖率预算）；旋转不改变面积。 */
+export function areaOf(asset: NormalizedAssetSpec, scale = 1): number {
+  return asset.size[0] * asset.size[1] * scale * scale;
+}
+
+export interface ColliderSpec {
+  readonly size: Vec3Tuple;
+  readonly offset?: Vec3Tuple;
+}
+
+/** 碰撞盒：显式声明优先，否则按“占地 × 高度 × 层数”推导；solid=false 返回 null。 */
+export function colliderOf(
+  asset: NormalizedAssetSpec,
+  _yaw: number,
+  layers: number,
+  scale = 1,
+): ColliderSpec | null {
+  if (!asset.solid) return null;
+  if (asset.collider) {
+    const size = asset.collider.size;
+    // 碰撞盒按资产自身轴向声明（局部坐标）；ScenePlan / LayoutPlan 会按物件 yaw 再旋转一次，
+    // 所以这里不能提前换轴，否则会出现“占地 2.4×6.1、碰撞盒 6.1×2.4”的双重旋转。
+    return {
+      size: [size[0] * scale, size[1] * (layers > 1 ? layers : 1), size[2] * scale],
+      ...(asset.collider.offset ? { offset: asset.collider.offset } : {}),
+    };
+  }
+  // 推导分支返回“局部轴向”尺寸：ScenePlan / LayoutPlan 会按物件 yaw 统一旋转一次。
+  // 这里若用 extentOf(yaw) 给出世界轴向，管线会再转一次，集装箱会被判成横躺。
+  const height = asset.stack ? asset.stack.layerHeight : asset.height;
+  const w = asset.size[0] * scale;
+  const d = asset.size[1] * scale;
+  return { size: [w, height * Math.max(1, layers), d] };
+}
+
+export function assetWeightForRole(asset: NormalizedAssetSpec, role: LayoutRole): number {
+  return asset.weight * (asset.weightByRole[role] ?? 1);
+}
+
+/** 按权重抽一个；权重必须为正，全部为 0 时按均分兜底。 */
+export function weightedPick<T>(items: readonly T[], weightOf: (item: T) => number, rng: Rng): T | null {
+  if (items.length === 0) return null;
+  let total = 0;
+  for (const item of items) total += Math.max(0, weightOf(item));
+  if (total <= 0) return items[rng.int(0, items.length - 1)];
+  let cursor = rng.next() * total;
+  for (const item of items) {
+    cursor -= Math.max(0, weightOf(item));
+    if (cursor <= 0) return item;
+  }
+  return items[items.length - 1];
+}
+
+/** 资产选择：按角色权重 × 去重权重，避免同一间房里同一模型刷满。 */
+export function pickAssetForClass(
+  assets: readonly NormalizedAssetSpec[],
+  request: {
+    readonly className: string;
+    readonly role: LayoutRole;
+    readonly uses: ReadonlyMap<string, number>;
+    readonly rng: Rng;
+    /** 被排除的资产（簇已满、或上一个候选排不下）。 */
+    readonly exclude?: ReadonlySet<string>;
+  },
+): NormalizedAssetSpec | null {
+  const pool = assets.filter(
+    (asset) =>
+      asset.classes.includes(request.className) &&
+      (!asset.roles || asset.roles.includes(request.role)) &&
+      !request.exclude?.has(asset.id),
+  );
+  return weightedPick(
+    pool,
+    (asset) => assetWeightForRole(asset, request.role) / (1 + (request.uses.get(asset.id) ?? 0)),
+    request.rng,
+  );
+}

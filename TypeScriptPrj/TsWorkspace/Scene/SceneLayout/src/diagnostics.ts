@@ -15,6 +15,8 @@ export const LayoutDiagnosticCode = {
   ConfigDoorInvalid: "layout/config-door-invalid",
   ConfigTemplateInvalid: "layout/config-template-invalid",
   ConfigContentInvalid: "layout/config-content-invalid",
+  ConfigAssetInvalid: "layout/config-asset-invalid",
+  ConfigArchetypeInvalid: "layout/config-archetype-invalid",
 
   PlanEmpty: "layout/plan-empty",
   RoomOutOfBounds: "layout/room-out-of-bounds",
@@ -34,6 +36,9 @@ export const LayoutDiagnosticCode = {
   TemplateNoFit: "layout/template-no-fit",
   PropOutsideRoom: "layout/prop-outside-room",
   PropBlocksDoor: "layout/prop-blocks-door",
+  PropNoAsset: "layout/prop-no-asset",
+  PropNoSeat: "layout/prop-no-seat",
+  PropCoverageBudget: "layout/prop-coverage-budget",
   AnchorOutOfRoom: "layout/anchor-out-of-room",
   AnchorCrowded: "layout/anchor-crowded",
 } as const;

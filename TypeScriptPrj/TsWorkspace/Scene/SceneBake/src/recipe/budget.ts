@@ -264,6 +264,12 @@ export function mergeBudget(base: BudgetLayer | undefined, override: BudgetLayer
     );
   }
 
+  // 缺省高精度档对齐单件预算上限：这样「源模型本身就超预算」在任何配方上都能被登记出来，
+  // 而不是只有显式写了 lod.tiers 的配方才看得到超档。
+  result.lod.tiers = result.lod.tiers.map((tier) =>
+    tier.maxTriangles === null && tier.density >= 1 ? { ...tier, maxTriangles: result.maxTriangles } : tier,
+  );
+
   return result;
 }
 

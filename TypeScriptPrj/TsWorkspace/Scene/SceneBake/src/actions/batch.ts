@@ -14,6 +14,7 @@ import { fileSize } from "../io.js";
 import { type ActionResult, type ActionIssue, success } from "./types.js";
 import { type BakeItemParams, recipeDigest, runBakeItem } from "./item.js";
 import { readReport, type ItemReport } from "./report.js";
+import { assetClassOf, itemWorkDir } from "./layout.js";
 
 interface BatchItemDecl {
   name?: string;
@@ -171,7 +172,7 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
   // 先排缓存命中（只读、成本极低）。
   for (const decl of declarations) {
     const started = Date.now();
-    const workDir = join(outDir, "work", decl.name);
+    const workDir = itemWorkDir(outDir, decl.name);
     const digest = recipeDigest(decl.recipePath);
     const previous = readItemManifest(workDir);
     if (previous && previous.digest === digest && previous.ok !== false && previous.glbPath && exists(previous.glbPath)) {
@@ -198,7 +199,7 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
 
   const runItem = async (decl: (typeof declarations)[number]): Promise<ItemOutcome> => {
     const started = Date.now();
-    const workDir = join(outDir, "work", decl.name);
+    const workDir = itemWorkDir(outDir, decl.name);
     const modelPath = join(modelsDir, `${decl.name}.glb`);
     const itemParams: BakeItemParams = {
       recipePath: decl.recipePath,
@@ -254,7 +255,7 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
     durationMs: 0,
     errors: [{ code: "batch/worker-error", message: String(error) }],
     warnings: [],
-    workDir: join(outDir, "work", decl.name),
+    workDir: itemWorkDir(outDir, decl.name),
   }));
 
   return finishBatch(outDir, modelsDir, outcomes.concat(results), declarations.length);
@@ -283,10 +284,15 @@ function buildCatalog(outDir: string, outcomes: readonly ItemOutcome[]): { path:
       };
     });
 
+    const cls = assetClassOf(outDir, item.name);
+
     assets.push({
       id: item.name,
       url: `models/${basename(report.glbPath)}`,
       glb: basename(report.glbPath),
+      ...(cls
+        ? { category: `${cls.domain}/${cls.subtype}`, domain: cls.domain, subtype: cls.subtype }
+        : { category: null, domain: null, subtype: null }),
       scope: planMeta?.scope ?? null,
       version: planMeta?.version ?? null,
       recipeHash: report.recipeHash ?? null,
@@ -300,7 +306,7 @@ function buildCatalog(outDir: string, outcomes: readonly ItemOutcome[]): { path:
     });
   }
 
-  const catalog = { schema: "scene-catalog/v1", assets };
+  const catalog = { schema: "scene-catalog/v1.1", assets };
   const text = JSON.stringify(catalog, null, 2);
   const path = join(outDir, "catalog.json");
   writeJsonAtomic(path, catalog);

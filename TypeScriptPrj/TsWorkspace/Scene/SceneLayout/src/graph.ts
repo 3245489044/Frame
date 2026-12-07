@@ -8,8 +8,9 @@
 
 import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 
-import { makeBaseYaw, placeAnchors } from "./anchors.js";
-import type { LayoutConfig, NormalizedLayoutConfig } from "./config.js";
+import { makeBaseYaw, placeAnchors, type AnchorPlacement } from "./anchors.js";
+import { planAutoProps } from "./autoplace.js";
+import type { AutoLayoutSpec, LayoutConfig, NormalizedLayoutConfig } from "./config.js";
 import { normalizeLayoutConfig, validateLayoutConfig } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import { collectAdjacency, selectDoors } from "./doors.js";
@@ -40,6 +41,7 @@ import {
   type LayoutProp,
   type LayoutRoom,
 } from "./plan.js";
+import type { SampleBox } from "./sampling.js";
 import { createLayoutStreams } from "./streams.js";
 import { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
 import { validateLayout } from "./validate.js";
@@ -218,40 +220,61 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
   }));
   const walls = buildWalls(roomsWithDoors, doors, config.wall);
 
-  // ── 模板与散件 ───────────────────────────────────────────
-  const templateByRoom = new Map<string, NonNullable<ReturnType<typeof pickTemplate>>>();
-  for (const room of roomsWithDoors) {
-    const template = pickTemplate(config.templates, room.role, room.grid, streams.layout);
-    if (template) templateByRoom.set(room.id, template);
-  }
-  const roomsWithTemplates: LayoutRoom[] = roomsWithDoors.map((room) => {
-    const template = templateByRoom.get(room.id);
-    return template ? { ...room, templateId: template.id } : room;
-  });
+  // ── 内容：自动排布 / 模板 + 散件 ─────────────────────────
+  //
+  // 自动排布先定锚点（内容是语义，先占位），再让物件避让锚点；
+  // 模板路径保持历史顺序（先物件，锚点再避开物件）。
+  const autoSpec = config.autoLayout?.enabled ? config.autoLayout : null;
+  const useAuto = Boolean(autoSpec && config.assets.length > 0);
+  const autoPlacement = autoSpec && useAuto
+    ? runAutoLayout(roomsWithDoors, doors, config, autoSpec, streams)
+    : null;
 
-  const props: LayoutProp[] = [];
-  for (const room of roomsWithTemplates) {
-    const template = templateByRoom.get(room.id);
-    if (!template) continue;
-    const placed = placeTemplateProps(room, template, doors, streams.decor);
-    props.push(...placed.props);
-    bag.merge(placed.diagnostics);
+  let finalRooms: LayoutRoom[] = roomsWithDoors;
+  let props: readonly LayoutProp[] = autoPlacement?.props ?? [];
+
+  if (!useAuto) {
+    const templateByRoom = new Map<string, NonNullable<ReturnType<typeof pickTemplate>>>();
+    for (const room of roomsWithDoors) {
+      const template = pickTemplate(config.templates, room.role, room.grid, streams.layout);
+      if (template) templateByRoom.set(room.id, template);
+    }
+    finalRooms = roomsWithDoors.map((room) => {
+      const template = templateByRoom.get(room.id);
+      return template ? { ...room, templateId: template.id } : room;
+    });
+
+    const collected: LayoutProp[] = [];
+    for (const room of finalRooms) {
+      const template = templateByRoom.get(room.id);
+      if (!template) continue;
+      const placed = placeTemplateProps(room, template, doors, streams.decor);
+      collected.push(...placed.props);
+      bag.merge(placed.diagnostics);
+    }
+    const scatter = placeScatterProps(finalRooms, config.decor, doors, streams.decor);
+    collected.push(...scatter.props);
+    bag.merge(scatter.diagnostics);
+    props = collected;
   }
-  const scatter = placeScatterProps(roomsWithTemplates, config.decor, doors, streams.decor);
-  props.push(...scatter.props);
-  bag.merge(scatter.diagnostics);
 
   // ── 锚点 ─────────────────────────────────────────────────
-  const anchorPlacement = placeAnchors(
-    roomsWithTemplates,
-    doors,
-    config,
-    { loot: streams.loot, spawn: streams.spawn },
-    makeBaseYaw(roomsWithTemplates, doors),
-  );
+  let anchorPlacement: AnchorPlacement;
+  if (autoPlacement) {
+    anchorPlacement = { anchors: autoPlacement.anchors, diagnostics: autoPlacement.diagnostics };
+  } else {
+    anchorPlacement = placeAnchors(
+      finalRooms,
+      doors,
+      config,
+      { loot: streams.loot, spawn: streams.spawn },
+      makeBaseYaw(finalRooms, doors),
+      propFootprints(props),
+    );
+  }
   bag.merge(anchorPlacement.diagnostics);
 
-  const digest = structureDigest(roomsWithTemplates, doors, walls);
+  const digest = structureDigest(finalRooms, doors, walls);
   const contentDigest = contentDigestOf(props, anchorPlacement.anchors);
   const provisional: LayoutPlan = {
     seed: String(config.seed),
@@ -259,7 +282,7 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
     contentDigest,
     config,
     grid,
-    rooms: roomsWithTemplates,
+    rooms: finalRooms,
     doors,
     walls,
     props,
@@ -279,6 +302,84 @@ function withRetryNote(plan: LayoutPlan, attempt: number): LayoutPlan {
     path: "seed",
   };
   return { ...plan, diagnostics: [note, ...plan.diagnostics] };
+}
+
+interface AutoPlacement extends AnchorPlacement {
+  readonly props: readonly LayoutProp[];
+}
+
+/**
+ * 自动排布分支：锚点先落地（它们是内容语义），再让资产目录按骨架槽位填充并避让锚点。
+ * 顺序反过来会让“搜刮点落进箱子里”变成必须先删物件的补丁。
+ */
+function runAutoLayout(
+  rooms: readonly LayoutRoom[],
+  doors: readonly LayoutDoor[],
+  config: NormalizedLayoutConfig,
+  spec: Required<AutoLayoutSpec>,
+  streams: ReturnType<typeof createLayoutStreams>,
+): AutoPlacement {
+  const bag = new DiagnosticBag();
+  const anchorPlacement = placeAnchors(
+    rooms,
+    doors,
+    config,
+    { loot: streams.loot, spawn: streams.spawn },
+    makeBaseYaw(rooms, doors),
+  );
+  bag.merge(anchorPlacement.diagnostics);
+
+  const keepOut = anchorPlacement.anchors.map((anchor) => ({
+    x: anchor.position.x,
+    z: anchor.position.z,
+    radius: anchor.kind === "entry" || anchor.kind === "exit" ? 3.2 : 1.5,
+  }));
+
+  const placement = planAutoProps({
+    rooms,
+    doors,
+    assets: config.assets,
+    archetypes: config.archetypes,
+    rng: streams.decor,
+    densityScale: spec.densityScale,
+    maxCoverage: spec.maxCoverage,
+    keepOut,
+  });
+  bag.merge(placement.diagnostics);
+
+  return { props: placement.props, anchors: anchorPlacement.anchors, diagnostics: bag.toArray() };
+}
+
+/** 物件占地 → 采样禁区；footprint 优先（自动排布必填），否则退回碰撞盒平面尺寸。 */
+function propFootprints(props: readonly LayoutProp[]): SampleBox[] {
+  const boxes: SampleBox[] = [];
+  for (const prop of props) {
+    if (prop.footprint) {
+      // footprint 已经是世界轴向的占地（[沿 x, 沿 z]），不要再按 yaw 换轴。
+      const [sizeX, sizeZ] = prop.footprint;
+      const halfX = sizeX / 2;
+      const halfZ = sizeZ / 2;
+      boxes.push({
+        minX: prop.position.x - halfX,
+        maxX: prop.position.x + halfX,
+        minZ: prop.position.z - halfZ,
+        maxZ: prop.position.z + halfZ,
+      });
+      continue;
+    }
+    if (!prop.collider) continue;
+    // 退回碰撞盒时，碰撞盒是局部轴向，需要按 yaw 换轴。
+    const quarterTurn = Math.abs(Math.cos(prop.yaw)) < 0.5;
+    const halfX = (quarterTurn ? prop.collider.size.z : prop.collider.size.x) / 2;
+    const halfZ = (quarterTurn ? prop.collider.size.x : prop.collider.size.z) / 2;
+    boxes.push({
+      minX: prop.position.x - halfX,
+      maxX: prop.position.x + halfX,
+      minZ: prop.position.z - halfZ,
+      maxZ: prop.position.z + halfZ,
+    });
+  }
+  return boxes;
 }
 
 function roomSizeFor(config: NormalizedLayoutConfig, role: LayoutRoom["role"]) {

@@ -9,6 +9,14 @@ import type { Rng, Vec3 } from "scene-framework";
 
 import type { LayoutDoor, LayoutRoom } from "./plan.js";
 
+/** 已被占用的平面矩形（世界坐标，米）。采样不会落进这些矩形里。 */
+export interface SampleBox {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
 export function doorsOfRoom(room: LayoutRoom, doors: readonly LayoutDoor[]): LayoutDoor[] {
   return doors.filter((door) => door.a === room.id || door.b === room.id);
 }
@@ -19,6 +27,7 @@ export function samplePoint(
   doors: readonly LayoutDoor[],
   rng: Rng,
   tries = 12,
+  blockers: readonly SampleBox[] = [],
 ): Vec3 | null {
   const minX = room.min.x + clearance;
   const maxX = room.max.x - clearance;
@@ -35,7 +44,9 @@ export function samplePoint(
       const dz = z - door.center.z;
       return Math.hypot(dx, dz) < door.width / 2 + clearance + 0.3;
     });
-    if (!blocked) return { x, y: 0, z };
+    if (blocked) continue;
+    if (blockers.some((box) => x > box.minX && x < box.maxX && z > box.minZ && z < box.maxZ)) continue;
+    return { x, y: 0, z };
   }
   return null;
 }

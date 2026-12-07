@@ -16,13 +16,14 @@ import {
   mat4Multiply,
   solveConstraint,
   type ConstraintAxis,
+  type ConstraintKind,
   type ConstraintRequest,
   type ConstraintSolution,
   type Vec3Input,
 } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 
-export type ComposeConstraintKind = "align" | "butt";
+export type ComposeConstraintKind = ConstraintKind;
 
 /** 一条已解析好锚点位置的约束请求（矩阵与锚点都在条目局部空间里）。 */
 export interface PlacementConstraint {
@@ -65,6 +66,14 @@ export function solvePlacement(
   };
 
   let solution: ConstraintSolution;
+  // fit 无几何解、mirror 由实例化沿轴取负：都不在这里静默放过（FW 对未知类型返回空解）。
+  if (constraint.kind !== "align" && constraint.kind !== "butt") {
+    throw new SceneBakeError(
+      "constraint/unsupported",
+      `约束类型 ${constraint.kind} 没有位姿解（align / butt 之外由实例化层处理）`,
+      { kind: constraint.kind },
+    );
+  }
   try {
     solution = solveConstraint(request);
   } catch (error) {

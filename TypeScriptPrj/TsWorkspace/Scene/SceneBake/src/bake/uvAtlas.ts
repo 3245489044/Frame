@@ -58,6 +58,8 @@ export interface AtlasUvReport {
   readonly maxAnisotropy: number;
   readonly repackedMeshes: number;
   readonly fallbackMeshes: number;
+  /** UV 字节确实变了的网格数：它与「GLB 是否变化」必须一一对应。 */
+  readonly changedMeshes: number;
   readonly meshes: readonly AtlasMeshReport[];
   /** 全资产 UV 汇总身份：开关关闭与回退路径都要与改动前一致。 */
   readonly uvDigest: string;
@@ -353,6 +355,25 @@ function repackMesh(
     }
   }
 
+  // 单岛且已铺满 [0,1] 的网格，重投影就是恒等映射：此时连切线都不重算，
+  // 否则会凭空改掉一份本来正确的 GLB（报告说「重投影过」，文件却只多了噪声）。
+  const nextUvSha = uvBytesDigest(nextUvs);
+  if (nextUvSha === originalUvSha) {
+    return {
+      mesh,
+      report: {
+        ...baseReport,
+        status: "repacked",
+        islandCount: islands.length,
+        packedIslands: packed.slots.length,
+        rotatedIslands: packed.rotated.length,
+        overflowIslands: [],
+        maxAnisotropy,
+        minUvArea: Number.isFinite(minUvArea) ? minUvArea : 0,
+      },
+    };
+  }
+
   // UV 变了，切线必须跟着重算，否则法线贴图会按旧切线打光。
   const tangents = mesh.tangents
     ? computeTangents({ positions: mesh.positions, normals: mesh.normals, uvs: nextUvs, indices: mesh.indices }).tangents
@@ -375,7 +396,7 @@ function repackMesh(
       overflowIslands: [],
       maxAnisotropy,
       minUvArea: Number.isFinite(minUvArea) ? minUvArea : 0,
-      uvSha256: uvBytesDigest(nextUvs),
+      uvSha256: nextUvSha,
     },
   };
 }
@@ -400,6 +421,13 @@ export function applyAtlasUv(asset: BakedAsset, options: AtlasUvOptions): AtlasU
   const uvDigest = sha256Hex(meshes.map((item) => item.report.uvSha256).join("|"));
   const maxAnisotropy = meshes.reduce((max, item) => Math.max(max, item.report.maxAnisotropy), 1);
 
+  // 逐网格比对「改前 / 改后」字节：这是报告与 GLB 字节是否变化之间的唯一桥。
+  let changedMeshes = 0;
+  for (let index = 0; index < meshes.length; index++) {
+    const before = uvBytesDigest(asset.meshes[index].uvs);
+    if (uvBytesDigest(meshes[index].mesh.uvs) !== before) changedMeshes++;
+  }
+
   return {
     asset: { ...asset, meshes: meshes.map((item) => item.mesh) },
     report: {
@@ -410,6 +438,7 @@ export function applyAtlasUv(asset: BakedAsset, options: AtlasUvOptions): AtlasU
       maxAnisotropy,
       repackedMeshes,
       fallbackMeshes,
+      changedMeshes,
       meshes: meshes.map((item) => item.report),
       uvDigest,
     },
@@ -426,6 +455,7 @@ export function disabledAtlasUvReport(asset: BakedAsset): AtlasUvReport {
     maxAnisotropy: 1,
     repackedMeshes: 0,
     fallbackMeshes: 0,
+    changedMeshes: 0,
     meshes: [],
     uvDigest: sha256Hex(asset.meshes.map((mesh) => uvBytesDigest(mesh.uvs)).join("|")),
   };

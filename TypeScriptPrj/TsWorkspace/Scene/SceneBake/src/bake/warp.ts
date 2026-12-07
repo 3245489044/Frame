@@ -41,6 +41,8 @@ export interface WarpOptions {
   /** 分段线性半径系数 `[t, k]`，t 必须递增、落在 [0,1]；k > 0。 */
   readonly f?: readonly (readonly [number, number])[];
   readonly tip?: WarpTipOptions;
+  /** 多个局部推力（鼻梁 + 下巴 + 眉弓这种同轴多峰）：按权重叠加。 */
+  readonly tips?: readonly WarpTipOptions[];
 }
 
 const AXIS_INDEX: Readonly<Record<WarpAxis, 0 | 1 | 2>> = { x: 0, y: 1, z: 2 };
@@ -88,15 +90,15 @@ export function applyWarp(geometry: THREE.BufferGeometry, options: WarpOptions):
   const scaleT = extent > 1e-6 ? 1 / extent : 0;
 
   const f = options.f ?? [];
-  const tip = options.tip;
-  const tipAxis = tip ? AXIS_INDEX[tip.axis] : -1;
-  const tipExtent = Math.max(1e-4, tip?.extent ?? 0.15);
+  const tips: WarpTipOptions[] = [];
+  if (options.tip) tips.push(options.tip);
+  for (const extra of options.tips ?? []) tips.push(extra);
 
   for (let index = 0; index < position.count; index++) {
     const x = position.getX(index);
     const y = position.getY(index);
     const z = position.getZ(index);
-    const raw = [x, y, z] as [number, number, number];
+    const raw: number[] = [x, y, z];
     const t = Math.min(1, Math.max(0, (raw[axial]! - min) * scaleT));
 
     if (f.length > 0) {
@@ -107,17 +109,79 @@ export function applyWarp(geometry: THREE.BufferGeometry, options: WarpOptions):
       for (const index2 of parallel) raw[index2] = raw[index2]! * k;
     }
 
-    if (tip && tipAxis >= 0) {
+    for (const tip of tips) {
+      const tipAxis = AXIS_INDEX[tip.axis];
+      const tipExtent = Math.max(1e-4, tip.extent ?? 0.15);
       const u = (t - tip.at) / tipExtent;
       const weight = Math.exp(-u * u);
-      raw[tipAxis] = raw[tipAxis]! + tip.depth * weight;
+      // 只推「该轴的正面那一半」：鼻梁/下巴是前方凸起，不该把后脑也一起前移。
+      const low = [box.min.x, box.min.y, box.min.z][tipAxis]!;
+      const high = [box.max.x, box.max.y, box.max.z][tipAxis]!;
+      const half = Math.max(1e-6, (high - low) * 0.5);
+      const side = Math.min(1, Math.max(0, (raw[tipAxis] ?? 0) / half));
+      // 侧向权重用 smoothstep，避免在轴心处留下一条折痕。
+      const lateral = side * side * (3 - 2 * side);
+      raw[tipAxis] = (raw[tipAxis] ?? 0) + tip.depth * weight * lateral;
     }
 
-    position.setXYZ(index, raw[0]!, raw[1]!, raw[2]!);
+    position.setXYZ(index, raw[0] ?? x, raw[1] ?? y, raw[2] ?? z);
   }
   position.needsUpdate = true;
 
   // 半径函数与推心都会改变曲率：解析法线失效，重算并把接缝按索引平滑。
+  clone.computeVertexNormals();
+  clone.computeBoundingBox();
+  clone.computeBoundingSphere();
+  return clone;
+}
+
+export interface PleatsOptions {
+  /** 一圈几道褶（沿 uv.x 的周期数）。 */
+  readonly count: number;
+  /** 褶深（米）：半径的正弦峰谷半幅。 */
+  readonly depth: number;
+}
+
+/**
+ * 褶（`pleats`）：按 uv.x 在**截面半径**上加减正弦，产出的是一圈起伏的真截面。
+ *
+ * 与 `ripple` 的区别在几何层：`ripple` 沿顶点法线位移，法线在成壳/接缝上会被打断，
+ * 于是同一组参数在不同件上读成不同东西；`pleats` 只改半径，对回转体与布板都成立，
+ * 而且改的是**轮廓**——前视图上直接可见。
+ *
+ * 轴默认局部 Y（所有回转件与布板都以 Y 为轴）：取另两轴的径向长度，加减之后按比例
+ * 缩放这两个分量，所以不改变高度，也不动上下缘的站数。
+ */
+export function applyPleats(
+  geometry: THREE.BufferGeometry,
+  options: PleatsOptions,
+  axis: WarpAxis = "y",
+): THREE.BufferGeometry {
+  if (!(options.depth > 0) || !(options.count >= 1)) return geometry;
+  const uv = geometry.getAttribute("uv");
+  if (!uv) {
+    throw new SceneBakeError("pleats/uv-missing", "pleats 需要 uv 属性（U 取自 uv.x）");
+  }
+  const axial = AXIS_INDEX[axis];
+  const radial: readonly [0 | 1 | 2, 0 | 1 | 2] = axial === 0 ? [1, 2] : axial === 1 ? [0, 2] : [0, 1];
+
+  const clone = geometry.clone();
+  const position = clone.getAttribute("position") as THREE.BufferAttribute;
+  const uvAttr = clone.getAttribute("uv") as THREE.BufferAttribute;
+
+  for (let index = 0; index < position.count; index++) {
+    const pa = position.getComponent(index, radial[0]);
+    const pb = position.getComponent(index, radial[1]);
+    const radius = Math.hypot(pa, pb);
+    if (!(radius > 1e-6)) continue;
+    const u = uvAttr.getX(index);
+    const scaled = radius + options.depth * Math.cos(Math.PI * 2 * options.count * u);
+    if (!(scaled > 1e-6)) continue;
+    const ratio = scaled / radius;
+    position.setComponent(index, radial[0], pa * ratio);
+    position.setComponent(index, radial[1], pb * ratio);
+  }
+  position.needsUpdate = true;
   clone.computeVertexNormals();
   clone.computeBoundingBox();
   clone.computeBoundingSphere();

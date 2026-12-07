@@ -11,8 +11,11 @@ import type { ScenePlan } from "scene-framework";
 import { analyzeGeometry } from "scene-framework";
 import type { ParsedGlb } from "../glb/parse.js";
 import type { ResolvedBudget } from "../recipe/budget.js";
+import type { SilhouetteTargets } from "../recipe/skeleton.js";
 import type { PreviewSnapshot } from "./diff.js";
 import { comparePreviews } from "./diff.js";
+import { bandDeltas, buildModel, groundCut, toProfile } from "./silhouette.js";
+import { projectCoverage } from "./silhouetteRaster.js";
 
 export type GateSeverity = "error" | "warning";
 
@@ -43,6 +46,11 @@ export interface GateInput {
   readonly golden?: PreviewSnapshot;
   /** 上游诊断（plan 阶段）已经判定的错误，原样升级为门禁 error。 */
   readonly upstreamErrors?: readonly GateIssue[];
+  /**
+   * 剪影目标（配方 `skeleton.silhouette`）：给出则按函数模型逐段比对宽度。
+   * 不给就跳过——门禁不猜目标，「没有参考」与「参考达标」是两件事。
+   */
+  readonly silhouette?: SilhouetteTargets;
 }
 
 export interface GateReport {
@@ -496,6 +504,98 @@ export function runGates(input: GateInput): GateReport {
     issues.push(...comparePreviews(preview.snapshot, golden, budget));
   }
 
+  // ⑨ 剪影（函数模型）：把产品的正交前视投影成覆盖率，逐段比配方里写死的目标曲线。
+  //
+  // 这条门禁读的是「函数」，不是像素：目标是配方里声明的 `band → 平均跨度`，
+  // 实测是把 GLB 三角汤投影后按覆盖量分位求行跨度再归一化到身高。判据只有一条
+  // 「每段 |Δw| ≤ tolerance」，归因（哪一段、差多少、谁负责）全部写进 detail。
+  let silhouetteData: Record<string, unknown> | null = null;
+  if (input.silhouette) {
+    const targets = input.silhouette;
+    const projected = projectCoverage(parsed, { width: 724, height: 720, view: "front", yawDeg: targets.yawDeg });
+    const model = buildModel(projected.coverage);
+    if (model.bottom < model.top) {
+      issues.push({
+        code: "check/silhouette-empty",
+        severity: "error",
+        message: "前视投影没有任何实心行（几何为空或取景失败）",
+        detail: { scale: projected.scale, drawn: projected.drawn, skipped: projected.skipped },
+      });
+    } else {
+      const cut = groundCut(model);
+      const profile = toProfile(model, cut, 2048);
+      const samples = targets.bands.map((band) => {
+        const from = Math.max(0, Math.floor(band.t0 * profile.n));
+        const to = Math.min(profile.n, Math.max(from + 1, Math.ceil(band.t1 * profile.n)));
+        let sum = 0;
+        for (let index = from; index < to; index++) sum += profile.w[index]!;
+        const actual = sum / (to - from);
+        return { ...band, actual, delta: actual - band.span };
+      });
+      const worst = samples.reduce((a, b) => (Math.abs(b.delta) > Math.abs(a.delta) ? b : a), samples[0]!);
+      const over = samples.filter((item) => Math.abs(item.delta) > targets.tolerance);
+      if (over.length > 0) {
+        issues.push({
+          code: "check/silhouette-band",
+          severity: "warning",
+          message:
+            `${over.length}/${samples.length} 段剪影超出 ±${targets.tolerance.toFixed(3)}，` +
+            `最大偏差 ${worst.delta >= 0 ? "+" : ""}${worst.delta.toFixed(3)}（t=${worst.t.toFixed(3)}）`,
+          detail: {
+            tolerance: targets.tolerance,
+            source: targets.source,
+            worst: {
+              band: [worst.t0, worst.t1],
+              target: worst.span,
+              actual: worst.actual,
+              delta: worst.delta,
+              shiftPerSide: -worst.delta / 2,
+              parts: worst.parts ?? null,
+            },
+            bands: samples.map((item) => ({
+              band: [item.t0, item.t1],
+              target: Number(item.span.toFixed(4)),
+              actual: Number(item.actual.toFixed(4)),
+              delta: Number(item.delta.toFixed(4)),
+              parts: item.parts ?? null,
+            })),
+          },
+        });
+      }
+      // 相邻段的一阶差分才是「宽窄层级放反」的直接证据：单段超差可能是整体胖瘦，
+      // 一阶差分变号才是「上宽下窄」被做成了「上窄下宽」。
+      const slopeFlips = samples
+        .filter((item, index) => index > 0)
+        .map((item, index) => ({ at: (samples[index]!.t + item.t) / 2, flip: Math.sign(item.delta) - Math.sign(samples[index]!.delta) !== 0 }))
+        .filter((item) => item.flip);
+      if (slopeFlips.length > 2) {
+        issues.push({
+          code: "check/silhouette-slope",
+          severity: "warning",
+          message: `${slopeFlips.length} 处相邻段的偏差方向翻转（形状层级可能放反）`,
+          detail: { at: slopeFlips.map((item) => Number(item.at.toFixed(3))).slice(0, 12) },
+        });
+      }
+      silhouetteData = {
+        verdictBands: over.length,
+        tolerance: targets.tolerance,
+        source: targets.source,
+        cut,
+        pxPerUnit: profile.pxPerUnit,
+        scale: projected.scale,
+        drawn: projected.drawn,
+        skipped: projected.skipped,
+        worst: { band: [worst.t0, worst.t1], delta: Number(worst.delta.toFixed(4)) },
+        bands: samples.map((item) => ({
+          t: Number(item.t.toFixed(4)),
+          target: Number(item.span.toFixed(4)),
+          actual: Number(item.actual.toFixed(4)),
+          delta: Number(item.delta.toFixed(4)),
+        })),
+      };
+    }
+  }
+
   const errors = issues.filter((issue) => issue.severity === "error").length;
   const warnings = issues.length - errors;
 
@@ -517,6 +617,7 @@ export function runGates(input: GateInput): GateReport {
       duplicateTriangles,
       isolatedVertices,
       uvStretchedTriangles,
+      silhouette: silhouetteData,
       errorCount: errors,
       warningCount: warnings,
     },

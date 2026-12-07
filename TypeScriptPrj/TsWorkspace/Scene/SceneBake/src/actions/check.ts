@@ -98,9 +98,8 @@ export function runCheck(params: CheckParams): ActionResult {
     throw new SceneBakeError("params/missing", "check 需要 planSlice 或 planPath");
   }
 
-  const budget = params.recipePath
-    ? loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride }).budget
-    : mergeBudget(DEFAULT_BUDGET, params.budgetOverride);
+  const recipe = params.recipePath ? loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride }) : null;
+  const budget = recipe ? recipe.budget : mergeBudget(DEFAULT_BUDGET, params.budgetOverride);
 
   const glbPath = resolve(params.glbPath);
   const parsed = parseGlbFile(glbPath);
@@ -183,6 +182,7 @@ export function runCheck(params: CheckParams): ActionResult {
     preview,
     golden,
     upstreamErrors,
+    silhouette: recipe?.silhouette,
   });
 
   const checkSlice = {

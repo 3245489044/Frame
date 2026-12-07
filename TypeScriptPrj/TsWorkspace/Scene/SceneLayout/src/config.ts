@@ -9,6 +9,13 @@
 
 import { DiagnosticBag, type Diagnostic } from "scene-framework";
 
+import { normalizeAssets, validateAssets, type AssetSpec, type NormalizedAssetSpec } from "./assets.js";
+import {
+  DEFAULT_ARCHETYPES,
+  DEFAULT_MAX_COVERAGE,
+  validateArchetypes,
+  type RoomArchetype,
+} from "./archetype.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
 
@@ -105,6 +112,20 @@ export interface CorridorSpec {
   length: CountRange;
 }
 
+/**
+ * 自动排布开关。打开后：
+ * - 房间内容由“资产目录 + 骨架槽位”推导，templates / decor.kinds 不再参与道具生成；
+ * - 新增模型只需在 assets 里加一条，就会被自动排进任何匹配的房间。
+ */
+export interface AutoLayoutSpec {
+  /** 默认 true（写了 autoLayout 就是启用了）。 */
+  enabled?: boolean;
+  /** 全局密度倍率，默认 1。 */
+  densityScale?: number;
+  /** 全局占地覆盖率上限（0..1）；缺省用骨架自己的声明。 */
+  maxCoverage?: number;
+}
+
 export interface LayoutConfig {
   seed: string | number;
   grid: LayoutGridSpec;
@@ -121,6 +142,11 @@ export interface LayoutConfig {
   wall?: WallSpec;
   doors?: DoorSpec;
   templates?: readonly RoomTemplate[];
+  /** 资产目录：模型无关的排布元数据。 */
+  assets?: readonly AssetSpec[];
+  /** 房间骨架；缺省在启用 autoLayout 时用框架内置骨架。 */
+  archetypes?: readonly RoomArchetype[];
+  autoLayout?: AutoLayoutSpec;
   loot?: LootSpec;
   spawn?: SpawnSpec;
   decor?: DecorScatterSpec;
@@ -137,6 +163,9 @@ export interface NormalizedLayoutConfig {
   readonly wall: WallSpec;
   readonly doors: DoorSpec;
   readonly templates: readonly RoomTemplate[];
+  readonly assets: readonly NormalizedAssetSpec[];
+  readonly archetypes: readonly RoomArchetype[];
+  readonly autoLayout?: Required<AutoLayoutSpec>;
   readonly loot?: LootSpec;
   readonly spawn?: SpawnSpec;
   readonly decor?: DecorScatterSpec;
@@ -152,6 +181,13 @@ export const DEFAULT_MARGIN = 1;
 
 /** 补齐默认值；不做合法性判断（由 validateLayoutConfig 负责）。 */
 export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConfig {
+  const autoLayout = input.autoLayout
+    ? {
+        enabled: input.autoLayout.enabled ?? true,
+        densityScale: input.autoLayout.densityScale ?? 1,
+        maxCoverage: input.autoLayout.maxCoverage ?? DEFAULT_MAX_COVERAGE,
+      }
+    : undefined;
   return {
     seed: input.seed,
     grid: {
@@ -168,6 +204,9 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
     wall: input.wall ?? DEFAULT_WALL,
     doors: input.doors ?? DEFAULT_DOORS,
     templates: input.templates ?? [],
+    assets: normalizeAssets(input.assets ?? []),
+    archetypes: input.archetypes ?? (autoLayout?.enabled ? DEFAULT_ARCHETYPES : []),
+    autoLayout,
     loot: input.loot,
     spawn: input.spawn,
     decor: input.decor,
@@ -314,6 +353,30 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
     if (!spec) continue;
     if (!Number.isInteger(spec.perRoom.min) || !Number.isInteger(spec.perRoom.max) || spec.perRoom.min < 0 || spec.perRoom.max < spec.perRoom.min) {
       bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "perRoom 必须是非负整数区间且 min ≤ max", { path: "perRoom" });
+    }
+  }
+
+  // 资产目录与骨架：模型无关层，单独校验（空目录只告警，不阻断）。
+  bag.merge(validateAssets(config.assets));
+  bag.merge(validateArchetypes(config.archetypes));
+
+  if (config.autoLayout?.enabled) {
+    if (!(config.autoLayout.densityScale > 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.densityScale 必须 > 0", {
+        path: "autoLayout.densityScale",
+      });
+    }
+    if (config.autoLayout.maxCoverage <= 0 || config.autoLayout.maxCoverage > 1) {
+      bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.maxCoverage 必须落在 (0, 1]", {
+        path: "autoLayout.maxCoverage",
+      });
+    }
+    if (config.assets.length === 0) {
+      bag.error(
+        LayoutDiagnosticCode.ConfigAssetInvalid,
+        "autoLayout 已启用但 assets 为空：房间将没有任何道具",
+        { path: "assets" },
+      );
     }
   }
 

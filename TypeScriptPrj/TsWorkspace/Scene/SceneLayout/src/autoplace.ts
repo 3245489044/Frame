@@ -1,0 +1,813 @@
+/**
+ * 通用自动排布：房间 + 骨架 + 资产目录 → 物件位置。纯几何，零 THREE。
+ *
+ * 与“模板”的区别：
+ * - 模板是“按房间归一化坐标摆固定几件”，模型与位置绑死；
+ * - 自动排布是“先决定空间需求（骨架槽位），再按占地方寸反解能放哪”，
+ *   于是新增模型只要声明 size/classes/affinity，就能被自动摆进任意房间。
+ *
+ * 五条硬约束：
+ * 1. 占地完整落在房间内、离墙至少 clearance；
+ * 2. 不压门洞缓冲区（保证门能过人、AI 能穿行）；
+ * 3. 不与已排布物件相交（含 0.12m 反穿插余量）；
+ * 4. 不侵入锚点保留区（出生点、撤离信标、搜刮/刷怪点）；
+ * 5. 同房占地覆盖率不超过预算（大模型自然少放，小模型自然多放）。
+ */
+
+import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
+
+import type { NormalizedAssetSpec, NormalizedVariantSpec, PropAffinity } from "./assets.js";
+import {
+  areaOf,
+  colliderOf,
+  extentOf,
+  pickAssetForClass,
+  variantOf,
+  weightedPick,
+} from "./assets.js";
+import type { RoomArchetype } from "./archetype.js";
+import { DEFAULT_MAX_COVERAGE, pickArchetype, resolveSlots } from "./archetype.js";
+import { LayoutDiagnosticCode } from "./diagnostics.js";
+import type { LayoutDoor, LayoutProp, LayoutRoom } from "./plan.js";
+
+export interface AutoKeepOut {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
+export interface AutoLayoutOptions {
+  readonly rooms: readonly LayoutRoom[];
+  readonly doors: readonly LayoutDoor[];
+  readonly assets: readonly NormalizedAssetSpec[];
+  readonly archetypes: readonly RoomArchetype[];
+  readonly rng: Rng;
+  /** 全局密度倍率，默认 1。 */
+  readonly densityScale?: number;
+  /** 全局覆盖率上限，覆盖骨架自身声明。 */
+  readonly maxCoverage?: number;
+  /** 锚点保留区；自动排布不会把物件放进这些圆里。 */
+  readonly keepOut?: readonly AutoKeepOut[];
+  /**
+   * 房间内可达性守卫：默认开启。开启后，任何会把“门 / 锚点”之间切断的落位都会被否决，
+   * 因此密度上调不会把房间封成死胡同——这条约束与模型无关，只看占地。
+   */
+  readonly keepPassagesOpen?: boolean;
+}
+
+export interface AutoLayoutResult {
+  readonly props: readonly LayoutProp[];
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+const MIN_ITEM_GAP = 0.12;
+const DOOR_BUFFER_DEPTH = 2.8;
+const DOOR_BUFFER_SIDE = 0.4;
+const SEAT_JITTER = 0.18;
+const EPS = 1e-6;
+/**
+ * 可达性守卫的栅格参数。
+ *
+ * 这里刻意比“玩家真实半径 0.35”更保守：审计是用 0.5m 栅格中心采样判定的，
+ * 一条 1.8m 的缝在几何上能过、在栅格上可能一格不剩。守卫按 0.75 半径算，
+ * 等于要求房间里的通行缝 ≥ 1.5m，观感上也不会出现“贴着箱子侧身挤过去”的角落。
+ */
+const GUARD_CELL = 0.4;
+const GUARD_RADIUS = 0.5;
+const GUARD_WALL_INSET = 0.35;
+const GUARD_MAX_CANDIDATES = 4;
+/** 门到房心的“主脊”通道宽度（米）。横穿房间的大件不得压在这条带上。 */
+const SPINE_WIDTH = 2.6;
+/** 门内落点离墙面的距离（米），与守卫判定保持同一口径。 */
+const DOOR_PORTAL_DEPTH = 1.15;
+
+interface Box {
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+interface PlacedBox extends Box {
+  readonly assetId: string;
+  /** 非实体（可穿过）的物件不参与通路判定。 */
+  readonly solid: boolean;
+}
+
+interface Seat {
+  x: number;
+  z: number;
+  yaw: number;
+  ex: number;
+  ez: number;
+  jitter: number;
+}
+
+interface GroupState {
+  readonly axis: "x" | "z";
+  /** line 类：垂直于排列轴的那条中心线坐标；cluster 类无用。 */
+  readonly offset: number;
+  readonly x: number;
+  readonly z: number;
+  count: number;
+}
+
+export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
+  const bag = new DiagnosticBag();
+  const props: LayoutProp[] = [];
+  const keepOut = options.keepOut ?? [];
+  const densityScale = options.densityScale ?? 1;
+
+  for (const room of options.rooms) {
+    const width = room.max.x - room.min.x;
+    const depth = room.max.z - room.min.z;
+    const area = Math.max(0, width) * Math.max(0, depth);
+    if (area <= 1) continue;
+
+    const archetype = pickArchetype(options.archetypes, room.role, area, options.rng);
+    if (!archetype) continue;
+
+    const maxCoverage = Math.min(1, options.maxCoverage ?? archetype.maxCoverage ?? DEFAULT_MAX_COVERAGE);
+    const coverageLimit = area * maxCoverage;
+    const longAxis: "x" | "z" = width >= depth ? "x" : "z";
+    const roomDoors = options.doors.filter((door) => door.a === room.id || door.b === room.id);
+    const doorZones = [...buildDoorZones(room, roomDoors), ...buildSpineZones(room, roomDoors)];
+    const center = { x: (room.min.x + room.max.x) / 2, z: (room.min.z + room.max.z) / 2 };
+
+    const placed: PlacedBox[] = [];
+    const groups = new Map<string, GroupState>();
+    const uses = new Map<string, number>();
+    const guard = options.keepPassagesOpen === false ? null : createPassageGuard(room, roomDoors, keepOut);
+    let covered = 0;
+    let index = 0;
+
+    for (const resolved of resolveSlots(archetype, area, densityScale, options.rng)) {
+      for (let item = 0; item < resolved.count; item++) {
+        const group = resolved.slot.group;
+        const groupState = group ? groups.get(group) : undefined;
+        const choice = chooseAsset({
+          assets: options.assets,
+          className: resolved.slot.class,
+          role: room.role,
+          uses,
+          groupState,
+          rng: options.rng,
+        });
+        if (!choice) {
+          bag.info(
+            LayoutDiagnosticCode.PropNoAsset,
+            `房间 ${room.id} 的槽位 ${resolved.slot.class} 没有可用资产`,
+            { path: `rooms.${room.id}` },
+          );
+          break;
+        }
+
+        const seats = buildSeats({
+          room,
+          asset: choice.asset,
+          variant: choice.variant,
+          affinity: resolved.affinity,
+          longAxis,
+          axis: resolved.slot.axis ?? "auto",
+          center,
+          groupState,
+          placed,
+          doorZones,
+          keepOut,
+          rng: options.rng,
+        });
+        const ranked = rankSeats(seats, {
+          room,
+          affinity: resolved.affinity,
+          asset: choice.asset,
+          center,
+          placed,
+          doorZones,
+          keepOut,
+          groupState,
+        });
+
+        let seat: Seat | null = null;
+        let budgetExhausted = false;
+        for (const candidate of ranked.slice(0, GUARD_MAX_CANDIDATES)) {
+          const candidateArea = areaOf(choice.asset, choice.variant.scale) * choice.asset.coverageWeight;
+          if (covered + candidateArea > coverageLimit) {
+            budgetExhausted = true;
+            break;
+          }
+          if (guard && choice.asset.solid && !guard.allows([
+            ...placed,
+            {
+              minX: candidate.x - candidate.ex,
+              minZ: candidate.z - candidate.ez,
+              maxX: candidate.x + candidate.ex,
+              maxZ: candidate.z + candidate.ez,
+              assetId: choice.asset.id,
+              solid: true,
+            },
+          ])) {
+            continue; // 会把门 / 锚点切断，换下一个座位
+          }
+          seat = candidate;
+          break;
+        }
+
+        if (!seat) {
+          bag.info(
+            budgetExhausted ? LayoutDiagnosticCode.PropCoverageBudget : LayoutDiagnosticCode.PropNoSeat,
+            budgetExhausted
+              ? `房间 ${room.id} 的覆盖率预算（${Math.round(maxCoverage * 100)}%）已用尽，跳过剩余 ${resolved.slot.class}`
+              : `房间 ${room.id} 的槽位 ${resolved.slot.class} 找不到合法位置`,
+            { path: `rooms.${room.id}` },
+          );
+          break;
+        }
+
+        const footprintArea = areaOf(choice.asset, choice.variant.scale) * choice.asset.coverageWeight;
+
+        const asset = choice.asset;
+        const variant = choice.variant;
+        const layers = asset.stack ? Math.max(1, Math.min(asset.stack.maxLayers, variant.layers ?? 1)) : 1;
+        const collider = toPlanCollider(colliderOf(asset, seat.yaw, layers, variant.scale));
+
+        props.push({
+          id: `prop.${room.index}.${index++}`,
+          roomId: room.id,
+          kind: asset.kind,
+          position: { x: seat.x, y: 0, z: seat.z },
+          yaw: seat.yaw,
+          params: {
+            ...asset.params,
+            ...variant.params,
+            ...(asset.stack ? { layers } : {}),
+          },
+          footprint: [seat.ex * 2, seat.ez * 2],
+          assetId: asset.id,
+          archetypeId: archetype.id,
+          ...(collider ? { collider } : {}),
+        });
+
+        placed.push({
+          minX: seat.x - seat.ex,
+          minZ: seat.z - seat.ez,
+          maxX: seat.x + seat.ex,
+          maxZ: seat.z + seat.ez,
+          assetId: asset.id,
+          solid: asset.solid,
+        });
+        covered += footprintArea;
+        uses.set(asset.id, (uses.get(asset.id) ?? 0) + 1);
+
+        if (group) {
+          const existing = groups.get(group);
+          if (existing) {
+            existing.count += 1;
+          } else {
+            groups.set(group, {
+              axis: longAxis,
+              offset: longAxis === "x" ? seat.z : seat.x,
+              x: seat.x,
+              z: seat.z,
+              count: 1,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return { props, diagnostics: bag.toArray() };
+}
+
+/** 选资产 + 变体；同簇装满时换一个资产，避免“一簇全是同一种桶”。 */
+function chooseAsset(request: {
+  readonly assets: readonly NormalizedAssetSpec[];
+  readonly className: string;
+  readonly role: LayoutRoom["role"];
+  readonly uses: ReadonlyMap<string, number>;
+  readonly groupState?: GroupState;
+  readonly rng: Rng;
+}): { asset: NormalizedAssetSpec; variant: NormalizedVariantSpec } | null {
+  const excluded = new Set<string>();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const asset = pickAssetForClass(request.assets, {
+      className: request.className,
+      role: request.role,
+      uses: request.uses,
+      rng: request.rng,
+      exclude: excluded,
+    });
+    if (!asset) return null;
+    const variant = weightedPick(variantOf(asset), (entry) => entry.weight, request.rng);
+    if (!variant) return null;
+    if (asset.cluster && request.groupState && request.groupState.count >= asset.cluster.max) {
+      excluded.add(asset.id);
+      continue;
+    }
+    return { asset, variant };
+  }
+  return null;
+}
+
+interface SeatRequest {
+  readonly room: LayoutRoom;
+  readonly asset: NormalizedAssetSpec;
+  readonly variant: NormalizedVariantSpec;
+  readonly affinity: PropAffinity;
+  readonly longAxis: "x" | "z";
+  readonly axis: "auto" | "x" | "z";
+  readonly center: { x: number; z: number };
+  readonly groupState?: GroupState;
+  readonly placed: readonly PlacedBox[];
+  readonly doorZones: readonly Box[];
+  readonly keepOut: readonly AutoKeepOut[];
+  readonly rng: Rng;
+}
+
+function buildSeats(request: SeatRequest): Seat[] {
+  const { room, asset, variant, affinity, rng } = request;
+  const clearance = asset.clearance;
+  const yaws = yawOptionsOfAsset(asset, variant);
+  const seats: Seat[] = [];
+
+  const push = (x: number, z: number, yaw: number): void => {
+    const extents = extentOf(asset, yaw, variant.scale);
+    const box: Box = { minX: x - extents.ex, minZ: z - extents.ez, maxX: x + extents.ex, maxZ: z + extents.ez };
+    if (!insideRoom(box, room, clearance)) return;
+    seats.push({ x, z, yaw, ex: extents.ex, ez: extents.ez, jitter: rng.next() * SEAT_JITTER });
+  };
+
+  const forWall = (yaw: number): void => {
+    const extents = extentOf(asset, yaw, variant.scale);
+    const step = Math.max(1.1, Math.min(2.6, extents.ex * 2 + 0.5));
+    const minX = room.min.x + clearance + extents.ex;
+    const maxX = room.max.x - clearance - extents.ex;
+    const minZ = room.min.z + clearance + extents.ez;
+    const maxZ = room.max.z - clearance - extents.ez;
+    if (maxX >= minX - EPS) {
+      for (let x = minX; x <= maxX + EPS; x += step) {
+        const jitter = rng.float(-0.3, 0.3);
+        const px = clamp(x + jitter, minX, maxX);
+        push(px, room.min.z + clearance + extents.ez, yaw);
+        push(px, room.max.z - clearance - extents.ez, yaw);
+      }
+    }
+    if (maxZ >= minZ - EPS) {
+      for (let z = minZ; z <= maxZ + EPS; z += step) {
+        const jitter = rng.float(-0.3, 0.3);
+        const pz = clamp(z + jitter, minZ, maxZ);
+        push(room.min.x + clearance + extents.ex, pz, yaw);
+        push(room.max.x - clearance - extents.ex, pz, yaw);
+      }
+    }
+  };
+
+  const forCorners = (yaw: number): void => {
+    const extents = extentOf(asset, yaw, variant.scale);
+    const xs = [room.min.x + clearance + extents.ex, room.max.x - clearance - extents.ex];
+    const zs = [room.min.z + clearance + extents.ez, room.max.z - clearance - extents.ez];
+    for (const x of xs) for (const z of zs) push(x, z, yaw);
+  };
+
+  const forCenter = (yaw: number): void => {
+    const extents = extentOf(asset, yaw, variant.scale);
+    const minX = room.min.x + clearance + extents.ex;
+    const maxX = room.max.x - clearance - extents.ex;
+    const minZ = room.min.z + clearance + extents.ez;
+    const maxZ = room.max.z - clearance - extents.ez;
+    if (maxX < minX - EPS || maxZ < minZ - EPS) return;
+    const spanX = maxX - minX;
+    const spanZ = maxZ - minZ;
+    for (const fx of [0.5, 0.32, 0.68, 0.16, 0.84]) {
+      for (const fz of [0.5, 0.32, 0.68, 0.16, 0.84]) {
+        push(minX + spanX * fx, minZ + spanZ * fz, yaw);
+      }
+    }
+  };
+
+  const forLine = (yaw: number): void => {
+    const extents = extentOf(asset, yaw, variant.scale);
+    const axis = request.axis === "auto" ? request.longAxis : request.axis;
+    const fallbackOffset = (axis === "x" ? request.center.z : request.center.x) + rng.float(-1.6, 1.6);
+    const offset = request.groupState?.offset ?? fallbackOffset;
+    if (axis === "x") {
+      const minX = room.min.x + clearance + extents.ex;
+      const maxX = room.max.x - clearance - extents.ex;
+      const step = Math.max(1.2, extents.ex * 2 + 0.4);
+      const z = clamp(offset, room.min.z + clearance + extents.ez, room.max.z - clearance - extents.ez);
+      for (let x = minX; x <= maxX + EPS; x += step) {
+        push(clamp(x + rng.float(-0.3, 0.3), minX, maxX), z, yaw);
+      }
+    } else {
+      const minZ = room.min.z + clearance + extents.ez;
+      const maxZ = room.max.z - clearance - extents.ez;
+      const step = Math.max(1.2, extents.ez * 2 + 0.4);
+      const x = clamp(offset, room.min.x + clearance + extents.ex, room.max.x - clearance - extents.ex);
+      for (let z = minZ; z <= maxZ + EPS; z += step) {
+        push(x, clamp(z + rng.float(-0.3, 0.3), minZ, maxZ), yaw);
+      }
+    }
+  };
+
+  const forCluster = (yaw: number): void => {
+    const extents = extentOf(asset, yaw, variant.scale);
+    const minX = room.min.x + clearance + extents.ex;
+    const maxX = room.max.x - clearance - extents.ex;
+    const minZ = room.min.z + clearance + extents.ez;
+    const maxZ = room.max.z - clearance - extents.ez;
+    if (maxX < minX - EPS || maxZ < minZ - EPS) return;
+    const anchor = request.groupState;
+    const spread = asset.cluster?.spread ?? 3.2;
+    const ax = anchor?.x ?? request.center.x;
+    const az = anchor?.z ?? request.center.z;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      push(
+        clamp(ax + rng.float(-spread, spread), minX, maxX),
+        clamp(az + rng.float(-spread, spread), minZ, maxZ),
+        yaw,
+      );
+    }
+  };
+
+  const forScatter = (yaw: number): void => {
+    const extents = extentOf(asset, yaw, variant.scale);
+    const minX = room.min.x + clearance + extents.ex;
+    const maxX = room.max.x - clearance - extents.ex;
+    const minZ = room.min.z + clearance + extents.ez;
+    const maxZ = room.max.z - clearance - extents.ez;
+    if (maxX < minX - EPS || maxZ < minZ - EPS) return;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      push(rng.float(minX, maxX), rng.float(minZ, maxZ), yaw);
+    }
+  };
+
+  for (const yaw of yaws) {
+    if (affinity === "wall") forWall(yaw);
+    else if (affinity === "corner") forCorners(yaw);
+    else if (affinity === "center") forCenter(yaw);
+    else if (affinity === "line") forLine(yaw);
+    else if (affinity === "cluster") forCluster(yaw);
+    // 每种 affinity 都补一组散点：房间被门洞挤窄时不至于一个合法位置都没有。
+    forScatter(yaw);
+  }
+
+  return seats;
+}
+
+interface ScoreContext {
+  readonly room: LayoutRoom;
+  readonly affinity: PropAffinity;
+  readonly asset: NormalizedAssetSpec;
+  readonly center: { x: number; z: number };
+  readonly placed: readonly PlacedBox[];
+  readonly doorZones: readonly Box[];
+  readonly keepOut: readonly AutoKeepOut[];
+  readonly groupState?: GroupState;
+}
+
+function rankSeats(seats: readonly Seat[], context: ScoreContext): Seat[] {
+  const scored: Array<{ seat: Seat; score: number }> = [];
+  for (const seat of seats) {
+    const score = scoreSeat(seat, context);
+    if (score === -Infinity) continue;
+    scored.push({ seat, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((entry) => entry.seat);
+}
+
+function scoreSeat(seat: Seat, context: ScoreContext): number {
+  const box: Box = { minX: seat.x - seat.ex, minZ: seat.z - seat.ez, maxX: seat.x + seat.ex, maxZ: seat.z + seat.ez };
+  if (!insideRoom(box, context.room, context.asset.clearance)) return -Infinity;
+  if (context.placed.some((other) => boxesOverlap(box, other, MIN_ITEM_GAP))) return -Infinity;
+  if (context.doorZones.some((zone) => boxesOverlap(box, zone, 0.05))) return -Infinity;
+  if (context.keepOut.some((circle) => circleHitsBox(circle, box))) return -Infinity;
+
+  let score = seat.jitter;
+  switch (context.affinity) {
+    case "wall": {
+      const nearCorner = cornerDistance(seat, context.room) < 4 ? 0.35 : 0;
+      score += 1.0 + nearCorner + alignedBonus(seat, box, context.room);
+      break;
+    }
+    case "corner":
+      score += 1.2;
+      break;
+    case "center":
+      score += 1.0 - Math.hypot(seat.x - context.center.x, seat.z - context.center.z) * 0.05;
+      break;
+    case "line": {
+      const anchor = context.groupState;
+      if (anchor) {
+        const perp = anchor.axis === "x" ? seat.z : seat.x;
+        score += 1.2 - Math.abs(perp - anchor.offset) * 0.4;
+      } else {
+        score += 1.0;
+      }
+      break;
+    }
+    case "cluster": {
+      const anchor = context.groupState;
+      if (anchor) {
+        const distance = Math.hypot(seat.x - anchor.x, seat.z - anchor.z);
+        const spread = context.asset.cluster?.spread ?? 3.2;
+        if (distance > spread * 1.8) return -Infinity;
+        score += 1.2 - distance * 0.15;
+      } else {
+        score += 1.0;
+      }
+      break;
+    }
+    default: {
+      const nearest = nearestDistance(seat, context.placed);
+      score += 0.5 + Math.min(4, nearest) * 0.18;
+      break;
+    }
+  }
+  return score;
+}
+
+/** 长边顺着墙放：视觉上像“靠墙摆”，比横着顶在墙中间自然。 */
+function alignedBonus(seat: Seat, box: Box, room: LayoutRoom): number {
+  const horizontalWall = Math.abs(box.minZ - room.min.z) < 0.6 || Math.abs(box.maxZ - room.max.z) < 0.6;
+  const verticalWall = Math.abs(box.minX - room.min.x) < 0.6 || Math.abs(box.maxX - room.max.x) < 0.6;
+  if (horizontalWall && seat.ex > seat.ez) return 0.25;
+  if (verticalWall && seat.ez > seat.ex) return 0.25;
+  return 0;
+}
+
+function cornerDistance(seat: Seat, room: LayoutRoom): number {
+  const xs = [room.min.x, room.max.x];
+  const zs = [room.min.z, room.max.z];
+  let best = Infinity;
+  for (const x of xs) for (const z of zs) best = Math.min(best, Math.hypot(seat.x - x, seat.z - z));
+  return best;
+}
+
+function nearestDistance(seat: Seat, placed: readonly PlacedBox[]): number {
+  let best = Infinity;
+  for (const box of placed) {
+    const dx = Math.max(box.minX - seat.x, 0, seat.x - box.maxX);
+    const dz = Math.max(box.minZ - seat.z, 0, seat.z - box.maxZ);
+    best = Math.min(best, Math.hypot(dx, dz));
+  }
+  return best === Infinity ? 4 : best;
+}
+
+function yawOptionsOfAsset(asset: NormalizedAssetSpec, variant: NormalizedVariantSpec): number[] {
+  if (variant.yaw !== undefined) return [variant.yaw];
+  return asset.rotatable ? [0, Math.PI / 2] : [0];
+}
+
+function insideRoom(box: Box, room: LayoutRoom, clearance: number): boolean {
+  return (
+    box.minX >= room.min.x + clearance - EPS &&
+    box.minZ >= room.min.z + clearance - EPS &&
+    box.maxX <= room.max.x - clearance + EPS &&
+    box.maxZ <= room.max.z - clearance + EPS
+  );
+}
+
+function boxesOverlap(a: Box, b: Box, gap: number): boolean {
+  return (
+    a.minX < b.maxX + gap &&
+    b.minX < a.maxX + gap &&
+    a.minZ < b.maxZ + gap &&
+    b.minZ < a.maxZ + gap
+  );
+}
+
+function circleHitsBox(circle: AutoKeepOut, box: Box): boolean {
+  const dx = Math.max(box.minX - circle.x, 0, circle.x - box.maxX);
+  const dz = Math.max(box.minZ - circle.z, 0, circle.z - box.maxZ);
+  return Math.hypot(dx, dz) < circle.radius;
+}
+
+/** 门内落点：从门洞往房间内退 DOOR_PORTAL_DEPTH 米，作为通路判定的起点。 */
+function doorPortal(room: LayoutRoom, door: LayoutDoor): { x: number; z: number } {
+  if (door.wallAxis === "z") {
+    const inward = room.min.x >= door.coord - 0.05 ? 1 : -1;
+    return { x: door.coord + inward * DOOR_PORTAL_DEPTH, z: door.center.z };
+  }
+  const inward = room.min.z >= door.coord - 0.05 ? 1 : -1;
+  return { x: door.center.x, z: door.coord + inward * DOOR_PORTAL_DEPTH };
+}
+
+/**
+ * 主脊：每道门 → 房心的 L 形通道（两段矩形，宽 SPINE_WIDTH）。
+ *
+ * 这是“房间不被横穿封死”的结构性保证：只要主脊上不放东西，任意两道门之间、
+ * 门与房心之间天然连通，剩下的连通性守卫只需要处理锚点被围死这种局部情况。
+ * 用 L 形而不是 AABB，避免门偏离房心时把半个房间划成禁区。
+ */
+function buildSpineZones(room: LayoutRoom, doors: readonly LayoutDoor[]): Box[] {
+  const so = SPINE_WIDTH / 2;
+  const center = { x: (room.min.x + room.max.x) / 2, z: (room.min.z + room.max.z) / 2 };
+  const zones: Box[] = [];
+  for (const door of doors) {
+    const portal = doorPortal(room, door);
+    if (door.wallAxis === "x") {
+      zones.push({
+        minX: Math.min(portal.x, center.x),
+        maxX: Math.max(portal.x, center.x),
+        minZ: portal.z - so,
+        maxZ: portal.z + so,
+      });
+      zones.push({
+        minX: center.x - so,
+        maxX: center.x + so,
+        minZ: Math.min(portal.z, center.z),
+        maxZ: Math.max(portal.z, center.z),
+      });
+    } else {
+      zones.push({
+        minX: portal.x - so,
+        maxX: portal.x + so,
+        minZ: Math.min(portal.z, center.z),
+        maxZ: Math.max(portal.z, center.z),
+      });
+      zones.push({
+        minX: Math.min(portal.x, center.x),
+        maxX: Math.max(portal.x, center.x),
+        minZ: center.z - so,
+        maxZ: center.z + so,
+      });
+    }
+  }
+  return zones;
+}
+
+/** 门洞缓冲区：从门洞往房间内延伸 DOOR_BUFFER_DEPTH 的一段走廊，物件不得占用。 */
+function buildDoorZones(room: LayoutRoom, doors: readonly LayoutDoor[]): Box[] {
+  const zones: Box[] = [];
+  for (const door of doors) {
+    const halfWidth = door.width / 2 + DOOR_BUFFER_SIDE;
+    if (door.wallAxis === "z") {
+      const towardPositive = room.min.x >= door.coord - 0.05;
+      const start = towardPositive ? door.coord : door.coord - DOOR_BUFFER_DEPTH;
+      zones.push({
+        minX: Math.min(start, start + DOOR_BUFFER_DEPTH),
+        maxX: Math.max(start, start + DOOR_BUFFER_DEPTH),
+        minZ: door.span[0] - halfWidth,
+        maxZ: door.span[1] + halfWidth,
+      });
+    } else {
+      const towardPositive = room.min.z >= door.coord - 0.05;
+      const start = towardPositive ? door.coord : door.coord - DOOR_BUFFER_DEPTH;
+      zones.push({
+        minX: door.span[0] - halfWidth,
+        maxX: door.span[1] + halfWidth,
+        minZ: Math.min(start, start + DOOR_BUFFER_DEPTH),
+        maxZ: Math.max(start, start + DOOR_BUFFER_DEPTH),
+      });
+    }
+  }
+  return zones;
+}
+
+interface PassageGuard {
+  allows(placed: readonly PlacedBox[]): boolean;
+}
+
+/**
+ * 房间内通路守卫：把“门内落点 + 锚点”当成必须连通的节点集合，
+ * 用 0.4m 栅格（玩家半径 0.38）做一次局部 BFS。任何会把这些节点切开的落位都被否决。
+ *
+ * 这条约束只看占地，不看模型：换资产、加资产都不需要重新证明“房间还能走通”。
+ */
+function createPassageGuard(
+  room: LayoutRoom,
+  doors: readonly LayoutDoor[],
+  keepOut: readonly AutoKeepOut[],
+): PassageGuard | null {
+  const width = room.max.x - room.min.x;
+  const depth = room.max.z - room.min.z;
+  if (width < 3.2 || depth < 3.2) return null;
+
+  const cols = Math.max(1, Math.ceil(width / GUARD_CELL));
+  const rows = Math.max(1, Math.ceil(depth / GUARD_CELL));
+  const minX = room.min.x;
+  const minZ = room.min.z;
+  const base = new Uint8Array(cols * rows);
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x = minX + (col + 0.5) * GUARD_CELL;
+      const z = minZ + (row + 0.5) * GUARD_CELL;
+      const inside =
+        x > minX + GUARD_WALL_INSET &&
+        x < room.max.x - GUARD_WALL_INSET &&
+        z > minZ + GUARD_WALL_INSET &&
+        z < room.max.z - GUARD_WALL_INSET;
+      base[row * cols + col] = inside ? 0 : 1;
+    }
+  }
+
+  const required: Array<{ x: number; z: number }> = [];
+  for (const door of doors) {
+    required.push(doorPortal(room, door));
+  }
+  for (const circle of keepOut) {
+    if (circle.x > room.min.x && circle.x < room.max.x && circle.z > room.min.z && circle.z < room.max.z) {
+      required.push({ x: circle.x, z: circle.z });
+    }
+  }
+  if (required.length < 2) return null;
+
+  const indexOfCell = (x: number, z: number): number => {
+    const col = Math.floor((x - minX) / GUARD_CELL);
+    const row = Math.floor((z - minZ) / GUARD_CELL);
+    if (col < 0 || col >= cols || row < 0 || row >= rows) return -1;
+    return row * cols + col;
+  };
+
+  const nearestFree = (mask: Uint8Array, x: number, z: number): number => {
+    const origin = indexOfCell(x, z);
+    if (origin < 0) return -1;
+    if (mask[origin] === 0) return origin;
+    const baseCol = origin % cols;
+    const baseRow = Math.floor(origin / cols);
+    for (let ring = 1; ring <= 3; ring++) {
+      for (let dz = -ring; dz <= ring; dz++) {
+        for (let dx = -ring; dx <= ring; dx++) {
+          if (Math.abs(dx) !== ring && Math.abs(dz) !== ring) continue;
+          const col = baseCol + dx;
+          const row = baseRow + dz;
+          if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+          const index = row * cols + col;
+          if (mask[index] === 0) return index;
+        }
+      }
+    }
+    return -1;
+  };
+
+  const mask = new Uint8Array(cols * rows);
+  const visited = new Uint8Array(cols * rows);
+  const queue = new Int32Array(cols * rows);
+
+  return {
+    allows(placedBoxes) {
+      mask.set(base);
+      for (const box of placedBoxes) {
+        if (!box.solid) continue;
+        const colFrom = Math.max(0, Math.floor((box.minX - GUARD_RADIUS - minX) / GUARD_CELL));
+        const colTo = Math.min(cols - 1, Math.floor((box.maxX + GUARD_RADIUS - minX) / GUARD_CELL));
+        const rowFrom = Math.max(0, Math.floor((box.minZ - GUARD_RADIUS - minZ) / GUARD_CELL));
+        const rowTo = Math.min(rows - 1, Math.floor((box.maxZ + GUARD_RADIUS - minZ) / GUARD_CELL));
+        for (let row = rowFrom; row <= rowTo; row++) {
+          for (let col = colFrom; col <= colTo; col++) mask[row * cols + col] = 1;
+        }
+      }
+
+      const start = nearestFree(mask, required[0].x, required[0].z);
+      if (start < 0) return false;
+      visited.fill(0);
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = start;
+      visited[start] = 1;
+      while (head < tail) {
+        const index = queue[head++];
+        const col = index % cols;
+        const row = Math.floor(index / cols);
+        if (col > 0 && !visited[index - 1] && !mask[index - 1]) {
+          visited[index - 1] = 1;
+          queue[tail++] = index - 1;
+        }
+        if (col < cols - 1 && !visited[index + 1] && !mask[index + 1]) {
+          visited[index + 1] = 1;
+          queue[tail++] = index + 1;
+        }
+        if (row > 0 && !visited[index - cols] && !mask[index - cols]) {
+          visited[index - cols] = 1;
+          queue[tail++] = index - cols;
+        }
+        if (row < rows - 1 && !visited[index + cols] && !mask[index + cols]) {
+          visited[index + cols] = 1;
+          queue[tail++] = index + cols;
+        }
+      }
+
+      for (const point of required) {
+        const target = nearestFree(mask, point.x, point.z);
+        if (target < 0 || !visited[target]) return false;
+      }
+      return true;
+    },
+  };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/** 元组 → 计划里的 Vec3 对象形状（ScenePlan 的碰撞盒约定）。 */
+function toPlanCollider(collider: ReturnType<typeof colliderOf>): LayoutProp["collider"] | undefined {
+  if (!collider) return undefined;
+  return {
+    size: { x: collider.size[0], y: collider.size[1], z: collider.size[2] },
+    ...(collider.offset
+      ? { offset: { x: collider.offset[0], y: collider.offset[1], z: collider.offset[2] } }
+      : {}),
+  };
+}

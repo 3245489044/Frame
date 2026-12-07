@@ -378,7 +378,14 @@ export interface SilhouetteReport extends IntervalMetrics {
 export function silhouetteReport(
   refCov: Coverage,
   ourCov: Coverage,
-  options: { readonly bands?: number; readonly kMax?: number; readonly samples?: number } = {},
+  options: {
+    readonly bands?: number;
+    readonly kMax?: number;
+    readonly samples?: number;
+    /** 覆盖底座切除的显式行号（参考图是线框，自动判定可能落在底座内部）。 */
+    readonly refCut?: number;
+    readonly ourCut?: number;
+  } = {},
 ): SilhouetteReport {
   const bands = options.bands ?? 20;
   const kMax = options.kMax ?? 12;
@@ -386,8 +393,8 @@ export function silhouetteReport(
 
   const refModel = buildModel(refCov);
   const ourModel = buildModel(ourCov);
-  const refCut = groundCut(refModel);
-  const ourCut = groundCut(ourModel);
+  const refCut = options.refCut ?? groundCut(refModel);
+  const ourCut = options.ourCut ?? groundCut(ourModel);
 
   const refProfile = toProfile(refModel, refCut, samples);
   const ourProfileRaw = toProfile(ourModel, ourCut, samples);

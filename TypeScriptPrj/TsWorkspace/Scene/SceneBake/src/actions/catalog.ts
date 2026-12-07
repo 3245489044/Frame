@@ -75,6 +75,26 @@ function scanEntry(workDir: string): CatalogEntry | null {
   };
 }
 
+/**
+ * 收集工作区里所有「单件目录」。
+ *
+ * work 目录按语义分类分两级桶（work/<domain>/<subtype>/<id>），所以不能只扫一层；
+ * 判据是目录里有没有 report.json——有就是单件目录，不再往下钻。
+ */
+function collectItemDirs(rootDir: string): string[] {
+  const dirs: string[] = [];
+  for (const name of readdirSync(rootDir)) {
+    const candidate = join(rootDir, name);
+    if (!statSync(candidate).isDirectory()) continue;
+    if (exists(reportPath(candidate))) {
+      dirs.push(candidate);
+      continue;
+    }
+    dirs.push(...collectItemDirs(candidate));
+  }
+  return dirs;
+}
+
 export function runCatalog(params: CatalogParams): ActionResult {
   if (!params.rootDir) throw new Error("catalog 需要 rootDir");
   if (!params.outPath) throw new Error("catalog 需要 outPath");
@@ -83,9 +103,7 @@ export function runCatalog(params: CatalogParams): ActionResult {
   const entries: CatalogEntry[] = [];
 
   if (exists(rootDir)) {
-    for (const name of readdirSync(rootDir)) {
-      const candidate = join(rootDir, name);
-      if (!statSync(candidate).isDirectory()) continue;
+    for (const candidate of collectItemDirs(rootDir)) {
       const entry = scanEntry(candidate);
       if (entry) entries.push(entry);
     }

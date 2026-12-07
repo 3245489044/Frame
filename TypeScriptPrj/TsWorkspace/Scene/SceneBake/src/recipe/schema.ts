@@ -171,8 +171,8 @@ export type LocRuleDecl = LineLocRuleDecl | SeriesLocRuleDecl | ScatterLocRuleDe
 
 /** 装配约束：把一件零件按求解结果摆到另一件零件的位姿上（求解在 FW 的 solveConstraint）。 */
 export interface ComposeConstraintDecl {
-  /** align：只转不挪（轴对齐）；butt：只挪不转（锚点对接）。 */
-  kind: "align" | "butt";
+  /** align：只转不挪（轴对齐）；butt：只挪不转（锚点对接）；fit/mirror 登记但适配层显式拒绝。 */
+  kind: "align" | "butt" | "fit" | "mirror";
   /** 目标条目：`ComposeItemDecl.id`，或唯一命中的零件 model（含文件名形式）。 */
   target: string;
   /** 本件参与对齐的轴；align 缺省 x。 */

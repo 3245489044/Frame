@@ -116,7 +116,11 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
         params: {
           ...prop.params,
           roomId: prop.roomId,
+          // 朝向写进矩阵的同时也留在 params 里：消费端按 params 建几何时不必再解矩阵。
+          yaw: prop.yaw,
           ...(prop.templateId ? { templateId: prop.templateId } : {}),
+          ...(prop.assetId ? { assetId: prop.assetId } : {}),
+          ...(prop.archetypeId ? { archetypeId: prop.archetypeId } : {}),
         },
         ...(prop.collider
           ? {

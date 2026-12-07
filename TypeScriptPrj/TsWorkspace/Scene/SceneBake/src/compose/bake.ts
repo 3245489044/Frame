@@ -21,7 +21,7 @@ import { SceneBakeError } from "../errors.js";
 import type { BakeMaterial, SurfaceMeta } from "../recipe/materials.js";
 import { type LoadedRecipe } from "../recipe/load.js";
 import type { Vec3Tuple } from "../recipe/schema.js";
-import { resolveCompose } from "./plan.js";
+import { placementTag, resolveCompose } from "./plan.js";
 import { transformBounds } from "./part.js";
 
 interface MaterialSeed {
@@ -146,11 +146,11 @@ export function composeAsset(loaded: LoadedRecipe, provenance: BakedProvenance):
     for (const placement of item.placements) {
       for (const node of item.part.nodes) {
         nodes.push({
-          key: `${node.id}::${item.decl.model}#${placement.id}`,
+          key: `${node.id}::${item.decl.id ?? item.decl.model}#${placement.id}`,
           id: node.id,
           kind: `part:${item.part.name}`,
           loc: item.decl.loc ?? "static",
-          placementId: `${modelName}#${placement.id}`,
+          placementId: placementTag(item.decl, modelName, placement.id),
           tags: [...(item.decl.tags ?? []), ...node.tags],
           matrix: mat4Multiply(placement.matrix, node.matrix),
           meshIndex: partMeshByLocal.get(node.meshIndex) ?? 0,
@@ -158,11 +158,11 @@ export function composeAsset(loaded: LoadedRecipe, provenance: BakedProvenance):
       }
       for (const anchor of item.part.anchors) {
         anchors.push({
-          key: `${anchor.name}::${item.decl.model}#${placement.id}`,
+          key: `${anchor.name}::${item.decl.id ?? item.decl.model}#${placement.id}`,
           id: anchor.id,
           kind: anchor.kind,
           loc: item.decl.loc ?? "static",
-          placementId: `${modelName}#${placement.id}`,
+          placementId: placementTag(item.decl, modelName, placement.id),
           tags: [...(item.decl.tags ?? []), ...anchor.tags],
           matrix: mat4Multiply(placement.matrix, anchor.matrix),
         });
@@ -171,7 +171,7 @@ export function composeAsset(loaded: LoadedRecipe, provenance: BakedProvenance):
         const bounds = transformBounds(placement.matrix, collider.min, collider.max);
         colliders.push({
           nodeId: collider.nodeId,
-          placementId: `${modelName}#${placement.id}`,
+          placementId: placementTag(item.decl, modelName, placement.id),
           min: bounds.min,
           max: bounds.max,
         });

@@ -13,6 +13,7 @@ import {
   readRipple,
   readSpine,
   readSweepRadii,
+  readWarp,
   readWidthAxis,
 } from "../../bake/kindParams.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
@@ -32,6 +33,7 @@ export function createSweepProp(emit: PropEmit): PropBuilderEntry {
       { name: "widthAxis", type: "\"auto\"|\"x\"|\"y\"|\"z\"", default: "auto", note: "截面第二半径 radii[1] 的定向轴：显式声明后宽/厚不随脊线方向翻转" },
       { name: "clampToSpine", type: "boolean", default: "false", note: "端点截面压平到该站 Y：保证几何端点=脊线端点（薄片用，管道别开）" },
       { name: "adaptive", type: "boolean", default: "false", note: "自适应细分：按脊线转折角分配站数，平直段降站、折角段加密" },
+      { name: "warp", type: "{axis,f,tip}", default: "关", note: "通用变形：沿轴的半径函数 f=[t,k] 与局部推心 tip（发片收梢/布板束腰）" },
       { name: "material", type: "string", default: "m_default", note: "材质 id" },
     ],
   } as const;
@@ -58,6 +60,7 @@ export function createSweepProp(emit: PropEmit): PropBuilderEntry {
           widthAxis: readWidthAxis(params),
           clampToSpine: params["clampToSpine"] === true,
           adaptive: params["adaptive"] === true,
+          warp: readWarp(params),
         }),
       );
     },

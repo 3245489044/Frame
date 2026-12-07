@@ -21,6 +21,7 @@ export type { LayoutDiagnosticCodeName } from "./diagnostics.js";
 
 // ─── 配置 ────────────────────────────────────────────────
 export type {
+  AutoLayoutSpec,
   CorridorSpec,
   DecorScatterSpec,
   DoorSpec,
@@ -43,6 +44,44 @@ export {
   normalizeLayoutConfig,
   validateLayoutConfig,
 } from "./config.js";
+// ─── 资产目录（模型无关的排布元数据）──────────────────────
+export type {
+  AssetSpec,
+  AssetVariantSpec,
+  ColliderSpec,
+  NormalizedAssetSpec,
+  NormalizedVariantSpec,
+  PropAffinity,
+} from "./assets.js";
+export {
+  PROP_CLASS,
+  areaOf,
+  assetWeightForRole,
+  colliderOf,
+  extentOf,
+  normalizeAsset,
+  normalizeAssets,
+  pickAssetForClass,
+  validateAssets,
+  variantOf,
+  weightedPick,
+  yawOptionsOf,
+} from "./assets.js";
+
+// ─── 房间骨架 ────────────────────────────────────────────
+export type { ArchetypeSlotSpec, ResolvedSlot, RoomArchetype } from "./archetype.js";
+export {
+  DEFAULT_ARCHETYPES,
+  DEFAULT_MAX_COVERAGE,
+  archetypeFits,
+  pickArchetype,
+  resolveSlots,
+  validateArchetypes,
+} from "./archetype.js";
+
+// ─── 自动排布 ────────────────────────────────────────────
+export type { AutoKeepOut, AutoLayoutOptions, AutoLayoutResult } from "./autoplace.js";
+export { planAutoProps } from "./autoplace.js";
 
 // ─── 随机流 ──────────────────────────────────────────────
 export type { LayoutStreamName, LayoutStreams } from "./streams.js";

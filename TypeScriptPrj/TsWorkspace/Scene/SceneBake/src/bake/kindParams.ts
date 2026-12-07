@@ -299,7 +299,9 @@ export function readOutline(params: Readonly<Record<string, unknown>>): [number,
 }
 
 /** lathe 参数表 → `LatheOptions`（内容 builder 与几何工厂注入共用）。 */
-export function latheOptions(params: Readonly<Record<string, unknown>>): LatheOptions & { refine: number } {
+export function latheOptions(
+  params: Readonly<Record<string, unknown>>,
+): LatheOptions & { refine: number; pleats?: PanelPleatsOptions } {
   const stationBudget = params["stationBudget"];
   if (stationBudget !== undefined && (typeof stationBudget !== "number" || !Number.isFinite(stationBudget) || stationBudget < 2)) {
     throw new SceneBakeError(
@@ -471,8 +473,35 @@ export function readWarp(params: Readonly<Record<string, unknown>>): WarpOptions
     }
     tip = { axis: tipAxis, at, depth, extent };
   }
-  if (!f && !tip) {
+  if (!f && !tip && record["tips"] === undefined) {
     throw new SceneBakeError("props/param-invalid", "warp 至少要给 f 或 tip（否则不变形）", { warp: record });
   }
-  return { axis, f, tip };
+  const tipsRaw = record["tips"];
+  let tips: WarpOptions["tips"];
+  if (tipsRaw !== undefined) {
+    if (!Array.isArray(tipsRaw) || tipsRaw.length === 0) {
+      throw new SceneBakeError("props/param-invalid", "warp.tips 必须是非空数组", { tips: tipsRaw });
+    }
+    tips = tipsRaw.map((row, index) => {
+      if (typeof row !== "object" || row === null || Array.isArray(row)) {
+        throw new SceneBakeError("props/param-invalid", `warp.tips[${index}] 必须是 {axis,at,depth,extent}`, { row });
+      }
+      const rec = row as Record<string, unknown>;
+      const itemAxis = rec["axis"] as WarpAxis;
+      const at = Number(rec["at"]);
+      const depth = Number(rec["depth"]);
+      const extent = rec["extent"] === undefined ? 0.15 : Number(rec["extent"]);
+      if (itemAxis !== "x" && itemAxis !== "y" && itemAxis !== "z") {
+        throw new SceneBakeError("props/param-invalid", `warp.tips[${index}].axis 必须是 "x"|"y"|"z"`, { row });
+      }
+      if (!Number.isFinite(at) || at < 0 || at > 1 || !Number.isFinite(depth) || Math.abs(depth) > 0.3) {
+        throw new SceneBakeError("props/param-invalid", `warp.tips[${index}] 需要 at∈[0,1] 与 |depth|≤0.3`, { row });
+      }
+      if (!Number.isFinite(extent) || extent < 0.01 || extent > 0.5) {
+        throw new SceneBakeError("props/param-invalid", `warp.tips[${index}].extent 必须在 [0.01,0.5]`, { row });
+      }
+      return { axis: itemAxis, at, depth, extent };
+    });
+  }
+  return { axis, f, tip, tips };
 }

@@ -7,7 +7,7 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { LATHE_KIND, bakeLathe, geometryFactory } from "../../bake/adapter.js";
-import { readNumber, readPlates, readProfile, readRipple } from "../../bake/kindParams.js";
+import { readNumber, readPlates, readPleats, readProfile, readRipple, readWarp } from "../../bake/kindParams.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 export function createLatheProp(emit: PropEmit): PropBuilderEntry {
@@ -24,6 +24,8 @@ export function createLatheProp(emit: PropEmit): PropBuilderEntry {
       { name: "arcStartEndDeg", type: "number", default: "同 arcStartDeg", note: "剖面末点的起始方位角：与顶部插值，用于上合下开的开襟" },
       { name: "arcLengthEndDeg", type: "number", default: "同 arcLengthDeg", note: "剖面末点的跨度：与顶部插值，让开襟越往下越开" },
       { name: "thickness", type: "number", default: "0", note: "壳厚（米）：>0 时生成有边缘厚度的闭合壳（需剖面开口）" },
+      { name: "pleats", type: "{count,depth}", default: "关", note: "褶：沿方位角加减**截面半径**（改轮廓），一圈 count 道、depth 米深" },
+      { name: "warp", type: "{axis,f,tip}", default: "关", note: "通用变形：沿轴的半径函数 f=[t,k] 与局部推心 tip（收腰/收踝/下颌）" },
       { name: "ripple", type: "{amplitude,cycles,phase}", default: "关", note: "沿法线的正弦位移：裙摆/瓦楞/褶皱" },
       { name: "plates", type: "{bands,thickness,gap,step}", default: "关", note: "分片甲：沿母线切 N 片、每片独立成壳（叠甲的读法）" },
       { name: "material", type: "string", default: "m_default", note: "材质 id" },
@@ -48,6 +50,8 @@ export function createLatheProp(emit: PropEmit): PropBuilderEntry {
           arcLengthDeg: readNumber(params, "arcLengthDeg", 360, 5, 360),
           arcStartEndDeg: readNumber(params, "arcStartEndDeg", readNumber(params, "arcStartDeg", 0, -360, 360), -360, 360),
           arcLengthEndDeg: readNumber(params, "arcLengthEndDeg", readNumber(params, "arcLengthDeg", 360, 5, 360), 5, 360),
+          pleats: readPleats(params),
+          warp: readWarp(params),
           ripple: readRipple(params),
           thickness: readNumber(params, "thickness", 0, 0, 0.2),
           plates: readPlates(params),

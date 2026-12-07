@@ -23,10 +23,25 @@ import {
 } from "./geometry.js";
 import type { SweepWidthAxis } from "./geometry.js";
 import { applySurface } from "./surface.js";
-import { skullCapGeometry } from "./cap.js";
+import { crestGeometry, skullCapGeometry } from "./cap.js";
+import type { CrestOptions } from "./cap.js";
+import { mergeGeometries } from "./merge.js";
+import { panelGeometry } from "./panel.js";
+import type { PanelHemOptions, PanelOptions, PanelPleatsOptions, PanelSection } from "./panel.js";
+import { applyPleats, applyWarp } from "./warp.js";
+import type { WarpOptions } from "./warp.js";
 import type { PlateOptions, RippleOptions } from "./surface.js";
 import { extrudeGeometry } from "./extrude.js";
-import { latheOptions, readNumber, readPlates, readRipple, sweepOptions } from "./kindParams.js";
+import {
+  latheOptions,
+  readNumber,
+  readPanel,
+  readPlates,
+  readPleats,
+  readRipple,
+  readWarp,
+  sweepOptions,
+} from "./kindParams.js";
 
 /**
  * 扩展 kind 名：内容层 schema、几何工厂登记与配方引用共用同一组字符串。
@@ -101,7 +116,7 @@ export function bakeRoundedCylinder(options: {
   return roundedCylinderGeometry(options);
 }
 
-/** lathe 旋转剖面（烘焙专用：refine 细分 + ripple/plates/thickness 表面处理）。 */
+/** lathe 旋转剖面（烘焙专用：refine 细分 + ripple/pleats/plates/thickness 表面处理）。 */
 export function bakeLathe(options: {
   profile: readonly (readonly [number, number])[];
   segments: number;
@@ -112,6 +127,8 @@ export function bakeLathe(options: {
   arcLengthEndDeg?: number;
   adaptive?: boolean;
   stationBudget?: number;
+  pleats?: PanelPleatsOptions;
+  warp?: WarpOptions;
   ripple?: RippleOptions;
   thickness: number;
   plates?: PlateOptions;
@@ -127,7 +144,11 @@ export function bakeLathe(options: {
     adaptive: options.adaptive,
     stationBudget: options.stationBudget,
   });
-  return applySurface(base, {
+  // 变形顺序固定：褶与半径函数都是顶点级改动，必须在成壳之前，
+  // 否则壳体厚度会跟着变形一起被压扁/拉长。
+  const pleated = options.pleats ? applyPleats(base, options.pleats) : base;
+  const warped = options.warp ? applyWarp(pleated, options.warp) : pleated;
+  return applySurface(warped, {
     ripple: options.ripple,
     thickness: options.thickness,
     plates: options.plates,
@@ -148,6 +169,7 @@ export function bakeSweep(options: {
   widthAxis?: SweepWidthAxis;
   clampToSpine?: boolean;
   adaptive?: boolean;
+  warp?: WarpOptions;
 }): THREE.BufferGeometry {
   const base = sweepGeometry({
     spine: options.spine,
@@ -160,7 +182,8 @@ export function bakeSweep(options: {
     clampToSpine: options.clampToSpine,
     adaptive: options.adaptive,
   });
-  return applySurface(base, {
+  const warped = options.warp ? applyWarp(base, options.warp) : base;
+  return applySurface(warped, {
     ripple: options.ripple,
     thickness: options.thickness,
     plates: options.plates,
@@ -176,6 +199,7 @@ export function bakeSweep(options: {
 export function bakeLatheFromParams(params: Readonly<Record<string, unknown>>): THREE.BufferGeometry {
   return bakeLathe({
     ...latheOptions(params),
+    warp: readWarp(params),
     ripple: readRipple(params),
     thickness: readNumber(params, "thickness", 0, 0, 0.2),
     plates: readPlates(params),
@@ -186,6 +210,7 @@ export function bakeLatheFromParams(params: Readonly<Record<string, unknown>>): 
 export function bakeSweepFromParams(params: Readonly<Record<string, unknown>>): THREE.BufferGeometry {
   return bakeSweep({
     ...sweepOptions(params),
+    warp: readWarp(params),
     ripple: readRipple(params),
     thickness: readNumber(params, "thickness", 0, 0, 0.2),
     plates: readPlates(params),
@@ -198,8 +223,10 @@ export function bakeEllipsoid(options: {
   radii: readonly [number, number, number];
   segments: number;
   rings: number;
+  warp?: WarpOptions;
 }): THREE.BufferGeometry {
-  return ellipsoidGeometry(options);
+  const base = ellipsoidGeometry({ radii: options.radii, segments: options.segments, rings: options.rings });
+  return options.warp ? applyWarp(base, options.warp) : base;
 }
 
 /**
@@ -215,11 +242,22 @@ export function bakeSkullCap(options: {
   segments: number;
   rings: number;
   volume?: number;
+  volumeTop?: number;
+  volumeSide?: number;
+  volumeBack?: number;
   sidePart?: number;
+  sweepPart?: { deg: number; amp: number; sigmaDeg?: number };
+  crest?: Omit<CrestOptions, "base"> & { base?: readonly [number, number, number] };
+  warp?: WarpOptions;
   ripple?: RippleOptions;
   thickness: number;
 }): THREE.BufferGeometry {
-  const base = skullCapGeometry({
+  const volume = options.volume ?? 0;
+  // 颅顶高度与 skullCapGeometry 内部同一口径（`1 + volume + volumeTop`），
+  // 顶束的根部要落在这条面上，否则根系会悬在发盖里或戳出去。
+  const ay = options.radii[1] * Math.max(0.6, Math.min(1.6, 1 + volume + (options.volumeTop ?? 0)));
+
+  const cap = skullCapGeometry({
     rx: options.radii[0],
     ry: options.radii[1],
     rz: options.radii[2],
@@ -228,10 +266,51 @@ export function bakeSkullCap(options: {
     segments: options.segments,
     rings: options.rings,
     volume: options.volume,
+    volumeTop: options.volumeTop,
+    volumeSide: options.volumeSide,
+    volumeBack: options.volumeBack,
     sidePart: options.sidePart,
+    sweepPart: options.sweepPart,
   });
-  return applySurface(base, { ripple: options.ripple, thickness: options.thickness });
+
+  const crest = options.crest;
+  const base = crest
+    ? mergeGeometries([
+        cap,
+        crestGeometry({ ...crest, base: crest.base ?? [0, ay * 0.96, -options.radii[2] * 0.16] }),
+      ])
+    : cap;
+  const warped = options.warp ? applyWarp(base, options.warp) : base;
+  return applySurface(warped, { ripple: options.ripple, thickness: options.thickness });
 }
+/**
+ * 布板（烘焙专用）：随高度张开、可带褶与下摆外扩的布/皮。
+ *
+ * 与 `lathe` 的分工写在 `panel.ts` 头部：`lathe` 只做闭合回转体，凡是要
+ * 「前襟随高度张开」的一律走 `panel`。成壳与布面起伏仍归表面层，
+ * 所以 `wrinkle` 就是原来的 `ripple`（沿法线位移），与 `pleats`（改截面半径）分开。
+ */
+export function bakePanel(options: {
+  spine: readonly (readonly [number, number, number])[];
+  sections: readonly PanelSection[];
+  sides: number;
+  pleats?: PanelPleatsOptions;
+  hem?: PanelHemOptions;
+  warp?: WarpOptions;
+  wrinkle?: RippleOptions;
+  thickness: number;
+}): THREE.BufferGeometry {
+  const base = panelGeometry({
+    spine: options.spine,
+    sections: options.sections,
+    sides: options.sides,
+    pleats: options.pleats,
+    hem: options.hem,
+  } satisfies PanelOptions);
+  const warped = options.warp ? applyWarp(base, options.warp) : base;
+  return applySurface(warped, { ripple: options.wrinkle, thickness: options.thickness });
+}
+
 /** 工厂是否已登记某基础 kind（供排障与诊断使用）。 */
 export function hasAdapterKind(kind: string): boolean {
   return geometryFactory.has(kind);

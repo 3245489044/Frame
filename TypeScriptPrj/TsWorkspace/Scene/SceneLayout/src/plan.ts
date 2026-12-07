@@ -92,6 +92,12 @@ export interface LayoutProp {
   readonly params: Readonly<Record<string, unknown>>;
   readonly collider?: LayoutPropCollider;
   readonly templateId?: string;
+  /** 占地尺寸（米，已按 yaw 旋转）：[沿 x, 沿 z]。自动排布必填，模板路径可缺省。 */
+  readonly footprint?: readonly [number, number];
+  /** 产出该物件的资产 id（自动排布）。 */
+  readonly assetId?: string;
+  /** 产出该物件的房间骨架 id（自动排布）。 */
+  readonly archetypeId?: string;
 }
 
 export interface LayoutAnchor {

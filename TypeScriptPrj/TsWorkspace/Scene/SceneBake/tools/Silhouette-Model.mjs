@@ -18,7 +18,7 @@ if (args.length < 2) {
   console.error("用法：node tools/Silhouette-Model.mjs <ref.png> <our.png> [--our-x0 N] [--bands 20] [--kmax 12] [--save-json dir]");
   process.exit(2);
 }
-const opts = { ourX0: 0, ourX1: undefined, bands: 20, kMax: 12, saveDir: null };
+const opts = { ourX0: 0, ourX1: undefined, bands: 20, kMax: 12, saveDir: null, refCut: undefined, ourCut: undefined };
 for (let i = 2; i < args.length; i += 2) {
   const key = args[i];
   const val = args[i + 1];
@@ -27,6 +27,8 @@ for (let i = 2; i < args.length; i += 2) {
   else if (key === "--bands") opts.bands = Number(val);
   else if (key === "--kmax") opts.kMax = Number(val);
   else if (key === "--save-json") opts.saveDir = val;
+  else if (key === "--ref-cut") opts.refCut = Number(val);
+  else if (key === "--our-cut") opts.ourCut = Number(val);
   else {
     console.error("未知参数 " + key);
     process.exit(2);
@@ -45,7 +47,7 @@ const load = (path, o) => (path.endsWith(".json") ? decodeCoverage(JSON.parse(re
 const ref = load(args[0], {});
 const our = load(args[1], { x0: opts.ourX0, x1: opts.ourX1 });
 
-const report = silhouetteReport(ref, our, { bands: opts.bands, kMax: opts.kMax });
+const report = silhouetteReport(ref, our, { bands: opts.bands, kMax: opts.kMax, refCut: opts.refCut, ourCut: opts.ourCut });
 const f = (v, d = 4) => v.toFixed(d);
 
 const mref = ref.model;

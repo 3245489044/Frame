@@ -10,7 +10,7 @@ import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 import type { NormalizedLayoutConfig, LayoutRole } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { LayoutAnchor, LayoutDoor, LayoutRoom } from "./plan.js";
-import { samplePoint } from "./sampling.js";
+import { samplePoint, type SampleBox } from "./sampling.js";
 
 export interface AnchorPlacement {
   readonly anchors: readonly LayoutAnchor[];
@@ -23,6 +23,8 @@ export function placeAnchors(
   config: NormalizedLayoutConfig,
   streams: { loot: Rng; spawn: Rng },
   baseYaw: (room: LayoutRoom) => number,
+  /** 已被物件占用的矩形；采样会避开，避免搜刮点落进箱子里。 */
+  blockers: readonly SampleBox[] = [],
 ): AnchorPlacement {
   const bag = new DiagnosticBag();
   const anchors: LayoutAnchor[] = [];
@@ -44,7 +46,7 @@ export function placeAnchors(
     if (loot && !isExcluded(room.role, loot.excludeRoles)) {
       const count = streams.loot.int(loot.perRoom.min, loot.perRoom.max);
       for (let index = 0; index < count; index++) {
-        const point = samplePoint(room, loot.clearance ?? 0.9, doors, streams.loot);
+        const point = samplePoint(room, loot.clearance ?? 0.9, doors, streams.loot, 12, blockers);
         if (!point) {
           bag.warning(
             LayoutDiagnosticCode.AnchorCrowded,
@@ -68,7 +70,7 @@ export function placeAnchors(
     if (spawn && !isExcluded(room.role, spawn.excludeRoles ?? ["entry"])) {
       const count = streams.spawn.int(spawn.perRoom.min, spawn.perRoom.max);
       for (let index = 0; index < count; index++) {
-        const point = samplePoint(room, spawn.clearance ?? 1.2, doors, streams.spawn);
+        const point = samplePoint(room, spawn.clearance ?? 1.2, doors, streams.spawn, 12, blockers);
         if (!point) {
           bag.warning(
             LayoutDiagnosticCode.AnchorCrowded,

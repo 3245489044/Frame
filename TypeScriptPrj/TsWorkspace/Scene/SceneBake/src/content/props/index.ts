@@ -23,6 +23,7 @@ import { createSkullCapProp } from "./skullCap.js";
 import { createDomeShellProp } from "./domeShell.js";
 import { createBootProp } from "./boot.js";
 import { createStrandAlongProp } from "./strandAlong.js";
+import { createPanelProp } from "./panel.js";
 
 export interface BuiltinProps {
   readonly registry: PropRegistry;
@@ -56,6 +57,7 @@ export function createBuiltinProps(): BuiltinProps {
     createDomeShellProp(emit),
     createBootProp(emit),
     createStrandAlongProp(emit),
+    createPanelProp(emit),
   ];
 
   const registry = new PropRegistry();

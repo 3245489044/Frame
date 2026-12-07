@@ -24,7 +24,7 @@ if (args.length < 1) {
   console.error("用法：node tools/Project-Silhouette.mjs <glb> [--width 724] [--height 720] [--view front] [--sub 3] [--json out] [--self-check png]");
   process.exit(2);
 }
-const opts = { width: 724, height: 720, view: "front", sub: 3, json: null, selfCheck: null };
+const opts = { width: 724, height: 720, view: "front", sub: 3, json: null, selfCheck: null, yaw: 0 };
 for (let i = 1; i < args.length; i += 2) {
   const k = args[i];
   const v = args[i + 1];
@@ -34,6 +34,7 @@ for (let i = 1; i < args.length; i += 2) {
   else if (k === "--sub") opts.sub = Number(v);
   else if (k === "--json") opts.json = v;
   else if (k === "--self-check") opts.selfCheck = v;
+  else if (k === "--yaw") opts.yaw = Number(v);
   else {
     console.error("未知参数 " + k);
     process.exit(2);
@@ -42,6 +43,20 @@ for (let i = 1; i < args.length; i += 2) {
 
 const parsed = parseGlbFile(args[0]);
 const soup = buildTriangleSoup(parsed);
+// 绕竖直轴把整个人转 yaw 度：参考图是 3/4 侧身，正视投影天生对不齐，
+// 与其把差异算到「我们太窄」上，不如让相机对齐后再比。
+if (opts.yaw) {
+  const a = (opts.yaw * Math.PI) / 180;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const p = soup.positions;
+  for (let index = 0; index < p.length; index += 3) {
+    const x = p[index];
+    const z = p[index + 2];
+    p[index] = x * c + z * s;
+    p[index + 2] = -x * s + z * c;
+  }
+}
 const frame = frameView(soup, opts.view);
 
 const W = opts.width;

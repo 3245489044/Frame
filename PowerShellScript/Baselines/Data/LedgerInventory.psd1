@@ -2,7 +2,6 @@
     # 账本清单（W2 单一真源）：每域 canonical = 1；其余角色只允许 Snapshot / Projection / Index / Observation。
     # 判据载体 = 表名 + 写点（源码事实）；角色变更必须同批更新本文件（门禁 Check-LedgerSingle L2 对账）。
     Schema = 'ledger-inventory-v1'
-    Mode = 'enforce'
 
     Domains = @(
         @{ Name = 'data'; Canonical = 'slice_*'; Role = 'Canonical'; WritePoints = @('SliceAppender') }

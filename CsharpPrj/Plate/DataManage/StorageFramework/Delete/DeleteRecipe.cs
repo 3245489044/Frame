@@ -38,7 +38,8 @@ public sealed record DeleteCascade(
     IReadOnlyList<string> Requires,
     Func<string, DeleteRequest, CancellationToken, Task<BatchItemOutcome>> Execute,
     bool Required = true,
-    bool MustCompleteBeforeRebuild = false);
+    bool MustCompleteBeforeRebuild = false,
+    bool RunsWhenCarrierAbsent = false);
 
 /// <summary>
 /// 域删除配方（域只交数据，不交流程）：

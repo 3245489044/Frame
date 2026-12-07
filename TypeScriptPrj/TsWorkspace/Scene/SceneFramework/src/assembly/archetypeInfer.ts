@@ -1,0 +1,287 @@
+/**
+ * 运行时反推：给同一族的若干样品配方，就地推出参数化模型（不读任何预生成表）。
+ *
+ * 做的事：
+ *   1. 量取样品包围盒 → 得到 span/height/width 三个尺寸参数的口径；
+ *   2. 逐行逐单元把这些数字拟合成尺寸参数的仿射组合（退化维度自动回退）；
+ *   3. 材质按行归类：恒定写键名，随样品变化则升成配色槽；
+ *   4. 圆角按「名义值 + 运行时钳制」反解，不在被钳过的数字上拟合。
+ *
+ * 误差判据：用同一套 double 运算回算，逐件 r4 必须与样品完全相等；否则该组不登记。
+ */
+import { MATERIALS, r4 } from "./archetypeRuntime.js";
+import { decodeRow, isClampedBevel, recipeAABB } from "./archetypeBounds.js";
+import type { CompactRecipe, ParamDecl, ParamValues, PartSpec, PropGroup, Vec3 } from "./archetypeRuntime.js";
+import type { DecodedRow } from "./archetypeBounds.js";
+
+export interface CellExpr {
+  /** 参与运算的参数名 */
+  v: string[];
+  /** 对应系数 */
+  c: number[];
+  /** 常数项 */
+  k: number;
+}
+
+export interface InferredGroup {
+  group: string;
+  propGroup: PropGroup;
+  /** 每个样品的重建参数（尺寸＝包围盒四位量化，配色＝该样品实际用的材质键） */
+  samples: ParamValues[];
+}
+
+const KEY_BY_ID = new Map<string, string>(
+  Object.entries(MATERIALS).map(([key, def]) => [def.id, key]),
+);
+
+const NOMINAL_BEVEL = [0.02, 0.015, 0.012, 0.01, 0.008, 0.006, 0.005, 0.004, 0.003, 0.002, 0.001];
+
+function solve(A: number[][], ys: number[]): number[] | null {
+  const n = A[0].length;
+  const M = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+  const b = new Array<number>(n).fill(0);
+  for (let i = 0; i < A.length; i += 1) {
+    for (let u = 0; u < n; u += 1) {
+      for (let v = 0; v < n; v += 1) M[u][v] += A[i][u] * A[i][v];
+      b[u] += A[i][u] * ys[i];
+    }
+  }
+  const aug = M.map((row, u) => [...row, b[u]]);
+  for (let u = 0; u < n; u += 1) {
+    let piv = u;
+    for (let v = u + 1; v < n; v += 1) if (Math.abs(aug[v][u]) > Math.abs(aug[piv][u])) piv = v;
+    if (Math.abs(aug[piv][u]) < 1e-12) return null;
+    [aug[u], aug[piv]] = [aug[piv], aug[u]];
+    for (let v = 0; v < n; v += 1) {
+      if (v === u) continue;
+      const f = aug[v][u] / aug[u][u];
+      for (let w = u; w < n + 1; w += 1) aug[v][w] -= f * aug[u][w];
+    }
+  }
+  return aug.map((row, u) => row[n] / row[u]);
+}
+
+const evalCell = (cell: CellExpr, params: ParamValues): number => {
+  let sum = cell.k;
+  for (let i = 0; i < cell.c.length; i += 1) sum += cell.c[i] * (params[cell.v[i]] as number);
+  return sum;
+};
+
+const cellsOf = (d: DecodedRow): Record<string, number> => {
+  const c: Record<string, number> = { px: d.pos[0], py: d.pos[1], pz: d.pos[2] };
+  if (d.k === "c" || d.k === "w" || d.k === "e") {
+    const s = d.size as Vec3;
+    c.sx = s[0]; c.sy = s[1]; c.sz = s[2];
+  }
+  if (d.k === "p") { c.r = d.r as number; c.h = d.h as number; c.fil = d.fil as number; }
+  if (d.k === "t") { c.r = d.r as number; c.len = d.len as number; c.thick = d.thick as number; }
+  if (d.k === "l") {
+    (d.profile ?? []).forEach((pt, i) => { c[`pf${i}x`] = pt[0]; c[`pf${i}y`] = pt[1]; });
+    c.thick = d.thick as number;
+  }
+  if (d.rot) { c.rot0 = d.rot[0]; c.rot1 = d.rot[1]; c.rot2 = d.rot[2]; }
+  if (d.extra && typeof d.extra.bl === "number") c.bl = d.extra.bl as number;
+  return c;
+};
+
+interface RowPlan {
+  kind: string;
+  cells: Record<string, CellExpr>;
+  mat: string;
+  seg?: number;
+  rings?: number;
+  refine?: number;
+  bs?: number;
+  bevel?: number;
+}
+
+function materialKeys(recipe: CompactRecipe): string[] | null {
+  const out: string[] = [];
+  for (const m of recipe.materials) {
+    const key = KEY_BY_ID.get(m[0]);
+    if (!key) return null;
+    out.push(key);
+  }
+  return out;
+}
+
+export function inferGroup(group: string, samples: CompactRecipe[]): InferredGroup | null {
+  if (!samples.length) return null;
+  if (samples.some((s) => !s.parts || !s.parts.length)) return null;
+
+  const decs = samples.map((s) => s.parts.map(decodeRow));
+  const nRows = decs[0].length;
+  if (decs.some((rows) => rows.length !== nRows)) return null;
+  const kindSig = decs[0].map((d) => d.k).join("|");
+  if (decs.some((rows) => rows.map((d) => d.k).join("|") !== kindSig)) return null;
+
+  const keys = samples.map(materialKeys);
+  if (keys.some((k) => k === null)) return null;
+  const mats = keys as string[][];
+
+  const dims = samples.map((s) => {
+    const d = recipeAABB(s.parts);
+    return { span: r4(d.span), height: r4(d.height), width: r4(d.width), unsupported: d.unsupported };
+  });
+  if (dims.some((d) => !Number.isFinite(d.span) || d.span === 0 || d.unsupported > 0)) return null;
+  const spread = (k: "span" | "height" | "width") => Math.max(...dims.map((d) => d[k])) - Math.min(...dims.map((d) => d[k]));
+  const varyingDims = (["span", "height", "width"] as const).filter((k) => spread(k) > 1e-6);
+  if (!varyingDims.length) return null;
+
+  // 每行材质：恒定 or 槽位
+  const rowMats = Array.from({ length: nRows }, (_, ri) => samples.map((_, si) => mats[si][decs[si][ri].mi as number]));
+  const slotOf = new Array<number>(nRows).fill(-1);
+  const slotSigs: string[] = [];
+  for (let ri = 0; ri < nRows; ri += 1) {
+    const sig = rowMats[ri].join(",");
+    if (rowMats[ri].every((x) => x === rowMats[ri][0])) continue;
+    let slot = slotSigs.indexOf(sig);
+    if (slot < 0) { slotSigs.push(sig); slot = slotSigs.length - 1; }
+    slotOf[ri] = slot;
+  }
+
+  // 圆角名义值
+  const bevelPlan = new Array<number | undefined>(nRows).fill(undefined);
+  for (let ri = 0; ri < nRows; ri += 1) {
+    const d0 = decs[0][ri];
+    if (d0.k !== "c" && d0.k !== "w") continue;
+    const ds = decs.map((rows) => rows[ri]);
+    const cands = [...new Set([...ds.map((d) => d.bevel as number), ...NOMINAL_BEVEL])];
+    const pick = cands.find((b) => ds.every((d) => {
+      const cap = Math.min(b, Math.min(...(d.size as Vec3).map(Math.abs)) * 0.2);
+      return r4(cap) === d.bevel;
+    }));
+    if (pick === undefined) return null;
+    bevelPlan[ri] = pick;
+  }
+
+  const plans: RowPlan[] = [];
+  const usedDims = new Set<string>();
+  for (let ri = 0; ri < nRows; ri += 1) {
+    const d0 = decs[0][ri];
+    const consts = ["seg", "rings", "refine"] as const;
+    for (const f of consts) {
+      const v0 = d0[f];
+      if (decs.some((rows) => rows[ri][f] !== v0)) {
+        if (v0 !== undefined) return null;
+      }
+    }
+    const bs0 = d0.extra && typeof d0.extra.bs === "number" ? (d0.extra.bs as number) : undefined;
+    if (decs.some((rows) => {
+      const e = rows[ri].extra;
+      return (e && typeof e.bs === "number" ? e.bs : undefined) !== bs0;
+    })) return null;
+
+    const cells = decs.map((rows) => cellsOf(rows[ri]));
+    const out: Record<string, CellExpr> = {};
+    for (const key of Object.keys(cells[0])) {
+      const ys = cells.map((c) => c[key]);
+      if (ys.some((y) => y === undefined || Number.isNaN(y))) return null;
+      if (ys.every((y) => y === ys[0])) { out[key] = { v: [], c: [], k: ys[0] }; continue; }
+
+      let cols = [...varyingDims] as string[];
+      let solved: CellExpr | null = null;
+      while (cols.length >= 0) {
+        const A = dims.map((d) => [...cols.map((k) => d[k as "span" | "height" | "width"]), 1]);
+        const coef = solve(A, ys);
+        if (coef) {
+          const cand: CellExpr = { v: cols, c: coef.slice(0, cols.length), k: coef[coef.length - 1] };
+          let exact = true;
+          for (let i = 0; i < ys.length; i += 1) {
+            if (r4(evalCell(cand, { ...dims[i] })) !== r4(ys[i])) { exact = false; break; }
+          }
+          if (exact) { solved = cand; break; }
+        }
+        if (cols.length === 0) break;
+        cols = cols.slice(0, -1);
+      }
+      if (!solved) return null;
+      for (const name of solved.v) usedDims.add(name);
+      out[key] = solved;
+    }
+
+    const kind = d0.k;
+    const slot = slotOf[ri];
+    plans.push({
+      kind,
+      cells: out,
+      mat: slot >= 0 ? `$${slot === 0 ? "palette" : `palette${slot}`}` : rowMats[ri][0],
+      seg: d0.seg,
+      rings: d0.rings,
+      refine: d0.refine,
+      bs: bs0,
+      bevel: bevelPlan[ri],
+    });
+  }
+
+  if (!usedDims.size) return null;
+
+  const params: ParamDecl[] = [...usedDims].map((name) => {
+    const idx = name as "span" | "height" | "width";
+    const lo = Math.min(...dims.map((d) => d[idx]));
+    const hi = Math.max(...dims.map((d) => d[idx]));
+    return {
+      name,
+      type: "number" as const,
+      min: r4(Math.max(0.01, Math.min(lo * 0.45, lo - 0.001))),
+      max: r4(Math.max(hi * 2.2, hi + 0.001)),
+      default: r4(dims[0][idx]),
+      unit: "m",
+      zh: name === "span" ? "长" : name === "height" ? "高" : "宽",
+    };
+  });
+  slotSigs.forEach((sig, i) => {
+    const values = [...new Set(sig.split(","))].sort();
+    params.push({
+      name: i === 0 ? "palette" : `palette${i}`,
+      type: "enum",
+      values,
+      default: sig.split(",")[0],
+      zh: "配色",
+    });
+  });
+
+  const budget0 = samples[0].budget;
+  const coverage = Array.isArray(budget0) ? budget0[2] : budget0.preview?.minCoverage ?? 0;
+  const views = Array.isArray(budget0) ? undefined : budget0.preview?.views;
+
+  const build = (p: ParamValues): PartSpec[] => plans.map((row) => {
+    const spec: PartSpec = {
+      k: row.kind as PartSpec["k"],
+      pos: [evalCell(row.cells.px, p), evalCell(row.cells.py, p), evalCell(row.cells.pz, p)],
+      mat: row.mat.startsWith("$") ? String(p[row.mat.slice(1)]) : row.mat,
+    };
+    if (row.cells.sx) spec.size = [evalCell(row.cells.sx, p), evalCell(row.cells.sy, p), evalCell(row.cells.sz, p)];
+    if (row.bevel !== undefined) spec.bevel = row.bevel;
+    if (row.cells.r) spec.r = evalCell(row.cells.r, p);
+    if (row.cells.h) spec.h = evalCell(row.cells.h, p);
+    if (row.cells.len) spec.len = evalCell(row.cells.len, p);
+    if (row.cells.thick) spec.thick = evalCell(row.cells.thick, p);
+    if (row.cells.fil) spec.fil = evalCell(row.cells.fil, p);
+    if (row.cells.bl) spec.bl = evalCell(row.cells.bl, p);
+    if (row.seg !== undefined) spec.seg = row.seg;
+    if (row.rings !== undefined) spec.rings = row.rings;
+    if (row.refine !== undefined) spec.refine = row.refine;
+    if (row.bs !== undefined) spec.bs = row.bs;
+    if (row.cells.rot0) spec.rot = [evalCell(row.cells.rot0, p), evalCell(row.cells.rot1, p), evalCell(row.cells.rot2, p)];
+    if (row.cells.pf0x) {
+      const prof: [number, number][] = [];
+      for (let i = 0; row.cells[`pf${i}x`]; i += 1) prof.push([evalCell(row.cells[`pf${i}x`], p), evalCell(row.cells[`pf${i}y`], p)]);
+      spec.profile = prof;
+    }
+    return spec;
+  });
+
+  const samplesParams: ParamValues[] = samples.map((_, si) => {
+    const out: ParamValues = {};
+    for (const name of usedDims) out[name] = dims[si][name as "span" | "height" | "width"];
+    slotSigs.forEach((sig, i) => { out[i === 0 ? "palette" : `palette${i}`] = sig.split(",")[si]; });
+    return out;
+  });
+
+  return {
+    group,
+    propGroup: { params, coverage, views, build },
+    samples: samplesParams,
+  };
+}

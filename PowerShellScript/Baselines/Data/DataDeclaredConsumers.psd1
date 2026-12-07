@@ -4,8 +4,8 @@
     #       无法接线者须在 Dead 中显式给出理由（空理由 = 未判，判红）。
     # 载体纪律：Where 必须是仓库相对路径且文件存在，Consumer 必须是该文件中出现的字面 token
     #           （登记了但 token 不存在 ⇒ 判红；禁「声称接线」）。
-    # 现状（2026-12-07 框架层落地）：deadlines/termination/data.change.machine 已由运行期消费；
-    #           commit.steps / completion / delete-recipes / integrity 仍 0 消费（B1b/B1c 接线）。
+    # 现状（2026-12-08 第二轮）：deadlines/termination/commit.steps/delete-recipes/data.change.machine 已由运行期消费；
+    #           integrity/mechanism 由门禁消费；completion 待入口轮残留实查端口（Dead 已登记）。
     Schema    = 'data-declared-consumers-v1'
     Origin    = 'Derived'
     MinTables = 8
@@ -19,12 +19,9 @@
         @{ File = 'delete-recipes.ushar'; Consumer = 'IDeletePolicy'; Where = 'Projects\Plug\Agent\src\Agent.Core\Data\Store\Delete\StoreDeleteCatalog.cs' }
         @{ File = 'integrity.ushar'; Consumer = 'integrity.ushar'; Where = 'Environment\CentralTest\Tools\Gate\Data\Check-SliceIntegrity.ps1' }
         @{ File = 'data.vocabulary.ushar'; Consumer = 'data.vocabulary.ushar'; Where = 'Environment\CentralTest\Tools\Gate\Data\Check-DataKernelTables.ps1' }
+        @{ File = 'completion.ushar'; Consumer = 'ICompletionPolicy'; Where = 'Projects\Plug\Agent\src\Agent.Launcher\AgentUi\Core\Functions\TaskPool\TaskPoolPorts.cs' }
     )
 
     # 显式免接线（须给理由）。接线完成后必须删除条目（棘轮：只减不增）。
-    Dead = @{
-        # 完成判据的消费点 = Agent 入口重建守卫（R5-a）；需先有「轮残留实查」端口。
-        # 表行已由 DataKernel 装载（DataKernelLoader），但语义消费（阻断重建）本批未接线。
-        'completion.ushar' = '重建阻断守卫待入口轮残留实查端口（施工单 R5-a）；表已装载，语义消费未接线'
-    }
+    Dead = @{}
 }

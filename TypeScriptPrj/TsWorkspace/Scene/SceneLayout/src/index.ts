@@ -76,6 +76,30 @@ export {
   yawOptionsOf,
 } from "./assets.js";
 
+// ─── 模型库目录 → 布局分类（规则映射，模型无关）──────────
+export type {
+  CatalogAsset,
+  CatalogFootprint,
+  CatalogMaterial,
+  CatalogOverride,
+  CatalogSelection,
+  ClassifiedAsset,
+  GeometryFacts,
+  SizeBand,
+} from "./catalog.js";
+export {
+  CLEARANCE_BY_SIZE,
+  DEFAULT_MAX_TRIANGLES,
+  SIZE_THRESHOLDS,
+  TALL_HEIGHT,
+  buildCatalogAssets,
+  catalogRejections,
+  classifyCatalogAsset,
+  geometryOf,
+  selectCatalogAsset,
+  toAssetSpec,
+} from "./catalog.js";
+
 // ─── 房间骨架 ────────────────────────────────────────────
 export type { ArchetypeSlotSpec, ResolvedSlot, RoomArchetype } from "./archetype.js";
 export {

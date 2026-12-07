@@ -206,10 +206,19 @@ export type {
 } from "./assembly/archetypeRuntime.js";
 export { MATERIALS, assertParams, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
 export { CONTAINER_GROUPS } from "./assembly/archetypeContainer.js";
-export type { LibrarySpec } from "./assembly/containerSpecs.js";
-export { CONTAINER_SPECS } from "./assembly/containerSpecs.js";
-export { SYNTH_GROUPS } from "./assembly/parametricProps.js";
-export { PROP_GROUPS, buildProp, hasPropGroup, listPropGroups, propDefaults } from "./assembly/propRegistry.js";
+export type { DecodedRow, RowBox, RecipeAABB } from "./assembly/archetypeBounds.js";
+export { decodeRow, isClampedBevel, recipeAABB, rowAABB, rotSigned } from "./assembly/archetypeBounds.js";
+export type { CellExpr, InferredGroup } from "./assembly/archetypeInfer.js";
+export { inferGroup } from "./assembly/archetypeInfer.js";
+export {
+  PROP_GROUPS,
+  buildProp,
+  hasPropGroup,
+  listPropGroups,
+  propDefaults,
+  registerRecipeGroup,
+  registerRecipeGroups,
+} from "./assembly/propRegistry.js";
 
 // ─── 第三批协议骨架（LOD / 图集 / 特征 / 预览需求）──────────────
 

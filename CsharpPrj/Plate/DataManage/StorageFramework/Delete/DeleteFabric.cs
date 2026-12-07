@@ -142,10 +142,47 @@ public sealed class DeleteFabric : IDeleteFabric
 
             if (hit is null)
             {
+                // 幂等跳过 ≠ 无清理职责：载体缺席时级联仍按**尽力而为**执行。
+                // 既有缺陷：此处直接返回 Skipped ⇒ round-residue 等清理级联永不执行（残留占号 ⇒ 同键重跑撞幂等）。
+                // 纪律：幂等跳过必须保持成功（必需级联失败不抬成拒绝）；MustCompleteBeforeRebuild 未生效 ⇒ 登记重建阻断。
+                var skippedEvidence = new List<CascadeEvidence>();
+                var skippedBlockers = new List<string>();
+                if (request.Mode != DeleteMode.Direct)
+                {
+                    var ordered = OrderCascades(recipe.Cascades, out var cycleError);
+                    if (cycleError is null)
+                    {
+                        foreach (var cascade in ordered)
+                        {
+                            // 载体缺席时只执行显式声明 RunsWhenCarrierAbsent 的级联（清理职责独立于载体）。
+                            if (!cascade.RunsWhenCarrierAbsent)
+                            {
+                                skippedEvidence.Add(new CascadeEvidence(cascade.Name, 0));
+                                if (cascade.MustCompleteBeforeRebuild) skippedBlockers.Add(cascade.Name);
+                                continue;
+                            }
+
+                            var outcome = await cascade.Execute(candidates[0], request, ct).ConfigureAwait(false);
+                            var applied = outcome is not null && outcome.Status == BatchItemStatus.Ok;
+                            skippedEvidence.Add(new CascadeEvidence(cascade.Name, outcome?.Affected ?? 0));
+                            if (applied) continue;
+
+                            Report("DeleteCascade_skipped",
+                                $"domain={request.Domain} carrier={candidates[0]} cascade={cascade.Name} status={outcome?.Status.ToString() ?? "null"} reason={outcome?.Message ?? "no-outcome"} (carrier-absent)");
+                            if (cascade.MustCompleteBeforeRebuild) skippedBlockers.Add(cascade.Name);
+                        }
+                    }
+                }
+
                 // 幂等：全部声明形态都不存在 ⇒ 已验证的跳过（带已探测键清单，禁空口报成功）
                 return DeleteItemOutcome.Skipped(
                     requestedKey, string.Join(",", probed), "目标在全部声明载体形态下均不存在（已验证）")
-                    with { Completion = new DeleteCompletion(DeleteCompletionKind.AbsentAfterDelete, "verified-absent") };
+                    with
+                    {
+                        Completion = new DeleteCompletion(DeleteCompletionKind.AbsentAfterDelete, "verified-absent"),
+                        CascadeEvidence = skippedEvidence,
+                        PendingRebuildBlockers = skippedBlockers,
+                    };
             }
 
             carrierKey = hit.CarrierKey ?? candidates[0];

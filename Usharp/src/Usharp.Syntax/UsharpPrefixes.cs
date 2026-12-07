@@ -59,6 +59,8 @@ public static class UsharpPrefixes
         new(UsharpLanguage.WindowShapePrefix, DslSymbolKind.WindowShape, "WindowShape"),
         new(UsharpLanguage.KeyPolicyPrefix,   DslSymbolKind.KeyPolicy,   "KeyPolicy"),
         new(UsharpLanguage.KeyBridgePrefix,   DslSymbolKind.KeyBridge,   "KeyBridge"),
+        // 状态机声明语言单元（[Machine]）：类型级定义（states/transitions/step/guard；禁实例字段）
+        new(UsharpLanguage.MachinePrefix,    DslSymbolKind.Machine,    "Machine"),
     };
 
     /// <summary>本包全部前缀（核心结构 13 ∪ 业务领域 22 = 35）—— <c>usharp</c> 全量语法面。</summary>

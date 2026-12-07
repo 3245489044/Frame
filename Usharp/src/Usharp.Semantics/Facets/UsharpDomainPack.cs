@@ -46,6 +46,8 @@ public sealed class UsharpDomainPack : IDomainPack<UsharpGateModel>, IUsharpGram
         new MountGateRule(),
         new ProductGateRule(),
         new KeyIdentityGateRule(),
+        // 状态机声明面（[Machine]）：类型级定义 + 词元/迁移/步骤/实例字段判据（US1201–US1209）
+        new MachineGateRule(),
     };
 
     /// <summary>默认 facet provider 集（序 = <see cref="UsharpUnitRegistry.Providers"/>，保既有诊断归因序与产物序）。</summary>

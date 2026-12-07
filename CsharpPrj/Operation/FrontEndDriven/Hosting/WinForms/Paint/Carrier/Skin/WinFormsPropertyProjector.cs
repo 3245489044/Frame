@@ -48,6 +48,47 @@ public static class WinFormsPropertyProjector
         => TryApplyCore(control, material, tintArgb, allowForeignOwner: false, out reason);
 
     /// <summary>
+    /// 执行计划已裁决的最终 ARGB 纯色出口（不再解析材质/取色）；仍走统一适配器与槽位契约。
+    /// </summary>
+    internal static bool TryApplyPlannedColor(Control control, int argb, out string reason)
+    {
+        if (control is null || control.IsDisposed)
+        {
+            reason = SurfaceCarrierReasons.TargetDisposed;
+            return false;
+        }
+
+        var alpha = (argb >> 24) & 0xFF;
+        if (alpha == 255)
+        {
+            return WinFormsSurfaceCarrierAdapter.Instance.TryApplyBackColor(
+                control, argb, BackColorContract(control), out reason);
+        }
+
+        if (!CanCarryTransparentBackColor(control))
+        {
+            // 与材质投影同一收束：不能承载 alpha 时预合成到真实父底，禁止直写拒绝 alpha 的控件。
+            var composite = SurfaceColorComposition.Over(
+                Color.FromArgb(argb), SurfaceHostCompositor.OpaqueBehind(control));
+            return WinFormsSurfaceCarrierAdapter.Instance.TryApplyBackColor(
+                control, composite.ToArgb(), BackColorContract(control), out reason);
+        }
+
+        try
+        {
+            control.BackColor = Color.FromArgb(argb);
+            reason = string.Empty;
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            RefusedTransparentBackColor.AddOrUpdate(control, TransparentRefusedMarker);
+            reason = SurfaceCarrierReasons.AlphaRejected;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 绘制链失败时的**显式降级写入口**：允许像素归属非 Property 的控件落属性实心面。
     /// <para>唯一例外点（调用方 = <c>SkinDecorator.ApplyDegradedFace</c>）：owner-draw 控件的绘制像素归 Composer，
     /// 常规 <see cref="TryApply(Control?, ResolvedMaterial?, int?, out string?)"/> 会被归属守卫拒绝，

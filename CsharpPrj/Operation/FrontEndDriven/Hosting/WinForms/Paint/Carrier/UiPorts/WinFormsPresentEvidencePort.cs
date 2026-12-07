@@ -24,11 +24,14 @@ internal sealed class WinFormsPresentEvidencePort : IPresentEvidencePort
         var compositor = ports.Compositor is not null;
         var frameSource = ports.FrameSource is not null;
 
+        // 当前 WinForms 背板来自 WM_PRINT/ DrawToBitmap/合成图采样，是模拟/内容层背板；
+        // 没有任何原生模糊（DWM backdrop）能力探测证据，不得恒报 native supported=true。
+        // 能力与「当前帧采样是否成功」分开：此处只声明可提供模拟背板，不声称每帧有效。
         return new HostEvidence(
             Carrier: "winforms",
             DeclaresComposition: compositor && frameSource,
-            BackdropSupported: true,
-            BackdropEmulated: false,
+            BackdropSupported: false,
+            BackdropEmulated: true,
             VolumeAvailable: compositor,
             EvalTierCapability: compositor && frameSource
                 ? UiEvalTier.Composite

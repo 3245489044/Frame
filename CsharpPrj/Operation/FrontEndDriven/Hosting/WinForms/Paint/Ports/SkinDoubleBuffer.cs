@@ -20,9 +20,14 @@ public static class SkinDoubleBuffer
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, object> Enabled = new();
     private static readonly object EnabledMarker = new();
 
-    /// <summary>已被置为「不绘制」的控件（<see cref="TryRestorePainting"/> 的归还判据）。</summary>
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, object> PaintFree = new();
-    private static readonly object PaintFreeMarker = new();
+    /// <summary>已被置为「不绘制」的控件 → 进入前样式快照（<see cref="TryRestorePainting"/> 精确归还）。</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, PaintFreeSnapshot> PaintFree = new();
+
+    private sealed class PaintFreeSnapshot
+    {
+        internal bool Opaque;
+        internal bool UserPaint;
+    }
 
     /// <summary>尝试启用双缓冲（幂等；已启用 ⇒ 直接成功，不再重复反射）；失败 ⇒ <c>false</c> 并给出原因码。</summary>
     /// <param name="control">目标控件（null ⇒ 失败原因 <c>control-null</c>）。</param>
@@ -81,7 +86,9 @@ public static class SkinDoubleBuffer
         }
 
         if (PaintFree.TryGetValue(control, out _)) return true;
-        if (!ControlStyleAccess.Available)
+        if (!ControlStyleAccess.Available
+            || !ControlStyleAccess.TryGetStyle(control, ControlStyles.Opaque, out var opaque)
+            || !ControlStyleAccess.TryGetStyle(control, ControlStyles.UserPaint, out var userPaint))
         {
             reason = "reflection-unavailable";
             return false;
@@ -93,7 +100,7 @@ public static class SkinDoubleBuffer
             return false;
         }
 
-        PaintFree.Add(control, PaintFreeMarker);
+        PaintFree.Add(control, new PaintFreeSnapshot { Opaque = opaque, UserPaint = userPaint });
         return true;
     }
 

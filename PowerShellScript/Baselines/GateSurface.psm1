@@ -147,6 +147,7 @@ function Get-NormalizedGateSpec {
     if ($null -ne $baseline) {
         $baselineFiles += @(Get-SurfaceField $baseline 'File')
         $baselineFiles += @(Get-SurfaceField $baseline 'Files')
+        $baselineFiles += @(Get-SurfaceField $baseline 'Paths')
     }
     $baselineFiles = @($baselineFiles | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
 
@@ -175,6 +176,7 @@ function Get-NormalizedGateSpec {
         Schema        = [string](Get-SurfaceField $Data 'Schema')
         Path          = (Resolve-Path -LiteralPath $Path).Path
         SpecPath      = ConvertTo-SurfaceRelativePath -Root $RepoRoot -Path $Path
+        SpecHash      = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
         Domain        = $domain
         Tier          = $tier
         Mode          = $mode
@@ -338,15 +340,41 @@ function ConvertTo-SurfaceCanonicalObject {
 function Get-GateIndexDocument {
     param([object[]]$Records)
     $gates = [ordered]@{}
+    # 测试工程只从现有 PowerShellTests/CSharpTest 文件名索引关联，不递归扫描全仓。
+    $testProjectFiles = @()
+    foreach ($testRootRel in @('Environment/CentralTest/Frame/PowerShellTests', 'Environment/CentralTest/Frame/CSharpTest')) {
+        $testRoot = Join-Path $script:SurfaceRepoRoot ($testRootRel -replace '/', '\')
+        if (Test-Path -LiteralPath $testRoot -PathType Container) {
+            $testProjectFiles += @(Get-ChildItem -LiteralPath $testRoot -Recurse -Filter '*.csproj' -File -ErrorAction SilentlyContinue)
+        }
+    }
     foreach ($record in @($Records | Sort-Object Id)) {
         $baselineFull = @()
         foreach ($rel in $record.BaselineFiles) {
-            $full = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $script:SurfaceRepoRoot $rel }
+            if ([IO.Path]::IsPathRooted($rel)) {
+                $full = $rel
+            } elseif ($rel -match '^Frame[\\/]PowerShellScript[\\/]Baselines[\\/]') {
+                # 已是仓库相对路径（迁移后的显式路径）。
+                $full = Join-Path $script:SurfaceRepoRoot ($rel -replace '/', '\')
+            } else {
+                # spec.Baseline.File 的契约根是 Frame\PowerShellScript\Baselines。
+                $full = Join-Path (Join-Path $script:SurfaceRepoRoot 'Frame\PowerShellScript\Baselines') ($rel -replace '/', '\')
+            }
             $baselineFull += (ConvertTo-SurfaceRelativePath -Root $script:SurfaceRepoRoot -Path $full)
+        }
+        $testProjects = @()
+        $runnerLeaf = [IO.Path]::GetFileNameWithoutExtension($record.RunnerScript) -replace '^Check-', ''
+        if ($runnerLeaf) {
+            foreach ($project in $testProjectFiles) {
+                if ($project.BaseName -match [regex]::Escape($runnerLeaf)) {
+                    $testProjects += (ConvertTo-SurfaceRelativePath -Root $script:SurfaceRepoRoot -Path $project.FullName)
+                }
+            }
         }
         $gates[$record.Id] = [ordered]@{
             schema       = $record.Schema
             specPath     = $record.SpecPath
+            specHash     = $record.SpecHash
             domain       = $record.Domain
             tier         = $record.Tier
             mode         = $record.Mode
@@ -362,7 +390,7 @@ function Get-GateIndexDocument {
             phases       = @($record.Phases)
             baselines    = @($baselineFull)
             scopePaths   = @($record.ScopePaths)
-            testProjects = @()
+            testProjects = @($testProjects | Sort-Object -Unique)
             promotion    = $record.Promotion
             expiry       = $record.Expiry
             runtime      = $record.Runtime

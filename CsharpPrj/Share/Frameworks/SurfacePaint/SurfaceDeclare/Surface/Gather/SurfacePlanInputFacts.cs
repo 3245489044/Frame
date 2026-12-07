@@ -216,10 +216,11 @@ public sealed record SurfacePlanHtmlPresentation(
             ("page-field", pageFieldFingerprint),
         };
 
-        // 主视图未解析时会走聚合；仍把全部视图纳入键，避免任何单视图玻璃/alpha/结构变化漏过门闩。
+        // 主视图未解析时会走聚合；仍把全部视图键与逐视图页底结论纳入门闩。
+        // 不使用 ResolvedSurface.Fingerprint：它含 profile/overrides，普通换档不应被误判为视图结构变化。
         foreach (var key in views.Keys.OrderBy(key => key, StringComparer.Ordinal))
         {
-            fields.Add(("view.structure." + key, views[key].Fingerprint));
+            fields.Add(("view.key." + key, key));
             fields.Add(("view.decision." + key,
                 pageDecisions.TryGetValue(key, out var decision) ? DecisionKey(decision) : "missing"));
         }

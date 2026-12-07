@@ -247,6 +247,10 @@ public static class UsharpSyntaxProjector
     public static IReadOnlyList<UsharpRefDecl> Refs(DslDocument doc)
         => Project(doc, DslSymbolKind.Ref, UsharpRefDecl.From);
 
+    /// <summary><c>[Machine]</c> 状态机声明（类型级定义；实例状态不进声明）。</summary>
+    public static IReadOnlyList<UsharpMachineDecl> Machines(DslDocument doc)
+        => Project(doc, DslSymbolKind.Machine, UsharpMachineDecl.From);
+
     /// <summary><c>[Obs]</c> 观测声明（作用域 / 实体 / 事件；第五语言单元）。</summary>
     public static IReadOnlyList<UsharpObsDecl> Obs(DslDocument doc)
         => Project(doc, DslSymbolKind.Obs, UsharpObsDecl.From);

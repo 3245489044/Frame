@@ -118,6 +118,17 @@ public static class UsharpCodes
     public const string ConstMemberDuplicate = UsharpDiagnosticCatalog.ConstMemberDuplicate;
     public const string ConstTargetConflict = UsharpDiagnosticCatalog.ConstTargetConflict;
     public const string ConstValueExpressionInvalid = UsharpDiagnosticCatalog.ConstValueExpressionInvalid;
+
+    // 状态机声明面（[Machine]）闸A（US1201–US1209）
+    public const string MachineSpaceUnknown = UsharpDiagnosticCatalog.MachineSpaceUnknown;
+    public const string MachineTermUndeclared = UsharpDiagnosticCatalog.MachineTermUndeclared;
+    public const string MachineTransitionDuplicate = UsharpDiagnosticCatalog.MachineTransitionDuplicate;
+    public const string MachineTerminalOutgoing = UsharpDiagnosticCatalog.MachineTerminalOutgoing;
+    public const string MachineShapeInvalid = UsharpDiagnosticCatalog.MachineShapeInvalid;
+    public const string MachineStepUndeclared = UsharpDiagnosticCatalog.MachineStepUndeclared;
+    public const string MachineInstanceFieldForbidden = UsharpDiagnosticCatalog.MachineInstanceFieldForbidden;
+    public const string MachineUnreachableState = UsharpDiagnosticCatalog.MachineUnreachableState;
+    public const string MachineIdDuplicate = UsharpDiagnosticCatalog.MachineIdDuplicate;
     public const string ConstLineUnparsed = UsharpDiagnosticCatalog.ConstLineUnparsed;
 
     // 产品图声明面（[Product] / [Face]）闸A

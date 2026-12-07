@@ -60,6 +60,9 @@ public enum DslSymbolKind
     // Ushar 成员级声明语言单元（[Const]）：C# 类型成员（名 + 值 + 类型身份）的唯一声明面。
     // 插在 Unknown 之前：Unknown 为哨兵（尾部语义），不得被新成员越过。
     Const,
+    // Ushar 状态机声明语言单元（[Machine]）：类型级状态机定义（states/transitions/step/guard；
+    // 禁实例字段）。运行时解释归 BasicMethod.StateMachine.Hierarchy（本表只登记符号类型）。
+    Machine,
     Unknown,
 }
 

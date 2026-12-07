@@ -60,6 +60,7 @@ internal sealed class CardDragSession
     private SurfacePointerState _startPointer;
     private int _sampleCount;
     private int _sampleNext;
+    private bool _clockAcquired;
 
     private long _beginCount;
     private long _endCount;
@@ -86,6 +87,18 @@ internal sealed class CardDragSession
 
     /// <summary>取消次数（诊断）。</summary>
     internal long CancelCount => _cancelCount;
+
+    /// <summary>回归测试：未经 UI 命中链注入活动会话，避免为验证清理契约伪造指针/快照。</summary>
+    internal void BeginForRegression(string cardId, RectangleF bounds)
+    {
+        _state = CardDragState.Dragging;
+        _cardId = cardId;
+        _cardBounds = bounds;
+        _targetBounds = bounds;
+        _startPointer = default;
+        _clockAcquired = false;
+        ResetSamples();
+    }
 
     /// <summary>
     /// 按下：命中测试 → 建会话 → 起活动期时钟。
@@ -147,7 +160,11 @@ internal sealed class CardDragSession
 
         ResetSession();
         _endCount++;
-        CarrierActivityClock.Release(ClockSource);
+        if (_clockAcquired)
+        {
+            _clockAcquired = false;
+            CarrierActivityClock.Release(ClockSource);
+        }
 
         FrontEndDrivenLog.Log("ui.drag.end", new
         {

@@ -16,6 +16,7 @@ $script:BaselinesRoot = $PSScriptRoot
 $script:Index = $null
 $script:SpecModeByName = $null
 $script:SpecPromotionByName = $null
+$script:SpecBaselinePathByName = $null
 
 function Get-BaselinesRoot
 {
@@ -85,6 +86,7 @@ function Get-BaselineSpecMetadata
     if (-not $Refresh -and $null -ne $script:SpecModeByName) { return }
     $script:SpecModeByName = @{}
     $script:SpecPromotionByName = @{}
+    $script:SpecBaselinePathByName = @{}
     try
     {
         $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
@@ -106,6 +108,8 @@ function Get-BaselineSpecMetadata
             {
                 if ([string]::IsNullOrWhiteSpace([string]$rel)) { continue }
                 $name = [IO.Path]::GetFileNameWithoutExtension([string]$rel)
+                $full = [IO.Path]::GetFullPath((Join-Path $repoRoot ([string]$rel)))
+                if (-not $script:SpecBaselinePathByName.ContainsKey($name)) { $script:SpecBaselinePathByName[$name] = $full }
                 if (-not $script:SpecModeByName.ContainsKey($name)) { $script:SpecModeByName[$name] = $script:SpecModeByName[$gate] }
                 if (-not $script:SpecPromotionByName.ContainsKey($name)) { $script:SpecPromotionByName[$name] = $entry.promotion }
             }

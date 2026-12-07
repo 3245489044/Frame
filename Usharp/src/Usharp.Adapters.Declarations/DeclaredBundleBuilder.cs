@@ -707,7 +707,42 @@ public static class DeclaredBundleBuilder
             BuildVocabulary(compilation),
             BuildReadModels(compilation),
             BuildConstants(compilation),
-            BuildPrompt(compilation, closure, promptSectionFactory));
+            BuildPrompt(compilation, closure, promptSectionFactory),
+            BuildMachines(compilation));
+    }
+
+    /// <summary>
+    /// 状态机声明段（<c>[Machine]</c> → manifest <c>machines</c>）：类型级定义冻结；
+    /// <c>states</c> 取自 <c>over</c> 空间的 state 词元轴（唯一词表源，禁第二份状态清单）。
+    /// </summary>
+    private static IReadOnlyList<ManifestMachine> BuildMachines(UsharpCompilation compilation)
+    {
+        if (compilation.Machines.Count == 0) return Array.Empty<ManifestMachine>();
+
+        var machines = new List<ManifestMachine>(compilation.Machines.Count);
+        foreach (var machine in compilation.Machines)
+        {
+            if (string.IsNullOrWhiteSpace(machine.MachineId)) continue;
+
+            IReadOnlyList<string> states = Array.Empty<string>();
+            if (!string.IsNullOrWhiteSpace(machine.OverSpaceId)
+                && compilation.Spaces.TryGet(machine.OverSpaceId!, out var space))
+            {
+                var axis = space.Axes.FirstOrDefault(a => string.Equals(a.Name, "state", StringComparison.Ordinal));
+                if (axis is not null) states = axis.Terms;
+            }
+
+            machines.Add(new ManifestMachine(
+                machine.MachineId,
+                machine.Version ?? 0,
+                machine.Initial,
+                machine.Terminal,
+                machine.OverSpaceId,
+                states,
+                machine.Transitions.Select(t => new ManifestMachineTransition(
+                    t.From, t.Event, t.To, t.Step, t.Guard, t.Priority, t.Internal)).ToList()));
+        }
+        return machines;
     }
 
     /// <summary>
@@ -845,7 +880,17 @@ public static class DeclaredBundleBuilder
         IReadOnlyList<ManifestVocabulary> Vocabulary,
         IReadOnlyList<ManifestReadModel> ReadModels,
         IReadOnlyList<ManifestConstant> Constants,
-        JsonElement? Prompt = null);
+        JsonElement? Prompt = null,
+        IReadOnlyList<ManifestMachine>? Machines = null);
+
+    /// <summary>状态机声明条目（<c>[Machine]</c> → manifest.machines；类型级，无实例字段）。</summary>
+    private sealed record ManifestMachine(
+        string Id, int Version, string Initial, IReadOnlyList<string> Terminal, string? Over,
+        IReadOnlyList<string> States, IReadOnlyList<ManifestMachineTransition> Transitions);
+
+    /// <summary>状态机迁移条目（<c>from/event → to</c> + 可选 step/guard）。</summary>
+    private sealed record ManifestMachineTransition(
+        string From, string Event, string To, string? Step, string? Guard, int Priority, bool Internal);
 
     /// <summary>成员级声明单元（<c>[Const]</c>；生成器按此段回填 <c>partial</c> 成员）。</summary>
     private sealed record ManifestConstant(

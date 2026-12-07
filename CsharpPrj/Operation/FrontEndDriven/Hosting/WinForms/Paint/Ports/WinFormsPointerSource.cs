@@ -4,6 +4,7 @@ using System;
 using FrontEndDriven.WinForms.Paint.Carrier.Interaction;
 using FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -49,22 +50,36 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// 「命名处理器 + <c>-=</c> 前置」保证幂等，不再需要第二本账。</para>
     /// </summary>
     private WeakReference<Form>? _form;
-    private float _x;
-    private float _y;
-    private long _stamp;
-    private volatile bool _inside;
+
+    /// <summary>
+    /// 每窗独立输入状态。消息过滤器是进程级的，但坐标、按下态和捕获不能被最后 Attach 的窗口覆盖。
+    /// Form 作为条件弱表 key，不延长窗口寿命；UI 线程写，Compose 线程通过样本读取器读不可变快照。
+    /// </summary>
+    private readonly ConditionalWeakTable<Form, WindowPointerState> _windowStates = new();
+
+    private WindowPointerState? _activeState;
     private volatile bool _syntheticInput;
     private long _notifyCount;
 
-    private bool _buttonDown;
-    private Control? _captureTarget;
+    private sealed class WindowPointerState
+    {
+        public float X;
+        public float Y;
+        public long Stamp;
+        public volatile bool Inside;
+        public bool ButtonDown;
+        public Control? CaptureTarget;
+    }
 
     private WinFormsPointerSource()
     {
     }
 
-    /// <summary>指针状态变化（UI 线程；订阅方自行做节拍合并）。</summary>
+    /// <summary>指针状态变化（UI 线程；订阅方自行做节拍合并）。兼容旧订阅者，不携带窗口身份。</summary>
     public event Action? Changed;
+
+    /// <summary>携带窗口身份的内部通知；每个窗口 host 只处理自己的事件，避免多窗互相发布。</summary>
+    internal event Action<Form>? WindowChanged;
 
     /// <summary>通知真正发出的累计次数（活动期闸门抑制时不增加；诊断/用例判「注入是否走到发布」）。</summary>
     public long NotifyCount => Interlocked.Read(ref _notifyCount);
@@ -84,25 +99,33 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// <summary>读取最近一次采样（窗口外 ⇒ <see cref="SurfacePointerState.Unavailable"/> 语义的坐标 + Inside=false）。</summary>
     public SurfacePointerState Read()
     {
-        if (Current() is null) return SurfacePointerState.Unavailable;
-        return new SurfacePointerState(_x, _y, _inside, _stamp) { Down = _buttonDown };
+        var form = Current();
+        if (form is null) return SurfacePointerState.Unavailable;
+        return ReadState(StateOf(form));
     }
+
+    /// <summary>读取指定窗口的指针状态；供该窗口 host 发布，避免被其它窗口的当前值覆盖。</summary>
+    internal SurfacePointerState Read(Form form)
+        => form.IsDisposed ? SurfacePointerState.Unavailable : ReadState(StateOf(form));
+
+    private static SurfacePointerState ReadState(WindowPointerState state)
+        => new(state.X, state.Y, state.Inside, state.Stamp) { Down = state.ButtonDown };
 
     /// <summary>
     /// 合成线程用的**无 Control** 读取器（纯字段读）：不判窗体就绪、不触碰 Form。
-    /// <para>只服务于「交付时刻对齐」；<see cref="Read"/> 的就绪语义（未挂载 ⇒ Unavailable）不变。</para>
+    /// <para>全局合成 sample 仍是单值，只绑定当前活动窗；各窗 host 的事件发布使用 <see cref="Read(Form)"/>。</para>
     /// </summary>
     private SurfacePointerState ReadForCompose()
-        => new(Volatile.Read(ref _x), Volatile.Read(ref _y), _inside, Volatile.Read(ref _stamp))
-        {
-            Down = _buttonDown,
-        };
+    {
+        var state = _activeState;
+        return state is null ? SurfacePointerState.Unavailable : ReadState(state);
+    }
 
-    /// <summary>左键是否处于按下状态（拖拽会话的原始状态；只读诊断）。</summary>
-    internal bool ButtonDown => _buttonDown;
+    /// <summary>左键是否处于按下状态（当前活动窗的原始状态；只读诊断）。</summary>
+    internal bool ButtonDown => _activeState?.ButtonDown ?? false;
 
     /// <summary>当前捕获控件（null = 未捕获；只读诊断）。</summary>
-    internal Control? CaptureTarget => _captureTarget;
+    internal Control? CaptureTarget => _activeState?.CaptureTarget;
 
     /// <summary>挂载窗口输入源（幂等；UI 线程调用）。</summary>
     /// <param name="form">目标窗口。</param>
@@ -115,8 +138,10 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     private void Attach(Form form)
     {
         _form = new WeakReference<Form>(form);
+        _activeState = StateOf(form);
         // 合成期指针采样（对齐到合成入口）只认这一个源：挂载即推入，卸载即摘除。
         // 推入的是「无 Control 读取器」而不是 Read()：Compose 在后台线程，契约禁止触碰 Control。
+        // 注意：这是进程级单值，只能指向当前活动窗；每窗 host 的发布不经过它。
         SurfacePointerComposeSample.Bind(ReadForCompose);
         // 先摘再挂：同一窗体重复 Ensure 只保留一次订阅（匿名 lambda 无法摘除是 V-05 的成因）。
         form.Disposed -= OnFormDisposed;
@@ -144,13 +169,15 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         form.Deactivate -= OnFormDeactivate;
         form.Disposed -= OnFormDisposed;
 
+        var state = StateOf(form);
+        EndWindowDrag(form, state, "window-detached", notify: false);
+        state.Inside = false;
+        state.Stamp = Environment.TickCount64;
+
+        // 只有当前活动窗的 Detach 才能清 _form / 全局 sample；其它窗的拆卸不得使活动窗失联。
         if (_form is null || !_form.TryGetTarget(out var tracked) || !ReferenceEquals(tracked, form)) return;
-        ForceEndDrag("window-detached");
-        _inside = false;
-        _stamp = Environment.TickCount64;
-        // 唯一账本的单写者：摘除即失联（修前这里保留旧引用 ⇒ 存活窗体摘除后仍被判为已挂载）。
         _form = null;
-        // 采样源同步解绑：合成器不得继续从已摘除的窗口读位置。
+        _activeState = null;
         SurfacePointerComposeSample.Bind(null);
     }
 
@@ -166,8 +193,9 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         if (m.Msg != WmMouseMove && m.Msg != WmMouseLeave && m.Msg != WmLeftButtonDown && m.Msg != WmLeftButtonUp)
             return false;
 
-        var form = Current();
-        if (form is null) return false;
+        // 消息可能来自任一已附着的 Form/HWND，不能使用「最后 Attach 的窗口」去解释客户坐标。
+        var form = Form.FromHandle(m.HWnd) as Form;
+        if (form is null || form.IsDisposed || !_windowStates.TryGetValue(form, out _)) return false;
 
         // 用系统光标位置而非消息坐标：鼠标消息可能落在不同子 HWND 上（客户坐标口径不一致），
         // 且 SplitterPanel 等容器控件不会把 MouseMove 冒泡给窗体。
@@ -186,7 +214,7 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         if (m.Msg == WmMouseLeave)
         {
             // WM_MOUSELEAVE 只在光标确实离开窗口客户区时清空，避免「移入子控件」被误判为离开。
-            if (!inside) ClearInside();
+            if (!inside) ClearInside(form);
             return false;
         }
 

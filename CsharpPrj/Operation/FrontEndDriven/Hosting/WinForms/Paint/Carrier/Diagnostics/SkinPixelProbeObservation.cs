@@ -40,12 +40,17 @@ public static class SkinPixelProbeObservation
         // 覆盖度闸等于恒绿（零样本的报告也能"通过"）。这里把真正判得出结论的四个观测钉成期望。
         run.Expect("material", "samples", "painted", "delta.max");
 
-        var sourceCode = report.FailureCode.ToString();
         if (report.FailureCode != SkinProbeFailure.None)
-            run.Fail(Map(report.FailureCode), report.Failure, sourceCode);
+            run.Fail(Map(report.FailureCode), report.Failure, report.FailureCode.ToString());
         else if (!string.IsNullOrEmpty(report.Failure))
             // 有像素可判但绘制层有异常：不能因为「有样本」就静默判绿。
             run.Fail(ProbeFailureReason.ContractViolation, report.Failure, "layer-failure");
+        else if (!report.Painted)
+            // 要求真实绘制的探针：有历史/背景样本不等于本轮绘制执行；painted=false 必须显式失败。
+            run.Fail(
+                ProbeFailureReason.ContractViolation,
+                "painted=false：采样期间未观察到真实绘制执行；像素差不能替代 Paint 事实",
+                SkinProbeFailure.PaintNotRun.ToString());
 
         run.Observe("material", ProbeObservationKind.Gauge, string.IsNullOrEmpty(report.Material) ? 0 : 1, "bool", "skin.pixel");
         run.Observe("samples", ProbeObservationKind.Counter, report.Samples.Count, "points", "skin.pixel");

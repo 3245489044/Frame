@@ -200,6 +200,61 @@ public sealed class DeclaredBundle
         return result;
     }
 
+    /// <summary>manifest 中的一条状态机迁移（<c>from/event → to</c>；可选 step/guard）。</summary>
+    public sealed record DeclaredMachineTransition(
+        string From, string Event, string To, string? Step, string? Guard, int Priority, bool Internal);
+
+    /// <summary>manifest 中的一条状态机声明（类型级；无实例字段）。</summary>
+    public sealed record DeclaredMachine(
+        string Id, int Version, string Initial, IReadOnlyList<string> Terminal, string? Over,
+        IReadOnlyList<string> States, IReadOnlyList<DeclaredMachineTransition> Transitions);
+
+    /// <summary>
+    /// 取全部 <c>[Machine]</c> 声明（类型级状态机定义）。
+    /// <para>未装载 / 非法 / 无该段 ⇒ 空表（调用方按既定门控回退，不自持策略）。</para>
+    /// </summary>
+    public IReadOnlyList<DeclaredMachine> Machines()
+    {
+        using var doc = ParseManifest();
+        if (doc is null) return Array.Empty<DeclaredMachine>();
+        if (!doc.RootElement.TryGetProperty("machines", out var machines) || machines.ValueKind != JsonValueKind.Array)
+            return Array.Empty<DeclaredMachine>();
+
+        var result = new List<DeclaredMachine>();
+        foreach (var machine in machines.EnumerateArray())
+        {
+            var id = machine.TryGetProperty("id", out var idValue) ? idValue.GetString() ?? string.Empty : string.Empty;
+            if (string.IsNullOrWhiteSpace(id)) continue;
+
+            var version = machine.TryGetProperty("version", out var versionValue) && versionValue.TryGetInt32(out var v) ? v : 0;
+            var initial = machine.TryGetProperty("initial", out var initialValue) ? initialValue.GetString() ?? string.Empty : string.Empty;
+            var over = machine.TryGetProperty("over", out var overValue) ? overValue.GetString() : null;
+
+            var transitions = new List<DeclaredMachineTransition>();
+            if (machine.TryGetProperty("transitions", out var rows) && rows.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in rows.EnumerateArray())
+                {
+                    var from = row.TryGetProperty("from", out var f) ? f.GetString() ?? string.Empty : string.Empty;
+                    var evt = row.TryGetProperty("event", out var e) ? e.GetString() ?? string.Empty : string.Empty;
+                    var to = row.TryGetProperty("to", out var t) ? t.GetString() ?? string.Empty : string.Empty;
+                    if (from.Length == 0 || evt.Length == 0 || to.Length == 0) continue;
+
+                    var step = row.TryGetProperty("step", out var s) ? s.GetString() : null;
+                    var guard = row.TryGetProperty("guard", out var g) ? g.GetString() : null;
+                    var priority = row.TryGetProperty("priority", out var p) && p.TryGetInt32(out var pr) ? pr : 0;
+                    var @internal = row.TryGetProperty("internal", out var i) && i.ValueKind == JsonValueKind.True;
+                    transitions.Add(new DeclaredMachineTransition(from, evt, to, step, guard, priority, @internal));
+                }
+            }
+
+            result.Add(new DeclaredMachine(
+                id, version, initial, ReadStringArray(machine, "terminal"), over,
+                ReadStringArray(machine, "states"), transitions));
+        }
+        return result;
+    }
+
     private static IReadOnlyList<string> ReadStringArray(JsonElement parent, string name)
     {
         if (!parent.TryGetProperty(name, out var arr) || arr.ValueKind != JsonValueKind.Array)

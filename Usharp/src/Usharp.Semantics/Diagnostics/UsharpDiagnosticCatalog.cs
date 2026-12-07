@@ -131,6 +131,34 @@ public static class UsharpDiagnosticCatalog
     public const string DecisionShapeInvalid = "US1105";
     public const string DecisionCrossUndeclared = "US1106";
 
+    // ── US12xx 状态机声明面（[Machine]）──────────────────────────────────
+    /// <summary>[Machine] over= 缺失/未声明/非 kind=terms 空间。</summary>
+    public const string MachineSpaceUnknown = "US1201";
+
+    /// <summary>[Machine] initial/terminal/from/to/event 不在所属词元空间声明内。</summary>
+    public const string MachineTermUndeclared = "US1202";
+
+    /// <summary>同一 [Machine] 内 (from,event) 重复声明（迁移须唯一裁决）。</summary>
+    public const string MachineTransitionDuplicate = "US1203";
+
+    /// <summary>终态仍有出边（终态封闭被破坏）。</summary>
+    public const string MachineTerminalOutgoing = "US1204";
+
+    /// <summary>[Machine] 头/迁移行形态非法（缺必填字段、未知字段、version/id 非法、行不可解析）。</summary>
+    public const string MachineShapeInvalid = "US1205";
+
+    /// <summary>[Machine] step= 引用的步骤未在声明闭包内注册（[Node] 名或 [Flow] 步骤键）。</summary>
+    public const string MachineStepUndeclared = "US1206";
+
+    /// <summary>[Machine] 定义中出现实例字段（current/taskKey/completedSteps…）⇒ 定义被污染。</summary>
+    public const string MachineInstanceFieldForbidden = "US1207";
+
+    /// <summary>[Machine] 存在从 initial 不可达的状态（状态图不连通）。</summary>
+    public const string MachineUnreachableState = "US1208";
+
+    /// <summary>同名 [Machine] 重复声明（类型级定义须唯一）。</summary>
+    public const string MachineIdDuplicate = "US1209";
+
     // ── US2xxx / US3xxx / US4xxx ────────────────────────────────────────
     public const string CrDangling = "US2001";
     public const string DeprecatedReferenced = "US2002";
@@ -622,6 +650,15 @@ public static class UsharpDiagnosticCatalog
         E(ConstTargetConflict, "Const", UsharpSeverity.Error, "[Const] 同 target 多单元 kind/modifier 不一致", "target"),
         E(ConstValueExpressionInvalid, "Const", UsharpSeverity.Error, "[Const] 值表达式不在白名单", "target, member, expression"),
         E(ConstLineUnparsed, "Const", UsharpSeverity.Error, "[Const] 续行无法解析为 Name = Expr", "target, line"),
+        E(MachineSpaceUnknown, "Machine", UsharpSeverity.Error, "[Machine] over= 缺失/未声明/非 kind=terms 空间", "machine, space"),
+        E(MachineTermUndeclared, "Machine", UsharpSeverity.Error, "[Machine] 状态/事件词元未在 over 空间声明", "machine, axis, term"),
+        E(MachineTransitionDuplicate, "Machine", UsharpSeverity.Error, "[Machine] (from,event) 重复声明", "machine, from, event"),
+        E(MachineTerminalOutgoing, "Machine", UsharpSeverity.Error, "[Machine] 终态存在出边", "machine, state"),
+        E(MachineShapeInvalid, "Machine", UsharpSeverity.Error, "[Machine] 声明形态非法（缺字段/未知字段/行不可解析）", "machine, detail"),
+        E(MachineStepUndeclared, "Machine", UsharpSeverity.Error, "[Machine] step= 未在声明闭包注册", "machine, step"),
+        E(MachineInstanceFieldForbidden, "Machine", UsharpSeverity.Error, "[Machine] 含实例字段（定义只允许类型级事实）", "machine, field"),
+        E(MachineUnreachableState, "Machine", UsharpSeverity.Error, "[Machine] 状态从 initial 不可达", "machine, state"),
+        E(MachineIdDuplicate, "Machine", UsharpSeverity.Error, "同名 [Machine] 重复声明", "machine"),
     };
 
     /// <summary>全部码值（声明序）。</summary>

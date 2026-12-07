@@ -284,6 +284,11 @@ public static partial class SurfaceThemeRuntime
         => requestSequence == Volatile.Read(ref _themeRequestSequence)
            && requestSequence > Volatile.Read(ref _servedThemeSequence);
 
+    /// <summary>已落账后的续推/门闩写入资格：不能被更新的请求代或已完成代超过。</summary>
+    private static bool IsCurrentThemeGeneration(long requestSequence)
+        => requestSequence == Volatile.Read(ref _themeRequestSequence)
+           && requestSequence >= Volatile.Read(ref _servedThemeSequence);
+
     /// <summary>所有 HTML 计划解析都经过此入口：把主视图名交给计划指纹，但不回读 Host 聚合声明。</summary>
     private static SurfacePlanBundle ResolveHtmlPlan(SurfaceProgramDeclaration surface)
     {
@@ -568,6 +573,10 @@ public static partial class SurfaceThemeRuntime
         var lightKey = LightBindKey();
         if (!structuralChanged && string.Equals(lightKey, _lastLightKey, StringComparison.Ordinal))
         {
+            // 幂等早退也视为该代已服务；不能让一个无新产物的请求永久卡住更早但仍在计算的代次。
+            Volatile.Write(
+                ref _servedThemeSequence,
+                Math.Max(requestSequence, Volatile.Read(ref _servedThemeSequence)));
             return;
         }
 
@@ -611,7 +620,7 @@ public static partial class SurfaceThemeRuntime
             }
 
             // Host 接线可能同步触发换肤/重入，因此放在锁外；若期间已有更新代次，则由新代负责接线。
-            if (requestSequence == Volatile.Read(ref _servedThemeSequence))
+            if (IsCurrentThemeGeneration(requestSequence))
             {
                 Host.EnsureWinFormsSkin(surface);
             }
@@ -880,14 +889,16 @@ public static partial class SurfaceThemeRuntime
                     ? SurfaceColor.ToCssHexCompact(unchecked((int)pageColor))
                     : string.Empty));
 
+            if (!IsCurrentThemeGeneration(requestSequence)) return;
+
             // 共享模块只是字典快照，已渲染页面不会自动重载 CSS：绑定完成即对存活页面补推逐载体锚点。
             _lastStableLightRevision = SurfaceLightRegistry.StableRevision;
             PushAnchorToRenderedPages();
             PushThemeToRenderedPages();
 
             // 门闩只在装配全部成功之后落账：上面任一步抛异常 ⇒ 同键不会被标记，下一拍仍可重试（E-01）。
-            // 更高代已完成时，旧轮不得回写光键；结构键只新增当前键，不删除其他键。
-            if (requestSequence >= Volatile.Read(ref _servedThemeSequence))
+            // 更高代已开始/完成时，旧轮不得回写光键；结构键只新增当前键，不删除其他键。
+            if (IsCurrentThemeGeneration(requestSequence))
             {
                 BoundKeys.TryAdd(structuralKey, 0);
                 _lastLightKey = lightKey;

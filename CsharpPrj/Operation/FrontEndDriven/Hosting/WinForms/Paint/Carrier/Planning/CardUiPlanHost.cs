@@ -82,8 +82,7 @@ internal static class CardUiPlanHost
         var plan = root.Execute(key, new[] { new UiControlTarget(key, slot ?? string.Empty) });
 
         var port = _port ??= new WinFormsUiExecutionPort(ResolveControl);
-        port.Apply(plan);
-        return true;
+        return port.TryApplyNone(plan, key, out _);
     }
 
     private static Control? ResolveControl(string key)

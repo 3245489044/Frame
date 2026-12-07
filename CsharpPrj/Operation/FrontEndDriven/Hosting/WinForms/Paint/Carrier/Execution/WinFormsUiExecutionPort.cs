@@ -153,6 +153,20 @@ internal sealed class WinFormsUiExecutionPort : IUiExecutionPort
         }
     }
 
+    /// <summary>
+    /// Detach 时释放执行端自己的位图租约；仅当当前 BackgroundImage 正是本缓存图时才解绑，
+    /// 避免清掉叶子面/其他写者后换上的图。
+    /// </summary>
+    internal static void ReleaseControlResources(Control control)
+    {
+        if (!Images.TryGetValue(control, out var cache)) return;
+        if (cache.Image is not null && ReferenceEquals(control.BackgroundImage, cache.Image))
+            control.BackgroundImage = null;
+        cache.Image?.Dispose();
+        cache.Image = null;
+        Images.Remove(control);
+    }
+
     /// <summary>逐控件位图：贴 <see cref="Control.BackgroundImage"/>（控件仍自绘文字/勾选）。</summary>
     private static void ApplyImage(Control control, UiExecutionOp op)
     {

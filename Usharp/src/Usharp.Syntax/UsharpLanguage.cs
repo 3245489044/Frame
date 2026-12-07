@@ -17,6 +17,25 @@ public static class UsharpLanguage
     /// <summary>流声明前缀（链 / 工作流）。</summary>
     public const string FlowPrefix = "[Flow]";
 
+    /// <summary>
+    /// 状态机声明前缀（类型级状态机定义：<c>[Machine] agent.conversation.turn: over=… | initial=… | terminal=…</c>）。
+    /// <para>只承载类型级事实（状态/事件/迁移/步骤引用）；实例状态归状态内核，不进声明。</para>
+    /// </summary>
+    public const string MachinePrefix = "[Machine]";
+
+    /// <summary><c>[Machine]</c> 头字段：初始态 / 终态集（版本复用 <see cref="FieldVersion"/>；空间绑定复用 <see cref="FieldOver"/>）。</summary>
+    public const string FieldInitial = "initial";
+    public const string FieldTerminal = "terminal";
+
+    /// <summary><c>[Machine]</c> 迁移行首词（<c>transition from=… | event=… | to=… [| step=…]</c>）。</summary>
+    public const string MachineRowMarker = "transition";
+
+    /// <summary><c>[Machine]</c> 迁移行字段名（from/to/priority 复用既有字段；event/step/guard/internal 为本单元新增）。</summary>
+    public const string FieldEvent = "event";
+    public const string FieldStep = "step";
+    public const string FieldTransitionGuard = "guard";
+    public const string FieldInternal = "internal";
+
     /// <summary>引用声明前缀（带空间归属的引用）。</summary>
     public const string RefPrefix = "[Ref]";
 
@@ -808,6 +827,26 @@ public static class UsharpLanguage
     public const string WriteFieldAllowTypes = "allowTypes";
     public const string WriteFieldAfterWrite = "afterWrite";
     public const string WriteFieldReason = "reason";
+
+    /// <summary>
+    /// <c>[Machine]</c> 迁移行首词判据（<c>transition</c>）：首词后须跟空白 / <c>|</c> / <c>:</c> / <c>=</c>，或整行即首词
+    /// —— 与 <see cref="HasStepMarker"/> 同款防裸键误剥（<c>transitions</c> 不得被判为迁移行）。
+    /// </summary>
+    public static bool TryReadMachineRowMarker(string text, out string rest)
+    {
+        rest = string.Empty;
+        if (string.IsNullOrEmpty(text)) return false;
+        var marker = MachineRowMarker;
+        if (!text.StartsWith(marker, StringComparison.Ordinal)) return false;
+        if (text.Length == marker.Length) return true;
+        var next = text[marker.Length];
+        if (next is ':' or '=' || char.IsWhiteSpace(next) || next == '|')
+        {
+            rest = text[marker.Length..].TrimStart(' ', '\t', ':', '=');
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// 续行首词判据（<c>write</c>）：首词后须跟 <c>:</c> 或空白（防裸键 <c>write_count</c> 误判为写面行）。

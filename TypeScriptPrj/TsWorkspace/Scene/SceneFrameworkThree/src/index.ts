@@ -1,0 +1,19 @@
+/**
+ * SceneFrameworkThree — Three.js 适配层公共入口。
+ *
+ * 本包消费 scene-framework 产出的 ScenePlan，通过 PropRegistry / BatchCollector /
+ * MaterialLibrary 构建 THREE 内容，并把碰撞体交给 ColliderSink。
+ * 不依赖 DOM/WebGL；构建与测试可在 Node 中完成。
+ */
+
+export type { BuildContext, PropBuilder, UpdateFn } from "./adapter/context.js";
+export { PropRegistry } from "./adapter/registry.js";
+export { BatchCollector } from "./adapter/batches.js";
+export type { BatchSpec, InstanceAttributeSpec } from "./adapter/batches.js";
+export { MaterialLibrary } from "./adapter/materials.js";
+export type { RegisterMaterialOptions } from "./adapter/materials.js";
+export { buildScene } from "./adapter/instance.js";
+export type { BuildSceneOptions, SceneInstance } from "./adapter/instance.js";
+
+export { AabbPhysicsSink, ArrayColliderSink } from "./physics/sink.js";
+export type { ColliderSink } from "./physics/sink.js";

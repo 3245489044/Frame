@@ -82,7 +82,7 @@ public static partial class SkinDecorator
     private static readonly ConditionalWeakTable<Control, SkinState> States = new();
 
     /// <summary>所有通道共有的装配事实；不强制属性通道创建仅 owner-draw 使用的 <see cref="SkinState"/>。</summary>
-    private static readonly ConditionalWeakTable<Control, AttachmentFacts> AttachmentFacts = new();
+    private static readonly ConditionalWeakTable<Control, AttachmentFacts> AttachmentFactTable = new();
 
     /// <summary>
     /// 该控件的像素归属（attach 期裁定一次；绘制期只读）。
@@ -90,12 +90,12 @@ public static partial class SkinDecorator
     /// </summary>
     /// <param name="control">目标控件（可空）。</param>
     internal static SurfaceRenderOwner? RenderOwnerOf(Control? control)
-        => control is not null && AttachmentFacts.TryGetValue(control, out var facts) ? facts.RenderOwner : null;
+        => control is not null && AttachmentFactTable.TryGetValue(control, out var facts) ? facts.RenderOwner : null;
 
     /// <summary>该控件装配期定稿的材质槽（未装配 ⇒ 空串）。</summary>
     /// <param name="control">目标控件（可空）。</param>
     internal static string SlotOf(Control? control)
-        => control is not null && AttachmentFacts.TryGetValue(control, out var facts) ? facts.Slot : string.Empty;
+        => control is not null && AttachmentFactTable.TryGetValue(control, out var facts) ? facts.Slot : string.Empty;
 
     /// <summary>决策读取所用的槽（纯事实转发，便于离线验证属性通道不再读空槽）。</summary>
     internal static string DecisionSlotOf(Control? control) => SlotOf(control);
@@ -104,11 +104,11 @@ public static partial class SkinDecorator
     private static void RecordAttachmentFacts(
         Control control, ISurfaceDescriptor descriptor, string slot,
         SurfaceRenderOwner? renderOwner, SurfaceWriterKind writer, SurfaceChannelKind channel)
-        => AttachmentFacts.AddOrUpdate(control, new AttachmentFacts(
-            descriptor, slot, renderOwner, writer, channel));
+        => AttachmentFactTable.AddOrUpdate(control, new AttachmentFacts(
+            slot, renderOwner, writer, descriptor, channel));
 
     /// <summary>清除共有事实；owner-draw 绘制状态由 <see cref="States"/> 另行清理。</summary>
-    private static void ClearAttachmentFacts(Control control) => AttachmentFacts.Remove(control);
+    private static void ClearAttachmentFacts(Control control) => AttachmentFactTable.Remove(control);
 
     /// <summary>是否仍存在幂等附着记录（执行端核验 Visibility 的实际结果）。</summary>
     internal static bool IsAttached(Control control) => Attached.TryGetValue(control, out _);

@@ -43,9 +43,24 @@ param(
         'remove-spec-chain', 'new-specchains', 'foreach-speccase', 'test-specrefs', 'get-specgenerated',
         'read-agentdb', 'watch-observe', 'state-root-audit', 'task-consistency-audit',
         'graph-doctor', 'graph-archive-legacy', 'graph-key-normalize', 'graph-rebuild', 'edge-stamp-repair',
-        'invoke-dataref'
+        'invoke-dataref',
+        # 场景素材管线（SceneBake）：唯一动作面 = PowerShellScript\Scene\Invoke-Scene.ps1
+        'scene-build', 'scene-plan', 'scene-bake', 'scene-preview', 'scene-check',
+        'scene-catalog', 'scene-batch', 'scene-kinds', 'scene-item'
     )]
     [string]$Action,
+
+    # ---------- 场景素材管线（scene-*）：仅转发，语义在 PowerShellScript\Scene\Invoke-Scene.ps1 ----------
+    [string]$Recipe = '',
+    [string]$OutDir = '',
+    [string]$ModelPath = '',
+    [string]$GlbPath = '',
+    [string]$Baseline = '',
+    [string]$Root = '',
+    [string]$Catalog = '',
+    [string]$WorkDir = '',
+    [int]$Jobs = 0,
+    [switch]$Rebuild,
 
     [string[]]$Changed = @(),
     # R11 验证闭包：调用方可追加未由 -Changed 表达的依赖；IndexPath 为门禁 _index.json。

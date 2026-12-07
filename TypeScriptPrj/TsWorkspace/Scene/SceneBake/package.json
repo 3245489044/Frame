@@ -1,0 +1,38 @@
+{
+  "name": "scene-bake",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "SceneBake — 场景配方烘焙：ScenePlan → 单文件 GLB、确定性低分辨率预览、预算/差异校验与批量。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "bin": {
+    "scene-bake": "build/cli.js"
+  },
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "types": "./build/index.d.ts",
+      "import": "./build/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "scene-framework": "workspace:*",
+    "scene-framework-three": "workspace:*"
+  },
+  "peerDependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.180.0",
+    "three": "0.180.0",
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

@@ -179,6 +179,12 @@ public static class UsharpDiagnosticCatalog
     /// <summary>[Fragment] expected= 非非负整数（期望增益须可比较；缺省 = 无承诺）。</summary>
     public const string FragmentExpectedInvalid = "US1306";
 
+    /// <summary>[Flow] 组合图（subflow 边 ∪ connects 上游边）存在环（组合不可执行）。</summary>
+    public const string FlowGraphCycle = "US1307";
+
+    /// <summary>[Flow] 同一弱连通组件内入口流（无入边）不唯一（组合入口须恰一）。</summary>
+    public const string FlowGraphEntryNotSingle = "US1308";
+
     // ── US2xxx / US3xxx / US4xxx ────────────────────────────────────────
     public const string CrDangling = "US2001";
     public const string DeprecatedReferenced = "US2002";
@@ -683,6 +689,8 @@ public static class UsharpDiagnosticCatalog
         E(FragmentKindUnknown, "Fragment", UsharpSeverity.Error, "[Fragment] kind 缺失或不在闭集（node|task|history|turn）", "fragment, kind"),
         E(FragmentPortInvalid, "Fragment", UsharpSeverity.Error, "[Fragment] 端口缺失/为空/重复", "fragment, port"),
         E(FragmentBindingUnknown, "Fragment", UsharpSeverity.Error, "[Fragment] 绑定不可解析（machine/effect）", "fragment, binding"),
+        E(FlowGraphCycle, "FlowGraph", UsharpSeverity.Error, "[Flow] 组合图存在环", "flowId"),
+        E(FlowGraphEntryNotSingle, "FlowGraph", UsharpSeverity.Error, "[Flow] 弱连通组件入口流不唯一", "flowId"),
     };
 
     /// <summary>全部码值（声明序）。</summary>

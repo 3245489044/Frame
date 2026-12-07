@@ -1260,8 +1260,8 @@ public sealed class SurfaceAmbientTokens
         var pageField = SurfaceAmbientPageFieldPolicy.GdiDefaultOn.Resolve(
             tokens,
             SurfaceMaterialCatalog.PageBackground?.ToArgb());
-        var gradientFrom = pageField.FromArgb is { } fromArgb ? Color.FromArgb(fromArgb) : null;
-        var gradientTo = pageField.ToArgb is { } toArgb ? Color.FromArgb(toArgb) : null;
+        Color? gradientFrom = pageField.FromArgb is { } fromArgb ? Color.FromArgb(fromArgb) : null;
+        Color? gradientTo = pageField.ToArgb is { } toArgb ? Color.FromArgb(toArgb) : null;
         var sparkle = ParseColor("ambient_sparkle");
         var shadow = ParseColor("ambient_shadow");
 

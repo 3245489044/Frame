@@ -708,7 +708,34 @@ public static class DeclaredBundleBuilder
             BuildReadModels(compilation),
             BuildConstants(compilation),
             BuildPrompt(compilation, closure, promptSectionFactory),
-            BuildMachines(compilation));
+            BuildMachines(compilation),
+            BuildFragments(compilation));
+    }
+
+    /// <summary>
+    /// 片段声明段（<c>[Fragment]</c> → manifest <c>fragments</c>）：运行期增益归因与期望的唯一读取面
+    /// （分量/期望不得由运行期硬编码，ERR-6/INC-5）。
+    /// </summary>
+    private static IReadOnlyList<ManifestFragment> BuildFragments(UsharpCompilation compilation)
+    {
+        if (compilation.Fragments.Count == 0) return Array.Empty<ManifestFragment>();
+
+        var fragments = new List<ManifestFragment>(compilation.Fragments.Count);
+        foreach (var fragment in compilation.Fragments)
+        {
+            if (string.IsNullOrWhiteSpace(fragment.FragmentId)) continue;
+            fragments.Add(new ManifestFragment(
+                fragment.FragmentId,
+                fragment.Kind,
+                fragment.Component,
+                fragment.Expected ?? 0,
+                fragment.Read,
+                fragment.Write,
+                fragment.Effect,
+                fragment.InPorts,
+                fragment.OutPorts));
+        }
+        return fragments;
     }
 
     /// <summary>
@@ -881,7 +908,13 @@ public static class DeclaredBundleBuilder
         IReadOnlyList<ManifestReadModel> ReadModels,
         IReadOnlyList<ManifestConstant> Constants,
         JsonElement? Prompt = null,
-        IReadOnlyList<ManifestMachine>? Machines = null);
+        IReadOnlyList<ManifestMachine>? Machines = null,
+        IReadOnlyList<ManifestFragment>? Fragments = null);
+
+    /// <summary>片段声明条目（<c>[Fragment]</c> → manifest.fragments；类型级，无实例字段）。</summary>
+    private sealed record ManifestFragment(
+        string Id, string Kind, string? Component, int Expected, string? Read, string? Write, string? Effect,
+        IReadOnlyList<string> Inports, IReadOnlyList<string> Outports);
 
     /// <summary>状态机声明条目（<c>[Machine]</c> → manifest.machines；类型级，无实例字段）。</summary>
     private sealed record ManifestMachine(

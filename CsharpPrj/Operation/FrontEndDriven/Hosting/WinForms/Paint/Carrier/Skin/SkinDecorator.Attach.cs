@@ -219,7 +219,7 @@ public static partial class SkinDecorator
         state.Descriptor = descriptor;
         state.RenderOwner = renderOwner;
         state.Writer = writerPlan.Writer;
-        // 槽/归属的唯一读取面已迁到 AttachmentFacts；此处保留绘制期状态快照，避免两条路径各自推导。
+        // 槽/归属的唯一读取面已迁到 AttachmentFactTable；此处保留绘制期状态快照，避免两条路径各自推导。
         state.Slot = slot;
         // 结构宿主改用 host_surface(flat) 后自身材质不再带 stroke；族声明 FrameHost 的控件由边框宿主补 1px 内衬边。
         state.EdgeMode = edgeMode;
@@ -392,15 +392,15 @@ public static partial class SkinDecorator
         }
 
         PropertyOwnershipProbes = new ConditionalWeakTable<Control, PropertyOwnershipProbe>();
-        // 先快照共有事实：Detach 会同时删除 AttachmentFacts / Attached，直接枚举会破坏表。
+        // 先快照共有事实：Detach 会同时删除 AttachmentFactTable / Attached，直接枚举会破坏表。
         var attached = new List<Control>();
-        foreach (var pair in AttachmentFacts) attached.Add(pair.Key);
+        foreach (var pair in AttachmentFactTable) attached.Add(pair.Key);
         // 兼容历史/测试中只有 DrawState 的条目，以及已写入 Attached 但尚未落 Facts 的窗口。
         foreach (var pair in States)
-            if (!AttachmentFacts.TryGetValue(pair.Key, out _) && !attached.Contains(pair.Key)) attached.Add(pair.Key);
+            if (!AttachmentFactTable.TryGetValue(pair.Key, out _) && !attached.Contains(pair.Key)) attached.Add(pair.Key);
         foreach (var control in attached) Detach(control);
         Attached.Clear();
-        AttachmentFacts.Clear();
+        AttachmentFactTable.Clear();
     }
 
     /// <summary>卸除绘制（控件复用/材质消失/开关关闭；幂等）。</summary>
@@ -568,7 +568,7 @@ public static partial class SkinDecorator
     internal static void RefreshAttached()
     {
         var pending = new List<(Control Control, ISurfaceDescriptor Descriptor)>();
-        foreach (var pair in AttachmentFacts)
+        foreach (var pair in AttachmentFactTable)
         {
             if (pair.Key.IsDisposed || pair.Value.Descriptor is null) continue;
             pending.Add((pair.Key, pair.Value.Descriptor!));

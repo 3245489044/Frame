@@ -1,0 +1,76 @@
+{
+  "schema": "scene-recipe/v1",
+  "id": "scene_yard",
+  "version": 1,
+  "seed": 20261207,
+  "scope": "scene",
+  "profile": "props",
+  "decl": {
+    "id": "scene_yard",
+    "version": 1,
+    "locs": {},
+    "nodes": [
+      { "id": "ground", "loc": "ground_at", "kind": "floor", "params": { "size": [6, 0.2, 6], "material": "m_concrete" } },
+      {
+        "id": "post",
+        "loc": "post_corners",
+        "kind": "pillar",
+        "params": { "radius": 0.2, "height": 2.2, "segments": 10, "material": "m_metal" },
+        "collider": { "size": [0.4, 2.2, 0.4] }
+      },
+      {
+        "id": "box",
+        "loc": "box_scatter",
+        "kind": "crate",
+        "params": { "size": [0.5, 0.5, 0.5], "material": "m_wood" },
+        "collider": { "size": [0.5, 0.5, 0.5] }
+      },
+      {
+        "id": "duct",
+        "loc": "duct_line",
+        "kind": "pipe",
+        "params": { "radius": 0.1, "length": 1.2, "segments": 8, "material": "m_metal" }
+      }
+    ],
+    "anchors": [
+      { "id": "post_anchor", "loc": "post_corners", "kind": "post" },
+      { "id": "box_anchor", "loc": "box_scatter", "kind": "pickup" }
+    ]
+  },
+  "locRules": {
+    "ground_at": { "type": "series", "origin": [0, -0.1, 0], "step": [0, 0, 0], "count": 1 },
+    "post_corners": {
+      "type": "line",
+      "from": [-2.4, 1.1, -2.4],
+      "to": [2.4, 1.1, -2.4],
+      "count": 2
+    },
+    "box_scatter": {
+      "type": "scatter",
+      "count": 6,
+      "min": [-2, -2],
+      "max": [2, 2],
+      "y": 0.25,
+      "yaw": [0, 6.283185307179586]
+    },
+    "duct_line": {
+      "type": "line",
+      "from": [-2.6, 1.6, 2.6],
+      "to": [2.6, 1.6, 2.6],
+      "count": 4,
+      "yaw": "along"
+    }
+  },
+  "materials": [
+    { "id": "m_concrete", "surface": { "preset": "concrete", "size": 128 } },
+    { "id": "m_metal", "surface": { "preset": "brushed_metal", "size": 128 } },
+    { "id": "m_wood", "surface": { "preset": "wood", "size": 128 } }
+  ],
+  "budget": {
+    "maxTriangles": 40000,
+    "maxMeshes": 200,
+    "maxTextureSize": 256,
+    "maxFileBytes": 8388608,
+    "preview": { "size": 192, "views": ["iso", "front", "top"], "gutter": 8, "minCoverage": 0.08 }
+  }
+}

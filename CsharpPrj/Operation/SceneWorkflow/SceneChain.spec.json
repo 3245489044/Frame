@@ -1,0 +1,83 @@
+{
+  "schema": "scene-chain/v1",
+  "chainId": "scene.asset.build",
+  "purpose": "单件程序化资产的构建与迭代闭环：配方 → 计划 → 产品 → 预览 → 门禁 → 记账",
+  "ports": {
+    "recipePath": "string：配方 JSON 绝对路径",
+    "outDir": "string：工作目录（plan/build/preview/check 都在此）",
+    "planPath": "string：plan.json",
+    "planHash": "string：计划内容哈希（下游唯一身份）",
+    "glbPath": "string：单文件产品",
+    "glbSha256": "string：产品字节哈希",
+    "previewHash": "string：预览 PNG 字节哈希",
+    "verdict": "pass|warn|fail：门禁结论",
+    "issueCount": "int：issues 条数"
+  },
+  "nodes": [
+    {
+      "id": "plan",
+      "symbol": "scene.plan",
+      "funcName": "scene.plan",
+      "action": "scene-plan",
+      "parameterKeys": ["recipePath", "outDir"],
+      "resultKeys": ["planPath", "planHash", "recipeHash", "objectCount", "errorCount"],
+      "nextNodeConfig": { "continueOnFailure": false, "onFailure": "stop" },
+      "note": "落点反解；errorCount>0 即停，不进入 bake（避免拿坏计划烘焙）"
+    },
+    {
+      "id": "bake",
+      "symbol": "scene.bake",
+      "funcName": "scene.bake",
+      "action": "scene-bake",
+      "parameterKeys": ["recipePath", "outDir", "planPath"],
+      "resultKeys": ["glbPath", "glbSha256", "triCount", "meshCount", "nodeCount", "fileBytes"],
+      "nextNodeConfig": { "continueOnFailure": false, "onFailure": "stop" },
+      "note": "planHash 与配方不一致时由实现抛 pipeline/plan-stale；此处不做二次校验"
+    },
+    {
+      "id": "preview",
+      "symbol": "scene.preview",
+      "funcName": "scene.preview",
+      "action": "scene-preview",
+      "parameterKeys": ["glbPath", "outDir"],
+      "resultKeys": ["previewPath", "previewHash", "width", "height", "coverage", "hashes"],
+      "nextNodeConfig": { "continueOnFailure": false, "onFailure": "stop" },
+      "note": "从 .glb 读回再渲染；预览是判据载体，不是截图装饰"
+    },
+    {
+      "id": "check",
+      "symbol": "scene.check",
+      "funcName": "scene.check",
+      "action": "scene-check",
+      "parameterKeys": ["planPath", "glbPath", "outDir", "recipePath"],
+      "resultKeys": ["verdict", "reportPath", "errorCount", "warningCount"],
+      "nextNodeConfig": { "continueOnFailure": true, "onFailure": "record" },
+      "note": "门禁的 fail 不是异常：结果照写 check.json，verdict 供上层判；不让失败吞掉证据"
+    },
+    {
+      "id": "stamp",
+      "symbol": "scene.stamp",
+      "funcName": "scene.stamp",
+      "action": "(无独立动作：由 scene-item 收尾写入)",
+      "parameterKeys": ["outDir", "glbSha256", "previewHash", "planHash", "verdict"],
+      "resultKeys": ["manifestPath"],
+      "nextNodeConfig": { "continueOnFailure": false, "onFailure": "stop" },
+      "note": "写 _manifest.json：把 digest/planHash/glbSha256/verdict 落成磁盘凭据（唯一「这件事做完了」的判据）。当前实现里这一步在 TS 侧 runBakeItem 末尾完成，PS 面没有单独动作——不要为它造一个假入口"
+    }
+  ],
+  "batchNode": {
+    "id": "fanout",
+    "symbol": "scene.batch",
+    "funcName": "scene.batch",
+    "action": "scene-batch",
+    "parameterKeys": ["manifestPath", "outDir", "jobs"],
+    "resultKeys": ["built", "unchanged", "failed", "reportPath"],
+    "note": "map 侧逐件子进程隔离 + 配方字节摘要缓存；reduce 侧汇总 batchReport.json"
+  },
+  "invariants": [
+    "端口只传 path / hash / count，不传字节、不传 THREE 对象、不传内存句柄（进程隔离 + 可重放）",
+    "每件资产的唯一身份 = (planHash, glbSha256)；任何一侧变化都要重跑 check",
+    "同一配方同一版本必须产出同一串字节；出现差异按「非确定性」当缺陷追，不当噪声",
+    "门禁 fail 必须落盘后返回，不允许在构建期抛异常把证据一起丢掉"
+  ]
+}

@@ -164,6 +164,51 @@ public sealed class DeclaredBundle
         return Array.Empty<string>();
     }
 
+    /// <summary>manifest 中的一条 <c>[Fragment]</c> 声明（运行期增益归因/期望的唯一读取面）。</summary>
+    /// <param name="Id">片段 id。</param>
+    /// <param name="Kind">片段种类。</param>
+    /// <param name="Component">增益分量（M|T|C；未声明 ⇒ null）。</param>
+    /// <param name="Expected">期望数据增益（未声明 ⇒ 0 = 无承诺）。</param>
+    /// <param name="Read">读绑定。</param>
+    /// <param name="Write">写绑定。</param>
+    /// <param name="Effect">效果闭集值。</param>
+    /// <param name="Inports">入端口。</param>
+    /// <param name="Outports">出端口。</param>
+    public sealed record DeclaredFragment(
+        string Id, string Kind, string? Component, int Expected, string? Read, string? Write, string? Effect,
+        IReadOnlyList<string> Inports, IReadOnlyList<string> Outports);
+
+    /// <summary>
+    /// 取全部 <c>[Fragment]</c> 声明（类型级）。
+    /// <para>未装载 / 非法 / 无该段 ⇒ 空表（调用方按无声明处理，不伪造分量/期望）。</para>
+    /// </summary>
+    public IReadOnlyList<DeclaredFragment> Fragments()
+    {
+        using var doc = ParseManifest();
+        if (doc is null) return Array.Empty<DeclaredFragment>();
+        if (!doc.RootElement.TryGetProperty("fragments", out var fragments) || fragments.ValueKind != JsonValueKind.Array)
+            return Array.Empty<DeclaredFragment>();
+
+        var result = new List<DeclaredFragment>();
+        foreach (var fragment in fragments.EnumerateArray())
+        {
+            var id = fragment.TryGetProperty("id", out var idValue) ? idValue.GetString() ?? string.Empty : string.Empty;
+            if (string.IsNullOrWhiteSpace(id)) continue;
+
+            var kind = fragment.TryGetProperty("kind", out var kindValue) ? kindValue.GetString() ?? string.Empty : string.Empty;
+            var component = fragment.TryGetProperty("component", out var componentValue) ? componentValue.GetString() : null;
+            var expected = fragment.TryGetProperty("expected", out var expectedValue) && expectedValue.TryGetInt32(out var e) ? e : 0;
+            var read = fragment.TryGetProperty("read", out var readValue) ? readValue.GetString() : null;
+            var write = fragment.TryGetProperty("write", out var writeValue) ? writeValue.GetString() : null;
+            var effect = fragment.TryGetProperty("effect", out var effectValue) ? effectValue.GetString() : null;
+
+            result.Add(new DeclaredFragment(
+                id, kind, component, expected, read, write, effect,
+                ReadStringArray(fragment, "inports"), ReadStringArray(fragment, "outports")));
+        }
+        return result;
+    }
+
     /// <summary>manifest 中的一条 <c>[Flow]</c> 步骤（步骤键 → 可执行体 + 端口）。</summary>
     /// <param name="FlowId">流号。</param>
     /// <param name="Key">步骤键。</param>

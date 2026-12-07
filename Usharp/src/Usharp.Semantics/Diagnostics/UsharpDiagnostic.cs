@@ -46,6 +46,12 @@ public sealed record UsharpDiagnostic(
 /// </summary>
 public static class UsharpCodes
 {
+    /// <summary>[Flow] 组合图存在环。</summary>
+    public const string FlowGraphCycle = UsharpDiagnosticCatalog.FlowGraphCycle;
+
+    /// <summary>[Flow] 弱连通组件入口流不唯一。</summary>
+    public const string FlowGraphEntryNotSingle = UsharpDiagnosticCatalog.FlowGraphEntryNotSingle;
+
     // 声明面
     public const string SpaceDup = UsharpDiagnosticCatalog.SpaceDup;
     public const string AxisDup = UsharpDiagnosticCatalog.AxisDup;

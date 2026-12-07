@@ -22,7 +22,7 @@ public readonly record struct SurfaceContentTheme(
         => bodyTransparent
             ? new SurfaceContentTheme(pageArgb, true, SurfaceBackdropReadability.UnknownTransparent, "transparent")
             : new SurfaceContentTheme(pageArgb, false, SurfaceBackdropReadability.KnownSolid,
-                pageArgb is { } argb ? Share.SurfacePaint.SurfaceColor.ToCssHexCompact(unchecked((int)argb)) : "transparent");
+                pageArgb is { } argb ? UiBackend.SurfaceColor.ToCssHexCompact(unchecked((int)argb)) : "transparent");
 
     public bool HasKnownSolidBackdrop => Backdrop == SurfaceBackdropReadability.KnownSolid;
 }

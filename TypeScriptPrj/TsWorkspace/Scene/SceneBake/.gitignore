@@ -1,0 +1,7 @@
+# 构建与运行产物（全部可再生）
+build/
+out/
+*.tsbuildinfo
+
+# 依赖接线（Junction，由 Build-SceneToolchain.ps1 建立，不入库）
+node_modules/

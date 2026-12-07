@@ -22,7 +22,7 @@ public enum AspectComponent
 
 /// <summary>
 /// 一条增益样本：一段可指认的运行区间（切面 <c>frag:</c> 引用）的期望增益 vs 实际增益。
-/// <para>区间事实来自 <c>SliceQuery.Delta</c>（changes/changedKeys/netNoop），动作事实来自动作账；</para>
+/// <para>区间事实来自 <c>SliceQuery.Delta</c>（changes/changedKeys/netNoop）；分量/期望来自片段声明（<c>[Fragment]</c>）。</para>
 /// <para><see cref="Decidable"/> = false（含 Gap / 区间缺失）时，本样本**不参与**分母，结论落 ⊥。</para>
 /// </summary>
 public sealed record GainSample(
@@ -44,7 +44,7 @@ public sealed record GainSample(
 }
 
 /// <summary>
-/// 一次运行的增益差报告（三分量 + 总分 + 效率 + 可疑项）。
+/// 一次运行的增益差报告（三分量 + 总分 + 可疑项）。
 /// <para>
 /// 判据语义：<see cref="Memory"/> / <see cref="Tool"/> / <see cref="ControlFlow"/> 为各分量达标率均值；
 /// <see cref="Framework"/> 为分量等权合成（显式声明权重见 <c>Baselines/AspectGain.psd1</c>，本类不硬编码）。

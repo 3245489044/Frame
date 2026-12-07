@@ -8,6 +8,9 @@ using ECS.Components;
 using FrontEndDriven.ECS.Components;
 using Modules.Frameworks.LayoutKernel.Abstractions;
 using Modules.Frameworks.LayoutKernel.Geometry;
+// cross-ref: Modules.Frameworks.LayoutKernel.Solving.LayoutDirtyTracker<TNode>
+// 本文件只承载「ECS 字段 → 失效输入指纹」这一平台事实；脏块构建/传播算法唯一实现在内核（正交，非副本）。
+using Modules.Frameworks.LayoutKernel.Solving;
 using TConfig.ECS;
 using TConfig.ECS.Components;
 

@@ -1,0 +1,9 @@
+{
+  "schema": "scene-batch/v1",
+  "jobs": 3,
+  "items": [
+    { "name": "smoke_crate_stack", "recipe": "smoke_crate_stack.json" },
+    { "name": "prop_pillar", "recipe": "prop_pillar.json" },
+    { "name": "scene_yard", "recipe": "scene_yard.json" }
+  ]
+}

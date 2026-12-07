@@ -290,5 +290,53 @@
                 @{ Param = 'Json'; Token = '--emit-json'; Switch = $true }
             )
         }
+
+        # ---------- 场景素材管线（SceneBake）----------
+        # 唯一动作面 = PowerShellScript\Scene\Invoke-Scene.ps1；本组各行只做 Fixed Action 转发。
+        # 参数契约单源 = 目标脚本 param（Dispatcher 反射派生），此处不写 Map。
+        'scene-build' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Scene\Build-SceneToolchain.ps1'
+        }
+        'scene-plan' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Scene\Invoke-Scene.ps1'
+            Fixed = @{ Action = 'plan' }
+        }
+        'scene-bake' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Scene\Invoke-Scene.ps1'
+            Fixed = @{ Action = 'bake' }
+        }
+        'scene-preview' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Scene\Invoke-Scene.ps1'
+            Fixed = @{ Action = 'preview' }
+        }
+        'scene-check' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Scene\Invoke-Scene.ps1'
+            Fixed = @{ Action = 'check' }
+        }
+        'scene-catalog' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Scene\Invoke-Scene.ps1'
+            Fixed = @{ Action = 'catalog' }
+        }
+        'scene-batch' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Scene\Invoke-Scene.ps1'
+            Fixed = @{ Action = 'batch' }
+        }
+        'scene-kinds' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Scene\Invoke-Scene.ps1'
+            Fixed = @{ Action = 'kinds' }
+        }
+        'scene-item' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Scene\Invoke-Scene.ps1'
+            Fixed = @{ Action = 'item' }
+        }
     }
 }

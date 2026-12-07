@@ -1,0 +1,36 @@
+/** 对外导出面（测试与上层脚本用）。 */
+
+export * from "./errors.js";
+export * from "./hash.js";
+export * from "./io.js";
+export * from "./recipe/schema.js";
+export * from "./recipe/budget.js";
+export * from "./recipe/materials.js";
+export * from "./recipe/locRules.js";
+export * from "./recipe/load.js";
+export * from "./bake/types.js";
+export * from "./bake/props.js";
+export * from "./bake/assemble.js";
+export * from "./glb/bytes.js";
+export * from "./glb/png.js";
+export * from "./glb/write.js";
+export * from "./glb/parse.js";
+export * from "./glb/decode.js";
+export * from "./preview/camera.js";
+export * from "./preview/soup.js";
+export * from "./preview/raster.js";
+export * from "./check/diff.js";
+export * from "./check/gates.js";
+export * from "./pipeline/solve.js";
+export * from "./pipeline/bake.js";
+export * from "./pipeline/preview.js";
+export * from "./actions/types.js";
+export * from "./actions/plan.js";
+export * from "./actions/bake.js";
+export * from "./actions/preview.js";
+export * from "./actions/check.js";
+export * from "./actions/catalog.js";
+export * from "./actions/batch.js";
+export * from "./actions/kinds.js";
+export * from "./actions/item.js";
+export { dispatch, main } from "./cli.js";

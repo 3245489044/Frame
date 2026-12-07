@@ -35,6 +35,15 @@ export type {
   ResolvedPlacement,
 } from "./loc/provider.js";
 export { DeclaredLocProvider } from "./loc/declared.js";
+export { CompositeLocProvider, ProceduralLocProvider } from "./loc/procedural.js";
+export type {
+  CustomLocRule,
+  LineLocRule,
+  ProceduralLocRule,
+  ProceduralRuleSet,
+  ScatterLocRule,
+  SeriesLocRule,
+} from "./loc/procedural.js";
 
 // ─── 计划 ────────────────────────────────────────────────────
 
@@ -89,3 +98,25 @@ export {
 } from "./math/vec3.js";
 export type { Aabb } from "./math/aabb.js";
 export { aabbEquals, aabbFromBox } from "./math/aabb.js";
+
+// ─── 过程化 ──────────────────────────────────────────────────
+
+export type { Rng } from "./procedural/rng.js";
+export { createRng, hashSeed } from "./procedural/rng.js";
+export {
+  clamp01,
+  fbm2,
+  hash21,
+  mixN,
+  noise2,
+  smooth01,
+  tileFbm,
+  toSRGB,
+} from "./procedural/noise.js";
+export type { BakedPixels, SurfaceSample } from "./procedural/surface.js";
+export { bakeMapPixels } from "./procedural/surface.js";
+
+// ─── 物理 ────────────────────────────────────────────────────
+
+export { AabbPhysicsWorld } from "./physics/world.js";
+export type { MoveResult, RayHit } from "./physics/world.js";

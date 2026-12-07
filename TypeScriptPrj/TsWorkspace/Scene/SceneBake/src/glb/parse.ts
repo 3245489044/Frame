@@ -1,0 +1,348 @@
+/**
+ * GLB 读回：预览与门禁的输入必须是「产品文件本身」，不是构建期的内存对象，
+ * 这样导出层的 bug（错矩阵、丢贴图、错索引）会在预览里立刻暴露。
+ *
+ * 只实现本包自己会写出的子集：单一 buffer、accessor/bufferView、node 树、材质基色。
+ */
+
+import { SceneBakeError } from "../errors.js";
+import { readBytes } from "../io.js";
+
+interface GltfAccessor {
+  bufferView?: number;
+  byteOffset?: number;
+  componentType: number;
+  count: number;
+  type: string;
+}
+
+interface GltfBufferView {
+  buffer: number;
+  byteOffset?: number;
+  byteLength: number;
+  byteStride?: number;
+}
+
+interface GltfPrimitive {
+  attributes: Record<string, number>;
+  indices?: number;
+  material?: number;
+}
+
+interface GltfMesh {
+  primitives: GltfPrimitive[];
+}
+
+interface GltfNode {
+  mesh?: number;
+  children?: number[];
+  matrix?: number[];
+  name?: string;
+  extras?: Record<string, unknown>;
+}
+
+interface GltfMaterial {
+  name?: string;
+  pbrMetallicRoughness?: { baseColorFactor?: number[] };
+}
+
+export interface GltfDocument {
+  asset: { version: string; generator?: string };
+  scenes?: { nodes?: number[]; extras?: Record<string, unknown> }[];
+  scene?: number;
+  nodes?: GltfNode[];
+  meshes?: GltfMesh[];
+  materials?: GltfMaterial[];
+  images?: { bufferView?: number; uri?: string; mimeType?: string; name?: string }[];
+  textures?: { source?: number }[];
+  accessors?: GltfAccessor[];
+  bufferViews?: GltfBufferView[];
+  buffers?: { uri?: string; byteLength: number }[];
+}
+
+export interface ParsedMesh {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array | null;
+  readonly uvs: Float32Array | null;
+  readonly indices: Uint32Array;
+  readonly materialIndex: number;
+}
+
+export interface ParsedNode {
+  readonly name: string;
+  readonly meshIndex: number | undefined;
+  readonly matrix: readonly number[];
+  readonly extras: Record<string, unknown>;
+}
+
+export interface ParsedGlb {
+  readonly doc: GltfDocument;
+  readonly bin: Uint8Array;
+  readonly meshes: readonly ParsedMesh[];
+  readonly nodes: readonly ParsedNode[];
+  readonly hasExternalUri: boolean;
+  readonly images: number;
+  readonly triangleCount: number;
+  /** Σ(每个 node 的 mesh 三角数)：实例化之后的真实绘制量。 */
+  readonly drawnTriangleCount: number;
+  readonly colliders: readonly { nodeId: string; placementId: string; min: number[]; max: number[] }[];
+}
+
+const COMPONENT_SIZE: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+const TYPE_SIZE: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+
+export function parseGlbFile(path: string): ParsedGlb {
+  return parseGlb(readBytes(path));
+}
+
+export function parseGlb(bytes: Uint8Array): ParsedGlb {
+  if (bytes.length < 12) throw new SceneBakeError("glb/truncated", "GLB 长度不足 12 字节");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== 0x46546c67) {
+    throw new SceneBakeError("glb/magic-mismatch", "不是 GLB 文件（magic 不匹配）");
+  }
+  const version = view.getUint32(4, true);
+  if (version !== 2) throw new SceneBakeError("glb/version-unsupported", `GLB 版本不支持: ${version}`);
+  const totalLength = view.getUint32(8, true);
+  if (totalLength !== bytes.length) {
+    throw new SceneBakeError(
+      "glb/length-mismatch",
+      `GLB 声明长度 ${totalLength} 与实际 ${bytes.length} 不一致`,
+    );
+  }
+
+  let offset = 12;
+  let json: GltfDocument | null = null;
+  let bin: Uint8Array = new Uint8Array(0);
+
+  while (offset + 8 <= bytes.length) {
+    const chunkLength = view.getUint32(offset, true);
+    const chunkType = view.getUint32(offset + 4, true);
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + chunkLength;
+    if (dataEnd > bytes.length) {
+      throw new SceneBakeError("glb/chunk-overflow", "GLB chunk 越界");
+    }
+    if (chunkType === 0x4e4f534a) {
+      const text = decodeUtf8(bytes.subarray(dataStart, dataEnd));
+      json = JSON.parse(text) as GltfDocument;
+    } else if (chunkType === 0x004e4942) {
+      bin = bytes.subarray(dataStart, dataEnd);
+    }
+    offset = dataEnd;
+  }
+
+  if (!json) throw new SceneBakeError("glb/json-missing", "GLB 缺少 JSON chunk");
+  if (json.asset?.version !== "2.0") {
+    throw new SceneBakeError("glb/asset-invalid", `asset.version 非法: ${String(json.asset?.version)}`);
+  }
+
+  const hasExternalUri =
+    (json.buffers ?? []).some((buffer) => buffer.uri !== undefined) ||
+    (json.images ?? []).some((image) => image.uri !== undefined);
+
+  const meshes = (json.meshes ?? []).map((mesh) => readMesh(json, bin, mesh));
+  const nodes = flattenNodes(json);
+  const sceneExtras = json.scenes?.[json.scene ?? 0]?.extras ?? {};
+  const rawColliders = (sceneExtras as { colliders?: unknown }).colliders;
+  const colliders = Array.isArray(rawColliders)
+    ? rawColliders.map((item) => {
+        const record = item as { nodeId: string; placementId: string; min: number[]; max: number[] };
+        return { nodeId: record.nodeId, placementId: record.placementId, min: record.min, max: record.max };
+      })
+    : [];
+
+  let triangleCount = 0;
+  for (const mesh of meshes) triangleCount += mesh.indices.length / 3;
+
+  // 实际会被 GPU 画的三角数 = Σ(每个 node 的 mesh 三角数)。实例化资产里这与
+  // 唯一网格三角数可以相差很多，预算必须按「画的」判，不能按「存的」判。
+  let drawnTriangleCount = 0;
+  for (const node of nodes) {
+    if (node.meshIndex === undefined) continue;
+    const mesh = meshes[node.meshIndex];
+    if (mesh) drawnTriangleCount += mesh.indices.length / 3;
+  }
+
+  return {
+    doc: json,
+    bin,
+    meshes,
+    nodes,
+    hasExternalUri,
+    images: (json.images ?? []).length,
+    triangleCount,
+    drawnTriangleCount,
+    colliders,
+  };
+}
+
+function decodeUtf8(bytes: Uint8Array): string {
+  // TextDecoder 在 Node 与浏览器都可用；不引入 Buffer 依赖。
+  const decoder = new TextDecoder("utf-8");
+  return decoder.decode(bytes);
+}
+
+function readAccessorView(
+  doc: GltfDocument,
+  bin: Uint8Array,
+  accessorIndex: number,
+): { accessor: GltfAccessor; byteOffset: number; stride: number; componentSize: number; components: number } {
+  const accessor = doc.accessors?.[accessorIndex];
+  if (!accessor) throw new SceneBakeError("glb/accessor-missing", `accessor 不存在: ${accessorIndex}`);
+  if (accessor.bufferView === undefined) {
+    throw new SceneBakeError("glb/accessor-invalid", `accessor ${accessorIndex} 缺少 bufferView`);
+  }
+  const bufferView = doc.bufferViews?.[accessor.bufferView];
+  if (!bufferView) throw new SceneBakeError("glb/buffer-view-missing", `bufferView 不存在: ${accessor.bufferView}`);
+
+  const componentSize = COMPONENT_SIZE[accessor.componentType];
+  if (componentSize === undefined) {
+    throw new SceneBakeError("glb/component-unsupported", `未知 componentType: ${accessor.componentType}`);
+  }
+  const components = TYPE_SIZE[accessor.type];
+  if (components === undefined) {
+    throw new SceneBakeError("glb/type-unsupported", `未知 accessor type: ${accessor.type}`);
+  }
+
+  const byteOffset = (bufferView.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+  const stride = bufferView.byteStride ?? componentSize * components;
+  const required = byteOffset + stride * Math.max(0, accessor.count - 1) + componentSize * components;
+  if (required > bin.length) {
+    throw new SceneBakeError(
+      "glb/accessor-overflow",
+      `accessor ${accessorIndex} 读取越界（需要 ${required}，实际 ${bin.length}）`,
+    );
+  }
+
+  return { accessor, byteOffset, stride, componentSize, components };
+}
+
+function readFloatAttribute(
+  doc: GltfDocument,
+  bin: Uint8Array,
+  accessorIndex: number,
+  expectedComponents: number,
+): Float32Array {
+  const { accessor, byteOffset, stride, componentSize, components } = readAccessorView(
+    doc,
+    bin,
+    accessorIndex,
+  );
+  if (accessor.componentType !== 5126) {
+    throw new SceneBakeError("glb/attribute-invalid", `属性 accessor ${accessorIndex} 不是 float32`);
+  }
+  if (components !== expectedComponents) {
+    throw new SceneBakeError(
+      "glb/attribute-invalid",
+      `属性 accessor ${accessorIndex} 分量数 ${components}，期望 ${expectedComponents}`,
+    );
+  }
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  const output = new Float32Array(accessor.count * components);
+  for (let index = 0; index < accessor.count; index++) {
+    const base = byteOffset + stride * index;
+    for (let axis = 0; axis < components; axis++) {
+      output[index * components + axis] = view.getFloat32(base + axis * componentSize, true);
+    }
+  }
+  return output;
+}
+
+function readIndices(doc: GltfDocument, bin: Uint8Array, accessorIndex: number): Uint32Array {
+  const { accessor, byteOffset, stride, componentSize } = readAccessorView(doc, bin, accessorIndex);
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  const output = new Uint32Array(accessor.count);
+  for (let index = 0; index < accessor.count; index++) {
+    const at = byteOffset + stride * index;
+    if (componentSize === 2) output[index] = view.getUint16(at, true);
+    else if (componentSize === 4) output[index] = view.getUint32(at, true);
+    else if (componentSize === 1) output[index] = view.getUint8(at);
+    else throw new SceneBakeError("glb/index-unsupported", `索引分量宽不支持: ${componentSize}`);
+  }
+  return output;
+}
+
+function readMesh(doc: GltfDocument, bin: Uint8Array, mesh: GltfMesh): ParsedMesh {
+  if (mesh.primitives.length !== 1) {
+    throw new SceneBakeError(
+      "glb/primitive-unsupported",
+      `网格含 ${mesh.primitives.length} 个 primitive：本包只写单 primitive，读回也只支持单 primitive`,
+    );
+  }
+  const primitive = mesh.primitives[0];
+  const positionAccessor = primitive.attributes["POSITION"];
+  if (positionAccessor === undefined) {
+    throw new SceneBakeError("glb/position-missing", "网格缺少 POSITION 属性");
+  }
+  const positions = readFloatAttribute(doc, bin, positionAccessor, 3);
+  const normalAccessor = primitive.attributes["NORMAL"];
+  const normals = normalAccessor === undefined ? null : readFloatAttribute(doc, bin, normalAccessor, 3);
+  const uvAccessor = primitive.attributes["TEXCOORD_0"];
+  const uvs = uvAccessor === undefined ? null : readFloatAttribute(doc, bin, uvAccessor, 2);
+
+  let indices: Uint32Array;
+  if (primitive.indices === undefined) {
+    indices = new Uint32Array(positions.length / 3);
+    for (let index = 0; index < indices.length; index++) indices[index] = index;
+  } else {
+    indices = readIndices(doc, bin, primitive.indices);
+  }
+
+  return { positions, normals, uvs, indices, materialIndex: primitive.material ?? 0 };
+}
+
+/** 展开节点树并累计世界矩阵（列主序 4x4）。 */
+function flattenNodes(doc: GltfDocument): ParsedNode[] {
+  const all = doc.nodes ?? [];
+  const sceneNodes = doc.scenes?.[doc.scene ?? 0]?.nodes ?? [];
+  const output: ParsedNode[] = [];
+
+  const walk = (index: number, parent: readonly number[]): void => {
+    const node = all[index];
+    if (!node) return;
+    const local = node.matrix && node.matrix.length === 16 ? node.matrix : IDENTITY;
+    const world = multiply(parent, local);
+    output.push({
+      name: node.name ?? `node_${index}`,
+      meshIndex: node.mesh,
+      matrix: world,
+      extras: node.extras ?? {},
+    });
+    for (const child of node.children ?? []) walk(child, world);
+  };
+
+  for (const index of sceneNodes) walk(index, IDENTITY);
+  return output;
+}
+
+const IDENTITY: readonly number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+/** 列主序 4x4 乘法：m = a × b（先应用 b，再应用 a），与 THREE 语义一致。 */
+function multiply(a: readonly number[], b: readonly number[]): number[] {
+  const out = new Array<number>(16).fill(0);
+  for (let column = 0; column < 4; column++) {
+    for (let row = 0; row < 4; row++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += a[k * 4 + row] * b[column * 4 + k];
+      out[column * 4 + row] = sum;
+    }
+  }
+  return out;
+}
+
+export function transformPoint(matrix: readonly number[], x: number, y: number, z: number): [number, number, number] {
+  return [
+    matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
+    matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
+    matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14],
+  ];
+}
+
+export function transformDirection(matrix: readonly number[], x: number, y: number, z: number): [number, number, number] {
+  const vx = matrix[0] * x + matrix[4] * y + matrix[8] * z;
+  const vy = matrix[1] * x + matrix[5] * y + matrix[9] * z;
+  const vz = matrix[2] * x + matrix[6] * y + matrix[10] * z;
+  const length = Math.hypot(vx, vy, vz) || 1;
+  return [vx / length, vy / length, vz / length];
+}

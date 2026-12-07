@@ -1,0 +1,82 @@
+/** 烘焙中间结构：GLB 写入器与预览/校验共用的「单文件产品」内存形态。 */
+
+import type { BakeMaterial } from "../recipe/materials.js";
+
+export type Vec3 = readonly [number, number, number];
+
+export interface BakedMesh {
+  /** 内容哈希（几何 + 材质），用于跨实例去重。 */
+  readonly key: string;
+  readonly materialId: string;
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly uvs: Float32Array | null;
+  readonly indices: Uint32Array;
+}
+
+export interface BakedNode {
+  readonly key: string;
+  readonly id: string;
+  readonly kind: string;
+  readonly loc: string;
+  readonly placementId: string;
+  readonly tags: readonly string[];
+  /** 列主序 4x4（与 THREE / glTF 一致）。 */
+  readonly matrix: readonly number[];
+  readonly meshIndex: number;
+}
+
+export interface BakedAnchor {
+  readonly key: string;
+  readonly id: string;
+  readonly kind: string;
+  readonly loc: string;
+  readonly placementId: string;
+  readonly tags: readonly string[];
+  readonly matrix: readonly number[];
+}
+
+export interface BakedCollider {
+  readonly nodeId: string;
+  readonly placementId: string;
+  readonly min: Vec3;
+  readonly max: Vec3;
+}
+
+export interface BakedProvenance {
+  readonly name: string;
+  readonly sceneId: string;
+  readonly version: number;
+  readonly recipeHash: string;
+  readonly planHash: string;
+  readonly pipelineHash: string;
+  readonly materialHash: string;
+  readonly seed: number;
+  readonly profile: string;
+  readonly scope: string;
+}
+
+export interface BakedStats {
+  /** 实际绘制三角数（Σ 每个对象 × 其网格三角数）：实例化后这才是真实开销。 */
+  readonly triangleCount: number;
+  /** 去重后的唯一网格三角数（决定文件大小，≠ 绘制量）。 */
+  readonly uniqueTriangleCount: number;
+  readonly vertexCount: number;
+  readonly meshCount: number;
+  readonly nodeCount: number;
+  readonly anchorCount: number;
+  readonly colliderCount: number;
+  readonly materialCount: number;
+  readonly textureCount: number;
+  readonly textureSizeMax: number;
+}
+
+export interface BakedAsset {
+  readonly provenance: BakedProvenance;
+  readonly meshes: readonly BakedMesh[];
+  readonly nodes: readonly BakedNode[];
+  readonly anchors: readonly BakedAnchor[];
+  readonly colliders: readonly BakedCollider[];
+  readonly materials: readonly BakeMaterial[];
+  readonly stats: BakedStats;
+}

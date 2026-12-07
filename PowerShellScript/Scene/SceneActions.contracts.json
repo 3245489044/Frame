@@ -1,0 +1,255 @@
+{
+  "_comment": "场景素材管线动作面契约（能力发现用）。唯一实现 = PowerShellScript/Scene/Invoke-Scene.ps1；唯一入口 = Frame/Invoke/Invoke-Frame.ps1 -Action <scene-*>。参数名与入口形参一致（Dispatcher 反射派生，不做二次映射）。",
+  "schema": "ps-contracts/v1",
+  "contracts": [
+    {
+      "identity": {
+        "action": "scene.build",
+        "verb": "build",
+        "object": "scene.toolchain",
+        "purpose": "装配 SceneBake 工具链：Junction 接线依赖 → tsc -b → 校验 build 产物；改过 TS 源码后必须先跑",
+        "function": "Build-SceneToolchain.ps1",
+        "path": "PowerShellScript\\Scene\\Build-SceneToolchain.ps1",
+        "version": "1.0"
+      },
+      "params": [
+        { "name": "Force", "type": "switch", "required": false, "default": "false", "constraint": "即使产物存在也重建" },
+        { "name": "Clean", "type": "switch", "required": false, "default": "false", "constraint": "先删 SceneBake\\build 再建" },
+        { "name": "Quiet", "type": "switch", "required": false, "default": "false", "constraint": "只输出结论行" }
+      ],
+      "output_schema": {
+        "status": "success|failure",
+        "message": "string",
+        "data": { "cliPath": "string", "cliBytes": "int", "linkedPackages": "int" },
+        "errors": "array"
+      },
+      "env_tags": { "ps_version": "7.0+", "os": "windows", "modules": ["node >= 22", "tsc (in SceneFrameworkThree\\node_modules)"] }
+    },
+    {
+      "identity": {
+        "action": "scene.plan",
+        "verb": "write",
+        "object": "scene.plan",
+        "purpose": "配方 → plan.json + diagnostics.json：把声明与落点规则反解成对象/锚点/碰撞体清单，不产出模型",
+        "function": "Invoke-Scene.ps1 -Action plan",
+        "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
+        "version": "1.0"
+      },
+      "params": [
+        { "name": "Recipe", "type": "string", "required": true, "default": "", "constraint": "配方 JSON 路径（scene-recipe/v1）" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "plan.json / diagnostics.json 落位目录" },
+        { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
+        { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
+      ],
+      "output_schema": {
+        "status": "success|failure",
+        "message": "string",
+        "data": {
+          "name": "string", "planHash": "string", "recipeHash": "string", "materialHash": "string",
+          "pipelineHash": "string", "planPath": "string", "diagPath": "string",
+          "objectCount": "int", "anchorCount": "int", "colliderCount": "int",
+          "errorCount": "int", "warningCount": "int"
+        },
+        "errors": "array"
+      },
+      "env_tags": { "ps_version": "7.0+", "os": "windows", "modules": ["SceneBake/build/cli.js"] }
+    },
+    {
+      "identity": {
+        "action": "scene.bake",
+        "verb": "write",
+        "object": "scene.model",
+        "purpose": "配方（+可选 plan）→ 单文件 <name>.glb 与 build.json；一个模型一个自包含文件，字节可复现",
+        "function": "Invoke-Scene.ps1 -Action bake",
+        "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
+        "version": "1.0"
+      },
+      "params": [
+        { "name": "Recipe", "type": "string", "required": true, "default": "", "constraint": "配方 JSON 路径" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "build.json 落位目录（模型缺省也放这里）" },
+        { "name": "Plan", "type": "string", "required": false, "default": "", "constraint": "plan.json 路径；给出则校验 recipeHash 一致（不一致报 pipeline/plan-stale）" },
+        { "name": "ModelPath", "type": "string", "required": false, "default": "<OutDir>/<name>.glb", "constraint": "模型输出路径覆盖" },
+        { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
+        { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
+      ],
+      "output_schema": {
+        "status": "success|failure",
+        "message": "string",
+        "data": {
+          "name": "string", "glbPath": "string", "glbSha256": "string", "planHash": "string",
+          "triCount": "int（绘制三角数）", "meshCount": "int", "nodeCount": "int", "anchorCount": "int",
+          "colliderCount": "int", "materialCount": "int", "textureSizeMax": "int", "fileBytes": "int"
+        },
+        "errors": "array"
+      },
+      "env_tags": { "ps_version": "7.0+", "os": "windows", "modules": ["SceneBake/build/cli.js"] }
+    },
+    {
+      "identity": {
+        "action": "scene.preview",
+        "verb": "write",
+        "object": "scene.preview",
+        "purpose": "从 .glb 读回再渲染低分辨率三视图（192 默认、无 AA、字节可复现），产出 preview.png + thumb.png + preview.json",
+        "function": "Invoke-Scene.ps1 -Action preview",
+        "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
+        "version": "1.0"
+      },
+      "params": [
+        { "name": "GlbPath", "type": "string", "required": true, "default": "", "constraint": "待预览的 .glb（必须已是自包含文件）" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "PNG 与 preview.json 落位目录" },
+        { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
+        { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
+      ],
+      "output_schema": {
+        "status": "success|failure",
+        "message": "string",
+        "data": {
+          "previewPath": "string", "thumbPath": "string", "previewHash": "string",
+          "width": "int", "height": "int", "size": "int",
+          "coverage": "array<number>", "hashes": "array<string>", "triangleCount": "int"
+        },
+        "errors": "array"
+      },
+      "env_tags": { "ps_version": "7.0+", "os": "windows", "modules": ["SceneBake/build/cli.js"] }
+    },
+    {
+      "identity": {
+        "action": "scene.check",
+        "verb": "write",
+        "object": "scene.gate",
+        "purpose": "门禁：预算/自包含/计划一致性/碰撞互穿/锚点可达/预览覆盖/基线漂移；verdict=pass|warn|fail 并落 check.json",
+        "function": "Invoke-Scene.ps1 -Action check",
+        "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
+        "version": "1.0"
+      },
+      "params": [
+        { "name": "Plan", "type": "string", "required": true, "default": "", "constraint": "plan.json 路径（一致性判据来源）" },
+        { "name": "GlbPath", "type": "string", "required": true, "default": "", "constraint": "产品 .glb 路径" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "check.json 落位；含 preview.png 时直接复用该图" },
+        { "name": "Recipe", "type": "string", "required": false, "default": "", "constraint": "给出则用配方预算；缺省用默认预算（判据更宽，仅用于自检）" },
+        { "name": "Baseline", "type": "string", "required": false, "default": "", "constraint": "基线目录（含 preview.png + preview.json）" },
+        { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
+        { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
+      ],
+      "output_schema": {
+        "status": "success|failure（fail 即退出码 1）",
+        "message": "string",
+        "data": {
+          "verdict": "pass|warn|fail", "reportPath": "string", "planHash": "string",
+          "errorCount": "int", "warningCount": "int", "triangleCount": "int",
+          "uniqueTriangleCount": "int", "fileBytes": "int"
+        },
+        "errors": "array（每条含稳定 code：check/budget-* / check/anchor-* / check/preview-* …）"
+      },
+      "env_tags": { "ps_version": "7.0+", "os": "windows", "modules": ["SceneBake/build/cli.js"] }
+    },
+    {
+      "identity": {
+        "action": "scene.item",
+        "verb": "write",
+        "object": "scene.item",
+        "purpose": "单件完整闭环：plan → bake → preview → check，并写 _manifest.json（记录 digest/planHash/glbSha256/verdict）",
+        "function": "Invoke-Scene.ps1 -Action item",
+        "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
+        "version": "1.0"
+      },
+      "params": [
+        { "name": "Recipe", "type": "string", "required": true, "default": "", "constraint": "配方 JSON 路径" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "闭环全部产物落位目录" },
+        { "name": "WorkDir", "type": "string", "required": false, "default": "<OutDir>", "constraint": "工作目录覆盖" },
+        { "name": "ModelPath", "type": "string", "required": false, "default": "<OutDir>/<name>.glb", "constraint": "模型输出路径覆盖" },
+        { "name": "Baseline", "type": "string", "required": false, "default": "", "constraint": "基线目录（用于漂移判定）" },
+        { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
+        { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
+      ],
+      "output_schema": {
+        "status": "success|failure",
+        "message": "string",
+        "data": {
+          "name": "string", "glbPath": "string", "glbSha256": "string", "previewHash": "string",
+          "verdict": "pass|warn|fail", "digest": "string", "workDir": "string", "reportPath": "string"
+        },
+        "errors": "array"
+      },
+      "env_tags": { "ps_version": "7.0+", "os": "windows", "modules": ["SceneBake/build/cli.js"] }
+    },
+    {
+      "identity": {
+        "action": "scene.batch",
+        "verb": "write",
+        "object": "scene.batch",
+        "purpose": "清单 → 批量构建：逐件子进程隔离 + 配方字节摘要缓存（未变的件不重跑），产出 models/*.glb 与 batchReport.json",
+        "function": "Invoke-Scene.ps1 -Action batch",
+        "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
+        "version": "1.0"
+      },
+      "params": [
+        { "name": "Manifest", "type": "string", "required": true, "default": "", "constraint": "scene-batch/v1 清单（items[{name,recipe,baseline?}]，jobs?）" },
+        { "name": "OutDir", "type": "string", "required": true, "default": "", "constraint": "批量根：work/ 与 models/ 在其下" },
+        { "name": "Jobs", "type": "int", "required": false, "default": "0=自动", "constraint": "并行度（上限 CPU 数与 16）" },
+        { "name": "Rebuild", "type": "switch", "required": false, "default": "false", "constraint": "调用前先重建工具链" },
+        { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
+      ],
+      "output_schema": {
+        "status": "success|failure",
+        "message": "string",
+        "data": {
+          "reportPath": "string", "declared": "int", "built": "int", "unchanged": "int",
+          "failed": "int", "modelsDir": "string"
+        },
+        "errors": "array"
+      },
+      "env_tags": { "ps_version": "7.0+", "os": "windows", "modules": ["SceneBake/build/cli.js", "node child_process"] }
+    },
+    {
+      "identity": {
+        "action": "scene.catalog",
+        "verb": "write",
+        "object": "scene.catalog",
+        "purpose": "扫描产物工作区 → 资产目录（name/glbSha256/planHash/三角形数/verdict/预览覆盖率），供 Agent 挑选与核对",
+        "function": "Invoke-Scene.ps1 -Action catalog",
+        "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
+        "version": "1.0"
+      },
+      "params": [
+        { "name": "Root", "type": "string", "required": true, "default": "", "constraint": "扫描根（其下每个含 build.json 的目录算一件）" },
+        { "name": "Catalog", "type": "string", "required": false, "default": "<OutDir>/catalog.json", "constraint": "目录输出路径" },
+        { "name": "OutDir", "type": "string", "required": false, "default": "", "constraint": "未给 Catalog 时的落位目录" },
+        { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
+      ],
+      "output_schema": {
+        "status": "success|failure",
+        "message": "string",
+        "data": { "catalogPath": "string", "entryCount": "int", "names": "array<string>" },
+        "errors": "array"
+      },
+      "env_tags": { "ps_version": "7.0+", "os": "windows", "modules": ["SceneBake/build/cli.js"] }
+    },
+    {
+      "identity": {
+        "action": "scene.kinds",
+        "verb": "list",
+        "object": "scene.kind",
+        "purpose": "能力发现：可用 prop kind 及其参数表、表面预设、loc 规则类型、预览视图、默认预算",
+        "function": "Invoke-Scene.ps1 -Action kinds",
+        "path": "PowerShellScript\\Scene\\Invoke-Scene.ps1",
+        "version": "1.0"
+      },
+      "params": [
+        { "name": "OutDir", "type": "string", "required": false, "default": "", "constraint": "给出则额外落 kinds.json" },
+        { "name": "Json", "type": "switch", "required": false, "default": "false", "constraint": "输出完整 ActionResult" }
+      ],
+      "output_schema": {
+        "status": "success|failure",
+        "message": "string",
+        "data": {
+          "kinds": "array<string>", "kindSchemas": "array<{kind,params[{name,type,default,note}]}>",
+          "surfacePresets": "array<string>", "locRuleTypes": "array<{type,note}>",
+          "previewViews": "array<string>", "defaultBudget": "object", "profiles": "array<string>", "actions": "array<string>"
+        },
+        "errors": "array"
+      },
+      "env_tags": { "ps_version": "7.0+", "os": "windows", "modules": ["SceneBake/build/cli.js"] }
+    }
+  ]
+}

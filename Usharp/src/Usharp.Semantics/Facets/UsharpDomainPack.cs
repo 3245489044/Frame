@@ -50,6 +50,8 @@ public sealed class UsharpDomainPack : IDomainPack<UsharpGateModel>, IUsharpGram
         new MachineGateRule(),
         // 基础片段声明面（[Fragment]）：种类/端口/绑定/组合端口闭合（US1301–US1304）
         new FragmentGateRule(),
+        // [Flow] 组合图：环检测 + 组件入口唯一（US1307/US1308）
+        new FlowGraphGateRule(),
     };
 
     /// <summary>默认 facet provider 集（序 = <see cref="UsharpUnitRegistry.Providers"/>，保既有诊断归因序与产物序）。</summary>

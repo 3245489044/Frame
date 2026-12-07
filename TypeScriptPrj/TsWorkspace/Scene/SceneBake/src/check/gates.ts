@@ -1,0 +1,290 @@
+/**
+ * 门禁：预算 / 自包含 / 计划一致性 / 碰撞互穿 / 锚点可达 / 预览覆盖 / 基线漂移。
+ *
+ * 原则：
+ * - 读的是**产品文件**（ParsedGlb）与**计划**，不是构建期内存状态；
+ * - error 阻断交付（verdict=fail），warning 只记账；
+ * - 每条 issue 都带稳定 code，便于 Agent 与 CI 按 code 分流。
+ */
+
+import type { ScenePlan } from "scene-framework";
+import type { ParsedGlb } from "../glb/parse.js";
+import type { ResolvedBudget } from "../recipe/budget.js";
+import type { PreviewSnapshot } from "./diff.js";
+import { comparePreviews } from "./diff.js";
+
+export type GateSeverity = "error" | "warning";
+
+export interface GateIssue {
+  readonly code: string;
+  readonly severity: GateSeverity;
+  readonly message: string;
+  readonly detail?: unknown;
+}
+
+export interface PreviewSummary {
+  readonly view: string;
+  readonly coverage: number;
+  readonly bbox: readonly [number, number, number, number];
+  readonly meanDepth: number;
+  readonly hash: string;
+}
+
+export interface GateInput {
+  readonly budget: ResolvedBudget;
+  readonly plan: ScenePlan;
+  readonly parsed: ParsedGlb;
+  readonly fileBytes: number;
+  readonly preview?: { readonly snapshot: PreviewSnapshot; readonly summary: readonly PreviewSummary[] };
+  readonly golden?: PreviewSnapshot;
+  /** 上游诊断（plan 阶段）已经判定的错误，原样升级为门禁 error。 */
+  readonly upstreamErrors?: readonly GateIssue[];
+}
+
+export interface GateReport {
+  readonly verdict: "pass" | "warn" | "fail";
+  readonly issues: readonly GateIssue[];
+  readonly data: Record<string, unknown>;
+}
+
+function aabbSize(min: readonly number[], max: readonly number[]): [number, number, number] {
+  return [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+}
+
+function overlapVolume(
+  aMin: readonly number[],
+  aMax: readonly number[],
+  bMin: readonly number[],
+  bMax: readonly number[],
+): number {
+  const dx = Math.min(aMax[0], bMax[0]) - Math.max(aMin[0], bMin[0]);
+  const dy = Math.min(aMax[1], bMax[1]) - Math.max(aMin[1], bMin[1]);
+  const dz = Math.min(aMax[2], bMax[2]) - Math.max(aMin[2], bMin[2]);
+  if (dx <= 0 || dy <= 0 || dz <= 0) return 0;
+  return dx * dy * dz;
+}
+
+function pointInside(min: readonly number[], max: readonly number[], p: readonly number[]): boolean {
+  return p[0] > min[0] && p[0] < max[0] && p[1] > min[1] && p[1] < max[1] && p[2] > min[2] && p[2] < max[2];
+}
+
+export function runGates(input: GateInput): GateReport {
+  const { budget, plan, parsed, fileBytes, preview, golden } = input;
+  const issues: GateIssue[] = [...(input.upstreamErrors ?? [])];
+
+  // ① 自包含（Q2）
+  if (parsed.hasExternalUri) {
+    issues.push({
+      code: "check/external-uri",
+      severity: "error",
+      message: "GLB 引用了外部 uri（buffer/image），违反「一个模型一个自包含文件」",
+    });
+  }
+
+  // ② 计划一致性：文件里的对象节点数必须等于计划对象数
+  const objectNodes = parsed.nodes.filter((node) => {
+    const kind = node.extras["kind"];
+    return kind !== "anchor" && kind !== "root";
+  });
+  if (objectNodes.length !== plan.objects.length) {
+    issues.push({
+      code: "check/node-count-mismatch",
+      severity: "error",
+      message: `GLB 对象节点数 ${objectNodes.length} 与计划对象数 ${plan.objects.length} 不一致`,
+      detail: { fileNodes: objectNodes.length, planned: plan.objects.length },
+    });
+  }
+
+  // ③ 预算：三角数按「实际绘制量」判（实例化资产里唯一网格数与绘制量不同）。
+  if (parsed.drawnTriangleCount > budget.maxTriangles) {
+    issues.push({
+      code: "check/budget-triangles",
+      severity: "error",
+      message: `绘制三角数 ${parsed.drawnTriangleCount} 超过预算 ${budget.maxTriangles}`,
+      detail: {
+        actual: parsed.drawnTriangleCount,
+        unique: parsed.triangleCount,
+        budget: budget.maxTriangles,
+      },
+    });
+  }
+  if (parsed.meshes.length > budget.maxMeshes) {
+    issues.push({
+      code: "check/budget-meshes",
+      severity: "error",
+      message: `网格数 ${parsed.meshes.length} 超过预算 ${budget.maxMeshes}`,
+      detail: { actual: parsed.meshes.length, budget: budget.maxMeshes },
+    });
+  }
+  if (fileBytes > budget.maxFileBytes) {
+    issues.push({
+      code: "check/budget-file-size",
+      severity: "error",
+      message: `文件体积 ${fileBytes} 字节超过预算 ${budget.maxFileBytes}`,
+      detail: { actual: fileBytes, budget: budget.maxFileBytes },
+    });
+  }
+
+  const textureMax = (parsed.doc.materials ?? []).reduce((max, material) => {
+    const extras = (material as { extras?: { textureSize?: number } }).extras;
+    const size = extras?.textureSize ?? 0;
+    return size > max ? size : max;
+  }, 0);
+  if (textureMax > budget.maxTextureSize) {
+    issues.push({
+      code: "check/budget-texture-size",
+      severity: "error",
+      message: `贴图边长 ${textureMax} 超过预算 ${budget.maxTextureSize}`,
+      detail: { actual: textureMax, budget: budget.maxTextureSize },
+    });
+  }
+
+  // ④ 碰撞体：退化与互穿
+  const colliders = plan.colliders;
+  let degenerate = 0;
+  for (const collider of colliders) {
+    const size = aabbSize(
+      [collider.min.x, collider.min.y, collider.min.z],
+      [collider.max.x, collider.max.y, collider.max.z],
+    );
+    if (size[0] < 0 || size[1] < 0 || size[2] < 0) degenerate++;
+  }
+  if (degenerate > 0) {
+    issues.push({
+      code: "check/collider-degenerate",
+      severity: "error",
+      message: `${degenerate} 个碰撞体 AABB 退化（max < min）`,
+      detail: { degenerate },
+    });
+  }
+
+  let overlaps = 0;
+  const overlapSamples: unknown[] = [];
+  for (let i = 0; i < colliders.length; i++) {
+    for (let j = i + 1; j < colliders.length; j++) {
+      const a = colliders[i];
+      const b = colliders[j];
+      const aMin = [a.min.x, a.min.y, a.min.z];
+      const aMax = [a.max.x, a.max.y, a.max.z];
+      const bMin = [b.min.x, b.min.y, b.min.z];
+      const bMax = [b.max.x, b.max.y, b.max.z];
+      const overlap = overlapVolume(aMin, aMax, bMin, bMax);
+      if (overlap <= 0) continue;
+      const aSize = aabbSize(aMin, aMax).reduce((x, y) => x * Math.max(y, 1e-6), 1);
+      const bSize = aabbSize(bMin, bMax).reduce((x, y) => x * Math.max(y, 1e-6), 1);
+      const ratio = overlap / Math.min(aSize, bSize);
+      if (ratio > 0.05) {
+        overlaps++;
+        if (overlapSamples.length < 8) {
+          overlapSamples.push({ a: a.nodeId, b: b.nodeId, ratio: Number(ratio.toFixed(3)) });
+        }
+      }
+    }
+  }
+  if (overlaps > 0) {
+    issues.push({
+      code: "check/collider-overlap",
+      severity: "warning",
+      message: `${overlaps} 对碰撞体互穿超过 5% 体积`,
+      detail: { overlaps, samples: overlapSamples },
+    });
+  }
+
+  // ⑤ 锚点可达（直线采样，先按 warning）
+  //
+  // 语义收窄到「相邻同 id 锚点之间」：这才是可判的对偶关系（同一排/同一列的相邻件）。
+  // 任意两点连线的判据没有意义——一排箱子首尾相连时，中间的箱子必然挡住跨越它的直线，
+  // 那是布局常态而不是缺陷。两个必要保留同样成立：
+  //   ① 锚点长在自身碰撞体里，端点所属的碰撞体不参与判定；
+  //   ② 采样取开区间中段，避开端点自身的内部。
+  const anchors = plan.anchors;
+  let blocked = 0;
+  const blockedPairs: string[] = [];
+  for (let index = 1; index < anchors.length; index++) {
+    const previous = anchors[index - 1];
+    const target = anchors[index];
+    if (previous.id !== target.id) continue;
+
+    const originPoint = [previous.position.x, previous.position.y, previous.position.z];
+    const targetPoint = [target.position.x, target.position.y, target.position.z];
+    let hit = false;
+    for (let step = 2; step <= 30 && !hit; step++) {
+      const t = step / 32;
+      const p = [
+        originPoint[0] + (targetPoint[0] - originPoint[0]) * t,
+        originPoint[1] + (targetPoint[1] - originPoint[1]) * t,
+        originPoint[2] + (targetPoint[2] - originPoint[2]) * t,
+      ];
+      for (const collider of colliders) {
+        const min = [collider.min.x, collider.min.y, collider.min.z];
+        const max = [collider.max.x, collider.max.y, collider.max.z];
+        if (pointInside(min, max, originPoint) || pointInside(min, max, targetPoint)) continue;
+        if (pointInside(min, max, p)) {
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (hit) {
+      blocked++;
+      if (blockedPairs.length < 6) blockedPairs.push(`${previous.key} → ${target.key}`);
+    }
+  }
+  if (blocked > 0) {
+    issues.push({
+      code: "check/anchor-blocked",
+      severity: "warning",
+      message: `${blocked} 组相邻锚点之间被碰撞体遮挡（直线采样）`,
+      detail: { blocked, pairs: blockedPairs },
+    });
+  }
+
+  // ⑥ 预览覆盖
+  if (preview) {
+    for (const item of preview.summary) {
+      if (item.coverage <= 0) {
+        issues.push({
+          code: "check/preview-empty",
+          severity: "error",
+          message: `视图 ${item.view} 全空（取景失败或没有几何）`,
+          detail: { view: item.view },
+        });
+        continue;
+      }
+      if (item.coverage < budget.preview.minCoverage || item.coverage > budget.preview.maxCoverage) {
+        issues.push({
+          code: "check/preview-coverage",
+          severity: "warning",
+          message: `视图 ${item.view} 覆盖率 ${item.coverage.toFixed(3)} 超出 [${budget.preview.minCoverage}, ${budget.preview.maxCoverage}]`,
+          detail: { view: item.view, coverage: item.coverage },
+        });
+      }
+    }
+  }
+
+  // ⑦ 基线漂移
+  if (preview && golden) {
+    issues.push(...comparePreviews(preview.snapshot, golden, budget));
+  }
+
+  const errors = issues.filter((issue) => issue.severity === "error").length;
+  const warnings = issues.length - errors;
+
+  return {
+    verdict: errors > 0 ? "fail" : warnings > 0 ? "warn" : "pass",
+    issues,
+    data: {
+      triangleCount: parsed.drawnTriangleCount,
+      uniqueTriangleCount: parsed.triangleCount,
+      meshCount: parsed.meshes.length,
+      nodeCount: objectNodes.length,
+      plannedObjectCount: plan.objects.length,
+      anchorCount: anchors.length,
+      colliderCount: colliders.length,
+      fileBytes,
+      textureSizeMax: textureMax,
+      errorCount: errors,
+      warningCount: warnings,
+    },
+  };
+}

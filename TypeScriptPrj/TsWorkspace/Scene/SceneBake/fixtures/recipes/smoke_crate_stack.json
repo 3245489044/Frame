@@ -1,0 +1,46 @@
+{
+  "schema": "scene-recipe/v1",
+  "id": "smoke_crate_stack",
+  "version": 1,
+  "seed": 20261207,
+  "scope": "prop",
+  "profile": "props",
+  "decl": {
+    "id": "smoke_crate_stack",
+    "version": 1,
+    "locs": {},
+    "nodes": [
+      {
+        "id": "crate",
+        "loc": "crate_row",
+        "kind": "crate",
+        "params": { "size": [0.6, 0.6, 0.6], "material": "m_wood" },
+        "collider": { "size": [0.6, 0.6, 0.6] }
+      }
+    ],
+    "anchors": [
+      { "id": "grip", "loc": "crate_row", "kind": "attach" }
+    ]
+  },
+  "locRules": {
+    "crate_row": {
+      "type": "line",
+      "from": [-1.2, 0.3, 0],
+      "to": [1.2, 0.3, 0],
+      "count": 5,
+      "yaw": "along",
+      "paramsByIndex": {
+        "2": { "size": [0.6, 1.2, 0.6] }
+      }
+    }
+  },
+  "materials": [
+    { "id": "m_wood", "surface": { "preset": "wood" } }
+  ],
+  "budget": {
+    "maxTriangles": 20000,
+    "maxMeshes": 400,
+    "maxTextureSize": 256,
+    "maxFileBytes": 8388608
+  }
+}

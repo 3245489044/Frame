@@ -9,6 +9,7 @@
         @{ Name = 'AgentRunStatus'; Owner = 'Agent.State.Runtime'; Role = 'Execution' }
         @{ Name = 'TurnStage'; Owner = 'Agent.Contract.Runtime.Turns'; Role = 'TurnProjection' }
         @{ Name = 'TurnTerminal'; Owner = 'Agent.Contract.Runtime.Turns'; Role = 'TurnTerminal' }
+        @{ Name = 'LeafStage'; Owner = 'Agent.Contract.Runtime.StateMachine'; Role = 'LeafProjection' }
     )
 
     ProjectionPoints = @(

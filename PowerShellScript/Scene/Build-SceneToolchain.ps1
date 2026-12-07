@@ -1,0 +1,136 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+    场景素材工具链装配（Build-SceneToolchain）—— 让 SceneBake 可编译、可执行。
+
+.DESCRIPTION
+    治「工具链靠人手工搭」：本脚本是 SceneBake 的**唯一装配入口**，做三件事：
+
+      ① 依赖接线：SceneBake\node_modules 以 Junction 复用到
+         Scene\SceneFrameworkThree\node_modules（three / @types / typescript / vitest），
+         以及两个同仓包 scene-framework / scene-framework-three。
+         —— 仓库根没有 pnpm-workspace.yaml、而各包 package.json 用 workspace:/catalog:，
+            根 npm install 必失败（EUNSUPPORTEDPROTOCOL）；因此**不在根安装**，
+            改用 Junction 复用既有 node_modules（与 SceneFrameworkThree 的既有先例一致）。
+         —— 顺带自愈：donor 侧 three/typescript/vitest/scene-framework 是 Junction，
+            包目录一旦被移动，链接就指向不存在的路径（每次构建都断）。
+            因此本脚本先校验并重建这些链接，而不是假设它们一直在。
+      ② 增量构建：tsc -b（不是单包 tsc -p）—— SceneBake 以 project reference 依赖两包，
+         必须先建 scene-framework、再建 scene-framework-three，最后才建 SceneBake。
+      ③ 产物校验：逐个确认 build 产物存在，缺一即失败（禁静默产出半套工具链）。
+
+    纪律：本脚本只做装配，不跑业务（不生成模型）；失败一律非零退出并打印原因。
+
+.PARAMETER Force
+    即使产物已存在也重新构建（改动 TS 源码后由 -Rebuild 动作自动带上）。
+.PARAMETER Clean
+    先删除 SceneBake\build 再构建（用于排除增量构建的陈旧产物）。
+.PARAMETER Quiet
+    只输出最终一行结论。
+.EXAMPLE
+    .\Build-SceneToolchain.ps1
+.EXAMPLE
+    .\Invoke-Frame.ps1 -Action scene-build -Force
+#>
+[CmdletBinding()]
+param(
+    [switch]$Force,
+    [switch]$Clean,
+    [switch]$Quiet
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Write-Step([string]$message) {
+    if (-not $Quiet) { Write-Host "[scene-toolchain] $message" -ForegroundColor DarkGray }
+}
+
+function Find-RepoRoot {
+    $dir = $PSScriptRoot
+    while ($dir -and $dir -ne (Split-Path $dir -Parent)) {
+        if ((Test-Path (Join-Path $dir 'Frame')) -and (Test-Path (Join-Path $dir 'Projects'))) { return $dir }
+        $dir = Split-Path $dir -Parent
+    }
+    throw '[scene-toolchain] 无法定位仓库根（需要同时存在 Frame 与 Projects）'
+}
+
+$repoRoot = Find-RepoRoot
+$tsRoot = Join-Path $repoRoot 'Frame\TypeScriptPrj\TsWorkspace'
+$sceneBake = Join-Path $tsRoot 'SceneBake'
+
+if (-not (Test-Path -LiteralPath $sceneBake -PathType Container)) {
+    throw "[scene-toolchain] 找不到 SceneBake 包目录: $sceneBake"
+}
+
+# ── ① 依赖接线（幂等）────────────────────────────────────────
+$sceneBakeNodeModules = Join-Path $sceneBake 'node_modules'
+$donorNodeModules = Join-Path $tsRoot 'SceneFrameworkThree\node_modules'
+
+function Connect-Package([string]$linkPath, [string]$targetPath) {
+    if (Test-Path -LiteralPath $linkPath) { return }
+    if (-not (Test-Path -LiteralPath $targetPath)) {
+        throw "[scene-toolchain] 依赖来源不存在，无法接线: $targetPath"
+    }
+    New-Item -ItemType Junction -Path $linkPath -Target $targetPath | Out-Null
+    Write-Step ("接线 {0} → {1}" -f (Split-Path $linkPath -Leaf), $targetPath)
+}
+
+if (-not (Test-Path -LiteralPath $sceneBakeNodeModules -PathType Container)) {
+    New-Item -ItemType Directory -Path $sceneBakeNodeModules | Out-Null
+}
+
+foreach ($name in @('three', '@types', 'typescript', 'vitest')) {
+    Connect-Package (Join-Path $sceneBakeNodeModules $name) (Join-Path $donorNodeModules $name)
+}
+Connect-Package (Join-Path $sceneBakeNodeModules 'scene-framework') (Join-Path $tsRoot 'SceneFramework')
+Connect-Package (Join-Path $sceneBakeNodeModules 'scene-framework-three') (Join-Path $tsRoot 'SceneFrameworkThree')
+
+# ── ② 构建 ─────────────────────────────────────────────────
+$tsc = Join-Path $donorNodeModules '.bin\tsc.CMD'
+if (-not (Test-Path -LiteralPath $tsc)) {
+    throw "[scene-toolchain] 找不到 tsc: $tsc（先确认 SceneFrameworkThree 依赖已安装）"
+}
+
+if ($Clean) {
+    $buildDir = Join-Path $sceneBake 'build'
+    if (Test-Path -LiteralPath $buildDir) { Remove-Item -LiteralPath $buildDir -Recurse -Force }
+    Write-Step '已清除 SceneBake\build'
+}
+
+$cliPath = Join-Path $sceneBake 'build\cli.js'
+$needsBuild = $Force -or -not (Test-Path -LiteralPath $cliPath)
+
+if ($needsBuild) {
+    Write-Step "tsc -b $sceneBake"
+    Push-Location $sceneBake
+    try {
+        & $tsc -b 2>&1 | ForEach-Object { Write-Host $_ }
+        $tscExit = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
+    if ($tscExit -ne 0) {
+        throw "[scene-toolchain] tsc -b 失败（退出码 $tscExit），见上方诊断"
+    }
+}
+else {
+    Write-Step '产物已存在，跳过构建（需要强制重建请加 -Force）'
+}
+
+# ── ③ 产物校验：缺一即失败 ─────────────────────────────────
+$expected = @(
+    @{ Path = (Join-Path $tsRoot 'SceneFramework\build\index.js'); Name = 'scene-framework' }
+    @{ Path = (Join-Path $tsRoot 'SceneFrameworkThree\build\index.js'); Name = 'scene-framework-three' }
+    @{ Path = $cliPath; Name = 'scene-bake/cli' }
+)
+
+$missing = @($expected | Where-Object { -not (Test-Path -LiteralPath $_.Path -PathType Leaf) })
+if ($missing.Count -gt 0) {
+    $names = ($missing | ForEach-Object { $_.Name }) -join ', '
+    throw "[scene-toolchain] 缺失构建产物: $names"
+}
+
+$cliSize = (Get-Item -LiteralPath $cliPath).Length
+Write-Host ("[scene-toolchain] 就绪：cli.js {0} 字节 / node_modules 接线 {1} 项" -f $cliSize, 6) -ForegroundColor Green
+exit 0

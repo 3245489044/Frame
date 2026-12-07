@@ -1,0 +1,128 @@
+/**
+ * 场景实例：消费 ScenePlan，构建 THREE.Group，并管理逐帧更新与释放。
+ *
+ * 适配层不读取 SceneDecl，也不重新计算坐标——所有落点来自 plan.objects。
+ */
+
+import * as THREE from "three";
+import {
+  type Diagnostic,
+  DiagnosticBag,
+  type ScenePlan,
+  createRng,
+  hashSeed,
+} from "scene-framework";
+import { BatchCollector } from "./batches.js";
+import type { BuildContext, PropBuilder, UpdateFn } from "./context.js";
+import { MaterialLibrary } from "./materials.js";
+import { PropRegistry } from "./registry.js";
+import { type ColliderSink, ArrayColliderSink } from "../physics/sink.js";
+
+export interface BuildSceneOptions {
+  registry: PropRegistry;
+  materials: MaterialLibrary;
+  /** 碰撞输出；默认收集到内部数组，可通过 SceneInstance.colliders 读取。 */
+  colliders?: ColliderSink;
+  /** 过程化行为种子；默认由 sceneId + version 派生。 */
+  seed?: number;
+}
+
+export interface SceneInstance {
+  readonly root: THREE.Group;
+  readonly colliders: ColliderSink;
+  readonly diagnostics: readonly Diagnostic[];
+  update(dt: number): void;
+  dispose(): void;
+}
+
+/** 把纯数据 ScenePlan 构建成 THREE 场景实例。 */
+export function buildScene(plan: ScenePlan, options: BuildSceneOptions): SceneInstance {
+  const root = new THREE.Group();
+  root.name = plan.sceneId;
+
+  const diagnostics = new DiagnosticBag();
+  diagnostics.merge(plan.diagnostics);
+
+  const batches = new BatchCollector();
+  const colliders = options.colliders ?? new ArrayColliderSink();
+  const rng = createRng(options.seed ?? hashSeed(plan.sceneId, plan.version));
+  const updaters: UpdateFn[] = [];
+  const disposers: Array<() => void> = [];
+
+  const ctx: BuildContext = {
+    root,
+    materials: options.materials,
+    batches,
+    colliders,
+    rng,
+    diagnostics,
+    addUpdate(update) {
+      updaters.push(update);
+    },
+    addDisposer(dispose) {
+      disposers.push(dispose);
+    },
+  };
+
+  for (const object of plan.objects) {
+    const builder: PropBuilder | undefined = options.registry.get(object.kind);
+    if (!builder) {
+      diagnostics.error("build/unknown-kind", `没有注册 kind 的 PropBuilder: ${object.kind}`, {
+        nodeId: object.id,
+        loc: object.loc,
+        placementId: object.placementId,
+      });
+      continue;
+    }
+    builder.build(ctx, object.params, object);
+  }
+
+  for (const collider of plan.colliders) {
+    colliders.add({ min: collider.min, max: collider.max });
+  }
+
+  batches.build(root);
+
+  let disposed = false;
+
+  return {
+    root,
+    colliders,
+    get diagnostics() {
+      return diagnostics.toArray();
+    },
+    update(dt: number) {
+      if (disposed) return;
+      for (const update of updaters) update(dt);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+
+      for (const dispose of disposers) dispose();
+
+      const geometries = new Set<THREE.BufferGeometry>();
+      root.traverse((object) => {
+        const renderable = object as THREE.Object3D & {
+          geometry?: THREE.BufferGeometry;
+          material?: THREE.Material | THREE.Material[];
+        };
+        if (renderable.geometry) geometries.add(renderable.geometry);
+        const materials = renderable.material
+          ? Array.isArray(renderable.material)
+            ? renderable.material
+            : [renderable.material]
+          : [];
+        for (const material of materials) {
+          // 库内材质由调用方统一释放；其余视为构建期临时材质。
+          if (!ctx.materials.owns(material)) material.dispose();
+        }
+      });
+      for (const geometry of geometries) geometry.dispose();
+
+      batches.clear();
+      root.removeFromParent();
+      root.clear();
+    },
+  };
+}

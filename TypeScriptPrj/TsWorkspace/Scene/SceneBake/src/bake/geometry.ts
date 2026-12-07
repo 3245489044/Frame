@@ -264,9 +264,56 @@ export function roundedCylinderGeometry(options: RoundedCylinderOptions): THREE.
 // 法线一律解析求，接缝两侧同式子，所以不焊接也不会出硬缝；三角形缠绕用
 // 「闭合网格有向体积」统一纠正（体积为负即整体翻面）。
 
+// ─── 参数细分（脊线 / 母线重采样）──────────────────────────────
+//
+// 「细分」在本管线里做在**参数域**而不是三角网格上：把脊线/母线按 Catmull-Rom
+// 重采样成更多控制站，曲面仍用同一个解析式生成。好处是细分后法线依然精确，
+// 不会像 Loop/Catmull-Clark 那样把解析曲面换成逐顶点平均法线。
+// 折角会被样条抹圆，这正是「每段都是直线」的积木感消失的原因。
+
+function catmullRom(
+  p0: number[],
+  p1: number[],
+  p2: number[],
+  p3: number[],
+  t: number,
+): number[] {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const out: number[] = [];
+  for (let i = 0; i < p1.length; i++) {
+    out.push(
+      0.5 *
+        (2 * p1[i] +
+          (-p0[i] + p2[i]) * t +
+          (2 * p0[i] - 5 * p1[i] + 4 * p2[i] - p3[i]) * t2 +
+          (-p0[i] + 3 * p1[i] - 3 * p2[i] + p3[i]) * t3),
+    );
+  }
+  return out;
+}
+
+/** 把折线按 `factor` 倍重采样（factor=1 原样返回）；端点做重复外插，首尾不动。 */
+function resamplePolyline(points: readonly number[][], factor: number): number[][] {
+  if (factor <= 1 || points.length < 2) return points.map((point) => [...point]);
+  const count = points.length;
+  const at = (index: number): number[] => points[Math.max(0, Math.min(count - 1, index))] as number[];
+  const out: number[][] = [];
+  for (let i = 0; i < count - 1; i++) {
+    const p0 = at(i - 1);
+    const p1 = at(i);
+    const p2 = at(i + 1);
+    const p3 = at(i + 2);
+    for (let step = 0; step < factor; step++) {
+      out.push(catmullRom(p0, p1, p2, p3, step / factor));
+    }
+  }
+  out.push([...at(count - 1)]);
+  return out;
+}
+
 /** 闭合/近闭合网格统一向外：有向体积为负就把每个三角形翻面并把法线取反。 */
-function ensureOutward(geometry: THREE.BufferGeometry): void {
-  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+function ensureOutward(geometry: THREE.BufferGeometry): void {  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
   const index = geometry.getIndex();
   if (!index) return;
   let volume = 0;
@@ -303,6 +350,8 @@ export interface LatheOptions {
   readonly profile: readonly (readonly [number, number])[];
   /** 圆周分段。 */
   readonly segments: number;
+  /** 母线细分倍数（1 = 原样；2–6 把折线抹成样条，曲面更连续）。 */
+  readonly refine?: number;
 }
 
 /** 任意剖面绕 +Y 旋转（Lathe）。剖面的折线即母线，法线随母线连续。 */
@@ -310,9 +359,11 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
   if (options.profile.length < 2) {
     throw new Error("lathe 剖面至少需要 2 个点");
   }
-  const profile = options.profile.map(
-    (point) => new THREE.Vector2(Math.max(0, point[0]), point[1]),
+  const refined = resamplePolyline(
+    options.profile.map((point) => [point[0], point[1]]),
+    options.refine ?? 1,
   );
+  const profile = refined.map((point) => new THREE.Vector2(Math.max(0, point[0]), point[1]));
   const segments = Math.max(3, Math.min(Math.round(options.segments), 128));
   const geometry = new THREE.LatheGeometry(profile, segments);
   ensureOutward(geometry);
@@ -326,18 +377,36 @@ export interface SweepOptions {
   readonly radii: readonly (readonly [number, number])[];
   /** 截面圆周分段。 */
   readonly sides: number;
+  /** 脊线与半径的细分倍数（1 = 原样；2–6 把折线抹成样条，弯曲更连续）。 */
+  readonly refine?: number;
   readonly capStart?: boolean;
   readonly capEnd?: boolean;
 }
 
 /** 沿脊线扫掠椭圆截面（平行移动坐标架，避免扭转）。 */
 export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
-  const stations = options.spine.length;
-  if (stations < 2) throw new Error("sweep 脊线至少需要 2 个点");
-  if (options.radii.length !== stations) throw new Error("sweep 半径数量必须与脊线点数一致");
+  if (options.spine.length < 2) throw new Error("sweep 脊线至少需要 2 个点");
+  if (options.radii.length !== options.spine.length) throw new Error("sweep 半径数量必须与脊线点数一致");
   const sides = Math.max(3, Math.min(Math.round(options.sides), 64));
 
-  const points = options.spine.map((point) => new THREE.Vector3(point[0], point[1], point[2]));
+  // 参数域细分：脊线与半径同步重采样，二者站数必须保持一致。
+  const refine = Math.max(1, Math.min(Math.round(options.refine ?? 1), 6));
+  const refinedSpine = resamplePolyline(
+    options.spine.map((point) => [point[0], point[1], point[2]]),
+    refine,
+  );
+  const refinedRadii = resamplePolyline(
+    options.radii.map((radii) => [radii[0], radii[1]]),
+    refine,
+  );
+  if (refinedSpine.length !== refinedRadii.length) throw new Error("sweep 细分后脊线与半径站数不一致");
+  const stations = refinedSpine.length;
+
+  const points = refinedSpine.map((point) => new THREE.Vector3(point[0], point[1], point[2]));
+  const stationRadii: [number, number][] = refinedRadii.map((radii) => [
+    Math.max(1e-4, radii[0]),
+    Math.max(1e-4, radii[1]),
+  ]);
   const tangents: THREE.Vector3[] = [];
   for (let i = 0; i < stations; i++) {
     const previous = points[Math.max(0, i - 1)];
@@ -380,7 +449,7 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     const center = points[i];
     const normalAxis = frames[i];
     const binormalAxis = new THREE.Vector3().crossVectors(tangents[i], normalAxis).normalize();
-    const [rx, ry] = options.radii[i];
+    const [rx, ry] = stationRadii[i];
     for (let j = 0; j <= sides; j++) {
       const angle = (j / sides) * Math.PI * 2;
       const cos = Math.cos(angle);
@@ -414,7 +483,7 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     const center = points[stationIndex];
     const normalAxis = frames[stationIndex];
     const binormalAxis = new THREE.Vector3().crossVectors(tangents[stationIndex], normalAxis).normalize();
-    const [rx, ry] = options.radii[stationIndex];
+    const [rx, ry] = stationRadii[stationIndex];
     const sign = flip ? -1 : 1;
     const base = positions.length / 3;
     positions.push(center.x, center.y, center.z);

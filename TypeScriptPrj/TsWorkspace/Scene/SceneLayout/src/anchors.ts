@@ -1,0 +1,113 @@
+/**
+ * 锚点：入口、撤离与内容锚点（搜刮 / 刷怪）。
+ *
+ * loot 与 spawn 各走自己的流：同一 seed 下改刷怪数量不会移动搜刮点，
+ * 改搜刮数量也不会移动刷怪点。位置全部在房间内、离墙离门有净空。
+ */
+
+import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
+
+import type { NormalizedLayoutConfig, LayoutRole } from "./config.js";
+import { LayoutDiagnosticCode } from "./diagnostics.js";
+import type { LayoutAnchor, LayoutDoor, LayoutRoom } from "./plan.js";
+import { samplePoint } from "./sampling.js";
+
+export interface AnchorPlacement {
+  readonly anchors: readonly LayoutAnchor[];
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+export function placeAnchors(
+  rooms: readonly LayoutRoom[],
+  doors: readonly LayoutDoor[],
+  config: NormalizedLayoutConfig,
+  streams: { loot: Rng; spawn: Rng },
+  baseYaw: (room: LayoutRoom) => number,
+): AnchorPlacement {
+  const bag = new DiagnosticBag();
+  const anchors: LayoutAnchor[] = [];
+
+  for (const room of rooms) {
+    if (room.role !== "entry" && room.role !== "exit") continue;
+    anchors.push({
+      id: `${room.role}.${room.index}`,
+      kind: room.role,
+      roomId: room.id,
+      position: room.center,
+      yaw: baseYaw(room),
+      params: { role: room.role },
+    });
+  }
+
+  for (const room of rooms) {
+    const loot = config.loot;
+    if (loot && !isExcluded(room.role, loot.excludeRoles)) {
+      const count = streams.loot.int(loot.perRoom.min, loot.perRoom.max);
+      for (let index = 0; index < count; index++) {
+        const point = samplePoint(room, loot.clearance ?? 0.9, doors, streams.loot);
+        if (!point) {
+          bag.warning(
+            LayoutDiagnosticCode.AnchorCrowded,
+            `房间 ${room.id} 放不下第 ${index} 个搜刮点（净空 ${loot.clearance ?? 0.9}m）`,
+            { path: `rooms.${room.id}` },
+          );
+          break;
+        }
+        anchors.push({
+          id: `loot.${room.index}.${index}`,
+          kind: "loot",
+          roomId: room.id,
+          position: point,
+          yaw: streams.loot.float(-Math.PI, Math.PI),
+          params: { lootKind: streams.loot.pick(loot.kinds) },
+        });
+      }
+    }
+
+    const spawn = config.spawn;
+    if (spawn && !isExcluded(room.role, spawn.excludeRoles ?? ["entry"])) {
+      const count = streams.spawn.int(spawn.perRoom.min, spawn.perRoom.max);
+      for (let index = 0; index < count; index++) {
+        const point = samplePoint(room, spawn.clearance ?? 1.2, doors, streams.spawn);
+        if (!point) {
+          bag.warning(
+            LayoutDiagnosticCode.AnchorCrowded,
+            `房间 ${room.id} 放不下第 ${index} 个刷怪点（净空 ${spawn.clearance ?? 1.2}m）`,
+            { path: `rooms.${room.id}` },
+          );
+          break;
+        }
+        anchors.push({
+          id: `spawn.${room.index}.${index}`,
+          kind: "spawn",
+          roomId: room.id,
+          position: point,
+          yaw: streams.spawn.float(-Math.PI, Math.PI),
+          params: { spawnKind: streams.spawn.pick(spawn.kinds ?? ["spawn"]) },
+        });
+      }
+    }
+  }
+
+  return { anchors, diagnostics: bag.toArray() };
+}
+
+/** 入口/撤离的朝向：面向“相邻房间中心”，让生成物一眼看得出该往哪走。 */
+export function makeBaseYaw(rooms: readonly LayoutRoom[]): (room: LayoutRoom) => number {
+  return (room: LayoutRoom): number => {
+    const neighbour =
+      room.role === "entry"
+        ? rooms[room.index + 1] ?? rooms[1]
+        : room.role === "exit"
+          ? rooms[room.index - 1] ?? rooms[rooms.length - 2]
+          : undefined;
+    if (!neighbour) return 0;
+    const dx = neighbour.center.x - room.center.x;
+    const dz = neighbour.center.z - room.center.z;
+    return Math.atan2(dx, dz);
+  };
+}
+
+function isExcluded(role: LayoutRole, roles: readonly LayoutRole[] | undefined): boolean {
+  return roles?.includes(role) ?? false;
+}

@@ -58,10 +58,13 @@ export class BloomPass {
       src = rtDown[i].texture;
     }
 
+    // up 链按绘制顺序（小→大）遍历：第 i 步读上一步结果与同尺寸的 down 层。
+    // rtUp[i] 与 rtDown[rtUp.length - 1 - i] 同尺寸，最终 bloom = rtUp[last]。
     let low: THREE.WebGLRenderTarget = rtDown[rtDown.length - 1];
-    for (let i = rtUp.length - 1; i >= 0; i--) {
+    for (let i = 0; i < rtUp.length; i++) {
+      const high = rtDown[rtUp.length - 1 - i];
       this.upMaterial.uniforms.tLow.value = low.texture;
-      this.upMaterial.uniforms.tHigh.value = rtDown[i].texture;
+      this.upMaterial.uniforms.tHigh.value = high.texture;
       (this.upMaterial.uniforms.uTexel.value as THREE.Vector2).set(1 / low.width, 1 / low.height);
       this.upMaterial.uniforms.uMix.value = 0.62;
       this.draw(this.upMaterial, rtUp[i]);
@@ -80,7 +83,7 @@ export class BloomPass {
     this.draw(this.streakMaterial, targets.streakB);
 
     return {
-      bloom: rtUp[0].texture,
+      bloom: rtUp[rtUp.length - 1].texture,
       streak: targets.streakB.texture,
       luminance: rtDown[rtDown.length - 1].texture,
       strength: 0.065,

@@ -1,0 +1,97 @@
+/**
+ * SceneLayout — 程序化布局的纯核心公共入口。
+ *
+ * 与 scene-framework 的分工：
+ *   SceneFramework：声明式场景（SceneDecl → loc → ScenePlan），描述“摆什么、摆在哪”；
+ *   SceneLayout：在这些位置之前，先决定“有哪些房间、门开在哪、内容落在哪块空间”；
+ *   二者的接缝是 layoutToSceneDecl()：布局计划 → SceneDecl → planScene()。
+ *
+ * 数据流：
+ *   LayoutConfig → generateLayout() → LayoutPlan
+ *     （seed 派生 layout/loot/spawn/decor 四条流；先房间图，后墙/门/物件/锚点）
+ *   → validateLayout() 诊断
+ *   → layoutToSceneDecl() → SceneDecl → scene-framework planScene()
+ *
+ * 约束：零 THREE、零 DOM、零全局随机；所有坐标正交（格边界），不支持任意角度旋转。
+ */
+
+// ─── 诊断 ────────────────────────────────────────────────
+export { LayoutDiagnosticCode } from "./diagnostics.js";
+export type { LayoutDiagnosticCodeName } from "./diagnostics.js";
+
+// ─── 配置 ────────────────────────────────────────────────
+export type {
+  DecorScatterSpec,
+  DoorSpec,
+  LayoutConfig,
+  LayoutGridSpec,
+  LayoutRole,
+  LootSpec,
+  NormalizedLayoutConfig,
+  RoomSizeSpec,
+  RoomTemplate,
+  SpawnSpec,
+  TemplatePropSpec,
+  WallSpec,
+} from "./config.js";
+export {
+  DEFAULT_BRANCH,
+  DEFAULT_DOORS,
+  DEFAULT_MARGIN,
+  DEFAULT_WALL,
+  normalizeLayoutConfig,
+  validateLayoutConfig,
+} from "./config.js";
+
+// ─── 随机流 ──────────────────────────────────────────────
+export type { LayoutStreamName, LayoutStreams } from "./streams.js";
+export { createLayoutStream, createLayoutStreams } from "./streams.js";
+
+// ─── 计划 ────────────────────────────────────────────────
+export type {
+  LayoutAnchor,
+  LayoutAnchorKind,
+  LayoutDoor,
+  LayoutGridInfo,
+  LayoutGridRect,
+  LayoutPlan,
+  LayoutProp,
+  LayoutPropCollider,
+  LayoutRoom,
+  LayoutWall,
+} from "./plan.js";
+export { canonical, contentDigestOf, structureDigest } from "./plan.js";
+
+// ─── 生成与校验 ──────────────────────────────────────────
+export { generateLayout } from "./graph.js";
+export { validateLayout } from "./validate.js";
+export { collectAdjacency, selectDoors } from "./doors.js";
+export type { DoorCandidate, DoorSelection } from "./doors.js";
+export { buildWalls } from "./walls.js";
+export type { PropPlacement } from "./template.js";
+export { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
+export type { AnchorPlacement } from "./anchors.js";
+export { makeBaseYaw, placeAnchors } from "./anchors.js";
+export { doorsOfRoom, samplePoint } from "./sampling.js";
+
+// ─── 几何基础 ────────────────────────────────────────────
+export type { Direction, Growth, Rect } from "./rooms.js";
+export {
+  candidateRect,
+  configGridInfo,
+  directionOrder,
+  growFrom,
+  insideGrid,
+  intersects,
+  pickEntryRect,
+  pickRoomSize,
+  rectCenter,
+  requiredOverlapCells,
+  roomWorld,
+  shiftRange,
+  toGridRect,
+} from "./rooms.js";
+
+// ─── SceneDecl 桥 ────────────────────────────────────────
+export type { LayoutSceneOptions } from "./scene.js";
+export { layoutToSceneDecl } from "./scene.js";

@@ -83,6 +83,8 @@ export function runCheck(params: CheckParams): ActionResult {
       size: budget.preview.size,
       views: budget.preview.views,
       gutter: budget.preview.gutter,
+      shading: budget.preview.shading,
+      ao: budget.preview.ao,
     });
     preview = {
       snapshot: {

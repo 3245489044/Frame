@@ -23,6 +23,15 @@ export interface PreviewBudget {
   minSilhouetteIou?: number;
   maxCoverageDelta?: number;
   maxHashDistance?: number;
+  /**
+   * 预览着色呈现：
+   * - `solid`（默认）：只画色块，保住与历史产物的像素级可比性。
+   * - `wire`：把色块压成浅灰白模，只画折痕边与轮廓线（对着形体读拓扑）。
+   * - `both`：色块 + 折痕线，用于同时看形体与布线。
+   */
+  shading?: "solid" | "wire" | "both";
+  /** 屏幕空间环境光遮蔽，默认开；关掉可回到与旧版逐位一致的像素。 */
+  ao?: boolean;
 }
 
 /** 单件资产的可接受范围。 */

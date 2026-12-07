@@ -12,6 +12,7 @@ interface GltfAccessor {
   bufferView?: number;
   byteOffset?: number;
   componentType: number;
+  normalized?: boolean;
   count: number;
   type: string;
 }
@@ -237,8 +238,17 @@ function readFloatAttribute(
     bin,
     accessorIndex,
   );
-  if (accessor.componentType !== 5126) {
-    throw new SceneBakeError("glb/attribute-invalid", `属性 accessor ${accessorIndex} 不是 float32`);
+  // 量化几何（KHR_mesh_quantization）：法线是 normalized int8，位置是 int16。
+  // 位置按「原值」返回（不除 32767），因为去量化缩放挂在 node.matrix 上——这里一除
+  // 就会与节点变换叠加成双重缩放。
+  const componentType = accessor.componentType;
+  const supported =
+    componentType === 5126 || componentType === 5120 || componentType === 5121 || componentType === 5122 || componentType === 5123;
+  if (!supported) {
+    throw new SceneBakeError(
+      "glb/attribute-invalid",
+      `属性 accessor ${accessorIndex} 的 componentType ${componentType} 不支持`,
+    );
   }
   if (components !== expectedComponents) {
     throw new SceneBakeError(
@@ -248,10 +258,30 @@ function readFloatAttribute(
   }
   const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
   const output = new Float32Array(accessor.count * components);
+  const normalized = accessor.normalized === true;
+  const scale =
+    componentType === 5126
+      ? 1
+      : normalized
+        ? componentType === 5120
+          ? 1 / 127
+          : componentType === 5121
+            ? 1 / 255
+            : componentType === 5122
+              ? 1 / 32767
+              : 1 / 65535
+        : 1;
   for (let index = 0; index < accessor.count; index++) {
     const base = byteOffset + stride * index;
     for (let axis = 0; axis < components; axis++) {
-      output[index * components + axis] = view.getFloat32(base + axis * componentSize, true);
+      const at = base + axis * componentSize;
+      let value: number;
+      if (componentType === 5126) value = view.getFloat32(at, true);
+      else if (componentType === 5120) value = view.getInt8(at);
+      else if (componentType === 5121) value = view.getUint8(at);
+      else if (componentType === 5122) value = view.getInt16(at, true);
+      else value = view.getUint16(at, true);
+      output[index * components + axis] = value * scale;
     }
   }
   return output;

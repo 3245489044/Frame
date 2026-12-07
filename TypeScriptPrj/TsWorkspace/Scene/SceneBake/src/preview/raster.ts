@@ -19,7 +19,17 @@ const LIGHT: readonly [number, number, number] = (() => {
 })();
 
 const AMBIENT = 0.3;
-const OUTLINE_DEPTH_RATIO = 0.12;
+const OUTLINE_DEPTH_RATIO = 0.22;
+
+/** AO 采样半径（像素）：太小只抓得到单个转折，太大把整体压暗。 */
+const AO_RADIUS: readonly number[] = [3, 6, 10];
+/** AO 判定间隙（米）：只有当邻域深度比本像素近这么多时，才算被遮挡。 */
+const AO_GAP = 0.02;
+/** AO 强度上限：凹处最暗到 0.55，保证灰模仍能读出形体。 */
+const AO_STRENGTH = 0.45;
+
+/** 折痕边判定（度）：相邻两面法线夹角超过该值才画线，平滑曲面不画。 */
+const CREASE_DEG = 22;
 
 export interface ViewStats {
   readonly view: ViewName;
@@ -30,10 +40,16 @@ export interface ViewStats {
   readonly hash: string;
 }
 
+export type ShadingMode = "solid" | "wire" | "both";
+
 export interface RenderOptions {
   readonly size: number;
   readonly views: readonly ViewName[];
   readonly gutter: number;
+  /** 着色呈现：solid（纯色块）/ wire（只画折痕与轮廓线）/ both（色块 + 线）。 */
+  readonly shading?: ShadingMode;
+  /** 屏幕空间环境光遮蔽：凹处（甲片搭接、布料褶皱、肢体相接）变暗。 */
+  readonly ao?: boolean;
 }
 
 export interface RenderResult {
@@ -51,7 +67,7 @@ interface ViewBuffer {
   readonly covered: Uint8Array;
 }
 
-function renderOne(soup: TriSoup, frame: ViewFrame, size: number): ViewBuffer {
+function renderOne(soup: TriSoup, frame: ViewFrame, size: number, options: RenderOptions): ViewBuffer {
   const rgba = new Uint8Array(size * size * 4);
   const depth = new Float32Array(size * size).fill(Number.NEGATIVE_INFINITY);
   const covered = new Uint8Array(size * size);
@@ -127,7 +143,193 @@ function renderOne(soup: TriSoup, frame: ViewFrame, size: number): ViewBuffer {
   }
 
   outline(depth, covered, rgba, size);
+  if (options.ao !== false) applyAO(depth, covered, rgba, size);
+  if (options.shading === "wire") {
+    // 只画线时，先把色块压成接近白模的浅灰，让线成为唯一形状信息。
+    for (let index = 0; index < covered.length; index++) {
+      if (!covered[index]) continue;
+      const offset = index * 4;
+      const value = Math.round((rgba[offset] * 3 + 236) / 4);
+      rgba[offset] = value;
+      rgba[offset + 1] = value;
+      rgba[offset + 2] = value;
+    }
+    drawCreaseEdges(soup, frame, size, depth, covered, rgba, 236);
+  } else if (options.shading === "both") {
+    drawCreaseEdges(soup, frame, size, depth, covered, rgba, 236);
+  }
   return { rgba, depth, covered };
+}
+
+/**
+ * 屏幕空间 AO：只看深度缓冲，不看几何。
+ *
+ * 判据是「邻域里有比本像素更靠近相机的表面」——这正是凹处的定义：甲片搭接的缝、
+ * 布褶的谷、胳膊与躯干的夹角，都会有别的表面比当前表面更接近观察者。凸出的地方
+ * 邻域全部更远，不会被压暗，所以形体的高光不受影响。
+ */
+function applyAO(depth: Float32Array, covered: Uint8Array, rgba: Uint8Array, size: number): void {
+  const occluded = new Uint8Array(size * size);
+  const samples = 8;
+  const directions: readonly (readonly [number, number])[] = [
+    [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1],
+  ];
+  const radiusCount = AO_RADIUS.length;
+
+  for (let y = 1; y < size - 1; y++) {
+    for (let x = 1; x < size - 1; x++) {
+      const at = y * size + x;
+      if (!covered[at]) continue;
+      const value = depth[at];
+      let hits = 0;
+      let total = 0;
+      for (const radius of AO_RADIUS) {
+        for (const [dx, dy] of directions) {
+          const sx = Math.round(x + dx * radius);
+          const sy = Math.round(y + dy * radius);
+          if (sx < 0 || sy < 0 || sx >= size || sy >= size) continue;
+          const neighbor = sy * size + sx;
+          total++;
+          if (!covered[neighbor]) continue;
+          // 邻居更靠前（深度更大）且超出间隙阈值 → 本像素被它挡住一部分光。
+          if (depth[neighbor] - value > AO_GAP) hits++;
+        }
+      }
+      if (total === 0 || hits === 0) continue;
+      occluded[at] = Math.min(255, Math.round((hits / total) * 255));
+    }
+  }
+
+  for (let index = 0; index < covered.length; index++) {
+    if (!covered[index] || occluded[index] === 0) continue;
+    const ratio = occluded[index] / 255;
+    const factor = 1 - AO_STRENGTH * Math.min(1, ratio * 3);
+    const offset = index * 4;
+    rgba[offset] = Math.round(rgba[offset] * factor);
+    rgba[offset + 1] = Math.round(rgba[offset + 1] * factor);
+    rgba[offset + 2] = Math.round(rgba[offset + 2] * factor);
+  }
+}
+
+const creaseCache = new WeakMap<TriSoup, Float32Array>();
+
+/**
+ * 折痕边：相邻两面法线夹角超过 CREASE_DEG 的边。
+ *
+ * 这是「线框」在本光栅器里的可读做法：66k 三角的全量线框在 376 px 上是白噪声，
+ * 而真实参考件里的线恰恰都落在折痕与硬边处（甲片边缘、手指分节、衣褶转折）。
+ * 边按世界坐标缓存，与视角无关，两个视图共用。
+ */
+function creaseSegments(soup: TriSoup): Float32Array {
+  const cached = creaseCache.get(soup);
+  if (cached) return cached;
+
+  const vertexKey = (index: number): string =>
+    `${(soup.positions[index * 3]).toFixed(3)},${(soup.positions[index * 3 + 1]).toFixed(3)},${(soup.positions[index * 3 + 2]).toFixed(3)}`;
+
+  interface Face {
+    readonly face: readonly [number, number, number];
+  }
+  const edges = new Map<string, { a: number; b: number; first?: Face; done: boolean }>();
+  const segments: number[] = [];
+  const cosThreshold = Math.cos((CREASE_DEG * Math.PI) / 180);
+
+  for (let triangle = 0; triangle < soup.triangleCount; triangle++) {
+    const baseVertex = triangle * 3;
+    const p0 = baseVertex;
+    const p1 = baseVertex + 1;
+    const p2 = baseVertex + 2;
+    const ax = soup.positions[p1 * 3] - soup.positions[p0 * 3];
+    const ay = soup.positions[p1 * 3 + 1] - soup.positions[p0 * 3 + 1];
+    const az = soup.positions[p1 * 3 + 2] - soup.positions[p0 * 3 + 2];
+    const bx = soup.positions[p2 * 3] - soup.positions[p0 * 3];
+    const by = soup.positions[p2 * 3 + 1] - soup.positions[p0 * 3 + 1];
+    const bz = soup.positions[p2 * 3 + 2] - soup.positions[p0 * 3 + 2];
+    let nx = ay * bz - az * by;
+    let ny = az * bx - ax * bz;
+    let nz = ax * by - ay * bx;
+    const length = Math.hypot(nx, ny, nz) || 1;
+    const face: readonly [number, number, number] = [nx / length, ny / length, nz / length];
+
+    for (const [va, vb] of [[p0, p1], [p1, p2], [p2, p0]] as const) {
+      const ka = vertexKey(va);
+      const kb = vertexKey(vb);
+      const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      const entry = edges.get(key);
+      if (!entry) {
+        edges.set(key, { a: va, b: vb, first: { face }, done: false });
+        continue;
+      }
+      if (entry.done || !entry.first) continue; // 第三面及以后（非流形）不参与
+      entry.done = true;
+      const other = entry.first.face;
+      const dot = face[0] * other[0] + face[1] * other[1] + face[2] * other[2];
+      if (dot > cosThreshold) continue;
+      const pointsA = soup.positions.subarray(entry.a * 3, entry.a * 3 + 3);
+      const pointsB = soup.positions.subarray(entry.b * 3, entry.b * 3 + 3);
+      segments.push(pointsA[0], pointsA[1], pointsA[2], pointsB[0], pointsB[1], pointsB[2]);
+    }
+  }
+
+  const result = new Float32Array(segments);
+  creaseCache.set(soup, result);
+  return result;
+}
+
+/** 把折痕边画成 1 px 线，用深度缓冲做遮挡（只画可见的那一面）。 */
+function drawCreaseEdges(
+  soup: TriSoup,
+  frame: ViewFrame,
+  size: number,
+  depth: Float32Array,
+  covered: Uint8Array,
+  rgba: Uint8Array,
+  tone: number,
+): void {
+  const segments = creaseSegments(soup);
+  let minDepth = Number.POSITIVE_INFINITY;
+  let maxDepth = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < depth.length; index++) {
+    if (!covered[index]) continue;
+    if (depth[index] < minDepth) minDepth = depth[index];
+    if (depth[index] > maxDepth) maxDepth = depth[index];
+  }
+  const tolerance = Math.max(1e-4, (maxDepth - minDepth) * 0.02);
+
+  const blend = (at: number, alpha: number): void => {
+    // 向线条色混合：参考件里的线是浅色细线（白线覆盖灰模），所以往亮端插值。
+    const offset = at * 4;
+    rgba[offset] = Math.round(rgba[offset] * (1 - alpha) + tone * alpha);
+    rgba[offset + 1] = Math.round(rgba[offset + 1] * (1 - alpha) + tone * alpha);
+    rgba[offset + 2] = Math.round(rgba[offset + 2] * (1 - alpha) + tone * alpha);
+  };
+
+  for (let index = 0; index < segments.length; index += 6) {
+    const a = project(frame, segments[index], segments[index + 1], segments[index + 2]);
+    const b = project(frame, segments[index + 3], segments[index + 4], segments[index + 5]);
+    let x0 = a.u * size;
+    let y0 = (1 - a.v) * size;
+    const x1 = b.u * size;
+    const y1 = (1 - b.v) * size;
+    const steps = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)));
+    if (steps <= 0) continue;
+    const dz = (b.depth - a.depth) / steps;
+    let z = a.depth;
+    const dx = (x1 - x0) / steps;
+    const dy = (y1 - y0) / steps;
+    for (let step = 0; step <= steps; step++) {
+      const px = Math.round(x0);
+      const py = Math.round(y0);
+      if (px > 0 && py > 0 && px < size - 1 && py < size - 1) {
+        const at = py * size + px;
+        // 线必须在深度缓冲的表面附近才是可见的；被更近的表面挡住就跳过。
+        if (covered[at] && z >= depth[at] - tolerance) blend(at, 0.50);
+      }
+      x0 += dx;
+      y0 += dy;
+      z += dz;
+    }
+  }
 }
 
 function toSrgbByte(linear: number): number {
@@ -164,9 +366,9 @@ function outline(depth: Float32Array, covered: Uint8Array, rgba: Uint8Array, siz
       }
       if (!edge) continue;
       const offset = at * 4;
-      rgba[offset] = 24;
-      rgba[offset + 1] = 26;
-      rgba[offset + 2] = 30;
+      rgba[offset] = 62;
+      rgba[offset + 1] = 64;
+      rgba[offset + 2] = 68;
     }
   }
 }
@@ -180,7 +382,7 @@ export function renderViews(soup: TriSoup, options: RenderOptions): RenderResult
 
   views.forEach((view, viewIndex) => {
     const frame = frameView(soup, view);
-    const buffer = renderOne(soup, frame, size);
+    const buffer = renderOne(soup, frame, size, options);
 
     // 拼接
     const offsetX = viewIndex * (size + gutter);
@@ -282,3 +484,4 @@ export function sliceMask(
   }
   return mask;
 }
+

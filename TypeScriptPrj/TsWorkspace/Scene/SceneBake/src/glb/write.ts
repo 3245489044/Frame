@@ -16,7 +16,13 @@ import type { BakedAsset, BakedMesh } from "../bake/types.js";
 import { ByteWriter } from "./bytes.js";
 import { encodePng } from "./png.js";
 
-const COMPONENT = { FLOAT: 5126, UNSIGNED_SHORT: 5123, UNSIGNED_INT: 5125 } as const;
+const COMPONENT = {
+  FLOAT: 5126,
+  UNSIGNED_SHORT: 5123,
+  UNSIGNED_INT: 5125,
+  SHORT: 5122,
+  BYTE: 5120,
+} as const;
 const TARGET = { ARRAY_BUFFER: 34962, ELEMENT_ARRAY_BUFFER: 34963 } as const;
 const FILTER = { LINEAR: 9729, LINEAR_MIPMAP_LINEAR: 9987 } as const;
 const WRAP = { REPEAT: 10497 } as const;
@@ -26,6 +32,7 @@ interface AccessorDef {
   componentType: number;
   count: number;
   type: "SCALAR" | "VEC2" | "VEC3";
+  normalized?: boolean;
   min?: number[];
   max?: number[];
 }
@@ -34,10 +41,11 @@ interface BufferViewDef {
   buffer: number;
   byteOffset: number;
   byteLength: number;
+  byteStride?: number;
   target?: number;
 }
 
-function bytesOf(array: Float32Array | Uint16Array | Uint32Array): Uint8Array {
+function bytesOf(array: Float32Array | Int16Array | Uint16Array | Uint32Array | Uint8Array): Uint8Array {
   return new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
 }
 
@@ -57,6 +65,99 @@ function positionBounds(mesh: BakedMesh): { min: number[]; max: number[] } {
     }
   }
   return { min, max };
+}
+
+/**
+ * 顶点位置量化（KHR_mesh_quantization）。
+ *
+ * 为什么要做：几何字节是这类资产的大头。float32 顶点 12 B，而一个 0.2 m 零件的实际
+ * 精度需求是微米级——float32 在这里存了 7 位无意义尾数。改成 int16 + 每网格一个
+ * 「中心 + 步长」去量化变换，位置从 12 B 降到 6 B，精度 `最长边/65534`（毫米级零件约
+ * 3 µm，肉眼与法线着色都无差）。
+ *
+ * 为什么变换挂在 node.matrix 上：glTF 没有 accessor 级的去量化字段。KHR 的约定就是
+ * 「量化值 + 节点变换负责还原」，所以这里把 T(center)·S(step) 右乘进该网格对应节点的
+ * 矩阵，下游（three.js / 本包 parse）只要照常应用 node.matrix 就得到原坐标。
+ *
+ * 用**单一轴步长**（取三轴里最长的那个）而不是每轴各自归一化：否则非等比缩放会让形体
+ * 走形，法线也只剩方向对。
+ */
+interface QuantizedPositions {
+  readonly payload: Int16Array;
+  readonly step: number;
+  readonly center: readonly [number, number, number];
+  readonly min: number[];
+  readonly max: number[];
+}
+
+function quantizePositions(mesh: BakedMesh): QuantizedPositions {
+  const bounds = positionBounds(mesh);
+  const extent = Math.max(
+    bounds.max[0] - bounds.min[0],
+    bounds.max[1] - bounds.min[1],
+    bounds.max[2] - bounds.min[2],
+  );
+  const center: [number, number, number] = [
+    (bounds.min[0] + bounds.max[0]) / 2,
+    (bounds.min[1] + bounds.max[1]) / 2,
+    (bounds.min[2] + bounds.max[2]) / 2,
+  ];
+  // 退化网格（单点/单线）没有跨度：给一个不会除零的步长，量化值全 0，位置仍由中心还原。
+  const step = extent > 0 ? extent / 2 / 32767 : 1;
+
+  const values = mesh.positions;
+  const payload = new Int16Array(values.length);
+  const qmin = [32767, 32767, 32767];
+  const qmax = [-32768, -32768, -32768];
+  for (let index = 0; index < values.length; index += 3) {
+    for (let axis = 0; axis < 3; axis++) {
+      const raw = Math.round((values[index + axis] - center[axis]) / step);
+      const clamped = raw < -32767 ? -32767 : raw > 32767 ? 32767 : raw;
+      payload[index + axis] = clamped;
+      if (clamped < qmin[axis]) qmin[axis] = clamped;
+      if (clamped > qmax[axis]) qmax[axis] = clamped;
+    }
+  }
+  return { payload, step, center, min: qmin, max: qmax };
+}
+
+/**
+ * 法线量化：每分量 1 字节（normalized int8），行跨 4 字节（glTF 要求 byteStride 是 4 的倍数）。
+ *
+ * 精度：1/127 ≈ 0.45°，单位球上一个字节的分量误差对角度的最大影响约 1°；预览是逐三角
+ * 平均着色，这个量级看不出来。视觉分界通常出现在法线贴图（那里要 10 bit 以上），
+ * 顶点法线 8 bit 是业界常规做法。
+ */
+function quantizeNormals(mesh: BakedMesh, vertexCount: number): Uint8Array {
+  const output = new Uint8Array(vertexCount * 4);
+  const values = mesh.normals;
+  for (let index = 0; index < vertexCount; index++) {
+    for (let axis = 0; axis < 3; axis++) {
+      const raw = Math.round(values[index * 3 + axis] * 127);
+      const clamped = raw < -127 ? -127 : raw > 127 ? 127 : raw;
+      output[index * 4 + axis] = clamped & 0xff;
+    }
+    output[index * 4 + 3] = 0;
+  }
+  return output;
+}
+
+/** 列主序 4x4 乘法：out = a · b。 */
+function mat4Multiply(a: readonly number[], b: readonly number[]): number[] {
+  const out = new Array<number>(16).fill(0);
+  for (let column = 0; column < 4; column++) {
+    for (let row = 0; row < 4; row++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += a[k * 4 + row] * b[column * 4 + k];
+      out[column * 4 + row] = sum;
+    }
+  }
+  return out;
+}
+
+/** 量化还原矩阵：p_real = center + step · p_quant。 */
+function dequantMatrix(step: number, center: readonly [number, number, number]): number[] {
+  return [step, 0, 0, 0, 0, step, 0, 0, 0, 0, step, 0, center[0], center[1], center[2], 1];
 }
 
 function padTo(value: Uint8Array, boundary: number, filler: number): Uint8Array {
@@ -93,11 +194,12 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
   const bufferViews: BufferViewDef[] = [];
   const accessors: AccessorDef[] = [];
 
-  const addBufferView = (data: Uint8Array, target?: number): number => {
+  const addBufferView = (data: Uint8Array, target?: number, byteStride?: number): number => {
     bin.align(4);
     const byteOffset = bin.size;
     bin.push(data);
     const view: BufferViewDef = { buffer: 0, byteOffset, byteLength: data.length };
+    if (byteStride !== undefined) view.byteStride = byteStride;
     if (target !== undefined) view.target = target;
     bufferViews.push(view);
     return bufferViews.length - 1;
@@ -202,21 +304,26 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
   }
 
   // ── 网格 ────────────────────────────────────────────────
-  const meshes = asset.meshes.map((mesh) => {
+  // 每网格的去量化变换（T(center)·S(step)）先记下来，写节点时右乘进 node.matrix。
+  const dequantByMesh = new Map<number, number[]>();
+
+  const meshes = asset.meshes.map((mesh, meshIndex) => {
     const vertexCount = mesh.positions.length / 3;
-    const bounds = positionBounds(mesh);
+    const quantized = quantizePositions(mesh);
+    dequantByMesh.set(meshIndex, dequantMatrix(quantized.step, quantized.center));
 
     const positionAccessor = addAccessor({
-      bufferView: addBufferView(bytesOf(mesh.positions), TARGET.ARRAY_BUFFER),
-      componentType: COMPONENT.FLOAT,
+      bufferView: addBufferView(bytesOf(quantized.payload), TARGET.ARRAY_BUFFER),
+      componentType: COMPONENT.SHORT,
       count: vertexCount,
       type: "VEC3",
-      min: bounds.min,
-      max: bounds.max,
+      min: quantized.min,
+      max: quantized.max,
     });
     const normalAccessor = addAccessor({
-      bufferView: addBufferView(bytesOf(mesh.normals), TARGET.ARRAY_BUFFER),
-      componentType: COMPONENT.FLOAT,
+      bufferView: addBufferView(quantizeNormals(mesh, vertexCount), TARGET.ARRAY_BUFFER, 4),
+      componentType: COMPONENT.BYTE,
+      normalized: true,
       count: vertexCount,
       type: "VEC3",
     });
@@ -276,10 +383,13 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
       placementId: node.placementId,
     };
     if (node.tags.length > 0) extras["tags"] = [...node.tags];
+    // 量化位置要靠节点矩阵还原：M' = M · T(center) · S(step)。
+    const dequant = dequantByMesh.get(node.meshIndex);
+    const matrix = dequant ? mat4Multiply(node.matrix, dequant) : node.matrix;
     nodes.push({
       name: node.key,
       mesh: node.meshIndex,
-      matrix: compactMatrix(node.matrix),
+      matrix: compactMatrix(matrix),
       extras,
     });
     childIndexes.push(nodes.length - 1);
@@ -317,6 +427,9 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
       extras: { ...asset.provenance, stats: { ...asset.stats } },
     },
     scene: 0,
+    // 位置=int16、法线=int8：没有这条扩展，读端会把量化值当米来解，模型会缩成一根针。
+    extensionsUsed: ["KHR_mesh_quantization"],
+    extensionsRequired: ["KHR_mesh_quantization"],
     scenes: [
       {
         name: asset.provenance.sceneId,

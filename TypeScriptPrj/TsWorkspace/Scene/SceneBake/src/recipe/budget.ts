@@ -15,6 +15,8 @@ export const DEFAULT_PREVIEW_BUDGET: Readonly<Required<PreviewBudget>> = {
   minSilhouetteIou: 0.85,
   maxCoverageDelta: 0.08,
   maxHashDistance: 6,
+  shading: "solid",
+  ao: true,
 };
 
 export const DEFAULT_BUDGET: Readonly<Required<Omit<SceneBudget, "preview">> & {
@@ -102,6 +104,22 @@ export function mergeBudget(base: SceneBudget | undefined, override: SceneBudget
       if (preview.minSilhouetteIou !== undefined) result.preview.minSilhouetteIou = assertNumber("preview.minSilhouetteIou", preview.minSilhouetteIou, 0, 1);
       if (preview.maxCoverageDelta !== undefined) result.preview.maxCoverageDelta = assertNumber("preview.maxCoverageDelta", preview.maxCoverageDelta, 0, 1);
       if (preview.maxHashDistance !== undefined) result.preview.maxHashDistance = assertNumber("preview.maxHashDistance", preview.maxHashDistance, 0, 64);
+      if (preview.shading !== undefined) {
+        if (preview.shading !== "solid" && preview.shading !== "wire" && preview.shading !== "both") {
+          throw new SceneBakeError(
+            "recipe/budget-invalid",
+            `preview.shading 只接受 solid / wire / both，实际: ${String(preview.shading)}`,
+            { shading: preview.shading },
+          );
+        }
+        result.preview.shading = preview.shading;
+      }
+      if (preview.ao !== undefined) {
+        if (typeof preview.ao !== "boolean") {
+          throw new SceneBakeError("recipe/budget-invalid", `preview.ao 必须是布尔，实际: ${String(preview.ao)}`, { ao: preview.ao });
+        }
+        result.preview.ao = preview.ao;
+      }
       if (preview.views !== undefined) {
         if (preview.views.length === 0) {
           throw new SceneBakeError("recipe/budget-invalid", "preview.views 不能为空", { views: preview.views });

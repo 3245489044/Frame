@@ -149,6 +149,20 @@ foreach ($name in @('typescript', '.bin')) {
     Connect-Package (Join-Path $runtimeKitNodeModules $name) (Join-Path $donorNodeModules $name)
 }
 
+# 纯核心布局包（SceneLayout）：只吃 scene-framework，复用 donor 的编译工具，不需要 three。
+$sceneLayout = Join-Path $sceneRoot 'SceneLayout'
+if (-not (Test-Path -LiteralPath $sceneLayout -PathType Container)) {
+    throw "[scene-toolchain] 找不到包目录: $sceneLayout"
+}
+$sceneLayoutNodeModules = Join-Path $sceneLayout 'node_modules'
+if (-not (Test-Path -LiteralPath $sceneLayoutNodeModules -PathType Container)) {
+    New-Item -ItemType Directory -Path $sceneLayoutNodeModules | Out-Null
+}
+foreach ($name in @('typescript', '.bin')) {
+    Connect-Package (Join-Path $sceneLayoutNodeModules $name) (Join-Path $donorNodeModules $name)
+}
+Connect-Package (Join-Path $sceneLayoutNodeModules 'scene-framework') $sceneFramework
+
 # ── ② 构建 ─────────────────────────────────────────────────
 $tsc = Join-Path $donorNodeModules '.bin\tsc.CMD'
 if (-not (Test-Path -LiteralPath $tsc)) {
@@ -182,10 +196,25 @@ else {
     Write-Step '产物已存在，跳过构建（需要强制重建请加 -Force）'
 }
 
+# SceneLayout 是纯核心包，与 SceneBake 无依赖关系；增量构建一次，产物同样要校验。
+Write-Step "tsc -b $sceneLayout"
+Push-Location $sceneLayout
+try {
+    & $tsc -b 2>&1 | ForEach-Object { Write-Host $_ }
+    $layoutExit = $LASTEXITCODE
+}
+finally {
+    Pop-Location
+}
+if ($layoutExit -ne 0) {
+    throw "[scene-toolchain] SceneLayout tsc -b 失败（退出码 $layoutExit），见上方诊断"
+}
+
 # ── ③ 产物校验：缺一即失败 ─────────────────────────────────
 $expected = @(
     @{ Path = (Join-Path $sceneFramework 'build\index.js'); Name = 'scene-framework' }
     @{ Path = (Join-Path $sceneFrameworkThree 'build\index.js'); Name = 'scene-framework-three' }
+    @{ Path = (Join-Path $sceneLayout 'build\index.js'); Name = 'scene-layout' }
     @{ Path = $cliPath; Name = 'scene-bake/cli' }
 )
 

@@ -25,6 +25,7 @@
     { "path": "Protocol/CSG" },
     { "path": "RuntimeKit" },
     { "path": "Scene/SceneFramework" },
+    { "path": "Scene/SceneLayout" },
     { "path": "Scene/SceneFrameworkThree" },
     { "path": "Scene/RenderPost" },
     { "path": "Scene/ThreeRig" }

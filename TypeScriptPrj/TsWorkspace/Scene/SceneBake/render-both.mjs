@@ -1,0 +1,10 @@
+import { renderPreview } from "./build/pipeline/preview.js";
+import { writeFileSync } from "node:fs";
+const glb = process.argv[2];
+const out = process.argv[3];
+const o = renderPreview(glb, { size: 512, views: ["iso","front"], gutter: 8, shading: "both", ao: true });
+writeFileSync(out + "/preview-both.png", o.png);
+const w = renderPreview(glb, { size: 512, views: ["iso","front"], gutter: 8, shading: "wire", ao: false });
+writeFileSync(out + "/preview-wire.png", w.png);
+console.log("ok", o.render.views.map(v=>v.coverage.toFixed(3)).join(","));
+console.log("area", w.render.views.map(v=>v.coverage.toFixed(3)).join(","));

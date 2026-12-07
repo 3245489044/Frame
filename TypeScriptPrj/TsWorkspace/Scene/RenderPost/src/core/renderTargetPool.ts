@@ -55,12 +55,18 @@ export class RenderTargetPool {
     const volTmp = this.makeRT(sizes.half.width, sizes.half.height);
     const vol = this.makeRT(sizes.half.width, sizes.half.height);
 
+    // down / up 都按「绘制顺序」编号：down 由大到小，up 由小到大。
+    // 因此 rtDown[i] 与 rtUp[n-2-i] 同尺寸，最终 bloom 落在 rtUp[last]，
+    // 数组下标与绘制次序一一对应（不再用倒序下标去反推目标）。
     const down: THREE.WebGLRenderTarget[] = [];
     const up: THREE.WebGLRenderTarget[] = [];
     for (let i = 0; i < sizes.bloom.length; i++) {
       const level = sizes.bloom[i];
       down.push(this.makeRT(level.width, level.height));
-      if (i < sizes.bloom.length - 1) up.push(this.makeRT(level.width, level.height));
+    }
+    for (let i = sizes.bloom.length - 2; i >= 0; i--) {
+      const level = sizes.bloom[i];
+      up.push(this.makeRT(level.width, level.height));
     }
 
     const streakA = this.makeRT(sizes.streak.width, sizes.streak.height);

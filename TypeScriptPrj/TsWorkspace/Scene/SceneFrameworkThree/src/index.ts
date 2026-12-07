@@ -23,3 +23,8 @@ export type { BuildSceneOptions, SceneInstance } from "./adapter/instance.js";
 
 export { AabbPhysicsSink, ArrayColliderSink } from "./physics/sink.js";
 export type { ColliderSink } from "./physics/sink.js";
+
+// ─── 几何适配层 ───────────────────────────────────────────────
+
+export type { GeometryFactoryFn } from "./geometry/factory.js";
+export { GeometryFactory, INLINE_GEOMETRY_FACTORIES, estimateTriangles } from "./geometry/factory.js";

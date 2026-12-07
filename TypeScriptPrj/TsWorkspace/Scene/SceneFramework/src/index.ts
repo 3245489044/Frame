@@ -117,6 +117,20 @@ export type { BakedPixels, SurfaceSample } from "./procedural/surface.js";
 export { bakeMapPixels } from "./procedural/surface.js";
 export type { PresetFactory, Rgb, SurfaceFn } from "./procedural/presets.js";
 export { SURFACE_PRESET_NAMES, SURFACE_PRESETS } from "./procedural/presets.js";
+export type { CacheParams, RecipeKey, RecipeKeyInput } from "./procedural/recipeCache.js";
+export { RecipeCache, recipeKey } from "./procedural/recipeCache.js";
+
+// ─── 几何契约 ─────────────────────────────────────────────────
+
+export type { BuiltGeometry, BuilderParams, GeometryBuilder } from "./geometry/builder.js";
+export { GeometryRegistry } from "./geometry/builder.js";
+
+// ─── 运行时基础 ───────────────────────────────────────────────
+
+export type { Disposable } from "./runtime/disposable.js";
+export { disposeAll, isDisposable } from "./runtime/disposable.js";
+export type { FrameCallback, LoopOptions } from "./runtime/loop.js";
+export { FrameLoop } from "./runtime/loop.js";
 
 // ─── 物理 ────────────────────────────────────────────────────
 

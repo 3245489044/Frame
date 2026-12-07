@@ -13,7 +13,8 @@ import type { ScenePlanObject } from "scene-framework";
 import { type BuildContext, type PropBuilder, PropRegistry } from "scene-framework-three";
 import { SceneBakeError } from "../errors.js";
 import { contentHash } from "../hash.js";
-import { roundedBoxGeometry, roundedCylinderGeometry } from "./geometry.js";
+import { roundedBoxGeometry, roundedCylinderGeometry, latheGeometry, sweepGeometry, ellipsoidGeometry } from "./geometry.js";
+import { applySurface, type PlateOptions, type RippleOptions } from "./surface.js";
 
 export interface PropParamSchema {
   readonly kind: string;
@@ -90,6 +91,69 @@ function readBulge(params: Readonly<Record<string, unknown>>, size: readonly [nu
     throw new SceneBakeError("props/param-invalid", `参数 bulge 必须是非负数字，实际: ${String(value)}`, { value });
   }
   return value;
+}
+
+/**
+ * `ripple`：沿法线的正弦位移。写成对象是为了三个量各自可调——幅度管褶深、周期数管褶
+ * 的条数（沿 U 一圈）、相位用来让同一参数的多件错开（否则并排的两片布褶完全同步，
+ * 一眼假）。
+ */
+function readRipple(params: Readonly<Record<string, unknown>>): RippleOptions | undefined {
+  const value = params["ripple"];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new SceneBakeError("props/param-invalid", `参数 ripple 必须是 {amplitude,cycles} 对象，实际: ${String(value)}`, { value });
+  }
+  const record = value as Record<string, unknown>;
+  const amplitude = record["amplitude"];
+  const cycles = record["cycles"];
+  if (typeof amplitude !== "number" || !Number.isFinite(amplitude) || amplitude <= 0 || amplitude > 0.2) {
+    throw new SceneBakeError("props/param-invalid", `ripple.amplitude 必须在 (0,0.2]，实际: ${String(amplitude)}`, { value: amplitude });
+  }
+  if (typeof cycles !== "number" || !Number.isFinite(cycles) || cycles < 1 || cycles > 48) {
+    throw new SceneBakeError("props/param-invalid", `ripple.cycles 必须在 [1,48]，实际: ${String(cycles)}`, { value: cycles });
+  }
+  const phase = record["phase"];
+  if (phase !== undefined && (typeof phase !== "number" || !Number.isFinite(phase) || phase < 0 || phase > 1)) {
+    throw new SceneBakeError("props/param-invalid", `ripple.phase 必须在 [0,1]，实际: ${String(phase)}`, { value: phase });
+  }
+  return { amplitude, cycles, phase: typeof phase === "number" ? phase : 0 };
+}
+
+/**
+ * `plates`：沿 V 把曲面切成分片甲乙壳。参数写对象是因为四个量互相牵制——
+ * 片数决定读作 3 段还是 6 段，`thickness` 决定片边厚度，`gap` 决定缝有多宽（缝太窄
+ * 成壳后两条环带会贴死，读不出分片），`step` 决定下层压上层的层差量。
+ */
+function readPlates(params: Readonly<Record<string, unknown>>): PlateOptions | undefined {
+  const value = params["plates"];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new SceneBakeError("props/param-invalid", `参数 plates 必须是 {bands,thickness} 对象，实际: ${String(value)}`, { value });
+  }
+  const record = value as Record<string, unknown>;
+  const bands = record["bands"];
+  const thickness = record["thickness"];
+  if (typeof bands !== "number" || !Number.isFinite(bands) || bands < 2 || bands > 24) {
+    throw new SceneBakeError("props/param-invalid", `plates.bands 必须在 [2,24]，实际: ${String(bands)}`, { value: bands });
+  }
+  if (typeof thickness !== "number" || !Number.isFinite(thickness) || thickness <= 0 || thickness > 0.2) {
+    throw new SceneBakeError("props/param-invalid", `plates.thickness 必须在 (0,0.2]，实际: ${String(thickness)}`, { value: thickness });
+  }
+  const gap = record["gap"];
+  if (gap !== undefined && (typeof gap !== "number" || !Number.isFinite(gap) || gap < 0 || gap > 0.2)) {
+    throw new SceneBakeError("props/param-invalid", `plates.gap 必须在 [0,0.2]，实际: ${String(gap)}`, { value: gap });
+  }
+  const step = record["step"];
+  if (step !== undefined && (typeof step !== "number" || !Number.isFinite(step) || step < 0 || step > 0.05)) {
+    throw new SceneBakeError("props/param-invalid", `plates.step 必须在 [0,0.05]，实际: ${String(step)}`, { value: step });
+  }
+  return {
+    bands: Math.round(bands),
+    thickness,
+    inset: typeof gap === "number" ? gap : 0.02,
+    step: typeof step === "number" ? step : 0,
+  };
 }
 
 function readSegments(params: Readonly<Record<string, unknown>>): number {
@@ -276,6 +340,8 @@ export function createBuiltinProps(): BuiltinProps {
     },
   );
 
+  registerSurfaceProps(add, emit);
+
   return { registry, kinds, schemas, dispose: () => cache.dispose() };
 }
 
@@ -360,46 +426,42 @@ function readSweepRadii(
   });
 }
 
-export function createSurfaceProps(): BuiltinProps {
-  const cache = new GeometryCache();
-  const registry = new PropRegistry();
-  const kinds: string[] = [];
-  const schemas: PropParamSchema[] = [];
-  const add = (
+/** 注册通用曲面 kind（lathe / sweep / ellipsoid）：复用宿主 props 的缓存、批次与材质通道。 */
+function registerSurfaceProps(
+  add: (
     schema: PropParamSchema,
     build: (ctx: BuildContext, params: Readonly<Record<string, unknown>>, object: ScenePlanObject) => void,
-  ): void => {
-    kinds.push(schema.kind);
-    schemas.push(schema);
-    registry.register({ kind: schema.kind, build });
-  };
-  const emit = (
+  ) => void,
+  emit: (
     ctx: BuildContext,
     kind: string,
     params: Readonly<Record<string, unknown>>,
     object: ScenePlanObject,
-    geometry: THREE.BufferGeometry,
-  ): void => {
-    const key = propBatchKey(kind, params);
-    const material = ctx.materials.require(key.materialId);
-    const cached = cache.get(`${kind}|${key.paramsKey}`, () => geometry);
-    ctx.batches.ensure(key.batchId, { geometry: cached, material, castShadow: true, receiveShadow: true });
-    ctx.batches.add(key.batchId, object.matrix);
-  };
-
+    geometryFor: (paramsKey: string) => THREE.BufferGeometry,
+  ) => void,
+): void {
   add(
     {
       kind: "lathe",
       params: [
         { name: "profile", type: "[radius,height][]", default: "必填", note: "剖面点序列，≥2 点；半径 ≥ 0" },
         { name: "segments", type: "number", default: "28", note: "圆周分段 3–128" },
+        { name: "refine", type: "number", default: "2", note: "母线细分倍数 1–6（抹圆折角，曲面更连续）" },
+        { name: "thickness", type: "number", default: "0", note: "壳厚（米）：>0 时生成有边缘厚度的闭合壳（需剖面开口）" },
+        { name: "ripple", type: "{amplitude,cycles,phase}", default: "关", note: "沿法线的正弦位移：裙摆/瓦楞/褶皱" },
+        { name: "plates", type: "{bands,thickness,gap,step}", default: "关", note: "分片甲：沿母线切 N 片、每片独立成壳（叠甲的读法）" },
         { name: "material", type: "string", default: "m_default", note: "材质 id" },
       ],
     },
     (ctx, params, object) => {
       const profile = readProfile(params);
       const segments = Math.round(readNumber(params, "segments", 28, 3, 128));
-      emit(ctx, "lathe", params, object, latheGeometry({ profile, segments }));
+      emit(ctx, "lathe", params, object, () =>
+        applySurface(
+          latheGeometry({ profile, segments, refine: Math.round(readNumber(params, "refine", 2, 1, 6)) }),
+          { ripple: readRipple(params), thickness: readNumber(params, "thickness", 0, 0, 0.2), plates: readPlates(params) },
+        ),
+      );
     },
   );
 
@@ -410,7 +472,11 @@ export function createSurfaceProps(): BuiltinProps {
         { name: "spine", type: "[x,y,z][]", default: "必填", note: "脊线控制点，≥2 点（几何在局部坐标里直接成型）" },
         { name: "radii", type: "number | number[] | [rx,ry][]", default: "0.1", note: "截面半径，长度须等于脊线点数" },
         { name: "sides", type: "number", default: "16", note: "截面圆周分段 3–64" },
-        { name: "capStart/capEnd", type: "boolean", default: "true", note: "两端是否封口" },
+        { name: "refine", type: "number", default: "2", note: "脊线与半径细分倍数 1–6（抹圆折角）" },
+        { name: "capStart/capEnd", type: "boolean", default: "true", note: "两端是否封口（做壳时要关掉）" },
+        { name: "thickness", type: "number", default: "0", note: "壳厚（米）：>0 时生成有边缘厚度的闭合壳" },
+        { name: "ripple", type: "{amplitude,cycles,phase}", default: "关", note: "沿法线的正弦位移：布褶/瓦楞" },
+        { name: "plates", type: "{bands,thickness,gap,step}", default: "关", note: "分片甲：沿脊线切 N 片、每片独立成壳（叠甲的读法）" },
         { name: "material", type: "string", default: "m_default", note: "材质 id" },
       ],
     },
@@ -423,13 +489,17 @@ export function createSurfaceProps(): BuiltinProps {
         "sweep",
         params,
         object,
-        sweepGeometry({
-          spine,
-          radii,
-          sides,
-          capStart: params["capStart"] !== false,
-          capEnd: params["capEnd"] !== false,
-        }),
+        () => applySurface(
+          sweepGeometry({
+            refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
+            spine,
+            radii,
+            sides,
+            capStart: params["capStart"] !== false,
+            capEnd: params["capEnd"] !== false,
+          }),
+          { ripple: readRipple(params), thickness: readNumber(params, "thickness", 0, 0, 0.2), plates: readPlates(params) },
+        ),
       );
     },
   );
@@ -448,13 +518,11 @@ export function createSurfaceProps(): BuiltinProps {
       const radii = readSize(params, "size", [0.2, 0.2, 0.2]);
       const segments = Math.round(readNumber(params, "segments", 24, 6, 128));
       const rings = Math.round(readNumber(params, "rings", 16, 3, 128));
-      emit(ctx, "ellipsoid", params, object, ellipsoidGeometry({
+      emit(ctx, "ellipsoid", params, object, () => ellipsoidGeometry({
         radii: [radii[0] / 2, radii[1] / 2, radii[2] / 2],
         segments,
         rings,
       }));
     },
   );
-
-  return { registry, kinds, schemas, dispose: () => cache.dispose() };
 }

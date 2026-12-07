@@ -1,0 +1,39 @@
+{
+  "name": "scene-layout",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "SceneLayout — 通用程序化布局核心：种子化房间图、模板拼装、墙/门几何、连通性与锚点校验，零 THREE、零 DOM。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch",
+    "test": "vitest run --config ../../../../../Environment/CentralTest/Frame/TypeScriptTest/SceneLayout.Tests/vitest.config.ts",
+    "test:watch": "vitest --config ../../../../../Environment/CentralTest/Frame/TypeScriptTest/SceneLayout.Tests/vitest.config.ts"
+  },
+  "keywords": [
+    "layout",
+    "procedural",
+    "dungeon",
+    "room-graph",
+    "framework"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "scene-framework": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "catalog:"
+  }
+}

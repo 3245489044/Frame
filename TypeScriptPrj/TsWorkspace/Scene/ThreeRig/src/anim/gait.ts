@@ -25,10 +25,15 @@ export interface GaitConfig {
   liftBase: number;
   liftSpeedFactor: number;
   liftMax: number;
+  /** 静止蠕移时容忍的落点偏差；超过就换脚。完全静止时偏差恒为 0，由下方时间参数接管。 */
   idleStepThreshold: number;
   moveStepThreshold: number;
   turnSpeedFactor: number;
   landingAdvance: number;
+  /** 静止多久后开始原地重踏（秒），默认 0.25。 */
+  idleStepWindow?: number;
+  /** 原地重踏的间隔（秒），默认 0.9；对角交替，落点即当前静止位。 */
+  idleStepInterval?: number;
 }
 
 export interface Foot {
@@ -49,6 +54,8 @@ export interface FootstepEvent {
   pair: number;
   position: THREE.Vector3;
   speed: number;
+  /** 原地重踏（脚未产生位移，只做抬起-落下）。消费方可据此跳过脚步音效。 */
+  idle: boolean;
 }
 
 export type GroundHeight = (x: number, z: number, fromY: number) => number;
@@ -56,6 +63,11 @@ export type GroundHeight = (x: number, z: number, fromY: number) => number;
 /**
  * 通用四足步态规划器：参考实现 z(k) 的移植。
  * 只负责“脚该落在哪里”，不涉及骨骼与 IK。
+ *
+ * 换脚有两条独立的判据：
+ * 1) 位移判据——移动/蠕移时，比较“下一个落点”与当前脚位，超阈值就换（`moveStepThreshold` / `idleStepThreshold`）。
+ * 2) 时间判据——完全静止时位移判据恒为 0、永远够不着阈值，所以由 `idleStepWindow` + `idleStepInterval` 驱动原地重踏。
+ *    旧的单一位移判据在这里是死分支：脚已经在静止位上，最多只能测到浮点误差。
  */
 export class GaitPlanner {
   readonly feet: Foot[];
@@ -63,8 +75,10 @@ export class GaitPlanner {
   private swingTime = 0;
   private swingDuration = 0.2;
   private lift = 0.08;
+  private swingIdle = false;
   private lastPair = 1;
   private idleTime = 0;
+  private idleTimer = 0;
 
   constructor(
     readonly config: GaitConfig,
@@ -87,7 +101,9 @@ export class GaitPlanner {
     }
     this.swingPair = -1;
     this.swingTime = 0;
+    this.swingIdle = false;
     this.idleTime = 0;
+    this.idleTimer = 0;
     this.lastPair = 1;
   }
 
@@ -100,6 +116,7 @@ export class GaitPlanner {
 
     if (this.swingPair < 0) {
       this.idleTime = moving ? 0 : this.idleTime + dt;
+      this.idleTimer = moving ? 0 : this.idleTimer + dt;
       const effort = input.speed + Math.abs(input.yawRate) * config.turnSpeedFactor;
       const duration = clamp(
         config.swingBase - effort * config.swingSpeedFactor,
@@ -132,27 +149,23 @@ export class GaitPlanner {
 
       const threshold = moving
         ? config.moveStepThreshold
-        : this.idleTime > 0.25
+        : this.idleTime > (config.idleStepWindow ?? 0.25)
           ? config.idleStepThreshold
           : Number.POSITIVE_INFINITY;
 
       if (chosen >= 0 && best > threshold) {
-        this.swingPair = chosen;
-        this.swingTime = 0;
-        this.swingDuration = duration;
-        this.lift = config.liftBase + Math.min(config.liftMax, effort * config.liftSpeedFactor);
-        for (const leg of config.pairs[chosen]) {
-          const foot = this.feet[leg];
-          foot.from.copy(foot.position);
-          this.target(
-            foot.to,
-            leg,
-            input.position.x + moveX * duration * config.landingAdvance,
-            input.position.z + moveZ * duration * config.landingAdvance,
-            input.yaw + input.yawRate * duration * config.landingAdvance,
-          );
-          foot.to.y = this.groundHeight(foot.to.x, foot.to.z, input.position.y + 0.6);
-        }
+        this.beginSwing(chosen, duration, effort, input, config.landingAdvance, false);
+        return null;
+      }
+
+      // 完全静止：位移判据恒为 0，改由时间驱动原地重踏，对角交替。
+      if (
+        !moving &&
+        this.idleTime > (config.idleStepWindow ?? 0.25) &&
+        this.idleTimer >= (config.idleStepInterval ?? 0.9)
+      ) {
+        this.beginSwing((this.lastPair + 1) % config.pairs.length, duration, effort, input, 0, true);
+        this.idleTimer = 0;
       }
       return null;
     }
@@ -174,10 +187,40 @@ export class GaitPlanner {
       pair,
       position: landing.clone(),
       speed: input.speed,
+      idle: this.swingIdle,
     };
     this.lastPair = pair;
     this.swingPair = -1;
     return event;
+  }
+
+  /** 起摆：定住抬脚高度，算出落点（`advance` 为 0 时即原地重踏）。 */
+  private beginSwing(
+    pair: number,
+    duration: number,
+    effort: number,
+    input: GaitInput,
+    advance: number,
+    idle: boolean,
+  ): void {
+    const config = this.config;
+    this.swingPair = pair;
+    this.swingTime = 0;
+    this.swingDuration = duration;
+    this.lift = config.liftBase + Math.min(config.liftMax, effort * config.liftSpeedFactor);
+    this.swingIdle = idle;
+    for (const leg of config.pairs[pair]) {
+      const foot = this.feet[leg];
+      foot.from.copy(foot.position);
+      this.target(
+        foot.to,
+        leg,
+        input.position.x + Math.sin(input.yaw) * input.speed * duration * advance,
+        input.position.z + Math.cos(input.yaw) * input.speed * duration * advance,
+        input.yaw + input.yawRate * duration * advance,
+      );
+      foot.to.y = this.groundHeight(foot.to.x, foot.to.z, input.position.y + 0.6);
+    }
   }
 
   private target(

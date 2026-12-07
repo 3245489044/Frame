@@ -1,0 +1,162 @@
+/**
+ * 计划 → SceneDecl 桥。
+ *
+ * 这是布局进入渲染管线的最小接缝：房间出地板节点，墙段出带碰撞的墙节点，门出洞口节点，
+ * 物件与锚点原样映射。kind 全部可配置，默认值只是占位词表，不绑定任何产品素材。
+ *
+ * 产物可以直接交给 scene-framework 的 planScene()，与现有 ScenePlan 消费链一致。
+ */
+
+import type { AnchorDecl, NodeDecl, SceneDecl, TransformDecl } from "scene-framework";
+
+import type { LayoutAnchorKind, LayoutPlan } from "./plan.js";
+
+export interface LayoutSceneOptions {
+  id?: string;
+  version?: number;
+  floorKind?: string;
+  wallKind?: string;
+  doorKind?: string;
+  /** 锚点 kind 的映射；缺省用 playerStart / extraction / loot / spawn。 */
+  anchorKinds?: Partial<Record<LayoutAnchorKind, string>>;
+  includeProps?: boolean;
+  includeWalls?: boolean;
+  includeFloors?: boolean;
+}
+
+const DEFAULT_ANCHOR_KINDS: Record<LayoutAnchorKind, string> = {
+  entry: "playerStart",
+  exit: "extraction",
+  loot: "loot",
+  spawn: "spawn",
+};
+
+export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions = {}): SceneDecl {
+  const matrix: Record<string, TransformDecl> = {};
+  const locs: Record<string, { at: string }> = {};
+  const nodes: NodeDecl[] = [];
+  const anchors: AnchorDecl[] = [];
+
+  const place = (loc: string, x: number, y: number, z: number, yaw = 0): string => {
+    const key = `m.${loc}`;
+    matrix[key] = { pos: [x, y, z], rot: [0, yaw, 0] };
+    locs[loc] = { at: key };
+    return loc;
+  };
+
+  if (options.includeFloors !== false) {
+    for (const room of plan.rooms) {
+      const loc = place(`floor.${room.index}`, room.center.x, 0, room.center.z);
+      nodes.push({
+        id: `floor.${room.index}`,
+        loc,
+        kind: options.floorKind ?? "layout.floor",
+        params: {
+          width: room.max.x - room.min.x,
+          depth: room.max.z - room.min.z,
+          roomId: room.id,
+          role: room.role,
+        },
+        tags: ["layout", "floor", room.role],
+      });
+    }
+  }
+
+  if (options.includeWalls !== false) {
+    for (const wall of plan.walls) {
+      const loc = place(`wall.${wall.index}`, wall.center.x, wall.center.y, wall.center.z);
+      const length = wall.to - wall.from;
+      nodes.push({
+        id: `wall.${wall.index}`,
+        loc,
+        kind: options.wallKind ?? "layout.wall",
+        params: {
+          length,
+          thickness: wall.thickness,
+          height: wall.height,
+          axis: wall.axis,
+          coord: wall.coord,
+          roomIds: wall.roomIds,
+        },
+        collider: {
+          size:
+            wall.axis === "x"
+              ? [length, wall.height, wall.thickness]
+              : [wall.thickness, wall.height, length],
+        },
+        tags: ["layout", "wall"],
+      });
+    }
+  }
+
+  for (const door of plan.doors) {
+    const loc = place(`door.${door.index}`, door.center.x, 0, door.center.z);
+    nodes.push({
+      id: `door.${door.index}`,
+      loc,
+      kind: options.doorKind ?? "layout.door",
+      params: {
+        width: door.width,
+        wallAxis: door.wallAxis,
+        coord: door.coord,
+        a: door.a,
+        b: door.b,
+      },
+      tags: ["layout", "door", "no-collider"],
+    });
+  }
+
+  if (options.includeProps !== false) {
+    plan.props.forEach((prop, index) => {
+      const loc = place(`prop.${index}`, prop.position.x, prop.position.y, prop.position.z, prop.yaw);
+      nodes.push({
+        id: `prop.${index}`,
+        loc,
+        kind: prop.kind,
+        params: {
+          ...prop.params,
+          roomId: prop.roomId,
+          ...(prop.templateId ? { templateId: prop.templateId } : {}),
+        },
+        ...(prop.collider
+          ? {
+              collider: {
+                size: [prop.collider.size.x, prop.collider.size.y, prop.collider.size.z] as const,
+                ...(prop.collider.offset
+                  ? {
+                      offset: [
+                        prop.collider.offset.x,
+                        prop.collider.offset.y,
+                        prop.collider.offset.z,
+                      ] as const,
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+        tags: ["layout", "prop"],
+      });
+    });
+  }
+
+  for (const anchor of plan.anchors) {
+    const kind = options.anchorKinds?.[anchor.kind] ?? DEFAULT_ANCHOR_KINDS[anchor.kind];
+    const loc = place(`anchor.${anchor.id}`, anchor.position.x, anchor.position.y, anchor.position.z, anchor.yaw);
+    anchors.push({
+      id: anchor.id,
+      loc,
+      kind,
+      params: { ...anchor.params, roomId: anchor.roomId },
+      tags: ["layout", anchor.kind],
+    });
+  }
+
+  return {
+    id: options.id ?? "scene.layout",
+    version: options.version ?? 1,
+    matrix,
+    locs,
+    nodes,
+    anchors,
+  };
+}

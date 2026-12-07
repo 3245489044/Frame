@@ -9,16 +9,18 @@ import { validateSceneDecl } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { contentHash, sha256Hex } from "../hash.js";
 import { readJson } from "../io.js";
-import { resolve } from "node:path";
+import { resolve, basename } from "node:path";
 import { type ResolvedBudget, mergeBudget } from "./budget.js";
 import { type CustomLocRegistry, type LocRuleIssue, bindLocRules, validateLocRules } from "./locRules.js";
 import { DEFAULT_MATERIAL, type ResolvedMaterials, resolveMaterials } from "./materials.js";
 import type { SceneRecipe, SceneBudget, ComposeDecl } from "./schema.js";
+import { expandCompactRecipe, isCompactRecipe } from "./compact.js";
 import { resolveDerive } from "./derive.js";
 import { expandSkeleton } from "./skeleton.js";
 import { expandBoneSpines } from "./boneSpine.js";
+import { expandRepeats } from "./repeat.js";
 
-export const PIPELINE_VERSION = "scene-bake/0.1.0";
+export const PIPELINE_VERSION = "scene-bake/0.3.0";
 
 export type ProfileName = "props" | "hero" | "collision";
 
@@ -37,6 +39,8 @@ export interface LoadedRecipe {
   readonly decl: SceneDecl;
   /** 派生层解出的表达式条数（0 表示这份配方没有用派生）。 */
   readonly deriveCount: number;
+  /** `repeat` 展开出的节点数（0 表示没有声明式阵列）。 */
+  readonly repeatCount: number;
   /** 骨点表条目数（0 表示这份配方没有 skeleton 段）。 */
   readonly boneCount: number;
   /** 沿骨段取样的脊线条数（0 表示没有节点用 spineBone）。 */
@@ -101,11 +105,17 @@ function normalizeCompose(value: unknown, decl: unknown, recipePath: string): Co
 
 export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}): LoadedRecipe {
   const absolute = resolve(recipePath);
-  const raw = readJson<SceneRecipe>(absolute);
+  const rawValue = readJson<unknown>(absolute);
 
-  if (!raw || typeof raw !== "object") {
+  if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
     throw new SceneBakeError("recipe/invalid", `配方不是对象: ${absolute}`, { path: absolute });
   }
+  // 紧凑配方可以省略 id：文件名就是产品名。标准配方仍可显式写 id，两者都接受。
+  const fallbackId = basename(absolute, ".json");
+  const compact = isCompactRecipe(rawValue) ? rawValue : null;
+  const raw = compact ? expandCompactRecipe(compact, fallbackId) : (rawValue as SceneRecipe);
+  if (typeof raw.id !== "string" || raw.id.length === 0) raw.id = fallbackId;
+
   if (raw.schema !== undefined && raw.schema !== "scene-recipe/v1") {
     throw new SceneBakeError("recipe/schema-unsupported", `不支持的配方 schema: ${String(raw.schema)}`, {
       schema: raw.schema,
@@ -152,10 +162,14 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   // 骨架先展开：`@bone.ankleL.1` 要在同一次派生里就能引用，否则「先解派生、再解骨架」
   // 会让引用它的分量为未解，整份配方落到 derive/unresolved。
   const bones = !compose && raw.skeleton ? expandSkeleton(raw.skeleton) : undefined;
+  const expanded = compose
+    ? null
+    : expandRepeats(raw.decl as SceneDecl, raw.repeat, raw.vars ?? {});
   const derived = compose
     ? null
-    : resolveDerive(raw.decl as SceneDecl, raw.locRules, {
+    : resolveDerive(expanded!.decl, raw.locRules, {
         bones: bones as unknown as Record<string, unknown> | undefined,
+        vars: raw.vars,
       });
   const derivedDecl: SceneDecl = derived
     ? derived.decl
@@ -190,6 +204,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     scope,
     decl,
     deriveCount: derived?.expressionCount ?? 0,
+    repeatCount: expanded?.count ?? 0,
     boneCount: bones ? Object.keys(bones).length : 0,
     boneSpineCount: boneSpines?.spineCount ?? 0,
     compose,

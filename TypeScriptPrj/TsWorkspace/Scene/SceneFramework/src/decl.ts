@@ -7,6 +7,7 @@
  */
 
 import type { Vec3Input } from "./math/vec3.js";
+import type { SlotRule } from "./geometry/slots.js";
 
 /** 局部变换声明：位置、欧拉角（XYZ 弧度）、缩放。 */
 export interface TransformDecl {
@@ -56,6 +57,12 @@ export interface NodeDecl {
   params?: Readonly<Record<string, unknown>>;
   tags?: readonly string[];
   collider?: ColliderDecl;
+  /**
+   * 面组分槽规则：把本节点网格的三角按顶点标签 / 法线朝向分到材质槽。
+   * `slot` 即目标材质（槽位）id；规则靠前优先命中，未命中归默认槽。
+   * 装配层据此调槽位桥接拆 primitive；纯声明，不携带函数。
+   */
+  slots?: readonly SlotRule[];
 }
 
 /** 语义锚点：出生点、撤离点、中继、搜刮箱等。 */

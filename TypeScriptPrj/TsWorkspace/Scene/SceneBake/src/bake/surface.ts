@@ -277,8 +277,13 @@ export function applyShell(geometry: THREE.BufferGeometry, options: ShellOptions
     );
     for (let corner = 0; corner < 4; corner++) {
       normals.push(mx, my, mz);
-      uvs.push(uvAttr ? uvAttr.getX(edge.a) : 0, 0);
     }
+    // 环带 UV 四个角必须互不相同，否则整条棱环的 UV 面积恒为 0，
+    // 会按「每条边界边 2 个」计入 check/uv-degenerate。
+    // U 走边方向（a → b）、V 跨厚度（外 → 内），就是一张正常矩形。
+    const ua = uvAttr ? uvAttr.getX(edge.a) : 0;
+    const ub = uvAttr ? uvAttr.getX(edge.b) : 1;
+    uvs.push(ua, 0, ua, 1, ub, 0, ub, 1);
 
     // 环带绕序与 m 同向：(外a,内a,内b) 与 (外a,内b,外b) 的叉积都是 +m。
     indices.push(base, base + 1, base + 3, base, base + 3, base + 2);

@@ -1,0 +1,187 @@
+import { makeImpulse, makeNoiseBuffer } from "./impulse.js";
+import { bedLayer, noiseLayer, toneLayer } from "./render.js";
+import type { AudioKit, KitOptions, PlayOptions, VoiceSpec } from "./types.js";
+
+const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
+
+/**
+ * 音色声明的静态校验。
+ * 这些错误如果拖到运行时，表现只是“某一声没响”，很难定位，所以在建 kit 时就抛。
+ */
+export function assertVoices(voices: readonly VoiceSpec[]): void {
+  const seen = new Set<string>();
+  for (const voice of voices) {
+    if (!voice.id) throw new Error("voice 缺少 id");
+    if (seen.has(voice.id)) throw new Error(`voice id 重复: ${voice.id}`);
+    seen.add(voice.id);
+    if (!(voice.duration > 0)) throw new Error(`voice ${voice.id} 的 duration 必须大于 0`);
+    if (voice.layers.length === 0) throw new Error(`voice ${voice.id} 没有任何层`);
+    for (const layer of voice.layers) {
+      if (!(layer.dur > 0)) throw new Error(`voice ${voice.id} 有层的 dur 不合法`);
+      if ((layer.delay ?? 0) < 0) throw new Error(`voice ${voice.id} 有层的 delay 为负`);
+      if (layer.kind !== "bed" && !(layer.gain > 0)) {
+        throw new Error(`voice ${voice.id} 有层的 gain 不合法`);
+      }
+    }
+  }
+}
+
+export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): AudioKit {
+  assertVoices(options.voices);
+
+  const voices = new Map(options.voices.map((voice) => [voice.id, voice]));
+  let volume = clamp01(options.volume ?? 0.7);
+
+  // 总线：干声与混响并行送出，混响只补空间感，不淹掉瞬态。
+  const master = ctx.createGain();
+  master.gain.value = volume * 0.5;
+  master.connect(ctx.destination);
+
+  const dry = ctx.createGain();
+  dry.gain.value = options.dryGain ?? 0.92;
+  dry.connect(master);
+
+  const reverbOptions = options.reverb === false ? null : (options.reverb ?? {});
+  const convolver = reverbOptions ? ctx.createConvolver() : null;
+  if (convolver && reverbOptions) {
+    convolver.buffer = makeImpulse(ctx, reverbOptions.seconds ?? 0.45, reverbOptions.decay ?? 2.6);
+    const wet = ctx.createGain();
+    wet.gain.value = reverbOptions.wet ?? 0.34;
+    convolver.connect(wet);
+    wet.connect(master);
+  }
+
+  const noise = makeNoiseBuffer(ctx, options.noiseSeconds ?? 1);
+  const buffers = new Map<string, AudioBuffer>();
+  const Offline =
+    options.offline ?? (typeof OfflineAudioContext !== "undefined" ? OfflineAudioContext : undefined);
+
+  const bake = (voice: VoiceSpec): Promise<void> => {
+    if (!Offline) return Promise.resolve();
+    let offline: OfflineAudioContext;
+    try {
+      offline = new Offline(1, Math.max(1, Math.ceil(ctx.sampleRate * voice.duration)), ctx.sampleRate);
+    } catch {
+      return Promise.resolve();
+    }
+    const out = offline.createGain();
+    out.gain.value = 1;
+    out.connect(offline.destination);
+    for (const layer of voice.layers) {
+      if (layer.kind === "noise") noiseLayer(offline, out, noise, layer);
+      else if (layer.kind === "tone") toneLayer(offline, out, layer);
+      else bedLayer(offline, out, layer, voice.loop !== undefined);
+    }
+    return offline
+      .startRendering()
+      .then((buffer) => {
+        buffers.set(voice.id, buffer);
+      })
+      .catch(() => undefined);
+  };
+
+  const ready = Offline
+    ? Promise.all(options.voices.map((voice) => bake(voice))).then(() => undefined)
+    : Promise.resolve();
+
+  /** buffers 尚未烘完时的实时兜底，避免开局前几枪静音。 */
+  const fallback = (spec: VoiceSpec, playOptions: PlayOptions): void => {
+    const shape = spec.fallback ?? { freq: 520, peak: 0.22 };
+    const start = ctx.currentTime;
+    const duration = shape.dur ?? 0.14;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime((shape.peak ?? 0.22) * (playOptions.gain ?? 1), start);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    const osc = ctx.createOscillator();
+    osc.type = shape.wave ?? "square";
+    osc.frequency.value = shape.freq;
+    osc.connect(gain);
+    gain.connect(dry);
+    osc.start(start);
+    osc.stop(start + duration + 0.02);
+  };
+
+  let ambienceSource: AudioBufferSourceNode | null = null;
+  let ambienceGain: GainNode | null = null;
+
+  const ambience = (id: string | null): void => {
+    if (ambienceSource) {
+      // 已在播放时重复调用直接返回，避免叠出两层雨声。
+      if (id !== null && ambienceSource.buffer === buffers.get(id)) return;
+      const source = ambienceSource;
+      const gain = ambienceGain;
+      ambienceSource = null;
+      ambienceGain = null;
+      if (gain) gain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.35);
+      if (typeof setTimeout === "function") {
+        setTimeout(() => {
+          try {
+            source.stop();
+          } catch {
+            /* 已停止 */
+          }
+        }, 1400);
+      }
+    }
+    if (id === null) return;
+
+    const spec = voices.get(id);
+    const buffer = buffers.get(id);
+    if (!spec?.loop || !buffer) return;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = spec.loop.filterHz;
+    filter.Q.value = spec.loop.q ?? 0.5;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0001;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    gain.gain.setTargetAtTime(spec.loop.gain, ctx.currentTime, spec.loop.fadeIn ?? 0.8);
+    source.start();
+    ambienceSource = source;
+    ambienceGain = gain;
+  };
+
+  const play = (id: string, playOptions: PlayOptions = {}): void => {
+    const buffer = buffers.get(id);
+    const spec = voices.get(id);
+    if (!buffer) {
+      if (spec) fallback(spec, playOptions);
+      return;
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = (playOptions.rate ?? 1) * (0.94 + Math.random() * 0.12);
+    const gain = ctx.createGain();
+    gain.gain.value = playOptions.gain ?? 1;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = Math.max(-1, Math.min(1, playOptions.pan ?? 0));
+    source.connect(gain);
+    gain.connect(pan);
+    pan.connect(dry);
+    if (convolver && !playOptions.dryOnly) pan.connect(convolver);
+    source.start();
+  };
+
+  return {
+    ready,
+    has: (id) => voices.has(id),
+    play,
+    ambience,
+    setVolume(value) {
+      volume = clamp01(value);
+      master.gain.value = volume * 0.5;
+    },
+    dispose() {
+      ambience(null);
+      buffers.clear();
+      dry.disconnect();
+      if (convolver) convolver.disconnect();
+      master.disconnect();
+    },
+  };
+}

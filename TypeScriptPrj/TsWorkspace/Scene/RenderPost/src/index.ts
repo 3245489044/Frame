@@ -1,7 +1,8 @@
 export { PostPipeline } from './pipeline.js';
 export type { PostState } from './pipeline.js';
 export type { PlanarReflectionSink } from './planarReflection.js';
-export type { Quality } from './quality.js';
+export type { Quality, QualityRank } from './quality.js';
+export { qualityRank } from './quality.js';
 export { RenderTargetPool } from './core/renderTargetPool.js';
 export type { RenderTargets } from './core/renderTargetPool.js';
 export {

@@ -98,10 +98,19 @@ function measureFootprint(scene: THREE.Object3D): AssetFootprint {
   };
 }
 
+export interface AssetInstantiateOptions {
+  /**
+   * 只重着色名为 `m_tint` 的材质（集装箱箱体这类「同一几何、多颜色实例」）。
+   * 按颜色缓存克隆材质：8 种颜色最多 8 份，不随实例数增长。
+   */
+  readonly tint?: THREE.ColorRepresentation;
+}
+
 export class AssetLibrary {
   private readonly prefabs = new Map<string, AssetPrefab>();
   private readonly geometries = new Set<THREE.BufferGeometry>();
   private readonly materials = new Set<THREE.Material>();
+  private readonly tintedMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private readonly surfaceDisposers: (() => void)[] = [];
   private readonly surfaced = new WeakSet<THREE.Material>();
   private readonly loader: AssetLoader;
@@ -194,12 +203,16 @@ export class AssetLibrary {
   }
 
   /** 直接放置：共享几何/材质，返回一个以资产根为原点的 Group。 */
-  instantiate(id: string): THREE.Group {
+  instantiate(id: string, options: AssetInstantiateOptions = {}): THREE.Group {
     const prefab = this.require(id);
     const group = new THREE.Group();
     group.name = id;
     for (const part of prefab.parts) {
-      const mesh = new THREE.Mesh(part.geometry, part.material);
+      const material =
+        options.tint !== undefined && part.material.name === "m_tint"
+          ? this.tintedMaterial(part.material as THREE.MeshStandardMaterial, options.tint)
+          : part.material;
+      const mesh = new THREE.Mesh(part.geometry, material);
       mesh.matrixAutoUpdate = false;
       mesh.matrix.fromArray(part.matrix as number[]);
       mesh.castShadow = true;
@@ -207,6 +220,20 @@ export class AssetLibrary {
       group.add(mesh);
     }
     return group;
+  }
+
+  /** tint 材质按 (源材质, 颜色) 缓存；不在实例上克隆，避免每次进图泄漏。 */
+  private tintedMaterial(source: THREE.MeshStandardMaterial, tint: THREE.ColorRepresentation): THREE.MeshStandardMaterial {
+    const color = new THREE.Color(tint);
+    const key = `${source.uuid}:${color.getHexString()}`;
+    const cached = this.tintedMaterials.get(key);
+    if (cached) return cached;
+    const clone = source.clone();
+    clone.name = `${source.name}~${color.getHexString()}`;
+    clone.color.copy(color);
+    this.materials.add(clone);
+    this.tintedMaterials.set(key, clone);
+    return clone;
   }
 
   /** 把 footprint 变成世界 AABB（支持旋转/缩放）。 */
@@ -235,6 +262,7 @@ export class AssetLibrary {
     for (const material of this.materials) material.dispose();
     this.geometries.clear();
     this.materials.clear();
+    this.tintedMaterials.clear();
     this.prefabs.clear();
   }
 }

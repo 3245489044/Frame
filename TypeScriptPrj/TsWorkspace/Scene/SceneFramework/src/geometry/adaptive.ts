@@ -99,3 +99,64 @@ export function planRefinement(
 
   return { perSegment, totalStations, meanTurnAngle, estimatedTriangles };
 }
+
+/**
+ * Catmull-Rom 样条在段内参数 t∈[0,1] 处取值；端点按重复外插（与 sweep/lathe 既有
+ * 重采样口径一致）。逐分量插值，不依赖具体维度。
+ */
+function catmullRom(
+  p0: readonly number[],
+  p1: readonly number[],
+  p2: readonly number[],
+  p3: readonly number[],
+  t: number,
+): number[] {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const dim = p1.length;
+  const out: number[] = [];
+  for (let i = 0; i < dim; i++) {
+    out.push(
+      0.5 *
+        (2 * p1[i]! +
+          (-p0[i]! + p2[i]!) * t +
+          (2 * p0[i]! - 5 * p1[i]! + 4 * p2[i]! - p3[i]!) * t2 +
+          (-p0[i]! + 3 * p1[i]! - 3 * p2[i]! + p3[i]!) * t3),
+    );
+  }
+  return out;
+}
+
+/**
+ * 逐段非均匀加密：每段按 `perSegment[i]` 个子步数在该段内样条插值。
+ *
+ * 与均匀重采样的区别：各段子步数可不同——平坦段取基础站数，折角段按 `planRefinement`
+ * 方案加密；输出站点沿脊线分布不再等密。纯计算，不创建 THREE 对象；端点保持不动。
+ *
+ * @param points     控制点（任意维数）。
+ * @param perSegment 每段子步数；长度短于段数时缺段按 1 处理，小于 1 钳到 1。
+ */
+export function resampleSegments(
+  points: readonly (readonly number[])[],
+  perSegment: readonly number[],
+): number[][] {
+  if (points.length < 2) return points.map((point) => [...point]);
+
+  const count = points.length;
+  const at = (index: number): number[] => points[Math.max(0, Math.min(count - 1, index))] as number[];
+  const out: number[][] = [];
+
+  for (let i = 0; i < count - 1; i++) {
+    const raw = perSegment[i] ?? 1;
+    const steps = Math.max(1, Math.round(Number.isFinite(raw) ? raw : 1));
+    const p0 = at(i - 1);
+    const p1 = at(i);
+    const p2 = at(i + 1);
+    const p3 = at(i + 2);
+    for (let step = 0; step < steps; step++) {
+      out.push(catmullRom(p0, p1, p2, p3, step / steps));
+    }
+  }
+  out.push([...at(count - 1)]);
+  return out;
+}

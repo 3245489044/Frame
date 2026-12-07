@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Quality } from './quality.js';
+import { qualityRank, type Quality } from './quality.js';
 import type { PlanarReflectionSink } from './planarReflection.js';
 import { QUAD_VERT, SUNVIS_FRAG } from './shaders/index.js';
 import { RenderTargetPool, type RenderTargets } from './core/renderTargetPool.js';
@@ -86,6 +86,12 @@ export class PostPipeline {
   private readonly tmpSunNdc = new THREE.Vector3();
   private readonly tmpSunScreen = new THREE.Vector2();
   private readonly tmpCamFwd = new THREE.Vector3();
+  private readonly prevCamQuat = new THREE.Quaternion();
+  private readonly tmpCamQuat = new THREE.Quaternion();
+  private readonly tmpCamEuler = new THREE.Euler();
+  private readonly motion = new THREE.Vector2();
+  private hasPrevCam = false;
+  private motionBlur = 0;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -241,6 +247,12 @@ export class PostPipeline {
     sink.uReflectOn.value = 1;
   }
 
+  /** 0 关闭，1 正常强度；只影响调色阶段的相机拖尾。 */
+  setMotionBlur(strength: number): void {
+    this.motionBlur = Math.max(0, Math.min(1, strength));
+    if (this.motionBlur === 0) this.motion.set(0, 0);
+  }
+
   render(dt: number, time: number, state: PostState): void {
     const hdrScene = this.scene;
     const cam = this.camera;
@@ -249,7 +261,9 @@ export class PostPipeline {
     // 0. 平面反射（阴影贴图也在这里更新，主渲染复用）
     // 参考：阴影按质量隔帧刷新，静态场景下省掉大量重复绘制。
     this.frame++;
-    const shadowInterval = this.quality === 'high' ? 2 : this.quality === 'medium' ? 3 : 4;
+    const rank = qualityRank(this.quality);
+    // test/low 每 4 帧、medium 每 3 帧、high 每 2 帧、ultra 每帧刷新阴影。
+    const shadowInterval = rank >= 4 ? 1 : rank === 3 ? 2 : rank === 2 ? 3 : 4;
     this.renderer.shadowMap.needsUpdate = this.frame < 2 || this.frame % shadowInterval === 0;
     this.renderReflection(cam);
 
@@ -260,9 +274,9 @@ export class PostPipeline {
     const depth = this.rtScene.depthTexture;
     this.ssaoPass.updateProjection(cam);
 
-    const useAo = this.quality !== 'low';
+    const useAo = rank >= 2;
     let aoTexture: THREE.Texture | null = null;
-    const useVol = this.quality !== 'low' && this.hdr && !!this.sun.shadow.map;
+    const useVol = rank >= 2 && this.hdr && !!this.sun.shadow.map;
 
     // 2. SSAO
     if (useAo) {
@@ -301,7 +315,7 @@ export class PostPipeline {
     );
 
     // 5. Bloom
-    const useBloom = this.quality !== 'low';
+    const useBloom = rank >= 2;
     const bloom = this.bloomPass.render(useBloom, this.resources, this.rtComposite);
 
     // 5.4 太阳可见度通道（阴影贴图沿太阳方向步进）
@@ -324,6 +338,19 @@ export class PostPipeline {
     this.adaptIndex = 1 - this.adaptIndex;
 
     // 6. 调色
+    // 相机角速度近似成屏幕位移；只做单向拖尾，静止时完全关闭。
+    if (this.hasPrevCam && this.motionBlur > 0) {
+      this.tmpCamQuat.copy(this.prevCamQuat).invert().multiply(cam.quaternion);
+      this.tmpCamEuler.setFromQuaternion(this.tmpCamQuat, 'YXZ');
+      const targetX = THREE.MathUtils.clamp(-this.tmpCamEuler.y * 0.18, -0.03, 0.03);
+      const targetY = THREE.MathUtils.clamp(this.tmpCamEuler.x * 0.18, -0.03, 0.03);
+      this.motion.x += (targetX - this.motion.x) * 0.55;
+      this.motion.y += (targetY - this.motion.y) * 0.55;
+    } else {
+      this.motion.set(0, 0);
+    }
+    this.prevCamQuat.copy(cam.quaternion);
+    this.hasPrevCam = true;
     // 太阳屏幕位置与可见度（供 flare / lens dirt）
     this.tmpSunDir.copy(this.sun.position).normalize();
     this.tmpCamPos.setFromMatrixPosition(cam.matrixWorld);
@@ -354,6 +381,7 @@ export class PostPipeline {
       ),
       sunColor: this.sun.color,
       sunStrength: onScreen ? Math.pow(facing, 1.5) : 0,
+      motion: this.motion,
     }, this.rtLdr);
 
     // 7. FXAA / 颗粒 → 画布

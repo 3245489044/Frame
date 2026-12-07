@@ -6,7 +6,7 @@
  * 于是同一份视觉既不需要内嵌图片，也不会在两端悄悄分叉。
  */
 
-import { clamp01, fbm2, mixN, noise2, smooth01, tileFbm } from "./noise.js";
+import { clamp01, fbm2, hash21, mixN, noise2, smooth01, tileFbm } from "./noise.js";
 import type { SurfaceSample } from "./surface.js";
 
 export type Rgb = readonly [number, number, number];
@@ -199,85 +199,299 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       };
     };
   },
+
+  /**
+   * 波纹金属板（集装箱侧板）：肋条余弦起伏 + 纵向 streak + 锈斑 + 搭接缝。
+   * pitch 为板宽方向上的肋数；rust 为锈斑强度倍率。
+   */
+  corrugated: (params) => {
+    const base = color(params, "baseColor", [0.43, 0.47, 0.52]);
+    const pitch = Math.max(2, num(params, "pitch", 10));
+    const rustK = num(params, "rust", 1);
+    return (u, v) => {
+      const TAU = Math.PI * 2;
+      const w = u * pitch;
+      const cz = 0.5 + 0.5 * Math.cos(w * TAU);
+      const big = fbm2(u * 2, v * 2, 4);
+      const streak = fbm2(u * 40, v * 1, 3);
+      const streak2 = fbm2(u * 10, v * 1, 3);
+      const lapV = 1 - smooth01(0.0015, 0.004, Math.abs(v - 0.012) * 2.286);
+      const lapZone = (1 - smooth01(0, 0.32, (v - 0.012) * 2.286)) * (v >= 0.012 ? 1 : 0);
+      const fi = Math.floor(w + 0.5);
+      const onC = ((fi % 5) + 5) % 5 === 0 ? 1 : 0;
+      const fd = Math.hypot(((w - fi) / pitch) * 0.762, (v - 0.5) * 2.286);
+      const fast = onC * (1 - smooth01(0.006, 0.008, fd));
+      const washer = onC * (1 - smooth01(0.011, 0.014, fd)) * (1 - fast);
+      const rg = fbm2(u * 90, v * 270, 3);
+      const which = smooth01(0.45, 0.7, fbm2(u * 3, v * 1, 3));
+      const rust = smooth01(0.5, 0.95, lapZone * which * (0.55 + 0.9 * streak) + (rg - 0.5) * 0.22) * (0.5 + 0.5 * rg) * rustK;
+
+      const tone = (0.9 + 0.2 * (big - 0.5)) * (0.95 + 0.1 * (streak2 - 0.5));
+      let r = base[0] * tone;
+      let g = base[1] * tone;
+      let b = base[2] * tone;
+      const white = smooth01(0.6, 0.9, streak) * 0.12;
+      r = mixN(r, 0.6, white);
+      g = mixN(g, 0.62, white);
+      b = mixN(b, 0.64, white);
+      const dirtV = (1 - cz) * smooth01(0.4, 0.75, fbm2(u * 3, v * 2, 4)) * 0.5;
+      const dirtK = dirtV * 0.6;
+      r = mixN(r, 0.25, dirtK);
+      g = mixN(g, 0.24, dirtK);
+      b = mixN(b, 0.22, dirtK);
+      const rustR = mixN(0.24, 0.42, rg);
+      const rustG = mixN(0.16, 0.28, rg);
+      const rustB = mixN(0.12, 0.17, rg);
+      r = mixN(r, rustR, rust);
+      g = mixN(g, rustG, rust);
+      b = mixN(b, rustB, rust);
+      r = mixN(r, 0.5, fast);
+      g = mixN(g, 0.52, fast);
+      b = mixN(b, 0.54, fast);
+      const shade = (1 - washer * 0.4) * (1 - lapV * 0.5);
+      r *= shade;
+      g *= shade;
+      b *= shade;
+
+      let rough = 0.5 + (streak2 - 0.5) * 0.14 + (big - 0.5) * 0.12;
+      rough = mixN(rough, 0.8, dirtV);
+      rough = mixN(rough, 0.92, rust);
+      const metal = 0.72 * (1 - rust * 0.9) * (1 - dirtV * 0.6);
+      const ao = mixN(0.72, 1.0, smooth01(0, 0.6, cz)) * (1 - lapV * 0.4);
+      const height = cz * 0.9 + (noise2(u * 160, v * 480) - 0.5) * 0.008 + fast * 0.05 - lapV * 0.03;
+      return { r, g, b, height, rough, metal, ao };
+    };
+  },
+
+  /** 沥青：0..1 无缝平铺，骨料 / 补丁 / 裂缝。darkness 为底色基准。 */
+  asphalt: (params) => {
+    const darkness = num(params, "darkness", 0.085);
+    return (u, v) => {
+      const agg = tileFbm(u, v, 160, 3) * 0.55 + tileFbm(u, v, 420, 2) * 0.45;
+      const patch = smooth01(0.48, 0.62, tileFbm(u, v, 4, 4));
+      const crack = 1 - smooth01(0, 0.02, Math.abs(tileFbm(u, v, 6, 5) - 0.5));
+      let c = darkness + 0.06 * agg;
+      c *= 1 - 0.28 * patch;
+      c *= 1 - 0.4 * crack;
+      return {
+        r: c * 1.02,
+        g: c,
+        b: c * 0.97,
+        height: agg * 0.18 + patch * 0.25 - crack * 0.35,
+        rough: 0.88 - agg * 0.08 + crack * 0.06,
+        metal: 0.02,
+        ao: 1 - crack * 0.4 - patch * 0.05,
+      };
+    };
+  },
+
+  /** 混凝土板缝：骨料、气孔、裂缝与两块板之间的沉降缝。tone 为底色灰度。 */
+  concrete_slab: (params) => {
+    const tone = num(params, "tone", 0.53);
+    const jointK = num(params, "joint", 1);
+    return (u, v) => {
+      const big = tileFbm(u, v, 2, 5);
+      const mid = tileFbm(u, v, 12, 5);
+      const fine = tileFbm(u, v, 180, 3);
+      const form = tileFbm(u, v, 2, 4);
+      const pore = cellSpots(u, v, 70, 0.35, 0.3);
+      const pore2 = cellSpots(u, v, 160, 0.5, 0.22);
+      const crackBand = Math.abs(tileFbm(u, v, 6, 5) - 0.5);
+      const crack =
+        (1 - smooth01(0.004, 0.012, crackBand)) * smooth01(0.45, 0.62, tileFbm(u, v, 3, 2));
+      const chip = smooth01(0.68, 0.86, tileFbm(u, v, 5, 4) + (fine - 0.5) * 0.12);
+      const jd = Math.min(u, 1 - u, v, 1 - v);
+      const joint = (1 - smooth01(0.0015, 0.003, jd)) * jointK;
+      const jstain = smooth01(0, 0.06, jd) * (1 - smooth01(0.06, 0.09, jd));
+
+      let c = tone * (0.72 + 0.4 * big + 0.22 * (mid - 0.5) + 0.08 * (form - 0.5));
+      c *= 1 - smooth01(0.55, 0.8, tileFbm(u, v, 4, 5)) * 0.3;
+      c = mixN(c, 0.4 + 0.14 * fine, chip * 0.75);
+      c *= 1 - pore * 0.5 - pore2 * 0.2 - crack * 0.6;
+      c *= 1 - jstain * 0.25;
+      c = mixN(c, 0.1, joint);
+
+      let rough = 0.82 + (mid - 0.5) * 0.2 - (form - 0.5) * 0.15;
+      rough = mixN(rough, 0.95, chip);
+      rough = mixN(rough, 0.62, smooth01(0.55, 0.8, tileFbm(u, v, 4, 5)) * 0.3);
+
+      const height =
+        0.6 +
+        (mid - 0.5) * 0.25 +
+        (fine - 0.5) * 0.12 -
+        pore * 0.35 -
+        pore2 * 0.08 -
+        crack * 0.2 -
+        joint * 0.55;
+      const ao = 1 - pore * 0.5 - crack * 0.5 - joint * 0.6 - chip * 0.15;
+      return { r: c * 1.02, g: c * 0.99, b: c * 0.95, height, rough, metal: 0, ao };
+    };
+  },
+
+  /** 镀锌钢：锌花结晶、白锈与锈斑。rust 为锈斑强度倍率。 */
+  galvanized: (params) => {
+    const base = color(params, "baseColor", [0.56, 0.58, 0.6]);
+    const rustK = num(params, "rust", 1);
+    return (u, v) => {
+      const spangle = tileFbm(u, v, 22, 2);
+      const fineSp = tileFbm(u, v, 50, 2);
+      const big = tileFbm(u, v, 2, 4);
+      const fine = tileFbm(u, v, 200, 2);
+      const mid = tileFbm(u, v, 20, 4);
+      const sp = mixN(spangle, fineSp, 0.35);
+      const whiteRust = smooth01(0.55, 0.85, tileFbm(u, v, 6, 5)) * (0.4 + 0.6 * tileFbm(u, v, 90, 3));
+      const rust = smooth01(0.62, 0.82, tileFbm(u, v, 9, 4)) * rustK;
+      const tone = (0.72 + 0.4 * sp) * (0.92 + 0.16 * big);
+
+      let r = base[0] * tone;
+      let g = base[1] * tone;
+      let b = base[2] * tone;
+      r = mixN(r, 0.74, whiteRust * 0.4);
+      g = mixN(g, 0.74, whiteRust * 0.4);
+      b = mixN(b, 0.72, whiteRust * 0.4);
+      r = mixN(r, 0.42, rust);
+      g = mixN(g, 0.27, rust);
+      b = mixN(b, 0.16, rust);
+
+      const rough = mixN(0.3 + 0.28 * sp + (mid - 0.5) * 0.15 + whiteRust * 0.3, 0.9, rust);
+      const metal = 1 - whiteRust * 0.45 - rust * 0.9;
+      const height = 0.5 + (sp - 0.5) * 0.06 + (fine - 0.5) * 0.04 + whiteRust * 0.03;
+      return { r, g, b, height, rough, metal, ao: 1 - rust * 0.2 };
+    };
+  },
+
+  /** 枪金属：暗色氧化层、细划痕与油污。tone 为基体灰度。 */
+  gunmetal: (params) => {
+    const tone = num(params, "tone", 0.16);
+    return (u, v) => {
+      const fine = tileFbm(u, v, 160, 3);
+      const mid = tileFbm(u, v, 12, 4);
+      const big = tileFbm(u, v, 2, 4);
+      const wear = smooth01(0.66, 0.92, tileFbm(u, v, 4, 5) + (fine - 0.5) * 0.1);
+      const line = (phase: number, freq: number, width: number): number =>
+        1 - smooth01(width, width * 2.2, Math.abs(Math.sin((u * freq + v * 0.35 + phase) * Math.PI)));
+      const scratches = Math.max(line(0.3, 26, 0.004), line(1.2, 57, 0.003) * 0.7);
+      const oil = smooth01(0.4, 0.75, tileFbm(u, v, 3, 4));
+
+      let c = tone * (0.8 + 0.4 * big + 0.12 * (mid - 0.5));
+      c *= 1 - oil * 0.35;
+      c = mixN(c, 0.32, scratches * (0.3 + 0.4 * wear));
+      const rough = 0.55 + (mid - 0.5) * 0.1 - oil * 0.14 - scratches * 0.25 - wear * 0.12;
+      const metal = 0.92 - wear * 0.1;
+      const height = 0.5 + (fine - 0.5) * 0.08 - scratches * 0.12;
+      return { r: c * 1.01, g: c, b: c * 1.04, height, rough, metal, ao: 1 - scratches * 0.08 };
+    };
+  },
+
+  /** 旧漆钢板：漆面、掉漆、底漆与流挂。 */
+  painted_steel: (params) => {
+    const base = color(params, "baseColor", [0.52, 0.53, 0.52]);
+    return (u, v) => {
+      const fine = tileFbm(u, v, 200, 2);
+      const mid = tileFbm(u, v, 14, 4);
+      const big = tileFbm(u, v, 2, 4);
+      const chip = smooth01(0.62, 0.82, tileFbm(u, v, 6, 4) + (fine - 0.5) * 0.12);
+      const grime = smooth01(0.45, 0.8, tileFbm(u, v, 3, 5));
+      const deep = smooth01(0.78, 0.9, tileFbm(u, v, 14, 4));
+      const streak = smooth01(0.55, 0.85, tileFbm(u, v, 8, 3)) * smooth01(0.3, 0.8, tileFbm(u, v, 2, 3));
+
+      const shade = 0.86 + 0.2 * (mid - 0.5) + 0.12 * (big - 0.5);
+      let r = base[0] * shade;
+      let g = base[1] * shade;
+      let b = base[2] * shade;
+      r = mixN(r, 0.18, grime * 0.28);
+      g = mixN(g, 0.18, grime * 0.28);
+      b = mixN(b, 0.17, grime * 0.28);
+      // 掉漆先露底漆，再深一点露钢
+      r = mixN(r, 0.37, chip * 0.9);
+      g = mixN(g, 0.36, chip * 0.9);
+      b = mixN(b, 0.33, chip * 0.9);
+      r = mixN(r, 0.45, deep * chip * 0.4);
+      g = mixN(g, 0.44, deep * chip * 0.4);
+      b = mixN(b, 0.42, deep * chip * 0.4);
+      r = mixN(r, 0.2, streak * 0.18);
+      g = mixN(g, 0.19, streak * 0.18);
+      b = mixN(b, 0.17, streak * 0.18);
+
+      let rough = 0.36 + grime * 0.12 + (mid - 0.5) * 0.06;
+      rough = mixN(rough, 0.74, chip * 0.8);
+      const metal = deep * chip * 0.35;
+      const height = 0.6 + (fine - 0.5) * 0.04 + (mid - 0.5) * 0.03 - chip * 0.09;
+      const ao = 1 - chip * 0.12 - grime * 0.06;
+      return { r, g, b, height, rough, metal, ao };
+    };
+  },
+
+  /** 木板拼板：板缝、年轮、钉眼与风化。boards 为拼板数，rings 为年轮频率。 */
+  wood_boards: (params) => {
+    const boards = Math.max(1, Math.round(num(params, "boards", 4)));
+    const rings = num(params, "rings", 44);
+    return (u, v) => {
+      const fv = v * boards;
+      const frac = fv - Math.floor(fv);
+      const seamD = Math.min(frac, 1 - frac);
+      const seam = 1 - smooth01(0.008, 0.022, seamD);
+      const wob = tileFbm(u, v, 3, 2);
+      const ringRaw = (v * rings + (wob - 0.5) * 2.4) % 1;
+      const ring = ((ringRaw % 1) + 1) % 1;
+      const late = smooth01(0.5, 0.92, ring) * (1 - smooth01(0.92, 1, ring));
+      const fib = tileFbm(u, v, 9, 3);
+      const fib2 = tileFbm(u, v, 26, 3);
+      const knot = cellSpots(u, v, 10, 0.12, 0.35);
+      const grey = smooth01(0.2, 0.68, tileFbm(u, v, 2, 5));
+      const dirt = smooth01(0.55, 0.85, tileFbm(u, v, 4, 5));
+      const crack = smooth01(0.84, 0.87, tileFbm(u, v, 7, 3)) * smooth01(0.45, 0.65, tileFbm(u, v, 5, 3));
+
+      const tone = (0.85 + 0.6 * (fib - 0.5) + 0.4 * (fib2 - 0.5)) * (0.78 + 0.44 * tileFbm(u, v, 1, 3));
+      let r = mixN(0.58, 0.36, late * 0.9) * 1.02 * tone;
+      let g = mixN(0.49, 0.28, late * 0.9) * tone;
+      let b = mixN(0.38, 0.2, late * 0.9) * 0.94 * tone;
+      r = mixN(r, 0.23, knot * 0.5);
+      g = mixN(g, 0.15, knot * 0.5);
+      b = mixN(b, 0.09, knot * 0.5);
+      r = mixN(r, 0.47, grey * 0.7);
+      g = mixN(g, 0.465, grey * 0.7);
+      b = mixN(b, 0.45, grey * 0.7);
+      r *= 1 - dirt * 0.35 - crack * 0.55 - seam * 0.55;
+      g *= 1 - dirt * 0.35 - crack * 0.55 - seam * 0.55;
+      b *= 1 - dirt * 0.35 - crack * 0.55 - seam * 0.55;
+
+      const rough = 0.82 + (fib - 0.5) * 0.15 + grey * 0.08 - knot * 0.15;
+      const height = 0.5 + (fib - 0.5) * 0.4 + (late - 0.5) * 0.2 + (fib2 - 0.5) * 0.15 - seam * 0.35;
+      const ao = 1 - seam * 0.5 - crack * 0.5 - knot * 0.25;
+      return { r, g, b, height, rough, metal: 0, ao };
+    };
+  },
 };
 
-/* ─── 内容级纯采样（Saltline 场景迁入）──────────────────────────
- * 这些函数 (u,v) → SurfaceSample，只依赖本包噪声工具，不碰 Canvas/THREE/DOM。
- * 它们是 content 侧的表面配方示例；框架只提供采样管线与噪声，色板/纹路归属内容层。
+/**
+ * 网格随机斑点：气孔、锌花、钉眼、锈坑共用。
+ * cover 为命中概率，radius 为格内半径；结果按 3×3 邻格取最大值，接缝处不会断。
  */
-
-/** 波纹金属板：肋条余弦起伏 + 纵向 streaks + 锈斑 + 搭接缝。 */
-export function corrugatedSample(u: number, v: number): SurfaceSample {
-  const TAU = Math.PI * 2;
-  const w = u * 10;
-  const cz = 0.5 + 0.5 * Math.cos(w * TAU);
-  const big = fbm2(u * 2, v * 2, 4);
-  const streak = fbm2(u * 40, v * 1, 3);
-  const streak2 = fbm2(u * 10, v * 1, 3);
-  const lapV = 1 - smooth01(0.0015, 0.004, Math.abs(v - 0.012) * 2.286);
-  const lapZone = (1 - smooth01(0, 0.32, (v - 0.012) * 2.286)) * (v >= 0.012 ? 1 : 0);
-  const fi = Math.floor(w + 0.5);
-  const onC = ((fi % 5) + 5) % 5 === 0 ? 1 : 0;
-  const fd = Math.hypot(((w - fi) / 10) * 0.762, (v - 0.5) * 2.286);
-  const fast = onC * (1 - smooth01(0.006, 0.008, fd));
-  const washer = onC * (1 - smooth01(0.011, 0.014, fd)) * (1 - fast);
-  const rg = fbm2(u * 90, v * 270, 3);
-  const which = smooth01(0.45, 0.7, fbm2(u * 3, v * 1, 3));
-  const rust = smooth01(0.5, 0.95, lapZone * which * (0.55 + 0.9 * streak) + (rg - 0.5) * 0.22) * (0.5 + 0.5 * rg);
-
-  const tone = (0.9 + 0.2 * (big - 0.5)) * (0.95 + 0.1 * (streak2 - 0.5));
-  let r = 0.43 * tone;
-  let g = 0.47 * tone;
-  let b = 0.52 * tone;
-  const white = smooth01(0.6, 0.9, streak) * 0.12;
-  r = mixN(r, 0.6, white);
-  g = mixN(g, 0.62, white);
-  b = mixN(b, 0.64, white);
-  const dirtV = (1 - cz) * smooth01(0.4, 0.75, fbm2(u * 3, v * 2, 4)) * 0.5;
-  const dirtK = dirtV * 0.6;
-  r = mixN(r, 0.25, dirtK);
-  g = mixN(g, 0.24, dirtK);
-  b = mixN(b, 0.22, dirtK);
-  const rustR = mixN(0.24, 0.42, rg);
-  const rustG = mixN(0.16, 0.28, rg);
-  const rustB = mixN(0.12, 0.17, rg);
-  r = mixN(r, rustR, rust);
-  g = mixN(g, rustG, rust);
-  b = mixN(b, rustB, rust);
-  r = mixN(r, 0.5, fast);
-  g = mixN(g, 0.52, fast);
-  b = mixN(b, 0.54, fast);
-  const shade = (1 - washer * 0.4) * (1 - lapV * 0.5);
-  r *= shade;
-  g *= shade;
-  b *= shade;
-
-  let rough = 0.5 + (streak2 - 0.5) * 0.14 + (big - 0.5) * 0.12;
-  rough = mixN(rough, 0.8, dirtV);
-  rough = mixN(rough, 0.92, rust);
-  const metal = 0.72 * (1 - rust * 0.9) * (1 - dirtV * 0.6);
-  const ao = mixN(0.72, 1.0, smooth01(0, 0.6, cz)) * (1 - lapV * 0.4);
-  const height = cz * 0.9 + (noise2(u * 160, v * 480) - 0.5) * 0.008 + fast * 0.05 - lapV * 0.03;
-  return { r, g, b, height, rough, metal, ao };
-}
-
-/** 沥青：0..1 无缝平铺，骨料 / 补丁 / 裂缝。 */
-export function asphaltSample(u: number, v: number): SurfaceSample {
-  const agg = tileFbm(u, v, 160, 3) * 0.55 + tileFbm(u, v, 420, 2) * 0.45;
-  const patch = smooth01(0.48, 0.62, tileFbm(u, v, 4, 4));
-  const crack = 1 - smooth01(0, 0.02, Math.abs(tileFbm(u, v, 6, 5) - 0.5));
-  let c = 0.085 + 0.06 * agg;
-  c *= 1 - 0.28 * patch;
-  c *= 1 - 0.4 * crack;
-  return {
-    r: c * 1.02,
-    g: c,
-    b: c * 0.97,
-    height: agg * 0.18 + patch * 0.25 - crack * 0.35,
-    rough: 0.88 - agg * 0.08 + crack * 0.06,
-    metal: 0.02,
-    ao: 1 - crack * 0.4 - patch * 0.05,
-  };
+function cellSpots(u: number, v: number, freq: number, cover: number, radius: number): number {
+  const x = u * freq;
+  const y = v * freq;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  let acc = 0;
+  for (let oy = -1; oy <= 1; oy++) {
+    for (let ox = -1; ox <= 1; ox++) {
+      const cx = ix + ox;
+      const cy = iy + oy;
+      if (hash21(cx, cy) > cover) continue;
+      const jx = hash21(cx + 17, cy + 31);
+      const jy = hash21(cx + 53, cy + 7);
+      const dx = x - (cx + 0.5 + (jx - 0.5) * 0.7);
+      const dy = y - (cy + 0.5 + (jy - 0.5) * 0.7);
+      const d = Math.hypot(dx, dy);
+      acc = Math.max(acc, 1 - smooth01(radius * 0.55, radius, d));
+    }
+  }
+  return acc;
 }
 
 export const SURFACE_PRESET_NAMES: readonly string[] = Object.keys(SURFACE_PRESETS).sort();
+
+/** 便捷采样器：corrugated / asphalt 预设的默认参数实例，供无参直采样 (u,v)。 */
+export const corrugatedSample: SurfaceFn = SURFACE_PRESETS.corrugated({});
+export const asphaltSample: SurfaceFn = SURFACE_PRESETS.asphalt({});

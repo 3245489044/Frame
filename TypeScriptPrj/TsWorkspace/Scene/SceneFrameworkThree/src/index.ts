@@ -10,14 +10,17 @@ export type { BuildContext, PropBuilder, UpdateFn } from "./adapter/context.js";
 export { PropRegistry } from "./adapter/registry.js";
 export { BatchCollector } from "./adapter/batches.js";
 export type { BatchSpec, InstanceAttributeSpec } from "./adapter/batches.js";
+export { scatterField } from "./adapter/fields.js";
+export type { ScatterPlacement, ScatterSpec } from "./adapter/fields.js";
 export { MaterialLibrary } from "./adapter/materials.js";
 export type { RegisterMaterialOptions } from "./adapter/materials.js";
 export {
   applyProceduralSurface,
   buildSurfaceTextures,
+  createSurfaceCache,
   readSurfaceExtras,
 } from "./adapter/surfaces.js";
-export type { SurfaceExtras, SurfaceTextures } from "./adapter/surfaces.js";
+export type { SurfaceCache, SurfaceExtras, SurfaceTextures } from "./adapter/surfaces.js";
 export { buildScene } from "./adapter/instance.js";
 export type { BuildSceneOptions, SceneInstance } from "./adapter/instance.js";
 export { AssetLibrary, createGltfAssetLoader } from "./adapter/assets.js";

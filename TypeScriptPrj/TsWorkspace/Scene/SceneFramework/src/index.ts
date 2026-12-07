@@ -144,8 +144,10 @@ export {
 } from "./geometry/contour.js";
 export type { DisplaceOptions, DisplaceResult, HeightSampler } from "./geometry/displace.js";
 export { computeDisplacement } from "./geometry/displace.js";
+export type { SamplerDescriptor, SamplerFactory } from "./geometry/sampler.js";
+export { SamplerError, SamplerRegistry } from "./geometry/sampler.js";
 export type { RefinementOptions, RefinementPlan } from "./geometry/adaptive.js";
-export { planRefinement } from "./geometry/adaptive.js";
+export { planRefinement, resampleSegments } from "./geometry/adaptive.js";
 export type { SlotGroup, SlotRule, SlotAssignment } from "./geometry/slots.js";
 export { assignSlots } from "./geometry/slots.js";
 export type { MaterialLayer, LayerSampleFn, LayerWeight } from "./procedural/layers.js";
@@ -161,6 +163,8 @@ export type {
 export { TemplateError, instantiateTemplate } from "./assembly/template.js";
 export type { FeatureDecl, FeatureInstance, FeatureKind } from "./assembly/feature.js";
 export { FeatureError, describeFeature } from "./assembly/feature.js";
+export type { ConstraintAxis, ConstraintRequest, ConstraintSolution } from "./assembly/constraint.js";
+export { ConstraintError, solveConstraint } from "./assembly/constraint.js";
 
 // ─── 第三批协议骨架（LOD / 图集 / 特征 / 预览需求）──────────────
 

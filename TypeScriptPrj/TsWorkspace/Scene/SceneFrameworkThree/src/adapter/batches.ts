@@ -19,6 +19,12 @@ export interface BatchSpec {
   material: THREE.Material;
   castShadow?: boolean;
   receiveShadow?: boolean;
+  /** 逐实例颜色（0xrrggbb），用于远景/堆场这类需要色板区分的批量。 */
+  instanceColors?: boolean;
+  /** 生成后打 `userData.noReflect = true`，平面反射会跳过该批次。 */
+  noReflect?: boolean;
+  /** 默认 true；远景批量常设 false，避免每帧逐实例裁剪。 */
+  frustumCulled?: boolean;
   /** 逐实例属性声明，例如 aSlBox(vec4)、aSlId(float)。 */
   instanceAttributes?: readonly InstanceAttributeSpec[];
 }
@@ -27,6 +33,7 @@ interface BatchState {
   spec: BatchSpec;
   matrices: Mat4[];
   attributes: Map<string, number[]>;
+  colors: number[];
 }
 
 export class BatchCollector {
@@ -52,7 +59,7 @@ export class BatchCollector {
       attributes.set(attribute.name, []);
     }
 
-    this.states.set(batchId, { spec, matrices: [], attributes });
+    this.states.set(batchId, { spec, matrices: [], attributes, colors: [] });
   }
 
   /** 追加一个实例。attributes 必须覆盖 batch 声明的全部实例属性。 */
@@ -60,6 +67,7 @@ export class BatchCollector {
     batchId: string,
     matrix: Mat4,
     attributes: Readonly<Record<string, readonly number[]>> = {},
+    color?: number,
   ): void {
     const batch = this.states.get(batchId);
     if (!batch) throw new Error(`batch 未初始化: ${batchId}，先调用 ensure`);
@@ -83,6 +91,10 @@ export class BatchCollector {
     for (const [name, values] of Object.entries(attributes)) {
       const target = batch.attributes.get(name)!;
       for (const value of values) target.push(value);
+    }
+    if (batch.spec.instanceColors) {
+      if (typeof color !== 'number') throw new Error(`batch ${batchId} 需要实例颜色`);
+      batch.colors.push(color);
     }
   }
 
@@ -114,12 +126,20 @@ export class BatchCollector {
       mesh.name = batchId;
       mesh.castShadow = batch.spec.castShadow ?? false;
       mesh.receiveShadow = batch.spec.receiveShadow ?? false;
+      mesh.frustumCulled = batch.spec.frustumCulled ?? true;
+      if (batch.spec.noReflect) mesh.userData.noReflect = true;
 
       batch.matrices.forEach((value, index) => {
         matrix.fromArray(Array.from(value));
         mesh.setMatrixAt(index, matrix);
       });
       mesh.instanceMatrix.needsUpdate = true;
+
+      if (batch.spec.instanceColors && batch.colors.length > 0) {
+        const color = new THREE.Color();
+        batch.colors.forEach((hex, index) => mesh.setColorAt(index, color.setHex(hex)));
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
 
       for (const [name, values] of batch.attributes) {
         const spec = batch.spec.instanceAttributes?.find((item) => item.name === name);

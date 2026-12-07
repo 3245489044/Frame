@@ -1,4 +1,4 @@
-import type { Quality } from '../quality.js';
+import { qualityRank, type Quality } from '../quality.js';
 
 export interface RenderTargetSizes {
   scene: { width: number; height: number };
@@ -12,11 +12,13 @@ export interface RenderTargetSizes {
 
 export function msaaSamples(quality: Quality, webgl2: boolean): number {
   if (!webgl2) return 0;
-  return quality === 'high' ? 4 : quality === 'medium' ? 2 : 0;
+  const rank = qualityRank(quality);
+  return rank >= 3 ? 4 : rank === 2 ? 2 : 0;
 }
 
 export function planarReflectionScale(quality: Quality): number {
-  return quality === 'high' ? 1 : quality === 'medium' ? 0.5 : 0;
+  const rank = qualityRank(quality);
+  return rank >= 3 ? 1 : rank === 2 ? 0.5 : 0;
 }
 
 /** Pure size policy extracted from PostPipeline.setSize; values remain in drawing-buffer pixels. */

@@ -352,31 +352,47 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
     }
 
     const narrow = vertexCount - 1 <= 0xffff;
-    let indexPayload: Uint16Array | Uint32Array;
-    if (narrow) {
-      const payload = new Uint16Array(mesh.indices.length);
-      for (let index = 0; index < mesh.indices.length; index++) payload[index] = mesh.indices[index];
-      indexPayload = payload;
-    } else {
-      indexPayload = new Uint32Array(mesh.indices);
-    }
+    const buildIndexAccessor = (indices: Uint32Array): number => {
+      let indexPayload: Uint16Array | Uint32Array;
+      if (narrow) {
+        indexPayload = new Uint16Array(indices.length);
+        for (let index = 0; index < indices.length; index++) indexPayload[index] = indices[index];
+      } else {
+        indexPayload = new Uint32Array(indices);
+      }
+      return addAccessor({
+        bufferView: addBufferView(bytesOf(indexPayload), TARGET.ELEMENT_ARRAY_BUFFER),
+        componentType: narrow ? COMPONENT.UNSIGNED_SHORT : COMPONENT.UNSIGNED_INT,
+        count: indices.length,
+        type: "SCALAR",
+      });
+    };
+    const resolveMaterial = (materialId: string): number => {
+      const matIndex = materialIndex.get(materialId);
+      if (matIndex === undefined) {
+        throw new Error(`GLB 写入：网格材质未出现在材质表: ${materialId}`);
+      }
+      return matIndex;
+    };
 
-    const indexAccessor = addAccessor({
-      bufferView: addBufferView(bytesOf(indexPayload), TARGET.ELEMENT_ARRAY_BUFFER),
-      componentType: narrow ? COMPONENT.UNSIGNED_SHORT : COMPONENT.UNSIGNED_INT,
-      count: mesh.indices.length,
-      type: "SCALAR",
-    });
+    // 多材质槽：一个 mesh 按槽拆成多个 primitive，顶点属性共享；无槽时回退单 primitive（历史产物路径）。
+    const slots = mesh.slots && mesh.slots.length > 0 ? mesh.slots : undefined;
+    const primitives: { attributes: Record<string, number>; indices: number; material: number }[] = slots
+      ? slots.map((slot) => ({
+          attributes,
+          indices: buildIndexAccessor(slot.triangles),
+          material: resolveMaterial(slot.materialId),
+        }))
+      : [{ attributes, indices: buildIndexAccessor(mesh.indices), material: resolveMaterial(mesh.materialId) }];
 
-    const matIndex = materialIndex.get(mesh.materialId);
-    if (matIndex === undefined) {
-      throw new Error(`GLB 写入：网格材质未出现在材质表: ${mesh.materialId}`);
-    }
+    const triangleCount = slots
+      ? slots.reduce((sum, slot) => sum + slot.triangles.length / 3, 0)
+      : mesh.indices.length / 3;
 
     return {
       name: mesh.key.slice(0, 18),
-      primitives: [{ attributes, indices: indexAccessor, material: matIndex }],
-      extras: { bakedKey: mesh.key, vertexCount, triangleCount: mesh.indices.length / 3 },
+      primitives,
+      extras: { bakedKey: mesh.key, vertexCount, triangleCount },
     };
   });
 

@@ -7,7 +7,6 @@
 
 import type { SceneDecl } from "scene-framework";
 import type { SkeletonDecl } from "./skeleton.js";
-
 export type Vec3Tuple = [number, number, number];
 
 export type PreviewView = "iso" | "front" | "top" | "back" | "bottom";
@@ -139,6 +138,38 @@ export interface ComposeDecl {
   items: ComposeItemDecl[];
 }
 
+/**
+ * 重复单元的循环维度。`values` 直接给序列；或给 `start/step/count` 生成等差数列。
+ * `count` 可以是只引用 `@var.*` 的表达式，让阵列长度随尺寸走，而不是写死。
+ */
+export interface RepeatLoopSpec {
+  values?: readonly number[];
+  start?: number;
+  step?: number;
+  count?: number | string;
+}
+
+/** 简写：直接给数组等价于 `{ values: [...] }`。 */
+export type RepeatLoopDecl = readonly number[] | RepeatLoopSpec;
+
+/**
+ * 声明式阵列：一份模板 + 多维循环，装载时展开成 nodes / matrix / locs。
+ * 目的不是省几个字节，而是让「34 根加强筋按箱长均布」写成一条规则，
+ * 而不是把 34 组算好的坐标抄进 JSON。
+ */
+export interface RepeatDecl {
+  /** 模板 id；`{dim}` 会被循环值替换（如 `rib_{sz}_{i}`）。 */
+  id: string;
+  kind: string;
+  /** 模板 loc；缺省等于 id。 */
+  loc?: string;
+  /** 模板矩阵；字符串里的 `{dim}` 与 `@var.*` 由装载期解算。 */
+  matrix?: { pos?: unknown; rot?: unknown; scale?: unknown };
+  params?: Record<string, unknown>;
+  loops: Record<string, RepeatLoopDecl>;
+  tags?: string[];
+}
+
 /** 配方本体。 */
 export interface SceneRecipe {
   schema?: string;
@@ -151,8 +182,12 @@ export interface SceneRecipe {
   scope?: "prop" | "scene";
   /** 烘焙档位：props | hero | collision。 */
   profile?: string;
+  /** 配方级常量：尺寸、间距只声明一次，节点参数与 matrix 用 `@var.*` 引用。 */
+  vars?: Record<string, number>;
   /** 与 compose 互斥：要么按 decl 现造，要么按 parts 装配。 */
   decl?: SceneDecl;
+  /** 声明式阵列：装载时展开进 decl，避免把循环结果抄成固定点。 */
+  repeat?: RepeatDecl[];
   /** 装配模式：复用已烘好的零件，不重复建模。 */
   compose?: ComposeDecl;
   /** 骨架：全身坐标的唯一来源。节点用 `@bone.*` 引用其骨点。 */

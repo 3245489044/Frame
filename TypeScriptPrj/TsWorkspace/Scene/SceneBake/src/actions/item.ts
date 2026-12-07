@@ -26,14 +26,41 @@ export interface BakeItemParams {
 
 export function recipeDigest(recipePath: string): string {
   const bytes = readText(resolve(recipePath));
-  // 0.2.0：产品契约变更（恒写 UV / prop 归一化 / footprint 碰撞）。
-  // digest 必须随契约版本走，否则 batch 会把旧字节当成“配方未变”复用。
-  return sha256Hex(`scene-bake/0.2.0-contract::${bytes}`);
+  // 0.3.0：配方可写 vars / repeat / matrix 公式，产物不再依赖手抄坐标。
+  return sha256Hex(`scene-bake/0.3.0-contract::${bytes}`);
 }
 
 /** 从 ActionResult.data 取一个字段，缺失返回 undefined。 */
 function pick(data: Record<string, unknown>, key: string): unknown {
   return data[key];
+}
+
+/**
+ * 报告里的计划只保留凭据与摘要，不再把展开后的每个节点/矩阵抄进 JSON。
+ * `plan` 是烘焙的中间结果：它的价值是 planHash 与计数，不是给人读的坐标表；
+ * 真正的「可编辑来源」是配方（vars / repeat / 公式）。
+ */
+function planForReport(planSlice: unknown): unknown {
+  const file = planSlice as PlanFile | undefined;
+  if (!file || !file.plan || !Array.isArray(file.plan.objects)) return planSlice;
+  const kinds: Record<string, number> = {};
+  for (const object of file.plan.objects) {
+    const kind = String((object as { kind?: unknown }).kind ?? "unknown");
+    kinds[kind] = (kinds[kind] ?? 0) + 1;
+  }
+  return {
+    schema: file.schema,
+    meta: file.meta,
+    planHash: file.planHash,
+    errorCount: file.errorCount,
+    warningCount: file.warningCount,
+    summary: {
+      objectCount: file.plan.objects.length,
+      anchorCount: file.plan.anchors.length,
+      colliderCount: file.plan.colliders.length,
+      kinds,
+    },
+  };
 }
 
 interface ReportAccum {
@@ -72,7 +99,7 @@ function flushReport(workDir: string, accum: ReportAccum, stage: ItemReport["sta
     ...(accum.stats ? { stats: accum.stats } : {}),
     errors: accum.errors,
     warnings: accum.warnings,
-    ...(accum.planSlice ? { plan: accum.planSlice } : {}),
+    ...(accum.planSlice ? { plan: planForReport(accum.planSlice) } : {}),
     ...(accum.buildSlice ? { build: accum.buildSlice } : {}),
     ...(accum.previewSlice ? { preview: accum.previewSlice } : {}),
     ...(accum.checkSlice ? { check: accum.checkSlice } : {}),

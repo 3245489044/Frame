@@ -133,6 +133,32 @@ export function validateSceneDecl(decl: SceneDecl): Diagnostic[] {
         );
       }
     }
+    for (let slotIndex = 0; slotIndex < (node.slots?.length ?? 0); slotIndex++) {
+      const rule = node.slots![slotIndex]!;
+      const slotPath = `${path}.slots[${slotIndex}]`;
+      if (!rule.slot || !rule.slot.trim()) {
+        bag.error(DiagnosticCode.NodeSlotInvalid, `node ${node.id} 分槽规则缺少槽位 id`, {
+          path: slotPath,
+          nodeId: node.id,
+        });
+      }
+      if (rule.normalAligned) {
+        const [dir, threshold] = rule.normalAligned;
+        const finiteDir = Array.isArray(dir) && dir.length === 3 && dir.every((v) => Number.isFinite(v));
+        const len = finiteDir ? Math.hypot(dir[0]!, dir[1]!, dir[2]!) : 0;
+        if (!finiteDir || len < 1e-12) {
+          bag.error(DiagnosticCode.NodeSlotInvalid, `node ${node.id} 法线朝向方向非法`, {
+            path: `${slotPath}.normalAligned`,
+            nodeId: node.id,
+          });
+        } else if (!(Number.isFinite(threshold) && threshold >= 0 && threshold <= 1)) {
+          bag.error(DiagnosticCode.NodeSlotInvalid, `node ${node.id} 法线朝向阈值须在 [0,1]`, {
+            path: `${slotPath}.normalAligned`,
+            nodeId: node.id,
+          });
+        }
+      }
+    }
   }
 
   const anchorIds = new Set<string>();

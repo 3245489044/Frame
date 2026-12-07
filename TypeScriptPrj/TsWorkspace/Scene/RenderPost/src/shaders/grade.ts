@@ -11,7 +11,20 @@ uniform float uKey, uMinE, uMaxE, uAuto, uAgxMix;
 uniform vec2 uSunScreen;
 uniform vec3 uSunColor;
 uniform float uSunVis, uDirt, uFlare, uLookPower, uLookSat;
+uniform vec2 uMotion;
 varying vec2 vUv;
+
+/** 相机运动模糊：沿上一帧到当前帧的屏幕位移做单向 5 tap 拖尾。
+ *  位移为 0 时五档采样落在同一像素、权重和为 1，等价于原图，无需分支。 */
+vec3 slSceneSample(vec2 uv) {
+  vec2 mo = uMotion * step(0.0005, length(uMotion));
+  vec3 acc = texture2D(tScene, uv).rgb * 0.34;
+  acc += texture2D(tScene, uv - mo * 0.25).rgb * 0.26;
+  acc += texture2D(tScene, uv - mo * 0.5).rgb * 0.2;
+  acc += texture2D(tScene, uv - mo * 0.75).rgb * 0.12;
+  acc += texture2D(tScene, uv - mo).rgb * 0.08;
+  return acc;
+}
 
 float slHash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -67,10 +80,11 @@ void main() {
   float r2 = dot(c * asp, c * asp) / (0.25 * (uAspect * uAspect + 1.0));
 
   vec2 off = c * r2 * (uCA + uDamage * 0.003);
+  vec3 mid = slSceneSample(vUv);
   vec3 col = vec3(
-    texture2D(tScene, vUv + off).r,
-    texture2D(tScene, vUv).g,
-    texture2D(tScene, vUv - off).b
+    slSceneSample(vUv + off).r,
+    mid.g,
+    slSceneSample(vUv - off).b
   );
 
   vec3 bloom = texture2D(tBloom, vUv).rgb;

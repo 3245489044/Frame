@@ -1,0 +1,10 @@
+{
+  "extends": "./../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./build",
+    "rootDir": "./src",
+    "lib": ["ES2022", "DOM"]
+  },
+  "include": ["src/**/*"],
+  "exclude": ["test", "build", "node_modules"]
+}

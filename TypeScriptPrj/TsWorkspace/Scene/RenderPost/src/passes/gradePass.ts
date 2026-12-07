@@ -20,6 +20,8 @@ export interface GradeFrame {
   sunScreen: THREE.Vector2;
   sunColor: THREE.Color;
   sunStrength: number;
+  /** 屏幕空间运动向量（UV），0 时不采样拖尾。 */
+  motion: THREE.Vector2;
 }
 
 export class GradePass {
@@ -58,6 +60,7 @@ export class GradePass {
       uFlare: { value: 0.16 },
       uLookPower: { value: 1.18 },
       uLookSat: { value: 1.22 },
+      uMotion: { value: new THREE.Vector2(0, 0) },
     });
   }
 
@@ -81,6 +84,7 @@ export class GradePass {
     (grade.uSunScreen.value as THREE.Vector2).copy(frame.sunScreen);
     grade.uSunVis.value = frame.sunStrength;
     (grade.uSunColor.value as THREE.Color).copy(frame.sunColor);
+    (grade.uMotion.value as THREE.Vector2).copy(frame.motion);
     this.draw(this.material, target);
   }
 

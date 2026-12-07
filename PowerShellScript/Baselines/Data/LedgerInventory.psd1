@@ -10,7 +10,8 @@
         @{ Name = 'node'; Canonical = 'workflow.event'; Role = 'Canonical'; WritePoints = @('SliceWorkflowStatePort') }
         @{ Name = 'history'; Canonical = 'workflow.event'; Role = 'Canonical'; WritePoints = @('SliceWorkflowStatePort') }
         @{ Name = 'conversation'; Canonical = 'workflow.event'; Role = 'Canonical'; WritePoints = @('SliceWorkflowStatePort') }
-        @{ Name = 'commit-log'; Canonical = 'data_change_log'; Role = 'Index'; WritePoints = @('RowPortDataChangeLog') }
+        @{ Name = 'commit-log'; Canonical = 'data_change_index'; Role = 'Canonical'; WritePoints = @('SliceDataChangeLog') }
+        @{ Name = 'commit-log-legacy'; Canonical = 'data_change_log'; Role = 'Retired'; WritePoints = @() }
         @{ Name = 'task-snapshot'; Canonical = 'ur_tasks'; Role = 'Snapshot'; WritePoints = @('TaskSnapshotStatusService') }
         @{ Name = 'node-snapshot'; Canonical = 'ur_nodes'; Role = 'Snapshot'; WritePoints = @('NodeDomainPort') }
         @{ Name = 'action-ledger'; Canonical = 'agent_action'; Role = 'Observation'; WritePoints = @('SliceActionSink') }

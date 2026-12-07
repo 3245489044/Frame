@@ -4,6 +4,12 @@ import type { BakeMaterial } from "../recipe/materials.js";
 
 export type Vec3 = readonly [number, number, number];
 
+/** 单材质槽：一组三角形索引 + 该槽材质；多槽网格在写端拆成多个 primitive。 */
+export interface MeshSlot {
+  readonly materialId: string;
+  readonly triangles: Uint32Array;
+}
+
 export interface BakedMesh {
   /** 内容哈希（几何 + 材质），用于跨实例去重。 */
   readonly key: string;
@@ -14,6 +20,8 @@ export interface BakedMesh {
   /** 每顶点切线 [tx,ty,tz,tw]；无 UV 或几何退化时由纯计算层给兜底方向。 */
   readonly tangents: Float32Array | null;
   readonly indices: Uint32Array;
+  /** 可选多材质槽；存在时写端按槽拆 primitive，`indices` 仍保留整组索引供统计/回退。 */
+  readonly slots?: readonly MeshSlot[];
 }
 
 export interface BakedNode {

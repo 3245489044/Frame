@@ -13,7 +13,7 @@
  */
 
 import * as THREE from "three";
-import { planRefinement } from "scene-framework";
+import { planRefinement, resampleSegments } from "scene-framework";
 
 const HALF_PI = Math.PI / 2;
 
@@ -510,7 +510,8 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   const sides = Math.max(3, Math.min(Math.round(options.sides), 64));
 
   // 参数域细分：脊线与半径同步重采样，二者站数必须保持一致。
-  // 自适应模式下先按转折角规划目标站数，反推均匀 CR 倍数（逐段非均匀插值留待后续）。
+  // 自适应模式按转折角方案逐段分配子步数（折角段加密、平直段降站），非均匀样条插值；
+  // 非自适应走均匀 CR 倍数重采样（历史路径，字节口径不变）。
   const spinePoints = options.spine.map((point) => [point[0], point[1], point[2]]);
   const refinement = options.adaptive
     ? planRefinement(spinePoints, { sides, baseStations: 1, maxStations: 4 })
@@ -525,11 +526,22 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
       options.adaptive ? Math.max(1, Math.round((targetStations - 1) / segmentCount)) : 6,
     ),
   );
-  const refinedSpine = resamplePolyline(spinePoints, refine);
-  const refinedRadii = resamplePolyline(
-    options.radii.map((radii) => [radii[0], radii[1]]),
-    refine,
-  );
+
+  let refinedSpine: number[][];
+  let refinedRadii: number[][];
+  if (refinement) {
+    refinedSpine = resampleSegments(spinePoints, refinement.perSegment);
+    refinedRadii = resampleSegments(
+      options.radii.map((radii) => [radii[0], radii[1]]),
+      refinement.perSegment,
+    );
+  } else {
+    refinedSpine = resamplePolyline(spinePoints, refine);
+    refinedRadii = resamplePolyline(
+      options.radii.map((radii) => [radii[0], radii[1]]),
+      refine,
+    );
+  }
   if (refinedSpine.length !== refinedRadii.length) throw new Error("sweep 细分后脊线与半径站数不一致");
   const stations = refinedSpine.length;
 
@@ -702,7 +714,12 @@ export interface EllipsoidOptions {
   readonly rings: number;
 }
 
-/** 椭球：UV 参数化 + 解析法线 `(x/rx², y/ry², z/rz²)`。 */
+/** 椭球：UV 参数化 + 解析法线 `(x/rx², y/ry², z/rz²)`。
+ *
+ * 两极收成**单个顶点**：此前按 `rings+1` 圈铺，两极那一圈的全 `segments+1` 个顶点互相重合，
+ * 扇面上的三角形面积恒为 0——每个椭球在退化判据里都会按「经度段数」扣分
+ * （实际观测：头 168、骨盆 144、关节 96）。
+ */
 export function ellipsoidGeometry(options: EllipsoidOptions): THREE.BufferGeometry {
   const [rx, ry, rz] = options.radii.map((value) => Math.max(1e-4, value)) as [number, number, number];
   const segments = Math.max(6, Math.min(Math.round(options.segments), 128));
@@ -711,11 +728,17 @@ export function ellipsoidGeometry(options: EllipsoidOptions): THREE.BufferGeomet
   const normals: number[] = [];
   const uvs: number[] = [];
 
-  for (let iy = 0; iy <= rings; iy++) {
+  // 北极
+  positions.push(0, ry, 0);
+  normals.push(0, 1, 0);
+  uvs.push(0.5, 0);
+  const rowStart: number[] = [];
+  for (let iy = 1; iy < rings; iy++) {
+    rowStart.push(positions.length / 3);
     const phi = (iy / rings) * Math.PI;
     const sinPhi = Math.sin(phi);
     const cosPhi = Math.cos(phi);
-    for (let ix = 0; ix <= segments; ix++) {
+    for (let ix = 0; ix < segments; ix++) {
       const theta = (ix / segments) * Math.PI * 2;
       const x = sinPhi * Math.cos(theta) * rx;
       const y = cosPhi * ry;
@@ -729,16 +752,33 @@ export function ellipsoidGeometry(options: EllipsoidOptions): THREE.BufferGeomet
       uvs.push(ix / segments, iy / rings);
     }
   }
+  // 南极
+  const south = positions.length / 3;
+  positions.push(0, -ry, 0);
+  normals.push(0, -1, 0);
+  uvs.push(0.5, 1);
 
   const indices: number[] = [];
-  for (let iy = 0; iy < rings; iy++) {
+  const firstRow = rowStart[0]!;
+  for (let ix = 0; ix < segments; ix++) {
+    const a = firstRow + ix;
+    const b = firstRow + ((ix + 1) % segments);
+    indices.push(0, a, b);
+  }
+  for (let row = 0; row < rowStart.length - 1; row++) {
+    const upper = rowStart[row]!;
+    const lower = rowStart[row + 1]!;
     for (let ix = 0; ix < segments; ix++) {
-      const a = iy * (segments + 1) + ix;
-      const b = a + 1;
-      const c = a + segments + 1;
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+      const next = (ix + 1) % segments;
+      indices.push(upper + ix, lower + ix, upper + next);
+      indices.push(upper + next, lower + ix, lower + next);
     }
+  }
+  const lastRow = rowStart[rowStart.length - 1]!;
+  for (let ix = 0; ix < segments; ix++) {
+    const a = lastRow + ix;
+    const b = lastRow + ((ix + 1) % segments);
+    indices.push(south, b, a);
   }
 
   const geometry = new THREE.BufferGeometry();

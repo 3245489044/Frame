@@ -19,6 +19,10 @@ export interface SurfaceExtras {
   readonly normalStrength?: number;
   readonly wrapNormals?: boolean;
   readonly procedural?: boolean;
+  /** UV 平铺次数（默认 [1,1]）：大面铺小砖时由使用方给，不烘进图案。 */
+  readonly repeat?: readonly [number, number];
+  /** 各向异性过滤档位（默认 8）。 */
+  readonly anisotropy?: number;
 }
 
 export interface SurfaceTextures {
@@ -30,13 +34,24 @@ export interface SurfaceTextures {
 
 const DEFAULT_SIZE = 128;
 
-function createTexture(data: Uint8ClampedArray, size: number, srgb: boolean): THREE.DataTexture {
+function createTexture(
+  data: Uint8ClampedArray,
+  size: number,
+  srgb: boolean,
+  repeat: readonly [number, number],
+  anisotropy: number,
+): THREE.DataTexture {
   // DataTexture 的 data 必须是 Uint8Array，Uint8ClampedArray 需显式转换一次。
   const texture = new THREE.DataTexture(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), size, size);
   texture.format = THREE.RGBAFormat;
   texture.type = THREE.UnsignedByteType;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
+  // bakeMapPixels 的 V 是「行 0 = 顶部」，与原 CanvasTexture 路径一致；
+  // DataTexture 默认 flipY=false，不翻会在 UV 上镜像（corrugated 的搭接缝会跑到箱顶）。
+  texture.flipY = true;
+  texture.repeat.set(repeat[0], repeat[1]);
+  texture.anisotropy = anisotropy;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
@@ -56,6 +71,8 @@ export function buildSurfaceTextures(surface: SurfaceExtras): SurfaceTextures {
   if (!factory) throw new Error(`未知表面预设: ${surface.preset}`);
 
   const size = surface.size && surface.size >= 16 ? surface.size : DEFAULT_SIZE;
+  const repeat = surface.repeat ?? ([1, 1] as const);
+  const anisotropy = surface.anisotropy ?? 8;
   const pixels = bakeMapPixels(
     size,
     factory(surface.params ?? {}),
@@ -64,9 +81,9 @@ export function buildSurfaceTextures(surface: SurfaceExtras): SurfaceTextures {
   );
 
   return {
-    albedo: createTexture(pixels.albedo, size, true),
-    normal: createTexture(pixels.normal, size, false),
-    orm: createTexture(pixels.orm, size, false),
+    albedo: createTexture(pixels.albedo, size, true, repeat, anisotropy),
+    normal: createTexture(pixels.normal, size, false, repeat, anisotropy),
+    orm: createTexture(pixels.orm, size, false, repeat, anisotropy),
     dispose(): void {
       this.albedo.dispose();
       this.normal.dispose();
@@ -123,4 +140,49 @@ export function readSurfaceExtras(extra: unknown): SurfaceExtras | null {
   const preset = (surface as { preset?: unknown }).preset;
   if (typeof preset !== "string" || !SURFACE_PRESETS[preset]) return null;
   return surface as SurfaceExtras;
+}
+
+/**
+ * 表面缓存：同一份声明（preset + 参数 + 尺寸 + 平铺）只烘一次。
+ *
+ * 为什么需要它：一个场景里同一种表面常被多个材质共用，而 `buildSurfaceTextures`
+ * 是逐像素 CPU 烘焙（256px 约 100–250ms）。没有缓存，材质一多启动时间会线性增长。
+ * 缓存持有贴图，`dispose()` 统一释放；材质只是引用，不要单独 dispose。
+ */
+export interface SurfaceCache {
+  get(surface: SurfaceExtras): SurfaceTextures;
+  dispose(): void;
+}
+
+function surfaceKey(surface: SurfaceExtras): string {
+  const params = surface.params ?? {};
+  const names = Object.keys(params).sort();
+  return JSON.stringify([
+    surface.preset,
+    surface.size ?? 0,
+    surface.normalStrength ?? 1,
+    surface.wrapNormals ?? true,
+    surface.repeat ?? [1, 1],
+    surface.anisotropy ?? 8,
+    names.map((name) => [name, params[name]]),
+  ]);
+}
+
+export function createSurfaceCache(): SurfaceCache {
+  const entries = new Map<string, SurfaceTextures>();
+  return {
+    get(surface: SurfaceExtras): SurfaceTextures {
+      const key = surfaceKey(surface);
+      let entry = entries.get(key);
+      if (!entry) {
+        entry = buildSurfaceTextures(surface);
+        entries.set(key, entry);
+      }
+      return entry;
+    },
+    dispose(): void {
+      for (const entry of entries.values()) entry.dispose();
+      entries.clear();
+    },
+  };
 }

@@ -28,6 +28,7 @@ export const DiagnosticCode = {
   NodeLocEmpty: "decl/node-loc-empty",
   NodeKindEmpty: "decl/node-kind-empty",
   ColliderSizeInvalid: "decl/collider-size-invalid",
+  NodeSlotInvalid: "decl/node-slot-invalid",
 
   AnchorIdEmpty: "decl/anchor-id-empty",
   DuplicateAnchorId: "decl/duplicate-anchor-id",

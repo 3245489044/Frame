@@ -141,20 +141,6 @@ function New-BuildPlanLedgerPath {
     return $dir
 }
 
-function Get-BuildPlanBaselineCommit {
-    <#
-    .SYNOPSIS
-        基线 = git HEAD（不可得 ⇒ throw；禁以「已冻结」冒充）。
-    #>
-    param([Parameter(Mandatory = $true)][string]$RepoRoot)
-
-    $out = @(& git -C $RepoRoot rev-parse HEAD 2>$null)
-    if ($LASTEXITCODE -ne 0 -or $out.Count -eq 0 -or [string]::IsNullOrWhiteSpace([string]$out[0])) {
-        throw '无法读取 git HEAD（baseline 不可为空；禁以「已冻结」冒充）'
-    }
-    return ([string]$out[0]).Trim()
-}
-
 function Resolve-BuildPlanOutcome {
     <#
     .SYNOPSIS
@@ -260,4 +246,4 @@ function New-BuildPlanJudgeUnavailable {
 
 Export-ModuleMember -Function Get-BuildPlanStateVocabulary, Get-BuildPlanInitialState,
     Get-BuildPlanStateTransition, Get-BuildPlanLedgerPath, New-BuildPlanLedgerPath,
-    Get-BuildPlanBaselineCommit, Resolve-BuildPlanOutcome, Invoke-BuildPlanModelSelfTest, New-BuildPlanJudgeUnavailable
+    Resolve-BuildPlanOutcome, Invoke-BuildPlanModelSelfTest, New-BuildPlanJudgeUnavailable

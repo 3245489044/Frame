@@ -279,6 +279,11 @@ public static partial class SurfaceThemeRuntime
             PageColorSource.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    /// <summary>发布资格：必须仍是最新请求代，且没有更高代已经发布完成（重入旧代据此弃权）。</summary>
+    private static bool CanPublishThemeGeneration(long requestSequence)
+        => requestSequence == Volatile.Read(ref _themeRequestSequence)
+           && requestSequence > Volatile.Read(ref _servedThemeSequence);
+
     /// <summary>所有 HTML 计划解析都经过此入口：把主视图名交给计划指纹，但不回读 Host 聚合声明。</summary>
     private static SurfacePlanBundle ResolveHtmlPlan(SurfaceProgramDeclaration surface)
     {
@@ -429,7 +434,7 @@ public static partial class SurfaceThemeRuntime
     private static bool TryApplyTokensOnly(string profile)
     {
         var requestSequence = Interlocked.Increment(ref _themeRequestSequence);
-        if (requestSequence <= Volatile.Read(ref _servedThemeSequence)) return false;
+        if (!CanPublishThemeGeneration(requestSequence)) return false;
         if (_lastSurfaceCss.Length == 0 || _lastPartsCss.Length == 0) return false;
 
         var declarations = Host.ReadDeclarations();
@@ -444,7 +449,7 @@ public static partial class SurfaceThemeRuntime
 
         // 先解析同一份当前计划：alpha/density/宿主事实可能改变帧步骤，即使材质引用名没变。
         var plan = ResolveHtmlPlan(surface);
-        if (requestSequence <= Volatile.Read(ref _servedThemeSequence)) return false;
+        if (!CanPublishThemeGeneration(requestSequence)) return false;
         if (!string.Equals(plan.EffectiveInputFingerprint, _lastPlanFingerprint, StringComparison.Ordinal)
             || _lastPagePresentationKey is null)
         {
@@ -472,7 +477,7 @@ public static partial class SurfaceThemeRuntime
         // Host 声明只在进入锁前读取，锁内不回读 Host 聚合，避免 Lazy 重入。
         lock (ThemePublicationGate)
         {
-            if (requestSequence <= Volatile.Read(ref _servedThemeSequence)
+            if (!CanPublishThemeGeneration(requestSequence)
                 || !string.Equals(_lastPlanFingerprint, plan.EffectiveInputFingerprint, StringComparison.Ordinal)
                 || !string.Equals(_lastPagePresentationKey, presentation.Fingerprint, StringComparison.Ordinal)
                 || _lastBodyTransparent != bodyTransparent)
@@ -598,7 +603,7 @@ public static partial class SurfaceThemeRuntime
             // 同步回调可能重入并产生更高代次；旧代在提交前弃权，不能把旧 CSS 再写回共享缓存。
             lock (ThemePublicationGate)
             {
-                if (requestSequence <= Volatile.Read(ref _servedThemeSequence)) return;
+                if (!CanPublishThemeGeneration(requestSequence)) return;
                 PublishBoundTheme(ui, surface, plan, structuralChanged, lightKey, requestSequence);
                 Volatile.Write(
                     ref _servedThemeSequence,
@@ -847,7 +852,7 @@ public static partial class SurfaceThemeRuntime
             }
 
             // 玻璃事件/投影回调可能同步重入并已发布更高代；此后旧代不得再推进共享缓存。
-            if (requestSequence <= Volatile.Read(ref _servedThemeSequence)) return;
+            if (!CanPublishThemeGeneration(requestSequence)) return;
 
             _lastSurfaceCss = surfaceCss.ToString();
             _lastMaterialKey = MaterialKey(surface, plan.ProfileId);
@@ -881,7 +886,8 @@ public static partial class SurfaceThemeRuntime
             PushThemeToRenderedPages();
 
             // 门闩只在装配全部成功之后落账：上面任一步抛异常 ⇒ 同键不会被标记，下一拍仍可重试（E-01）。
-            if (requestSequence > Volatile.Read(ref _servedThemeSequence) - 1)
+            // 更高代已完成时，旧轮不得回写光键；结构键只新增当前键，不删除其他键。
+            if (requestSequence >= Volatile.Read(ref _servedThemeSequence))
             {
                 BoundKeys.TryAdd(structuralKey, 0);
                 _lastLightKey = lightKey;

@@ -56,21 +56,35 @@ function Find-GateScript {
 
 <#
 .SYNOPSIS
-    按名发现 spec（Gate\Spec\<Name>.gate.psd1；缺省返回空串）。
+    按名发现 spec（旧 Spec\<Name>.gate.psd1 或新 <Domain>.gates.psd1 表格行；缺省返回空串）。
+.DESCRIPTION
+    表格命中返回 `<表文件绝对路径>#<Id>` 形态的定位符，由 Invoke-GateRunner 的选择器解析。
 #>
 function Find-GateSpec {
     param([Parameter(Mandatory = $true)][string]$Name)
     if ($Name -match '[\\/:*?"<>|]') { return '' }
     $specRoot = Join-Path (Get-MappedPath -Key 'CentralTestGate') 'Spec'
+
+    # 1) 旧单件 spec
     $path = Join-Path $specRoot ($Name + '.gate.psd1')
-    if (-not (Test-Path -LiteralPath $path)) {
-        # 归档后 spec 位于 Spec\<Domain>\；按名递归兜底（同名歧义即抛，与 Find-GateScript 同口径）。
-        $hits = @(Get-ChildItem -LiteralPath $specRoot -Recurse -Filter ($Name + '.gate.psd1') -File -ErrorAction SilentlyContinue)
-        if ($hits.Count -eq 0) { return '' }
-        if ($hits.Count -gt 1) { throw "spec 歧义（重名 >1）：$Name → $($hits.FullName -join ' / ')" }
-        $path = $hits[0].FullName
+    if (Test-Path -LiteralPath $path) { return (Resolve-Path -LiteralPath $path).Path }
+    $oldHits = @(Get-ChildItem -LiteralPath $specRoot -Recurse -Filter ($Name + '.gate.psd1') -File -ErrorAction SilentlyContinue)
+    if ($oldHits.Count -gt 1) { throw "spec 歧义（重名 >1）：$Name → $($oldHits.FullName -join ' / ')" }
+    if ($oldHits.Count -eq 1) { return $oldHits[0].FullName }
+
+    # 2) 按域表格行
+    $tableHits = [System.Collections.Generic.List[string]]::new()
+    foreach ($table in @(Get-ChildItem -LiteralPath $specRoot -Recurse -Filter '*.gates.psd1' -File -ErrorAction SilentlyContinue)) {
+        $data = $null
+        try { $data = Import-PowerShellDataFile -LiteralPath $table.FullName } catch { continue }
+        $gates = Get-GateJsonProperty $data 'Gates'
+        if ($null -ne $gates -and ($gates -is [System.Collections.IDictionary]) -and $gates.Contains($Name)) {
+            $tableHits.Add($table.FullName)
+        }
     }
-    return (Resolve-Path -LiteralPath $path).Path
+    if ($tableHits.Count -gt 1) { throw "spec 歧义（重名 >1）：$Name → $($tableHits -join ' / ')" }
+    if ($tableHits.Count -eq 1) { return ($tableHits[0] + '#' + $Name) }
+    return ''
 }
 
 <#

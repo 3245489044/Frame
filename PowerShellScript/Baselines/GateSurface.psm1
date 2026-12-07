@@ -123,7 +123,7 @@ function Get-NormalizedGateSpec {
     $hasDeclarativeAssertions = $null -ne (Get-SurfaceField $Data 'Assert')
     $isSharedDeclarativeRunner = $false
     if ([string]::IsNullOrWhiteSpace($runnerScript) -and $hasDeclarativeAssertions) {
-        $runnerScript = 'Environment\CentralTest\Tools\Gate\Invoke-GateRunner.ps1'
+        $runnerScript = 'Environment/CentralTest/Tools/Gate/Invoke-GateRunner.ps1'
         $isSharedDeclarativeRunner = $true
         if ($null -eq $runner) {
             $runner = [ordered]@{ Script = $runnerScript; Args = @{}; Phases = @('gatecheck') }
@@ -132,7 +132,7 @@ function Get-NormalizedGateSpec {
         $isSharedDeclarativeRunner = $true
     }
     $displayScript = $runnerScript
-    if ($isSharedDeclarativeRunner) { $displayScript = ConvertTo-SurfaceRelativePath -Root $RepoRoot -Path $Path }
+    if ($isSharedDeclarativeRunner) { $displayScript = (ConvertTo-SurfaceRelativePath -Root $RepoRoot -Path $Path) + '#' + $id }
     $runnerArgs = Get-SurfaceField $runner 'Args'
     if ($null -eq $runnerArgs) { $runnerArgs = @{} }
     if (-not ($runnerArgs -is [System.Collections.IDictionary])) {
@@ -205,11 +205,14 @@ function Get-GateSurfaceRecords {
     )
 
     if (-not (Test-Path -LiteralPath $SpecRoot)) { throw "Gate Spec 目录不存在：$SpecRoot" }
+    # 已由调用方装载时不要 -Force 重载：否则会移除调用方的顶层模块，令其后续 Get-GateSpec* 失效。
+    if ($null -eq (Get-Module -Name 'GateSpec')) {
+        Import-Module (Join-Path $RepoRoot 'Environment\CentralTest\Tools\Gate\Spec\GateSpec.psm1') -Force -DisableNameChecking
+    }
     $records = [System.Collections.Generic.List[object]]::new()
     $seen = @{}
-    foreach ($file in @(Get-ChildItem -LiteralPath $SpecRoot -Recurse -Filter '*.gate.psd1' -File | Sort-Object FullName)) {
-        $data = Import-PowerShellDataFile -LiteralPath $file.FullName -ErrorAction Stop
-        $record = Get-NormalizedGateSpec -Data $data -Path $file.FullName -RepoRoot $RepoRoot
+    foreach ($document in @(Get-GateSpecDocuments -SpecRoot $SpecRoot -RepoRoot $RepoRoot)) {
+        $record = Get-NormalizedGateSpec -Data $document.Data -Path $document.Path -RepoRoot $RepoRoot
         if ($seen.ContainsKey($record.Id)) {
             throw "GateSpec Id 重复：$($record.Id)（$($seen[$record.Id]) / $($record.SpecPath)）"
         }
@@ -300,7 +303,7 @@ function Get-GateInventoryMap {
         $targets += @(Get-ChildItem -LiteralPath $GateRoot -Recurse -File -Filter 'Check-*.ps1' -ErrorAction SilentlyContinue)
     }
     if (Test-Path -LiteralPath $SpecRoot) {
-        $targets += @(Get-ChildItem -LiteralPath $SpecRoot -Recurse -File -Filter '*.gate.psd1' -ErrorAction SilentlyContinue)
+        $targets += @(Get-ChildItem -LiteralPath $SpecRoot -Recurse -File -Include '*.gate.psd1', '*.gates.psd1' -ErrorAction SilentlyContinue)
     }
     foreach ($file in @($targets | Sort-Object FullName)) {
         $rel = ConvertTo-SurfaceRelativePath -Root $RepoRoot -Path $file.FullName
@@ -474,14 +477,17 @@ function Get-GateSurfaceFreshViolations {
                     $a = $actual | ConvertFrom-Json
                     $e = $expected | ConvertFrom-Json
                     if ([string]$a.schema -ne [string]$e.schema) { $violations.Add("[S2] inventory schema 漂移：$path") }
-                    $aFiles = @($a.files.PSObject.Properties | Sort-Object Name)
-                    $eFiles = @($e.files.PSObject.Properties | Sort-Object Name)
-                    if ($aFiles.Count -ne $eFiles.Count) {
-                        $violations.Add("[S2] inventory 文件数漂移：actual=$($aFiles.Count) expected=$($eFiles.Count)")
+                    # 键分隔符统一为 '/' 后比较：inventory 的历史写入方（runner -Inventory）用 '\'，本模块用 '/'。
+                    $aMap = @{}
+                    foreach ($p in @($a.files.PSObject.Properties)) { $aMap[($p.Name -replace '\\', '/')] = [string]$p.Value }
+                    $eMap = @{}
+                    foreach ($p in @($e.files.PSObject.Properties)) { $eMap[($p.Name -replace '\\', '/')] = [string]$p.Value }
+                    if ($aMap.Count -ne $eMap.Count) {
+                        $violations.Add("[S2] inventory 文件数漂移：actual=$($aMap.Count) expected=$($eMap.Count)")
                     } else {
-                        for ($i = 0; $i -lt $aFiles.Count; $i++) {
-                            if ($aFiles[$i].Name -ne $eFiles[$i].Name -or [string]$aFiles[$i].Value -ne [string]$eFiles[$i].Value) {
-                                $violations.Add("[S2] inventory 哈希/路径漂移：$($aFiles[$i].Name)")
+                        foreach ($key in @($eMap.Keys | Sort-Object)) {
+                            if (-not $aMap.ContainsKey($key) -or $aMap[$key] -ne $eMap[$key]) {
+                                $violations.Add("[S2] inventory 哈希/路径漂移：$key")
                                 break
                             }
                         }

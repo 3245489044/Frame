@@ -226,13 +226,25 @@ function Get-GateScriptCell {
     }
     catch {
         # 脚本不存在时回退 spec（单一 runner 承载）；与 GateRuntime.Find-GateTarget 同口径。
+        $root = Get-RepositoryRoot
         $specRoot = Join-Path (Get-MappedPath -Key 'CentralTestGate') 'Spec'
         $spec = Join-Path $specRoot ($Gate + '.gate.psd1')
         if (-not (Test-Path -LiteralPath $spec)) {
             # 归档后 spec 位于 Spec\<Domain>\；按名递归兜底（缺件/歧义均维持原有 throw 语义）。
             $hits = @(Get-ChildItem -LiteralPath $specRoot -Recurse -Filter ($Gate + '.gate.psd1') -File -ErrorAction SilentlyContinue)
-            if ($hits.Count -ne 1) { throw }
-            $spec = $hits[0].FullName
+            if ($hits.Count -gt 1) { throw }
+            if ($hits.Count -eq 1) { $spec = $hits[0].FullName }
+            else {
+                # 按域表格行：返回 <表文件相对路径>#<Id> 定位符（唯一命中，歧义即 throw）。
+                $tableHits = @(foreach ($t in @(Get-ChildItem -LiteralPath $specRoot -Recurse -Filter '*.gates.psd1' -File -ErrorAction SilentlyContinue)) {
+                    $d = $null
+                    try { $d = Import-PowerShellDataFile -LiteralPath $t.FullName } catch { continue }
+                    if ($null -ne $d['Gates'] -and ($d['Gates'] -is [System.Collections.IDictionary]) -and $d['Gates'].Contains($Gate)) { $t.FullName }
+                })
+                if ($tableHits.Count -ne 1) { throw }
+                $tableRel = $tableHits[0].Substring($root.Length + 1) -replace '/', '\'
+                return ($tableRel + '#' + $Gate)
+            }
         }
         $abs = $spec
     }

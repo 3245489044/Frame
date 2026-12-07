@@ -110,6 +110,9 @@ public static partial class SkinDecorator
     /// <summary>清除共有事实；owner-draw 绘制状态由 <see cref="States"/> 另行清理。</summary>
     private static void ClearAttachmentFacts(Control control) => AttachmentFacts.Remove(control);
 
+    /// <summary>是否仍存在幂等附着记录（执行端核验 Visibility 的实际结果）。</summary>
+    internal static bool IsAttached(Control control) => Attached.TryGetValue(control, out _);
+
     private sealed class AttachmentFacts
     {
         internal AttachmentFacts(

@@ -157,6 +157,8 @@
     <!-- 表面帧计划内核（Modules\Frameworks\SurfaceFrame，L1、BCL-only）：
          载体无关的绘制计划（算子/步骤/逐面/页场/指纹/能力集）；GDI/CSS/引擎只做执行器。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceFrame)" />
+    <!-- 表面生效计划通用内核：独立程序集，必须从 Modules 聚合通配编译中排除。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_SurfaceEffectivePlan)" />
     <!-- 运动/装配动画内核（Modules\Frameworks\MotionKernel，L1）：单调时钟/dt 钳制、节点级动画状态机、
          沿路径标量推进、每帧动画预算；插值单源 = Plate.Mathematics（AssemblyMotion），不复制公式。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_MotionKernel)" />
@@ -205,6 +207,7 @@
     <Compile Remove="Frameworks\Signal\**\*.cs" />
     <Compile Remove="Frameworks\Messaging\**\*.cs" />
     <Compile Remove="Frameworks\SurfaceFrame\**\*.cs" />
+    <Compile Remove="Frameworks\SurfaceEffectivePlan\**\*.cs" />
     <Compile Remove="Frameworks\Frame\**\*.cs" />
     <Compile Remove="Frameworks\FrameLink\**\*.cs" />
     <!-- 文件系统占用分析内核（Modules\Frameworks\FileSystemAnalysis，L1、BCL + TConfig/Registry）：

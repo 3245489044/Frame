@@ -69,9 +69,9 @@ public static class WinFormsPropertyProjector
         {
             // 与材质投影同一收束：不能承载 alpha 时预合成到真实父底，禁止直写拒绝 alpha 的控件。
             var composite = SurfaceColorComposition.Over(
-                Color.FromArgb(argb), SurfaceHostCompositor.OpaqueBehind(control));
+                argb, SurfaceHostCompositor.OpaqueBehind(control));
             return WinFormsSurfaceCarrierAdapter.Instance.TryApplyBackColor(
-                control, composite.ToArgb(), BackColorContract(control), out reason);
+                control, composite, BackColorContract(control), out reason);
         }
 
         try

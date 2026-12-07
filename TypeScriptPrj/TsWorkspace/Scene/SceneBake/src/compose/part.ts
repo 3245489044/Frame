@@ -37,6 +37,7 @@ export interface PartMesh {
   readonly positions: Float32Array;
   readonly normals: Float32Array;
   readonly uvs: Float32Array | null;
+  readonly tangents: Float32Array | null;
   readonly indices: Uint32Array;
 }
 
@@ -138,6 +139,7 @@ export function readPartGlb(path: string): PartGlb {
       positions: mesh.positions,
       normals: mesh.normals ?? new Float32Array(mesh.positions.length),
       uvs: mesh.uvs,
+      tangents: mesh.tangents,
       indices: mesh.indices,
     };
   });

@@ -12,7 +12,7 @@
  */
 
 import * as THREE from "three";
-import type { Diagnostic, ScenePlan, Vec3, Vec3Input } from "scene-framework";
+import type { Diagnostic, ScenePlan, Vec3Input } from "scene-framework";
 import { mat4Compose, type Mat4, quatFromEuler, toVec3, vec3 } from "scene-framework";
 import type { PropRegistry } from "../adapter/registry.js";
 import type { MaterialLibrary } from "../adapter/materials.js";

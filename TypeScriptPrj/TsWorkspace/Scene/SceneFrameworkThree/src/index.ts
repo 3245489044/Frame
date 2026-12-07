@@ -20,6 +20,19 @@ export {
 export type { SurfaceExtras, SurfaceTextures } from "./adapter/surfaces.js";
 export { buildScene } from "./adapter/instance.js";
 export type { BuildSceneOptions, SceneInstance } from "./adapter/instance.js";
+export { AssetLibrary, createGltfAssetLoader } from "./adapter/assets.js";
+export type {
+  AssetFootprint,
+  AssetLibraryOptions,
+  AssetLoader,
+  AssetMaterialResolver,
+  AssetPart,
+  AssetPrefab,
+  AssetSource,
+  LoadedAssetModel,
+} from "./adapter/assets.js";
+export { GlbPropBuilder } from "./adapter/glbBuilder.js";
+export type { GlbPropBuilderOptions } from "./adapter/glbBuilder.js";
 
 export { AabbPhysicsSink, ArrayColliderSink } from "./physics/sink.js";
 export type { ColliderSink } from "./physics/sink.js";

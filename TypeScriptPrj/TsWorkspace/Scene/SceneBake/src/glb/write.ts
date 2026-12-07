@@ -31,7 +31,7 @@ interface AccessorDef {
   bufferView: number;
   componentType: number;
   count: number;
-  type: "SCALAR" | "VEC2" | "VEC3";
+  type: "SCALAR" | "VEC2" | "VEC3" | "VEC4";
   normalized?: boolean;
   min?: number[];
   max?: number[];
@@ -342,6 +342,15 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
       });
     }
 
+    if (mesh.tangents && mesh.tangents.length === vertexCount * 4) {
+      attributes["TANGENT"] = addAccessor({
+        bufferView: addBufferView(bytesOf(mesh.tangents), TARGET.ARRAY_BUFFER),
+        componentType: COMPONENT.FLOAT,
+        count: vertexCount,
+        type: "VEC4",
+      });
+    }
+
     const narrow = vertexCount - 1 <= 0xffff;
     let indexPayload: Uint16Array | Uint32Array;
     if (narrow) {
@@ -441,6 +450,17 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
             min: compactMatrix(collider.min),
             max: compactMatrix(collider.max),
           })),
+          // 资产级 footprint：运行时不用再从几何反推包围盒，落点/碰撞/相机直接读它。
+          ...(asset.footprint
+            ? {
+                footprint: {
+                  min: compactMatrix(asset.footprint.min),
+                  max: compactMatrix(asset.footprint.max),
+                  size: compactMatrix(asset.footprint.size),
+                  center: compactMatrix(asset.footprint.center),
+                },
+              }
+            : {}),
         },
       },
     ],

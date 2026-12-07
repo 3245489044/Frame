@@ -129,6 +129,53 @@ export { RecipeCache, recipeKey } from "./procedural/recipeCache.js";
 
 export type { BuiltGeometry, BuilderParams, GeometryBuilder } from "./geometry/builder.js";
 export { GeometryRegistry } from "./geometry/builder.js";
+export type { TangentResult, TangentSource } from "./geometry/tangent.js";
+export { computeTangents } from "./geometry/tangent.js";
+export type { QualityReport, QualitySource } from "./geometry/quality.js";
+export { analyzeGeometry } from "./geometry/quality.js";
+export type { Contour, ContourIssue, ContourPoint, ContourRing } from "./geometry/contour.js";
+export {
+  contourBounds,
+  parseContourPoints,
+  pointInRing,
+  ringArea,
+  validateContour,
+  validateRing,
+} from "./geometry/contour.js";
+export type { DisplaceOptions, DisplaceResult, HeightSampler } from "./geometry/displace.js";
+export { computeDisplacement } from "./geometry/displace.js";
+export type { RefinementOptions, RefinementPlan } from "./geometry/adaptive.js";
+export { planRefinement } from "./geometry/adaptive.js";
+export type { SlotGroup, SlotRule, SlotAssignment } from "./geometry/slots.js";
+export { assignSlots } from "./geometry/slots.js";
+export type { MaterialLayer, LayerSampleFn, LayerWeight } from "./procedural/layers.js";
+export { blendLayers, layerWeight } from "./procedural/layers.js";
+export type {
+  ConstraintKind,
+  PartTemplate,
+  TemplateInstance,
+  TemplateInstanceNode,
+  TemplateNodeDecl,
+  TemplateParamDecl,
+} from "./assembly/template.js";
+export { TemplateError, instantiateTemplate } from "./assembly/template.js";
+export type { FeatureDecl, FeatureInstance, FeatureKind } from "./assembly/feature.js";
+export { FeatureError, describeFeature } from "./assembly/feature.js";
+
+// ─── 第三批协议骨架（LOD / 图集 / 特征 / 预览需求）──────────────
+
+export type { LodTier, LodTierPlan, LodPlanResult } from "./geometry/lod.js";
+export { LodError, DEFAULT_LOD_TIERS, planLodTiers } from "./geometry/lod.js";
+export type { AtlasRect, AtlasSlot, AtlasPackResult } from "./geometry/atlas.js";
+export { AtlasError, packAtlas, rectsOverlap } from "./geometry/atlas.js";
+export type {
+  AssetChannels,
+  PreviewAssessment,
+  PreviewChannel,
+  PreviewLighting,
+  PreviewRequirements,
+} from "./render/preview.js";
+export { DEFAULT_PBR_PREVIEW, assessPreview } from "./render/preview.js";
 
 // ─── 运行时基础 ───────────────────────────────────────────────
 

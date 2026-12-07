@@ -179,6 +179,7 @@ export function runCheck(params: CheckParams): ActionResult {
     plan: planFile.plan,
     parsed,
     fileBytes: bytes,
+    scope: planFile.meta.scope,
     preview,
     golden,
     upstreamErrors,

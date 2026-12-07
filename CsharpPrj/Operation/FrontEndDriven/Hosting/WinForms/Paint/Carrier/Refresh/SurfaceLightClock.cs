@@ -154,7 +154,8 @@ internal static class SurfaceLightClock
     /// <param name="pixelDpi">锚点 DPI（0 ⇒ 96）。</param>
     internal static SurfaceLightCoverage ScreenCoverage(int pixelDpi)
     {
-        var facts = Volatile.Read(ref _anchor) ?? default;
+        SurfaceLightAnchorFacts facts;
+        lock (Gate) { facts = _anchor ?? default; }
         return ScreenCoverageOf(pixelDpi > 0 ? new SurfaceLightAnchorFacts(
             pixelDpi, facts.ScreenX, facts.ScreenY, facts.ScreenWidth, facts.ScreenHeight) : facts);
     }
@@ -207,7 +208,8 @@ internal static class SurfaceLightClock
         try
         {
             // 一次读取不可变快照；采样与 coverage 使用同一代锚点，避免中途换锚产生混合坐标。
-            var facts = Volatile.Read(ref _anchor);
+            SurfaceLightAnchorFacts? facts;
+            lock (Gate) { facts = _anchor; }
             if (facts is not { } anchor)
             {
                 // 锚点缺失只记原因、保留上一帧：不把「没有窗口」放大成全进程光场故障。

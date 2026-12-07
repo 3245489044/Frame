@@ -2069,7 +2069,7 @@ internal sealed class SurfaceRefreshHost
         public SurfaceFrameInput ReuseWithLiveFacts(SurfaceFrameInput reusable)
             => reusable with
             {
-                Pointer = ReadPointerSample(),
+                Pointer = _host.ReadPointerSample(),
                 Backdrop = SurfaceWindowBackdropSource.Current(_host._form),
             };
 

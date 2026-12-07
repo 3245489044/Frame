@@ -173,9 +173,9 @@ public static class CssSurfaceProjector
     {
         if (decisions is not null && decisions.TryGetValue(slot, out var row))
         {
-            var alpha = row.Alpha == global::Card.Contract.Plan.UiAlphaHandling.PrecompositeOpaque
-                ? global::Card.Contract.Plan.UiAlphaHandling.PrecompositeOpaque
-                : global::Card.Contract.Plan.UiAlphaHandling.Preserve;
+            var alpha = row.Alpha == global::Ui.Vocabulary.UiAlphaHandling.PrecompositeOpaque
+                ? global::Ui.Vocabulary.UiAlphaHandling.PrecompositeOpaque
+                : global::Ui.Vocabulary.UiAlphaHandling.Preserve;
             var reason = string.IsNullOrWhiteSpace(row.AlphaReason) ? "html-slot-decision" : row.AlphaReason;
             return new SurfaceFrameProjectionDecision(
                 alpha,

@@ -14,6 +14,7 @@ using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
 using Share.Conversation.Rendering.Surface.Gather;
 using Share.Conversation.Rendering.Surface.Selection;
+using Share.SurfacePaint;
 using Share.SurfacePaint.Appearance;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.FramePlan;
@@ -613,7 +614,7 @@ public static partial class SurfaceThemeRuntime
             lock (ThemePublicationGate)
             {
                 if (!CanPublishThemeGeneration(requestSequence)) return;
-                PublishBoundTheme(ui, surface, plan, structuralChanged, lightKey, requestSequence);
+                PublishBoundTheme(ui, surface, plan, structuralChanged, structuralKey, lightKey, requestSequence);
                 Volatile.Write(
                     ref _servedThemeSequence,
                     Math.Max(requestSequence, Volatile.Read(ref _servedThemeSequence)));
@@ -638,6 +639,7 @@ public static partial class SurfaceThemeRuntime
         SurfaceProgramDeclaration surface,
         SurfacePlanBundle plan,
         bool structuralChanged,
+        string structuralKey,
         string lightKey,
         long requestSequence)
     {

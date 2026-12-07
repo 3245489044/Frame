@@ -20,6 +20,7 @@
  */
 
 import * as THREE from "three";
+import { computeDisplacement, type HeightSampler } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 
 export interface RippleOptions {
@@ -58,6 +59,28 @@ export interface SurfaceOptions {
   readonly ripple?: RippleOptions;
   readonly thickness?: number;
   readonly plates?: PlateOptions;
+  readonly displace?: DisplacePresetOptions;
+}
+
+/** 位移参数附带高度场预设名（配方只携带可 JSON 往返的字符串，不内联函数）。 */
+export interface DisplacePresetOptions extends DisplaceOptions {
+  /** 高度场预设名，见 DISPLACE_PRESETS。 */
+  readonly source: string;
+}
+
+/**
+ * 高度场置换参数：采样器由配方侧提供（预设高度函数），这里只收几何相关的幅度/衰减/上限。
+ * `source` 为预设名时由适配器查表取采样器；配方也可内联一个高度函数（运行期纯函数）。
+ */
+export interface DisplaceOptions {
+  /** 位移幅度（米）：峰谷总位移 2×amplitude。 */
+  readonly amplitude: number;
+  /** 高度基线（0..1）：低于它的谷被压到 0。 */
+  readonly offset?: number;
+  /** 边界衰减宽度（UV 比例 0..0.5）。 */
+  readonly edgeFade?: number;
+  /** 位移硬上限（米），防止尖刺拉穿网格。 */
+  readonly maxDisplacement?: number;
 }
 
 /** 沿顶点法线做正弦位移，U 取 uv.x；位移后必须重算法线，否则明暗不会跟着褶皱走。 */
@@ -467,6 +490,70 @@ export function applyPlates(geometry: THREE.BufferGeometry, options: PlateOption
   return result;
 }
 
+/**
+ * 高度场置换：沿顶点法线按高度场位移，位移后重算法线。
+ *
+ * 采样器由调用方（配方/预设）注入；本算子只负责把纯计算层算出的标量位移落到位置上，
+ * 与 ripple/shell/plates 同属一条后处理链，排在位移类算子之后、成壳/分片之前。
+ */
+export function applyDisplace(
+  geometry: THREE.BufferGeometry,
+  sampler: HeightSampler,
+  options: DisplaceOptions,
+): THREE.BufferGeometry {
+  if (!(options.amplitude > 0)) return geometry;
+
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  if (!position || !normal) {
+    throw new SceneBakeError("surface/displace-input", "displace 需要 position 与 normal 属性");
+  }
+  const uv = (geometry.getAttribute("uv") as THREE.BufferAttribute | undefined) ?? null;
+
+  const result = computeDisplacement(
+    position.array as ArrayLike<number>,
+    normal.array as ArrayLike<number>,
+    uv ? (uv.array as ArrayLike<number>) : null,
+    sampler,
+    options,
+  );
+
+  const clone = geometry.clone();
+  const posAttr = clone.getAttribute("position") as THREE.BufferAttribute;
+  const nrmAttr = clone.getAttribute("normal") as THREE.BufferAttribute;
+  for (let index = 0; index < result.vertexCount; index++) {
+    const d = result.displacements[index];
+    posAttr.setXYZ(
+      index,
+      posAttr.getX(index) + nrmAttr.getX(index) * d,
+      posAttr.getY(index) + nrmAttr.getY(index) * d,
+      posAttr.getZ(index) + nrmAttr.getZ(index) * d,
+    );
+  }
+  posAttr.needsUpdate = true;
+  clone.computeVertexNormals();
+  clone.computeBoundingBox();
+  clone.computeBoundingSphere();
+  return clone;
+}
+
+/** 内置高度场采样器表：预设名 → 纯函数 (u,v) → 0..1 高度。 */
+export const DISPLACE_PRESETS: Readonly<Record<string, HeightSampler>> = {
+  /** 瓦楞：沿 U 的余弦肋条。 */
+  corrugation: (u, v) => 0.5 + 0.5 * Math.cos(u * Math.PI * 2 * 8),
+  /** 格栅：U/V 双向窄脊，交叉处略高。 */
+  grille: (u, v) => {
+    const su = Math.pow(0.5 + 0.5 * Math.cos(u * Math.PI * 2 * 6), 8);
+    const sv = Math.pow(0.5 + 0.5 * Math.cos(v * Math.PI * 2 * 6), 8);
+    return Math.min(1, su + sv);
+  },
+  /** 压痕：低频块状起伏。 */
+  dimple: (u, v) => {
+    const r = Math.hypot(u - 0.5, v - 0.5);
+    return 0.5 + 0.5 * Math.cos(r * Math.PI * 4);
+  },
+};
+
 /** 统一后处理入口：先位移（需要原法线），再成壳/分片（需要位移后的法线）。 */
 export function applySurface(
   geometry: THREE.BufferGeometry,
@@ -476,6 +563,14 @@ export function applySurface(
   let result = geometry;
   if (options.ripple && options.ripple.amplitude > 0) {
     result = applyRipple(result, options.ripple);
+  }
+  if (options.displace && options.displace.amplitude > 0) {
+    const preset = typeof options.displace === "object" ? (options.displace as DisplacePresetOptions).source : undefined;
+    const sampler = preset ? DISPLACE_PRESETS[preset] : undefined;
+    if (!sampler) {
+      throw new SceneBakeError("surface/displace-source", `未知高度场预设: ${String(preset)}`, { preset });
+    }
+    result = applyDisplace(result, sampler, options.displace);
   }
   if (options.plates) {
     result = applyPlates(result, options.plates);

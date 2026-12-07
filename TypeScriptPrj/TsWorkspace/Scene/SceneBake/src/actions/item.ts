@@ -26,7 +26,9 @@ export interface BakeItemParams {
 
 export function recipeDigest(recipePath: string): string {
   const bytes = readText(resolve(recipePath));
-  return sha256Hex(`scene-bake/0.1.0::${bytes}`);
+  // 0.2.0：产品契约变更（恒写 UV / prop 归一化 / footprint 碰撞）。
+  // digest 必须随契约版本走，否则 batch 会把旧字节当成“配方未变”复用。
+  return sha256Hex(`scene-bake/0.2.0-contract::${bytes}`);
 }
 
 /** 从 ActionResult.data 取一个字段，缺失返回 undefined。 */

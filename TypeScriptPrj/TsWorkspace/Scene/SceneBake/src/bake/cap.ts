@@ -28,6 +28,10 @@ export interface SkullCapOptions {
   readonly back: number;
   readonly segments: number;
   readonly rings: number;
+  /** 发量：把三个半轴一起放大 `1 + volume`（0 = 紧贴颅骨，0.05–0.12 是有体积的发型）。 */
+  readonly volume?: number;
+  /** 侧分角（度）：发际线在 +X 侧压低、-X 侧抬高，形成斜向分线；0 = 对称。 */
+  readonly sidePart?: number;
 }
 
 const DEG = Math.PI / 180;
@@ -54,21 +58,30 @@ export function skullCapGeometry(options: SkullCapOptions): THREE.BufferGeometry
 
   const mid = (frontDeg + backDeg) / 2 * DEG;
   const amp = (backDeg - frontDeg) / 2 * DEG;
-  const thetaMaxAt = (phi: number): number => mid - amp * Math.cos(phi);
+  const sidePart = Math.min(30, Math.max(-30, options.sidePart ?? 0)) * DEG;
+  // 侧分：`sin(phi)` 在 ±X 取反号，于是发际线在两侧一高一低，读作斜向分线
+  const thetaMaxAt = (phi: number): number => mid - amp * Math.cos(phi) + sidePart * Math.sin(phi);
 
-  const positions: number[] = [0, ry, 0];
+  // 发量：整体外扩。加一点体积才有「发型」而不是「头盔」
+  const volume = Math.max(-0.2, Math.min(0.4, options.volume ?? 0));
+  const scale = 1 + volume;
+  const ax = rx * scale;
+  const ay = ry * scale;
+  const az = rz * scale;
+
+  const positions: number[] = [0, ay, 0];
   const normals: number[] = [0, 1, 0];
   const uvs: number[] = [0, 0.5];
 
   const push = (theta: number, phi: number, v: number): void => {
     const sinT = Math.sin(theta);
-    const x = rx * sinT * Math.sin(phi);
-    const y = ry * Math.cos(theta);
-    const z = rz * sinT * Math.cos(phi);
+    const x = ax * sinT * Math.sin(phi);
+    const y = ay * Math.cos(theta);
+    const z = az * sinT * Math.cos(phi);
     positions.push(x, y, z);
-    const nx = x / (rx * rx);
-    const ny = y / (ry * ry);
-    const nz = z / (rz * rz);
+    const nx = x / (ax * ax);
+    const ny = y / (ay * ay);
+    const nz = z / (az * az);
     const length = Math.hypot(nx, ny, nz) || 1;
     normals.push(nx / length, ny / length, nz / length);
     uvs.push(phi / (Math.PI * 2), v);

@@ -10,6 +10,7 @@ import type * as THREE from "three";
 import type { DiagnosticBag, Rng, ScenePlanObject } from "scene-framework";
 import type { BatchCollector } from "./batches.js";
 import type { MaterialLibrary } from "./materials.js";
+import type { AssetLibrary } from "./assets.js";
 import type { ColliderSink } from "../physics/sink.js";
 
 export type UpdateFn = (dt: number) => void;
@@ -17,6 +18,8 @@ export type UpdateFn = (dt: number) => void;
 export interface BuildContext {
   readonly root: THREE.Group;
   readonly materials: MaterialLibrary;
+  /** GLB 资产库；只有接 GLB 道具时存在。 */
+  readonly assets?: AssetLibrary;
   readonly batches: BatchCollector;
   readonly colliders: ColliderSink;
   readonly rng: Rng;

@@ -9,7 +9,6 @@
 import * as THREE from "three";
 import {
   type BuilderParams,
-  type BuiltGeometry,
   GeometryRegistry,
 } from "scene-framework";
 
@@ -156,6 +155,9 @@ function tubeGeometry(params: BuilderParams): THREE.BufferGeometry {
   return geometry;
 }
 
+/** 挤出轮廓工厂：由 SceneBake 装配入口注入实现（避免 three-kit 反向依赖 bake 包）。 */
+export type ExtrudeFactory = (params: BuilderParams) => THREE.BufferGeometry;
+
 function vec3List(params: BuilderParams, key: string, fallback: [number, number, number][]): [number, number, number][] {
   const value = params[key];
   if (!Array.isArray(value)) return [...fallback];
@@ -201,6 +203,11 @@ export class GeometryFactory {
   /** 注册一个内联 Three 工厂（产品扩展原语用）。 */
   registerInline(kind: string, factory: GeometryFactoryFn): void {
     this.inline.set(kind, factory);
+  }
+
+  /** 注入挤出轮廓工厂（由 SceneBake 装配入口调用，避免 three-kit 反向依赖 bake 包）。 */
+  registerExtrude(factory: ExtrudeFactory): void {
+    this.inline.set("extrude", factory);
   }
 
   build(kind: string, params: BuilderParams): THREE.BufferGeometry | undefined {

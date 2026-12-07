@@ -8,6 +8,7 @@
  */
 
 import type { ScenePlan } from "scene-framework";
+import { analyzeGeometry } from "scene-framework";
 import type { ParsedGlb } from "../glb/parse.js";
 import type { ResolvedBudget } from "../recipe/budget.js";
 import type { PreviewSnapshot } from "./diff.js";
@@ -35,6 +36,8 @@ export interface GateInput {
   readonly plan: ScenePlan;
   readonly parsed: ParsedGlb;
   readonly fileBytes: number;
+  /** 配方 scope；prop 才判归一化 / footprint / 碰撞包含。 */
+  readonly scope?: string;
   readonly preview?: { readonly snapshot: PreviewSnapshot; readonly summary: readonly PreviewSummary[] };
   readonly golden?: PreviewSnapshot;
   /** 上游诊断（plan 阶段）已经判定的错误，原样升级为门禁 error。 */
@@ -66,6 +69,61 @@ function overlapVolume(
 
 function pointInside(min: readonly number[], max: readonly number[], p: readonly number[]): boolean {
   return p[0] > min[0] && p[0] < max[0] && p[1] > min[1] && p[1] < max[1] && p[2] > min[2] && p[2] < max[2];
+}
+
+/** 解析产品的世界包围盒：逐 node 的顶点乘世界矩阵。 */
+function worldBoundsOf(parsed: ParsedGlb): { min: [number, number, number]; max: [number, number, number] } {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const node of parsed.nodes) {
+    if (node.meshIndex === undefined) continue;
+    const mesh = parsed.meshes[node.meshIndex];
+    if (!mesh) continue;
+    const m = node.matrix;
+    const { positions } = mesh;
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i]!;
+      const y = positions[i + 1]!;
+      const z = positions[i + 2]!;
+      const wx = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
+      const wy = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;
+      const wz = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!;
+      if (wx < min[0]) min[0] = wx;
+      if (wy < min[1]) min[1] = wy;
+      if (wz < min[2]) min[2] = wz;
+      if (wx > max[0]) max[0] = wx;
+      if (wy > max[1]) max[1] = wy;
+      if (wz > max[2]) max[2] = wz;
+    }
+  }
+  return { min, max };
+}
+
+/** UV 零面积三角占比：贴图为空白时下游无法区分“没 UV”和“UV 全塌了”。 */
+function uvDegenerateRatio(parsed: ParsedGlb): { missing: number; degenerate: number; total: number } {
+  let missing = 0;
+  let degenerate = 0;
+  let total = 0;
+  for (const mesh of parsed.meshes) {
+    if (!mesh.uvs) {
+      missing++;
+      continue;
+    }
+    const { uvs, indices } = mesh;
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i]! * 2;
+      const b = indices[i + 1]! * 2;
+      const c = indices[i + 2]! * 2;
+      const area =
+        Math.abs(
+          (uvs[b]! - uvs[a]!) * (uvs[c + 1]! - uvs[a + 1]!) -
+            (uvs[c]! - uvs[a]!) * (uvs[b + 1]! - uvs[a + 1]!),
+        ) / 2;
+      total++;
+      if (area < 1e-8) degenerate++;
+    }
+  }
+  return { missing, degenerate, total };
 }
 
 export function runGates(input: GateInput): GateReport {
@@ -139,7 +197,177 @@ export function runGates(input: GateInput): GateReport {
     });
   }
 
-  // ④ 碰撞体：退化与互穿
+  // ④ 资产契约（prop）：归一化 / footprint 与几何一致 / 碰撞包含几何 / UV 可用。
+  if (input.scope === "prop") {
+    if (!parsed.footprint) {
+      issues.push({
+        code: "check/asset-footprint-missing",
+        severity: "error",
+        message: "prop 产品缺少 scenes[0].extras.footprint（运行时无法直接落点与判碰撞）",
+      });
+    } else {
+      const { footprint } = parsed;
+      if (Math.abs(footprint.min[1]) > 0.002) {
+        issues.push({
+          code: "check/asset-normalized",
+          severity: "error",
+          message: `资产未落在 y=0 地面：footprint.min.y=${footprint.min[1]}`,
+          detail: { minY: footprint.min[1] },
+        });
+      }
+      const centerX = (footprint.min[0] + footprint.max[0]) / 2;
+      const centerZ = (footprint.min[2] + footprint.max[2]) / 2;
+      if (Math.abs(centerX) > 0.01 || Math.abs(centerZ) > 0.01) {
+        issues.push({
+          code: "check/asset-normalized",
+          severity: "error",
+          message: `资产 XZ 未居中：center=(${centerX}, ${centerZ})`,
+          detail: { centerX, centerZ },
+        });
+      }
+
+      const world = worldBoundsOf(parsed);
+      const drift = Math.max(
+        ...world.min.map((value, index) => Math.abs(value - footprint.min[index]!)),
+        ...world.max.map((value, index) => Math.abs(value - footprint.max[index]!)),
+      );
+      if (!(drift <= 0.02)) {
+        issues.push({
+          code: "check/asset-footprint-drift",
+          severity: "error",
+          message: `footprint 与几何世界包围盒不一致（最大偏差 ${drift.toFixed(4)}m）`,
+          detail: { drift, footprint: footprint.min.concat(footprint.max), world: world.min.concat(world.max) },
+        });
+      }
+    }
+
+    if (parsed.colliders.length === 0) {
+      issues.push({
+        code: "check/asset-collider-missing",
+        severity: "error",
+        message: "prop 产品没有任何碰撞体（footprint 应至少推导出一个）",
+      });
+    } else {
+      const union = parsed.colliders.reduce<{ min: [number, number, number]; max: [number, number, number] }>(
+        (acc, collider) => ({
+          min: [
+            Math.min(acc.min[0], collider.min[0]!),
+            Math.min(acc.min[1], collider.min[1]!),
+            Math.min(acc.min[2], collider.min[2]!),
+          ],
+          max: [
+            Math.max(acc.max[0], collider.max[0]!),
+            Math.max(acc.max[1], collider.max[1]!),
+            Math.max(acc.max[2], collider.max[2]!),
+          ],
+        }),
+        { min: [Infinity, Infinity, Infinity] as [number, number, number], max: [-Infinity, -Infinity, -Infinity] as [number, number, number] },
+      );
+      const world = worldBoundsOf(parsed);
+      const gap = Math.max(
+        ...world.min.map((value, index) => value - union.min[index]!),
+        ...world.max.map((value, index) => union.max[index]! - value),
+      );
+      if (!(gap <= 0.02)) {
+        issues.push({
+          code: "check/collider-contains-geometry",
+          severity: "error",
+          message: `碰撞体未覆盖整模几何（最大缺口 ${gap.toFixed(3)}m）`,
+          detail: { gap, collider: union.min.concat(union.max), world: world.min.concat(world.max) },
+        });
+      }
+    }
+
+    const uv = uvDegenerateRatio(parsed);
+    if (uv.missing > 0) {
+      issues.push({
+        code: "check/uv-missing",
+        severity: "error",
+        message: `${uv.missing} 个网格缺少 TEXCOORD_0`,
+        detail: { missing: uv.missing },
+      });
+    } else if (uv.total > 0 && uv.degenerate / uv.total > 0.05) {
+      issues.push({
+        code: "check/uv-degenerate",
+        severity: "error",
+        message: `${uv.degenerate}/${uv.total} 个三角形 UV 面积为零`,
+        detail: { degenerate: uv.degenerate, total: uv.total },
+      });
+    }
+  }
+
+  // ⑤ 几何质量：退化三角 / 非流形边 / 重复三角 / 孤立顶点 / UV 拉伸。
+  // 逐网格分析后汇总；error 级（退化、非流形）阻断交付，warning 级（重复、孤立、拉伸）记账。
+  let degenerateTriangles = 0;
+  let nonManifoldEdges = 0;
+  let duplicateTriangles = 0;
+  let isolatedVertices = 0;
+  let uvStretchedTriangles = 0;
+  let uvStretchSamples = 0;
+  let uvStretchSum = 0;
+
+  for (const mesh of parsed.meshes) {
+    const report = analyzeGeometry({
+      positions: mesh.positions,
+      normals: mesh.normals,
+      uvs: mesh.uvs,
+      indices: mesh.indices,
+    });
+    degenerateTriangles += report.degenerateTriangles;
+    nonManifoldEdges += report.nonManifoldEdges;
+    duplicateTriangles += report.duplicateTriangles;
+    isolatedVertices += report.isolatedVertices;
+    uvStretchedTriangles += report.uvStretchedTriangles;
+    if (report.uvStretchAverage !== null) {
+      uvStretchSamples += report.triangleCount;
+      uvStretchSum += (report.uvStretchAverage ?? 1) * report.triangleCount;
+    }
+  }
+
+  if (degenerateTriangles > 0) {
+    issues.push({
+      code: "check/geom-degenerate",
+      severity: "error",
+      message: `存在 ${degenerateTriangles} 个退化三角（零面积 / 三点共线）`,
+      detail: { degenerateTriangles },
+    });
+  }
+  if (nonManifoldEdges > 0) {
+    issues.push({
+      code: "check/geom-non-manifold",
+      severity: "error",
+      message: `存在 ${nonManifoldEdges} 条非流形边（被 >2 个三角形共享）`,
+      detail: { nonManifoldEdges },
+    });
+  }
+  if (duplicateTriangles > 0) {
+    issues.push({
+      code: "check/geom-duplicate",
+      severity: "warning",
+      message: `存在 ${duplicateTriangles} 组重复三角形`,
+      detail: { duplicateTriangles },
+    });
+  }
+  if (isolatedVertices > 0) {
+    issues.push({
+      code: "check/geom-isolated-vertex",
+      severity: "warning",
+      message: `存在 ${isolatedVertices} 个未被引用的孤立顶点`,
+      detail: { isolatedVertices },
+    });
+  }
+  if (uvStretchedTriangles > 0 && parsed.images > 0) {
+    // 无内嵌贴图的产品只是“携带 UV 供下游换材质”，此刻没有 sampler 采样它；
+    // 把它记成 warning 会让所有程序化资产永远停在 warn，反而失去门禁信号。
+    issues.push({
+      code: "check/geom-uv-stretch",
+      severity: "warning",
+      message: `${uvStretchedTriangles} 个三角形 UV 拉伸超出可接受比例`,
+      detail: { uvStretchedTriangles, averageStretch: uvStretchSamples > 0 ? uvStretchSum / uvStretchSamples : null },
+    });
+  }
+
+  // ⑤ 碰撞体：退化与互穿
   const colliders = plan.colliders;
   let degenerate = 0;
   for (const collider of colliders) {
@@ -190,7 +418,7 @@ export function runGates(input: GateInput): GateReport {
     });
   }
 
-  // ⑤ 锚点可达（直线采样，先按 warning）
+  // ⑥ 锚点可达（直线采样，先按 warning）
   //
   // 语义收窄到「相邻同 id 锚点之间」：这才是可判的对偶关系（同一排/同一列的相邻件）。
   // 任意两点连线的判据没有意义——一排箱子首尾相连时，中间的箱子必然挡住跨越它的直线，
@@ -239,7 +467,7 @@ export function runGates(input: GateInput): GateReport {
     });
   }
 
-  // ⑥ 预览覆盖
+  // ⑦ 预览覆盖
   if (preview) {
     for (const item of preview.summary) {
       if (item.coverage <= 0) {
@@ -262,7 +490,7 @@ export function runGates(input: GateInput): GateReport {
     }
   }
 
-  // ⑦ 基线漂移
+  // ⑧ 基线漂移
   if (preview && golden) {
     issues.push(...comparePreviews(preview.snapshot, golden, budget));
   }
@@ -283,6 +511,11 @@ export function runGates(input: GateInput): GateReport {
       colliderCount: colliders.length,
       fileBytes,
       textureSizeMax: textureMax,
+      degenerateTriangles,
+      nonManifoldEdges,
+      duplicateTriangles,
+      isolatedVertices,
+      uvStretchedTriangles,
       errorCount: errors,
       warningCount: warnings,
     },

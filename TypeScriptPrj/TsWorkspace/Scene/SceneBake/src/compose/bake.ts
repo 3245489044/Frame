@@ -136,6 +136,7 @@ export function composeAsset(loaded: LoadedRecipe, provenance: BakedProvenance):
         positions: mesh.positions,
         normals: mesh.normals,
         uvs: mesh.uvs,
+        tangents: mesh.tangents,
         indices: mesh.indices,
       });
       meshIndexByKey.set(key, index);

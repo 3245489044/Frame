@@ -636,7 +636,7 @@ public sealed class SkinInspector : ISkinInspector
         {
             if (order.Count == 0)
             {
-                foreach (var id in table.Keys) order.Enqueue(id);
+                foreach (var key in table.Keys) order.Enqueue(key);
             }
 
             if (order.Count == 0) break;

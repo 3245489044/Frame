@@ -9,6 +9,8 @@ import { spawn } from "node:child_process";
 import { availableParallelism, tmpdir } from "node:os";
 import { removeIfExists, exists, publishFile, readBytes, readJson, writeJsonAtomic } from "../io.js";
 import { sha256Hex } from "../hash.js";
+import { parseGlbFile } from "../glb/parse.js";
+import { fileSize } from "../io.js";
 import { type ActionResult, type ActionIssue, success } from "./types.js";
 import { type BakeItemParams, recipeDigest, runBakeItem } from "./item.js";
 import { readReport, type ItemReport } from "./report.js";
@@ -258,6 +260,53 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
   return finishBatch(outDir, modelsDir, outcomes.concat(results), declarations.length);
 }
 
+/** 资产目录：把「哪个 GLB 能用、多大、什么 footprint/材质」写进一个运行时文件。 */
+function buildCatalog(outDir: string, outcomes: readonly ItemOutcome[]): { path: string; hash: string; count: number } {
+  const assets: Record<string, unknown>[] = [];
+  for (const item of [...outcomes].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (item.status === "failed") continue;
+    const report = readReport(item.workDir);
+    if (!report?.glbPath || !exists(report.glbPath)) continue;
+
+    const parsed = parseGlbFile(report.glbPath);
+    const planMeta = (report.plan as { meta?: { scope?: string; version?: number } } | undefined)?.meta;
+    const materials = (parsed.doc.materials ?? []).map((material) => {
+      const extras = (material as { extras?: Record<string, unknown> }).extras ?? {};
+      const surface = extras["surface"] as { preset?: string; params?: Record<string, unknown> } | undefined;
+      return {
+        name: material.name ?? "",
+        surface: surface?.preset ?? null,
+        params: surface?.params ?? null,
+        baseColor: material.pbrMetallicRoughness?.baseColorFactor ?? null,
+        metallic: material.pbrMetallicRoughness?.metallicFactor ?? 1,
+        roughness: material.pbrMetallicRoughness?.roughnessFactor ?? 1,
+      };
+    });
+
+    assets.push({
+      id: item.name,
+      url: `models/${basename(report.glbPath)}`,
+      glb: basename(report.glbPath),
+      scope: planMeta?.scope ?? null,
+      version: planMeta?.version ?? null,
+      recipeHash: report.recipeHash ?? null,
+      planHash: report.planHash ?? null,
+      sha256: report.glbSha256 ?? sha256Hex(readBytes(report.glbPath)),
+      bytes: fileSize(report.glbPath),
+      stats: report.stats ?? null,
+      footprint: parsed.footprint,
+      colliders: parsed.colliders.length,
+      materials,
+    });
+  }
+
+  const catalog = { schema: "scene-catalog/v1", assets };
+  const text = JSON.stringify(catalog, null, 2);
+  const path = join(outDir, "catalog.json");
+  writeJsonAtomic(path, catalog);
+  return { path, hash: sha256Hex(text), count: assets.length };
+}
+
 function finishBatch(
   outDir: string,
   modelsDir: string,
@@ -268,6 +317,8 @@ function finishBatch(
   const unchanged = outcomes.filter((item) => item.status === "unchanged").length;
   const failed = outcomes.filter((item) => item.status === "failed").length;
 
+  const catalog = buildCatalog(outDir, outcomes);
+
   const reportPath = join(outDir, "batchReport.json");
   writeJsonAtomic(reportPath, {
     schema: "scene-batch-report/v1",
@@ -276,6 +327,9 @@ function finishBatch(
     unchanged,
     failed,
     modelsDir,
+    catalogPath: catalog.path,
+    catalogHash: catalog.hash,
+    catalogAssets: catalog.count,
     items: outcomes.map((item) => ({
       name: item.name,
       status: item.status,
@@ -292,6 +346,8 @@ function finishBatch(
 
   const data = {
     reportPath,
+    catalogPath: catalog.path,
+    catalogHash: catalog.hash,
     declared,
     built,
     unchanged,

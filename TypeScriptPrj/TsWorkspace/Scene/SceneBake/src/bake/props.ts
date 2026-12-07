@@ -23,7 +23,10 @@ import {
   bakeSkullCap,
   bakeSweep,
 } from "./adapter.js";
+import { extrudeGeometry } from "./extrude.js";
 import { domeShellProfile } from "./cap.js";
+import { bootGeometry } from "./boot.js";
+import { strandAlongGeometry } from "./strand.js";
 
 export interface PropParamSchema {
   readonly kind: string;
@@ -413,6 +416,24 @@ function readSpine(
   });
 }
 
+/** 任意一点（允许 0 与负值，因为局部原点常在件内部）。 */
+function readPoint(
+  params: Readonly<Record<string, unknown>>,
+  key: string,
+  fallback: [number, number, number],
+): [number, number, number] {
+  const value = params[key];
+  if (value === undefined) return fallback;
+  if (!Array.isArray(value) || value.length !== 3) {
+    throw new SceneBakeError("props/param-invalid", `参数 ${key} 必须是 [x,y,z]`, { key, value });
+  }
+  const tuple = value.map((item) => Number(item));
+  if (!tuple.every((item) => Number.isFinite(item))) {
+    throw new SceneBakeError("props/param-invalid", `参数 ${key} 的分量必须是有限数字`, { key, value });
+  }
+  return [tuple[0], tuple[1], tuple[2]] as [number, number, number];
+}
+
 /** 扫掠截面半径：标量（等圆）或与脊线等长的数字/`[rx,ry]` 数组。 */
 function readSweepRadii(
   params: Readonly<Record<string, unknown>>,
@@ -449,6 +470,28 @@ function readSweepRadii(
   });
 }
 
+/** 挤出轮廓点列：[[x,y],...]，≥3 点，坐标有限；孔环留待第二版。 */
+function readOutline(params: Readonly<Record<string, unknown>>): [number, number][] {
+  const value = params["outline"];
+  if (!Array.isArray(value) || value.length < 3) {
+    throw new SceneBakeError("props/param-invalid", "参数 outline 必须是至少 3 个 [x,y] 的数组", { value });
+  }
+  if (value.length > 128) {
+    throw new SceneBakeError("props/param-invalid", `参数 outline 最多 128 点，实际 ${value.length}`, { value });
+  }
+  return value.map((point, index) => {
+    if (!Array.isArray(point) || point.length !== 2) {
+      throw new SceneBakeError("props/param-invalid", `outline[${index}] 必须是 [x,y]`, { point });
+    }
+    const x = Number(point[0]);
+    const y = Number(point[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new SceneBakeError("props/param-invalid", `outline[${index}] 分量必须是有限数字`, { point });
+    }
+    return [x, y] as [number, number];
+  });
+}
+
 /** 注册通用曲面 kind（lathe / sweep / ellipsoid）：复用宿主 props 的缓存、批次与材质通道。 */
 function registerSurfaceProps(
   add: (
@@ -465,11 +508,34 @@ function registerSurfaceProps(
 ): void {
   add(
     {
+      kind: "extrude",
+      params: [
+        { name: "outline", type: "[x,y][]", default: "必填", note: "XY 平面外环点列，≥3 点；孔环留待第二版" },
+        { name: "depth", type: "number", default: "0.1", note: "沿 +Z 挤出厚度（米）" },
+        { name: "bevel", type: "number", default: "0", note: "端部倒角半径（米）；v1 暂不支持，须为 0" },
+        { name: "material", type: "string", default: "m_default", note: "材质 id" },
+      ],
+    },
+    (ctx, params, object) => {
+      const outline = readOutline(params);
+      const depth = readNumber(params, "depth", 0.1, 1e-4, 40);
+      emit(ctx, "extrude", params, object, () =>
+        extrudeGeometry({ outline, depth, bevel: readNumber(params, "bevel", 0, 0, 0.2) }),
+      );
+    },
+  );
+
+  add(
+    {
       kind: "lathe",
       params: [
         { name: "profile", type: "[radius,height][]", default: "必填", note: "剖面点序列，≥2 点；半径 ≥ 0" },
         { name: "segments", type: "number", default: "28", note: "圆周分段 3–128" },
         { name: "refine", type: "number", default: "2", note: "母线细分倍数 1–6（抹圆折角，曲面更连续）" },
+        { name: "arcStartDeg", type: "number", default: "0", note: "起始方位角（度，0 指向 +Z）" },
+        { name: "arcLengthDeg", type: "number", default: "360", note: "方位角跨度 5–360；<360 得到带侧边界的开壳（开襟/半裙）" },
+        { name: "arcStartEndDeg", type: "number", default: "同 arcStartDeg", note: "剖面末点的起始方位角：与顶部插值，用于上合下开的开襟" },
+        { name: "arcLengthEndDeg", type: "number", default: "同 arcLengthDeg", note: "剖面末点的跨度：与顶部插值，让开襟越往下越开" },
         { name: "thickness", type: "number", default: "0", note: "壳厚（米）：>0 时生成有边缘厚度的闭合壳（需剖面开口）" },
         { name: "ripple", type: "{amplitude,cycles,phase}", default: "关", note: "沿法线的正弦位移：裙摆/瓦楞/褶皱" },
         { name: "plates", type: "{bands,thickness,gap,step}", default: "关", note: "分片甲：沿母线切 N 片、每片独立成壳（叠甲的读法）" },
@@ -484,6 +550,10 @@ function registerSurfaceProps(
           profile,
           segments,
           refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
+          arcStartDeg: readNumber(params, "arcStartDeg", 0, -360, 360),
+          arcLengthDeg: readNumber(params, "arcLengthDeg", 360, 5, 360),
+          arcStartEndDeg: readNumber(params, "arcStartEndDeg", readNumber(params, "arcStartDeg", 0, -360, 360), -360, 360),
+          arcLengthEndDeg: readNumber(params, "arcLengthEndDeg", readNumber(params, "arcLengthDeg", 360, 5, 360), 5, 360),
           ripple: readRipple(params),
           thickness: readNumber(params, "thickness", 0, 0, 0.2),
           plates: readPlates(params),
@@ -506,6 +576,7 @@ function registerSurfaceProps(
         { name: "plates", type: "{bands,thickness,gap,step}", default: "关", note: "分片甲：沿脊线切 N 片、每片独立成壳（叠甲的读法）" },
         { name: "widthAxis", type: "\"auto\"|\"x\"|\"y\"|\"z\"", default: "auto", note: "截面第二半径 radii[1] 的定向轴：显式声明后宽/厚不随脊线方向翻转" },
         { name: "clampToSpine", type: "boolean", default: "false", note: "端点截面压平到该站 Y：保证几何端点=脊线端点（薄片用，管道别开）" },
+        { name: "adaptive", type: "boolean", default: "false", note: "自适应细分：按脊线转折角分配站数，平直段降站、折角段加密" },
         { name: "material", type: "string", default: "m_default", note: "材质 id" },
       ],
     },
@@ -531,6 +602,7 @@ function registerSurfaceProps(
             plates: readPlates(params),
             widthAxis: readWidthAxis(params),
             clampToSpine: params["clampToSpine"] === true,
+            adaptive: params["adaptive"] === true,
           }),
       );
     },
@@ -567,6 +639,8 @@ function registerSurfaceProps(
         { name: "back", type: "number", default: "132", note: "后脑方向的极角（度）：越大越披到颈后" },
         { name: "segments", type: "number", default: "32", note: "方位分段 8–128" },
         { name: "rings", type: "number", default: "14", note: "纵向分段 2–96" },
+        { name: "volume", type: "number", default: "0", note: "发量：半轴整体放大 1+volume；0.05–0.12 才有发型体积" },
+        { name: "sidePart", type: "number", default: "0", note: "侧分角（度）−30–30：发际线在 +X 侧压低，形成斜向分线" },
         { name: "thickness", type: "number", default: "0.012", note: "壳厚（米）：只加底口唇边" },
         { name: "ripple", type: "{amplitude,cycles,phase}", default: "关", note: "沿法线位移；cycles 在这里等于「一圈几道发绺」" },
         { name: "material", type: "string", default: "m_default", note: "材质 id" },
@@ -585,6 +659,8 @@ function registerSurfaceProps(
           back,
           segments,
           rings,
+          volume: readNumber(params, "volume", 0, -0.2, 0.4),
+          sidePart: readNumber(params, "sidePart", 0, -30, 30),
           ripple: readRipple(params),
           thickness: readNumber(params, "thickness", 0.012, 0, 0.2),
         }),
@@ -625,6 +701,93 @@ function registerSurfaceProps(
           ripple: readRipple(params),
           thickness: readNumber(params, "thickness", 0.012, 0, 0.2),
           plates: readPlates(params),
+        }),
+      );
+    },
+  );
+
+  // 鞋楦（靴子）：底线（heel pitch / toe spring）+ 宽度包络 → 靴面、鞋底板、后跟块。
+  add(
+    {
+      kind: "boot",
+      params: [
+        { name: "length", type: "number", default: "0.26", note: "脚长（米）0.06–0.5" },
+        { name: "heelPitch", type: "number", default: "0.030", note: "后跟座离地高（米）0–0.15：0 = 平底" },
+        { name: "toeSpring", type: "number", default: "0.010", note: "脚尖离地高（米）0–0.05：越大越像翘头靴" },
+        { name: "ballWidth", type: "number", default: "0.105", note: "前掌最宽（全额宽，米）" },
+        { name: "waistWidth", type: "number", default: "0.078", note: "腰档（足弓）宽（米）" },
+        { name: "heelWidth", type: "number", default: "0.070", note: "后跟宽（米）" },
+        { name: "toeWidth", type: "number", default: "0.052", note: "脚尖宽（米）：尖头 0.04–0.06、方头 0.07 以上" },
+        { name: "toeOutDeg", type: "number", default: "0", note: "脚尖外张角（度）−20–20" },
+        { name: "soleThickness", type: "number", default: "0.012", note: "鞋底板厚（米）0–0.05" },
+        { name: "sections", type: "number", default: "16", note: "截面边数 6–40" },
+        { name: "refine", type: "number", default: "2", note: "纵向细分 1–6" },
+        { name: "shaftHeight", type: "number", default: "0", note: "靴筒高（米）0–0.5：0 = 只有鞋；铁靴到小腿中部约 0.30H" },
+        { name: "shaftTopWidth", type: "number", default: "0.10", note: "筒口横向宽（全额宽，米）" },
+        { name: "shaftDepth", type: "number", default: "0.11", note: "筒口前后深（米）" },
+        { name: "material", type: "string", default: "m_default", note: "材质 id" },
+      ],
+    },
+    (ctx, params, object) => {
+      emit(ctx, "boot", params, object, () =>
+        bootGeometry({
+          length: readNumber(params, "length", 0.26, 0.06, 0.5),
+          heelPitch: readNumber(params, "heelPitch", 0.030, 0, 0.15),
+          toeSpring: readNumber(params, "toeSpring", 0.010, 0, 0.05),
+          ballWidth: readNumber(params, "ballWidth", 0.105, 0.02, 0.3),
+          waistWidth: readNumber(params, "waistWidth", 0.078, 0.02, 0.3),
+          heelWidth: readNumber(params, "heelWidth", 0.070, 0.02, 0.3),
+          toeWidth: readNumber(params, "toeWidth", 0.052, 0.01, 0.3),
+          toeOutDeg: readNumber(params, "toeOutDeg", 0, -20, 20),
+          soleThickness: readNumber(params, "soleThickness", 0.012, 0, 0.05),
+          sections: Math.round(readNumber(params, "sections", 16, 6, 40)),
+          refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
+          shaftHeight: readNumber(params, "shaftHeight", 0, 0, 0.5),
+          shaftTopWidth: readNumber(params, "shaftTopWidth", 0.10, 0.02, 0.3),
+          shaftDepth: readNumber(params, "shaftDepth", 0.11, 0.02, 0.3),
+        }),
+      );
+    },
+  );
+
+  // 板条（垂布 / 长发）：N 条窄片从一点下垂，宽度递减、末端外飘。
+  add(
+    {
+      kind: "strandAlong",
+      params: [
+        { name: "from", type: "[x,y,z]", default: "[0,0,0]", note: "起始点（局部坐标，米）" },
+        { name: "count", type: "number", default: "3", note: "条数 1–20" },
+        { name: "length", type: "number", default: "0.4", note: "下垂长度（米）" },
+        { name: "spread", type: "number", default: "0.1", note: "横向总跨距（米）" },
+        { name: "depth", type: "number", default: "0.02", note: "沿 +Z 的推进（米）" },
+        { name: "width", type: "number", default: "0.06", note: "起始宽（全额，米）" },
+        { name: "widthEnd", type: "number", default: "0.04", note: "末端宽（全额，米）" },
+        { name: "thickness", type: "number", default: "0.006", note: "片厚（米）" },
+        { name: "bend", type: "number", default: "0", note: "末端额外漂移（米，+Z 向后）" },
+        { name: "waveCycles", type: "number", default: "0", note: "纵向波浪数 0–6" },
+        { name: "waveAmplitude", type: "number", default: "0", note: "波浪振幅（米）0–0.05" },
+        { name: "sides", type: "number", default: "6", note: "每片截面边数 4–16" },
+        { name: "stations", type: "number", default: "8", note: "纵向站数 3–24" },
+        { name: "material", type: "string", default: "m_default", note: "材质 id" },
+      ],
+    },
+    (ctx, params, object) => {
+      const from = readPoint(params, "from", [0, 0, 0]);
+      emit(ctx, "strandAlong", params, object, () =>
+        strandAlongGeometry({
+          origin: [from[0], from[1], from[2]],
+          count: Math.round(readNumber(params, "count", 3, 1, 20)),
+          length: readNumber(params, "length", 0.4, 0.02, 2),
+          spread: readNumber(params, "spread", 0.1, 0, 1),
+          depth: readNumber(params, "depth", 0.02, -0.5, 0.5),
+          width: readNumber(params, "width", 0.06, 0.002, 0.5),
+          widthEnd: readNumber(params, "widthEnd", 0.04, 0.001, 0.5),
+          thickness: readNumber(params, "thickness", 0.006, 0.0005, 0.05),
+          bend: readNumber(params, "bend", 0, -0.3, 0.3),
+          waveCycles: readNumber(params, "waveCycles", 0, 0, 6),
+          waveAmplitude: readNumber(params, "waveAmplitude", 0, 0, 0.05),
+          sides: Math.round(readNumber(params, "sides", 6, 4, 16)),
+          stations: Math.round(readNumber(params, "stations", 8, 3, 24)),
         }),
       );
     },

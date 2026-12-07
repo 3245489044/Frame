@@ -109,6 +109,96 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       };
     };
   },
+
+  /** 锈蚀金属：锈斑团块 + 氧化颗粒，金属度随锈覆盖下降。 */
+  rust: (params) => {
+    const base = color(params, "baseColor", [0.32, 0.2, 0.13]);
+    const rustAmount = num(params, "rustAmount", 0.6);
+    const scale = num(params, "scale", 5);
+    return (u, v) => {
+      const blotch = tileFbm(u * scale, v * scale, 3, 4);
+      const grain = tileFbm(u * 60, v * 60, 2, 3);
+      const rust = smooth01(0.45, 0.85, blotch * rustAmount + grain * 0.15);
+      const iron = smooth01(0.4, 0.75, tileFbm(u * 3, v * 3, 2, 3));
+      const rustR = mixN(0.18, 0.45, grain);
+      const rustG = mixN(0.1, 0.22, grain);
+      const rustB = mixN(0.06, 0.1, grain);
+      const shade = clamp01(0.75 + 0.25 * iron);
+      return {
+        r: mixN(base[0] * shade, rustR, rust),
+        g: mixN(base[1] * shade, rustG, rust),
+        b: mixN(base[2] * shade, rustB, rust),
+        height: clamp01(0.4 * blotch + 0.6 * grain),
+        rough: clamp01(mixN(0.35, 0.92, rust)),
+        metal: clamp01(0.85 * (1 - rust)),
+        ao: clamp01(0.7 + 0.25 * blotch),
+      };
+    };
+  },
+
+  /** 划痕漆面：清漆底色 + 沿单向的细划痕，局部露底。 */
+  scratch_paint: (params) => {
+    const base = color(params, "baseColor", [0.3, 0.32, 0.34]);
+    const scratch = num(params, "scratch", 24);
+    return (u, v) => {
+      // v 高频、u 低频 → 纵向细线；阈值化挑出稀疏划痕。
+      const line = noise2(u * 2, v * scratch);
+      const scratches = smooth01(0.82, 0.98, line);
+      const undercoat = smooth01(0.5, 0.7, tileFbm(u * 4, v * 4, 2, 3));
+      const shade = clamp01(0.9 + 0.1 * undercoat);
+      return {
+        r: mixN(base[0] * shade, 0.5, scratches * 0.5),
+        g: mixN(base[1] * shade, 0.5, scratches * 0.5),
+        b: mixN(base[2] * shade, 0.5, scratches * 0.5),
+        height: clamp01(0.5 * undercoat - 0.25 * scratches),
+        rough: clamp01(mixN(0.32, 0.7, scratches)),
+        metal: 0.1,
+        ao: clamp01(0.85 + 0.1 * undercoat),
+      };
+    };
+  },
+
+  /** 橡胶：粗颗粒 + 哑光，无金属感，高度起伏小。 */
+  rubber: (params) => {
+    const base = color(params, "baseColor", [0.07, 0.07, 0.08]);
+    const scale = num(params, "scale", 30);
+    return (u, v) => {
+      const grain = tileFbm(u * scale, v * scale, 2, 3);
+      const macro = tileFbm(u * 3, v * 3, 2, 2);
+      const shade = clamp01(0.82 + 0.18 * grain);
+      return {
+        r: base[0] * shade + 0.02 * macro,
+        g: base[1] * shade + 0.02 * macro,
+        b: base[2] * shade + 0.02 * macro,
+        height: clamp01(0.35 * grain + 0.2 * macro),
+        rough: clamp01(0.88 + 0.08 * grain),
+        metal: 0,
+        ao: clamp01(0.8 + 0.15 * macro),
+      };
+    };
+  },
+
+  /** 旧木纹：比 wood 更粗的年轮 + 干湿色差斑块（户外风化木）。 */
+  weathered_wood: (params) => {
+    const base = color(params, "baseColor", [0.34, 0.29, 0.22]);
+    const rings = num(params, "rings", 8);
+    return (u, v) => {
+      const warp = tileFbm(u * 2, v * 5, 2, 3);
+      const fine = tileFbm(u * 28, v * 8, 24, 3);
+      const weather = tileFbm(u * 2, v * 2, 2, 3);
+      const ring = 0.5 + 0.5 * Math.sin((warp * rings + fine * 0.2) * Math.PI * 2);
+      const shade = clamp01(0.5 + 0.5 * ring) * (0.7 + 0.3 * weather);
+      return {
+        r: base[0] * shade,
+        g: base[1] * shade,
+        b: base[2] * shade,
+        height: clamp01(0.55 * ring + 0.45 * fine),
+        rough: clamp01(0.7 + 0.15 * fine),
+        metal: 0,
+        ao: clamp01(0.78 + 0.18 * weather),
+      };
+    };
+  },
 };
 
 /* ─── 内容级纯采样（Saltline 场景迁入）──────────────────────────

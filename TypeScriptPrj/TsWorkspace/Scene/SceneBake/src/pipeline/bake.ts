@@ -79,6 +79,8 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
       plan: planned.plan,
       materials: loaded.materials,
       provenance,
+      normalize: loaded.scope === "prop",
+      footprintCollider: loaded.scope === "prop",
     });
 
     const { bytes, gltf } = writeGlb(asset);

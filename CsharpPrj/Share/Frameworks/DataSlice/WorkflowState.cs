@@ -112,12 +112,14 @@ public sealed class SliceWorkflowStatePort : IWorkflowStatePort
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private readonly ISliceStore _store;
+    // 读面只依赖只读载体（ISliceReadStore）：生产装配持有 SqlSliceReadStore（只读连接），
+    // 写面唯一经 ISliceAppender；ISliceStore 是其子类型，既有调用方不受影响。
+    private readonly ISliceReadStore _store;
     private readonly ISliceAppender _appender;
     private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public SliceWorkflowStatePort(ISliceStore store, ISliceAppender appender, TimeProvider? clock = null)
+    public SliceWorkflowStatePort(ISliceReadStore store, ISliceAppender appender, TimeProvider? clock = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _appender = appender ?? throw new ArgumentNullException(nameof(appender));

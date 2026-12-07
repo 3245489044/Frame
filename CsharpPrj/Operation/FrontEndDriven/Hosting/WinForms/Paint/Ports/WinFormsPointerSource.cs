@@ -418,8 +418,8 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     private System.Collections.Generic.IReadOnlyList<Form> AttachedFormsSnapshot()
     {
         var forms = new System.Collections.Generic.List<Form>();
-        foreach (var form in _windowStates)
-            if (!form.IsDisposed) forms.Add(form);
+        foreach (var pair in _windowStates)
+            if (!pair.Key.IsDisposed) forms.Add(pair.Key);
         return forms;
     }
 

@@ -7,6 +7,7 @@
  */
 
 import * as THREE from "three";
+import { computeTangents } from "scene-framework";
 import type { ScenePlan, ScenePlanAnchor, ScenePlanCollider, ScenePlanObject } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { sha256Hex } from "../hash.js";
@@ -16,9 +17,11 @@ import type {
   BakedAnchor,
   BakedAsset,
   BakedCollider,
+  BakedFootprint,
   BakedMesh,
   BakedNode,
   BakedProvenance,
+  Vec3,
 } from "./types.js";
 
 interface GeometryPayload {
@@ -26,6 +29,10 @@ interface GeometryPayload {
   readonly normals: Float32Array;
   readonly uvs: Float32Array | null;
   readonly indices: Uint32Array;
+}
+
+interface TangentPayload {
+  readonly tangents: Float32Array;
 }
 
 function readAttribute(geometry: THREE.BufferGeometry, name: string): Float32Array | null {
@@ -54,7 +61,7 @@ function readIndices(geometry: THREE.BufferGeometry): Uint32Array {
   return Uint32Array.from(index.array as ArrayLike<number>);
 }
 
-function payloadOf(geometry: THREE.BufferGeometry, withUv: boolean): GeometryPayload {
+function payloadOf(geometry: THREE.BufferGeometry, requireUv: boolean): GeometryPayload {
   const positions = readAttribute(geometry, "position");
   if (!positions) {
     throw new SceneBakeError("bake/position-missing", "几何缺少 position 属性");
@@ -63,12 +70,10 @@ function payloadOf(geometry: THREE.BufferGeometry, withUv: boolean): GeometryPay
   if (!normals) {
     throw new SceneBakeError("bake/normal-missing", "几何缺少 normal 属性（产品必须是实心可着色网格）");
   }
-  const uvs = withUv ? readAttribute(geometry, "uv") : null;
-  if (withUv && !uvs) {
-    throw new SceneBakeError(
-      "bake/uv-missing",
-      "材质声明了表面贴图，但几何缺少 uv（不可静默丢贴图）",
-    );
+  // UV 是产品契约的一部分：即使当前没有贴图，下游换材质 / 加贴花也要能直接复用。
+  const uvs = readAttribute(geometry, "uv");
+  if (requireUv && !uvs) {
+    throw new SceneBakeError("bake/uv-missing", "几何缺少 uv（产品恒需 TEXCOORD_0）");
   }
   const indices = readIndices(geometry);
   if (indices.length % 3 !== 0) {
@@ -86,7 +91,18 @@ function payloadOf(geometry: THREE.BufferGeometry, withUv: boolean): GeometryPay
   return { positions, normals, uvs, indices };
 }
 
-function hashGeometry(payload: GeometryPayload): string {
+/** 切线纯计算：复用 position/normal/uv/index，输出每顶点 VEC4 切线。 */
+function tangentOf(payload: GeometryPayload): TangentPayload {
+  const { tangents } = computeTangents({
+    positions: payload.positions,
+    normals: payload.normals,
+    uvs: payload.uvs,
+    indices: payload.indices,
+  });
+  return { tangents };
+}
+
+function hashGeometry(payload: GeometryPayload, tangents: Float32Array): string {
   const parts: Uint8Array[] = [
     new Uint8Array(payload.positions.buffer, payload.positions.byteOffset, payload.positions.byteLength),
     new Uint8Array(payload.normals.buffer, payload.normals.byteOffset, payload.normals.byteLength),
@@ -94,6 +110,7 @@ function hashGeometry(payload: GeometryPayload): string {
   if (payload.uvs) {
     parts.push(new Uint8Array(payload.uvs.buffer, payload.uvs.byteOffset, payload.uvs.byteLength));
   }
+  parts.push(new Uint8Array(tangents.buffer, tangents.byteOffset, tangents.byteLength));
   parts.push(new Uint8Array(payload.indices.buffer, payload.indices.byteOffset, payload.indices.byteLength));
 
   const total = parts.reduce((sum, part) => sum + part.length, 0);
@@ -114,6 +131,56 @@ export interface AssembleOptions {
   readonly plan: ScenePlan;
   readonly materials: ResolvedMaterials;
   readonly provenance: BakedProvenance;
+  /**
+   * prop scope 归一化：XZ 居中、min.y=0，并把平移烘进 node/anchor/碰撞矩阵。
+   * 组装场景（compose）不归一化，否则整张地图会被搬到原点。
+   */
+  readonly normalize?: boolean;
+  /**
+   * 用整模 footprint 替换 recipe 声明的逐零件碰撞。
+   * prop 默认应开：否则 barrier/truck 这类多零件资产只盖住被声明碰撞的那个零件。
+   */
+  readonly footprintCollider?: boolean;
+}
+
+/** 世界包围盒：逐 node 的 mesh 顶点乘 node.matrix。 */
+function boundsOf(nodes: readonly BakedNode[], meshes: readonly BakedMesh[]): {
+  min: [number, number, number];
+  max: [number, number, number];
+} {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const node of nodes) {
+    const mesh = meshes[node.meshIndex];
+    if (!mesh) continue;
+    const m = node.matrix;
+    const { positions } = mesh;
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i]!;
+      const y = positions[i + 1]!;
+      const z = positions[i + 2]!;
+      // 列主序：world = M · (x,y,z,1)。
+      const wx = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
+      const wy = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;
+      const wz = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!;
+      if (wx < min[0]) min[0] = wx;
+      if (wy < min[1]) min[1] = wy;
+      if (wz < min[2]) min[2] = wz;
+      if (wx > max[0]) max[0] = wx;
+      if (wy > max[1]) max[1] = wy;
+      if (wz > max[2]) max[2] = wz;
+    }
+  }
+  return { min, max };
+}
+
+function translatedMatrix(matrix: readonly number[], offset: readonly [number, number, number]): number[] {
+  const out = [...matrix];
+  // 世界空间平移：T · M 只改最后一列。
+  out[12] = matrix[12]! + offset[0];
+  out[13] = matrix[13]! + offset[1];
+  out[14] = matrix[14]! + offset[2];
+  return out;
 }
 
 export function assembleScene(root: THREE.Object3D, options: AssembleOptions): BakedAsset {
@@ -132,7 +199,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
 
   const meshes: BakedMesh[] = [];
   const meshIndexByKey = new Map<string, number>();
-  const nodes: BakedNode[] = [];
+  let nodes: BakedNode[] = [];
   const usedMaterials = new Map<string, BakeMaterial>();
 
   const registerMaterial = (material: THREE.Material): BakeMaterial => {
@@ -148,8 +215,9 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
   };
 
   const addMesh = (geometry: THREE.BufferGeometry, material: BakeMaterial): number => {
-    const payload = payloadOf(geometry, material.pixels() !== null);
-    const geometryKey = hashGeometry(payload);
+    const payload = payloadOf(geometry, true);
+    const tangent = tangentOf(payload);
+    const geometryKey = hashGeometry(payload, tangent.tangents);
     const key = `${geometryKey}|${material.id}`;
     const existing = meshIndexByKey.get(key);
     if (existing !== undefined) return existing;
@@ -160,6 +228,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
       positions: payload.positions,
       normals: payload.normals,
       uvs: payload.uvs,
+      tangents: tangent.tangents,
       indices: payload.indices,
     };
     meshes.push(mesh);
@@ -242,6 +311,34 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
     );
   }
 
+  // ── 资产契约：归一化 + footprint + 碰撞推导 ─────────────────────────
+  // 归一化必须在装配之后做：node.matrix 才是世界矩阵，且量化前的几何已经可读。
+  let bounds = boundsOf(nodes, meshes);
+  let offset: [number, number, number] = [0, 0, 0];
+  if (options.normalize) {
+    const cx = (bounds.min[0] + bounds.max[0]) / 2;
+    const cz = (bounds.min[2] + bounds.max[2]) / 2;
+    offset = [-cx, -bounds.min[1], -cz];
+    nodes = nodes.map((node) => ({ ...node, matrix: translatedMatrix(node.matrix, offset) }));
+    bounds = {
+      min: [bounds.min[0] + offset[0], bounds.min[1] + offset[1], bounds.min[2] + offset[2]],
+      max: [bounds.max[0] + offset[0], bounds.max[1] + offset[1], bounds.max[2] + offset[2]],
+    };
+  }
+
+  let footprint: BakedFootprint | undefined;
+  if (options.normalize || options.footprintCollider) {
+    // 归一化后 min.y 只会剩浮点误差；契约要求精确 0，避免下游反复判 -1e-7。
+    const min: Vec3 = [bounds.min[0], options.normalize ? 0 : bounds.min[1], bounds.min[2]];
+    const max: Vec3 = [bounds.max[0], bounds.max[1], bounds.max[2]];
+    footprint = {
+      min,
+      max,
+      size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
+      center: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2],
+    };
+  }
+
   const anchors: BakedAnchor[] = plan.anchors.map((anchor: ScenePlanAnchor) => ({
     key: anchor.key,
     id: anchor.id,
@@ -249,15 +346,28 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
     loc: anchor.loc,
     placementId: anchor.placementId,
     tags: [...anchor.tags],
-    matrix: [...anchor.matrix],
+    matrix: translatedMatrix(anchor.matrix, offset),
   }));
 
-  const colliders: BakedCollider[] = plan.colliders.map((collider: ScenePlanCollider) => ({
+  let colliders: BakedCollider[] = plan.colliders.map((collider: ScenePlanCollider) => ({
     nodeId: collider.nodeId,
     placementId: collider.placementId,
-    min: [collider.min.x, collider.min.y, collider.min.z],
-    max: [collider.max.x, collider.max.y, collider.max.z],
+    min: [
+      collider.min.x + offset[0],
+      collider.min.y + offset[1],
+      collider.min.z + offset[2],
+    ],
+    max: [
+      collider.max.x + offset[0],
+      collider.max.y + offset[1],
+      collider.max.z + offset[2],
+    ],
   }));
+
+  if (options.footprintCollider && footprint) {
+    // 一个资产一个 footprint：多零件资产（barrier / truck / building）也盖得住整模。
+    colliders = [{ nodeId: "footprint", placementId: "", min: footprint.min, max: footprint.max }];
+  }
 
   const materialList = [...usedMaterials.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
@@ -281,6 +391,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
     anchors,
     colliders,
     materials: materialList,
+    ...(footprint ? { footprint } : {}),
     stats: {
       triangleCount: drawnTriangleCount,
       uniqueTriangleCount,

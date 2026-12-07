@@ -15,12 +15,15 @@ import {
 import { BatchCollector } from "./batches.js";
 import type { BuildContext, PropBuilder, UpdateFn } from "./context.js";
 import { MaterialLibrary } from "./materials.js";
+import type { AssetLibrary } from "./assets.js";
 import { PropRegistry } from "./registry.js";
 import { type ColliderSink, ArrayColliderSink } from "../physics/sink.js";
 
 export interface BuildSceneOptions {
   registry: PropRegistry;
   materials: MaterialLibrary;
+  /** GLB 资产库；提供后 GLB 道具可用，且其几何/材质不随 SceneInstance 释放。 */
+  assets?: AssetLibrary;
   /** 碰撞输出；默认收集到内部数组，可通过 SceneInstance.colliders 读取。 */
   colliders?: ColliderSink;
   /** 过程化行为种子；默认由 sceneId + version 派生。 */
@@ -52,6 +55,7 @@ export function buildScene(plan: ScenePlan, options: BuildSceneOptions): SceneIn
   const ctx: BuildContext = {
     root,
     materials: options.materials,
+    ...(options.assets ? { assets: options.assets } : {}),
     batches,
     colliders,
     rng,
@@ -114,11 +118,15 @@ export function buildScene(plan: ScenePlan, options: BuildSceneOptions): SceneIn
             : [renderable.material]
           : [];
         for (const material of materials) {
-          // 库内材质由调用方统一释放；其余视为构建期临时材质。
-          if (!ctx.materials.owns(material)) material.dispose();
+          // 库内材质由调用方统一释放；资产材质与几何同理，归 AssetLibrary。
+          if (!ctx.materials.owns(material) && !ctx.assets?.ownsMaterial(material)) material.dispose();
         }
       });
-      for (const geometry of geometries) geometry.dispose();
+      for (const geometry of geometries) {
+        // 资产库几何跨场景共享，由 AssetLibrary.dispose() 统一释放。
+        if (ctx.assets?.ownsGeometry(geometry)) continue;
+        geometry.dispose();
+      }
 
       batches.clear();
       root.removeFromParent();

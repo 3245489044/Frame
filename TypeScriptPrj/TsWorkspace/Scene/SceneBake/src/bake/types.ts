@@ -11,6 +11,8 @@ export interface BakedMesh {
   readonly positions: Float32Array;
   readonly normals: Float32Array;
   readonly uvs: Float32Array | null;
+  /** 每顶点切线 [tx,ty,tz,tw]；无 UV 或几何退化时由纯计算层给兜底方向。 */
+  readonly tangents: Float32Array | null;
   readonly indices: Uint32Array;
 }
 
@@ -41,6 +43,14 @@ export interface BakedCollider {
   readonly placementId: string;
   readonly min: Vec3;
   readonly max: Vec3;
+}
+
+/** 资产在世界空间的包围盒；prop scope 恒被归一化到 XZ 居中、min.y=0。 */
+export interface BakedFootprint {
+  readonly min: Vec3;
+  readonly max: Vec3;
+  readonly size: Vec3;
+  readonly center: Vec3;
 }
 
 export interface BakedProvenance {
@@ -78,5 +88,7 @@ export interface BakedAsset {
   readonly anchors: readonly BakedAnchor[];
   readonly colliders: readonly BakedCollider[];
   readonly materials: readonly BakeMaterial[];
+  /** 资产级包围盒；prop scope 归一化后必有，compose/场景可为空。 */
+  readonly footprint?: BakedFootprint;
   readonly stats: BakedStats;
 }

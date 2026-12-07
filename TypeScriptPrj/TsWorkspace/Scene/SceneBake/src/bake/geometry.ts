@@ -13,6 +13,7 @@
  */
 
 import * as THREE from "three";
+import { planRefinement } from "scene-framework";
 
 const HALF_PI = Math.PI / 2;
 
@@ -313,7 +314,7 @@ function resamplePolyline(points: readonly number[][], factor: number): number[]
 }
 
 /** 闭合/近闭合网格统一向外：有向体积为负就把每个三角形翻面并把法线取反。 */
-function ensureOutward(geometry: THREE.BufferGeometry): void {  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+export function ensureOutward(geometry: THREE.BufferGeometry): void {  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
   const index = geometry.getIndex();
   if (!index) return;
   let volume = 0;
@@ -352,6 +353,98 @@ export interface LatheOptions {
   readonly segments: number;
   /** 母线细分倍数（1 = 原样；2–6 把折线抹成样条，曲面更连续）。 */
   readonly refine?: number;
+  /** 起始方位角（度，0 指向 +Z）。默认 0。 */
+  readonly arcStartDeg?: number;
+  /** 方位角跨度（度）。< 360 时得到带两条侧边界的开壳（开襟、半裙、兜帽）；默认 360。 */
+  readonly arcLengthDeg?: number;
+  /** 剖面末点的起始方位角：与 `arcStartDeg` 线性插值，用于「上合下开」的开襟（开襟边随高度外扩）。 */
+  readonly arcStartEndDeg?: number;
+  /** 剖面末点的方位角跨度：与 `arcLengthDeg` 线性插值。 */
+  readonly arcLengthEndDeg?: number;
+}
+
+/**
+ * 旋转体：逐站角度可变（上合下开的开襟），并且**把半径 0 的站点收成单个极点**。
+ *
+ * 为什么不用 `three` 的 LatheGeometry：
+ * ① 它的方位区间是常量，做不出「上合下开」；
+ * ② 剖面里的 `[0, h]` 会生成一圈自重合顶点——那些「三角」面积恒为 0，
+ *    在退化判据下就是每人一个错误。极点收成一个顶点后，端面变成正常的三角扇。
+ */
+function revolveProfile(
+  profile: readonly THREE.Vector2[],
+  segments: number,
+  startDeg: readonly [number, number],
+  lengthDeg: readonly [number, number],
+): THREE.BufferGeometry {
+  const count = profile.length;
+  const open = Math.abs(lengthDeg[0] - 360) > 1e-9 || Math.abs(lengthDeg[1] - 360) > 1e-9 ||
+    Math.abs(startDeg[1] - startDeg[0]) > 1e-9;
+  const columns = open ? segments + 1 : segments;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const rowIndex: number[] = [];
+  const rowPole: boolean[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const point = profile[i]!;
+    const f = count > 1 ? i / (count - 1) : 0;
+    const start = startDeg[0] + (startDeg[1] - startDeg[0]) * f;
+    const length = lengthDeg[0] + (lengthDeg[1] - lengthDeg[0]) * f;
+    rowIndex.push(positions.length / 3);
+    const pole = point.x < 1e-6;
+    rowPole.push(pole);
+    if (pole) {
+      positions.push(0, point.y, 0);
+      uvs.push(0.5, f);
+      continue;
+    }
+    for (let j = 0; j < columns; j++) {
+      const t = j / segments;
+      const angle = ((start + length * t) * Math.PI) / 180;
+      positions.push(point.x * Math.sin(angle), point.y, point.x * Math.cos(angle));
+      uvs.push(t, f);
+    }
+  }
+
+  const indices: number[] = [];
+  const ringIndex = (row: number, column: number): number => {
+    const base = rowIndex[row]!;
+    if (rowPole[row]) return base;
+    return base + (open ? column : column % columns);
+  };
+
+  for (let i = 0; i < count - 1; i++) {
+    const upperPole = rowPole[i]!;
+    const lowerPole = rowPole[i + 1]!;
+    if (upperPole && lowerPole) continue;
+    const quads = open ? segments : segments;
+    for (let j = 0; j < quads; j++) {
+      const next = open ? j + 1 : (j + 1) % columns;
+      const a = ringIndex(i, j);
+      const b = ringIndex(i, next);
+      const c = ringIndex(i + 1, j);
+      const d = ringIndex(i + 1, next);
+      if (upperPole) {
+        indices.push(a, c, d);
+        continue;
+      }
+      if (lowerPole) {
+        indices.push(a, b, c);
+        continue;
+      }
+      indices.push(a, c, d);
+      indices.push(a, d, b);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  ensureOutward(geometry);
+  return geometry;
 }
 
 /** 任意剖面绕 +Y 旋转（Lathe）。剖面的折线即母线，法线随母线连续。 */
@@ -365,9 +458,16 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
   );
   const profile = refined.map((point) => new THREE.Vector2(Math.max(0, point[0]), point[1]));
   const segments = Math.max(3, Math.min(Math.round(options.segments), 128));
-  const geometry = new THREE.LatheGeometry(profile, segments);
-  ensureOutward(geometry);
-  return geometry;
+  const arcLength = options.arcLengthDeg ?? 360;
+  const arcStart = options.arcStartDeg ?? 0;
+  const arcLengthEnd = options.arcLengthEndDeg ?? arcLength;
+  const arcStartEnd = options.arcStartEndDeg ?? arcStart;
+  for (const length of [arcLength, arcLengthEnd]) {
+    if (!(length > 0 && length <= 360)) {
+      throw new Error("lathe.arcLengthDeg / arcLengthEndDeg 必须在 (0, 360] 内");
+    }
+  }
+  return revolveProfile(profile, segments, [arcStart, arcStartEnd], [arcLength, arcLengthEnd]);
 }
 
 /** 截面第二半径（`radii[1]`）的定向轴。 */
@@ -396,6 +496,11 @@ export interface SweepOptions {
    * 保证"几何端点 = 脊线端点"。适合布片/发片这类薄片；管道类不要开（会切斜截面）。
    */
   readonly clampToSpine?: boolean;
+  /**
+   * 自适应细分：按脊线转折角分配站数（平直段降站、折角段加密），
+   * 取代均匀 `refine` 倍数估算；方案与三角数估算写入 `geometry.userData.refinement`。
+   */
+  readonly adaptive?: boolean;
 }
 
 /** 沿脊线扫掠椭圆截面（平行移动坐标架，避免扭转）。 */
@@ -405,11 +510,22 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   const sides = Math.max(3, Math.min(Math.round(options.sides), 64));
 
   // 参数域细分：脊线与半径同步重采样，二者站数必须保持一致。
-  const refine = Math.max(1, Math.min(Math.round(options.refine ?? 1), 6));
-  const refinedSpine = resamplePolyline(
-    options.spine.map((point) => [point[0], point[1], point[2]]),
-    refine,
+  // 自适应模式下先按转折角规划目标站数，反推均匀 CR 倍数（逐段非均匀插值留待后续）。
+  const spinePoints = options.spine.map((point) => [point[0], point[1], point[2]]);
+  const refinement = options.adaptive
+    ? planRefinement(spinePoints, { sides, baseStations: 1, maxStations: 4 })
+    : undefined;
+  const segmentCount = Math.max(1, options.spine.length - 1);
+  const targetStations = refinement?.totalStations ?? options.spine.length;
+  const refine = Math.max(
+    1,
+    Math.min(
+      Math.round(options.refine ?? 1),
+      6,
+      options.adaptive ? Math.max(1, Math.round((targetStations - 1) / segmentCount)) : 6,
+    ),
   );
+  const refinedSpine = resamplePolyline(spinePoints, refine);
   const refinedRadii = resamplePolyline(
     options.radii.map((radii) => [radii[0], radii[1]]),
     refine,
@@ -564,6 +680,14 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   ensureOutward(geometry);
+  if (refinement) {
+    geometry.userData["refinement"] = {
+      totalStations: refinement.totalStations,
+      estimatedTriangles: refinement.estimatedTriangles,
+      meanTurnAngle: refinement.meanTurnAngle,
+      perSegment: [...refinement.perSegment],
+    };
+  }
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   return geometry;

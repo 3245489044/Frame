@@ -23,6 +23,79 @@ import { SceneBakeError } from "../errors.js";
 type Json = unknown;
 type Lookup = ReadonlyMap<string, Record<string, unknown>>;
 
+/** 已知函数算子：参数已求值为数字；参数数不足抛错，不静默兜底。 */
+const KNOWN_FUNCTIONS: Readonly<Record<string, (args: number[]) => number>> = {
+  clamp: (a) => {
+    need(a, 3, "clamp");
+    return Math.min(Math.max(a[0] as number, a[1] as number), a[2] as number);
+  },
+  lerp: (a) => {
+    need(a, 3, "lerp");
+    const t = Math.min(Math.max(a[2] as number, 0), 1);
+    return (a[0] as number) + ((a[1] as number) - (a[0] as number)) * t;
+  },
+  min: (a) => (a.length >= 2 ? Math.min(...a) : arity("min", a.length)),
+  max: (a) => (a.length >= 2 ? Math.max(...a) : arity("max", a.length)),
+  abs: (a) => {
+    need(a, 1, "abs");
+    return Math.abs(a[0] as number);
+  },
+  /** cond(条件, 真值, 假值)：条件 >0.5 取真值，否则取假值。 */
+  cond: (a) => {
+    need(a, 3, "cond");
+    return (a[0] as number) > 0.5 ? (a[1] as number) : (a[2] as number);
+  },
+  sqrt: (a) => {
+    need(a, 1, "sqrt");
+    const x = a[0] as number;
+    if (x < 0) throw new SceneBakeError("derive/value-invalid", `sqrt 定义域为非负，实际: ${x}`, { op: "sqrt", x });
+    return Math.sqrt(x);
+  },
+  floor: (a) => {
+    need(a, 1, "floor");
+    return Math.floor(a[0] as number);
+  },
+  ceil: (a) => {
+    need(a, 1, "ceil");
+    return Math.ceil(a[0] as number);
+  },
+  round: (a) => {
+    need(a, 1, "round");
+    return Math.round(a[0] as number);
+  },
+  pow: (a) => {
+    need(a, 2, "pow");
+    return Math.pow(a[0] as number, a[1] as number);
+  },
+  sign: (a) => {
+    need(a, 1, "sign");
+    return Math.sign(a[0] as number);
+  },
+  /** step(edge, x)：x < edge 取 0，否则取 1（阶跃）。 */
+  step: (a) => {
+    need(a, 2, "step");
+    return (a[1] as number) < (a[0] as number) ? 0 : 1;
+  },
+  /** smoothstep(e0, e1, x)：在 [e0,e1] 间做 Hermite 平滑插值，结果 clamp 到 [0,1]。 */
+  smoothstep: (a) => {
+    need(a, 3, "smoothstep");
+    const e0 = a[0] as number;
+    const e1 = a[1] as number;
+    const x = a[2] as number;
+    if (e1 === e0) return x >= e0 ? 1 : 0;
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  },
+};
+
+function need(args: number[], count: number, name: string): void {
+  if (args.length !== count) throw new SceneBakeError("derive/arity", `${name} 需要 ${count} 个参数，实际 ${args.length}`, { name, args: args.length });
+}
+
+function arity(name: string, actual: number): never {
+  throw new SceneBakeError("derive/arity", `${name} 至少需要 2 个参数，实际 ${actual}`, { name, args: actual });
+}
+
 interface ExpressionResult {
   readonly ok: boolean;
   readonly value: number;
@@ -122,7 +195,7 @@ function parseRef(source: string, start: number, nodes: Lookup, locs: Lookup, bo
   return { ok: value !== undefined, value: value ?? Number.NaN, next: cursor };
 }
 
-/** 递归下降求值：只支持四则运算与括号，够表达一切「形状之间的比例关系」。 */
+/** 递归下降求值：四则运算、括号、一元负号、函数算子与条件分支。 */
 function evaluate(source: string, nodes: Lookup, locs: Lookup, bones: Lookup | undefined): ExpressionResult {
   let cursor = 0;
   let unresolved = false;
@@ -144,19 +217,53 @@ function evaluate(source: string, nodes: Lookup, locs: Lookup, bones: Lookup | u
   }
 
   function term(): number {
-    let value = number();
+    let value = factor();
     for (;;) {
       skip();
       const op = source[cursor];
       if (op !== "*" && op !== "/") return value;
       cursor++;
-      const right = number();
+      const right = factor();
       value = op === "*" ? value * right : value / right;
     }
   }
 
-  function number(): number {
+  /** 解析函数名；命中已知算子则吃括号内逗号分隔参数，否则回退为普通标识符报错。 */
+  function factor(): number {
     skip();
+    const fnMatch = /^[A-Za-z][A-Za-z0-9_]*/.exec(source.slice(cursor));
+    if (fnMatch) {
+      const name = fnMatch[0];
+      const ahead = source.slice(cursor + name.length);
+      if (ahead.startsWith("(")) {
+        const fn = KNOWN_FUNCTIONS[name];
+        if (!fn) {
+          throw new SceneBakeError("derive/syntax", `未知函数: ${name}（表达式: ${source}）`, { source, name });
+        }
+        cursor += name.length + 1; // 跳过名称与左括号
+        const args: number[] = [];
+        for (;;) {
+          skip();
+          if (source[cursor] === ")") {
+            cursor++;
+            break;
+          }
+          args.push(expression());
+          skip();
+          if (source[cursor] === ",") {
+            cursor++;
+            continue;
+          }
+          if (source[cursor] !== ")") {
+            throw new SceneBakeError("derive/syntax", `函数参数分隔符非法: ${source}`, { source, name });
+          }
+          cursor++;
+          break;
+        }
+        return fn(args);
+      }
+    }
+
     if (source[cursor] === "@") {
       const ref = parseRef(source, cursor, nodes, locs, bones);
       cursor = ref.next;
@@ -178,7 +285,7 @@ function evaluate(source: string, nodes: Lookup, locs: Lookup, bones: Lookup | u
     }
     if (source[cursor] === "-") {
       cursor++;
-      return -number();
+      return -factor();
     }
     const match = /^\d*\.?\d+(?:[eE][+-]?\d+)?/.exec(source.slice(cursor));
     if (!match) {

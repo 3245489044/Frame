@@ -119,7 +119,7 @@ internal sealed class SurfaceWindowState
     private static long WindowPageRevision(long localRevision)
         => localRevision <= 0
             ? 0
-            : checked((long)((ulong)localRevision << WindowRevisionShift) | 0xFFFF_FFFFul);
+            : checked((long)(((ulong)localRevision << WindowRevisionShift) | 0xFFFF_FFFFul));
 
     private static long CombineRevisions(long baselineRevision, long localRevision)
     {

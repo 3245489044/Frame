@@ -16,8 +16,10 @@
  *
  * 语义要点：
  * - 端点严格落在骨点上（t=0 就是 from，t=1 就是 to），所以肢体分段之间天然续接。
- * - `points` 是等分取样；要非等分就写 `t`（0..1 递增数组），两者二选一。
- * - `bow`/`lateral` 逐点给，长度必须等于取样点数；长度 1 时广播到所有点。
+ * - `points` 是等分取样；要非等分就写 `t`（严格递增数组），两者二选一。
+ *   `t` 允许越界（<0 或 >1）：沿骨段延长线外插，跨关节的护臂/护腕靠它。
+ * - `bow`（沿 +Z）/`lateral`（沿 +X）/`rise`（沿 +Y）逐点给，长度必须等于取样点数；
+ *   长度 1 时广播到所有点。这三个都是**形状量**，所以要写很小的数（厘米级）。
  */
 
 import type { SceneDecl } from "scene-framework";
@@ -34,6 +36,8 @@ export interface SpineBoneDecl {
   bow?: number | number[];
   /** 沿 +X 的逐点偏移（米，形状量）。 */
   lateral?: number | number[];
+  /** 沿 +Y 的逐点偏移（米，形状量）。手指/垂饰这类「挂在骨点上下垂」的件靠它。 */
+  rise?: number | number[];
 }
 
 type BoneTable = Readonly<Record<string, number | readonly number[]>>;
@@ -91,11 +95,6 @@ function readTs(decl: SpineBoneDecl): number[] {
         throw new SceneBakeError("spinebone/points-invalid", `spineBone.t 必须严格递增`, { t: decl.t });
       }
     }
-    if (decl.t[0] !== 0 || decl.t[decl.t.length - 1] !== 1) {
-      throw new SceneBakeError("spinebone/points-invalid", `spineBone.t 首项必须是 0、末项必须是 1`, {
-        t: decl.t,
-      });
-    }
     return [...decl.t];
   }
   const count = decl.points;
@@ -117,14 +116,20 @@ export function sampleSpine(params: SpineBoneDecl, bones: BoneTable): number[][]
   const ts = readTs(params);
   const bow = readOffsets(params.bow, ts.length, "bow");
   const lateral = readOffsets(params.lateral, ts.length, "lateral");
+  const rise = readOffsets(params.rise, ts.length, "rise");
 
   return ts.map((u, index) => {
-    // 端点直接取骨点原值，避免浮点插值在 t=1 处留下 1e-9 的缝。
-    if (index === 0) return [from[0] + lateral[0], from[1], from[2] + bow[0]];
-    if (index === ts.length - 1) return [to[0] + lateral[index], to[1], to[2] + bow[index]];
+    // t 正好落在端点上时直接取骨点原值，避免浮点插值在 t=1 处留下 1e-9 的缝。
+    // t 可以越界（沿骨段延长线外插）——护臂、护腕这类跨关节的件需要它。
+    if (index === 0 && u === 0) {
+      return [from[0] + lateral[0], from[1] + rise[0], from[2] + bow[0]];
+    }
+    if (index === ts.length - 1 && u === 1) {
+      return [to[0] + lateral[index], to[1] + rise[index], to[2] + bow[index]];
+    }
     return [
       from[0] * (1 - u) + to[0] * u + lateral[index],
-      from[1] * (1 - u) + to[1] * u,
+      from[1] * (1 - u) + to[1] * u + rise[index],
       from[2] * (1 - u) + to[2] * u + bow[index],
     ];
   });

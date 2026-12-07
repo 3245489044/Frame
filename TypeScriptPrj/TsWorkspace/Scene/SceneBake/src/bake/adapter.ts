@@ -25,9 +25,13 @@ import type { SweepWidthAxis } from "./geometry.js";
 import { applySurface } from "./surface.js";
 import { skullCapGeometry } from "./cap.js";
 import type { PlateOptions, RippleOptions } from "./surface.js";
+import { extrudeGeometry } from "./extrude.js";
 
 /** 单例工厂：基础原语统一来源。 */
 export const geometryFactory = new GeometryFactory();
+
+// 挤出轮廓：实现留在 SceneBake 适配器，装配入口注入统一工厂，避免 three-kit 反向依赖。
+geometryFactory.registerExtrude((params) => extrudeGeometry(params));
 
 /** 从烘焙参数抽取统一工厂可识别的字段（尺寸/圆角/分段）。 */
 function toFactoryParams(options: {
@@ -89,6 +93,10 @@ export function bakeLathe(options: {
   profile: readonly (readonly [number, number])[];
   segments: number;
   refine: number;
+  arcStartDeg?: number;
+  arcLengthDeg?: number;
+  arcStartEndDeg?: number;
+  arcLengthEndDeg?: number;
   ripple?: RippleOptions;
   thickness: number;
   plates?: PlateOptions;
@@ -97,6 +105,10 @@ export function bakeLathe(options: {
     profile: options.profile,
     segments: options.segments,
     refine: options.refine,
+    arcStartDeg: options.arcStartDeg,
+    arcLengthDeg: options.arcLengthDeg,
+    arcStartEndDeg: options.arcStartEndDeg,
+    arcLengthEndDeg: options.arcLengthEndDeg,
   });
   return applySurface(base, {
     ripple: options.ripple,
@@ -118,6 +130,7 @@ export function bakeSweep(options: {
   plates?: PlateOptions;
   widthAxis?: SweepWidthAxis;
   clampToSpine?: boolean;
+  adaptive?: boolean;
 }): THREE.BufferGeometry {
   const base = sweepGeometry({
     spine: options.spine,
@@ -128,6 +141,7 @@ export function bakeSweep(options: {
     capEnd: options.capEnd,
     widthAxis: options.widthAxis,
     clampToSpine: options.clampToSpine,
+    adaptive: options.adaptive,
   });
   return applySurface(base, {
     ripple: options.ripple,
@@ -157,6 +171,8 @@ export function bakeSkullCap(options: {
   back: number;
   segments: number;
   rings: number;
+  volume?: number;
+  sidePart?: number;
   ripple?: RippleOptions;
   thickness: number;
 }): THREE.BufferGeometry {
@@ -168,6 +184,8 @@ export function bakeSkullCap(options: {
     back: options.back,
     segments: options.segments,
     rings: options.rings,
+    volume: options.volume,
+    sidePart: options.sidePart,
   });
   return applySurface(base, { ripple: options.ripple, thickness: options.thickness });
 }

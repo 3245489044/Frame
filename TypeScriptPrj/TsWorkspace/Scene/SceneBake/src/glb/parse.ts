@@ -73,6 +73,7 @@ export interface ParsedMesh {
   readonly positions: Float32Array;
   readonly normals: Float32Array | null;
   readonly uvs: Float32Array | null;
+  readonly tangents: Float32Array | null;
   readonly indices: Uint32Array;
   readonly materialIndex: number;
 }
@@ -95,6 +96,8 @@ export interface ParsedGlb {
   /** Σ(每个 node 的 mesh 三角数)：实例化之后的真实绘制量。 */
   readonly drawnTriangleCount: number;
   readonly colliders: readonly { nodeId: string; placementId: string; min: number[]; max: number[] }[];
+  /** scenes[0].extras.footprint；旧文件可能没有。 */
+  readonly footprint: { min: number[]; max: number[]; size: number[]; center: number[] } | null;
 }
 
 const COMPONENT_SIZE: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
@@ -161,6 +164,23 @@ export function parseGlb(bytes: Uint8Array): ParsedGlb {
       })
     : [];
 
+  const rawFootprint = (sceneExtras as { footprint?: unknown }).footprint as
+    | { min?: number[]; max?: number[]; size?: number[]; center?: number[] }
+    | undefined;
+  const footprint =
+    rawFootprint &&
+    Array.isArray(rawFootprint.min) &&
+    Array.isArray(rawFootprint.max) &&
+    Array.isArray(rawFootprint.size) &&
+    Array.isArray(rawFootprint.center)
+      ? {
+          min: rawFootprint.min,
+          max: rawFootprint.max,
+          size: rawFootprint.size,
+          center: rawFootprint.center,
+        }
+      : null;
+
   let triangleCount = 0;
   for (const mesh of meshes) triangleCount += mesh.indices.length / 3;
 
@@ -183,6 +203,7 @@ export function parseGlb(bytes: Uint8Array): ParsedGlb {
     triangleCount,
     drawnTriangleCount,
     colliders,
+    footprint,
   };
 }
 
@@ -318,6 +339,8 @@ function readMesh(doc: GltfDocument, bin: Uint8Array, mesh: GltfMesh): ParsedMes
   const normals = normalAccessor === undefined ? null : readFloatAttribute(doc, bin, normalAccessor, 3);
   const uvAccessor = primitive.attributes["TEXCOORD_0"];
   const uvs = uvAccessor === undefined ? null : readFloatAttribute(doc, bin, uvAccessor, 2);
+  const tangentAccessor = primitive.attributes["TANGENT"];
+  const tangents = tangentAccessor === undefined ? null : readFloatAttribute(doc, bin, tangentAccessor, 4);
 
   let indices: Uint32Array;
   if (primitive.indices === undefined) {
@@ -327,7 +350,7 @@ function readMesh(doc: GltfDocument, bin: Uint8Array, mesh: GltfMesh): ParsedMes
     indices = readIndices(doc, bin, primitive.indices);
   }
 
-  return { positions, normals, uvs, indices, materialIndex: primitive.material ?? 0 };
+  return { positions, normals, uvs, tangents, indices, materialIndex: primitive.material ?? 0 };
 }
 
 /** 展开节点树并累计世界矩阵（列主序 4x4）。 */

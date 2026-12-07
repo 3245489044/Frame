@@ -120,10 +120,16 @@ export interface CorridorSpec {
 export interface AutoLayoutSpec {
   /** 默认 true（写了 autoLayout 就是启用了）。 */
   enabled?: boolean;
-  /** 全局密度倍率，默认 1。 */
+  /** 全局密度倍率，默认 1。作用于实体掩体与装饰的基础槽位件数。 */
   densityScale?: number;
   /** 全局占地覆盖率上限（0..1）；缺省用骨架自己的声明。 */
   maxCoverage?: number;
+  /**
+   * 可穿行小装饰（资产声明 solid:false）的额外密度倍率，默认 1。
+   * 模型无关：只按“是否产生碰撞”分流，不点名具体模型；装饰件不计入掩体覆盖率预算、
+   * 不参与通路连通性守卫，席位抽样也按小件放宽，因此可以在通行空隙里成簇加密。
+   */
+  decorDensityScale?: number;
 }
 
 export interface LayoutConfig {
@@ -186,6 +192,7 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
         enabled: input.autoLayout.enabled ?? true,
         densityScale: input.autoLayout.densityScale ?? 1,
         maxCoverage: input.autoLayout.maxCoverage ?? DEFAULT_MAX_COVERAGE,
+        decorDensityScale: input.autoLayout.decorDensityScale ?? 1,
       }
     : undefined;
   return {
@@ -369,6 +376,11 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
     if (config.autoLayout.maxCoverage <= 0 || config.autoLayout.maxCoverage > 1) {
       bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.maxCoverage 必须落在 (0, 1]", {
         path: "autoLayout.maxCoverage",
+      });
+    }
+    if (config.autoLayout.decorDensityScale !== undefined && !(config.autoLayout.decorDensityScale > 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.decorDensityScale 必须 > 0", {
+        path: "autoLayout.decorDensityScale",
       });
     }
     if (config.assets.length === 0) {

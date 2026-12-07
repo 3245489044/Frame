@@ -288,6 +288,7 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
     props,
     anchors: anchorPlacement.anchors,
     diagnostics: bag.toArray(),
+    ...(autoPlacement?._d ? { _d: autoPlacement._d } : {}),
   };
 
   const validation = validateLayout(provisional);
@@ -306,6 +307,7 @@ function withRetryNote(plan: LayoutPlan, attempt: number): LayoutPlan {
 
 interface AutoPlacement extends AnchorPlacement {
   readonly props: readonly LayoutProp[];
+  readonly _d?: { decorReq: number; decorNoAsset: number; decorNoSeat: number; decorPlaced: number };
 }
 
 /**
@@ -343,11 +345,12 @@ function runAutoLayout(
     rng: streams.decor,
     densityScale: spec.densityScale,
     maxCoverage: spec.maxCoverage,
+    decorDensityScale: spec.decorDensityScale,
     keepOut,
   });
   bag.merge(placement.diagnostics);
 
-  return { props: placement.props, anchors: anchorPlacement.anchors, diagnostics: bag.toArray() };
+  return { props: placement.props, anchors: anchorPlacement.anchors, diagnostics: bag.toArray(), _d: placement._d };
 }
 
 /** 物件占地 → 采样禁区；footprint 优先（自动排布必填），否则退回碰撞盒平面尺寸。 */

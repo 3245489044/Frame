@@ -234,30 +234,41 @@ public static class SliceIntegrity
     }
 
     /// <summary>
-    /// 终裁引用齐全：每个 <c>&lt;prefix&gt;:&lt;startSuffix&gt;</c> 必须有恰好一个对应的
-    /// <c>&lt;prefix&gt;:&lt;terminalSuffix&gt;</c>（E7/E10 的结构载体：不读日志）。
-    /// 返回缺失终裁的 start 引用名（空集 = 通过）。
+    /// 终裁引用齐全（单后缀口径；仅用于「调用方已确定单一 scope」的场合）。
     /// </summary>
     public static IReadOnlyList<string> MissingTerminalRefs(
         IEnumerable<SliceRef> refs,
         string startSuffix = ":start",
         string terminalSuffix = ":settle")
+        => MissingTerminalRefs(refs, _ => (startSuffix, terminalSuffix));
+
+    /// <summary>
+    /// 终裁引用齐全（按 scope 取后缀对）：每个 <c>&lt;prefix&gt;:&lt;start&gt;</c> 必须有恰好一个对应的
+    /// <c>&lt;prefix&gt;:&lt;terminal(scope)&gt;</c>（E7/E10 的结构载体：不读日志）。
+    /// <para>禁单一默认参数：不同 scope 的终裁后缀不同，混用会让某一 scope 恒报 missing&gt;0。</para>
+    /// 返回缺失终裁的 start 引用名（空集 = 通过）。
+    /// </summary>
+    public static IReadOnlyList<string> MissingTerminalRefs(
+        IEnumerable<SliceRef> refs,
+        Func<string, (string Start, string Terminal)> suffixPairOfScope)
     {
         ArgumentNullException.ThrowIfNull(refs);
+        ArgumentNullException.ThrowIfNull(suffixPairOfScope);
         var names = new HashSet<string>(StringComparer.Ordinal);
         var starts = new List<(string Scope, string Name)>();
         foreach (var reference in refs)
         {
             names.Add(reference.Scope + "\u0000" + reference.Name);
-            if (!reference.Name.EndsWith(startSuffix, StringComparison.Ordinal)) continue;
-            starts.Add((reference.Scope, reference.Name[..^startSuffix.Length]));
+            var pair = suffixPairOfScope(reference.Scope);
+            if (pair.Start is null || !reference.Name.EndsWith(pair.Start, StringComparison.Ordinal)) continue;
+            starts.Add((reference.Scope, reference.Name[..^pair.Start.Length]));
         }
 
         var missing = new List<string>();
         foreach (var (scope, prefix) in starts)
         {
-            var terminal = prefix + terminalSuffix;
-            if (!names.Contains(scope + "\u0000" + terminal)) missing.Add(prefix + startSuffix);
+            var terminal = prefix + suffixPairOfScope(scope).Terminal;
+            if (!names.Contains(scope + "\u0000" + terminal)) missing.Add(prefix + suffixPairOfScope(scope).Start);
         }
 
         return missing;

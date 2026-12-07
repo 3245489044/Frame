@@ -1,0 +1,32 @@
+{
+  "name": "loot-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "LootKit — 引擎无关的格栅战利品内核：格栅占位/堆叠（GridInventory）、容器搜索进度（SearchFlow）、按权重与价值预算滚动内容。零依赖，目录/规格/掉落表/随机源全部注入。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "inventory",
+    "grid",
+    "loot",
+    "framework"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

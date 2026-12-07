@@ -1,0 +1,36 @@
+{
+  "name": "anim-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "AnimKit — 引擎无关的程序化动画内核：位姿叠加（PoseComposer）、标量通道（Channel）、关键帧状态机（ClipMachine）。只依赖 scene-framework 的数值原语，对 3D 只以 TransformTarget 结构接口接触。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "animation",
+    "pose",
+    "spring",
+    "clip",
+    "framework"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "scene-framework": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

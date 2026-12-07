@@ -102,6 +102,8 @@ export {
 export type { Aabb } from "./math/aabb.js";
 export { aabbEquals, aabbFromBox } from "./math/aabb.js";
 export { clamp, clampInt, damp, lerp, smoothstep, smoothstep01 } from "./math/num.js";
+export { SPRING_MAX_STEP, springStep } from "./math/spring.js";
+export type { SpringState } from "./math/spring.js";
 
 // ─── 过程化 ──────────────────────────────────────────────────
 
@@ -211,6 +213,11 @@ export type { Disposable } from "./runtime/disposable.js";
 export { disposeAll, isDisposable } from "./runtime/disposable.js";
 export type { FrameCallback, LoopOptions } from "./runtime/loop.js";
 export { FrameLoop } from "./runtime/loop.js";
+
+// ─── 导航（栅格 A*，纯数据、零 THREE）────────────────────────────
+
+export type { NavBox, NavPoint, NavGridOptions, NavRandom, NavBakeOptions } from "./world/navigation.js";
+export { NavGrid, buildNavGrid } from "./world/navigation.js";
 
 // ─── 物理 ────────────────────────────────────────────────────
 

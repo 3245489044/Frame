@@ -9,7 +9,7 @@
 import type { Rng } from "scene-framework";
 import { DiagnosticBag, type Diagnostic } from "scene-framework";
 
-import type { PropAffinity } from "./assets.js";
+import type { PropAffinity, NormalizedAssetSpec } from "./assets.js";
 import type { LayoutRole } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { CountRange } from "./types.js";
@@ -192,26 +192,43 @@ export interface ResolvedSlot {
   readonly slot: ArchetypeSlotSpec;
   readonly count: number;
   readonly affinity: PropAffinity;
+  /** 该槽位只允许的材质：decor=可穿行小装饰，solid=实体掩体，undefined=不限。 */
+  readonly material?: 'decor' | 'solid';
 }
 
-/** 槽位 → 实际件数：count 优先，否则按面积 × per100m2，再乘全局密度倍率。 */
+/**
+ * 槽位 → 实际件数：count 优先，否则按面积 × per100m2 乘对应密度倍率。
+ * 模型无关分流：同一类别下，可穿行资产（solid:false）走 decorDensityScale，
+ * 实体掩体走 densityScale；两类候选各自按倍率折算件数，混装槽位互不放大。
+ */
 export function resolveSlots(
   archetype: RoomArchetype,
   area: number,
   densityScale: number,
   rng: Rng,
+  decorDensityScale = densityScale,
+  assets: readonly NormalizedAssetSpec[] = [],
 ): ResolvedSlot[] {
   const slots: ResolvedSlot[] = [];
   for (const slot of archetype.slots) {
-    let count: number;
+    const candidates = assets.filter((asset) => asset.classes.includes(slot.class));
+    const decorCandidates = candidates.filter((asset) => !asset.solid);
+    const solidCandidates = candidates.filter((asset) => asset.solid);
+
+    const pushSlot = (count: number, pool: readonly NormalizedAssetSpec[], material?: 'decor' | 'solid'): void => {
+      if (count <= 0 || pool.length === 0) return;
+      slots.push({ slot, count, affinity: slot.affinity ?? PROP_AFFINITY_FALLBACK, material });
+    };
+
     if (slot.count) {
-      count = rng.int(slot.count.min, slot.count.max);
-    } else {
-      const density = Math.max(0, slot.per100m2 ?? 0) * (area / 100) * Math.max(0, densityScale);
-      count = Math.round(density);
+      // 绝对件数区间不按材质拆分：实体与装饰共用同一节奏。
+      pushSlot(rng.int(slot.count.min, slot.count.max), candidates);
+      continue;
     }
-    if (count <= 0) continue;
-    slots.push({ slot, count, affinity: slot.affinity ?? PROP_AFFINITY_FALLBACK });
+
+    const base = Math.max(0, slot.per100m2 ?? 0) * (area / 100);
+    pushSlot(Math.round(base * Math.max(0, densityScale)), solidCandidates, 'solid');
+    pushSlot(Math.round(base * Math.max(0, decorDensityScale)), decorCandidates, 'decor');
   }
   slots.sort((a, b) => {
     const priorityA = a.slot.priority ?? a.count;

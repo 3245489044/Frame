@@ -278,17 +278,27 @@ export function pickAssetForClass(
     readonly rng: Rng;
     /** 被排除的资产（簇已满、或上一个候选排不下）。 */
     readonly exclude?: ReadonlySet<string>;
+    /** 限定材质：decor=可穿行小件，solid=实体掩体；缺省不限。 */
+    readonly material?: 'decor' | 'solid';
   },
 ): NormalizedAssetSpec | null {
   const pool = assets.filter(
     (asset) =>
       asset.classes.includes(request.className) &&
       (!asset.roles || asset.roles.includes(request.role)) &&
-      !request.exclude?.has(asset.id),
+      !request.exclude?.has(asset.id) &&
+      (request.material === undefined ||
+        (request.material === 'decor' ? !asset.solid : asset.solid)),
   );
   return weightedPick(
     pool,
-    (asset) => assetWeightForRole(asset, request.role) / (1 + (request.uses.get(asset.id) ?? 0)),
+    (asset) => {
+      const base = assetWeightForRole(asset, request.role);
+      const uses = request.uses.get(asset.id) ?? 0;
+      // 可穿行装饰允许成簇重复摆放：去重衰减更弱；实体掩体仍强去重，避免一房刷满同一种掩体。
+      const decay = asset.solid ? 1 + uses : 1 + uses * 0.15;
+      return base / decay;
+    },
     request.rng,
   );
 }

@@ -165,10 +165,16 @@ export function readPlates(params: Readonly<Record<string, unknown>>): PlateOpti
   };
 }
 
-/** 圆角弧度细分：默认 4（三角数 ≈ 12 + 24s + 16s²）。 */
+/**
+ * 圆角弧度细分：默认 2（三角数 = 12 + 16s + 16s²，s=2 为 108）。
+ *
+ * 这里曾经默认 4，但旧的"伪圆角"（3×3×3 盒顶点内缩）恒为 96 顶点 / 108 三角，segments
+ * 完全不参与，4 只是个空转的默认值。换成真 Minkowski 内核后 segments 真的按 s 切弧，
+ * 默认 2 才能保持原库的面数不涨（s=4 会到 332 三角/盒，40 尺柜直接从 10.4k 涨到 31.9k）。
+ */
 export function readSegments(params: Readonly<Record<string, unknown>>): number {
   const value = params["bevelSegments"];
-  if (value === undefined) return 4;
+  if (value === undefined) return 2;
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new SceneBakeError("props/param-invalid", `参数 bevelSegments 必须是数字，实际: ${String(value)}`, { value });
   }

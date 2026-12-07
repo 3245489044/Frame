@@ -14,7 +14,7 @@ export function createWallProp(emit: PropEmit): PropBuilderEntry {
       { name: "size", type: "[width,height,thickness]", default: "[2,2,0.2]", note: "墙面尺寸" },
       { name: "material", type: "string", default: "m_default", note: "材质 id" },
       { name: "bevel", type: "number", default: "0.02", note: "棱边圆角半径（米）；0 = 直角盒" },
-      { name: "bevelSegments", type: "number", default: "4", note: "圆角弧度细分 1–8（越大越圆）" },
+      { name: "bevelSegments", type: "number", default: "2", note: "圆角弧度细分 1–8（越大越圆；默认 2 与旧库面数持平）" },
     ],
   } as const;
 

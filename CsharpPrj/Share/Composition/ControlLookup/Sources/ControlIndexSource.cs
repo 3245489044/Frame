@@ -35,5 +35,8 @@ public sealed class ControlIndexSource : IControlLookupSource
     }
 
     public Control? FindByName(Control root, string name)
-        => FindByName(name);
+    {
+        var candidate = FindByName(name);
+        return ControlTraverser.IsWithinRoot(candidate, root) ? candidate : null;
+    }
 }

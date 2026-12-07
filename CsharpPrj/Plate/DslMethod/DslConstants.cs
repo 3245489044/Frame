@@ -63,6 +63,9 @@ public enum DslSymbolKind
     // Ushar 状态机声明语言单元（[Machine]）：类型级状态机定义（states/transitions/step/guard；
     // 禁实例字段）。运行时解释归 BasicMethod.StateMachine.Hierarchy（本表只登记符号类型）。
     Machine,
+    // Ushar 基础片段语言单元（[Fragment]）：node/task/history/turn 的声明式片段
+    // （kind + 强类型端口 in/out + 绑定 machine/effect/read/write）。组合算子见 [Flow] step/~/connects。
+    Fragment,
     Unknown,
 }
 

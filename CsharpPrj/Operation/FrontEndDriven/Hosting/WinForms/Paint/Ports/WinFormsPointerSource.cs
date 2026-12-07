@@ -161,7 +161,10 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
         if (sender is Form form) Detach(form);
     }
 
-    private void OnFormDeactivate(object? sender, EventArgs e) => ForceEndDrag("window-deactivate");
+    private void OnFormDeactivate(object? sender, EventArgs e)
+    {
+        if (sender is Form form) ForceEndDrag(form, "window-deactivate");
+    }
 
     private void Detach(Form form)
     {
@@ -229,31 +232,32 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// </summary>
     private void ApplyPointer(Form form, System.Drawing.Point client, bool inside, int message)
     {
-        var wasInside = _inside;
+        var windowState = StateOf(form);
+        var wasInside = windowState.Inside;
         // 按下/抬起必须先于采样：否则本拍交付的相位仍是上一拍（Down 事件带 Down=false）。
-        if (message == WmLeftButtonDown) _buttonDown = true;
-        else if (message == WmLeftButtonUp) _buttonDown = false;
+        if (message == WmLeftButtonDown) windowState.ButtonDown = true;
+        else if (message == WmLeftButtonUp) windowState.ButtonDown = false;
         var state = Sample(form, client, inside);
 
         switch (message)
         {
             case WmLeftButtonDown:
                 var capture = CardDragSession.Instance.PointerPressed(form, state, client);
-                if (capture is not null) SetCapture(capture);
+                if (capture is not null) SetCapture(form, windowState, capture);
                 break;
 
             case WmLeftButtonUp:
                 CardDragSession.Instance.PointerReleased(state);
-                ReleaseCapture();
+                ReleaseCapture(windowState);
                 break;
 
             default:
-                if (_buttonDown) CardDragSession.Instance.PointerMoved(state);
+                if (windowState.ButtonDown) CardDragSession.Instance.PointerMoved(state);
                 break;
         }
 
-        // 按下/抬起是结构性事件（权重/拖拽会话边界）：必须立即通知，不受活动期节拍限制。
-        NotifyChanged(wasInside, force: message is WmLeftButtonDown or WmLeftButtonUp);
+        // 只有收到输入的窗口发布变化；其它窗口的 pending 不被唤醒或清空。
+        NotifyChanged(form, windowState, wasInside, force: message is WmLeftButtonDown or WmLeftButtonUp);
     }
 
     /// <inheritdoc />
@@ -334,13 +338,16 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// </summary>
     private SurfacePointerState Sample(Form form, System.Drawing.Point client, bool inside)
     {
-        _x = SurfaceLocMath.DipsOf(client.X, form.DeviceDpi);
-        _y = SurfaceLocMath.DipsOf(client.Y, form.DeviceDpi);
-        _inside = inside;
-        _stamp = Environment.TickCount64;
+        var state = StateOf(form);
+        state.X = SurfaceLocMath.DipsOf(client.X, form.DeviceDpi);
+        state.Y = SurfaceLocMath.DipsOf(client.Y, form.DeviceDpi);
+        state.Inside = inside;
+        state.Stamp = Environment.TickCount64;
         // 不在这里回写 _form：采样只产指针状态，附着关系由 Attach/Detach 单一写者维护。
-        return new SurfacePointerState(_x, _y, _inside, _stamp) { Down = _buttonDown };
+        return ReadState(state);
     }
+
+    private WindowPointerState StateOf(Form form) => _windowStates.GetOrCreateValue(form);
 
     /// <summary>
     /// 指针光通知（保留既有语义：仅在进入客户区或自内向外离开时触发）。
@@ -350,34 +357,36 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// </summary>
     /// <param name="wasInside">进入本消息前是否在客户区内。</param>
     /// <param name="force">true = 结构性事件，跳过活动期节拍限制。</param>
-    private void NotifyChanged(bool wasInside, bool force = false)
+    private void NotifyChanged(
+        Form form, WindowPointerState state, bool wasInside, bool force = false)
     {
-        if (!_inside && !wasInside) return;
+        if (!state.Inside && !wasInside) return;
         if (!SurfacePointerEmissionPolicy.Allows(Environment.TickCount64, CarrierActivityClock.IsActive, force))
             return;
         Interlocked.Increment(ref _notifyCount);
+        WindowChanged?.Invoke(form);
         Changed?.Invoke();
     }
 
-    private void SetCapture(Control target)
+    private void SetCapture(Form form, WindowPointerState state, Control target)
     {
         if (target.IsDisposed || !target.IsHandleCreated) return;
-        _captureTarget = target;
+        state.CaptureTarget = target;
         try
         {
             target.Capture = true;
         }
         catch (Exception)
         {
-            _captureTarget = null;
+            state.CaptureTarget = null;
         }
     }
 
-    /// <summary>释放捕获（先清引用，避免自己释放触发的 WM_CAPTURECHANGED 被误判为「被夺走」）。</summary>
-    private void ReleaseCapture()
+    /// <summary>释放本窗捕获（先清引用，避免自己释放触发的 WM_CAPTURECHANGED 被误判为「被夺走」）。</summary>
+    private void ReleaseCapture(WindowPointerState state)
     {
-        var target = _captureTarget;
-        _captureTarget = null;
+        var target = state.CaptureTarget;
+        state.CaptureTarget = null;
         if (target is null) return;
         try
         {
@@ -395,35 +404,72 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
     /// </summary>
     private void OnCaptureChanged()
     {
-        var target = _captureTarget;
-        if (target is null) return;
-        if (!target.IsDisposed && target.IsHandleCreated && GetCapture() == target.Handle) return;
-        ForceEndDrag("capture-changed");
+        // 捕获通知可能属于任一窗口；逐窗核对，只有确实失去捕获的窗口才结束自己的拖拽。
+        foreach (var form in AttachedFormsSnapshot())
+        {
+            if (!_windowStates.TryGetValue(form, out var state)) continue;
+            var target = state.CaptureTarget;
+            if (target is null) continue;
+            if (!target.IsDisposed && target.IsHandleCreated && GetCapture() == target.Handle) continue;
+            EndWindowDrag(form, state, "capture-changed", notify: true);
+        }
     }
 
-    /// <summary>强制结束拖拽（失焦 / 捕获被夺走 / 窗口销毁）：释放捕获并让会话回 Idle。</summary>
+    private System.Collections.Generic.IReadOnlyList<Form> AttachedFormsSnapshot()
+    {
+        var forms = new System.Collections.Generic.List<Form>();
+        foreach (var form in _windowStates)
+            if (!form.IsDisposed) forms.Add(form);
+        return forms;
+    }
+
+    /// <summary>兼容入口：结束当前活动窗拖拽；新代码应使用带 Form 的重载。</summary>
     internal void ForceEndDrag(string reason)
     {
-        var wasButtonDown = _buttonDown;
-        _buttonDown = false;
-        CardDragSession.Instance.Cancel(reason);
-        ReleaseCapture();
-        // 活动期节拍可能吞掉了最后一条位移：拖拽结束强制发一次（否则光斑停在节流窗口内的旧位置）。
-        if (wasButtonDown) NotifyChanged(_inside, force: true);
+        var form = Current();
+        if (form is not null) ForceEndDrag(form, reason);
     }
 
-    private void ClearInside()
+    internal void ForceEndDrag(Form form, string reason)
     {
-        if (!_inside) return;
-        _inside = false;
-        _stamp = Environment.TickCount64;
+        if (!_windowStates.TryGetValue(form, out var state)) return;
+        EndWindowDrag(form, state, reason, notify: true);
+    }
+
+    private void EndWindowDrag(Form form, WindowPointerState state, string reason, bool notify)
+    {
+        var wasButtonDown = state.ButtonDown;
+        state.ButtonDown = false;
+        // 拖拽会话当前是进程级单例；仅当结束的是拥有捕获/按下态的窗口时才取消，避免 B 窗失焦杀掉 A 窗会话。
+        if (wasButtonDown || ReferenceEquals(_activeState, state)) CardDragSession.Instance.Cancel(reason);
+        ReleaseCapture(state);
+        // 活动期节拍可能吞掉了最后一条位移：拖拽结束强制发一次（否则光斑停在节流窗口内的旧位置）。
+        if (notify && wasButtonDown) NotifyChanged(form, state, state.Inside, force: true);
+    }
+
+    private void ClearInside(Form form)
+    {
+        var state = StateOf(form);
+        if (!state.Inside) return;
+        state.Inside = false;
+        state.Stamp = Environment.TickCount64;
         // 离开客户区是结构性事件（权重 0↔峰值，所有镜面一起变）：必须立即通知，不受活动期节拍限制。
         // 与位移共用同一条发射闸（policy 的唯一调用点 + 同一次计数/通知），不另写一份同义收尾。
-        NotifyChanged(wasInside: true, force: true);
+        NotifyChanged(form, state, wasInside: true, force: true);
     }
 
     private Form? Current()
         => _form is not null && _form.TryGetTarget(out var form) && !form.IsDisposed && form.IsHandleCreated
             ? form
             : null;
+
+    /// <summary>
+    /// 全局 <c>SurfaceLightRegistry.Pointer</c> 仍是单值时的最小发布所有权校验。
+    /// 非活动窗不得覆盖活动窗；只有当前 owner，或已无活动窗时的清空操作可以发布。
+    /// </summary>
+    internal bool CanPublishGlobal(Form form, bool clearing)
+    {
+        var current = Current();
+        return current is null ? clearing : ReferenceEquals(current, form);
+    }
 }

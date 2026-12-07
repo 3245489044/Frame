@@ -202,14 +202,16 @@ internal static class CardLayoutWriteback
 
         if (parent is not null
             && LayoutBasisReader.TryResolvePhysicalChildArea(
-                entityManager, entity, parent, out var originX, out var originY, out var physicalWidth, out var physicalHeight)
-            && (physicalWidth > 0 && physicalHeight > 0 || !hasRecordedSize))
+                entityManager, entity, parent, out var originX, out var originY, out var physicalWidth, out var physicalHeight))
         {
             // 已结算父尺寸与物理内容区同源；物理读数用于确定 inset 原点，记录值用于保持与 LayoutSystem 相同的分母。
             var width = hasRecordedSize ? self.ParentWidth : physicalWidth;
             var height = hasRecordedSize ? self.ParentHeight : physicalHeight;
-            basis = new ParentBasis(originX, originY, width, height);
-            return width > 0 && height > 0;
+            if (width > 0 && height > 0)
+            {
+                basis = new ParentBasis(originX, originY, width, height);
+                return true;
+            }
         }
 
         if (hasRecordedSize)
@@ -241,8 +243,10 @@ internal static class CardLayoutWriteback
         var computed = entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var current)
             ? current
             : default;
-        computed.Left = origin.X + boundsPx.X;
-        computed.Top = origin.Y + boundsPx.Y;
+        // EcsParentOrigin 给的是父外框原点；ComputedLayout.Left/Top 与 LayoutSolver 一样包含父内容 inset。
+        // 兜底也必须使用同一内容原点，否则无布局系统的宿主会把 Tab/边框偏移再丢掉。
+        computed.Left = origin.X + (boundsPx.X + parentBasis.OriginX);
+        computed.Top = origin.Y + (boundsPx.Y + parentBasis.OriginY);
         computed.Width = boundsPx.Width;
         computed.Height = boundsPx.Height;
         if (hasParentBasis)

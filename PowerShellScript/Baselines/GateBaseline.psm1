@@ -109,7 +109,11 @@ function Get-BaselineSpecMetadata
                 if ([string]::IsNullOrWhiteSpace([string]$rel)) { continue }
                 $name = [IO.Path]::GetFileNameWithoutExtension([string]$rel)
                 $full = [IO.Path]::GetFullPath((Join-Path $repoRoot ([string]$rel)))
-                if (-not $script:SpecBaselinePathByName.ContainsKey($name)) { $script:SpecBaselinePathByName[$name] = $full }
+                if (-not $script:SpecBaselinePathByName.ContainsKey($name)) {
+                    $script:SpecBaselinePathByName[$name] = @($full)
+                } elseif (@($script:SpecBaselinePathByName[$name]) -notcontains $full) {
+                    $script:SpecBaselinePathByName[$name] = @($script:SpecBaselinePathByName[$name]) + $full
+                }
                 if (-not $script:SpecModeByName.ContainsKey($name)) { $script:SpecModeByName[$name] = $script:SpecModeByName[$gate] }
                 if (-not $script:SpecPromotionByName.ContainsKey($name)) { $script:SpecPromotionByName[$name] = $entry.promotion }
             }
@@ -120,6 +124,7 @@ function Get-BaselineSpecMetadata
         # 索引缺失/损坏时仍允许按文件名装载事实基线；U13/GateSurfaceFresh 会单独判红。
         $script:SpecModeByName = @{}
         $script:SpecPromotionByName = @{}
+        $script:SpecBaselinePathByName = @{}
     }
 }
 
@@ -155,12 +160,33 @@ function Import-GateBaseline
     }
     else
     {
-        $index = Get-BaselineIndex
-        if (-not $index.ContainsKey($Name))
+        Get-BaselineSpecMetadata
+        $specPaths = @()
+        if ($script:SpecBaselinePathByName.ContainsKey($Name)) { $specPaths = @($script:SpecBaselinePathByName[$Name]) }
+        if ($specPaths.Count -gt 1)
         {
-            throw "门禁基线文件缺失：$Name.psd1（根 = $($script:BaselinesRoot)；禁内联基线常量；约定见 Baselines\README.md）"
+            throw "spec 中同名基线对应多个路径，无法为 $Name 唯一选择：$($specPaths -join '; ')"
         }
-        $baselinePath = $index[$Name]
+        $specPath = if ($specPaths.Count -eq 1) { [string]($specPaths[0]) } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($specPath))
+        {
+            $root = [IO.Path]::GetFullPath($script:BaselinesRoot)
+            if (-not $specPath.StartsWith($root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))
+            {
+                throw "spec 基线越出 Baselines 根：$Name -> $specPath"
+            }
+            if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { throw "spec 声明的基线文件缺失：$Name -> $specPath" }
+            $baselinePath = $specPath
+        }
+        else
+        {
+            $index = Get-BaselineIndex
+            if (-not $index.ContainsKey($Name))
+            {
+                throw "门禁基线文件缺失：$Name.psd1（根 = $($script:BaselinesRoot)；禁内联基线常量；约定见 Baselines\README.md）"
+            }
+            $baselinePath = $index[$Name]
+        }
     }
 
     $data = Import-PowerShellDataFile -LiteralPath $baselinePath

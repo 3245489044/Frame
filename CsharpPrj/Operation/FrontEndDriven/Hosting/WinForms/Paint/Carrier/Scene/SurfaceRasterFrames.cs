@@ -62,7 +62,11 @@ internal static class SurfaceRasterFrames
         return new SurfaceRasterFrame(width, height, stride, SurfaceRasterFormat.SrgbRgba8, pixels);
     }
 
-    /// <summary>光栅帧 → 位图目标（整帧覆盖；失败给原因码不抛）。</summary>
+    /// <summary>
+    /// 光栅帧 → 位图目标（整帧覆盖；失败给原因码不抛）。
+    /// <para>实验/未接线：生产呈现走 Present 宿主的直接像素链；此 Blit 仅供离线/测试回填，
+    /// 启用前需补 stride、裁剪与实际 DPI 验证。</para>
+    /// </summary>
     /// <param name="frame">合成帧。</param>
     /// <param name="target">目标位图（尺寸须 ≥ 帧；多余区域不动）。</param>
     /// <param name="code">失败原因码（成功为空串）。</param>

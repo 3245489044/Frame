@@ -87,11 +87,15 @@ public sealed class ControlLookupRegistry
         return ControlLookupResult.Miss;
     }
 
-    /// <summary>在指定根控件下按名称查找，首个命中返回。</summary>
+    /// <summary>在指定根控件子树内按名称查找（root 自身允许命中），首个通过边界校验的结果返回。</summary>
     public ControlLookupResult FindByName(Control root, string name)
     {
         if (root == null || string.IsNullOrWhiteSpace(name))
             return ControlLookupResult.Miss;
+
+        // 不支持 scoped 寻址的源可能退回全局索引；聚合器必须统一兜底，不能因高优先级命中越过 root。
+        if (string.Equals(root.Name, name, StringComparison.Ordinal))
+            return new ControlLookupResult(root, null);
 
         foreach (var source in GetOrderedSnapshot())
         {
@@ -99,7 +103,7 @@ public sealed class ControlLookupRegistry
                 continue;
 
             var control = source.FindByName(root, name);
-            if (control != null)
+            if (ControlTraverser.IsWithinRoot(control, root))
                 return new ControlLookupResult(control, source);
         }
 

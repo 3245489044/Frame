@@ -256,6 +256,15 @@
         Note = '反模式族守卫（P9）：clinerules\formula.md §8（族=通用规则单表）C1 族唯一/件数 ≥ 基线 · C2 covered ID 形态合法且全局唯一（每条恰属一族）· C3 crit∈{macro,micro} · C4 通用规则列非空 · C5 通用规则符号可解析（回指已注册定义点）· C6 ID 集合守恒（covered ⊇ 基线，只增不减）· C7 正/负对照；基线 = Baselines\Meta\AntiPatternFamily.psd1；-WriteBaseline 为写操作，聚合器禁用'
         Tier = 'fast'
     }
+    AspectGainDelta = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Data'
+        Expect = 0
+        Note = '切面增益差门（G1–G5）：增益模型单源 · 片段区间构造点=2 · 达标率公式单源 · [Fragment] 声明≥3 · 可疑项有消费 · 负对照必红'
+        Tier = 'fast'
+    }
     AssemblyClosure = @{
         Args = @{
             Check = $true
@@ -4292,6 +4301,18 @@
         Domain = 'Data'
         Expect = 0
         Note = 'Sqlite 白名单/封顶单源（B1/DUP-01）：`DefaultLimit=200`/`MaxLimit=1000` 字面量各恰 1 · `IsUserTable` 定义恰 1（SqliteTablePolicy）；正/负对照'
+        Tier = 'fast'
+    }
+    StateMachineDeclaration = @{
+        Args = @{
+            Check = $true
+            SelfTest = $true
+        }
+        Domain = 'Agent'
+        Expect = 0
+        Family = 'Runtime'
+        Form = 'Declaration'
+        Note = '状态机声明面（D1–D7）：[Machine] 类型级声明 · 迁移唯一/终态封闭/可达 · 实例字段=0 · 词元闭集 · manifest.machines 对账 · 零 step 登记 FlipBy · 正/负对照'
         Tier = 'fast'
     }
     StateMachineDefinition = @{

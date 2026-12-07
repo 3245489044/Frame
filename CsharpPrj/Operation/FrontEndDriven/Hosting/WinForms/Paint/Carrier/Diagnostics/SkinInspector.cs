@@ -39,6 +39,13 @@ public sealed class SkinInspector : ISkinInspector
     private static readonly ConcurrentDictionary<string, string> CaptureFailures =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>两张进程级诊断表的共同容量上限（超出按记录顺序淘汰最旧，避免唯一 id 无限增长）。</summary>
+    internal const int CaptureTableCapacity = 256;
+
+    private static readonly object CaptureTrimGate = new();
+    private static readonly Queue<string> CaptureOrder = new();
+    private static readonly Queue<string> CaptureFailureOrder = new();
+
     /// <summary>
     /// 下界/相对判据的能力缺口（**唯一文案来源**）：<c>MinDelta</c> 只证「偏离未换肤基线」，
     /// 相对快照只证「两帧不同」；二者都不含期望色，因此**不能**推出「渲染正确」。
@@ -196,8 +203,7 @@ public sealed class SkinInspector : ISkinInspector
             sample => sample.Point,
             sample => sample.Actual,
             StringComparer.Ordinal);
-        Captures[captureId] = new PixelCapture(report.Samples.Count, pixels);
-        CaptureFailures.TryRemove(captureId, out _);
+        RecordCapture(captureId, new PixelCapture(report.Samples.Count, pixels));
         evidence = $"capture={captureId} grid={grid} samples={report.Samples.Count} maxDelta={report.MaxDelta:0.0} maxPoint={report.MaxPoint}";
         return true;
     }
@@ -291,8 +297,7 @@ public sealed class SkinInspector : ISkinInspector
         }
 
         var pixels = report!.Samples.ToDictionary(sample => sample.Point, sample => sample.Actual, StringComparer.Ordinal);
-        Captures[captureId] = new PixelCapture(report.Samples.Count, pixels);
-        CaptureFailures.TryRemove(captureId, out _);
+        RecordCapture(captureId, new PixelCapture(report.Samples.Count, pixels));
         evidence = $"region-capture={captureId} grid={criteria.Grid} " + report.Describe();
         return true;
     }
@@ -576,9 +581,81 @@ public sealed class SkinInspector : ISkinInspector
             ? $"快照 '{captureId}' 未建立：同 id 的 capture 已执行但失败（{prior}）；against 无可比基线"
             : $"未找到像素快照 '{captureId}'（需先 assert {captureCommand} capture={captureId}）";
 
+    /// <summary>记录一次成功快照并限制进程级容量；同 id 覆盖不重复占队列。</summary>
+    private static void RecordCapture(string captureId, PixelCapture capture)
+    {
+        lock (CaptureTrimGate)
+        {
+            var isNew = !Captures.ContainsKey(captureId);
+            Captures[captureId] = capture;
+            CaptureFailures.TryRemove(captureId, out _);
+            if (isNew) CaptureOrder.Enqueue(captureId);
+            TrimCaptureTables();
+        }
+    }
+
     /// <summary>记录一次 capture 失败（供 against 分辨「漏写」与「执行过但失败」）。</summary>
     private static void RecordCaptureFailure(string captureId, string reason)
-        => CaptureFailures[captureId] = string.IsNullOrWhiteSpace(reason) ? "-" : reason;
+    {
+        lock (CaptureTrimGate)
+        {
+            var isNew = !CaptureFailures.ContainsKey(captureId);
+            CaptureFailures[captureId] = string.IsNullOrWhiteSpace(reason) ? "-" : reason;
+            if (isNew) CaptureFailureOrder.Enqueue(captureId);
+            TrimCaptureTables();
+        }
+    }
+
+    /// <summary>按 FIFO 淘汰超出上限的 id；队列与字典不一致时以字典当前键为准修复。</summary>
+    internal static void TrimCaptureTables()
+    {
+        lock (CaptureTrimGate)
+        {
+            while (CaptureOrder.Count > CaptureTableCapacity)
+            {
+                var id = CaptureOrder.Dequeue();
+                Captures.TryRemove(id, out _);
+            }
+
+            while (CaptureFailureOrder.Count > CaptureTableCapacity)
+            {
+                var id = CaptureFailureOrder.Dequeue();
+                CaptureFailures.TryRemove(id, out _);
+            }
+
+            // 反射/测试或历史写入可能绕过队列：按字典快照补足有界性，不依赖时间戳。
+            TrimOverflow(Captures, CaptureOrder, CaptureTableCapacity);
+            TrimOverflow(CaptureFailures, CaptureFailureOrder, CaptureTableCapacity);
+        }
+    }
+
+    private static void TrimOverflow<TValue>(
+        ConcurrentDictionary<string, TValue> table, Queue<string> order, int capacity)
+    {
+        while (table.Count > capacity)
+        {
+            if (order.Count == 0)
+            {
+                foreach (var id in table.Keys) order.Enqueue(id);
+            }
+
+            if (order.Count == 0) break;
+            var id = order.Dequeue();
+            table.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>诊断会话清理（不删除 public 实验 API；供宿主显式开始新会话/测试隔离）。</summary>
+    internal static void ClearCaptures()
+    {
+        lock (CaptureTrimGate)
+        {
+            Captures.Clear();
+            CaptureFailures.Clear();
+            CaptureOrder.Clear();
+            CaptureFailureOrder.Clear();
+        }
+    }
 
     private static double RgbaDistance(Color left, Color right)
         => SurfaceProbeMath.RgbaDistance(left.A, left.R, left.G, left.B, right.A, right.R, right.G, right.B);

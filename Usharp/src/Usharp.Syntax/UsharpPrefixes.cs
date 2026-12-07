@@ -61,6 +61,8 @@ public static class UsharpPrefixes
         new(UsharpLanguage.KeyBridgePrefix,   DslSymbolKind.KeyBridge,   "KeyBridge"),
         // 状态机声明语言单元（[Machine]）：类型级定义（states/transitions/step/guard；禁实例字段）
         new(UsharpLanguage.MachinePrefix,    DslSymbolKind.Machine,    "Machine"),
+        // 基础片段语言单元（[Fragment]）：node/task/history/turn 的可组合声明片段（端口 + 绑定）
+        new(UsharpLanguage.FragmentPrefix,   DslSymbolKind.Fragment,   "Fragment"),
     };
 
     /// <summary>本包全部前缀（核心结构 13 ∪ 业务领域 22 = 35）—— <c>usharp</c> 全量语法面。</summary>

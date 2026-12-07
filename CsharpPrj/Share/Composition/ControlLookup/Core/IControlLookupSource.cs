@@ -28,6 +28,6 @@ public interface IControlLookupSource
     /// <summary>按名称查找控件（全局口径：源内部决定从哪个根开始）。未命中返回 null。</summary>
     Control? FindByName(string name);
 
-    /// <summary>在指定根控件下按名称查找（对不关心 root 的源可忽略 root）。未命中返回 null。</summary>
+    /// <summary>在指定根控件子树内按名称查找（root 自身允许）；不支持 scoped 寻址的源必须返回 null 或由聚合器过滤。</summary>
     Control? FindByName(Control root, string name);
 }

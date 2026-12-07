@@ -1,0 +1,54 @@
+/**
+ * ScenePlan：声明 + LocProvider 反解后的纯数据结果。
+ *
+ * 适配层只消费这里的数据，不再读取 SceneDecl，也不重新计算坐标。
+ * objects 是 (node × placement) 的连接结果；同一节点在多个落点会产出多条。
+ */
+
+import type { Diagnostic } from "./diagnostics.js";
+import type { Mat4 } from "./math/mat4.js";
+import type { Vec3 } from "./math/vec3.js";
+
+export interface ScenePlanObject {
+  /** 计划内唯一：`${nodeId}::${placementId}`。 */
+  key: string;
+  /** 节点 id，多落点时重复。 */
+  id: string;
+  kind: string;
+  loc: string;
+  placementId: string;
+  matrix: Mat4;
+  position: Vec3;
+  /** 节点参数 + 落点参数（落点覆盖节点）。 */
+  params: Readonly<Record<string, unknown>>;
+  tags: readonly string[];
+}
+
+export interface ScenePlanAnchor {
+  key: string;
+  id: string;
+  kind: string;
+  loc: string;
+  placementId: string;
+  matrix: Mat4;
+  position: Vec3;
+  params: Readonly<Record<string, unknown>>;
+  tags: readonly string[];
+}
+
+export interface ScenePlanCollider {
+  nodeId: string;
+  placementId: string;
+  /** 世界空间 AABB。 */
+  min: Vec3;
+  max: Vec3;
+}
+
+export interface ScenePlan {
+  sceneId: string;
+  version: number;
+  objects: readonly ScenePlanObject[];
+  anchors: readonly ScenePlanAnchor[];
+  colliders: readonly ScenePlanCollider[];
+  diagnostics: readonly Diagnostic[];
+}

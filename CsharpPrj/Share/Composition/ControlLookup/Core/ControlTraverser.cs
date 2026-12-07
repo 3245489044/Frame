@@ -104,6 +104,13 @@ public static class ControlTraverser
         return null;
     }
 
+    /// <summary>判断候选控件是否位于 root 子树内（含 root 自身）。</summary>
+    public static bool IsWithinRoot(Control? control, Control? root)
+        => control != null
+           && root != null
+           && !root.IsDisposed
+           && (ReferenceEquals(control, root) || IsDescendantOf(control, root));
+
     /// <summary>判断 control 是否为 ancestor 的后代（含直接子级，不含自身）。</summary>
     public static bool IsDescendantOf(Control control, Control ancestor)
     {

@@ -110,14 +110,15 @@ public static class SkinDoubleBuffer
     public static bool TryRestorePainting(Control? control, out string? reason)
     {
         reason = null;
-        if (control is null || !PaintFree.TryGetValue(control, out _)) return true;
+        if (control is null || !PaintFree.TryGetValue(control, out var snapshot)) return true;
         if (!ControlStyleAccess.Available)
         {
             reason = "reflection-unavailable";
             return false;
         }
 
-        if (!ControlStyleAccess.TrySetStyle(control, ControlStyles.Opaque, false))
+        if (!ControlStyleAccess.TrySetStyle(control, ControlStyles.Opaque, snapshot.Opaque)
+            || !ControlStyleAccess.TrySetStyle(control, ControlStyles.UserPaint, snapshot.UserPaint))
         {
             reason = "reflection-failed";
             return false;

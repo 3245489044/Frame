@@ -13,7 +13,10 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Input;
 /// （<see cref="SurfaceHitMap"/> / <see cref="SurfaceFocusChain"/> / <see cref="SurfaceScrollState"/>）
 /// 在契约层，载体不得再写一份。</para>
 /// <para>不按控件家族分支：角色只从层数据的 <see cref="SurfaceHitPolicy"/> 来。</para>
+/// <para><b>实验/未接线</b>：当前生产输入由 WinFormsPointerSource + CardDragSession 等真实消息链承担；
+/// 本类仅作为契约纯函数的载体侧测试适配器保留，启用前必须接入真实消息过滤器与逐窗生命周期。</para>
 /// </summary>
+[Obsolete("实验性契约适配器，生产输入尚未接线；启用前需接入真实消息过滤器与逐窗生命周期。", false)]
 internal sealed class WinFormsSurfaceInputRouter
 {
     private readonly SurfaceScrollState _scroll = new();

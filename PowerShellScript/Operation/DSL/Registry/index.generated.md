@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（204 件）
+## Agent（205 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
@@ -151,6 +151,7 @@
 | `SignalDeclaration` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-SignalDeclaration.ps1` |
 | `SignalTraceSchema` | fast | 0 | Observability | Closure | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-SignalTraceSchema.ps1` |
 | `SingleAnchor` | fast | 0 | Contract | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-SingleAnchor.ps1` |
+| `StateMachineDeclaration` | fast | 0 | Runtime | Declaration | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineDeclaration.ps1` |
 | `StateMachineDefinition` | fast | 0 | Runtime | Declaration | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineDefinition.ps1` |
 | `StateMachineSingleWriter` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineSingleWriter.ps1` |
 | `StateMachineTerminalOrder` | fast | 0 | Runtime | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-StateMachineTerminalOrder.ps1` |
@@ -278,10 +279,11 @@
 | `FrontEndDrivenRenderingBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-FrontEndDrivenRenderingBoundary.ps1` |
 | `LayoutTextFit` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-LayoutTextFit.ps1` |
 
-## Data（45 件）
+## Data（46 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
+| `AspectGainDelta` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-AspectGainDelta.ps1` |
 | `BatchStoreSingleSource` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-BatchStoreSingleSource.ps1` |
 | `CommitKernelSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\Data.gates.psd1#CommitKernelSingle` |
 | `ContainerScopeRead` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-ContainerScopeRead.ps1` |

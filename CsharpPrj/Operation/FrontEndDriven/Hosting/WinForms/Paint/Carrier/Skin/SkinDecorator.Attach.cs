@@ -139,8 +139,6 @@ public static partial class SkinDecorator
         // 自绘外壳族改用「属性面材质色（familyDraw）+ 原生文字」，文字永不经过材质绘制。
         if (channel == SurfaceChannelKind.Property)
         {
-            // C2：文本输入路径 shadow 接线（只算决策/记账，不写像素；默认关闭 ⇒ P1）。
-            TextInputPathBinding.Observe(control);
             int? tint = null;
             ResolvedMaterial? propertyMaterial;
             // 属性通道材质（限制项按它枚举）：通道限制只能由属性通道的解析结果给出。
@@ -180,6 +178,8 @@ public static partial class SkinDecorator
             Detach(control);
             // Detach 会清除共有事实；重放属性通道前恢复本拍裁决，供投影器读取槽级 alpha/出口。
             RecordAttachmentFacts(control, descriptor, slot, renderOwner, writerPlan.Writer, channel);
+            // Detach 已删签名；此时再 Observe 才能保证同路径决策重新安装执行端。
+            TextInputPathBinding.Observe(control);
             var themed = propertyMaterial is not null && ApplyFallbackTheme(control, propertyMaterial, tint);
             if (!themed)
             {

@@ -22,7 +22,9 @@
     { "path": "ClineApi" },
     { "path": "FsSink" },
     { "path": "AgentStorage" },
-    { "path": "Protocol/CSG" }
+    { "path": "Protocol/CSG" },
+    { "path": "SceneFramework" },
+    { "path": "SceneFrameworkThree" }
   ],
   "files": []
 }

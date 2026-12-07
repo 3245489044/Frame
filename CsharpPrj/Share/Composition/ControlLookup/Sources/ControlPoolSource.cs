@@ -36,6 +36,11 @@ public sealed class ControlPoolSource : IControlLookupSource
     }
 
     public Control? FindByName(Control root, string name)
-        => FindByName(name);
+    {
+        // ControlPool 只有全局名字槽，不能证明实体属于 root；交给聚合器做 ancestry 校验，
+        // 这里先返回全局候选，避免直接调用本源的 root 重载时把它误当 scoped 结果。
+        var candidate = FindByName(name);
+        return ControlTraverser.IsWithinRoot(candidate, root) ? candidate : null;
+    }
 }
 

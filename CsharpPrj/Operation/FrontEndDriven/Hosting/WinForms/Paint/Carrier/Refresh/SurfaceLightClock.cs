@@ -36,6 +36,11 @@ internal static class SurfaceLightClock
 
     private static readonly object Gate = new();
     private static System.Threading.Timer? _timer;
+
+    /// <summary>
+    /// 锚点以不可变 record struct 的原子引用发布；后台采样只读取一次快照，
+    /// 不与 UI 换锚共享可空字段的多次读取。
+    /// </summary>
     private static SurfaceLightAnchorFacts? _anchor;
     private static int _uiThreadId;
     private static int _sampleThreadId;
@@ -147,7 +152,12 @@ internal static class SurfaceLightClock
 
     /// <summary>屏幕覆盖区（屏幕 DIP）；与采样同一换算口径。</summary>
     /// <param name="pixelDpi">锚点 DPI（0 ⇒ 96）。</param>
-    internal static SurfaceLightCoverage ScreenCoverage(int pixelDpi) => ScreenCoverageOf(pixelDpi);
+    internal static SurfaceLightCoverage ScreenCoverage(int pixelDpi)
+    {
+        var facts = Volatile.Read(ref _anchor) ?? default;
+        return ScreenCoverageOf(pixelDpi > 0 ? new SurfaceLightAnchorFacts(
+            pixelDpi, facts.ScreenX, facts.ScreenY, facts.ScreenWidth, facts.ScreenHeight) : facts);
+    }
 
     /// <summary>测试/诊断/回退：手工推进一拍（走与后台钟**完全相同**的采样体）。</summary>
     internal static void PullOnce() => Tick();
@@ -155,8 +165,10 @@ internal static class SurfaceLightClock
     /// <summary>测试隔离：弃表并清空锚点与计数（生产路径不调用）。</summary>
     internal static void ResetForTests()
     {
+        System.Threading.Timer? timer;
         lock (Gate)
         {
+            timer = _timer;
             _timer = null;
             _anchor = null;
             _uiThreadId = 0;
@@ -168,6 +180,9 @@ internal static class SurfaceLightClock
             Interlocked.Exchange(ref _lastPublishTick, 0);
             _lastReason = "not-started";
         }
+
+        // 必须 Dispose 旧 Timer：只清字段会让回调继续存活并访问已重置状态。
+        timer?.Dispose();
     }
 
     private static void Tick()
@@ -191,7 +206,9 @@ internal static class SurfaceLightClock
         Interlocked.Exchange(ref _sampleThreadId, Environment.CurrentManagedThreadId);
         try
         {
-            if (_anchor is not { } facts)
+            // 一次读取不可变快照；采样与 coverage 使用同一代锚点，避免中途换锚产生混合坐标。
+            var facts = Volatile.Read(ref _anchor);
+            if (facts is not { } anchor)
             {
                 // 锚点缺失只记原因、保留上一帧：不把「没有窗口」放大成全进程光场故障。
                 SetReason("anchor-missing", "光时钟无锚点事实，等待换锚");
@@ -208,7 +225,7 @@ internal static class SurfaceLightClock
             }
 
             _idleTicks = 0;
-            var coverage = ScreenCoverageOf(facts.PixelDpi);
+            var coverage = ScreenCoverageOf(anchor);
             var rect = new SurfaceScreenRectLoc(
                 (int)Math.Round(coverage.X), (int)Math.Round(coverage.Y),
                 Math.Max(1, (int)Math.Round(coverage.Width)), Math.Max(1, (int)Math.Round(coverage.Height)));
@@ -253,12 +270,9 @@ internal static class SurfaceLightClock
         }
     }
 
-    private static SurfaceLightCoverage ScreenCoverageOf(int pixelDpi)
+    private static SurfaceLightCoverage ScreenCoverageOf(in SurfaceLightAnchorFacts facts)
     {
-        var facts = _anchor ?? default;
-        var dpi = BorderUnits.NormalizeDpi(pixelDpi > 0
-            ? pixelDpi
-            : (facts.PixelDpi > 0 ? facts.PixelDpi : 96));
+        var dpi = BorderUnits.NormalizeDpi(facts.PixelDpi > 0 ? facts.PixelDpi : 96);
         var loc = SurfaceLocMath.ScreenCoverageOf(
             facts.ScreenX, facts.ScreenY, facts.ScreenWidth, facts.ScreenHeight, BorderUnits.BaseDpi / dpi);
         return new SurfaceLightCoverage(loc.X, loc.Y, loc.Width, loc.Height);

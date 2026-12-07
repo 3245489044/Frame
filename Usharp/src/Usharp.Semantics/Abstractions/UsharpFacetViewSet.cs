@@ -52,6 +52,9 @@ public abstract class UsharpFacetViewSet : IUsharpFacetReader
     /// <summary><c>[Machine]</c> 状态机声明（空表 = 本编译无状态机声明面；实例状态不在声明内）。</summary>
     public IReadOnlyList<UsharpMachineDecl> Machines => Facet<IReadOnlyList<UsharpMachineDecl>>();
 
+    /// <summary><c>[Fragment]</c> 基础片段声明（空表 = 本编译无片段声明面）。</summary>
+    public IReadOnlyList<UsharpFragmentDecl> Fragments => Facet<IReadOnlyList<UsharpFragmentDecl>>();
+
     // ── 领域面（`View<T>()`：缺省空表，编译门面覆写为必填）────────────────
 
     /// <summary><c>[Domain]</c> 域定义声明（U1；空表 = 本编译无域定义面）。</summary>

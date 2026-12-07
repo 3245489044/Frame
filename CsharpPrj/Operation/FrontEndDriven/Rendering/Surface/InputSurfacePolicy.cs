@@ -2,8 +2,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
+using System.Threading;
 using Card.Contract.Plan;
+using FrontEndDriven.Diagnostics;
 using FrontEndDriven.WinForms.Paint.Carrier.Skin;
 using Modules.CapabilityResolution;
 using Share.Conversation.Rendering.Surface;
@@ -177,6 +180,9 @@ public static class InputSurfaceReasons
     public const string NotEditable = "not-editable";
     public const string UnsupportedPart = "unsupported-part";
     public const string UnsupportedProfile = "unsupported-profile";
+
+    /// <summary>调用方未提供载体能力；当前 carrier 仅为 profile 级兼容默认，不能视为运行时能力事实。</summary>
+    public const string CarrierCapabilityDefault = "carrier-capability-default";
 }
 
 /// <summary>
@@ -260,14 +266,19 @@ public static class InputSurfacePolicy
     /// <param name="controlType">控件类型键（元素构造/运行时类型识别的输出）。</param>
     /// <param name="multiline">是否多行（仅 textbox 有意义）。</param>
     /// <param name="editable">控件声明的可编辑性（null ⇒ 取数据映射的缺省）。</param>
-    /// <param name="carrierKind">载体类别（只影响有效出口选择）。</param>
+    /// <param name="carrierKind">载体类别（只用于未提供 <paramref name="carrier"/> 时的兼容默认选择）。</param>
     /// <param name="hostFace">宿主/页面 face 事实。</param>
+    /// <param name="carrier">
+    /// 可选的载体能力事实。生产入口必须由控件/元素识别边界传入（如 RichTextBox、ComboBox）；
+    /// 为 null 时仅保留旧签名的兼容默认，不能代表具体控件的原生能力。
+    /// </param>
     public static InputSurfacePlan PlanForControl(
         string? controlType,
         bool multiline,
         bool? editable,
         InputSurfaceCarrierKind carrierKind,
-        InputHostFace hostFace)
+        InputHostFace hostFace,
+        InputSurfaceCarrierContext? carrier = null)
     {
         ArgumentNullException.ThrowIfNull(hostFace);
 
@@ -279,8 +290,53 @@ public static class InputSurfacePolicy
                 null, Array.Empty<InputSurfacePartResolution>(), new[] { binding.Reason });
         }
 
+        var profile = InputSurfaceProfiles.Profile(binding.ProfileId);
+        if (profile is null)
+        {
+            return new InputSurfacePlan(
+                binding.ControlType, binding.ProfileId, carrierKind, false, binding.Editable,
+                null, Array.Empty<InputSurfacePartResolution>(),
+                new[] { InputSurfaceReasons.UnsupportedProfile });
+        }
+
+        // 兼容重载没有能力事实：不能从 controlType 猜 RichText/Choice，也不能把非按钮都当普通 EDIT。
+        // 只在首次走到该默认路径时留一条可见诊断；返回值仍是明确的“兼容默认”，而非生产能力声明。
+        var usedCompatibilityDefault = carrier is null;
+        if (usedCompatibilityDefault)
+        {
+            WarnLegacyCarrierDefault(binding);
+            carrier = CarrierContextFor(profile, carrierKind);
+        }
+
         return PlanForProfile(
-            binding.ProfileId, carrierKind, hostFace, binding.Editable, binding.ControlType);
+            profile, carrier, hostFace, binding.Editable, binding.ControlType,
+            usedCompatibilityDefault);
+    }
+
+    /// <summary>
+    /// 旧签名兼容入口（测试/调用方尚未提供载体能力时使用）。
+    /// <para>新代码应调用带 <see cref="InputSurfaceCarrierContext"/> 的重载；本入口不会按控件类型补猜能力。</para>
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static InputSurfacePlan PlanForControl(
+        string? controlType,
+        bool multiline,
+        bool? editable,
+        InputSurfaceCarrierKind carrierKind,
+        InputHostFace hostFace)
+        => PlanForControl(controlType, multiline, editable, carrierKind, hostFace, carrier: null);
+
+    private static int _legacyCarrierDefaultWarned;
+
+    private static void WarnLegacyCarrierDefault(InputSurfaceControlBinding binding)
+    {
+        if (Interlocked.Exchange(ref _legacyCarrierDefaultWarned, 1) != 0) return;
+        FrontEndDrivenLog.Log("InputSurfacePlan_legacy_carrier_default", new
+        {
+            controlType = binding.ControlType,
+            profileId = binding.ProfileId,
+            reason = "carrier-capability-omitted; using compatibility default; production callers must pass carrier",
+        });
     }
 
     /// <summary>
@@ -310,8 +366,20 @@ public static class InputSurfacePolicy
         }
 
         var carrier = CarrierContextFor(profile, carrierKind);
+        return PlanForProfile(profile, carrier, hostFace, controlEditable, controlType);
+    }
+
+    private static InputSurfacePlan PlanForProfile(
+        InputSurfaceProfile profile,
+        InputSurfaceCarrierContext carrier,
+        InputHostFace hostFace,
+        bool controlEditable,
+        string controlType,
+        bool usedCompatibilityDefault = false)
+    {
         var parts = ResolveProfile(profile, carrier, hostFace, controlEditable);
         var reasons = new List<string>();
+        if (usedCompatibilityDefault) reasons.Add(InputSurfaceReasons.CarrierCapabilityDefault);
         InputSurfacePartResolution? face = null;
         foreach (var part in parts)
         {
@@ -323,10 +391,13 @@ public static class InputSurfacePolicy
         }
 
         return new InputSurfacePlan(
-            controlType, profile.ComponentId, carrierKind, true, controlEditable, face, parts, reasons);
+            controlType, profile.ComponentId, carrier.Kind, true, controlEditable, face, parts, reasons);
     }
 
-    /// <summary>按 profile 的用途选择载体变体（按钮面与文本面能力不同；只看 profile，不看控件类型）。</summary>
+    /// <summary>
+    /// 未提供能力事实时的 profile 级兼容默认，不是具体控件的能力识别。
+    /// 生产 WinForms 必须在识别边界选择 Text/RichText/Choice/Button；HTML 只有 Input/Button 两类已知变体。
+    /// </summary>
     private static InputSurfaceCarrierContext CarrierContextFor(
         InputSurfaceProfile profile,
         InputSurfaceCarrierKind kind)

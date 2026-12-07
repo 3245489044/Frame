@@ -316,11 +316,17 @@ public static class UiCommandLibrary
     /// 导出面板全部持久化值（JSON；无缓存/端口缺失 ⇒ 空对象）。
     /// <para>该命令的返回契约是 JSON：基础设施缺失也必须返回可反序列化的 <c>{}</c>，不能返回中文状态句。</para>
     /// </summary>
-    internal static string PanelStateRestoreForRegression(string scope) => PanelStateRestore(scope);
+    internal static string PanelStateRestoreForRegression(
+        FrontEndDriven.Abstractions.IUiLayoutStateStore? store, string scope)
+        => SerializePanelState(store, scope);
 
     private static string PanelStateRestore(string scope)
+        => SerializePanelState(
+            AppServiceProvider.Resolve<FrontEndDriven.Abstractions.IUiLayoutStateStore>(), scope);
+
+    private static string SerializePanelState(
+        FrontEndDriven.Abstractions.IUiLayoutStateStore? store, string scope)
     {
-        var store = AppServiceProvider.Resolve<FrontEndDriven.Abstractions.IUiLayoutStateStore>();
         if (store is null)
             return "{}";
 

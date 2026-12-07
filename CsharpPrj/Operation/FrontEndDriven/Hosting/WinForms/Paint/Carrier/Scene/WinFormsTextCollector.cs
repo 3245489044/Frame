@@ -14,7 +14,10 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Scene;
 /// <para>为什么必须在这一层：只有载体知道控件文字/字体/颜色；合成器不许解释字体，
 /// 文本服务只负责整形。三者分工固定，任何一方越界都会出现第二份度量。</para>
 /// <para>坐标系：返回值相对 <c>root</c> 客户区左上角（像素），由调用方加上层原点。</para>
+/// <para><b>实验/未接线</b>：当前生产文本由各控件既有绘制链输出；本采集器尚未接入场景合成，
+/// 坐标/DPI/裁剪与富文本口径需在启用前与真实帧快照对齐。</para>
 /// </summary>
+[Obsolete("实验性文本采集器，尚未接入生产场景合成；启用前需核对 DPI、裁剪与富文本。", false)]
 internal static class WinFormsTextCollector
 {
     /// <summary>收集一个控件子树内的可见文本（含自身）。</summary>

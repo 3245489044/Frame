@@ -251,6 +251,10 @@ public static class UsharpSyntaxProjector
     public static IReadOnlyList<UsharpMachineDecl> Machines(DslDocument doc)
         => Project(doc, DslSymbolKind.Machine, UsharpMachineDecl.From);
 
+    /// <summary><c>[Fragment]</c> 基础片段声明（node/task/history/turn 的可组合声明单元）。</summary>
+    public static IReadOnlyList<UsharpFragmentDecl> Fragments(DslDocument doc)
+        => Project(doc, DslSymbolKind.Fragment, UsharpFragmentDecl.From);
+
     /// <summary><c>[Obs]</c> 观测声明（作用域 / 实体 / 事件；第五语言单元）。</summary>
     public static IReadOnlyList<UsharpObsDecl> Obs(DslDocument doc)
         => Project(doc, DslSymbolKind.Obs, UsharpObsDecl.From);

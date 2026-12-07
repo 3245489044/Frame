@@ -1405,7 +1405,7 @@ internal sealed class SurfaceRefreshHost
         }
         // 指针是事件驱动成员：输入源（应用消息过滤器）变化后发布到 registry，
         // 由 PointerRevision 去重，再 MarkDirty("pointer") + 踢一拍（复用 RefreshScheduler 的单飞，不新增第二个 Timer）。
-        WinFormsPointerSource.Instance.Changed += OnPointerChanged;
+        WinFormsPointerSource.Instance.WindowChanged += OnPointerChanged;
 
         // UI 线程真实 id：Attach 只在 UI 线程发生（TryEnsureFor 对跨线程已延迟）；组合根装好时以其记录为单一来源。
         var orchestrationUiThreadId = ThreadingBridge.Orchestration?.UiThreadId ?? 0;
@@ -1425,7 +1425,7 @@ internal sealed class SurfaceRefreshHost
     /// <summary>装配失败回滚（与已执行副作用对称；保证「失败态 ≠ 半装配」）。</summary>
     private void RollbackAttachEffects()
     {
-        WinFormsPointerSource.Instance.Changed -= OnPointerChanged;
+        WinFormsPointerSource.Instance.WindowChanged -= OnPointerChanged;
         if (ComposedIntent) SurfacePresentHost.Detach(_form);
 
         var service = _pendingService;
@@ -1470,20 +1470,20 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private long _pumpSeq;
 
-    // 指针合并闸的待处理位与计数（E-06）：合并 ≠ 丢弃，丢弃必须有自己的账。
-    private static long _pointerPending;
+    // 指针合并闸的待处理位与计数（E-06）：pending/drain 属于本窗口，不能被另一窗口的事件清掉。
+    private int _pointerPending;
+    private int _pointerDrainScheduled;
     private static long _pointerCoalesced;
     private static long _pointerDropped;
-    private static int _pointerDrainScheduled;
 
-    /// <summary>指针事件源：合并窗口与其它限频同源（<see cref="SurfaceLogEmission"/> → LogEmissionGate）。</summary>
-    private void OnPointerChanged()
+    /// <summary>指针事件源：只接收本窗事件；合并窗口与其它限频同源。</summary>
+    private void OnPointerChanged(Form form)
     {
+        if (!ReferenceEquals(form, _form)) return;
         if (!SurfaceLogEmission.ShouldEmit(
                 SurfaceLogEmission.PointerCoalesceKey, SurfaceLogEmission.PointerCoalesceMs, _windowId))
         {
-            // 合并闸关闭 ⇒ 记待处理位（尾沿补发一次），禁「丢弃但无记录」（E-06）。
-            // 计数口径：coalesced = 被折进待处理位的事件数；dropped = 连补发都做不到（窗口已销毁）。
+            // 合并闸关闭 ⇒ 记本窗待处理位（尾沿补发一次），禁「丢弃但无记录」（E-06）。
             Interlocked.Exchange(ref _pointerPending, 1);
             Interlocked.Increment(ref _pointerCoalesced);
             SchedulePointerTailDrain();
@@ -1514,8 +1514,9 @@ internal sealed class SurfaceRefreshHost
         var posted = UiPost.Post(form, DrainPointerPending, "pointer-tail");
         if (posted.Accepted) return;
 
-        // 窗口在投递瞬间销毁/句柄重建（含 ObjectDisposed 竞态）：与上面同一事实，记账。
+        // 窗口在投递瞬间销毁/句柄重建（含 ObjectDisposed 竞态）：只清本窗 drain 标记并记账。
         Interlocked.Exchange(ref _pointerDrainScheduled, 0);
+        Interlocked.Exchange(ref _pointerPending, 0);
         Interlocked.Increment(ref _pointerDropped);
     }
 
@@ -1526,6 +1527,7 @@ internal sealed class SurfaceRefreshHost
         if (Interlocked.Exchange(ref _pointerPending, 0) == 0) return;
         if (_service is null || _form.IsDisposed || !_form.IsHandleCreated)
         {
+            Interlocked.Exchange(ref _pointerPending, 0);
             Interlocked.Increment(ref _pointerDropped);
             return;
         }
@@ -1558,7 +1560,7 @@ internal sealed class SurfaceRefreshHost
     /// 「读当前值」不等于「取样时刻」，帧像素的取样时刻由 <c>SurfacePointerComposeSample.Align</c> 在合成入口单点决定；
     /// 这里只保证读取实现唯一，避免各点各自 <c>.Read()</c> 后口径分叉。</para>
     /// </summary>
-    private static SurfacePointerState ReadPointerSample() => WinFormsPointerSource.Instance.Read();
+    private SurfacePointerState ReadPointerSample() => WinFormsPointerSource.Instance.Read(_form);
 
     /// <summary>把一份指针状态发布为光源成员，并踢一拍（事件驱动，无第二定时器）。</summary>
     private void PublishPointer(SurfacePointerState pointer)
@@ -1575,6 +1577,9 @@ internal sealed class SurfaceRefreshHost
         var heightDip = carrier.HeightDip;
 
         var emitter = SurfaceLightPointer.BuildPointerEmitter(pointer, originX, originY, widthDip, heightDip);
+        // Registry.Pointer 仍是进程级单值：非活动窗只保留自己的输入状态与几何计算，
+        // 不得用自己的 emitter 覆盖当前活动窗，也不得因 revision 未变而误踢一帧。
+        if (!WinFormsPointerSource.Instance.CanPublishGlobal(_form, emitter is null)) return;
         var previousEmitter = SurfaceLightRegistry.Pointer;
 
         // 交互相位（悬停卡 + 按下）与光斑是两条独立的像素影响面：
@@ -1944,8 +1949,10 @@ internal sealed class SurfaceRefreshHost
         _form.DpiChangedAfterParent -= OnWindowGeometryChanged;
         // 窗口结束即注销该窗口作用域：同 id 的下一个宿主重新注册，禁留旧代视口。
         WindowSurfaceScopeRegistry.Unregister(_windowId);
-        WinFormsPointerSource.Instance.Changed -= OnPointerChanged;
-        SurfaceLightRegistry.PublishPointer(null);
+        WinFormsPointerSource.Instance.WindowChanged -= OnPointerChanged;
+        // 全局 Pointer 仍为单值：只有当前 owner 能清空，旧/非活动窗 Detach 不得抹掉活动窗光标。
+        if (WinFormsPointerSource.Instance.CanPublishGlobal(_form, clearing: true))
+            SurfaceLightRegistry.PublishPointer(null);
         _service?.Detach();
         _pendingService = null;
         // 先摘掉本拍快照钉再释放帧：否则 LookupSnapshot 仍会返回已 ReleaseFrames 的帧，

@@ -12,7 +12,8 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Refresh;
 /// <para>纪律：活动源集合为空 ⇒ 立即停表并释放 <see cref="System.Windows.Forms.Timer"/>；空闲期零 tick、零定时器。</para>
 /// <para>本类只负责「时间」与「分发点」：每 tick 触发一次 <see cref="Tick"/>，物理求解器/飞行层各自订阅推进；
 /// 本类不做积分、不做布局、不做绘制。</para>
-/// <para>引用计数按 <c>source</c> 名称（如 <c>pointer-drag</c>、<c>card-flight</c>）：同一源重复 Acquire 幂等，Release 必须成对。</para>
+/// <para>引用计数按 <c>source</c> 名称（如 <c>pointer-drag</c>、<c>card-flight</c>）：同一源重复 Acquire 增加引用，
+/// 每次 Release 只释放一个引用，必须成对；<see cref="AcquireLease"/> 返回带代次身份的唯一 owner 租约。</para>
 /// </summary>
 internal static class CarrierActivityClock
 {
@@ -20,7 +21,33 @@ internal static class CarrierActivityClock
     internal const int IntervalMs = 16;
 
     private static readonly object Gate = new();
-    private static readonly HashSet<string> Sources = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, int> Sources = new(StringComparer.Ordinal);
+    private static readonly Dictionary<long, (string Source, long Generation)> ActiveLeases = new();
+    private static long _leaseSequence;
+    private static long _generation;
+
+    /// <summary>唯一 owner 租约；重复 Dispose 幂等，且不能释放 Stop 后新一代的同名活动源。</summary>
+    internal sealed class Lease : IDisposable
+    {
+        private readonly long _generation;
+        private readonly long _token;
+        private string? _source;
+        private int _disposed;
+
+        internal Lease(string source, long generation, long token)
+        {
+            _source = source;
+            _generation = generation;
+            _token = token;
+        }
+
+        public void Dispose()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            var source = System.Threading.Interlocked.Exchange(ref _source, null);
+            if (source is not null) Release(source, _generation, _token);
+        }
+    }
 
     private static System.Windows.Forms.Timer? _timer;
     private static long _ticks;
@@ -39,7 +66,7 @@ internal static class CarrierActivityClock
     {
         get
         {
-            lock (Gate) return Sources.Count > 0;
+            lock (Gate) return Sources.Values.Sum() > 0;
         }
     }
 
@@ -66,19 +93,30 @@ internal static class CarrierActivityClock
     {
         get
         {
-            lock (Gate) return Sources.ToArray();
+            lock (Gate) return Sources.Where(pair => pair.Value > 0).Select(pair => pair.Key).ToArray();
         }
     }
 
-    /// <summary>登记一个活动源；0→1 时起表。必须在含消息循环的 UI 线程调用。</summary>
-    internal static void Acquire(string source)
+    /// <summary>登记一个活动引用；同一 source 可重复 Acquire，每次 Release 抵消一个引用。</summary>
+    internal static void Acquire(string source) => AcquireLease(source).Dispose();
+
+    /// <summary>
+    /// 取得带唯一 token 与代次身份的活动引用。调用方持有 lease，Dispose/Release 幂等。
+    /// 无效 source 返回已释放的空 lease，不改变活动状态。
+    /// </summary>
+    internal static Lease AcquireLease(string source)
     {
-        if (string.IsNullOrWhiteSpace(source)) return;
+        if (string.IsNullOrWhiteSpace(source)) return new Lease(string.Empty, 0, 0);
 
         lock (Gate)
         {
-            if (!Sources.Add(source)) return;
-            if (Sources.Count != 1) return;
+            var generation = _generation;
+            var token = ++_leaseSequence;
+            var wasActive = Sources.Values.Sum() > 0;
+            Sources.TryGetValue(source, out var count);
+            Sources[source] = count + 1;
+            ActiveLeases[token] = (source, generation);
+            if (wasActive) return new Lease(source, generation, token);
 
             _uiThreadId = Environment.CurrentManagedThreadId;
             _lastStartMs = Environment.TickCount64;
@@ -97,31 +135,65 @@ internal static class CarrierActivityClock
                 uiThread = _uiThreadId,
                 messageLoop = System.Windows.Forms.Application.MessageLoop,
             });
+            return new Lease(source, generation, token);
         }
     }
 
-    /// <summary>注销一个活动源；1→0 时停表并 Dispose（空闲不再有任何 tick）。</summary>
+    /// <summary>释放一个旧式名称引用；只减一次计数，不再一键移除同名源的全部引用。</summary>
     internal static void Release(string source)
     {
         if (string.IsNullOrWhiteSpace(source)) return;
+        lock (Gate)
+        {
+            if (!Sources.TryGetValue(source, out var count) || count <= 0) return;
+            if (count == 1) Sources.Remove(source);
+            else Sources[source] = count - 1;
+            // 旧式 Release 与 lease 混用时消费该源最早的身份，避免之后 lease.Dispose 再扣一次。
+            var legacyToken = ActiveLeases
+                .Where(pair => string.Equals(pair.Value.Source, source, StringComparison.Ordinal))
+                .Select(pair => (long?)pair.Key)
+                .FirstOrDefault();
+            if (legacyToken is { } token) ActiveLeases.Remove(token);
+        }
 
-        string[]? remaining = null;
-        long ticks = 0;
-        long elapsed = 0;
+        ReleaseLastIfIdle(source);
+    }
+
+    private static void Release(string source, long generation, long token)
+    {
+        lock (Gate)
+        {
+            // Stop 已推进代次并清空租约；旧 lease 的迟到 Dispose 不得扣减新活动期。
+            if (!ActiveLeases.TryGetValue(token, out var owner) ||
+                owner.Generation != generation ||
+                !string.Equals(owner.Source, source, StringComparison.Ordinal))
+                return;
+            ActiveLeases.Remove(token);
+            if (!Sources.TryGetValue(source, out var count) || count <= 0) return;
+            if (count == 1) Sources.Remove(source);
+            else Sources[source] = count - 1;
+        }
+
+        ReleaseLastIfIdle(source);
+    }
+
+    private static void ReleaseLastIfIdle(string source)
+    {
+        string[] remaining;
+        long ticks;
+        long elapsed;
         string reason;
 
         lock (Gate)
         {
-            if (!Sources.Remove(source)) return;
-            if (Sources.Count != 0) return;
-
+            if (Sources.Values.Sum() > 0) return;
             reason = "no-active-source";
             _lastReason = reason;
             StopTimerLocked();
             ticks = System.Threading.Interlocked.Read(ref _ticks);
             elapsed = Environment.TickCount64 - _lastStartMs;
             System.Threading.Interlocked.Increment(ref _stops);
-            remaining = Sources.ToArray();
+            remaining = Sources.Where(pair => pair.Value > 0).Select(pair => pair.Key).ToArray();
         }
 
         FrontEndDrivenLog.Log("ui.activity_clock.stop", new
@@ -142,9 +214,11 @@ internal static class CarrierActivityClock
         int cleared;
         lock (Gate)
         {
-            cleared = Sources.Count;
+            cleared = Sources.Values.Sum();
             if (cleared == 0 && _timer is null) return;
             Sources.Clear();
+            ActiveLeases.Clear();
+            _generation++;
             _lastReason = reason;
             StopTimerLocked();
             ticks = System.Threading.Interlocked.Read(ref _ticks);

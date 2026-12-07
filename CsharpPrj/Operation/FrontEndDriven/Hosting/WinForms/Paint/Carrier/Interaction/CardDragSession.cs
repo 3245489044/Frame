@@ -121,6 +121,7 @@ internal sealed class CardDragSession
 
         _beginCount++;
         CarrierActivityClock.Acquire(ClockSource);
+        _clockAcquired = true;
 
         FrontEndDrivenLog.Log("ui.drag.begin", new
         {
@@ -157,14 +158,11 @@ internal sealed class CardDragSession
         var velocity = EstimateVelocity(pointer);
         var cardId = _cardId;
         var samples = _sampleCount;
+        var hadClock = _clockAcquired;
 
         ResetSession();
         _endCount++;
-        if (_clockAcquired)
-        {
-            _clockAcquired = false;
-            CarrierActivityClock.Release(ClockSource);
-        }
+        if (hadClock) CarrierActivityClock.Release(ClockSource);
 
         FrontEndDrivenLog.Log("ui.drag.end", new
         {
@@ -186,9 +184,10 @@ internal sealed class CardDragSession
         if (_state != CardDragState.Dragging) return false;
 
         var cardId = _cardId;
+        var hadClock = _clockAcquired;
         ResetSession();
         _cancelCount++;
-        CarrierActivityClock.Release(ClockSource);
+        if (hadClock) CarrierActivityClock.Release(ClockSource);
 
         FrontEndDrivenLog.Log("ui.drag.cancel", new { card = cardId, reason });
 

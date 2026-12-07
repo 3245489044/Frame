@@ -13,6 +13,8 @@
     "TsWorkspace/AgentStorage",
     "TsWorkspace/Protocol/CSG",
     "TsWorkspace/WorkflowGraph",
+    "TsWorkspace/SceneFramework",
+    "TsWorkspace/SceneFrameworkThree",
     "TsSln"
   ],
   "scripts": {

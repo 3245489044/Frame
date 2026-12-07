@@ -1,0 +1,83 @@
+/**
+ * 场景声明契约。
+ *
+ * `loc` 是逻辑落点，不是身份：节点只声明“放什么 + 落在哪个 loc”，
+ * 具体坐标由 LocProvider 反解。`matrix` 是命名坐标表，供 loc/placement 引用；
+ * 框架禁止在节点上直接写坐标。
+ */
+
+import type { Vec3Input } from "./math/vec3.js";
+
+/** 局部变换声明：位置、欧拉角（XYZ 弧度）、缩放。 */
+export interface TransformDecl {
+  pos?: Vec3Input;
+  rot?: Vec3Input;
+  scale?: Vec3Input;
+}
+
+/** 碰撞盒声明，尺寸为局部 AABB，offset 为局部中心偏移。 */
+export interface ColliderDecl {
+  size: Vec3Input;
+  offset?: Vec3Input;
+  /** 默认 true；false 时计划中不产出碰撞体。 */
+  enabled?: boolean;
+}
+
+/**
+ * 逻辑落点声明。二选一：
+ * - `at`：直接给出坐标（内联变换或引用 matrix 名称），产生一个落点；
+ * - `placements`：引用 placement id 数组，产生多个落点（多落点必须显式列出）。
+ */
+export interface LocDecl {
+  at?: string | TransformDecl;
+  placements?: readonly string[];
+  /** 落点默认参数，会被 PlacementDecl.params 覆盖。 */
+  params?: Readonly<Record<string, unknown>>;
+  tags?: readonly string[];
+}
+
+/**
+ * 具体落点。parent 指向另一个 placement，坐标按父级链合成。
+ * params 会覆盖 loc 与 node 的参数。
+ */
+export interface PlacementDecl {
+  id: string;
+  parent?: string;
+  transform: TransformDecl;
+  params?: Readonly<Record<string, unknown>>;
+  tags?: readonly string[];
+}
+
+/** 内容节点：kind 对应适配层的 PropBuilder。 */
+export interface NodeDecl {
+  id: string;
+  loc: string;
+  kind: string;
+  params?: Readonly<Record<string, unknown>>;
+  tags?: readonly string[];
+  collider?: ColliderDecl;
+}
+
+/** 语义锚点：出生点、撤离点、中继、搜刮箱等。 */
+export interface AnchorDecl {
+  id: string;
+  loc: string;
+  /** 语义类型，默认 "anchor"。 */
+  kind?: string;
+  params?: Readonly<Record<string, unknown>>;
+  tags?: readonly string[];
+}
+
+/** 一个场景的完整声明。 */
+export interface SceneDecl {
+  id: string;
+  version: number;
+  /** 命名坐标表。loc.at / placement 可引用，避免坐标散落在节点里。 */
+  matrix?: Readonly<Record<string, TransformDecl>>;
+  /** 逻辑落点词表。 */
+  locs: Readonly<Record<string, LocDecl>>;
+  /** 具名落点定义，可被 loc 引用，也可互相嵌套。 */
+  placements?: readonly PlacementDecl[];
+  nodes: readonly NodeDecl[];
+  anchors?: readonly AnchorDecl[];
+}

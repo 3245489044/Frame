@@ -35,5 +35,13 @@
                 Owner     = 'Agent'
             }
         }
+        'agent.node.materialization' = @{
+            Reason = '节点物化步骤（frag.node.materialize）已声明，写入执行体随 W5 接 Commit 原语效果'
+            FlipBy = @{
+                Date      = '2027-03-31'
+                Criterion = 'NodeDomainPort 仅作步骤效果；节点直写 store=0'
+                Owner     = 'Agent'
+            }
+        }
     }
 }

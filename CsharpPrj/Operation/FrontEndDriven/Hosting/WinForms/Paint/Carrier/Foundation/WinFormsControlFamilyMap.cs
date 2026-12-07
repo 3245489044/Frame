@@ -38,6 +38,20 @@ public static class WinFormsControlFamilyMap
     {
         ArgumentNullException.ThrowIfNull(control);
 
+        var facts = InputFactsOf(control, typeKey);
+        return InputSurfacePolicy.PlanForControl(
+            facts.TypeKey, facts.Multiline, facts.Editable, InputSurfaceCarrierKind.WinForms, hostFace);
+    }
+
+    /// <summary>
+    /// 一次类型识别产出的输入事实（TypeKey/Multiline/Editable）。
+    /// <para>供本类与皮肤输入路径共用的只读投影；不读取或写入控件值，也不改变 descriptor 优先规则。
+    /// <see cref="TextInputPathBinding"/> 是否采用由该文件负责，避免与并行修改重叠。</para>
+    /// </summary>
+    public static WinFormsInputControlFacts InputFactsOf(Control control, string? typeKey)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+
         // RichTextBox 与 TextBox 共享 TextBoxBase 族键；输入 profile 必须显式区分富文本。
         var type = string.IsNullOrWhiteSpace(typeKey)
             ? control is RichTextBox ? "richtextbox" : RuntimeKey(control)
@@ -46,9 +60,7 @@ public static class WinFormsControlFamilyMap
         var editable = control is ComboBox combo
             ? combo.DropDownStyle != ComboBoxStyle.DropDownList
             : (bool?)null;
-
-        return InputSurfacePolicy.PlanForControl(
-            type, multiline, editable, InputSurfaceCarrierKind.WinForms, hostFace);
+        return new WinFormsInputControlFacts(type, multiline, editable);
     }
 
     /// <summary>
@@ -85,3 +97,6 @@ public static class WinFormsControlFamilyMap
             _ => UnsupportedTypeKey,
         };
 }
+
+/// <summary>输入策略所需的最小控件事实集（不含控件实例，策略层不得再自行解释类型）。</summary>
+public readonly record struct WinFormsInputControlFacts(string TypeKey, bool Multiline, bool? Editable);

@@ -46,6 +46,8 @@ public static class UsharpUnitRegistry
             ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Refs)),
         new UsharpFacetProvider<UsharpMachineDecl>(DslSymbolKind.Machine,
             ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Machines)),
+        new UsharpFacetProvider<UsharpFragmentDecl>(DslSymbolKind.Fragment,
+            ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Fragments)),
         new UsharpFacetProvider<UsharpDomainDecl>(DslSymbolKind.Domain,
             ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Domains)),
         new UsharpFacetProvider<UsharpGatherDecl>(DslSymbolKind.Gather,

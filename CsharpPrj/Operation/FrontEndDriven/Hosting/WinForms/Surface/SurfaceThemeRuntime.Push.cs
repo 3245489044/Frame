@@ -120,7 +120,8 @@ public static partial class SurfaceThemeRuntime
             }
 
             _pushedTokens[viewer.InstanceId] = signature;
-            _ = ((IHtmlChannel)viewer).ExecuteScriptAsync(js);
+            var task = ((IHtmlChannel)viewer).ExecuteScriptAsync(js);
+            ObservePushTask(task, viewer, signature, tokens: true);
         }
         catch (Exception ex)
         {
@@ -215,8 +216,9 @@ public static partial class SurfaceThemeRuntime
                 js = BuildThemePushScript(payload ?? string.Empty, sequence);
 
             _pushedTheme[viewer.InstanceId] = signature;
-            _ = PushThemeAsync(viewer, ViewerLabel(viewer), signature, payloadBytes, js, resample,
+            var task = PushThemeAsync(viewer, ViewerLabel(viewer), signature, payloadBytes, js, resample,
                 frame, prepared);
+            ObservePushTask(task, viewer, signature);
             return true;
         }
         catch (Exception ex)
@@ -228,6 +230,27 @@ public static partial class SurfaceThemeRuntime
                 ex.GetType().Name + ":" + ex.Message));
             return false;
         }
+    }
+
+    /// <summary>观察异步推送的所有结束路径；失败时清除该 viewer 的签名，允许下一帧重试。</summary>
+    private static void ObservePushTask(Task task, HtmlViewer viewer, string signature, bool tokens = false)
+    {
+        _ = task.ContinueWith(
+            completed =>
+            {
+                if (!completed.IsFaulted) return;
+                var id = viewer.InstanceId;
+                if (tokens) _pushedTokens.TryRemove(id, out _);
+                else _pushedTheme.TryRemove(id, out _);
+                Observer.OnEvent(new SurfaceThemeFailedEvent(
+                    SurfaceThemeFailureStage.Push,
+                    ViewerLabel(viewer),
+                    completed.Exception?.GetBaseException().GetType().Name + ":"
+                        + completed.Exception?.GetBaseException().Message));
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     /// <summary>主题注入脚本（同一份载荷 → 同一段脚本；逐 viewer 只重放，不重建）。</summary>
@@ -428,6 +451,30 @@ public static partial class SurfaceThemeRuntime
         {
             AbortResample(viewer, "begininvoke-failed:" + ex.GetType().Name + ":" + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// viewer 永久退场的唯一清理点：所有 InstanceId 键表与定时器都删除。
+    /// 与整页 ContentWritten 不同，这里不重推、不创建任何新状态。
+    /// </summary>
+    internal static void ForgetViewer(Guid instanceId)
+    {
+        _pushedTheme.TryRemove(instanceId, out _);
+        _pushedTokens.TryRemove(instanceId, out _);
+        _pushedAnchor.TryRemove(instanceId, out _);
+        _loggedAnchor.TryRemove(instanceId, out _);
+        _pointerLocalScript.TryRemove(instanceId, out _);
+        _unboundLogged.TryRemove(instanceId, out _);
+        _resampleArmed.TryRemove(instanceId, out _);
+        _resampleDone.TryRemove(instanceId, out _);
+        _themeFrameCommits.TryRemove(instanceId, out _);
+        if (_resampleTimers.TryRemove(instanceId, out var timer))
+        {
+            timer.Stop();
+            timer.Dispose();
+        }
+
+        if (_viewportRetryViewerId == instanceId) FinishViewportRetry();
     }
 
     /// <summary>撤销该实例的重采样：停表、解绑、落失败事件。

@@ -207,9 +207,16 @@ function Get-GateSurfaceRecords {
     )
 
     if (-not (Test-Path -LiteralPath $SpecRoot)) { throw "Gate Spec 目录不存在：$SpecRoot" }
+    $script:SurfaceRepoRoot = $RepoRoot
     # 已由调用方装载时不要 -Force 重载：否则会移除调用方的顶层模块，令其后续 Get-GateSpec* 失效。
     if ($null -eq (Get-Module -Name 'GateSpec')) {
-        Import-Module (Join-Path $RepoRoot 'Environment\CentralTest\Tools\Gate\Spec\GateSpec.psm1') -Force -DisableNameChecking
+        $gateSpecModule = Join-Path $SpecRoot 'GateSpec.psm1'
+        if (-not (Test-Path -LiteralPath $gateSpecModule -PathType Leaf)) {
+            $gateSpecModule = Join-Path $PSScriptRoot '..\..\..\Environment\CentralTest\Tools\Gate\Spec\GateSpec.psm1'
+        }
+        $gateSpecModule = [IO.Path]::GetFullPath($gateSpecModule)
+        if (-not (Test-Path -LiteralPath $gateSpecModule -PathType Leaf)) { throw "缺少统一 GateSpec 归一器：$gateSpecModule" }
+        Import-Module $gateSpecModule -Force -DisableNameChecking
     }
     $records = [System.Collections.Generic.List[object]]::new()
     $seen = @{}
@@ -221,6 +228,7 @@ function Get-GateSurfaceRecords {
         $seen[$record.Id] = $record.SpecPath
         $records.Add($record)
     }
+    if ($records.Count -eq 0) { throw "GateSpec 未找到任何记录，拒绝生成空表面：$SpecRoot" }
     return @($records | Sort-Object Id)
 }
 
@@ -317,6 +325,9 @@ function Get-GateInventoryMap {
 function ConvertTo-SurfaceCanonicalObject {
     param([AllowNull()][object]$Value)
     if ($null -eq $Value) { return $null }
+    # 管道中的标量可能带 PSObject 包装；必须先于 pscustomobject 分支返回，
+    # 否则字符串会被误序列化成 @{ Length = n }。
+    if ($Value -is [string] -or $Value -is [ValueType]) { return $Value }
     if ($Value -is [System.Collections.IDictionary]) {
         $ordered = [ordered]@{}
         foreach ($key in @($Value.Keys | Sort-Object)) {
@@ -325,7 +336,9 @@ function ConvertTo-SurfaceCanonicalObject {
         return $ordered
     }
     if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
-        return @($Value | ForEach-Object { ConvertTo-SurfaceCanonicalObject $_ })
+        # 一元逗号阻止 PowerShell 展开返回值；否则单元素/空数组在调用方会退化成字符串或 $null。
+        $items = @($Value | ForEach-Object { ConvertTo-SurfaceCanonicalObject $_ })
+        return ,$items
     }
     if ($Value -is [pscustomobject]) {
         $ordered = [ordered]@{}
@@ -543,4 +556,4 @@ Export-ModuleMember -Function Get-SurfaceField, Test-SurfaceDictionary, ConvertT
     ConvertTo-SurfaceRelativePath, Get-NormalizedGateSpec, Get-GateSurfaceRecords, Get-GateManifestContent,
     Get-GateRegistryContent, Get-GateInventoryMap, Get-GateIndexDocument, Get-GateSurfaceArtifacts,
     Write-GateSurfaceArtifacts, Get-GateSurfaceFreshViolations, Read-GateSurfaceIndex,
-    Get-GateMarkdownIndexContent, ConvertTo-GateManifestProjection
+    Get-GateMarkdownIndexContent, ConvertTo-GateManifestProjection, ConvertTo-SurfaceCanonicalObject

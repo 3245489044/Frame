@@ -159,6 +159,26 @@ public static class UsharpDiagnosticCatalog
     /// <summary>同名 [Machine] 重复声明（类型级定义须唯一）。</summary>
     public const string MachineIdDuplicate = "US1209";
 
+    // ── [Fragment] 基础片段声明面（US1301–US1304）──────────────────────────
+
+    /// <summary>[Fragment] 声明形态非法（缺 id / 未知字段 / 续行不可解析 / 含实例字段）。</summary>
+    public const string FragmentShapeInvalid = "US1301";
+
+    /// <summary>[Fragment] kind 缺失或不在闭集（node|task|history|turn）。</summary>
+    public const string FragmentKindUnknown = "US1302";
+
+    /// <summary>[Fragment] 端口缺失/为空/重复（in/out 是组合契约，不可空承诺）。</summary>
+    public const string FragmentPortInvalid = "US1303";
+
+    /// <summary>[Fragment] 绑定不可解析（machine 未声明 / effect 不在闭集）。</summary>
+    public const string FragmentBindingUnknown = "US1304";
+
+    /// <summary>[Fragment] component= 不在闭集（M|T|C；归因须由声明面给出）。</summary>
+    public const string FragmentComponentUnknown = "US1305";
+
+    /// <summary>[Fragment] expected= 非非负整数（期望增益须可比较；缺省 = 无承诺）。</summary>
+    public const string FragmentExpectedInvalid = "US1306";
+
     // ── US2xxx / US3xxx / US4xxx ────────────────────────────────────────
     public const string CrDangling = "US2001";
     public const string DeprecatedReferenced = "US2002";
@@ -659,6 +679,10 @@ public static class UsharpDiagnosticCatalog
         E(MachineInstanceFieldForbidden, "Machine", UsharpSeverity.Error, "[Machine] 含实例字段（定义只允许类型级事实）", "machine, field"),
         E(MachineUnreachableState, "Machine", UsharpSeverity.Error, "[Machine] 状态从 initial 不可达", "machine, state"),
         E(MachineIdDuplicate, "Machine", UsharpSeverity.Error, "同名 [Machine] 重复声明", "machine"),
+        E(FragmentShapeInvalid, "Fragment", UsharpSeverity.Error, "[Fragment] 声明形态非法（缺 id/未知字段/行不可解析/含实例字段）", "fragment, detail"),
+        E(FragmentKindUnknown, "Fragment", UsharpSeverity.Error, "[Fragment] kind 缺失或不在闭集（node|task|history|turn）", "fragment, kind"),
+        E(FragmentPortInvalid, "Fragment", UsharpSeverity.Error, "[Fragment] 端口缺失/为空/重复", "fragment, port"),
+        E(FragmentBindingUnknown, "Fragment", UsharpSeverity.Error, "[Fragment] 绑定不可解析（machine/effect）", "fragment, binding"),
     };
 
     /// <summary>全部码值（声明序）。</summary>

@@ -54,13 +54,16 @@ public sealed class EntityTreeLookupSource : IControlLookupSource
 
     public Control? FindByName(Control root, string name)
     {
-        if (root is IEntityTreeRoot entityRoot
-            && !string.IsNullOrWhiteSpace(name))
-        {
-            return _entityTreeService.FindControlByName(entityRoot.GetRootEntity(), name);
-        }
+        if (root == null || string.IsNullOrWhiteSpace(name))
+            return null;
+        if (string.Equals(root.Name, name, StringComparison.Ordinal))
+            return root;
 
-        // root 非 IEntityTreeRoot 时退化为全局遍历（与 ControlRegistryAwareFinder 原跨 Form 语义对齐）。
-        return FindByName(name);
+        // 只有能从 root 取得实体树根时才支持 scoped 查询；其余 root 不得退化为全局遍历。
+        if (root is not IEntityTreeRoot entityRoot)
+            return null;
+
+        var candidate = _entityTreeService.FindControlByName(entityRoot.GetRootEntity(), name);
+        return ControlTraverser.IsWithinRoot(candidate, root) ? candidate : null;
     }
 }

@@ -49,5 +49,11 @@ public sealed class TreeWalkSource : IControlLookupSource
     }
 
     public Control? FindByName(Control root, string name)
-        => string.IsNullOrWhiteSpace(name) ? null : ControlTraverser.FindByName(root, name);
+    {
+        if (root == null || string.IsNullOrWhiteSpace(name))
+            return null;
+        if (string.Equals(root.Name, name, StringComparison.Ordinal))
+            return root;
+        return ControlTraverser.FindByName(root, name);
+    }
 }

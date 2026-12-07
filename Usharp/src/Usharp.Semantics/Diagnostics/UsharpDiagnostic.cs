@@ -131,6 +131,14 @@ public static class UsharpCodes
     public const string MachineIdDuplicate = UsharpDiagnosticCatalog.MachineIdDuplicate;
     public const string ConstLineUnparsed = UsharpDiagnosticCatalog.ConstLineUnparsed;
 
+    // 基础片段声明面（[Fragment]）闸A（US1301–US1304）
+    public const string FragmentShapeInvalid = UsharpDiagnosticCatalog.FragmentShapeInvalid;
+    public const string FragmentKindUnknown = UsharpDiagnosticCatalog.FragmentKindUnknown;
+    public const string FragmentPortInvalid = UsharpDiagnosticCatalog.FragmentPortInvalid;
+    public const string FragmentBindingUnknown = UsharpDiagnosticCatalog.FragmentBindingUnknown;
+    public const string FragmentComponentUnknown = UsharpDiagnosticCatalog.FragmentComponentUnknown;
+    public const string FragmentExpectedInvalid = UsharpDiagnosticCatalog.FragmentExpectedInvalid;
+
     // 产品图声明面（[Product] / [Face]）闸A
     public const string ProductDuplicate = UsharpDiagnosticCatalog.ProductDuplicate;
     public const string ProductFieldInvalid = UsharpDiagnosticCatalog.ProductFieldInvalid;

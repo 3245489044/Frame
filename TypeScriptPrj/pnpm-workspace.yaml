@@ -8,6 +8,8 @@ packages:
   - "TsWorkspace/AgentStorage"
   - "TsWorkspace/Protocol/CSG"
   - "TsWorkspace/WorkflowGraph"
+  - "TsWorkspace/SceneFramework"
+  - "TsWorkspace/SceneFrameworkThree"
   - "TsSln"
 
 # 允许执行这些依赖的构建脚本（pnpm 10 默认阻止）

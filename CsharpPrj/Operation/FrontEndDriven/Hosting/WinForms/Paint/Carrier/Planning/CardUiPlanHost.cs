@@ -4,6 +4,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Security;
 using System.Windows.Forms;
 using Card.Contract.Plan;
 using Card.Contract.Ports;

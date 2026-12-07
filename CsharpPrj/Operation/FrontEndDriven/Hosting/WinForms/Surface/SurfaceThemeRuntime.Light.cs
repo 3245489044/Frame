@@ -25,6 +25,23 @@ namespace FrontEndDriven.HtmlViewerBridge.Surface;
 public static partial class SurfaceThemeRuntime
 {
     private static System.Windows.Forms.Timer? _viewportRetryTimer;
+    private static Guid _viewportRetryViewerId;
+
+    /// <summary>视口重试的唯一终点：成功、耗尽、viewer 销毁/无控件均复位门闩与预算。</summary>
+    private static void FinishViewportRetry()
+    {
+        var timer = _viewportRetryTimer;
+        _viewportRetryTimer = null;
+        _viewportRetryViewerId = Guid.Empty;
+        if (timer is not null)
+        {
+            timer.Stop();
+            timer.Dispose();
+        }
+
+        Interlocked.Exchange(ref _viewportRetryAttempts, 0);
+        Interlocked.Exchange(ref _viewportRetryStarted, 0);
+    }
 
     /// <summary>
     /// 取当前帧的光样本。锚点是帧级量、与面板位置无关，故探针取整个覆盖区即可。
@@ -247,7 +264,7 @@ public static partial class SurfaceThemeRuntime
         if (Volatile.Read(ref _anchorProbeWritten) == 1) return;
         if (Interlocked.CompareExchange(ref _viewportRetryStarted, 1, 0) == 1) return;
 
-        System.Windows.Forms.Control? viewer;
+        HtmlViewer? viewer;
         try
         {
             viewer = Host.ResolveViewer(Host.PrimaryViewerName);
@@ -260,23 +277,30 @@ public static partial class SurfaceThemeRuntime
         // 尚无控件可挂靠：放开门闩，交给后续光帧变更（OnLightChanged → Rebind）继续机会式重试。
         if (viewer is null || viewer.IsDisposed || !viewer.IsHandleCreated)
         {
-            Interlocked.Exchange(ref _viewportRetryStarted, 0);
+            FinishViewportRetry();
             return;
         }
 
+        _viewportRetryViewerId = viewer.InstanceId;
         try
         {
             viewer.BeginInvoke(new Action(ArmViewportRetry));
         }
         catch (Exception)
         {
-            Interlocked.Exchange(ref _viewportRetryStarted, 0);
+            FinishViewportRetry();
         }
     }
 
     /// <summary>在 UI 线程上建一次性重试定时器；成功（探针已写）或预算耗尽即自行停表。</summary>
     private static void ArmViewportRetry()
     {
+        if (Volatile.Read(ref _anchorProbeWritten) == 1)
+        {
+            FinishViewportRetry();
+            return;
+        }
+
         var timer = new System.Windows.Forms.Timer { Interval = 250 };
         _viewportRetryTimer = timer;
         timer.Tick += (_, _) =>
@@ -284,12 +308,13 @@ public static partial class SurfaceThemeRuntime
             if (Volatile.Read(ref _anchorProbeWritten) == 1
                 || Interlocked.Increment(ref _viewportRetryAttempts) >= ViewportRetryLimit)
             {
-                timer.Stop();
-                timer.Dispose();
-                _viewportRetryTimer = null;
+                FinishViewportRetry();
                 return;
             }
+
             Rebind();
+            // Rebind 内探针成功即结束；不能等下一拍才释放重试门闩。
+            if (Volatile.Read(ref _anchorProbeWritten) == 1) FinishViewportRetry();
         };
         timer.Start();
     }
@@ -432,9 +457,9 @@ public static partial class SurfaceThemeRuntime
                 // CSS 侧此时回退到页面中心（50%/30%）；回退可见化由形状签名闸承载（同因 60s 心跳）。
                 // 该 viewer 的「原因码 + 上下文」在这里播报（去重键 = viewer + 原因码，不再永久静默）。
                 // 回退可见化：锚点终态并入帧事实账（原因码 + 上下文一次输出），不再单独逐 viewer 落行。
-                _unboundLogged.TryAdd(viewer.InstanceId, 0);
                 var reason = ResolveFrameUnavailableReason(read.Reason);
-                SkinDiagnostics.RecordAnchorUnbound(reason);
+                if (_unboundLogged.TryAdd(viewer.InstanceId, 0))
+                    SkinDiagnostics.RecordAnchorUnbound(reason);
 
                 return;
             }
@@ -559,11 +584,16 @@ public static partial class SurfaceThemeRuntime
     /// <summary>整页导航后 inline 锚点已丢失：清该实例缓存并立即重推。</summary>
     private static void OnViewerContentWritten(HtmlViewer viewer)
     {
-        _pushedAnchor.TryRemove(viewer.InstanceId, out _);
-        _pointerLocalScript.TryRemove(viewer.InstanceId, out _);
+        var id = viewer.InstanceId;
+        _pushedAnchor.TryRemove(id, out _);
+        _pointerLocalScript.TryRemove(id, out _);
         // 整页重写会重建表头 ⇒ 主题 style 节点也丢了；清签名缓存后按最近一次绑定文本重推。
-        _pushedTheme.TryRemove(viewer.InstanceId, out _);
-        _themeFrameCommits.TryRemove(viewer.InstanceId, out _);
+        _pushedTheme.TryRemove(id, out _);
+        _pushedTokens.TryRemove(id, out _);
+        _loggedAnchor.TryRemove(id, out _);
+        _unboundLogged.TryRemove(id, out _);
+        _resampleDone.TryRemove(id, out _);
+        _themeFrameCommits.TryRemove(id, out _);
         EnsurePointerLocalScript(viewer);
         PushAnchorToRenderedPages();
         PushThemeToRenderedPages();

@@ -36,6 +36,44 @@ public static class UsharpLanguage
     public const string FieldTransitionGuard = "guard";
     public const string FieldInternal = "internal";
 
+    // ---- 基础片段语言单元（[Fragment]；node/task/history/turn 的声明式片段）----
+
+    /// <summary>
+    /// 基础片段声明前缀（<c>[Fragment] frag.task.lifecycle: kind=task | in=a,b | out=c | machine=agent.task.lifecycle</c>）。
+    /// <para>片段 = 可引用、可组合的最小声明单元；只承载类型级事实（端口/绑定），禁实例字段。</para>
+    /// </summary>
+    public const string FragmentPrefix = "[Fragment]";
+
+    /// <summary>片段种类字段（<c>kind=node|task|history|turn</c>；闭集，越界闸A 红）。</summary>
+    public const string FragmentFieldKind = "kind";
+
+    /// <summary>片段绑定的状态机 id（<c>machine=</c>；须已声明 <c>[Machine]</c>）。</summary>
+    public const string FragmentFieldMachine = "machine";
+
+    /// <summary>片段绑定的效果原语（<c>effect=commit|transition|record</c>；对齐 IStateGateway 三原语）。</summary>
+    public const string FragmentFieldEffect = "effect";
+
+    /// <summary>片段读取面（<c>read=history|node|task|context</c>；空 = 不读）。</summary>
+    public const string FragmentFieldRead = "read";
+
+    /// <summary>片段写入面（<c>write=history.append|node.write|task.state</c>；空 = 不写）。</summary>
+    public const string FragmentFieldWrite = "write";
+
+    /// <summary>片段增益分量（<c>component=M|T|C</c>；闭集，声明面为归因唯一来源）。</summary>
+    public const string FragmentFieldComponent = "component";
+
+    /// <summary>片段期望数据增益（<c>expected=&lt;非负整数&gt;</c>；缺省 = 无承诺）。</summary>
+    public const string FragmentFieldExpected = "expected";
+
+    /// <summary>增益分量闭集（M=记忆/上下文，T=工具/外部调用，C=控制流）。</summary>
+    public static readonly string[] FragmentComponents = { "M", "T", "C" };
+
+    /// <summary>片段种类闭集（闸A 唯一判据）。</summary>
+    public static readonly string[] FragmentKinds = { "node", "task", "history", "turn" };
+
+    /// <summary>效果原语闭集（与 IStateGateway 三原语同词面：Commit / Transition / Record）。</summary>
+    public static readonly string[] FragmentEffects = { "commit", "transition", "record" };
+
     /// <summary>引用声明前缀（带空间归属的引用）。</summary>
     public const string RefPrefix = "[Ref]";
 

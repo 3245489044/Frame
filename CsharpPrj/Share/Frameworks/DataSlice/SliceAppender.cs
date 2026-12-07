@@ -37,72 +37,137 @@ public sealed class SliceAppender : ISliceAppender
             throw new InvalidOperationException("空草稿批：无变更不得写提交行（调用方须先判 drafts.Count）。");
         }
 
-        long? seqLo = null;
-        long seqHi = 0;
-
         lock (_appendGate)
         {
-        foreach (var draft in drafts)
-        {
-            var content = draft.Content;
-            var normalized = _normalizer.Normalize(draft.Table, draft.Key, content);
-            var next = content is null ? (ContentId?)null : ContentId.FromText(normalized);
-            var head = _store.GetHead(draft.Table, draft.Key);
-            var prev = head?.Hash;
+            var result = SliceAppendResult.Empty;
 
-            // Bulk 降采样后，早于水位的真实键 head 不能再接新链；首次普通写从 null 重建基线。
-            // 只比较持久化 change seq，不向 head.hash 写伪哈希；Bulk 后已重建的新 head 正常续链。
-            if (draft.Op != ChangeOp.Bulk && head is not null
-                && head.Seq < GetBulkWatermark(draft.Table)) prev = null;
-
-            if (next is { } id && !_store.HasBlob(id))
+            // 变更行 + head + 提交行必须同批可见/同批回滚：失败不得留下孤儿 change
+            // （S6「提交区间宽度 == change 行数」的运行期前置）。
+            _store.ExecuteAtomic(() =>
             {
-                // W5：哈希按归一化内容计算，blob 保存原文（读历史仍拿到可读原文）。
-                _store.PutBlob(id, "raw", Encoding.UTF8.GetBytes(content ?? normalized));
-            }
+                if (!commit.DeferCommit)
+                {
+                    var existing = _store.GetCommit(commit.CommitId);
+                    if (existing is not null)
+                    {
+                        if (!MatchesExisting(existing, drafts, commit))
+                        {
+                            throw new InvalidOperationException(ConflictMessage(existing, commit));
+                        }
 
-            var seq = _store.AppendChange(
-                commit.CommitId,
-                _sourceKey,
-                draft.Table,
-                draft.Key,
-                draft.Op,
-                draft.Op == ChangeOp.Bulk ? null : prev,
-                next,
-                draft.Bytes,
-                draft.At,
-                draft.CauseJson ?? commit.CauseJson,
-                commit.Coordinates);
+                        // 同 id 同内容 ⇒ 重放：不追加任何行，直接返回既有区间。
+                        // 预检必须在 AppendChange 之前：否则重放会先分配新 seq，再被判成「同 id 异内容」。
+                        result = new SliceAppendResult(existing.SeqLo, existing.SeqHi, drafts.Count);
+                        return;
+                    }
+                }
 
-            WriteMeter.CountSlice(1, draft.Bytes);
+                long? seqLo = null;
+                long seqHi = 0;
 
-            if (draft.Op == ChangeOp.Bulk) _bulkWatermarks[draft.Table] = seq;
+                foreach (var draft in drafts)
+                {
+                    var content = draft.Content;
+                    var normalized = _normalizer.Normalize(draft.Table, draft.Key, content);
+                    var next = content is null ? (ContentId?)null : ContentId.FromText(normalized);
+                    var head = _store.GetHead(draft.Table, draft.Key);
+                    var prev = head?.Hash;
 
-            seqLo ??= seq;
-            seqHi = seq;
+                    // Bulk 降采样后，早于水位的真实键 head 不能再接新链；首次普通写从 null 重建基线。
+                    // 只比较持久化 change seq，不向 head.hash 写伪哈希；Bulk 后已重建的新 head 正常续链。
+                    if (draft.Op != ChangeOp.Bulk && head is not null
+                        && head.Seq < GetBulkWatermark(draft.Table)) prev = null;
 
-            // 删除 ⇒ head 置空（再插入时 prev=null，链连续）；其余 ⇒ head = 新哈希。
-            _store.SetHead(draft.Table, draft.Key, draft.Op == ChangeOp.Delete ? null : next, seq);
-        }
+                    if (next is { } id && !_store.HasBlob(id))
+                    {
+                        // W5：哈希按归一化内容计算，blob 保存原文（读历史仍拿到可读原文）。
+                        _store.PutBlob(id, "raw", Encoding.UTF8.GetBytes(content ?? normalized));
+                    }
 
-        if (!commit.DeferCommit)
-        {
-            AppendCommit(new CommitRecord(
-                commit.CommitId,
-                seqLo ?? 0,
-                seqHi,
-                commit.At,
-                commit.CauseJson,
-                commit.Parent,
-                commit.Kind));
-            WriteMeter.CountLedger();
-        }
+                    var seq = _store.AppendChange(
+                        commit.CommitId,
+                        _sourceKey,
+                        draft.Table,
+                        draft.Key,
+                        draft.Op,
+                        draft.Op == ChangeOp.Bulk ? null : prev,
+                        next,
+                        draft.Bytes,
+                        draft.At,
+                        draft.CauseJson ?? commit.CauseJson,
+                        commit.Coordinates);
 
-        return Task.FromResult(seqLo is null
-            ? SliceAppendResult.Empty
-            : new SliceAppendResult(seqLo.Value, seqHi, drafts.Count));
+                    WriteMeter.CountSlice(1, draft.Bytes);
+
+                    if (draft.Op == ChangeOp.Bulk) _bulkWatermarks[draft.Table] = seq;
+
+                    seqLo ??= seq;
+                    seqHi = seq;
+
+                    // 删除 ⇒ head 置空（再插入时 prev=null，链连续）；其余 ⇒ head = 新哈希。
+                    _store.SetHead(draft.Table, draft.Key, draft.Op == ChangeOp.Delete ? null : next, seq);
+                }
+
+                if (!commit.DeferCommit)
+                {
+                    AppendCommit(new CommitRecord(
+                        commit.CommitId,
+                        seqLo ?? 0,
+                        seqHi,
+                        commit.At,
+                        commit.CauseJson,
+                        commit.Parent,
+                        commit.Kind));
+                    WriteMeter.CountLedger();
+                }
+
+                result = seqLo is null
+                    ? SliceAppendResult.Empty
+                    : new SliceAppendResult(seqLo.Value, seqHi, drafts.Count);
+            });
+
+            return Task.FromResult(result);
         }
     }
+
+    /// <summary>
+    /// 既有提交行与新草稿是否同内容：提交号只标识一次提交，同号必须同内容；
+    /// 判据载体 = 该提交号下的既有 change 行（表/键/操作/新哈希/原因），不比较分配序号与时刻。
+    /// </summary>
+    private bool MatchesExisting(CommitRecord existing, IReadOnlyList<ChangeDraft> drafts, CommitDraft commit)
+    {
+        if (existing.Kind != commit.Kind) return false;
+        if (!string.Equals(existing.CauseJson, commit.CauseJson, StringComparison.Ordinal)) return false;
+        if (!string.Equals(existing.Parent, commit.Parent, StringComparison.Ordinal)) return false;
+
+        var lo = existing.SeqLo > 0 ? existing.SeqLo - 1 : 0;
+        var changes = _store.GetChanges(lo, existing.SeqHi)
+            .Where(change => string.Equals(change.CommitId, existing.CommitId, StringComparison.Ordinal))
+            .ToList();
+        if (changes.Count != drafts.Count) return false;
+
+        for (var index = 0; index < drafts.Count; index++)
+        {
+            var draft = drafts[index];
+            var change = changes[index];
+            var normalized = _normalizer.Normalize(draft.Table, draft.Key, draft.Content);
+            var next = draft.Content is null ? (ContentId?)null : ContentId.FromText(normalized);
+            if (!string.Equals(change.Table, draft.Table, StringComparison.Ordinal)
+                || !string.Equals(change.Key, draft.Key, StringComparison.Ordinal)
+                || change.Op != draft.Op
+                || change.Next != next
+                || !string.Equals(change.CauseJson, draft.CauseJson ?? commit.CauseJson, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string ConflictMessage(CommitRecord existing, CommitDraft commit)
+        => $"commit-id-conflict: 提交行 '{commit.CommitId}' 已存在且内容不同（" +
+           $"existing={existing.SeqLo}-{existing.SeqHi}/{existing.Kind}；requested 内容与该提交行不一致）。";
 
     /// <summary>
     /// 提交行唯一写入口：同 id 同内容 ⇒ 幂等（重试安全）；同 id 不同内容 ⇒ 抛冲突（禁静默覆盖）。

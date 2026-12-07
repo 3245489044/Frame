@@ -21,7 +21,7 @@ import { expandBoneSpines } from "./boneSpine.js";
 import { expandRepeats } from "./repeat.js";
 import { checkLocRuleUsage, checkParamUnits } from "../check/units.js";
 
-export const PIPELINE_VERSION = "scene-bake/0.4.3";
+export const PIPELINE_VERSION = "scene-bake/0.5.0";
 
 export type ProfileName = "props" | "hero" | "collision";
 

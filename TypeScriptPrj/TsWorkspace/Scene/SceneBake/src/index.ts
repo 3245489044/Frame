@@ -38,4 +38,5 @@ export * from "./actions/catalog.js";
 export * from "./actions/batch.js";
 export * from "./actions/kinds.js";
 export * from "./actions/item.js";
+export * from "./bridge/index.js";
 export { dispatch, main } from "./cli.js";

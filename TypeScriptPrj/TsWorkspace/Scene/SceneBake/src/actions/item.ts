@@ -52,11 +52,12 @@ function recipeSource(path: string, seen = new Set<string>()): string {
 
 export function recipeDigest(recipePath: string): string {
   const bytes = recipeSource(resolve(recipePath));
+  // 0.5.0：紧凑 parts 支持阵列行（line / grid / series / ring / helix），序号按节点而非行递增。
   // 0.4.3：pal 材质表 / locs / anchors / cols 进入缓存摘要；yaw 明确绕 Y 轴。
   // 0.4.2：base 模板参与缓存摘要；0.4.1：base 链 / 旋转代号修正。
   // 0.4.0：紧凑 parts / 材质表 / 预算数组。
   // 0.3.0：配方可写 vars / repeat / matrix 公式，产物不再依赖手抄坐标。
-  return sha256Hex(`scene-bake/0.4.3-contract::${bytes}`);
+  return sha256Hex(`scene-bake/0.5.0-contract::${bytes}`);
 }
 
 /** 从 ActionResult.data 取一个字段，缺失返回 undefined。 */

@@ -10,13 +10,32 @@
  * - 预算用 `[maxTriangles, maxMeshes, minCoverage, maxFileBytes?]`。
  * - `repeat` 可用 `pos/size/bevel/m` 平铺字段。
  *
+ * `parts` 的每一行可以是数组（一个字面零件），也可以是对象（一条阵列规则）：
+ *
+ * ```json
+ * {"k": "c", "s": [0.17, 0.09, 0.3033], "b": 0.006, "m": 1,
+ *  "pat": {"type": "grid", "count": [6, 6, 3], "origin": [-0.5, 0.185, -0.3333],
+ *          "step": [[0, 0.095, 0], [0.2, 0, 0], [0, 0, 0.3333]]}}
+ * ```
+ *
+ * 阵列行与字面行共用一个序号：展开出几个节点就占几个序号，因此把「108 块砖」
+ * 收成一条规则时，后续零件的 id 与原来逐字一致（产物字节不变的前提）。
+ *
+ * `pat.type` 与 SceneFramework 的 `expandPattern` 同义：`line`（count/step）、
+ * `grid`（count[]/step[] 1–3 维，可 `stagger`）、`series`（from/to）、
+ * `ring`（radius/plane/phase/arc）、`helix`（ring + rise）。公共字段 `origin/rot/scale`，
+ * `spin:"none"` 可关掉环向自转；阵列字段只允许 `@var.*`（`@node.*`/`@loc.*` 会报错），
+ * 位置按 1 µm 量化，避免 `origin + step*i` 的浮点尾差进入哈希。
+ *
  * 装载期一次性还原成标准 `SceneDecl`，后续 derive / plan / bake 完全不变。
  * 这里只做「结构搬运」，不解公式；表达式仍交给 derive 层。
  */
 
 import type { MaterialDecl, RepeatDecl, SceneBudget, SceneRecipe, Vec3Tuple } from "./schema.js";
-import type { SceneDecl } from "scene-framework";
+import type { PatternDecl, PatternPlacement, SceneDecl } from "scene-framework";
+import { PatternError, expandPattern } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
+import { evaluateVariableExpression } from "./derive.js";
 
 /** 表面预设的紧凑代号：配方里只写一个数字，装载期还原成完整预设名。 */
 export const COMPACT_SURFACE_CODES: Readonly<Record<number, string>> = {
@@ -221,10 +240,182 @@ function compactRepeat(
   };
 }
 
+/** 单条阵列规则最多展开多少份：与 FW 的默认上限一致，超了让作者拆规则。 */
+const PLACE_MAX = 4096;
+
+interface PartSpec {
+  readonly kind: string;
+  readonly params: Record<string, unknown>;
+  /** 参数段长度：rot 就在参数段之后一格。 */
+  readonly baseLength: number;
+}
+
+/** 把一行零件（字面行或阵列行的合成行）解成 kind + params；下标口径与 parts 一致。 */
+function decodePart(
+  code: string,
+  row: readonly unknown[],
+  offset: number,
+  label: string,
+  materials: readonly MaterialDecl[],
+): PartSpec {
+  const kind = KIND_BY_CODE[code] ?? code;
+  const matAt = kind === "crate" ? 2 : kind === "pillar" || kind === "pipe" ? 3 : 2;
+  const mat = row[offset + matAt];
+  let params: Record<string, unknown>;
+  let baseLength: number;
+
+  if (kind === "crate" || kind === "wall") {
+    baseLength = 4;
+    params = {
+      size: readVec(row[offset + 1], `${label}.size`),
+      bevel: typeof row[offset + 3] === "number" ? row[offset + 3] : kind === "wall" ? 0.008 : 0.012,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "pillar") {
+    baseLength = 6;
+    params = {
+      radius: readNumber(row[offset + 1], `${label}.radius`),
+      height: readNumber(row[offset + 2], `${label}.height`),
+      segments: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
+      fillet: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "lathe") {
+    baseLength = 6;
+    params = {
+      profile: row[offset + 1],
+      segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 20,
+      refine: typeof row[offset + 4] === "number" ? row[offset + 4] : 1,
+      thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "pipe") {
+    baseLength = 6;
+    params = {
+      radius: readNumber(row[offset + 1], `${label}.radius`),
+      length: readNumber(row[offset + 2], `${label}.length`),
+      segments: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
+      thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else {
+    baseLength = 5;
+    params = {
+      size: readVec(row[offset + 1], `${label}.size`),
+      segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 16,
+      rings: typeof row[offset + 4] === "number" ? row[offset + 4] : 10,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  }
+
+  const extra = row[offset + baseLength + 1];
+  if (extra && typeof extra === "object" && !Array.isArray(extra)) {
+    const detail = extra as Record<string, unknown>;
+    if (typeof detail["bs"] === "number") params["bevelSegments"] = detail["bs"];
+    if (typeof detail["bl"] === "number") params["bulge"] = detail["bl"];
+  }
+
+  return { kind, params, baseLength };
+}
+
+/**
+ * 阵列字段只接受 `@var.*` 表达式：`@node.*` / `@loc.*` 属于派生层，
+ * 两处都求值会让同一份配方在不同阶段解出不同的数。
+ */
+function resolvePlaceValue(value: unknown, vars: Record<string, number>): unknown {
+  if (typeof value === "string") {
+    if (!value.includes("@")) return value;
+    if (/@(?!var\.)/.test(value)) {
+      fail("recipe/place-invalid", `阵列只接受 @var.* 表达式: ${value}`, { value });
+    }
+    try {
+      return evaluateVariableExpression(value, vars);
+    } catch (error) {
+      throw new SceneBakeError(
+        "recipe/place-invalid",
+        `阵列表达式求值失败: ${value}（${error instanceof Error ? error.message : String(error)}）`,
+        { value },
+      );
+    }
+  }
+  if (Array.isArray(value)) return value.map((item) => resolvePlaceValue(item, vars));
+  if (value !== null && typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      result[key] = resolvePlaceValue(item, vars);
+    }
+    return result;
+  }
+  return value;
+}
+
+interface PlaceSpec {
+  readonly code: string;
+  readonly kind: string;
+  readonly params: Record<string, unknown>;
+  readonly pattern: PatternDecl;
+  readonly prefix?: string;
+  readonly tags?: string[];
+}
+
+/** 把一条阵列行解成「零件 + 阵列」；零件字段与 parts 行同名，阵列在 `pat` 里。 */
+function compactPlaceSpec(
+  row: Record<string, unknown>,
+  index: number,
+  materials: readonly MaterialDecl[],
+  vars: Record<string, number>,
+): PlaceSpec {
+  const rawCode = row["k"] ?? row["kind"];
+  const code = typeof rawCode === "string" ? rawCode : "c";
+  if (!KIND_BY_CODE[code]) {
+    fail("recipe/place-invalid", `parts[${index}].k 未知: ${code}（可用 c / w / p / l / t / e）`, { code });
+  }
+  const mat = row["m"] ?? row["material"] ?? 0;
+  const zero = [0, 0, 0];
+  let synthetic: unknown[];
+  if (code === "p") {
+    synthetic = [code, zero, row["r"] ?? row["radius"], row["h"] ?? row["height"], mat, row["seg"] ?? row["segments"], row["fil"] ?? row["fillet"]];
+  } else if (code === "l") {
+    synthetic = [code, zero, row["profile"], mat, row["seg"] ?? row["segments"], row["refine"] ?? 1, row["thickness"] ?? 0];
+  } else if (code === "t") {
+    synthetic = [code, zero, row["r"] ?? row["radius"], row["len"] ?? row["length"], mat, row["seg"] ?? row["segments"], row["thickness"] ?? 0];
+  } else if (code === "e") {
+    synthetic = [code, zero, row["s"] ?? row["size"], mat, row["seg"] ?? row["segments"], row["rings"] ?? 10];
+  } else {
+    // crate 行在 parts 里省略代号（第 0 位直接是坐标），合成行必须同构。
+    synthetic = code === "c"
+      ? [zero, row["s"] ?? row["size"], mat, row["b"] ?? row["bevel"]]
+      : [code, zero, row["s"] ?? row["size"], mat, row["b"] ?? row["bevel"]];
+  }
+  const offset = code === "c" ? 0 : 1;
+  const part = decodePart(code, synthetic, offset, `parts[${index}]`, materials);
+  if (typeof row["bs"] === "number") part.params["bevelSegments"] = row["bs"];
+  if (typeof row["bl"] === "number") part.params["bulge"] = row["bl"];
+
+  const raw = row["pat"] ?? row["pattern"];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    fail("recipe/place-invalid", `parts[${index}].pat 必须是阵列对象`, { value: raw });
+  }
+  const pattern = resolvePlaceValue(raw, vars) as Record<string, unknown>;
+  const rot = decodeRot(row["rot"]);
+  if (rot !== undefined) pattern["rot"] = rot;
+
+  return {
+    code,
+    kind: part.kind,
+    params: part.params,
+    pattern: pattern as unknown as PatternDecl,
+    ...(typeof row["i"] === "string" || typeof row["id"] === "string"
+      ? { prefix: String(row["i"] ?? row["id"]) }
+      : {}),
+    ...(Array.isArray(row["tags"]) ? { tags: row["tags"] as string[] } : {}),
+  };
+}
+
 /**
  * 把紧凑配方还原成标准配方。
  *
- * 节点 id 由「kind 代号 + 行号」生成（`c0`、`w3`），稳定且不依赖作者手写；
+ * 节点 id 由「kind 代号 + 序号」生成（`c0`、`w3`），稳定且不依赖作者手写；
  * 配方仍需要按名字引用节点时，继续使用标准 `decl`，不要用紧凑格式。
  */
 export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneRecipe {
@@ -249,80 +440,69 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
     }
   }
 
+  // 序号按「展开出的节点」递增，而不是按「行」递增：把 108 块砖收成一条阵列规则后，
+  // 后续零件的 id 与原来逐个写坐标时完全一致，产物字节才可能逐位不变。
+  let nodeOrdinal = 0;
+
   parts.forEach((value, index) => {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const spec = compactPlaceSpec(value as Record<string, unknown>, index, materials, raw.vars ?? {});
+      let placements: PatternPlacement[];
+      try {
+        placements = expandPattern(spec.pattern, { maxPlacements: PLACE_MAX });
+      } catch (error) {
+        if (error instanceof PatternError) {
+          fail("recipe/place-invalid", `parts[${index}]: ${error.message}`, {
+            code: error.code,
+            detail: error.detail,
+          });
+        }
+        throw error;
+      }
+      placements.forEach((placement, k) => {
+        const id = spec.prefix ? `${spec.prefix}_${k}` : `${spec.code}${nodeOrdinal}`;
+        nodeOrdinal += 1;
+        if (locs[id] !== undefined || matrix[`m.${id}`] !== undefined) {
+          fail("recipe/place-invalid", `parts[${index}] 展开出重复节点 id: ${id}`, { id });
+        }
+        const transform: Record<string, unknown> = { pos: placement.position };
+        if (placement.rotation[0] !== 0 || placement.rotation[1] !== 0 || placement.rotation[2] !== 0) {
+          transform["rot"] = [...placement.rotation];
+        }
+        if (placement.scale !== 1) {
+          transform["scale"] = [placement.scale, placement.scale, placement.scale];
+        }
+        matrix[`m.${id}`] = transform;
+        locs[id] = { at: `m.${id}` };
+        nodes.push({
+          id,
+          loc: id,
+          kind: spec.kind,
+          params: { ...spec.params },
+          ...(spec.tags ? { tags: [...spec.tags] } : {}),
+        });
+      });
+      return;
+    }
+
     const row = asRows(value, `parts[${index}]`);
     const first = row[0];
     const code = typeof first === "string" && KIND_BY_CODE[first] ? first : "c";
-    const kind = KIND_BY_CODE[code];
     const offset = code === "c" ? 0 : 1;
     const pos = row[offset];
     const atLoc = typeof pos === "string";
     if (atLoc && !locs[pos]) {
       fail("recipe/compact-invalid", `parts[${index}] 引用了未声明的 loc: ${pos}`, { loc: pos });
     }
-    const id = atLoc ? pos : `${code}${index}`;
-    const matAt = kind === "crate" ? 2 : kind === "pillar" || kind === "pipe" ? 3 : 2;
-    const mat = row[offset + matAt];
-    let params: Record<string, unknown>;
-    let baseLength: number;
-
-    if (kind === "crate" || kind === "wall") {
-      baseLength = 4;
-      params = {
-        size: readVec(row[offset + 1], `parts[${index}].size`),
-        bevel: typeof row[offset + 3] === "number" ? row[offset + 3] : kind === "wall" ? 0.008 : 0.012,
-        material: readMaterialId(mat, materials, `parts[${index}].material`),
-      };
-    } else if (kind === "pillar") {
-      baseLength = 6;
-      params = {
-        radius: readNumber(row[offset + 1], `parts[${index}].radius`),
-        height: readNumber(row[offset + 2], `parts[${index}].height`),
-        segments: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
-        fillet: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
-        material: readMaterialId(mat, materials, `parts[${index}].material`),
-      };
-    } else if (kind === "lathe") {
-      baseLength = 6;
-      params = {
-        profile: row[offset + 1],
-        segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 20,
-        refine: typeof row[offset + 4] === "number" ? row[offset + 4] : 1,
-        thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
-        material: readMaterialId(mat, materials, `parts[${index}].material`),
-      };
-    } else if (kind === "pipe") {
-      baseLength = 6;
-      params = {
-        radius: readNumber(row[offset + 1], `parts[${index}].radius`),
-        length: readNumber(row[offset + 2], `parts[${index}].length`),
-        segments: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
-        thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
-        material: readMaterialId(mat, materials, `parts[${index}].material`),
-      };
-    } else {
-      baseLength = 5;
-      params = {
-        size: readVec(row[offset + 1], `parts[${index}].size`),
-        segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 16,
-        rings: typeof row[offset + 4] === "number" ? row[offset + 4] : 10,
-        material: readMaterialId(mat, materials, `parts[${index}].material`),
-      };
-    }
-
-    const extra = row[offset + baseLength + 1];
-    if (extra && typeof extra === "object" && !Array.isArray(extra)) {
-      const detail = extra as Record<string, unknown>;
-      if (typeof detail["bs"] === "number") params["bevelSegments"] = detail["bs"];
-      if (typeof detail["bl"] === "number") params["bulge"] = detail["bl"];
-    }
-
-    const rot = decodeRot(row[offset + baseLength]);
+    const part = decodePart(code, row, offset, `parts[${index}]`, materials);
+    const id = atLoc ? pos : `${code}${nodeOrdinal}`;
+    nodeOrdinal += 1;
+    const rot = decodeRot(row[offset + part.baseLength]);
     if (!atLoc) {
       matrix[`m.${id}`] = { pos, ...(rot !== undefined ? { rot } : {}) };
       locs[id] = { at: `m.${id}` };
     }
-    nodes.push({ id, loc: id, kind, params });
+    nodes.push({ id, loc: id, kind: part.kind, params: part.params });
   });
 
   if (raw.cols !== undefined) {

@@ -11,6 +11,7 @@ import {
   type BuilderParams,
   GeometryRegistry,
 } from "scene-framework";
+import { roundedBoxGeometry as roundedBoxSolid } from "./roundedBox.js";
 
 /** 直接产出 Three 几何的内联工厂（适配器层快捷方式，可不经引擎无关 registry）。 */
 export type GeometryFactoryFn = (params: BuilderParams) => THREE.BufferGeometry;
@@ -28,48 +29,19 @@ function vec3(params: BuilderParams, key: string, fallback: readonly [number, nu
   return [...fallback] as [number, number, number];
 }
 
-/** 圆角盒：参数 size [w,h,d]、bevel 圆角半径。 */
+/**
+ * 圆角盒：参数 size [w,h,d]、bevel 圆角半径、segments 弧度细分。
+ *
+ * 几何由 `roundedBoxGeometry`（Minkowski 拼装，6 面 + 12 棱条 + 8 角块）产出。
+ * 默认 2 段：只比单段倒角贵 7%，但棱边是真正的圆弧而不是 45° 削角。
+ */
 function roundedBoxGeometry(params: BuilderParams): THREE.BufferGeometry {
   const [w, h, d] = vec3(params, "size", [1, 1, 1]);
-  const radius = Math.min(num(params, "bevel", 0.02), w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4);
-  const geometry = new THREE.BoxGeometry(w, h, d, 3, 3, 3);
-  if (radius <= 1e-5) return geometry;
-
-  const position = geometry.attributes.position as THREE.BufferAttribute;
-  const normal = geometry.attributes.normal as THREE.BufferAttribute;
-  const hx = w / 2;
-  const hy = h / 2;
-  const hz = d / 2;
-  const shrink = (value: number, half: number): number => {
-    const magnitude = Math.abs(value);
-    const sign = Math.sign(value);
-    return magnitude > half - 1e-5 ? sign * half : sign * (half - radius);
-  };
-  const offset = new THREE.Vector3();
-  for (let i = 0; i < position.count; i++) {
-    const x = shrink(position.getX(i), hx);
-    const y = shrink(position.getY(i), hy);
-    const z = shrink(position.getZ(i), hz);
-    const innerX = Math.max(-(hx - radius), Math.min(hx - radius, x));
-    const innerY = Math.max(-(hy - radius), Math.min(hy - radius, y));
-    const innerZ = Math.max(-(hz - radius), Math.min(hz - radius, z));
-    offset.set(x - innerX, y - innerY, z - innerZ);
-    if (offset.lengthSq() > 1e-10) {
-      offset.normalize();
-      const faces =
-        (Math.abs(x) > hx - 1e-5 ? 1 : 0) +
-        (Math.abs(y) > hy - 1e-5 ? 1 : 0) +
-        (Math.abs(z) > hz - 1e-5 ? 1 : 0);
-      if (faces >= 2) {
-        position.setXYZ(i, innerX + offset.x * radius, innerY + offset.y * radius, innerZ + offset.z * radius);
-        normal.setXYZ(i, offset.x, offset.y, offset.z);
-      }
-    }
-  }
-  position.needsUpdate = true;
-  normal.needsUpdate = true;
-  geometry.computeBoundingSphere();
-  return geometry;
+  const limit = Math.min(w, h, d) * 0.45;
+  const radius = Math.max(0, Math.min(num(params, "bevel", 0.02), limit));
+  const segments = Math.max(1, Math.min(Math.round(num(params, "segments", 2)), 8));
+  const bulge = Math.max(0, num(params, "bulge", 0));
+  return roundedBoxSolid({ width: w, height: h, depth: d, radius, segments, bulge });
 }
 
 /** 圆柱：radius / height / segments / axis(x|y|z) / openEnded。 */

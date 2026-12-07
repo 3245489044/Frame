@@ -167,6 +167,21 @@ export type { CsgDecision, ResolveFeatureOptions } from "./assembly/csg.js";
 export { intersectsAabb, resolveFeature } from "./assembly/csg.js";
 export type { ConstraintAxis, ConstraintRequest, ConstraintSolution } from "./assembly/constraint.js";
 export { ConstraintError, solveConstraint } from "./assembly/constraint.js";
+export type {
+  ExpandPatternOptions,
+  PatternAxis,
+  PatternDecl,
+  PatternPlacement,
+  PatternPlane,
+  PatternRotation,
+  PatternSpin,
+  GridPatternDecl,
+  HelixPatternDecl,
+  LinePatternDecl,
+  RingPatternDecl,
+  SeriesPatternDecl,
+} from "./assembly/pattern.js";
+export { PatternError, expandPattern } from "./assembly/pattern.js";
 
 // ─── 第三批协议骨架（LOD / 图集 / 特征 / 预览需求）──────────────
 

@@ -44,6 +44,11 @@ export type { ColliderSink } from "./physics/sink.js";
 
 export type { GeometryFactoryFn } from "./geometry/factory.js";
 export { GeometryFactory, INLINE_GEOMETRY_FACTORIES, estimateTriangles } from "./geometry/factory.js";
+export {
+  roundedBoxGeometry,
+  roundedBoxTriangleCount,
+  type RoundedBoxOptions,
+} from "./geometry/roundedBox.js";
 
 // ─── 关卡三层契约 ──────────────────────────────────────────────
 

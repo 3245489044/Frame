@@ -14,6 +14,7 @@
 
 import * as THREE from "three";
 import { planRefinement, planSectionRefinement, resampleSegments } from "scene-framework";
+import { roundedBoxGeometry as roundedBoxSolid } from "scene-framework-three";
 import { SceneBakeError } from "../errors.js";
 
 const HALF_PI = Math.PI / 2;
@@ -32,192 +33,18 @@ export interface RoundedBoxOptions {
 
 type Triple = [number, number, number];
 
-function boxUv(px: number, py: number, pz: number, nx: number, ny: number, nz: number, hx: number, hy: number, hz: number): [number, number] {
-  const ax = Math.abs(nx);
-  const ay = Math.abs(ny);
-  const az = Math.abs(nz);
-  if (ax >= ay && ax >= az) return [(pz + hz) / (2 * hz || 1), (py + hy) / (2 * hy || 1)];
-  if (ay >= az) return [(px + hx) / (2 * hx || 1), (pz + hz) / (2 * hz || 1)];
-  return [(px + hx) / (2 * hx || 1), (py + hy) / (2 * hy || 1)];
-}
-
-/** 圆角盒：Minkowski 和（内盒 ⊕ 球）的显式拼装。三角数 ≈ 12 + 24s + 16s²。 */
+/** 圆角盒：委托给全仓唯一的 Minkowski 内核（scene-framework-three），本包不再保留第二份实现。 */
 export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeometry {
-  const { width, height, depth } = options;
-  const hx = width / 2;
-  const hy = height / 2;
-  const hz = depth / 2;
-  const limit = Math.min(width, height, depth) * 0.45;
-  const radius = Math.max(0, Math.min(options.radius, limit));
-  const segments = Math.max(1, Math.min(Math.round(options.segments), 8));
-
-  if (radius <= 1e-9) return new THREE.BoxGeometry(width, height, depth);
-
-  // 内盒半尺寸：球心所在的收缩盒。
-  const inner: Triple = [hx - radius, hy - radius, hz - radius];
-  const bulge = Math.max(0, Math.min(options.bulge ?? 0, Math.min(width, height, depth) * 0.08));
-
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  const patch = (
-    nu: number,
-    nv: number,
-    sample: (u: number, v: number) => { p: Triple; n: Triple },
-    numeric = false,
-  ) => {
-    const base = positions.length / 3;
-    for (let j = 0; j <= nv; j++) {
-      for (let i = 0; i <= nu; i++) {
-        const { p, n } = sample(i / nu, j / nv);
-        let finalNormal: Triple = n;
-        if (numeric) {
-          // 数值法线：曲面上取两条切线做叉积，方向由解析法线纠正。
-          const du = 1 / Math.max(nu * 8, 64);
-          const dv = 1 / Math.max(nv * 8, 64);
-          const u1 = Math.min(1, i / nu + du);
-          const v1 = Math.min(1, j / nv + dv);
-          const pa = sample(i / nu, j / nv).p;
-          const pu = sample(u1, j / nv).p;
-          const pv = sample(i / nu, v1).p;
-          const t1: Triple = [pu[0] - pa[0], pu[1] - pa[1], pu[2] - pa[2]];
-          const t2: Triple = [pv[0] - pa[0], pv[1] - pa[1], pv[2] - pa[2]];
-          const c: Triple = [
-            t1[1] * t2[2] - t1[2] * t2[1],
-            t1[2] * t2[0] - t1[0] * t2[2],
-            t1[0] * t2[1] - t1[1] * t2[0],
-          ];
-          const length = Math.hypot(c[0], c[1], c[2]) || 1;
-          const unit: Triple = [c[0] / length, c[1] / length, c[2] / length];
-          finalNormal = unit[0] * n[0] + unit[1] * n[1] + unit[2] * n[2] >= 0 ? unit : [-unit[0], -unit[1], -unit[2]];
-        }
-        positions.push(p[0], p[1], p[2]);
-        normals.push(finalNormal[0], finalNormal[1], finalNormal[2]);
-        const uv = boxUv(p[0], p[1], p[2], finalNormal[0], finalNormal[1], finalNormal[2], hx, hy, hz);
-        uvs.push(uv[0], uv[1]);
-      }
-    }
-    for (let j = 0; j < nv; j++) {
-      for (let i = 0; i < nu; i++) {
-        const a = base + j * (nu + 1) + i;
-        const b = a + 1;
-        const c = a + (nu + 1);
-        const d = c + 1;
-        indices.push(a, b, d, a, d, c);
-      }
-    }
-  };
-
-  // 主面的外凸：sin² 使边界处位移与斜率都为 0，接缝不会出现折痕。
-  const dome = (u: number, v: number) => bulge * Math.sin(Math.PI * u) ** 2 * Math.sin(Math.PI * v) ** 2;
-  const faceCells = bulge > 1e-9 ? Math.max(2, Math.min(segments, 4)) : 1;
-
-  // 6 个面：无外凸时 1 格足够（解析法线恒定）；有外凸时细分并用数值法线。
-  for (const sx of [-1, 1]) {
-    patch(faceCells, faceCells, (u, v) => {
-      const d = dome(u, v);
-      return {
-        p: [sx * (hx + d), -inner[1] + 2 * inner[1] * v, -inner[2] + 2 * inner[2] * u],
-        n: [sx, 0, 0],
-      };
-    }, bulge > 1e-9);
-  }
-  for (const sy of [-1, 1]) {
-    patch(faceCells, faceCells, (u, v) => {
-      const d = dome(u, v);
-      return {
-        p: [-inner[0] + 2 * inner[0] * u, sy * (hy + d), -inner[2] + 2 * inner[2] * v],
-        n: [0, sy, 0],
-      };
-    }, bulge > 1e-9);
-  }
-  for (const sz of [-1, 1]) {
-    patch(faceCells, faceCells, (u, v) => {
-      const d = dome(u, v);
-      return {
-        p: [-inner[0] + 2 * inner[0] * u, -inner[1] + 2 * inner[1] * v, sz * (hz + d)],
-        n: [0, 0, sz],
-      };
-    }, bulge > 1e-9);
-  }
-
-  // 12 条棱条：绕某轴的 90° 圆弧 × 一条直线段。
-  for (const axis of [0, 1, 2] as const) {
-    const pa = (axis + 1) % 3;
-    const pb = (axis + 2) % 3;
-    for (const sa of [-1, 1]) {
-      for (const sb of [-1, 1]) {
-        patch(segments, 1, (u, v) => {
-          const t = u * HALF_PI;
-          const ca = Math.cos(t);
-          const sbv = Math.sin(t);
-          const p: Triple = [0, 0, 0];
-          const n: Triple = [0, 0, 0];
-          p[pa] = sa * (inner[pa] + radius * ca);
-          p[pb] = sb * (inner[pb] + radius * sbv);
-          p[axis] = -inner[axis] + 2 * inner[axis] * v;
-          n[pa] = sa * ca;
-          n[pb] = sb * sbv;
-          n[axis] = 0;
-          return { p, n };
-        });
-      }
-    }
-  }
-
-  // 8 个角块：球面八分之一（θ 从 pa 轴转向 pb 轴，φ 抬向 axis 轴）。
-  for (const sx of [-1, 1]) {
-    for (const sy of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        patch(segments, segments, (u, v) => {
-          const theta = u * HALF_PI;
-          const phi = v * HALF_PI;
-          const nx = sx * Math.cos(theta) * Math.cos(phi);
-          const ny = sy * Math.sin(theta) * Math.cos(phi);
-          const nz = sz * Math.sin(phi);
-          return {
-            p: [sx * inner[0] + radius * nx, sy * inner[1] + radius * ny, sz * inner[2] + radius * nz],
-            n: [nx, ny, nz],
-          };
-        });
-      }
-    }
-  }
-
-  // 统一缠绕：凸体上三角形几何法线必须与解析法线同向。
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i];
-    const b = indices[i + 1];
-    const c = indices[i + 2];
-    const e1: Triple = [positions[b * 3] - positions[a * 3], positions[b * 3 + 1] - positions[a * 3 + 1], positions[b * 3 + 2] - positions[a * 3 + 2]];
-    const e2: Triple = [positions[c * 3] - positions[a * 3], positions[c * 3 + 1] - positions[a * 3 + 1], positions[c * 3 + 2] - positions[a * 3 + 2]];
-    const g: Triple = [
-      e1[1] * e2[2] - e1[2] * e2[1],
-      e1[2] * e2[0] - e1[0] * e2[2],
-      e1[0] * e2[1] - e1[1] * e2[0],
-    ];
-    const sum: Triple = [
-      normals[a * 3] + normals[b * 3] + normals[c * 3],
-      normals[a * 3 + 1] + normals[b * 3 + 1] + normals[c * 3 + 1],
-      normals[a * 3 + 2] + normals[b * 3 + 2] + normals[c * 3 + 2],
-    ];
-    if (g[0] * sum[0] + g[1] * sum[1] + g[2] * sum[2] < 0) {
-      indices[i + 1] = c;
-      indices[i + 2] = b;
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  return geometry;
+  return roundedBoxSolid({
+    width: options.width,
+    height: options.height,
+    depth: options.depth,
+    radius: options.radius,
+    segments: options.segments,
+    bulge: options.bulge,
+  });
 }
+
 
 export interface RoundedCylinderOptions {
   readonly radius: number;

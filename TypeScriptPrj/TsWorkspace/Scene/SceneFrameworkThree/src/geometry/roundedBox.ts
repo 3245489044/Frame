@@ -83,7 +83,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
     nv: number,
     sample: (u: number, v: number) => { p: Triple; n: Triple },
     numeric = false,
-    uvOf?: (u: number, v: number, p: Triple) => [number, number],
+    uvOf?: (p: Triple) => [number, number],
   ) => {
     const base = positions.length / 3;
     for (let j = 0; j <= nv; j++) {
@@ -113,7 +113,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         positions.push(p[0], p[1], p[2]);
         normals.push(finalNormal[0], finalNormal[1], finalNormal[2]);
         const uv = uvOf
-          ? uvOf(i / nu, j / nv, p)
+          ? uvOf(p)
           : boxUv(p[0], p[1], p[2], finalNormal[0], finalNormal[1], finalNormal[2], hx, hy, hz);
         uvs.push(uv[0], uv[1]);
       }
@@ -130,8 +130,8 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
   };
 
   // 曲面片的正投影 UV：以片内中心方向为视线，把点投到与之正交的平面上。
-  // 用 boxUv 的"按顶点主轴投影"会在棱条 45° 接缝、角块极点处出现 UV 零面积三角
-  // （同一三角形三个顶点落到不同投影面），质检的 check/uv-degenerate 会直接判死；
+  // 逐顶点按主轴挑投影面的老做法（boxUv）会在棱条 45° 接缝、角块极点处产生 UV 零面积三角
+  // ——同一三角形的三个顶点落到不同投影面——质检的 check/uv-degenerate 直接判死；
   // 固定视线后整片是同一个平面投影，片内法线夹角 ≤54.7°，不会与视线相切。
   const planarUv = (view: Triple, hint?: Triple): ((p: Triple) => [number, number]) => {
     const len = Math.hypot(view[0], view[1], view[2]) || 1;
@@ -166,7 +166,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         p: [sx * (hx + d), -inner[1] + 2 * inner[1] * v, -inner[2] + 2 * inner[2] * u],
         n: [sx, 0, 0],
       };
-    }, bulge > 1e-9);
+    }, bulge > 1e-9, planarUv([sx, 0, 0], [0, 0, 1]));
   }
   for (const sy of [-1, 1]) {
     patch(faceCells, faceCells, (u, v) => {
@@ -175,7 +175,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         p: [-inner[0] + 2 * inner[0] * u, sy * (hy + d), -inner[2] + 2 * inner[2] * v],
         n: [0, sy, 0],
       };
-    }, bulge > 1e-9);
+    }, bulge > 1e-9, planarUv([0, sy, 0], [1, 0, 0]));
   }
   for (const sz of [-1, 1]) {
     patch(faceCells, faceCells, (u, v) => {
@@ -184,7 +184,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         p: [-inner[0] + 2 * inner[0] * u, -inner[1] + 2 * inner[1] * v, sz * (hz + d)],
         n: [0, 0, sz],
       };
-    }, bulge > 1e-9);
+    }, bulge > 1e-9, planarUv([0, 0, sz], [1, 0, 0]));
   }
 
   // 12 条棱条：绕某轴的 90° 圆弧 × 一条直线段。

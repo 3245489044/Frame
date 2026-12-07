@@ -189,6 +189,28 @@ export type {
 } from "./assembly/pattern.js";
 export { PatternError, expandPattern } from "./assembly/pattern.js";
 
+// ─── 参数化道具（族构建器：按参数出紧凑配方）──────────────────────
+
+export type {
+  CompactBudget,
+  CompactMaterialRow,
+  CompactRecipe,
+  CompactRow,
+  MaterialDef,
+  ParamDecl,
+  ParamValues,
+  PartKind,
+  PartSpec,
+  PropGroup,
+  RecipeOptions,
+} from "./assembly/archetypeRuntime.js";
+export { MATERIALS, assertParams, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
+export { CONTAINER_GROUPS } from "./assembly/archetypeContainer.js";
+export type { LibrarySpec } from "./assembly/containerSpecs.js";
+export { CONTAINER_SPECS } from "./assembly/containerSpecs.js";
+export { SYNTH_GROUPS } from "./assembly/parametricProps.js";
+export { PROP_GROUPS, buildProp, hasPropGroup, listPropGroups, propDefaults } from "./assembly/propRegistry.js";
+
 // ─── 第三批协议骨架（LOD / 图集 / 特征 / 预览需求）──────────────
 
 export type { LodTier, LodTierPlan, LodPlanResult } from "./geometry/lod.js";

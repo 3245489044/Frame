@@ -33,15 +33,18 @@ export function classifyWalls(
   cell: number,
 ): EnclosureResult {
   const bag = new DiagnosticBag();
-  const step = Math.max(cell, 0.5);
   const result: LayoutWall[] = [];
 
   for (const wall of walls) {
     // 按格宽切块逐段判定：一段墙可能一半是内隔墙、一半是外立面（L 形建筑）。
+    // 内部切点必须落在格线上：墙端可能落在门洞边缘（非格点），
+    // 若按 step 顺次累加会把“开门后的非格端点”传播到所有切点。
     const pieces: Array<{ from: number; to: number; role: "facade" | "partition"; groupId?: string }> = [];
-    for (let from = wall.from; from < wall.to - EPS; from += step) {
-      const to = Math.min(from + step, wall.to);
-      const mid = (from + to) / 2;
+    let cursor = wall.from;
+    while (cursor < wall.to - EPS) {
+      const nextGrid = (Math.floor(cursor / cell + EPS) + 1) * cell;
+      const to = Math.min(nextGrid > cursor + EPS ? nextGrid : cursor + cell, wall.to);
+      const mid = (cursor + to) / 2;
       const sides: Array<{ x: number; z: number }> =
         wall.axis === "x"
           ? [
@@ -55,24 +58,26 @@ export function classifyWalls(
       const sideRooms = sides.map((point) => rooms.find((room) => insidePoint(room, point)));
       const inside = sideRooms.filter((room): room is LayoutRoom => room !== undefined);
       if (inside.length === 0) {
-        bag.error(LayoutDiagnosticCode.WallOrphan, `墙段 ${wall.id} 的 ${from}-${to} 段两侧都没有房间`, {
+        bag.error(LayoutDiagnosticCode.WallOrphan, `墙段 ${wall.id} 的 ${cursor}-${to} 段两侧都没有房间`, {
           path: `walls.${wall.id}`,
         });
+        cursor = to;
         continue;
       }
       const groupId = groupOfRoom(inside[0].id);
       if (inside.length >= 2 && groupOfRoom(inside[1].id) !== groupId) {
-        bag.error(LayoutDiagnosticCode.WallRoleConflict, `墙段 ${wall.id} 的 ${from}-${to} 段两侧属于不同的围合组`, {
+        bag.error(LayoutDiagnosticCode.WallRoleConflict, `墙段 ${wall.id} 的 ${cursor}-${to} 段两侧属于不同的围合组`, {
           path: `walls.${wall.id}`,
         });
       }
       const role = inside.length >= 2 ? "partition" : "facade";
       const last = pieces[pieces.length - 1];
-      if (last && last.role === role && last.groupId === groupId && Math.abs(last.to - from) < EPS) {
+      if (last && last.role === role && last.groupId === groupId && Math.abs(last.to - cursor) < EPS) {
         last.to = to;
       } else {
-        pieces.push({ from, to, role, groupId });
+        pieces.push({ from: cursor, to, role, groupId });
       }
+      cursor = to;
     }
 
     for (const piece of pieces) {

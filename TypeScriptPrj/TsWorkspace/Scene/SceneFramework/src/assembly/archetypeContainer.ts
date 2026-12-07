@@ -1,0 +1,167 @@
+/**
+ * 集装箱族：五个构建器（壳体、冷藏、开顶复用同一套壳体逻辑）。
+ *
+ * 这是「一族一函数」的样板：改尺寸/配色只动参数，零件行序与历史配方逐行对应，
+ * 因此 buildPropRecipe 出来的紧凑配方与原库件逐字节相同。
+ */
+import type { PartSpec, ParamDecl, ParamValues, PropGroup, Vec3 } from "./archetypeRuntime.js";
+
+const RZ: Vec3 = [0, 0, Math.PI / 2];
+
+interface ShellParams {
+  span: number;
+  height: number;
+  width: number;
+  palette: string;
+}
+
+const SHELL_PARAMS: ParamDecl[] = [
+  { name: "span", type: "number", min: 2.4, max: 17, default: 6.06, unit: "m", zh: "长" },
+  { name: "width", type: "number", min: 1.6, max: 2.9, default: 2.44, unit: "m", zh: "宽" },
+  { name: "height", type: "number", min: 1.6, max: 3.4, default: 2.59, unit: "m", zh: "高" },
+  { name: "palette", type: "enum", values: ["steel", "blue", "green", "red", "orange", "yellow", "white"], default: "steel", zh: "配色" },
+];
+
+function shellParts(p: ParamValues, roof: boolean): PartSpec[] {
+  const { span: L, height: H, width: W, palette: c } = p as unknown as ShellParams;
+  const t = 0.055;
+  const cx = L / 2 - 0.085;
+  const cz = W / 2 - 0.085;
+  const parts: PartSpec[] = [];
+
+  parts.push({ k: "c", pos: [0, 0.055, 0], size: [L, 0.11, W], mat: "dark", bevel: 0.008 });
+  if (roof) parts.push({ k: "c", pos: [0, H - 0.035, 0], size: [L, 0.07, W], mat: c, bevel: 0.006 });
+  parts.push({ k: "w", pos: [0, H / 2, W / 2 - t / 2], size: [L - 0.14, H - 0.14, t], mat: c, bevel: 0.004 });
+  parts.push({ k: "w", pos: [0, H / 2, -(W / 2 - t / 2)], size: [L - 0.14, H - 0.14, t], mat: c, bevel: 0.004 });
+  parts.push({ k: "w", pos: [-L / 2 + t / 2, H / 2, 0], size: [t, H - 0.14, W - 0.14], mat: c, bevel: 0.004 });
+  parts.push({ k: "w", pos: [L / 2 - t / 2, (H - 0.3) / 2 + 0.1, W / 4], size: [t, H - 0.42, W / 2 - 0.08], mat: c, bevel: 0.003 });
+  parts.push({ k: "w", pos: [L / 2 - t / 2, (H - 0.3) / 2 + 0.1, -W / 4], size: [t, H - 0.42, W / 2 - 0.08], mat: c, bevel: 0.003 });
+
+  for (const x of [-cx, cx]) {
+    for (const z of [-cz, cz]) {
+      parts.push({ k: "c", pos: [x, H / 2, z], size: [0.17, H, 0.17], mat: "dark", bevel: 0.004 });
+      for (const y of [0.1, H - 0.09]) parts.push({ k: "c", pos: [x, y, z], size: [0.3, 0.17, 0.26], mat: "dark", bevel: 0.004 });
+    }
+  }
+  for (const z of [-1, 1]) {
+    for (const y of [0.18, H - 0.18]) parts.push({ k: "c", pos: [0, y, z * (W / 2 - 0.01)], size: [L - 0.1, 0.09, 0.07], mat: "dark", bevel: 0.003 });
+  }
+
+  const n = Math.min(18, Math.max(4, Math.round((L - 0.6) / 0.32)));
+  const ribSpan = L - 0.7;
+  const step = ribSpan / n;
+  for (const z of [-1, 1]) {
+    for (let i = 0; i < n; i += 1) {
+      parts.push({ k: "c", pos: [-ribSpan / 2 + (i + 0.5) * step, H / 2, z * (W / 2 + 0.005)], size: [0.055, H - 0.42, 0.03], mat: c, bevel: 0 });
+    }
+  }
+  for (let i = 0; i < 4; i += 1) {
+    parts.push({ k: "c", pos: [L / 2 + 0.03, H / 2, -0.78 + i * 0.52], size: [0.05, H * 0.78, 0.05], mat: "galv", bevel: 0 });
+  }
+  return parts;
+}
+
+function reeferParts(p: ParamValues): PartSpec[] {
+  const { span: L, height: H } = p as unknown as ShellParams;
+  const parts = shellParts(p, true);
+  parts.push({ k: "c", pos: [L / 2 + 0.2, H / 2 - 0.15, 0], size: [0.32, 1.05, 1.5], mat: "galv", bevel: 0.01 });
+  for (const z of [-0.36, 0.36]) {
+    parts.push({ k: "p", pos: [L / 2 + 0.38, H / 2 - 0.15, z], r: 0.32, h: 0.06, mat: "dark", seg: 16, rot: RZ });
+  }
+  parts.push({ k: "c", pos: [L / 2 + 0.06, H / 2, 0.95], size: [0.05, H - 0.5, 0.05], mat: "steel", bevel: 0 });
+  return parts;
+}
+
+function openTopParts(p: ParamValues): PartSpec[] {
+  const { span: L, height: H, width: W } = p as unknown as ShellParams;
+  const parts = shellParts(p, false);
+  parts.push({ k: "c", pos: [0, H + 0.02, 0], size: [L - 0.24, 0.08, W - 0.12], mat: "tarp", bevel: 0.02 });
+  const n = Math.max(3, Math.round((L - 0.8) / 1.2));
+  for (let i = 0; i < n; i += 1) {
+    parts.push({ k: "c", pos: [-L / 2 + 0.4 + i * ((L - 0.8) / (n - 1)), H + 0.08, 0], size: [0.09, 0.1, W], mat: "dark", bevel: 0.003 });
+  }
+  return parts;
+}
+
+function flatrackParts(p: ParamValues): PartSpec[] {
+  const { span: L, height: H, width: W, palette: c } = p as unknown as ShellParams;
+  const parts: PartSpec[] = [];
+  parts.push({ k: "c", pos: [0, 0.08, 0], size: [L, 0.16, W], mat: c, bevel: 0.01 });
+  for (const sx of [-1, 1]) {
+    const x = sx * (L / 2 - 0.12);
+    for (const z of [-1, 1]) parts.push({ k: "c", pos: [x, H / 2, z * (W / 2 - 0.1)], size: [0.16, H, 0.16], mat: c, bevel: 0.004 });
+    parts.push({ k: "c", pos: [x, H - 0.08, 0], size: [0.16, 0.16, W - 0.1], mat: c, bevel: 0.004 });
+    for (const z of [-1, 1]) parts.push({ k: "c", pos: [x, 0.1, z * (W / 2 - 0.1)], size: [0.3, 0.17, 0.26], mat: "dark", bevel: 0.004 });
+  }
+  for (const z of [-1, 1]) {
+    for (const y of [0.22, H - 0.3]) parts.push({ k: "c", pos: [0, y, z * (W / 2 - 0.03)], size: [L - 0.3, 0.08, 0.06], mat: "dark", bevel: 0.003 });
+  }
+  return parts;
+}
+
+function tankParts(p: ParamValues): PartSpec[] {
+  const { span: L, radius: r } = p as unknown as { span: number; radius: number };
+  const y0 = r * 0.95;
+  const walk = y0 + r + 0.06;
+  const parts: PartSpec[] = [];
+  parts.push({
+    k: "l",
+    pos: [L / 2, y0, 0],
+    profile: [[0.002, 0], [r * 0.7, 0.08], [r, 0.3], [r, L - 0.3], [r * 0.7, L - 0.08], [0.002, L]],
+    mat: "white",
+    seg: 26,
+    rot: RZ,
+  });
+  for (const x of [L / 2, -L / 2]) parts.push({ k: "e", pos: [x, y0, 0], size: [0.4, r * 0.9, r * 0.9], mat: "white", seg: 14, rings: 8 });
+  for (const z of [-1, 1]) {
+    parts.push({ k: "c", pos: [0, 0.1, z * (r * 0.72)], size: [L, 0.2, 0.14], mat: "dark", bevel: 0.006 });
+    for (const x of [-L / 4, L / 4]) {
+      parts.push({ k: "c", pos: [x, (y0 + 0.1) / 2, z * (r * 0.72)], size: [0.16, y0 + 0.1, 0.16], mat: "dark", bevel: 0.004 });
+    }
+  }
+  parts.push({ k: "c", pos: [0, walk, 0], size: [L - 1.2, 0.06, 0.5], mat: "galv", bevel: 0.004 });
+  for (const x of [-1, 1]) parts.push({ k: "c", pos: [x * (L / 2 - 1.4), walk - 0.45, 0], size: [0.05, 0.9, 0.5], mat: "galv", bevel: 0 });
+  parts.push({ k: "p", pos: [0, walk + 0.3, 0], r: 0.16, h: 0.5, mat: "galv", seg: 12 });
+  return parts;
+}
+
+export const CONTAINER_GROUPS: Record<string, PropGroup> = {
+  container_dry: {
+    params: SHELL_PARAMS,
+    coverage: 0.1,
+    build: (p) => shellParts(p, true),
+  },
+  container_reefer: {
+    params: [
+      { name: "span", type: "number", min: 4, max: 17, default: 6.06, unit: "m", zh: "长" },
+      { name: "width", type: "number", min: 1.6, max: 2.9, default: 2.44, unit: "m", zh: "宽" },
+      { name: "height", type: "number", min: 1.8, max: 3.4, default: 2.59, unit: "m", zh: "高" },
+      { name: "palette", type: "enum", values: ["white", "green", "blue", "red", "steel"], default: "white", zh: "配色" },
+    ],
+    coverage: 0.1,
+    build: reeferParts,
+  },
+  container_open: {
+    params: [
+      { name: "span", type: "number", min: 4, max: 17, default: 6.06, unit: "m", zh: "长" },
+      { name: "width", type: "number", min: 1.6, max: 2.9, default: 2.44, unit: "m", zh: "宽" },
+      { name: "height", type: "number", min: 1.8, max: 3.4, default: 2.59, unit: "m", zh: "高" },
+      { name: "palette", type: "enum", values: ["steel", "blue", "green", "yellow", "white"], default: "steel", zh: "配色" },
+    ],
+    coverage: 0.1,
+    build: openTopParts,
+  },
+  container_flat: {
+    params: SHELL_PARAMS,
+    coverage: 0.05,
+    build: flatrackParts,
+  },
+  container_tank: {
+    params: [
+      { name: "span", type: "number", min: 4, max: 17, default: 6.06, unit: "m", zh: "长" },
+      { name: "radius", type: "number", min: 0.6, max: 1.3, default: 1.05, unit: "m", zh: "罐半径" },
+    ],
+    coverage: 0.09,
+    build: tankParts,
+  },
+};

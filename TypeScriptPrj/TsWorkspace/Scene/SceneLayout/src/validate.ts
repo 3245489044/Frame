@@ -8,7 +8,7 @@
 import { DiagnosticBag, type Diagnostic } from "scene-framework";
 
 import { LayoutDiagnosticCode } from "./diagnostics.js";
-import type { LayoutGroup, LayoutPlan } from "./plan.js";
+import type { LayoutGroup, LayoutPlan, LayoutWall } from "./plan.js";
 
 const EPS = 1e-6;
 
@@ -108,7 +108,10 @@ export function validateLayout(plan: LayoutPlan): Diagnostic[] {
   }
 
   const start = entries[0];
-  if (start) {
+  // 有围合组时，组间没有门，连通性改为由开放场地承担（I4/I5 逐组校验）；
+  // 继续用“门”做全局 BFS 会把合法的簇群布局误判为断开。
+  const structureMode = (plan.groups?.length ?? 0) > 0 || (plan.openings?.length ?? 0) > 0;
+  if (start && !structureMode) {
     const visited = new Set<string>([start.id]);
     const queue: string[] = [start.id];
     while (queue.length > 0) {
@@ -360,8 +363,19 @@ function validateSpaceStructure(plan: LayoutPlan, bag: DiagnosticBag): void {
     }
   }
   if (groups.length > 0) {
+    // 切开门洞后，墙段的起点/终点会落在开口边缘（宽度由随机决定），
+    // 这类端点与开口 span 对齐即可视为合法；其余端点仍必须是格边界。
+    const isOpeningEdge = (wall: LayoutWall, value: number): boolean =>
+      openings.some(
+        (opening) =>
+          opening.wallAxis === wall.axis &&
+          Math.abs(opening.coord - wall.coord) < 1e-6 &&
+          (Math.abs(opening.span[0] - value) < 1e-6 || Math.abs(opening.span[1] - value) < 1e-6),
+      );
+    const endpointOk = (wall: LayoutWall, value: number): boolean =>
+      isGridMeters(value, cell) || isOpeningEdge(wall, value);
     for (const wall of plan.walls) {
-      if (!isGridMeters(wall.coord, cell) || !isGridMeters(wall.from, cell) || !isGridMeters(wall.to, cell)) {
+      if (!isGridMeters(wall.coord, cell) || !endpointOk(wall, wall.from) || !endpointOk(wall, wall.to)) {
         bag.error(LayoutDiagnosticCode.NonGridGeometry, `墙段 ${wall.id} 的坐标不在格边界上`, { path: `walls.${wall.id}` });
       }
     }

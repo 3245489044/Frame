@@ -17,10 +17,10 @@ export function buildZone(
   cell: number,
 ): LayoutZone {
   const bounds = {
-    x: grid.margin,
-    z: grid.margin,
-    w: grid.width - 2 * grid.margin,
-    d: grid.depth - 2 * grid.margin,
+    x: grid.margin * cell,
+    z: grid.margin * cell,
+    w: (grid.width - 2 * grid.margin) * cell,
+    d: (grid.depth - 2 * grid.margin) * cell,
   };
   const gates: LayoutGate[] = [
     gate("gate-entry", entryRoom, entrySide, gateWidth, grid, cell),

@@ -295,8 +295,9 @@ export function pickAssetForClass(
     (asset) => {
       const base = assetWeightForRole(asset, request.role);
       const uses = request.uses.get(asset.id) ?? 0;
-      // 可穿行装饰允许成簇重复摆放：去重衰减更弱；实体掩体仍强去重，避免一房刷满同一种掩体。
-      const decay = asset.solid ? 1 + uses : 1 + uses * 0.15;
+      // 实体掩体强去重，避免一房刷满同一种掩体；装饰中等去重，既能成簇重复，
+      // 又不会让先抽中的一件一路霸榜、把同槽其它候选挤成个位数（赢家通吃）。
+      const decay = asset.solid ? 1 + uses : 1 + uses * 0.5;
       return base / decay;
     },
     request.rng,

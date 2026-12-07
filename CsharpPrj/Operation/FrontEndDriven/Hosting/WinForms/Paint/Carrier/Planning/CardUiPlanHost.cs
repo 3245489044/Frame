@@ -31,9 +31,12 @@ internal static class CardUiPlanHost
     private static UiCompositionRoot? _root;
     private static WinFormsUiExecutionPort? _port;
     private static string? _artifactPath;
+    private static string? _resolvedArtifactPath;
     private static string? _unavailableReason;
     private static DateTime _artifactStamp;
     private static long _artifactLength = -1;
+    private static DateTime _artifactStatAtUtc = DateTime.MinValue;
+    private static readonly TimeSpan ArtifactStatTtl = TimeSpan.FromMilliseconds(500);
     private static HostEvidence _host = HostEvidence.Conservative;
     private static string _preferenceFingerprint = string.Empty;
     private static bool _reported;
@@ -90,61 +93,111 @@ internal static class CardUiPlanHost
 
     private static UiCompositionRoot? TryRoot()
     {
-        var path = FindArtifact();
-        if (path is null)
+        try
         {
-            Report("card-declaration-not-found");
-            return null;
-        }
-
-        var stamp = File.GetLastWriteTimeUtc(path);
-        var length = new FileInfo(path).Length;
-        // 宿主事实进缓存键：端口装配前后能力不同（未注入合成器 ⇒ 只能 Legacy），必须重裁一次。
-        var host = WinFormsPresentEvidencePort.Instance.Read();
-        // 用户覆盖也进缓存键：计划由「声明 + 宿主事实 + 覆盖」共同决定，覆盖变了计划必须重裁。
-        var overrides = WinFormsUserPreferencePort.Instance.ReadAll();
-        var preferenceFingerprint = FingerprintOf(overrides);
-        lock (Gate)
-        {
-            if (_root is not null && string.Equals(_artifactPath, path, StringComparison.OrdinalIgnoreCase)
-                && _artifactStamp == stamp && _artifactLength == length && _host == host
-                && string.Equals(_preferenceFingerprint, preferenceFingerprint, StringComparison.Ordinal))
+            if (!TryReadArtifactStat(out var path, out var stamp, out var length))
             {
-                return _root;
-            }
-
-            try
-            {
-                var asset = UiVisualAssetLoader.LoadFile(path);
-                if (!asset.IsUsable || asset.Declaration is null)
-                {
-                    _root = null;
-                    Report("card-declaration-unusable:" + string.Join(",", asset.Issues));
-                    return null;
-                }
-
-                // 只把声明 overrides 段登记过的键交给 Card：未登记键由宿主丢弃，值域仍由 Card 判。
-                _root = UiCompositionRoot.CreateFromOverrides(
-                    asset.Declaration, host, AllowedOverrides(asset.Declaration, overrides));
-                _artifactPath = path;
-                _artifactStamp = stamp;
-                _artifactLength = length;
-                _host = host;
-                _preferenceFingerprint = preferenceFingerprint;
-                _unavailableReason = null;
-                _reported = false;
-                return _root;
-            }
-            catch (Exception error)
-            {
-                _root = null;
-                Report("card-declaration-load-failed:" + error.GetType().Name);
+                Report(_resolvedArtifactPath is null ? "card-declaration-not-found" : "card-declaration-stat-failed");
                 return null;
             }
+
+            // 宿主事实进缓存键：端口装配前后能力不同（未注入合成器 ⇒ 只能 Legacy），必须重裁一次。
+            var host = WinFormsPresentEvidencePort.Instance.Read();
+            // 用户覆盖也进缓存键：计划由「声明 + 宿主事实 + 覆盖」共同决定，覆盖变了计划必须重裁。
+            var overrides = WinFormsUserPreferencePort.Instance.ReadAll();
+            var preferenceFingerprint = FingerprintOf(overrides);
+            lock (Gate)
+            {
+                if (_root is not null && string.Equals(_artifactPath, path, StringComparison.OrdinalIgnoreCase)
+                    && _artifactStamp == stamp && _artifactLength == length && _host == host
+                    && string.Equals(_preferenceFingerprint, preferenceFingerprint, StringComparison.Ordinal))
+                {
+                    return _root;
+                }
+
+                try
+                {
+                    var asset = UiVisualAssetLoader.LoadFile(path);
+                    if (!asset.IsUsable || asset.Declaration is null)
+                    {
+                        _root = null;
+                        Report("card-declaration-unusable:" + string.Join(",", asset.Issues));
+                        return null;
+                    }
+
+                    // 只把声明 overrides 段登记过的键交给 Card：未登记键由宿主丢弃，值域仍由 Card 判。
+                    _root = UiCompositionRoot.CreateFromOverrides(
+                        asset.Declaration, host, AllowedOverrides(asset.Declaration, overrides));
+                    _artifactPath = path;
+                    _artifactStamp = stamp;
+                    _artifactLength = length;
+                    _host = host;
+                    _preferenceFingerprint = preferenceFingerprint;
+                    _unavailableReason = null;
+                    _reported = false;
+                    return _root;
+                }
+                catch (Exception error)
+                {
+                    _root = null;
+                    Report("card-declaration-load-failed:" + error.GetType().Name);
+                    return null;
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or NotSupportedException)
+        {
+            // 目录扫描/文件 stat 属外部 I/O：瞬时占用、权限或路径错误不得沿绘制/裁决路径抛出。
+            Report("card-declaration-io-failed:" + error.GetType().Name);
+            return null;
         }
     }
 
-    /// <summary>按确定性顺序找唯一产物（启动期一次；同一次失败只记一条）。</summary>
+    /// <summary>
+    /// 产物路径只解析一次；帧级 stat 限频，避免每个槽/每次决策都向上遍历 12 层目录并重复 new FileInfo。
+    /// 产物被删除后保留缓存路径继续尝试 stat；不存在时每 TTL 才重新搜索，支持构建后补出现。
+    /// </summary>
+    private static bool TryReadArtifactStat(out string path, out DateTime stamp, out long length)
+    {
+        path = _resolvedArtifactPath ??= FindArtifact();
+        stamp = default;
+        length = -1;
+        if (path is null) return false;
+
+        var now = DateTime.UtcNow;
+        if (now - _artifactStatAtUtc < ArtifactStatTtl && _artifactLength >= 0)
+        {
+            stamp = _artifactStamp;
+            length = _artifactLength;
+            return true;
+        }
+
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                _artifactStatAtUtc = DateTime.MinValue;
+                _resolvedArtifactPath = null;
+                return false;
+            }
+
+            info.Refresh();
+            stamp = info.LastWriteTimeUtc;
+            length = info.Length;
+            _artifactStamp = stamp;
+            _artifactLength = length;
+            _artifactStatAtUtc = now;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _artifactStatAtUtc = DateTime.MinValue;
+            throw;
+        }
+    }
+
+    /// <summary>按确定性顺序找唯一产物（只在首次或产物消失后调用；同一次失败只记一条）。</summary>
     private static string? FindArtifact()
         => FindFrom(AppContext.BaseDirectory) ?? FindFrom(Directory.GetCurrentDirectory());
 

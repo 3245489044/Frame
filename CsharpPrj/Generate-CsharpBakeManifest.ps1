@@ -360,7 +360,7 @@ foreach ($f in $seen) {
     if (-not $exists) { $missing.Add($dll) }
     else {
         $presentDlls.Add($dllPath)
-        $entryDigests[$asm] = Get-ProvenanceFileHash -Path $dllPath
+        $entryDigests[$asm] = Get-ContentHash -Path $dllPath
         if ($inDomain) { $domainDigests[$asm] = $entryDigests[$asm] } else { [void]$foreignAssemblies.Add($asm) }
     }
 
@@ -546,14 +546,14 @@ foreach ($asm in $sharedCopyNames) {
         }
     }
     if ($null -eq $authority) { continue }
-    $authorityHash = Get-ProvenanceFileHash -Path $authority
+    $authorityHash = Get-ContentHash -Path $authority
     foreach ($dir in $faceDirs) {
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
         $target = Join-Path $dir ($asm + '.dll')
         if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { continue }
         if ([IO.Path]::GetFullPath($target) -eq [IO.Path]::GetFullPath($authority)) { continue }
         try {
-            if ((Get-ProvenanceFileHash -Path $target) -ne $authorityHash) {
+            if ((Get-ContentHash -Path $target) -ne $authorityHash) {
                 Copy-Item -LiteralPath $authority -Destination $target -Force
                 Write-Host ("[CsharpBakeManifest] 共享副本同源刷新：{0} → {1}" -f $asm, $dir) -ForegroundColor DarkGray
             }

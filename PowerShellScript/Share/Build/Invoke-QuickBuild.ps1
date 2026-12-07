@@ -124,7 +124,7 @@ if ([string]::IsNullOrWhiteSpace($LauncherBat)) {
 $closureModule = Join-Path $RepoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
 if (-not (Test-Path -LiteralPath $closureModule)) { throw "装配闭包实现缺失：$closureModule" }
 Import-Module $closureModule -Force -DisableNameChecking
-$ExtensionManifests = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration |
+$ExtensionManifests = @(Get-AssemblyClosureStates -RepoRoot $RepoRoot -Configuration $Configuration |
     Where-Object { $_.Required -and -not [string]::IsNullOrWhiteSpace($_.Manifest) } |
     ForEach-Object { @{ Label = $_.Id; Path = $_.Manifest } })
 

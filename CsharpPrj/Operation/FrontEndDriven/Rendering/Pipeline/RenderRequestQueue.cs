@@ -65,8 +65,8 @@ public readonly record struct RenderOutcome(bool Succeeded, string? Error)
 }
 
 /// <summary>
-/// 渲染请求队列（M5·单入口 + 差异投影 → M3·异步化）：scope+version 串行单队列，UI 线程单消费者。
-/// 加载/函数执行/分割条/重算统一入队（Enqueue/EnqueueFullLoad），过期请求按版本号丢弃（同 scope 只执行最新）。
+/// 渲染请求队列（M5·单入口 + 差异投影 → M3·异步化）：按 scope 归并、内部版本 latest-wins 的串行单队列，UI 线程单消费者。
+/// 加载/函数执行/分割条/重算统一入队（Enqueue/EnqueueFullLoad），过期请求按队列分配的版本号丢弃（同 scope 只执行最新）。
 /// 2026-08-06 M3 改造：同步 Drain → UI 线程异步消费（D6）——
 ///   - Enqueue 不再立即同步执行，返回 <see cref="Task{TResult}"/>（TCS 结果契约，boot/命令链 await 保持同步语义）；
 ///   - 消费经 IUIDispatcher.Post 回投 UI 线程（WinForms 控件访问安全），async Drain 循环处理执行期间新入队请求；
@@ -213,6 +213,7 @@ public sealed class RenderRequestQueue
         pending.Waiters.Add(tcs);
 
         bool duplicateReason = false;
+        bool supersededDifferentConfig = false;
         string? supersededConfigPath = null;
         string? supersededReason = null;
         bool merged = _latest.TryMergeOrRegister(
@@ -224,6 +225,7 @@ public sealed class RenderRequestQueue
                 // 并移走全部 waiter；不能等新配置执行后把结果分发给旧调用方，也不能让旧条目残留 waiter 被重复 Complete。
                 if (existing.IsDifferentFullLoadConfig(incoming.Request))
                 {
+                    supersededDifferentConfig = true;
                     supersededConfigPath = existing.Request.ConfigPath;
                     supersededReason = existing.Request.Reason;
                     Complete(existing, RenderOutcome.Fail(SupersededByDifferentConfig));
@@ -237,7 +239,7 @@ public sealed class RenderRequestQueue
             },
             out var live);
 
-        if (supersededConfigPath is not null)
+        if (supersededDifferentConfig)
         {
             FrontEndDrivenLog.Log("RenderRequestQueue_superseded",
                 new

@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using Common.Diagnostics;
 using ContractFramework.Runtime;
 using FrontEndDriven.Diagnostics;
+using FrontEndDriven.WinForms.Paint.Carrier.Execution;
 using FrontEndDriven.WinForms.Paint.Carrier.Foundation;
 using FrontEndDriven.WinForms.Paint.Carrier.Planning;
 using FrontEndDriven.WinForms.Paint.Carrier.Present;
@@ -98,6 +99,9 @@ public static partial class SkinDecorator
             renderOwner,
             SurfaceNodeMatrix.SurfaceFormOfSlot(family?.MaterialSlot),
             SurfacePixelPlanRules.WindowCompositeOwns(control.FindForm()));
+        var slot = family?.MaterialSlot ?? string.Empty;
+        // 共有事实必须在任何通道分支之前落账：属性通道不创建 DrawState，也必须能读槽/归属/描述符。
+        RecordAttachmentFacts(control, descriptor, slot, renderOwner, writerPlan.Writer, channel);
 
         // 重挂唯一判据（key 由 NeedsAttach / Attach 共用，见 AttachKey）：owner-draw 的装配产物是绘制钩子，
         // 键相等 ⇒ 不解析材质、不重挂、不重绘（含整窗合成的「无绘制」路径）。
@@ -174,6 +178,8 @@ public static partial class SkinDecorator
 
             // 先卸旧装配（含属性通道接管解除），再投影：Apply 成功才重新接管，失败即保持「未接管」。
             Detach(control);
+            // Detach 会清除共有事实；重放属性通道前恢复本拍裁决，供投影器读取槽级 alpha/出口。
+            RecordAttachmentFacts(control, descriptor, slot, renderOwner, writerPlan.Writer, channel);
             var themed = propertyMaterial is not null && ApplyFallbackTheme(control, propertyMaterial, tint);
             if (!themed)
             {
@@ -213,8 +219,8 @@ public static partial class SkinDecorator
         state.Descriptor = descriptor;
         state.RenderOwner = renderOwner;
         state.Writer = writerPlan.Writer;
-        // 写出口决策的键（唯一单写点）：族声明的材质槽；未登记 ⇒ 空串（决策源返回 null）。
-        state.Slot = family?.MaterialSlot ?? string.Empty;
+        // 槽/归属的唯一读取面已迁到 AttachmentFacts；此处保留绘制期状态快照，避免两条路径各自推导。
+        state.Slot = slot;
         // 结构宿主改用 host_surface(flat) 后自身材质不再带 stroke；族声明 FrameHost 的控件由边框宿主补 1px 内衬边。
         state.EdgeMode = edgeMode;
         if (state.EdgeMode == SurfaceEdgeMode.FrameHost && (material is null || SurfaceFrameHost.EdgeStrokeFor(material) is null))
@@ -307,7 +313,8 @@ public static partial class SkinDecorator
             }
 
             control.Paint += state.Handler;
-            control.Disposed += (_, _) => Detach(target);
+            state.DisposedHandler = (_, _) => Detach(target);
+            control.Disposed += state.DisposedHandler;
             SkinDiagnostics.RecordAttach(true);
         }
 
@@ -385,12 +392,15 @@ public static partial class SkinDecorator
         }
 
         PropertyOwnershipProbes = new ConditionalWeakTable<Control, PropertyOwnershipProbe>();
-        // 接管标记被清 ⇒ 已装配事实不再成立：幂等键必须一并作废，否则重新开肤时「键相同」会让属性面停在未着色态。
-        Attached.Clear();
-        // 先快照：Detach 会从 States 中移除条目，直接枚举会破坏表。
+        // 先快照共有事实：Detach 会同时删除 AttachmentFacts / Attached，直接枚举会破坏表。
         var attached = new List<Control>();
-        foreach (var pair in States) attached.Add(pair.Key);
+        foreach (var pair in AttachmentFacts) attached.Add(pair.Key);
+        // 兼容历史/测试中只有 DrawState 的条目，以及已写入 Attached 但尚未落 Facts 的窗口。
+        foreach (var pair in States)
+            if (!AttachmentFacts.TryGetValue(pair.Key, out _) && !attached.Contains(pair.Key)) attached.Add(pair.Key);
         foreach (var control in attached) Detach(control);
+        Attached.Clear();
+        AttachmentFacts.Clear();
     }
 
     /// <summary>卸除绘制（控件复用/材质消失/开关关闭；幂等）。</summary>
@@ -398,14 +408,19 @@ public static partial class SkinDecorator
     {
         if (control is null) return;
 
-        // 接管/解除必须成对：Detach 是所有销毁路径的共同落点（材质消失、换族、释放、宿主销毁），
-        // 只清绘制而留标记会让 WinFormApplier 继续按「属性通道已接管」剥离声明色（ERR-02）。
-        // 注意顺序：本行必须在 States 早退之前——纯属性通道的控件不在 States 里。
+        // 所有通道的通用清理必须在 DrawState 早退之前：属性控件没有 SkinState，
+        // 但同样持有 Attached 幂等键、文本路径签名/子类、执行端位图与槽位事实。
         ReleasePropertyOwnership(control);
+        TextInputPathBinding.Deactivate(control);
+        WinFormsUiExecutionPort.ReleaseControlResources(control);
+        Attached.Remove(control);
+        ClearAttachmentFacts(control);
 
         if (!States.TryGetValue(control, out var state)) return;
         if (state.Handler is not null) control.Paint -= state.Handler;
         state.Handler = null;
+        if (state.DisposedHandler is not null) control.Disposed -= state.DisposedHandler;
+        state.DisposedHandler = null;
         SurfaceLeafFace.Reset(control);
         if (state.PaintFree)
         {
@@ -419,7 +434,6 @@ public static partial class SkinDecorator
         state.Session = null;
         SurfaceAmbient.Release(control);
         States.Remove(control);
-        Attached.Remove(control);
         SkinDiagnostics.RecordAttach(false);
     }
 
@@ -554,9 +568,17 @@ public static partial class SkinDecorator
     internal static void RefreshAttached()
     {
         var pending = new List<(Control Control, ISurfaceDescriptor Descriptor)>();
+        foreach (var pair in AttachmentFacts)
+        {
+            if (pair.Key.IsDisposed || pair.Value.Descriptor is null) continue;
+            pending.Add((pair.Key, pair.Value.Descriptor!));
+        }
+
+        // 兼容只有 DrawState 的旧记录；正常路径描述符已在共有事实中。
         foreach (var pair in States)
         {
             if (pair.Key.IsDisposed || pair.Value.Descriptor is null) continue;
+            if (pending.Exists(item => ReferenceEquals(item.Control, pair.Key))) continue;
             pending.Add((pair.Key, pair.Value.Descriptor!));
         }
 

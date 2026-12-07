@@ -66,7 +66,12 @@ internal static class SurfaceHostRegistry
 
     internal static void Add(Form form, SurfaceRefreshHost host) => Hosts.Add(form, host);
 
-    internal static void Remove(Form form) => Hosts.Remove(form);
+    /// <summary>仅当窗口仍映射到指定 host 时摘除，防止旧 host 的迟到 Detach 误删同窗口新注册。</summary>
+    internal static void Remove(Form form, SurfaceRefreshHost expected)
+    {
+        if (Hosts.TryGetValue(form, out var current) && ReferenceEquals(current, expected))
+            Hosts.Remove(form);
+    }
 
     internal static void NoteReady() => Volatile.Write(ref _lastEnsureReason, "ready");
 

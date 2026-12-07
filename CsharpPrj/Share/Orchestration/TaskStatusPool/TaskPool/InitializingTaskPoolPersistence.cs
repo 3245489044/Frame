@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Share.Conversation.Ports;
+using UniversalWorkflowFramework.StorageFramework.Delete;
 
 namespace Share.TaskStatusPool.TaskPool;
 
@@ -63,6 +65,10 @@ public sealed class InitializingTaskPoolPersistence<TItem> : ITaskPoolPersistenc
 
     public Task<bool> DeleteAsync(string taskKey, CancellationToken ct = default)
         => _inner.DeleteAsync(taskKey, ct);
+
+    /// <summary>删除效果显式转发（保留影响行数与版本；缺省 bool 会丢效果）。</summary>
+    public Task<DeleteEffect> DeleteWithEffectAsync(string taskKey, CancellationToken ct = default)
+        => _inner.DeleteWithEffectAsync(taskKey, ct);
 
     /// <summary>探针显式透传到真实载体（保留 RevisionSupported/Reason；缺省实现会吞掉版本支持性）。</summary>
     public Task<TaskProbe> ProbeAsync(string taskKey, CancellationToken ct = default)

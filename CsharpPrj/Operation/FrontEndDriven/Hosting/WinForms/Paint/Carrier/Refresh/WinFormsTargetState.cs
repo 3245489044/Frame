@@ -33,4 +33,13 @@ internal static class WinFormsTargetState
     /// <summary>本窗口的帧域键（窗口差异只体现在这里）。</summary>
     /// <param name="windowId">窗口 id。</param>
     internal static FrameDomainKey DomainOf(string windowId) => new(CarrierId, windowId);
+
+    /// <summary>把载体可见性结论映射为 Share 层中立枚举，避免协议反向依赖 WinForms。</summary>
+    internal static SurfaceFrameVisibility ToProtocolVisibility(FrameVisibilityDecision decision)
+        => decision switch
+        {
+            FrameVisibilityDecision.Allow => SurfaceFrameVisibility.Allow,
+            FrameVisibilityDecision.Suppress => SurfaceFrameVisibility.Suppressed,
+            _ => SurfaceFrameVisibility.EmptyClient,
+        };
 }

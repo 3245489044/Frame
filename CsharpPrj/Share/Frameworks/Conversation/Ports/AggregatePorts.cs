@@ -115,11 +115,15 @@ public interface ICreationGate
 /// </summary>
 public sealed record TaskProbe(bool Exists, long Revision, bool RevisionSupported, string? Reason = null)
 {
-    /// <summary>不存在。</summary>
-    public static TaskProbe Absent(string? reason = null) => new(false, 0, true, reason);
+    /// <summary>不存在（版本轴支持性与行无关；absent 统一声明为不支持版本对账）。</summary>
+    public static TaskProbe Absent(string? reason = null) => new(false, 0, false, reason);
 
     /// <summary>存在（带版本；版本 0 ⇒ 不支持）。</summary>
     public static TaskProbe Present(long revision) => new(true, revision, revision > 0);
+
+    /// <summary>存在（版本支持性由载体显式给出；禁由 revision&gt;0 反推）。</summary>
+    public static TaskProbe Present(long revision, bool revisionSupported, string? reason = null)
+        => new(true, revision, revisionSupported, reason);
 }
 
 /// <summary>任务查询端口（M:N 成员/反向归属/成员复用）。</summary>

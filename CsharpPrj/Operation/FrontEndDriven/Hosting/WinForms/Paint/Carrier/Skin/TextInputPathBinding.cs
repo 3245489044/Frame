@@ -47,12 +47,17 @@ internal static class TextInputPathBinding
 
         var decision = TextInputPathPolicy.Decide(request);
         var signature = SignatureOf(decision);
-        if (Shadows.TryGetValue(control, out var current) && current.Signature == signature) return;
+        var applied = decision.Path == TextInputPath.SubclassHost;
+        if (Shadows.TryGetValue(control, out var current) && current.Signature == signature)
+        {
+            // 同签名也必须核对执行端租约：外部 Dispose/Detach 后，下一次 Observe 是自愈入口。
+            if (applied) TextInputHostSubclass.EnsureInstalled(control);
+            return;
+        }
 
         Shadows.AddOrUpdate(control, new Shadow(signature, decision));
 
         // C3 执行端：只有 P2b 会真正接管客户区背景；P3 尚无执行端（默认关），一律回原生绘制。
-        var applied = decision.Path == TextInputPath.SubclassHost;
         if (applied) TextInputHostSubclass.Install(control);
         else TextInputHostSubclass.Detach(control);
 
@@ -69,6 +74,13 @@ internal static class TextInputPathBinding
             applied,
             reasons = string.Join(",", decision.Reasons),
         });
+    }
+
+    /// <summary>停用并删除该控件的路径签名/执行端（所有通道 Detach、Disable 的共同清理点）。</summary>
+    internal static void Deactivate(Control control)
+    {
+        Shadows.Remove(control);
+        TextInputHostSubclass.Detach(control);
     }
 
     /// <summary>读取已缓存的路径决策（执行端 C3/C4 使用；未接线 ⇒ false）。</summary>

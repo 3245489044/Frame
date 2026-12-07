@@ -14,19 +14,16 @@ namespace UniversalWorkflowFramework.StorageFramework.Delete;
 /// 只能走「删除后不存在」这一条完成证据，调用方显式声明 <c>revision-unsupported</c>。</para>
 /// </summary>
 public sealed record DeleteProbe(
-    bool Exists, string? CarrierKey, string Evidence, long Revision = 0, bool RevisionSupport = false)
+    bool Exists, string? CarrierKey, string Evidence, long Revision = 0, bool RevisionSupported = false)
 {
-    /// <summary>版本受支持（显式声明；不参与推断）。</summary>
-    public bool RevisionSupported => RevisionSupport;
-
     /// <summary>命中（无版本轴；完成证据只认「删除后不存在」，调用方须显式 revision-unsupported）。</summary>
     public static DeleteProbe Unversioned(string carrierKey, string evidence)
         => new(true, carrierKey, evidence, 0, false);
 
     /// <summary>命中（版本支持性显式给出；<paramref name="revision"/>=0 表示「支持但当前版本为 0」）。</summary>
     public static DeleteProbe Versioned(
-        string carrierKey, string evidence, long revision, bool revisionSupport)
-        => new(true, carrierKey, evidence, revision, revisionSupport);
+        string carrierKey, string evidence, long revision, bool revisionSupported)
+        => new(true, carrierKey, evidence, revision, revisionSupported);
 
     /// <summary>未命中（<paramref name="evidence"/> 记录已探测的键形态/来源，禁空）。</summary>
     public static DeleteProbe Absent(string evidence) => new(false, null, evidence, 0, false);

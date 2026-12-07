@@ -48,6 +48,10 @@ param(
     [string]$Action,
 
     [string[]]$Changed = @(),
+    # R11 验证闭包：调用方可追加未由 -Changed 表达的依赖；IndexPath 为门禁 _index.json。
+    [string[]]$ClosurePath = @(),
+    [string]$ClosurePathCsv = '',
+    [string]$IndexPath = '',
     [string]$Plan = '',
     # 构建单入口的阶段（B7）：仅 -Action build 消费；与调用治理信封的 -Phase 互不复用。
     [string]$Stage = '',
@@ -224,6 +228,7 @@ $csvMap = @(
     @{ Csv = 'TestCsv'; Name = 'Test' },
     @{ Csv = 'CaseCsv'; Name = 'Case' },
     @{ Csv = 'ChangedCsv'; Name = 'Changed' },
+    @{ Csv = 'ClosurePathCsv'; Name = 'ClosurePath' },
     @{ Csv = 'RepoCsv'; Name = 'Repo' },
     @{ Csv = 'PathSpecCsv'; Name = 'PathSpec' },
     @{ Csv = 'PatternCsv'; Name = 'Pattern' },
@@ -239,7 +244,7 @@ foreach ($m in $csvMap) {
 # ── 调用治理（CallGovernor）：相位 → 票据/区分力 → 参数契约 → 分账预算 → 零增益重复 ──
 # 判据载体 = 结构事实（参数集合/账本计数/声明表），不读执行者叙述；
 # shadow 模式只记录并可见化，enforce 模式按原因码拒绝（策略单源 = Baselines\CallGovernance.psd1）。
-$envelopeParams = @('Action', 'Batch', 'Phase', 'Ticket', 'Discriminates', 'Purpose', 'ExpectedOutcome', 'StrictCalls', 'NoLedger')
+$envelopeParams = @('Action', 'Batch', 'Phase', 'Ticket', 'Discriminates', 'Purpose', 'ExpectedOutcome', 'StrictCalls', 'NoLedger', 'ClosurePath', 'ClosurePathCsv', 'IndexPath')
 # 参数契约单源（E1/E3）：目标脚本 param 反射派生，分发表不再手写 Map。
 # 派生失败 ⇒ 退出码 2（禁降级为空集：空集会让所有实参被当「未声明」拒绝）。
 $acceptedParams = @()
@@ -271,9 +276,20 @@ $ledger = Open-CallLedger -Policy $callPolicy -RepoRoot $repoRoot -Batch $Batch 
 # 批次/相位经进程环境向子门禁传播（账实对账只读结构事实；不改变任何判定）
 [Environment]::SetEnvironmentVariable('WF_CALL_BATCH', $Batch)
 [Environment]::SetEnvironmentVariable('WF_CALL_PHASE', $Phase)
+$script:GateBoundedActions = @('invoke-verify', 'invoke-regression', 'invoke-buildeffective')
+$boundedChild = ($env:WF_GATE_BOUNDED_CHILD -eq '1')
+$isVerifyAction = (Get-CallActionClass -Policy $callPolicy -Action $Action) -eq 'verify'
+$willLaunchBoundedChild = (-not $boundedChild) -and ($script:GateBoundedActions -contains [string]$Action)
+$inheritedVerifyFingerprint = if ($boundedChild -and $isVerifyAction) { [string]$env:WF_VERIFY_FINGERPRINT } else { '' }
+$skipVerifyClaim = $willLaunchBoundedChild
+if ($isVerifyAction -and [string]::IsNullOrWhiteSpace($IndexPath)) {
+    $defaultIndex = 'Environment\CentralTest\Tools\Gate\Spec\_index.json'
+    if (Test-Path -LiteralPath (Join-Path $repoRoot $defaultIndex) -PathType Leaf) { $IndexPath = $defaultIndex }
+}
 $admission = Resolve-CallAdmissibility -Policy $callPolicy -Ledger $ledger -Action $Action -Phase $Phase `
     -DroppedParams $droppedParams -Ticket $Ticket -Discriminates $Discriminates `
-    -RepoRoot $repoRoot -Changed $Changed
+    -RepoRoot $repoRoot -Changed $Changed -ClosurePath $ClosurePath -IndexPath $IndexPath `
+    -SkipVerifyClaim:$skipVerifyClaim -VerifyFingerprint $inheritedVerifyFingerprint
 if ($admission.Hard) {
     Write-Host ("[CallGovernor][{0}] {1}" -f $admission.ReasonCode, $admission.Message) -ForegroundColor Yellow
 }
@@ -298,7 +314,6 @@ $specCliDll = Join-Path $repoRoot 'Environment\CentralTest\BuildOutput\Debug\net
 # （VS Code 集成终端 / agent 常驻 shell）里，一次被中断的调用会让锁永不释放（实测：全仓排队 30 分钟）。
 # 故把「会取仓库级构建门的动作」一律收敛到短命子进程：锁生命周期 = 进程生命周期。
 # 载体 = 动作清单（结构事实）；子进程以 WF_GATE_BOUNDED_CHILD 标记防递归。
-$script:GateBoundedActions = @('invoke-verify', 'invoke-regression', 'invoke-buildeffective')
 # 自记账动作：其执行体自己是账本唯一写者（拒绝/执行都入账）。入口侧不再写第二遍，
 # 否则一次调用记两条 ⇒ 分账预算被凭空放大一倍（判据载体：账本 counts）。
 $script:SelfLedgerActions = @('call-shell')
@@ -321,7 +336,7 @@ function ConvertTo-BoundedCliArgs {
         if ($value -is [System.Collections.IEnumerable] -and $value -isnot [string]) {
             $items = @($value)
             if ($items.Count -eq 0) { continue }
-            $csvNames = @('Only', 'Project', 'Test', 'Case', 'Changed', 'Repo', 'PathSpec', 'Pattern', 'Symbols')
+            $csvNames = @('Only', 'Project', 'Test', 'Case', 'Changed', 'ClosurePath', 'Repo', 'PathSpec', 'Pattern', 'Symbols')
             if ($csvNames -contains $key) {
                 $argv += ('-' + $key + 'Csv')
                 $argv += ([string]::Join(',', @($items | ForEach-Object { [string]$_ })))
@@ -335,29 +350,46 @@ function ConvertTo-BoundedCliArgs {
     return , $argv
 }
 
+function Get-VerifyExecutionOutcome {
+    param([int]$ExitCode)
+
+    if ($ExitCode -eq 0) { return 'pass' }
+    # 保守归因：7 = 明确环境不成立；2 = 异常/依赖/构建或程序集前置问题。
+    # invoke-gatecheck 同样采用该保守口径；1 是门禁/测试/断言失败，不能白烧重试。
+    if ($ExitCode -eq 7 -or $ExitCode -eq 2) { return 'infra-fail' }
+    return 'fail'
+}
+
+$verifyClaimCompleted = $false
+$verifyExecutionStarted = $false
 $rc = 0
 try {
     switch ([string]$entry['Kind']) {
         'Ps' {
             $target = $resolvedTarget
             $params = New-DispatchParams -Entry $entry -BoundParameters $bound -ParamMap $contractMap
-            $boundedChild = ($env:WF_GATE_BOUNDED_CHILD -eq '1')
-            if ((-not $boundedChild) -and ($script:GateBoundedActions -contains [string]$Action)) {
+            if ($willLaunchBoundedChild) {
                 # 短命子进程执行体：锁随进程退出被内核回收 ⇒ 中断不再产生永久占用
                 # 父侧已判定「未声明」的参数不得透传（否则子进程被同一契约再拒一次，语义静默改变）
                 $childDropParams = @($bound.Keys | Where-Object { $envelopeParams -notcontains $_ -and $acceptedParams -notcontains $_ })
                 $childArgs = @('-NoProfile', '-File', $PSCommandPath, '-Action', [string]$Action) + (ConvertTo-BoundedCliArgs -BoundParameters $bound -Exclude $childDropParams)
                 $pwshExe = (Get-Process -Id $PID).Path
                 $prevBounded = $env:WF_GATE_BOUNDED_CHILD
+                $prevFingerprint = $env:WF_VERIFY_FINGERPRINT
                 $env:WF_GATE_BOUNDED_CHILD = '1'
+                $env:WF_VERIFY_FINGERPRINT = [string]$admission.Fingerprint
                 try {
                     Write-Host ("[Invoke-Frame] 子进程执行（取门动作；锁生命周期=进程生命周期）：{0}" -f ($childArgs -join ' ')) -ForegroundColor DarkGray
                     & $pwshExe @childArgs
                     $rc = Get-NormalizedExitCode
                 }
-                finally { $env:WF_GATE_BOUNDED_CHILD = $prevBounded }
+                finally {
+                    $env:WF_GATE_BOUNDED_CHILD = $prevBounded
+                    $env:WF_VERIFY_FINGERPRINT = $prevFingerprint
+                }
             }
             else {
+                if ($isVerifyAction -and $null -ne $admission.Claim) { $verifyExecutionStarted = $true }
                 & $target @params
                 $rc = Get-NormalizedExitCode
             }
@@ -365,6 +397,7 @@ try {
         'SpecCli' {
             if ($Action -eq 'invoke-specgen' -and $EmitManifest) { $bound['Manifest'] = $true }
             $cliArgs = New-SpecCliArgs -Entry $entry -BoundParameters $bound
+            if ($isVerifyAction -and $null -ne $admission.Claim) { $verifyExecutionStarted = $true }
             if (Test-Path -LiteralPath $specCliDll) {
                 & dotnet $specCliDll $cliArgs
             } else {
@@ -381,6 +414,22 @@ try {
     # 失败出口单源（Dispatcher.Write-DispatchFailure）：保留类型/位置/脚本栈；禁压成一行 Message 文本。
     Write-DispatchFailure -ErrorRecord $_
 } finally {
+    # 只有实际执行验证动作的 bounded child / 非 bounded 直接进程写回结果；
+    # 父进程只启动 child，不替 child 判结论，拒绝路径也不会进入这里。
+    if ($isVerifyAction -and $verifyExecutionStarted -and -not $verifyClaimCompleted -and
+        $null -ne $admission.Claim -and $admission.Claim.Admitted) {
+        $verifyOutcome = Get-VerifyExecutionOutcome -ExitCode $rc
+        try {
+            $completion = Complete-VerifyOnceClaim -Policy $callPolicy -RepoRoot $repoRoot -Action $Action `
+                -Fingerprint $admission.Fingerprint -Outcome $verifyOutcome -Reason ("exit={0}" -f $rc)
+            $verifyClaimCompleted = [bool]$completion.Updated
+        }
+        catch {
+            Write-Host ("[CallGovernor][R11] 验证领取结果写回失败：{0}" -f $_.Exception.Message) -ForegroundColor Red
+            if ($rc -eq 0) { $rc = 2 }
+        }
+    }
+
     # 记账（唯一写入口；与退出码同拍，拒绝亦入账已在上面处理）
     # 自记账动作（call-shell）由其执行体写账，这里跳过以防重复计数。
     if (-not $NoLedger -and $null -ne $ledger -and $script:SelfLedgerActions -notcontains [string]$Action) {

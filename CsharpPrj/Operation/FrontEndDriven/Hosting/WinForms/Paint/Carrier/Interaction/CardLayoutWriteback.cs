@@ -66,20 +66,27 @@ internal static class CardLayoutWriteback
             return false;
         }
 
+        // 拖拽矩形相对物理父客户区；布局求解器的 Left/Top 相对父内容框。两者只差唯一扣减层给出的
+        // 内容原点偏移（padding/装饰/页签边框），无 inset 时为 0，既有数值口径不变。
+        var hasParentBasis = TryResolveParentContent(
+            entityManager, card, entity, out var parentBasis);
+        var contentX = hasParentBasis ? boundsPx.X - parentBasis.OriginX : boundsPx.X;
+        var contentY = hasParentBasis ? boundsPx.Y - parentBasis.OriginY : boundsPx.Y;
+
         if (LayoutQuery.IsFixedPixels(entityManager, entity))
         {
             var pixel = entityManager.GetComponent<PixelLayoutComponent>(entity);
             if (pixel.Unit == 1)
             {
-                pixel.Left = boundsPx.X;
-                pixel.Top = boundsPx.Y;
+                pixel.Left = contentX;
+                pixel.Top = contentY;
                 pixel.Width = boundsPx.Width;
                 pixel.Height = boundsPx.Height;
             }
             else
             {
-                pixel.Left = SurfaceLocMath.PixelsToDipsRound(boundsPx.X, dpi);
-                pixel.Top = SurfaceLocMath.PixelsToDipsRound(boundsPx.Y, dpi);
+                pixel.Left = SurfaceLocMath.PixelsToDipsRound(contentX, dpi);
+                pixel.Top = SurfaceLocMath.PixelsToDipsRound(contentY, dpi);
                 pixel.Width = SurfaceLocMath.PixelsToDipsRound(boundsPx.Width, dpi);
                 pixel.Height = SurfaceLocMath.PixelsToDipsRound(boundsPx.Height, dpi);
             }
@@ -89,16 +96,16 @@ internal static class CardLayoutWriteback
         }
         else if (entityManager.TryGetComponent<ProportionalLayoutComponent>(entity, out var proportional))
         {
-            if (!TryResolveParentSize(entityManager, card, entity, out var parentWidth, out var parentHeight))
+            if (!hasParentBasis || parentBasis.Width <= 0 || parentBasis.Height <= 0)
             {
                 detail = "no-parent-basis";
                 return false;
             }
 
-            proportional.Left = boundsPx.X / (float)parentWidth;
-            proportional.Top = boundsPx.Y / (float)parentHeight;
-            proportional.Width = boundsPx.Width / (float)parentWidth;
-            proportional.Height = boundsPx.Height / (float)parentHeight;
+            proportional.Left = contentX / (float)parentBasis.Width;
+            proportional.Top = contentY / (float)parentBasis.Height;
+            proportional.Width = boundsPx.Width / (float)parentBasis.Width;
+            proportional.Height = boundsPx.Height / (float)parentBasis.Height;
             entityManager.AddOrSetComponent(entity, proportional);
             detail = "proportional";
         }
@@ -108,35 +115,29 @@ internal static class CardLayoutWriteback
             return false;
         }
 
-        // 同步写 ComputedLayout：让"已投影"的当前值与本趟重算结果一致，避免落位后第一次重排再跳一次。
-        var origin = EcsParentOrigin.Resolve(entityManager, entity);
-        var computed = entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var current)
-            ? current
-            : default;
-        computed.Left = origin.X + boundsPx.X;
-        computed.Top = origin.Y + boundsPx.Y;
-        computed.Width = boundsPx.Width;
-        computed.Height = boundsPx.Height;
-        if ((computed.ParentWidth <= 0 || computed.ParentHeight <= 0)
-            && TryResolveParentSize(entityManager, card, entity, out var width, out var height))
-        {
-            computed.ParentWidth = width;
-            computed.ParentHeight = height;
-        }
-
-        LayoutComponentWriter.WriteComputed(entityManager, entity, computed);
-
         // 一次重投影：优先走反应式布局子系统（与 resize 完全同一条链路）。
         var scope = entityManager.TryGetComponent<ScopeComponent>(entity, out var scopeComponent)
             ? scopeComponent.Scope
             : null;
-        if (string.IsNullOrWhiteSpace(scope))
+        var hasScope = !string.IsNullOrWhiteSpace(scope);
+        var subsystem = hasScope ? AppServiceProvider.Resolve<LayoutSubsystem>() : null;
+        var layoutSystem = hasScope ? AppServiceProvider.Resolve<LayoutSystem>() : null;
+        var projector = hasScope ? AppServiceProvider.Resolve<LayoutProjector>() : null;
+
+        // 有布局系统时只写声明分量，ComputedLayout 由 LayoutSystem 唯一结算；禁止先手工覆盖再 Reflow，
+        // 让同趟消费者读到约束求解前的临时值。无 scope / 无布局系统时才保留手工兜底。
+        var layoutSystemWillRecalculate = hasScope && (subsystem is not null || layoutSystem is not null);
+        if (!layoutSystemWillRecalculate)
+        {
+            WriteComputedFallback(entityManager, entity, boundsPx, hasParentBasis, parentBasis);
+        }
+
+        if (!hasScope)
         {
             detail += ":no-reproject";
             return true;
         }
 
-        var subsystem = AppServiceProvider.Resolve<LayoutSubsystem>();
         if (subsystem is not null)
         {
             subsystem.ReflowNow(scope!);
@@ -144,8 +145,6 @@ internal static class CardLayoutWriteback
         }
 
         // 兜底：直接跑"重算 + 投影"两步（测试环境与未注册子系统的宿主）。
-        var layoutSystem = AppServiceProvider.Resolve<LayoutSystem>();
-        var projector = AppServiceProvider.Resolve<LayoutProjector>();
         if (layoutSystem is null && projector is null)
         {
             detail += ":no-reproject";
@@ -162,18 +161,25 @@ internal static class CardLayoutWriteback
         return true;
     }
 
-    /// <summary>控件 → 实体：先按名（权威 name→entity 索引），再按实体→控件反向扫描（同名覆盖场景兜底）。</summary>
+    /// <summary>
+    /// 控件 → 实体：**引用校验优先**。实体专属控件就是当前 card 时才接受；名称索引只作候选，
+    /// 同名覆盖或跨 scope 指向另一控件时不得写它的布局分量。
+    /// </summary>
+    internal static Entity ResolveEntityForRegression(ControlPool pool, Control card)
+        => ResolveEntity(pool, card);
+
     private static Entity ResolveEntity(ControlPool pool, Control card)
     {
         if (!string.IsNullOrWhiteSpace(card.Name))
         {
             var byName = pool.GetEntity(card.Name);
-            if (byName.IsValid) return byName;
+            if (byName.IsValid && ReferenceEquals(pool.GetControl(byName), card))
+                return byName;
         }
 
-        foreach (var entity in pool.GetAllEntities())
+        foreach (var candidate in pool.GetAllEntities())
         {
-            if (ReferenceEquals(pool.GetControl(entity), card)) return entity;
+            if (ReferenceEquals(pool.GetControl(candidate), card)) return candidate;
         }
 
         // 注意：Entity 是 struct 且 IsValid = Id>=0 && Version>=0，default(Entity)=(0,0) 会被判为"有效"，
@@ -181,38 +187,70 @@ internal static class CardLayoutWriteback
         return Entity.Invalid;
     }
 
-    /// <summary>父容器尺寸（像素）：优先组件里记录的 <c>ParentWidth/ParentHeight</c>，再父实体 ComputedLayout，最后父控件 ClientSize。</summary>
-    private static bool TryResolveParentSize(
-        EntityManager entityManager, Control card, Entity entity, out int width, out int height)
-    {
-        width = 0;
-        height = 0;
+    private readonly record struct ParentBasis(int OriginX, int OriginY, int Width, int Height);
 
-        if (entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var self)
-            && self.ParentWidth > 0 && self.ParentHeight > 0)
+    /// <summary>
+    /// 父内容区（相对父客户区原点 + 可用尺寸）：优先本实体已结算的 ParentWidth/Height，
+    /// 再经 <see cref="LayoutBasisReader"/> 的唯一内容扣减层取物理父基准。
+    /// </summary>
+    private static bool TryResolveParentContent(
+        EntityManager entityManager, Control card, Entity entity, out ParentBasis basis)
+    {
+        var parent = card.Parent;
+        var hasRecordedSize = entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var self)
+            && self.ParentWidth > 0 && self.ParentHeight > 0;
+
+        if (parent is not null
+            && LayoutBasisReader.TryResolvePhysicalChildArea(
+                entityManager, entity, parent, out var originX, out var originY, out var physicalWidth, out var physicalHeight)
+            && (physicalWidth > 0 && physicalHeight > 0 || !hasRecordedSize))
         {
-            width = self.ParentWidth;
-            height = self.ParentHeight;
+            // 已结算父尺寸与物理内容区同源；物理读数用于确定 inset 原点，记录值用于保持与 LayoutSystem 相同的分母。
+            var width = hasRecordedSize ? self.ParentWidth : physicalWidth;
+            var height = hasRecordedSize ? self.ParentHeight : physicalHeight;
+            basis = new ParentBasis(originX, originY, width, height);
+            return width > 0 && height > 0;
+        }
+
+        if (hasRecordedSize)
+        {
+            // 无物理父控件时只能沿用已结算分母；原点不可知时为 0，仅影响声明 Left/Top 的换算。
+            basis = new ParentBasis(0, 0, self.ParentWidth, self.ParentHeight);
             return true;
         }
 
-        if (entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parent)
-            && parent.ParentEntity.IsValid
-            && entityManager.TryGetComponent<ComputedLayoutComponent>(parent.ParentEntity, out var parentLayout)
+        if (entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parentLink)
+            && parentLink.ParentEntity.IsValid
+            && entityManager.TryGetComponent<ComputedLayoutComponent>(parentLink.ParentEntity, out var parentLayout)
             && parentLayout.Width > 0 && parentLayout.Height > 0)
         {
-            width = parentLayout.Width;
-            height = parentLayout.Height;
+            basis = new ParentBasis(0, 0, parentLayout.Width, parentLayout.Height);
             return true;
         }
 
-        if (card.Parent is { } control && control.ClientSize.Width > 0 && control.ClientSize.Height > 0)
-        {
-            width = control.ClientSize.Width;
-            height = control.ClientSize.Height;
-            return true;
-        }
-
+        basis = default;
         return false;
+    }
+
+    /// <summary>无布局系统时的兼容兜底：直接写当前 ComputedLayout，保持旧宿主/测试环境可用。</summary>
+    private static void WriteComputedFallback(
+        EntityManager entityManager, Entity entity, Rectangle boundsPx,
+        bool hasParentBasis, in ParentBasis parentBasis)
+    {
+        var origin = EcsParentOrigin.Resolve(entityManager, entity);
+        var computed = entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var current)
+            ? current
+            : default;
+        computed.Left = origin.X + boundsPx.X;
+        computed.Top = origin.Y + boundsPx.Y;
+        computed.Width = boundsPx.Width;
+        computed.Height = boundsPx.Height;
+        if (hasParentBasis)
+        {
+            computed.ParentWidth = parentBasis.Width;
+            computed.ParentHeight = parentBasis.Height;
+        }
+
+        LayoutComponentWriter.WriteComputed(entityManager, entity, computed);
     }
 }

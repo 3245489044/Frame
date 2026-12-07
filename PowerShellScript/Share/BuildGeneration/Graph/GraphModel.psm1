@@ -1,4 +1,4 @@
-#requires -Version 5.1
+#requires -Version 7.0
 <#
 .SYNOPSIS
     构建图模型（Graph Model）—— 唯一图声明的装载 / 消费边 / 闭包 / 结构校验。
@@ -8,6 +8,8 @@
     props 是生成物，不在此解析（BuildTargetMap.props / ProvenanceSets.props 由生成器产出）。
     本件零领域词（守卫 Check-FrameDomainLeak）。
 #>
+
+Import-Module (Join-Path $PSScriptRoot '..\..\..\..\..\Projects\BuildFramework\BuildFact\GraphStore.psm1') -DisableNameChecking
 
 function Import-BuildGraph {
     <#
@@ -41,7 +43,7 @@ function Get-BuildConsumerOf {
     return @($ids | Sort-Object)
 }
 
-function Get-BuildClosure {
+function Get-BuildGraphClosure {
     <#
     .SYNOPSIS
         闭包：从种子（目标 ∪ profile）沿消费边传递展开，按 order 输出。
@@ -64,17 +66,16 @@ function Get-BuildClosure {
         foreach ($t in @($Graph.profiles[$p].targets)) { if ($Graph.targets.ContainsKey($t)) { $seed.Add([string]$t) } }
     }
 
-    $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $queue = [System.Collections.Generic.Queue[string]]::new()
-    foreach ($t in $seed) { if ($visited.Add($t)) { $queue.Enqueue($t) } }
-    while ($queue.Count -gt 0) {
-        $id = $queue.Dequeue()
+    $neighbors = {
+        param([string]$id)
         $next = if ($Direction -eq 'Consumers') { @($Graph.targets[$id].consumers) } else { @(Get-BuildConsumerOf -Graph $Graph -Target $id) }
         foreach ($n in @($next)) {
-            if ([string]::IsNullOrWhiteSpace($n) -or -not $Graph.targets.ContainsKey($n)) { continue }
-            if ($visited.Add([string]$n)) { $queue.Enqueue([string]$n) }
+            if (-not [string]::IsNullOrWhiteSpace([string]$n) -and $Graph.targets.ContainsKey([string]$n)) { [string]$n }
         }
-    }
+    }.GetNewClosure()
+    $walk = Invoke-BuildGraphTraversal -Start @($seed) -GetNeighbors $neighbors
+    $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($id in @($walk.nodes)) { [void]$visited.Add([string]$id) }
 
     $ordered = @($visited | ForEach-Object { [pscustomobject]@{ Id = $_; Order = [int]$Graph.targets[$_].order } } |
         Sort-Object -Property Order, Id)
@@ -158,4 +159,4 @@ function Test-BuildGraphIntegrity {
     return [pscustomobject]@{ Ok = ($violations.Count -eq 0); Violations = @($violations) }
 }
 
-Export-ModuleMember -Function Import-BuildGraph, Get-BuildConsumerOf, Get-BuildClosure, Get-BuildFace, Test-BuildGraphIntegrity
+Export-ModuleMember -Function Import-BuildGraph, Get-BuildConsumerOf, Get-BuildGraphClosure, Get-BuildFace, Test-BuildGraphIntegrity

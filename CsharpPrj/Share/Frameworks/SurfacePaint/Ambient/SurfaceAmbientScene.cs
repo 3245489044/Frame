@@ -11,6 +11,7 @@ using System.Threading;
 
 using MathematicalAlgorithms.Lighting;
 using MathematicalAlgorithms.Surface;
+using Modules.Frameworks.SurfaceEffectivePlan;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.Compat;
 using Share.SurfacePaint.Raster;
@@ -1064,6 +1065,113 @@ public static class SurfaceAmbientScene
 }
 
 /// <summary>
+/// 程序化页场的载体策略（**显式差异，不把载体兼容缺省伪装成同一规则**）。
+/// <para>HTML/CSS：必须显式 <c>ambient_enabled=1/true</c>，且两端颜色都可解析；不用页色补起点，
+/// 也不把终点回填成起点。GDI：沿用数值开关与「缺省开」的历史行为；显式声明过开关但缺起点时，
+/// 允许用已发布页色补起点，缺终点时复制起点。gutter/corner/壁纸等 GDI 几何与内容准入仍由 GDI 侧判断，
+/// 不进入这份载体无关的颜色决策。</para>
+/// </summary>
+public sealed record SurfaceAmbientPageFieldPolicy(
+    string Name,
+    bool HtmlExplicitSwitch,
+    bool BackfillStartFromPublishedPageColor,
+    bool BackfillEndFromStart,
+    bool RestrictStartBackfillToDeclaredSwitch)
+{
+    /// <summary>HTML 的显式双 stop 策略；缺失/非法颜色一律不产出渐变。</summary>
+    public static SurfaceAmbientPageFieldPolicy HtmlCss { get; } = new(
+        "html-css-explicit-v1",
+        HtmlExplicitSwitch: true,
+        BackfillStartFromPublishedPageColor: false,
+        BackfillEndFromStart: false,
+        RestrictStartBackfillToDeclaredSwitch: true);
+
+    /// <summary>GDI 的历史缺省/补色策略；数值阈值 0.5，缺失或非法开关沿用缺省开。</summary>
+    public static SurfaceAmbientPageFieldPolicy GdiDefaultOn { get; } = new(
+        "gdi-numeric-default-on-v1",
+        HtmlExplicitSwitch: false,
+        BackfillStartFromPublishedPageColor: true,
+        BackfillEndFromStart: true,
+        RestrictStartBackfillToDeclaredSwitch: true);
+
+    /// <summary>按本策略解析开关与渐变颜色；ARGB 统一来自 <see cref="SurfaceColorParser"/>。</summary>
+    public SurfaceAmbientPageDecision Resolve(
+        IReadOnlyDictionary<string, string>? tokens,
+        int? publishedPageArgb = null)
+    {
+        if (tokens is null)
+        {
+            return new SurfaceAmbientPageDecision(false, null, null, "tokens-null");
+        }
+
+        var hasSwitch = tokens.TryGetValue("ambient_enabled", out var enabledText);
+        bool switchEnabled;
+        if (HtmlExplicitSwitch)
+        {
+            switchEnabled = hasSwitch
+                && (string.Equals(enabledText, "1", StringComparison.Ordinal)
+                    || string.Equals(enabledText, "true", StringComparison.OrdinalIgnoreCase));
+        }
+        else
+        {
+            // 历史 GDI Number(key, 1f)：缺失和无法解析的开关都回落 1，合法数值按 >=0.5 判定。
+            switchEnabled = !hasSwitch
+                || !float.TryParse(enabledText, NumberStyles.Float, CultureInfo.InvariantCulture, out var numeric)
+                || numeric >= 0.5f;
+        }
+
+        int? from = tokens.TryGetValue("page_gradient_from", out var fromText)
+            && SurfaceColorParser.TryParseArgb(fromText, out var fromArgb)
+                ? fromArgb
+                : null;
+        int? to = tokens.TryGetValue("page_gradient_to", out var toText)
+            && SurfaceColorParser.TryParseArgb(toText, out var toArgb)
+                ? toArgb
+                : null;
+
+        if (from is null
+            && BackfillStartFromPublishedPageColor
+            && (!RestrictStartBackfillToDeclaredSwitch || hasSwitch)
+            && publishedPageArgb is { } pageArgb)
+        {
+            from = pageArgb;
+        }
+
+        if (to is null && BackfillEndFromStart && from is { } start) to = start;
+
+        var reason = !switchEnabled
+            ? "disabled"
+            : from is null
+                ? "gradient-from-missing-or-invalid"
+                : to is null
+                    ? "gradient-to-missing-or-invalid"
+                    : "ready";
+        return new SurfaceAmbientPageDecision(switchEnabled, from, to, reason);
+    }
+
+    /// <summary>页场开关、双 stop、原因与策略名的规范指纹；供计划升级门闩使用。</summary>
+    public string Fingerprint(SurfaceAmbientPageDecision decision)
+        => SurfacePlanFingerprint.Compute(
+            ("policy", Name),
+            ("switch", decision.SwitchEnabled.ToString()),
+            ("from", decision.FromArgb?.ToString("X8", CultureInfo.InvariantCulture)),
+            ("to", decision.ToArgb?.ToString("X8", CultureInfo.InvariantCulture)),
+            ("reason", decision.Reason),
+            ("gradient", decision.HasGradient.ToString()));
+}
+
+/// <summary>页场渐变的载体无关裁决；<see cref="HasGradient"/> 只表示开关与双 stop 齐备。</summary>
+public sealed record SurfaceAmbientPageDecision(
+    bool SwitchEnabled,
+    int? FromArgb,
+    int? ToArgb,
+    string Reason)
+{
+    /// <summary>是否可产出程序化渐变；GDI 的 gutter/corner 与壁纸准入另在 <see cref="SurfaceAmbientTokens.HasScene"/> 判断。</summary>
+    public bool HasGradient => SwitchEnabled && FromArgb is not null && ToArgb is not null;
+}
+
+/// <summary>
 /// 装饰层参数（唯一来源 = 表面令牌；浅/深两档各一值）。
 /// <para>壁纸未配置且缺渐变令牌 ⇒ <see cref="HasScene"/>=false，装饰层整体不接管绘制（零回归）。</para>
 /// </summary>
@@ -1147,22 +1255,17 @@ public sealed class SurfaceAmbientTokens
                 ? parsed
                 : fallback;
 
-        var gradientFrom = ParseColor("page_gradient_from");
-        var gradientTo = ParseColor("page_gradient_to");
-        // 页底色单源 = Card 计划页色的发布投影（SurfaceMaterialCatalog.PageBackground）；
-        // 装饰层已声明（ambient_enabled）但缺 stop 色时用它兜底，避免「页底色」与「页场渐变起点」两处各说各话。
-        if (tokens.ContainsKey("ambient_enabled") && gradientFrom is null
-            && SurfaceMaterialCatalog.PageBackground is { } pageColor)
-        {
-            gradientFrom = pageColor;
-        }
-
-        if (gradientTo is null) gradientTo = gradientFrom;
+        // GDI 的缺省开、显式开关才允许页色补起点、终点回填均是已批准的历史视觉兼容策略；
+        // 与 HTML 显式双 stop 的差异集中在 SurfaceAmbientPageFieldPolicy，颜色解码共用同一入口。
+        var pageField = SurfaceAmbientPageFieldPolicy.GdiDefaultOn.Resolve(
+            tokens,
+            SurfaceMaterialCatalog.PageBackground?.ToArgb());
+        var gradientFrom = pageField.FromArgb is { } fromArgb ? Color.FromArgb(fromArgb) : null;
+        var gradientTo = pageField.ToArgb is { } toArgb ? Color.FromArgb(toArgb) : null;
         var sparkle = ParseColor("ambient_sparkle");
         var shadow = ParseColor("ambient_shadow");
 
-        // 只读一次缺省：字段赋值与缓存 Token 串必须同源（否则改一处漏另一处 ⇒ 视觉变了缓存键没变）。
-        var ambientEnabled = Number("ambient_enabled", 1f);
+        // 开关与渐变颜色取自同一份策略裁决；其余数值缺省仍是 GDI 几何/光学参数，不与 HTML 强行统一。
         var gutter = Number("ambient_gutter", 20f);
         var cornerRadius = Number("panel_radius", 24f);
         var ribbonWidth = Number("ambient_ribbon_width", 34f);
@@ -1190,7 +1293,7 @@ public sealed class SurfaceAmbientTokens
 
         return new SurfaceAmbientTokens
         {
-            Enabled = ambientEnabled >= 0.5f,
+            Enabled = pageField.SwitchEnabled,
             GradientFrom = gradientFrom,
             GradientTo = gradientTo,
             SparkleTint = sparkle,

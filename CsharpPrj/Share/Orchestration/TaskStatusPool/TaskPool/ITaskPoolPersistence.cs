@@ -3,21 +3,18 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Share.Conversation.Ports;
+using UniversalWorkflowFramework.StorageFramework.Delete;
 
 namespace Share.TaskStatusPool.TaskPool;
 
-/// <summary>
-/// 任务存在性 + 版本探针（带版本支持性；与提交同一快照）。
-/// <para><see cref="RevisionSupported"/>=false ⇒ 载体无版本轴，调用方必须显式声明 <c>revision-unsupported</c>。</para>
-/// </summary>
-public sealed record TaskProbe(bool Exists, long Revision, bool RevisionSupported, string? Reason = null)
+/// <summary>任务条目携带行版本（同一事实单源；读写双方都经本接口取值）。</summary>
+public interface IRevisionedTaskPoolItem
 {
-    /// <summary>不存在。</summary>
-    public static TaskProbe Absent(string? reason = null) => new(false, 0, true, reason);
-
-    /// <summary>存在（带版本；版本 0 ⇒ 不支持）。</summary>
-    public static TaskProbe Present(long revision) => new(true, revision, revision > 0);
+    long Revision { get; set; }
 }
+
+// TaskProbe 唯一定义点 = Share.Conversation.Ports（禁第二份同形类型）。
 
 /// <summary>
 /// 任务池持久化端口：通用任务池只依赖本抽象，不耦合具体后端（Sqlite / LiteDB / Local / InMemory）。
@@ -45,6 +42,16 @@ public interface ITaskPoolPersistence<TItem>
 
     /// <summary>删除一条任务（持久化清理，纯落库删除、不进入消费循环）。返回是否命中删除（不存在返回 false）。</summary>
     Task<bool> DeleteAsync(string taskKey, CancellationToken ct = default);
+
+    /// <summary>
+    /// 删除并返回效果（唯一完成证据来源）：未命中 ⇒ <see cref="DeleteEffect.NotFound"/>。
+    /// <para>缺省实现委托旧 bool（迁移期）；实现方应覆写以携带影响行数与版本。</para>
+    /// </summary>
+    async Task<DeleteEffect> DeleteWithEffectAsync(string taskKey, CancellationToken ct = default)
+    {
+        var deleted = await DeleteAsync(taskKey, ct).ConfigureAwait(false);
+        return deleted ? DeleteEffect.Applied(revision: 0) : DeleteEffect.NotFound;
+    }
 
     /// <summary>
     /// 存在性 + 版本探针（读己之写判据）：**必须由载体显式实现**。

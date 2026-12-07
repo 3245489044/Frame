@@ -18,7 +18,8 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Adapter;
 /// <para>
 /// WinForms 子 HWND 结构上不能看到兄弟像素，所以采样顺序必须是显式的 z 序走查：
 /// ① 整窗合成图（已含页场/卡面）作基座；② 沿祖先链由外向内，逐层补父级底色；
-/// ③ 每层只绘制**位于目标之下**的兄弟（<c>Controls.GetChildIndex</c> 更小者），不绘目标自身及其上方兄弟。
+/// ③ 每层只绘制**位于目标之下**的兄弟（<c>Controls.GetChildIndex</c> 更大者；索引 0 在 z 序顶部），
+/// 并按从最底层到紧邻目标的顺序叠加；不绘目标自身及其上方兄弟。
 /// </para>
 /// <para>
 /// 圆角/DPI/透明背景限制不在这里裁决：采样恒返回目标客户区大小的物理像素位图（alpha 保留），
@@ -243,12 +244,22 @@ internal static class WinFormsSurfaceBackdropSampler
             }
 
             var index = SafeIndex(parent, child);
-            for (var siblingIndex = index - 1; siblingIndex >= 0; siblingIndex--)
+            // WinForms Controls[0] 位于 z 序顶部：index+1..Count-1 才在目标之下。
+            // 从 Count-1 向 index+1 遍历 = 从最底层向紧邻目标叠加，顺序与真实合成一致。
+            foreach (var siblingIndex in BelowSiblingIndices(index, parent.Controls.Count))
             {
-                if (siblingIndex >= parent.Controls.Count) continue;
                 var sibling = parent.Controls[siblingIndex];
                 DrawControl(graphics, target, sibling, skipCompositeOwned);
             }
+        }
+    }
+
+    /// <summary>下方兄弟的绘制顺序（最底层 → 紧邻目标；纯索引逻辑，可离线回归）。</summary>
+    internal static IEnumerable<int> BelowSiblingIndices(int targetIndex, int count)
+    {
+        for (var siblingIndex = count - 1; siblingIndex > targetIndex; siblingIndex--)
+        {
+            if (siblingIndex >= 0) yield return siblingIndex;
         }
     }
 

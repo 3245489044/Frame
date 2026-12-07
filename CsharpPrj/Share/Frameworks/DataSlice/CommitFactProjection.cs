@@ -115,10 +115,5 @@ public static class CommitFactProjection
 
     private static string KindOf(CommitOp op) => op == CommitOp.Delete ? "delete" : "put";
 
-    private static string OutcomeOf(KeyEffectOutcome outcome) => outcome switch
-    {
-        KeyEffectOutcome.Applied => "applied",
-        KeyEffectOutcome.NotFound => "not-found",
-        _ => "rejected",
-    };
+    private static string OutcomeOf(KeyEffectOutcome outcome) => KeyEffectTokens.Of(outcome);
 }

@@ -28,6 +28,21 @@ public enum BatchItemStatus
     Unknown,
 }
 
+/// <summary>批处理状态 → 展示文案（唯一映射；枚举扩展时编译期强制补齐）。</summary>
+public static class BatchItemStatusText
+{
+    public static string Of(BatchItemStatus status) => status switch
+    {
+        BatchItemStatus.Ok => nameof(BatchItemStatus.Ok),
+        BatchItemStatus.Skipped => nameof(BatchItemStatus.Skipped),
+        BatchItemStatus.NotFound => nameof(BatchItemStatus.NotFound),
+        BatchItemStatus.Rejected => nameof(BatchItemStatus.Rejected),
+        BatchItemStatus.Conflict => nameof(BatchItemStatus.Conflict),
+        BatchItemStatus.Unknown => nameof(BatchItemStatus.Unknown),
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "未登记的批处理状态。"),
+    };
+}
+
 /// <summary>批处理逐项结果（单一来源；域层/UI 直接消费，禁整批静默）。</summary>
 /// <param name="Key">项键（行键 / 边 id）。</param>
 /// <param name="Status">逐项状态。</param>

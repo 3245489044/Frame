@@ -14,7 +14,7 @@ namespace FrontEndDriven.ControlRender.Layout;
 /// <summary>
 /// 布局候选/父子索引（脏块与投影的成员唯一真源）。
 /// <para>成员口径与 LayoutSystem 的候选集完全一致：比例布局 ∨ dock=Fill ∨ 定点布局。</para>
-/// <para>只对「成员相关组件」的增删与实体销毁失效（<see cref="MembershipTypes"/>）；
+/// <para>只对「成员相关组件」的增删改与实体销毁失效（<see cref="MembershipTypes"/>）；
 /// 布局自身写回（ComputedLayout/ContainerSize/Pending/Applied/Allocation/Projected/Stamp）不失效，
 /// 否则「重排写回即失效」会让索引退化成每拍全量枚举。</para>
 /// <para>重建 = 一次全局枚举（可摊销）；命中 = 零枚举。先前每趟重排都重复枚举三组 GetEntities 的成本由此消除。</para>
@@ -49,6 +49,7 @@ internal sealed class LayoutCandidateIndex
         _entityManager = entityManager ?? throw new ArgumentNullException(nameof(entityManager));
         entityManager.ComponentAdded += OnComponentStructureChanged;
         entityManager.ComponentRemoved += OnComponentStructureChanged;
+        entityManager.ComponentUpdated += OnComponentUpdated;
         entityManager.EntityDestroyed += OnEntityDestroyed;
     }
 
@@ -60,6 +61,14 @@ internal sealed class LayoutCandidateIndex
     private void OnComponentStructureChanged(Entity _, Type type)
     {
         // 事件在 EntityManager 写锁内同步触发：此处只递增版本号，绝不回调 EntityManager（避免重入）。
+        if (MembershipTypes.Contains(type))
+            Interlocked.Increment(ref _version);
+    }
+
+    private void OnComponentUpdated(Entity _, Type type, object? oldValue, object? newValue)
+    {
+        // MembershipTypes 的 Set/AddOrSet 一律保守失效（含同值更新）；
+        // Computed/Pending/Stamp 等高频布局写回不在集合内，不会造成每拍重建。
         if (MembershipTypes.Contains(type))
             Interlocked.Increment(ref _version);
     }

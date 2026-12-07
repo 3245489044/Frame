@@ -60,6 +60,8 @@
 
     # 验证一次性账（跨批次不可重置）：同一 (源码状态指纹, 动作) 只允许一次。
     VerifyOncePath = 'Data\Tests\call-ledger\_verify-once.json'
+    # infra-fail（退出 2/7、构建/环境/锁等前置失败）同闭包最多重试一次；pass/fail 不重试。
+    VerifyInfraRetryLimit = 1
 
     # 动作 → 账别（未登记动作计入 shell 总账）
     ActionClass = @{

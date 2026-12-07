@@ -104,9 +104,13 @@ function ConvertTo-GateManifestEntry {
         Note   = if ($null -eq (& $get 'Note')) { '' } else { [string](& $get 'Note') }
         Source = 'File'
     }
-    foreach ($k in @('Family', 'Form', 'Carrier', 'Mode')) {
+    foreach ($k in @('Family', 'Form', 'Carrier', 'Mode', 'RunnerScript', 'DisplayScript', 'SpecPath')) {
         $v = & $get $k
         if ($null -ne $v -and -not [string]::IsNullOrWhiteSpace([string]$v)) { $out[$k] = [string]$v }
+    }
+    foreach ($k in @('BaselineFiles', 'ScopePaths')) {
+        $v = & $get $k
+        if ($null -ne $v) { $out[$k] = @($v) }
     }
     if (-not $out.ContainsKey('Mode')) { $out['Mode'] = 'Check' }
     return $out
@@ -162,6 +166,11 @@ function Import-GateManifest {
         [switch]$NoSpecMerge
     )
     $raw = Read-GateManifestData -Path $Path
+    if ([string]::IsNullOrWhiteSpace($SpecRoot)) {
+        $defaultRepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+        $candidateSpecRoot = Join-Path $defaultRepoRoot 'Environment\CentralTest\Tools\Gate\Spec'
+        if (Test-Path -LiteralPath $candidateSpecRoot -PathType Container) { $SpecRoot = $candidateSpecRoot }
+    }
 
     $out = @{}
     foreach ($name in $raw.Keys) {
@@ -169,21 +178,22 @@ function Import-GateManifest {
     }
 
     if (-not $NoSpecMerge -and -not [string]::IsNullOrWhiteSpace($SpecRoot) -and (Test-Path -LiteralPath $SpecRoot)) {
-        foreach ($f in (Get-ChildItem -LiteralPath $SpecRoot -Recurse -Filter '*.gate.psd1' -File -ErrorAction SilentlyContinue)) {
-            try { $s = Import-PowerShellDataFile -LiteralPath $f.FullName } catch { continue }
-            if ([string]$s.Schema -ne 'gate-spec-v1') { continue }
-            $id = [string]$s.Id
-            if ([string]::IsNullOrWhiteSpace($id)) { $id = $f.BaseName -replace '\.gate$', '' }
-            if ($out.ContainsKey($id)) { continue }
-            $out[$id] = @{
-                Domain  = [string]$s.Domain
-                Tier    = if ([string]::IsNullOrWhiteSpace([string]$s.Tier)) { 'full' } else { [string]$s.Tier }
-                Args    = @{ Check = $true }
-                Expect  = 0
-                Note    = if ($null -eq $s.Desc) { '' } else { [string]$s.Desc }
-                Source  = 'Spec'
-                SpecPath = $f.FullName
-            }
+        # GSS：spec 是唯一作者面。清单路径仅作为生成产物位置保留；即使调用方传入旧清单，
+        # 也不能用其中的 Note/Args/Tier/Mode 覆盖 spec。NoSpecMerge 仅供迁移前快照/差异审计。
+        Import-Module (Join-Path $PSScriptRoot 'GateSurface.psm1') -Force -DisableNameChecking
+        $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+        $records = @(Get-GateSurfaceRecords -RepoRoot $repoRoot -SpecRoot $SpecRoot)
+        $out = @{}
+        foreach ($record in @($records | Where-Object Scheduled)) {
+            $projection = ConvertTo-GateManifestProjection -Record $record
+            $entry = ConvertTo-GateManifestEntry -Name $record.Id -Spec $projection
+            $entry['Source'] = 'Spec'
+            $entry['SpecPath'] = $record.Path
+            $entry['RunnerScript'] = $record.RunnerScript
+            $entry['DisplayScript'] = $record.DisplayScript
+            $entry['BaselineFiles'] = @($record.BaselineFiles)
+            $entry['ScopePaths'] = @($record.ScopePaths)
+            $out[$record.Id] = $entry
         }
     }
 

@@ -1511,58 +1511,27 @@
         "backpressure"
       ]
     },
-    "surface.frame.advance.v2": {
-      "template": "[\u8868\u9762] \u5E27\u63A8\u8FDB\u5224\u5B9A \u2014 window={window}, decision={decision}, reason={reason}, beats={beats}, noProgress={noProgress}, budget={budget}, missing={missing}, signature={signature}, absence={absence}, pendingRenders={pendingRenders}, staleFaces={staleFaces}, declaresGlass={declaresGlass}, haltTransitions={haltTransitions}, repeatedHaltDecisions={repeatedHaltDecisions}, unresolvedAtHalt={unresolvedAtHalt}, haltMissingFaces={haltMissingFaces}, haltSignature={haltSignature}",
+    "surface.frame.episode": {
+      "template": "[表面] 帧推进段 — window={window}, view={view}, event={event}, reason={reason}, episode={episode}, missing={missing}, signature={signature}, absence={absence}, unresolved={unresolved}, transitions={transitions}, repeated={repeated}, ageMs={ageMs}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",
       "factKey": [
-        "window"
+        "window",
+        "episode",
+        "event",
+        "reason"
       ],
-      "shapeFields": [
-        "decision",
-        "reason",
-        "missing",
-        "signature",
-        "absence",
-        "pendingRenders",
-        "staleFaces",
-        "declaresGlass",
-        "visibility",
-        "backpressure",
-        "haltTransitions"
-      ],
-      "sampleFields": [
-        "beats",
-        "noProgress",
-        "budget",
-        "repeatedHaltDecisions"
-      ],
-      "heartbeatMs": 0,
-      "carried": [
-        "domain",
-        "tickId",
-        "visibility",
-        "backpressure"
-      ]
-    },
-    "surface.frame.halt": {
-      "template": "[\u8868\u9762] \u505C\u5E27 \u2014 window={window}, event={event}, reason={reason}, missing={missing}, signature={signature}, absence={absence}, unresolved={unresolved}, ageMs={ageMs}, transitions={transitions}",
-      "level": "Info",
-      "category": "FrontEndDriven.Skin",
-      "role": "fact.terminal",
-      "factKey": [
-        "window"
-      ],
-      "dedup": {
-        "fields": [
-          "window",
-          "signature",
-          "event"
-        ],
-        "windowMs": 60000
-      },
       "levelRules": [
+        {
+          "field": "reason",
+          "op": "in",
+          "values": [
+            "no-progress",
+            "episode-cap"
+          ],
+          "level": "Warn"
+        },
         {
           "field": "unresolved",
           "op": "eq",
@@ -1571,6 +1540,11 @@
           ],
           "level": "Warn"
         }
+      ],
+      "carried": [
+        "visibility",
+        "domain",
+        "tickId"
       ]
     },
     "surface.frame.host_facts": {

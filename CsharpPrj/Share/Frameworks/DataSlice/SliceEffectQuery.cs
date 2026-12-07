@@ -151,13 +151,13 @@ public static class SliceEffectQuery
         var text = ReadString(effect, "outcome");
         switch (text)
         {
-            case "applied":
+            case KeyEffectTokens.Applied:
                 outcome = KeyEffectOutcome.Applied;
                 return true;
-            case "not-found":
+            case KeyEffectTokens.NotFound:
                 outcome = KeyEffectOutcome.NotFound;
                 return true;
-            case "rejected":
+            case KeyEffectTokens.Rejected:
                 outcome = KeyEffectOutcome.Rejected;
                 return true;
             default:

@@ -39,13 +39,41 @@ public static class SurfaceFrameHealth
 
     private static WindowLedger? _activeLedger;
     private static string? _sessionView;
+
+    /// <summary>物理窗口 ID → 会话视图 ID；推进账与拉取明细共用同一别名解析。</summary>
+    private static readonly ConcurrentDictionary<string, string> WindowViews =
+        new(StringComparer.Ordinal);
     private static string? _lastBlockedReason;
     // 按窗口注册的**拉取式**明细（主动采样）：键 = windowId，值 = 只读构建器。
     // 周期打印禁令后，明细只在 Snapshot/SnapshotFor 被调用时计算，不存在定时器驱动的发射。
-    private static readonly ConcurrentDictionary<string, Func<IReadOnlyDictionary<string, object?>>> WindowDetails =
+    private static readonly ConcurrentDictionary<string, WindowDetailEntry> WindowDetails =
         new(StringComparer.Ordinal);
+    private static long _windowDetailTokenSequence;
     private static readonly IReadOnlyDictionary<string, object?> EmptyDetail =
         new Dictionary<string, object?>(StringComparer.Ordinal);
+
+    private sealed record WindowDetailEntry(
+        long Token,
+        Func<IReadOnlyDictionary<string, object?>> Provider);
+
+    /// <summary>窗口明细注册凭据；注销时校验身份，陈旧 owner 不能删除同窗口的新注册。</summary>
+    public sealed class WindowDetailRegistration : IDisposable
+    {
+        internal WindowDetailRegistration(string window, long token)
+        {
+            Window = window;
+            Token = token;
+        }
+
+        internal string Window { get; }
+
+        internal long Token { get; }
+
+        /// <summary>幂等注销；若同窗口已由新 owner 重新注册，本调用不产生任何影响。</summary>
+        public void Unregister() => UnregisterWindowDetail(Window, Token);
+
+        void IDisposable.Dispose() => Unregister();
+    }
 
     // 合成未发生的分出口账（**唯一写入者** = SurfaceFrameRefreshRenderer 的 Compose 出口）。
     // 存在理由：车道把票判成 Superseded/Dropped/Rejected/... 时渲染器原本直接 Unchanged 返回，
@@ -60,21 +88,7 @@ public static class SurfaceFrameHealth
     private static long _cycles;
     private static CycleProjection? _lastCycle;
 
-    /// <summary>
-    /// 最近一次帧推进判定（**唯一写者** = <c>SurfaceRefreshHost.EmitAdvance</c>）。
-    /// <para>存在理由：E-03/E-07 只能从代码推断「是否积压」，日志里没有可直接复算的判据与间隔读数。
-    /// 这里只投影宿主已有的同一份事实（判定/原因/间隔/在途/背压），不新造计数器。</para>
-    /// </summary>
-    private static AdvanceProjection? _lastAdvance;
-
-    private sealed record AdvanceProjection(
-        string Decision,
-        string Reason,
-        int IntervalMs,
-        int PendingRenderCount,
-        bool Backpressured);
-
-    /// <summary>登记最近一次帧推进判定（调用点 = 推进日志同一出口；同形状不重复记录由调用方保证）。</summary>
+    /// <summary>旧参数的兼容投影；新代码使用 <see cref="RecordAdvance(string, SurfaceFrameAdvanceSnapshot)"/>。</summary>
     public static void RecordAdvance(
         SurfaceFrameAdvanceDecision decision,
         string reason,
@@ -82,13 +96,59 @@ public static class SurfaceFrameHealth
         int pendingRenderCount,
         bool backpressured)
     {
-        Volatile.Write(ref _lastAdvance, new AdvanceProjection(
-            decision.ToString().ToLowerInvariant(),
-            reason,
-            intervalMs,
-            pendingRenderCount,
-            backpressured));
+        var snapshot = new SurfaceFrameAdvanceSnapshot(
+            0, 0, decision.ToString().ToLowerInvariant(), reason, intervalMs,
+            pendingRenderCount, backpressured,
+            new SurfaceFrameAdvanceCounters(0, 0, 0, 0, 0), null,
+            SurfaceFrameVisibility.Allow);
+        lock (ProcessLedger.AdvanceGate) ProcessLedger.Advance = snapshot;
     }
+
+    /// <summary>把某物理窗口的协议快照写入其绑定视图账本；不同窗口不再互相覆盖。</summary>
+    public static void RecordAdvance(string window, SurfaceFrameAdvanceSnapshot snapshot)
+    {
+        var ledger = LedgerForWrite(window);
+        lock (ledger.AdvanceGate) ledger.Advance = snapshot;
+    }
+
+    /// <summary>绑定物理窗口与帧会话视图；视图未知时不创建猜测别名。</summary>
+    public static void BindWindowView(string window, string? view)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(window);
+        if (string.IsNullOrWhiteSpace(view)) return;
+        if (WindowViews.TryGetValue(window, out var current)
+            && string.Equals(current, view, StringComparison.Ordinal))
+            return;
+        WindowViews[window] = view;
+        _ = LedgerForView(view);
+    }
+
+    /// <summary>解析物理窗口当前绑定的视图；未绑定返回 null。</summary>
+    public static string? ViewOfWindow(string window)
+        => WindowViews.TryGetValue(window, out var view) ? view : null;
+
+    /// <summary>注销物理窗口的明细和别名；保留视图累计账本供本次运行诊断。</summary>
+    public static void UnregisterWindow(string window)
+    {
+        WindowDetails.TryRemove(window, out _);
+        WindowViews.TryRemove(window, out _);
+    }
+
+    private static WindowLedger LedgerForWrite(string window)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(window);
+        return WindowViews.TryGetValue(window, out var view)
+            ? LedgerForView(view)
+            : LedgerForView(window);
+    }
+
+    private static WindowLedger LedgerForView(string view)
+        => string.Equals(view, ProcessWindow, StringComparison.Ordinal)
+            ? ProcessLedger
+            : Windows.GetOrAdd(view, static key => new WindowLedger(key));
+
+    private static string ResolveWindowKey(string window)
+        => WindowViews.TryGetValue(window, out var view) ? view : window;
 
     // 上屏终态（**唯一写入者** = 载体上屏账的唯一写点 SurfacePresentHost.Hook.Record，逐终态归账）：
     // 与「合成了几帧」分开记账——合成成功不等于 present 段拿到了可上屏的图，健康面必须能分别读出这两件事。
@@ -342,6 +402,8 @@ public static class SurfaceFrameHealth
         public long PresentationEntries;
         public string? LastBlockedReason;
         public string GlassFidelity;
+        public readonly object AdvanceGate = new();
+        public SurfaceFrameAdvanceSnapshot? Advance;
 
         /// <summary>激活窗口：只换合成总量基线；已累计的增量留在 <see cref="ComposeCallsCarry"/>（窗口重入不丢历史）。</summary>
         public void Activate(long composeCalls, long composeSkips)
@@ -500,18 +562,34 @@ public static class SurfaceFrameHealth
     /// <summary>
     /// 注册载体侧明细贡献者（**按窗口**；装配期一次，同窗口重复注册只保留第一份）。
     /// <para>提供者是拉取式：仅在健康快照被读取时执行，不得自持定时器、不得重置账本。</para>
+    /// <para>返回凭据供 Detach 对称注销；旧调用方可忽略返回值，行为保持兼容。</para>
     /// </summary>
     /// <param name="window">窗口 / 会话视图键（与快照身份同源）。</param>
     /// <param name="detail">返回「字段名 → 值」的明细（键不得与健康三事实重名；返回 null 值照原样并入）。</param>
-    public static void RegisterWindowDetail(string window, Func<IReadOnlyDictionary<string, object?>> detail)
+    public static WindowDetailRegistration RegisterWindowDetail(
+        string window, Func<IReadOnlyDictionary<string, object?>> detail)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(window);
         ArgumentNullException.ThrowIfNull(detail);
-        WindowDetails.TryAdd(window, detail);
+        var token = Interlocked.Increment(ref _windowDetailTokenSequence);
+        var registration = new WindowDetailRegistration(window, token);
+        WindowDetails.TryAdd(window, new WindowDetailEntry(token, detail));
+        return registration;
+    }
+
+    /// <summary>带身份校验的注销：只有当前条目持有同一 token 时才删除。</summary>
+    public static bool UnregisterWindowDetail(string window, long token)
+    {
+        if (string.IsNullOrWhiteSpace(window) || token <= 0) return false;
+        if (!WindowDetails.TryGetValue(window, out var current) || current.Token != token) return false;
+        // ICollection.Remove(KeyValuePair) 在并发字典中同时校验键与值；current 是刚才读到的条目，
+        // 若期间已被新 owner 替换，删除会失败，不能用无条件 TryRemove 误删新注册。
+        return ((ICollection<KeyValuePair<string, WindowDetailEntry>>)WindowDetails)
+            .Remove(new KeyValuePair<string, WindowDetailEntry>(window, current));
     }
 
     /// <summary>进程级明细注册（兼容入口；等价于 <see cref="RegisterWindowDetail"/> 的 process 槽）。</summary>
-    public static void RegisterDetail(Func<IReadOnlyDictionary<string, object?>> detail)
+    public static WindowDetailRegistration RegisterDetail(Func<IReadOnlyDictionary<string, object?>> detail)
         => RegisterWindowDetail(ProcessWindow, detail);
 
     /// <summary>当前窗口的类型化快照（schema + window 身份）。</summary>
@@ -524,8 +602,9 @@ public static class SurfaceFrameHealth
     public static SurfaceFrameHealthSnapshot? SnapshotFor(string window)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(window);
-        if (string.Equals(window, ProcessWindow, StringComparison.Ordinal)) return Build(ProcessLedger);
-        return Windows.TryGetValue(window, out var ledger) ? Build(ledger) : null;
+        var key = ResolveWindowKey(window);
+        if (string.Equals(key, ProcessWindow, StringComparison.Ordinal)) return Build(ProcessLedger);
+        return Windows.TryGetValue(key, out var ledger) ? Build(ledger) : null;
     }
 
     /// <summary>
@@ -541,6 +620,11 @@ public static class SurfaceFrameHealth
         snapshot["composeCalls"] = ComposedFrames;
 
         MergeDetail(ActiveLedger.Window, snapshot);
+        foreach (var pair in WindowViews)
+        {
+            if (string.Equals(pair.Value, ActiveLedger.Window, StringComparison.Ordinal))
+                MergeDetail(pair.Key, snapshot);
+        }
         return snapshot;
     }
 
@@ -554,7 +638,9 @@ public static class SurfaceFrameHealth
         var typed = SnapshotFor(window);
         if (typed is null) return EmptyDetail;
         var snapshot = new Dictionary<string, object?>(typed.ToDictionary(), StringComparer.Ordinal);
-        MergeDetail(window, snapshot);
+        MergeDetail(ResolveWindowKey(window), snapshot);
+        if (!string.Equals(ResolveWindowKey(window), window, StringComparison.Ordinal))
+            MergeDetail(window, snapshot);
         return snapshot;
     }
 
@@ -574,10 +660,10 @@ public static class SurfaceFrameHealth
 
     private static IReadOnlyDictionary<string, object?> DetailOf(string window)
     {
-        if (!WindowDetails.TryGetValue(window, out var detail)) return EmptyDetail;
+        if (!WindowDetails.TryGetValue(window, out var entry)) return EmptyDetail;
         try
         {
-            return detail();
+            return entry.Provider();
         }
         catch
         {
@@ -589,7 +675,8 @@ public static class SurfaceFrameHealth
     private static SurfaceFrameHealthSnapshot Build(WindowLedger ledger)
     {
         var cycle = Volatile.Read(ref ledger.LastCycle);
-        var advance = Volatile.Read(ref _lastAdvance);
+        SurfaceFrameAdvanceSnapshot? advance;
+        lock (ledger.AdvanceGate) advance = ledger.Advance;
         var chain = ChainOf(ledger);
         var process = string.Equals(ledger.Window, ProcessWindow, StringComparison.Ordinal);
         return new SurfaceFrameHealthSnapshot
@@ -618,11 +705,12 @@ public static class SurfaceFrameHealth
             LastCycleFailureSubject = cycle?.FailureSubject,
             LastCycleFailureDetail = cycle?.FailureDetail,
             LastCycleFailureRetryClass = cycle?.FailureRetryClass,
-            LastAdvanceDecision = advance?.Decision,
-            LastAdvanceReason = advance?.Reason,
+            LastAdvanceDecision = advance?.LastDecision,
+            LastAdvanceReason = advance?.LastReason,
             AdvanceIntervalMs = advance?.IntervalMs,
-            PendingRenderCount = advance?.PendingRenderCount,
+            PendingRenderCount = advance?.PendingRenders,
             ReadbackBackpressured = advance?.Backpressured,
+            Advance = advance,
             DeliveredFrames = Interlocked.Read(ref ledger.DeliveredFrames),
             FreshDeliveredFrames = Interlocked.Read(ref ledger.FreshDeliveredFrames),
             PaintedBlits = Interlocked.Read(ref ledger.PaintedBlits),
@@ -646,7 +734,7 @@ public static class SurfaceFrameHealth
 public sealed record SurfaceFrameHealthSnapshot
 {
     /// <summary>当前 schema 版本；字段增删必须递增。</summary>
-    public const string CurrentSchema = "surface-frame-health-v4";
+    public const string CurrentSchema = "surface-frame-health-v5";
 
     /// <summary>schema 版本。</summary>
     public string Schema { get; init; } = CurrentSchema;
@@ -738,6 +826,9 @@ public sealed record SurfaceFrameHealthSnapshot
     /// <summary>判定时的回读背压读数（观测用；不再决定整页节拍）。</summary>
     public bool? ReadbackBackpressured { get; init; }
 
+    /// <summary>窗口协议完整快照；null = 尚未通过新入口记录。旧字段继续保留兼容。</summary>
+    public SurfaceFrameAdvanceSnapshot? Advance { get; init; }
+
     /// <summary>上屏终态计数（含同代复用）。</summary>
     public long DeliveredFrames { get; init; }
 
@@ -800,6 +891,21 @@ public sealed record SurfaceFrameHealthSnapshot
         ["advanceIntervalMs"] = AdvanceIntervalMs is { } interval ? (object)interval : UnknownTokens.Dash,
         ["pendingRenderCount"] = PendingRenderCount is { } pending ? (object)pending : UnknownTokens.Dash,
         ["readbackBackpressured"] = ReadbackBackpressured is { } backpressured ? (object)backpressured : UnknownTokens.Dash,
+        ["advanceState"] = Advance is { } advance ? new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["episode"] = advance.EpisodeId,
+            ["tick"] = advance.Tick,
+            ["decision"] = advance.LastDecision ?? UnknownTokens.Dash,
+            ["reason"] = advance.LastReason ?? UnknownTokens.Dash,
+            ["intervalMs"] = advance.IntervalMs,
+            ["advance"] = advance.Counters.Advance,
+            ["hold"] = advance.Counters.Hold,
+            ["halt"] = advance.Counters.Halt,
+            ["haltTransitions"] = advance.Counters.HaltTransitions,
+            ["repeatedHaltDecisions"] = advance.Counters.RepeatedHalt,
+            ["visibility"] = advance.Visibility.ToString().ToLowerInvariant(),
+            ["haltAgeMs"] = advance.Halt?.AgeMs ?? 0,
+        } : UnknownTokens.Dash,
         ["deliveredFrames"] = DeliveredFrames,
         ["freshDeliveredFrames"] = FreshDeliveredFrames,
         ["paintedBlits"] = PaintedBlits,

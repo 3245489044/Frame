@@ -16,6 +16,13 @@
     约束：本件零领域词（守卫 Check-FrameDomainLeak / Check-ProvenanceSingle）。
 #>
 
+# 文件内容哈希唯一原语（F3c）。无 -Force：复用调用方已加载的 ContentIndex/BuildFactStore 实例。
+$script:ContentIndexPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..\..\Projects\BuildFramework\BuildFact\ContentIndex.psm1'))
+if (-not (Test-Path -LiteralPath $script:ContentIndexPath -PathType Leaf)) {
+    throw "缺少规范内容哈希模块：$script:ContentIndexPath"
+}
+Import-Module $script:ContentIndexPath -DisableNameChecking
+
 function Get-FingerprintTextHash {
     <#
     .SYNOPSIS
@@ -29,29 +36,6 @@ function Get-FingerprintTextHash {
 
     $sb = New-Object System.Text.StringBuilder 64
     foreach ($b in $hash) { [void]$sb.Append($b.ToString('x2')) }
-    return $sb.ToString()
-}
-
-function Get-FingerprintFileHash {
-    <#
-    .SYNOPSIS
-        文件内容 → 小写十六进制 SHA256（共享读打开，允许并发写/删）。
-    #>
-    param([Parameter(Mandatory = $true)][string]$Path)
-
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $stream = [System.IO.File]::Open(
-            $Path,
-            [System.IO.FileMode]::Open,
-            [System.IO.FileAccess]::Read,
-            ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
-        try { $bytes = $sha.ComputeHash($stream) } finally { $stream.Dispose() }
-    }
-    finally { $sha.Dispose() }
-
-    $sb = New-Object System.Text.StringBuilder 64
-    foreach ($b in $bytes) { [void]$sb.Append($b.ToString('x2')) }
     return $sb.ToString()
 }
 
@@ -167,7 +151,7 @@ function Get-FingerprintSetDigest {
 
     $lines = [System.Collections.Generic.List[string]]::new()
     foreach ($f in ($files | Sort-Object -Unique)) {
-        $lines.Add((Get-FingerprintRelativePath -BasePath $BasePath -FullPath $f) + '|' + (Get-FingerprintFileHash -Path $f))
+        $lines.Add((Get-FingerprintRelativePath -BasePath $BasePath -FullPath $f) + '|' + (Get-ContentHash -Path $f))
     }
     $lines.Sort([System.StringComparer]::Ordinal)
     return (Get-FingerprintTextHash -Text ($lines -join "`n"))
@@ -223,7 +207,7 @@ function Get-FingerprintAggregate {
             $entries.Add($rel + '=' + [string]$c.hash)
         }
         else {
-            $h = Get-FingerprintFileHash -Path $f.FullName
+            $h = Get-ContentHash -Path $f.FullName
             $cache[$rel] = [pscustomobject]@{ size = $size; ticks = $ticks; hash = $h }
             $entries.Add($rel + '=' + $h)
             $dirty = $true
@@ -257,5 +241,5 @@ function Get-FingerprintAggregate {
     return $fp
 }
 
-Export-ModuleMember -Function Get-FingerprintTextHash, Get-FingerprintFileHash, Get-FingerprintRelativePath,
+Export-ModuleMember -Function Get-FingerprintTextHash, Get-ContentHash, Get-FingerprintRelativePath,
     Get-FingerprintFiles, Get-FingerprintSetDigest, Get-FingerprintAggregate

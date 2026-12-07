@@ -45,6 +45,7 @@ if ([string]::IsNullOrWhiteSpace($repo)) {
 $repo = ([IO.Path]::GetFullPath($repo)).TrimEnd('\')
 
 Import-Module (Join-Path $repo 'Frame\PowerShellScript\Baselines\GateBaseline.psm1') -Force
+Import-Module (Join-Path $repo 'Projects\BuildFramework\BuildFact\ContentIndex.psm1') -DisableNameChecking
 $baseline = Import-GateBaseline -Name GenerationFace
 
 $violations = [System.Collections.Generic.List[string]]::new()
@@ -52,7 +53,7 @@ $report = [System.Collections.Generic.List[object]]::new()
 
 function Get-FaceFingerprint([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
-    try { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+    try { return (Get-ContentHash -Path $Path -Algorithm SHA256) }
     catch { return $null }
 }
 

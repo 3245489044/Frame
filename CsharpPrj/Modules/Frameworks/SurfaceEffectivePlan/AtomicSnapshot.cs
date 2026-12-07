@@ -11,6 +11,7 @@ public sealed class AtomicSnapshot<T>
 {
     private SurfaceSnapshot<T>? _current;
     private long _revision;
+    private readonly object _publishGate = new();
 
     public AtomicSnapshot()
     {
@@ -32,10 +33,13 @@ public sealed class AtomicSnapshot<T>
     {
         ArgumentNullException.ThrowIfNull(value);
 
-        var revision = Interlocked.Increment(ref _revision);
-        var snapshot = new SurfaceSnapshot<T>(revision, fingerprint, value);
-        Volatile.Write(ref _current, snapshot);
-        return snapshot;
+        lock (_publishGate)
+        {
+            var revision = ++_revision;
+            var snapshot = new SurfaceSnapshot<T>(revision, fingerprint, value);
+            Volatile.Write(ref _current, snapshot);
+            return snapshot;
+        }
     }
 
     /// <summary>读取一次；未发布时返回 null，不构造伪造默认值。</summary>

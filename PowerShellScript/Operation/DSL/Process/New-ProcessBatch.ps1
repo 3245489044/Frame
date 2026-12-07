@@ -11,7 +11,8 @@ param(
     [string]$ManifestOut = '',
     [string]$FromCommit = '',
     [switch]$SetManifest,
-    [switch]$Json
+    [switch]$Json,
+    [ValidateSet('change', 'promotion', 'cleanup')][string]$Kind = 'change'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -125,13 +126,39 @@ if ($null -eq $manifest) {
 
 $batches = @($manifest.batches)
 $existing = $batches | Where-Object { [string]$_.batchId -eq $BatchId } | Select-Object -First 1
+$effectiveKind = $Kind
+$effectiveAllowSet = @($allowSet)
 if ($existing) {
-    $existing.status = 'active'
-    $existing.allowSet = @($allowSet)
-    $existing.verifyCmd = 'pwsh Frame\Invoke\Invoke-Frame.ps1 -Action invoke-verify -Changed <本批改动文件>'
+    if ($existing.PSObject.Properties['status']) { $existing.status = 'active' }
+    else { $existing | Add-Member -NotePropertyName status -NotePropertyValue 'active' }
+    # 既有授权面只增不删、保持原顺序；生成器的机械归纳仅追加缺失 glob。
+    $mergedAllow = [System.Collections.Generic.List[string]]::new()
+    $knownGlobs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $existingAllow = if ($existing.PSObject.Properties['allowSet']) { @($existing.allowSet) } else { @() }
+    foreach ($glob in @($existingAllow)) {
+        $text = [string]$glob
+        $mergedAllow.Add($text)
+        if (-not [string]::IsNullOrWhiteSpace($text)) { [void]$knownGlobs.Add($text) }
+    }
+    foreach ($glob in @($allowSet)) {
+        $text = [string]$glob
+        if ($knownGlobs.Add($text)) { $mergedAllow.Add($text) }
+    }
+    $existing.allowSet = @($mergedAllow)
+    $effectiveAllowSet = @($mergedAllow)
+    if (-not $existing.PSObject.Properties['kind']) {
+        $existing | Add-Member -NotePropertyName kind -NotePropertyValue $Kind
+    } elseif ($PSBoundParameters.ContainsKey('Kind')) {
+        $existing.kind = $Kind
+    }
+    $effectiveKind = [string]$existing.kind
+    $verifyCommand = 'pwsh Frame\Invoke\Invoke-Frame.ps1 -Action invoke-verify -Changed <本批改动文件>'
+    if ($existing.PSObject.Properties['verifyCmd']) { $existing.verifyCmd = $verifyCommand }
+    else { $existing | Add-Member -NotePropertyName verifyCmd -NotePropertyValue $verifyCommand }
 } else {
     $batches = @($batches) + @([pscustomobject]@{
         batchId   = $BatchId
+        kind      = $Kind
         title     = "自动归纳批次 $BatchId"
         status    = 'active'
         note      = "生成器机械归纳（改动 $($changes.Count) 件）；allowSet 须人工复核（生成器不做授权）。"
@@ -141,9 +168,12 @@ if ($existing) {
     })
 }
 
-$manifest.active = @($BatchId)
-$manifest.plan = $planRel
-$manifest.batches = @($batches)
+if ($manifest.PSObject.Properties['active']) { $manifest.active = @($BatchId) }
+else { $manifest | Add-Member -NotePropertyName active -NotePropertyValue @($BatchId) }
+if ($manifest.PSObject.Properties['plan']) { $manifest.plan = $planRel }
+else { $manifest | Add-Member -NotePropertyName plan -NotePropertyValue $planRel }
+if ($manifest.PSObject.Properties['batches']) { $manifest.batches = @($batches) }
+else { $manifest | Add-Member -NotePropertyName batches -NotePropertyValue @($batches) }
 $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $ManifestOut -Encoding UTF8
 
 # ---- 同步 BatchScope 基线（-SetManifest）----
@@ -163,9 +193,10 @@ if ($SetManifest) {
 $result = [ordered]@{
     schema          = 'process-batch-generated-v1'
     batchId         = $BatchId
+    kind            = $effectiveKind
     manifest        = ([IO.Path]::GetRelativePath($repoRoot, $ManifestOut) -replace '\\', '/')
     changedCount    = $changes.Count
-    allowSet        = @($allowSet)
+    allowSet        = @($effectiveAllowSet)
     baselineUpdated = $baselineUpdated
 }
 if ($Json) { $result | ConvertTo-Json -Depth 6 }

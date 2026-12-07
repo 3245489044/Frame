@@ -356,7 +356,7 @@ function Write-ProvenanceDomainRecords {
             $dll = [string]$m.TargetPath
             if (-not [string]::IsNullOrWhiteSpace($dll) -and (Test-Path -LiteralPath $dll -PathType Leaf)) {
                 $name = [IO.Path]::GetFileNameWithoutExtension($dll)
-                if (-not $artifacts.Contains($name)) { $artifacts[$name] = [string](Get-ProvenanceFileHash -Path $dll) }
+                if (-not $artifacts.Contains($name)) { $artifacts[$name] = [string](Get-ContentHash -Path $dll) }
             }
         }
         if ($artifacts.Count -eq 0) { continue }

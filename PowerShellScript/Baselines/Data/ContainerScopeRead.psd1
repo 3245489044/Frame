@@ -4,7 +4,6 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'ContainerScopeRead'
     Source = 'Environment\CentralTest\Tools\Gate\Data\Check-ContainerScopeRead.ps1'
-    Mode   = 'enforce'
 
     # 无 AllRounds 作用域的 placement 读数（B0 实测 0：当前清理路径未命中 PlacementIds 形态）。
     NoRoundPlacementReads = @{

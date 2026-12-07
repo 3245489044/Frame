@@ -27,10 +27,10 @@ Import-Module (Join-Path $PSScriptRoot 'Generation\Identity.psm1') -Force -Disab
 Import-Module (Join-Path $PSScriptRoot 'Generation\Records.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'Generation\Judge.psm1') -Force -DisableNameChecking
 
-Export-ModuleMember -Function Get-FingerprintTextHash, Get-FingerprintFileHash, Get-FingerprintRelativePath,
+Export-ModuleMember -Function Get-FingerprintTextHash, Get-ContentHash, Get-FingerprintRelativePath,
     Get-FingerprintFiles, Get-FingerprintSetDigest, Get-FingerprintAggregate,
-    Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceDigest, Get-ProvenanceDigestFromHashes,
-    Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex, Get-ProvenanceIndexedFileHashes,
+    Get-ProvenanceSha256Text, Get-ProvenanceDigest, Get-ProvenanceDigestFromHashes,
+    Get-ProvenanceQuickFingerprint, Read-ProvenanceIndex, Write-ProvenanceIndex, Get-ProvenanceIndexedFileHashes,
     Get-ProvenanceIndexedDigest, ConvertTo-ProvenanceMtimeTicks, Read-ProvenanceRecord, Write-ProvenanceRecord, Get-ProvenanceScopes,
     Get-ProvenanceScopeTargetMap,
     Get-ProvenanceRelativePath, New-ProvenanceBuildId, Resolve-ProvenanceDeclaredPath, Get-ProvenanceScopeId,
@@ -40,5 +40,5 @@ Export-ModuleMember -Function Get-FingerprintTextHash, Get-FingerprintFileHash, 
     Get-GenerationToolchainId, Get-GenerationIdentityHash, Test-GenerationSame, New-GenerationRecord,
     Read-GenerationRecord, Get-GenerationRecordGeneration, Get-GenerationRecordSchema,
     ConvertFrom-LegacyConsumedRecord,
-    Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Resolve-ConsumedClosure, Test-GenerationJudge
+    Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Resolve-ConsumedDrift, Test-GenerationJudge
 

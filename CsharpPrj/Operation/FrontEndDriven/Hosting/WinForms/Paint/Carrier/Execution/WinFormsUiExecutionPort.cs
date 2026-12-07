@@ -60,6 +60,7 @@ internal sealed class WinFormsUiExecutionPort : IUiExecutionPort
                 case UiExecutionChannel.Visibility:
                     // 不落笔：显式卸除（原因已在 note），禁静默保留旧绘制。
                     SkinDecorator.Detach(control);
+                    if (SkinDecorator.IsAttached(control)) ReportVisibilityNotExecuted(plan, op, "still-attached");
                     break;
 
                 case UiExecutionChannel.Fill:
@@ -77,7 +78,59 @@ internal sealed class WinFormsUiExecutionPort : IUiExecutionPort
         }
     }
 
-    /// <summary>底色填充：<c>surface</c> 面归合成器（本条不写像素），<c>property</c> 面写 BackColor。</summary>
+    /// <summary>
+    /// 执行「不落笔」并核验实际 Visibility op：只有计划确实含 Visibility/none 指令，才报告已执行。
+    /// 接口无逐 op 结果通道，因此失败以结构化日志可见，不把「调用了 Apply」当成功。
+    /// </summary>
+    internal bool TryApplyNone(UiExecutionPlan plan, string controlKey, out string reason)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        UiExecutionOp? operation = null;
+        foreach (var op in plan.Ops)
+        {
+            if (string.Equals(op.ControlKey, controlKey, StringComparison.Ordinal)
+                && op.Channel == UiExecutionChannel.Visibility)
+            {
+                operation = op;
+                break;
+            }
+        }
+
+        if (operation is null)
+        {
+            reason = "visibility-op-missing";
+            return false;
+        }
+
+        var control = _resolve(controlKey);
+        if (control is null || control.IsDisposed)
+        {
+            reason = "target-missing";
+            return false;
+        }
+
+        Apply(plan);
+        if (SkinDecorator.IsAttached(control))
+        {
+            reason = "detach-not-confirmed";
+            ReportVisibilityNotExecuted(plan, operation, reason);
+            return false;
+        }
+
+        reason = string.Empty;
+        return true;
+    }
+
+    private static void ReportVisibilityNotExecuted(UiExecutionPlan plan, UiExecutionOp op, string reason)
+        => FrontEndDrivenLog.Log("UiExecutionPort_visibility_unconfirmed", new
+        {
+            plan = plan.WindowKey,
+            control = op.ControlKey,
+            note = op.Note,
+            reason,
+        });
+
+    /// <summary>底色填充：<c>surface</c> 面归合成器（本条不写像素），<c>property</c> 面走统一属性出口。</summary>
     private static void ApplyFill(Control control, UiExecutionOp op)
     {
         if (IsSurface(op.Surface))
@@ -86,7 +139,18 @@ internal sealed class WinFormsUiExecutionPort : IUiExecutionPort
             return;
         }
 
-        control.BackColor = SurfaceColorOf.FromArgb(op.Argb);
+        // 计划已给最终 ARGB；复用投影器同一载体出口，避免直写绕过 alpha/圆角/所有权规则。
+        var argb = unchecked((int)op.Argb);
+        if (!WinFormsPropertyProjector.TryApplyPlannedColor(control, argb, out var reason))
+        {
+            FrontEndDrivenLog.Log("UiExecutionPort_fill_unavailable", new
+            {
+                control = control.Name,
+                surface = op.Surface,
+                reason,
+                note = op.Note,
+            });
+        }
     }
 
     /// <summary>逐控件位图：贴 <see cref="Control.BackgroundImage"/>（控件仍自绘文字/勾选）。</summary>

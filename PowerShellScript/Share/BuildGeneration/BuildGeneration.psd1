@@ -19,16 +19,15 @@
     FunctionsToExport = @(
         # 内容身份（文件/文本哈希、相对路径、剪枝枚举、文件集指纹）
         'Get-FingerprintTextHash'
-        'Get-FingerprintFileHash'
+        'Get-ContentHash'
         'Get-FingerprintRelativePath'
         'Get-FingerprintFiles'
         'Get-FingerprintSetDigest'
         'Get-FingerprintAggregate'
         # 摘要
         'Get-ProvenanceSha256Text'
-        'Get-ProvenanceFileHash'
         'Get-ProvenanceDigest'
-        'Get-ProvenanceQuickHash'
+        'Get-ProvenanceQuickFingerprint'
         'Read-ProvenanceIndex'
         'Write-ProvenanceIndex'
         'Get-ProvenanceIndexedFileHashes'

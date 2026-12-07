@@ -155,11 +155,296 @@ function Test-CallShellCommand {
     return [pscustomobject]@{ Allowed = $true; ReasonCode = $codes.OK; Message = 'command-admitted'; MatchedPattern = '' }
 }
 
-function Get-VerifyScopeFingerprint {
+function Get-VerifyPathRecord {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    $raw = $Path.Trim()
+    if (-not $raw) { return $null }
+    $full = if ([IO.Path]::IsPathRooted($raw)) { $raw } else { Join-Path $RepoRoot ($raw -replace '/', '\') }
+    $normalized = $raw -replace '/', '\'
+    if ([IO.Path]::IsPathRooted($normalized)) {
+        $root = $RepoRoot.TrimEnd('\') + '\'
+        if ($normalized.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+            $normalized = $normalized.Substring($root.Length)
+        }
+    }
+    $normalized = $normalized -replace '^\.\\', ''
+    $rel = $normalized.Replace('\', '/').Trim('/').ToLowerInvariant()
+    if (-not $rel) { return $null }
+    return [pscustomobject]@{ Rel = $rel; Full = $full }
+}
+
+function Get-VerifyPathRecords {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [string[]]$Paths = @()
+    )
+
+    $byRel = @{}
+    foreach ($raw in @($Paths)) {
+        if ([string]::IsNullOrWhiteSpace([string]$raw)) { continue }
+        $record = Get-VerifyPathRecord -RepoRoot $RepoRoot -Path ([string]$raw)
+        if ($null -ne $record) { $byRel[$record.Rel] = $record }
+    }
+    return @($byRel.Values | Sort-Object -Property Rel)
+}
+
+function Add-VerifyPathDigest {
+    param(
+        [Parameter(Mandatory = $true)]$Builder,
+        [Parameter(Mandatory = $true)][string]$Kind,
+        [Parameter(Mandatory = $true)]$Record
+    )
+
+    $hash = 'missing'
+    if (Test-Path -LiteralPath $Record.Full -PathType Leaf) {
+        $hash = (Get-FileHash -LiteralPath $Record.Full -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    [void]$Builder.Append($Kind).Append('|').Append($Record.Rel).Append('|').Append($hash).Append("`n")
+}
+
+function Get-VerifyObjectProperty {
+    param($Object, [Parameter(Mandatory = $true)][string]$Name)
+
+    if ($null -eq $Object) { return $null }
+    if ($Object -is [System.Collections.IDictionary]) {
+        foreach ($key in @($Object.Keys)) {
+            if ([string]::Equals([string]$key, $Name, [StringComparison]::OrdinalIgnoreCase)) { return $Object[$key] }
+        }
+        return $null
+    }
+    foreach ($property in @($Object.PSObject.Properties)) {
+        if ([string]::Equals($property.Name, $Name, [StringComparison]::OrdinalIgnoreCase)) { return $property.Value }
+    }
+    return $null
+}
+
+function Get-VerifyPathList {
+    param($Object, [Parameter(Mandatory = $true)][string]$Name)
+
+    $value = Get-VerifyObjectProperty -Object $Object -Name $Name
+    if ($null -eq $value) { return @() }
+    if ($value -is [string]) { return @([string]$value) }
+    return @($value | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+}
+
+function Test-VerifyScopeGlob {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Pattern
+    )
+
+    $normalizedPath = $Path.Replace('\', '/').Trim('/').ToLowerInvariant()
+    $normalizedPattern = $Pattern.Replace('\', '/').Trim('/').ToLowerInvariant()
+    if (-not $normalizedPattern) { return $false }
+    if ($normalizedPattern -notmatch '[*?]') {
+        return ($normalizedPath -eq $normalizedPattern -or $normalizedPath.StartsWith($normalizedPattern + '/'))
+    }
+
+    $regex = [System.Text.StringBuilder]::new()
+    for ($i = 0; $i -lt $normalizedPattern.Length; $i++) {
+        $char = $normalizedPattern[$i]
+        if ($char -eq '*') {
+            if ($i + 1 -lt $normalizedPattern.Length -and $normalizedPattern[$i + 1] -eq '*') {
+                while ($i + 1 -lt $normalizedPattern.Length -and $normalizedPattern[$i + 1] -eq '*') { $i++ }
+                if ($i + 1 -lt $normalizedPattern.Length -and $normalizedPattern[$i + 1] -eq '/') {
+                    [void]$regex.Append('(?:.*/)?')
+                    $i++
+                } else {
+                    [void]$regex.Append('.*')
+                }
+            } else {
+                [void]$regex.Append('[^/]*')
+            }
+        } elseif ($char -eq '?') {
+            [void]$regex.Append('[^/]')
+        } else {
+            [void]$regex.Append([regex]::Escape([string]$char))
+        }
+    }
+    return [regex]::IsMatch($normalizedPath, '^' + $regex.ToString() + '$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+}
+
+function Get-VerifyGateRecords {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)]$Gate
+    )
+
+    $records = @()
+    foreach ($field in @('script', 'baselines', 'specPath', 'testProjects')) {
+        foreach ($path in @(Get-VerifyPathList -Object $Gate -Name $field)) {
+            $record = Get-VerifyPathRecord -RepoRoot $RepoRoot -Path $path
+            if ($null -ne $record) {
+                $records += [pscustomobject]@{ Category = $field; Rel = $record.Rel; Full = $record.Full }
+            }
+        }
+    }
+    return $records
+}
+
+function Get-VerifyScopeFingerprintInternal {
     <#
     .SYNOPSIS
-        验证作用域指纹（**跨批次不可重置**）：动作 + 改动文件内容摘要（无改动 ⇒ HEAD + 工作区状态）。
+        验证作用域指纹：Action + changed/closure 内容 + 命中调度门禁的脚本、基线、spec、测试工程。
+    .DESCRIPTION
+        无 Changed 也不再回退到易漂移的 git HEAD/status；空匹配会保守纳入全部调度门禁。
+        IndexPath 为可选 gate _index.json；不存在的显式路径以 missing 入摘要，不静默忽略。
+    .OUTPUTS
+        稳定的小写 SHA256 hex 字符串。
     #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Action,
+        [string[]]$Changed = @(),
+        [string[]]$ClosurePath = @(),
+        [string]$IndexPath = '',
+        [switch]$DebugPayload
+    )
+
+    $changedRecords = @(Get-VerifyPathRecords -RepoRoot $RepoRoot -Paths $Changed)
+    $builder = [System.Text.StringBuilder]::new()
+    [void]$builder.Append('verify-scope-v2|action|').Append($Action).Append("`n")
+    [void]$builder.Append('changed-count|').Append($changedRecords.Count).Append("`n")
+    foreach ($record in $changedRecords) { Add-VerifyPathDigest -Builder $builder -Kind 'changed' -Record $record }
+    foreach ($record in @(Get-VerifyPathRecords -RepoRoot $RepoRoot -Paths $ClosurePath)) {
+        Add-VerifyPathDigest -Builder $builder -Kind 'closure' -Record $record
+    }
+
+    $projectPaths = [System.Collections.Generic.List[string]]::new()
+    $projectDirectoryCache = @{}
+    $repoRootFull = [IO.Path]::GetFullPath($RepoRoot)
+    $rootPrefix = $repoRootFull.TrimEnd('\') + '\'
+    foreach ($record in $changedRecords) {
+        $extension = [IO.Path]::GetExtension($record.Rel)
+        if ($extension -in @('.csproj', '.props', '.targets')) { [void]$projectPaths.Add($record.Full) }
+
+        # 只走 Changed 的祖先链：文件目录 → … → RepoRoot；每层仅取直接 *.csproj。
+        # 不递归扫描旁支/全仓；索引 testProjects 另行按显式清单哈希。
+        $current = if (Test-Path -LiteralPath $record.Full -PathType Container) {
+            $record.Full
+        } else {
+            Split-Path -Parent $record.Full
+        }
+        while (-not [string]::IsNullOrWhiteSpace($current)) {
+            $currentFull = [IO.Path]::GetFullPath($current)
+            $atRoot = [string]::Equals($currentFull.TrimEnd('\'), $repoRootFull.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
+            $insideRoot = $atRoot -or $currentFull.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)
+            if (-not $insideRoot) { break }
+            if ((Test-Path -LiteralPath $currentFull -PathType Container) -and -not $projectDirectoryCache.ContainsKey($currentFull)) {
+                $projectDirectoryCache[$currentFull] = $true
+                foreach ($project in @(Get-ChildItem -LiteralPath $currentFull -Filter '*.csproj' -File -ErrorAction SilentlyContinue)) {
+                    [void]$projectPaths.Add($project.FullName)
+                }
+            }
+            if ($atRoot) { break }
+            $parent = Split-Path -Parent $currentFull
+            if (-not $parent -or [string]::Equals($parent, $currentFull, [StringComparison]::OrdinalIgnoreCase)) { break }
+            $current = $parent
+        }
+    }
+    foreach ($record in @(Get-VerifyPathRecords -RepoRoot $RepoRoot -Paths $projectPaths)) {
+        Add-VerifyPathDigest -Builder $builder -Kind 'relatedProject' -Record $record
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($IndexPath)) {
+        $indexRecord = Get-VerifyPathRecord -RepoRoot $RepoRoot -Path $IndexPath
+        $indexFull = $indexRecord.Full
+        if (-not (Test-Path -LiteralPath $indexFull -PathType Leaf)) {
+            [void]$builder.Append('index-missing|').Append($indexRecord.Rel).Append("`n")
+        } else {
+            if ([IO.Path]::GetExtension($indexFull) -ieq '.psd1') {
+                $indexDoc = Import-PowerShellDataFile -LiteralPath $indexFull
+            } else {
+                $indexDoc = Get-Content -LiteralPath $indexFull -Raw | ConvertFrom-Json
+            }
+            $gates = Get-VerifyObjectProperty -Object $indexDoc -Name 'gates'
+            $gateEntries = @()
+            if ($gates -is [System.Collections.IDictionary]) {
+                foreach ($key in @($gates.Keys)) { $gateEntries += $gates[$key] }
+            } elseif ($gates -is [System.Collections.IEnumerable] -and $gates -isnot [string]) {
+                $gateEntries = @($gates)
+            } elseif ($null -ne $gates) {
+                foreach ($property in @($gates.PSObject.Properties)) { $gateEntries += $property.Value }
+            }
+
+            $scheduledGates = @()
+            foreach ($gate in $gateEntries) {
+                if ($null -eq $gate) { continue }
+                $scheduled = Get-VerifyObjectProperty -Object $gate -Name 'scheduled'
+                if ($null -ne $scheduled) {
+                    if ($scheduled -is [bool] -and -not $scheduled) { continue }
+                    if (-not ($scheduled -is [bool]) -and [string]$scheduled -match '^(?:0|false)$') { continue }
+                }
+                $scheduledGates += $gate
+            }
+
+            $matchedGates = @()
+            $anyScopeMatch = $false
+            $hasMissingScope = $false
+            foreach ($gate in $scheduledGates) {
+                $scopePaths = @(Get-VerifyPathList -Object $gate -Name 'scopePaths')
+                $matched = $false
+                if ($scopePaths.Count -eq 0) { $hasMissingScope = $true }
+                if ($scopePaths.Count -gt 0) {
+                    foreach ($changedRecord in $changedRecords) {
+                        foreach ($scope in $scopePaths) {
+                            if (Test-VerifyScopeGlob -Path $changedRecord.Rel -Pattern $scope) { $matched = $true; break }
+                        }
+                        if ($matched) { break }
+                    }
+                    if ($matched) { $anyScopeMatch = $true }
+                }
+                if ($scopePaths.Count -eq 0 -or $matched) { $matchedGates += $gate }
+            }
+            if (-not $anyScopeMatch -or $hasMissingScope) { $matchedGates = @($scheduledGates) }
+
+            $dependencyMap = @{}
+            foreach ($gate in $matchedGates) {
+                foreach ($dependency in @(Get-VerifyGateRecords -RepoRoot $RepoRoot -Gate $gate)) {
+                    $key = $dependency.Category + '|' + $dependency.Rel
+                    $dependencyMap[$key] = $dependency
+                }
+            }
+            foreach ($dependency in @($dependencyMap.Values | Sort-Object -Property Category, Rel)) {
+                Add-VerifyPathDigest -Builder $builder -Kind ('gate.' + $dependency.Category) -Record $dependency
+            }
+        }
+    } else {
+        [void]$builder.Append("index|<empty>`n")
+    }
+
+    $payload = $builder.ToString()
+    if ($PSCmdlet.MyInvocation.BoundParameters['DebugPayload'] -or $DebugPreference -eq 'Continue') {
+        return $payload
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+        return (@($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
+    }
+    finally { $sha.Dispose() }
+}
+
+function Get-VerifyScopeFingerprint {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Action,
+        [string[]]$Changed = @(),
+        [string[]]$ClosurePath = @(),
+        [string]$IndexPath = '',
+        [switch]$DebugPayload
+    )
+    return (Get-VerifyScopeFingerprintInternal @PSBoundParameters)
+}
+
+function Get-LegacyVerifyScopeFingerprint {
+    # 仅用于 v1 旧账的同键识别；新指纹计算不再回退到 git HEAD/status。
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [Parameter(Mandatory = $true)][string]$Action,
@@ -174,13 +459,10 @@ function Get-VerifyScopeFingerprint {
             $full = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $RepoRoot $rel }
             $hash = if (Test-Path -LiteralPath $full -PathType Leaf) {
                 (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
-            } else {
-                'missing'
-            }
+            } else { 'missing' }
             [void]$builder.Append($rel.ToLowerInvariant()).Append('|').Append($hash).Append("`n")
         }
-    }
-    else {
+    } else {
         $head = ''
         $status = @()
         try { $head = [string](& git -C $RepoRoot rev-parse HEAD 2>$null) } catch { $head = '' }
@@ -188,69 +470,204 @@ function Get-VerifyScopeFingerprint {
         [void]$builder.Append('HEAD=').Append($head).Append("`n")
         foreach ($line in ($status | Sort-Object)) { [void]$builder.Append($line).Append("`n") }
     }
-
-    $payload = $Action + "`n" + $builder.ToString()
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Action + "`n" + $builder.ToString())
         return (@($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
+    } finally { $sha.Dispose() }
+}
+
+function Get-VerifyOnceStorePath {
+    param([Parameter(Mandatory = $true)]$Policy, [Parameter(Mandatory = $true)][string]$RepoRoot)
+
+    $rel = if ($Policy.ContainsKey('VerifyOncePath') -and -not [string]::IsNullOrWhiteSpace([string]$Policy.VerifyOncePath)) {
+        [string]$Policy.VerifyOncePath
+    } else { 'Data\Tests\call-ledger\_verify-once.json' }
+    if ([IO.Path]::IsPathRooted($rel)) { return $rel }
+    return (Join-Path $RepoRoot $rel)
+}
+
+function Read-VerifyOnceDocument {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return [pscustomobject]@{ schema = 'verify-once-v2'; entries = @() }
     }
-    finally { $sha.Dispose() }
+    $raw = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    if ($null -eq $raw) { throw "[CallGovernor] verify-once 账本为空：$Path（ fail-closed，禁重置绕过）" }
+    $schema = [string]$raw.schema
+    if ($schema -notin @('verify-once-v1', 'verify-once-v2')) {
+        throw "[CallGovernor] 未知 verify-once schema '$schema'：$Path（ fail-closed，禁重置绕过）"
+    }
+
+    $entries = @()
+    foreach ($old in @($raw.entries)) {
+        if ($null -eq $old) { continue }
+        $at = [string]$old.at
+        if ($schema -eq 'verify-once-v1') {
+            $outcome = 'pass'
+            $attempts = 1
+            $reason = 'legacy-v1-treated-pass'
+        } else {
+            $outcome = [string]$old.outcome
+            if ($outcome -notin @('claimed', 'pass', 'fail', 'infra-fail')) {
+                throw "[CallGovernor] verify-once 条目 outcome 非法 '$outcome'：$Path（fail-closed）"
+            }
+            $attempts = [int]$old.attempts
+            if ($attempts -lt 1) { $attempts = 1 }
+            $reason = [string]$old.reason
+        }
+        $entries += [pscustomobject]@{
+            fingerprint = [string]$old.fingerprint
+            action      = [string]$old.action
+            at          = $at
+            outcome     = $outcome
+            attempts    = $attempts
+            updatedAt   = if ($old.PSObject.Properties.Name -contains 'updatedAt') { [string]$old.updatedAt } else { $at }
+            reason      = $reason
+        }
+    }
+    return [pscustomobject]@{ schema = 'verify-once-v2'; entries = $entries }
+}
+
+function Write-VerifyOnceDocument {
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)]$Document)
+
+    $dir = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $json = $Document | ConvertTo-Json -Depth 8
+    Set-Content -LiteralPath $Path -Value $json -Encoding UTF8
+}
+
+function Test-VerifyOnceEntryKey {
+    param(
+        [Parameter(Mandatory = $true)]$Entry,
+        [Parameter(Mandatory = $true)][string]$Action,
+        [Parameter(Mandatory = $true)][string]$Fingerprint,
+        [string]$LegacyFingerprint = ''
+    )
+
+    if ([string]$Entry.action -ne $Action) { return $false }
+    if ([string]$Entry.fingerprint -eq $Fingerprint) { return $true }
+    return ([string]$Entry.reason -eq 'legacy-v1-treated-pass' -and
+        -not [string]::IsNullOrWhiteSpace($LegacyFingerprint) -and
+        [string]$Entry.fingerprint -eq $LegacyFingerprint)
 }
 
 function Test-VerifyOnceClaim {
     <#
     .SYNOPSIS
-        验证一次性领取（**持久化、不可按批次重置**）：同一 (指纹, 动作) 只允许一次。
+        原子领取 claimed；pass/fail 永久拒绝，infra-fail/未完成 claimed 在限制内允许一次新 claimed。
     .OUTPUTS
-        @{ Admitted = bool; Entry = 已有条目 | $null }
+        Admitted / Entry / Fingerprint / RetryAllowed。
     #>
     param(
         [Parameter(Mandatory = $true)]$Policy,
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [Parameter(Mandatory = $true)][string]$Action,
-        [Parameter(Mandatory = $true)][string]$Fingerprint
+        [Parameter(Mandatory = $true)][string]$Fingerprint,
+        [string]$LegacyFingerprint = ''
     )
 
-    $rel = if ($Policy.ContainsKey('VerifyOncePath') -and -not [string]::IsNullOrWhiteSpace([string]$Policy.VerifyOncePath)) {
-        [string]$Policy.VerifyOncePath
-    } else {
-        'Data\Tests\call-ledger\_verify-once.json'
-    }
-    $path = Join-Path $RepoRoot $rel
+    $path = Get-VerifyOnceStorePath -Policy $Policy -RepoRoot $RepoRoot
     $dir = Split-Path -Parent $path
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $limit = if ($Policy.ContainsKey('VerifyInfraRetryLimit')) { [int]$Policy.VerifyInfraRetryLimit } else { 1 }
+    if ($limit -lt 0) { throw '[CallGovernor] VerifyInfraRetryLimit 不得为负数' }
 
     $mutexName = 'Local\WFVerifyOnce_' + ([regex]::Replace($RepoRoot.ToLowerInvariant(), '[^a-z0-9]', '_'))
     $mutex = [System.Threading.Mutex]::new($false, $mutexName)
     $acquired = $false
     try {
         $acquired = $mutex.WaitOne(30000)
-        if (-not $acquired) { return [pscustomobject]@{ Admitted = $false; Entry = $null } }
-
-        $doc = $null
-        if (Test-Path -LiteralPath $path) {
-            try { $doc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { $doc = $null }
-        }
-        if ($null -eq $doc -or [string]$doc.schema -ne 'verify-once-v1') {
-            $doc = [pscustomobject]@{ schema = 'verify-once-v1'; entries = @() }
+        if (-not $acquired) {
+            return [pscustomobject]@{ Admitted = $false; Entry = $null; Fingerprint = $Fingerprint; RetryAllowed = $false }
         }
 
-        $hit = @($doc.entries | Where-Object {
-                $_ -and [string]$_.fingerprint -eq $Fingerprint -and [string]$_.action -eq $Action
-            }) | Select-Object -First 1
+        $doc = Read-VerifyOnceDocument -Path $path
+        $entries = @($doc.entries)
+        $matching = @($entries | Where-Object { Test-VerifyOnceEntryKey -Entry $_ -Action $Action -Fingerprint $Fingerprint -LegacyFingerprint $LegacyFingerprint })
+        $terminal = @($matching | Where-Object { $_.outcome -in @('pass', 'fail') }) | Select-Object -Last 1
+        if ($null -ne $terminal) {
+            return [pscustomobject]@{ Admitted = $false; Entry = $terminal; Fingerprint = $Fingerprint; RetryAllowed = $false }
+        }
+        $hit = $matching | Select-Object -Last 1
         if ($null -ne $hit) {
-            return [pscustomobject]@{ Admitted = $false; Entry = $hit }
+            $attempts = [int]$hit.attempts
+            if ($attempts -gt $limit) {
+                return [pscustomobject]@{ Admitted = $false; Entry = $hit; Fingerprint = $Fingerprint; RetryAllowed = $false }
+            }
+            $hit.outcome = 'claimed'
+            $hit.attempts = $attempts + 1
+            $hit.updatedAt = (Get-Date).ToString('o')
+            $entry = $hit
+        } else {
+            $now = (Get-Date).ToString('o')
+            $entry = [pscustomobject]@{
+                fingerprint = $Fingerprint
+                action      = $Action
+                at          = $now
+                outcome     = 'claimed'
+                attempts    = 1
+                updatedAt   = $now
+                reason      = ''
+            }
+            $entries += $entry
+        }
+        $doc.entries = @($entries)
+        Write-VerifyOnceDocument -Path $path -Document $doc
+        return [pscustomobject]@{
+            Admitted     = $true
+            Entry        = $entry
+            Fingerprint  = $Fingerprint
+            RetryAllowed = ([int]$entry.attempts -le $limit)
+        }
+    }
+    finally {
+        if ($acquired) { [void]$mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+
+function Complete-VerifyOnceClaim {
+    <#
+    .SYNOPSIS
+        在领取互斥锁内把当前 claimed 更新为 pass/fail/infra-fail；拒绝覆盖终态。
+    .OUTPUTS
+        Updated / Entry / Fingerprint。
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Policy,
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$Action,
+        [Parameter(Mandatory = $true)][string]$Fingerprint,
+        [Parameter(Mandatory = $true)][ValidateSet('pass', 'fail', 'infra-fail')][string]$Outcome,
+        [string]$Reason = ''
+    )
+
+    $path = Get-VerifyOnceStorePath -Policy $Policy -RepoRoot $RepoRoot
+    $mutexName = 'Local\WFVerifyOnce_' + ([regex]::Replace($RepoRoot.ToLowerInvariant(), '[^a-z0-9]', '_'))
+    $mutex = [System.Threading.Mutex]::new($false, $mutexName)
+    $acquired = $false
+    try {
+        $acquired = $mutex.WaitOne(30000)
+        if (-not $acquired) { throw '[CallGovernor] Complete-VerifyOnceClaim 等待互斥锁超时' }
+        $doc = Read-VerifyOnceDocument -Path $path
+        $entries = @($doc.entries)
+        $hit = $entries | Where-Object {
+            [string]$_.action -eq $Action -and [string]$_.fingerprint -eq $Fingerprint -and [string]$_.outcome -eq 'claimed'
+        } | Select-Object -Last 1
+        if ($null -eq $hit) {
+            $current = $entries | Where-Object { [string]$_.action -eq $Action -and [string]$_.fingerprint -eq $Fingerprint } | Select-Object -Last 1
+            return [pscustomobject]@{ Updated = $false; Entry = $current; Fingerprint = $Fingerprint }
         }
 
-        $entry = [pscustomobject]@{
-            fingerprint = $Fingerprint
-            action      = $Action
-            at          = (Get-Date).ToString('o')
-        }
-        $doc.entries = @($doc.entries) + $entry
-        $doc | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path -Encoding UTF8
-        return [pscustomobject]@{ Admitted = $true; Entry = $entry }
+        $hit.outcome = $Outcome
+        $hit.reason = $Reason
+        $hit.updatedAt = (Get-Date).ToString('o')
+        $doc.entries = @($entries)
+        Write-VerifyOnceDocument -Path $path -Document $doc
+        return [pscustomobject]@{ Updated = $true; Entry = $hit; Fingerprint = $Fingerprint }
     }
     finally {
         if ($acquired) { [void]$mutex.ReleaseMutex() }
@@ -274,12 +691,18 @@ function Resolve-CallAdmissibility {
         [string]$Ticket = '',
         [string]$Discriminates = '',
         [string]$RepoRoot = '',
-        [string[]]$Changed = @()
+        [string[]]$Changed = @(),
+        [string[]]$ClosurePath = @(),
+        [string]$IndexPath = '',
+        [switch]$SkipVerifyClaim,
+        [string]$VerifyFingerprint = ''
     )
 
     $warnings = [System.Collections.Generic.List[string]]::new()
     $codes = $Policy.ReasonCodes
     $enforce = ([string]$Policy.Mode -eq 'enforce')
+    $fingerprint = ''
+    $claim = $null
 
     function New-Verdict([string]$Code, [string]$Message, [bool]$Hard) {
         return [pscustomobject]@{
@@ -290,6 +713,8 @@ function Resolve-CallAdmissibility {
             Warnings    = @($warnings)
             Ledger      = $Ledger
             ActionClass = Get-CallActionClass -Policy $Policy -Action $Action
+            Fingerprint = $fingerprint
+            Claim       = $claim
         }
     }
 
@@ -333,18 +758,29 @@ function Resolve-CallAdmissibility {
         return New-Verdict $codes.R2 ("未声明参数被丢弃：{0}（禁静默改语义）" -f (@($DroppedParams) -join ', ')) $true
     }
 
-    # R11 验证一次性（跨批次不可重置）：同一 (源码状态指纹, 动作) 只允许执行一次。
-    # 判据载体 = 改动文件内容摘要 + 动作（无改动 ⇒ HEAD + git status）；与 -Batch 无关。
+    # R11 验证一次性（跨批次不可重置）：指纹含 changed + closure + 命中门禁依赖。
+    # SkipVerifyClaim 只用于将在子进程实际领取的父进程；指纹仍完整计算并随 verdict 返回。
     $classForOnce = Get-CallActionClass -Policy $Policy -Action $Action
     if ($classForOnce -eq 'verify') {
         if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
             return New-Verdict 'R11' '验证一次性判据缺 RepoRoot（无法计算源码状态指纹；拒绝而非放行）' $true
         }
-        $fingerprint = Get-VerifyScopeFingerprint -RepoRoot $RepoRoot -Action $Action -Changed $Changed
-        $claim = Test-VerifyOnceClaim -Policy $Policy -RepoRoot $RepoRoot -Action $Action -Fingerprint $fingerprint
-        if (-not $claim.Admitted) {
-            $at = if ($null -ne $claim.Entry) { [string]$claim.Entry.at } else { 'unknown' }
-            return New-Verdict 'R11' ("同一源码状态的验证已执行过（action={0}, at={1}, fingerprint={2}）；永不重复：改代码产生新指纹后才允许" -f $Action, $at, $fingerprint.Substring(0, 12)) $true
+        if (-not [string]::IsNullOrWhiteSpace($VerifyFingerprint)) {
+            $fingerprint = $VerifyFingerprint
+        } else {
+            $fingerprint = Get-VerifyScopeFingerprint -RepoRoot $RepoRoot -Action $Action -Changed $Changed `
+                -ClosurePath $ClosurePath -IndexPath $IndexPath
+        }
+        if (-not $SkipVerifyClaim) {
+            $legacyFingerprint = Get-LegacyVerifyScopeFingerprint -RepoRoot $RepoRoot -Action $Action -Changed $Changed
+            $claim = Test-VerifyOnceClaim -Policy $Policy -RepoRoot $RepoRoot -Action $Action -Fingerprint $fingerprint `
+                -LegacyFingerprint $legacyFingerprint
+            if (-not $claim.Admitted) {
+                $at = if ($null -ne $claim.Entry) { [string]$claim.Entry.at } else { 'unknown' }
+                $outcome = if ($null -ne $claim.Entry) { [string]$claim.Entry.outcome } else { 'unknown' }
+                $attempts = if ($null -ne $claim.Entry) { [int]$claim.Entry.attempts } else { 0 }
+                return New-Verdict 'R11' ("同一验证闭包已有结论或未完成领取（action={0}, outcome={1}, attempts={2}, at={3}, fingerprint={4}）；pass/fail 不重复，infra 重试受限" -f $Action, $outcome, $attempts, $at, $fingerprint.Substring(0, 12)) $true
+            }
         }
     }
 
@@ -382,6 +818,8 @@ function Resolve-CallAdmissibility {
         Warnings    = @($warnings)
         Ledger      = $Ledger
         ActionClass = $class
+        Fingerprint = $fingerprint
+        Claim       = $claim
     }
 }
 
@@ -453,4 +891,4 @@ function Get-CallLedgerReport {
 
 Export-ModuleMember -Function Import-CallGovernance, Open-CallLedger, Get-CallActionClass, Test-CallShellCommand,
     Resolve-CallAdmissibility, Write-CallOutcome, Get-CallLedgerReport,
-    Get-VerifyScopeFingerprint, Test-VerifyOnceClaim
+    Get-VerifyScopeFingerprint, Test-VerifyOnceClaim, Complete-VerifyOnceClaim

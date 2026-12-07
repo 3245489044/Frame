@@ -4,7 +4,6 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'DataEffectSurface'
     Source = 'Environment\CentralTest\Tools\Gate\Data\Check-DataEffectSurface.ps1'
-    Mode   = 'enforce'
 
     # E1 效果类型定义点（唯一 = CommitKernel.KeyEffect）。
     TypeDefinitions = @{

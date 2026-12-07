@@ -43,7 +43,7 @@ Write-Host '  启动冒烟（LaunchSmoke / GUI 存活断言）' -ForegroundColor
 Write-Host '============================================================' -ForegroundColor Cyan
 
 Import-Module (Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1') -Force -DisableNameChecking
-$groupStates = @(Get-ClosureStates -RepoRoot $repoRoot -Configuration $configuration |
+$groupStates = @(Get-AssemblyClosureStates -RepoRoot $repoRoot -Configuration $configuration |
     Where-Object { $_.Id -eq [string]$contract['Host']['Group'] })
 if ($groupStates.Count -eq 0) {
     Write-Host ("  [FAIL] 装配闭包未声明组 '{0}'" -f [string]$contract['Host']['Group']) -ForegroundColor Red

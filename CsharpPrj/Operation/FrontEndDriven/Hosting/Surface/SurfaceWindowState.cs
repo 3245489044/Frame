@@ -98,16 +98,37 @@ internal sealed class SurfaceWindowState
             {
                 if (_hasPageOverride)
                 {
-                    return new PageColorSnapshot(_pageArgbOverride, _bodyTransparentOverride, _pageRevision);
+                    // 窗口覆盖代次使用独立高位域，避免与进程 baseline 的 1,2,3… 碰撞后漏失效。
+                    return new PageColorSnapshot(
+                        _pageArgbOverride, _bodyTransparentOverride, WindowPageRevision(_pageRevision));
                 }
 
                 var baseline = PageColorSource.Snapshot;
-                return baseline with { Revision = baseline.Revision + _pageRevision };
+                return baseline with
+                {
+                    Revision = CombineRevisions(baseline.Revision, _pageRevision),
+                };
             }
         }
     }
 
     PageColorSnapshot IPageColorSource.Snapshot => PageSnapshot;
+
+    private const int WindowRevisionShift = 32;
+
+    private static long WindowPageRevision(long localRevision)
+        => localRevision <= 0
+            ? 0
+            : checked((long)((ulong)localRevision << WindowRevisionShift) | 0xFFFF_FFFFul);
+
+    private static long CombineRevisions(long baselineRevision, long localRevision)
+    {
+        if (localRevision <= 0) return baselineRevision;
+        // 进程代次放低 32 位，窗口本地代次放高 32 位；任一侧前进都会改变组合键。
+        var baseline = (ulong)Math.Max(0, baselineRevision) & 0xFFFF_FFFFul;
+        var local = (ulong)localRevision & 0x7FFF_FFFFul;
+        return checked((long)(local << WindowRevisionShift | baseline));
+    }
 
     /// <summary>设置本窗口的呈现设置（per-window 覆盖；换值即换代次）。</summary>
     public void ApplyPresentation(SurfacePresentationSettings settings)

@@ -38,7 +38,7 @@ internal sealed class CardFlightLayer
     /// <summary>进程内单例（UI 线程）。</summary>
     internal static readonly CardFlightLayer Instance = new();
 
-    /// <summary>活动期时钟源名（飞行期同样抑制光照/指针标脏，避免整帧 Compose）。</summary>
+    /// <summary>活动期时钟源前缀（飞行期同样抑制光照/指针标脏，避免整帧 Compose）。</summary>
     internal const string ClockSource = "card-flight";
 
     private readonly Dictionary<int, Flight> _flights = new();
@@ -52,6 +52,7 @@ internal sealed class CardFlightLayer
     private long _captureFallbackCount;
     private long _zOrderApplyCount;
     private double _zOrderMsTotal;
+    private long _flightGeneration;
     private string? _lastCapturePath;
 
     /// <summary>
@@ -163,10 +164,8 @@ internal sealed class CardFlightLayer
 
         if (_flights.TryGetValue(cardId, out var stale))
         {
-            // 同一卡重复起飞：先收掉旧层，避免残留两个覆盖窗口。
-            _flights.Remove(cardId);
-            stale.Dispose();
-            CarrierActivityClock.Release(ClockSource);
+            // 同一卡重复起飞：先取消旧飞行（恢复旧控件可见、释放旧代次租约），再尝试新飞行。
+            CancelFlight(cardId, "replaced");
         }
 
         if (card is not null) _cards[cardId] = card;
@@ -182,7 +181,8 @@ internal sealed class CardFlightLayer
             return false;
         }
 
-        var dpi = BorderUnits.NormalizeDpi(form.DeviceDpi);
+        // 尺寸/坐标属于卡所在实体与物理父级；Form.DeviceDpi 在跨显示器/不同 DPI 父容器时可能不同。
+        var dpi = BorderUnits.NormalizeDpi(card?.DeviceDpi ?? form.DeviceDpi);
 
         // A·把整卡（含子控件）画进飞行面。必须排在 `card.Visible = false` 之前：
         // 隐藏后 WM_PRINT 拿到的是空 HWND，会直接退化成"只带 Face"。
@@ -231,6 +231,11 @@ internal sealed class CardFlightLayer
 
         FlightOverlay? created = null;
         Flight? flight = null;
+        var generation = ++_flightGeneration;
+        var lease = LeaseKey(cardId, generation);
+        var leaseAcquired = false;
+        var registered = false;
+        var originalVisible = card is not null && card.Visible;
         try
         {
             var location = FaceScreenLocation(form, startBounds, clone.Size, dpi);
@@ -242,8 +247,8 @@ internal sealed class CardFlightLayer
                 ApplyContent(created.Handle, content, location);
             }
 
-            flight = new Flight(cardId, card, form, clone, created, startBounds, dpi,
-                CurrentGeneration(form), DeclarationRank(form, card));
+            flight = new Flight(cardId, generation, lease, card, form, clone, created, startBounds, dpi,
+                CurrentGeneration(form), DeclarationRank(form, card), originalVisible);
             created = null;
 
             // 摘掉原控件：其自身 Paint 与父画布"外阴影溢出"通道都以 Visible 为参与条件
@@ -254,8 +259,10 @@ internal sealed class CardFlightLayer
             if (card is not null && card.Visible) card.Visible = false;
 
             _flights[cardId] = flight;
+            registered = true;
             _beginCount++;
-            CarrierActivityClock.Acquire(ClockSource);
+            CarrierActivityClock.Acquire(lease);
+            leaseAcquired = true;
             _zOrderDirty = true;
             ApplyZOrder();
 
@@ -272,8 +279,29 @@ internal sealed class CardFlightLayer
         }
         catch (Exception ex)
         {
+            // 逆序回滚：只移除本代次注册，绝不误删失败期间可能已建立的新飞行。
+            if (registered
+                && _flights.TryGetValue(cardId, out var current)
+                && ReferenceEquals(current, flight))
+            {
+                _flights.Remove(cardId);
+            }
+
+            if (leaseAcquired) CarrierActivityClock.Release(lease);
             flight?.Dispose();
-            if (created is not null && !created.IsDisposed) created.Close();
+            if (created is not null && !created.IsDisposed)
+            {
+                try { created.Close(); }
+                catch (Exception closeEx) when (closeEx is ObjectDisposedException or InvalidOperationException) { }
+            }
+
+            // 隐藏之后任何一步失败都必须恢复原可见性；原本隐藏的控件不得被强制显示。
+            if (originalVisible && card is { IsDisposed: false } && !card.Visible)
+            {
+                try { card.Visible = true; }
+                catch (Exception restoreEx) when (restoreEx is ObjectDisposedException or InvalidOperationException) { }
+            }
+
             clone.Dispose();
             Degrade(cardId, "overlay-failed:" + ex.GetType().Name + ":" + ex.Message, startBounds, carriedFace);
             return false;
@@ -355,7 +383,7 @@ internal sealed class CardFlightLayer
 
         // 2b) 恢复可见性放在关窗之后、且**无条件下发**：几何写失败时也要让卡片回来，
         //     否则出现「覆盖层没了、卡也不可见」——用户看到卡片凭空消失。
-        if (card is not null && !card.IsDisposed && !form.IsDisposed)
+        if (flight.RestoreVisible && card is not null && !card.IsDisposed && !form.IsDisposed)
         {
             try
             {
@@ -412,7 +440,7 @@ internal sealed class CardFlightLayer
             card!.Invalidate();
         }
 
-        CarrierActivityClock.Release(ClockSource);
+        CarrierActivityClock.Release(flight.Lease);
 
         FrontEndDrivenLog.Log("card.flight.end", new
         {
@@ -428,22 +456,31 @@ internal sealed class CardFlightLayer
         });
     }
 
-    /// <summary>放弃飞行（取消/异常）：不写布局，把控件放回原位。</summary>
-    internal void CancelFlight(int cardId)
+    /// <summary>放弃飞行（取消/异常）：不写布局，恢复起飞前的可见性并释放本代次租约。</summary>
+    internal void CancelFlight(int cardId) => CancelFlight(cardId, "cancel");
+
+    private void CancelFlight(int cardId, string reason)
     {
         if (!_flights.TryGetValue(cardId, out var flight)) return;
         _flights.Remove(cardId);
         _zOrderDirty = true;
         var card = flight.Card;
         flight.Dispose();
-        if (card is { IsDisposed: false } && !card.Visible)
+        if (flight.RestoreVisible && card is { IsDisposed: false } && !card.Visible)
         {
-            try { card.Visible = true; } catch (ObjectDisposedException) { /* 控件已销毁 */ }
+            try { card.Visible = true; }
+            catch (ObjectDisposedException) { /* 控件已销毁 */ }
+            catch (InvalidOperationException) { /* 句柄/父级正在销毁 */ }
         }
 
-        CarrierActivityClock.Release(ClockSource);
-        FrontEndDrivenLog.Log("card.flight.cancel", new { card = cardId, updates = flight.UpdateCount });
+        CarrierActivityClock.Release(flight.Lease);
+        FrontEndDrivenLog.Log("card.flight.cancel", new { card = cardId, reason, updates = flight.UpdateCount });
     }
+
+    /// <summary>每个飞行实例的唯一活动租约；旧代次只能释放自己的 source。</summary>
+    private static string LeaseKey(int cardId, long generation)
+        => ClockSource + ":" + cardId.ToString("D", System.Globalization.CultureInfo.InvariantCulture)
+           + ":" + generation.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
 
     // ── 内部实现 ───────────────────────────────────────────────────────────────
 
@@ -759,10 +796,12 @@ internal sealed class CardFlightLayer
     private sealed class Flight : IDisposable
     {
         internal Flight(
-            int cardId, Control? card, Form owner, Bitmap face,
-            FlightOverlay? overlay, Rectangle bounds, int dpi, long startGeneration, int rank)
+            int cardId, long generation, string lease, Control? card, Form owner, Bitmap face,
+            FlightOverlay? overlay, Rectangle bounds, int dpi, long startGeneration, int rank, bool restoreVisible)
         {
             CardId = cardId;
+            Generation = generation;
+            Lease = lease;
             Card = card;
             Owner = owner;
             Face = face;
@@ -771,9 +810,16 @@ internal sealed class CardFlightLayer
             Dpi = dpi;
             StartGeneration = startGeneration;
             Rank = rank;
+            RestoreVisible = restoreVisible;
         }
 
         internal int CardId { get; }
+
+        internal long Generation { get; }
+
+        internal string Lease { get; }
+
+        internal bool RestoreVisible { get; }
 
         internal Control? Card { get; }
 
@@ -854,6 +900,7 @@ internal sealed class CardFlightLayer
     private const int AcSrcAlpha = 0x01;
 
     private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
 
@@ -955,7 +1002,7 @@ internal sealed class CardFlightLayer
         foreach (var flight in ordered)
         {
             var hwnd = flight.Overlay!.Handle;
-            SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SwpNoSize | SwpNoActivate);
+            SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate);
             _appliedZOrder.Add(hwnd);
             insertAfter = hwnd;
         }

@@ -6,7 +6,6 @@
     # 计数四分事实：Value / Target / Origin / DueWhen；同一事实只在本文件或 OperationDataPlane.psd1 之一登记。
     Schema = 'operation-convergence-v1'
     Gate   = 'OperationConvergence'
-    Mode   = 'enforce'
 
     # 扫描面下限（防「目录被挪走 ⇒ 0 命中 ⇒ 假绿」）
     ScanFloors = @{

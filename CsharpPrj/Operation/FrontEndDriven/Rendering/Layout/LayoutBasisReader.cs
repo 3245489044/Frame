@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows.Forms;
 using ECS.Bridge;
 using ECS.Components;
@@ -51,6 +52,48 @@ internal sealed class LayoutBasisReader
 
     /// <summary>物理控件 DPI（真源）；取不到返回 0，由调用方回退父控件 / 96。</summary>
     internal int ResolveDeviceDpi(Entity entity) => TryGetControl(entity)?.DeviceDpi ?? 0;
+
+    /// <summary>
+    /// 布局 DPI 回退的唯一实现：单节点/组成员物理读数取最大值 → 显式 parent → 首成员（或 node）的 ParentEntity
+    /// → 可选 96 DIP 定义基准。
+    /// <para>行带、Stack、分割器校验、输入快照与单节点结算共用。96 仅用于非强制分配/校验路径；
+    /// 固定像素及比例最小宽的「真实设备 DPI 未知」路径必须保持 0，由 LayoutSystem 的契约/下一趟逻辑裁决。</para>
+    /// </summary>
+    internal int ResolveDpi(
+        Entity? node = null,
+        IReadOnlyList<Entity>? members = null,
+        Entity? parent = null,
+        bool useReferenceFallback = false,
+        bool useParentFallback = true)
+    {
+        int dpi = 0;
+        if (node is { IsValid: true } single)
+            dpi = Math.Max(dpi, ResolveDeviceDpi(single));
+
+        if (members != null)
+        {
+            foreach (var member in members)
+                dpi = Math.Max(dpi, ResolveDeviceDpi(member));
+        }
+
+        if (useParentFallback && dpi <= 0 && parent is { IsValid: true } explicitParent)
+            dpi = ResolveDeviceDpi(explicitParent);
+
+        if (useParentFallback && dpi <= 0)
+        {
+            var childForParent = node ?? (members is { Count: > 0 } ? members[0] : null);
+            if (childForParent is { IsValid: true } child
+                && _entityManager.TryGetComponent<ParentEntityComponent>(child, out var parentComp)
+                && parentComp.ParentEntity.IsValid)
+            {
+                dpi = ResolveDeviceDpi(parentComp.ParentEntity);
+            }
+        }
+
+        if (dpi > 0)
+            return dpi;
+        return useReferenceFallback ? ProportionalLayoutPolicy.ReferenceDpi : 0;
+    }
 
     internal bool TryGetParentContainerSize(Entity entity,
         out int parentLeft, out int parentTop, out int width, out int height)
@@ -122,6 +165,50 @@ internal sealed class LayoutBasisReader
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// 物理父控件的子级内容区（父客户区相对坐标 + 可用尺寸），供尚未完成 ECS 父基准结算的写回入口兜底。
+    /// <para>扣减仍只经 <see cref="LayoutComponentWriter.ResolveContentInset"/>：内容原点减去非客户区边框，
+    /// 得到与 WinForms <see cref="Control.Bounds"/> 相同的「相对父客户区」口径。本方法只暴露既有扣减算法，
+    /// 不改变 <see cref="TryGetParentContainerSize"/> 的任何现有分支。</para>
+    /// </summary>
+    internal static bool TryResolvePhysicalChildArea(
+        EntityManager entityManager, Entity entity, Control? parent,
+        out int originX, out int originY, out int width, out int height)
+    {
+        originX = 0;
+        originY = 0;
+        width = 0;
+        height = 0;
+        if (parent is null || parent.IsDisposed || parent.ClientSize.Width <= 0 || parent.ClientSize.Height <= 0)
+            return false;
+
+        LayoutComponentWriter.ResolveFrameInset(parent, out var frameLeft, out var frameTop, out var frameRight, out var frameBottom);
+        if (entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parentLink)
+            && parentLink.ParentEntity.IsValid)
+        {
+            LayoutComponentWriter.ResolveContentInset(
+                entityManager, parentLink.ParentEntity, parent,
+                out var contentLeft, out var contentTop, out var contentRight, out var contentBottom);
+            originX = contentLeft - frameLeft;
+            originY = contentTop - frameTop;
+            var right = contentRight - frameRight;
+            var bottom = contentBottom - frameBottom;
+            width = Math.Max(0, parent.ClientSize.Width - originX - right);
+            height = Math.Max(0, parent.ClientSize.Height - originY - bottom);
+            return true;
+        }
+
+        LayoutComponentWriter.ResolveContentInset(
+            parent, out var physicalLeft, out var physicalTop, out var physicalRight, out var physicalBottom);
+        originX = physicalLeft - frameLeft;
+        originY = physicalTop - frameTop;
+        var physicalRightInset = physicalRight - frameRight;
+        var physicalBottomInset = physicalBottom - frameBottom;
+        width = Math.Max(0, parent.ClientSize.Width - originX - physicalRightInset);
+        height = Math.Max(0, parent.ClientSize.Height - originY - physicalBottomInset);
+        return true;
     }
 
     /// <summary>root 自身基准（无 ECS 父）：HostBasisComponent 优先，ContainerSizeComponent 兜底。</summary>

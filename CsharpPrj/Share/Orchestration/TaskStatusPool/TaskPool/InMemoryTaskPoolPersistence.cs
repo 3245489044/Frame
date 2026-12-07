@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Share.Conversation.Ports;
+using UniversalWorkflowFramework.StorageFramework.Delete;
 
 namespace Share.TaskStatusPool.TaskPool;
 
@@ -80,6 +82,13 @@ public sealed class InMemoryTaskPoolPersistence<TItem> : ITaskPoolPersistence<TI
     {
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(_items.TryRemove(taskKey, out _));
+    }
+
+    /// <summary>删除效果：内存占位无版本轴；未命中必须 NotFound（不得当成功）。</summary>
+    public Task<DeleteEffect> DeleteWithEffectAsync(string taskKey, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(_items.TryRemove(taskKey, out _) ? DeleteEffect.Applied(revision: 0) : DeleteEffect.NotFound);
     }
 
     /// <summary>存在性探针（内存占位无版本轴：显式 revision-unsupported）。</summary>

@@ -1139,7 +1139,7 @@ if ($options.Smoke) {
 
 # ---- S6 启动（ProcessStartInfo + WaitForExit = 生命周期唯一所有者）----
 Import-Module (Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1') -Force -DisableNameChecking
-$groupStates = @(Get-ClosureStates -RepoRoot $repoRoot -Configuration $options.Configuration |
+$groupStates = @(Get-AssemblyClosureStates -RepoRoot $repoRoot -Configuration $options.Configuration |
     Where-Object { $_.Id -eq [string]$contract['Host']['Group'] })
 if ($groupStates.Count -eq 0) {
     Write-LaunchTrace 'ERROR' ("[S6] 装载面：fail 装配闭包未声明组 '{0}'" -f [string]$contract['Host']['Group'])

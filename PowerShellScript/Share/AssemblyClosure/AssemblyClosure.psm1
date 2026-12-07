@@ -11,6 +11,14 @@
 #   禁读执行者叙述（权威: axioms SEP.JudgmentCarrierStructural）。
 # ============================================================
 
+$contentIndexPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..\Projects\BuildFramework\BuildFact\ContentIndex.psm1'))
+if (Test-Path -LiteralPath $contentIndexPath -PathType Leaf) {
+    Import-Module $contentIndexPath -DisableNameChecking
+}
+elseif (-not (Get-Command Get-ContentHash -ErrorAction SilentlyContinue)) {
+    throw "缺少规范内容哈希模块且调用方未注入 Get-ContentHash：$contentIndexPath"
+}
+
 function Get-ClosureRepoRoot {
     param([string]$StartPath = $PSScriptRoot)
     $cur = $StartPath
@@ -130,7 +138,7 @@ function Get-ClosureGroupState {
     }
 }
 
-function Get-ClosureStates {
+function Get-AssemblyClosureStates {
     param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath)
     $states = foreach ($g in (Get-ClosureGroups -RepoRoot $RepoRoot -ConfigPath $ConfigPath)) {
         Get-ClosureGroupState -Group $g -RepoRoot $RepoRoot -Configuration $Configuration
@@ -147,7 +155,7 @@ function Get-ClosureFunctionLibraryOwnership {
     $libs = @((Get-Content -LiteralPath $libsPath -Raw -Encoding UTF8 | ConvertFrom-Json).libraries |
         Where-Object { $_.enabled -ne $false })
 
-    $roots = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath |
+    $roots = @(Get-AssemblyClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath |
         ForEach-Object { [pscustomobject]@{ Id = $_.Id; Root = $_.Root; Prefixes = @($_.Prefixes) } })
 
     $result = foreach ($lib in $libs) {
@@ -204,20 +212,10 @@ function Get-AssemblyModuleId {
 }
 
 # 回退面：读不到 CLR metadata 的副本（native dll / 损坏）由整组改用全文件 SHA256。
-function Get-AssemblyContentHash {
+# 公开名保留大写 hex 兼容形态；文件哈希本体唯一 = BuildFact ContentIndex。
+function Get-AssemblyContentFingerprint {
     param([string]$Path)
-    $fs = $null
-    $sha = $null
-    try {
-        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open,
-            [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-        $sha = [System.Security.Cryptography.SHA256]::Create()
-        return [System.BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-', '')
-    }
-    finally {
-        if ($null -ne $sha) { $sha.Dispose() }
-        if ($null -ne $fs) { $fs.Dispose() }
-    }
+    return (Get-ContentHash -Path $Path -Algorithm 'SHA256').ToUpperInvariant()
 }
 
 # A5 跨组同名程序集内容一致：同一程序集在多个组内的复制件必须同版。
@@ -252,7 +250,7 @@ function Get-ClosureDuplicateAssemblyDrift {
     $snapshotMisses = 0
 
     if ($null -eq $States) {
-        $States = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
+        $States = @(Get-AssemblyClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
     }
     $states = @($States)
     $byName = @{}
@@ -346,7 +344,7 @@ function Get-ClosureDuplicateAssemblyDrift {
         $algo = 'mvid'
         if (@($prints | Where-Object { [string]::IsNullOrEmpty($_) }).Count -gt 0) {
             $algo = 'sha256'
-            $prints = @(foreach ($h in $hits) { Get-AssemblyContentHash -Path $h.Path })
+            $prints = @(foreach ($h in $hits) { Get-ContentHash -Path $h.Path })
         }
 
         if ($ProgressEvery -gt 0) {
@@ -423,7 +421,7 @@ function New-ClosureArtifactSnapshot {
     if ([string]::IsNullOrWhiteSpace($Path)) { $Path = Get-ClosureArtifactSnapshotPath -RepoRoot $RepoRoot }
     if ([string]::IsNullOrWhiteSpace($ReusePath)) { $ReusePath = $Path }
     $previous = Read-ClosureArtifactSnapshot -Path $ReusePath
-    $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
+    $states = @(Get-AssemblyClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
     $entries = [System.Collections.Generic.List[object]]::new()
     $unreadable = 0
     $reused = 0
@@ -567,7 +565,7 @@ function Test-AssemblyFingerprintSelfTest {
     param([string]$RepoRoot, [string]$Configuration = 'Debug', [string]$ConfigPath)
 
     $failures = New-Object System.Collections.Generic.List[string]
-    $states = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
+    $states = @(Get-AssemblyClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $ConfigPath)
     $byName = @{}
     foreach ($s in $states) {
         if (-not $s.RootExists) { continue }
@@ -585,7 +583,7 @@ function Test-AssemblyFingerprintSelfTest {
         if ($hits.Count -lt 2) { continue }
         $mvids = @(foreach ($h in $hits) { Get-AssemblyModuleId -Path $h.FullName })
         if (@($mvids | Where-Object { [string]::IsNullOrEmpty($_) }).Count -gt 0) { continue }
-        $shas = @(foreach ($h in $hits) { Get-AssemblyContentHash -Path $h.FullName })
+        $shas = @(foreach ($h in $hits) { Get-ContentHash -Path $h.FullName })
         $compared++
         $mvidDrift = (@($mvids | Sort-Object -Unique).Count -gt 1)
         $shaDrift = (@($shas | Sort-Object -Unique).Count -gt 1)
@@ -691,7 +689,7 @@ function Get-ClosureThreeFaceDiff {
                 $diffs.Add([pscustomobject]@{ Face = 'built'; Name = $name; Expected = [string]$declared[$name]; Actual = 'missing' })
                 continue
             }
-            $actual = (Get-FileHash -LiteralPath $hit -Algorithm SHA256).Hash.ToLowerInvariant()
+            $actual = Get-ContentHash -Path $hit -Algorithm SHA256
             if ($actual -ne [string]$declared[$name]) {
                 $diffs.Add([pscustomobject]@{ Face = 'built'; Name = $name; Expected = [string]$declared[$name]; Actual = $actual })
             }
@@ -749,7 +747,7 @@ function Get-ClosureThreeFaceDiff {
 }
 
 Export-ModuleMember -Function Get-ClosureRepoRoot, Get-AssemblyClosureConfig, Get-ClosureGroups,
-    Get-ClosureGroupState, Get-ClosureStates, Expand-ClosureRoot, Get-ClosureFunctionLibraryOwnership,
+    Get-ClosureGroupState, Get-AssemblyClosureStates, Expand-ClosureRoot, Get-ClosureFunctionLibraryOwnership,
     Get-ClosureDuplicateAssemblyDrift, Test-AssemblyFingerprintSelfTest, Get-ClosureThreeFaceDiff,
     New-ClosureArtifactSnapshot, Read-ClosureArtifactSnapshot, Get-ClosureArtifactSnapshotPath
 

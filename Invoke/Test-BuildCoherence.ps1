@@ -163,7 +163,7 @@ try {
             if (-not (Test-Path -LiteralPath $manifestPath)) {
                 $findings.Add((New-Finding -Code 'MANIFEST_MISMATCH' -Severity 'red' -Path 'manifest.json' -Detail '身份登记了 manifest，但目录内 manifest.json 缺失'))
             } else {
-                $actualManifestSha = Get-FileSha256 -Path $manifestPath
+                $actualManifestSha = Get-BuildFileSha256 -Path $manifestPath
                 if ($actualManifestSha -ne $manifestSha) {
                     $findings.Add((New-Finding -Code 'MANIFEST_MISMATCH' -Severity 'red' -Path 'manifest.json' -Detail "manifest 内容已被改写（记录 $manifestSha / 实算 $actualManifestSha）"))
                 }
@@ -206,7 +206,7 @@ try {
                 if ([int64](Get-OptionalProperty $rec 'size') -ne $f.size) {
                     $findings.Add((New-Finding -Code 'ASSEMBLY_DRIFT' -Severity 'red' -Path $f.path -Detail '-Fast：大小与身份不符'))
                 }
-            } elseif ((Get-FileSha256 -Path $f.full) -ne $expectedSha) {
+            } elseif ((Get-BuildFileSha256 -Path $f.full) -ne $expectedSha) {
                 $findings.Add((New-Finding -Code 'ASSEMBLY_DRIFT' -Severity 'red' -Path $f.path -Detail ('内容指纹与身份不符（记录 ' + $expectedSha.Substring(0, 12) + '…；写入时刻 ' + $f.mtimeUtc + '）')))
             }
 
@@ -286,7 +286,7 @@ try {
         foreach ($f in $current) {
             if (-not $otherFiles.ContainsKey($f.path)) { continue }
             $otherItem = $otherFiles[$f.path]
-            $same = if ($Fast) { $otherItem.size -eq $f.size } else { (Get-FileSha256 -Path $f.full) -eq (Get-FileSha256 -Path $otherItem.full) }
+            $same = if ($Fast) { $otherItem.size -eq $f.size } else { (Get-BuildFileSha256 -Path $f.full) -eq (Get-BuildFileSha256 -Path $otherItem.full) }
             if (-not $same) {
                 $severity = if ($StrictSameBuild) { 'red' } else { 'warn' }
                 $findings.Add((New-Finding -Code 'SIBLING_COPY_DIVERGED' -Severity $severity -Path $f.path -Detail "与 $otherFull 的同名程序集内容不同（副本非同一构建时刻）"))

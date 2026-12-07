@@ -145,7 +145,7 @@ internal sealed class CardDragSession
         var cardId = _cardId;
         var samples = _sampleCount;
 
-        _state = CardDragState.Idle;
+        ResetSession();
         _endCount++;
         CarrierActivityClock.Release(ClockSource);
 
@@ -169,7 +169,7 @@ internal sealed class CardDragSession
         if (_state != CardDragState.Dragging) return false;
 
         var cardId = _cardId;
-        _state = CardDragState.Idle;
+        ResetSession();
         _cancelCount++;
         CarrierActivityClock.Release(ClockSource);
 
@@ -318,6 +318,18 @@ internal sealed class CardDragSession
         internal float X { get; }
 
         internal float Y { get; }
+    }
+
+    /// <summary>结束/取消共用清理：Idle 后不得保留上一次抓取卡、目标矩形或速度样本。</summary>
+    private void ResetSession()
+    {
+        _state = CardDragState.Idle;
+        _cardId = string.Empty;
+        _cardBounds = RectangleF.Empty;
+        _targetBounds = RectangleF.Empty;
+        _startPointer = default;
+        ResetSamples();
+        Array.Clear(_samples);
     }
 
     private void ResetSamples()

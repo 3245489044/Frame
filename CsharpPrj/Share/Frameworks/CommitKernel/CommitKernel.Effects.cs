@@ -3,6 +3,22 @@ using System.Collections.Generic;
 
 namespace Share.CommitKernel;
 
+/// <summary>效果结果 token（写面/读面共用的唯一字面量源；禁各层手写字符串）。</summary>
+public static class KeyEffectTokens
+{
+    public const string Applied = "applied";
+    public const string NotFound = "not-found";
+    public const string Rejected = "rejected";
+
+    public static string Of(KeyEffectOutcome outcome) => outcome switch
+    {
+        KeyEffectOutcome.Applied => Applied,
+        KeyEffectOutcome.NotFound => NotFound,
+        KeyEffectOutcome.Rejected => Rejected,
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "未登记的效果结果。"),
+    };
+}
+
 /// <summary>每键落库效果三态（受控词；禁以 bool/Ok 代替）。</summary>
 public enum KeyEffectOutcome
 {
@@ -52,10 +68,6 @@ public sealed record KeyEffect(
     /// <summary>删除未命中（0 行删除）。</summary>
     public static KeyEffect DeleteNotFound(string table, string key)
         => new(table, key, CommitOp.Delete, KeyEffectOutcome.NotFound);
-
-    /// <summary>拒绝（未落库）。</summary>
-    public static KeyEffect RejectedOf(string table, string key, CommitOp op, string reason)
-        => new(table, key, op, KeyEffectOutcome.Rejected, 0, 0, 0, reason);
 
     /// <summary>形态校验（不合格 ⇒ 抛；禁静默把 0 行当生效）。</summary>
     public void Validate()

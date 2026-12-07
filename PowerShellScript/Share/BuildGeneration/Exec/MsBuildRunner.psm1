@@ -89,7 +89,7 @@ function Get-BuildPhaseRestoreProjectHashes {
     foreach ($p in @($Projects | Sort-Object -Unique)) {
         $rel = [string]$p
         if ($rel.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $rel = $rel.Substring($root.Length + 1) }
-        $hash = if (Test-Path -LiteralPath $p -PathType Leaf) { Get-ProvenanceFileHash -Path $p } else { 'missing' }
+        $hash = if (Test-Path -LiteralPath $p -PathType Leaf) { Get-ContentHash -Path $p } else { 'missing' }
         $map[$rel] = $hash
     }
     return $map
@@ -104,7 +104,7 @@ function Get-BuildPhaseRestoreDeclarationFingerprint {
     $lines = [System.Collections.Generic.List[string]]::new()
     foreach ($rel in @('Directory.Packages.props', 'Directory.Build.props', 'Directory.Build.targets', 'global.json', 'NuGet.config', 'packages.lock.json')) {
         $p = Join-Path $root $rel
-        if (Test-Path -LiteralPath $p -PathType Leaf) { $lines.Add('decl|' + $rel + '|' + (Get-ProvenanceFileHash -Path $p)) }
+        if (Test-Path -LiteralPath $p -PathType Leaf) { $lines.Add('decl|' + $rel + '|' + (Get-ContentHash -Path $p)) }
     }
     return (Get-ProvenanceSha256Text -Text (($lines -join "`n") + "`n"))
 }
@@ -124,12 +124,12 @@ function Get-BuildPhaseRestoreFingerprint {
     $lines = [System.Collections.Generic.List[string]]::new()
     foreach ($rel in @('Directory.Packages.props', 'Directory.Build.props', 'Directory.Build.targets', 'global.json', 'NuGet.config', 'packages.lock.json')) {
         $p = Join-Path $root $rel
-        if (Test-Path -LiteralPath $p -PathType Leaf) { $lines.Add('decl|' + $rel + '|' + (Get-ProvenanceFileHash -Path $p)) }
+        if (Test-Path -LiteralPath $p -PathType Leaf) { $lines.Add('decl|' + $rel + '|' + (Get-ContentHash -Path $p)) }
     }
     foreach ($p in @($Projects | Sort-Object -Unique)) {
         $rel = [string]$p
         if ($rel.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $rel = $rel.Substring($root.Length + 1) }
-        $hash = if (Test-Path -LiteralPath $p -PathType Leaf) { Get-ProvenanceFileHash -Path $p } else { 'missing' }
+        $hash = if (Test-Path -LiteralPath $p -PathType Leaf) { Get-ContentHash -Path $p } else { 'missing' }
         $lines.Add('proj|' + $rel + '|' + $hash)
     }
     return (Get-ProvenanceSha256Text -Text (($lines -join "`n") + "`n"))

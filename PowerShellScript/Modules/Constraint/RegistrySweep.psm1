@@ -270,10 +270,9 @@ function Get-RegistrySurfaces
         @{ Name = '_pathkey-ledger'; Kind = 'PathKeyLedger'; Path = (Join-Path $capDir '_pathkey-ledger.json'); Owner = 'handwritten' }
         @{ Name = '_pending-writeoffs'; Kind = 'PendingWriteOffs'; Path = (Join-Path $capDir '_pending-writeoffs.json'); Owner = 'handwritten' }
         @{ Name = 'ConstraintWall.settings'; Kind = 'SettingsKeyFields'; Path = (Join-Path $Root 'Frame\PowerShellScript\Modules\Constraint\ConstraintWall.settings.psd1'); Owner = 'handwritten' }
-        @{ Name = '_catalog'; Kind = 'CatalogPsd1'; Path = (Join-Path $baselineDir '_catalog.psd1'); Owner = 'handwritten' }
         @{ Name = '_generated-artifacts'; Kind = 'GeneratedArtifacts'; Path = (Join-Path $baselineDir '_generated-artifacts.psd1'); Owner = 'handwritten' }
         @{ Name = 'PublicApi'; Kind = 'PublicApiJson'; Path = (Join-Path $baselineDir 'PublicApi.json'); Owner = 'generated' }
-        @{ Name = 'GateRegistry'; Kind = 'GateRegistryPsd1'; Path = (Join-Path $dslReg 'GateRegistry.psd1'); Owner = 'handwritten' }
+        @{ Name = 'GateRegistry'; Kind = 'GateRegistryPsd1'; Path = (Join-Path $dslReg 'GateRegistry.psd1'); Owner = 'generated' }
         @{ Name = 'fallback-registry'; Kind = 'FallbackRegistry'; Path = (Join-Path $dslReg 'fallback-registry.json'); Owner = 'handwritten' }
         @{ Name = 'catch-triage'; Kind = 'CatchTriage'; Path = (Join-Path $dslReg 'catch-triage.json'); Owner = 'generated' }
         @{ Name = 'shader-gate-baseline'; Kind = 'ShaderBaseline'; Path = (Join-Path $Root 'Projects\Plug\Engine\GameEditor.ShaderDecl\shader-gate-baseline.json'); Owner = 'handwritten' }

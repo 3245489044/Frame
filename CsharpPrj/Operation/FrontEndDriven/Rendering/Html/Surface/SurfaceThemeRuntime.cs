@@ -12,6 +12,7 @@ using Modules.Governance;
 using Plate.HtmlViewer;
 using Share.Conversation.Rendering.Surface;
 using Share.Conversation.Rendering.Surface.Contract;
+using Share.Conversation.Rendering.Surface.Gather;
 using Share.Conversation.Rendering.Surface.Selection;
 using Share.SurfacePaint.Appearance;
 using Share.SurfacePaint.Compat;
@@ -49,6 +50,18 @@ public static partial class SurfaceThemeRuntime
 
     /// <summary>已绑定键（声明指纹 + 档 + 光样签名）；同键第二次绑定被抑制。</summary>
     private static readonly ConcurrentDictionary<string, byte> BoundKeys = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Bind/P1 的发布串行门。请求序号在读取声明前取得，真正进入临界区时若已有更新请求完成，
+    /// 旧请求直接弃权；锁内仍检查已服务序号，防止 AppearanceSwitch 同步回调造成同线程重入后旧代回写。
+    /// </summary>
+    private static readonly object ThemePublicationGate = new();
+    private static long _themeRequestSequence;
+    private static long _servedThemeSequence;
+
+    /// <summary>最近一次 P2 实际采用的主视图页底/页场裁决；P1 只有在计划与展示签名都未变时才复用。</summary>
+    private static string? _lastPagePresentationKey;
+    private static bool _lastBodyTransparent;
 
     private static int _themeBindCount;
 
@@ -266,6 +279,28 @@ public static partial class SurfaceThemeRuntime
             PageColorSource.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    /// <summary>所有 HTML 计划解析都经过此入口：把主视图名交给计划指纹，但不回读 Host 聚合声明。</summary>
+    private static SurfacePlanBundle ResolveHtmlPlan(SurfaceProgramDeclaration surface)
+    {
+        using var pageView = SurfacePlanPageViewContext.UsePrimaryViewer(Host.PrimaryViewerName);
+        return Host.ResolvePlan(Host.CarrierId, surface);
+    }
+
+    /// <summary>P1/P2 共用的主视图页底裁决与诊断出口。</summary>
+    private static SurfacePlanHtmlPresentation ResolvePagePresentation(SurfacePlanBundle plan)
+    {
+        var presentation = SurfacePlanHtmlPresentation.Resolve(plan, Host.PrimaryViewerName);
+        if (presentation.DecisionMiss)
+        {
+            Interlocked.Increment(ref _pageDecisionMissCount);
+        }
+
+        RecordPageDecision(
+            presentation.PageDecision,
+            presentation.ViewResolved ? presentation.ResolvedViewKey : null);
+        return presentation;
+    }
+
     /// <summary>
     /// 声明指纹**单源**（ui + surface）：结构键、部件类规则键、令牌键共用同一取值，
     /// 不再并列读取宿主 <see cref="ISurfaceThemeHost.DeclarationFingerprint"/> 形成两个失效判据。
@@ -393,6 +428,8 @@ public static partial class SurfaceThemeRuntime
     /// <param name="profile">本次生效档。</param>
     private static bool TryApplyTokensOnly(string profile)
     {
+        var requestSequence = Interlocked.Increment(ref _themeRequestSequence);
+        if (requestSequence <= Volatile.Read(ref _servedThemeSequence)) return false;
         if (_lastSurfaceCss.Length == 0 || _lastPartsCss.Length == 0) return false;
 
         var declarations = Host.ReadDeclarations();
@@ -406,32 +443,59 @@ public static partial class SurfaceThemeRuntime
         }
 
         // 先解析同一份当前计划：alpha/density/宿主事实可能改变帧步骤，即使材质引用名没变。
-        var plan = Host.ResolvePlan(Host.CarrierId, surface);
-        if (!string.Equals(plan.EffectiveInputFingerprint, _lastPlanFingerprint, StringComparison.Ordinal))
+        var plan = ResolveHtmlPlan(surface);
+        if (requestSequence <= Volatile.Read(ref _servedThemeSequence)) return false;
+        if (!string.Equals(plan.EffectiveInputFingerprint, _lastPlanFingerprint, StringComparison.Ordinal)
+            || _lastPagePresentationKey is null)
+        {
+            return false;
+        }
+
+        // 即使整份计划指纹相同，也重新执行同一主视图裁决；它必须与 P2 上次实际采用的键完全一致，
+        // 否则不能只换变量块（可能需要重选 html/body 页场选择器或重建 body 姿态）。
+        var presentation = ResolvePagePresentation(plan);
+        if (!string.Equals(presentation.Fingerprint, _lastPagePresentationKey, StringComparison.Ordinal))
         {
             return false;
         }
 
         var skin = SurfaceResolver.SkinForProfile(surface, profile);
-        var overrides = PageTokenOverrides(ui, Share.SurfacePaint.PageColorSource.Current, bodyTransparent: false);
+        var publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
+        var bodyTransparent = presentation.PageDecision.HtmlBody == UiHtmlBodyKind.Transparent;
+        var overrides = PageTokenOverrides(ui, publishedPageColor, bodyTransparent);
         var resolved = ResolveTokens(ui, surface, DeclarationKey(ui, surface), skin, overrides, out var key);
         if (string.Equals(key, _lastTokenKey, StringComparison.Ordinal)) return true;
 
         var tokensCss = SurfaceCssProjector.ProjectTokens(resolved);
 
-        // 静态档同步（只重拼字符串，类规则原样复用）：换档后新建页面不落旧令牌。
-        HtmlAssetRegistry.RegisterStyleModule(
-            SurfaceCssProjector.ModuleName, tokensCss + _lastPartsCss);
+        // 发布前再次确认没有更新的 P2/P1 已完成。锁覆盖缓存推进与页面推送；
+        // Host 声明只在进入锁前读取，锁内不回读 Host 聚合，避免 Lazy 重入。
+        lock (ThemePublicationGate)
+        {
+            if (requestSequence <= Volatile.Read(ref _servedThemeSequence)
+                || !string.Equals(_lastPlanFingerprint, plan.EffectiveInputFingerprint, StringComparison.Ordinal)
+                || !string.Equals(_lastPagePresentationKey, presentation.Fingerprint, StringComparison.Ordinal)
+                || _lastBodyTransparent != bodyTransparent)
+            {
+                return false;
+            }
 
-        // 缓存只在注册成功之后推进：注册抛异常 ⇒ 下一拍仍会重试（E-01 的顺序约束）。
-        _lastTokenKey = key;
-        _lastTokenCss = tokensCss;
-        _lastThemeCss = tokensCss + _lastPartsCss + _lastSurfaceCss;
-        Volatile.Write(ref _currentSkin, resolved.Skin);
+            // 静态档同步（只重拼字符串，类规则原样复用）：换档后新建页面不落旧令牌。
+            HtmlAssetRegistry.RegisterStyleModule(
+                SurfaceCssProjector.ModuleName, tokensCss + _lastPartsCss);
 
-        Interlocked.Increment(ref _tokensOnlySwitchCount);
-        Volatile.Write(ref _lastTokensOnlyBytes, tokensCss.Length);
-        PushTokensToRenderedPages();
+            // 缓存只在注册成功之后推进：注册抛异常 ⇒ 下一拍仍会重试（E-01 的顺序约束）。
+            _lastTokenKey = key;
+            _lastTokenCss = tokensCss;
+            _lastThemeCss = tokensCss + _lastPartsCss + _lastSurfaceCss;
+            Volatile.Write(ref _currentSkin, resolved.Skin);
+            Volatile.Write(ref _servedThemeSequence, Math.Max(requestSequence, Volatile.Read(ref _servedThemeSequence)));
+
+            Interlocked.Increment(ref _tokensOnlySwitchCount);
+            Volatile.Write(ref _lastTokensOnlyBytes, tokensCss.Length);
+            PushTokensToRenderedPages();
+        }
+
         return true;
     }
 
@@ -440,6 +504,8 @@ public static partial class SurfaceThemeRuntime
     /// <param name="surface">已装载的表面程序（可空 ⇒ 取宿主当前聚拢结果）。</param>
     public static void Ensure(UiDeclaration? ui = null, SurfaceProgramDeclaration? surface = null)
     {
+        // 在任何声明读取前占位：若另一线程正在 P1/发布，旧代不能在此后覆盖新代。
+        var requestSequence = Interlocked.Increment(ref _themeRequestSequence);
         if (ui is null || surface is null)
         {
             // 外部入口：聚合值已完成，读取安全（值工厂内不得走到这里）。
@@ -453,7 +519,7 @@ public static partial class SurfaceThemeRuntime
             throw new InvalidOperationException("surface-theme-declaration-unavailable");
         }
 
-        Bind(ui, surface);
+        Bind(ui, surface, requestSequence);
     }
 
     /// <summary>首帧前端口接线（幂等，只做「端口 + 声明视图」，不做主题投影）。</summary>
@@ -467,6 +533,12 @@ public static partial class SurfaceThemeRuntime
     /// </para>
     /// </summary>
     internal static void Bind(UiDeclaration ui, SurfaceProgramDeclaration surface)
+        => Bind(ui, surface, Interlocked.Increment(ref _themeRequestSequence));
+
+    private static void Bind(
+        UiDeclaration ui,
+        SurfaceProgramDeclaration surface,
+        long requestSequence)
     {
         // 窗口帧视图声明单源：把宿主声明面注入 Frame 端口（幂等；缺失由 Frame 显式回退）。
         EnsureFrameSources();
@@ -519,13 +591,48 @@ public static partial class SurfaceThemeRuntime
         {
             if (!ui.IsDeclared) return;
 
-            // 主题 CSS 的存活页副本：模块注册只改进程内字典，已渲染页面不会重载表头，
+            // 计划解析可能经 Host 读取当前声明/决策，必须在发布锁外完成；Bind 本身仍不回读 Host 聚合。
+            var plan = ResolveHtmlPlan(surface);
+
+            // 只串行化“计算后的发布”，不把 Host 声明读取/Lazy 聚合或 WinForms 接线放进锁内。
+            // 同步回调可能重入并产生更高代次；旧代在提交前弃权，不能把旧 CSS 再写回共享缓存。
+            lock (ThemePublicationGate)
+            {
+                if (requestSequence <= Volatile.Read(ref _servedThemeSequence)) return;
+                PublishBoundTheme(ui, surface, plan, structuralChanged, lightKey, requestSequence);
+                Volatile.Write(
+                    ref _servedThemeSequence,
+                    Math.Max(requestSequence, Volatile.Read(ref _servedThemeSequence)));
+            }
+
+            // Host 接线可能同步触发换肤/重入，因此放在锁外；若期间已有更新代次，则由新代负责接线。
+            if (requestSequence == Volatile.Read(ref _servedThemeSequence))
+            {
+                Host.EnsureWinFormsSkin(surface);
+            }
+        }
+        catch (Exception ex)
+        {
+            Observer.OnEvent(new SurfaceThemeFailedEvent(
+                SurfaceThemeFailureStage.Bind, null, ex.Message));
+        }
+    }
+
+    /// <summary>P2 全量计算与发布；调用方持有 <see cref="ThemePublicationGate"/>，不得回读 Host 聚合。</summary>
+    private static void PublishBoundTheme(
+        UiDeclaration ui,
+        SurfaceProgramDeclaration surface,
+        SurfacePlanBundle plan,
+        bool structuralChanged,
+        string lightKey,
+        long requestSequence)
+    {
+        {
             // 必须把同一份 CSS 文本推送进各页（与锚点同通道）。
             var liveCss = new StringBuilder();
 
             // 皮肤单源：投影与诊断都必须用同一档位的 values.ui_skin（玻璃档=dark）；
             // 取声明缺省皮肤会在 glass_dark 档投影出白底岛，也会让报告的 skin 与 profile 自相矛盾。
-            var plan = Host.ResolvePlan(Host.CarrierId, surface);
             var usedSkin = SurfaceResolver.SkinForProfile(surface, plan.ProfileId);
 
             // HTML 载体自报合成事实（按载体×视图注册）：CSS 只有页内模糊，不再消费 WinForms 协商出的层级。
@@ -564,26 +671,12 @@ public static partial class SurfaceThemeRuntime
                 EffectiveDeclaredTier: declared.TierText,
                 Reason: glassSpec.Reason);
 
-            // 页底决策（唯一生产点 = Card.UiPresentationPolicy）：先裁决一次，令牌覆盖与投影器共用同一布尔。
-            // 视图键先过 Card 判据（显式映射 → 唯一视图推导）；解析成功才走逐视图决策。
-            // 解析不了（单页多视图）走声明聚合（合取），禁以控件名冒充视图键，也禁回落成整窗透明。
-            var bodyTransparent = false;
-            if (plan.IsDeclared)
-            {
-                var pageView = UiViewKeyPolicy.Resolve(Host.PrimaryViewerName, plan.Views.Keys.ToList());
-                var pageDecision = pageView.Resolved
-                    ? plan.PageDecisionFor(pageView.ViewKey)
-                    : plan.PageDecisionForPage();
-                // 原因码出口（唯一写点）：降级/未命中必须可观测，禁只留字段（E-09/R-01）。
-                RecordPageDecision(pageDecision, pageView.Resolved ? pageView.ViewKey : null);
-                // 未命中计数只记「真漂移」：解析出键但计划无该视图。多视图 + 未解析 = 聚合路径（非退化）。
-                if (pageView.Resolved && !plan.HasPageDecision(pageView.ViewKey))
-                {
-                    Interlocked.Increment(ref _pageDecisionMissCount);
-                }
-
-                bodyTransparent = pageDecision.HtmlBody == UiHtmlBodyKind.Transparent;
-            }
+            // P1/P2 同源：主视图解析、未命中 fail-safe、多视图合取与页场签名都由计划展示裁决给出。
+            // 未声明计划保持历史 Opaque；不得用窗口级透明或固定 false 代替实际逐视图结论。
+            var presentation = plan.IsDeclared
+                ? ResolvePagePresentation(plan)
+                : null;
+            var bodyTransparent = presentation?.PageDecision.HtmlBody == UiHtmlBodyKind.Transparent;
 
             // 页色端口在本 Bind 内只读一次：令牌覆盖、CSS 出口与主题事件共用同一快照（禁两次读取跨代）。
             var publishedPageColor = Share.SurfacePaint.PageColorSource.Current;
@@ -753,9 +846,14 @@ public static partial class SurfaceThemeRuntime
                 }
             }
 
+            // 玻璃事件/投影回调可能同步重入并已发布更高代；此后旧代不得再推进共享缓存。
+            if (requestSequence <= Volatile.Read(ref _servedThemeSequence)) return;
+
             _lastSurfaceCss = surfaceCss.ToString();
             _lastMaterialKey = MaterialKey(surface, plan.ProfileId);
             _lastPlanFingerprint = plan.EffectiveInputFingerprint;
+            _lastPagePresentationKey = presentation?.Fingerprint;
+            _lastBodyTransparent = bodyTransparent;
             _currentThemeFrame = surfaceSheet is null ? null : new SurfaceFrameEnvelope(
                 0, surfaceSheet.Revision, surfaceSheet.FrameFingerprint, surfaceSheet.Documents);
             liveCss.Append(_lastSurfaceCss);
@@ -782,18 +880,12 @@ public static partial class SurfaceThemeRuntime
             PushAnchorToRenderedPages();
             PushThemeToRenderedPages();
 
-            // WinForms 载体同源接线（材质目录 + 资源根 + owner-draw 开关）。
-            // 声明必须显式传入：本方法运行在聚合值工厂完成之后，但内部不得回读该聚合值。
-            Host.EnsureWinFormsSkin(surface);
-
             // 门闩只在装配全部成功之后落账：上面任一步抛异常 ⇒ 同键不会被标记，下一拍仍可重试（E-01）。
-            BoundKeys.TryAdd(structuralKey, 0);
-            _lastLightKey = lightKey;
-        }
-        catch (Exception ex)
-        {
-            Observer.OnEvent(new SurfaceThemeFailedEvent(
-                SurfaceThemeFailureStage.Bind, null, ex.Message));
+            if (requestSequence > Volatile.Read(ref _servedThemeSequence) - 1)
+            {
+                BoundKeys.TryAdd(structuralKey, 0);
+                _lastLightKey = lightKey;
+            }
         }
     }
 

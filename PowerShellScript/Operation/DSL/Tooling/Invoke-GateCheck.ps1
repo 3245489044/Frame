@@ -176,6 +176,14 @@ if ($DryRun) {
 Write-Section "门禁检查（共 $($names.Count) 件，层=$tierLabel，并发=$Parallel）"
 
 # ---- 并发执行器（门禁均为只读件；每件独立 pwsh 进程，避免 runspace 的 exit 语义歧义）----
+function Get-GateExecutionStatus {
+    param([string]$Name, [int]$ExitCode, [int]$Expect, [bool]$IsReport)
+    # 唯一裁决：Report 只报告；Check/Enforce 必须精确满足 Expect（负对照门常 Expect=1）。
+    if ($IsReport) { return 'REPORT' }
+    if ($ExitCode -ne $Expect) { return 'FAIL' }
+    return 'PASS'
+}
+
 function ConvertTo-GateArgString {
     param([hashtable]$SpecArgs)
     $parts = @()
@@ -209,7 +217,7 @@ function Invoke-GatesParallel {
         while ($running.Count -lt $MaxParallel -and $queue.Count -gt 0) {
             $name = $queue.Dequeue()
             $spec = $Gates[$name]
-            $target = Find-GateTarget -Name $name -Domain ([string]$spec.Domain) -AllowFallback -Args $spec.Args
+            $target = Find-GateTarget -Name $name -Domain ([string]$spec.Domain) -AllowFallback -Args $spec.Args -ExplicitScript ([string]$spec.RunnerScript)
             $scriptPath = $target.Script
             if (-not (Test-Path -LiteralPath $scriptPath)) {
                 $collected[$name] = [PSCustomObject]@{ Name = $name; Status = 'FAIL'; Ms = 0; Rc = 2; Output = @("脚本不存在: $scriptPath") }
@@ -261,8 +269,8 @@ function Get-GateViolationLines([object[]]$Output) {
 if ($Parallel -gt 1 -and $names.Count -gt 1) {
     $parallelResults = @(Invoke-GatesParallel -Names $names -Gates $gates -MaxParallel $Parallel)
     foreach ($r in $parallelResults) {
-        $status = [string]$r.Status
-        if ($status -eq 'PASS' -and $reportOnly.Contains($r.Name)) { $status = 'REPORT' }
+        $expect = [int]$gates[$r.Name].Expect
+        $status = Get-GateExecutionStatus -Name $r.Name -ExitCode ([int]$r.Rc) -Expect $expect -IsReport $reportOnly.Contains($r.Name)
         $gateDetails[$r.Name] = [ordered]@{
             rc = [int]$r.Rc; status = $status; ms = [int]$r.Ms
             violations = @(Get-GateViolationLines -Output $r.Output)
@@ -291,8 +299,8 @@ foreach ($name in $names) {
     $spec = $gates[$name]
     # 脚本定位单源 = 门禁运行时（委托目录映射框架）：Domain → 候选目录（+ 名称例外）派生；
     #   DSL\ 全域兜底 ⇒ 与目录布局解耦（移动/分类脚本无需改本聚合器）。
-    # 脚本定位：优先 Check-<Name>.ps1；无脚本时回退 spec（统一走 Invoke-GateRunner.ps1）。
-    $target = Find-GateTarget -Name $name -Domain ([string]$spec.Domain) -AllowFallback -Args $spec.Args
+    # 脚本定位：spec.Runner.Script 优先；无显式路径时保留历史命名/spec 回退。
+    $target = Find-GateTarget -Name $name -Domain ([string]$spec.Domain) -AllowFallback -Args $spec.Args -ExplicitScript ([string]$spec.RunnerScript)
     $scriptPath = $target.Script
 
     if (-not (Test-Path -LiteralPath $scriptPath)) {
@@ -320,7 +328,7 @@ foreach ($name in $names) {
     $ms = [int]$sw.Elapsed.TotalMilliseconds
 
     $isReport = $reportOnly.Contains($name)
-    $serialStatus = if ($rc -ne $spec.Expect) { 'FAIL' } elseif ($isReport) { 'REPORT' } else { 'PASS' }
+    $serialStatus = Get-GateExecutionStatus -Name $name -ExitCode $rc -Expect ([int]$spec.Expect) -IsReport $isReport
     $gateDetails[$name] = [ordered]@{
         rc = [int]$rc; status = $serialStatus; ms = $ms
         violations = @(Get-GateViolationLines -Output $output)

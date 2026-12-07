@@ -23,12 +23,6 @@ function Get-ProvenanceSha256Text {
     return (Get-FingerprintTextHash -Text $Text)
 }
 
-function Get-ProvenanceFileHash {
-    param([Parameter(Mandatory = $true)][string]$Path)
-
-    return (Get-FingerprintFileHash -Path $Path)
-}
-
 function Get-ProvenanceRelativePath {
     param(
         [Parameter(Mandatory = $true)][string]$BasePath,
@@ -90,7 +84,7 @@ function Get-ProvenanceDigest {
     return (Get-FingerprintSetDigest -BasePath $BasePath -Path $Path -Filter $Filter -Recurse:$Recurse)
 }
 
-function Get-ProvenanceQuickHash {
+function Get-ProvenanceQuickFingerprint {
     <#
     .SYNOPSIS
         快速指纹（首尾各 64KB + 长度）—— 只用于「是否值得复算 sha256」的判定，不参与摘要。
@@ -232,8 +226,8 @@ function Get-ProvenanceIndexedFileHashes {
                 $fromIndex = $true
             }
         }
-        if ([string]::IsNullOrWhiteSpace($quick)) { $quick = Get-ProvenanceQuickHash -Path $f }
-        if ([string]::IsNullOrWhiteSpace($hash)) { $hash = Get-ProvenanceFileHash -Path $f }
+        if ([string]::IsNullOrWhiteSpace($quick)) { $quick = Get-ProvenanceQuickFingerprint -Path $f }
+        if ([string]::IsNullOrWhiteSpace($hash)) { $hash = Get-ContentHash -Path $f }
         if ($fromIndex) { $hits++ } else { $hashed++ }
 
         $next[$rel] = [ordered]@{ length = $length; mtimeUtc = $mtime; mtimeTicks = $mtimeTicks; quick = $quick; sha256 = $hash }
@@ -444,9 +438,9 @@ function New-GenerationRecord {
     return $doc
 }
 
-Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceFileHash, Get-ProvenanceRelativePath,
+Export-ModuleMember -Function Get-ProvenanceSha256Text, Get-ProvenanceRelativePath,
     New-GenerationRecord,
     ConvertTo-ProvenanceMtimeTicks,
-    Get-ProvenanceDigest, Get-ProvenanceQuickHash, Read-ProvenanceIndex, Write-ProvenanceIndex,
+    Get-ProvenanceDigest, Get-ProvenanceQuickFingerprint, Read-ProvenanceIndex, Write-ProvenanceIndex,
     Get-ProvenanceIndexedFileHashes, Get-ProvenanceIndexedDigest, Get-ProvenanceDigestFromHashes, New-ProvenanceBuildId,
     Get-GenerationToolchainId, Get-GenerationIdentityHash, Test-GenerationSame

@@ -116,6 +116,46 @@ public static class SurfaceAppearanceSwitch
         {
             target = requested;
         }
+        else if (startup && requested.Length > 0)
+        {
+            // 启动恢复使用显式、有限的迁移表；没有等价定义的历史档回退 active 并保留原请求。
+            // 用户主动选择不存在的档仍走 ProfileNotDeclared，避免假成功。
+            var active = program.ActiveProfile?.Trim() ?? string.Empty;
+            if (!IsDeclaredProfile(program, active))
+            {
+                SurfaceCompatLog.Log("SurfaceAppearanceSwitch_no_declared_profile", new
+                {
+                    requested,
+                    carrier = carrierId,
+                    active
+                });
+                return new SurfaceApplyResult(SurfaceApplyStatus.NoDeclaredProfile, requested);
+            }
+
+            var policy = new Modules.Frameworks.SurfaceEffectivePlan.ProfileMigrationPolicy(
+                DeclaredProfileNames(program),
+                active,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["flat"] = active,
+                });
+            var migration = policy.Migrate(requested);
+
+            target = migration.ProfileId;
+            defaulted = migration.Status != Modules.Frameworks.SurfaceEffectivePlan.ProfileMigrationStatus.Unchanged;
+            SurfaceCompatLog.Log(
+                migration.Status == Modules.Frameworks.SurfaceEffectivePlan.ProfileMigrationStatus.Migrated
+                    ? "SurfaceAppearanceSwitch_profile_migrated"
+                    : "SurfaceAppearanceSwitch_committed_profile_defaulted",
+                new
+                {
+                    requested,
+                    applied = target,
+                    reason = migration.ReasonCode,
+                    migration = migration.Status.ToString(),
+                    carrier = carrierId
+                });
+        }
         else if (requested.Length > 0 && !startup)
         {
             // 显式档名 / 用户主动切换：档名不存在即失败；不替换成 active_profile（否则状态栏会假成功）。
@@ -255,7 +295,10 @@ public static class SurfaceAppearanceSwitch
         => _currentProgram is { IsDeclared: true } program ? DeclaredProfiles(program) : string.Empty;
 
     private static string DeclaredProfiles(SurfaceProgramDeclaration program)
-        => string.Join(", ", program.Profiles.Keys.OrderBy(key => key, StringComparer.Ordinal));
+        => string.Join(", ", DeclaredProfileNames(program));
+
+    private static IReadOnlyList<string> DeclaredProfileNames(SurfaceProgramDeclaration program)
+        => program.Profiles.Keys.OrderBy(key => key, StringComparer.Ordinal).ToArray();
 
     /// <summary>
     /// 启动装配：只用**已提交**档（<c>surface.profile</c>，旧文件兼容 <c>panels.profile</c>），

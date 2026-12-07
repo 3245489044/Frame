@@ -406,7 +406,7 @@ function Test-KeyArtifacts {
     $closureModule = Join-Path $RepoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
     if (Test-Path -LiteralPath $closureModule) {
         Import-Module $closureModule -Force -DisableNameChecking
-        foreach ($s in @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration)) {
+        foreach ($s in @(Get-AssemblyClosureStates -RepoRoot $RepoRoot -Configuration $Configuration)) {
             if (-not $s.Required) { continue }
             foreach ($m in @($s.Missing)) {
                 if ($m -like 'manifest:*') { $required.Add((Join-Path $s.Root $m.Substring('manifest:'.Length))) }

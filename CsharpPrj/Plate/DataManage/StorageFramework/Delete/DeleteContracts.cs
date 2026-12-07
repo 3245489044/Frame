@@ -109,11 +109,14 @@ public sealed record DeleteReceipt(IReadOnlyList<DeleteItemOutcome> Items)
     /// <summary>成功项数（含幂等跳过）。</summary>
     public int OkCount => Items.Count(i => i.IsOk);
 
-    /// <summary>失败项数。</summary>
-    public int FailCount => Items.Count - OkCount;
+    /// <summary>不可判定项数（Unknown ≠ 失败；必须与失败分开计数）。</summary>
+    public int UnknownCount => Items.Count(i => i.Status == BatchItemStatus.Unknown);
 
-    /// <summary>是否全部成功。</summary>
-    public bool AllOk => FailCount == 0;
+    /// <summary>失败项数（只计拒绝/冲突；不可判定不压成失败）。</summary>
+    public int FailCount => Items.Count(i => i.Status is BatchItemStatus.Rejected or BatchItemStatus.Conflict);
+
+    /// <summary>是否全部成功（空批视为成功；Unknown 不算成功）。</summary>
+    public bool AllOk => Items.Count == 0 || Items.All(i => i.IsOk);
 
     /// <summary>空结果。</summary>
     public static DeleteReceipt Empty { get; } = new(Array.Empty<DeleteItemOutcome>());

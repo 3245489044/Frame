@@ -65,6 +65,9 @@ internal sealed class SurfaceRefreshHost
     private readonly string _windowId;
     private readonly string _slotKey;
 
+    /// <summary>健康明细注册凭据；Detach 时按身份注销，旧 host 不得删除同 id 新 host 的明细。</summary>
+    private SurfaceFrameHealth.WindowDetailRegistration? _healthDetailRegistration;
+
     /// <summary>本窗口的 Surface 运行态（**per-window 状态所有权**：呈现设置从这里读，不再读进程级静态开关）。</summary>
     private readonly SurfaceWindowState _presentationState;
 
@@ -119,13 +122,6 @@ internal sealed class SurfaceRefreshHost
     /// <summary>调度拍序号（每次询问推进协议自增；日志与后续提交物按拍对齐的口径）。</summary>
     private long _frameTickSequence;
 
-    // 停帧事件段（episode）：只记「进入/恢复」与上次已发射的迁移号；
-    // 周期打印禁令后不再有 persisted 心跳，宿主也不持毫秒常量。
-    private bool _wasHalted;
-    private long _haltEnteredAtMs;
-    private long _lastHaltTransitionsEmitted;
-    private long _lastAdvanceHaltTransitionsEmitted = -1;
-
     /// <summary>
     /// 本拍是否还要再造一拍（**唯一判定点**）：事实全部来自交付快照 + 帧泵在途读数。
     /// <para>进入条件：声明需要背板像素；缺面 / 页场不可用 / 槽禁用 / 光学未兑现 / 有未结算回读。
@@ -133,31 +129,37 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private SurfaceFrameAdvanceDecision AdvanceFrame(SurfaceFrameSnapshot? snapshot)
     {
-        if (snapshot is null) return SurfaceFrameAdvanceDecision.Halt;
+        // Form 的可见性/客户区/DPI 只能在其 UI 线程读取。交付线程只负责把同一份快照送入既有 UiPost，
+        // Decide、预算状态与后续调度因此都在 UI 边界内执行；未执行前对交付方表现为 Hold。
+        if (_form.InvokeRequired)
+        {
+            UiPost.Post(_form, () => AdvanceFrameOnUi(snapshot), "frame-advance-decide");
+            return SurfaceFrameAdvanceDecision.Hold;
+        }
 
+        return AdvanceFrameOnUi(snapshot);
+    }
+
+    private SurfaceFrameAdvanceDecision AdvanceFrameOnUi(SurfaceFrameSnapshot? snapshot)
+    {
         var tick = new FrameTickId(_frameDomain, Interlocked.Increment(ref _frameTickSequence));
 
-        // 可见性门：载体事实由适配器读取，调度器只消费门结论（隐藏/最小化不造拍；零客户区无像素）。
+        // 可见性门：载体事实由适配器读取，协议统一裁决迁移，宿主不再另存停帧状态。
         var visibility = FrameVisibilityGate.Evaluate(WinFormsTargetState.Read(_form));
-        if (visibility != FrameVisibilityDecision.Allow)
-        {
-            _frameAdvance.Complete();
-            EmitAdvance(
-                tick,
-                SurfaceFrameAdvanceDecision.Halt,
-                visibility == FrameVisibilityDecision.Suppress ? "visibility-hidden" : "client-empty",
-                facts: null,
-                visibility);
+        SurfaceFrameHealth.BindWindowView(_windowId, _renderer.CurrentViewId);
+
+        // 无快照保持既有早退：没有可观测事实，也不产生推进日志/计数。
+        if (snapshot is null && visibility == FrameVisibilityDecision.Allow)
             return SurfaceFrameAdvanceDecision.Halt;
-        }
 
         // 恢复事实唯一来源 = 合成器的恢复状态（同一份事实，宿主不再从降级集合重算）。
         var recovery = _renderer.RecoveryFacts;
         // 身份轴（K4 投影）：推进只读身份轴；内容态只进入需求轴，不得决定「要不要推进」。
-        var glassAxes = snapshot.Facts?.Glass.Spec is { } glassSpec
+        var glassAxes = snapshot?.Facts?.Glass.Spec is { } glassSpec
             ? UiBackend.SurfaceGlassAxes.FromSpec(glassSpec)
             : UiBackend.SurfaceGlassAxes.None;
-        var facts = new SurfaceFrameAdvanceFacts(
+        var nowMs = Environment.TickCount64;
+        SurfaceFrameAdvanceFacts? facts = snapshot is null ? null : new SurfaceFrameAdvanceFacts(
             DeclaresGlass: glassAxes.Advance,
             MissingFaces: snapshot.FaceSources.MissingFaces,
             MissingSignature: snapshot.FaceSources.MissingSignature,
@@ -167,16 +169,23 @@ internal sealed class SurfaceRefreshHost
             StaleFaces: snapshot.PixelFacts.StaleFaces,
             NeedsGlassRecovery: recovery.NeedsGlassRecovery,
             SlotDisabled: recovery.SlotDisabled,
-            NowMs: Environment.TickCount64);
+            NowMs: nowMs);
 
-        var decision = _frameAdvance.Decide(facts, out var reason);
-        EmitAdvance(tick, decision, reason, facts, visibility);
+        var result = _frameAdvance.Evaluate(new SurfaceFrameAdvanceInput(
+            facts,
+            WinFormsTargetState.ToProtocolVisibility(visibility),
+            snapshot is not null,
+            nowMs));
+        SurfaceFrameHealth.RecordAdvance(_windowId, _frameAdvance.Snapshot());
+        if (result.Event != SurfaceFrameEpisodeEvent.None)
+            EmitEpisode(tick, result, visibility);
 
-        if (decision != SurfaceFrameAdvanceDecision.Advance) return decision;
+        if (result.Decision != SurfaceFrameAdvanceDecision.Advance) return result.Decision;
 
         // 唯一调度点：延迟一个节拍后走既有 MarkDirty → RefreshScheduler（单飞合并）。
         // 间隔由协议唯一决定（本拍有无新事实），不再读全局在途数——23 卡页面的整页节拍不再被单泳道积压拖到 1fps。
-        var delayMs = _frameAdvance.NextIntervalMs;
+        var delayMs = result.IntervalMs;
+        var lease = result.ScheduleLease;
         var form = _form;
         var life = _life.Token;
         _ = System.Threading.Tasks.Task.Run(async () =>
@@ -187,90 +196,58 @@ internal sealed class SurfaceRefreshHost
             }
             catch (System.OperationCanceledException)
             {
-                _frameAdvance.Complete();
+                _frameAdvance.Complete(lease);
                 return;
             }
             catch
             {
-                // 延迟异常只可能来自进程收尾：释放闸后由下一次驱动重开，不在此静默持闸。
-                _frameAdvance.Complete();
+                // 延迟异常只可能来自进程收尾：释放本代次闸后由下一次驱动重开。
+                _frameAdvance.Complete(lease);
                 return;
             }
 
-            // 延迟期间窗口隐藏/销毁：本拍不造，但必须释放闸（否则后续询问恒 Hold）。
-            if (!form.IsHandleCreated || !form.Visible)
-            {
-                _frameAdvance.Complete();
-                return;
-            }
-
+            // 不在后台读取 Form.Visible/IsHandleCreated；存活与可见性统一在 UI 回调里判定。
             var posted = UiPost.Post(form, () =>
             {
-                _frameAdvance.Complete();
-                if (form.IsDisposed || !form.IsHandleCreated) return;
+                // 过期 lease 的回调不得释放新一代调度，也不得再标脏。
+                if (!_frameAdvance.Complete(lease)) return;
+                if (life.IsCancellationRequested || form.IsDisposed || !form.IsHandleCreated || !form.Visible) return;
                 SurfaceRefreshHost.MarkDirty(form, "frame-advance");
             }, "frame-advance");
-            // 投递被拒 ⇒ 立即释放闸，不依赖 2000ms 在途过期（否则最长 2s 推进停滞）。
-            if (!posted.Accepted) _frameAdvance.Complete();
+            // 投递被拒 ⇒ 立即释放本代次闸，不依赖 2000ms 在途过期。
+            if (!posted.Accepted) _frameAdvance.Complete(lease);
         });
-        return decision;
+        return result.Decision;
     }
 
     /// <summary>
-    /// 推进判定落一行（形状变化才发；隐藏/无像素与常规判定同一出口，避免两处口径）。
-    /// <para><paramref name="facts"/> 为 null ⇒ 本拍未进入采事实（可见性门已拦），字段按缺省显式给出。</para>
+    /// 唯一帧 episode 日志出口：只在协议报告 Started/Recovered/Halted/VisibilityChanged 时调用。
+    /// 常规 Advance/Hold/同身份重复 Halt 不构造日志匿名对象、不渲染 absence 长文本。
     /// </summary>
-    private void EmitAdvance(
+    private void EmitEpisode(
         FrameTickId tick,
-        SurfaceFrameAdvanceDecision decision,
-        string reason,
-        SurfaceFrameAdvanceFacts? facts,
+        SurfaceFrameAdvanceResult result,
         FrameVisibilityDecision visibility)
     {
-        // 健康面唯一投影点：每次判定都登记（同形状只是不落日志，不是不记事实）。
-        Strategy.SurfaceHosting.SurfaceFrameHealth.RecordAdvance(
-            decision,
-            reason,
-            _frameAdvance.NextIntervalMs,
-            facts?.PendingRenders ?? 0,
-            facts?.ReadbackBackpressured ?? false);
-
-            // 停帧事件段独立成键：进入/持续/恢复由声明节奏承载，advance 不再复述同形停帧。
-            if (facts is not null) EmitHaltEpisode();
-
-            if (decision == SurfaceFrameAdvanceDecision.Halt
-                && facts is not null
-                && _frameAdvance.HaltTransitions == _lastAdvanceHaltTransitionsEmitted)
-            {
-                return;
-            }
-            _lastAdvanceHaltTransitionsEmitted = _frameAdvance.HaltTransitions;
-
-            FrontEndDrivenLog.Log("surface.frame.advance.v2", new
-            {
-                window = _windowId,
-                domain = tick.Domain.ToString(),
-                tickId = tick.Sequence,
-                decision = decision.ToString().ToLowerInvariant(),
-                reason,
-                beats = _frameAdvance.EpisodeBeats,
-                noProgress = _frameAdvance.NoProgressBeats,
-                budget = _frameAdvance.RemainingBudget,
-                missing = facts is { } missing ? missing.MissingFaces : 0,
-                signature = facts is { } signature ? signature.MissingSignature : 0,
-                absence = facts is { } absence ? absence.Absence.Render() : "absent",
-                pendingRenders = facts is { } pending ? pending.PendingRenders : 0,
-                // 像素滞后的卡数（回执口径）；与 fidelity 不同源，不再用它冒充像素兑现。
-                staleFaces = facts is { } stale ? stale.StaleFaces : 0,
-                declaresGlass = facts is { } glass && glass.DeclaresGlass,
-                visibility = FrameVisibilityGate.Code(visibility),
-                backpressure = facts is { } pressure && pressure.ReadbackBackpressured ? "soft" : "normal",
-                haltTransitions = _frameAdvance.HaltTransitions,
-                repeatedHaltDecisions = _frameAdvance.RepeatedHaltDecisions,
-                unresolvedAtHalt = _frameAdvance.UnresolvedAtHalt,
-                haltMissingFaces = _frameAdvance.HaltMissingFaces,
-                haltSignature = _frameAdvance.HaltSignature,
-            });
+        var halt = result.Halt;
+        FrontEndDrivenLog.Log("surface.frame.episode", new
+        {
+            window = _windowId,
+            view = SurfaceFrameHealth.ViewOfWindow(_windowId) ?? "absent",
+            @event = result.Event.ToString().ToLowerInvariant(),
+            reason = result.Reason,
+            episode = result.EpisodeId,
+            missing = halt?.MissingFaces ?? result.Facts?.MissingFaces ?? 0,
+            signature = halt?.Signature ?? result.Facts?.MissingSignature ?? 0,
+            absence = halt?.Absence ?? (result.Facts is { } f ? f.Absence.Render() : "absent"),
+            unresolved = halt?.Unresolved ?? false,
+            transitions = halt?.Transitions ?? 0,
+            repeated = halt?.Repeated ?? 0,
+            ageMs = halt?.AgeMs ?? 0,
+            visibility = FrameVisibilityGate.Code(visibility),
+            domain = tick.Domain.ToString(),
+            tickId = tick.Sequence,
+        });
     }
 
     /// <summary>
@@ -278,55 +255,6 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     internal static bool IsFrameSamplingAlive(Form? form)
         => form is { IsDisposed: false, IsHandleCreated: true, Visible: true };
-
-    /// <summary>
-    /// 停帧事件段：进入/恢复两态由唯一协议的事实派生；**不再发 persisted 心跳**
-    /// （周期打印禁令：载荷未变的重复证据一律禁止）。
-    /// </summary>
-    private void EmitHaltEpisode()
-    {
-        var now = Environment.TickCount64;
-        var transitions = _frameAdvance.HaltTransitions;
-
-        if (!_frameAdvance.IsHalted)
-        {
-            if (!_wasHalted) return;
-            _wasHalted = false;
-            EmitHalt("recovered", now);
-            return;
-        }
-
-        if (!_wasHalted)
-        {
-            _wasHalted = true;
-            _haltEnteredAtMs = now;
-            EmitHalt("entered", now);
-            return;
-        }
-
-        if (transitions != _lastHaltTransitionsEmitted)
-        {
-            // 仍是同一停帧段内的新迁移：属于状态变化，允许发射一次。
-            EmitHalt("entered", now);
-        }
-    }
-
-    private void EmitHalt(string evt, long now)
-    {
-        _lastHaltTransitionsEmitted = _frameAdvance.HaltTransitions;
-        FrontEndDrivenLog.Log("surface.frame.halt", new
-        {
-            window = _windowId,
-            @event = evt,
-            reason = _frameAdvance.HaltReason,
-            missing = _frameAdvance.HaltMissingFaces,
-            signature = _frameAdvance.HaltSignature,
-            absence = _frameAdvance.HaltAbsence,
-            unresolved = _frameAdvance.UnresolvedAtHalt,
-            ageMs = _haltEnteredAtMs == 0 ? 0 : Math.Max(0, now - _haltEnteredAtMs),
-            transitions = _frameAdvance.HaltTransitions,
-        });
-    }
 
     /// <summary>
     /// 向窗口的唯一推进协议问一次（上屏宿主 / 心跳共用）：返回 true = 已排队一次重采。
@@ -355,19 +283,34 @@ internal sealed class SurfaceRefreshHost
         var generations = SurfaceFrameGenerationLedger.FactsOf(_windowId);
         var frameDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.DeliveredFrames;
         var freshDelivered = Strategy.SurfaceHosting.SurfaceFrameHealth.FreshDeliveredFrames;
+        var advance = _frameAdvance.Snapshot();
+        var counters = advance.Counters;
+        var halt = advance.Halt;
 
         var detail = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["sampledAtMs"] = Environment.TickCount64,
             ["counterScopes"] = "advance=window;compose=process;present=form;frameDelivered=process;generations=window",
-            ["advance"] = _frameAdvance.AdvanceDecisions,
-            ["hold"] = _frameAdvance.HoldDecisions,
-            ["halt"] = _frameAdvance.HaltDecisions,
-            ["haltTransitions"] = _frameAdvance.HaltTransitions,
-            ["repeatedHaltDecisions"] = _frameAdvance.RepeatedHaltDecisions,
-            ["unresolvedAtHalt"] = _frameAdvance.UnresolvedAtHalt,
-            ["haltMissingFaces"] = _frameAdvance.HaltMissingFaces,
-            ["haltSignature"] = _frameAdvance.HaltSignature,
+            ["advance"] = counters.Advance,
+            ["hold"] = counters.Hold,
+            ["halt"] = counters.Halt,
+            ["haltTransitions"] = counters.HaltTransitions,
+            ["repeatedHaltDecisions"] = counters.RepeatedHalt,
+            ["unresolvedAtHalt"] = halt?.Unresolved ?? false,
+            ["haltMissingFaces"] = halt?.MissingFaces ?? 0,
+            ["haltSignature"] = halt?.Signature ?? 0,
+            ["advanceState"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["episode"] = advance.EpisodeId,
+                ["tick"] = advance.Tick,
+                ["lastDecision"] = advance.LastDecision ?? "absent",
+                ["lastReason"] = advance.LastReason ?? "absent",
+                ["intervalMs"] = advance.IntervalMs,
+                ["visibility"] = advance.Visibility.ToString().ToLowerInvariant(),
+                ["pendingRenders"] = advance.PendingRenders,
+                ["backpressured"] = advance.Backpressured,
+                ["haltAgeMs"] = halt?.AgeMs ?? 0,
+            },
             ["composeEntries"] = SurfaceFrameComposer.ComposeEntries,
             ["composed"] = SurfaceFrameComposer.ComposeCalls,
             ["composeSkips"] = SurfaceFrameComposer.ComposeSkips,
@@ -403,6 +346,21 @@ internal sealed class SurfaceRefreshHost
             ["glassOffReasons"] = SurfaceFrameComposer.LastGlassSlotOffReasons,
             ["glassSlots"] = SurfaceFrameComposer.LastGlassSlots,
         };
+
+        if (string.Equals(Environment.GetEnvironmentVariable("SURFACE_FRAME_TRACE"), "1", StringComparison.Ordinal))
+        {
+            detail["advanceTrace"] = _frameAdvance.ExportTrace().Select(t => new Dictionary<string, object?>
+            {
+                ["tick"] = t.Tick,
+                ["episode"] = t.EpisodeId,
+                ["decision"] = t.Decision.ToString().ToLowerInvariant(),
+                ["reason"] = t.Reason,
+                ["event"] = t.Event.ToString().ToLowerInvariant(),
+                ["beats"] = t.EpisodeBeats,
+                ["noProgress"] = t.NoProgressBeats,
+                ["budget"] = t.RemainingBudget,
+            }).ToArray();
+        }
 
         if (FrameProfileEnabled) detail["stage"] = StageDetail(SurfaceFrameStageAccount.Peek(_windowId));
         return detail;
@@ -917,7 +875,9 @@ internal sealed class SurfaceRefreshHost
                 host = new SurfaceRefreshHost(form);
                 SurfaceHostRegistry.Add(form, host);
                 // 主动采样：按窗口注册拉取式明细（帧账随健康快照返回，不产生周期性发射）。
-                SurfaceFrameHealth.RegisterWindowDetail(host._windowId, host.BuildHealthDetail);
+                // 同 id 旧 host 的注销持有自己的 token，不能误删这里的新条目。
+                host._healthDetailRegistration = SurfaceFrameHealth.RegisterWindowDetail(
+                    host._windowId, host.BuildHealthDetail);
             }
             catch (Exception ex)
             {
@@ -1965,12 +1925,16 @@ internal sealed class SurfaceRefreshHost
         // 不再调用进程级 UiPost.ResetTail()——那会释放其他存活窗口的键占位，跨窗口互相干扰。
         _projectionTail.Clear();
         // 窗口结束即摘除宿主注册：此后 LookupSnapshot/ScopeOf/StateOf 不再返回已收口宿主。
-        SurfaceHostRegistry.Remove(_form);
+        SurfaceHostRegistry.Remove(_form, this);
     }
 
     /// <summary>收口副作用（与装配副作用对称；重复执行幂等）。</summary>
     private void ApplyDetachEffects()
     {
+        // 活动窗口明细与历史窗口账分离：这里只移除捕获本 host 的拉取提供者，
+        // 不删除 Windows/快照中的历史计数；重复 Detach 或旧 host 迟到调用均由 token 身份保护。
+        System.Threading.Interlocked.Exchange(ref _healthDetailRegistration, null)?.Unregister();
+        SurfaceFrameHealth.UnregisterWindow(_windowId);
         SurfacePresentHost.Detach(_form);
         _lightSource.Stop();
         _layoutSource.Stop();

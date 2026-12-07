@@ -21,6 +21,16 @@
     Decided = '2026-11-13'
 
     RetiredIds = @(
+        @{
+            MsgId = 'surface.frame.advance.v2'
+            Reason = '逐拍判定改为协议 episode 迁移与窗口有界账本；常规 Advance/Hold/重复 Halt 不再构造日志 DTO。'
+            Evidence = 'SurfaceRefreshHost.cs 唯一 episode 发射点 EmitEpisode；SurfaceFrameAdvanceProtocol.Evaluate/Snapshot/ExportTrace；设计文档 Docs/analysis/2026/12/12.7/2026-12-07-帧推进观测链-事件段与窗口账本-框架重构设计.md。旧键全仓 *.cs 零出现。'
+        }
+        @{
+            MsgId = 'surface.frame.halt'
+            Reason = '停帧 entered/recovered 语义并入 surface.frame.episode，消除同一停止的 advance/halt 双写与声明式 60 秒去重。'
+            Evidence = 'SurfaceFrameAdvanceResult.Event（Started/Recovered/Halted/VisibilityChanged）与 Halt.AgeMs/Transitions/Repeated；旧键全仓 *.cs 零出现。'
+        }
         # ── 被改名/同族键取代（3 条 SurfaceAppearanceSwitch_*）──
         @{
             MsgId = 'SurfaceAppearanceSwitch_unknown_profile'

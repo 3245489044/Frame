@@ -36,6 +36,11 @@ internal sealed class TextInputHostSubclass : NativeWindow
     private static readonly Dictionary<IntPtr, ParentHook> ParentHooks = new();
 
     private readonly Control _control;
+    private Control? _hookedParent;
+    private IntPtr _hookedParentHandle;
+    private ParentHook? _parentHook;
+    private IntPtr _childHandle;
+    private bool _active;
     private Bitmap? _backdrop;
     private Size _size;
     private int _dpi;
@@ -52,16 +57,24 @@ internal sealed class TextInputHostSubclass : NativeWindow
     internal static void Install(Control control)
     {
         if (control.IsDisposed) return;
-        if (Installed.TryGetValue(control, out _)) return;
+        if (Installed.TryGetValue(control, out var existing))
+        {
+            existing.EnsureAttached();
+            return;
+        }
 
         var state = new TextInputHostSubclass(control);
         Installed.Add(control, state);
         control.HandleCreated += state.OnHandleCreated;
         control.HandleDestroyed += state.OnHandleDestroyed;
         control.ParentChanged += state.OnParentChanged;
+        control.Disposed += state.OnDisposed;
 
         if (control.IsHandleCreated) state.OnHandleCreated(control, EventArgs.Empty);
     }
+
+    /// <summary>同签名 Observe 的自愈入口：Installed 在但执行端已脱落时重新挂钩。</summary>
+    internal static void EnsureInstalled(Control control) => Install(control);
 
     /// <summary>卸载并恢复原生过程（幂等）。</summary>
     /// <param name="control">目标文本控件。</param>
@@ -72,35 +85,67 @@ internal sealed class TextInputHostSubclass : NativeWindow
         control.HandleCreated -= state.OnHandleCreated;
         control.HandleDestroyed -= state.OnHandleDestroyed;
         control.ParentChanged -= state.OnParentChanged;
+        control.Disposed -= state.OnDisposed;
         state.DisposeState();
+    }
+
+    private void EnsureAttached()
+    {
+        if (_control.IsDisposed) return;
+        if (_control.IsHandleCreated)
+        {
+            if (Handle == IntPtr.Zero || Handle != _control.Handle) OnHandleCreated(_control, EventArgs.Empty);
+            else HookParent();
+        }
     }
 
     private void OnHandleCreated(object? sender, EventArgs e)
     {
         if (_control.IsDisposed) return;
+        if (Handle != IntPtr.Zero && Handle != _control.Handle) ReleaseHandle();
         AssignHandle(_control.Handle);
-        lock (ByChild) ByChild[_control.Handle] = this;
+        _childHandle = _control.Handle;
+        _active = true;
+        lock (ByChild) ByChild[_childHandle] = this;
         HookParent();
         _dirty = true;
     }
 
     private void OnHandleDestroyed(object? sender, EventArgs e)
     {
+        ReleaseChildHandle();
+        UnhookParent();
         _backdrop?.Dispose();
         _backdrop = null;
-        if (Handle != IntPtr.Zero) ReleaseHandle();
-        lock (ByChild) ByChild.Remove(_control.Handle);
     }
 
-    private void OnParentChanged(object? sender, EventArgs e) => HookParent();
+    private void OnParentChanged(object? sender, EventArgs e)
+    {
+        UnhookParent();
+        HookParent();
+    }
+
+    private void OnDisposed(object? sender, EventArgs e) => Detach(_control);
 
     private void DisposeState()
     {
+        _active = false;
         _backdrop?.Dispose();
         _backdrop = null;
-        if (Handle != IntPtr.Zero) ReleaseHandle();
-        lock (ByChild) ByChild.Remove(_control.Handle);
+        ReleaseChildHandle();
         UnhookParent();
+    }
+
+    private void ReleaseChildHandle()
+    {
+        if (Handle != IntPtr.Zero) ReleaseHandle();
+        lock (ByChild)
+        {
+            if (_childHandle != IntPtr.Zero) ByChild.Remove(_childHandle);
+            else if (_control.IsHandleCreated) ByChild.Remove(_control.Handle);
+        }
+
+        _childHandle = IntPtr.Zero;
     }
 
     /// <inheritdoc />
@@ -194,41 +239,61 @@ internal sealed class TextInputHostSubclass : NativeWindow
 
     private void HookParent()
     {
+        if (!_active) return;
         var parent = _control.Parent;
         if (parent is null || parent.IsDisposed || !parent.IsHandleCreated) return;
+        if (ReferenceEquals(parent, _hookedParent) && parent.Handle == _hookedParentHandle && _parentHook is not null)
+            return;
+        // 换父/句柄重建时先按保存的旧租约退订，不能用「当前 Parent」反查旧父。
+        UnhookParent();
 
+        var handle = parent.Handle;
         lock (ParentHooks)
         {
-            if (!ParentHooks.TryGetValue(parent.Handle, out var hook))
+            if (!ParentHooks.TryGetValue(handle, out var hook))
             {
-                hook = new ParentHook(parent);
-                hook.AssignHandle(parent.Handle);
-                ParentHooks[parent.Handle] = hook;
+                hook = new ParentHook();
+                hook.AssignHandle(handle);
+                ParentHooks[handle] = hook;
             }
 
             hook.Add(this);
+            _hookedParent = parent;
+            _hookedParentHandle = handle;
+            _parentHook = hook;
         }
     }
 
     private void UnhookParent()
     {
-        var parent = _control.Parent;
-        if (parent is null) return;
+        var hook = _parentHook;
+        var handle = _hookedParentHandle;
+        _parentHook = null;
+        _hookedParent = null;
+        _hookedParentHandle = IntPtr.Zero;
+        if (hook is null) return;
 
         lock (ParentHooks)
         {
-            if (!ParentHooks.TryGetValue(parent.Handle, out var hook)) return;
-            if (hook.Remove(this)) ParentHooks.Remove(parent.Handle);
+            if (!hook.Remove(this)) return;
+            // 仅当字典仍指向同一对象时删除，避免旧父句柄复用误删新 hook。
+            if (handle != IntPtr.Zero
+                && ParentHooks.TryGetValue(handle, out var current)
+                && ReferenceEquals(current, hook))
+            {
+                ParentHooks.Remove(handle);
+            }
+
+            if (hook.Handle != IntPtr.Zero) hook.ReleaseHandle();
         }
     }
 
     /// <summary>父窗钩子：只把目标 EDIT 的 WM_CTLCOLOREDIT 改为透明背景 + 空心刷，其他消息原样转发。</summary>
     private sealed class ParentHook : NativeWindow
     {
-        private readonly Control _parent;
         private readonly HashSet<TextInputHostSubclass> _children = new();
 
-        internal ParentHook(Control parent) => _parent = parent;
+        internal ParentHook() { }
 
         internal void Add(TextInputHostSubclass child) { lock (_children) _children.Add(child); }
 

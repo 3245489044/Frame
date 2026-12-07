@@ -26,6 +26,7 @@ public sealed class SurfaceSelectionProvider : ISurfaceSelectionSource
 
     private readonly AtomicSnapshot<SelectionState> _state = new(
         new SelectionState(DefaultProfile, string.Empty, EmptyOverrides, 0));
+    private readonly object _replaceGate = new();
 
     /// <summary>当前选择源（装配期注入/运行期换肤的单一访问点）。</summary>
     public static SurfaceSelectionProvider Current { get; } = new();
@@ -63,17 +64,21 @@ public sealed class SurfaceSelectionProvider : ISurfaceSelectionSource
         string? densityId,
         IReadOnlyDictionary<string, string>? overrides)
     {
-        var previousRevision = State.Revision;
-        var profile = string.IsNullOrWhiteSpace(profileId) ? DefaultProfile : profileId.Trim();
-        var density = densityId?.Trim() ?? string.Empty;
-        var effectiveOverrides = overrides is null
-            ? EmptyOverrides
-            : new Dictionary<string, string>(overrides, StringComparer.Ordinal);
+        lock (_replaceGate)
+        {
+            var previousRevision = State.Revision;
+            var profile = string.IsNullOrWhiteSpace(profileId) ? DefaultProfile : profileId.Trim();
+            var density = densityId?.Trim() ?? string.Empty;
+            // null 表示保留当前覆盖；显式空字典才是清空。
+            var effectiveOverrides = overrides is null
+                ? State.Overrides
+                : new Dictionary<string, string>(overrides, StringComparer.Ordinal);
 
-        var next = new SelectionState(profile, density, effectiveOverrides, previousRevision + 1);
-        var fingerprint = ComputeFingerprint(string.Empty, profile, string.Empty, effectiveOverrides, density);
-        _state.Publish(next, fingerprint);
-        return next;
+            var next = new SelectionState(profile, density, effectiveOverrides, previousRevision + 1);
+            var fingerprint = ComputeFingerprint(string.Empty, profile, string.Empty, effectiveOverrides, density);
+            _state.Publish(next, fingerprint);
+            return next;
+        }
     }
 
     /// <inheritdoc />

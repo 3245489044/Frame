@@ -112,8 +112,8 @@ internal static class SurfaceQualitySettings
             return null;
         }
 
-        // 未知/历史档不在这里猜测映射：保留 requestedProfile 供诊断，返回当前 profile 由
-        // SurfaceAppearanceSwitch 按声明校验；启动失效时统一 Defaulted 并记录原因。
+        // 存储层不猜档名等价关系：原始请求交给 SurfaceAppearanceSwitch，在声明词表上
+        // 执行显式迁移策略；这里只转发已记录的审计原因。
         if (!string.IsNullOrWhiteSpace(selection.MigrationReason)
             && !string.Equals(selection.MigrationReason, "schema-v1-read", StringComparison.Ordinal))
         {

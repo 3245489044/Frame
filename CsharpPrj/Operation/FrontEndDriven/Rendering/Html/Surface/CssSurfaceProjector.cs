@@ -9,6 +9,7 @@ using MathematicalAlgorithms.Surface;
 using Modules.CapabilityResolution;
 using Modules.Frameworks.SurfaceFrame;
 using Share.Conversation.Rendering.Surface;
+using Share.SurfacePaint.Ambient;
 using Share.SurfacePaint.FramePlan;
 using Share.SurfacePaint.Materials;
 using UiBackend;
@@ -246,10 +247,13 @@ public static class CssSurfaceProjector
         // 页场 = 面板背后的背板层，只能落 body/html，**绝不落面板**。
         // 面板同时承载不透明页场时，其 backdrop-filter 的采样对象被自身背景盖住（模糊被页场压掉）；
         // 玻璃帧 body 仍显式透明，页场改由 html 承载，面板只保留材质层。
-        var pageFieldApplied = tokens is not null && PageFieldEnabled(tokens);
+        var pageField = SurfaceAmbientPageFieldPolicy.HtmlCss.Resolve(tokens);
+        var pageFieldApplied = pageField.HasGradient;
         if (pageFieldApplied)
         {
-            builder.Rule(bodyTransparent ? "html" : "body", PageFieldDeclarations(tokens!));
+            builder.Rule(
+                bodyTransparent ? "html" : "body",
+                PageFieldDeclarations(tokens!, pageField));
         }
 
         if (bodyTransparent)
@@ -740,20 +744,17 @@ public static class CssSurfaceProjector
     private static List<KeyValuePair<string, string>> LightVariables(SurfaceLightSample sample)
         => LightVariables(SurfaceLightState.From(sample));
 
-    /// <summary>页场开关：令牌显式打开且渐变两端都有值。</summary>
-    private static bool PageFieldEnabled(IReadOnlyDictionary<string, string> tokens)
-        => tokens.TryGetValue("ambient_enabled", out var enabled)
-           && (string.Equals(enabled, "1", StringComparison.Ordinal)
-               || string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase))
-           && tokens.ContainsKey("page_gradient_from")
-           && tokens.ContainsKey("page_gradient_to");
-
-    /// <summary>页场 CSS（页面渐变 + 世界固定径向光 + 单条丝带）；值全部来自令牌。</summary>
+    /// <summary>
+    /// 页场 CSS（页面渐变 + 世界固定径向光 + 单条丝带）；渐变两端使用共享策略解析后的规范 ARGB。
+    /// <para>HTML 保留显式开关与双 stop 门槛，不采用 GDI 的缺省开/页色补起点/终点回填；
+    /// 径向位置、attachment、丝带与 gutter 等几何仍是 CSS 载体方言。</para>
+    /// </summary>
     private static List<KeyValuePair<string, string>> PageFieldDeclarations(
-        IReadOnlyDictionary<string, string> tokens)
+        IReadOnlyDictionary<string, string> tokens,
+        SurfaceAmbientPageDecision pageField)
     {
-        var from = tokens["page_gradient_from"];
-        var to = tokens["page_gradient_to"];
+        var from = SurfaceColor.ToCssHexCompact(pageField.FromArgb!.Value);
+        var to = SurfaceColor.ToCssHexCompact(pageField.ToArgb!.Value);
         var images = new List<string>
         {
             CssFunction.Call("linear-gradient", "45deg", from, to),

@@ -7,8 +7,19 @@ using Modules.Frameworks.LayoutKernel.Abstractions;
 namespace Modules.Frameworks.LayoutKernel.Solving;
 
 /// <summary>
+/// 可选的节点 DPI 依赖声明：宿主比内核更清楚哪些平台度量/DIP 路径参与求解。
+/// 未实现的模型保持历史行为（仅固定像素比较 DPI）；实现后由 <see cref="LayoutDirtyTracker{TNode}"/>
+/// 在固定像素或 <see cref="IsDpiSensitive"/> 为 true 时比较实际 DPI。
+/// </summary>
+public interface ILayoutDpiSensitivity<TNode>
+    where TNode : struct, IEquatable<TNode>
+{
+    bool IsDpiSensitive(TNode node);
+}
+
+/// <summary>
 /// 脏块判定唯一真源。
-/// <para>脏 = 无基准戳 ∨ 输入指纹变化 ∨ 父基准变化 ∨ 固定像素 DPI 变化 ∨ 显式待算。</para>
+/// <para>脏 = 无基准戳 ∨ 输入指纹变化 ∨ 父基准变化 ∨ 固定像素/显式 DPI 敏感组的 DPI 变化 ∨ 显式待算。</para>
 /// <para>扩展 = 脏节点 → 其子孙（父尺寸变化向下传导）+ 同父兄弟组（行带最小宽重分配横向传导）；
 /// 扩展后只保留本 scope 候选，跨 scope 零误伤。</para>
 /// </summary>
@@ -16,9 +27,13 @@ public sealed class LayoutDirtyTracker<TNode>
     where TNode : struct, IEquatable<TNode>
 {
     private readonly ILayoutModel<TNode> _model;
+    private readonly ILayoutDpiSensitivity<TNode>? _dpiSensitivity;
 
     public LayoutDirtyTracker(ILayoutModel<TNode> model)
-        => _model = model ?? throw new ArgumentNullException(nameof(model));
+    {
+        _model = model ?? throw new ArgumentNullException(nameof(model));
+        _dpiSensitivity = model as ILayoutDpiSensitivity<TNode>;
+    }
 
     public LayoutDirtyBlock<TNode> Build(string scope)
     {
@@ -47,7 +62,7 @@ public sealed class LayoutDirtyTracker<TNode>
             }
             else
             {
-                isDirty = InputsChanged(inputs);
+                isDirty = InputsChanged(inputs, node);
                 if (isDirty)
                     inputHashes[node] = inputs.InputHash;
             }
@@ -102,7 +117,7 @@ public sealed class LayoutDirtyTracker<TNode>
         return new LayoutDirtyBlock<TNode>(scope, dirty, parents, inputHashes);
     }
 
-    private bool InputsChanged(in LayoutInputs inputs)
+    private bool InputsChanged(in LayoutInputs inputs, TNode node)
     {
         var stamp = inputs.Stamp;
         if (stamp.InputHash != inputs.InputHash)
@@ -117,7 +132,11 @@ public sealed class LayoutDirtyTracker<TNode>
             return true;
         }
 
-        // 只有固定像素布局的 DIP→px 分母依赖 DPI；比例布局与 DPI 无关，不参与脏判定。
-        return inputs.Constraints.IsFixedPixels && stamp.DeviceDpi != inputs.DeviceDpi;
+        // 固定像素始终做 DIP→px；比例组仅在宿主声明确有 DIP/文本/Stack 依赖时比较。
+        if (inputs.Constraints.IsFixedPixels)
+            return stamp.DeviceDpi != inputs.DeviceDpi;
+
+        return _dpiSensitivity?.IsDpiSensitive(node) == true
+            && stamp.DeviceDpi != inputs.DeviceDpi;
     }
 }

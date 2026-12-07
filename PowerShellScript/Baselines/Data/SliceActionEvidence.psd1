@@ -3,7 +3,6 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'SliceActionEvidence'
     Source = 'Environment\CentralTest\Tools\Gate\Data\Check-SliceActionEvidence.ps1'
-    Mode   = 'enforce'
 
     # 最近提交扫描数（不做全历史扫描）。
     ScanCommits = @{

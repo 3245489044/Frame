@@ -73,6 +73,16 @@ public sealed class SurfaceFrameRefreshRenderer : IRefreshRenderer
     /// </summary>
     public SurfaceFrameRecoveryFacts RecoveryFacts => _composer.RecoveryFacts;
 
+    /// <summary>当前已打开会话的视图 ID；供物理窗口与帧健康账本显式绑定，未知时为 null。</summary>
+    public string? CurrentViewId
+    {
+        get
+        {
+            var session = _session;
+            return session?.View.View ?? _viewSource?.View?.View;
+        }
+    }
+
     /// <summary>构造渲染器。</summary>
     /// <param name="slotKey">刷新槽键。</param>
     /// <param name="capture">窗口采集（UI 线程执行）：返回**一次尝试的完整结果**（输入，或一个显式缺席原因）。</param>

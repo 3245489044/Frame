@@ -181,7 +181,7 @@ function Compare-ConsumedArtifacts {
     }
 }
 
-function Resolve-ConsumedClosure {
+function Resolve-ConsumedDrift {
     <#
     .SYNOPSIS
         消费闭包反查（唯一实现）：上游产物漂移 → 消费方集；无法归属的漂移单列。
@@ -765,7 +765,7 @@ function Test-ProvenanceLoadGroupAlignment {
     }
     try {
         if ($null -eq $States) {
-            $States = @(Get-ClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath)
+            $States = @(Get-AssemblyClosureStates -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath)
         }
         $states = @($States)
         $drift = @(Get-ClosureDuplicateAssemblyDrift -RepoRoot $RepoRoot -Configuration $Configuration -ConfigPath $GroupDeclarationPath `
@@ -1379,7 +1379,7 @@ function Invoke-ProvenanceSelfTest {
     }
 }
 
-Export-ModuleMember -Function Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Resolve-ConsumedClosure, Test-GenerationJudge, Get-ProvenanceScopes,
+Export-ModuleMember -Function Test-GenerationReproducible, Compare-ConsumedArtifacts, Compare-ArtifactMaps, Resolve-ConsumedDrift, Test-GenerationJudge, Get-ProvenanceScopes,
     Get-ProvenanceScopeTargetMap, Resolve-ProvenanceDeclaredPath, Get-ProvenanceScopeId, Get-ProvenanceProducerTable, Test-ProvenanceConsumerAlignment,
     Test-ProvenanceLoadGroupAlignment,
     Test-ProvenanceSourceToProduct, Test-ProvenanceAssemblyScope, Invoke-ProvenanceSelfTest

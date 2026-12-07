@@ -13,6 +13,7 @@ public sealed record PageColorSnapshot(uint? Argb, bool BodyTransparent, long Re
 public static class PageColorSource
 {
     private static readonly AtomicSnapshot<PageColorSnapshot> State = new(new PageColorSnapshot(null, false, 0));
+    private static readonly object PublishGate = new();
 
     /// <summary>声明页底色（0xAARRGGBB；null = 未声明/未装配）。</summary>
     public static uint? Current => Snapshot.Argb;
@@ -29,8 +30,11 @@ public static class PageColorSource
     /// <summary>发布一次：页色与姿态必须成对给出。</summary>
     public static void Publish(uint? argb, bool bodyTransparent)
     {
-        var previous = Snapshot;
-        State.Publish(new PageColorSnapshot(argb, bodyTransparent, previous.Revision + 1));
+        lock (PublishGate)
+        {
+            var previous = Snapshot;
+            State.Publish(new PageColorSnapshot(argb, bodyTransparent, previous.Revision + 1));
+        }
     }
 
     /// <summary>清空（卸载外观；读方回到未装配分支）。</summary>

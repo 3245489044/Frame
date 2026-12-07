@@ -93,6 +93,11 @@ internal static class UiKernelEntry
     /// </summary>
     internal static void Capture(string scope)
     {
+        // 上一次 Capture 未走到 Consume 时，finally 已清空 orphan；这里不能先 Reset，
+        // 因为布局/主题生产者在本次 Capture 之前就已完成记账。
+        // checkpoint 用于区分「Consume 前失败」与「Consume 后 Emit 失败」：后者已经 Reset，
+        // 不能再清掉 Consume 之后由下一 scope/新事务写入的观测。
+        var checkpoint = FrameLedger.ConsumeVersion;
         try
         {
             var root = RootProvider?.Invoke() ?? Form.ActiveForm;
@@ -107,6 +112,18 @@ internal static class UiKernelEntry
         catch (Exception)
         {
             // 影子期契约：只读旁路，异常即丢弃本帧，不改变主路径行为。
+        }
+        finally
+        {
+            try
+            {
+                if (FrameLedger.ConsumeVersion == checkpoint)
+                    FrameLedger.Reset();
+            }
+            catch (Exception)
+            {
+                // 清账同样属于影子旁路，不得反噬主渲染。
+            }
         }
     }
 
@@ -138,6 +155,7 @@ internal static class UiKernelEntry
         var emptyBeat = verdict.Passes == 0
                         && observed.Projection.Targets == 0
                         && !verdict.Converged
+                        && observed.LayoutScopes.Count == 0
                         && !observed.Projection.Converged;
         var signature = scopeKey
             + "|" + facts.Changed + "|" + facts.Degraded + "|" + FormatCounts(facts.DegradedByReason)

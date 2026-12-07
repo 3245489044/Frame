@@ -11,6 +11,8 @@ using Operation.DataStoreDriven.Core;
 using UniversalWorkflowFramework.StorageFramework.Core;
 using UniversalWorkflowFramework.StorageFramework.Sqlite;
 using Share.TaskStatusPool.TaskPool;
+using Share.Conversation.Ports;
+using UniversalWorkflowFramework.StorageFramework.Delete;
 
 namespace Operation.DataStoreDriven.Sqlite;
 
@@ -167,12 +169,17 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
 
     /// <summary>删除一条任务（持久化清理）：DELETE 该 ur_tasks 状态根行。返回是否命中删除（不存在返回 false）。</summary>
     public Task<bool> DeleteAsync(string taskKey, CancellationToken ct = default)
+        => DeleteWithEffectAsync(taskKey, ct).ContinueWith(t => t.Result.Found, ct,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    /// <summary>删除效果（唯一完成证据来源）：0 行删除 ⇒ NotFound。</summary>
+    public Task<DeleteEffect> DeleteWithEffectAsync(string taskKey, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var affected = ExecuteNonQuery(
             $"DELETE FROM [{Table}] WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t",
             Params(("k", taskKey), ("t", PoolThreadId)));
-        return Task.FromResult(affected > 0);
+        return Task.FromResult(affected > 0 ? DeleteEffect.Applied(revision: 0, affected) : DeleteEffect.NotFound);
     }
 
     /// <summary>
@@ -326,6 +333,11 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
             && Enum.TryParse<TaskExecutionStatus>(envelopeStatus, ignoreCase: false, out var parsed))
         {
             statusItem.Status = parsed;
+        }
+        // 行版本与写侧同一值域：读到的 __rev 直接回填（缺 __rev ⇒ 0 = revision-unsupported）。
+        if (item is IRevisionedTaskPoolItem revisioned)
+        {
+            revisioned.Revision = ParseRev(UsharpGet.Extract(doc, RevPath));
         }
         return true;
     }

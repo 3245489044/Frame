@@ -183,8 +183,9 @@ public static class SurfacePlanBuilder
         var pageDecisions = new Dictionary<string, UiPageDecision>(StringComparer.Ordinal);
         foreach (var pair in views)
         {
+            var hasGlass = ViewHasGlass(pair.Value, contract);
             pageDecisions[pair.Key] = UiPresentationPolicy.DecidePage(
-                effectiveCarrier, pair.Key, pageColor, glassFrame, ViewHasGlass(pair.Value, contract),
+                effectiveCarrier, pair.Key, pageColor, glassFrame, hasGlass,
                 carrierAbility.AlphaOutlet, carrierAbility.Composition);
         }
 
@@ -211,6 +212,16 @@ public static class SurfacePlanBuilder
             };
         }
 
+        // 页底/页场门闩与 HTML 实际投影共用同一个展示裁决；其他载体不传主视图上下文，
+        // 但其全部逐视图决策、载体 alpha/合成能力与视图结构仍进入有效指纹。
+        var presentation = SurfacePlanHtmlPresentation.Resolve(
+            SurfacePlanPageViewContext.CurrentPrimaryViewerName,
+            views,
+            windowPage,
+            pageDecisions,
+            effective);
+        requestFacts = requestFacts.WithPagePresentation(presentation);
+
         var fingerprintFields = new List<KeyValuePair<string, string?>>
         {
             new("selection", selection.Fingerprint),
@@ -220,6 +231,8 @@ public static class SurfacePlanBuilder
             new("channel.draw", channel),
             new("channel.property", propertyChannel ?? string.Empty),
             new("view.requested", selection.ViewKey),
+            new("page.carrier", carrierAbility.AlphaOutlet + "/" + carrierAbility.Composition),
+            new("page.window-glass", glassFrame.ToString()),
         };
         fingerprintFields.AddRange(requestFacts.ToFields());
         var effectiveFingerprint = SurfacePlanFingerprint.Compute(fingerprintFields);

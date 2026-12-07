@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 
@@ -21,17 +22,7 @@ public enum SurfaceFrameAdvanceDecision
 
 /// <summary>
 /// 帧推进的事实输入（一次性结构事实；由宿主从快照与帧泵投影，协议不读全局状态）。
-/// <para>拆成事实而不是回调：同一帧的判据输入只取一次，避免「判据读到的缺面数」与「日志里的缺面数」不同源。</para>
 /// </summary>
-/// <param name="DeclaresGlass">本帧身份轴仍是玻璃（<c>SurfaceGlassSpec.IsGlass</c>：声明 × 档位，内容态不参与）；false ⇒ 无需推进。</param>
-/// <param name="MissingFaces">本帧缺面卡数。</param>
-/// <param name="MissingSignature">缺面集合签名（卡键 + 环节）。</param>
-/// <param name="Absence">缺面五类分布（未结算回读的判据来源）。</param>
-/// <param name="PendingRenders">帧泵在途（已记未就绪、等跨拍重试）的键数。</param>
-/// <param name="StaleFaces">本拍交给上屏的卡面里像素仍来自更早提交的卡数（面回执判据）。</param>
-/// <param name="NeedsGlassRecovery">帧级降级是否含页场不可用 / 玻璃槽不支持。</param>
-/// <param name="SlotDisabled">上一拍是否有玻璃槽被逐槽禁用。</param>
-/// <param name="NowMs">判定时刻（<see cref="Environment.TickCount64"/> 口径；在途过期判据）。</param>
 public readonly record struct SurfaceFrameAdvanceFacts(
     bool DeclaresGlass,
     int MissingFaces,
@@ -43,7 +34,7 @@ public readonly record struct SurfaceFrameAdvanceFacts(
     bool SlotDisabled,
     long NowMs)
 {
-    /// <summary>目标达成：有像素、覆盖齐全、无恢复信号、**像素已赶上本拍请求**。</summary>
+    /// <summary>目标达成：有像素、覆盖齐全、无恢复信号、像素已赶上本拍请求。</summary>
     public bool TargetMet => MissingFaces == 0
                              && !NeedsGlassRecovery
                              && !SlotDisabled
@@ -54,182 +45,337 @@ public readonly record struct SurfaceFrameAdvanceFacts(
                                         || Absence.ReadbackRejected > 0
                                         || PendingRenders > 0;
 
-    /// <summary>
-    /// 回读背压：本拍已有被拒回读，或帧泵在途超过阈值。积压期间继续按常规间隔加拍
-    /// 只会重复「提交—拒绝—发布上一帧」，因此推进间隔退化为
-    /// <see cref="SurfaceFrameAdvanceProtocol.BackpressureIntervalMs"/>。
-    /// </summary>
+    /// <summary>回读背压：本拍已有被拒回读，或帧泵在途超过阈值。</summary>
     public bool ReadbackBackpressured => Absence.ReadbackRejected > 0
                                          || PendingRenders >= SurfaceFrameAdvanceProtocol.BackpressurePendingThreshold;
 
-    /// <summary>进度键：只包含「这一拍能带来新信息」的事实，不含 generation（每拍必变，不能当进度）。</summary>
+    /// <summary>进度键：只包含能带来新信息的事实，不含 generation。</summary>
     public SurfaceFrameAdvanceKey Key => new(
         MissingSignature, MissingFaces, Absence.Total, Absence.SubmittedNotRead,
-        Absence.ReadbackRejected, PendingRenders, StaleFaces, NeedsGlassRecovery, SlotDisabled);
+        Absence.ReadbackRejected, PendingRenders, StaleFaces)
+    {
+        NeedsGlassRecovery = NeedsGlassRecovery,
+        SlotDisabled = SlotDisabled,
+    };
 }
 
 /// <summary>进度比较键（值语义；同键 = 连续多拍没有任何新事实）。</summary>
 public readonly record struct SurfaceFrameAdvanceKey(
     long Signature, int MissingFaces, int AbsenceTotal, int SubmittedNotRead, int ReadbackRejected,
-    int PendingRenders, int StaleFaces, bool NeedsGlassRecovery, bool SlotDisabled);
+    int PendingRenders, int StaleFaces)
+{
+    /// <summary>玻璃恢复信号；作为附加维度参与 record 判等，保留已发布的七参数构造与解构签名。</summary>
+    public bool NeedsGlassRecovery { get; init; }
+
+    /// <summary>槽禁用信号；作为附加维度参与 record 判等，保留已发布的七参数构造与解构签名。</summary>
+    public bool SlotDisabled { get; init; }
+}
+
+/// <summary>协议中立的载体可见性；WinForms 枚举由载体适配器映射，避免 Share 反向依赖 WinForms。</summary>
+public enum SurfaceFrameVisibility
+{
+    Allow = 0,
+    Suppressed = 1,
+    EmptyClient = 2,
+}
+
+/// <summary>一次判定产生的 episode 迁移；None = 常规推进、保持或同身份重复停止。</summary>
+public enum SurfaceFrameEpisodeEvent
+{
+    None = 0,
+    Started = 1,
+    Recovered = 2,
+    Halted = 3,
+    VisibilityChanged = 4,
+}
+
+/// <summary>单一 Evaluate 输入；HasSnapshot 与 Facts 分开，使可见性停止不依赖帧快照。</summary>
+public readonly record struct SurfaceFrameAdvanceInput(
+    SurfaceFrameAdvanceFacts? Facts,
+    SurfaceFrameVisibility Visibility,
+    bool HasSnapshot,
+    long NowMs);
+
+/// <summary>窗口累计判定计数；只由协议在 Finalize 中推进。</summary>
+public readonly record struct SurfaceFrameAdvanceCounters(
+    long Advance,
+    long Hold,
+    long Halt,
+    long HaltTransitions,
+    long RepeatedHalt);
+
+/// <summary>最近一次停止段的不可变事实。AgeMs 只在停止轮询时增长，恢复后为 0。</summary>
+public readonly record struct SurfaceFrameHaltState(
+    string Reason,
+    int MissingFaces,
+    long Signature,
+    string Absence,
+    bool Unresolved,
+    long Transitions,
+    long Repeated,
+    long AgeMs);
+
+/// <summary>一次 Evaluate 的完整结果；宿主不得再回读多个协议属性拼第二份事实。</summary>
+public readonly record struct SurfaceFrameAdvanceResult(
+    SurfaceFrameAdvanceDecision Decision,
+    string Reason,
+    SurfaceFrameEpisodeEvent Event,
+    long EpisodeId,
+    long Tick,
+    int IntervalMs,
+    int EpisodeBeats,
+    int NoProgressBeats,
+    int RemainingBudget,
+    SurfaceFrameAdvanceFacts? Facts,
+    SurfaceFrameVisibility Visibility,
+    SurfaceFrameHaltState? Halt,
+    SurfaceFrameAdvanceCounters Counters,
+    long NowMs)
+{
+    /// <summary>本次判定新发的调度 lease；非 Advance 为 0。旧回调只能完成自己的 lease。</summary>
+    public long ScheduleLease { get; init; }
+}
+
+/// <summary>最近 128 拍的诊断记录；不保存渲染后的长 absence 文本或日志 DTO。</summary>
+public readonly record struct SurfaceFrameAdvanceTraceEntry(
+    long Tick,
+    long EpisodeId,
+    SurfaceFrameAdvanceDecision Decision,
+    string Reason,
+    SurfaceFrameEpisodeEvent Event,
+    int EpisodeBeats,
+    int NoProgressBeats,
+    int RemainingBudget,
+    long NowMs);
+
+/// <summary>健康面读取的窗口推进快照；值类型字段保证一次读取是一致区间。</summary>
+public readonly record struct SurfaceFrameAdvanceSnapshot(
+    long EpisodeId,
+    long Tick,
+    string? LastDecision,
+    string? LastReason,
+    int IntervalMs,
+    int PendingRenders,
+    bool Backpressured,
+    SurfaceFrameAdvanceCounters Counters,
+    SurfaceFrameHaltState? Halt,
+    SurfaceFrameVisibility Visibility);
 
 /// <summary>
-/// 帧推进协议（**唯一所有者**）：工作未完成时，由它回答「还要不要再造一拍、什么时候停」。
-/// <para>为什么需要：合成按需触发，空闲后不会自己再跑；缺面/已就绪未结算的回读帧因此停在屏上。
-/// 跳过闸只能作废「跳过」，不能凭空造拍。</para>
-/// <para>为什么必须唯一：旧实现有两份补踢（上屏宿主静态 CWT + 刷新宿主实例），预算与在途互不感知，
-/// 同判据却可能各烧一遍。预算/进度/在途只在本类型内推进。</para>
-/// <para>停止条件（三条，均可复算）：目标达成；同一事实键连续 <see cref="MaxNoProgressBeats"/> 拍；
-/// 单轮推进达到 <see cref="MaxBeatsPerEpisode"/> 拍。停止后只在事实键变化时重开一轮，
-/// 因此「回读结算 / 槽恢复 / 缺面集合变化」仍会继续推进。</para>
+/// 帧推进协议（唯一所有者）：工作未完成时回答「还要不要再造一拍、什么时候停」。
+/// 推进算法、预算、进度键和在途过期均保持既有阈值；本类型同时是 episode 与观测账的唯一状态源。
 /// </summary>
 public sealed class SurfaceFrameAdvanceProtocol
 {
-    /// <summary>一次调度的常规间隔（毫秒）：跨过引擎/呈现的瞬态，又不让恢复延迟成为可感卡顿。</summary>
+    /// <summary>一次调度的常规间隔（毫秒）。</summary>
     public const int BeatIntervalMs = 200;
 
-    /// <summary>
-    /// 同一事实键**连续无进展**时的间隔（毫秒）：有进展就按常规节拍走。
-    /// <para>旧判据是全局「在途数 ≥ 2」，23 卡页面在多卡并行在途时恒成立 ⇒ 整页被压到 1fps。
-    /// 现在只由「本拍是否带来新事实」（<see cref="SurfaceFrameAdvanceKey"/> 是否变化）决定，
-    /// 与在途总数解耦；在途仍计入 <see cref="SurfaceFrameAdvanceFacts.ReadbackBackpressured"/> 供观测。</para>
-    /// </summary>
+    /// <summary>同一事实键连续无进展时的间隔（毫秒）。</summary>
     public const int BackpressureIntervalMs = 1000;
 
-    /// <summary>帧泵在途达到该值即视为回读积压（与「被拒回读」同一条背压判据）。</summary>
+    /// <summary>帧泵在途达到该值即视为回读积压。</summary>
     public const int BackpressurePendingThreshold = 2;
 
-    /// <summary>同一事实键连续无进展的最大推进次数：到此停止，避免永久重绘。</summary>
+    /// <summary>同一事实键连续无进展的最大推进次数。</summary>
     public const int MaxNoProgressBeats = 8;
 
-    /// <summary>单轮推进总上限（有进度也不突破）：防止输入持续抖动导致无限拍。</summary>
+    /// <summary>单轮推进总上限。</summary>
     public const int MaxBeatsPerEpisode = 24;
 
-    /// <summary>在途标记的最长有效期：投递被丢弃时按过期释放，避免永久 Hold。</summary>
+    /// <summary>在途标记的最长有效期。</summary>
     public const int InFlightExpiryMs = 2000;
+
+    private const int TraceCapacity = 128;
+
+    private readonly object _gate = new();
+    private readonly Queue<SurfaceFrameAdvanceTraceEntry> _trace = new();
 
     private int _scheduled;
     private long _scheduledAt;
+    private long _scheduleLease;
+    private long _leaseSequence;
     private int _nextIntervalMs = BeatIntervalMs;
-    // 决策计数（周期账导出用；只增，不参与判定）：回答「一共问了几拍、造了几拍、停了几拍」。
-    private long _advanceDecisions;
-    private long _holdDecisions;
-    private long _haltDecisions;
-    private long _haltTransitions;
-    private long _repeatedHaltDecisions;
     private int _episodeBeats;
     private int _noProgressBeats;
     private bool _hasLastKey;
     private SurfaceFrameAdvanceKey _lastKey;
+
     private bool _halted;
     private bool _hasHaltKey;
     private SurfaceFrameAdvanceKey _haltKey;
-    private string _haltReason = string.Empty;
-    private bool _unresolvedAtHalt;
-    private int _haltMissingFaces;
-    private long _haltSignature;
-    private string _haltAbsence = "absent";
+    private long _haltEnteredAtMs;
+
+    private bool _hasEpisode;
+    private bool _startAnnounced;
+    private bool _recoveryPending;
+    private long _episodeId;
+    private long _tick;
+
+    private bool _hasVisibility;
+    private SurfaceFrameVisibility _lastVisibility = SurfaceFrameVisibility.Allow;
+
+    private SurfaceFrameAdvanceCounters _counters;
+    private SurfaceFrameHaltState? _halt;
+    private SurfaceFrameAdvanceSnapshot _snapshot = new(
+        0, 0, null, null, BeatIntervalMs, 0, false,
+        new SurfaceFrameAdvanceCounters(0, 0, 0, 0, 0), null,
+        SurfaceFrameVisibility.Allow);
 
     /// <summary>本轮已推进拍数。</summary>
-    public int EpisodeBeats => Volatile.Read(ref _episodeBeats);
+    public int EpisodeBeats { get { lock (_gate) return _episodeBeats; } }
 
     /// <summary>同一事实键连续无进展的拍数。</summary>
-    public int NoProgressBeats => Volatile.Read(ref _noProgressBeats);
+    public int NoProgressBeats { get { lock (_gate) return _noProgressBeats; } }
 
-    /// <summary>本轮剩余可推进拍数（诊断用；0 = 已用尽）。</summary>
-    public int RemainingBudget => Math.Max(0, MaxBeatsPerEpisode - Volatile.Read(ref _episodeBeats));
+    /// <summary>本轮剩余可推进拍数。</summary>
+    public int RemainingBudget => Math.Max(0, MaxBeatsPerEpisode - EpisodeBeats);
 
-    /// <summary>
-    /// 最近一次 <see cref="Decide"/> 判为 <see cref="SurfaceFrameAdvanceDecision.Advance"/> 时应采用的间隔（毫秒）。
-    /// <para>单一所有者：间隔由协议决定，调用方不再用「全局在途数」二次选择（见 <see cref="BackpressureIntervalMs"/>）。</para>
-    /// </summary>
-    public int NextIntervalMs => Volatile.Read(ref _nextIntervalMs);
+    /// <summary>最近一次 Advance 应采用的间隔。</summary>
+    public int NextIntervalMs { get { lock (_gate) return _nextIntervalMs; } }
 
-    /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Advance"/> 的次数（周期账导出用）。</summary>
-    public long AdvanceDecisions => Interlocked.Read(ref _advanceDecisions);
+    /// <summary>累计 Advance 次数。</summary>
+    public long AdvanceDecisions { get { lock (_gate) return _counters.Advance; } }
 
-    /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Hold"/> 的次数（在途未落地）。</summary>
-    public long HoldDecisions => Interlocked.Read(ref _holdDecisions);
+    /// <summary>累计 Hold 次数。</summary>
+    public long HoldDecisions { get { lock (_gate) return _counters.Hold; } }
 
-    /// <summary>本实例累计返回 <see cref="SurfaceFrameAdvanceDecision.Halt"/> 的次数（含重复轮询；兼容旧口径）。</summary>
-    public long HaltDecisions => Interlocked.Read(ref _haltDecisions);
+    /// <summary>累计 Halt 次数（含同身份重复轮询）。</summary>
+    public long HaltDecisions { get { lock (_gate) return _counters.Halt; } }
 
-    /// <summary>首次进入某一停止原因 + 事实键组合的次数；同键重复询问不增加。</summary>
-    public long HaltTransitions => Interlocked.Read(ref _haltTransitions);
+    /// <summary>停止迁移次数。</summary>
+    public long HaltTransitions { get { lock (_gate) return _counters.HaltTransitions; } }
 
-    /// <summary>已处于停止态后，以相同原因与事实键再次询问的次数。</summary>
-    public long RepeatedHaltDecisions => Interlocked.Read(ref _repeatedHaltDecisions);
+    /// <summary>同原因与事实键的重复停止次数。</summary>
+    public long RepeatedHaltDecisions { get { lock (_gate) return _counters.RepeatedHalt; } }
 
-    /// <summary>最近一次停止或复位的判据原因码（诊断用；空 = 从未判定）。</summary>
-    public string HaltReason => _haltReason;
+    /// <summary>最近一次停止原因。</summary>
+    public string HaltReason { get { lock (_gate) return _halt?.Reason ?? string.Empty; } }
 
-    /// <summary>是否处于停止态（诊断用）。目标达成也保持停止，直到新事实键允许重开。</summary>
-    public bool IsHalted => _halted;
+    /// <summary>是否处于停止态。</summary>
+    public bool IsHalted { get { lock (_gate) return _halted; } }
 
-    /// <summary>最近一次停止时是否仍有缺面、未结算回读、恢复或槽禁用问题。</summary>
-    public bool UnresolvedAtHalt => Volatile.Read(ref _unresolvedAtHalt);
+    /// <summary>最近一次停止是否仍有未解决缺面或回读。</summary>
+    public bool UnresolvedAtHalt { get { lock (_gate) return _halt?.Unresolved ?? false; } }
 
-    /// <summary>最近一次停止时的缺面卡数。</summary>
-    public int HaltMissingFaces => Volatile.Read(ref _haltMissingFaces);
+    /// <summary>最近一次停止时的缺面数。</summary>
+    public int HaltMissingFaces { get { lock (_gate) return _halt?.MissingFaces ?? 0; } }
 
-    /// <summary>最近一次停止时的缺面集合签名（0 = 无缺面或未提供签名）。</summary>
-    public long HaltSignature => Interlocked.Read(ref _haltSignature);
+    /// <summary>最近一次停止时的缺面签名。</summary>
+    public long HaltSignature { get { lock (_gate) return _halt?.Signature ?? 0; } }
 
-    /// <summary>最近一次停止时的五类缺面分布（固定文本；未判定 = absent）。</summary>
-    public string HaltAbsence => Volatile.Read(ref _haltAbsence) ?? "absent";
+    /// <summary>最近一次停止时的缺面分布。</summary>
+    public string HaltAbsence { get { lock (_gate) return _halt?.Absence ?? "absent"; } }
 
-    /// <summary>停止身份：原因 + 事实键。供日志指纹区分迁移与同键重复轮询。</summary>
-    public string HaltIdentity => string.Create(
-        CultureInfo.InvariantCulture,
-        $"{_haltReason}|{_haltSignature}|{_haltMissingFaces}|{_haltAbsence}");
-
-    /// <summary>
-    /// 本拍是否应发起一次推进。返回 <see cref="SurfaceFrameAdvanceDecision.Advance"/> 时，
-    /// 调用方必须在 <see cref="BeatIntervalMs"/> 后标脏重采，并在调度落地后调用 <see cref="Complete"/>。
-    /// </summary>
-    /// <param name="facts">本拍事实（由快照与帧泵投影一次）。</param>
-    /// <param name="reason">判据原因码（固定词表；日志与验收读它）。</param>
-    public SurfaceFrameAdvanceDecision Decide(in SurfaceFrameAdvanceFacts facts, out string reason)
+    /// <summary>停止身份：原因 + 签名 + 缺面数 + 分布。</summary>
+    public string HaltIdentity
     {
+        get
+        {
+            lock (_gate)
+            {
+                var halt = _halt;
+                return halt is null
+                    ? string.Empty
+                    : string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{halt.Value.Reason}|{halt.Value.Signature}|{halt.Value.MissingFaces}|{halt.Value.Absence}");
+            }
+        }
+    }
+
+    /// <summary>唯一推进/可见性/episode 判定入口。</summary>
+    public SurfaceFrameAdvanceResult Evaluate(in SurfaceFrameAdvanceInput input)
+    {
+        lock (_gate)
+        {
+            if (!input.HasSnapshot && input.Visibility == SurfaceFrameVisibility.Allow)
+                return CurrentResult(SurfaceFrameAdvanceDecision.Halt, "no-snapshot", SurfaceFrameEpisodeEvent.None, input);
+
+            if (input.Visibility != SurfaceFrameVisibility.Allow)
+            {
+                Complete();
+                var reason = input.Visibility == SurfaceFrameVisibility.Suppressed
+                    ? "visibility-hidden"
+                    : "client-empty";
+                var visibilityChanged = !_hasVisibility || _lastVisibility != input.Visibility;
+                _hasVisibility = true;
+                _lastVisibility = input.Visibility;
+
+                var evt = visibilityChanged
+                    ? SurfaceFrameEpisodeEvent.VisibilityChanged
+                    : SurfaceFrameEpisodeEvent.None;
+                if (!_hasEpisode)
+                {
+                    _hasEpisode = true;
+                    _episodeId = 1;
+                }
+
+                if (!_halted || _halt?.Reason != reason)
+                    EnterHalt(reason, null, input.NowMs);
+                else
+                    _halted = true;
+
+                return Finalize(SurfaceFrameAdvanceDecision.Halt, reason, evt, input);
+            }
+
+            _hasVisibility = true;
+            _lastVisibility = SurfaceFrameVisibility.Allow;
+            return EvaluateCore(input);
+        }
+    }
+
+    /// <summary>旧公共入口的薄兼容门面；新代码必须使用 Evaluate。</summary>
+    public SurfaceFrameAdvanceDecision Decide(in SurfaceFrameAdvanceFacts facts, out string reason)
+        => Decide(facts, out reason, out _);
+
+    /// <summary>判定并返回本次 Advance 的调度 lease；Hold/Halt 时为 0。</summary>
+    public SurfaceFrameAdvanceDecision Decide(
+        in SurfaceFrameAdvanceFacts facts, out string reason, out long scheduleLease)
+    {
+        var result = Evaluate(new SurfaceFrameAdvanceInput(
+            facts, SurfaceFrameVisibility.Allow, true, facts.NowMs));
+        reason = result.Reason;
+        scheduleLease = result.ScheduleLease;
+        return result.Decision;
+    }
+
+    private SurfaceFrameAdvanceResult EvaluateCore(in SurfaceFrameAdvanceInput input)
+    {
+        var facts = input.Facts ?? throw new ArgumentException(
+            "HasSnapshot=true 且 Visibility=Allow 时必须提供 Facts", nameof(input));
         var key = facts.Key;
         var targetMet = facts.DeclaresGlass && facts.TargetMet && !facts.HasUnsettledReadback;
         var haltReason = !facts.DeclaresGlass ? "no-glass" : targetMet ? "target-met" : string.Empty;
 
-        // 停止态：原因与事实键都未变 ⇒ 同一次停止的重复轮询，不重置轮次、不增加迁移数。
-        // target-met/no-glass 也必须先走这里；旧实现提前 ResetEpisode 会把已停止误当新一轮首问。
+        if (!_hasEpisode)
+        {
+            _hasEpisode = true;
+            _episodeId = 1;
+        }
+
+        // 同一次停止的重复轮询：不重置轮次、不增加迁移数。
         if (_halted)
         {
-            // 不能只比较 key：恢复/槽禁用不进入旧 Key，target-met 后它们若重新出现，必须允许重开。
-            var sameReason = _haltReason switch
+            var sameReason = _halt?.Reason switch
             {
                 "target-met" => targetMet,
                 "no-glass" => !facts.DeclaresGlass,
-                // Halt 已清零本轮计数；停止后同 key 的普通未达成询问只能是上次停止的重复轮询。
                 "no-progress" or "episode-cap" => haltReason.Length == 0,
                 _ => false,
             };
             if (_hasHaltKey && key == _haltKey && sameReason)
-            {
-                reason = _haltReason;
-                Interlocked.Increment(ref _haltDecisions);
-                Interlocked.Increment(ref _repeatedHaltDecisions);
-                return SurfaceFrameAdvanceDecision.Halt;
-            }
+                return Finalize(SurfaceFrameAdvanceDecision.Halt, _halt?.Reason ?? haltReason, SurfaceFrameEpisodeEvent.None, input);
 
             _halted = false;
             _hasHaltKey = false;
             _episodeBeats = 0;
             _noProgressBeats = 0;
             _hasLastKey = false;
+            _recoveryPending = _hasEpisode;
         }
 
         if (haltReason.Length > 0)
-        {
-            Halt(haltReason, key, facts);
-            reason = haltReason;
-            Interlocked.Increment(ref _haltDecisions);
-            return SurfaceFrameAdvanceDecision.Halt;
-        }
+            return Stop(haltReason, key, facts, input);
 
         var isNewKey = !_hasLastKey || key != _lastKey;
         if (isNewKey)
@@ -239,71 +385,216 @@ public sealed class SurfaceFrameAdvanceProtocol
             _noProgressBeats = 0;
         }
 
-        if (Volatile.Read(ref _episodeBeats) >= MaxBeatsPerEpisode)
+        if (_episodeBeats >= MaxBeatsPerEpisode)
+            return Stop("episode-cap", key, facts, input);
+
+        if (_noProgressBeats >= MaxNoProgressBeats)
+            return Stop("no-progress", key, facts, input);
+
+        if (_scheduled != 0 && facts.NowMs - _scheduledAt > InFlightExpiryMs)
+            ReleaseScheduleLocked(Interlocked.Read(ref _scheduleLease));
+
+        if (_scheduled != 0)
+            return Finalize(SurfaceFrameAdvanceDecision.Hold, "in-flight", SurfaceFrameEpisodeEvent.None, input);
+
+        var lease = ++_leaseSequence;
+        _scheduled = 1;
+        _scheduleLease = lease;
+        _scheduledAt = facts.NowMs;
+        _episodeBeats++;
+        if (!isNewKey) _noProgressBeats++;
+
+        var reason = facts.HasUnsettledReadback ? "unsettled-readback" : "target-unmet";
+        _nextIntervalMs = isNewKey ? BeatIntervalMs : BackpressureIntervalMs;
+        return Finalize(SurfaceFrameAdvanceDecision.Advance, reason, SurfaceFrameEpisodeEvent.None, input) with
         {
-            Halt("episode-cap", key, facts);
-            reason = "episode-cap";
-            Interlocked.Increment(ref _haltDecisions);
-            return SurfaceFrameAdvanceDecision.Halt;
-        }
-
-        if (Volatile.Read(ref _noProgressBeats) >= MaxNoProgressBeats)
-        {
-            Halt("no-progress", key, facts);
-            reason = "no-progress";
-            Interlocked.Increment(ref _haltDecisions);
-            return SurfaceFrameAdvanceDecision.Halt;
-        }
-
-        // 在途检查放在进度计数之前：调度未落地时重复问不应烧预算。
-        // 投递可能被 UI 消息泵丢弃（窗口销毁/消息被吞）⇒ 超过有效期按过期释放，否则会永久 Hold。
-        if (Volatile.Read(ref _scheduled) != 0
-            && facts.NowMs - Volatile.Read(ref _scheduledAt) > InFlightExpiryMs)
-        {
-            Interlocked.Exchange(ref _scheduled, 0);
-        }
-
-        if (Interlocked.CompareExchange(ref _scheduled, 1, 0) != 0)
-        {
-            reason = "in-flight";
-            Interlocked.Increment(ref _holdDecisions);
-            return SurfaceFrameAdvanceDecision.Hold;
-        }
-
-        Volatile.Write(ref _scheduledAt, facts.NowMs);
-        Interlocked.Increment(ref _episodeBeats);
-        // 事实键变化 = 有进度（不累计无进展）；同键重复推进才累计，供有界停止使用。
-        if (!isNewKey) Interlocked.Increment(ref _noProgressBeats);
-
-        reason = facts.HasUnsettledReadback ? "unsettled-readback" : "target-unmet";
-        // 节拍只由「本拍是否带来新事实」决定：新键 ⇒ 常规间隔；同键重复 ⇒ 拉长（避免空转）。
-        Volatile.Write(ref _nextIntervalMs, isNewKey ? BeatIntervalMs : BackpressureIntervalMs);
-        Interlocked.Increment(ref _advanceDecisions);
-        return SurfaceFrameAdvanceDecision.Advance;
+            ScheduleLease = lease,
+        };
     }
 
-    /// <summary>一次推进已落地（无论是否真的触发重采），释放在途标记。</summary>
-    public void Complete() => Interlocked.Exchange(ref _scheduled, 0);
-
-    private void Halt(string reason, in SurfaceFrameAdvanceKey key, in SurfaceFrameAdvanceFacts facts)
+    private SurfaceFrameAdvanceResult Stop(
+        string reason,
+        in SurfaceFrameAdvanceKey key,
+        in SurfaceFrameAdvanceFacts facts,
+        in SurfaceFrameAdvanceInput input)
     {
+        EnterHalt(reason, key, input.NowMs, facts);
+        _recoveryPending = false;
+        return Finalize(SurfaceFrameAdvanceDecision.Halt, reason, SurfaceFrameEpisodeEvent.Halted, input);
+    }
+
+    private void EnterHalt(
+        string reason,
+        SurfaceFrameAdvanceKey? key,
+        long nowMs,
+        SurfaceFrameAdvanceFacts? facts = null)
+    {
+        var changed = !_halted || _halt?.Reason != reason;
         _halted = true;
-        _hasHaltKey = true;
-        _haltKey = key;
-        _haltReason = reason;
+        _hasHaltKey = key.HasValue;
+        if (key is { } haltKey) _haltKey = haltKey;
+
+        if (changed)
+        {
+            _haltEnteredAtMs = nowMs;
+            _counters = _counters with { HaltTransitions = _counters.HaltTransitions + 1 };
+        }
+
+        var unresolved = facts is { } f && (f.MissingFaces > 0
+                                             || f.HasUnsettledReadback
+                                             || f.NeedsGlassRecovery
+                                             || f.SlotDisabled
+                                             || f.StaleFaces > 0);
+        _halt = new SurfaceFrameHaltState(
+            reason,
+            facts?.MissingFaces ?? 0,
+            facts?.MissingSignature ?? 0,
+            facts?.Absence.Render() ?? "absent",
+            unresolved,
+            _counters.HaltTransitions,
+            _counters.RepeatedHalt,
+            0);
+
         _hasLastKey = false;
-        _unresolvedAtHalt = facts.MissingFaces > 0
-                            || facts.HasUnsettledReadback
-                            || facts.NeedsGlassRecovery
-                            || facts.SlotDisabled
-                            || facts.StaleFaces > 0;
-        _haltMissingFaces = facts.MissingFaces;
-        Interlocked.Exchange(ref _haltSignature, facts.MissingSignature);
-        _haltAbsence = facts.Absence.Render();
-        Interlocked.Increment(ref _haltTransitions);
-        Interlocked.Exchange(ref _scheduled, 0);
-        Interlocked.Exchange(ref _episodeBeats, 0);
-        Interlocked.Exchange(ref _noProgressBeats, 0);
-        Volatile.Write(ref _nextIntervalMs, BeatIntervalMs);
+        ReleaseScheduleLocked(_scheduleLease);
+        _episodeBeats = 0;
+        _noProgressBeats = 0;
+        _nextIntervalMs = BeatIntervalMs;
+    }
+
+    private SurfaceFrameAdvanceResult Finalize(
+        SurfaceFrameAdvanceDecision decision,
+        string reason,
+        SurfaceFrameEpisodeEvent evt,
+        in SurfaceFrameAdvanceInput input)
+    {
+        _tick++;
+        switch (decision)
+        {
+            case SurfaceFrameAdvanceDecision.Advance:
+                _counters = _counters with { Advance = _counters.Advance + 1 };
+                if (_recoveryPending)
+                {
+                    _episodeId++;
+                    evt = SurfaceFrameEpisodeEvent.Recovered;
+                    _recoveryPending = false;
+                }
+                else if (!_startAnnounced)
+                {
+                    evt = SurfaceFrameEpisodeEvent.Started;
+                    _startAnnounced = true;
+                }
+                break;
+            case SurfaceFrameAdvanceDecision.Hold:
+                _counters = _counters with { Hold = _counters.Hold + 1 };
+                break;
+            case SurfaceFrameAdvanceDecision.Halt:
+                _counters = _counters with { Halt = _counters.Halt + 1 };
+                if (evt == SurfaceFrameEpisodeEvent.None)
+                    _counters = _counters with { RepeatedHalt = _counters.RepeatedHalt + 1 };
+                break;
+        }
+
+        if (_halt is { } halt)
+        {
+            var age = _halted ? Math.Max(0, input.NowMs - _haltEnteredAtMs) : 0;
+            _halt = halt with
+            {
+                Transitions = _counters.HaltTransitions,
+                Repeated = _counters.RepeatedHalt,
+                AgeMs = age,
+            };
+        }
+
+        var facts = input.Facts;
+        _snapshot = new SurfaceFrameAdvanceSnapshot(
+            _episodeId,
+            _tick,
+            decision.ToString().ToLowerInvariant(),
+            reason,
+            _nextIntervalMs,
+            facts?.PendingRenders ?? 0,
+            facts?.ReadbackBackpressured ?? false,
+            _counters,
+            _halt,
+            input.Visibility);
+
+        var trace = new SurfaceFrameAdvanceTraceEntry(
+            _tick,
+            _episodeId,
+            decision,
+            reason,
+            evt,
+            _episodeBeats,
+            _noProgressBeats,
+            Math.Max(0, MaxBeatsPerEpisode - _episodeBeats),
+            input.NowMs);
+        _trace.Enqueue(trace);
+        while (_trace.Count > TraceCapacity) _trace.Dequeue();
+
+        return ResultOf(decision, reason, evt, input);
+    }
+
+    private SurfaceFrameAdvanceResult CurrentResult(
+        SurfaceFrameAdvanceDecision decision,
+        string reason,
+        SurfaceFrameEpisodeEvent evt,
+        in SurfaceFrameAdvanceInput input)
+        => ResultOf(decision, reason, evt, input);
+
+    private SurfaceFrameAdvanceResult ResultOf(
+        SurfaceFrameAdvanceDecision decision,
+        string reason,
+        SurfaceFrameEpisodeEvent evt,
+        in SurfaceFrameAdvanceInput input)
+        => new(
+            decision,
+            reason,
+            evt,
+            _episodeId,
+            _tick,
+            _nextIntervalMs,
+            _episodeBeats,
+            _noProgressBeats,
+            Math.Max(0, MaxBeatsPerEpisode - _episodeBeats),
+            input.Facts,
+            input.Visibility,
+            _halt,
+            _counters,
+            input.NowMs);
+
+    /// <summary>兼容入口：无条件释放当前调度（仅用于没有 lease 的旧调用方）。</summary>
+    public void Complete()
+    {
+        lock (_gate) ReleaseScheduleLocked(_scheduleLease);
+    }
+
+    /// <summary>只有当前 lease 的回调能完成调度；旧回调不能清掉新一代在途标记。</summary>
+    public bool Complete(long scheduleLease)
+    {
+        if (scheduleLease <= 0) return false;
+        lock (_gate)
+        {
+            if (_scheduled == 0 || _scheduleLease != scheduleLease) return false;
+            ReleaseScheduleLocked(scheduleLease);
+            return true;
+        }
+    }
+
+    private void ReleaseScheduleLocked(long scheduleLease)
+    {
+        if (_scheduleLease == scheduleLease) _scheduled = 0;
+    }
+
+    /// <summary>一致的窗口摘要快照；纯读、不改变计数。</summary>
+    public SurfaceFrameAdvanceSnapshot Snapshot()
+    {
+        lock (_gate) return _snapshot;
+    }
+
+    /// <summary>复制最近至多 128 拍；纯读、不重置账本。</summary>
+    public IReadOnlyList<SurfaceFrameAdvanceTraceEntry> ExportTrace()
+    {
+        lock (_gate) return _trace.ToArray();
     }
 }

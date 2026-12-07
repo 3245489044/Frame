@@ -4,7 +4,6 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'DeclarationRegistrationParity'
     Source = 'Environment\CentralTest\Tools\Gate\Data\Check-DeclarationRegistrationParity.ps1'
-    Mode   = 'enforce'
 
     # P3 正对照：声明位置数下限（当前 round-node + round-overlay）。
     MinDeclaredPlacements = @{

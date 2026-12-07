@@ -51,6 +51,8 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
     private readonly string _streamRegionPrefix;
     private readonly Action<string, Exception>? _onFailure;
     private readonly UiViewHost _viewHost;
+    private readonly object _appearanceGate = new();
+    private readonly Dictionary<string, AppearanceState> _appearanceStates = new(StringComparer.Ordinal);
     private TSnapshot? _last;
 
     /// <summary>
@@ -214,12 +216,40 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
     {
         if (_last is not { } snapshot) return RenderOutput.Skip;
 
+        // 外观代次每拍只读一次：稳定/易变/区域/流的所有槽位共用同一值，禁止 Build 中途换代。
+        // 是否注入回调单独记录：注入后即使返回空串也是一个真实代次（空 → 非空/非空 → 空须可区分）。
+        var appearanceTracked = _appearanceFingerprint is not null;
+        var appearanceValue = _appearanceFingerprint?.Invoke() ?? string.Empty;
+
         // 单帧装配（D3/D4）：视图键解析与模型装配各恰一次，根投影与区域节点共用。
         var frame = _frameOf(snapshot);
         var viewKey = _viewKeyOf(frame);
 
         // 视图作用域：切换判定由框架 ViewHost 单一裁决（卸载 = 根子集不含旧视图键，非清空动词）。
         var transition = _viewHost.Ensure(viewKey, _ => _rootRenderer(frame));
+
+        // E03：Changed=true 却没有完整根投影同样视为根未就绪，不能因结构缺失误落回普通 Keep。
+        var rootPending = transition.RootPending || transition.RootFailed
+            || (transition.Changed && !transition.HasRootProjection);
+        if (rootPending)
+        {
+            var reason = string.IsNullOrWhiteSpace(transition.RootFailureReason)
+                ? "view_root_projection_missing:" + viewKey
+                : transition.RootFailureReason;
+            // ViewHost 已对具体根失败发过诊断；仅补齐外部/结构缺失等没有原因码的分支，避免重复日志。
+            if (string.IsNullOrWhiteSpace(transition.RootFailureReason))
+            {
+                _onFailure?.Invoke("view-root-pending:" + reason,
+                    new InvalidOperationException("view root is not ready; frame watermarks are withheld"));
+            }
+
+            // 当前流水线的区域/叶子槽均按目标视图分区，无法证明写向旧视图的安全性；
+            // 因此根未就绪拍不产任何新视图计划，也不登记/提交 stable、volatile、区域水位。
+            return RenderOutput.Failed(new InvalidOperationException(reason));
+        }
+
+        // 只对通过视图/根门闩的目标记录外观代次，避免任意无效键撑大状态表。
+        var appearanceGeneration = CaptureAppearance(viewKey, appearanceValue, appearanceTracked);
 
         // 状态迁移（VSC-4）：按目标视图声明裁剪交互态；丢弃诊断延后到「计划已采纳」后可见化（E4：
         // 渲染失败拍不重复产诊断，也不裁剪原始快照）。
@@ -232,8 +262,8 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         }
 
         // 根投影（首挂载/切换拍）：唯一目标 = 视图宿主；旧视图根由键控对齐按键删除。
-        var roots = transition is { Changed: true, RootName: { Length: > 0 } rootName, RootHtml: { Length: > 0 } rootHtml }
-            ? new List<UiWriteTarget>(1) { new(rootName, new UiRegionHtml(rootHtml)) }
+        var roots = transition.HasRootProjection
+            ? new List<UiWriteTarget>(1) { new(transition.RootName!, new UiRegionHtml(transition.RootHtml!)) }
             : new List<UiWriteTarget>(0);
 
         // 版本决策与提交分离：Decide 在计划生成前完成，Commit 必须等 DOM 逐目标结算。
@@ -271,8 +301,8 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
 
         void Settle(UiWritePlan executed, UiWriteResult? result)
         {
-            // 异常/未执行（null）不确认任何水位；重复通知保持幂等。
-            if (result is null || settled) return;
+            // 根未就绪/异常/未执行（null）不确认任何水位；重复通知保持幂等。
+            if (rootPending || result is null || settled) return;
             settled = true;
 
             // 结算单唯一裁决（B3）：本类不再用 Status/失败数自拼第二套完成判据。
@@ -280,6 +310,12 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
             var settlement = UiLandingVerdictRule.Settle(result, plannedTargetNames);
             var confirmed = new HashSet<string>(settlement.WrittenTargets, StringComparer.Ordinal);
             foreach (var name in settlement.ConfirmedUnchangedTargets) confirmed.Add(name);
+
+            // E03 第二道闸：即使根投影已进入计划，只要它本拍未确认落地，区域成功也不能推进
+            // 该新视图代次的任何水位。此时区域写可能已发生，但下一拍必须因未提交而重投，避免永久漏写。
+            var rootConfirmed = !transition.Changed
+                || (!string.IsNullOrEmpty(transition.RootName) && confirmed.Contains(transition.RootName));
+            if (!rootConfirmed) return;
 
             foreach (var commit in commits)
             {
@@ -301,19 +337,29 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
 
         void CommitAll()
         {
-            if (settled) return;
+            if (settled || rootPending) return;
+
+            // 空计划立即提交只适用于无需根切换的帧；根切换必须经 Settle 等 DOM 确认。
+            if (transition.Changed) return;
+
             settled = true;
             foreach (var commit in commits) _store.Commit(commit.SlotKey, commit.Version, commit.Fingerprint);
         }
 
         // 每拍只裁决一次 stable：显式交互也在成功结算后推进水位，否则下一轮会把同一输入误当变化。
+        var stableSlotKey = StableSlot(viewKey, appearanceValue);
+        // 根重建会替换容器骨架：即使区域内容哈希未变，也必须随新根重投一次。
+        // 外观切换由单调代次进入内容指纹，使旧外观的已提交水位失效，无需额外 force。
+        var forceProjectionRewrite = transition.Changed;
+        var stableFingerprint = FrameFingerprint(_stableFingerprint(snapshot), appearanceGeneration);
+        var volatileFingerprint = FrameFingerprint(_volatileFingerprint(snapshot), appearanceGeneration);
         var stableChanged = Changed(
-            StableSlot(viewKey), _stableFingerprint(snapshot), commits, isFrameDependency: true);
-        if (fingerprintShortCircuit && !transition.Changed && !stableChanged)
+            stableSlotKey, stableFingerprint, commits, isFrameDependency: true);
+        if (fingerprintShortCircuit && !forceProjectionRewrite && !stableChanged)
         {
-            // 稳定输入未变 ⇒ 区域不重渲染；仅易变叶子可能变化（心跳定点更新路径 ⇒ Tick）。
+            // 稳定输入与外观代次均未变 ⇒ 区域不重渲染；仅易变叶子可能变化（心跳定点更新路径 ⇒ Tick）。
             if (!Changed(
-                    VolatileSlot(viewKey), _volatileFingerprint(snapshot), commits, isFrameDependency: true))
+                    VolatileSlot(viewKey, appearanceValue), volatileFingerprint, commits, isFrameDependency: true))
             {
                 return RenderOutput.Skip;
             }
@@ -328,6 +374,11 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         {
             regions = await _renderRegions(frame, openKeys, ct).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 调用方 token 已取消 ⇒ 原样传播，不得降级成普通渲染失败 Skip；此前只 Decide 未 Commit。
+            throw;
+        }
         catch (Exception ex)
         {
             // 渲染异常 ⇒ 显式不写，但必须可观测（不得静默吞）；已决策的指纹不提交（下一拍重试）。
@@ -337,7 +388,7 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
 
         // 易变指纹在本拍只裁决一次（与稳定指纹同口径，避免「叶子计划永不可达」）。
         var volatileChanged = Changed(
-            VolatileSlot(viewKey), _volatileFingerprint(snapshot), commits, isFrameDependency: true);
+            VolatileSlot(viewKey, appearanceValue), volatileFingerprint, commits, isFrameDependency: true);
         // stable 已在区域渲染前裁决，此处只处理易变叶子，避免同拍重复登记。
 
         var trees = new List<UiWriteTarget>(regions.Count);
@@ -357,10 +408,11 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
 
             var targetName = TargetName(region.Key);
             if (!Changed(
-                    RegionSlot(viewKey, region.Key),
-                    _hash(UiFragmentWriter.Serialize(bound)),
+                    RegionSlot(viewKey, region.Key, appearanceValue),
+                    FrameFingerprint(_hash(UiFragmentWriter.Serialize(bound)), appearanceGeneration),
                     commits,
-                    targetName))
+                    targetName,
+                    force: forceProjectionRewrite))
             {
                 continue;
             }
@@ -379,10 +431,11 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
             // 流通道无段级增量：全集聚合成一个变更判定（否则全集替换会删除未声明但未变的旧段）。
             var setFingerprint = _hash(StreamSetKey(streamItems));
             if (Changed(
-                    StreamSlot(viewKey, streamContainer.Key),
-                    setFingerprint,
+                    StreamSlot(viewKey, streamContainer.Key, appearanceValue),
+                    FrameFingerprint(setFingerprint, appearanceGeneration),
                     commits,
-                    streamContainer.Key))
+                    streamContainer.Key,
+                    force: forceProjectionRewrite))
             {
                 streams.Add(new UiWriteTarget(streamContainer.Key, UiStreamAppend.Set(streamItems)));
             }
@@ -438,27 +491,65 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         return Done(RenderOutput.Write(UiWritePlan.Composite(composite, interaction, traceId, source)));
     }
 
-    /// <summary>区域槽键（按视图分区：卸载即失效，切回必回源重写）。</summary>
-    private string RegionSlot(string? viewKey, string key)
-        => _regionSlotPrefix + (viewKey ?? "-") + "/" + key + AppearanceSuffix();
+    /// <summary>区域槽键（按视图 × 外观值分区；外观代次另入内容指纹，避免 A→B→A 复用旧水位）。</summary>
+    private string RegionSlot(string? viewKey, string key, string appearance)
+        => _regionSlotPrefix + (viewKey ?? "-") + "/" + key + AppearanceSuffix(appearance);
 
-    /// <summary>流槽键（按 视图 × 流容器 分区；全集指纹水位）。</summary>
-    private string StreamSlot(string? viewKey, string containerKey)
-        => _regionSlotPrefix + (viewKey ?? "-") + "/stream/" + containerKey + AppearanceSuffix();
+    /// <summary>流槽键（按 视图 × 流容器 × 外观值分区；外观代次另入全集内容指纹）。</summary>
+    private string StreamSlot(string? viewKey, string containerKey, string appearance)
+        => _regionSlotPrefix + (viewKey ?? "-") + "/stream/" + containerKey + AppearanceSuffix(appearance);
 
-    /// <summary>外观指纹后缀（M7）：切肤后旧写槽不复用；空指纹保持旧键形态（零回归）。</summary>
-    private string AppearanceSuffix()
-        => _appearanceFingerprint?.Invoke() is { Length: > 0 } fingerprint ? "/" + fingerprint : string.Empty;
+    /// <summary>外观后缀只消费本拍入口固定的值，禁止每个槽位重新读取。</summary>
+    private static string AppearanceSuffix(string appearance)
+        => appearance.Length > 0 ? "/" + appearance : string.Empty;
+
+    /// <summary>
+    /// 帧级指纹显式包含本拍固定的外观槽代次；未注入外观回调时保持原指纹（旧调用方零回归）。
+    /// 使用长度前缀避免外观字符串与输入指纹拼接时产生歧义。
+    /// </summary>
+    private static string FrameFingerprint(string fingerprint, string appearanceGeneration)
+        => appearanceGeneration.Length == 0
+            ? fingerprint
+            : "[app:" + appearanceGeneration.Length + ":" + appearanceGeneration + "]" + fingerprint;
+
+    /// <summary>
+    /// 每视图捕获一次外观值并生成稳定的指纹代次：值每次变化（含 A→B→A）都递增，
+    /// 因而旧外观遗留的 region/stream 内容水位不会被误判为未变；同一代次的失败重试仍按原槽逐目标提交。
+    /// 返回值同时包含代次、原值长度与原值；未注入回调时返回空串，帧/内容指纹保持旧形态。
+    /// </summary>
+    private string CaptureAppearance(string? viewKey, string appearance, bool tracked)
+    {
+        if (!tracked) return string.Empty;
+
+        var scope = viewKey ?? "-";
+        lock (_appearanceGate)
+        {
+            if (!_appearanceStates.TryGetValue(scope, out var state))
+            {
+                state = new AppearanceState { Value = appearance };
+                _appearanceStates.Add(scope, state);
+            }
+            else if (!string.Equals(state.Value, appearance, StringComparison.Ordinal))
+            {
+                state.Value = appearance;
+                state.Generation++;
+            }
+
+            return "g" + state.Generation + ":l" + appearance.Length + ":" + appearance;
+        }
+    }
 
     /// <summary>写目标名（容器键已是 DOM 名 ⇒ 不重复加前缀）。</summary>
     private string TargetName(string key)
         => key.StartsWith(_regionNamePrefix, StringComparison.Ordinal) ? key : _regionNamePrefix + key;
 
-    /// <summary>稳定输入槽键（按视图分区）。</summary>
-    private string StableSlot(string? viewKey) => _stableSlotKey + "/" + (viewKey ?? "-");
+    /// <summary>稳定输入槽键（按视图 × 外观值分区；无外观回调/空值时保持旧键形）。</summary>
+    private string StableSlot(string? viewKey, string appearanceValue)
+        => _stableSlotKey + "/" + (viewKey ?? "-") + AppearanceSuffix(appearanceValue);
 
-    /// <summary>易变输入槽键（按视图分区）。</summary>
-    private string VolatileSlot(string? viewKey) => _volatileSlotKey + "/" + (viewKey ?? "-");
+    /// <summary>易变输入槽键（按视图 × 外观值分区；无外观回调/空值时保持旧键形）。</summary>
+    private string VolatileSlot(string? viewKey, string appearanceValue)
+        => _volatileSlotKey + "/" + (viewKey ?? "-") + AppearanceSuffix(appearanceValue);
 
     /// <summary>流容器（唯一来源 = 视图程序声明；未声明 ⇒ null，调用方按「有流段」判失败）。</summary>
     private UiViewContainer? StreamContainerFor(string? viewKey)
@@ -478,6 +569,13 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         return RenderOutput.Write(plan with { Source = UiWriteSource.Tick });
     }
 
+    /// <summary>每视图外观观测状态；Generation 单调递增，确保 A→B→A 也不会复用旧槽。</summary>
+    private sealed class AppearanceState
+    {
+        public string Value = string.Empty;
+        public long Generation;
+    }
+
     /// <summary>待 DOM 结算的水位；整帧依赖（stable/volatile）不能被 Partial 提交。</summary>
     private sealed class PendingCommit
     {
@@ -494,10 +592,12 @@ public sealed class RegionRenderPipeline<TSnapshot, TFrame> where TSnapshot : cl
         string fingerprint,
         List<PendingCommit> commits,
         string? targetName = null,
-        bool isFrameDependency = false)
+        bool isFrameDependency = false,
+        bool force = false)
     {
         var version = _store.NextVersion(slotKey);
-        if (_store.Decide(slotKey, version, fingerprint) == AcceptDecision.Skip) return false;
+        var decision = _store.Decide(slotKey, version, fingerprint);
+        if (decision == AcceptDecision.Skip && !force) return false;
         commits.Add(new PendingCommit
         {
             SlotKey = slotKey,

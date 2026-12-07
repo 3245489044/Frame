@@ -84,12 +84,35 @@ function Find-GateTarget {
         [Parameter(Mandatory = $true)][string]$Name,
         [string]$Domain = '',
         [switch]$AllowFallback,
-        [hashtable]$Args = @{}
+        [hashtable]$Args = @{},
+        [string]$ExplicitScript = ''
     )
 
     $script = ''
-    try { $script = Resolve-GateScript -Gate $Name -Domain $Domain -AllowFallback:$AllowFallback } catch { $script = '' }
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitScript)) {
+        try {
+            $root = Get-GateRepoRoot
+            $script = if ([IO.Path]::IsPathRooted($ExplicitScript)) { [IO.Path]::GetFullPath($ExplicitScript) }
+                      else { [IO.Path]::GetFullPath((Join-Path $root ($ExplicitScript -replace '/', '\'))) }
+        } catch { $script = '' }
+    }
+    if (-not $script) {
+        try { $script = Resolve-GateScript -Gate $Name -Domain $Domain -AllowFallback:$AllowFallback } catch { $script = '' }
+    }
     if ($script -and (Test-Path -LiteralPath $script)) {
+        if ([IO.Path]::GetFileName($script) -eq 'Invoke-GateRunner.ps1') {
+            $specPath = Find-GateSpec -Name $Name
+            if ($specPath) {
+                $runnerParams = (Get-Command -Name $script).Parameters
+                $merged = @{}
+                foreach ($k in $Args.Keys) {
+                    if ($runnerParams.ContainsKey([string]$k)) { $merged[$k] = $Args[$k] }
+                }
+                $merged['Spec'] = $specPath
+                $merged['Check'] = $true
+                return [pscustomobject]@{ Kind = 'spec'; Script = $script; Args = $merged }
+            }
+        }
         return [pscustomobject]@{ Kind = 'script'; Script = $script; Args = $Args }
     }
 

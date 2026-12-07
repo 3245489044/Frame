@@ -14,6 +14,8 @@ GateBaseline.psm1 —— 门禁基线装载与规范校验（纯原语，无判�
 
 $script:BaselinesRoot = $PSScriptRoot
 $script:Index = $null
+$script:SpecModeByName = $null
+$script:SpecPromotionByName = $null
 
 function Get-BaselinesRoot
 {
@@ -76,18 +78,99 @@ function Get-BaselineIndex
 .SYNOPSIS
     装载单件门禁基线（缺文件即抛：禁隐式空基线导致判据空转）。
 #>
+function Get-BaselineSpecMetadata
+{
+    param([switch]$Refresh)
+
+    if (-not $Refresh -and $null -ne $script:SpecModeByName) { return }
+    $script:SpecModeByName = @{}
+    $script:SpecPromotionByName = @{}
+    try
+    {
+        $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+        if (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'Environment\CentralTest\Tools\Gate\Spec'))) {
+            $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+        }
+        $indexPath = Join-Path $repoRoot 'Environment\CentralTest\Tools\Gate\Spec\_index.json'
+        if (-not (Test-Path -LiteralPath $indexPath)) { return }
+        $doc = Get-Content -LiteralPath $indexPath -Raw | ConvertFrom-Json
+        foreach ($property in @($doc.gates.PSObject.Properties))
+        {
+            $gate = $property.Name
+            $entry = $property.Value
+            $mode = [string]$entry.mode
+            if ($mode -eq 'Report') { $script:SpecModeByName[$gate] = 'shadow' }
+            elseif ($mode -eq 'Enforce') { $script:SpecModeByName[$gate] = 'enforce' }
+            if ($null -ne $entry.promotion) { $script:SpecPromotionByName[$gate] = $entry.promotion }
+            foreach ($rel in @($entry.baselines))
+            {
+                if ([string]::IsNullOrWhiteSpace([string]$rel)) { continue }
+                $name = [IO.Path]::GetFileNameWithoutExtension([string]$rel)
+                if (-not $script:SpecModeByName.ContainsKey($name)) { $script:SpecModeByName[$name] = $script:SpecModeByName[$gate] }
+                if (-not $script:SpecPromotionByName.ContainsKey($name)) { $script:SpecPromotionByName[$name] = $entry.promotion }
+            }
+        }
+    }
+    catch
+    {
+        # 索引缺失/损坏时仍允许按文件名装载事实基线；U13/GateSurfaceFresh 会单独判红。
+        $script:SpecModeByName = @{}
+        $script:SpecPromotionByName = @{}
+    }
+}
+
+function Get-GateSpecMode
+{
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [string]$Default = 'enforce'
+    )
+    Get-BaselineSpecMetadata
+    if ($script:SpecModeByName.ContainsKey($Name)) { return [string]$script:SpecModeByName[$Name] }
+    return $Default
+}
+
 function Import-GateBaseline
 {
     param(
-        [Parameter(Mandatory = $true)][string]$Name
+        [Parameter(Mandatory = $true)][string]$Name,
+        [string]$Path = ''
     )
 
-    $index = Get-BaselineIndex
-    if (-not $index.ContainsKey($Name))
+    if (-not [string]::IsNullOrWhiteSpace($Path))
     {
-        throw "门禁基线文件缺失：$Name.psd1（根 = $($script:BaselinesRoot)；禁内联基线常量；约定见 Baselines\README.md）"
+        $root = [IO.Path]::GetFullPath($script:BaselinesRoot)
+        $candidate = if ([IO.Path]::IsPathRooted($Path)) { [IO.Path]::GetFullPath($Path) }
+                     else { [IO.Path]::GetFullPath((Join-Path $root $Path)) }
+        if (-not $candidate.StartsWith($root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))
+        {
+            throw "基线越出 Baselines 根：$Path"
+        }
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw "门禁基线文件缺失：$Path" }
+        $baselinePath = $candidate
     }
-    return Import-PowerShellDataFile -LiteralPath $index[$Name]
+    else
+    {
+        $index = Get-BaselineIndex
+        if (-not $index.ContainsKey($Name))
+        {
+            throw "门禁基线文件缺失：$Name.psd1（根 = $($script:BaselinesRoot)；禁内联基线常量；约定见 Baselines\README.md）"
+        }
+        $baselinePath = $index[$Name]
+    }
+
+    $data = Import-PowerShellDataFile -LiteralPath $baselinePath
+    Get-BaselineSpecMetadata
+    # 兼容旧脚本：Mode/FlipBy 的作者面已迁到 spec，这里只注入只读有效投影。
+    if ($script:SpecModeByName.ContainsKey($Name))
+    {
+        $data['Mode'] = $script:SpecModeByName[$Name]
+    }
+    if ($script:SpecPromotionByName.ContainsKey($Name) -and $null -ne $script:SpecPromotionByName[$Name])
+    {
+        $data['FlipBy'] = $script:SpecPromotionByName[$Name]
+    }
+    return $data
 }
 
 <#

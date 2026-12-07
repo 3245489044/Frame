@@ -82,6 +82,9 @@ public class LayoutSystem
     /// <summary>待上报的收敛工作集 + 产生它的重算代次（代次用于与投影完成度对齐）。</summary>
     private readonly record struct PendingReport(IReadOnlyList<Entity>? Entities, long Epoch);
 
+    /// <summary>一次顶层重算的实际待算成员与需要参与分配/基准解析的父实体集合。</summary>
+    private readonly record struct PendingWorkSet(HashSet<Entity> Pending, HashSet<Entity> Parents);
+
     /// <summary>
     /// 后置上报收敛结论（唯一上报点：Recalculate → Project 全部结束后调用一次）。
     /// 投影前实体尚无 ComputedLayout，若在重算内部就地上报，必然显示 missing=全部。
@@ -196,30 +199,18 @@ public class LayoutSystem
     /// <summary>内容管线 / 单测入口：只消费显式 Pending（结构变更后的重算），不做几何脏块判定。</summary>
     public void Update()
     {
-        var candidates = _candidates.AllCandidates;
-        var pending = new HashSet<Entity>();
-        var parents = new HashSet<Entity>();
-        foreach (var entity in candidates)
-        {
-            if (!_entityManager.HasComponent<PendingLayoutComponent>(entity))
-                continue;
-            pending.Add(entity);
-            parents.Add(entity);
-            if (_entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parentComp)
-                && parentComp.ParentEntity.IsValid)
-            {
-                parents.Add(parentComp.ParentEntity);
-            }
-        }
+        RecordEntry(string.Empty, LayoutEntrySource.Legacy);
 
-        if (pending.Count == 0)
+        var candidates = _candidates.AllCandidates;
+        var work = BuildPendingWorkSet(candidates, onlyExistingPending: true);
+        if (work.Pending.Count == 0)
             return;
 
         // 报告口径 = 本次工作集：不得让增量重算以「全进程实体」为分母（否则会替他 scope 的实体报违规）。
         // 本入口只重算、不投影：报告按实体自身 scope 分区登记，由各自 scope 的投影完成点触发上报。
         // 禁止在此补 FlushConvergenceReport(string.Empty)：空 scope 永远不会被任何投影追平，
         // 那会把「延后」变成「静默消失」（比误报更坏）；这是 R1 已封堵的旁路，改回即同一病灶复发。
-        RunPending(string.Empty, pending, parents, candidates.Count, pending.ToArray(), null);
+        RunPending(string.Empty, work.Pending, work.Parents, candidates.Count, work.Pending.ToArray(), null);
     }
 
     /// <summary>脏块级重算（几何反应式唯一实现）：只置脏/清尺寸/重算/报告脏块内实体。</summary>
@@ -252,6 +243,8 @@ public class LayoutSystem
     {
         var basisBlocked = new HashSet<Entity>();
         var epoch = ++_layoutEpoch;
+
+        BeginSplitterClampRun();
 
         _allocationNotAdopted = 0;
         _allocationNotAdoptedSample.Clear();
@@ -480,34 +473,15 @@ public class LayoutSystem
             if (parentWidth <= 0 || parentHeight <= 0)
                 return false;
 
-            int dpi = inputs.DeviceDpi;
-            if (dpi <= 0 && _entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parent)
-                && parent.ParentEntity.IsValid)
-            {
-                dpi = _basis.ResolveDeviceDpi(parent.ParentEntity);
-            }
-
+            int dpi = _basis.ResolveDpi(node: entity);
             if (dpi <= 0 && !ResolveUnknownLayoutDpi(entity, ref dpi, ref blockedByBasis))
                 return false;
 
             inputs = inputs with { DeviceDpi = dpi };
         }
 
-        // 比例分支的 minWidth 下界同样要真 DPI 折算：DPI 未知时保持 0（内核不折算），
-        // 由带句柄的下一趟补齐；不得用 96 兜底冒充真实设备 DPI（契约③同口径）。
-        if (!inputs.Constraints.IsFixedPixels && inputs.Constraints.MinWidthDip > 0 && inputs.DeviceDpi <= 0)
-        {
-            int proportionalDpi = _basis.ResolveDeviceDpi(entity);
-            if (proportionalDpi <= 0
-                && _entityManager.TryGetComponent<ParentEntityComponent>(entity, out var dpiParent)
-                && dpiParent.ParentEntity.IsValid)
-            {
-                proportionalDpi = _basis.ResolveDeviceDpi(dpiParent.ParentEntity);
-            }
-
-            if (proportionalDpi > 0)
-                inputs = inputs with { DeviceDpi = proportionalDpi };
-        }
+        // 比例 DIP/文本/Stack 依赖的有效 DPI 已由 BuildInputs 按声明解析；
+        // 未知保持 0（内核不折算），由带句柄的下一趟补齐，不用 96 冒充真实设备 DPI。
 
         // 分割面板不入内核单节点分支：方向/栏宽物理真源在 SplitterLayoutSolver（只读宿主）。
         if (IsSplitterPanelEntity(entity))
@@ -517,7 +491,8 @@ public class LayoutSystem
 
             splitterComputed.Generation = epoch;
             LayoutComponentWriter.WriteComputed(_entityManager, entity, splitterComputed);
-            WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight, knownInputHash: knownInputHash);
+            WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight,
+                deviceDpi: _basis.ResolveDpi(node: entity), knownInputHash: knownInputHash);
             AddOrSetContainerSize(entity, splitterComputed.Left, splitterComputed.Top, splitterComputed.Width, splitterComputed.Height);
             _entityManager.RemoveComponent<PendingLayoutComponent>(entity);
             MarkLayoutApplied(entity);
@@ -564,9 +539,10 @@ public class LayoutSystem
         };
 
         LayoutComponentWriter.WriteComputed(_entityManager, entity, computed);
-        // 比例/dock 路径的基准戳不记 DPI（仅固定像素参与 DPI 脏判定），保持旧口径逐值不变。
+        // 记录本次实际解析到的 DPI（含 0=未知）。是否参与比较由内核按 fixed/DpiSensitive 决定；
+        // 纯比例且无 DIP/文本/Stack 依赖的组即使记录了宿主 DPI，也不会因它变化而失效。
         WriteBasisStamp(entity, parentLeft, parentTop, parentWidth, parentHeight,
-            deviceDpi: inputs.Constraints.IsFixedPixels ? inputs.DeviceDpi : 0,
+            deviceDpi: inputs.DeviceDpi,
             knownInputHash: knownInputHash);
 
         if (!inputs.Constraints.IsFixedPixels && IsContainerEntity(entity))
@@ -712,6 +688,27 @@ public class LayoutSystem
     private readonly Dictionary<string, int> _splitterClampTotalsByScope =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// 每次顶层重算开始时开启新的校正代次：totals 与 attempts 都清零；
+    /// 同一次 RunPending 的多趟 Reconcile/Compute 仍共享额度与上一趟亏空，下一次独立几何重算不继承。
+    /// 同时避免已销毁实体的尝试键跨代次残留，无需订阅 EntityDestroyed。
+    /// </summary>
+    private void BeginSplitterClampRun()
+    {
+        _splitterClampTotalsByScope.Clear();
+        _splitterClampAttempts.Clear();
+    }
+
+    private string ResolveSplitterScope(Entity entity, string requestedScope)
+    {
+        if (!string.IsNullOrEmpty(requestedScope))
+            return requestedScope;
+        return _entityManager.TryGetComponent<ScopeComponent>(entity, out var scope)
+            && !string.IsNullOrEmpty(scope.Scope)
+                ? scope.Scope
+                : "(all)";
+    }
+
     /// <summary>测试缝：最近一次行带结算采用的父宽（须来自父实体已结算几何，或布局同一基准解析）。</summary>
     internal int LastBandParentWidth { get; private set; }
 
@@ -738,15 +735,7 @@ public class LayoutSystem
             return;
         }
 
-        int dpi = 0;
-        foreach (var sibling in siblings)
-            dpi = Math.Max(dpi, _basis.ResolveDeviceDpi(sibling));
-
-        if (dpi <= 0 && _entityManager.TryGetComponent<ParentEntityComponent>(siblings[0], out var parentComp))
-            dpi = _basis.ResolveDeviceDpi(parentComp.ParentEntity);
-
-        if (dpi <= 0)
-            dpi = ProportionalLayoutPolicy.ReferenceDpi;
+        int dpi = _basis.ResolveDpi(members: siblings, parent: parent, useReferenceFallback: true);
 
         // 最小宽下界 = 声明值；未声明时按字形墨迹求得的文本下界。
         // 进入行带分配的判据：任一成员声明了 minWidth（沿用旧语义），
@@ -883,15 +872,7 @@ public class LayoutSystem
             return;
         }
 
-        int dpi = 0;
-        foreach (var child in children)
-            dpi = Math.Max(dpi, _basis.ResolveDeviceDpi(child));
-
-        if (dpi <= 0)
-            dpi = _basis.ResolveDeviceDpi(parent);
-
-        if (dpi <= 0)
-            dpi = ProportionalLayoutPolicy.ReferenceDpi;
+        int dpi = _basis.ResolveDpi(members: children, parent: parent, useReferenceFallback: true);
 
         var allocations = new List<ProportionalLayoutPolicy.Result>(children.Count);
         int overflowPx = StackArrangementPolicy.Arrange(
@@ -1052,9 +1033,7 @@ public class LayoutSystem
             if (!_entityManager.HasComponent<SplitterRatioComponent>(entity))
                 continue;
 
-            int dpi = _basis.ResolveDeviceDpi(entity);
-            if (dpi <= 0)
-                dpi = ProportionalLayoutPolicy.ReferenceDpi;
+            int dpi = _basis.ResolveDpi(node: entity, useReferenceFallback: true, useParentFallback: false);
 
             if (!SplitterContentFitProbe.TryEvaluate(_entityManager, _candidates, entity, dpi, out var fit))
                 continue;
@@ -1088,7 +1067,7 @@ public class LayoutSystem
             return false;
         }
 
-        var scopeKey = string.IsNullOrEmpty(scope) ? "(all)" : scope;
+        var scopeKey = ResolveSplitterScope(entity, scope);
         var correctedInScope = _splitterClampTotalsByScope.GetValueOrDefault(scopeKey);
 
         // 进展判定：同一几何/最小宽/比例下，上一次校正后亏空必须严格减少；否则停手并落显式事实，
@@ -1349,18 +1328,38 @@ public class LayoutSystem
         MarkPendingForRecalculate(recalcSet);
         DropContainerSize(recalcSet);
 
+        var work = BuildPendingWorkSet(recalcSet, onlyExistingPending: false);
+        RunPending(string.Empty, work.Pending, work.Parents, recalcSet.Count, all, null);
+    }
+
+    /// <summary>
+    /// 「候选集 → 实际 pending + parents」唯一构造点：Update 只收已有 Pending，
+    /// RecalculateAll 在调用方补 Pending 后收全量；两者的父链口径完全一致。
+    /// </summary>
+    private PendingWorkSet BuildPendingWorkSet(IEnumerable<Entity> entities, bool onlyExistingPending)
+    {
+        var pending = new HashSet<Entity>();
         var parents = new HashSet<Entity>();
-        foreach (var entity in recalcSet)
+        foreach (var entity in entities)
         {
-            parents.Add(entity);
-            if (_entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parentComp)
-                && parentComp.ParentEntity.IsValid)
-            {
-                parents.Add(parentComp.ParentEntity);
-            }
+            if (onlyExistingPending && !_entityManager.HasComponent<PendingLayoutComponent>(entity))
+                continue;
+
+            pending.Add(entity);
+            AddEntityAndParent(entity, parents);
         }
 
-        RunPending(string.Empty, recalcSet, parents, recalcSet.Count, all, null);
+        return new PendingWorkSet(pending, parents);
+    }
+
+    private void AddEntityAndParent(Entity entity, HashSet<Entity> parents)
+    {
+        parents.Add(entity);
+        if (_entityManager.TryGetComponent<ParentEntityComponent>(entity, out var parentComp)
+            && parentComp.ParentEntity.IsValid)
+        {
+            parents.Add(parentComp.ParentEntity);
+        }
     }
 
     /// <summary>

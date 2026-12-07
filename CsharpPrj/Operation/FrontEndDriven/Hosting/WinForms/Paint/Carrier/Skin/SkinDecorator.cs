@@ -81,18 +81,58 @@ public static partial class SkinDecorator
 
     private static readonly ConditionalWeakTable<Control, SkinState> States = new();
 
+    /// <summary>所有通道共有的装配事实；不强制属性通道创建仅 owner-draw 使用的 <see cref="SkinState"/>。</summary>
+    private static readonly ConditionalWeakTable<Control, AttachmentFacts> AttachmentFacts = new();
+
     /// <summary>
     /// 该控件的像素归属（attach 期裁定一次；绘制期只读）。
-    /// <para>未装配（无状态）⇒ null：调用方据此区分「未裁决」与「已裁决」，禁把 null 当 Platform。</para>
+    /// <para>未装配（无事实）⇒ null：调用方据此区分「未裁决」与「已裁决」，禁把 null 当 Platform。</para>
     /// </summary>
     /// <param name="control">目标控件（可空）。</param>
     internal static SurfaceRenderOwner? RenderOwnerOf(Control? control)
-        => control is not null && States.TryGetValue(control, out var state) ? state.RenderOwner : null;
+        => control is not null && AttachmentFacts.TryGetValue(control, out var facts) ? facts.RenderOwner : null;
 
     /// <summary>该控件装配期定稿的材质槽（未装配 ⇒ 空串）。</summary>
     /// <param name="control">目标控件（可空）。</param>
     internal static string SlotOf(Control? control)
-        => control is not null && States.TryGetValue(control, out var state) ? state.Slot : string.Empty;
+        => control is not null && AttachmentFacts.TryGetValue(control, out var facts) ? facts.Slot : string.Empty;
+
+    /// <summary>决策读取所用的槽（纯事实转发，便于离线验证属性通道不再读空槽）。</summary>
+    internal static string DecisionSlotOf(Control? control) => SlotOf(control);
+
+    /// <summary>记录/更新所有通道共有的装配事实（描述符供全通道刷新重放）。</summary>
+    private static void RecordAttachmentFacts(
+        Control control, ISurfaceDescriptor descriptor, string slot,
+        SurfaceRenderOwner? renderOwner, SurfaceWriterKind writer, SurfaceChannelKind channel)
+        => AttachmentFacts.AddOrUpdate(control, new AttachmentFacts(
+            descriptor, slot, renderOwner, writer, channel));
+
+    /// <summary>清除共有事实；owner-draw 绘制状态由 <see cref="States"/> 另行清理。</summary>
+    private static void ClearAttachmentFacts(Control control) => AttachmentFacts.Remove(control);
+
+    private sealed class AttachmentFacts
+    {
+        internal AttachmentFacts(
+            string slot, SurfaceRenderOwner? renderOwner, SurfaceWriterKind writer,
+            ISurfaceDescriptor? descriptor = null, SurfaceChannelKind channel = SurfaceChannelKind.Unsupported)
+        {
+            Descriptor = descriptor;
+            Slot = slot;
+            RenderOwner = renderOwner;
+            Writer = writer;
+            Channel = channel;
+        }
+
+        internal ISurfaceDescriptor? Descriptor { get; }
+
+        internal string Slot { get; }
+
+        internal SurfaceRenderOwner? RenderOwner { get; }
+
+        internal SurfaceWriterKind Writer { get; }
+
+        internal SurfaceChannelKind Channel { get; }
+    }
 
     /// <summary>
     /// 该控件的写出口决策（**唯一读取面**：Card 计划按槽给出；未登记 ⇒ null）。
@@ -370,6 +410,9 @@ public static partial class SkinDecorator
         internal bool CustomShell { get; set; }
 
         internal PaintEventHandler? Handler { get; set; }
+
+        /// <summary>与 <see cref="Handler"/> 同寿命的 Disposed 退订委托；Detach 必须对称摘除。</summary>
+        internal EventHandler? DisposedHandler { get; set; }
 
         /// <summary>
         /// 整窗合成路径下本控件只作命中区域（不自绘、无外阴影钩子）。

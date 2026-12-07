@@ -356,9 +356,9 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                     continue;
                 }
 
-                // 非空 scope 成功入队即记为候选：后续同 source 的空 scope 才能被重判补偿。
-                RenderScopeCompensation.Instance.ObserveRendered(key, source);
-                _ = renderQueue.Enqueue(key, ReasonOf(key));
+                // 非空 scope 只有在队列返回最终成功后才记为候选：入队拒绝、渲染失败、异常或被取代均不得污染补偿记忆。
+                // 异步等待不阻塞 UI 线程；观察与等待异常在 continuation 内收口，不反向影响渲染队列。
+                _ = EnqueueAndObserveRenderedAsync(renderQueue, key, source);
             }
         }
         catch (ObjectDisposedException)
@@ -376,6 +376,32 @@ public sealed class FunctionExecutedRenderBridge : IDisposable
                 Interlocked.Exchange(ref _drainScheduled, 0);
                 _pendingScopes.Clear();
             }
+        }
+    }
+
+    /// <summary>
+    /// 等待队列的最终渲染结果，仅成功时更新补偿候选。使用 async continuation，不在 UI 线程阻塞等待 TCS；
+    /// 本方法自身吞掉观察阶段的异常，避免未观察任务异常影响事件订阅链或队列消费。
+    /// </summary>
+    private async Task EnqueueAndObserveRenderedAsync(RenderRequestQueue renderQueue, string scope, string? source)
+    {
+        try
+        {
+            var succeeded = await renderQueue.Enqueue(scope, ReasonOf(scope)).ConfigureAwait(false);
+            if (!succeeded || Volatile.Read(ref _disposed) == 1)
+                return;
+
+            RenderScopeCompensation.Instance.ObserveRendered(scope, source);
+        }
+        catch (Exception ex)
+        {
+            FrontEndDrivenLog.Log("FunctionExecutedRender_observe_failed", new
+            {
+                scope,
+                source = source ?? string.Empty,
+                reason = ReasonOf(scope),
+                error = ex.GetType().Name + ": " + ex.Message,
+            });
         }
     }
 

@@ -131,7 +131,8 @@ internal sealed record FrameObservations(
     int LeafCalibrations,
     ThemeFacts Theme,
     AnchorFacts Anchor,
-    IReadOnlyDictionary<string, int> LightDegradedByReason)
+    IReadOnlyDictionary<string, int> LightDegradedByReason,
+    IReadOnlyList<LayoutVerdictFacts> LayoutScopes)
 {
     internal static readonly FrameObservations Empty = new(
         LayoutProjectionStats.Empty,
@@ -140,7 +141,8 @@ internal sealed record FrameObservations(
         0,
         ThemeFacts.None,
         AnchorFacts.None,
-        UiFactCollections.EmptyCounts);
+        UiFactCollections.EmptyCounts,
+        Array.Empty<LayoutVerdictFacts>());
 }
 
 /// <summary>唯一事实账（所有计数唯一来源；日志只读它）。</summary>
@@ -161,12 +163,6 @@ internal sealed record FrameFacts(
         UiFactCollections.EmptyCounts,
         UiFactCollections.EmptyDurations,
         FrameObservations.Empty);
-}
-
-/// <summary>唯一呈现票据；无变化时 <see cref="None"/>。</summary>
-internal sealed record PresentTicket(string FrameId, FrameFacts Facts, IReadOnlyList<string> Sections)
-{
-    internal static readonly PresentTicket None = new("none", FrameFacts.Empty, Array.Empty<string>());
 }
 
 /// <summary>事实出口（日志是投影，不是独立通道）。</summary>

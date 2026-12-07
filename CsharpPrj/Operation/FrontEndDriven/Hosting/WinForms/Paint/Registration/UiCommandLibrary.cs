@@ -312,18 +312,25 @@ public static class UiCommandLibrary
         return saved + "；光源开关已即时生效";
     }
 
-    /// <summary>导出面板全部持久化值（JSON；无缓存 ⇒ 空对象）。</summary>
+    /// <summary>
+    /// 导出面板全部持久化值（JSON；无缓存/端口缺失 ⇒ 空对象）。
+    /// <para>该命令的返回契约是 JSON：基础设施缺失也必须返回可反序列化的 <c>{}</c>，不能返回中文状态句。</para>
+    /// </summary>
+    internal static string PanelStateRestoreForRegression(string scope) => PanelStateRestore(scope);
+
     private static string PanelStateRestore(string scope)
     {
         var store = AppServiceProvider.Resolve<FrontEndDriven.Abstractions.IUiLayoutStateStore>();
         if (store is null)
-            return "面板状态：布局缓存端口未装配";
+            return "{}";
 
-        var payload = store.TryGetPanelValues(scope, out var values)
+        var payload = store.TryGetPanelValues(scope, out var values) && values is not null
             ? values
             : new Dictionary<string, string>();
-        return JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        return JsonSerializer.Serialize(payload, JsonOptions);
     }
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     /// <summary>清除面板状态（空 ⇒ 全部；分隔比例/窗体边界不受影响）。</summary>
     private static string PanelStateReset(string scope)

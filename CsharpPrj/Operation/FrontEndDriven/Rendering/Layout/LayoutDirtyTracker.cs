@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Windows.Forms;
 using ECS.Core;
 using ECS.Components;
 using FrontEndDriven.ECS.Components;
@@ -123,7 +124,7 @@ internal static class LayoutDirtyTracker
 /// 声明输入指纹来自 <see cref="LayoutDirtyTracker.ComputeInputHash"/>。
 /// <para>映射必须无副作用（内核脏判定会重复调用）；平台读取只发生在本侧，内核只收值对象。</para>
 /// </summary>
-internal sealed class LayoutEntityModel : ILayoutModel<Entity>
+internal sealed class LayoutEntityModel : ILayoutModel<Entity>, ILayoutDpiSensitivity<Entity>
 {
     private readonly EntityManager _entityManager;
     private readonly LayoutCandidateIndex _index;
@@ -185,13 +186,98 @@ internal sealed class LayoutEntityModel : ILayoutModel<Entity>
                 ? intrinsic.HeightPx
                 : 0;
 
+        var constraints = BuildConstraints(node);
+        int dpi = _basis.ResolveDpi(node: node, useParentFallback: false);
+        if (dpi <= 0 && (constraints.IsFixedPixels || IsDpiSensitive(node)))
+            dpi = _basis.ResolveDpi(node: node);
+
         return new LayoutInputs(
-            BuildConstraints(node),
+            constraints,
             new LayoutRect(parentLeft, parentTop, parentWidth, parentHeight),
-            _basis.ResolveDeviceDpi(node),
+            dpi,
             intrinsicHeightPx,
             stamp ?? ReadStamp(node),
             LayoutDirtyTracker.ComputeInputHash(_entityManager, node));
+    }
+
+    /// <summary>
+    /// 非固定像素节点是否实际消费 DPI（保守最小集合）：
+    /// 自身声明 MinWidthDip/MinHeightDip；或所属 Stack 会把 DIP 间距与子项 DIP 最小宽换算为像素。
+    /// <para>无声明最小宽的非空文本 Label/ButtonBase 还会经 <see cref="LayoutTextMinWidth"/> 测量文本；
+    /// 有物理控件时按实际类型与 Text 判定，控件未建立时按 Label/Button/LinkLabel 声明类型保守回退。
+    /// 文本/字体运行期变化仍由既有 Pending/声明变更链负责；其他控件不进入该文本算法。</para>
+    /// </summary>
+    public bool IsDpiSensitive(Entity node)
+    {
+        // 分割面板走 SplitterLayoutSolver，比例/栏宽均为物理 px，自身不消费 DIP；
+        // 分割容器的内容最小宽探测会把 DIP/文本下界换算成 px，需保留 DPI 失效。
+        if (_entityManager.HasComponent<SplitterPanelComponent>(node))
+            return false;
+        if (_entityManager.HasComponent<SplitterRatioComponent>(node))
+            return true;
+        if (!IsAllocationMember(node))
+            return false;
+
+        if (HasOwnDpiConstraint(node))
+            return true;
+
+        // 行带/Stack 的 DPI 是组输入（成员物理读数取最大值）。组内任一项有声明/文本/Stack DIP 依赖时，
+        // 全部参与分配的比例成员都必须比较同一个有效 DPI，否则最大 DPI 转移到另一成员时会漏脏。
+        if (_entityManager.TryGetComponent<ParentEntityComponent>(node, out var link)
+            && link.ParentEntity.IsValid)
+        {
+            var siblings = _index.ChildrenOf(link.ParentEntity);
+            foreach (var sibling in siblings)
+            {
+                if (IsAllocationMember(sibling) && HasOwnDpiConstraint(sibling))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>与 ReconcileMinAllocations 完全相同的行带/Stack 成员门槛，排除原生 dock/anchor 与分割面板。</summary>
+    private bool IsAllocationMember(Entity node)
+        => _entityManager.HasComponent<ProportionalLayoutComponent>(node)
+           && !_entityManager.HasComponent<SplitterPanelComponent>(node)
+           && !_entityManager.HasComponent<LayoutIntentComponent>(node)
+           && !LayoutQuery.IsNativeIntent(_entityManager, node);
+
+    /// <summary>节点自身是否把 DPI 引入求解；不包含兄弟组的传导。</summary>
+    private bool HasOwnDpiConstraint(Entity node)
+    {
+        if (_entityManager.TryGetComponent<ProportionalLayoutComponent>(node, out var prop)
+            && (prop.MinWidthDip > 0 || prop.MinHeightDip > 0))
+        {
+            return true;
+        }
+
+        if (IsTextMinWidthCandidate(node))
+            return true;
+
+        // Stack 只接管比例子项；纯 dock=Fill 节点不经过 Stack 的 DIP 间距/约束映射。
+        return _entityManager.HasComponent<ProportionalLayoutComponent>(node)
+            && _entityManager.TryGetComponent<ParentEntityComponent>(node, out var parentComp)
+            && parentComp.ParentEntity.IsValid
+            && _entityManager.HasComponent<LayoutStackComponent>(parentComp.ParentEntity);
+    }
+
+    private bool IsTextMinWidthCandidate(Entity node)
+    {
+        // 有物理控件时与 LayoutTextMinWidth 的实际门槛保持一致：Label/ButtonBase 且文本非空。
+        // 控件尚未建立时无法读 Text，按声明类型保守处理，避免挂载后首次 DPI 变化漏失效。
+        var control = _basis.TryGetControl(node);
+        if (control != null)
+        {
+            return control is (Label or ButtonBase)
+                && !string.IsNullOrWhiteSpace(control.Text);
+        }
+
+        return _entityManager.TryGetComponent<ControlTypeComponent>(node, out var type)
+               && (string.Equals(type.Type, "label", StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(type.Type, "button", StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(type.Type, "linklabel", StringComparison.OrdinalIgnoreCase));
     }
 
     private LayoutBasisStamp ReadStamp(Entity node)

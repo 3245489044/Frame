@@ -23,8 +23,8 @@
     { "path": "FsSink" },
     { "path": "AgentStorage" },
     { "path": "Protocol/CSG" },
-    { "path": "SceneFramework" },
-    { "path": "SceneFrameworkThree" }
+    { "path": "Scene/SceneFramework" },
+    { "path": "Scene/SceneFrameworkThree" }
   ],
   "files": []
 }

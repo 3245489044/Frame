@@ -56,15 +56,18 @@ function Find-RepoRoot {
 
 $repoRoot = Find-RepoRoot
 $tsRoot = Join-Path $repoRoot 'Frame\TypeScriptPrj\TsWorkspace'
-$sceneBake = Join-Path $tsRoot 'SceneBake'
+$sceneRoot = Join-Path $tsRoot 'Scene'
+$sceneBake = Join-Path $sceneRoot 'SceneBake'
+$sceneFramework = Join-Path $sceneRoot 'SceneFramework'
+$sceneFrameworkThree = Join-Path $sceneRoot 'SceneFrameworkThree'
 
 if (-not (Test-Path -LiteralPath $sceneBake -PathType Container)) {
     throw "[scene-toolchain] 找不到 SceneBake 包目录: $sceneBake"
 }
 
-# ── ① 依赖接线（幂等）────────────────────────────────────────
+# ── ① 依赖接线（幂等 + 自愈）────────────────────────────────
 $sceneBakeNodeModules = Join-Path $sceneBake 'node_modules'
-$donorNodeModules = Join-Path $tsRoot 'SceneFrameworkThree\node_modules'
+$donorNodeModules = Join-Path $sceneFrameworkThree 'node_modules'
 
 function Connect-Package([string]$linkPath, [string]$targetPath) {
     if (Test-Path -LiteralPath $linkPath) { return }
@@ -75,6 +78,36 @@ function Connect-Package([string]$linkPath, [string]$targetPath) {
     Write-Step ("接线 {0} → {1}" -f (Split-Path $linkPath -Leaf), $targetPath)
 }
 
+# pnpm 把真实包放在 TsWorkspace 上层的 .pnpm 存储里，donor 只持有指向它的 Junction。
+# 包目录被移动后这些 Junction 全部失效，因此按存储路径重建（不是假设它一直在）。
+$pnpmStore = Join-Path $repoRoot 'Frame\TypeScriptPrj\node_modules\.pnpm'
+function Resolve-StorePackage([string]$packageName) {
+    if (-not (Test-Path -LiteralPath $pnpmStore)) { return $null }
+    $hit = Get-ChildItem -LiteralPath $pnpmStore -Directory -Filter "$packageName@*" -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $hit) { return $null }
+    $inner = Join-Path $hit.FullName "node_modules\$packageName"
+    if (Test-Path -LiteralPath $inner) { return $inner }
+    return $null
+}
+
+if (-not (Test-Path -LiteralPath $donorNodeModules -PathType Container)) {
+    New-Item -ItemType Directory -Path $donorNodeModules | Out-Null
+}
+
+# donor 自身的三方依赖 + 同仓包：断则重建，好则不动。
+foreach ($name in @('three', 'typescript', 'vitest')) {
+    $linkPath = Join-Path $donorNodeModules $name
+    if (Test-Path -LiteralPath $linkPath) { continue }
+    $storePath = Resolve-StorePackage $name
+    if (-not $storePath) {
+        throw "[scene-toolchain] 无法在 $pnpmStore 中找到 $name 的真实包；SceneFrameworkThree 的依赖必须先装好（pnpm install）"
+    }
+    New-Item -ItemType Junction -Path $linkPath -Target $storePath | Out-Null
+    Write-Step ("修复断链 {0} → {1}" -f $name, $storePath)
+}
+Connect-Package (Join-Path $donorNodeModules 'scene-framework') $sceneFramework
+
 if (-not (Test-Path -LiteralPath $sceneBakeNodeModules -PathType Container)) {
     New-Item -ItemType Directory -Path $sceneBakeNodeModules | Out-Null
 }
@@ -82,8 +115,8 @@ if (-not (Test-Path -LiteralPath $sceneBakeNodeModules -PathType Container)) {
 foreach ($name in @('three', '@types', 'typescript', 'vitest')) {
     Connect-Package (Join-Path $sceneBakeNodeModules $name) (Join-Path $donorNodeModules $name)
 }
-Connect-Package (Join-Path $sceneBakeNodeModules 'scene-framework') (Join-Path $tsRoot 'SceneFramework')
-Connect-Package (Join-Path $sceneBakeNodeModules 'scene-framework-three') (Join-Path $tsRoot 'SceneFrameworkThree')
+Connect-Package (Join-Path $sceneBakeNodeModules 'scene-framework') $sceneFramework
+Connect-Package (Join-Path $sceneBakeNodeModules 'scene-framework-three') $sceneFrameworkThree
 
 # ── ② 构建 ─────────────────────────────────────────────────
 $tsc = Join-Path $donorNodeModules '.bin\tsc.CMD'
@@ -120,8 +153,8 @@ else {
 
 # ── ③ 产物校验：缺一即失败 ─────────────────────────────────
 $expected = @(
-    @{ Path = (Join-Path $tsRoot 'SceneFramework\build\index.js'); Name = 'scene-framework' }
-    @{ Path = (Join-Path $tsRoot 'SceneFrameworkThree\build\index.js'); Name = 'scene-framework-three' }
+    @{ Path = (Join-Path $sceneFramework 'build\index.js'); Name = 'scene-framework' }
+    @{ Path = (Join-Path $sceneFrameworkThree 'build\index.js'); Name = 'scene-framework-three' }
     @{ Path = $cliPath; Name = 'scene-bake/cli' }
 )
 

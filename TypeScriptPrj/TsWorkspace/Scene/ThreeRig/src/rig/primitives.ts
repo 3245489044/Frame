@@ -9,71 +9,18 @@ export interface Placement {
 }
 
 /**
- * 圆角盒：与参考实现的 Ei() 等价。
- * 用 3×3×3 分段的盒子，只把落在棱/角上的顶点向内收缩并重建法线，
- * 面中心仍保持平面，因此既有倒角高光，又不会丢失大面积平面。
+ * 圆角盒**不在这里实现**：全仓唯一一份在 `scene-framework-three` 的
+ * `geometry/roundedBox.ts`（Minkowski 拼装：6 面 + 12 棱条 + 8 角块，解析法线、可分段）。
+ *
+ * 本文件曾有一份"3×3×3 盒顶点内缩"的伪圆角（96 顶点 / 108 三角恒定，半径不改段数），
+ * 它与唯一内核语义不同却同样是 `roundedBox(...)`，是最容易踩混的一份重复实现；
+ * 产品与烘焙路径都不再用它，故删除。需要圆角盒请直接：
+ *
+ * ```ts
+ * import { roundedBoxGeometry } from 'scene-framework-three';
+ * roundedBoxGeometry({ width, height, depth, radius, segments });
+ * ```
  */
-export function roundedBox(
-  width: number,
-  height: number,
-  depth: number,
-  radius = 0.02,
-  pivot: 'center' | 'bottom' = 'center',
-): THREE.BufferGeometry {
-  const r = Math.min(radius, width / 2 - 1e-4, height / 2 - 1e-4, depth / 2 - 1e-4);
-  const geometry = new THREE.BoxGeometry(width, height, depth, 3, 3, 3);
-  const position = geometry.attributes.position as THREE.BufferAttribute;
-  const normal = geometry.attributes.normal as THREE.BufferAttribute;
-  const uv = geometry.attributes.uv as THREE.BufferAttribute;
-
-  const hx = width / 2;
-  const hy = height / 2;
-  const hz = depth / 2;
-  const shrink = (value: number, half: number): number => {
-    const magnitude = Math.abs(value);
-    const sign = Math.sign(value);
-    return magnitude > half - 1e-5 ? sign * half : sign * (half - r);
-  };
-
-  const offset = new THREE.Vector3();
-  for (let i = 0; i < position.count; i++) {
-    let x = shrink(position.getX(i), hx);
-    let y = shrink(position.getY(i), hy);
-    let z = shrink(position.getZ(i), hz);
-    const innerX = Math.max(-(hx - r), Math.min(hx - r, x));
-    const innerY = Math.max(-(hy - r), Math.min(hy - r, y));
-    const innerZ = Math.max(-(hz - r), Math.min(hz - r, z));
-    offset.set(x - innerX, y - innerY, z - innerZ);
-    if (offset.lengthSq() > 1e-10) {
-      offset.normalize();
-      const faces =
-        (Math.abs(x) > hx - 1e-5 ? 1 : 0) +
-        (Math.abs(y) > hy - 1e-5 ? 1 : 0) +
-        (Math.abs(z) > hz - 1e-5 ? 1 : 0);
-      if (faces >= 2) {
-        x = innerX + offset.x * r;
-        y = innerY + offset.y * r;
-        z = innerZ + offset.z * r;
-        normal.setXYZ(i, offset.x, offset.y, offset.z);
-      }
-    }
-    position.setXYZ(i, x, y, z);
-
-    const ax = Math.abs(normal.getX(i));
-    const ay = Math.abs(normal.getY(i));
-    const az = Math.abs(normal.getZ(i));
-    if (ax >= ay && ax >= az) uv.setXY(i, z, y);
-    else if (ay >= ax && ay >= az) uv.setXY(i, x, z);
-    else uv.setXY(i, x, y);
-  }
-
-  position.needsUpdate = true;
-  normal.needsUpdate = true;
-  uv.needsUpdate = true;
-  geometry.computeBoundingSphere();
-  if (pivot === 'bottom') geometry.translate(0, height / 2, 0);
-  return geometry;
-}
 
 /** 圆柱：与参考实现的 vt() 等价，默认沿 Y 轴。 */
 export function cylinder(

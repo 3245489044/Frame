@@ -4,7 +4,6 @@ export {
   at,
   cylinder,
   place,
-  roundedBox,
   sphere,
   strut,
   torus,

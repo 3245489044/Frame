@@ -33,7 +33,8 @@ function vec3(params: BuilderParams, key: string, fallback: readonly [number, nu
  * 圆角盒：参数 size [w,h,d]、bevel 圆角半径、segments 弧度细分。
  *
  * 几何由 `roundedBoxGeometry`（Minkowski 拼装，6 面 + 12 棱条 + 8 角块）产出。
- * 默认 2 段：只比单段倒角贵 7%，但棱边是真正的圆弧而不是 45° 削角。
+ * 默认 2 段：与旧伪圆角的 108 三角**同面数**（12 + 16s + 16s² = 108），
+ * 但棱边是真正的两段圆弧而不是 45° 削角；半径 0 时直接退化成 12 三角的直角盒。
  */
 function roundedBoxGeometry(params: BuilderParams): THREE.BufferGeometry {
   const [w, h, d] = vec3(params, "size", [1, 1, 1]);

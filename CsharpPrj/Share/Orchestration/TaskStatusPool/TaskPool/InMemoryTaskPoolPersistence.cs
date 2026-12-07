@@ -81,4 +81,14 @@ public sealed class InMemoryTaskPoolPersistence<TItem> : ITaskPoolPersistence<TI
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(_items.TryRemove(taskKey, out _));
     }
+
+    /// <summary>存在性探针（内存占位无版本轴：显式 revision-unsupported）。</summary>
+    public Task<TaskProbe> ProbeAsync(string taskKey, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var exists = _items.ContainsKey(taskKey);
+        return Task.FromResult(exists
+            ? new TaskProbe(true, 0, false, "revision-unsupported")
+            : TaskProbe.Absent("ur_tasks"));
+    }
 }

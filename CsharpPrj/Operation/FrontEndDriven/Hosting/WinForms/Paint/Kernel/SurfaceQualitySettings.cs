@@ -107,9 +107,26 @@ internal static class SurfaceQualitySettings
         if (store is null)
             return null;
 
-        return store.TryGetSurfaceSelection(out var selection) && !string.IsNullOrWhiteSpace(selection.Profile)
-            ? selection.Profile.Trim()
-            : null;
+        if (!store.TryGetSurfaceSelection(out var selection) || string.IsNullOrWhiteSpace(selection.Profile))
+        {
+            return null;
+        }
+
+        // 未知/历史档不在这里猜测映射：保留 requestedProfile 供诊断，返回当前 profile 由
+        // SurfaceAppearanceSwitch 按声明校验；启动失效时统一 Defaulted 并记录原因。
+        if (!string.IsNullOrWhiteSpace(selection.MigrationReason)
+            && !string.Equals(selection.MigrationReason, "schema-v1-read", StringComparison.Ordinal))
+        {
+            SurfaceCompatLog.Log("SurfaceQualitySettings_selection_migration", new
+            {
+                requested = selection.RequestedProfile,
+                profile = selection.Profile,
+                reason = selection.MigrationReason,
+                schema = selection.SchemaVersion
+            });
+        }
+
+        return selection.Profile.Trim();
     }
 
     /// <summary>读取持久化覆盖项（只读 <c>surface.values</c>；无记录 ⇒ 全 null）。</summary>

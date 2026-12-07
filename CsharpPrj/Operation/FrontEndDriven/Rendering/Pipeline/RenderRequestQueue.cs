@@ -26,7 +26,7 @@ public enum RenderRequestKind
 }
 
 /// <summary>
-/// 渲染请求（M3）：scope+version 去重单队列条目。
+/// 渲染请求（M3）：按 scope 归并的单队列条目；真实版本由底层 <see cref="VersionedKeyedQueue{TKey,TEntry}"/> 分配。
 /// </summary>
 public sealed record RenderRequest
 {
@@ -45,6 +45,11 @@ public sealed record RenderRequest
     /// </summary>
     public bool ScopeAll => RenderScope.IsAll(Scope);
 
+    /// <summary>
+    /// 已废弃：该值从未参与排队、合并或 latest-wins 裁决。真实队列版本由
+    /// <see cref="VersionedKeyedQueue{TKey,TEntry}"/> 在登记时分配；保留此属性仅为避免破坏公开 API 的源码兼容性。
+    /// </summary>
+    [Obsolete("请求版本由 RenderRequestQueue 内部的 VersionedKeyedQueue 分配；外部赋值不影响排队或 latest-wins 语义。")]
     public long Version { get; init; }
 }
 
@@ -69,6 +74,9 @@ public readonly record struct RenderOutcome(bool Succeeded, string? Error)
 /// </summary>
 public sealed class RenderRequestQueue
 {
+    private const string SupersededByDifferentConfig =
+        "superseded-by-different-config：同 scope 的新 FullLoad 使用了不同 ConfigPath";
+
     /// <summary>
     /// 待执行条目：同 scope 合并后可能挂多个等待者（每次入队调用都要拿到同一次渲染的结果），
     /// <see cref="Reasons"/> 记录折叠前的触发原因（去重、保序），用于解释「一条渲染为何由多次请求构成」。
@@ -88,6 +96,15 @@ public sealed class RenderRequestQueue
         public List<string> Reasons { get; } = new();
 
         public bool HasReason(string reason) => Reasons.Contains(reason, StringComparer.Ordinal);
+
+        /// <summary>
+        /// 两个 FullLoad 只有配置路径相同才能共享一次加载结果；路径比较与 ScopeLifecycleStateMachine 保持一致（忽略大小写）。
+        /// 增量请求不携带 ConfigPath，继续按既有 kind 升级规则并入 FullLoad。
+        /// </summary>
+        public bool IsDifferentFullLoadConfig(RenderRequest incomingRequest)
+            => Request.Kind == RenderRequestKind.FullLoad
+               && incomingRequest.Kind == RenderRequestKind.FullLoad
+               && !string.Equals(Request.ConfigPath, incomingRequest.ConfigPath, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// 把同 scope 的后续请求并入本条目：kind 只升不降（FullLoad &gt; IncrementalRender，不允许增量降级掉全量），
@@ -196,16 +213,44 @@ public sealed class RenderRequestQueue
         pending.Waiters.Add(tcs);
 
         bool duplicateReason = false;
+        string? supersededConfigPath = null;
+        string? supersededReason = null;
         bool merged = _latest.TryMergeOrRegister(
             request.Scope,
             pending,
             (existing, incoming) =>
             {
+                // E01：不同配置路径不是同一次加载。保留 latest-wins，但旧条目必须立即拿到明确的取代结果，
+                // 并移走全部 waiter；不能等新配置执行后把结果分发给旧调用方，也不能让旧条目残留 waiter 被重复 Complete。
+                if (existing.IsDifferentFullLoadConfig(incoming.Request))
+                {
+                    supersededConfigPath = existing.Request.ConfigPath;
+                    supersededReason = existing.Request.Reason;
+                    Complete(existing, RenderOutcome.Fail(SupersededByDifferentConfig));
+                    existing.Waiters.Clear();
+                    return incoming;
+                }
+
                 duplicateReason = existing.HasReason(incoming.Request.Reason);
                 existing.Absorb(incoming);
                 return existing;
             },
             out var live);
+
+        if (supersededConfigPath is not null)
+        {
+            FrontEndDrivenLog.Log("RenderRequestQueue_superseded",
+                new
+                {
+                    scope = RenderScope.Label(request.Scope),
+                    kind = request.Kind.ToString(),
+                    reason = request.Reason,
+                    previousReason = supersededReason,
+                    previousConfigPath = supersededConfigPath,
+                    configPath = request.ConfigPath,
+                    error = SupersededByDifferentConfig,
+                });
+        }
 
         // 同拍内重复 reason 折叠为一条：该待执行条目已含同一原因时不再重复落行（真实渲染次数由 drain 完成日志承载）。
         if (!merged || !duplicateReason)

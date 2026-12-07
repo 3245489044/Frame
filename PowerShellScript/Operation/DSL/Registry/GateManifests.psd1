@@ -1342,10 +1342,10 @@
 
     DataEffectSurface = @{
         Domain = 'Data'
-        Args   = @{}
+        Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '效果面守卫（E1–E4）：每键效果载体单源 · 回执 Effects 字段 · 消费面存在 · bool 型删除实现只降不升；基线 = Baselines\Data\DataEffectSurface.psd1（shadow，B1 后翻 enforce）'
+        Note   = '效果面守卫（E1–E4）：每键效果载体单源 · 回执 Effects 字段 · 消费面存在 · bool 型删除实现只降不升；基线 = Baselines\Data\DataEffectSurface.psd1（B1 起 enforce）'
     }
 
     SliceBusinessDrift = @{
@@ -1358,26 +1358,26 @@
 
     SliceActionEvidence = @{
         Domain = 'Data'
-        Args   = @{}
+        Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '破坏性动作证据门（S11）：删除行必须带 cause/effect/completion · applied ⇒ affected>0 · v1 行只报不可判定；判据单源=Share.DataSlice.SliceEffectQuery；基线 = Baselines\Data\SliceActionEvidence.psd1（shadow）'
+        Note   = '破坏性动作证据门（S11）：删除行必须带 cause/effect/completion · applied ⇒ affected>0 · v1 行只报不可判定；判据单源=Share.DataSlice.SliceEffectQuery；基线 = Baselines\Data\SliceActionEvidence.psd1（B5 起 enforce）'
     }
 
     ContainerScopeRead = @{
         Domain = 'Data'
-        Args   = @{}
+        Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '容器读形态门（报告档）：清理入口存在 · 无 AllRounds 的 placement 读 ≤ 基线（B3 目标 0）；基线 = Baselines\Data\ContainerScopeRead.psd1'
+        Note   = '容器读形态门：清理入口存在 · 无 AllRounds 的 placement 读 ≤ 基线（B3 目标 0）；基线 = Baselines\Data\ContainerScopeRead.psd1（B3 起 enforce）'
     }
 
     DeclarationRegistrationParity = @{
         Domain = 'Data'
-        Args   = @{}
+        Args   = @{ Check = $true }
         Tier   = 'fast'
         Expect = 0
-        Note   = '声明/常量一致性门：round.ushar 位置 id ↔ RoundDomainKeys PlacementId 双向差集=0 · 声明位置数 ≥ 基线（防扫描面坍缩）；基线 = Baselines\Data\DeclarationRegistrationParity.psd1（shadow，B3 后翻 enforce）'
+        Note   = '声明/常量一致性门：round.ushar 位置 id ↔ RoundDomainKeys PlacementId 双向差集=0 · 声明位置数 ≥ 基线（防扫描面坍缩）；基线 = Baselines\Data\DeclarationRegistrationParity.psd1（B3 起 enforce）'
     }
 
     SpecBoundary = @{

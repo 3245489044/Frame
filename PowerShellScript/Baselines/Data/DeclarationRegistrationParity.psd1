@@ -4,8 +4,7 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'DeclarationRegistrationParity'
     Source = 'Environment\CentralTest\Tools\Gate\Data\Check-DeclarationRegistrationParity.ps1'
-    Mode   = 'shadow'
-    FlipBy = @{ Date = '2027-03-31'; Criterion = 'B3 运行期注册 round-overlay 后翻 enforce（双向差集=0）'; Owner = 'storage-refactor' }
+    Mode   = 'enforce'
 
     # P3 正对照：声明位置数下限（当前 round-node + round-overlay）。
     MinDeclaredPlacements = @{

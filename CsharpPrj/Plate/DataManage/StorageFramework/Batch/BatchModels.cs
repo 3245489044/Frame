@@ -23,6 +23,9 @@ public enum BatchItemStatus
 
     /// <summary>冲突（并发写 / 版本不符）。</summary>
     Conflict,
+
+    /// <summary>不可判定（载体无版本轴且动作后仍存在；不得伪装成业务拒绝）。</summary>
+    Unknown,
 }
 
 /// <summary>批处理逐项结果（单一来源；域层/UI 直接消费，禁整批静默）。</summary>

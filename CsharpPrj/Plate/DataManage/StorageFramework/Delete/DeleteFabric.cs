@@ -35,11 +35,6 @@ public sealed class DeleteFabric : IDeleteFabric
     /// </summary>
     public static Action<string, string>? Diagnostics;
 
-    private static long _revisionUnsupported;
-
-    /// <summary>版本轴缺失（revision-unsupported）计数：可见、可复算，禁静默。</summary>
-    public long RevisionUnsupportedCount => Interlocked.Read(ref _revisionUnsupported);
-
     private static void Report(string category, string message)
     {
         var sink = Diagnostics;
@@ -254,7 +249,13 @@ public sealed class DeleteFabric : IDeleteFabric
                 }
 
                 if (string.Equals(judged.ReasonCode, CompletionReasonCodes.RevisionUnsupported, StringComparison.Ordinal))
-                    Interlocked.Increment(ref _revisionUnsupported);
+                {
+                    // 载体无版本轴且删除后仍存在 ⇒ 完成不可判定（Unknown），不得伪装成业务拒绝。
+                    return DeleteItemOutcome
+                        .Of(requestedKey, carrierKey, BatchItemStatus.Unknown,
+                            $"{judged.ReasonCode}:{candidate}", probeEvidence, executed)
+                        with { Completion = judged, CascadeEvidence = cascadeEvidence };
+                }
 
                 return DeleteItemOutcome.Rejected(
                     requestedKey, $"{judged.ReasonCode}:{candidate}", carrierKey, probeEvidence, executed)

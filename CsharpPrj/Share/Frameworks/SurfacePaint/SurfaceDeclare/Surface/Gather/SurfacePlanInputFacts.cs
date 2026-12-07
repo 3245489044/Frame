@@ -53,6 +53,7 @@ public sealed record SurfacePlanInputFacts(
             ("backdrop.kind", facts.Backdrop.Kind.ToString()),
             ("backdrop.state", facts.Backdrop.State.ToString()),
             ("backdrop.contentState", facts.Backdrop.ContentState.ToString()),
+            ("backdrop.transport", facts.Backdrop.Transport ?? string.Empty),
             ("backdrop.reason", facts.Backdrop.Reason ?? string.Empty));
 
         return new SurfacePlanInputFacts(

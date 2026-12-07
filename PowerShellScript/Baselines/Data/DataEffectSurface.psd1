@@ -4,8 +4,7 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'DataEffectSurface'
     Source = 'Environment\CentralTest\Tools\Gate\Data\Check-DataEffectSurface.ps1'
-    Mode   = 'shadow'
-    FlipBy = @{ Date = '2027-03-31'; Criterion = 'B1 效果面生效后翻 enforce（bool 型删除实现开始下降）'; Owner = 'storage-refactor' }
+    Mode   = 'enforce'
 
     # E1 效果类型定义点（唯一 = CommitKernel.KeyEffect）。
     TypeDefinitions = @{

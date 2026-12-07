@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Share.CommitKernel;
@@ -83,18 +82,6 @@ public sealed class CommitFactSliceTap : ICommitObserver
         return true;
     }
 
-    private static List<ChangeDraft> BuildDrafts(CommitReceipt receipt)
-    {
-        var drafts = new List<ChangeDraft>(receipt.Changes.Count);
-        foreach (var fact in receipt.Changes)
-        {
-            var mutation = fact.Mutation;
-            var content = mutation.Op == CommitOp.Delete ? null : mutation.Next;
-            var bytes = content is null ? 0 : Encoding.UTF8.GetByteCount(content);
-            var op = mutation.Op == CommitOp.Delete ? ChangeOp.Delete : ChangeOp.Update;
-            drafts.Add(new ChangeDraft(mutation.Table, mutation.Key, op, content, bytes, fact.At));
-        }
-
-        return drafts;
-    }
+    private static IReadOnlyList<ChangeDraft> BuildDrafts(CommitReceipt receipt)
+        => CommitFactProjection.Drafts(receipt);
 }

@@ -59,4 +59,7 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
 
     public Task<PagedTaskPool<TItem>> GetPageAsync(int offset, int pageSize, TaskExecutionStatus? status = null, CancellationToken ct = default)
         => _inner.GetPageAsync(offset, pageSize, status, ct);
+
+    public Task<TaskProbe> ProbeAsync(string taskKey, CancellationToken ct = default)
+        => _inner.ProbeAsync(taskKey, ct);
 }

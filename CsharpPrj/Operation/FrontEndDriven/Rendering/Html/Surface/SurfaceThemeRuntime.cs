@@ -344,13 +344,14 @@ public static partial class SurfaceThemeRuntime
         if (ui.Token(tokenId) is null) return null;
 
         string value;
-        if (publishedPageColor is { } color)
+        if (bodyTransparent)
+        {
+            // body 已裁决透明时，--bg 不得继续被保留的 page_fill 覆盖成不透明色。
+            value = "transparent";
+        }
+        else if (publishedPageColor is { } color)
         {
             value = SurfaceColor.ToCssHexCompact(unchecked((int)color));
-        }
-        else if (bodyTransparent)
-        {
-            value = "transparent";
         }
         else
         {

@@ -34,4 +34,23 @@
         Origin  = 'Derived'
         DueWhen = '按收紧口径实测 8（原基线 4 为 2026-10-17 旧快照；9 命中 - 1 声明头）；只减不增'
     }
+
+    # SW5a/b/c 任务池写面收敛：物理 store 构造只在工厂/组合根；业务端口构造点唯一。
+    SqliteTaskPoolStoreNew = @{
+        Value   = 2
+        Origin  = 'Derived'
+        DueWhen = 'B4 实测 2（工厂 + 兼容构造）；只减不增'
+    }
+
+    PlaneTaskPoolStoreNew = @{
+        Value   = 1
+        Origin  = 'Derived'
+        DueWhen = '组合根唯一构造；新增即第二写路径 ⇒ 红'
+    }
+
+    TaskRecordStoreAdapterNew = @{
+        Value   = 1
+        Origin  = 'Derived'
+        DueWhen = '组合根唯一构造；新增即第二写路径 ⇒ 红'
+    }
 }

@@ -19,13 +19,9 @@ public sealed record DeleteProbe(
     /// <summary>版本受支持（显式声明；不参与推断）。</summary>
     public bool RevisionSupported => RevisionSupport;
 
-    /// <summary>命中（未声明版本支持性 ⇒ 只承认「删除后不存在」为完成证据）。</summary>
-    public static DeleteProbe Found(string carrierKey, string evidence)
+    /// <summary>命中（无版本轴；完成证据只认「删除后不存在」，调用方须显式 revision-unsupported）。</summary>
+    public static DeleteProbe Unversioned(string carrierKey, string evidence)
         => new(true, carrierKey, evidence, 0, false);
-
-    /// <summary>命中（带版本；<paramref name="revision"/>&gt;0 即声明该载体具备版本轴）。</summary>
-    public static DeleteProbe FoundAt(string carrierKey, string evidence, long revision)
-        => new(true, carrierKey, evidence, revision, revision > 0);
 
     /// <summary>命中（版本支持性显式给出；<paramref name="revision"/>=0 表示「支持但当前版本为 0」）。</summary>
     public static DeleteProbe Versioned(

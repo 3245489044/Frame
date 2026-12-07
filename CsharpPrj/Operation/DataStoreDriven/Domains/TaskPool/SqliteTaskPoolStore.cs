@@ -179,16 +179,19 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     /// 存在性 + 真实版本探针（K3）：读 <c>[Doc]</c> 的 <c>__rev</c>。
     /// <para>旧行缺 <c>__rev</c> ⇒ Revision=0（显式 revision-unsupported），禁用 mtime / 重查冒充版本。</para>
     /// </summary>
-    public Task<(bool Exists, long Revision)> ProbeAsync(string taskKey, CancellationToken ct = default)
+    public Task<TaskProbe> ProbeAsync(string taskKey, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(taskKey)) return Task.FromResult((false, 0L));
+        if (string.IsNullOrWhiteSpace(taskKey)) return Task.FromResult(TaskProbe.Absent("task-key-empty"));
 
         var text = ReadDocText(taskKey);
-        if (text is null) return Task.FromResult((false, 0L));
+        if (text is null) return Task.FromResult(TaskProbe.Absent("ur_tasks"));
 
         var revision = ParseRev(UsharpGet.Extract(text, RevPath));
-        return Task.FromResult((true, revision));
+        // 旧行缺 __rev ⇒ 版本轴不可判定（显式 revision-unsupported），禁以 0 冒充对账通过。
+        return Task.FromResult(revision > 0
+            ? TaskProbe.Present(revision)
+            : new TaskProbe(true, 0, false, "revision-unsupported"));
     }
 
     /// <summary>分页读取任务（浏览/导出用）：返回一页 <typeparamref name="TItem"/> 与总数。status 非空时按状态过滤；排序/过滤/分页 SQL 侧下推。</summary>

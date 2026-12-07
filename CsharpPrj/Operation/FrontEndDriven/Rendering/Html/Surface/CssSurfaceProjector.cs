@@ -144,13 +144,50 @@ public static class CssSurfaceProjector
         var tokens = bundle.Tokens.Count > 0 ? bundle.Tokens : null;
         // 指针光与环境光帧解耦：无帧的「仅指针」态 HasValue=false，但指针成员仍必须交给材质投影；
         // 环境段由 ProjectMaterials 内的 HasValue 门禁保持不落笔（不伪造环境光）。
+        var decisions = new Dictionary<string, global::Card.Contract.Plan.UiTransparencyRow>(StringComparer.Ordinal);
+        foreach (var row in bundle.Transparency.Rows.Values)
+        {
+            // 同一槽在 root/nested 可能各有一行；键仍是槽，保守保留首个已登记裁决。
+            decisions.TryAdd(row.Slot, row);
+        }
+
         return ProjectMaterials(
             materials,
             tokens,
             light is { } state && (state.HasValue || HasPointer(state)) ? state : null,
             glass,
             bodyTransparent ?? bundle.WindowPageDecision.HtmlBody == global::Card.Contract.Plan.UiHtmlBodyKind.Transparent,
-            reportPartGaps: true);
+            reportPartGaps: true,
+            decisions: decisions);
+    }
+
+    /// <summary>
+    /// HTML 执行决策：alpha 与原因来自同快照 Card 槽级裁决；CSS Native 只表示页内 backdrop-filter，
+    /// 不冒充窗口透明合成。未登记槽保留显式 HTML 兼容基线，但原因标记为 decision-missing。
+    /// </summary>
+    private static SurfaceFrameProjectionDecision HtmlProjectionDecision(
+        string slot,
+        ResolvedMaterial material,
+        IReadOnlyDictionary<string, global::Card.Contract.Plan.UiTransparencyRow>? decisions)
+    {
+        if (decisions is not null && decisions.TryGetValue(slot, out var row))
+        {
+            var alpha = row.Alpha == global::Card.Contract.Plan.UiAlphaHandling.PrecompositeOpaque
+                ? global::Card.Contract.Plan.UiAlphaHandling.PrecompositeOpaque
+                : global::Card.Contract.Plan.UiAlphaHandling.Preserve;
+            var reason = string.IsNullOrWhiteSpace(row.AlphaReason) ? "html-slot-decision" : row.AlphaReason;
+            return new SurfaceFrameProjectionDecision(
+                alpha,
+                SurfaceBackdropDecision.Native,
+                material.FallbackStep,
+                reason);
+        }
+
+        return SurfaceFrameProjectionDecision.HtmlDefault with
+        {
+            FallbackStep = material.FallbackStep,
+            Reason = "html-decision-missing:" + slot,
+        };
     }
 
     /// <summary>光态是否含可投影的指针成员（无环境帧的「仅指针」态也成立）。</summary>
@@ -187,7 +224,8 @@ public static class CssSurfaceProjector
         SurfaceLightState? light,
         SurfaceGlassSpec? glass,
         bool bodyTransparent = false,
-        bool reportPartGaps = false)
+        bool reportPartGaps = false,
+        IReadOnlyDictionary<string, global::Card.Contract.Plan.UiTransparencyRow>? decisions = null)
     {
         var builder = new CssDocumentBuilder();
         var skipped = new List<string>();
@@ -232,9 +270,10 @@ public static class CssSurfaceProjector
             if (!needClassRule && !needSlotRule) continue;
 
             // 同一材质只解析/规划一次：FacePlan、Border、纹理与决策均来自共享帧文档。
+            var projection = HtmlProjectionDecision(slot, material, decisions);
             var document = SurfaceMaterialFramePlanner.ForMaterial(
                 material, SurfaceOpCapability.Of(supportsBackdrop: true, supportsOwnerDraw: true),
-                SurfaceFrameProjectionDecision.HtmlDefault with { FallbackStep = material.FallbackStep },
+                projection,
                 glass, SurfaceMaterialCatalog.Revision);
             documents.Add(document);
             var decls = MaterialToCss(document, light, tokens, skipped, out var isSpectral);

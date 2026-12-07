@@ -3,8 +3,7 @@
     Schema = 'gate-baseline-v1'
     Gate   = 'SliceActionEvidence'
     Source = 'Environment\CentralTest\Tools\Gate\Data\Check-SliceActionEvidence.ps1'
-    Mode   = 'shadow'
-    FlipBy = @{ Date = '2027-03-31'; Criterion = 'B5 投影只按 Applied 落账后翻 enforce'; Owner = 'storage-refactor' }
+    Mode   = 'enforce'
 
     # 最近提交扫描数（不做全历史扫描）。
     ScanCommits = @{

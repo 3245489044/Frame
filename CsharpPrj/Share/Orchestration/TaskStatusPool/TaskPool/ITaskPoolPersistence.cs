@@ -7,6 +7,19 @@ using System.Threading.Tasks;
 namespace Share.TaskStatusPool.TaskPool;
 
 /// <summary>
+/// 任务存在性 + 版本探针（带版本支持性；与提交同一快照）。
+/// <para><see cref="RevisionSupported"/>=false ⇒ 载体无版本轴，调用方必须显式声明 <c>revision-unsupported</c>。</para>
+/// </summary>
+public sealed record TaskProbe(bool Exists, long Revision, bool RevisionSupported, string? Reason = null)
+{
+    /// <summary>不存在。</summary>
+    public static TaskProbe Absent(string? reason = null) => new(false, 0, true, reason);
+
+    /// <summary>存在（带版本；版本 0 ⇒ 不支持）。</summary>
+    public static TaskProbe Present(long revision) => new(true, revision, revision > 0);
+}
+
+/// <summary>
 /// 任务池持久化端口：通用任务池只依赖本抽象，不耦合具体后端（Sqlite / LiteDB / Local / InMemory）。
 /// 状态字段（Status/RetryCount）为持久化镜像；运行时以状态机为准，落盘供重启回填。
 /// </summary>
@@ -34,11 +47,11 @@ public interface ITaskPoolPersistence<TItem>
     Task<bool> DeleteAsync(string taskKey, CancellationToken ct = default);
 
     /// <summary>
-    /// 存在性 + 版本探针（读己之写判据）：缺省 = <see cref="GetAsync"/> + 版本不支持。
-    /// <para>存储实现若具备行版本列，应覆写为真实版本；否则保持 0（显式 revision-unsupported）。</para>
+    /// 存在性 + 版本探针（读己之写判据）：**必须由载体显式实现**。
+    /// <para>版本轴具备时返回真实版本；不具备时 <see cref="TaskProbe.RevisionSupported"/>=false +
+    /// <c>revision-unsupported</c>（禁以 <c>(exists,0)</c> 默认实现冒充版本对账）。</para>
     /// </summary>
-    async Task<(bool Exists, long Revision)> ProbeAsync(string taskKey, CancellationToken ct = default)
-        => (await GetAsync(taskKey, ct).ConfigureAwait(false) is not null, 0);
+    Task<TaskProbe> ProbeAsync(string taskKey, CancellationToken ct = default);
 
     /// <summary>分页读取任务（浏览/导出用）。offset 从 0 起；status 非空时按状态过滤；返回本页条目与总数。</summary>
     Task<PagedTaskPool<TItem>> GetPageAsync(int offset, int pageSize, TaskExecutionStatus? status = null, CancellationToken ct = default);

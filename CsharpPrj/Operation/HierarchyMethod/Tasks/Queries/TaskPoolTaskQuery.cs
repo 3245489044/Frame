@@ -40,14 +40,14 @@ public sealed class TaskPoolTaskQuery<TItem> : ITaskQuery where TItem : ITaskPoo
     public async Task<bool> ExistsAsync(TaskKey key, CancellationToken ct = default)
         => !key.IsEmpty && await _persistence.GetAsync(key.Value, ct).ConfigureAwait(false) is not null;
 
-    /// <summary>存在性 + 版本探针：版本轴由持久化端口提供（0 = 不支持 ⇒ 显式 revision-unsupported）。</summary>
-    public async Task<TaskProbe> ProbeAsync(TaskKey key, CancellationToken ct = default)
+    /// <summary>存在性 + 版本探针：透传载体版本支持性（0/不支持 ⇒ 显式 revision-unsupported）。</summary>
+    public async Task<Share.Conversation.Ports.TaskProbe> ProbeAsync(TaskKey key, CancellationToken ct = default)
     {
-        if (key.IsEmpty) return TaskProbe.Absent("task-key-empty");
+        if (key.IsEmpty) return Share.Conversation.Ports.TaskProbe.Absent("task-key-empty");
         var probe = await _persistence.ProbeAsync(key.Value, ct).ConfigureAwait(false);
         return probe.Exists
-            ? TaskProbe.Present(probe.Revision)
-            : TaskProbe.Absent("ur_tasks");
+            ? new Share.Conversation.Ports.TaskProbe(true, probe.Revision, probe.RevisionSupported, probe.Reason)
+            : Share.Conversation.Ports.TaskProbe.Absent(probe.Reason ?? "ur_tasks");
     }
 
     public async Task<IReadOnlyList<TaskKey>> GetMembersAsync(ContainerKey history, CancellationToken ct = default)

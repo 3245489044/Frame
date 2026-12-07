@@ -28,6 +28,10 @@ public sealed record SliceEffectRecord(ChangeRecord Change, SliceEffectSnapshot 
 /// </summary>
 public static class SliceEffectQuery
 {
+    /// <summary>变更的内容哈希（Put = Next；Delete = null）。S10 账实对账的唯一读取入口。</summary>
+    public static string? ContentHash(ChangeRecord change)
+        => change.Next?.Hash;
+
     /// <summary>按提交号取全部变更及其效果快照（提交行缺失 ⇒ 空集，不伪造）。</summary>
     public static IReadOnlyList<SliceEffectRecord> Effects(ISliceReadStore store, string commitId)
     {

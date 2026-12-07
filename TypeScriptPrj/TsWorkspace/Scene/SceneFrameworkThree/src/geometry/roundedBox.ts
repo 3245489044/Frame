@@ -131,9 +131,16 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
 
   // 曲面片的正投影 UV：以片内中心方向为视线，把点投到与之正交的平面上。
   // 逐顶点按主轴挑投影面的老做法（boxUv）会在棱条 45° 接缝、角块极点处产生 UV 零面积三角
-  // ——同一三角形的三个顶点落到不同投影面——质检的 check/uv-degenerate 直接判死；
-  // 固定视线后整片是同一个平面投影，片内法线夹角 ≤54.7°，不会与视线相切。
-  const planarUv = (view: Triple, hint?: Triple): ((p: Triple) => [number, number]) => {
+  // ——同一三角形的三个顶点落到不同投影面——质检的 check/uv-degenerate（阈值 1e-8）直接判死。
+  // 投影平面按**片自身的尺度**（而不是整盒尺度）归一化：45 ft 长箱上 5 mm 圆角如果按盒长归一，
+  // UV 面积会掉到 1e-9 量级，照样触发门禁。
+  const planarUv = (
+    view: Triple,
+    spanU: number,
+    spanV: number,
+    origin: Triple,
+    hint?: Triple,
+  ): ((p: Triple) => [number, number]) => {
     const len = Math.hypot(view[0], view[1], view[2]) || 1;
     const n: Triple = [view[0] / len, view[1] / len, view[2] / len];
     let t1: Triple;
@@ -147,11 +154,17 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
     const l1 = Math.hypot(t1[0], t1[1], t1[2]) || 1;
     const u: Triple = [t1[0] / l1, t1[1] / l1, t1[2] / l1];
     const w: Triple = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-    const scale = 2 * (Math.max(hx, hy, hz) || 1);
-    return (p: Triple) => [
-      0.5 + (p[0] * u[0] + p[1] * u[1] + p[2] * u[2]) / scale,
-      0.5 + (p[0] * w[0] + p[1] * w[1] + p[2] * w[2]) / scale,
-    ];
+    const su = 2 * (spanU || 1);
+    const sv = 2 * (spanV || 1);
+    return (p: Triple) => {
+      const dx = p[0] - origin[0];
+      const dy = p[1] - origin[1];
+      const dz = p[2] - origin[2];
+      return [
+        0.5 + (dx * u[0] + dy * u[1] + dz * u[2]) / su,
+        0.5 + (dx * w[0] + dy * w[1] + dz * w[2]) / sv,
+      ];
+    };
   };
 
   // 主面的外凸：sin² 使边界处位移与斜率都为 0，接缝不会出现折痕。
@@ -166,7 +179,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         p: [sx * (hx + d), -inner[1] + 2 * inner[1] * v, -inner[2] + 2 * inner[2] * u],
         n: [sx, 0, 0],
       };
-    }, bulge > 1e-9, planarUv([sx, 0, 0], [0, 0, 1]));
+    }, bulge > 1e-9, planarUv([sx, 0, 0], 2 * inner[2], 2 * inner[1], [sx * hx, 0, 0], [0, 0, 1]));
   }
   for (const sy of [-1, 1]) {
     patch(faceCells, faceCells, (u, v) => {
@@ -175,7 +188,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         p: [-inner[0] + 2 * inner[0] * u, sy * (hy + d), -inner[2] + 2 * inner[2] * v],
         n: [0, sy, 0],
       };
-    }, bulge > 1e-9, planarUv([0, sy, 0], [1, 0, 0]));
+    }, bulge > 1e-9, planarUv([0, sy, 0], 2 * inner[0], 2 * inner[2], [0, sy * hy, 0], [1, 0, 0]));
   }
   for (const sz of [-1, 1]) {
     patch(faceCells, faceCells, (u, v) => {
@@ -184,7 +197,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         p: [-inner[0] + 2 * inner[0] * u, -inner[1] + 2 * inner[1] * v, sz * (hz + d)],
         n: [0, 0, sz],
       };
-    }, bulge > 1e-9, planarUv([0, 0, sz], [1, 0, 0]));
+    }, bulge > 1e-9, planarUv([0, 0, sz], 2 * inner[0], 2 * inner[1], [0, 0, sz * hz], [1, 0, 0]));
   }
 
   // 12 条棱条：绕某轴的 90° 圆弧 × 一条直线段。
@@ -198,6 +211,10 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         const view: Triple = [0, 0, 0];
         view[pa] = sa * Math.SQRT1_2;
         view[pb] = sb * Math.SQRT1_2;
+        // UV 原点取弧中点（45°）：让 UV 里 u/v 都能落到 [0,1] 中部。
+        const stripOrigin: Triple = [0, 0, 0];
+        stripOrigin[pa] = sa * (inner[pa] + radius * Math.SQRT1_2);
+        stripOrigin[pb] = sb * (inner[pb] + radius * Math.SQRT1_2);
         patch(
           segments,
           1,
@@ -216,7 +233,8 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
             return { p, n };
           },
           false,
-          planarUv(view, eAxis),
+          // u 沿轴向（2×inner[axis]），v 沿 90° 弧向（弧长 = radius·π/2）。
+          planarUv(view, 2 * inner[axis], (radius * Math.PI) / 2, stripOrigin, eAxis),
         );
       }
     }
@@ -230,7 +248,8 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
       for (const sz of [-1, 1]) {
         const base = positions.length / 3;
         // 视线取角块对角线；八分之一球面相对它的张角 ≤54.7°，投影不会相切也不会重叠。
-        const cornerUv = planarUv([sx, sy, sz]);
+        // UV 尺度按半径归一，不按盒长归一：45 ft 长箱上的 5 mm 圆角否则会掉到 1e-9 面积。
+        const cornerUv = planarUv([sx, sy, sz], radius, radius, [sx * inner[0], sy * inner[1], sz * inner[2]]);
         const emit = (theta: number, phi: number): void => {
           const nx = sx * Math.cos(theta) * Math.cos(phi);
           const ny = sy * Math.sin(theta) * Math.cos(phi);

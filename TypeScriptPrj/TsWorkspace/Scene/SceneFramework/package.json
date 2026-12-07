@@ -2,7 +2,7 @@
   "name": "scene-framework",
   "version": "0.1.0",
   "type": "module",
-  "description": "SceneFramework — 通用声明式场景核心：SceneDecl、loc 反解、ScenePlan、校验与诊断，不依赖 THREE/DOM。",
+  "description": "SceneFramework — 通用声明式场景核心：SceneDecl、loc 反解、ScenePlan、校验与诊断，以及引擎无关的交互内核 InteractionKit（注册表 / 仲裁 / press-hold 读条），不依赖 THREE/DOM。",
   "main": "build/index.js",
   "types": "build/index.d.ts",
   "files": [

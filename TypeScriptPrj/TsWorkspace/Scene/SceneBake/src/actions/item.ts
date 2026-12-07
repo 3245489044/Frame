@@ -52,6 +52,8 @@ function recipeSource(path: string, seen = new Set<string>()): string {
 
 export function recipeDigest(recipePath: string): string {
   const bytes = recipeSource(resolve(recipePath));
+  // 0.5.2：圆角盒 UV 改为"逐片正投影 + 按片自身尺度归一"（面/棱/角各一套跨度），
+  //        修掉 check/uv-degenerate：45 ft 长箱上的 5 mm 圆角按盒长归一后 UV 面积会掉到 1e-9。
   // 0.5.1：圆角盒换成真 Minkowski 内核（6 面 + 12 棱条 + 8 角块），bevelSegments 从此真的生效、
   //        默认 2；同一份配方重烘出来的顶点/三角与 0.5.0 不同，摘要必须跟着换。
   // 0.5.0：紧凑 parts 支持阵列行（line / grid / series / ring / helix），序号按节点而非行递增。
@@ -59,7 +61,7 @@ export function recipeDigest(recipePath: string): string {
   // 0.4.2：base 模板参与缓存摘要；0.4.1：base 链 / 旋转代号修正。
   // 0.4.0：紧凑 parts / 材质表 / 预算数组。
   // 0.3.0：配方可写 vars / repeat / matrix 公式，产物不再依赖手抄坐标。
-  return sha256Hex(`scene-bake/0.5.1-contract::${bytes}`);
+  return sha256Hex(`scene-bake/0.5.2-contract::${bytes}`);
 }
 
 /** 从 ActionResult.data 取一个字段，缺失返回 undefined。 */

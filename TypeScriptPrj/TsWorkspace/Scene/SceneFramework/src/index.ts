@@ -2,11 +2,14 @@
  * SceneFramework — 纯核心公共入口。
  *
  * 本包只承载与引擎无关的声明式场景能力：SceneDecl、loc 受控词表、loc → placement
- * 反解、ScenePlan、校验与诊断。不依赖 THREE、DOM、Canvas 或 WebGL。
+ * 反解、ScenePlan、校验与诊断，以及交互内核 InteractionKit（InteractionSpec /
+ * InteractionRegistry / resolveFocus / InteractionController）。不依赖 THREE、DOM、
+ * Canvas 或 WebGL。
  *
  * 数据流：
  *   SceneDecl + LocProvider(seed/ctx) → validate → resolve(loc → placements)
  *   → join(node × placement) → ScenePlan（objects / colliders / anchors / diagnostics）
+ *   每帧：场景同步器 → InteractionRegistry → resolveFocus → InteractionController
  */
 
 // ─── 声明契约 ────────────────────────────────────────────────
@@ -212,3 +215,18 @@ export { FrameLoop } from "./runtime/loop.js";
 
 export { AabbPhysicsWorld } from "./physics/world.js";
 export type { MoveResult, RayHit } from "./physics/world.js";
+
+// ─── 交互（InteractionKit）─────────────────────────────────────
+
+export type {
+  CancelPolicy,
+  FocusResult,
+  FocusStatus,
+  InteractionEntry,
+  InteractionMode,
+  InteractionPoint,
+  InteractionSpec,
+  InteractionView,
+} from "./interaction/index.js";
+export { InteractionController, InteractionRegistry, resolveFocus } from "./interaction/index.js";
+export type { InteractionEvents, InteractionTick } from "./interaction/index.js";

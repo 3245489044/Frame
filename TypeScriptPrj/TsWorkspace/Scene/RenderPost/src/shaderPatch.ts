@@ -20,6 +20,32 @@ export interface ShaderPatch {
   cacheKey?: string;
 }
 
+/** 默认作用域：不传 scope 的调用与旧版「一次只能一个实现」语义一致。 */
+export const DEFAULT_PATCH_SCOPE = 'default';
+
+/** 作用域表挂在材质的 userData 上；键名对外可查（测试/排查用）。 */
+export const SHADER_PATCH_USERDATA_KEY = 'renderPost.shaderPatch';
+
+/** three 编译期传入的 shader 对象里本模块会碰的字段。 */
+interface PatchedShader {
+  uniforms: Record<string, THREE.IUniform>;
+  vertexShader: string;
+  fragmentShader: string;
+}
+
+interface ScopeEntry {
+  scope: string;
+  patch: ShaderPatch;
+}
+
+interface PatchTable {
+  entries: ScopeEntry[];
+  hadOwnCompile: boolean;
+  originalCompile?: THREE.MeshStandardMaterial['onBeforeCompile'];
+  hadOwnCacheKey: boolean;
+  originalCacheKey?: THREE.MeshStandardMaterial['customProgramCacheKey'];
+}
+
 function applyChunks(source: string, chunks: PatchChunk[]): string {
   return chunks.reduce((acc, chunk) => acc.replace(chunk.anchor, `${chunk.anchor}\n${chunk.insert}`), source);
 }
@@ -30,22 +56,128 @@ function keyOf(patch: ShaderPatch): string {
   return parts.join('\u0001');
 }
 
+function applyTo(shader: PatchedShader, patch: ShaderPatch): void {
+  if (patch.uniforms) Object.assign(shader.uniforms, patch.uniforms);
+  if (patch.vertex?.length) shader.vertexShader = applyChunks(shader.vertexShader, patch.vertex);
+  if (patch.fragment?.length) shader.fragmentShader = applyChunks(shader.fragmentShader, patch.fragment);
+}
+
+function tableOf(material: THREE.MeshStandardMaterial): PatchTable | undefined {
+  return (material.userData as Record<string, unknown> | undefined)?.[
+    SHADER_PATCH_USERDATA_KEY
+  ] as PatchTable | undefined;
+}
+
+/**
+ * 首次安装时保存原回调，并换成本模块的转发器：
+ * 先跑原 `onBeforeCompile`（如果有），再按作用域顺序插入各段补丁。
+ */
+function ensureTable(material: THREE.MeshStandardMaterial): PatchTable {
+  const existing = tableOf(material);
+  if (existing) return existing;
+
+  const hadOwnCompile = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile');
+  const hadOwnCacheKey = Object.prototype.hasOwnProperty.call(material, 'customProgramCacheKey');
+  const table: PatchTable = {
+    entries: [],
+    hadOwnCompile,
+    originalCompile: hadOwnCompile ? material.onBeforeCompile : undefined,
+    hadOwnCacheKey,
+    originalCacheKey: hadOwnCacheKey ? material.customProgramCacheKey : undefined,
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    const current = tableOf(material);
+    if (!current) return;
+    current.originalCompile?.call(material, shader, renderer);
+    for (const entry of current.entries) {
+      applyTo(shader as PatchedShader, entry.patch);
+    }
+  };
+
+  // 缓存键 = 原键（若有）+ 每个作用域的「作用域名 + 内容键」，顺序稳定。
+  material.customProgramCacheKey = () => {
+    const current = tableOf(material);
+    if (!current) return '';
+    const parts: string[] = [];
+    if (current.hadOwnCacheKey && current.originalCacheKey) {
+      parts.push(String(current.originalCacheKey.call(material)));
+    }
+    for (const entry of current.entries) {
+      parts.push(`${entry.scope}\u0002${keyOf(entry.patch)}`);
+    }
+    return parts.join('\u0001');
+  };
+
+  (material.userData as Record<string, unknown>)[SHADER_PATCH_USERDATA_KEY] = table;
+  return table;
+}
+
+/** 作用域表清空后恢复原回调：曾自有的属性写回，否则删掉自有属性回到原型默认实现。 */
+function uninstall(material: THREE.MeshStandardMaterial, table: PatchTable): void {
+  const writable = material as unknown as Record<string, unknown>;
+  if (table.hadOwnCompile && table.originalCompile) {
+    material.onBeforeCompile = table.originalCompile;
+  } else {
+    delete writable.onBeforeCompile;
+  }
+  if (table.hadOwnCacheKey && table.originalCacheKey) {
+    material.customProgramCacheKey = table.originalCacheKey;
+  } else {
+    delete writable.customProgramCacheKey;
+  }
+  delete (material.userData as Record<string, unknown>)[SHADER_PATCH_USERDATA_KEY];
+}
+
 /**
  * 给 MeshStandardMaterial 挂上声明式补丁。
  *
- * 同一材质再次调用会整体替换（`onBeforeCompile` 只能有一个实现），
- * 多段内容请合并成一次 patch 传进来。
+ * 规则（03-D）：
+ * - **同作用域**再次安装 = 整体替换该作用域的内容（不会残留上一版 GLSL 段）；
+ * - **不同作用域** = 合并，按首次安装顺序依次插入同一份 shader 源；
+ * - 安装前保存原 `onBeforeCompile` / `customProgramCacheKey`，`restoreShaderPatch` 可还原；
+ * - 缓存键由各作用域内容派生，作用域名计入键成分。
  */
-export function applyShaderPatch(material: THREE.MeshStandardMaterial, patch: ShaderPatch): void {
-  const uniforms = patch.uniforms ?? {};
-  const vertex = patch.vertex ?? [];
-  const fragment = patch.fragment ?? [];
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = applyChunks(shader.vertexShader, vertex);
-    shader.fragmentShader = applyChunks(shader.fragmentShader, fragment);
-  };
-  material.customProgramCacheKey = () => keyOf(patch);
+export function applyShaderPatch(
+  material: THREE.MeshStandardMaterial,
+  patch: ShaderPatch,
+  scope: string = DEFAULT_PATCH_SCOPE,
+): void {
+  const table = ensureTable(material);
+  const index = table.entries.findIndex((entry) => entry.scope === scope);
+  if (index >= 0) table.entries[index] = { scope, patch };
+  else table.entries.push({ scope, patch });
+}
+
+/**
+ * 卸载一个作用域的补丁并还原原回调。
+ * 返回是否真的卸载了（作用域不存在时 false，便于调用方按需判断）。
+ * 全部作用域卸载后，材质回到补丁前的行为。
+ */
+export function restoreShaderPatch(
+  material: THREE.MeshStandardMaterial,
+  scope: string = DEFAULT_PATCH_SCOPE,
+): boolean {
+  const table = tableOf(material);
+  if (!table) return false;
+  const index = table.entries.findIndex((entry) => entry.scope === scope);
+  if (index < 0) return false;
+  table.entries.splice(index, 1);
+  if (table.entries.length === 0) uninstall(material, table);
+  return true;
+}
+
+/** 无视作用域，一次性还原该材质的全部补丁（材质释放前的兜底）。 */
+export function restoreAllShaderPatches(material: THREE.MeshStandardMaterial): boolean {
+  const table = tableOf(material);
+  if (!table) return false;
+  uninstall(material, table);
+  return true;
+}
+
+/** 已安装的作用域名（按安装顺序）；补丁链排查用。 */
+export function listShaderPatchScopes(material: THREE.MeshStandardMaterial): string[] {
+  return tableOf(material)?.entries.map((entry) => entry.scope) ?? [];
 }
 
 /** 世界坐标注入的内容（全部为调用方 GLSL）。 */
@@ -75,6 +207,7 @@ export interface WorldSpaceInjection {
 export function injectWorldSpace(
   material: THREE.MeshStandardMaterial,
   injection: WorldSpaceInjection,
+  scope: string = DEFAULT_PATCH_SCOPE,
 ): void {
   const varying = injection.varyingName ?? 'vWorldPos';
   const fragment: PatchChunk[] = [
@@ -104,5 +237,5 @@ export function injectWorldSpace(
     fragment,
   };
   if (injection.cacheKey) patch.cacheKey = injection.cacheKey;
-  applyShaderPatch(material, patch);
+  applyShaderPatch(material, patch, scope);
 }

@@ -1,21 +1,31 @@
 import * as THREE from 'three';
-import { qualityRank, type Quality } from './quality.js';
+import { qualityBelow, qualityRank, type Quality } from './quality.js';
 import type { PlanarReflectionSink } from './planarReflection.js';
-import { QUAD_VERT, SUNVIS_FRAG } from './shaders/index.js';
 import { RenderTargetPool, type RenderTargets } from './core/renderTargetPool.js';
 import { BloomPass } from './passes/bloomPass.js';
 import { CompositePass } from './passes/compositePass.js';
 import { DepthBlurPass } from './passes/depthBlurPass.js';
 import { ExposurePass } from './passes/exposurePass.js';
 import { FinalPass } from './passes/finalPass.js';
-import { GradePass } from './passes/gradePass.js';
+import { GRADE_STATE_KEYS, GradePass } from './passes/gradePass.js';
 import { SsaoPass } from './passes/ssaoPass.js';
+import { SunVisibilityPass } from './passes/sunVisibilityPass.js';
 import { VolumetricPass } from './passes/volumetricPass.js';
+import { createLensDirt } from './passes/lensDirt.js';
 import { msaaSamples, planarReflectionScale } from './core/renderTargetPolicy.js';
+import { POST_HANDLES } from './core/postHandles.js';
+import type { FrameContext, RenderPass } from './core/renderPass.js';
+import { RENDER_POST_SHARED_KEYS, SharedResourceRegistry } from './core/sharedResources.js';
 
 /**
  * Saltline 风格 HDR 后处理管线：
  * scene(HDR) → SSAO → 体积光 → 合成 → Bloom/Streak → 调色 → FXAA/颗粒 → 画布
+ *
+ * 结构调整（03 切片）：
+ * - 每个后处理级都是一个 `RenderPass`，只通过 `FrameContext.inputs/outputs` 交换纹理句柄；
+ * - 管线只做三件「非 Pass」的事：平面反射（镜像相机渲一遍场景）、武器层覆盖（补渲 depth）、
+ *   以及给调色准备好的帧标量（太阳屏幕位置/可见度、相机拖尾、曝光）；
+ * - 管线稍微积到的提升态在这里归口：`clamp` 玩法键 → `ctx.state` 只读传入，Pass 不认识语义。
  */
 
 export interface PostState {
@@ -24,27 +34,41 @@ export interface PostState {
   ads: number;
 }
 
+/**
+ * 帧时间自适应降档的旋钮。
+ * 判定口径全部用「秒」而不是帧数，这样 30Hz / 60Hz / 120Hz 设备的行为一致；
+ * 统计窗口与连续时长分开，避免单帧尖峰直接把画质打下去。
+ */
+export interface AdaptiveQualityOptions {
+  /** 判定为慢帧的帧时间阈值（秒），默认 0.030。 */
+  slowFrame?: number;
+  /** 连续慢多少秒才降档，默认 5。 */
+  demoteAfter?: number;
+  /** 统计窗口（秒），默认 0.5。 */
+  window?: number;
+  /** 最低档位，默认 'low'。 */
+  floor?: Quality;
+  /** 降档后回调：宿主需要同步阴影分辨率、像素比等管线外参数时用。 */
+  onDemote?: (quality: Quality) => void;
+}
+
 export class PostPipeline {
   private readonly quadScene = new THREE.Scene();
   private readonly quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly quad: THREE.Mesh;
+  private readonly quadGeometry: THREE.BufferGeometry;
   private readonly quadInitialMaterial: THREE.MeshBasicMaterial;
 
   private resources!: RenderTargets;
   private readonly rtPool: RenderTargetPool;
-  private adaptIndex = 0;
+  private readonly shared: SharedResourceRegistry;
 
   private get rtScene(): THREE.WebGLRenderTarget { return this.resources.scene; }
-  private get rtComposite(): THREE.WebGLRenderTarget { return this.resources.composite; }
-  private get rtLdr(): THREE.WebGLRenderTarget { return this.resources.ldr; }
   /** @internal */ get rtDown(): THREE.WebGLRenderTarget[] { return this.resources.down; }
   /** @internal */ get rtUp(): THREE.WebGLRenderTarget[] { return this.resources.up; }
   /** @internal */ get rtStreakA(): THREE.WebGLRenderTarget { return this.resources.streakA; }
   /** @internal */ get rtStreakB(): THREE.WebGLRenderTarget { return this.resources.streakB; }
   private get rtReflect(): THREE.WebGLRenderTarget { return this.resources.reflect; }
-  private get rtSunVis(): THREE.WebGLRenderTarget { return this.resources.sunVis; }
-  private get rtAdaptA(): THREE.WebGLRenderTarget { return this.resources.adaptA; }
-  private get rtAdaptB(): THREE.WebGLRenderTarget { return this.resources.adaptB; }
   /** @internal */ get matSsao(): THREE.ShaderMaterial { return this.ssaoPass.material; }
   /** @internal */ get matBlur(): THREE.ShaderMaterial { return this.blurPass.material; }
   /** @internal */ get matVol(): THREE.ShaderMaterial { return this.volumetricPass.material; }
@@ -53,6 +77,7 @@ export class PostPipeline {
   /** @internal */ get matDown(): THREE.ShaderMaterial { return this.bloomPass.downMaterial; }
   /** @internal */ get matUp(): THREE.ShaderMaterial { return this.bloomPass.upMaterial; }
   /** @internal */ get matStreak(): THREE.ShaderMaterial { return this.bloomPass.streakMaterial; }
+  /** @internal */ get matSunVis(): THREE.ShaderMaterial { return this.sunVisibilityPass.material; }
   /** @internal */ get matGrade(): THREE.ShaderMaterial { return this.gradePass.material; }
   /** @internal */ get matFinal(): THREE.ShaderMaterial { return this.finalPass.material; }
 
@@ -62,15 +87,24 @@ export class PostPipeline {
   private readonly tmpRefUp = new THREE.Vector3();
   private readonly tmpRefTarget = new THREE.Vector3();
 
-  private readonly ssaoPass: SsaoPass;
   private readonly blurPass: DepthBlurPass;
+  private readonly ssaoPass: SsaoPass;
   private readonly volumetricPass: VolumetricPass;
   private readonly compositePass: CompositePass;
-  private readonly exposurePass: ExposurePass;
-  private readonly matSunVis: THREE.ShaderMaterial;
   private readonly bloomPass: BloomPass;
+  private readonly sunVisibilityPass: SunVisibilityPass;
+  private readonly exposurePass: ExposurePass;
   private readonly gradePass: GradePass;
   private readonly finalPass: FinalPass;
+  /** 注册顺序即调度顺序；resize/dispose 也按此顺序。 */
+  private readonly passes: RenderPass[];
+
+  /** 本帧命名纹理句柄：Pass 产出一项，管线就并给后续 Pass。帧末清空。 */
+  private readonly handles: Record<string, THREE.Texture | null> = {};
+  /** 本帧 clamp 后的玩法态：只读传给每个 Pass。 */
+  private readonly frameState: Record<string, number> = {};
+  private frameDt = 0;
+  private frameTime = 0;
 
   private width = 1;
   private height = 1;
@@ -92,6 +126,12 @@ export class PostPipeline {
   private readonly motion = new THREE.Vector2();
   private hasPrevCam = false;
   private motionBlur = 0;
+  private sunStrength = 0;
+  private adaptive: AdaptiveQualityOptions | null = null;
+  private perfTime = 0;
+  private perfFrames = 0;
+  private slowTime = 0;
+  private disposed = false;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -104,9 +144,20 @@ export class PostPipeline {
      * 由调用方拥有（材质侧），管线只写不建。
      */
     private readonly reflection: PlanarReflectionSink | null = null,
+    /**
+     * 共享资源注册表（全屏四边形几何、镜头脏污贴图）。
+     * 多条管线要共享同一份资源就传同一个实例；不传则各自一份，模块顶层因此没有全局态。
+     */
+    shared?: SharedResourceRegistry,
   ) {
+    this.shared = shared ?? new SharedResourceRegistry();
+
     this.quadInitialMaterial = new THREE.MeshBasicMaterial();
-    this.quad = new THREE.Mesh(this.makeQuadGeometry(), this.quadInitialMaterial);
+    this.quadGeometry = this.shared.acquire(
+      RENDER_POST_SHARED_KEYS.quadGeometry,
+      () => this.makeQuadGeometry(),
+    );
+    this.quad = new THREE.Mesh(this.quadGeometry, this.quadInitialMaterial);
     this.quadScene.add(this.quad);
 
     const gl = this.renderer.getContext();
@@ -120,22 +171,30 @@ export class PostPipeline {
     const draw = (material: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null): void => {
       this.pass(material, target);
     };
+    // 模糊核在 AO 与体积光里各被复用两次（目标不同），所以是共享子步骤而非独立流水级。
     this.blurPass = new DepthBlurPass(draw);
-    this.ssaoPass = new SsaoPass(draw);
-    this.volumetricPass = new VolumetricPass(draw);
+    this.ssaoPass = new SsaoPass(draw, this.blurPass);
+    this.volumetricPass = new VolumetricPass(draw, this.blurPass);
     this.compositePass = new CompositePass(draw);
-    this.exposurePass = new ExposurePass(draw);
-
-    this.matSunVis = this.makeMat(SUNVIS_FRAG, {
-      tShadow: { value: null },
-      uShadowMatrix: { value: new THREE.Matrix4() },
-      uCamPos: { value: new THREE.Vector3() },
-      uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-      uHasShadow: { value: 0 },
-    });
     this.bloomPass = new BloomPass(draw);
-    this.gradePass = new GradePass(draw);
+    this.sunVisibilityPass = new SunVisibilityPass(draw);
+    this.exposurePass = new ExposurePass(draw);
+    this.gradePass = new GradePass(
+      draw,
+      this.shared.acquire(RENDER_POST_SHARED_KEYS.lensDirt, () => createLensDirt()),
+    );
     this.finalPass = new FinalPass(draw);
+
+    this.passes = [
+      this.ssaoPass,
+      this.volumetricPass,
+      this.compositePass,
+      this.bloomPass,
+      this.sunVisibilityPass,
+      this.exposurePass,
+      this.gradePass,
+      this.finalPass,
+    ];
 
     this.quality = 'high';
     this.setSize(1, 1);
@@ -148,17 +207,6 @@ export class PostPipeline {
     return geo;
   }
 
-  private makeMat(fragmentShader: string, uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial {
-    return new THREE.ShaderMaterial({
-      vertexShader: QUAD_VERT,
-      fragmentShader,
-      uniforms,
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false,
-    });
-  }
-
   setSize(width: number, height: number): void {
     const w = Math.max(2, Math.floor(width));
     const h = Math.max(2, Math.floor(height));
@@ -167,9 +215,8 @@ export class PostPipeline {
     this.height = h;
 
     this.resources = this.rtPool.rebuild(w, h, this.quality);
-    this.adaptIndex = 0;
+    for (const pass of this.passes) pass.resize(w, h);
   }
-
 
   setQuality(quality: Quality): void {
     if (quality === this.quality) return;
@@ -191,10 +238,87 @@ export class PostPipeline {
     this.exposure = exposure;
   }
 
+  /** 开启/关闭帧时间自适应降档；管线自己降档后通过 onDemote 通知宿主。 */
+  setAdaptiveQuality(options: AdaptiveQualityOptions | null): void {
+    this.adaptive = options;
+    this.perfTime = 0;
+    this.perfFrames = 0;
+    this.slowTime = 0;
+  }
+
+  /** 每帧调用；窗口满了才评估一次，避免个别卡顿直接触发降档。 */
+  private trackFrame(dt: number): void {
+    const adaptive = this.adaptive;
+    if (!adaptive) return;
+    const window = adaptive.window ?? 0.5;
+    this.perfTime += Math.min(Math.max(dt, 0), 0.1);
+    this.perfFrames += 1;
+    if (this.perfTime < window) return;
+    const average = this.perfTime / this.perfFrames;
+    this.perfTime = 0;
+    this.perfFrames = 0;
+    this.slowTime = average > (adaptive.slowFrame ?? 0.03) ? this.slowTime + window : 0;
+    if (this.slowTime < (adaptive.demoteAfter ?? 5)) return;
+    this.slowTime = 0;
+    const next = qualityBelow(this.quality, adaptive.floor ?? 'low');
+    if (!next) return;
+    this.setQuality(next);
+    adaptive.onDemote?.(next);
+  }
+
+  /** 整屏绘制：本管线唯一持有全屏三角形与渲染器的地方。 */
   private pass(mat: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null): void {
     this.quad.material = mat;
     this.renderer.setRenderTarget(target);
     this.renderer.render(this.quadScene, this.quadCam);
+  }
+
+  /**
+   * 调度一个流水级：建一帧只读 ctx（inputs 是本帧已产出的句柄，outputs 为空收集器），
+   * execute 完把 outputs 并回句柄表，供下一级按名消费。
+   */
+  private runPass(pass: RenderPass): void {
+    const outputs: Record<string, THREE.Texture | null> = {};
+    const ctx: FrameContext = {
+      renderer: this.renderer,
+      camera: this.camera,
+      viewCamera: this.viewCamera,
+      sun: this.sun,
+      dt: this.frameDt,
+      time: this.frameTime,
+      width: this.width,
+      height: this.height,
+      targets: this.resources,
+      state: this.frameState,
+      inputs: this.handles,
+      outputs,
+      exposure: this.exposure,
+      bloomStrength: this.bloomPass.strength,
+      streakStrength: this.bloomPass.streakStrength,
+      sunScreen: this.tmpSunScreen,
+      sunStrength: this.sunStrength,
+      motion: this.motion,
+    };
+    pass.execute(ctx);
+    for (const name of Object.keys(outputs)) this.handles[name] = outputs[name];
+  }
+
+  /** 帧初：句柄表只留场景输入；帧末清空，Pass 无法跨帧缓存纹理引用。 */
+  private beginFrame(): void {
+    for (const name of Object.keys(this.handles)) delete this.handles[name];
+    this.handles[POST_HANDLES.sceneColor] = this.rtScene.texture;
+    this.handles[POST_HANDLES.sceneDepth] = this.rtScene.depthTexture;
+  }
+
+  private endFrame(): void {
+    for (const name of Object.keys(this.handles)) delete this.handles[name];
+  }
+
+  /** 玩法键只在这里 clamp 一次；missing/非有限数给 0，Pass 侧再兜一层。 */
+  private collectState(state: PostState | undefined): void {
+    this.frameState[GRADE_STATE_KEYS.damage] = clampUnit(state?.damage);
+    this.frameState[GRADE_STATE_KEYS.lowHealth] = clampUnit(state?.lowHealth);
+    this.frameState[GRADE_STATE_KEYS.ads] = clampUnit(state?.ads);
   }
 
   /** 平面反射：镜像相机渲染一次场景，供地面水洼按投影坐标采样。 */
@@ -247,98 +371,17 @@ export class PostPipeline {
     sink.uReflectOn.value = 1;
   }
 
-  /** 0 关闭，1 正常强度；只影响调色阶段的相机拖尾。 */
-  setMotionBlur(strength: number): void {
-    this.motionBlur = Math.max(0, Math.min(1, strength));
-    if (this.motionBlur === 0) this.motion.set(0, 0);
-  }
-
-  render(dt: number, time: number, state: PostState): void {
-    const hdrScene = this.scene;
-    const cam = this.camera;
-    const aspect = cam.aspect;
-
-    // 0. 平面反射（阴影贴图也在这里更新，主渲染复用）
-    // 参考：阴影按质量隔帧刷新，静态场景下省掉大量重复绘制。
-    this.frame++;
-    const rank = qualityRank(this.quality);
-    // test/low 每 4 帧、medium 每 3 帧、high 每 2 帧、ultra 每帧刷新阴影。
-    const shadowInterval = rank >= 4 ? 1 : rank === 3 ? 2 : rank === 2 ? 3 : 4;
-    this.renderer.shadowMap.needsUpdate = this.frame < 2 || this.frame % shadowInterval === 0;
-    this.renderReflection(cam);
-
-    // 1. 场景 → HDR
-    this.renderer.setRenderTarget(this.rtScene);
-    this.renderer.clear();
-    this.renderer.render(hdrScene, cam);
-    const depth = this.rtScene.depthTexture;
-    this.ssaoPass.updateProjection(cam);
-
-    const useAo = rank >= 2;
-    let aoTexture: THREE.Texture | null = null;
-    const useVol = rank >= 2 && this.hdr && !!this.sun.shadow.map;
-
-    // 2. SSAO
-    if (useAo) {
-      aoTexture = this.ssaoPass.render(cam, depth, this.resources, this.blurPass);
-    }
-
-    // 3. 体积光
-    const shadowMap = this.sun.shadow.map;
-    let volTexture: THREE.Texture | null = null;
-    if (useVol && shadowMap) {
-      volTexture = this.volumetricPass.render(
-        cam,
-        this.sun,
-        depth,
-        shadowMap,
-        this.resources,
-        this.blurPass,
-      );
-    }
-
-    // 3.5 武器层：所有世界深度消费者完成后再清深度，避免污染 SSAO/体积光。
+  /** 武器层：所有世界深度消费者（SSAO/体积光）跑完后再补渲并清深度。 */
+  private drawViewLayer(): void {
     this.renderer.setRenderTarget(this.rtScene);
     this.renderer.autoClear = false;
     this.renderer.clearDepth();
-    this.renderer.render(hdrScene, this.viewCamera);
+    this.renderer.render(this.scene, this.viewCamera);
     this.renderer.autoClear = true;
+  }
 
-    // 4. 合成
-    this.compositePass.render(
-      this.rtScene.texture,
-      aoTexture,
-      useAo,
-      volTexture,
-      useVol && !!shadowMap,
-      this.rtComposite,
-    );
-
-    // 5. Bloom
-    const useBloom = rank >= 2;
-    const bloom = this.bloomPass.render(useBloom, this.resources, this.rtComposite);
-
-    // 5.4 太阳可见度通道（阴影贴图沿太阳方向步进）
-    const shadowVis = this.sun.shadow.map;
-    const sv = this.matSunVis.uniforms;
-    sv.tShadow.value = shadowVis ? shadowVis.texture : null;
-    (sv.uShadowMatrix.value as THREE.Matrix4).copy(this.sun.shadow.matrix);
-    const visCamPos = this.tmpCamPos.setFromMatrixPosition(cam.matrixWorld);
-    (sv.uCamPos.value as THREE.Vector3).copy(visCamPos);
-    const visSunDir = this.tmpSunDir.copy(this.sun.position).normalize();
-    (sv.uSunDir.value as THREE.Vector3).copy(visSunDir);
-    sv.uHasShadow.value = shadowVis ? 1 : 0;
-    this.pass(this.matSunVis, this.rtSunVis);
-
-    // 5.5 自适应曝光：从最深层 mip 读平均亮度，按 tau=1.5s 收敛
-    const lumSrc = bloom.luminance;
-    const prevAdapt = this.adaptIndex === 0 ? this.rtAdaptA : this.rtAdaptB;
-    const nextAdapt = this.adaptIndex === 0 ? this.rtAdaptB : this.rtAdaptA;
-    this.exposurePass.render(dt, prevAdapt, nextAdapt, lumSrc, this.rtSunVis.texture);
-    this.adaptIndex = 1 - this.adaptIndex;
-
-    // 6. 调色
-    // 相机角速度近似成屏幕位移；只做单向拖尾，静止时完全关闭。
+  /** 相机角速度近似成屏幕位移（只做单向拖尾），并算太阳屏幕位置与可见度。 */
+  private updateFrameScalars(cam: THREE.PerspectiveCamera): void {
     if (this.hasPrevCam && this.motionBlur > 0) {
       this.tmpCamQuat.copy(this.prevCamQuat).invert().multiply(cam.quaternion);
       this.tmpCamEuler.setFromQuaternion(this.tmpCamQuat, 'YXZ');
@@ -351,7 +394,7 @@ export class PostPipeline {
     }
     this.prevCamQuat.copy(cam.quaternion);
     this.hasPrevCam = true;
-    // 太阳屏幕位置与可见度（供 flare / lens dirt）
+
     this.tmpSunDir.copy(this.sun.position).normalize();
     this.tmpCamPos.setFromMatrixPosition(cam.matrixWorld);
     this.tmpSunNdc.copy(this.tmpCamPos).addScaledVector(this.tmpSunDir, 600).project(cam);
@@ -361,45 +404,100 @@ export class PostPipeline {
       this.tmpSunNdc.z < 1 &&
       Math.abs(this.tmpSunNdc.x) < 1.15 &&
       Math.abs(this.tmpSunNdc.y) < 1.15;
-    this.gradePass.render({
-      scene: this.rtComposite.texture,
-      bloom: bloom.bloom,
-      streak: bloom.streak,
-      bloomStrength: bloom.strength,
-      streakStrength: bloom.streakStrength,
-      adaptation: prevAdapt.texture,
-      sunVisibility: this.rtSunVis.texture,
-      time,
-      aspect,
-      exposure: this.exposure,
-      damage: THREE.MathUtils.clamp(state.damage, 0, 1),
-      lowHealth: THREE.MathUtils.clamp(state.lowHealth, 0, 1),
-      ads: THREE.MathUtils.clamp(state.ads, 0, 1),
-      sunScreen: this.tmpSunScreen.set(
-        this.tmpSunNdc.x * 0.5 + 0.5,
-        this.tmpSunNdc.y * 0.5 + 0.5,
-      ),
-      sunColor: this.sun.color,
-      sunStrength: onScreen ? Math.pow(facing, 1.5) : 0,
-      motion: this.motion,
-    }, this.rtLdr);
+    this.tmpSunScreen.set(this.tmpSunNdc.x * 0.5 + 0.5, this.tmpSunNdc.y * 0.5 + 0.5);
+    this.sunStrength = onScreen ? Math.pow(facing, 1.5) : 0;
+  }
+
+  /** 0 关闭，1 正常强度；只影响调色阶段的相机拖尾。 */
+  setMotionBlur(strength: number): void {
+    this.motionBlur = Math.max(0, Math.min(1, strength));
+    if (this.motionBlur === 0) this.motion.set(0, 0);
+  }
+
+  render(dt: number, time: number, state?: PostState): void {
+    this.trackFrame(dt);
+    this.frameDt = dt;
+    this.frameTime = time;
+    this.collectState(state);
+
+    const cam = this.camera;
+    const rank = qualityRank(this.quality);
+
+    // 0. 平面反射（阴影贴图也在这里更新，主渲染复用）
+    // 参考：阴影按质量隔帧刷新，静态场景下省掉大量重复绘制。
+    this.frame++;
+    // test/low 每 4 帧、medium 每 3 帧、high 每 2 帧、ultra 每帧刷新阴影。
+    const shadowInterval = rank >= 4 ? 1 : rank === 3 ? 2 : rank === 2 ? 3 : 4;
+    this.renderer.shadowMap.needsUpdate = this.frame < 2 || this.frame % shadowInterval === 0;
+    this.renderReflection(cam);
+
+    // 1. 场景 → HDR
+    this.renderer.setRenderTarget(this.rtScene);
+    this.renderer.clear();
+    this.renderer.render(this.scene, cam);
+    this.beginFrame();
+
+    // 2. SSAO（medium 及以上）
+    this.ssaoPass.enabled = rank >= 2;
+    this.runPass(this.ssaoPass);
+
+    // 3. 体积光（medium 及以上、HDR、且有阴影贴图）
+    this.volumetricPass.enabled = rank >= 2 && this.hdr;
+    this.runPass(this.volumetricPass);
+
+    // 3.5 武器层：所有世界深度消费者完成后再清深度，避免污染 SSAO/体积光。
+    this.drawViewLayer();
+
+    // 4. 合成
+    this.runPass(this.compositePass);
+
+    // 5. Bloom（关闭时 Pass 自己写回退句柄）
+    this.bloomPass.enabled = rank >= 2;
+    this.runPass(this.bloomPass);
+
+    // 5.4 太阳可见度通道（阴影贴图沿太阳方向步进）
+    this.runPass(this.sunVisibilityPass);
+
+    // 5.5 自适应曝光：从最深层 mip 读平均亮度，按 tau=1.5s 收敛
+    this.runPass(this.exposurePass);
+
+    // 6. 调色
+    this.updateFrameScalars(cam);
+    this.runPass(this.gradePass);
 
     // 7. FXAA / 颗粒 → 画布
-    this.finalPass.render(this.rtLdr.texture, this.width, this.height, time);
+    this.runPass(this.finalPass);
+
+    this.endFrame();
   }
 
+  /**
+   * 门面释放收口：先逐个 Pass 释放（材质/自建模糊核），再释目标池，
+   * 最后把共享几何/贴图按引用计数归还（最后一个使用者才真正 dispose）。
+   * 幂等：重复调用直接返回。
+   */
   dispose(): void {
-    this.rtPool.dispose();
-    this.quad.geometry.dispose();
-    this.quadInitialMaterial.dispose();
-    this.ssaoPass.dispose();
+    if (this.disposed) return;
+    this.disposed = true;
+
+    for (const pass of this.passes) pass.dispose();
     this.blurPass.dispose();
-    this.volumetricPass.dispose();
-    this.compositePass.dispose();
-    this.bloomPass.dispose();
-    this.exposurePass.dispose();
-    this.matSunVis.dispose();
-    this.gradePass.dispose();
-    this.finalPass.dispose();
+    this.quadInitialMaterial.dispose();
+    this.rtPool.dispose();
+
+    this.shared.release(RENDER_POST_SHARED_KEYS.quadGeometry);
+    this.shared.release(RENDER_POST_SHARED_KEYS.lensDirt);
+    this.endFrame();
   }
+
+  /** @internal 存活 RT 数；自检与测试断言「连续多帧无泄漏、dispose 后归零」。 */
+  get renderTargetCount(): number {
+    return this.rtPool.liveCount;
+  }
+}
+
+/** 玩法键 clamp 到 0..1；缺失或非有限数一律 0（不静默当 1 放行）。 */
+function clampUnit(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
 }

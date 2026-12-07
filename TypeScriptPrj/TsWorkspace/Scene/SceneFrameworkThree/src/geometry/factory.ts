@@ -186,6 +186,9 @@ export const INLINE_GEOMETRY_FACTORIES: Readonly<Record<string, GeometryFactoryF
 /**
  * 几何工厂：优先查引擎无关 GeometryRegistry（BuiltGeometry 描述），
  * 未命中再回落内联 Three 工厂。返回 undefined 表示两种来源都没有该 kind。
+ *
+ * 扩展 kind（`extrude` / `lathe` / `sweep`）只留注入位：实现由 SceneBake 装配入口
+ * 通过 `registerExtrude / registerLathe / registerSweep` 登记，框架不内置专用造型。
  */
 export class GeometryFactory {
   private readonly registry?: GeometryRegistry;
@@ -208,6 +211,21 @@ export class GeometryFactory {
   /** 注入挤出轮廓工厂（由 SceneBake 装配入口调用，避免 three-kit 反向依赖 bake 包）。 */
   registerExtrude(factory: ExtrudeFactory): void {
     this.inline.set("extrude", factory);
+  }
+
+  /**
+   * 注入旋转剖面（lathe）工厂。
+   *
+   * 为什么不在本包内联实现：lathe 携带烘焙专用参数（refine / ripple / plates / thickness），
+   * 实现与表面后处理都在 SceneBake；框架只登记接线（05-C），保持 framework 不反向依赖内容实现。
+   */
+  registerLathe(factory: GeometryFactoryFn): void {
+    this.inline.set("lathe", factory);
+  }
+
+  /** 注入脊线扫掠（sweep）工厂；同 lathe，由装配入口注入实现。 */
+  registerSweep(factory: GeometryFactoryFn): void {
+    this.inline.set("sweep", factory);
   }
 
   build(kind: string, params: BuilderParams): THREE.BufferGeometry | undefined {

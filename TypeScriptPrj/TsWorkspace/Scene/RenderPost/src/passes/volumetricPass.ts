@@ -2,12 +2,33 @@ import * as THREE from 'three';
 import { VOL_FRAG } from '../shaders/index.js';
 import { createFullscreenMaterial, type FullscreenDraw } from '../core/fullscreen.js';
 import type { RenderTargets } from '../core/renderTargetPool.js';
-import type { DepthBlurPass } from './depthBlurPass.js';
+import { POST_HANDLES } from '../core/postHandles.js';
+import {
+  requireInput,
+  writeOutput,
+  type FrameContext,
+  type PassCapabilities,
+  type RenderPass,
+} from '../core/renderPass.js';
+import { DepthBlurPass } from './depthBlurPass.js';
 
-export class VolumetricPass {
+/**
+ * 体积光（屏幕空间沿太阳方向步进阴影贴图）+ 双向按深度加权的可分离模糊。
+ * 太阳与阴影贴图都从 ctx 取，Pass 不再持有场景对象。
+ */
+export class VolumetricPass implements RenderPass {
+  readonly name = 'volumetric';
+  readonly capabilities: PassCapabilities = { needsDepth: true, writesHdr: true };
+  enabled = true;
+
   readonly material: THREE.ShaderMaterial;
+  private readonly blur: DepthBlurPass;
+  private readonly ownsBlur: boolean;
 
-  constructor(private readonly draw: FullscreenDraw) {
+  constructor(
+    private readonly draw: FullscreenDraw,
+    blur?: DepthBlurPass,
+  ) {
     this.material = createFullscreenMaterial(VOL_FRAG, {
       tDepth: { value: null },
       tShadow: { value: null },
@@ -30,8 +51,21 @@ export class VolumetricPass {
       uFarZ: { value: 900 },
       uFarHaze: { value: 0.42 },
     });
+    this.blur = blur ?? new DepthBlurPass(draw);
+    this.ownsBlur = blur === undefined;
   }
 
+  /** 从 ctx 取相机/太阳/场景深度，产出 `volumetric` 句柄；无阴影贴图时本帧不产出。 */
+  execute(ctx: FrameContext): void {
+    if (!this.enabled) return;
+    const shadowMap = ctx.sun.shadow.map;
+    if (!shadowMap) return;
+    const depth = requireInput(ctx, POST_HANDLES.sceneDepth);
+    const vol = this.shade(ctx.camera, ctx.sun, depth, shadowMap, ctx.targets);
+    writeOutput(ctx, POST_HANDLES.volumetric, vol);
+  }
+
+  /** @deprecated 走 execute(ctx)；此签名保留给旧接线。 */
   render(
     camera: THREE.PerspectiveCamera,
     sun: THREE.DirectionalLight,
@@ -39,6 +73,27 @@ export class VolumetricPass {
     shadowMap: THREE.WebGLRenderTarget,
     targets: RenderTargets,
     blur: DepthBlurPass,
+  ): THREE.Texture {
+    return this.shade(camera, sun, depth, shadowMap, targets, blur);
+  }
+
+  /** 无自有资源可重建；体积光尺寸跟随目标池。 */
+  resize(): void {
+    // 目标池重建即完成。
+  }
+
+  dispose(): void {
+    this.material.dispose();
+    if (this.ownsBlur) this.blur.dispose();
+  }
+
+  private shade(
+    camera: THREE.PerspectiveCamera,
+    sun: THREE.DirectionalLight,
+    depth: THREE.Texture | null,
+    shadowMap: THREE.WebGLRenderTarget,
+    targets: RenderTargets,
+    blur: DepthBlurPass = this.blur,
   ): THREE.Texture {
     const vol = this.material.uniforms;
     vol.tDepth.value = depth;
@@ -79,9 +134,5 @@ export class VolumetricPass {
       0.3,
     );
     return targets.volTmp.texture;
-  }
-
-  dispose(): void {
-    this.material.dispose();
   }
 }

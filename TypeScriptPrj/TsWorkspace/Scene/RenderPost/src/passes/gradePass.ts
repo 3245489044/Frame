@@ -1,7 +1,26 @@
 import * as THREE from 'three';
 import { GRADE_FRAG } from '../shaders/index.js';
 import { createFullscreenMaterial, type FullscreenDraw } from '../core/fullscreen.js';
+import { POST_HANDLES } from '../core/postHandles.js';
+import {
+  readState,
+  requireInput,
+  writeOutput,
+  type FrameContext,
+  type PassCapabilities,
+  type RenderPass,
+} from '../core/renderPass.js';
 import { createLensDirt } from './lensDirt.js';
+
+/**
+ * 玩法态键名（由产品层约定，RenderPost 只按键读取、不解释语义）。
+ * 管线负责 clamp 到 0..1；Pass 侧缺键即安全默认 0。
+ */
+export const GRADE_STATE_KEYS = {
+  damage: 'damage',
+  lowHealth: 'lowHealth',
+  ads: 'ads',
+} as const;
 
 export interface GradeFrame {
   scene: THREE.Texture;
@@ -14,9 +33,10 @@ export interface GradeFrame {
   time: number;
   aspect: number;
   exposure: number;
-  damage: number;
-  lowHealth: number;
-  ads: number;
+  /** @deprecated 改由 ctx.state 按 `GRADE_STATE_KEYS` 读取；字段仅保留给旧接线。 */
+  damage?: number;
+  lowHealth?: number;
+  ads?: number;
   sunScreen: THREE.Vector2;
   sunColor: THREE.Color;
   sunStrength: number;
@@ -24,12 +44,29 @@ export interface GradeFrame {
   motion: THREE.Vector2;
 }
 
-export class GradePass {
-  readonly material: THREE.ShaderMaterial;
-  private readonly dirtTex: THREE.CanvasTexture;
+/**
+ * 调色：AgX 混合、ACES 风格压缩、自适应曝光、太阳光晕、镜头脏污、故障/低血/开镜反馈、
+ * 色差/暗角/颗粒/相机拖尾。
+ *
+ * 玩法反馈不再是「管线传专属字段」：本 Pass 从 `ctx.state` 按 `GRADE_STATE_KEYS` 取只读值，
+ * 缺键走 0，不参与任何玩法判断。
+ */
+export class GradePass implements RenderPass {
+  readonly name = 'grade';
+  readonly capabilities: PassCapabilities = { writesHdr: false };
+  enabled = true;
 
-  constructor(private readonly draw: FullscreenDraw) {
-    this.dirtTex = createLensDirt();
+  readonly material: THREE.ShaderMaterial;
+  private readonly dirtTex: THREE.Texture;
+  private readonly ownsDirt: boolean;
+
+  constructor(
+    private readonly draw: FullscreenDraw,
+    /** 可注入共享镜头脏污贴图；注入时不归本 Pass 释放。 */
+    dirt?: THREE.Texture,
+  ) {
+    this.dirtTex = dirt ?? createLensDirt();
+    this.ownsDirt = dirt === undefined;
     this.material = createFullscreenMaterial(GRADE_FRAG, {
       tScene: { value: null },
       tBloom: { value: null },
@@ -64,7 +101,49 @@ export class GradePass {
     });
   }
 
+  execute(ctx: FrameContext): void {
+    if (!this.enabled) return;
+    this.shade(
+      {
+        scene: requireInput(ctx, POST_HANDLES.composite),
+        bloom: requireInput(ctx, POST_HANDLES.bloom),
+        streak: requireInput(ctx, POST_HANDLES.streak),
+        bloomStrength: ctx.bloomStrength,
+        streakStrength: ctx.streakStrength,
+        adaptation: requireInput(ctx, POST_HANDLES.adaptation),
+        sunVisibility: requireInput(ctx, POST_HANDLES.sunVisibility),
+        time: ctx.time,
+        aspect: ctx.camera.aspect,
+        exposure: ctx.exposure,
+        damage: readState(ctx, GRADE_STATE_KEYS.damage),
+        lowHealth: readState(ctx, GRADE_STATE_KEYS.lowHealth),
+        ads: readState(ctx, GRADE_STATE_KEYS.ads),
+        sunScreen: ctx.sunScreen,
+        sunColor: ctx.sun.color,
+        sunStrength: ctx.sunStrength,
+        motion: ctx.motion,
+      },
+      ctx.targets.ldr,
+    );
+    writeOutput(ctx, POST_HANDLES.ldr, ctx.targets.ldr.texture);
+  }
+
+  /** @deprecated 走 execute(ctx)；此签名保留给旧接线。 */
   render(frame: GradeFrame, target: THREE.WebGLRenderTarget): void {
+    this.shade(frame, target);
+  }
+
+  /** 无自有资源可重建；LDR 目标与脏污贴图分别由目标池/共享注册表管理。 */
+  resize(): void {
+    // 目标池重建即完成。
+  }
+
+  dispose(): void {
+    this.material.dispose();
+    if (this.ownsDirt) this.dirtTex.dispose();
+  }
+
+  private shade(frame: GradeFrame, target: THREE.WebGLRenderTarget): void {
     const grade = this.material.uniforms;
     grade.tScene.value = frame.scene;
     grade.tBloom.value = frame.bloom;
@@ -74,9 +153,9 @@ export class GradePass {
     grade.uTime.value = frame.time;
     grade.uAspect.value = frame.aspect;
     grade.uExposure.value = frame.exposure;
-    grade.uDamage.value = frame.damage;
-    grade.uLowHealth.value = frame.lowHealth;
-    grade.uAds.value = frame.ads;
+    grade.uDamage.value = frame.damage ?? 0;
+    grade.uLowHealth.value = frame.lowHealth ?? 0;
+    grade.uAds.value = frame.ads ?? 0;
     grade.uSaturation.value = 1.0;
     grade.tAdapt.value = frame.adaptation;
     grade.tDirt.value = this.dirtTex;
@@ -86,10 +165,5 @@ export class GradePass {
     (grade.uSunColor.value as THREE.Color).copy(frame.sunColor);
     (grade.uMotion.value as THREE.Vector2).copy(frame.motion);
     this.draw(this.material, target);
-  }
-
-  dispose(): void {
-    this.material.dispose();
-    this.dirtTex.dispose();
   }
 }

@@ -3,38 +3,47 @@
  *
  * 记号（都与像素无关）：
  *   t ∈ [0,1]      归一化高度（头顶 0，脚底 1）
- *   w(t)           行宽，单位取「身高」—— 即 w = (该行覆盖面积) / H
+ *   w(t)           行跨度，单位取「身高」—— 即 w = (该行左右边界跨度) / H
  *   c(t)           行中心，同一单位
  *   L(t)=c-w/2     R(t)=c+w/2      单区间模型下的左右边
+ *
+ * 左右边界不是「第一个非零像素」，而是覆盖量的分位点：
+ *   L(q) = inf{ x : ∫_0^x ρ dx' ≥ q·A }，R(q) 对称，q 固定为 2%
+ * 这样对实心渲染几乎就是几何边界（2% 面积只在边缘两三个像素内），
+ * 对线框参考图也稳定：2% 亮度一定还落在最外那条轮廓线上，内部的密集线条不会影响包络。
+ * 这也让「线框的填充率」成为一个可报告的诊断量：fill = A / span，实心≈1，线框≈0.2–0.4。
  *
  * 由此得到的都是闭式量：
  *   面积      A = ∫ w dt
  *   对称差    DS = ∫ (max(R1,R2) - min(L1,L2)) dt
- *   交并比    IoU = (A1+A2-DS) / DS         （等价形式，避免重复积分）
+ *   交并比    IoU = ∫[L,R]∩[L',R'] / ∫[L,R]∪[L',R']
  *   宽度差    ‖w1-w2‖²₂ = (Δâ0)² + ½Σ(Δâk²+Δb̂k²)   （Parseval，级数截断后严格成立）
  *   周长      P = ∫ (√(1+L'²) + √(1+R'²)) dt
- *
- * 这些量对平移、等比缩放、像素栅格都不敏感：只要两条曲线对齐，指标就只反映形状。
  */
 
-/** 覆盖率图：每像素 0..1 的覆盖权重（由亮度与双峰模型得到，不是布尔掩码）。 */
+/** 覆盖率图：每像素 0..1 的覆盖权重（由亮度与二次曲面背景模型得到，不是布尔掩码）。 */
 export interface Coverage {
   readonly width: number;
   readonly height: number;
   readonly data: Float64Array;
 }
 
-/** 逐行的三件事：积分宽度、加权中心、以及「单区间模型的残差」。 */
+/** 逐行的包络与质量：分位边界、跨度、中心、填充率。 */
 export interface SilhouetteModel {
   /** 采样行数（图的像素行数）。 */
   readonly rows: number;
-  /** w[i] = 第 i 行的覆盖率之和（像素）。 */
-  readonly wWide: Float64Array;
-  /** c[i] = 第 i 行的加权中心（像素，相对裁剪区左缘）。 */
-  readonly cCenter: Float64Array;
-  /** gap[i] = 该行左右边界跨度 - 覆盖量；单区间模型漏掉的「洞」（腿缝、臂缝）。 */
-  readonly gap: Float64Array;
-  /** 有效行范围（覆盖量超过 minRun 的首末行）。 */
+  /** sum[i] = 第 i 行的覆盖率积分（像素），不是宽度，是「这一行有多少墨」。 */
+  readonly sum: Float64Array;
+  /** lo/hi = 覆盖率 q 分位处的左右边界（像素，相对裁剪区左缘）。 */
+  readonly lo: Float64Array;
+  readonly hi: Float64Array;
+  /** span = hi - lo：该行的横向跨度（像素）。 */
+  readonly span: Float64Array;
+  /** center = (lo + hi) / 2。 */
+  readonly center: Float64Array;
+  /** fill = sum / span：实心渲染≈1，线框≈0.2–0.4。 */
+  readonly fill: Float64Array;
+  /** 有效行范围（覆盖量超过整幅最大行 1% 的首末行）。 */
   readonly top: number;
   readonly bottom: number;
 }
@@ -58,87 +67,95 @@ export interface Spectrum {
 }
 
 const EPS = 1e-12;
+/** 一行算「实心」的最低填充率：参考图实心行≥0.4，边缘光带<0.1，几何投影恒为 1。 */
+const SOLID_MIN = 0.2;
 
-/** 覆盖率 → 逐行模型。行宽用覆盖量积分，避免「第一个暗像素」这种整像素跳变。 */
-export function buildModel(cov: Coverage, minRunRatio = 0.02): SilhouetteModel {
+/** 覆盖率 → 逐行模型。q 是覆盖量分位（默认 2%），不是像素阈值。 */
+export function buildModel(cov: Coverage, q = 0.02): SilhouetteModel {
   const { width, height, data } = cov;
-  const wWide = new Float64Array(height);
-  const cCenter = new Float64Array(height);
-  const gap = new Float64Array(height);
-  let top = -1;
-  let bottom = -1;
-  const minRun = Math.max(1, minRunRatio * width);
+  const sum = new Float64Array(height);
+  const lo = new Float64Array(height);
+  const hi = new Float64Array(height);
+  const span = new Float64Array(height);
+  const center = new Float64Array(height);
+  const fill = new Float64Array(height);
+  let maxSum = 0;
 
   for (let y = 0; y < height; y++) {
     const base = y * width;
     let total = 0;
-    let moment = 0;
-    for (let x = 0; x < width; x++) {
-      const v = data[base + x];
-      total += v;
-      moment += v * (x + 0.5);
-    }
-    wWide[y] = total;
-    cCenter[y] = total > EPS ? moment / total : 0;
+    for (let x = 0; x < width; x++) total += data[base + x];
+    sum[y] = total;
+    if (total > maxSum) maxSum = total;
 
-    // 左右边：从两侧各累加到半个覆盖量，得到半像素精度的边界
-    let left = 0;
-    let right = 0;
-    if (total > EPS) {
+    if (total <= EPS) {
+      lo[y] = 0;
+      hi[y] = 0;
+    } else {
+      const target = q * total;
       let cum = 0;
-      let lx = -1;
+      let l = 0;
       for (let x = 0; x < width; x++) {
         const v = data[base + x];
-        if (cum + v >= total / 2 && v > EPS) {
-          lx = x + 0.5 - (v - (total / 2 - cum)) / v;
+        if (cum + v >= target && v > EPS) {
+          l = x + (target - cum) / v;
           break;
         }
         cum += v;
+        l = x + 1;
       }
-      left = lx < 0 ? 0 : lx;
       cum = 0;
-      let rx = -1;
+      let r = width;
       for (let x = width - 1; x >= 0; x--) {
         const v = data[base + x];
-        if (cum + v >= total / 2 && v > EPS) {
-          rx = x + 0.5 + (v - (total / 2 - cum)) / v;
+        if (cum + v >= target && v > EPS) {
+          r = x + 1 - (target - cum) / v;
           break;
         }
         cum += v;
+        r = x;
       }
-      right = rx < 0 ? width : rx;
+      lo[y] = l;
+      hi[y] = r;
     }
-    gap[y] = Math.max(0, right - left - total);
+    span[y] = Math.max(0, hi[y] - lo[y]);
+    center[y] = (lo[y] + hi[y]) / 2;
+    fill[y] = span[y] > EPS ? Math.min(1, sum[y] / span[y]) : 0;
+  }
 
-    if (total >= minRun) {
+  const thr = 0.01 * maxSum;
+  let top = -1;
+  let bottom = -1;
+  for (let y = 0; y < height; y++) {
+    // 实心行判定：既要有量，也要够「实」。参考图顶部的边缘光带 sum 很小、fill<0.1，会被排除。
+    if (sum[y] >= thr && fill[y] >= SOLID_MIN) {
       if (top < 0) top = y;
       bottom = y;
     }
   }
-  return { rows: height, wWide, cCenter, gap, top, bottom };
+  return { rows: height, sum, lo, hi, span, center, fill, top, bottom };
 }
 
 /**
- * 底座切除：从下往上找「宽度突然外扩」的那一行。
- * 判据是导数的稳健统计：|Δw| > 4σ，σ 由 MAD 估（不写死像素数）。
+ * 底座切除：从下往上找「跨度突然外扩」的那一行。
+ * 判据是跨度的导数与其稳健尺度之比（MAD 估 σ），不写死像素数。
  */
 export function groundCut(model: SilhouetteModel, windowRatio = 0.25): number {
-  const { wWide, top, bottom } = model;
-  const span = bottom - top + 1;
-  if (span < 8) return bottom;
+  const { span, top, bottom } = model;
+  const rows = bottom - top + 1;
+  if (rows < 8) return bottom;
 
   const diffs: number[] = [];
-  for (let y = top + 1; y <= bottom; y++) diffs.push(Math.abs(wWide[y] - wWide[y - 1]));
+  for (let y = top + 1; y <= bottom; y++) diffs.push(Math.abs(span[y] - span[y - 1]));
   diffs.sort((a, b) => a - b);
   const median = diffs[Math.floor(diffs.length / 2)];
-  const mad = median === 0 ? 1 : median;
-  const sigma = 1.4826 * mad;
-  const jump = Math.max(4 * sigma, 0.02 * (bottom - top));
+  const sigma = 1.4826 * (median === 0 ? 1 : median);
+  const jump = Math.max(4 * sigma, 0.02 * rows);
 
-  const from = Math.max(top + 4, bottom - Math.floor(span * windowRatio));
+  const from = Math.max(top + 4, bottom - Math.floor(rows * windowRatio));
   for (let y = bottom - 1; y >= from; y--) {
-    // 往下走宽度变大 → 这是底盘的上沿
-    if (wWide[y + 1] - wWide[y] > jump) return y + 1;
+    // 往下走跨度变大 → 这是底盘的上沿
+    if (span[y + 1] - span[y] > jump) return y + 1;
   }
   return bottom;
 }
@@ -148,8 +165,8 @@ export function groundCut(model: SilhouetteModel, windowRatio = 0.25): number {
  * 返回的 Profile 已经是无因次的形状，可直接比较。
  */
 export function toProfile(model: SilhouetteModel, cutY: number, n = 2048): Profile {
-  const { top } = model;
-  const last = Math.min(cutY, model.bottom);
+  const { top, bottom } = model;
+  const last = Math.max(top, Math.min(cutY - 1, bottom));
   const H = Math.max(1, last - top + 1);
   const w = new Float64Array(n);
   const c = new Float64Array(n);
@@ -159,10 +176,8 @@ export function toProfile(model: SilhouetteModel, cutY: number, n = 2048): Profi
     const y0 = Math.max(top, Math.min(last, Math.floor(yf)));
     const y1 = Math.min(last, y0 + 1);
     const f = Math.max(0, Math.min(1, yf - y0));
-    const wv = model.wWide[y0] * (1 - f) + model.wWide[y1] * f;
-    const cv = model.cCenter[y0] * (1 - f) + model.cCenter[y1] * f;
-    w[i] = wv / H;
-    c[i] = cv / H;
+    w[i] = (model.span[y0] * (1 - f) + model.span[y1] * f) / H;
+    c[i] = (model.center[y0] * (1 - f) + model.center[y1] * f) / H;
   }
   return { n, w, c, pxPerUnit: H };
 }
@@ -248,8 +263,6 @@ export interface IntervalMetrics {
   readonly centerDrift: number;
   /** 周长相对误差。 */
   readonly perimeterErr: number;
-  /** 单区间模型的残差占比：反映「腿缝/臂缝」被模型吃掉多少。 */
-  readonly modelResidual: number;
 }
 
 /** 把两条轮廓按行区间算面积量：全部是黎曼和，误差 O(1/n²)，n=2048 时可忽略。 */
@@ -276,14 +289,12 @@ export function intervalMetrics(ref: Profile, our: Profile): IntervalMetrics {
   const area1 = a1 / n;
   const area2 = a2 / n;
   const u = union / n;
-  const sym = u - inter / n;
   return {
     iou: u > EPS ? inter / union : 1,
     areaErr: Math.max(area1, area2) > EPS ? Math.abs(area1 - area2) / Math.max(area1, area2) : 0,
-    symDiff: sym,
+    symDiff: u - inter / n,
     centerDrift: drift / n,
     perimeterErr: perimeter(ref) > EPS ? Math.abs(perimeter(ref) - perimeter(our)) / Math.max(perimeter(ref), perimeter(our)) : 0,
-    modelResidual: u > EPS ? Math.max(0, sym - Math.abs(inter / n - Math.min(area1, area2))) / u : 0,
   };
 }
 
@@ -319,7 +330,7 @@ export function bandDeltas(ref: Profile, our: Profile, bins = 20): readonly Band
   const out: BandDelta[] = [];
   const n = Math.min(ref.n, our.n);
   const per = Math.floor(n / bins);
-  for (let b = 0; b < bins; b++) {
+  for (const b of Array.from({ length: bins }, (_, i) => i)) {
     let wr = 0;
     let wo = 0;
     let count = 0;
@@ -336,6 +347,19 @@ export function bandDeltas(ref: Profile, our: Profile, bins = 20): readonly Band
   return out;
 }
 
+/** 有效高度内的平均填充率（实心≈1，线框明显小于 1）。 */
+function meanFill(model: SilhouetteModel, cutY: number): number {
+  const last = Math.max(model.top, Math.min(cutY - 1, model.bottom));
+  const { top } = model;
+  let acc = 0;
+  let cnt = 0;
+  for (let y = top; y <= last; y++) {
+    acc += model.fill[y];
+    cnt++;
+  }
+  return cnt > 0 ? acc / cnt : 0;
+}
+
 export interface SilhouetteReport extends IntervalMetrics {
   readonly l2: number;
   readonly l2Check: number;
@@ -345,6 +369,9 @@ export interface SilhouetteReport extends IntervalMetrics {
   readonly bands: readonly BandDelta[];
   /** 切除后的有效高度比例（底座被剔掉多少）。 */
   readonly bodyFraction: number;
+  /** 两个来源的平均填充率：用来确认「宽度的口径是否可比」。 */
+  readonly fillRef: number;
+  readonly fillOur: number;
 }
 
 /** 一次算齐所有指标。入参是两张覆盖率图，出参全是函数量。 */
@@ -367,6 +394,11 @@ export function silhouetteReport(
   const ourProfile = alignTo(refProfile, ourProfileRaw);
 
   const m = intervalMetrics(refProfile, ourProfile);
+  // L2 用近全带（到 Nyquist 的 1/4）算，否则截断误差会冒充「形状差」；
+  // 谐波幅值只用前 kMax 个，供人解读。
+  const fullK = Math.min(Math.floor(samples / 4), 512);
+  const srFull = spectrum(refProfile, fullK);
+  const soFull = spectrum(ourProfile, fullK);
   const sr = spectrum(refProfile, kMax);
   const so = spectrum(ourProfile, kMax);
 
@@ -377,7 +409,7 @@ export function silhouetteReport(
 
   return {
     ...m,
-    l2: l2FromSpectra(sr, so),
+    l2: l2FromSpectra(srFull, soFull),
     l2Check: l2Direct(refProfile, ourProfile),
     spectrum: { ref: sr, our: so },
     harmonics,
@@ -385,5 +417,7 @@ export function silhouetteReport(
     bodyFraction: (refModel.bottom - refModel.top + 1) > 0
       ? (refCut - refModel.top) / (refModel.bottom - refModel.top + 1)
       : 1,
+    fillRef: meanFill(refModel, refCut),
+    fillOur: meanFill(ourModel, ourCut),
   };
 }

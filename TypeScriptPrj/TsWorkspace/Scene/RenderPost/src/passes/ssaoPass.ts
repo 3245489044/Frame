@@ -2,12 +2,35 @@ import * as THREE from 'three';
 import { SSAO_FRAG } from '../shaders/index.js';
 import { createFullscreenMaterial, type FullscreenDraw } from '../core/fullscreen.js';
 import type { RenderTargets } from '../core/renderTargetPool.js';
-import type { DepthBlurPass } from './depthBlurPass.js';
+import { POST_HANDLES } from '../core/postHandles.js';
+import {
+  requireInput,
+  writeOutput,
+  type FrameContext,
+  type PassCapabilities,
+  type RenderPass,
+} from '../core/renderPass.js';
+import { DepthBlurPass } from './depthBlurPass.js';
 
-export class SsaoPass {
+/**
+ * SSAO：屏空间环境光遮蔽 + 双向按深度加权的可分离模糊。
+ *
+ * 模糊核是「子步骤」不是独立流水级 —— 同一材质在 AO 与体积光里各被调用两次、
+ * 目标不同，因此以构造函数注入（默认自建，仅自建时由本 Pass 负责释放）。
+ */
+export class SsaoPass implements RenderPass {
+  readonly name = 'ssao';
+  readonly capabilities: PassCapabilities = { needsDepth: true };
+  enabled = true;
+
   readonly material: THREE.ShaderMaterial;
+  private readonly blur: DepthBlurPass;
+  private readonly ownsBlur: boolean;
 
-  constructor(private readonly draw: FullscreenDraw) {
+  constructor(
+    private readonly draw: FullscreenDraw,
+    blur?: DepthBlurPass,
+  ) {
     this.material = createFullscreenMaterial(SSAO_FRAG, {
       tDepth: { value: null },
       uInvProj: { value: new THREE.Matrix4() },
@@ -18,6 +41,8 @@ export class SsaoPass {
       uRadius: { value: 0.9 },
       uIntensity: { value: 1.6 },
     });
+    this.blur = blur ?? new DepthBlurPass(draw);
+    this.ownsBlur = blur === undefined;
   }
 
   updateProjection(camera: THREE.PerspectiveCamera): void {
@@ -26,12 +51,41 @@ export class SsaoPass {
     (uniforms.uProj.value as THREE.Matrix4).copy(camera.projectionMatrix);
   }
 
+  /** 从 ctx 取场景深度与相机，产出 `ao` 句柄。 */
+  execute(ctx: FrameContext): void {
+    if (!this.enabled) return;
+    const depth = requireInput(ctx, POST_HANDLES.sceneDepth);
+    const ao = this.shade(ctx.camera, depth, ctx.targets);
+    writeOutput(ctx, POST_HANDLES.ao, ao);
+  }
+
+  /** @deprecated 走 execute(ctx)；此签名保留给旧接线。 */
   render(
     camera: THREE.PerspectiveCamera,
     depth: THREE.Texture | null,
     targets: RenderTargets,
     blur: DepthBlurPass,
   ): THREE.Texture {
+    return this.shade(camera, depth, targets, blur);
+  }
+
+  /** 无自有资源可重建；AO 尺寸跟随目标池。 */
+  resize(): void {
+    // 目标池重建即完成；这里没有需要单独重建的贴图/程序。
+  }
+
+  dispose(): void {
+    this.material.dispose();
+    if (this.ownsBlur) this.blur.dispose();
+  }
+
+  private shade(
+    camera: THREE.PerspectiveCamera,
+    depth: THREE.Texture | null,
+    targets: RenderTargets,
+    blur: DepthBlurPass = this.blur,
+  ): THREE.Texture {
+    this.updateProjection(camera);
     const uniforms = this.material.uniforms;
     uniforms.tDepth.value = depth;
     (uniforms.uRes.value as THREE.Vector2).set(targets.ao.width, targets.ao.height);
@@ -58,9 +112,5 @@ export class SsaoPass {
       0.04,
     );
     return targets.aoTmp.texture;
-  }
-
-  dispose(): void {
-    this.material.dispose();
   }
 }

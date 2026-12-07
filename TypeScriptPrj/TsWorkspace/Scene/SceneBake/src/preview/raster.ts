@@ -435,7 +435,7 @@ function computeStats(view: ViewName, buffer: ViewBuffer, size: number): ViewSta
 }
 
 /** 16×16 平均哈希（64 bit）：对覆盖率与轮廓变化敏感，对像素噪声不敏感。 */
-function averageHash(covered: Uint8Array, size: number): string {
+export function averageHash(covered: Uint8Array, size: number): string {
   const grid = 16;
   const cell = size / grid;
   const values = new Float64Array(grid * grid);

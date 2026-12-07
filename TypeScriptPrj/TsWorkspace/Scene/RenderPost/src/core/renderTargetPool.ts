@@ -4,6 +4,7 @@ import {
   computeRenderTargetSizes,
   msaaSamples,
 } from './renderTargetPolicy.js';
+import { RenderPostError } from './errors.js';
 
 export interface RenderTargets {
   scene: THREE.WebGLRenderTarget;
@@ -23,9 +24,47 @@ export interface RenderTargets {
   adaptB: THREE.WebGLRenderTarget;
 }
 
-/** Owns post-processing render-target allocation, recreation and disposal. */
+/** 单例（非数组）目标名；`down`/`up` 是链式数组，另走 `downAt`/`upAt`。 */
+export type ScalarTargetName =
+  | 'scene'
+  | 'composite'
+  | 'ldr'
+  | 'aoTmp'
+  | 'ao'
+  | 'volTmp'
+  | 'vol'
+  | 'streakA'
+  | 'streakB'
+  | 'reflect'
+  | 'sunVis'
+  | 'adaptA'
+  | 'adaptB';
+
+const SCALAR_TARGET_NAMES: readonly ScalarTargetName[] = [
+  'scene',
+  'composite',
+  'ldr',
+  'aoTmp',
+  'ao',
+  'volTmp',
+  'vol',
+  'streakA',
+  'streakB',
+  'reflect',
+  'sunVis',
+  'adaptA',
+  'adaptB',
+];
+
+/**
+ * 后处理渲染目标的唯一归属地：创建、重建、释放都在这里。
+ *
+ * 纪律（03-B）：Pass 不得自行 new/dispose RT，只按名从池快照里取；
+ * 池自身记存活表，`liveCount` 供测试断言「连续多帧无泄漏、dispose 后归零」。
+ */
 export class RenderTargetPool {
   private targets?: RenderTargets;
+  private readonly live = new Set<THREE.WebGLRenderTarget>();
 
   constructor(
     private readonly hdr: boolean,
@@ -34,6 +73,34 @@ export class RenderTargetPool {
 
   get current(): RenderTargets | undefined {
     return this.targets;
+  }
+
+  /** 当前存活 RT 数量（含 MSAA 目标与链式层）；dispose 后必为 0。 */
+  get liveCount(): number {
+    return this.live.size;
+  }
+
+  /** 按名取单例目标；池未建时抛错，避免拿到 undefined 后一路 NaN。 */
+  get(name: ScalarTargetName): THREE.WebGLRenderTarget {
+    const targets = this.targets;
+    if (!targets) throw new RenderPostError('render-post/target-pool-empty', 'rebuild() 未调用');
+    return targets[name];
+  }
+
+  downAt(index: number): THREE.WebGLRenderTarget {
+    const targets = this.targets;
+    if (!targets) throw new RenderPostError('render-post/target-pool-empty', 'rebuild() 未调用');
+    const rt = targets.down[index];
+    if (!rt) throw new RenderPostError('render-post/target-index', `down[${index}]`);
+    return rt;
+  }
+
+  upAt(index: number): THREE.WebGLRenderTarget {
+    const targets = this.targets;
+    if (!targets) throw new RenderPostError('render-post/target-pool-empty', 'rebuild() 未调用');
+    const rt = targets.up[index];
+    if (!rt) throw new RenderPostError('render-post/target-index', `up[${index}]`);
+    return rt;
   }
 
   rebuild(width: number, height: number, quality: Quality): RenderTargets {
@@ -103,26 +170,8 @@ export class RenderTargetPool {
   }
 
   dispose(): void {
-    const targets = this.targets;
-    if (!targets) return;
-    const all = [
-      targets.scene,
-      targets.composite,
-      targets.ldr,
-      targets.aoTmp,
-      targets.ao,
-      targets.volTmp,
-      targets.vol,
-      targets.streakA,
-      targets.streakB,
-      targets.reflect,
-      targets.sunVis,
-      targets.adaptA,
-      targets.adaptB,
-      ...targets.down,
-      ...targets.up,
-    ];
-    for (const rt of all) rt.dispose();
+    for (const rt of this.live) rt.dispose();
+    this.live.clear();
     this.targets = undefined;
   }
 
@@ -148,6 +197,10 @@ export class RenderTargetPool {
       dt.type = THREE.UnsignedIntType;
       rt.depthTexture = dt;
     }
+    this.live.add(rt);
     return rt;
   }
 }
+
+/** 目标名清单（与 renderTargetPolicy 档位字段一致）；测试与调试用。 */
+export const RENDER_TARGET_NAMES: readonly ScalarTargetName[] = SCALAR_TARGET_NAMES;

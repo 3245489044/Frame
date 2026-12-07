@@ -1,0 +1,39 @@
+/**
+ * 内容道具：wall（圆角墙板）。几何经 `bakeBox` 取统一工厂/本地圆角盒。
+ */
+
+import type { PropBuilder } from "scene-framework-three";
+import { bakeBox } from "../../bake/adapter.js";
+import { readBevel, readBulge, readSegments, readSize } from "../../bake/kindParams.js";
+import type { PropBuilderEntry, PropEmit } from "./shared.js";
+
+export function createWallProp(emit: PropEmit): PropBuilderEntry {
+  const schema = {
+    kind: "wall",
+    params: [
+      { name: "size", type: "[width,height,thickness]", default: "[2,2,0.2]", note: "墙面尺寸" },
+      { name: "material", type: "string", default: "m_default", note: "材质 id" },
+      { name: "bevel", type: "number", default: "0.02", note: "棱边圆角半径（米）；0 = 直角盒" },
+      { name: "bevelSegments", type: "number", default: "4", note: "圆角弧度细分 1–8（越大越圆）" },
+    ],
+  } as const;
+
+  const builder: PropBuilder = {
+    kind: schema.kind,
+    build(ctx, params, object) {
+      const size = readSize(params, "size", [2, 2, 0.2]);
+      emit(ctx, "wall", params, object, () =>
+        bakeBox("wall", {
+          width: size[0],
+          height: size[1],
+          depth: size[2],
+          radius: readBevel(params, size),
+          segments: readSegments(params),
+          bulge: readBulge(params, size),
+        }),
+      );
+    },
+  };
+
+  return { schema, builder };
+}

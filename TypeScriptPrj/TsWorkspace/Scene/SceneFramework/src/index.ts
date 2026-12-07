@@ -132,7 +132,7 @@ export { GeometryRegistry } from "./geometry/builder.js";
 export type { TangentResult, TangentSource } from "./geometry/tangent.js";
 export { computeTangents } from "./geometry/tangent.js";
 export type { QualityReport, QualitySource } from "./geometry/quality.js";
-export { analyzeGeometry } from "./geometry/quality.js";
+export { QUALITY_GATE, analyzeGeometry } from "./geometry/quality.js";
 export type { Contour, ContourIssue, ContourPoint, ContourRing } from "./geometry/contour.js";
 export {
   contourBounds,
@@ -146,8 +146,8 @@ export type { DisplaceOptions, DisplaceResult, HeightSampler } from "./geometry/
 export { computeDisplacement } from "./geometry/displace.js";
 export type { SamplerDescriptor, SamplerFactory } from "./geometry/sampler.js";
 export { SamplerError, SamplerRegistry } from "./geometry/sampler.js";
-export type { RefinementOptions, RefinementPlan } from "./geometry/adaptive.js";
-export { planRefinement, resampleSegments } from "./geometry/adaptive.js";
+export type { RefinementOptions, RefinementPlan, SectionRefinementOptions } from "./geometry/adaptive.js";
+export { planRefinement, planSectionRefinement, resampleSegments } from "./geometry/adaptive.js";
 export type { SlotGroup, SlotRule, SlotAssignment } from "./geometry/slots.js";
 export { assignSlots } from "./geometry/slots.js";
 export type { MaterialLayer, LayerSampleFn, LayerWeight } from "./procedural/layers.js";
@@ -163,6 +163,8 @@ export type {
 export { TemplateError, instantiateTemplate } from "./assembly/template.js";
 export type { FeatureDecl, FeatureInstance, FeatureKind } from "./assembly/feature.js";
 export { FeatureError, describeFeature } from "./assembly/feature.js";
+export type { CsgDecision, ResolveFeatureOptions } from "./assembly/csg.js";
+export { intersectsAabb, resolveFeature } from "./assembly/csg.js";
 export type { ConstraintAxis, ConstraintRequest, ConstraintSolution } from "./assembly/constraint.js";
 export { ConstraintError, solveConstraint } from "./assembly/constraint.js";
 
@@ -170,8 +172,11 @@ export { ConstraintError, solveConstraint } from "./assembly/constraint.js";
 
 export type { LodTier, LodTierPlan, LodPlanResult } from "./geometry/lod.js";
 export { LodError, DEFAULT_LOD_TIERS, planLodTiers } from "./geometry/lod.js";
-export type { AtlasRect, AtlasSlot, AtlasPackResult } from "./geometry/atlas.js";
-export { AtlasError, packAtlas, rectsOverlap } from "./geometry/atlas.js";
+export type { AtlasRect, AtlasSlot, AtlasPackResult, AtlasRotatingPackResult } from "./geometry/atlas.js";
+export { AtlasError, packAtlas, packAtlasRotating, rectsOverlap } from "./geometry/atlas.js";
+export type { SimplifyEdge, SimplifyEdgeQuality, SimplifyEdgeRef, SimplifyOptions, SimplifyPlan } from "./geometry/simplify.js";
+export { SimplifyError, edgeCollapseCost, edgeCollapseError, planSimplification } from "./geometry/simplify.js";
+export { UvError, markSeamEdges, projectIslandToSlot } from "./geometry/uv.js";
 export type {
   AssetChannels,
   PreviewAssessment,

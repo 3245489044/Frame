@@ -20,8 +20,11 @@
  */
 
 import * as THREE from "three";
-import { computeDisplacement, type HeightSampler } from "scene-framework";
+import { SamplerError, computeDisplacement, type HeightSampler } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
+import { SURFACE_SAMPLERS, resolveSurfaceSampler } from "./samplers.js";
+
+export { DISPLACE_PRESETS, SURFACE_SAMPLERS, createBitmapSampler, resolveSurfaceSampler } from "./samplers.js";
 
 export interface RippleOptions {
   /** 位移幅度（米）：峰到谷的位移是 2×amplitude。 */
@@ -64,8 +67,10 @@ export interface SurfaceOptions {
 
 /** 位移参数附带高度场预设名（配方只携带可 JSON 往返的字符串，不内联函数）。 */
 export interface DisplacePresetOptions extends DisplaceOptions {
-  /** 高度场预设名，见 DISPLACE_PRESETS。 */
+  /** 高度场采样器类型名（内置 corrugation/grille/dimple，或注册表里的 bitmap 等）。 */
   readonly source: string;
+  /** 采样器参数表（`bitmap` 的像素/尺寸/wrap）；内置三种不需要参数。 */
+  readonly params?: Record<string, unknown>;
 }
 
 /**
@@ -542,22 +547,25 @@ export function applyDisplace(
   return clone;
 }
 
-/** 内置高度场采样器表：预设名 → 纯函数 (u,v) → 0..1 高度。 */
-export const DISPLACE_PRESETS: Readonly<Record<string, HeightSampler>> = {
-  /** 瓦楞：沿 U 的余弦肋条。 */
-  corrugation: (u, v) => 0.5 + 0.5 * Math.cos(u * Math.PI * 2 * 8),
-  /** 格栅：U/V 双向窄脊，交叉处略高。 */
-  grille: (u, v) => {
-    const su = Math.pow(0.5 + 0.5 * Math.cos(u * Math.PI * 2 * 6), 8);
-    const sv = Math.pow(0.5 + 0.5 * Math.cos(v * Math.PI * 2 * 6), 8);
-    return Math.min(1, su + sv);
-  },
-  /** 压痕：低频块状起伏。 */
-  dimple: (u, v) => {
-    const r = Math.hypot(u - 0.5, v - 0.5);
-    return 0.5 + 0.5 * Math.cos(r * Math.PI * 4);
-  },
-};
+/**
+ * 内置采样器表已迁到注册表（`bake/samplers.ts`），本文件只保留算子。
+ * `DISPLACE_PRESETS` 仍在上方 re-export，调用面不变。
+ */
+
+/**
+ * 按描述符取采样器：注册表错误统一收敛成 `SceneBakeError`（code 原样保留），
+ * 这样调用方只需认一种异常类型，又能按 `sampler/*` 归类。
+ */
+function samplerFor(source: string, params?: Record<string, unknown>): HeightSampler {
+  try {
+    return resolveSurfaceSampler(source, params);
+  } catch (error) {
+    if (error instanceof SamplerError) {
+      throw new SceneBakeError(error.code, error.message, error.detail);
+    }
+    throw error;
+  }
+}
 
 /** 统一后处理入口：先位移（需要原法线），再成壳/分片（需要位移后的法线）。 */
 export function applySurface(
@@ -570,12 +578,9 @@ export function applySurface(
     result = applyRipple(result, options.ripple);
   }
   if (options.displace && options.displace.amplitude > 0) {
-    const preset = typeof options.displace === "object" ? (options.displace as DisplacePresetOptions).source : undefined;
-    const sampler = preset ? DISPLACE_PRESETS[preset] : undefined;
-    if (!sampler) {
-      throw new SceneBakeError("surface/displace-source", `未知高度场预设: ${String(preset)}`, { preset });
-    }
-    result = applyDisplace(result, sampler, options.displace);
+    const displace = options.displace as DisplacePresetOptions;
+    const sampler = samplerFor(displace.source, displace.params);
+    result = applyDisplace(result, sampler, displace);
   }
   if (options.plates) {
     result = applyPlates(result, options.plates);

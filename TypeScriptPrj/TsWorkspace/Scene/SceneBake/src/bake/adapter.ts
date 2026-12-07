@@ -26,12 +26,25 @@ import { applySurface } from "./surface.js";
 import { skullCapGeometry } from "./cap.js";
 import type { PlateOptions, RippleOptions } from "./surface.js";
 import { extrudeGeometry } from "./extrude.js";
+import { latheOptions, readNumber, readPlates, readRipple, sweepOptions } from "./kindParams.js";
+
+/**
+ * 扩展 kind 名：内容层 schema、几何工厂登记与配方引用共用同一组字符串。
+ * 改名即破坏既有配方，必须与《通用框架构建方案》§4.3 的原语名单一起改。
+ */
+export const LATHE_KIND = "lathe";
+export const SWEEP_KIND = "sweep";
 
 /** 单例工厂：基础原语统一来源。 */
 export const geometryFactory = new GeometryFactory();
 
 // 挤出轮廓：实现留在 SceneBake 适配器，装配入口注入统一工厂，避免 three-kit 反向依赖。
 geometryFactory.registerExtrude((params) => extrudeGeometry(params));
+// lathe / sweep：同为烘焙专用造型（refine + ripple/plates/thickness 后处理），
+// 通过注入位登记（05-C）；注册后 `GeometryFactory.has("lathe"|"sweep")` 命中，
+// 内容层 builder 即可走统一工厂，未知/非法参数仍走显式报错路径。
+geometryFactory.registerLathe((params) => bakeLatheFromParams(params));
+geometryFactory.registerSweep((params) => bakeSweepFromParams(params));
 
 /** 从烘焙参数抽取统一工厂可识别的字段（尺寸/圆角/分段）。 */
 function toFactoryParams(options: {
@@ -97,6 +110,8 @@ export function bakeLathe(options: {
   arcLengthDeg?: number;
   arcStartEndDeg?: number;
   arcLengthEndDeg?: number;
+  adaptive?: boolean;
+  stationBudget?: number;
   ripple?: RippleOptions;
   thickness: number;
   plates?: PlateOptions;
@@ -109,6 +124,8 @@ export function bakeLathe(options: {
     arcLengthDeg: options.arcLengthDeg,
     arcStartEndDeg: options.arcStartEndDeg,
     arcLengthEndDeg: options.arcLengthEndDeg,
+    adaptive: options.adaptive,
+    stationBudget: options.stationBudget,
   });
   return applySurface(base, {
     ripple: options.ripple,
@@ -149,6 +166,32 @@ export function bakeSweep(options: {
     plates: options.plates,
   });
 }
+
+/**
+ * `lathe` 配方参数 → 几何（统一工厂登记用，也是内容 builder 的回落路径）。
+ *
+ * 参数表与 `content/props/lathe.ts` 的 schema 同源（`bake/kindParams.ts`），
+ * 因此工厂与内容层不可能对同一份配方给出两种几何。
+ */
+export function bakeLatheFromParams(params: Readonly<Record<string, unknown>>): THREE.BufferGeometry {
+  return bakeLathe({
+    ...latheOptions(params),
+    ripple: readRipple(params),
+    thickness: readNumber(params, "thickness", 0, 0, 0.2),
+    plates: readPlates(params),
+  });
+}
+
+/** `sweep` 配方参数 → 几何（统一工厂登记用，也是内容 builder 的回落路径）。 */
+export function bakeSweepFromParams(params: Readonly<Record<string, unknown>>): THREE.BufferGeometry {
+  return bakeSweep({
+    ...sweepOptions(params),
+    ripple: readRipple(params),
+    thickness: readNumber(params, "thickness", 0, 0, 0.2),
+    plates: readPlates(params),
+  });
+}
+
 
 /** 椭球（烘焙专用解析法线）。 */
 export function bakeEllipsoid(options: {

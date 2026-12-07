@@ -9,7 +9,7 @@ import { validateSceneDecl } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { contentHash, sha256Hex } from "../hash.js";
 import { readJson } from "../io.js";
-import { resolve, basename } from "node:path";
+import { resolve, dirname, basename } from "node:path";
 import { type ResolvedBudget, mergeBudget } from "./budget.js";
 import { type CustomLocRegistry, type LocRuleIssue, bindLocRules, validateLocRules } from "./locRules.js";
 import { DEFAULT_MATERIAL, type ResolvedMaterials, resolveMaterials } from "./materials.js";
@@ -20,7 +20,7 @@ import { expandSkeleton } from "./skeleton.js";
 import { expandBoneSpines } from "./boneSpine.js";
 import { expandRepeats } from "./repeat.js";
 
-export const PIPELINE_VERSION = "scene-bake/0.3.0";
+export const PIPELINE_VERSION = "scene-bake/0.4.3";
 
 export type ProfileName = "props" | "hero" | "collision";
 
@@ -103,9 +103,60 @@ function normalizeCompose(value: unknown, decl: unknown, recipePath: string): Co
   return compose as unknown as ComposeDecl;
 }
 
+/**
+ * 读取配方并展开 `base` 链。
+ *
+ * `base` 只做顶层浅合并：模板提供 parts / repeat / materials / budget，
+ * 单件文件只需覆盖 seed / vars。依赖仍留在同一目录，不跨产品边界。
+ */
+function readRecipeSource(path: string, seen: Set<string>): Record<string, unknown> {
+  if (seen.has(path)) {
+    throw new SceneBakeError("recipe/base-cycle", `配方 base 出现循环引用: ${path}`, { path });
+  }
+  seen.add(path);
+  const raw = readJson<Record<string, unknown>>(path);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new SceneBakeError("recipe/invalid", `配方不是对象: ${path}`, { path });
+  }
+  let merged = raw;
+  if (raw["base"] !== undefined) {
+    if (typeof raw["base"] !== "string" || raw["base"].length === 0) {
+      throw new SceneBakeError("recipe/base-invalid", "base 必须是非空文件路径", { path });
+    }
+    const basePath = resolve(dirname(path), raw["base"]);
+    const base = readRecipeSource(basePath, seen);
+    const { base: _base, ...overlay } = raw;
+    merged = { ...base, ...overlay };
+  }
+  return resolvePalette(merged, path);
+}
+
+/** `pal` 指向同目录的材质表；materials 里的字符串按 id 换成完整行。 */
+function resolvePalette(raw: Record<string, unknown>, path: string): Record<string, unknown> {
+  const pal = raw["pal"];
+  if (pal === undefined) return raw;
+  if (typeof pal !== "string" || pal.length === 0) {
+    throw new SceneBakeError("recipe/palette-invalid", "pal 必须是非空文件路径", { path });
+  }
+  const palette = readJson<Record<string, unknown>>(resolve(dirname(path), pal));
+  const materials = raw["materials"];
+  if (!Array.isArray(materials)) return raw;
+  return {
+    ...raw,
+    materials: materials.map((row) => {
+      if (typeof row !== "string") return row;
+      const full = palette[row];
+      if (full === undefined) {
+        throw new SceneBakeError("recipe/palette-missing", `材质表缺少 ${row}`, { path, id: row });
+      }
+      return full;
+    }),
+  };
+}
+
 export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}): LoadedRecipe {
   const absolute = resolve(recipePath);
-  const rawValue = readJson<unknown>(absolute);
+  const rawValue = readRecipeSource(absolute, new Set());
 
   if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
     throw new SceneBakeError("recipe/invalid", `配方不是对象: ${absolute}`, { path: absolute });
@@ -113,7 +164,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   // 紧凑配方可以省略 id：文件名就是产品名。标准配方仍可显式写 id，两者都接受。
   const fallbackId = basename(absolute, ".json");
   const compact = isCompactRecipe(rawValue) ? rawValue : null;
-  const raw = compact ? expandCompactRecipe(compact, fallbackId) : (rawValue as SceneRecipe);
+  const raw = compact ? expandCompactRecipe(compact, fallbackId) : (rawValue as unknown as SceneRecipe);
   if (typeof raw.id !== "string" || raw.id.length === 0) raw.id = fallbackId;
 
   if (raw.schema !== undefined && raw.schema !== "scene-recipe/v1") {

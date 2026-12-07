@@ -14,6 +14,9 @@
         @{ Name = 'commit-log-legacy'; Canonical = 'data_change_log'; Role = 'Retired'; WritePoints = @() }
         @{ Name = 'task-snapshot'; Canonical = 'ur_tasks'; Role = 'Snapshot'; WritePoints = @('TaskSnapshotStatusService') }
         @{ Name = 'node-snapshot'; Canonical = 'ur_nodes'; Role = 'Snapshot'; WritePoints = @('NodeDomainPort') }
+        # W8-3：历史/会话旧载体只作快照（W7.3 停写后转为归档/只读；canonical 仍是 workflow.event）。
+        @{ Name = 'history-snapshot'; Canonical = 'ur_histories'; Role = 'Snapshot'; WritePoints = @('SqliteHistoryStore') }
+        @{ Name = 'session-log-snapshot'; Canonical = 'ur_session_logs'; Role = 'Snapshot'; WritePoints = @('SqliteSessionTranscriptStore') }
         @{ Name = 'action-ledger'; Canonical = 'agent_action'; Role = 'Observation'; WritePoints = @('SliceActionSink') }
     )
 

@@ -98,6 +98,7 @@ export class ScenePlanner {
 }
 
 function buildObject(node: NodeDecl, placement: ResolvedPlacement): ScenePlanObject {
+  const slots = node.slots?.length ? node.slots.map((rule) => ({ ...rule })) : undefined;
   return {
     key: `${node.id}::${placement.id}`,
     id: node.id,
@@ -108,6 +109,7 @@ function buildObject(node: NodeDecl, placement: ResolvedPlacement): ScenePlanObj
     position: mat4TransformPoint(placement.matrix, vec3()),
     params: { ...(node.params ?? {}), ...placement.params },
     tags: mergeTags(node.tags, placement.tags),
+    ...(slots ? { slots } : {}),
   };
 }
 

@@ -55,4 +55,4 @@ export type {
   LevelState,
   PropPlacement,
 } from "./world/level.js";
-export { buildLevel, createLevelState } from "./world/level.js";
+export { buildLevel, createLevelState, definitionToPlan } from "./world/level.js";

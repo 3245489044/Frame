@@ -4,10 +4,11 @@ import { join, resolve } from "node:path";
 import { SceneBakeError } from "../errors.js";
 import { writeBytesAtomic } from "../io.js";
 import { bakePlan } from "../pipeline/bake.js";
+import { lodIssues } from "../compose/lod.js";
 import { planFileFromReport, planRecipe, type PlanFile } from "../pipeline/solve.js";
 import { loadRecipe } from "../recipe/load.js";
 import type { SceneBudget } from "../recipe/schema.js";
-import { type ActionResult, failure, success } from "./types.js";
+import { type ActionResult, type ActionIssue, failure, success } from "./types.js";
 
 export interface BakeParams {
   readonly recipePath: string;
@@ -31,6 +32,10 @@ export interface BuildSlice {
   readonly stats: Record<string, number>;
   readonly fileBytes: number;
   readonly generatedBy: string;
+  /** 图集写端 UV 登记（04-C）：关闭时 enabled=false，回退逐网格留痕。 */
+  readonly atlas?: Record<string, unknown>;
+  /** 多档 LOD 登记（04-B）：档位 / 预算 / 折减集 / 共享复用对账。 */
+  readonly lod?: Record<string, unknown>;
 }
 
 export function runBake(params: BakeParams): ActionResult {
@@ -95,7 +100,23 @@ export function runBake(params: BakeParams): ActionResult {
     stats,
     fileBytes: build.bytes.length,
     generatedBy: "SceneBake/0.1.0",
+    atlas: { ...build.atlas },
+    lod: { ...build.lod },
   };
+
+  // 档位超预算 / 图集装不下：都是「必须被看见」的状态，进告警而不是塞进日志。
+  const warnings: ActionIssue[] = [];
+  for (const issue of lodIssues(build.lod)) {
+    warnings.push({ code: issue.code, message: issue.message, detail: issue.detail });
+  }
+  if (build.atlas.enabled && build.atlas.fallbackMeshes > 0) {
+    const reasons = new Set(build.atlas.meshes.filter((item) => item.reason).map((item) => item.reason as string));
+    warnings.push({
+      code: "atlas/uv-fallback",
+      message: `${build.atlas.fallbackMeshes} 个网格的图集 UV 重投影回退原始 UV（${[...reasons].join(" / ")}）`,
+      detail: { fallbackMeshes: build.atlas.fallbackMeshes, reasons: [...reasons] },
+    });
+  }
 
   if (planned.errorCount > 0) {
     return failure(
@@ -105,8 +126,14 @@ export function runBake(params: BakeParams): ActionResult {
     );
   }
 
-  return success(`已烘焙 ${loaded.name}.glb（${build.asset.stats.triangleCount} 三角 / ${build.bytes.length} 字节）`, {
-    ...data,
-    buildSlice,
-  });
+  return success(
+    `已烘焙 ${loaded.name}.glb（${build.asset.stats.triangleCount} 三角 / ${build.bytes.length} 字节）`,
+    {
+      ...data,
+      buildSlice,
+      // 动作层把登记段单独带出来：闭环在预览后要回填源档的 previewHash。
+      lod: build.lod,
+    },
+    warnings,
+  );
 }

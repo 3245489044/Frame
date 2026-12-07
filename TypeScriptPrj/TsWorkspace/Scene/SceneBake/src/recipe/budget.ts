@@ -1,10 +1,15 @@
 /**
  * 预算：单源默认值 + 配方覆盖 + 命令行覆盖（后者仅限调试）。
  * 门禁读的是合并后的结果，绝不各自内置一份默认值。
+ *
+ * 切片 04 新增的三组开关都守同一条纪律：**缺省值 = 历史行为**——
+ * `preview.renderer="raster"`、`atlas.enabled=false`、`lod.tiers=high/medium/low`（只登记不产二进制）。
+ * 于是不带这些字段的既有配方，产物与改动前逐位一致。
  */
 
+import { LodError, planLodTiers, type LodTier } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
-import type { PreviewBudget, SceneBudget } from "./schema.js";
+import type { AtlasBudget, LodBudget, PreviewBudget, PreviewRenderer } from "./schema.js";
 
 export const DEFAULT_PREVIEW_BUDGET: Readonly<Required<PreviewBudget>> = {
   size: 192,
@@ -17,11 +22,48 @@ export const DEFAULT_PREVIEW_BUDGET: Readonly<Required<PreviewBudget>> = {
   maxHashDistance: 6,
   shading: "solid",
   ao: true,
+  renderer: "raster",
+  samples: 4,
+  shadows: true,
+  environmentIntensity: 0.6,
 };
 
-export const DEFAULT_BUDGET: Readonly<Required<Omit<SceneBudget, "preview">> & {
-  preview: Required<PreviewBudget>;
-}> = {
+/** 单档解析形态：预算是 null 表示该档不做预算对账。 */
+export interface ResolvedLodTier {
+  readonly name: string;
+  readonly density: number;
+  readonly maxTriangles: number | null;
+}
+
+export interface ResolvedLodBudget {
+  readonly tiers: readonly ResolvedLodTier[];
+}
+
+export interface ResolvedAtlasBudget {
+  readonly enabled: boolean;
+  readonly slack: number;
+  readonly allowRotate: boolean;
+}
+
+export interface ResolvedBudget {
+  readonly maxTriangles: number;
+  readonly maxMeshes: number;
+  readonly maxTextureSize: number;
+  readonly maxFileBytes: number;
+  readonly textures: "none" | "embedded";
+  readonly preview: Required<PreviewBudget>;
+  readonly lod: ResolvedLodBudget;
+  readonly atlas: ResolvedAtlasBudget;
+}
+
+/** 缺省三档：高精度复用单件预算上限，因此「源模型就超预算」能被显式判出来。 */
+const DEFAULT_LOD_TIERS: readonly ResolvedLodTier[] = [
+  { name: "high", density: 1, maxTriangles: null },
+  { name: "medium", density: 0.5, maxTriangles: null },
+  { name: "low", density: 0.25, maxTriangles: null },
+];
+
+export const DEFAULT_BUDGET: Readonly<ResolvedBudget> = {
   maxTriangles: 20000,
   maxMeshes: 400,
   maxTextureSize: 256,
@@ -29,9 +71,9 @@ export const DEFAULT_BUDGET: Readonly<Required<Omit<SceneBudget, "preview">> & {
   /** 默认程序化：不内嵌贴图，体积只由几何与 JSON 决定。 */
   textures: "none",
   preview: DEFAULT_PREVIEW_BUDGET,
+  lod: { tiers: DEFAULT_LOD_TIERS },
+  atlas: { enabled: false, slack: 1.2, allowRotate: true },
 };
-
-export type ResolvedBudget = typeof DEFAULT_BUDGET;
 
 /** 合并过程中的可变形态（对外仍返回只读的 ResolvedBudget）。 */
 type MutableBudget = {
@@ -41,9 +83,12 @@ type MutableBudget = {
   maxFileBytes: number;
   textures: "none" | "embedded";
   preview: Required<PreviewBudget>;
+  lod: { tiers: ResolvedLodTier[] };
+  atlas: ResolvedAtlasBudget;
 };
 
 const ALLOWED_VIEWS = new Set(["iso", "front", "top", "back", "bottom"]);
+const ALLOWED_RENDERERS = new Set<PreviewRenderer>(["raster", "offscreen", "auto"]);
 
 function assertNumber(name: string, value: unknown, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
@@ -56,6 +101,13 @@ function assertNumber(name: string, value: unknown, min: number, max: number): n
   return value;
 }
 
+function assertBoolean(name: string, value: unknown): boolean {
+  if (typeof value !== "boolean") {
+    throw new SceneBakeError("recipe/budget-invalid", `预算项 ${name} 必须是布尔，实际: ${String(value)}`, { name, value });
+  }
+  return value;
+}
+
 /** 贴图边长只允许 2 的幂档位，避免隐式降档。 */
 export function normalizeTextureSize(size: number): number {
   const allowed = [64, 128, 256, 512, 1024];
@@ -64,8 +116,49 @@ export function normalizeTextureSize(size: number): number {
   return best;
 }
 
-export function mergeBudget(base: SceneBudget | undefined, override: SceneBudget | undefined): ResolvedBudget {
-  const layers = [base, override].filter((item): item is SceneBudget => item !== undefined);
+/** 解析档位表：高精度档缺预算时沿用单件上限，其余档不设上限。 */
+function resolveLodTiers(
+  layer: LodBudget | ResolvedLodBudget,
+  fallbackMaxTriangles: number,
+): ResolvedLodTier[] {
+  if (layer.tiers === undefined) return [...DEFAULT_LOD_TIERS];
+  if (!Array.isArray(layer.tiers) || layer.tiers.length === 0) {
+    throw new SceneBakeError("recipe/budget-invalid", "budget.lod.tiers 必须是非空数组", { tiers: layer.tiers });
+  }
+  return layer.tiers.map((tier) => ({
+    name: tier.name,
+    density: tier.density,
+    maxTriangles: tier.maxTriangles ?? (tier.density >= 1 ? fallbackMaxTriangles : null),
+  }));
+}
+
+function resolveAtlasBudget(layer: AtlasBudget): ResolvedAtlasBudget {
+  const enabled = layer.enabled === undefined ? DEFAULT_BUDGET.atlas.enabled : assertBoolean("atlas.enabled", layer.enabled);
+  const slack = layer.slack === undefined ? DEFAULT_BUDGET.atlas.slack : assertNumber("atlas.slack", layer.slack, 1, 8);
+  const allowRotate =
+    layer.allowRotate === undefined
+      ? DEFAULT_BUDGET.atlas.allowRotate
+      : assertBoolean("atlas.allowRotate", layer.allowRotate);
+  return { enabled, slack, allowRotate };
+}
+
+/**
+ * 可参与合并的层：既接受配方侧的原声明，也接受已解析预算（`DEFAULT_BUDGET` 就是后者）。
+ * 后者用于「默认值再被覆盖一次」的场景，合并必须幂等。
+ */
+type BudgetLayer = {
+  readonly maxTriangles?: number;
+  readonly maxMeshes?: number;
+  readonly maxTextureSize?: number;
+  readonly maxFileBytes?: number;
+  readonly textures?: "none" | "embedded";
+  readonly preview?: PreviewBudget;
+  readonly lod?: LodBudget | ResolvedLodBudget;
+  readonly atlas?: AtlasBudget | ResolvedAtlasBudget;
+};
+
+export function mergeBudget(base: BudgetLayer | undefined, override: BudgetLayer | undefined): ResolvedBudget {
+  const layers = [base, override].filter((item): item is BudgetLayer => item !== undefined);
   const result: MutableBudget = {
     maxTriangles: DEFAULT_BUDGET.maxTriangles,
     maxMeshes: DEFAULT_BUDGET.maxMeshes,
@@ -73,6 +166,8 @@ export function mergeBudget(base: SceneBudget | undefined, override: SceneBudget
     maxFileBytes: DEFAULT_BUDGET.maxFileBytes,
     textures: DEFAULT_BUDGET.textures,
     preview: { ...DEFAULT_PREVIEW_BUDGET },
+    lod: { tiers: [...DEFAULT_LOD_TIERS] },
+    atlas: { ...DEFAULT_BUDGET.atlas },
   };
 
   for (const layer of layers) {
@@ -114,11 +209,21 @@ export function mergeBudget(base: SceneBudget | undefined, override: SceneBudget
         }
         result.preview.shading = preview.shading;
       }
-      if (preview.ao !== undefined) {
-        if (typeof preview.ao !== "boolean") {
-          throw new SceneBakeError("recipe/budget-invalid", `preview.ao 必须是布尔，实际: ${String(preview.ao)}`, { ao: preview.ao });
+      if (preview.ao !== undefined) result.preview.ao = assertBoolean("preview.ao", preview.ao);
+      if (preview.renderer !== undefined) {
+        if (!ALLOWED_RENDERERS.has(preview.renderer)) {
+          throw new SceneBakeError(
+            "recipe/budget-invalid",
+            `preview.renderer 只接受 raster / offscreen / auto，实际: ${String(preview.renderer)}`,
+            { renderer: preview.renderer },
+          );
         }
-        result.preview.ao = preview.ao;
+        result.preview.renderer = preview.renderer;
+      }
+      if (preview.samples !== undefined) result.preview.samples = assertNumber("preview.samples", preview.samples, 0, 16);
+      if (preview.shadows !== undefined) result.preview.shadows = assertBoolean("preview.shadows", preview.shadows);
+      if (preview.environmentIntensity !== undefined) {
+        result.preview.environmentIntensity = assertNumber("preview.environmentIntensity", preview.environmentIntensity, 0, 8);
       }
       if (preview.views !== undefined) {
         if (preview.views.length === 0) {
@@ -132,6 +237,24 @@ export function mergeBudget(base: SceneBudget | undefined, override: SceneBudget
         result.preview.views = [...preview.views];
       }
     }
+    if (layer.lod !== undefined) {
+      result.lod.tiers = resolveLodTiers(layer.lod, result.maxTriangles);
+      // 档位合法性（空名 / 重复名 / 密度越界）不在这里另立一套：借 FW 同一套规则判。
+      try {
+        planLodTiers(0, result.lod.tiers.map(toFwTier));
+      } catch (error) {
+        if (error instanceof LodError) {
+          throw new SceneBakeError("recipe/budget-invalid", `budget.lod.tiers 非法: ${error.message}`, {
+            code: error.code,
+            detail: error.detail,
+          });
+        }
+        throw error;
+      }
+    }
+    if (layer.atlas !== undefined) {
+      result.atlas = resolveAtlasBudget(layer.atlas);
+    }
   }
 
   if (result.preview.minCoverage > result.preview.maxCoverage) {
@@ -142,4 +265,11 @@ export function mergeBudget(base: SceneBudget | undefined, override: SceneBudget
   }
 
   return result;
+}
+
+/** 解析档位 → FW 档位（null 预算在 FW 侧等价于「不对账」）。 */
+function toFwTier(tier: ResolvedLodTier): LodTier {
+  return tier.maxTriangles === null
+    ? { name: tier.name, density: tier.density }
+    : { name: tier.name, density: tier.density, maxTriangles: tier.maxTriangles };
 }

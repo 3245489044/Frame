@@ -34,7 +34,7 @@ function toSummary(items: readonly Record<string, unknown>[]): PreviewSummary[] 
     view: String(item["view"]),
     coverage: Number(item["coverage"]),
     bbox: (item["bbox"] as readonly [number, number, number, number]) ?? [0, 0, 0, 0],
-    meanDepth: Number(item["meanDepth"]),
+    meanDepth: typeof item["meanDepth"] === "number" ? item["meanDepth"] : null,
     hash: String(item["hash"]),
   }));
 }

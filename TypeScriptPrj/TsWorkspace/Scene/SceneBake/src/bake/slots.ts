@@ -20,6 +20,19 @@ export interface MeshSlotRule {
   readonly normalAligned?: readonly [readonly [number, number, number], number];
 }
 
+/**
+ * 计划里的分槽规则（`SlotRule.slot`）→ 适配层的槽位规则（`materialId`）。
+ * 两套结构同名不同键，转换只做字段改名，不改语义与顺序。
+ */
+export function toMeshSlotRules(rules: readonly SlotRule[]): MeshSlotRule[] {
+  return rules.map((rule) => ({
+    materialId: rule.slot,
+    ...(rule.vertexTags ? { vertexTags: [...rule.vertexTags] } : {}),
+    ...(rule.normalAligned ? { normalAligned: rule.normalAligned } : {}),
+  }));
+}
+
+
 export interface MeshSlotOptions {
   /** 每顶点标签（与顶点一一对应），可选。 */
   readonly vertexTags?: readonly string[];

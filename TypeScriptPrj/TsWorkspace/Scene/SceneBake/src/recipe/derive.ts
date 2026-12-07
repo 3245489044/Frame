@@ -23,72 +23,106 @@ import { SceneBakeError } from "../errors.js";
 type Json = unknown;
 type Lookup = ReadonlyMap<string, Record<string, unknown>>;
 
-/** 已知函数算子：参数已求值为数字；参数数不足抛错，不静默兜底。 */
-const KNOWN_FUNCTIONS: Readonly<Record<string, (args: number[]) => number>> = {
-  clamp: (a) => {
+/**
+ * 表达式值：标量或向量。
+ *
+ * 向量只由引用产生（`@loc.x.origin` / `@node.size`），不需要新的字面量语法；
+ * 运算一律按分量（标量自动广播），这样「沿落点取偏移再乘系数」不需要先拆下标。
+ */
+type Value = number | readonly number[];
+
+/** 已知函数算子：参数已求值；参数数/维度不足抛错，不静默兜底。 */
+const KNOWN_FUNCTIONS: Readonly<Record<string, (args: Value[], source: string) => Value>> = {
+  clamp: (a, source) => {
     need(a, 3, "clamp");
-    return Math.min(Math.max(a[0] as number, a[1] as number), a[2] as number);
+    const [x, lo, hi] = scalars(a, "clamp", source);
+    return Math.min(Math.max(x as number, lo as number), hi as number);
   },
-  lerp: (a) => {
+  lerp: (a, source) => {
     need(a, 3, "lerp");
-    const t = Math.min(Math.max(a[2] as number, 0), 1);
-    return (a[0] as number) + ((a[1] as number) - (a[0] as number)) * t;
+    const [from, to, t] = scalars(a, "lerp", source);
+    const tt = Math.min(Math.max(t as number, 0), 1);
+    return (from as number) + ((to as number) - (from as number)) * tt;
   },
-  min: (a) => (a.length >= 2 ? Math.min(...a) : arity("min", a.length)),
-  max: (a) => (a.length >= 2 ? Math.max(...a) : arity("max", a.length)),
-  abs: (a) => {
+  min: (a, source) => (a.length >= 2 ? Math.min(...scalars(a, "min", source)) : arity("min", a.length)),
+  max: (a, source) => (a.length >= 2 ? Math.max(...scalars(a, "max", source)) : arity("max", a.length)),
+  abs: (a, source) => {
     need(a, 1, "abs");
-    return Math.abs(a[0] as number);
+    return Math.abs(scalars(a, "abs", source)[0] as number);
   },
   /** cond(条件, 真值, 假值)：条件 >0.5 取真值，否则取假值。 */
-  cond: (a) => {
+  cond: (a, source) => {
     need(a, 3, "cond");
-    return (a[0] as number) > 0.5 ? (a[1] as number) : (a[2] as number);
+    const [condition, whenTrue, whenFalse] = scalars(a, "cond", source);
+    return (condition as number) > 0.5 ? (whenTrue as number) : (whenFalse as number);
   },
-  sqrt: (a) => {
+  sqrt: (a, source) => {
     need(a, 1, "sqrt");
-    const x = a[0] as number;
+    const x = scalars(a, "sqrt", source)[0] as number;
     if (x < 0) throw new SceneBakeError("derive/value-invalid", `sqrt 定义域为非负，实际: ${x}`, { op: "sqrt", x });
     return Math.sqrt(x);
   },
-  floor: (a) => {
+  floor: (a, source) => {
     need(a, 1, "floor");
-    return Math.floor(a[0] as number);
+    return Math.floor(scalars(a, "floor", source)[0] as number);
   },
-  ceil: (a) => {
+  ceil: (a, source) => {
     need(a, 1, "ceil");
-    return Math.ceil(a[0] as number);
+    return Math.ceil(scalars(a, "ceil", source)[0] as number);
   },
-  round: (a) => {
+  round: (a, source) => {
     need(a, 1, "round");
-    return Math.round(a[0] as number);
+    return Math.round(scalars(a, "round", source)[0] as number);
   },
-  pow: (a) => {
+  pow: (a, source) => {
     need(a, 2, "pow");
-    return Math.pow(a[0] as number, a[1] as number);
+    const [base, exponent] = scalars(a, "pow", source);
+    return Math.pow(base as number, exponent as number);
   },
-  sign: (a) => {
+  sign: (a, source) => {
     need(a, 1, "sign");
-    return Math.sign(a[0] as number);
+    return Math.sign(scalars(a, "sign", source)[0] as number);
   },
   /** step(edge, x)：x < edge 取 0，否则取 1（阶跃）。 */
-  step: (a) => {
+  step: (a, source) => {
     need(a, 2, "step");
-    return (a[1] as number) < (a[0] as number) ? 0 : 1;
+    const [edge, x] = scalars(a, "step", source);
+    return (x as number) < (edge as number) ? 0 : 1;
   },
   /** smoothstep(e0, e1, x)：在 [e0,e1] 间做 Hermite 平滑插值，结果 clamp 到 [0,1]。 */
-  smoothstep: (a) => {
+  smoothstep: (a, source) => {
     need(a, 3, "smoothstep");
-    const e0 = a[0] as number;
-    const e1 = a[1] as number;
-    const x = a[2] as number;
-    if (e1 === e0) return x >= e0 ? 1 : 0;
-    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    const [e0, e1, x] = scalars(a, "smoothstep", source);
+    if (e1 === e0) return (x as number) >= (e0 as number) ? 1 : 0;
+    const t = Math.min(1, Math.max(0, ((x as number) - (e0 as number)) / ((e1 as number) - (e0 as number))));
     return t * t * (3 - 2 * t);
+  },
+  /** dot(a, b)：两个同维向量点积，返回标量。 */
+  dot: (a, source) => {
+    need(a, 2, "dot");
+    const left = vectorOf(a[0]!, "dot", source);
+    const right = vectorOf(a[1]!, "dot", source);
+    if (left.length !== right.length) {
+      throw new SceneBakeError(
+        "derive/value-invalid",
+        `dot 两侧维度不一致: ${left.length} vs ${right.length}（表达式: ${source}）`,
+        { op: "dot", source },
+      );
+    }
+    let sum = 0;
+    for (let i = 0; i < left.length; i++) sum += (left[i] as number) * (right[i] as number);
+    return sum;
+  },
+  /** length(v)：向量模长；标量按绝对值处理。 */
+  length: (a, source) => {
+    need(a, 1, "length");
+    const value = a[0]!;
+    if (typeof value === "number") return Math.abs(value);
+    return Math.hypot(...value);
   },
 };
 
-function need(args: number[], count: number, name: string): void {
+function need(args: readonly Value[], count: number, name: string): void {
   if (args.length !== count) throw new SceneBakeError("derive/arity", `${name} 需要 ${count} 个参数，实际 ${args.length}`, { name, args: args.length });
 }
 
@@ -96,9 +130,107 @@ function arity(name: string, actual: number): never {
   throw new SceneBakeError("derive/arity", `${name} 至少需要 2 个参数，实际 ${actual}`, { name, args: actual });
 }
 
+/** 向量判别（`Array.isArray` 对 `readonly number[]` 不收窄，统一走这个判别式）。 */
+function isVectorValue(value: Value): value is readonly number[] {
+  return Array.isArray(value);
+}
+
+/** 只吃标量的算子：遇到向量显式报错，不做隐式降维。 */
+function scalars(args: readonly Value[], name: string, source: string): number[] {
+  return args.map((arg) => {
+    if (isVectorValue(arg)) {
+      throw new SceneBakeError(
+        "derive/value-invalid",
+        `${name} 只接受标量，实际是 ${arg.length} 维向量（表达式: ${source}）`,
+        { name, source },
+      );
+    }
+    return arg;
+  });
+}
+
+/** 点积/模长等需要向量形态的算子：标量视为一维向量。 */
+function vectorOf(value: Value, name: string, source: string): readonly number[] {
+  if (isVectorValue(value)) return value;
+  throw new SceneBakeError(
+    "derive/value-invalid",
+    `${name} 需要向量参数（引用形如 @loc.x.origin），实际是标量（表达式: ${source}）`,
+    { name, source },
+  );
+}
+
+function applyScalar(a: number, b: number, op: "+" | "-" | "*" | "/", source: string): number {
+  switch (op) {
+    case "+":
+      return a + b;
+    case "-":
+      return a - b;
+    case "*":
+      return a * b;
+    case "/":
+      if (b === 0) {
+        throw new SceneBakeError("derive/value-invalid", `除零分量（表达式: ${source}）`, { op, source });
+      }
+      return a / b;
+  }
+}
+
+/**
+ * 二元运算：逐分量语义，标量自动广播。
+ *
+ * 两个标量仍走标量通路——既有配方的数值与误差形态必须逐位不变。
+ */
+function binary(left: Value, right: Value, op: "+" | "-" | "*" | "/", source: string): Value {
+  if (!isVectorValue(left) && !isVectorValue(right)) return applyScalar(left, right, op, source);
+  if (isVectorValue(left) && isVectorValue(right) && left.length !== right.length) {
+    throw new SceneBakeError(
+      "derive/value-invalid",
+      `${op} 两侧维度不一致: ${left.length} vs ${right.length}（表达式: ${source}）`,
+      { op, source },
+    );
+  }
+  const dim = isVectorValue(left) ? left.length : (right as readonly number[]).length;
+  const out: number[] = [];
+  for (let index = 0; index < dim; index++) {
+    out.push(
+      applyScalar(
+        isVectorValue(left) ? (left[index] as number) : left,
+        isVectorValue(right) ? (right[index] as number) : right,
+        op,
+        source,
+      ),
+    );
+  }
+  return out;
+}
+
+/** 一元取负：逐分量取反，形状保持不变。 */
+function negate(value: Value): Value {
+  return isVectorValue(value) ? value.map((item) => -item) : -value;
+}
+
+/** 终值校验：向量逐分量必须是有限数（空向量视为非法）。 */
+function finiteOrThrow(value: Value, source: string): void {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new SceneBakeError("derive/value-invalid", `表达式结果不是有限数: ${source}`, { source, value });
+    }
+    return;
+  }
+  if (value.length === 0) {
+    throw new SceneBakeError("derive/value-invalid", `表达式结果是空向量: ${source}`, { source, value });
+  }
+  for (const item of value) {
+    if (!Number.isFinite(item)) {
+      throw new SceneBakeError("derive/value-invalid", `表达式结果含非有限分量: ${source}`, { source, value });
+    }
+  }
+}
+
+
 interface ExpressionResult {
   readonly ok: boolean;
-  readonly value: number;
+  readonly value: Value;
 }
 
 interface Cursor extends ExpressionResult {
@@ -208,9 +340,22 @@ function parseRef(
     throw new SceneBakeError("derive/syntax", `引用必须指到具体参数: @${id}`, { source, id });
   }
   const raw = lookupRef(nodes, locs, bones, vars, id, path);
-  // 算术表达式上下文只接受标量；引用到数组/对象时按未解处理，由裸引用通路透传。
-  const value = typeof raw === "number" ? raw : undefined;
+  // 算术上下文接受标量与「纯数字向量」；对象、混合数组按未解处理，由裸引用通路透传。
+  const value = numericValue(raw);
   return { ok: value !== undefined, value: value ?? Number.NaN, next: cursor };
+}
+
+/** 引用终点能否当数值用：有限数，或全由有限数组成的非空数组。 */
+function numericValue(raw: Json): Value | undefined {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return undefined;
+    for (const item of raw) {
+      if (typeof item !== "number" || !Number.isFinite(item)) return undefined;
+    }
+    return raw as readonly number[];
+  }
+  return undefined;
 }
 
 /** 裸引用：整条表达式就是一个 `@id.path`，无运算符/函数调用，可整体透传向量/对象。 */
@@ -271,7 +416,7 @@ function evaluate(
     while (cursor < source.length && /\s/.test(source[cursor])) cursor++;
   }
 
-  function expression(): number {
+  function expression(): Value {
     let value = term();
     for (;;) {
       skip();
@@ -279,11 +424,11 @@ function evaluate(
       if (op !== "+" && op !== "-") return value;
       cursor++;
       const right = term();
-      value = op === "+" ? value + right : value - right;
+      value = binary(value, right, op, source);
     }
   }
 
-  function term(): number {
+  function term(): Value {
     let value = factor();
     for (;;) {
       skip();
@@ -291,12 +436,12 @@ function evaluate(
       if (op !== "*" && op !== "/") return value;
       cursor++;
       const right = factor();
-      value = op === "*" ? value * right : value / right;
+      value = binary(value, right, op, source);
     }
   }
 
   /** 解析函数名；命中已知算子则吃括号内逗号分隔参数，否则回退为普通标识符报错。 */
-  function factor(): number {
+  function factor(): Value {
     skip();
     const fnMatch = /^[A-Za-z][A-Za-z0-9_]*/.exec(source.slice(cursor));
     if (fnMatch) {
@@ -308,7 +453,7 @@ function evaluate(
           throw new SceneBakeError("derive/syntax", `未知函数: ${name}（表达式: ${source}）`, { source, name });
         }
         cursor += name.length + 1; // 跳过名称与左括号
-        const args: number[] = [];
+        const args: Value[] = [];
         for (;;) {
           skip();
           if (source[cursor] === ")") {
@@ -327,7 +472,7 @@ function evaluate(
           cursor++;
           break;
         }
-        return fn(args);
+        return fn(args, source);
       }
     }
 
@@ -352,7 +497,7 @@ function evaluate(
     }
     if (source[cursor] === "-") {
       cursor++;
-      return -factor();
+      return negate(factor());
     }
     const match = /^\d*\.?\d+(?:[eE][+-]?\d+)?/.exec(source.slice(cursor));
     if (!match) {
@@ -368,9 +513,7 @@ function evaluate(
     throw new SceneBakeError("derive/syntax", `表达式尾部有多余字符 "${source.slice(cursor)}"（表达式: ${source}）`, { source });
   }
   if (unresolved) return { ok: false, value: Number.NaN };
-  if (!Number.isFinite(value)) {
-    throw new SceneBakeError("derive/value-invalid", `表达式结果不是有限数: ${source}`, { source, value });
-  }
+  finiteOrThrow(value, source);
   return { ok: true, value };
 }
 
@@ -461,6 +604,9 @@ export function evaluateVariableExpression(source: string, vars: Record<string, 
   const result = evaluate(source, new Map(), new Map(), undefined, varsLookup);
   if (!result.ok) {
     throw new SceneBakeError("derive/unresolved", `repeat 计数表达式无法求值: ${source}`, { source });
+  }
+  if (typeof result.value !== "number") {
+    throw new SceneBakeError("derive/value-invalid", `repeat 计数必须是标量: ${source}`, { source });
   }
   return result.value;
 }

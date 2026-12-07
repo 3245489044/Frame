@@ -11,6 +11,15 @@ export type Vec3Tuple = [number, number, number];
 
 export type PreviewView = "iso" | "front" | "top" | "back" | "bottom";
 
+/**
+ * 预览出图路径：
+ * - `raster`（默认）：CPU 光栅，确定性字节身份；既有配方不带该字段时产物逐位不变。
+ * - `offscreen`：three 离屏 PBR（法线/粗糙度、阴影、环境光探针、MSAA）；上下文不可用时
+ *   回退 raster，并在报告标注兜底来源。
+ * - `auto`：有离屏上下文就用，没有就光栅。
+ */
+export type PreviewRenderer = "raster" | "offscreen" | "auto";
+
 /** 预览预算：既是渲染参数，也是门禁阈值（写在配方里而不是命令行）。 */
 export interface PreviewBudget {
   /** 单视图像素边长，默认 192。 */
@@ -32,7 +41,44 @@ export interface PreviewBudget {
   shading?: "solid" | "wire" | "both";
   /** 屏幕空间环境光遮蔽，默认开；关掉可回到与旧版逐位一致的像素。 */
   ao?: boolean;
+  /** 出图路径，默认 raster（缺省路径不改动历史产物的字节）。 */
+  renderer?: PreviewRenderer;
+  /** 离屏 MSAA 采样数，默认 4；<2 关闭抗锯齿。 */
+  samples?: number;
+  /** 离屏方向光阴影贴图，默认开。 */
+  shadows?: boolean;
+  /** 离屏环境光探针强度，默认 0.6；0 关闭 IBL。 */
+  environmentIntensity?: number;
 }
+
+/** LOD 档位声明（配方侧形态，字段缺省由 `planLodTiers` 补）。 */
+export interface LodTierBudget {
+  readonly name: string;
+  /** 三角密度系数 0..1：1 = 源模型密度。 */
+  readonly density: number;
+  /** 该档预算上限；不传时高精度档沿用 budget.maxTriangles。 */
+  readonly maxTriangles?: number;
+}
+
+/** 多档 LOD 登记：只登记描述与哈希，不强制一次产三档 GLB。 */
+export interface LodBudget {
+  /** 档位表；缺省 high(1) / medium(0.5) / low(0.25)。 */
+  tiers?: LodTierBudget[];
+}
+
+/**
+ * 图集写端 UV 重投影：
+ * - 关闭（默认）时写端 UV 一字节不动，既有配方产物逐位一致；
+ * - 打开时逐岛重投影进旋转装箱槽位，装箱溢出/拉伸越界整网格回退原始 UV，并写进报告。
+ */
+export interface AtlasBudget {
+  enabled?: boolean;
+  /** 装箱容量余量（1 = 紧贴面积估算，值越大越宽松），默认 1.2。 */
+  slack?: number;
+  /** 允许 90° 旋转装箱，默认开。 */
+  allowRotate?: boolean;
+}
+
 
 /** 单件资产的可接受范围。 */
 export interface SceneBudget {
@@ -48,6 +94,10 @@ export interface SceneBudget {
    */
   textures?: "none" | "embedded";
   preview?: PreviewBudget;
+  /** 多档 LOD 登记（缺省走 high/medium/low 三档，只登记描述）。 */
+  lod?: LodBudget;
+  /** 图集写端 UV 重投影（缺省关闭，打开才改 UV 字节）。 */
+  atlas?: AtlasBudget;
 }
 
 export interface SurfaceDecl {
@@ -119,8 +169,26 @@ export interface CustomLocRuleDecl extends LocRuleDeclBase {
 
 export type LocRuleDecl = LineLocRuleDecl | SeriesLocRuleDecl | ScatterLocRuleDecl | CustomLocRuleDecl;
 
+/** 装配约束：把一件零件按求解结果摆到另一件零件的位姿上（求解在 FW 的 solveConstraint）。 */
+export interface ComposeConstraintDecl {
+  /** align：只转不挪（轴对齐）；butt：只挪不转（锚点对接）。 */
+  kind: "align" | "butt";
+  /** 目标条目：`ComposeItemDecl.id`，或唯一命中的零件 model（含文件名形式）。 */
+  target: string;
+  /** 本件参与对齐的轴；align 缺省 x。 */
+  axis?: "x" | "y" | "z";
+  /** 目标件参与对齐的轴；缺省与本件同轴。 */
+  targetAxis?: "x" | "y" | "z";
+  /** 本件锚点名（零件 anchors 里的 name）；缺省用件原点。 */
+  selfAnchor?: string;
+  /** 目标件锚点名；缺省用目标件原点。 */
+  targetAnchor?: string;
+}
+
 /** 装配条目：引用一件已烘好的 .glb 作为零件，按 loc 规则摆放。 */
 export interface ComposeItemDecl {
+  /** 条目身份：约束的 target 与诊断都按它定位；缺省按出现序号定位。 */
+  id?: string;
   /** 零件路径：相对配方文件；不能是外部 URL（自包含纪律）。 */
   model: string;
   /** 用配方里的 locRules 摆放多份；缺省则按 offset/yaw 摆一份。 */
@@ -131,6 +199,13 @@ export interface ComposeItemDecl {
   yaw?: number;
   /** 均匀缩放。 */
   scale?: number;
+  /**
+   * 变体参数（模板 bindings）：只参与身份与缓存键，不改零件几何。
+   * 同一零件的不同 bindings 是两个变体，各自留一份计划对象与缓存条目。
+   */
+  bindings?: Readonly<Record<string, string | number | boolean>>;
+  /** 约束声明：按依赖顺序求解，结果直接改写该条目的放置矩阵。 */
+  constraints?: ComposeConstraintDecl[];
   tags?: string[];
 }
 

@@ -40,10 +40,25 @@ export interface QualityReport {
 }
 
 const EPS = 1e-9;
+
+/**
+ * 几何门禁口径（单点定义，供 quality 检查与简化 / UV 等算子共用同一阈值）。
+ *
+ * 修改此处即同时改变检查与规则的阈值，避免两处口径漂移。
+ */
+export const QUALITY_GATE = {
+  /** 退化三角面积阈值（㎡）：低于视为零面积。 */
+  degenerateArea: 1e-9,
+  /** 硬边法线夹角阈值（度）。 */
+  hardEdgeDegrees: 22,
+  /** UV 拉伸判定比值：面积比落在 [1/ratio, ratio] 视为可接受。 */
+  uvStretchRatio: 3,
+} as const;
+
 /** UV 拉伸判定阈值：面积比落在 [1/3, 3] 视为可接受。 */
-const UV_STRETCH_RATIO = 3;
+const UV_STRETCH_RATIO = QUALITY_GATE.uvStretchRatio;
 /** 硬边法线夹角阈值（度）。 */
-const HARD_EDGE_DEG = 22;
+const HARD_EDGE_DEG = QUALITY_GATE.hardEdgeDegrees;
 
 function triArea3d(p: ArrayLike<number>, a: number, b: number, c: number): number {
   const ax = p[a * 3];

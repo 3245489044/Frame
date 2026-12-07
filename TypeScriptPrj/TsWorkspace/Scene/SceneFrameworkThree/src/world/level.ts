@@ -59,11 +59,13 @@ export interface LevelState {
   readonly [key: string]: unknown;
 }
 
-/** 关卡实例：root、资源句柄、更新、统一释放。 */
+/** 关卡实例：root、碰撞句柄、资源释放、更新入口。 */
 export interface LevelInstance {
   readonly definition: LevelDefinition;
   readonly state: LevelState;
   readonly root: THREE.Group;
+  /** 碰撞输出句柄（与 root 同生命周期）；缺省时由实例内部收集。 */
+  readonly colliders: ColliderSink;
   readonly diagnostics: readonly Diagnostic[];
   update(dt: number): void;
   dispose(): void;
@@ -95,8 +97,10 @@ function placementMatrix(placement: PropPlacement): Mat4 {
  *
  * 第一版直接用放置记录生成 plan 对象矩阵（matrix 由位置/旋转/缩放合成）；
  * 后续接 LocProvider 时，这里换成 `planScene(decl, provider)`，实例装配入口不变。
+ * 纯函数：不修改 definition，不读取任何全局状态；对外导出是为了让边界测试
+ * 能直接核对「声明 → 计划」这一段的数据形状（instance 只消费计划，不反解声明）。
  */
-function definitionToPlan(definition: LevelDefinition): ScenePlan {
+export function definitionToPlan(definition: LevelDefinition): ScenePlan {
   const objects = definition.props.map((placement, index) => ({
     key: `${definition.id}::prop-${index}`,
     id: `prop-${index}`,
@@ -155,6 +159,7 @@ export function buildLevel(
     definition,
     state,
     root: scene.root,
+    colliders: scene.colliders,
     get diagnostics() {
       return scene.diagnostics;
     },

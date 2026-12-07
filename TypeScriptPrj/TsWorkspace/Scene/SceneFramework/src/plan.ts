@@ -6,6 +6,7 @@
  */
 
 import type { Diagnostic } from "./diagnostics.js";
+import type { SlotRule } from "./geometry/slots.js";
 import type { Mat4 } from "./math/mat4.js";
 import type { Vec3 } from "./math/vec3.js";
 
@@ -22,6 +23,11 @@ export interface ScenePlanObject {
   /** 节点参数 + 落点参数（落点覆盖节点）。 */
   params: Readonly<Record<string, unknown>>;
   tags: readonly string[];
+  /**
+   * 面组分槽规则（来自 `NodeDecl.slots`）。计划是适配层唯一的数据来源，
+   * 因此必须随对象一起透传——否则声明里的槽位在装配层读到之前就丢了。
+   */
+  slots?: readonly SlotRule[];
 }
 
 export interface ScenePlanAnchor {

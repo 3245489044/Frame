@@ -1,88 +1,103 @@
 /**
- * 剪影函数模型的命令行入口：读两张覆盖率图（Export-Coverage.ps1 产出），算全部公式指标。
+ * 剪影函数模型的命令行入口：直接吃两张渲染图（PNG），给出全部函数量。
  *
- *   node tools/Silhouette-Model.mjs <ref-cov.json> <our-cov.json> [--bands 20] [--kmax 12] [--json out.json]
+ *   node tools/Silhouette-Model.mjs <ref.png> <our.png> [--our-x0 N] [--our-x1 N]
+ *                                   [--bands 20] [--kmax 12] [--save-json dir]
  *
- * 设计原则：这里没有阈值、没有分带常数、没有「数格子」。所有量都由 silhouette.ts 的积分与
- * 级数给出；分带只用来给人看，不参与判定。
+ * 这里没有阈值：背景是拟合出来的面，宽度是覆盖量的分位点，指标是积分与级数。
+ * 分带表只用来给生成器当目标曲线，不参与任何判定。
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { extractCoverage, coverageJson } from "./Coverage-Extract.mjs";
 import { silhouetteReport } from "../build/check/silhouette.js";
+
+const args = process.argv.slice(2);
+if (args.length < 2) {
+  console.error("用法：node tools/Silhouette-Model.mjs <ref.png> <our.png> [--our-x0 N] [--bands 20] [--kmax 12] [--save-json dir]");
+  process.exit(2);
+}
+const opts = { ourX0: 0, ourX1: undefined, bands: 20, kMax: 12, saveDir: null };
+for (let i = 2; i < args.length; i += 2) {
+  const key = args[i];
+  const val = args[i + 1];
+  if (key === "--our-x0") opts.ourX0 = Number(val);
+  else if (key === "--our-x1") opts.ourX1 = Number(val);
+  else if (key === "--bands") opts.bands = Number(val);
+  else if (key === "--kmax") opts.kMax = Number(val);
+  else if (key === "--save-json") opts.saveDir = val;
+  else {
+    console.error("未知参数 " + key);
+    process.exit(2);
+  }
+}
 
 function decodeCoverage(json) {
   const buf = Buffer.from(json.cov, "base64");
   const data = new Float64Array(buf.length);
   for (let i = 0; i < buf.length; i++) data[i] = buf[i] / 255;
-  return { width: json.width, height: json.height, data };
+  return { width: json.width, height: json.height, data, cov: buf, model: json.model };
 }
 
-const args = process.argv.slice(2);
-if (args.length < 2) {
-  console.error("用法：node tools/Silhouette-Model.mjs <ref-cov.json> <our-cov.json> [--bands N] [--kmax K] [--json out]");
-  process.exit(2);
-}
-const opts = { bands: 20, kMax: 12, jsonOut: null };
-for (let i = 2; i < args.length; i += 2) {
-  if (args[i] === "--bands") opts.bands = Number(args[i + 1]);
-  else if (args[i] === "--kmax") opts.kMax = Number(args[i + 1]);
-  else if (args[i] === "--json") opts.jsonOut = args[i + 1];
-}
+const load = (path, o) => (path.endsWith(".json") ? decodeCoverage(JSON.parse(readFileSync(path, "utf8"))) : extractCoverage(path, o));
 
-const refJson = JSON.parse(readFileSync(args[0], "utf8"));
-const ourJson = JSON.parse(readFileSync(args[1], "utf8"));
-const ref = decodeCoverage(refJson);
-const our = decodeCoverage(ourJson);
+const ref = load(args[0], {});
+const our = load(args[1], { x0: opts.ourX0, x1: opts.ourX1 });
 
 const report = silhouetteReport(ref, our, { bands: opts.bands, kMax: opts.kMax });
-
 const f = (v, d = 4) => v.toFixed(d);
-console.log(`ref  ${ref.width}x${ref.height}  背景模型=${refJson.model.background} 极性=${refJson.model.polarity} σ=${refJson.model.sdResidual}`);
-console.log(`our  ${our.width}x${our.height}  背景模型=${ourJson.model.background} 极性=${ourJson.model.polarity} σ=${ourJson.model.sdResidual}`);
+
+const mref = ref.model;
+const mour = our.model;
+console.log(`ref  ${ref.width}x${ref.height}  σ=${mref.sigmaPixel} 极性=${mref.polarity} 背景项=${mref.terms} 块=${mref.blockPx}px 框线剔除=${mref.droppedFrameLines}`);
+console.log(`our  ${our.width}x${our.height}  σ=${mour.sigmaPixel} 极性=${mour.polarity} 背景项=${mour.terms} 块=${mour.blockPx}px 框线剔除=${mour.droppedFrameLines}`);
+console.log(`参考图底座上沿 = 有效高度的 ${f(report.bodyFraction, 3)}`);
 console.log("");
-console.log(`底座切除后参考人物的有效高度比例 = ${f(report.bodyFraction, 3)}`);
-console.log("");
-console.log("—— 面积量（单区间模型，单位：身高²）——");
-console.log(`  IoU             = ${f(report.iou)}`);
-console.log(`  面积相对误差    = ${f(report.areaErr)}`);
-console.log(`  对称差面积      = ${f(report.symDiff)}`);
-console.log(`  中心漂移 L1     = ${f(report.centerDrift)}`);
-console.log(`  周长相对误差    = ${f(report.perimeterErr)}`);
-console.log(`  模型残差占比    = ${f(report.modelResidual)}   （腿缝/臂缝被单区间模型吃掉的量）`);
+console.log("—— 面积量（单区间模型）——");
+console.log(`  IoU           = ${f(report.iou)}`);
+console.log(`  面积相对误差  = ${f(report.areaErr)}`);
+console.log(`  对称差面积    = ${f(report.symDiff)}   身高²`);
+console.log(`  中心漂移 L1   = ${f(report.centerDrift)}   身高`);
+console.log(`  周长相对误差  = ${f(report.perimeterErr)}`);
+console.log(`  平均宽度      = ref ${f(report.spectrum.ref.mean)} / our ${f(report.spectrum.our.mean)}`);
+console.log(`  填充率        = ref ${f(report.fillRef, 3)} / our ${f(report.fillOur, 3)}`);
 console.log("");
 console.log("—— 函数量 ——");
 console.log(`  ‖Δw‖₂ (Parseval) = ${f(report.l2)}`);
-console.log(`  ‖Δw‖₂ (直接积分) = ${f(report.l2Check)}   （两者之差应 < 1e-3）`);
-const means = report.spectrum;
-console.log(`  平均宽度 ref=${f(means.ref.mean)}  our=${f(means.our.mean)}`);
+console.log(`  ‖Δw‖₂ (直接积分) = ${f(report.l2Check)}`);
+console.log(`  截断残差         = ${f(Math.abs(report.l2 - report.l2Check))}`);
 console.log("");
-console.log("—— Δw 的谐波幅值（k=1 上宽下窄、k=2 腰胯、k≥5 褶皱/细节）——");
+console.log("—— Δw 谐波幅值（k=1 整体锥度、k=2 腰胯、k≥5 褶皱/细节）——");
 for (let k = 0; k < report.harmonics.length; k++) {
-  const bar = "#".repeat(Math.min(40, Math.round(report.harmonics[k] * 200)));
-  console.log(`  k=${String(k + 1).padStart(2)}  ${f(report.harmonics[k])}  ${bar}`);
+  console.log(`  k=${String(k + 1).padStart(2)}  ${f(report.harmonics[k])}  ${"#".repeat(Math.min(40, Math.round(report.harmonics[k] * 300)))}`);
 }
 console.log("");
-console.log("—— 逐段目标（生成器直接吃这张表，不是给人读的）——");
-console.log("   t       ref      our      Δw      每侧位移");
+console.log("—— 目标曲线（生成器直接消费）——");
+console.log("   t        ref      our      Δw       每侧位移");
 for (const b of report.bands) {
-  console.log(`  ${f(b.t, 3)}  ${f(b.ref)}  ${f(b.our)}  ${f(b.delta, 4).padStart(7)}  ${f(b.shiftPerSide, 4).padStart(7)}`);
+  console.log(`  ${f(b.t, 3)}   ${f(b.ref)}   ${f(b.our)}  ${b.delta.toFixed(4).padStart(7)}  ${b.shiftPerSide.toFixed(4).padStart(7)}`);
 }
 
-if (opts.jsonOut) {
-  writeFileSync(opts.jsonOut, JSON.stringify({
+if (opts.saveDir) {
+  mkdirSync(opts.saveDir, { recursive: true });
+  writeFileSync(join(opts.saveDir, "model-report.json"), JSON.stringify({
     bodyFraction: report.bodyFraction,
     iou: report.iou,
     areaErr: report.areaErr,
     symDiff: report.symDiff,
     centerDrift: report.centerDrift,
     perimeterErr: report.perimeterErr,
-    modelResidual: report.modelResidual,
     l2: report.l2,
     l2Check: report.l2Check,
+    fillRef: report.fillRef,
+    fillOur: report.fillOur,
+    meanRef: report.spectrum.ref.mean,
+    meanOur: report.spectrum.our.mean,
     harmonics: report.harmonics,
     bands: report.bands,
-    refModel: refJson.model,
-    ourModel: ourJson.model,
   }, null, 2));
-  console.log(`\n已写出 ${opts.jsonOut}`);
+  writeFileSync(join(opts.saveDir, "ref-cov.json"), coverageJson(ref, args[0]));
+  writeFileSync(join(opts.saveDir, "our-cov.json"), coverageJson(our, args[1]));
+  console.log(`\n已写出 ${opts.saveDir}\\{model-report.json, ref-cov.json, our-cov.json}`);
 }

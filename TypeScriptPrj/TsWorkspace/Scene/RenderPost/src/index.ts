@@ -1,28 +1,76 @@
 export { PostPipeline } from './pipeline.js';
-export type { PostState } from './pipeline.js';
+export type { PostState, AdaptiveQualityOptions } from './pipeline.js';
 export type { PlanarReflectionSink } from './planarReflection.js';
 export type { Quality, QualityRank } from './quality.js';
-export { qualityRank } from './quality.js';
-export { RenderTargetPool } from './core/renderTargetPool.js';
-export type { RenderTargets } from './core/renderTargetPool.js';
+export { qualityBelow, qualityRank, QUALITY_LADDER } from './quality.js';
+
+// 目标池：创建/重建/释放的唯一归属地，按名取用。
+export { RenderTargetPool, RENDER_TARGET_NAMES } from './core/renderTargetPool.js';
+export type { RenderTargets, ScalarTargetName } from './core/renderTargetPool.js';
 export {
   computeRenderTargetSizes,
   msaaSamples,
   planarReflectionScale,
 } from './core/renderTargetPolicy.js';
+
+// 全屏绘制原语。
 export { createFullscreenMaterial } from './core/fullscreen.js';
 export type { FullscreenDraw } from './core/fullscreen.js';
-export type { FrameContext, PassCapabilities, RenderPass } from './core/renderPass.js';
-export { wrapLegacyPass } from './core/renderPass.js';
+
+// Pass 契约 + 句柄。
+export type {
+  FrameContext,
+  PassCapabilities,
+  RenderPass,
+} from './core/renderPass.js';
+export {
+  optionalInput,
+  readState,
+  requireInput,
+  wrapLegacyPass,
+  writeOutput,
+} from './core/renderPass.js';
+export { POST_HANDLES, isPostHandle } from './core/postHandles.js';
+export type { PostHandle } from './core/postHandles.js';
+
+// 稳定错误码。
+export { RenderPostError } from './core/errors.js';
+export {
+  E_INPUT_MISSING,
+  E_SHARED_OVER_RELEASE,
+  E_SHARED_UNKNOWN,
+  E_UNKNOWN_HANDLE,
+} from './core/errors.js';
+
+// 共享资源引用计数（显式实例，无模块级单例）。
+export {
+  RENDER_POST_SHARED_KEYS,
+  SharedResourceRegistry,
+} from './core/sharedResources.js';
+export type { DisposableResource, RenderPostSharedKey } from './core/sharedResources.js';
+
 export * from './shaders/index.js';
+
+// Pass 实现。
 export { BloomPass } from './passes/bloomPass.js';
 export { CompositePass } from './passes/compositePass.js';
 export { DepthBlurPass } from './passes/depthBlurPass.js';
 export { ExposurePass } from './passes/exposurePass.js';
 export { FinalPass } from './passes/finalPass.js';
-export { GradePass } from './passes/gradePass.js';
+export { GRADE_STATE_KEYS, GradePass } from './passes/gradePass.js';
 export { SsaoPass } from './passes/ssaoPass.js';
+export { SunVisibilityPass } from './passes/sunVisibilityPass.js';
 export { VolumetricPass } from './passes/volumetricPass.js';
 export { createLensDirt } from './passes/lensDirt.js';
-export { applyShaderPatch, injectWorldSpace } from './shaderPatch.js';
+
+// ShaderPatch：作用域化安装、可卸载。
+export {
+  DEFAULT_PATCH_SCOPE,
+  SHADER_PATCH_USERDATA_KEY,
+  applyShaderPatch,
+  injectWorldSpace,
+  listShaderPatchScopes,
+  restoreAllShaderPatches,
+  restoreShaderPatch,
+} from './shaderPatch.js';
 export type { PatchChunk, ShaderPatch, WorldSpaceInjection } from './shaderPatch.js';

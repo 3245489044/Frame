@@ -13,7 +13,8 @@
  */
 
 import * as THREE from "three";
-import { planRefinement, resampleSegments } from "scene-framework";
+import { planRefinement, planSectionRefinement, resampleSegments } from "scene-framework";
+import { SceneBakeError } from "../errors.js";
 
 const HALF_PI = Math.PI / 2;
 
@@ -361,6 +362,17 @@ export interface LatheOptions {
   readonly arcStartEndDeg?: number;
   /** 剖面末点的方位角跨度：与 `arcLengthDeg` 线性插值。 */
   readonly arcLengthEndDeg?: number;
+  /**
+   * 自适应母线细分：按母线转折角分配站数（平直段降站、折角段加密），
+   * 取代均匀 `refine` 倍数；方案与三角数估算写入 `geometry.userData.refinement`。
+   * 首末点重合的闭合母线走 `planSectionRefinement`（环闭合段参与转折角）。
+   */
+  readonly adaptive?: boolean;
+  /**
+   * 自适应母线站数预算（重采样后的总站数上限）。超限显式拒绝 `geometry/refine-budget`，
+   * 不偷偷降档——降档会让「配方说加密了」与产品长得不一样。
+   */
+  readonly stationBudget?: number;
 }
 
 /**
@@ -376,6 +388,7 @@ function revolveProfile(
   segments: number,
   startDeg: readonly [number, number],
   lengthDeg: readonly [number, number],
+  wrapRow = false,
 ): THREE.BufferGeometry {
   const count = profile.length;
   const open = Math.abs(lengthDeg[0] - 360) > 1e-9 || Math.abs(lengthDeg[1] - 360) > 1e-9 ||
@@ -388,7 +401,9 @@ function revolveProfile(
 
   for (let i = 0; i < count; i++) {
     const point = profile[i]!;
-    const f = count > 1 ? i / (count - 1) : 0;
+    // 闭合母线（wrapRow）的 V 是环上位置：分母是站数本身，首末站不重合。
+    const denom = wrapRow ? count : count - 1;
+    const f = denom > 0 ? i / denom : 0;
     const start = startDeg[0] + (startDeg[1] - startDeg[0]) * f;
     const length = lengthDeg[0] + (lengthDeg[1] - lengthDeg[0]) * f;
     rowIndex.push(positions.length / 3);
@@ -414,17 +429,19 @@ function revolveProfile(
     return base + (open ? column : column % columns);
   };
 
-  for (let i = 0; i < count - 1; i++) {
+  const rowPairs = wrapRow ? count : count - 1;
+  for (let i = 0; i < rowPairs; i++) {
+    const nextRow = wrapRow ? (i + 1) % count : i + 1;
     const upperPole = rowPole[i]!;
-    const lowerPole = rowPole[i + 1]!;
+    const lowerPole = rowPole[nextRow]!;
     if (upperPole && lowerPole) continue;
     const quads = open ? segments : segments;
     for (let j = 0; j < quads; j++) {
       const next = open ? j + 1 : (j + 1) % columns;
       const a = ringIndex(i, j);
       const b = ringIndex(i, next);
-      const c = ringIndex(i + 1, j);
-      const d = ringIndex(i + 1, next);
+      const c = ringIndex(nextRow, j);
+      const d = ringIndex(nextRow, next);
       if (upperPole) {
         indices.push(a, c, d);
         continue;
@@ -452,12 +469,38 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
   if (options.profile.length < 2) {
     throw new Error("lathe 剖面至少需要 2 个点");
   }
-  const refined = resamplePolyline(
-    options.profile.map((point) => [point[0], point[1]]),
-    options.refine ?? 1,
-  );
-  const profile = refined.map((point) => new THREE.Vector2(Math.max(0, point[0]), point[1]));
+  const baseProfile = options.profile.map((point) => [point[0], point[1]] as [number, number]);
   const segments = Math.max(3, Math.min(Math.round(options.segments), 128));
+
+  // 母线加密：自适应按转折角分配站数（折角段加密），均匀路径保持历史 `refine` 倍数。
+  // 首末点重合的母线是一条闭合环（管壁剖面），闭合段也要参与转折角，否则收口处会留硬折。
+  let refinement: ReturnType<typeof planRefinement> | undefined;
+  let refinedPoints: number[][];
+  let closedRing = false;
+  if (options.adaptive) {
+    const closed = baseProfile.length >= 3 && closedProfile(baseProfile);
+    refinement = closed
+      ? planSectionRefinement(baseProfile, { sides: segments, baseStations: 1, maxStations: 4 })
+      : planRefinement(baseProfile, { sides: segments, baseStations: 1, maxStations: 4 });
+    if (options.stationBudget !== undefined && refinement.totalStations > options.stationBudget) {
+      throw new SceneBakeError(
+        "geometry/refine-budget",
+        `母线自适应细分需要 ${refinement.totalStations} 站，超过预算 ${options.stationBudget}（降 base/max 或放宽预算）`,
+        { totalStations: refinement.totalStations, budget: options.stationBudget },
+      );
+    }
+    refinedPoints = resampleSegments(baseProfile, refinement.perSegment);
+    if (closed) {
+      // 闭合母线：最后一段已经回到起点，重采样出来的末站与首站重合。
+      // 去掉重复站并把环首尾接上（revolveProfile.wrapRow），否则会多出一圈零面积环带。
+      refinedPoints.pop();
+      closedRing = true;
+    }
+  } else {
+    refinedPoints = resamplePolyline(baseProfile, options.refine ?? 1);
+  }
+
+  const profile = refinedPoints.map((point) => new THREE.Vector2(Math.max(0, point[0] as number), point[1] as number));
   const arcLength = options.arcLengthDeg ?? 360;
   const arcStart = options.arcStartDeg ?? 0;
   const arcLengthEnd = options.arcLengthEndDeg ?? arcLength;
@@ -467,7 +510,16 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
       throw new Error("lathe.arcLengthDeg / arcLengthEndDeg 必须在 (0, 360] 内");
     }
   }
-  return revolveProfile(profile, segments, [arcStart, arcStartEnd], [arcLength, arcLengthEnd]);
+  const geometry = revolveProfile(profile, segments, [arcStart, arcStartEnd], [arcLength, arcLengthEnd], closedRing);
+  if (refinement) geometry.userData["refinement"] = refinement;
+  return geometry;
+}
+
+/** 闭合母线判定（首末点在 1e-9 内重合）：管壁/环形剖面的常见写法。 */
+function closedProfile(points: readonly (readonly number[])[]): boolean {
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  return Math.abs(first[0]! - last[0]!) <= 1e-9 && Math.abs(first[1]! - last[1]!) <= 1e-9;
 }
 
 /** 截面第二半径（`radii[1]`）的定向轴。 */

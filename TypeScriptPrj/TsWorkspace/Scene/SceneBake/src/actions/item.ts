@@ -5,9 +5,10 @@
  * batch 通过子进程调用它实现隔离：一件崩了不影响整批。
  */
 
-import { resolve } from "node:path";
+import { resolve, dirname } from "node:path";
 import { readText } from "../io.js";
 import { sha256Hex } from "../hash.js";
+import { attachLodPreview, type LodDescriptor } from "../compose/lod.js";
 import { loadRecipe } from "../recipe/load.js";
 import { runBake, type BuildSlice } from "./bake.js";
 import { runCheck } from "./check.js";
@@ -24,10 +25,38 @@ export interface BakeItemParams {
   readonly baselineDir?: string;
 }
 
+/** 配方源字节：把 base 链一起算进摘要，模板改动必须让所有引用它的缓存失效。 */
+function recipeSource(path: string, seen = new Set<string>()): string {
+  if (seen.has(path)) return "";
+  seen.add(path);
+  const bytes = readText(path);
+  let base: unknown;
+  let pal: unknown;
+  try {
+    const parsed = JSON.parse(bytes) as Record<string, unknown>;
+    base = parsed["base"];
+    pal = parsed["pal"];
+  } catch {
+    base = undefined;
+    pal = undefined;
+  }
+  const deps: string[] = [];
+  if (typeof base === "string" && base.length > 0) {
+    deps.push(`@base:${resolve(dirname(path), base)}:${recipeSource(resolve(dirname(path), base), seen)}`);
+  }
+  if (typeof pal === "string" && pal.length > 0) {
+    deps.push(`@pal:${readText(resolve(dirname(path), pal))}`);
+  }
+  return deps.length > 0 ? `${bytes}\n${deps.join("\n")}` : bytes;
+}
+
 export function recipeDigest(recipePath: string): string {
-  const bytes = readText(resolve(recipePath));
+  const bytes = recipeSource(resolve(recipePath));
+  // 0.4.3：pal 材质表 / locs / anchors / cols 进入缓存摘要；yaw 明确绕 Y 轴。
+  // 0.4.2：base 模板参与缓存摘要；0.4.1：base 链 / 旋转代号修正。
+  // 0.4.0：紧凑 parts / 材质表 / 预算数组。
   // 0.3.0：配方可写 vars / repeat / matrix 公式，产物不再依赖手抄坐标。
-  return sha256Hex(`scene-bake/0.3.0-contract::${bytes}`);
+  return sha256Hex(`scene-bake/0.4.3-contract::${bytes}`);
 }
 
 /** 从 ActionResult.data 取一个字段，缺失返回 undefined。 */
@@ -150,7 +179,8 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
 
   accum.glbPath = String(bake.data["glbPath"]);
   accum.glbSha256 = String(bake.data["glbSha256"]);
-  accum.buildSlice = pick(bake.data, "buildSlice");
+  const buildSlice = pick(bake.data, "buildSlice") as BuildSlice | undefined;
+  accum.buildSlice = buildSlice;
   accum.stats = {
     triangleCount: Number(bake.data["triCount"]),
     meshCount: Number(bake.data["meshCount"]),
@@ -169,6 +199,10 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
     size: previewBudget.size,
     views: [...previewBudget.views],
     gutter: previewBudget.gutter,
+    renderer: previewBudget.renderer,
+    samples: previewBudget.samples,
+    shadows: previewBudget.shadows,
+    environmentIntensity: previewBudget.environmentIntensity,
   });
   if (preview.status === "failure") {
     accum.errors = preview.errors;
@@ -181,6 +215,16 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
   accum.previewHash = String(preview.data["previewHash"]);
   accum.previewSlice = pick(preview.data, "previewSlice");
   accum.warnings = [...accum.warnings, ...preview.warnings];
+
+  // LOD 源档的预览身份在这里回填：烘焙阶段还不知道 previewHash，预览之后才补上，
+  // entryHash 不变（预览是派生物，不改变档位身份）。
+  const bakedLod = pick(bake.data, "lod") as LodDescriptor | undefined;
+  if (buildSlice && bakedLod && accum.previewHash) {
+    accum.buildSlice = {
+      ...buildSlice,
+      lod: attachLodPreview(bakedLod, accum.previewHash) as unknown as Record<string, unknown>,
+    };
+  }
 
   const check = runCheck({
     planSlice: accum.planSlice as PlanFile,

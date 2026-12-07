@@ -27,7 +27,8 @@ export interface PreviewSummary {
   readonly view: string;
   readonly coverage: number;
   readonly bbox: readonly [number, number, number, number];
-  readonly meanDepth: number;
+  /** 平均深度；null = 该出图路径不回读深度（离屏 PBR 走这条），不是 0。 */
+  readonly meanDepth: number | null;
   readonly hash: string;
 }
 

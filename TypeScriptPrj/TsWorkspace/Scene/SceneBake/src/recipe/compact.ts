@@ -32,6 +32,7 @@ export const COMPACT_SURFACE_CODES: Readonly<Record<number, string>> = {
 
 /** 常见 90° 旋转用代号，避免把 1.5707963267948966 写进每一行。 */
 export const COMPACT_ROT_CODES: Readonly<Record<number, Vec3Tuple>> = {
+  0: [0, 0, 0],
   1: [0, 0, Math.PI / 2],
   2: [Math.PI / 2, 0, 0],
   3: [0, Math.PI / 2, 0],
@@ -55,6 +56,10 @@ interface CompactRaw {
   readonly materials?: readonly unknown[];
   readonly budget?: unknown;
   readonly vars?: Record<string, number>;
+  readonly locs?: Record<string, unknown>;
+  readonly anchors?: readonly unknown[];
+  readonly cols?: readonly unknown[];
+  readonly pal?: string;
   readonly [key: string]: unknown;
 }
 
@@ -118,9 +123,16 @@ function materialDecl(row: unknown, index: number): MaterialDecl {
     fail("recipe/compact-invalid", `materials[${index}][0] 必须是材质 id`);
   }
   const colors = readVec(baseColor, `materials[${index}].baseColor`) as Vec3Tuple;
-  const surface = typeof surfaceCode === "number" && surfaceCode !== 0 ? COMPACT_SURFACE_CODES[surfaceCode] : "";
+  const surface = typeof surfaceCode === "string"
+    ? surfaceCode
+    : typeof surfaceCode === "number" && surfaceCode !== 0
+      ? COMPACT_SURFACE_CODES[surfaceCode]
+      : "";
   if (typeof surfaceCode === "number" && surfaceCode !== 0 && !surface) {
     fail("recipe/compact-invalid", `materials[${index}].surface 代号未知: ${surfaceCode}`);
+  }
+  if (surfaceCode !== undefined && typeof surfaceCode !== "number" && typeof surfaceCode !== "string") {
+    fail("recipe/compact-invalid", `materials[${index}].surface 必须是代号或预设名`);
   }
   return {
     id,
@@ -136,12 +148,18 @@ function materialDecl(row: unknown, index: number): MaterialDecl {
 function compactBudget(value: unknown): SceneBudget | undefined {
   if (value === undefined) return undefined;
   if (Array.isArray(value)) {
-    const [maxTriangles, maxMeshes, minCoverage, maxFileBytes] = value as unknown[];
+    const [maxTriangles, maxMeshes, minCoverage, maxFileBytes, views] = value as unknown[];
     return {
       ...(maxTriangles !== undefined ? { maxTriangles: readNumber(maxTriangles, "budget[0]") } : {}),
       ...(maxMeshes !== undefined ? { maxMeshes: readNumber(maxMeshes, "budget[1]") } : {}),
       ...(minCoverage !== undefined ? { preview: { minCoverage: readNumber(minCoverage, "budget[2]") } } : {}),
       ...(maxFileBytes !== undefined ? { maxFileBytes: readNumber(maxFileBytes, "budget[3]") } : {}),
+      ...(Array.isArray(views) ? {
+        preview: {
+          minCoverage: minCoverage !== undefined ? readNumber(minCoverage, "budget[2]") : 0.1,
+          views,
+        },
+      } : {}),
     };
   }
   if (typeof value === "object") return value as SceneBudget;
@@ -159,24 +177,27 @@ function compactRepeat(
   const row = value as Record<string, unknown>;
   const kindCode = typeof row["k"] === "string" ? row["k"] : "c";
   const kind = KIND_BY_CODE[kindCode] ?? kindCode;
-  if (typeof row["id"] !== "string" || row["id"].length === 0) {
-    fail("recipe/compact-invalid", `repeat[${index}].id 必须是非空字符串`);
-  }
-  if (!row["loops"] || typeof row["loops"] !== "object") {
+  const loops = row["l"] ?? row["loops"];
+  if (!loops || typeof loops !== "object") {
     fail("recipe/compact-invalid", `repeat[${index}].loops 必须是对象`);
   }
-  const pos = row["pos"];
+  const id = row["i"] ?? row["id"] ??
+    `r${index}_${Object.keys(loops as Record<string, unknown>).map((dim) => `{${dim}}`).join("_")}`;
+  if (typeof id !== "string" || id.length === 0) {
+    fail("recipe/compact-invalid", `repeat[${index}].id 必须是非空字符串`);
+  }
+  const pos = row["p"] ?? row["pos"];
   const rot = decodeRot(row["rot"]);
   const matrix = {
     ...(pos !== undefined ? { pos } : {}),
     ...(rot !== undefined ? { rot } : {}),
     ...(row["scale"] !== undefined ? { scale: row["scale"] } : {}),
   };
-  const params = row["params"] && typeof row["params"] === "object"
+  const params: Record<string, unknown> = row["params"] && typeof row["params"] === "object"
     ? { ...(row["params"] as Record<string, unknown>) }
     : {
-        ...(row["size"] !== undefined ? { size: row["size"] } : {}),
-        ...(row["bevel"] !== undefined ? { bevel: row["bevel"] } : {}),
+        ...(row["s"] !== undefined ? { size: row["s"] } : row["size"] !== undefined ? { size: row["size"] } : {}),
+        ...(row["b"] !== undefined ? { bevel: row["b"] } : row["bevel"] !== undefined ? { bevel: row["bevel"] } : {}),
         ...(row["radius"] !== undefined ? { radius: row["radius"] } : {}),
         ...(row["height"] !== undefined ? { height: row["height"] } : {}),
         ...(row["length"] !== undefined ? { length: row["length"] } : {}),
@@ -190,12 +211,12 @@ function compactRepeat(
     params["material"] = readMaterialId(params["material"], materials, `repeat[${index}].material`);
   }
   return {
-    id: row["id"],
+    id,
     kind,
     ...(typeof row["loc"] === "string" ? { loc: row["loc"] } : {}),
     ...(Object.keys(matrix).length > 0 ? { matrix } : {}),
     ...(Object.keys(params).length > 0 ? { params } : {}),
-    loops: row["loops"] as RepeatDecl["loops"],
+    loops: loops as RepeatDecl["loops"],
     ...(Array.isArray(row["tags"]) ? { tags: row["tags"] as string[] } : {}),
   };
 }
@@ -211,7 +232,22 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
   const parts = asRows(raw.parts, "parts");
   const matrix: Record<string, Record<string, unknown>> = {};
   const locs: Record<string, { at: string }> = {};
-  const nodes: SceneDecl["nodes"] = [];
+  const nodes: SceneDecl["nodes"][number][] = [];
+
+  if (raw.locs !== undefined) {
+    if (!raw.locs || typeof raw.locs !== "object" || Array.isArray(raw.locs)) {
+      fail("recipe/compact-invalid", "locs 必须是对象");
+    }
+    for (const [name, value] of Object.entries(raw.locs)) {
+      if (!Array.isArray(value) || value.length < 3 || value.length > 4) {
+        fail("recipe/compact-invalid", `locs.${name} 必须是 [x,y,z] 或 [x,y,z,yaw]`, { value });
+      }
+      const pos = value.slice(0, 3);
+      const yaw = value.length === 4 ? readNumber(value[3], `locs.${name}.yaw`) : undefined;
+      matrix[`m.${name}`] = { pos, ...(yaw !== undefined ? { rot: [0, yaw, 0] } : {}) };
+      locs[name] = { at: `m.${name}` };
+    }
+  }
 
   parts.forEach((value, index) => {
     const row = asRows(value, `parts[${index}]`);
@@ -219,22 +255,26 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
     const code = typeof first === "string" && KIND_BY_CODE[first] ? first : "c";
     const kind = KIND_BY_CODE[code];
     const offset = code === "c" ? 0 : 1;
-    const id = `${code}${index}`;
     const pos = row[offset];
+    const atLoc = typeof pos === "string";
+    if (atLoc && !locs[pos]) {
+      fail("recipe/compact-invalid", `parts[${index}] 引用了未声明的 loc: ${pos}`, { loc: pos });
+    }
+    const id = atLoc ? pos : `${code}${index}`;
     const matAt = kind === "crate" ? 2 : kind === "pillar" || kind === "pipe" ? 3 : 2;
     const mat = row[offset + matAt];
     let params: Record<string, unknown>;
     let baseLength: number;
 
     if (kind === "crate" || kind === "wall") {
-      baseLength = kind === "crate" ? 4 : 5;
+      baseLength = 4;
       params = {
         size: readVec(row[offset + 1], `parts[${index}].size`),
         bevel: typeof row[offset + 3] === "number" ? row[offset + 3] : kind === "wall" ? 0.008 : 0.012,
         material: readMaterialId(mat, materials, `parts[${index}].material`),
       };
     } else if (kind === "pillar") {
-      baseLength = 7;
+      baseLength = 6;
       params = {
         radius: readNumber(row[offset + 1], `parts[${index}].radius`),
         height: readNumber(row[offset + 2], `parts[${index}].height`),
@@ -243,7 +283,7 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
         material: readMaterialId(mat, materials, `parts[${index}].material`),
       };
     } else if (kind === "lathe") {
-      baseLength = 7;
+      baseLength = 6;
       params = {
         profile: row[offset + 1],
         segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 20,
@@ -252,7 +292,7 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
         material: readMaterialId(mat, materials, `parts[${index}].material`),
       };
     } else if (kind === "pipe") {
-      baseLength = 7;
+      baseLength = 6;
       params = {
         radius: readNumber(row[offset + 1], `parts[${index}].radius`),
         length: readNumber(row[offset + 2], `parts[${index}].length`),
@@ -261,7 +301,7 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
         material: readMaterialId(mat, materials, `parts[${index}].material`),
       };
     } else {
-      baseLength = 6;
+      baseLength = 5;
       params = {
         size: readVec(row[offset + 1], `parts[${index}].size`),
         segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 16,
@@ -270,12 +310,48 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
       };
     }
 
+    const extra = row[offset + baseLength + 1];
+    if (extra && typeof extra === "object" && !Array.isArray(extra)) {
+      const detail = extra as Record<string, unknown>;
+      if (typeof detail["bs"] === "number") params["bevelSegments"] = detail["bs"];
+      if (typeof detail["bl"] === "number") params["bulge"] = detail["bl"];
+    }
+
     const rot = decodeRot(row[offset + baseLength]);
-    const transform = { pos, ...(rot !== undefined ? { rot } : {}) };
-    matrix[`m.${id}`] = transform;
-    locs[id] = { at: `m.${id}` };
+    if (!atLoc) {
+      matrix[`m.${id}`] = { pos, ...(rot !== undefined ? { rot } : {}) };
+      locs[id] = { at: `m.${id}` };
+    }
     nodes.push({ id, loc: id, kind, params });
   });
+
+  if (raw.cols !== undefined) {
+    for (const [index, value] of asRows(raw.cols, "cols").entries()) {
+      const row = asRows(value, `cols[${index}]`);
+      const nodeId = typeof row[0] === "string" ? row[0] : "";
+      const node = nodes.find((item) => item.id === nodeId);
+      if (!node) fail("recipe/compact-invalid", `cols[${index}] 引用了不存在的节点: ${nodeId}`, { nodeId });
+      node.collider = { size: readVec(row[1], `cols[${index}].size`) as Vec3Tuple };
+    }
+  }
+
+  const anchors: NonNullable<SceneDecl["anchors"]>[number][] = [];
+  if (raw.anchors !== undefined) {
+    for (const [index, value] of asRows(raw.anchors, "anchors").entries()) {
+      const row = asRows(value, `anchors[${index}]`);
+      if (typeof row[0] !== "string" || typeof row[1] !== "string") {
+        fail("recipe/compact-invalid", `anchors[${index}] 必须是 [id, loc, kind?]`);
+      }
+      if (!locs[row[1]]) {
+        fail("recipe/compact-invalid", `anchors[${index}] 引用了未声明的 loc: ${row[1]}`, { loc: row[1] });
+      }
+      anchors.push({
+        id: row[0],
+        loc: row[1],
+        ...(typeof row[2] === "string" ? { kind: row[2] } : {}),
+      });
+    }
+  }
 
   const repeat = Array.isArray(raw.repeat)
     ? raw.repeat.map((item, index) => compactRepeat(item, index, materials))
@@ -289,7 +365,7 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
     ...(raw["scope"] === "scene" ? { scope: "scene" as const } : {}),
     ...(typeof raw["profile"] === "string" ? { profile: raw["profile"] } : {}),
     ...(raw.vars ? { vars: raw.vars } : {}),
-    decl: { id: fallbackId, version: 1, matrix, locs, nodes, anchors: [] },
+    decl: { id: fallbackId, version: 1, matrix, locs, nodes, anchors },
     ...(repeat ? { repeat } : {}),
     ...(materials.length > 0 ? { materials } : {}),
     ...(budget ? { budget } : {}),

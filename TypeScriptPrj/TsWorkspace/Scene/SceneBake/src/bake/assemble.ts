@@ -8,11 +8,18 @@
 
 import * as THREE from "three";
 import { computeTangents } from "scene-framework";
-import type { ScenePlan, ScenePlanAnchor, ScenePlanCollider, ScenePlanObject } from "scene-framework";
+import type {
+  ScenePlan,
+  ScenePlanAnchor,
+  ScenePlanCollider,
+  ScenePlanObject,
+  SlotRule,
+} from "scene-framework";
 import { SceneBakeError } from "../errors.js";
-import { sha256Hex } from "../hash.js";
+import { contentHash, sha256Hex } from "../hash.js";
 import type { BakeMaterial, ResolvedMaterials } from "../recipe/materials.js";
 import { propBatchKey } from "./props.js";
+import { buildMeshSlots, toMeshSlotRules } from "./slots.js";
 import type {
   BakedAnchor,
   BakedAsset,
@@ -21,6 +28,7 @@ import type {
   BakedMesh,
   BakedNode,
   BakedProvenance,
+  MeshSlot,
   Vec3,
 } from "./types.js";
 
@@ -189,7 +197,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
   // ① 声明对象按批次归位（顺序 = 实例顺序）。
   const expected = new Map<string, BatchPlanEntry[]>();
   for (const object of plan.objects) {
-    const key = propBatchKey(object.kind, object.params);
+    const key = propBatchKey(object.kind, object.params, object.slots);
     const list = expected.get(key.batchId) ?? [];
     list.push({ object });
     expected.set(key.batchId, list);
@@ -214,11 +222,61 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
     return found;
   };
 
-  const addMesh = (geometry: THREE.BufferGeometry, material: BakeMaterial): number => {
+  /**
+   * 分槽规则引用的材质按 id 纳表。
+   *
+   * 与 `registerMaterial` 同一道门禁：槽位材质必须在配方里声明过。区别只在入参——
+   * 槽位来自 JSON 声明，手上只有 id，没有 THREE 实例可比对。
+   */
+  const registerMaterialById = (materialId: string, source: string): BakeMaterial => {
+    const found = materials.items.find((item) => item.id === materialId);
+    if (!found) {
+      throw new SceneBakeError(
+        "bake/material-unowned",
+        `${source} 引用了未在配方声明的材质: ${materialId}`,
+        { materialId, source },
+      );
+    }
+    usedMaterials.set(found.id, found);
+    return found;
+  };
+
+  /**
+   * 按规则把整组索引分到材质槽。
+   *
+   * 规则为空返回 undefined——单材质历史路径不写 `slots`，GLB 仍是单 primitive，
+   * 字节与改动前逐位一致。
+   */
+  const slotsOf = (object: ScenePlanObject, payload: GeometryPayload, material: BakeMaterial): MeshSlot[] | undefined => {
+    const declared: readonly SlotRule[] | undefined = object.slots;
+    if (!declared || declared.length === 0) return undefined;
+
+    const rules = toMeshSlotRules(declared);
+    for (const rule of rules) registerMaterialById(rule.materialId, `分槽规则（${object.key}）`);
+
+    const slots = buildMeshSlots(payload.indices, rules, {
+      // 顶点标签通道尚未由上游打标（配方只声明 tag 名）；无标签时依靠法线朝向规则命中。
+      normals: payload.normals,
+      defaultMaterialId: material.id,
+    });
+    // 默认槽也要纳表：它走的是主材质 id，但门禁必须和次槽走同一处。
+    for (const slot of slots) registerMaterialById(slot.materialId, `槽位（${object.key}）`);
+    return slots;
+  };
+
+  const addMesh = (
+    geometry: THREE.BufferGeometry,
+    material: BakeMaterial,
+    owner?: ScenePlanObject,
+  ): number => {
     const payload = payloadOf(geometry, true);
+    const slots = owner ? slotsOf(owner, payload, material) : undefined;
     const tangent = tangentOf(payload);
     const geometryKey = hashGeometry(payload, tangent.tangents);
-    const key = `${geometryKey}|${material.id}`;
+    // 槽位规则参与去重键：同几何同主材质但分槽不同的两份网格不能被合成一份，
+    // 否则先到的那份槽位会被后到的那份「借用」。无槽时键保持历史形态。
+    const slotKey = slots ? `|slots:${contentHash(slots.map((slot) => [slot.materialId, Array.from(slot.triangles)]))}` : "";
+    const key = `${geometryKey}|${material.id}${slotKey}`;
     const existing = meshIndexByKey.get(key);
     if (existing !== undefined) return existing;
 
@@ -230,6 +288,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
       uvs: payload.uvs,
       tangents: tangent.tangents,
       indices: payload.indices,
+      ...(slots && slots.length > 0 ? { slots } : {}),
     };
     meshes.push(mesh);
     meshIndexByKey.set(key, meshes.length - 1);
@@ -259,7 +318,9 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
         );
       }
       const material = registerMaterial(instanced.material as THREE.Material);
-      const meshIndex = addMesh(instanced.geometry, material);
+      // 同批次的槽位规则必然一致（批次键含 slots），取首个对象即可；
+      // 顶点标签由上游计划对象透传到节点 tags，装配不二次推断。
+      const meshIndex = addMesh(instanced.geometry, material, entries[0]!.object);
 
       for (let index = 0; index < count; index++) {
         instanceMatrix.fromArray(instanced.instanceMatrix.array as unknown as ArrayLike<number>, index * 16);

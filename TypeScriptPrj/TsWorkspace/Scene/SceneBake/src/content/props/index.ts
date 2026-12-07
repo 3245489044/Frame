@@ -1,0 +1,74 @@
+/**
+ * 内容层入口：把每个道具模块的 builder 登记进 `PropRegistry`。
+ *
+ * 归属约定（05-B）：
+ * - 每个道具一个模块（`content/props/<kind>.ts`），导出 `PropBuilderEntry`；
+ * - 本文件只做组装与登记，不写任何具体道具几何；
+ * - 框架包（SceneFrameworkThree）只提供 `PropRegistry` / `BuildContext` 契约，
+ *   不 import 这里的任何实现——依赖方向是 content → framework，不是反向。
+ */
+
+import { PropRegistry } from "scene-framework-three";
+import { GeometryCache, createPropEmitter, type PropParamSchema } from "./shared.js";
+import { createCrateProp } from "./crate.js";
+import { createWallProp } from "./wall.js";
+import { createFloorProp } from "./floor.js";
+import { createPillarProp } from "./pillar.js";
+import { createPipeProp } from "./pipe.js";
+import { createExtrudeProp } from "./extrude.js";
+import { createLatheProp } from "./lathe.js";
+import { createSweepProp } from "./sweep.js";
+import { createEllipsoidProp } from "./ellipsoid.js";
+import { createSkullCapProp } from "./skullCap.js";
+import { createDomeShellProp } from "./domeShell.js";
+import { createBootProp } from "./boot.js";
+import { createStrandAlongProp } from "./strandAlong.js";
+
+export interface BuiltinProps {
+  readonly registry: PropRegistry;
+  readonly kinds: readonly string[];
+  readonly schemas: readonly PropParamSchema[];
+  dispose(): void;
+}
+
+/**
+ * 内置通用 Props 组装。
+ *
+ * 只提供「框架级」几何原语（箱、墙、板、柱、管、旋转体、扫掠、挤出、椭球、发盖、帽壳、
+ * 靴、垂条），目的是让管线可跑通并可被验证，而不是内容库。
+ */
+export function createBuiltinProps(): BuiltinProps {
+  const cache = new GeometryCache();
+  const emit = createPropEmitter(cache);
+
+  // 登记顺序 = kinds/schemas 的对外顺序（历史顺序：基础件 → 曲面族 → 附件族）。
+  const modules = [
+    createCrateProp(emit),
+    createWallProp(emit),
+    createFloorProp(emit),
+    createPillarProp(emit),
+    createPipeProp(emit),
+    createExtrudeProp(emit),
+    createLatheProp(emit),
+    createSweepProp(emit),
+    createEllipsoidProp(emit),
+    createSkullCapProp(emit),
+    createDomeShellProp(emit),
+    createBootProp(emit),
+    createStrandAlongProp(emit),
+  ];
+
+  const registry = new PropRegistry();
+  const kinds: string[] = [];
+  const schemas: PropParamSchema[] = [];
+  for (const module of modules) {
+    registry.register(module.builder);
+    kinds.push(module.schema.kind);
+    schemas.push(module.schema);
+  }
+
+  return { registry, kinds, schemas, dispose: () => cache.dispose() };
+}
+
+export { propBatchKey } from "./shared.js";
+export type { PropBuilderEntry, PropEmit, PropParamSchema } from "./shared.js";

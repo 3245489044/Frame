@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import { BLUR_FRAG } from '../shaders/index.js';
 import { createFullscreenMaterial, type FullscreenDraw } from '../core/fullscreen.js';
 
+/**
+ * 按深度加权的可分离模糊核（单方向一次绘制）。
+ *
+ * 定位：这是 Pass 的**子步骤**，不是独立流水级 —— SSAO 与体积光各自连续调用两次
+ * （横向 + 纵向、目标不同、容差不同），因此不在管线注册表内，也不实现 RenderPass 的
+ * 单槽 execute。所有权由创建者承担：管线自建一份共享给 AO/体积光，两者不各自释放。
+ */
 export class DepthBlurPass {
   readonly material: THREE.ShaderMaterial;
 

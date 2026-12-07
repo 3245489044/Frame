@@ -22,3 +22,16 @@ const RANKS: Record<Quality, QualityRank> = {
 export function qualityRank(quality: Quality): QualityRank {
   return RANKS[quality] ?? 1;
 }
+
+/** 档位从低到高；降档时取 rank-1 即可。 */
+export const QUALITY_LADDER: readonly Quality[] = ['test', 'low', 'medium', 'high', 'ultra'];
+
+/**
+ * 降一档；已经到 floor 则返回 null。
+ * 用 rank 比较而不是数组下标，这样传入未知档位时行为与 qualityRank 一致。
+ */
+export function qualityBelow(quality: Quality, floor: Quality = 'low'): Quality | null {
+  const rank = qualityRank(quality);
+  if (rank <= qualityRank(floor)) return null;
+  return QUALITY_LADDER[rank - 1] ?? null;
+}

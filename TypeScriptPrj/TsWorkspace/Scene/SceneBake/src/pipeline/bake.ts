@@ -1,16 +1,23 @@
 /**
- * 烘焙段：ScenePlan → THREE 场景 → 装配 → GLB 字节。
+ * 烘焙段：ScenePlan → THREE 场景 → 装配 → （可选 UV 图集重投影）→ GLB 字节。
  *
  * 全程无 I/O（除了贴图在内存里烘焙），由动作层决定落盘位置；
  * 这样 batch 可以直接在进程内复用，也便于单测。
+ *
+ * 04 接进来的两件事都放在「字节出口」之前、且都受配方开关控制：
+ * - 图集写端 UV 重投影（`budget.atlas.enabled`）：关闭时 UV 一字节不动；
+ * - LOD 档位登记（始终计算描述，只登记不产二进制，见 `compose/lod.ts`）。
+ * 顺序固定「先重投影 UV，再写 GLB」——否则写出去的是旧 UV，报告却记着新 UV。
  */
 
 import type { Diagnostic } from "scene-framework";
 import { MaterialLibrary, buildScene } from "scene-framework-three";
 import { assembleScene } from "../bake/assemble.js";
 import { createBuiltinProps } from "../bake/props.js";
-import { composeAsset } from "../compose/bake.js";
 import type { BakedAsset, BakedProvenance } from "../bake/types.js";
+import { applyAtlasUv, disabledAtlasUvReport, type AtlasUvReport } from "../bake/uvAtlas.js";
+import { composeAsset } from "../compose/bake.js";
+import { describeLod, type LodDescriptor } from "../compose/lod.js";
 import { SceneBakeError } from "../errors.js";
 import { sha256Hex } from "../hash.js";
 import { writeGlb } from "../glb/write.js";
@@ -23,6 +30,10 @@ export interface BakedBuild {
   readonly gltf: Record<string, unknown>;
   readonly glbSha256: string;
   readonly diagnostics: readonly Diagnostic[];
+  /** 图集写端 UV 登记（关闭时 `enabled=false`，仍写段以免让人猜）。 */
+  readonly atlas: AtlasUvReport;
+  /** 多档 LOD 登记。 */
+  readonly lod: LodDescriptor;
 }
 
 export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuild {
@@ -49,9 +60,18 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
 
   // 装配模式：几何来自已有零件，不走 PropRegistry / buildScene。
   if (loaded.compose) {
-    const asset = composeAsset(loaded, provenance);
-    const { bytes, gltf } = writeGlb(asset);
-    return { asset, bytes, gltf, glbSha256: sha256Hex(bytes), diagnostics: [] };
+    const composed = composeAsset(loaded, provenance);
+    const atlas = loaded.budget.atlas.enabled
+      ? applyAtlasUv(composed, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
+      : { asset: composed, report: disabledAtlasUvReport(composed) };
+    const { bytes, gltf } = writeGlb(atlas.asset);
+    const glbSha256 = sha256Hex(bytes);
+    const lod = describeLod(atlas.asset, {
+      tiers: loaded.budget.lod.tiers,
+      planHash: planned.planHash,
+      glbSha256,
+    });
+    return { asset: atlas.asset, bytes, gltf, glbSha256, diagnostics: [], atlas: atlas.report, lod };
   }
 
   const props = createBuiltinProps();
@@ -75,7 +95,7 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
       );
     }
 
-    const asset = assembleScene(instance.root, {
+    const assembled = assembleScene(instance.root, {
       plan: planned.plan,
       materials: loaded.materials,
       provenance,
@@ -83,14 +103,26 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
       footprintCollider: loaded.scope === "prop",
     });
 
-    const { bytes, gltf } = writeGlb(asset);
+    const atlas = loaded.budget.atlas.enabled
+      ? applyAtlasUv(assembled, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
+      : { asset: assembled, report: disabledAtlasUvReport(assembled) };
+
+    const { bytes, gltf } = writeGlb(atlas.asset);
+    const glbSha256 = sha256Hex(bytes);
+    const lod = describeLod(atlas.asset, {
+      tiers: loaded.budget.lod.tiers,
+      planHash: planned.planHash,
+      glbSha256,
+    });
 
     return {
-      asset,
+      asset: atlas.asset,
       bytes,
       gltf,
-      glbSha256: sha256Hex(bytes),
+      glbSha256,
       diagnostics: instance.diagnostics,
+      atlas: atlas.report,
+      lod,
     };
   } finally {
     instance?.dispose();

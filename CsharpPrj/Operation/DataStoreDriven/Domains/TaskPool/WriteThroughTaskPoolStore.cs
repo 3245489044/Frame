@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Share.Conversation.Ports;
 using Share.TaskStatusPool.TaskPool;
+using UniversalWorkflowFramework.Relations;
 
 namespace Operation.DataStoreDriven.Core;
 
@@ -18,21 +19,40 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
 {
     private readonly ITaskPoolPersistence<TItem> _inner;
     private readonly ReferenceGrounding _grounding;
+    private readonly IEntityMaterializer? _materializer;
 
-    public WriteThroughTaskPoolStore(ITaskPoolPersistence<TItem> inner, ReferenceGrounding grounding)
+    public WriteThroughTaskPoolStore(
+        ITaskPoolPersistence<TItem> inner, ReferenceGrounding grounding, IEntityMaterializer? materializer = null)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _grounding = grounding ?? throw new ArgumentNullException(nameof(grounding));
+        _materializer = materializer;
     }
 
     public Task InitializeAsync(CancellationToken ct = default) => _inner.InitializeAsync(ct);
 
-    /// <summary>入队 → 写透 task 图镜像（Id=taskKey，幂等）。</summary>
+    /// <summary>入队 → 写透 task 图镜像（Id=taskKey，幂等）；物化端口装配时以回执为唯一判据。</summary>
     public async Task<long> EnqueueAsync(TItem item, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(item);
         var id = await _inner.EnqueueAsync(item, ct).ConfigureAwait(false);
-        await _grounding.EnsureTaskMirrorAsync(item.TaskKey, ct).ConfigureAwait(false);
+
+        if (_materializer is null)
+        {
+            await _grounding.EnsureTaskMirrorAsync(item.TaskKey, ct).ConfigureAwait(false);
+            return id;
+        }
+
+        var receipt = await _materializer
+            .MaterializeAsync("task", item.TaskKey, ct)
+            .ConfigureAwait(false);
+        if (_materializer.Enforce && !receipt.AllRequiredPresent)
+        {
+            throw new InvalidOperationException(
+                $"task-materialize-incomplete：task={item.TaskKey} outcome={receipt.Outcome} "
+                + $"missingCarriers=[{string.Join(",", receipt.MissingCarriers)}]");
+        }
+
         return id;
     }
 

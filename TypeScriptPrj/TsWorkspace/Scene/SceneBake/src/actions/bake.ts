@@ -8,6 +8,7 @@ import { lodIssues } from "../compose/lod.js";
 import { planFileFromReport, planRecipe, type PlanFile } from "../pipeline/solve.js";
 import { loadRecipe } from "../recipe/load.js";
 import type { SceneBudget } from "../recipe/schema.js";
+import { assertOutputPath } from "./boundary.js";
 import { type ActionResult, type ActionIssue, failure, success } from "./types.js";
 
 export interface BakeParams {
@@ -43,6 +44,8 @@ export function runBake(params: BakeParams): ActionResult {
   if (!params.outDir) throw new SceneBakeError("params/missing", "bake 需要 outDir");
 
   const outDir = resolve(params.outDir);
+  assertOutputPath(outDir, "outDir");
+  assertOutputPath(params.modelPath, "modelPath");
   const loaded = loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride });
 
   let planned;

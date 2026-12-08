@@ -14,6 +14,7 @@ import { type PreviewSummary, type GateReport } from "../check/gates.js";
 import { loadRecipe } from "../recipe/load.js";
 import { DEFAULT_BUDGET, mergeBudget } from "../recipe/budget.js";
 import type { SceneBudget } from "../recipe/schema.js";
+import { assertOutputPath } from "./boundary.js";
 import { type ActionResult, failure, success } from "./types.js";
 
 interface PreviewFile {
@@ -87,6 +88,7 @@ function snapshotFrom(dir: string): PreviewSnapshot {
 export function runCheck(params: CheckParams): ActionResult {
   if (!params.glbPath) throw new SceneBakeError("params/missing", "check 需要 glbPath");
   if (!params.outDir) throw new SceneBakeError("params/missing", "check 需要 outDir");
+  assertOutputPath(params.outDir, "outDir");
 
   // 计划身份：优先报告 plan 段；兼容旧 planPath 回读。
   let planFile: PlanFile;

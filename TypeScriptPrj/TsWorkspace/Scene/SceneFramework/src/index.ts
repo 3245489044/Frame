@@ -204,7 +204,7 @@ export type {
   PropGroup,
   RecipeOptions,
 } from "./assembly/archetypeRuntime.js";
-export { MATERIALS, SOFT_TRI_LIMIT, assertParams, budgetOf, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
+export { MATERIALS, SOFT_TRI_LIMIT, WHEEL_DETAIL, bevelSegmentsFor, defaultBevelSegments, assertParams, budgetOf, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
 export { CONTAINER_GROUPS } from "./assembly/archetypeContainer.js";
 export type { DecodedRow, RowBox, RecipeAABB } from "./assembly/archetypeBounds.js";
 export { decodeRow, isClampedBevel, recipeAABB, rowAABB, rotSigned } from "./assembly/archetypeBounds.js";

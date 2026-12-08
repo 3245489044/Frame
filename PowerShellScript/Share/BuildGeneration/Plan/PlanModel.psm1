@@ -68,14 +68,16 @@ function Get-BuildPlanStateTransition {
             if (@('draft', 'validated', 'failed') -contains $State) { $result.NextState = 'validated' }
         }
         'freeze' {
-            if ([string]::Equals($Kind, 'launch', [StringComparison]::OrdinalIgnoreCase) -and $State -eq 'running') {
+            # AUDIT-12 B2：run 只接受 frozen ⇒ running 的前置稳定态恒为 frozen，中断后「重冻结」对任何 kind 都成立。
+            #   旧口径只给 launch 开这条口子：change 计划被中断（running 残留）时 freeze 恒拒绝 ⇒ 只能永久失败。
+            if ($State -eq 'running') {
                 $result.NextState = 'frozen'
-                $result.Warn = 'launch 票据上次构建中断（state=running）⇒ 重新冻结后继续'
+                $result.Warn = '上次构建中断（state=running）⇒ 重新冻结后继续（前置稳定态 = frozen）'
             }
-            elseif (@('running', 'closed') -contains $State) {
+            elseif ($State -eq 'closed') {
                 $result.Allowed = $false
                 $result.ExitCode = 1
-                $result.Violation = "freeze 不允许从 $State 迁移"
+                $result.Violation = "freeze 不允许从 $State 迁移（closed 是终态）"
             }
             else {
                 $result.NextState = 'frozen'
@@ -85,7 +87,7 @@ function Get-BuildPlanStateTransition {
             if ($State -ne 'frozen') {
                 $result.Allowed = $false
                 $result.ExitCode = 1
-                $result.Violation = "run 要求 state=frozen（实测 $State）"
+                $result.Violation = "run 要求 state=frozen（实测 $State）；若上次中断在 running，先执行 freeze（running ⇒ frozen）"
             }
         }
         'close' {
@@ -148,12 +150,17 @@ function Resolve-BuildPlanOutcome {
     .DESCRIPTION
         「state=failed 写几处」= 1 表。退出码与原因码只在此声明；调用方禁各自写魔数。
         ExitCode = 0 的结局表示「退出码由现场事实提供」（如构建器退出码）。
-        PreserveState = $true 表示「瞬时判据缺口，不改写 state」（E-11：可自愈缺口不置永久 failed ⇒ 可重试）。
+        PreserveState = $true 表示「瞬时判据缺口/环境占用，不改写 state 为本结局的 State」：
+        由调用方回退到计划记录的 resume_state（缺省 frozen）⇒ 可重试，禁置永久 failed。
     #>
     param([Parameter(Mandatory = $true)][string]$Outcome)
 
     $table = @{
         'judge-unavailable' = @{ State = ''; PreserveState = $true; ExitCode = 2; ReasonCode = 'judge-unavailable' }
+        # AUDIT-12 B3：产物目录被占用（长驻宿主加载/锁定 dll）⇒ 忙族（退出码 5 = BUSY，与入口层同码）：
+        # 回退 resume_state（默认 frozen），不置永久 failed（占用是环境事实，退出宿主后重跑即可），
+        # 也绝不继续烘焙/编译（半套产物 = 运行期 TypeLoad 抽奖）。
+        'output-in-use'     = @{ State = ''; PreserveState = $true; ExitCode = 5; ReasonCode = 'output-in-use' }
         'schema-violation'  = @{ State = 'failed'; ExitCode = 1; ReasonCode = 'schema-violation' }
         'build-failed'      = @{ State = 'failed'; ExitCode = 0; ReasonCode = 'build-failed' }
         'bake-failed'       = @{ State = 'failed'; ExitCode = 0; ReasonCode = 'bake-failed' }
@@ -204,6 +211,14 @@ function Invoke-BuildPlanModelSelfTest {
     Add-Case 'V5-freeze-launch-running' ([bool]($t.Allowed -and $t.NextState -eq 'frozen' -and -not [string]::IsNullOrWhiteSpace($t.Warn))) `
         ("next={0} warn={1}" -f $t.NextState, [bool](-not [string]::IsNullOrWhiteSpace($t.Warn)))
 
+    # AUDIT-12 B2：中断恢复对 change 计划同样成立（旧口径只给 launch 开口 ⇒ change 自锁）。
+    $t = Get-BuildPlanStateTransition -Action 'freeze' -State 'running' -Kind 'change'
+    Add-Case 'V5b-freeze-change-running' ([bool]($t.Allowed -and $t.NextState -eq 'frozen')) ("next={0}" -f $t.NextState)
+
+    # run 被拒的文案必须给出可执行的重冻结路径（否则调用方只能手工改 state）。
+    $t = Get-BuildPlanStateTransition -Action 'run' -State 'running'
+    Add-Case 'V5c-run-running-hints-freeze' ([bool](-not $t.Allowed -and $t.Violation -match 'freeze')) ("violation={0}" -f $t.Violation)
+
     $t = Get-BuildPlanStateTransition -Action 'close' -State 'succeeded' -Kind 'launch'
     Add-Case 'V6-close-launch-denied' ([bool](-not $t.Allowed -and $t.ExitCode -eq 2)) ("exit={0}" -f $t.ExitCode)
 
@@ -211,12 +226,17 @@ function Invoke-BuildPlanModelSelfTest {
     Add-Case 'V7-unknown-action' ([bool](-not $t.Allowed -and $t.ExitCode -eq 2)) ("exit={0}" -f $t.ExitCode)
 
     # 结局表写入的 State 必须 ∈ 词表（PreserveState=$true 的结局不改写 state，豁免）。
-    $outcomes = @('judge-unavailable', 'schema-violation', 'build-failed', 'bake-failed', 'snapshot-failed', 'not-effective', 'provenance-not-converged')
+    $outcomes = @('judge-unavailable', 'output-in-use', 'schema-violation', 'build-failed', 'bake-failed', 'snapshot-failed', 'not-effective', 'provenance-not-converged')
     $badStates = @($outcomes | Where-Object {
             $o = Resolve-BuildPlanOutcome -Outcome $_
             -not $o.PreserveState -and $vocab -notcontains $o.State
         })
     Add-Case 'V8-outcome-state-in-vocabulary' ([bool]($badStates.Count -eq 0)) ("bad={0}" -f ($badStates -join ','))
+
+    # AUDIT-12 B3：占用结局 = 忙族（exit 5 + 回退 resume_state），枚举可判。
+    $o = Resolve-BuildPlanOutcome -Outcome 'output-in-use'
+    Add-Case 'V9-outcome-output-in-use' ([bool]($o.PreserveState -and $o.ExitCode -eq 5 -and $o.ReasonCode -eq 'output-in-use')) `
+        ("preserve={0} exit={1}" -f $o.PreserveState, $o.ExitCode)
 
     $failed = @($cases | Where-Object { -not $_.Ok }).Count
     return [pscustomobject]@{ Passed = ($failed -eq 0); Failed = $failed; Cases = @($cases) }

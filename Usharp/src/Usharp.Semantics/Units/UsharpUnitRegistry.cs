@@ -95,5 +95,14 @@ public static class UsharpUnitRegistry
             ctx => ctx.Declarations.OfKind(DslSymbolKind.KeyPolicy).Select(UsharpIdentityPolicyDecl.From).OfType<UsharpIdentityPolicyDecl>()),
         new UsharpFacetProvider<UsharpKeyBridgeDecl>(DslSymbolKind.KeyBridge,
             ctx => ctx.Declarations.OfKind(DslSymbolKind.KeyBridge).Select(UsharpKeyBridgeDecl.Project).OfType<UsharpKeyBridgeDecl>()),
+        // 事实内核语言单元（UFK）：实体载体集合 / 判据载体绑定 / 场景唯一根因
+        new UsharpFacetProvider<UsharpFactEntityDecl>(DslSymbolKind.FactEntity,
+            ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.FactEntities)),
+        new UsharpFacetProvider<UsharpCarrierDecl>(DslSymbolKind.Carrier,
+            ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Carriers)),
+        new UsharpFacetProvider<UsharpCriterionDecl>(DslSymbolKind.Criterion,
+            ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Criteria)),
+        new UsharpFacetProvider<UsharpScenarioDecl>(DslSymbolKind.Scenario,
+            ctx => ctx.Documents.SelectMany(UsharpSyntaxProjector.Scenarios)),
     };
 }

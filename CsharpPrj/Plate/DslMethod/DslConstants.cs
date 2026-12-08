@@ -66,6 +66,9 @@ public enum DslSymbolKind
     // Ushar 基础片段语言单元（[Fragment]）：node/task/history/turn 的声明式片段
     // （kind + 强类型端口 in/out + 绑定 machine/effect/read/write）。组合算子见 [Flow] step/~/connects。
     Fragment,
+    // 事实内核语言单元（[FactEntity]/[Carrier]/[Criterion]/[Scenario]）：实体载体集合 / 判据载体绑定 / 场景裁决。
+    // 与键身份 [Entity] 语义正交（[Entity] 答「键是什么」，[FactEntity] 答「实体可用需要哪些载体」）。
+    FactEntity, Carrier, Criterion, Scenario,
     Unknown,
 }
 

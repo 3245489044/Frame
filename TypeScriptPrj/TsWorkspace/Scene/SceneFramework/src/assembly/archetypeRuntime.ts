@@ -135,12 +135,14 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
   const rot = p.rot ? vec3(p.rot) : undefined;
   if (p.k === "c" || p.k === "w") {
     const size = p.size as Vec3;
-    const bv = Math.min(p.bevel ?? (p.k === "w" ? 0.008 : 0.012), Math.min(...size.map(Math.abs)) * 0.2);
-    // 默认 bevelSegments 必须与烘焙端（decodePart → 内容层 builder）一致，否则"不写 bs"在两头读成不同值：
-    // Frame 曾按 4 估三角、烘焙按 2 建几何，预算与实物长期对不上。口径统一为 DEFAULT_BEVEL_SEGMENTS = 2。
-    const extra = p.bs !== undefined && p.bs !== 2 ? { bs: p.bs } : undefined;
+    const minSide = Math.min(...size.map(Math.abs));
+    const bv = Math.min(p.bevel ?? (p.k === "w" ? 0.008 : 0.012), minSide * 0.2);
+    // bevelSegments 的唯一默认来自 bevelSegmentsFor(minSide)：大块体给 4 段、中件 3 段、薄片 1–2 段。
+    // 默认值 2 时不写 extra（省字节）；任何非 2 的档位都写进 extra，烘焙端读到的就是它。
+    const bs = p.bs ?? 2;
+    const extra = bs !== 2 ? { bs } : undefined;
     // 尾槽字段（bl / w）必须有自己的一格：先占 rot（0 = 无旋转），再占 extra（{} = 无 bs）。
-    // 否则 bs 取默认 4（不写 extra）时，尾槽会顶到 rot 那一格，烘焙端把对象当旋转读数直接报错。
+    // 否则 bs 取默认时不写 extra，尾槽会顶到 rot 那一格，烘焙端把对象当旋转读数直接报错。
     const needsTail = p.bl !== undefined || p.warp !== undefined;
     const row: CompactRow =
       p.k === "c" ? [vec3(p.pos), vec3(size), mi, r4(bv)] : ["w", vec3(p.pos), vec3(size), mi, r4(bv)];
@@ -172,7 +174,7 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
 
 export function triOf(p: PartSpec): number {
   if (p.k === "c") {
-    // 圆角盒三角口径与烘焙端一致：12 + 16s + 16s²（s=1→44, s=2→108, s=4→332）；bevel=0 退化为 12 三角直角盒
+    // 圆角盒三角口径与烘焙端一致：12 + 16s + 16s²（s=1→44, s=2→108, s=3→204, s=4→332）；bevel=0 退化为 12 三角直角盒
     if ((p.bevel ?? 0.012) <= 0) return 12;
     const s = p.bs ?? 2;
     return 12 + 16 * s + 16 * s * s;
@@ -234,6 +236,28 @@ export interface RecipeOptions {
  * 失控保护交给出口告警（`SOFT_TRI_LIMIT`），由人决定，而不是被静默截断。
  */
 export const SOFT_TRI_LIMIT = 120000;
+// 轮子细节档：0=12 边平胎 / 1=16 边+胎纹+螺栓 / 2=24 边+气门嘴+毂盖。
+export const WHEEL_DETAIL: DetailLevel = 2;
+
+/**
+ * 圆角细分档：由零件"最小边"决定，全库不再一律 2 段。
+ * 大块体（车厢、罐体、机身、混凝土块）只有 3–4 段才读得出曲面，薄片（板、栅条、玻璃）1 段就够。
+ * 这是形状参数的一部分，不是平台档位——所以写进行里（`extra.bs`），烘什么就是什么。
+ */
+export function bevelSegmentsFor(minSide: number): 1 | 2 | 3 | 4 {
+  if (minSide >= 0.6) return 4;
+  if (minSide >= 0.25) return 3;
+  if (minSide >= 0.08) return 2;
+  return 1;
+}
+
+/** c/w 件的默认圆角段数（toRow / triOf / infer 共用，避免三处各写一个默认值）。 */
+export function defaultBevelSegments(p: PartSpec): number {
+  const size = (p.size as Vec3 | undefined) ?? [0, 0, 0];
+  const minSide = Math.min(...size.map(Math.abs));
+  const bv = Math.min(p.bevel ?? (p.k === "w" ? 0.008 : 0.012), minSide * 0.2);
+  return bv > 0 ? bevelSegmentsFor(minSide) : 2;
+}
 
 export function budgetOf(tris: number): number {
   return Math.max(2000, Math.ceil(tris * 2.2) + 600);
@@ -250,14 +274,9 @@ export function buildPropRecipe(
   const built = group.build(merged);
   // 基础组件组合：构建器仍写退化轮（圆柱），装载了组件库时在这里统一换成
   // tireWheel / wheelSmall 实例，保证"配方字节"与"运行期变体"走同一条路径。
-  // 密度不再由配方里的档位字段（meta.wheelDetail）指定，而是按几何预算自动爬升：
-  // 依次试 detail 0→2，取总三角仍在 SOFT_TRI_LIMIT 以内的最高档。确定性、可反推，
-  // 烘焙端走同一函数，因此不会出现"配方说 1 档、实物是 0 档"的双源漂移。
-  let parts = composeWheelParts(built, { detail: 0 }).parts;
-  for (const d of [1, 2] as DetailLevel[]) {
-    const cand = composeWheelParts(built, { detail: d }).parts;
-    if (cand.reduce((sum, p) => sum + triOf(p), 0) <= SOFT_TRI_LIMIT) parts = cand;
-  }
+  // 组件密度由框架常量统一给定，不写进配方：WHEEL_DETAIL 是"轮子细节档"的唯一真源，
+  // 生成器（经 kit 的 expandWheels）与运行期构建都读它，避免配方里再塞 wheelDetail 之类的档位钩子。
+  const parts = composeWheelParts(built, { detail: WHEEL_DETAIL }).parts;
   const names: string[] = [];
   for (const p of parts) if (!names.includes(p.mat)) names.push(p.mat);
   const rows = parts.map((p) => toRow(p, names.indexOf(p.mat)));

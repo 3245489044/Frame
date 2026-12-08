@@ -351,6 +351,22 @@ public static class UsharpSyntaxProjector
     public static IReadOnlyList<UsharpMountDecl> Mounts(DslDocument doc)
         => Project(doc, DslSymbolKind.Mount, UsharpMountDecl.From);
 
+    /// <summary><c>[FactEntity]</c> 可物化实体声明（载体集合的归属者）。</summary>
+    public static IReadOnlyList<UsharpFactEntityDecl> FactEntities(DslDocument doc)
+        => Project(doc, DslSymbolKind.FactEntity, UsharpFactEntityDecl.From);
+
+    /// <summary><c>[Carrier]</c> 实体载体声明（required/derived/optional + probe/repair）。</summary>
+    public static IReadOnlyList<UsharpCarrierDecl> Carriers(DslDocument doc)
+        => Project(doc, DslSymbolKind.Carrier, UsharpCarrierDecl.From);
+
+    /// <summary><c>[Criterion]</c> 判据声明（载体 + 期望 + 未知分支）。</summary>
+    public static IReadOnlyList<UsharpCriterionDecl> Criteria(DslDocument doc)
+        => Project(doc, DslSymbolKind.Criterion, UsharpCriterionDecl.From);
+
+    /// <summary><c>[Scenario]</c> 场景声明（判据集 + 复算 + 唯一根因）。</summary>
+    public static IReadOnlyList<UsharpScenarioDecl> Scenarios(DslDocument doc)
+        => Project(doc, DslSymbolKind.Scenario, UsharpScenarioDecl.From);
+
     /// <summary>统一投影：按 <see cref="DslSymbolKind"/> 过滤 → 投影声明 → 去空（D9：消除 11 处样板复制）。</summary>
     private static IReadOnlyList<T> Project<T>(DslDocument doc, DslSymbolKind kind, Func<DslDeclaration, T?> from)
         where T : class

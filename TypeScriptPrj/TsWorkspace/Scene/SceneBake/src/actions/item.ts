@@ -15,6 +15,7 @@ import { runCheck } from "./check.js";
 import { runPlan } from "./plan.js";
 import { runPreview, type PreviewSlice } from "./preview.js";
 import { writeReport, reportPath, type ItemReport } from "./report.js";
+import { assertOutputPath } from "./boundary.js";
 import type { ActionResult, ActionIssue } from "./types.js";
 import type { PlanFile } from "../pipeline/solve.js";
 
@@ -143,6 +144,8 @@ function flushReport(workDir: string, accum: ReportAccum, stage: ItemReport["sta
 
 export function runBakeItem(params: BakeItemParams): ActionResult {
   const workDir = resolve(params.workDir);
+  assertOutputPath(workDir, "workDir");
+  assertOutputPath(params.modelPath, "modelPath");
   const digest = recipeDigest(params.recipePath);
   const accum: ReportAccum = {
     digest,

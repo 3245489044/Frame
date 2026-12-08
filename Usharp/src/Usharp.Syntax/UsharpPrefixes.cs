@@ -63,6 +63,11 @@ public static class UsharpPrefixes
         new(UsharpLanguage.MachinePrefix,    DslSymbolKind.Machine,    "Machine"),
         // 基础片段语言单元（[Fragment]）：node/task/history/turn 的可组合声明片段（端口 + 绑定）
         new(UsharpLanguage.FragmentPrefix,   DslSymbolKind.Fragment,   "Fragment"),
+        // 事实内核语言单元（UFK）：实体载体集合 / 判据载体绑定 / 场景唯一根因
+        new(UsharpLanguage.FactEntityPrefix, DslSymbolKind.FactEntity, "FactEntity"),
+        new(UsharpLanguage.CarrierPrefix,    DslSymbolKind.Carrier,    "Carrier"),
+        new(UsharpLanguage.CriterionPrefix,  DslSymbolKind.Criterion,  "Criterion"),
+        new(UsharpLanguage.ScenarioPrefix,   DslSymbolKind.Scenario,   "Scenario"),
     };
 
     /// <summary>本包全部前缀（核心结构 13 ∪ 业务领域 22 = 35）—— <c>usharp</c> 全量语法面。</summary>

@@ -52,6 +52,8 @@ public sealed class UsharpDomainPack : IDomainPack<UsharpGateModel>, IUsharpGram
         new FragmentGateRule(),
         // [Flow] 组合图：环检测 + 组件入口唯一（US1307/US1308）
         new FlowGraphGateRule(),
+        // 事实内核声明面（[FactEntity]/[Carrier]/[Criterion]/[Scenario]）：载体/判据/场景闭合（US1401–US1411）
+        new FactGateRule(),
     };
 
     /// <summary>默认 facet provider 集（序 = <see cref="UsharpUnitRegistry.Providers"/>，保既有诊断归因序与产物序）。</summary>

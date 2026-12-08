@@ -13,6 +13,7 @@ import { sha256Hex } from "../hash.js";
 import { writeBytesAtomic } from "../io.js";
 import { renderPreview, type PreviewRendererMode } from "../pipeline/preview.js";
 import { DEFAULT_PREVIEW_BUDGET } from "../recipe/budget.js";
+import { assertOutputPath } from "./boundary.js";
 import { type ActionResult, type ActionIssue, success } from "./types.js";
 
 export interface PreviewParams {
@@ -73,6 +74,7 @@ export function runPreview(params: PreviewParams): ActionResult {
   if (!params.outDir) throw new SceneBakeError("params/missing", "preview 需要 outDir");
 
   const outDir = resolve(params.outDir);
+  assertOutputPath(outDir, "outDir");
   const size = normalizeSize(params.size ?? DEFAULT_PREVIEW_BUDGET.size);
   const views = params.views ?? DEFAULT_PREVIEW_BUDGET.views;
   const gutter = params.gutter ?? DEFAULT_PREVIEW_BUDGET.gutter;

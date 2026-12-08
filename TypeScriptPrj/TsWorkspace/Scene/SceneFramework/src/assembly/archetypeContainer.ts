@@ -4,7 +4,7 @@
  * 这是「一族一函数」的样板：改尺寸/配色只动参数，零件行序与历史配方逐行对应，
  * 因此 buildPropRecipe 出来的紧凑配方与原库件逐字节相同。
  */
-import type { PartSpec, ParamDecl, ParamValues, PropGroup, Vec3 } from "./archetypeRuntime.js";
+import { defaultBevelSegments, type PartSpec, type ParamDecl, type ParamValues, type PropGroup, type Vec3 } from "./archetypeRuntime.js";
 
 const RZ: Vec3 = [0, 0, Math.PI / 2];
 
@@ -22,8 +22,9 @@ const SHELL_PARAMS: ParamDecl[] = [
   { name: "palette", type: "enum", values: ["steel", "blue", "green", "red", "orange", "yellow", "white"], default: "steel", zh: "配色" },
 ];
 
-/** 集装箱系的圆角盒段数默认 2（与配重器 box() 默认一致），显式给过的 bs 不覆盖 */
-const withBoxDefault = (parts: PartSpec[]): PartSpec[] => parts.map((p) => (p.k === "c" && p.bs === undefined ? { bs: 2, ...p } : p));
+/** 圆角盒段数不再写死 2：走框架的 defaultBevelSegments（按最小边分级），显式给过的 bs 不覆盖 */
+const withBoxDefault = (parts: PartSpec[]): PartSpec[] =>
+  parts.map((p) => (p.k === "c" && p.bs === undefined ? { bs: 2, ...p } : p));
 
 function shellParts(p: ParamValues, roof: boolean): PartSpec[] {  const { span: L, height: H, width: W, palette: c } = p as unknown as ShellParams;
   const t = 0.055;

@@ -125,4 +125,16 @@ public abstract class UsharpFacetViewSet : IUsharpFacetReader
 
     /// <summary><c>[Const]</c> 成员级声明（空表 = 本编译无成员声明面）。</summary>
     public IReadOnlyList<UsharpConstDecl> Consts => View<UsharpConstDecl>();
+
+    /// <summary><c>[FactEntity]</c> 可物化实体声明（空表 = 本编译无事实内核声明面）。</summary>
+    public IReadOnlyList<UsharpFactEntityDecl> FactEntities => View<UsharpFactEntityDecl>();
+
+    /// <summary><c>[Carrier]</c> 实体载体声明（空表 = 无载体声明；实体可用性不可判定）。</summary>
+    public IReadOnlyList<UsharpCarrierDecl> Carriers => View<UsharpCarrierDecl>();
+
+    /// <summary><c>[Criterion]</c> 判据声明（空表 = 无判据声明面）。</summary>
+    public IReadOnlyList<UsharpCriterionDecl> Criteria => View<UsharpCriterionDecl>();
+
+    /// <summary><c>[Scenario]</c> 场景声明（空表 = 无场景裁决面）。</summary>
+    public IReadOnlyList<UsharpScenarioDecl> Scenarios => View<UsharpScenarioDecl>();
 }

@@ -924,6 +924,69 @@ public static class UsharpLanguage
             : (segment[..colon].Trim(), segment[(colon + 1)..].Trim());
     }
 
+    // ---- 事实内核语言单元（UFK：FactEntity / Carrier / Criterion / Scenario）----
+    // 与键身份 [Entity] 区分：本组答「实体可用需要哪些载体、判据读哪个载体、场景失败的唯一根因」。
+
+    /// <summary>可物化实体声明前缀（<c>[FactEntity] task: 任务 | owner=… | lifecycle=… | cascade=…</c>）。</summary>
+    public const string FactEntityPrefix = "[FactEntity]";
+
+    /// <summary>载体声明前缀（<c>[Carrier] task.row: … | entity=task | place=… | key=… | required=… | probe=… | repair=…</c>）。</summary>
+    public const string CarrierPrefix = "[Carrier]";
+
+    /// <summary>判据声明前缀（<c>[Criterion] … | carrier=… | key=… | expect=… | on_missing=… | on_unknown=…</c>）。</summary>
+    public const string CriterionPrefix = "[Criterion]";
+
+    /// <summary>场景声明前缀（<c>[Scenario] … | script=… | criteria=… | recompute=… | root=…</c>）。</summary>
+    public const string ScenarioPrefix = "[Scenario]";
+
+    /// <summary>载体落点（<c>place=</c>：存储域/图/池；由适配器解析）。</summary>
+    public const string FieldPlace = "place";
+
+    /// <summary>载体探针（<c>probe=</c>：声明面符号，由适配器解析）。</summary>
+    public const string FieldProbe = "probe";
+
+    /// <summary>载体修复（<c>repair=</c>：声明面符号，由适配器解析；空 = 不可修复）。</summary>
+    public const string FieldRepair = "repair";
+
+    /// <summary>实体归属者（<c>owner=</c>：唯一物化入口的调用方声明）。</summary>
+    public const string FieldOwner = "owner";
+
+    /// <summary>实体生命周期状态根（<c>lifecycle=</c>：状态写点唯一面）。</summary>
+    public const string FieldLifecycle = "lifecycle";
+
+    /// <summary>实体级联配方（<c>cascade=</c>；none = 不级联）。</summary>
+    public const string FieldCascade = "cascade";
+
+    /// <summary>判据期望值（<c>expect=</c>：结构事实表达式）。</summary>
+    public const string FieldExpect = "expect";
+
+    /// <summary>不可判定时动作（<c>on_unknown=</c>：block|visible；⊥ 不得折算 T）。</summary>
+    public const string FieldOnUnknown = "on_unknown";
+
+    /// <summary>场景脚本（<c>script=</c>：集成脚本路径；空 = 无外部脚本）。</summary>
+    public const string FieldScript = "script";
+
+    /// <summary>场景判据集（<c>criteria=</c>：逗号分隔，须全可解析）。</summary>
+    public const string FieldCriteria = "criteria";
+
+    /// <summary>场景复算命令（<c>recompute=</c>；macro 判据必备）。</summary>
+    public const string FieldRecompute = "recompute";
+
+    /// <summary>场景根因策略（<c>root=</c>：unique|multi）。</summary>
+    public const string FieldRoot = "root";
+
+    /// <summary>载体必要性闭集。</summary>
+    public static readonly string[] CarrierRequirements = { "required", "derived", "optional" };
+
+    /// <summary>判据未知分支闭集。</summary>
+    public static readonly string[] CriterionOnUnknown = { "block", "visible" };
+
+    /// <summary>判据缺失分支闭集。</summary>
+    public static readonly string[] CriterionOnMissing = { "reject", "report" };
+
+    /// <summary>场景根因策略闭集。</summary>
+    public static readonly string[] ScenarioRoots = { "unique", "multi" };
+
     /// <summary>空白即 null（否则去空白）—— 声明可空字段的统一切口（单源 = <see cref="UsharpLineReader"/>）。</summary>
     public static string? NullIfEmpty(string? value) => UsharpLineReader.NullIfEmpty(value);
 }

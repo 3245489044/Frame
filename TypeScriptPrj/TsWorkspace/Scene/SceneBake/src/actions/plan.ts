@@ -5,6 +5,7 @@ import { SceneBakeError } from "../errors.js";
 import { loadRecipe } from "../recipe/load.js";
 import type { SceneBudget } from "../recipe/schema.js";
 import { composePlanSlice, planRecipe, type PlannedScene } from "../pipeline/solve.js";
+import { assertOutputPath } from "./boundary.js";
 import { type ActionIssue, type ActionResult, failure, success } from "./types.js";
 
 export interface PlanParams {
@@ -28,6 +29,7 @@ function issuesFromDiagnostics(planned: PlannedScene): ActionIssue[] {
 export function runPlan(params: PlanParams): ActionResult {
   if (!params.recipePath) throw new SceneBakeError("params/missing", "plan 需要 recipePath");
   if (!params.outDir) throw new SceneBakeError("params/missing", "plan 需要 outDir");
+  assertOutputPath(params.outDir, "outDir");
 
   const loaded = loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride });
   const planned = planRecipe(loaded);

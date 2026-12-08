@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { exists, readJson, writeJsonAtomic } from "../io.js";
 import { readdirSync, statSync } from "node:fs";
 import { reportPath, type ItemReport } from "./report.js";
+import { assertOutputPath } from "./boundary.js";
 import { type ActionResult, success } from "./types.js";
 
 export interface CatalogEntry {
@@ -112,6 +113,7 @@ export function runCatalog(params: CatalogParams): ActionResult {
   entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
   const outPath = resolve(params.outPath);
+  assertOutputPath(outPath, "outPath");
   writeJsonAtomic(outPath, {
     schema: "scene-catalog/v1",
     generatedBy: "SceneBake/0.1.0",

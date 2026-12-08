@@ -57,6 +57,14 @@ public interface IEntityDomain
 }
 
 /// <summary>实体域描述（数据化：新增实体 = 注册一行）。</summary>
+/// <param name="EntityType">实体类型（与 <c>[FactEntity]</c> 同词表）。</param>
+/// <param name="Keys">键文法。</param>
+/// <param name="Probe">行存在性探针（未装配 ⇒ null）。</param>
+/// <param name="Mirror">端点镜像（未声明 ⇒ null）。</param>
+/// <param name="StoreDomain">存储域键（null ⇒ 与实体类型同名）。</param>
+/// <param name="PurgeRecipe">删除配方名（null ⇒ 未声明清理面）。</param>
+/// <param name="ObservationTables">写入的观测表集（null ⇒ 未声明）。</param>
+/// <param name="Carriers">声明面载体集（null/空 ⇒ 仅行+端点两载体，兼容旧注册）。</param>
 public sealed record EntityDomain(
     string EntityType,
     IEntityKeyGrammar Keys,
@@ -64,7 +72,26 @@ public sealed record EntityDomain(
     Func<string, CancellationToken, Task>? Mirror = null,
     string? StoreDomain = null,
     string? PurgeRecipe = null,
-    IReadOnlyList<string>? ObservationTables = null) : IEntityDomain;
+    IReadOnlyList<string>? ObservationTables = null,
+    IReadOnlyList<EntityCarrierSpec>? Carriers = null) : IEntityDomain;
+
+/// <summary>
+/// 声明面载体（<c>[Carrier]</c> 的运行时投影）：落点/键模板/必要性/探针与修复符号。
+/// <para>探针/修复符号由适配器解析（L3 不感知存储）；未解析 ⇒ Unknown（不得折叠 Missing）。</para>
+/// </summary>
+/// <param name="CarrierId">载体 id。</param>
+/// <param name="Place">落点（存储域/图/池）。</param>
+/// <param name="KeyTemplate">键模板（<c>{key}</c> 由实体键替换）。</param>
+/// <param name="Requirement">必要性。</param>
+/// <param name="ProbeId">探针符号。</param>
+/// <param name="RepairId">修复符号（空 ⇒ 不可修复）。</param>
+public sealed record EntityCarrierSpec(
+    string CarrierId,
+    string Place,
+    string KeyTemplate,
+    CarrierRequirement Requirement,
+    string ProbeId,
+    string RepairId);
 
 /// <summary>
 /// 实体域注册表（唯一注册点；网关不认识 history/task/node 字符串）。

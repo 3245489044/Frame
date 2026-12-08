@@ -182,6 +182,19 @@ public static class UsharpDiagnosticCatalog
     /// <summary>[Flow] 组合图（subflow 边 ∪ connects 上游边）存在环（组合不可执行）。</summary>
     public const string FlowGraphCycle = "US1307";
 
+    // ── 事实内核声明面（UFK：FactEntity/Carrier/Criterion/Scenario，US1401–US1411）──
+    public const string FactEntityDuplicate = "US1401";
+    public const string FactEntityShapeInvalid = "US1402";
+    public const string CarrierDuplicate = "US1403";
+    public const string CarrierEntityUnknown = "US1404";
+    public const string CarrierShapeInvalid = "US1405";
+    public const string CriterionDuplicate = "US1406";
+    public const string CriterionShapeInvalid = "US1407";
+    public const string ScenarioDuplicate = "US1408";
+    public const string ScenarioShapeInvalid = "US1409";
+    public const string ScenarioCriterionUnknown = "US1410";
+    public const string CarrierRequiredMissing = "US1411";
+
     /// <summary>[Flow] 同一弱连通组件内入口流（无入边）不唯一（组合入口须恰一）。</summary>
     public const string FlowGraphEntryNotSingle = "US1308";
 
@@ -691,6 +704,18 @@ public static class UsharpDiagnosticCatalog
         E(FragmentBindingUnknown, "Fragment", UsharpSeverity.Error, "[Fragment] 绑定不可解析（machine/effect）", "fragment, binding"),
         E(FlowGraphCycle, "FlowGraph", UsharpSeverity.Error, "[Flow] 组合图存在环", "flowId"),
         E(FlowGraphEntryNotSingle, "FlowGraph", UsharpSeverity.Error, "[Flow] 弱连通组件入口流不唯一", "flowId"),
+        // ── US14xx 事实内核声明面（UFK）──────────────────────────────────
+        E(FactEntityDuplicate, "FactEntity", UsharpSeverity.Error, "[FactEntity] 实体重复声明", "entity"),
+        E(FactEntityShapeInvalid, "FactEntity", UsharpSeverity.Error, "[FactEntity] 声明形态非法（缺 owner/lifecycle/cascade）", "entity, field"),
+        E(CarrierDuplicate, "Carrier", UsharpSeverity.Error, "[Carrier] 载体 id 重复声明", "carrier"),
+        E(CarrierEntityUnknown, "Carrier", UsharpSeverity.Error, "[Carrier] entity= 未在 [FactEntity] 声明", "carrier, entity"),
+        E(CarrierShapeInvalid, "Carrier", UsharpSeverity.Error, "[Carrier] 声明形态非法（place/key/required/probe 缺失或非法）", "carrier, field"),
+        E(CriterionDuplicate, "Criterion", UsharpSeverity.Error, "[Criterion] 判据 id 重复声明", "criterion"),
+        E(CriterionShapeInvalid, "Criterion", UsharpSeverity.Error, "[Criterion] 声明形态非法（carrier/key/expect 缺失或分支词非法）", "criterion, field"),
+        E(ScenarioDuplicate, "Scenario", UsharpSeverity.Error, "[Scenario] 场景 id 重复声明", "scenario"),
+        E(ScenarioShapeInvalid, "Scenario", UsharpSeverity.Error, "[Scenario] 声明形态非法（criteria 为空 / root 非法 / recompute 缺失）", "scenario, field"),
+        E(ScenarioCriterionUnknown, "Scenario", UsharpSeverity.Error, "[Scenario] criteria= 引用未声明判据", "scenario, criterion"),
+        E(CarrierRequiredMissing, "Carrier", UsharpSeverity.Error, "[FactEntity] 无任何 required 载体（实体可用性不可判定）", "entity"),
     };
 
     /// <summary>全部码值（声明序）。</summary>

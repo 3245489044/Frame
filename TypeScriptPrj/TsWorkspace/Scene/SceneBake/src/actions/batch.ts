@@ -15,6 +15,7 @@ import { type ActionResult, type ActionIssue, success } from "./types.js";
 import { type BakeItemParams, recipeDigest, runBakeItem } from "./item.js";
 import { readReport, type ItemReport } from "./report.js";
 import { assetClassOf, itemWorkDir } from "./layout.js";
+import { assertOutputPath } from "./boundary.js";
 
 interface BatchItemDecl {
   name?: string;
@@ -155,6 +156,11 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
     : manifest.modelsDir
       ? resolve(baseDir, manifest.modelsDir)
       : join(outDir, "models");
+  // modelsDir 是清单唯一能指到「源码树里」的出口：outDir 合法（比如 BuildOutput\library-bake）
+  // 而 modelsDir 写成 "." 时，模型会静默铺进清单所在的 recipes\，整批仍然全 success。
+  // 边界判在这里：解析之后、动手之前。
+  assertOutputPath(outDir, "outDir");
+  assertOutputPath(modelsDir, "modelsDir");
   const jobs = Math.max(1, Math.min(params.jobs ?? manifest.jobs ?? 4, availableParallelism(), 16));
 
   const cliPath = process.argv[1] ?? "";

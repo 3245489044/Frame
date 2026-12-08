@@ -23,4 +23,10 @@ public interface IEntityLifecyclePort
     /// <param name="ct">取消令牌。</param>
     Task<EntityPurgeFacts> PurgeAsync(
         EntityRef entity, PurgeMode mode = PurgeMode.Cascade, CancellationToken ct = default);
+
+    /// <summary>物化：逐载体探测 → 缺失修复 → 复读 → 回执（唯一写入口）。</summary>
+    /// <param name="entity">实体引用。</param>
+    /// <param name="ct">取消令牌。</param>
+    Task<MaterializeReceipt> MaterializeAsync(
+        EntityRef entity, CancellationToken ct = default);
 }

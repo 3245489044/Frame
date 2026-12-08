@@ -430,4 +430,17 @@ public static class UsharpCodes
     public const string MountTriggerUnknown = UsharpDiagnosticCatalog.MountTriggerUnknown;
     public const string MountFieldInvalid = UsharpDiagnosticCatalog.MountFieldInvalid;
     public const string MountRelationUnbound = UsharpDiagnosticCatalog.MountRelationUnbound;
+
+    // 事实内核（[FactEntity]/[Carrier]/[Criterion]/[Scenario]）闸A（US1401–US1411）
+    public const string FactEntityDuplicate = UsharpDiagnosticCatalog.FactEntityDuplicate;
+    public const string FactEntityShapeInvalid = UsharpDiagnosticCatalog.FactEntityShapeInvalid;
+    public const string CarrierDuplicate = UsharpDiagnosticCatalog.CarrierDuplicate;
+    public const string CarrierEntityUnknown = UsharpDiagnosticCatalog.CarrierEntityUnknown;
+    public const string CarrierShapeInvalid = UsharpDiagnosticCatalog.CarrierShapeInvalid;
+    public const string CriterionDuplicate = UsharpDiagnosticCatalog.CriterionDuplicate;
+    public const string CriterionShapeInvalid = UsharpDiagnosticCatalog.CriterionShapeInvalid;
+    public const string ScenarioDuplicate = UsharpDiagnosticCatalog.ScenarioDuplicate;
+    public const string ScenarioShapeInvalid = UsharpDiagnosticCatalog.ScenarioShapeInvalid;
+    public const string ScenarioCriterionUnknown = UsharpDiagnosticCatalog.ScenarioCriterionUnknown;
+    public const string CarrierRequiredMissing = UsharpDiagnosticCatalog.CarrierRequiredMissing;
 }

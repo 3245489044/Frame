@@ -303,3 +303,67 @@ export function pickAssetForClass(
     request.rng,
   );
 }
+
+/**
+ * 目录按「槽位类别 × 实体/装饰」预分组，避免每次选件全目录扫描。
+ * 键为 `${className}::${material ?? 'any'}`；角色过滤仍在选件时按 role 做。
+ */
+export function groupAssetsByClass(
+  assets: readonly NormalizedAssetSpec[],
+): ReadonlyMap<string, readonly NormalizedAssetSpec[]> {
+  const groups = new Map<string, NormalizedAssetSpec[]>();
+  const materialKey = (asset: NormalizedAssetSpec): string => (asset.solid ? 'solid' : 'decor');
+  for (const asset of assets) {
+    for (const className of asset.classes) {
+      for (const material of [materialKey(asset), 'any'] as const) {
+        const key = `${className}::${material}`;
+        let bucket = groups.get(key);
+        if (!bucket) groups.set(key, (bucket = []));
+        bucket.push(asset);
+      }
+    }
+  }
+  return groups;
+}
+
+/** 从预分组里按类别 + 材质取候选；过滤条件与 pickAssetForClass 一致（角色/排除仍在调用方）。 */
+export function poolFromGroup(
+  groups: ReadonlyMap<string, readonly NormalizedAssetSpec[]>,
+  request: { readonly className: string; readonly material?: 'decor' | 'solid' },
+): readonly NormalizedAssetSpec[] {
+  const material = request.material ?? 'any';
+  return groups.get(`${request.className}::${material}`) ?? [];
+}
+
+/**
+ * 在已过滤类别的候选池里选件；角色 / 排除 / 材质 / 去重权重口径与
+ * `pickAssetForClass` 一致，供预分组索引复用，避免重复全目录扫描。
+ */
+export function pickAssetFromPool(
+  pool: readonly NormalizedAssetSpec[],
+  request: {
+    readonly role: LayoutRole;
+    readonly uses: ReadonlyMap<string, number>;
+    readonly rng: Rng;
+    readonly exclude?: ReadonlySet<string>;
+    readonly material?: 'decor' | 'solid';
+  },
+): NormalizedAssetSpec | null {
+  const filtered = pool.filter(
+    (asset) =>
+      (!asset.roles || asset.roles.includes(request.role)) &&
+      !request.exclude?.has(asset.id) &&
+      (request.material === undefined ||
+        (request.material === 'decor' ? !asset.solid : asset.solid)),
+  );
+  return weightedPick(
+    filtered,
+    (asset) => {
+      const base = assetWeightForRole(asset, request.role);
+      const uses = request.uses.get(asset.id) ?? 0;
+      const decay = asset.solid ? 1 + uses : 1 + uses * 0.5;
+      return base / decay;
+    },
+    request.rng,
+  );
+}

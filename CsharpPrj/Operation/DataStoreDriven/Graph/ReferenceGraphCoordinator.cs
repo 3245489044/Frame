@@ -65,12 +65,22 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
     private bool _initialized;
     private int _disposed;
     private long _membershipVersion;
-
+    private Action<string, string, string, string?>? _writeTap;
     /// <summary>
     /// 成员变更版本（单调递增）：仅「影响树成员」的写（<c>history_owns_task</c> 等归属边）推进。
     /// <para>独立自增（不再维护无消费者的全局 Version），避免 outbox/tombstone/端点镜像等无关写把树缓存整体失效（RED-11）。</para>
     /// </summary>
     public long MembershipVersion => Interlocked.Read(ref _membershipVersion);
+
+    /// <summary>
+    /// 图写观察端口（切面接线点；null = 不观察）。
+    /// <para>唯一接收入口；由图写点直接调用，<b>不得</b>在实现内抛错影响图写（失败只可见化）。</para>
+    /// </summary>
+    public Action<string, string, string, string?>? WriteTap
+    {
+        get => _writeTap;
+        set => _writeTap = value;
+    }
 
     /// <summary>因墓碑策略被跳过/拒绝的写入计数（可见化判据；0 = 无跳过）。</summary>
     public long WriteSkipCount => Interlocked.Read(ref _writeSkips);
@@ -391,6 +401,8 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
             _typeById[KeyOfType(resourceId)] = key;
             PersistEndpointDoc(key, resource, resource.Identifier);
             EnsureNodeInMemory(key);
+            // 图侧观察（切面）：端点落盘后上报（与 SQL 行同账本，供跨账顺序/残留判据）。
+            _writeTap?.Invoke(GraphSliceTables.Endpoints, key, GraphSliceTables.OpUpdate, null);
             return Task.CompletedTask;
         });
     }
@@ -422,10 +434,13 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
         _endpoints.Remove(key);
         _typeById.Remove(KeyOfType(resourceId));
         _endpointDocs.Delete(key);
+        _writeTap?.Invoke(GraphSliceTables.Endpoints, key, GraphSliceTables.OpDelete, null);
         if (_graph.ContainsNode(key))
         {
             _graph.RemoveNode(key); // 级联清边（内存邻接）
             _edges.DeleteMany(Query.Or(Query.EQ("SourceId", key), Query.EQ("TargetId", key))); // durable 级联
+            // 级联删除按 bulk 上报（键级未知 ⇒ 禁伪造单键删除事实）。
+            _writeTap?.Invoke(GraphSliceTables.Edges, key, GraphSliceTables.OpBulk, null);
         }
         return Task.CompletedTask;
     }
@@ -521,6 +536,8 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
                 new EdgeWriteRequest(edgeId, sourceKey, targetKey, refType, legacyEdgeId),
                 doc,
                 new LiteDbEdgeWriteSink(_edges, _graph, refType, strength, stamp.CreatedSeq));
+            // 图侧观察（切面）：边落库后上报（cause=edge 类型，供「先端点后边」顺序判据）。
+            _writeTap?.Invoke(GraphSliceTables.Edges, edgeId, GraphSliceTables.OpUpdate, refType);
             return Task.FromResult(GraphWriteOutcome.Written(verdict, cleared, clearReason));
         }, affectsMembership: AffectsMembership(refType), commit: outcome => outcome.Wrote);
     }
@@ -543,6 +560,7 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
                 _edges.DeleteMany(Query.EQ("_id", legacyEdgeId));
                 if (_graph.ContainsEdge(legacyEdgeId)) _graph.RemoveEdge(legacyEdgeId);
             }
+            _writeTap?.Invoke(GraphSliceTables.Edges, edgeId, GraphSliceTables.OpDelete, null);
             return Task.CompletedTask;
         }, affectsMembership: AffectsMembership(refType));
     }

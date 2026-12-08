@@ -21,11 +21,12 @@ public sealed partial class DeclaredRelationKernel
 
         var unmapped = new List<string>();
         var missing = new List<string>();
+        var unavailable = new List<string>();
 
         if (probeSource)
-            await CheckEndpointAsync(plan.Source, sourceKey, unmapped, missing, ct).ConfigureAwait(false);
+            await CheckEndpointAsync(plan.Source, sourceKey, unmapped, missing, unavailable, ct).ConfigureAwait(false);
         if (probeTarget)
-            await CheckEndpointAsync(plan.Target, targetKey, unmapped, missing, ct).ConfigureAwait(false);
+            await CheckEndpointAsync(plan.Target, targetKey, unmapped, missing, unavailable, ct).ConfigureAwait(false);
 
         if (unmapped.Count > 0)
         {
@@ -34,6 +35,14 @@ public sealed partial class DeclaredRelationKernel
             diagnostics.Add(reason);
             _diagnostics?.RelationProbeUnmapped(plan.Id, plan.Edge, endpoints);
             return reason;
+        }
+
+        // 判据不可用 ≠ 端点不存在：只可见化，不据此拒绝（on_missing 只吃 Missing）。
+        if (unavailable.Count > 0)
+        {
+            var endpoints = string.Join(",", unavailable);
+            _diagnostics?.RelationWriteUnavailable(plan.Id, plan.Edge, "probe-unobservable", string.Empty, endpoints);
+            diagnostics.Add($"端点判据不可用：{endpoints}（不据此拒绝）");
         }
 
         if (missing.Count == 0) return null;
@@ -50,7 +59,8 @@ public sealed partial class DeclaredRelationKernel
     }
 
     private async Task CheckEndpointAsync(
-        string entityType, string id, List<string> unmapped, List<string> missing, CancellationToken ct)
+        string entityType, string id, List<string> unmapped, List<string> missing, List<string> unavailable,
+        CancellationToken ct)
     {
         if (!_probe.IsMapped(entityType))
         {
@@ -58,8 +68,17 @@ public sealed partial class DeclaredRelationKernel
             return;
         }
 
-        if (!await _probe.ExistsAsync(entityType, id, ct).ConfigureAwait(false))
-            missing.Add($"{entityType}:{id}");
+        switch (await _probe.ProbeAsync(entityType, id, ct).ConfigureAwait(false))
+        {
+            case EntityExistence.Exists:
+                return;
+            case EntityExistence.Missing:
+                missing.Add($"{entityType}:{id}");
+                return;
+            default:
+                unavailable.Add($"{entityType}:{id}");
+                return;
+        }
     }
 
     private async Task<string?> FirstRejectingViolationAsync(

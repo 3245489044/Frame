@@ -131,6 +131,21 @@ const EXCLUDED_CATEGORY_PREFIXES: readonly string[] = [
   "site/ruin",
 ];
 
+/**
+ * 排除 id 关键词：战术爆炸物、地雷、信号杆/信号头等不宜作房间散件的物件。
+ * 按库内命名前缀归类，不绑定具体产品；库改名后在此集中维护。
+ */
+const EXCLUDED_ID_PATTERNS: readonly RegExp[] = [
+  /_mine(_|$)/,
+  /_satchel/,
+  /_demo(_|$)/,
+  /_dynamite/,
+  /_fuze/,
+  /_signal_mast/,
+  /_signal_head/,
+  /_beacon_/,
+];
+
 /** 类别 → 缺省基础权重；未列出的类别取默认 1。 */
 const CATEGORY_WEIGHTS: Readonly<Record<string, number>> = {
   "military/ordnance": 1.2,
@@ -241,6 +256,9 @@ export function classifyCatalogAsset(entry: CatalogAsset): ClassifiedAsset {
   }
   if (hasPrefix(category, EXCLUDED_CATEGORY_PREFIXES)) {
     return excluded(entry, tags, "类别属车辆/吊机/船体/建筑本体");
+  }
+  if (EXCLUDED_ID_PATTERNS.some((pattern) => pattern.test(entry.id))) {
+    return excluded(entry, tags, "战术爆炸物/地雷/信号杆，不进散件目录");
   }
   const triangles = entry.stats?.triangleCount ?? 0;
   if (triangles > DEFAULT_MAX_TRIANGLES) {

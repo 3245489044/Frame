@@ -21,7 +21,9 @@ import {
   areaOf,
   colliderOf,
   extentOf,
-  pickAssetForClass,
+  groupAssetsByClass,
+  pickAssetFromPool,
+  poolFromGroup,
   variantOf,
   weightedPick,
 } from "./assets.js";
@@ -125,6 +127,8 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
   const keepOut = options.keepOut ?? [];
   const densityScale = options.densityScale ?? 1;
   const decorDensityScale = options.decorDensityScale ?? 1;
+  // 目录按类别 × 材质预分组一次，选件不再每槽位全目录扫描。
+  const assetGroups = groupAssetsByClass(options.assets);
 
   for (const room of options.rooms) {
     const width = room.max.x - room.min.x;
@@ -143,6 +147,8 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     const center = { x: (room.min.x + room.max.x) / 2, z: (room.min.z + room.max.z) / 2 };
 
     const placed: PlacedBox[] = [];
+    const placedSolid: PlacedBox[] = [];
+    const placedDecor: PlacedBox[] = [];
     const groups = new Map<string, GroupState>();
     const uses = new Map<string, number>();
     const guard = options.keepPassagesOpen === false ? null : createPassageGuard(room, roomDoors, keepOut);
@@ -155,6 +161,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
         const groupState = group ? groups.get(group) : undefined;
         const choice = chooseAsset({
           assets: options.assets,
+          groups: assetGroups,
           className: resolved.slot.class,
           role: room.role,
           uses,
@@ -181,7 +188,6 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
           axis: resolved.slot.axis ?? "auto",
           center,
           groupState,
-          placed,
           doorZones,
           keepOut,
           rng: options.rng,
@@ -191,7 +197,8 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
           affinity: resolved.affinity,
           asset: choice.asset,
           center,
-          placed,
+          placedSolid,
+          placedDecor,
           doorZones,
           keepOut,
           groupState,
@@ -272,6 +279,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
           assetId: asset.id,
           solid: asset.solid,
         });
+        (asset.solid ? placedSolid : placedDecor).push(placed[placed.length - 1]);
         // 装饰件不占用掩体覆盖率预算。
         if (!decor) covered += footprintArea;
         uses.set(asset.id, (uses.get(asset.id) ?? 0) + 1);
@@ -300,6 +308,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
 /** 选资产 + 变体；同簇装满时换一个资产，避免“一簇全是同一种桶”。 */
 function chooseAsset(request: {
   readonly assets: readonly NormalizedAssetSpec[];
+  readonly groups: ReadonlyMap<string, readonly NormalizedAssetSpec[]>;
   readonly className: string;
   readonly role: LayoutRoom["role"];
   readonly uses: ReadonlyMap<string, number>;
@@ -309,8 +318,11 @@ function chooseAsset(request: {
 }): { asset: NormalizedAssetSpec; variant: NormalizedVariantSpec } | null {
   const excluded = new Set<string>();
   for (let attempt = 0; attempt < request.assets.length + 1; attempt++) {
-    const asset = pickAssetForClass(request.assets, {
+    const candidates = poolFromGroup(request.groups, {
       className: request.className,
+      material: request.material,
+    });
+    const asset = pickAssetFromPool(candidates, {
       role: request.role,
       uses: request.uses,
       rng: request.rng,
@@ -338,7 +350,6 @@ interface SeatRequest {
   readonly axis: "auto" | "x" | "z";
   readonly center: { x: number; z: number };
   readonly groupState?: GroupState;
-  readonly placed: readonly PlacedBox[];
   readonly doorZones: readonly Box[];
   readonly keepOut: readonly AutoKeepOut[];
   readonly rng: Rng;
@@ -480,7 +491,10 @@ interface ScoreContext {
   readonly affinity: PropAffinity;
   readonly asset: NormalizedAssetSpec;
   readonly center: { x: number; z: number };
-  readonly placed: readonly PlacedBox[];
+  /** 已落位实体掩体桶；实体件只与实体互斥。 */
+  readonly placedSolid: readonly PlacedBox[];
+  /** 已落位可穿行装饰桶；装饰件只与装饰互斥（实体已在实体桶排除）。 */
+  readonly placedDecor: readonly PlacedBox[];
   readonly doorZones: readonly Box[];
   readonly keepOut: readonly AutoKeepOut[];
   readonly groupState?: GroupState;
@@ -504,8 +518,8 @@ function scoreSeat(seat: Seat, context: ScoreContext): number {
   // 装饰件之间允许轻微贴叠；装饰件仍不得压到实体掩体上。
   // 实体掩体只与其他实体掩体做占地互斥：可穿行装饰不占碰撞空间，不能把掩体挤没。
   const gap = decor ? DECOR_ITEM_GAP : MIN_ITEM_GAP;
-  for (const other of context.placed) {
-    if (!other.solid && context.asset.solid) continue;
+  const others = decor ? context.placedDecor : context.placedSolid;
+  for (const other of others) {
     const otherGap = other.solid ? MIN_ITEM_GAP : gap;
     if (boxesOverlap(box, other, otherGap)) return -Infinity;
   }
@@ -548,7 +562,7 @@ function scoreSeat(seat: Seat, context: ScoreContext): number {
       break;
     }
     default: {
-      const nearest = nearestDistance(seat, context.placed);
+      const nearest = nearestDistance(seat, decor ? context.placedDecor : context.placedSolid);
       score += 0.5 + Math.min(4, nearest) * 0.18;
       break;
     }

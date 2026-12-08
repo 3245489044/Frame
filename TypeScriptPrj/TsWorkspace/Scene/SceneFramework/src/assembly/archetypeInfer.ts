@@ -10,7 +10,7 @@
  * 误差判据：用同一套 double 运算回算，逐件 r4 必须与样品完全相等；否则该组不登记。
  */
 import { MATERIALS, r4 } from "./archetypeRuntime.js";
-import { decodeRow, isClampedBevel, recipeAABB } from "./archetypeBounds.js";
+import { decodeRow, recipeAABB } from "./archetypeBounds.js";
 import type { CompactRecipe, ParamDecl, ParamValues, PartSpec, PropGroup, Vec3 } from "./archetypeRuntime.js";
 import type { DecodedRow } from "./archetypeBounds.js";
 

@@ -219,6 +219,39 @@ export {
   registerRecipeGroup,
   registerRecipeGroups,
 } from "./assembly/propRegistry.js";
+export type {
+  AssemblySpec,
+  ComponentSpec,
+  DetailLevel,
+  FaceFrame,
+  HostFace,
+  MountDecl,
+  MountTransform,
+  RowSink,
+  SocketDecl,
+} from "./assembly/component.js";
+export {
+  ComponentError,
+  FACE_BASIS,
+  buildAssembly,
+  faceFrame,
+  getComponent,
+  hasComponent,
+  listComponents,
+  registerComponent,
+  resolveDetail,
+  resolveMount,
+  resolveParams,
+  transformPart,
+} from "./assembly/component.js";
+export type { ComponentDecl } from "./assembly/componentDecl.js";
+export {
+  compileComponentDecl,
+  evalExpr,
+  isComponentDecl,
+  loadComponentDecls,
+  resolveDeclValue,
+} from "./assembly/componentDecl.js";
 
 // ─── 第三批协议骨架（LOD / 图集 / 特征 / 预览需求）──────────────
 

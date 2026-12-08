@@ -339,12 +339,48 @@ public interface IWorkflowNamespace
     string Resolve(string? explicitValue, string fallbackKey);
 }
 
+/// <summary>端点存在性三态（<c>Unobservable</c> 是判据不可用，<b>不等于</b>端点不存在）。</summary>
+public enum EntityExistence
+{
+    /// <summary>端点已落地。</summary>
+    Exists = 0,
+
+    /// <summary>端点确实不存在（可据以 reject）。</summary>
+    Missing = 1,
+
+    /// <summary>判据不可用（探针未装配 / 读面抛错 / 类型未映射）：只能可见化，禁据此拒绝。</summary>
+    Unobservable = 2,
+}
+
 /// <summary>端点存在性探针（写前判据；未装配 ⇒ 显式未装配实现）。</summary>
 public interface IEntityExistenceProbe
 {
     Task<bool> ExistsAsync(string entityType, string id, CancellationToken ct = default);
 
     bool IsMapped(string entityType);
+
+    /// <summary>
+    /// 三态探针（写前判据的唯一消费入口）：把「读不到」与「不存在」分开。
+    /// <para>缺省实现 = 由 <see cref="ExistsAsync"/> 降级，且**任何异常都映射为 Unobservable**（禁把读面故障读成端点缺失）。</para>
+    /// </summary>
+    async Task<EntityExistence> ProbeAsync(string entityType, string id, CancellationToken ct = default)
+    {
+        if (!IsMapped(entityType)) return EntityExistence.Unobservable;
+        try
+        {
+            return await ExistsAsync(entityType, id, ct).ConfigureAwait(false)
+                ? EntityExistence.Exists
+                : EntityExistence.Missing;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return EntityExistence.Unobservable;
+        }
+    }
 }
 
 /// <summary>关系诊断出口（结构化；未装配时由内核把原因写进 <see cref="RelationResult.Diagnostics"/>）。</summary>

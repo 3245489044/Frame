@@ -19,6 +19,8 @@ export interface MusicPlayerOptions {
 export interface MusicPlayer {
   loadTrack(spec: MusicTrackSpec): void;
   playTrack(id: string, crossfadeSeconds?: number): void;
+  /** 淡出当前曲目并清空当前态；用于 idle/局末收束。 */
+  fadeOut(seconds?: number): void;
   setStemEnabled(stemId: string, enabled: boolean): void;
   currentTrack(): string | null;
   playhead(): number;
@@ -64,11 +66,18 @@ export function createMusicPlayer(ctx: BaseAudioContext, options: MusicPlayerOpt
     anchor = ctx.currentTime;
   };
 
+  const fadeOut = (seconds?: number): void => {
+    fadeOutBus(activeBus, seconds ?? options.crossfade ?? 0.3);
+    activeBus = null;
+    current = null;
+  };
+
   return {
     loadTrack(spec) {
       tracks.set(spec.id, spec);
     },
     playTrack,
+    fadeOut,
     setStemEnabled(stemId, enabled) {
       stemEnabled.set(stemId, enabled);
     },

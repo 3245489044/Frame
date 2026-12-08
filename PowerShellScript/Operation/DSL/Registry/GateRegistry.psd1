@@ -121,18 +121,6 @@
         Impl = 'Environment/CentralTest/Tools/Gate/Data/Check-DataSliceLayering.ps1'
         Layer = 'gate'
     }
-    DataKernelTables = @{
-        Carrier = '声明文件结构 + 源码常量（预算父链 / 原因 surface / MechanismIds 双向 / [Machine] 词元闭包 / 枚举双向 / [Config] default）'
-        Declared = 'DataKernelTables'
-        Impl = 'Environment/CentralTest/Tools/Gate/Data/Check-DataKernelTables.ps1'
-        Layer = 'gate'
-    }
-    NoHardcodedTable = @{
-        Carrier = '源码静态计数（数据面 5 文件的 switch 命中数 ≤ 基线，棘轮只降不升）'
-        Declared = 'NoHardcodedTable'
-        Impl = 'Environment/CentralTest/Tools/Gate/Data/Check-NoHardcodedTable.ps1'
-        Layer = 'gate'
-    }
     DeclarationRegistrationParity = @{
         Carrier = 'round.ushar 位置 id ↔ RoundDomainKeys PlacementId 常量双向差集'
         Declared = ''

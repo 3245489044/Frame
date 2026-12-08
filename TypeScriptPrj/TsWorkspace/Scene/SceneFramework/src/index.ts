@@ -234,6 +234,7 @@ export {
   ComponentError,
   FACE_BASIS,
   buildAssembly,
+  composeWheelParts,
   faceFrame,
   getComponent,
   hasComponent,

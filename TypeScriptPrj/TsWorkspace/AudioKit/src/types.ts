@@ -6,6 +6,11 @@
  * 运行时只剩 BufferSource 的复制，不占主线程。
  */
 
+import type { ClipChannel, ClipChannelOptions } from "./clip.js";
+import type { MusicPlayer } from "./music.js";
+import type { MusicStateMachine } from "./musicState.js";
+import type { SpatialSource } from "./spatial.js";
+
 export type NoiseFilter = 'lowpass' | 'highpass' | 'bandpass';
 
 /** 一层过滤后的噪声脉冲。 */
@@ -75,6 +80,12 @@ export interface KitOptions {
   noiseSeconds?: number;
   /** 注入离线渲染构造器，便于在无 WebAudio 的环境里替换。 */
   offline?: typeof OfflineAudioContext;
+  /** Clip 资产通道选项（解码器注入等）。 */
+  clips?: ClipChannelOptions;
+  /** 空间化距离模型参数。 */
+  spatial?: SpatialOptions;
+  /** 音乐轨默认交叉淡化与状态机滞后参数。 */
+  music?: { crossfade?: number; hysteresis?: HysteresisOptions };
 }
 
 export interface PlayOptions {
@@ -83,6 +94,66 @@ export interface PlayOptions {
   pan?: number;
   /** 只走干声，用于 UI 之类不该被混响拖尾的提示音。 */
   dryOnly?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 资产通道（Clip）：解码缓存的采样素材，缺件时由调用方落回合成室。
+// ---------------------------------------------------------------------------
+
+export interface ClipPlayOptions {
+  loop?: boolean;
+  rate?: number;
+  offset?: number;
+  gain?: number;
+}
+
+// ---------------------------------------------------------------------------
+// 空间化：PannerNode 封装 + 距离模型；位置由调用方给，监听者由 kit 维护。
+// ---------------------------------------------------------------------------
+
+export type DistanceModel = 'linear' | 'inverse';
+
+export interface SpatialOptions {
+  model?: DistanceModel;
+  /** 开始衰减的参考距离（米）。 */
+  refDistance?: number;
+  /** 满衰减距离（米）；linear 模型在此距离到增益下限。 */
+  maxDistance?: number;
+  rolloff?: number;
+  /** 距离增益下限，避免远端完全无声。 */
+  minGain?: number;
+}
+
+// ---------------------------------------------------------------------------
+// 音乐：曲目 stem 分层 + 状态机。
+// ---------------------------------------------------------------------------
+
+export type MusicState = 'idle' | 'menu' | 'stealth' | 'combat' | 'extraction';
+
+export interface StemSpec {
+  id: string;
+  /** 对应 ClipChannel 里的采样 id；null 表示该 stem 暂用占位。 */
+  clip: string | null;
+  gain?: number;
+  fadeIn?: number;
+  fadeOut?: number;
+}
+
+export interface MusicTrackSpec {
+  id: string;
+  stems: readonly StemSpec[];
+  loopStart?: number;
+  loopEnd?: number;
+  bpm?: number;
+}
+
+export interface HysteresisOptions {
+  /** 进入交火态需持续满足的秒数，避免擦枪走火立刻切歌。 */
+  enterHoldSeconds: number;
+  /** 退回潜入态需安静持续的秒数。 */
+  exitHoldSeconds: number;
+  /** 一次切换后的冷却秒数，冷却内拒绝反向抖动请求。 */
+  cooldownSeconds: number;
 }
 
 export interface AudioKit {
@@ -94,4 +165,12 @@ export interface AudioKit {
   ambience(id: string | null): void;
   setVolume(value: number): void;
   dispose(): void;
+  /** 采样资产通道：解码缓存，缺件落回合成室。 */
+  readonly clips: ClipChannel;
+  /** 3D 声源封装。 */
+  readonly spatial: SpatialSource;
+  /** 音乐轨播放器。 */
+  readonly music: MusicPlayer;
+  /** 音乐状态机（纯逻辑，时钟外部注入）。 */
+  readonly musicState: MusicStateMachine;
 }

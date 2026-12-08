@@ -14,6 +14,8 @@
 
 export type Vec3 = [number, number, number];
 
+import { composeWheelParts } from "./component.js";
+
 export interface MaterialDef {
   id: string;
   color: Vec3;
@@ -215,7 +217,10 @@ export function buildPropRecipe(
 ): CompactRecipe {
   const merged = { ...paramDefaults(group), ...params };
   assertParams(groupName, group, merged);
-  const parts = group.build(merged);
+  const built = group.build(merged);
+  // 基础组件组合：构建器仍写退化轮（圆柱），装载了组件库时在这里统一换成
+  // tireWheel / wheelSmall 实例，保证"配方字节"与"运行期变体"走同一条路径。
+  const parts = composeWheelParts(built, { detail: 0 }).parts;
   const names: string[] = [];
   for (const p of parts) if (!names.includes(p.mat)) names.push(p.mat);
   const rows = parts.map((p) => toRow(p, names.indexOf(p.mat)));

@@ -1,6 +1,11 @@
+import { createClipChannel } from "./clip.js";
+import { createMusicPlayer } from "./music.js";
+import { createMusicStateMachine } from "./musicState.js";
 import { makeImpulse, makeNoiseBuffer } from "./impulse.js";
 import { bedLayer, noiseLayer, toneLayer } from "./render.js";
+import { createSpatialSource } from "./spatial.js";
 import type { AudioKit, KitOptions, PlayOptions, VoiceSpec } from "./types.js";
+import type { SpatialSource } from "./spatial.js";
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
 
@@ -167,6 +172,27 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
     source.start();
   };
 
+  // 子系统：Clip 通道与音乐播放器构造期不碰音频节点；PannerNode 延后到
+  // 首次取用再建，避免无 Panner 能力的宿主（测试 fake context）构造即抛。
+  const clips = createClipChannel(ctx, dry, options.clips);
+  const music = createMusicPlayer(ctx, {
+    output: dry,
+    clips,
+    crossfade: options.music?.crossfade,
+  });
+  const musicState = createMusicStateMachine(
+    options.music?.hysteresis ?? { enterHoldSeconds: 1, exitHoldSeconds: 1.5, cooldownSeconds: 0.5 },
+  );
+
+  let spatialSource: SpatialSource | undefined;
+  const spatial = (): SpatialSource => {
+    if (!spatialSource) {
+      spatialSource = createSpatialSource(ctx, options.spatial);
+      spatialSource.connect(dry);
+    }
+    return spatialSource;
+  };
+
   return {
     ready,
     has: (id) => voices.has(id),
@@ -178,10 +204,19 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
     },
     dispose() {
       ambience(null);
+      music.dispose();
+      clips.dispose();
+      spatialSource?.disconnect();
       buffers.clear();
       dry.disconnect();
       if (convolver) convolver.disconnect();
       master.disconnect();
+    },
+    clips,
+    music,
+    musicState,
+    get spatial() {
+      return spatial();
     },
   };
 }

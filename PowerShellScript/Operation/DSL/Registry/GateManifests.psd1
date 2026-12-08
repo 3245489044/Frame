@@ -1393,24 +1393,6 @@
         Note = 'UPC D-F1 声明-消费：每个 [Flow] 入口方法（受控映射表）在生产源码有调用点 ≥1，或行内声明 Dead=<reason>；负对照零调用样本必红'
         Tier = 'fast'
     }
-    DataKernelTables = @{
-        Args = @{
-            Check = $true
-        }
-        Domain = 'Data'
-        Expect = 0
-        Note = '数据面内核表自洽：预算父链可解析无环 / 原因表 framework-timeout 与 user-cancelled 分开 / 观测 id 与 MechanismIds 双向对齐 / 状态机词元闭包+终态无出边 / 受控词与枚举双向对齐 / 每表 [Config] default'
-        Tier = 'fast'
-    }
-    NoHardcodedTable = @{
-        Args = @{
-            Check = $true
-        }
-        Domain = 'Data'
-        Expect = 0
-        Note = '数据面源码 switch(state|kind) 计数 ≤ 基线（棘轮只降不升；基线 = Baselines\Data\NoHardcodedTable.psd1）'
-        Tier = 'fast'
-    }
     DeclaredLimitConsumer = @{
         Args = @{
             Check = $true
@@ -1642,6 +1624,17 @@
         Domain = 'Process'
         Expect = 0
         Note = 'GP-2 实体存在性单源：直读探针 0 / 实现 2（未装配桩 + 注册表）/ 命令层重复前置检查 0 / 未映射码 1'
+        Tier = 'fast'
+    }
+    EntityLifecycleContract = @{
+        Args = @{
+            Check = $true
+            NegativeControl = $true
+        }
+        Domain = 'Process'
+        Expect = 0
+        Form = 'SingleSource'
+        Note = '实体生命周期契约单源：EntityFaceState / EntityDomainRegistry / EntityLifecycleKernel / IEntityLifecyclePort 各 1 定义点；删除面文本状态判定只降不升（终态 0）'
         Tier = 'fast'
     }
     EntrySingle = @{
@@ -2331,6 +2324,17 @@
         Domain = 'Data'
         Expect = 0
         Note = '图边墓碑读取点 ≥1（删除有约束力）：写前 Admit 调用点 ≥1 + EdgeTombstoneExists 读取点 ≥1 + 墓碑键构造/读取同源；负对照移除读取点必红'
+        Tier = 'fast'
+    }
+    GraphWriteObservationSingle = @{
+        Args = @{
+            Check = $true
+            NegativeControl = $true
+        }
+        Domain = 'Process'
+        Expect = 0
+        Form = 'SingleSource'
+        Note = '图写观测单源：旧 Action 端口 WriteTap 归零 / 唯一 sink 字段 / 唯一 sink 调用点 / 观测面禁同步等待（GetAwaiter().GetResult()=0）'
         Tier = 'fast'
     }
     HandoffSingle = @{

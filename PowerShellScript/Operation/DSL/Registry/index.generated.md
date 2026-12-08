@@ -534,7 +534,7 @@
 | `KeyGrammar` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-KeyGrammar.ps1` |
 | `RecognizerVocabulary` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-RecognizerVocabulary.ps1` |
 
-## Process（39 件）
+## Process（41 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
@@ -553,10 +553,12 @@
 | `DomainManifestRequired` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-DomainManifestRequired.ps1` |
 | `EngineAssemblyPlan` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-EngineAssemblyPlan.ps1` |
 | `EntityExistenceSingleSource` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-EntityExistenceSingleSource.ps1` |
+| `EntityLifecycleContract` | fast | 0 | — | SingleSource | `Environment\CentralTest\Tools\Gate\Process\Check-EntityLifecycleContract.ps1` |
 | `EntrySingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-EntrySingle.ps1` |
 | `FragmentBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-FragmentBoundary.ps1` |
 | `FrameFactCoverage` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-FrameFactCoverage.ps1` |
 | `GateViolationDelta` | full | 0 | CallGovernance | Boundary | `Environment\CentralTest\Tools\Gate\Process\Check-GateViolationDelta.ps1` |
+| `GraphWriteObservationSingle` | fast | 0 | — | SingleSource | `Environment\CentralTest\Tools\Gate\Process\Check-GraphWriteObservationSingle.ps1` |
 | `HistorySemantics` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-HistorySemantics.ps1` |
 | `InvokeEntrypoints` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-InvokeEntrypoints.ps1` |
 | `JudgmentParity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-JudgmentParity.ps1` |

@@ -12,6 +12,10 @@
 | `src/impulse.ts` | `makeNoiseBuffer` / `makeImpulse` | 冲激响应按指数衰减 + 预延迟生成，供 `ConvolverNode` 做混响，不依赖外部音频文件 |
 | `src/render.ts` | `noiseLayer` / `toneLayer` / `bedLayer` | 单层合成，全部用 `OscillatorNode` / `BufferSourceNode` + `GainNode` 包络，无采样素材 |
 | `src/kit.ts` | `createAudioKit` / `assertVoices` | 每个 voice 用 `OfflineAudioContext` 预烘成 `AudioBuffer`，播放时只做 buffer 源与增益；未就绪且给了 `fallback` 时降级成单振荡器 |
+| `src/clip.ts` | `createClipChannel` | 采样资产解码缓存；缺件返回 false 并落回合成室，解码器可注入以便测试 |
+| `src/spatial.ts` | `createSpatialSource` / `distanceGain` | PannerNode 封装 + linear/inverse 距离模型；增益曲线抽成纯函数可单测 |
+| `src/music.ts` | `createMusicPlayer` | 曲目 stem 分层、交叉淡化、播放头查询；无资产时安全空转 |
+| `src/musicState.ts` | `createMusicStateMachine` | 四态转移裁决；`stealth ⇄ combat` 滞后保持 + 切换冷却，时钟外部注入 |
 | `src/index.ts` | 全量导出 | — |
 
 ## 用法

@@ -16,6 +16,7 @@ using Operation.DataStoreDriven.ReferenceSchema;
 using Plate.DslMethod.Usharp;
 
 using UniversalWorkflowFramework.Core.Models;
+using UniversalWorkflowFramework.Relations;
 using UniversalWorkflowFramework.StorageFramework.Abstractions;
 using UniversalWorkflowFramework.StorageFramework.Configuration;
 using UniversalWorkflowFramework.StorageFramework.Core;
@@ -65,7 +66,7 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
     private bool _initialized;
     private int _disposed;
     private long _membershipVersion;
-    private Action<string, string, string, string?>? _writeTap;
+    private IEntityObservationSink? _observer;
     /// <summary>
     /// 成员变更版本（单调递增）：仅「影响树成员」的写（<c>history_owns_task</c> 等归属边）推进。
     /// <para>独立自增（不再维护无消费者的全局 Version），避免 outbox/tombstone/端点镜像等无关写把树缓存整体失效（RED-11）。</para>
@@ -73,13 +74,13 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
     public long MembershipVersion => Interlocked.Read(ref _membershipVersion);
 
     /// <summary>
-    /// 图写观察端口（切面接线点；null = 不观察）。
-    /// <para>唯一接收入口；由图写点直接调用，<b>不得</b>在实现内抛错影响图写（失败只可见化）。</para>
+    /// 图写观察出口（切面接线点；null = 不观察）。
+    /// <para>唯一接收入口；由图写原语经 <c>Observe</c> 调用，<b>不得</b>在实现内抛错影响图写（失败只可见化）。</para>
     /// </summary>
-    public Action<string, string, string, string?>? WriteTap
+    public IEntityObservationSink? Observer
     {
-        get => _writeTap;
-        set => _writeTap = value;
+        get => _observer;
+        set => _observer = value;
     }
 
     /// <summary>因墓碑策略被跳过/拒绝的写入计数（可见化判据；0 = 无跳过）。</summary>
@@ -402,7 +403,7 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
             PersistEndpointDoc(key, resource, resource.Identifier);
             EnsureNodeInMemory(key);
             // 图侧观察（切面）：端点落盘后上报（与 SQL 行同账本，供跨账顺序/残留判据）。
-            _writeTap?.Invoke(GraphSliceTables.Endpoints, key, GraphSliceTables.OpUpdate, null);
+            Observe(GraphSliceTables.Endpoints, key, GraphSliceTables.OpUpdate, null);
             return Task.CompletedTask;
         });
     }
@@ -434,13 +435,13 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
         _endpoints.Remove(key);
         _typeById.Remove(KeyOfType(resourceId));
         _endpointDocs.Delete(key);
-        _writeTap?.Invoke(GraphSliceTables.Endpoints, key, GraphSliceTables.OpDelete, null);
+        Observe(GraphSliceTables.Endpoints, key, GraphSliceTables.OpDelete, null);
         if (_graph.ContainsNode(key))
         {
             _graph.RemoveNode(key); // 级联清边（内存邻接）
             _edges.DeleteMany(Query.Or(Query.EQ("SourceId", key), Query.EQ("TargetId", key))); // durable 级联
             // 级联删除按 bulk 上报（键级未知 ⇒ 禁伪造单键删除事实）。
-            _writeTap?.Invoke(GraphSliceTables.Edges, key, GraphSliceTables.OpBulk, null);
+            Observe(GraphSliceTables.Edges, key, GraphSliceTables.OpBulk, null);
         }
         return Task.CompletedTask;
     }
@@ -537,7 +538,7 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
                 doc,
                 new LiteDbEdgeWriteSink(_edges, _graph, refType, strength, stamp.CreatedSeq));
             // 图侧观察（切面）：边落库后上报（cause=edge 类型，供「先端点后边」顺序判据）。
-            _writeTap?.Invoke(GraphSliceTables.Edges, edgeId, GraphSliceTables.OpUpdate, refType);
+            Observe(GraphSliceTables.Edges, edgeId, GraphSliceTables.OpUpdate, refType);
             return Task.FromResult(GraphWriteOutcome.Written(verdict, cleared, clearReason));
         }, affectsMembership: AffectsMembership(refType), commit: outcome => outcome.Wrote);
     }
@@ -552,15 +553,9 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
         return MutateAsync(ct, () =>
         {
             var edgeId = BuildEdgeId(sourceKey, targetKey, refType, sourceId.Location);
-            _edges.DeleteMany(Query.EQ("_id", edgeId));
-            if (_graph.ContainsEdge(edgeId)) _graph.RemoveEdge(edgeId);
+            RemoveEdgeCore(edgeId);
             var legacyEdgeId = _keys.Edge(StripLocation(sourceKey), StripLocation(targetKey), refType, _policy.IdentityOf(refType));
-            if (!string.Equals(legacyEdgeId, edgeId, StringComparison.Ordinal))
-            {
-                _edges.DeleteMany(Query.EQ("_id", legacyEdgeId));
-                if (_graph.ContainsEdge(legacyEdgeId)) _graph.RemoveEdge(legacyEdgeId);
-            }
-            _writeTap?.Invoke(GraphSliceTables.Edges, edgeId, GraphSliceTables.OpDelete, null);
+            if (!string.Equals(legacyEdgeId, edgeId, StringComparison.Ordinal)) RemoveEdgeCore(legacyEdgeId);
             return Task.CompletedTask;
         }, affectsMembership: AffectsMembership(refType));
     }
@@ -1131,6 +1126,7 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
             _endpoints.Remove(key);
             _typeById.Remove(KeyOfType(id));
             _endpointDocs.Delete(key);
+            Observe(GraphSliceTables.Endpoints, key, GraphSliceTables.OpDelete, reason);
             if (_graph.ContainsNode(key)) _graph.RemoveNode(key);
             return Task.FromResult(new GraphDeleteOutcome(key, GraphDeleteStatus.Ok,
                 $"端点已物理删除（级联声明 {cascadedDeclarations} 条 / 边 {cascadedEdges} 条 / 保留声明 {keptDeclarations} 条；墓碑已写）",
@@ -1762,13 +1758,24 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
         if (!_graph.ContainsEdge(edgeId))
             _graph.AddEdge(edgeId, sourceKey, targetKey, isDirected: true,
                 new ReferenceEdgeData(doc.RefType, 1.0, stamp.CreatedSeq), 1.0);
+        // 声明派生边同样上账（此前只有运行期写边走 tap ⇒ 声明路径在图账里是空白，E-05 的成因之一）。
+        Observe(GraphSliceTables.Edges, edgeId, GraphSliceTables.OpUpdate, doc.RefType);
     }
 
     private void RemoveEdgeCore(string edgeId)
     {
         _edges.DeleteMany(Query.EQ("_id", edgeId));
         if (_graph.ContainsEdge(edgeId)) _graph.RemoveEdge(edgeId);
+        // 边删除的唯一物理原语：所有删边路径（detach / durable / 声明派生 / 端点级联）都在此上账。
+        Observe(GraphSliceTables.Edges, edgeId, GraphSliceTables.OpDelete, null);
     }
+
+    /// <summary>
+    /// 图写观测唯一出口：同一写原语只上报一次（数量由写原语数决定，不由调用点决定）。
+    /// <para>契约：sink 实现不得抛错（失败只可见化），见 <see cref="IEntityObservationSink"/>。</para>
+    /// </summary>
+    private void Observe(string table, string key, string op, string? cause)
+        => _observer?.OnWrite(table, key, op, cause);
 
     private void RemoveRelationDocCore(string nodeKey) => _relationDocs.DeleteMany(Query.EQ("_id", nodeKey));
 

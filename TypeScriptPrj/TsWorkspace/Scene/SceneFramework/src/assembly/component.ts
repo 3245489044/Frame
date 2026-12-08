@@ -309,3 +309,86 @@ export function buildAssembly(
   }
   return parts;
 }
+
+/** 零件三角估算（与 archetypeRuntime.triOf 同口径，兼容 t/k 两种写法）。 */
+function partTris(p: PartSpec): number {
+  const kind = (p as { k?: string; t?: string }).k ?? (p as { t?: string }).t;
+  const seg = (p.seg as number | undefined) ?? 14;
+  if (kind === "c") {
+    const bs = (p.bs as number | undefined) ?? 4;
+    return bs >= 8 ? 1228 : bs >= 6 ? 732 : bs >= 4 ? 364 : 12;
+  }
+  if (kind === "w") return ((p.bevel as number | undefined) ?? 0.008) > 0 ? 96 : 12;
+  if (kind === "p" || kind === "t") return seg * 4 + 8;
+  if (kind === "l") {
+    const n = ((p.profile as unknown[] | undefined) ?? []).length;
+    const refine = (p.refine as number | undefined) ?? 1;
+    return (n - 1) * seg * 2 * (refine + 1) + seg * 2;
+  }
+  const rings = (p.rings as number | undefined) ?? 8;
+  return seg * rings * 2;
+}
+
+export interface WheelComposeResult {
+  parts: PartSpec[];
+  replaced: number;
+  skipped: { wheels: number; baseTris: number; added: number } | null;
+}
+
+/**
+ * 组合：把退化轮（rubber 圆柱，轴向 +Z）换成 tireWheel / wheelSmall 实例。
+ *
+ * 判据是"构建器写法"而不是几何猜测：同一套 cyl 帮助函数产出的轮都是
+ * rubber + 绕 X 转 90° 的圆柱，半径决定用轮胎还是小轮。
+ * 预算守卫：替换后三角超过 capTriangles*ratio 的件整件不换（保留原行），
+ * 保证不会把烘焙预算撑爆；调用方可以据此记录"未组合"清单。
+ */
+export function composeWheelParts(
+  parts: PartSpec[],
+  options: { detail?: DetailLevel; capTriangles?: number; ratio?: number } = {},
+): WheelComposeResult {
+  const detail = options.detail ?? 0;
+  const cap = options.capTriangles ?? 20000;
+  const ratio = options.ratio ?? 0.8;
+  if (listComponents().length === 0) return { parts, replaced: 0, skipped: null };
+
+  const single = (p: PartSpec): PartSpec[] | null => {
+    const kind = (p as { k?: string; t?: string }).k ?? (p as { t?: string }).t;
+    if (kind !== "p" || p.mat !== "rubber" || !p.rot) return null;
+    const [rx, ry, rz] = p.rot;
+    if (Math.abs(rx - Math.PI / 2) > 1e-3 || Math.abs(ry) > 1e-9 || Math.abs(rz) > 1e-9) return null;
+    if (p.fil) return null;
+    const r = (p.r as number | undefined) ?? 0;
+    const w = (p.h as number | undefined) ?? 0;
+    if (r <= 0 || w <= 0) return null;
+
+    const big = r >= 0.16;
+    const id = big ? "tireWheel" : "wheelSmall";
+    const component = getComponent(id);
+    const socket = component.sockets[0];
+    // tireWheel 胎体自带 +0.02 外偏（cz=w/2+0.02），挂载原点内收同样的量，占位与圆柱一致
+    const zOffset = big ? 0.02 : 0;
+    const sign = p.pos[2] >= 0 ? 1 : -1;
+    const face = faceFrame(sign > 0 ? "sideZ+" : "sideZ-", [p.pos[0], p.pos[1], p.pos[2] - sign * (w / 2 + zOffset)]);
+    const params = resolveParams(component.params, { r, w }, `compose/${id}`);
+    const t = resolveMount(face, socket, { at: [0, 0], yaw: 0 });
+    const local: PartSpec[] = [];
+    component.build(params, detail, { add: (q) => local.push(q) });
+    return local.map((q) => transformPart(q, t));
+  };
+
+  const baseTris = parts.reduce((s, p) => s + partTris(p), 0);
+  const targets = parts.map(single);
+  const replaced = targets.filter((t) => t !== null).length;
+  if (replaced === 0) return { parts, replaced: 0, skipped: null };
+  const added = targets.reduce((s, t) => s + (t ? t.reduce((a, p) => a + partTris(p), 0) : 0), 0);
+  if (baseTris + added > cap * ratio) return { parts, replaced: 0, skipped: { wheels: replaced, baseTris, added } };
+
+  const out: PartSpec[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const t = targets[i];
+    if (t) out.push(...t);
+    else out.push(parts[i]);
+  }
+  return { parts: out, replaced, skipped: null };
+}

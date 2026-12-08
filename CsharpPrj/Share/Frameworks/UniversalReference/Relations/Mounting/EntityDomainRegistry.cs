@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,6 +16,20 @@ public interface IEntityKeyGrammar
 
     /// <summary>端点键（图端点）与行键的映射；域自行拥有。</summary>
     string EndpointKey(string key, string? ns);
+
+    /// <summary>
+    /// 行键候选（规范形态优先、兼容形态兜底；空集 ⇒ 键不可解析）。
+    /// <para>缺省 = 归一后的单键；多形态行键（规范键 + 只读兼容裸键）由域覆写，不得在调用点各写一套。</para>
+    /// </summary>
+    IReadOnlyList<string> RowKeyCandidates(string raw)
+    {
+        if (TryNormalize(raw, null, out var key, out _) && !string.IsNullOrWhiteSpace(key))
+        {
+            return new[] { key };
+        }
+
+        return Array.Empty<string>();
+    }
 }
 
 /// <summary>
@@ -30,6 +45,15 @@ public interface IEntityDomain
     IEntityExistenceProbe? Probe { get; }
 
     Func<string, CancellationToken, Task>? Mirror { get; }
+
+    /// <summary>存储域键（行端口解析用；null ⇒ 与 <see cref="EntityType"/> 同名）。</summary>
+    string? StoreDomain { get; }
+
+    /// <summary>删除配方名（delete-recipes 声明）；null ⇒ 未声明清理面（调用方须显式 NotApplicable）。</summary>
+    string? PurgeRecipe { get; }
+
+    /// <summary>该实体写入的观测表集（切面/账本）；null ⇒ 未声明。</summary>
+    IReadOnlyList<string>? ObservationTables { get; }
 }
 
 /// <summary>实体域描述（数据化：新增实体 = 注册一行）。</summary>
@@ -37,7 +61,10 @@ public sealed record EntityDomain(
     string EntityType,
     IEntityKeyGrammar Keys,
     IEntityExistenceProbe? Probe = null,
-    Func<string, CancellationToken, Task>? Mirror = null) : IEntityDomain;
+    Func<string, CancellationToken, Task>? Mirror = null,
+    string? StoreDomain = null,
+    string? PurgeRecipe = null,
+    IReadOnlyList<string>? ObservationTables = null) : IEntityDomain;
 
 /// <summary>
 /// 实体域注册表（唯一注册点；网关不认识 history/task/node 字符串）。
@@ -61,6 +88,13 @@ public sealed class EntityDomainRegistry
 
     /// <summary>已注册域数（结构计数，门禁判据）。</summary>
     public int Count => _domains.Count;
+
+    /// <summary>已注册实体类型（只读快照；门禁对账用）。</summary>
+    public IReadOnlyList<string> RegisteredTypes => _domains.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToList();
+
+    /// <summary>解析完整域描述（生命周期 kernel 的唯一取用面；未注册 ⇒ null）。</summary>
+    public EntityDomain? TryResolve(string entityType)
+        => TryGet(entityType) is EntityDomain descriptor ? descriptor : null;
 }
 
 /// <summary>身份键文法（history / task / session：trim 后非空即可；保留实例身份）。</summary>

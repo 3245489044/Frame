@@ -79,6 +79,9 @@ param(
     [ValidateSet('default', 'agent', 'infra')]
     [string]$Matrix = 'default',
     [string[]]$Test = @(),
+    # 验证分档（空 = 历史行为；fast = 仅静态判据，零构建/零用例）
+    [ValidateSet('', 'fast', 'standard', 'full')]
+    [string]$Tier = '',
     [string[]]$Project = @(),
     # 测试类名匹配（正则，多值 = OR）：invoke-regression 定向到「声明该类的工程」。
     [string[]]$Class = @(),
@@ -285,6 +288,7 @@ $scopeArgs = @(
     @($Class | ForEach-Object { 'class=' + [string]$_ })
     @($Only | ForEach-Object { 'only=' + [string]$_ })
     $(if ($TestSet) { 'testset=' + $TestSet })
+    $(if ($Tier) { 'tier=' + $Tier })
     $(if ($Domain) { 'domain=' + $Domain })
 )
 

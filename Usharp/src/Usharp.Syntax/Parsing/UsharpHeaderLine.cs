@@ -1,4 +1,5 @@
 using Modules.Parsing.Keys;
+using Plate.DslMethod.Parsing;
 
 namespace Usharp.Syntax;
 
@@ -28,23 +29,17 @@ public static class UsharpHeaderLineParser
     /// <summary>从原始头行解析；<paramref name="rawLine"/> 为 null/空白 ⇒ 空 Id/空 Body/空袋。</summary>
     public static UsharpHeaderLine Parse(string? rawLine, StringComparer? comparer = null)
     {
+        var effective = comparer ?? StringComparer.OrdinalIgnoreCase;
         var raw = (rawLine ?? string.Empty).Trim();
         if (raw.Length == 0)
             return new UsharpHeaderLine(string.Empty, string.Empty,
                 new KeyValueParseResult(
-                    new Dictionary<string, string>(comparer ?? StringComparer.OrdinalIgnoreCase),
+                    new Dictionary<string, string>(effective),
                     Array.Empty<string>(), Array.Empty<string>()));
 
-        var close = raw.IndexOf(']');
-        var rest = close >= 0 ? raw[(close + 1)..].Trim() : raw;
-        var segments = rest.Split('|', StringSplitOptions.TrimEntries);
-        var headSegment = segments.Length > 0 ? segments[0].Trim() : string.Empty;
-
-        var colon = headSegment.IndexOf(':');
-        var id = (colon >= 0 ? headSegment[..colon] : headSegment).Trim();
-        var body = (colon >= 0 ? headSegment[(colon + 1)..] : string.Empty).Trim();
-
-        var bag = StrictKeyValueArguments.Parse(segments, skip: 1, comparer ?? StringComparer.OrdinalIgnoreCase);
-        return new UsharpHeaderLine(id, body, bag);
+        // 切分单源 = Plate.DslMethod.Parsing.DslHeaderLine（禁止本层再写 Split('|')）。
+        var parts = DslHeaderLine.SplitRawLine(raw, DslHeaderIdSeparator.FirstColon);
+        var bag = StrictKeyValueArguments.Parse(parts.Segments, skip: 1, effective);
+        return new UsharpHeaderLine(parts.Id, parts.Body, bag);
     }
 }

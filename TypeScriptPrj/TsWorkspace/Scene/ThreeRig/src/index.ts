@@ -36,3 +36,10 @@ export {
   type QuadrupedInput,
   type QuadrupedSprings,
 } from './anim/quadruped.js';
+export {
+  PolypedAnimator,
+  type PolypedBoneNames,
+  type PolypedConfig,
+  type PolypedSprings,
+} from './anim/polyped.js';
+export type { RigAnimator } from './anim/rigAnimator.js';

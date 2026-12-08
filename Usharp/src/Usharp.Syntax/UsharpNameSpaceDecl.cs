@@ -18,12 +18,14 @@ public sealed record UsharpNameSpaceDecl(
     string SourceFile,
     int LineNumber)
 {
+
     /// <summary>投影单条 <c>[NameSpace]</c>（无名 ⇒ null）。</summary>
     public static UsharpNameSpaceDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.NameSpacePrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var prefix = (d.Field(UsharpLanguage.FieldPrefix) ?? string.Empty).Trim();
-        return new UsharpNameSpaceDecl(d.Name.Trim(), prefix, d.SourceFile, d.LineNumber);
+        return new UsharpNameSpaceDecl(
+            d.Name.Trim(), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldPrefix), d.SourceFile, d.LineNumber);
     }
 }

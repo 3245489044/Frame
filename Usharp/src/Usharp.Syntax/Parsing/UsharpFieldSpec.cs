@@ -27,8 +27,8 @@ public enum UsharpFieldType
 
 /// <summary>
 /// 单个字段的读取规格（B2 表化的最小单元）：字段名、姿态、词表、允许集、缺省、必填、列表分隔符。
-/// <para>只声明「怎么读」；winner 由 reader 单源固定（Q1：续行覆盖头，重复键记 <see cref="UsharpIssueKind.DuplicateKey"/>），
-/// 本记录不设 Winner 字段。</para>
+/// <para>只声明「怎么读」；winner 单源 = <see cref="Plate.DslMethod.Parsing.DslParser"/> 的续行合并口径
+/// （同名头/续行：首个胜；重复键记 <see cref="UsharpIssueKind.DuplicateKey"/>），本记录不设 Winner 字段。</para>
 /// </summary>
 /// <param name="Key">字段名（只在本表出现，禁止投影器内手写字面量）。</param>
 /// <param name="Type">字段姿态。</param>

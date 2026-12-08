@@ -35,46 +35,40 @@ public sealed record UsharpProductDecl(
     /// <summary>无法解析续行的原始行号（与 <see cref="UnparsedLines"/> 同序）。</summary>
     public IReadOnlyList<int> UnparsedLineNumbers { get; init; } = Array.Empty<int>();
 
+
     /// <summary>投影单条 <c>[Product]</c>（无名 ⇒ null）。</summary>
     public static UsharpProductDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.ProductPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var unparsed = new List<string>();
-        foreach (var raw in d.Continuation)
-        {
-            var line = (raw ?? string.Empty).Trim();
-            if (line.Length > 0) unparsed.Add(line);
-        }
+        var unparsed = UsharpLineReader.UnparsedWithLines(d);
 
-        var rawVersion = d.HasField(UsharpLanguage.ProductFieldVersion)
-            ? d.Field(UsharpLanguage.ProductFieldVersion)
-            : null;
-        var versionField = UsharpLineReader.ParseIntField(rawVersion);
+        var versionField = UsharpFieldReader.Int(d, UsharpLanguage.ProductFieldVersion);
         if (versionField is { State: UsharpFieldState.Valid, Value: <= 0 })
             versionField = versionField with { State = UsharpFieldState.Invalid, Value = null };
         var version = versionField.IsValid ? versionField.Value ?? 1 : 1;
 
         return new UsharpProductDecl(
             d.Name.Trim(),
-            (d.Field(UsharpLanguage.ProductFieldLevel) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.ProductFieldRole) ?? string.Empty).Trim(),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.ProductFieldIn)),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.ProductFieldOut)),
-            (d.Field(UsharpLanguage.ProductFieldIdempotency) ?? string.Empty).Trim(),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.ProductFieldLevel),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.ProductFieldRole),
+            UsharpFieldReader.List(d, UsharpLanguage.ProductFieldIn),
+            UsharpFieldReader.List(d, UsharpLanguage.ProductFieldOut),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.ProductFieldIdempotency),
             version,
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.ProductFieldStage)),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.ProductFieldDependsOn)),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.ProductFieldAccepts)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.ProductFieldDerive)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.ProductFieldDerives)),
-            unparsed,
+            UsharpFieldReader.Text(d, UsharpLanguage.ProductFieldStage),
+            UsharpFieldReader.List(d, UsharpLanguage.ProductFieldDependsOn),
+            UsharpFieldReader.List(d, UsharpLanguage.ProductFieldAccepts),
+            UsharpFieldReader.Text(d, UsharpLanguage.ProductFieldDerive),
+            UsharpFieldReader.Text(d, UsharpLanguage.ProductFieldDerives),
+            unparsed.Lines,
             d.SourceFile,
             d.LineNumber)
         {
             VersionField = versionField,
             FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
-            UnparsedLineNumbers = UsharpLineReader.MapUnparsedLineNumbers(d, unparsed),
+            UnparsedLineNumbers = unparsed.Numbers,
         };
     }
 }
@@ -101,33 +95,30 @@ public sealed record UsharpFaceDecl(
     /// <summary>无法解析续行的原始行号（与 <see cref="UnparsedLines"/> 同序）。</summary>
     public IReadOnlyList<int> UnparsedLineNumbers { get; init; } = Array.Empty<int>();
 
+
     /// <summary>投影单条 <c>[Face]</c>（无名 ⇒ null）。</summary>
     public static UsharpFaceDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.FacePrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var unparsed = new List<string>();
-        foreach (var raw in d.Continuation)
-        {
-            var line = (raw ?? string.Empty).Trim();
-            if (line.Length > 0) unparsed.Add(line);
-        }
+        var unparsed = UsharpLineReader.UnparsedWithLines(d);
 
-        var rawFields = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FaceFieldFields));
+        var rawFields = UsharpFieldReader.Text(d, UsharpLanguage.FaceFieldFields);
 
         return new UsharpFaceDecl(
             d.Name.Trim(),
-            (d.Field(UsharpLanguage.FaceFieldProduct) ?? string.Empty).Trim(),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FaceFieldOwner)),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FaceFieldChannel)),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FaceFieldProduct),
+            UsharpFieldReader.List(d, UsharpLanguage.FaceFieldOwner),
+            UsharpFieldReader.List(d, UsharpLanguage.FaceFieldChannel),
             UsharpLineReader.SplitList(rawFields),
             rawFields is not null,
-            unparsed,
+            unparsed.Lines,
             d.SourceFile,
             d.LineNumber)
         {
             FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
-            UnparsedLineNumbers = UsharpLineReader.MapUnparsedLineNumbers(d, unparsed),
+            UnparsedLineNumbers = unparsed.Numbers,
         };
     }
 }

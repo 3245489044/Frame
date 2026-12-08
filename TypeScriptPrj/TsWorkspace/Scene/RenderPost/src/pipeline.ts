@@ -113,8 +113,8 @@ export class PostPipeline {
   private quality: Quality;
   private exposure = 1.0;
   private frame = 0;
-  /** 参考 quality.planar：high 1 / medium 0.5 / low 0。 */
-  private planarScale = 1;
+  /** 参考 quality.planar：high 0.5 / ultra 0.75 / medium 0.5 / low 0。 */
+  private planarScale = 0.5;
   private readonly tmpSunDir = new THREE.Vector3();
   private readonly tmpCamPos = new THREE.Vector3();
   private readonly tmpSunNdc = new THREE.Vector3();
@@ -131,6 +131,14 @@ export class PostPipeline {
   private perfTime = 0;
   private perfFrames = 0;
   private slowTime = 0;
+  /**
+   * 阴影刷新由谁决定：
+   * - `auto`：管线按档位间隔强制刷新（旧行为，兼容只关心"画面别糊"的调用方）；
+   * - `host`：宿主通过 `requestShadowRefresh()` 逐帧上报，管线不再覆盖
+   *   `shadowMap.needsUpdate`（想接 ShadowBudget 这类"静态零开销"策略时用）。
+   */
+  private shadowDriver: 'auto' | 'host' = 'auto';
+  private shadowRefreshPending = false;
   private disposed = false;
 
   constructor(
@@ -197,6 +205,8 @@ export class PostPipeline {
     ];
 
     this.quality = 'high';
+    // 反射倍率默认值必须与档位策略同源，否则首次 setSize 会按策略建 RT、却按常量算镜像。
+    this.planarScale = planarReflectionScale(this.quality);
     this.setSize(1, 1);
   }
 
@@ -250,6 +260,19 @@ export class PostPipeline {
 
   setExposure(exposure: number): void {
     this.exposure = exposure;
+  }
+
+  /**
+   * 切换阴影刷新策略。`host` 模式下管线不再按档位强制刷新，
+   * 由宿主在需要的那一帧调用 `requestShadowRefresh()`。
+   */
+  setShadowDriver(driver: 'auto' | 'host'): void {
+    this.shadowDriver = driver;
+  }
+
+  /** 请求下一帧重算阴影贴图（仅 `host` 模式有意义；多次调用合并为一次）。 */
+  requestShadowRefresh(): void {
+    this.shadowRefreshPending = true;
   }
 
   /** 开启/关闭帧时间自适应降档；管线自己降档后通过 onDemote 通知宿主。 */
@@ -437,12 +460,17 @@ export class PostPipeline {
     const cam = this.camera;
     const rank = qualityRank(this.quality);
 
-    // 0. 平面反射（阴影贴图也在这里更新，主渲染复用）
-    // 参考：阴影按质量隔帧刷新，静态场景下省掉大量重复绘制。
+    // 0. 平面反射（阴影贴图通常也在这里更新，主渲染复用）
     this.frame++;
-    // test/low 每 4 帧、medium 每 3 帧、high 每 2 帧、ultra 每帧刷新阴影。
-    const shadowInterval = rank >= 4 ? 1 : rank === 3 ? 2 : rank === 2 ? 3 : 4;
-    this.renderer.shadowMap.needsUpdate = this.frame < 2 || this.frame % shadowInterval === 0;
+    if (this.shadowDriver === 'host') {
+      // 宿主策略（如 ShadowBudget）：只兑现它上报的这一次刷新，首帧兜底一次。
+      this.renderer.shadowMap.needsUpdate = this.shadowRefreshPending || this.frame < 2;
+      this.shadowRefreshPending = false;
+    } else {
+      // test/low 每 4 帧、medium 每 3 帧、high 每 2 帧、ultra 每帧刷新阴影。
+      const shadowInterval = rank >= 4 ? 1 : rank === 3 ? 2 : rank === 2 ? 3 : 4;
+      this.renderer.shadowMap.needsUpdate = this.frame < 2 || this.frame % shadowInterval === 0;
+    }
     this.renderReflection(cam);
 
     // 1. 场景 → HDR

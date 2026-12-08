@@ -40,7 +40,8 @@ public sealed record UsharpLlmDecl(
     {
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        // 续行 <key> = <value>（键序无关；后写覆盖）——与 [Config]/[Rule] 同款口径（词法内核 = UsharpDeclarationBody）。
+        // 续行 <key> = <value>（键序无关；后写覆盖）。历史例外：本声明续行优先于头，
+        // 与 DslParser 的「头优先」不同；显式保留并在类型注释标注（见 Q1 裁决）。
         var entries = new Dictionary<string, string>(
             UsharpDeclarationBody.Parse(Array.Empty<string>(), d.Continuation, skip: 0, StringComparer.OrdinalIgnoreCase).Fields,
             StringComparer.OrdinalIgnoreCase);

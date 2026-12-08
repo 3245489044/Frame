@@ -50,6 +50,7 @@ public sealed record UsharpCommandDecl(
         var ops = new List<UsharpCommandOpDecl>();
         var keys = new List<UsharpCommandKeyDecl>();
         var unparsed = new List<string>();
+        var unparsedNumbers = new List<int>();
         var issues = UsharpLineReader.DuplicateHeaderFields(d).ToList();
         var action = d.Name.Trim();
 
@@ -93,7 +94,12 @@ public sealed record UsharpCommandDecl(
                 var name = UsharpLineReader.Get(fields, "name") ?? string.Empty;
                 var family = UsharpLineReader.Get(fields, "family") ?? string.Empty;
                 var surface = UsharpLineReader.Get(fields, "surface") ?? "Storage";
-                if (name.Length == 0 || family.Length == 0) { unparsed.Add(line); continue; }
+                if (name.Length == 0 || family.Length == 0)
+                {
+                    unparsed.Add(line);
+                    unparsedNumbers.Add(lineNumber);
+                    continue;
+                }
                 var requiredRaw = fields.TryGetValue("required", out var rawRequired) ? rawRequired : null;
                 var required = UsharpLineReader.ParseBoolField(requiredRaw, UsharpBoolLexicon.NumericYes);
                 if (required.IsInvalid)
@@ -112,6 +118,7 @@ public sealed record UsharpCommandDecl(
             }
 
             unparsed.Add(line);
+            unparsedNumbers.Add(lineNumber);
         }
 
         return new UsharpCommandDecl(
@@ -123,7 +130,7 @@ public sealed record UsharpCommandDecl(
             ops, keys, unparsed, d.SourceFile, d.LineNumber)
         {
             FieldIssues = issues,
-            UnparsedLineNumbers = UsharpLineReader.MapUnparsedLineNumbers(d, unparsed),
+            UnparsedLineNumbers = unparsedNumbers,
         };
     }
 }

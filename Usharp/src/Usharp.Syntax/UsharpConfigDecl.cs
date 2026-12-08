@@ -30,12 +30,14 @@ public sealed record UsharpConfigDecl(
     public string? Entry(string key)
         => Entries.FirstOrDefault(e => string.Equals(e.Key, key, StringComparison.Ordinal))?.Value;
 
+
     /// <summary>投影单条 <c>[Config]</c>（无名 ⇒ null）。</summary>
     public static UsharpConfigDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.ConfigPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var value = UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldValue));
+        var value = UsharpFieldReader.Text(d, UsharpLanguage.FieldValue);
 
         // 续行解析单源（注释跳过 / '=' 切分 / 未解析行可见化）见 UsharpContinuation。
         var parsed = UsharpContinuation.Parse(d.Continuation);

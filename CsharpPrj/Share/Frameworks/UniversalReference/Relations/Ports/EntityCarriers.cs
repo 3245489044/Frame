@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -92,6 +93,18 @@ public sealed record MaterializeReceipt(
         .Where(c => c.Requirement == CarrierRequirement.Required && c.State != CarrierState.Present)
         .Select(c => c.CarrierId)
         .ToList();
+
+    /// <summary>
+    /// 完成判据的**唯一抛出口**：required 不齐 ⇒ 抛（调用方不得各自拼接失败条件）。
+    /// <para>回执是物化结果的唯一裁决者；入队路径只调用本方法，不再自行比较载体状态。</para>
+    /// </summary>
+    public MaterializeReceipt RequireComplete()
+    {
+        if (AllRequiredPresent) return this;
+        throw new InvalidOperationException(
+            $"materialize-incomplete：key={Key} outcome={Outcome} "
+            + $"missingCarriers=[{string.Join(",", MissingCarriers)}]");
+    }
 }
 
 /// <summary>

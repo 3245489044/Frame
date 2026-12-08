@@ -28,39 +28,34 @@ public sealed record UsharpRelationDecl(
     string OnMismatch = "",
     string Provision = "")
 {
+
     /// <summary>投影单条 <c>[Relation]</c>（无名 ⇒ null；未知续行进 <see cref="UnparsedLines"/>）。</summary>
     public static UsharpRelationDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.RelationPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         return new UsharpRelationDecl(
             d.Name.Trim(),
             UsharpLineReader.NullIfEmpty(d.Body),
-            (d.Field(UsharpLanguage.FieldEdge) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldSrc) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldTgt) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldFlow) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldNamespace) ?? string.Empty).Trim(),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldExists)),
-            (d.Field(UsharpLanguage.FieldDuplicate) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldOnMissing) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldArity) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldIntent) ?? string.Empty).Trim(),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldEmit)),
-            Unparsed(d),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldEdge),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldSrc),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldTgt),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNamespace),
+            UsharpFieldReader.List(d, UsharpLanguage.FieldExists),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldDuplicate),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldOnMissing),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldArity),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldIntent),
+            UsharpFieldReader.Text(d, UsharpLanguage.FieldEmit),
+            UsharpLineReader.UnparsedLines(d),
             d.SourceFile,
             d.LineNumber,
-            (d.Field("container") ?? string.Empty).Trim(),
-            (d.Field("on_mismatch") ?? string.Empty).Trim(),
-            (d.Field("provision") ?? string.Empty).Trim());
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldContainer),
+            UsharpFieldReader.OrEmpty(d, "on_mismatch"),
+            UsharpFieldReader.OrEmpty(d, "provision"));
     }
-
-    /// <summary>续行去空白后保留（空 ⇒ 空表）；由闸A 统一报 <c>US8115</c> 类错误。</summary>
-    internal static IReadOnlyList<string> Unparsed(DslDeclaration d)
-        => d.Continuation
-            .Select(line => (line ?? string.Empty).Trim())
-            .Where(line => line.Length > 0)
-            .ToList();
 }
 
 /// <summary>
@@ -80,24 +75,26 @@ public sealed record UsharpInvariantDecl(
     IReadOnlyList<string>? Post = null,
     string Posture = "")
 {
+
     /// <summary>投影单条 <c>[Invariant]</c>（无名 ⇒ null）。</summary>
     public static UsharpInvariantDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.InvariantPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         return new UsharpInvariantDecl(
             d.Name.Trim(),
             UsharpLineReader.NullIfEmpty(d.Body),
-            (d.Field(UsharpLanguage.FieldKind) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldEdge) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldOnViolation) ?? string.Empty).Trim(),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldScope)),
-            UsharpRelationDecl.Unparsed(d),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldKind),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldEdge),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldOnViolation),
+            UsharpFieldReader.Text(d, UsharpLanguage.FieldScope),
+            UsharpLineReader.UnparsedLines(d),
             d.SourceFile,
             d.LineNumber,
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldGuardPre), ',', ';'),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldGuardPost), ',', ';'),
-            (d.Field(UsharpLanguage.FieldPosture) ?? string.Empty).Trim());
+            UsharpFieldReader.List(d, UsharpLanguage.FieldGuardPre, ',', ';'),
+            UsharpFieldReader.List(d, UsharpLanguage.FieldGuardPost, ',', ';'),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldPosture));
     }
 }
 
@@ -118,23 +115,25 @@ public sealed record UsharpDeriveDecl(
     string SourceFile,
     int LineNumber)
 {
+
     /// <summary>投影单条 <c>[Derive]</c>（无名 ⇒ null；<c>via</c> 保声明序 = 路径序）。</summary>
     /// <remarks>方法名用 <c>FromDeclaration</c>：记录已有 <c>From</c> 属性（派生起点），二者不得同名。</remarks>
     public static UsharpDeriveDecl? FromDeclaration(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.DerivePrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         return new UsharpDeriveDecl(
             d.Name.Trim(),
             UsharpLineReader.NullIfEmpty(d.Body),
-            (d.Field(UsharpLanguage.FieldFrom) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldTo) ?? string.Empty).Trim(),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldVia)),
-            (d.Field(UsharpLanguage.FieldOp) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldNormalize) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldOrder) ?? string.Empty).Trim(),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldEmpty)),
-            UsharpRelationDecl.Unparsed(d),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFrom),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldTo),
+            UsharpFieldReader.List(d, UsharpLanguage.FieldVia),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldOp),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNormalize),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldOrder),
+            UsharpFieldReader.List(d, UsharpLanguage.FieldEmpty),
+            UsharpLineReader.UnparsedLines(d),
             d.SourceFile,
             d.LineNumber);
     }

@@ -47,45 +47,38 @@ public sealed record UsharpSegmentDecl(
     /// <summary>头部重复字段（first-winner 不变，仅诊断）。</summary>
     public IReadOnlyList<UsharpFieldIssue> FieldIssues { get; init; } = Array.Empty<UsharpFieldIssue>();
 
+
     /// <summary>由 <c>[Segment]</c> 声明投影（无名 → null，由闸A 报出）。</summary>
     public static UsharpSegmentDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.SegmentPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var rawBand = d.HasField(UsharpLanguage.SegmentFieldBand)
-            ? d.Field(UsharpLanguage.SegmentFieldBand)
-            : null;
-        var bandField = UsharpLineReader.ParseIntField(rawBand);
+        var bandField = UsharpFieldReader.Int(d, UsharpLanguage.SegmentFieldBand);
         var band = bandField.IsValid ? bandField.Value ?? -1 : -1;
 
-        var rawOrder = d.HasField(UsharpLanguage.SegmentFieldOrder)
-            ? d.Field(UsharpLanguage.SegmentFieldOrder)
-            : null;
-        var orderField = UsharpLineReader.ParseIntField(rawOrder);
+        var orderField = UsharpFieldReader.Int(d, UsharpLanguage.SegmentFieldOrder);
         var order = orderField.IsValid ? orderField.Value ?? -1 : band >= 0 ? band : -1;
 
-        var allowEmpty = UsharpLineReader.ParseBoolField(
-            d.HasField(UsharpLanguage.SegmentFieldAllowEmpty)
-                ? d.Field(UsharpLanguage.SegmentFieldAllowEmpty)
-                : null,
-            UsharpBoolLexicon.OnOff);
+        var allowEmpty = UsharpFieldReader.Bool(
+            d, UsharpLanguage.SegmentFieldAllowEmpty, UsharpBoolLexicon.OnOff);
 
         return new UsharpSegmentDecl(
             d.Name.Trim(),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldGroup))
-                ?? UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldTarget)),
+            UsharpFieldReader.Text(d, UsharpLanguage.SegmentFieldGroup)
+                ?? UsharpFieldReader.Text(d, UsharpLanguage.SegmentFieldTarget),
             order,
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldWhen)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldRequirement)),
+            UsharpFieldReader.Text(d, UsharpLanguage.SegmentFieldWhen),
+            UsharpFieldReader.Text(d, UsharpLanguage.SegmentFieldRequirement),
             allowEmpty.Value ?? false,
-            SplitList(d.Field(UsharpLanguage.SegmentFieldAliases)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldToggle)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldProvider)),
+            UsharpFieldReader.List(d, UsharpLanguage.SegmentFieldAliases, ',', ' '),
+            UsharpFieldReader.Text(d, UsharpLanguage.SegmentFieldToggle),
+            UsharpFieldReader.Text(d, UsharpLanguage.SegmentFieldProvider),
             band,
-            string.Equals(UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldExpand)),
+            string.Equals(UsharpFieldReader.Text(d, UsharpLanguage.SegmentFieldExpand),
                 UsharpLanguage.SegmentExpandBands, StringComparison.OrdinalIgnoreCase),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldField)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.SegmentFieldType)),
+            UsharpFieldReader.Text(d, UsharpLanguage.SegmentFieldField),
+            UsharpFieldReader.Text(d, UsharpLanguage.SegmentFieldType),
             d.SourceFile,
             d.LineNumber)
         {
@@ -95,7 +88,4 @@ public sealed record UsharpSegmentDecl(
             FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
         };
     }
-
-    private static IReadOnlyList<string> SplitList(string? value)
-        => UsharpLineReader.SplitList(value, ',', ' ');
 }

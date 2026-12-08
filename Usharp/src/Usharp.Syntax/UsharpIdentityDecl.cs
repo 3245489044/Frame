@@ -204,7 +204,7 @@ public sealed record UsharpKeyBridgeDecl(
             parsed.Get("from"),
             parsed.Get("to"),
             parsed.Get("rule"),
-            string.Equals(parsed.Get("reversible"), "true", StringComparison.OrdinalIgnoreCase),
+            UsharpLineReader.TryBool(parsed.Get("reversible"), UsharpBoolLexicon.Strict, out var reversible) && reversible,
             d.SourceFile,
             d.LineNumber)
         {

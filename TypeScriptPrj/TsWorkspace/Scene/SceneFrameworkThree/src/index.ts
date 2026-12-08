@@ -35,9 +35,11 @@ export type {
   AssetLibraryOptions,
   AssetLoader,
   AssetMaterialResolver,
+  AssetMaterialTreatment,
   AssetPart,
   AssetPrefab,
   AssetSource,
+  AssetSurfaceResolver,
   LoadedAssetModel,
 } from "./adapter/assets.js";
 export { GlbPropBuilder } from "./adapter/glbBuilder.js";

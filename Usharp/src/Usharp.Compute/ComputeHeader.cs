@@ -50,7 +50,8 @@ public static class ComputeHeaderParser
         }
 
         var tail = HeaderTail(declaration);
-        var parts = FieldParser.SplitOnPipe(tail);
+        // 切分单源 = Plate.DslMethod.Parsing.DslHeaderLine（禁本层再写 Split('|')）。
+        var parts = DslHeaderLine.SplitSegments(tail);
         var fields = FieldParser.Parse(parts, out var prose);
         if (prose.Length > 0)
         {

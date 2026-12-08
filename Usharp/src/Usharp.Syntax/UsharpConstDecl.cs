@@ -52,10 +52,12 @@ public sealed record UsharpConstDecl(
     public string? Value(string member)
         => Entries.FirstOrDefault(e => string.Equals(e.Key, member, StringComparison.Ordinal))?.Value;
 
+
     /// <summary>投影单条 <c>[Const]</c>（无名 ⇒ null）。</summary>
     /// <param name="d">解析后的通用声明。</param>
     public static UsharpConstDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.ConstPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         // 头部 id 与字段的分隔符口径：`[Const] <target>: kind=… | …`（与既有单元一致）。
@@ -64,20 +66,20 @@ public sealed record UsharpConstDecl(
         var bar = target.IndexOf('|');
         if (bar > 0) target = target[..bar].Trim();
 
-        var kind = UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.ConstFieldKind)) ?? DefaultKind;
-        var modifier = UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.ConstFieldModifier)) ?? DefaultModifier;
-        var valueType = UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.ConstFieldValueType)) ?? DefaultValueType;
+        var kind = UsharpFieldReader.Text(d, UsharpLanguage.ConstFieldKind) ?? DefaultKind;
+        var modifier = UsharpFieldReader.Text(d, UsharpLanguage.ConstFieldModifier) ?? DefaultModifier;
+        var valueType = UsharpFieldReader.Text(d, UsharpLanguage.ConstFieldValueType) ?? DefaultValueType;
 
         // 续行解析单源（与 [Config] 同一实现；禁逐类复制注释/切分逻辑）。
         var parsed = UsharpContinuation.Parse(d.Continuation);
-        var badLineNumbers = UsharpLineReader.MapUnparsedLineNumbers(d, parsed.UnparsedLines);
+        var bad = UsharpLineReader.UnparsedKeyValueWithLines(d);
 
         return new UsharpConstDecl(
             target, kind, modifier, valueType,
             parsed.Entries, parsed.UnparsedLines, d.SourceFile, d.LineNumber)
         {
             FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
-            UnparsedLineNumbers = badLineNumbers,
+            UnparsedLineNumbers = bad.Numbers,
         };
     }
 }

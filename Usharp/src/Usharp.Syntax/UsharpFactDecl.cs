@@ -16,17 +16,19 @@ public sealed record UsharpFactEntityDecl(
     string SourceFile,
     int LineNumber)
 {
+
     /// <summary>投影单条 <c>[FactEntity]</c>（无名 ⇒ null）。</summary>
     public static UsharpFactEntityDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.FactEntityPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpFactEntityDecl(
             d.Name.Trim(),
             UsharpLineReader.NullIfEmpty(d.Body),
-            (d.Field(UsharpLanguage.FieldOwner) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldLifecycle) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldCascade) ?? string.Empty).Trim(),
-            UsharpRelationDecl.Unparsed(d),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldOwner),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldLifecycle),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldCascade),
+            UsharpLineReader.UnparsedLines(d),
             d.SourceFile,
             d.LineNumber);
     }
@@ -49,20 +51,22 @@ public sealed record UsharpCarrierDecl(
     string SourceFile,
     int LineNumber)
 {
+
     /// <summary>投影单条 <c>[Carrier]</c>（无名 ⇒ null）。</summary>
     public static UsharpCarrierDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.CarrierPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpCarrierDecl(
             d.Name.Trim(),
             UsharpLineReader.NullIfEmpty(d.Body),
-            (d.Field(UsharpLanguage.FieldEntity) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldPlace) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldKey) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldRequired) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldProbe) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldRepair) ?? string.Empty).Trim(),
-            UsharpRelationDecl.Unparsed(d),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldEntity),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldPlace),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldKey),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldRequired),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldProbe),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldRepair),
+            UsharpLineReader.UnparsedLines(d),
             d.SourceFile,
             d.LineNumber);
     }
@@ -84,19 +88,21 @@ public sealed record UsharpCriterionDecl(
     string SourceFile,
     int LineNumber)
 {
+
     /// <summary>投影单条 <c>[Criterion]</c>（无名 ⇒ null）。</summary>
     public static UsharpCriterionDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.CriterionPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpCriterionDecl(
             d.Name.Trim(),
             UsharpLineReader.NullIfEmpty(d.Body),
-            (d.Field(UsharpLanguage.FieldCarrier) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldKey) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldExpect) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldOnMissing) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldOnUnknown) ?? string.Empty).Trim(),
-            UsharpRelationDecl.Unparsed(d),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldCarrier),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldKey),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldExpect),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldOnMissing),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldOnUnknown),
+            UsharpLineReader.UnparsedLines(d),
             d.SourceFile,
             d.LineNumber);
     }
@@ -117,18 +123,20 @@ public sealed record UsharpScenarioDecl(
     string SourceFile,
     int LineNumber)
 {
+
     /// <summary>投影单条 <c>[Scenario]</c>（无名 ⇒ null）。</summary>
     public static UsharpScenarioDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.ScenarioPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpScenarioDecl(
             d.Name.Trim(),
             UsharpLineReader.NullIfEmpty(d.Body),
-            (d.Field(UsharpLanguage.FieldScript) ?? string.Empty).Trim(),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldCriteria)),
-            (d.Field(UsharpLanguage.FieldRecompute) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldRoot) ?? string.Empty).Trim(),
-            UsharpRelationDecl.Unparsed(d),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldScript),
+            UsharpFieldReader.List(d, UsharpLanguage.FieldCriteria),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldRecompute),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldRoot),
+            UsharpLineReader.UnparsedLines(d),
             d.SourceFile,
             d.LineNumber);
     }

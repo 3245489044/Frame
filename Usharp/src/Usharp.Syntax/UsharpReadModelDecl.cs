@@ -28,50 +28,38 @@ public sealed record UsharpReadModelDecl(
     /// <summary>无法解析续行的原始行号（与 <see cref="UnparsedLines"/> 同序）。</summary>
     public IReadOnlyList<int> UnparsedLineNumbers { get; init; } = Array.Empty<int>();
 
+
     /// <summary>投影单条 <c>[ReadModel]</c>（无名 ⇒ null）。</summary>
     public static UsharpReadModelDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.ReadModelPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var unparsed = new List<string>();
-        foreach (var raw in d.Continuation)
-        {
-            var line = (raw ?? string.Empty).Trim();
-            if (line.Length > 0) unparsed.Add(line);
-        }
+        var unparsed = UsharpLineReader.UnparsedWithLines(d);
 
-        var rawTtl = d.HasField(UsharpLanguage.ReadModelFieldTtl)
-            ? d.Field(UsharpLanguage.ReadModelFieldTtl)
-            : null;
-        var ttlField = UsharpLineReader.ParseIntField(rawTtl);
+        var ttlField = UsharpFieldReader.Int(d, UsharpLanguage.ReadModelFieldTtl);
         if (ttlField is { State: UsharpFieldState.Valid, Value: <= 0 })
             ttlField = ttlField with { State = UsharpFieldState.Invalid, Value = null };
         int? ttl = ttlField.IsValid ? ttlField.Value : null;
 
-        var rawFields = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.ReadModelFieldFields));
+        var rawFields = UsharpFieldReader.Text(d, UsharpLanguage.ReadModelFieldFields);
 
         return new UsharpReadModelDecl(
             d.Name.Trim(),
-            SplitSources(d.Field(UsharpLanguage.ReadModelFieldSource)),
-            (d.Field(UsharpLanguage.ReadModelFieldVersion) ?? string.Empty).Trim(),
+            UsharpFieldReader.List(d, UsharpLanguage.ReadModelFieldSource, ',', '+'),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.ReadModelFieldVersion),
             ttl,
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.ReadModelFieldProjector)),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.ReadModelFieldArgs)),
+            UsharpFieldReader.Text(d, UsharpLanguage.ReadModelFieldProjector),
+            UsharpFieldReader.List(d, UsharpLanguage.ReadModelFieldArgs),
             UsharpLineReader.SplitList(rawFields),
             rawFields is not null,
-            unparsed,
+            unparsed.Lines,
             d.SourceFile,
             d.LineNumber)
         {
             Ttl = ttlField,
             FieldIssues = UsharpLineReader.DuplicateHeaderFields(d),
-            UnparsedLineNumbers = UsharpLineReader.MapUnparsedLineNumbers(d, unparsed),
+            UnparsedLineNumbers = unparsed.Numbers,
         };
     }
-
-    /// <summary>源键列表：逗号或 <c>+</c> 分隔（两种书写均接受，归一去空白）。</summary>
-    private static IReadOnlyList<string> SplitSources(string? value)
-        => string.IsNullOrWhiteSpace(value)
-            ? Array.Empty<string>()
-            : value.Split(new[] { ',', '+' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }

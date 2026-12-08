@@ -154,23 +154,15 @@ public static class DslParser
                 if (rest.Length == 0) continue;
                 var idx = rest[0] == ' ' || rest[0] == '\t' ? 1 : 0;
                 rest = rest[idx..].TrimStart();
-                string name, after;
-                // [Record] 头 = "[Record] <recordId>: table=<t> | key=<k>"；recordId 自身可含 ':'（如 node:<key>），
-                // 故记录类头以「首个 ": "（冒号+空白）」为 id/字段分隔；无该形态回落首个 ':'（旧口径）。
-                var sep = pd.Kind == DslSymbolKind.Record ? rest.IndexOf(": ", StringComparison.Ordinal) : -1;
-                if (sep >= 0)
-                {
-                    name = rest[..sep].Trim();
-                    after = rest[(sep + 1)..];
-                }
-                else
-                {
-                    var colon = rest.IndexOf(':');
-                    if (colon >= 0) { name = rest[..colon].Trim(); after = rest[(colon + 1)..]; }
-                    else { name = rest; after = ""; }
-                }
-                if (name.Length == 0) continue;
-                return Build(name, pd, after, line, file, lineNo);
+
+                // 头行切分唯一实现（Plate.DslMethod.Parsing.DslHeaderLine）：[Record] 的 id 允许含 ':'。
+                var header = DslHeaderLine.SplitTail(
+                    rest,
+                    pd.Kind == DslSymbolKind.Record
+                        ? DslHeaderIdSeparator.ColonSpace
+                        : DslHeaderIdSeparator.FirstColon);
+                if (header.Id.Length == 0) continue;
+                return Build(header.Id, pd, header.Segments, header.Body, line, file, lineNo);
             }
         }
 
@@ -225,6 +217,17 @@ public static class DslParser
     }
 
     private static DslDeclaration Build(string name, DslPrefixDef pd, string afterColon, string line, string file, int lineNo)
+        => Build(name, pd, DslHeaderLine.SplitSegments(afterColon), null, 0, line, file, lineNo);
+
+    /// <summary>按已切分的头段构建声明（字段袋从首段之后开始；body 由切分结果显式给出）。</summary>
+    private static DslDeclaration Build(
+        string name, DslPrefixDef pd, IReadOnlyList<string> segments, string? body,
+        string line, string file, int lineNo)
+        => Build(name, pd, segments, body, skipSegments: 1, line, file, lineNo);
+
+    private static DslDeclaration Build(
+        string name, DslPrefixDef pd, IReadOnlyList<string> segments, string? body, int skipSegments,
+        string line, string file, int lineNo)
     {
         var decl = new DslDeclaration
         {
@@ -237,9 +240,15 @@ public static class DslParser
             RawLine = line,
         };
 
-        var parts = FieldParser.SplitOnPipe(afterColon);
-        decl.Fields.AddRange(FieldParser.Parse(parts, out var body));
-        decl.Body = body;
+        // 首段的 `Id:` 之后可能直接跟首个字段（如 `[Matrix] M: over=x | …`），
+        // 该字段不在 segments[1..] 里，必须按「是否 k=v」补回首段。
+        var bodyIsField = body is not null && body.Contains('=', StringComparison.Ordinal);
+        var fieldParts = new List<string>();
+        if (bodyIsField) fieldParts.Add(body!);
+        foreach (var segment in segments.Skip(skipSegments)) fieldParts.Add(segment);
+
+        decl.Fields.AddRange(FieldParser.Parse(fieldParts.ToArray(), out var prose));
+        decl.Body = body is not null && !bodyIsField ? body : prose;
         decl.References.AddRange(CrReferenceParser.ParseAll(line, lineNo));
         return decl;
     }

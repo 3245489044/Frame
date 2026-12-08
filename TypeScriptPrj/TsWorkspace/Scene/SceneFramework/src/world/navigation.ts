@@ -64,17 +64,13 @@ const BAKE_CELL = 0.5;
 const BAKE_CLEARANCE = 0.55;
 const BAKE_PAD = 2;
 
-/** 八邻域步长。 */
-const DIRS: readonly (readonly [number, number, number])[] = [
-  [1, 0, 1],
-  [-1, 0, 1],
-  [0, 1, 1],
-  [0, -1, 1],
-  [1, 1, Math.SQRT2],
-  [1, -1, Math.SQRT2],
-  [-1, 1, Math.SQRT2],
-  [-1, -1, Math.SQRT2],
-];
+/**
+ * 八邻域步长，拆成三个平表：热循环里按下标取，避免每次解构数组元组。
+ * 顺序与旧的 `[dx, dz, cost]` 列表完全一致——顺序变了路径的平局结果就会变。
+ */
+const DIR_X = new Int8Array([1, -1, 0, 0, 1, 1, -1, -1]);
+const DIR_Z = new Int8Array([0, 0, 1, -1, 1, -1, 1, -1]);
+const DIR_COST = new Float64Array([1, 1, 1, 1, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2]);
 
 /** 按盒子包围盒 + 外扩直接烘焙；调用方不必自己再算一遍 min/max。 */
 export function buildNavGrid(boxes: readonly NavBox[], options: NavBakeOptions = {}): NavGrid {
@@ -117,6 +113,14 @@ export class NavGrid {
   readonly maxX: number;
   readonly maxZ: number;
   private readonly blocked: Uint8Array;
+  /**
+   * A* 的工作区，按网格尺寸缓存一次。
+   *
+   * 原来每次 findPath 都要 `new Float32Array(total).fill(Infinity)` ×2 + `new Uint8Array(total)`，
+   * 96256 格就是 0.87MB/次；敌人 0.5s 一次寻路、场上几只就是每秒十几 MB 的垃圾。
+   * 现在改成"代际戳"：不 fill，只把本代访问过的格子标成当前代，读之前先比戳。
+   */
+  private scratch: PathScratch | null = null;
 
   private constructor(
     bounds: NavGridOptions,
@@ -243,44 +247,57 @@ export class NavGrid {
     const startCell = this.nearestCell(start);
     const goalCell = this.nearestCell(goal);
     if (!startCell || !goalCell) return null;
-    const startIndex = startCell.j * this.cols + startCell.i;
-    const goalIndex = goalCell.j * this.cols + goalCell.i;
+    const cols = this.cols;
+    const rows = this.rows;
+    const startIndex = startCell.j * cols + startCell.i;
+    const goalIndex = goalCell.j * cols + goalCell.i;
     if (startIndex === goalIndex) return [{ ...goal }];
 
-    const total = this.cols * this.rows;
-    const gScore = new Float32Array(total).fill(Infinity);
-    const parent = new Int32Array(total).fill(-1);
-    const closed = new Uint8Array(total);
-    const heap = new MinHeap();
-    gScore[startIndex] = 0;
-    heap.push(startIndex, this.heuristic(startCell.i, startCell.j, goalCell.i, goalCell.j));
+    const scratch = this.scratchFor(cols * rows);
+    const gen = nextGeneration(scratch);
+    const touched = scratch.touched;
+    const closed = scratch.closed;
+    const g = scratch.g;
+    const parent = scratch.parent;
+    const heap = scratch.heap;
+    const blocked = this.blocked;
+    const goalI = goalCell.i;
+    const goalJ = goalCell.j;
+    heap.clear();
+
+    g[startIndex] = 0;
+    touched[startIndex] = gen;
+    heap.push(startIndex, heuristic(startCell.i, startCell.j, goalI, goalJ));
 
     let expansions = 0;
     while (heap.size > 0 && expansions < MAX_ASTAR_EXPANSIONS) {
       const index = heap.pop();
-      if (index < 0 || closed[index]) continue;
-      closed[index] = 1;
+      if (index < 0 || closed[index] === gen) continue;
+      closed[index] = gen;
       expansions++;
       if (index === goalIndex) {
         return this.reconstruct(parent, startIndex, goalIndex, start, goal);
       }
-      const i = index % this.cols;
-      const j = Math.floor(index / this.cols);
-      for (const [dx, dz, cost] of DIRS) {
+      const i = index % cols;
+      const j = (index - i) / cols;
+      const gIndex = g[index];
+      for (let d = 0; d < 8; d++) {
+        const dx = DIR_X[d];
+        const dz = DIR_Z[d];
         const ni = i + dx;
         const nj = j + dz;
-        if (!this.walkableAtCell(ni, nj)) continue;
-        // 斜走不允许切角：两个正交邻居必须都可走。
-        if (dx !== 0 && dz !== 0 && (!this.walkableAtCell(i + dx, j) || !this.walkableAtCell(i, j + dz))) {
-          continue;
-        }
-        const neighbor = nj * this.cols + ni;
-        if (closed[neighbor]) continue;
-        const tentative = gScore[index] + cost;
-        if (tentative >= gScore[neighbor]) continue;
-        gScore[neighbor] = tentative;
+        if (ni < 0 || ni >= cols || nj < 0 || nj >= rows) continue;
+        const neighbor = nj * cols + ni;
+        if (blocked[neighbor] !== 0) continue;
+        // 斜走不允许切角：两个正交邻居（i+dx,j）与（i,j+dz）必须都可走。
+        if (dx !== 0 && dz !== 0 && (blocked[index + dx] !== 0 || blocked[nj * cols + i] !== 0)) continue;
+        if (closed[neighbor] === gen) continue;
+        const tentative = gIndex + DIR_COST[d];
+        if (touched[neighbor] === gen && tentative >= g[neighbor]) continue;
+        touched[neighbor] = gen;
+        g[neighbor] = tentative;
         parent[neighbor] = index;
-        heap.push(neighbor, tentative + this.heuristic(ni, nj, goalCell.i, goalCell.j));
+        heap.push(neighbor, tentative + heuristic(ni, nj, goalI, goalJ));
       }
     }
     return null;
@@ -312,10 +329,20 @@ export class NavGrid {
     return this.blocked[j * this.cols + i] === 0;
   }
 
-  private heuristic(i: number, j: number, goalI: number, goalJ: number): number {
-    const dx = Math.abs(i - goalI);
-    const dz = Math.abs(j - goalJ);
-    return Math.max(dx, dz) + (Math.SQRT2 - 1) * Math.min(dx, dz);
+  /** 取（或按当前网格尺寸重建）A* 工作区；尺寸只能随网格变，网格本身不可变。 */
+  private scratchFor(total: number): PathScratch {
+    const current = this.scratch;
+    if (current && current.g.length === total) return current;
+    const created: PathScratch = {
+      gen: 0,
+      touched: new Int32Array(total),
+      closed: new Int32Array(total),
+      g: new Float32Array(total),
+      parent: new Int32Array(total),
+      heap: new MinHeap(),
+    };
+    this.scratch = created;
+    return created;
   }
 
   private reconstruct(
@@ -363,12 +390,45 @@ export class NavGrid {
   }
 }
 
+/** 八邻域最短路径的启发式（octile 距离）。 */
+function heuristic(i: number, j: number, goalI: number, goalJ: number): number {
+  const dx = Math.abs(i - goalI);
+  const dz = Math.abs(j - goalJ);
+  return Math.max(dx, dz) + (Math.SQRT2 - 1) * Math.min(dx, dz);
+}
+
+/** A* 一次查询的工作区；`touched` / `closed` 存"哪一代访问过"，所以不需要每次清零。 */
+interface PathScratch {
+  gen: number;
+  readonly touched: Int32Array;
+  readonly closed: Int32Array;
+  readonly g: Float32Array;
+  readonly parent: Int32Array;
+  readonly heap: MinHeap;
+}
+
+/** 取下一个代际；Int32 快用满时整体清零（961 万次查询才会走到一次）。 */
+function nextGeneration(scratch: PathScratch): number {
+  if (scratch.gen >= 0x7ffffffe) {
+    scratch.touched.fill(0);
+    scratch.closed.fill(0);
+    scratch.gen = 0;
+  }
+  return ++scratch.gen;
+}
+
 class MinHeap {
   private readonly items: number[] = [];
   private readonly costs: number[] = [];
 
   get size(): number {
     return this.items.length;
+  }
+
+  /** 清空但保留底层容量：同一个堆对象在每次寻路里反复使用。 */
+  clear(): void {
+    this.items.length = 0;
+    this.costs.length = 0;
   }
 
   push(item: number, cost: number): void {

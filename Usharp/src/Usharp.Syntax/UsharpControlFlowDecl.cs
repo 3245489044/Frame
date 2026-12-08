@@ -24,9 +24,9 @@ public sealed record UsharpBranchDecl(
     {
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpBranchDecl(
-            d.Name, d.Field(UsharpLanguage.FieldFlow).Trim(), d.Field(UsharpLanguage.FieldNode).Trim(),
-            d.Field(UsharpLanguage.FieldJudge).Trim(), d.Field(UsharpLanguage.FieldThen).Trim(),
-            UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldElse)), d.SourceFile, d.LineNumber);
+            d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNode),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldJudge), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldThen),
+            UsharpFieldReader.Text(d, UsharpLanguage.FieldElse), d.SourceFile, d.LineNumber);
     }
 }
 
@@ -47,10 +47,10 @@ public sealed record UsharpSwitchDecl(
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         var routes = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldRoutes), UsharpLanguage.FieldRoutes);
         return new UsharpSwitchDecl(
-            d.Name, d.Field(UsharpLanguage.FieldFlow).Trim(), d.Field(UsharpLanguage.FieldNode).Trim(),
-            d.Field(UsharpLanguage.FieldSelector).Trim(),
+            d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNode),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldSelector),
             routes.Map,
-            UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldDefault)), d.SourceFile, d.LineNumber)
+            UsharpFieldReader.Text(d, UsharpLanguage.FieldDefault), d.SourceFile, d.LineNumber)
         {
             BindingIssues = routes.Issues,
         };
@@ -75,8 +75,8 @@ public sealed record UsharpCallDecl(
         var inBindings = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldInBindings), UsharpLanguage.FieldInBindings);
         var outBindings = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldOutBindings), UsharpLanguage.FieldOutBindings);
         return new UsharpCallDecl(
-            d.Name, d.Field(UsharpLanguage.FieldFlow).Trim(), d.Field(UsharpLanguage.FieldNode).Trim(),
-            UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldCallee)), d.Field(UsharpLanguage.FieldChildFlow).Trim(),
+            d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNode),
+            UsharpFieldReader.Text(d, UsharpLanguage.FieldCallee), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldChildFlow),
             inBindings.Map, outBindings.Map,
             d.SourceFile, d.LineNumber)
         {
@@ -106,10 +106,10 @@ public sealed record UsharpRegionDecl(
         var inBindings = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldInBindings), UsharpLanguage.FieldInBindings);
         var outBindings = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldOutBindings), UsharpLanguage.FieldOutBindings);
         return new UsharpRegionDecl(
-            d.Name, d.Field(UsharpLanguage.FieldFlow).Trim(), d.Field(UsharpLanguage.FieldNode).Trim(),
-            d.Field(UsharpLanguage.FieldChildFlow).Trim(),
-            d.Field(UsharpLanguage.FieldIteration).Trim(),
-            UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldJudge)),
+            d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNode),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldChildFlow),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldIteration),
+            UsharpFieldReader.Text(d, UsharpLanguage.FieldJudge),
             ParseInt(d.Field(UsharpLanguage.FieldMaxIterations)),
             inBindings.Map, outBindings.Map,
             d.SourceFile, d.LineNumber)
@@ -137,8 +137,8 @@ public sealed record UsharpWhenDecl(
     {
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpWhenDecl(
-            d.Name, d.Field(UsharpLanguage.FieldFlow).Trim(), d.Field(UsharpLanguage.FieldFrom).Trim(),
-            d.Field(UsharpLanguage.FieldTo).Trim(), d.Field(UsharpLanguage.FieldJudge).Trim(),
+            d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFrom),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldTo), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldJudge),
             d.SourceFile, d.LineNumber);
     }
 }
@@ -155,7 +155,7 @@ public sealed record UsharpGuardDecl(
     {
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpGuardDecl(
-            d.Name, d.Field(UsharpLanguage.FieldFlow).Trim(),
+            d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow),
             UsharpLanguage.SplitSegments(d.Field(UsharpLanguage.FieldNodes)).ToList(),
             d.SourceFile, d.LineNumber);
     }

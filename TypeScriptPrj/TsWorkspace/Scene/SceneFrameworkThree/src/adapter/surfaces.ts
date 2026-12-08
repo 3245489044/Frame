@@ -112,6 +112,7 @@ export function applyProceduralSurface(
     roughnessMap: material.roughnessMap,
     metalnessMap: material.metalnessMap,
     aoMap: material.aoMap,
+    color: material.color.clone(),
   };
 
   material.map = textures.albedo;
@@ -121,6 +122,12 @@ export function applyProceduralSurface(
   material.roughnessMap = textures.orm;
   material.metalnessMap = textures.orm;
   material.aoMap = textures.orm;
+  // SceneBake 把基色同时写进 albedo 贴图与 glTF 的 baseColorFactor：贴图已经含基色时，
+  // 材质 color 必须回到白，否则等于 baseColor²——明度整体压暗、中间调振幅减半，
+  // 读起来像"新塑料"而不是"旧材料"。（2026-12-08 做旧体系分析的 L1）
+  if (surface.params && "baseColor" in surface.params) {
+    material.color.setRGB(1, 1, 1);
+  }
   material.needsUpdate = true;
 
   return () => {
@@ -130,6 +137,7 @@ export function applyProceduralSurface(
     material.roughnessMap = previous.roughnessMap;
     material.metalnessMap = previous.metalnessMap;
     material.aoMap = previous.aoMap;
+    material.color.copy(previous.color);
     material.needsUpdate = true;
     // 共享缓存里的贴图由缓存统一释放，单个材质卸载时不能顺手 dispose。
     if (!cache) textures.dispose();

@@ -175,12 +175,13 @@ public sealed record UsharpDecisionDecl(
         fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         id = string.Empty;
 
-        var segments = line[marker.Length..].Trim().Split('|');
-        if (segments.Length == 0) return false;
+        var parts = Plate.DslMethod.Parsing.DslHeaderLine.SplitTail(
+            line[marker.Length..], Plate.DslMethod.Parsing.DslHeaderIdSeparator.FirstColon);
+        if (parts.Segments.Count == 0) return false;
 
-        id = segments[0].Trim().TrimStart('=').Trim();
+        id = parts.Id.TrimStart('=').Trim();
 
-        var bag = StrictKeyValueArguments.Parse(segments, skip: 1);
+        var bag = StrictKeyValueArguments.Parse(parts.Segments, skip: 1);
         foreach (var pair in bag.Fields) fields[pair.Key] = pair.Value;
 
         // 散文段/坏段 ⇒ 整行不可解析（不静默丢弃；与 StrictKeyValueArguments 同口径）。

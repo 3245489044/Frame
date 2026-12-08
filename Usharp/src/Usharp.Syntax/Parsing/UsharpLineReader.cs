@@ -82,6 +82,10 @@ public enum UsharpBoolLexicon
 /// </summary>
 public static class UsharpLineReader
 {
+    /// <summary>声明前缀守卫：直接调用 <c>From</c> 时也拒绝错 kind（禁把 [Segment] 投影成 [Product]）。</summary>
+    public static bool IsKind(DslDeclaration d, string prefix)
+        => string.Equals(d.Prefix, prefix, StringComparison.Ordinal);
+
     /// <summary>空白即 null（否则去空白；归一单源 = <see cref="KeyText.Normalize"/>）。</summary>
     public static string? NullIfEmpty(string? value) => KeyText.Normalize(value);
 
@@ -168,34 +172,44 @@ public static class UsharpLineReader
         }
     }
 
-    /// <summary>把坏行原文按出现顺序映射回 Continuation 的原始行号；未匹配项回退声明头。</summary>
-    public static IReadOnlyList<int> MapUnparsedLineNumbers(
-        DslDeclaration d, IReadOnlyList<string> unparsed)
+    /// <summary>
+    /// 续行原文与真实行号（**单源**）：遍历时即持号，禁止事后按文本回查。
+    /// <para>非空续行全部计入（含 <c>#</c> 注释，保持既有「说明行入 unparsed」语义）。</para>
+    /// </summary>
+    public static (IReadOnlyList<string> Lines, IReadOnlyList<int> Numbers) UnparsedWithLines(DslDeclaration d)
     {
-        var numbers = new List<int>(unparsed.Count);
-        var next = 0;
-        foreach (var bad in unparsed)
+        var lines = new List<string>();
+        var numbers = new List<int>();
+        for (var i = 0; i < d.Continuation.Count; i++)
         {
-            var found = -1;
-            for (var i = next; i < d.Continuation.Count; i++)
-            {
-                if (!string.Equals((d.Continuation[i] ?? string.Empty).Trim(), bad, StringComparison.Ordinal))
-                    continue;
-                found = i;
-                break;
-            }
-
-            if (found >= 0)
-            {
-                numbers.Add(d.ContinuationLineAt(found));
-                next = found + 1;
-            }
-            else
-            {
-                numbers.Add(d.LineNumber);
-            }
+            var line = (d.Continuation[i] ?? string.Empty).Trim();
+            if (line.Length == 0) continue;
+            lines.Add(line);
+            numbers.Add(d.ContinuationLineAt(i));
         }
-        return numbers;
+        return (lines, numbers);
+    }
+
+    /// <summary>续行去空白后保留（空 ⇒ 空表；非空行全部计入，含说明行/注释）。</summary>
+    public static IReadOnlyList<string> UnparsedLines(DslDeclaration d) => UnparsedWithLines(d).Lines;
+
+    /// <summary>
+    /// <c>k=v</c> 续行中的坏行（跳过空行与 <c>#</c> 注释），携带真实行号。
+    /// 供 <c>[Config]</c>/<c>[Const]</c> 类声明复用，禁再写「收集字符串 + 事后回查」。
+    /// </summary>
+    public static (IReadOnlyList<string> Lines, IReadOnlyList<int> Numbers) UnparsedKeyValueWithLines(DslDeclaration d)
+    {
+        var lines = new List<string>();
+        var numbers = new List<int>();
+        for (var i = 0; i < d.Continuation.Count; i++)
+        {
+            var line = (d.Continuation[i] ?? string.Empty).Trim();
+            if (line.Length == 0 || line[0] == '#') continue;
+            if (!UsharpKeyValueLineParser.Split(line).IsBad) continue;
+            lines.Add(line);
+            numbers.Add(d.ContinuationLineAt(i));
+        }
+        return (lines, numbers);
     }
 
     /// <summary>
@@ -206,15 +220,38 @@ public static class UsharpLineReader
     /// </summary>
     public static IReadOnlyList<UsharpFieldIssue> DuplicateHeaderFields(DslDeclaration d)
     {
-        var result = new List<UsharpFieldIssue>();
-        var head = UsharpHeaderLineParser.Parse(d.RawLine);
+        var raw = (d.RawLine ?? string.Empty).Trim();
+        if (raw.Length == 0) return Array.Empty<UsharpFieldIssue>();
+
+        // 头行的首个字段位于 `Id:` 之后（不在词袋首段之外），故必须从原始行按段重算，
+        // 不能只读 UsharpHeaderLine.Bag（其 skip:1 会跳过含首个字段的首段）。
+        // 切分单源 = Plate.DslMethod.Parsing.DslHeaderLine。
+        var parts = Plate.DslMethod.Parsing.DslHeaderLine.SplitRawLine(
+            raw, Plate.DslMethod.Parsing.DslHeaderIdSeparator.FirstColon);
+        var segments = parts.Segments;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var pair in head.Bag.Fields)
+        var duplicates = new List<string>();
+
+        for (var i = 0; i < segments.Count; i++)
         {
-            if (!seen.Add(pair.Key))
-                result.Add(new UsharpFieldIssue(pair.Key, pair.Value, d.LineNumber,
-                    UsharpFieldIssueKind.DuplicateKey));
+            var segment = segments[i];
+            if (i == 0)
+            {
+                var colon = segment.IndexOf(':');
+                segment = colon >= 0 ? segment[(colon + 1)..] : string.Empty;
+            }
+
+            var eq = segment.IndexOf('=');
+            if (eq <= 0) continue;
+            var key = segment[..eq].Trim();
+            if (key.Length == 0) continue;
+            if (!seen.Add(key)) duplicates.Add(key);
         }
+
+        if (duplicates.Count == 0) return Array.Empty<UsharpFieldIssue>();
+        var result = new List<UsharpFieldIssue>(duplicates.Count);
+        foreach (var key in duplicates)
+            result.Add(new UsharpFieldIssue(key, null, d.LineNumber, UsharpFieldIssueKind.DuplicateKey));
         return result;
     }
 

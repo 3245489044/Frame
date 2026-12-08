@@ -74,7 +74,8 @@ public static class UsharpDeclarationBody
             return Parse(Array.Empty<string>(), all, 0, comparer);
 
         var rest = head[marker.Length..].Trim();
-        var parts = rest.Split('|', StringSplitOptions.TrimEntries);
-        return Parse(parts, body, 1, comparer);
+        var parts = Plate.DslMethod.Parsing.DslHeaderLine.SplitTail(
+            rest, Plate.DslMethod.Parsing.DslHeaderIdSeparator.FirstColon);
+        return Parse(parts.Segments, body, 1, comparer);
     }
 }

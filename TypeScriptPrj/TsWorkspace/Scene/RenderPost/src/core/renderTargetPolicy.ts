@@ -16,9 +16,16 @@ export function msaaSamples(quality: Quality, webgl2: boolean): number {
   return rank >= 3 ? 4 : rank === 2 ? 2 : 0;
 }
 
+/**
+ * 平面反射的分辨率倍率。
+ *
+ * 反射只被地面/水洼按扰动 UV 采样一次，且带菲涅尔衰减，1:1 分辨率带来的收益远小于
+ * 一遍完整场景渲染的成本（见 Docs/性能瓶颈分析-2026-12-08.md B2）。
+ * 因此 high 取 1/2、ultra 取 3/4：肉眼只在水线附近能看出差别。
+ */
 export function planarReflectionScale(quality: Quality): number {
   const rank = qualityRank(quality);
-  return rank >= 3 ? 1 : rank === 2 ? 0.5 : 0;
+  return rank >= 4 ? 0.75 : rank === 3 ? 0.5 : rank === 2 ? 0.5 : 0;
 }
 
 /** Pure size policy extracted from PostPipeline.setSize; values remain in drawing-buffer pixels. */

@@ -22,16 +22,30 @@ public static class UsharpParser
     /// <summary>按指定前缀作用域解析（编译期按已装载包构造作用域，未装载的前缀不被识别）。</summary>
     public static DslDocument Parse(string text, string sourceFile, string lib, DslPrefixSet scope)
     {
+        // 字段表自检（全表消费点）：空表/空键/Enum 无词表即抛，禁带病解析。
+        UsharpDeclCatalog.EnsureValid();
+
         var document = DslParser.Parse(text, sourceFile, lib, scope);
         UsharpLineReader.BindContinuationLineNumbers(document, text);
         return document;
     }
 
-    /// <summary>五前缀是否均已注册（查本包作用域；缺失即语言面未接线）。</summary>
+    /// <summary>本包作用域内已注册前缀数（结构计数；门禁/自检用）。</summary>
+    public static int PrefixCount => UsharpPrefixes.Scope.OrderedPrefixes.Count;
+
+    /// <summary>
+    /// 全部已注册前缀均可在作用域内解析（**全量**，不再只抽查 5 个）。
+    /// 缺失即语言面未接线；数量与 <c>PrefixCount</c> 同源。
+    /// </summary>
     public static bool PrefixesRegistered()
-        => UsharpPrefixes.Scope.Find(UsharpLanguage.SpacePrefix) is { Kind: DslSymbolKind.Space }
-        && UsharpPrefixes.Scope.Find(UsharpLanguage.MatrixPrefix) is { Kind: DslSymbolKind.Matrix }
-        && UsharpPrefixes.Scope.Find(UsharpLanguage.FlowPrefix) is { Kind: DslSymbolKind.Flow }
-        && UsharpPrefixes.Scope.Find(UsharpLanguage.RefPrefix) is { Kind: DslSymbolKind.Ref }
-        && UsharpPrefixes.Scope.Find(UsharpLanguage.ObsPrefix) is { Kind: DslSymbolKind.Obs };
+    {
+        var prefixes = UsharpPrefixes.Scope.OrderedPrefixes;
+        if (prefixes.Count < 41) return false;
+        foreach (var definition in prefixes)
+        {
+            if (UsharpPrefixes.Scope.Find(definition.Prefix) is null) return false;
+        }
+
+        return true;
+    }
 }

@@ -87,6 +87,16 @@ public sealed record UsharpKeySpaceDecl(
     /// <summary>无法识别的整行（原文 + 原始行号）。</summary>
     public IReadOnlyList<UsharpLineIssue> UnparsedLineIssues { get; init; } = Array.Empty<UsharpLineIssue>();
 
+    /// <summary>
+    /// 可识别续行首词表（**单源**：A3 双份清单收敛的第一处）。加首词只改本表；
+    /// 分派体（<see cref="From"/> 内的 TryHead 链）必须与本表同集（B3 下一步：由本表驱动 switch）。
+    /// </summary>
+    private static readonly string[] RowMarkers =
+    {
+        "family", "surface", "axis", "canonical", "alias", "derived",
+        "port", "policy", "required-policy", "derive",
+    };
+
     /// <summary>投影单条 <c>[KeySpace]</c>（无名 ⇒ null）。</summary>
     public static UsharpKeySpaceDecl? From(DslDeclaration d)
     {
@@ -180,16 +190,7 @@ public sealed record UsharpKeySpaceDecl(
                 FlushCanonical();
             }
 
-            var knownHead = UsharpLineReader.TryHead(head, "family", out _)
-                || UsharpLineReader.TryHead(head, "surface", out _)
-                || UsharpLineReader.TryHead(head, "axis", out _)
-                || UsharpLineReader.TryHead(head, "canonical", out _)
-                || UsharpLineReader.TryHead(head, "alias", out _)
-                || UsharpLineReader.TryHead(head, "derived", out _)
-                || UsharpLineReader.TryHead(head, "port", out _)
-                || UsharpLineReader.TryHead(head, "policy", out _)
-                || UsharpLineReader.TryHead(head, "required-policy", out _)
-                || UsharpLineReader.TryHead(head, "derive", out _);
+            var knownHead = RowMarkers.Any(m => UsharpLineReader.TryHead(head, m, out _));
             if (knownHead)
                 UsharpLineReader.CollectBagIssues(bag, lineNumber, issues);
 

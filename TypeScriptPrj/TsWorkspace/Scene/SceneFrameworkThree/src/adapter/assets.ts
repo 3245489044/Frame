@@ -12,7 +12,13 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { aabbFromBox, vec3 } from "scene-framework";
-import { applyProceduralSurface, createSurfaceCache, readSurfaceExtras, type SurfaceCache } from "./surfaces.js";
+import {
+  applyProceduralSurface,
+  createSurfaceCache,
+  readSurfaceExtras,
+  type SurfaceCache,
+  type SurfaceExtras,
+} from "./surfaces.js";
 
 /** 归一化后的资产包围盒：XZ 居中、min.y=0（SceneBake prop 契约）。 */
 export interface AssetFootprint {
@@ -52,9 +58,35 @@ export type AssetMaterialResolver = (
   index: number,
 ) => THREE.Material | null;
 
+/**
+ * 表面重映射：在烘贴图**之前**改 `extras.surface`（换预设、调法线强度、改平铺）。
+ *
+ * 与 `resolveMaterial` 的分工：这里改的是「贴图怎么烘」，那里改的是「材质怎么用」。
+ * 放在烘之前是为了让一次加载只烘一份贴图，避免二次重烘。
+ * 带 `material` 是为了让调用方能按材质名（例如集装箱的 `m_tint`）区别对待。
+ */
+export type AssetSurfaceResolver = (
+  assetId: string,
+  surface: SurfaceExtras,
+  material: THREE.Material,
+) => SurfaceExtras;
+
+/**
+ * 材质后处理：库内每个材质成型后调用一次，**包括 tint 产生的克隆**。
+ *
+ * 与 `resolveMaterial` 的分工：那个负责"换材质"，这个负责"在原地增强材质"
+ * （挂着色器层、改参数）。克隆之所以必须再走一遍，是因为 `Material.copy()`
+ * 不复制 `onBeforeCompile`，只在源材质上装的着色器层到不了克隆。
+ */
+export type AssetMaterialTreatment = (assetId: string, material: THREE.Material) => void;
+
 export interface AssetLibraryOptions {
   readonly loader?: AssetLoader;
   readonly resolveMaterial?: AssetMaterialResolver;
+  /** 烘贴图前的表面重映射；不给了就照 GLB 的 extras.surface 原样还原。 */
+  readonly resolveSurface?: AssetSurfaceResolver;
+  /** 材质成型后的原地增强（含 tint 克隆）。 */
+  readonly treatMaterial?: AssetMaterialTreatment;
   /**
    * 是否按 material.extras.surface 现场生成程序化贴图。
    * 默认 true：SceneBake 默认 textures=none，视觉等同靠这一层还原。
@@ -125,11 +157,15 @@ export class AssetLibrary {
   private readonly surfaces: SurfaceCache = createSurfaceCache();
   private readonly loader: AssetLoader;
   private readonly resolveMaterial?: AssetMaterialResolver;
+  private readonly resolveSurface?: AssetSurfaceResolver;
+  private readonly treatMaterial?: AssetMaterialTreatment;
   private readonly proceduralSurfaces: boolean;
 
   constructor(options: AssetLibraryOptions = {}) {
     this.loader = options.loader ?? createGltfAssetLoader();
     this.resolveMaterial = options.resolveMaterial;
+    this.resolveSurface = options.resolveSurface;
+    this.treatMaterial = options.treatMaterial;
     this.proceduralSurfaces = options.proceduralSurfaces ?? true;
   }
 
@@ -229,8 +265,11 @@ export class AssetLibrary {
       ) {
         const surface = readSurfaceExtras((source as THREE.Material).userData);
         if (surface) {
+          const resolved = this.resolveSurface
+            ? this.resolveSurface(id, surface, source)
+            : surface;
           this.surfaceDisposers.push(
-            applyProceduralSurface(source as THREE.MeshStandardMaterial, surface, this.surfaces),
+            applyProceduralSurface(source as THREE.MeshStandardMaterial, resolved, this.surfaces),
           );
           this.surfaced.add(source);
         }
@@ -239,6 +278,7 @@ export class AssetLibrary {
       const resolved = this.resolveMaterial?.(id, source, materialIndex++) ?? null;
       const material = resolved ?? source;
       if (resolved) this.materials.add(resolved);
+      this.treatMaterial?.(id, material);
 
       parts.push({ geometry: mesh.geometry, material, matrix: world.toArray() });
     });
@@ -285,7 +325,7 @@ export class AssetLibrary {
     for (const part of prefab.parts) {
       const material =
         options.tint !== undefined && part.material.name === "m_tint"
-          ? this.tintedMaterial(part.material as THREE.MeshStandardMaterial, options.tint)
+          ? this.tintedMaterial(part.material as THREE.MeshStandardMaterial, options.tint, id)
           : part.material;
       const mesh = new THREE.Mesh(part.geometry, material);
       mesh.matrixAutoUpdate = false;
@@ -298,7 +338,11 @@ export class AssetLibrary {
   }
 
   /** tint 材质按 (源材质, 颜色) 缓存；不在实例上克隆，避免每次进图泄漏。 */
-  private tintedMaterial(source: THREE.MeshStandardMaterial, tint: THREE.ColorRepresentation): THREE.MeshStandardMaterial {
+  private tintedMaterial(
+    source: THREE.MeshStandardMaterial,
+    tint: THREE.ColorRepresentation,
+    assetId: string,
+  ): THREE.MeshStandardMaterial {
     const color = new THREE.Color(tint);
     const key = `${source.uuid}:${color.getHexString()}`;
     const cached = this.tintedMaterials.get(key);
@@ -308,6 +352,8 @@ export class AssetLibrary {
     clone.color.copy(color);
     this.materials.add(clone);
     this.tintedMaterials.set(key, clone);
+    // 克隆不继承 onBeforeCompile：增强层必须在这里补一遍，否则 tint 件会比同款"少一层旧"。
+    this.treatMaterial?.(assetId, clone);
     return clone;
   }
 

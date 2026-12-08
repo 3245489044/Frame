@@ -47,11 +47,21 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
         ArgumentNullException.ThrowIfNull(entity);
         ct.ThrowIfCancellationRequested();
 
+        // RowOnly = 只读行面：不得先跑完整物化（否则只读模式有端点写副作用）。
+        if (mode == LandingMode.RowOnly)
+        {
+            var rowOnlyDomain = _domains.TryResolve(entity.EntityType);
+            var rowOnly = rowOnlyDomain is null
+                ? EntityFace.Unobservable("descriptor-unregistered")
+                : ReadRow(rowOnlyDomain, entity.Id);
+            return new EntityLandingFacts(
+                entity.Id, rowOnly, EntityFace.NotApplicable("row-only"),
+                rowOnly.State == EntityFaceState.Exists);
+        }
+
         var receipt = await MaterializeAsync(entity, ct).ConfigureAwait(false);
         var row = ToFace(receipt.Carriers.FirstOrDefault(IsRowCarrier), "row-carrier-undeclared");
-        var endpoint = mode == LandingMode.RowOnly
-            ? EntityFace.NotApplicable("row-only")
-            : ToFace(receipt.Carriers.FirstOrDefault(IsEndpointCarrier), "endpoint-carrier-undeclared");
+        var endpoint = ToFace(receipt.Carriers.FirstOrDefault(IsEndpointCarrier), "endpoint-carrier-undeclared");
         return new EntityLandingFacts(entity.Id, row, endpoint, receipt.AllRequiredPresent);
     }
 
@@ -219,7 +229,7 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
     }
 
     private static bool IsRowCarrier(CarrierResult r)
-        => r.CarrierId == "row" || r.Place.StartsWith("ur_", StringComparison.Ordinal);
+        => string.Equals(r.CarrierId, "row", StringComparison.Ordinal);
 
     private static bool IsEndpointCarrier(CarrierResult r)
         => r.CarrierId == "endpoint" || string.Equals(r.Place, "graph", StringComparison.Ordinal);
@@ -276,23 +286,4 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
         }
     }
 
-    private async Task<EntityFace> EnsureEndpointAsync(EntityDomain domain, string id, CancellationToken ct)
-    {
-        if (domain.Mirror is null) return EntityFace.NotApplicable("mirror-not-declared");
-
-        try
-        {
-            await domain.Mirror(id, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return EntityFace.Unobservable("mirror-" + ex.GetType().Name);
-        }
-
-        return await ProbeEndpointCarrierAsync(domain, id, ct).ConfigureAwait(false);
-    }
 }

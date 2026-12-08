@@ -22,9 +22,11 @@ public sealed record UsharpMountDecl(
     string SourceFile,
     int LineNumber)
 {
+
     /// <summary>投影单条 <c>[Mount]</c>（无名 ⇒ null）。</summary>
     public static UsharpMountDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.MountPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         var forbidden = new List<string>();
@@ -36,20 +38,17 @@ public sealed record UsharpMountDecl(
         return new UsharpMountDecl(
             d.Name.Trim(),
             UsharpLineReader.NullIfEmpty(d.Body),
-            (d.Field(UsharpLanguage.FieldRelation) ?? string.Empty).Trim(),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldTrigger)),
-            (d.Field(UsharpLanguage.FieldStage) ?? string.Empty).Trim(),
-            ParseOrder(d.Field("order")),
-            (d.Field("family") ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldCoalesce) ?? string.Empty).Trim(),
-            (d.Field(UsharpLanguage.FieldPosture) ?? string.Empty).Trim(),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldProjection)),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldRelation),
+            UsharpFieldReader.List(d, UsharpLanguage.FieldTrigger),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldStage),
+            UsharpFieldReader.IntRaw(d, UsharpLanguage.FieldOrder).Value ?? 0,
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFamily),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldCoalesce),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldPosture),
+            UsharpFieldReader.Text(d, UsharpLanguage.FieldProjection),
             forbidden,
-            UsharpRelationDecl.Unparsed(d),
+            UsharpLineReader.UnparsedLines(d),
             d.SourceFile,
             d.LineNumber);
     }
-
-    private static int ParseOrder(string? value)
-        => UsharpLineReader.ParseIntField(value).Value ?? 0;
 }

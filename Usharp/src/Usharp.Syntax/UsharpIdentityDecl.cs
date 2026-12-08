@@ -251,19 +251,11 @@ internal readonly struct UsharpIdentitySyntax
     {
         ArgumentNullException.ThrowIfNull(declaration);
 
-        var raw = (declaration.RawLine ?? string.Empty).Trim();
-        var close = raw.IndexOf(']');
-        var rest = close >= 0 ? raw[(close + 1)..].Trim() : raw;
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var head = UsharpHeaderLineParser.Parse(declaration.RawLine, comparer);
+        var bag = head.Bag;
+        var fields = new Dictionary<string, string>(bag.Fields, comparer);
 
-        var segments = rest.Split('|');
-        var head = segments[0].Trim();
-        var colon = head.IndexOf(':');
-        var id = (colon >= 0 ? head[..colon] : head).Trim();
-        var body = (colon >= 0 ? head[(colon + 1)..] : string.Empty).Trim();
-
-        var bag = StrictKeyValueArguments.Parse(segments, skip: 1, comparer: StringComparer.OrdinalIgnoreCase);
-        var fields = new Dictionary<string, string>(bag.Fields, StringComparer.OrdinalIgnoreCase);
-
-        return new UsharpIdentitySyntax(id, body, fields, bag.Unparsed, bag.DuplicateKeys);
+        return new UsharpIdentitySyntax(head.Id, head.Body, fields, bag.Unparsed, bag.DuplicateKeys);
     }
 }

@@ -23,7 +23,7 @@ public readonly record struct UsharpKeyValueLine(string Key, string Value, bool 
 /// </para>
 /// <para>坏行口径与 <see cref="StrictKeyValueArguments.Parse"/> 一致：<c>eq &lt;= 0</c> 或键为空 ⇒ 坏段。</para>
 /// </summary>
-public static class UsharpKeyValueLine
+public static class UsharpKeyValueLineParser
 {
     /// <summary>切分一行；<paramref name="raw"/> 为 null/空白 ⇒ 坏行。</summary>
     public static UsharpKeyValueLine Split(string? raw)

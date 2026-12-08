@@ -40,7 +40,7 @@ public static class UsharpDeclarationBody
             if (line.Length == 0) continue;
             if (line[0] == '#') continue;
 
-            var kv = UsharpKeyValueLine.Split(line);
+            var kv = UsharpKeyValueLineParser.Split(line);
             if (kv.IsBad)
             {
                 unparsed.Add(line);

@@ -144,6 +144,7 @@ export type {
   LayoutRoom,
   LayoutShell,
   LayoutSpace,
+  LayoutSurfaceRegion,
   LayoutWall,
   LayoutZone,
   SpaceKind,

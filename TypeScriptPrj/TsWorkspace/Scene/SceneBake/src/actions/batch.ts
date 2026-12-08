@@ -26,11 +26,16 @@ interface BatchItemDecl {
 
 interface BatchManifest {
   schema?: string;
-  items: BatchItemDecl[];
+  /** 逐条声明（v1）：name 可省，省则取配方文件名。 */
+  items?: BatchItemDecl[];
+  /** 简写（v2）：只写相对 recipeRoot 的子路径，名字一律取文件名。 */
+  list?: string[];
+  /** 简写（v2）的统一路径前缀，相对清单所在目录。 */
+  recipeRoot?: string;
   jobs?: number;
   modelsDir?: string;
   continueOnFail?: boolean;
-  /** 整批统一的表面层口径（fuse / 折痕 / AO / 焊接）；缺省全关。 */
+  /** 整批统一的表面层口径（fuse / 折痕 / AO / 焊接）；缺省全关。参数级 surface 优先。 */
   surface?: SurfaceLayerDecl;
 }
 
@@ -41,6 +46,8 @@ export interface BatchParams {
   readonly outDir: string;
   readonly jobs?: number;
   readonly modelsDir?: string;
+  /** 参数级表面层口径：同一条目列表可跑多套口径，覆盖清单里的 surface。 */
+  readonly surface?: SurfaceLayerDecl;
 }
 
 interface ItemOutcome {
@@ -147,8 +154,10 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
 
   const manifestPath = resolve(params.manifestPath);
   const manifest = readJson<BatchManifest>(manifestPath);
-  if (!Array.isArray(manifest.items) || manifest.items.length === 0) {
-    throw new Error(`manifest 没有 items: ${manifestPath}`);
+  const hasItems = Array.isArray(manifest.items) && manifest.items.length > 0;
+  const hasList = Array.isArray(manifest.list) && manifest.list.length > 0;
+  if (!hasItems && !hasList) {
+    throw new Error(`manifest 既没有 items 也没有 list: ${manifestPath}`);
   }
 
   const baseDir = dirname(manifestPath);
@@ -169,11 +178,22 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
   const cliPath = process.argv[1] ?? "";
   const useSubprocess = cliPath.endsWith("cli.js") && exists(cliPath);
 
-  const declarations = manifest.items.map((item) => {
-    const recipePath = resolve(baseDir, item.recipe);
-    const name = item.name ?? defaultName(recipePath);
-    return { ...item, recipePath, name };
-  });
+  // v2 简写解析：recipeRoot 是统一前缀，list 只写相对子路径，名字一律取文件名——
+  // 1043 条清单里的 {name, recipe} 对象有大半是重复前缀与重复字符串。
+  const recipeRootDir = manifest.recipeRoot ? resolve(baseDir, manifest.recipeRoot) : baseDir;
+  const declarations: { recipe: string; recipePath: string; name: string; baseline?: string }[] = hasList
+    ? (manifest.list ?? []).map((rel) => {
+        const recipePath = resolve(recipeRootDir, rel);
+        return { recipe: rel, recipePath, name: defaultName(recipePath) };
+      })
+    : (manifest.items ?? []).map((item) => {
+        const recipePath = resolve(baseDir, item.recipe);
+        const name = item.name ?? defaultName(recipePath);
+        return { ...item, recipePath, name };
+      });
+
+  // 表面层口径：参数级优先（同一份条目列表可跑 plain / 折痕 / AO 多套口径），清单级保留兼容。
+  const surface = params.surface ?? manifest.surface;
 
   const outcomes: ItemOutcome[] = [];
   const pending: typeof declarations = [];
@@ -182,7 +202,7 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
   for (const decl of declarations) {
     const started = Date.now();
     const workDir = itemWorkDir(outDir, decl.name);
-    const digest = itemDigest(decl.recipePath, manifest.surface);
+    const digest = itemDigest(decl.recipePath, surface);
     const previous = readItemManifest(workDir);
     if (previous && previous.digest === digest && previous.ok !== false && previous.glbPath && exists(previous.glbPath)) {
       const target = join(modelsDir, `${decl.name}.glb`);
@@ -215,7 +235,7 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
       workDir,
       modelPath,
       ...(decl.baseline ? { baselineDir: resolve(baseDir, decl.baseline) } : {}),
-      ...(manifest.surface ? { surface: manifest.surface } : {}),
+      ...(surface ? { surface } : {}),
     };
 
     let result: ActionResult | null = null;

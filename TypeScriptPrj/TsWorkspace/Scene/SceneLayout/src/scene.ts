@@ -62,6 +62,27 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
     }
   }
 
+  // 场地表面分区：通道/室内/边角各自的地面材质与脚步声，渲染侧按节点叠铺贴地平面。
+  for (const region of plan.zone?.surfaces ?? []) {
+    const cx = (region.rect.min.x + region.rect.max.x) / 2;
+    const cz = (region.rect.min.z + region.rect.max.z) / 2;
+    const loc = place(`surface.${region.id}`, cx, 0, cz);
+    nodes.push({
+      id: `surface.${region.id}`,
+      loc,
+      kind: "layout.surface",
+      params: {
+        surface: region.surface,
+        width: region.rect.max.x - region.rect.min.x,
+        depth: region.rect.max.z - region.rect.min.z,
+        centerX: cx,
+        centerZ: cz,
+        ...(region.params ?? {}),
+      },
+      tags: ["layout", "surface"],
+    });
+  }
+
   if (options.includeWalls !== false) {
     for (const wall of plan.walls) {
       const loc = place(`wall.${wall.index}`, wall.center.x, wall.center.y, wall.center.z);

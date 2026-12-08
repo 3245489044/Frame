@@ -285,6 +285,56 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
     };
   },
 
+  /** 裸土：干泥土色块、细碎颗粒与零星草根杂色，用于场区边角与未硬化地面。 */
+  dirt: (params) => {
+    const base = color(params, "baseColor", [0.34, 0.28, 0.19]);
+    const dry = num(params, "dry", 0.5);
+    return (u, v) => {
+      const macro = tileFbm(u, v, 3, 4);
+      const fine = tileFbm(u, v, 90, 3);
+      const clump = tileFbm(u, v, 10, 4);
+      const grassTint = smooth01(0.62, 0.85, tileFbm(u * 1.6, v * 1.6, 2, 3));
+      const shade = clamp01(0.72 + 0.34 * macro - 0.18 * (1 - fine));
+      const r = mixN(base[0] * shade, base[0] * 0.55, grassTint * 0.55);
+      const g = mixN(base[1] * shade, base[1] * 0.72, grassTint * 0.55);
+      const b = mixN(base[2] * shade, base[2] * 0.42, grassTint * 0.55);
+      return {
+        r: mixN(r, r * (0.8 + 0.3 * dry), 0.4),
+        g: mixN(g, g * (0.8 + 0.3 * dry), 0.4),
+        b: mixN(b, b * (0.8 + 0.3 * dry), 0.4),
+        height: fine * 0.22 + clump * 0.2 - grassTint * 0.05,
+        rough: 0.96 - fine * 0.06,
+        metal: 0.01,
+        ao: 1 - clump * 0.12,
+      };
+    };
+  },
+
+  /** 碎石/砾石：离散石粒高度差与灰褐杂色，用于车道边缘与碎屑散布区。 */
+  gravel: (params) => {
+    const base = color(params, "baseColor", [0.38, 0.36, 0.33]);
+    return (u, v) => {
+      const stones = cellSpots(u, v, 34, 0.55, 0.5);
+      const fine = tileFbm(u, v, 120, 3);
+      const dirt = tileFbm(u, v, 6, 3);
+      const stoneShade = mixN(0.55, 1.05, stones);
+      const shade = stoneShade * (0.8 + 0.3 * fine);
+      const r = base[0] * shade;
+      const g = base[1] * shade;
+      const b = base[2] * shade;
+      const dirtK = smooth01(0.55, 0.85, dirt) * 0.5;
+      return {
+        r: mixN(r, base[0] * 0.7 * (0.6 + 0.3 * fine), dirtK),
+        g: mixN(g, base[1] * 0.62 * (0.6 + 0.3 * fine), dirtK),
+        b: mixN(b, base[2] * 0.5 * (0.6 + 0.3 * fine), dirtK),
+        height: stones * 0.34 + fine * 0.12,
+        rough: 0.9 - stones * 0.08,
+        metal: 0.01,
+        ao: 1 - stones * 0.25,
+      };
+    };
+  },
+
   /** 混凝土板缝：骨料、气孔、裂缝与两块板之间的沉降缝。tone 为底色灰度。 */
   concrete_slab: (params) => {
     const tone = num(params, "tone", 0.53);

@@ -35,9 +35,11 @@ export interface DetailOptions {
   readonly ribWidth?: number;
   /** 附加件数占原件数的上限（三角数同比例，因为每件都是 108 三角）。 */
   readonly maxAddedRatio?: number;
+  /** 绝对根数上限（由配方三角预算反推，防止细碎件多的资产被加强筋撑爆预算）。 */
+  readonly maxAdded?: number;
 }
 
-const DEFAULT_DETAIL: Required<DetailOptions> = {
+const DEFAULT_DETAIL: Required<Omit<DetailOptions, "maxAdded">> = {
   ribSpacing: 1.2,
   ribDepth: 0.012,
   ribWidth: 0.03,
@@ -92,7 +94,8 @@ export function planDetails(
 ): BoxPart[] {
   const config = { ...DEFAULT_DETAIL, ...options };
   const boxes = parts.map((part) => ({ part, box: aabbOf(part) }));
-  const budget = Math.max(1, Math.floor(parts.length * config.maxAddedRatio));
+  const ratioBudget = Math.max(1, Math.floor(parts.length * config.maxAddedRatio));
+  const budget = config.maxAdded !== undefined ? Math.max(0, Math.min(ratioBudget, config.maxAdded)) : ratioBudget;
   const added: BoxPart[] = [];
 
   for (const { part, box } of boxes) {

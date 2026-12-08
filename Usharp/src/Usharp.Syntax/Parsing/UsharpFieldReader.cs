@@ -1,0 +1,113 @@
+using System.Globalization;
+
+namespace Usharp.Syntax;
+
+/// <summary>
+/// 字段读取结果（A2 schema 版本）：三态（缺省 / 合法 / 非法）与原文保留；值类型与引用类型统一承载。
+/// <para>与既有 <see cref="UsharpFieldParseResult{T}"/>（约束 <c>struct</c>）并存：Int/Bool 继续走既有结果，
+/// Text/List/Enum/RefPair 走本结果；B2 不改动既有字段的结果类型。</para>
+/// </summary>
+/// <param name="State">在场状态。</param>
+/// <param name="Value">取值；缺省/非法为 null。</param>
+/// <param name="Raw">原始字段值。</param>
+public readonly record struct UsharpFieldRead(UsharpFieldState State, object? Value, string? Raw)
+{
+    public bool IsMissing => State == UsharpFieldState.Missing;
+    public bool IsValid => State == UsharpFieldState.Valid;
+    public bool IsInvalid => State == UsharpFieldState.Invalid;
+}
+
+/// <summary>
+/// 字段读取器（A2）：三态（缺省 / 合法 / 非法）只在这一处决定；缺省值只由 <see cref="UsharpFieldSpec"/> 给出。
+/// <para>
+/// 各读取方法复用 <see cref="UsharpLineReader"/> 既有词法口径（Int/Bool/List/NullIfEmpty），
+/// 不新增第二套解析；非法值一律保留 Raw、不静默回退默认值（对齐 §6.2 夹具 #4）。
+/// </para>
+/// </summary>
+public static class UsharpFieldReader
+{
+    /// <summary>文本字段：缺省/空串 ⇒ null；合法值 Trim。</summary>
+    public static UsharpFieldRead Text(
+        IReadOnlyDictionary<string, string> fields, UsharpFieldSpec spec)
+    {
+        var raw = fields.TryGetValue(spec.Key, out var value) ? value : null;
+        var text = UsharpLineReader.NullIfEmpty(raw);
+        return text is null
+            ? new(UsharpFieldState.Missing, null, raw)
+            : new(UsharpFieldState.Valid, text, raw);
+    }
+
+    /// <summary>可空文本：原样保留（空串可合法）。</summary>
+    public static UsharpFieldRead TextOrNull(
+        IReadOnlyDictionary<string, string> fields, UsharpFieldSpec spec)
+    {
+        var raw = fields.TryGetValue(spec.Key, out var value) ? value : null;
+        return raw is null
+            ? new(UsharpFieldState.Missing, null, null)
+            : new(UsharpFieldState.Valid, raw, raw);
+    }
+
+    /// <summary>列表字段：按 <see cref="UsharpFieldSpec.Separators"/> 去空切段。</summary>
+    public static UsharpFieldRead List(
+        IReadOnlyDictionary<string, string> fields, UsharpFieldSpec spec)
+    {
+        var raw = fields.TryGetValue(spec.Key, out var value) ? value : null;
+        if (raw is null) return new(UsharpFieldState.Missing, null, null);
+
+        var separators = spec.Separators ?? new[] { ',', ';' };
+        var items = UsharpLineReader.SplitList(raw, separators);
+        return new(UsharpFieldState.Valid, items, raw);
+    }
+
+    /// <summary>整数字段（不变文化；空串/不可解析 ⇒ Invalid，不猜值）。</summary>
+    public static UsharpFieldParseResult<int> Int(
+        IReadOnlyDictionary<string, string> fields, UsharpFieldSpec spec)
+    {
+        var raw = fields.TryGetValue(spec.Key, out var value) ? value : null;
+        return UsharpLineReader.ParseIntField(raw);
+    }
+
+    /// <summary>布尔字段（词表由 <see cref="UsharpFieldSpec.BoolLexicon"/> 声明）。</summary>
+    public static UsharpFieldParseResult<bool> Bool(
+        IReadOnlyDictionary<string, string> fields, UsharpFieldSpec spec)
+    {
+        var raw = fields.TryGetValue(spec.Key, out var value) ? value : null;
+        return UsharpLineReader.ParseBoolField(raw, spec.BoolLexicon);
+    }
+
+    /// <summary>受控词：须落在 <see cref="UsharpFieldSpec.Allowed"/> 内（大小写不敏感匹配）。</summary>
+    public static UsharpFieldRead Enum(
+        IReadOnlyDictionary<string, string> fields, UsharpFieldSpec spec)
+    {
+        var raw = fields.TryGetValue(spec.Key, out var value) ? value : null;
+        var text = UsharpLineReader.NullIfEmpty(raw);
+        if (text is null) return new(UsharpFieldState.Missing, null, raw);
+
+        if (spec.Allowed is not null && spec.Allowed.Count > 0)
+        {
+            var hit = spec.Allowed.FirstOrDefault(
+                a => string.Equals(a, text, StringComparison.OrdinalIgnoreCase));
+            if (hit is null) return new(UsharpFieldState.Invalid, null, raw);
+            text = hit;
+        }
+
+        return new(UsharpFieldState.Valid, text, raw);
+    }
+
+    /// <summary><c>左:右</c> 引用对：按首个 <c>:</c> 拆两段；缺任一段 ⇒ Invalid。</summary>
+    public static UsharpFieldRead RefPair(
+        IReadOnlyDictionary<string, string> fields, UsharpFieldSpec spec)
+    {
+        var raw = fields.TryGetValue(spec.Key, out var value) ? value : null;
+        var text = UsharpLineReader.NullIfEmpty(raw);
+        if (text is null) return new(UsharpFieldState.Missing, null, raw);
+
+        var colon = text.IndexOf(':');
+        if (colon <= 0 || colon == text.Length - 1) return new(UsharpFieldState.Invalid, null, raw);
+
+        var left = text[..colon].Trim();
+        var right = text[(colon + 1)..].Trim();
+        if (left.Length == 0 || right.Length == 0) return new(UsharpFieldState.Invalid, null, raw);
+        return new(UsharpFieldState.Valid, (left, right), raw);
+    }
+}

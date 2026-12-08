@@ -207,16 +207,12 @@ public static class UsharpLineReader
     public static IReadOnlyList<UsharpFieldIssue> DuplicateHeaderFields(DslDeclaration d)
     {
         var result = new List<UsharpFieldIssue>();
-        var raw = d.RawLine ?? string.Empty;
+        var head = UsharpHeaderLineParser.Parse(d.RawLine);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var part in raw.Split('|'))
+        foreach (var pair in head.Bag.Fields)
         {
-            var eq = part.IndexOf('=');
-            if (eq <= 0) continue;
-            var key = part[..eq].Trim();
-            if (key.Length == 0) continue;
-            if (!seen.Add(key))
-                result.Add(new UsharpFieldIssue(key, part[(eq + 1)..].Trim(), d.LineNumber,
+            if (!seen.Add(pair.Key))
+                result.Add(new UsharpFieldIssue(pair.Key, pair.Value, d.LineNumber,
                     UsharpFieldIssueKind.DuplicateKey));
         }
         return result;

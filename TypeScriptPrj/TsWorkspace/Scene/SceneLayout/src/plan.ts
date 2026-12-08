@@ -180,12 +180,23 @@ export interface LayoutPerimeterFeature {
   readonly params: Readonly<Record<string, unknown>>;
 }
 
-/** 场地：可玩范围 + 周长设施。 */
+/** 地面表面区域：一块矩形地面用哪种材质/脚步声；纯数据，不含 THREE。 */
+export interface LayoutSurfaceRegion {
+  readonly id: string;
+  /** 表面键：产品侧映射到材质与脚步声（concrete/metal/asphalt/dirt/gravel/wood/water）。 */
+  readonly surface: string;
+  readonly rect: LayoutRect;
+  /** 可选渲染参数（如散布种子），原样透传给产品装配层。 */
+  readonly params?: Readonly<Record<string, unknown>>;
+}
+
+/** 场地：可玩范围 + 周长设施 + 表面分区。 */
 export interface LayoutZone {
   readonly id: string;
   readonly bounds: LayoutGridRect;
   readonly gates: readonly LayoutGate[];
   readonly features: readonly LayoutPerimeterFeature[];
+  readonly surfaces?: readonly LayoutSurfaceRegion[];
 }
 
 export interface LayoutPropCollider {

@@ -23,7 +23,7 @@ public sealed record UsharpHeaderLine(string Id, string Body, KeyValueParseResul
 /// 不可机械合并；本类不取代各投影器的跳段策略，只统一「首段拆分 + 段词袋」口径。
 /// </para>
 /// </summary>
-public static class UsharpHeaderLine
+public static class UsharpHeaderLineParser
 {
     /// <summary>从原始头行解析；<paramref name="rawLine"/> 为 null/空白 ⇒ 空 Id/空 Body/空袋。</summary>
     public static UsharpHeaderLine Parse(string? rawLine, StringComparer? comparer = null)
@@ -38,11 +38,11 @@ public static class UsharpHeaderLine
         var close = raw.IndexOf(']');
         var rest = close >= 0 ? raw[(close + 1)..].Trim() : raw;
         var segments = rest.Split('|', StringSplitOptions.TrimEntries);
+        var headSegment = segments.Length > 0 ? segments[0].Trim() : string.Empty;
 
-        var head = segments.Length > 0 ? segments[0].Trim() : string.Empty;
-        var colon = head.IndexOf(':');
-        var id = (colon >= 0 ? head[..colon] : head).Trim();
-        var body = (colon >= 0 ? head[(colon + 1)..] : string.Empty).Trim();
+        var colon = headSegment.IndexOf(':');
+        var id = (colon >= 0 ? headSegment[..colon] : headSegment).Trim();
+        var body = (colon >= 0 ? headSegment[(colon + 1)..] : string.Empty).Trim();
 
         var bag = StrictKeyValueArguments.Parse(segments, skip: 1, comparer ?? StringComparer.OrdinalIgnoreCase);
         return new UsharpHeaderLine(id, body, bag);

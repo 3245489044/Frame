@@ -34,6 +34,8 @@ interface MigrateParams {
   readonly panels?: boolean;
   readonly panelPeriod?: number;
   readonly panelWave?: number;
+  /** 板面碎件覆盖阈值（默认 0.06）。 */
+  readonly panelCoverage?: number;
 }
 
 interface SkipReason {
@@ -43,6 +45,45 @@ interface SkipReason {
 }
 
 const BOX_KINDS = new Set(["crate", "wall"]);
+
+/** 玻璃/窗纱类材质：剖面化会把平板做成瓦楞，观感与物理都不对，直接排除。 */
+const CLEAR_BUCKET = /glass|clear|window|screen|net|mesh|fabric|cloth|tarp|film|acrylic/i;
+
+function clearBuckets(materials: readonly { id?: string; name?: string; opacity?: number }[] | undefined): string[] {
+  const out: string[] = [];
+  for (const item of materials ?? []) {
+    const id = typeof item.id === "string" ? item.id : typeof item.name === "string" ? item.name : "";
+    if (!id) continue;
+    const opacity = typeof item.opacity === "number" ? item.opacity : undefined;
+    if (CLEAR_BUCKET.test(id) || (opacity !== undefined && opacity < 0.999)) out.push(id);
+  }
+  return out;
+}
+
+/** 每个 box 零件的三角量级（bevel segments=2 实测约 10–12）。 */
+const TRI_PER_RIB = 12;
+/** 面板化与加强筋各吃"余量"的一半，合计不超过预算与基准用量之差。 */
+const SPARE_SHARE = 0.5;
+
+/** 每段波纹折算的三角量级（见 panels.ts 的 TRI_PER_PERIOD）。 */
+const TRI_PER_PANEL_PERIOD = 42;
+
+/** 预算余量 = 声明三角预算 − 零件基准占用（明确的"可花在增面上的钱"）。 */
+function spareTriOf(budget: Record<string, unknown> | undefined, partCount: number): number | undefined {
+  const maxTriangles = typeof budget?.["maxTriangles"] === "number" ? (budget["maxTriangles"] as number) : undefined;
+  if (maxTriangles === undefined) return undefined;
+  return Math.max(0, maxTriangles - partCount * TRI_PER_RIB);
+}
+
+/**
+ * 由配方声明的 `budget.maxTriangles` 反推加强筋根数上限。
+ * 零件本身也占三角：按 12/件粗扣后，余量的一半留给肋（另一半留给面板与折痕）。
+ */
+function ribCapOf(budget: Record<string, unknown> | undefined, partCount: number): number | undefined {
+  const spare = spareTriOf(budget, partCount);
+  if (spare === undefined) return undefined;
+  return Math.floor((spare * SPARE_SHARE) / TRI_PER_RIB);
+}
 
 function walk(dir: string): string[] {
   const out: string[] = [];
@@ -71,6 +112,9 @@ interface Migrated {
   readonly bucketCount: number;
   readonly detailCount: number;
   readonly panelCount: number;
+  readonly panelByKind: { vertical: number; top: number; floor: number };
+  readonly ribAbsorbed: number;
+  readonly droppedRibs: number;
 }
 
 function migrateOne(path: string, id: string, options: MigrateParams): Migrated | { readonly skip: SkipReason } {
@@ -147,22 +191,36 @@ function migrateOne(path: string, id: string, options: MigrateParams): Migrated 
   // 板件剖面化：把大平板换成真实起伏的挤出件（更贵但看得见），随后细节层跳过这些板。
   let finalParts: Record<string, unknown>[] = parts;
   let panelCount = 0;
+  let panelByKind = { vertical: 0, top: 0, floor: 0 };
+  let ribAbsorbed = 0;
+  let droppedRibs = 0;
   let panelAabbs: { min: V3; max: V3 }[] | undefined;
   if (options.panels) {
+    const spare = spareTriOf(expanded.budget as Record<string, unknown> | undefined, parts.length);
+    const triSpare = spare === undefined ? undefined : spare * SPARE_SHARE;
     const plan = planPanels(parts as unknown as BoxPart[], {
       ...(options.panelPeriod !== undefined ? { period: options.panelPeriod } : {}),
       ...(options.panelWave !== undefined ? { wave: options.panelWave } : {}),
+      ...(options.panelCoverage !== undefined ? { coverage: options.panelCoverage } : {}),
+      ...(triSpare !== undefined ? { triBudget: triSpare } : {}),
+      skipBuckets: clearBuckets(expanded.materials),
     });
     finalParts = plan.parts;
     panelCount = plan.panels;
+    panelByKind = { ...plan.byKind };
+    ribAbsorbed = plan.ribAbsorbed;
+    droppedRibs = plan.dropped.length;
     panelAabbs = plan.replaced;
   }
 
-  // 细节层：只加凸起加强筋，不动剪影。件数预算 30%，三角预算同比例（每件固定 ~108 三角）。
+  // 细节层：只加凸起加强筋，不动剪影。件数预算 30%，并受配方三角预算的反向约束
+  // （细碎件资产零件多但每件很小，按件数比例放肋会直接把预算撑爆 —— HESCO 类）。
   let detailCount = 0;
   if (options.detail) {
+    const maxAdded = ribCapOf(expanded.budget as Record<string, unknown> | undefined, parts.length);
     const extra = planDetails(parts as unknown as BoxPart[], {
       ...(options.ribSpacing !== undefined ? { ribSpacing: options.ribSpacing } : {}),
+      ...(maxAdded !== undefined ? { maxAdded } : {}),
     }, panelAabbs);
     for (const part of extra) finalParts.push({ ...part } as Record<string, unknown>);
     detailCount = extra.length;
@@ -195,7 +253,7 @@ function migrateOne(path: string, id: string, options: MigrateParams): Migrated 
     },
   };
 
-  return { id, source: path, recipe, partCount: finalParts.length, bucketCount: buckets.size, detailCount, panelCount };
+  return { id, source: path, recipe, partCount: finalParts.length, bucketCount: buckets.size, detailCount, panelCount, panelByKind, ribAbsorbed, droppedRibs };
 }
 
 export function runMigrateBoxes(paramsJson: string): { status: string; message: string; data: Record<string, unknown> } {
@@ -236,6 +294,17 @@ export function runMigrateBoxes(paramsJson: string): { status: string; message: 
     parts: migrated.reduce((sum, item) => sum + item.partCount, 0),
     detailParts: migrated.reduce((sum, item) => sum + item.detailCount, 0),
     panels: migrated.reduce((sum, item) => sum + item.panelCount, 0),
+    panelByKind: migrated.reduce(
+      (acc, item) => ({
+        vertical: acc.vertical + item.panelByKind.vertical,
+        top: acc.top + item.panelByKind.top,
+        floor: acc.floor + item.panelByKind.floor,
+      }),
+      { vertical: 0, top: 0, floor: 0 },
+    ),
+    ribAbsorbed: migrated.reduce((sum, item) => sum + item.ribAbsorbed, 0),
+    droppedRibs: migrated.reduce((sum, item) => sum + item.droppedRibs, 0),
+    panelAssets: migrated.filter((item) => item.panelCount > 0).length,
     recipeDir: params.recipesDir,
     outDir: params.outDir ?? null,
     samples: migrated.slice(0, 8).map((item) => ({
@@ -252,3 +321,5 @@ export function runMigrateBoxes(paramsJson: string): { status: string; message: 
     data: summary,
   };
 }
+
+

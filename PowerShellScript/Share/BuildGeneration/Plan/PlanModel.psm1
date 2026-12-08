@@ -162,7 +162,7 @@ function Resolve-BuildPlanOutcome {
         # 也绝不继续烘焙/编译（半套产物 = 运行期 TypeLoad 抽奖）。
         'output-in-use'     = @{ State = ''; PreserveState = $true; ExitCode = 5; ReasonCode = 'output-in-use' }
         # 判定段超预算（性能红线，不是判据缺口）：PreserveState ⇒ 回退 resume_state 可重试，
-        # 退出码 2 = 判据/前置不成立族（计划层未产出可用判定）。预算单源 = PlanContracts.DecisionBudgetMs。
+        # 退出码 2 = 判据/前置不成立族（计划层未产出可用判定）。预算单源 = PlanContracts.DecisionBudget（档位表；实现 = PlanBudget.psm1）。
         'decision-budget-exceeded' = @{ State = ''; PreserveState = $true; ExitCode = 2; ReasonCode = 'decision-budget-exceeded' }
         'schema-violation'  = @{ State = 'failed'; ExitCode = 1; ReasonCode = 'schema-violation' }
         'build-failed'      = @{ State = 'failed'; ExitCode = 0; ReasonCode = 'build-failed' }

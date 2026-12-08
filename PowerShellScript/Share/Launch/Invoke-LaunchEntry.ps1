@@ -919,7 +919,11 @@ if ($decision -eq 'Build') {
         switch ([int]$buildRc) {
             0 { }
             2 {
-                Write-LaunchConsole '[launch] exit 7：构建判据不可得（计划层 judge-unavailable）⇒ 拒绝启动，也不回退全量构建。' 'Red'
+                Write-LaunchConsole '[launch] exit 7：构建判据不可得（计划层 exit 2：judge-unavailable / 判定段超预算）⇒ 拒绝启动，也不回退全量构建。' 'Red'
+                if (-not [string]::IsNullOrWhiteSpace([string]$buildReasonHead)) {
+                    Write-LaunchConsole ('  原因：' + $buildReasonHead) 'Yellow'
+                }
+                Write-LaunchConsole '  处置：pwsh Frame\Invoke\Invoke-Frame.ps1 -Action build -Stage run（重测事实）；成本归因见 Data\Tests\build-plan\launch\build.log 的 decision-breakdown（预算表 = PlanContracts.psd1::DecisionBudget）' 'Yellow'
                 Exit-Launch -Code 7
             }
             5 {

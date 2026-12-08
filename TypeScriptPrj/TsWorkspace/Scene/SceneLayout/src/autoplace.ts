@@ -110,6 +110,25 @@ function useCapOf(className: string): number {
   return PER_ROOM_USE_CAPS[className] ?? 8;
 }
 
+/**
+ * 全图同款上限：单房上限只能挡住"一间屋里堆同款"，跨房仍可累积——
+ * 19 间房 × mass 上限 3 = 同一件大柜最多出现 57 次，头部集中度就是这么回来的。
+ * 这里按"每间房允许该 class 出现几件"折算成全图上限，超出即排除，
+ * 抽件会滑向同槽位的其它模型，而不是让一件模型霸榜整张图。
+ */
+const PER_ROOM_GLOBAL_QUOTA: Readonly<Record<string, number>> = {
+  'cover.mass': 1,
+  'cover.low': 1.2,
+  'prop.tall': 1.2,
+  'prop.decor': 1.5,
+};
+
+function globalCapOf(className: string, roomCount: number): number {
+  const quota = PER_ROOM_GLOBAL_QUOTA[className] ?? 2.5;
+  // 至少留 4 件：房间很少时上限别把该 class 直接掐死，牺牲多样性换可见密度不值得。
+  return Math.max(4, Math.round(Math.max(1, roomCount) * quota));
+}
+
 interface Box {
   minX: number;
   minZ: number;
@@ -155,6 +174,9 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
   const assetGroups = groupAssetsByClass(options.assets);
   // 可用的房间主题（资产 tags 的第一段），每间房抽一个，件数少的主题不入池。
   const themePool = collectThemes(options.assets);
+  // 全图同款计数：跨房共享，配合 globalCapOf 压头部集中度。
+  const globalUses = new Map<string, number>();
+  const placedRoomCount = options.rooms.length;
 
   for (const room of options.rooms) {
     const width = room.max.x - room.min.x;
@@ -217,6 +239,11 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
           if (!picked) break;
           // 单房同款触顶：把该件排进排除表，下一轮抽同槽位的其它模型。
           if ((uses.get(picked.asset.id) ?? 0) >= useCapOf(resolved.slot.class)) {
+            slotExcluded.add(picked.asset.id);
+            continue;
+          }
+          // 全图同款触顶：同一件模型在整张图的占比封顶，避免一屋重复没问题、全图却霸榜。
+          if ((globalUses.get(picked.asset.id) ?? 0) >= globalCapOf(resolved.slot.class, placedRoomCount)) {
             slotExcluded.add(picked.asset.id);
             continue;
           }
@@ -335,6 +362,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
         // 装饰件不占用掩体覆盖率预算。
         if (!decor) covered += footprintArea;
         uses.set(asset.id, (uses.get(asset.id) ?? 0) + 1);
+        globalUses.set(asset.id, (globalUses.get(asset.id) ?? 0) + 1);
 
         if (group) {
           const theme = themeOf(asset);

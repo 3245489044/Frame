@@ -124,8 +124,6 @@ param(
     [string]$Command = '',
     # 机读门禁结果（invoke-gatecheck 专用；机制 4 差集载体）。
     [string]$ResultJson = '',
-    [ValidateSet('fast')]
-    [string]$Tier = 'fast',
 
     [string]$CasesRoot = '',
     [string]$Out = '',

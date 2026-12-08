@@ -16,6 +16,7 @@ import {
   validateArchetypes,
   type RoomArchetype,
 } from "./archetype.js";
+import { DEFAULT_DOOR_BUFFER_DEPTH, DEFAULT_SPINE_WIDTH } from "./autoplace.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { GateSide } from "./plan.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
@@ -167,6 +168,13 @@ export interface AutoLayoutSpec {
    * 不参与通路连通性守卫，席位抽样也按小件放宽，因此可以在通行空隙里成簇加密。
    */
   decorDensityScale?: number;
+  /**
+   * 门洞缓冲区纵深（米），默认 DEFAULT_DOOR_BUFFER_DEPTH。
+   * 该带内不许放物件；大掩体（集装箱）在默认纵深下常常找不到连续靠墙空地。
+   */
+  doorBufferDepth?: number;
+  /** 门到房心的主脊通道宽度（米），默认 DEFAULT_SPINE_WIDTH。 */
+  spineWidth?: number;
 }
 
 export interface LayoutConfig {
@@ -266,6 +274,8 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
         densityScale: input.autoLayout.densityScale ?? 1,
         maxCoverage: input.autoLayout.maxCoverage ?? DEFAULT_MAX_COVERAGE,
         decorDensityScale: input.autoLayout.decorDensityScale ?? 1,
+        doorBufferDepth: input.autoLayout.doorBufferDepth ?? DEFAULT_DOOR_BUFFER_DEPTH,
+        spineWidth: input.autoLayout.spineWidth ?? DEFAULT_SPINE_WIDTH,
       }
     : undefined;
   return {
@@ -545,6 +555,16 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
     if (config.autoLayout.decorDensityScale !== undefined && !(config.autoLayout.decorDensityScale > 0)) {
       bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.decorDensityScale 必须 > 0", {
         path: "autoLayout.decorDensityScale",
+      });
+    }
+    if (config.autoLayout.doorBufferDepth !== undefined && !(config.autoLayout.doorBufferDepth > 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.doorBufferDepth 必须 > 0", {
+        path: "autoLayout.doorBufferDepth",
+      });
+    }
+    if (config.autoLayout.spineWidth !== undefined && !(config.autoLayout.spineWidth > 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.spineWidth 必须 > 0", {
+        path: "autoLayout.spineWidth",
       });
     }
     if (config.assets.length === 0) {

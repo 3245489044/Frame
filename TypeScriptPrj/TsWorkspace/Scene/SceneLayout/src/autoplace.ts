@@ -57,6 +57,10 @@ export interface AutoLayoutOptions {
    * 因此密度上调不会把房间封成死胡同——这条约束与模型无关，只看占地。
    */
   readonly keepPassagesOpen?: boolean;
+  /** 门洞缓冲区纵深（米），默认 DEFAULT_DOOR_BUFFER_DEPTH；调小才能把大件摆到门侧墙边。 */
+  readonly doorBufferDepth?: number;
+  /** 门到房心的主脊通道宽度（米），默认 DEFAULT_SPINE_WIDTH；调小给大件留出连续靠墙带。 */
+  readonly spineWidth?: number;
 }
 
 export interface AutoLayoutResult {
@@ -70,7 +74,8 @@ const DECOR_ITEM_GAP = 0.02;
 /** 散点候选席位数：实体掩体保守抽样，装饰件加密抽样以填满通行空隙。 */
 const SCATTER_SEATS = 10;
 const DECOR_SCATTER_SEATS = 40;
-const DOOR_BUFFER_DEPTH = 2.8;
+/** 门洞缓冲区纵深默认值（米）：从门洞往房间内延伸的一段走廊不让物件占用。 */
+export const DEFAULT_DOOR_BUFFER_DEPTH = 2.8;
 const DOOR_BUFFER_SIDE = 0.4;
 const SEAT_JITTER = 0.18;
 const EPS = 1e-6;
@@ -85,8 +90,8 @@ const GUARD_CELL = 0.4;
 const GUARD_RADIUS = 0.5;
 const GUARD_WALL_INSET = 0.35;
 const GUARD_MAX_CANDIDATES = 4;
-/** 门到房心的“主脊”通道宽度（米）。横穿房间的大件不得压在这条带上。 */
-const SPINE_WIDTH = 2.6;
+/** 门到房心的“主脊”通道宽度默认值（米）。横穿房间的大件不得压在这条带上。 */
+export const DEFAULT_SPINE_WIDTH = 2.6;
 /** 门内落点离墙面的距离（米），与守卫判定保持同一口径。 */
 const DOOR_PORTAL_DEPTH = 1.15;
 
@@ -127,6 +132,8 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
   const keepOut = options.keepOut ?? [];
   const densityScale = options.densityScale ?? 1;
   const decorDensityScale = options.decorDensityScale ?? 1;
+  const doorBufferDepth = options.doorBufferDepth ?? DEFAULT_DOOR_BUFFER_DEPTH;
+  const spineWidth = options.spineWidth ?? DEFAULT_SPINE_WIDTH;
   // 目录按类别 × 材质预分组一次，选件不再每槽位全目录扫描。
   const assetGroups = groupAssetsByClass(options.assets);
 
@@ -143,7 +150,10 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     const coverageLimit = area * maxCoverage;
     const longAxis: "x" | "z" = width >= depth ? "x" : "z";
     const roomDoors = options.doors.filter((door) => door.a === room.id || door.b === room.id);
-    const doorZones = [...buildDoorZones(room, roomDoors), ...buildSpineZones(room, roomDoors)];
+    const doorZones = [
+      ...buildDoorZones(room, roomDoors, doorBufferDepth),
+      ...buildSpineZones(room, roomDoors, spineWidth),
+    ];
     const center = { x: (room.min.x + room.max.x) / 2, z: (room.min.z + room.max.z) / 2 };
 
     const placed: PlacedBox[] = [];
@@ -159,81 +169,94 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
       for (let item = 0; item < resolved.count; item++) {
         const group = resolved.slot.group;
         const groupState = group ? groups.get(group) : undefined;
-        const choice = chooseAsset({
-          assets: options.assets,
-          groups: assetGroups,
-          className: resolved.slot.class,
-          role: room.role,
-          uses,
-          groupState,
-          material: resolved.material,
-          rng: options.rng,
-        });
-        if (!choice) {
-          bag.info(
-            LayoutDiagnosticCode.PropNoAsset,
-            `房间 ${room.id} 的槽位 ${resolved.slot.class} 没有可用资产`,
-            { path: `rooms.${room.id}` },
-          );
-          break;
-        }
-        const isDecor = !choice.asset.solid;
+        const slotExcluded = new Set<string>();
 
-        const seats = buildSeats({
-          room,
-          asset: choice.asset,
-          variant: choice.variant,
-          affinity: resolved.affinity,
-          longAxis,
-          axis: resolved.slot.axis ?? "auto",
-          center,
-          groupState,
-          doorZones,
-          keepOut,
-          rng: options.rng,
-        });
-        const ranked = rankSeats(seats, {
-          room,
-          affinity: resolved.affinity,
-          asset: choice.asset,
-          center,
-          placedSolid,
-          placedDecor,
-          doorZones,
-          keepOut,
-          groupState,
-        });
-
-        const decor = !choice.asset.solid;
+        let choice: { asset: NormalizedAssetSpec; variant: NormalizedVariantSpec } | null = null;
         let seat: Seat | null = null;
         let budgetExhausted = false;
-        for (const candidate of ranked.slice(0, GUARD_MAX_CANDIDATES)) {
-          // 可穿行装饰不计入掩体覆盖率预算：预算只约束会挡路的实体掩体。
-          if (!decor) {
-            const candidateArea = areaOf(choice.asset, choice.variant.scale) * choice.asset.coverageWeight;
-            if (covered + candidateArea > coverageLimit) {
-              budgetExhausted = true;
-              break;
+        let lastDecor = false;
+
+        // 实体掩体大件排不下时，排除该件、回退同池更小 footprint 的候选再试；
+        // 覆盖率预算耗尽或候选池耗尽才放弃这一件。
+        for (let attempt = 0; attempt <= options.assets.length; attempt++) {
+          const picked = chooseAsset({
+            assets: options.assets,
+            groups: assetGroups,
+            className: resolved.slot.class,
+            role: room.role,
+            uses,
+            groupState,
+            material: resolved.material,
+            exclude: slotExcluded,
+            rng: options.rng,
+          });
+          if (!picked) break;
+          lastDecor = !picked.asset.solid;
+
+          const seats = buildSeats({
+            room,
+            asset: picked.asset,
+            variant: picked.variant,
+            affinity: resolved.affinity,
+            longAxis,
+            axis: resolved.slot.axis ?? "auto",
+            center,
+            groupState,
+            doorZones,
+            keepOut,
+            rng: options.rng,
+          });
+          const ranked = rankSeats(seats, {
+            room,
+            affinity: resolved.affinity,
+            asset: picked.asset,
+            center,
+            placedSolid,
+            placedDecor,
+            doorZones,
+            keepOut,
+            groupState,
+          });
+
+          let candidateSeat: Seat | null = null;
+          for (const candidate of ranked.slice(0, GUARD_MAX_CANDIDATES)) {
+            // 可穿行装饰不计入掩体覆盖率预算：预算只约束会挡路的实体掩体。
+            if (!lastDecor) {
+              const candidateArea = areaOf(picked.asset, picked.variant.scale) * picked.asset.coverageWeight;
+              if (covered + candidateArea > coverageLimit) {
+                budgetExhausted = true;
+                break;
+              }
             }
+            if (guard && picked.asset.solid && !guard.allows([
+              ...placed,
+              {
+                minX: candidate.x - candidate.ex,
+                minZ: candidate.z - candidate.ez,
+                maxX: candidate.x + candidate.ex,
+                maxZ: candidate.z + candidate.ez,
+                assetId: picked.asset.id,
+                solid: true,
+              },
+            ])) {
+              continue; // 会把门 / 锚点切断，换下一个座位
+            }
+            candidateSeat = candidate;
+            break;
           }
-          if (guard && choice.asset.solid && !guard.allows([
-            ...placed,
-            {
-              minX: candidate.x - candidate.ex,
-              minZ: candidate.z - candidate.ez,
-              maxX: candidate.x + candidate.ex,
-              maxZ: candidate.z + candidate.ez,
-              assetId: choice.asset.id,
-              solid: true,
-            },
-          ])) {
-            continue; // 会把门 / 锚点切断，换下一个座位
+
+          if (budgetExhausted) break;
+          if (candidateSeat) {
+            choice = picked;
+            seat = candidateSeat;
+            break;
           }
-          seat = candidate;
-          break;
+          // 无合法座位：实体件排除后重试更小候选；装饰件跳过这一件。
+          if (lastDecor) break;
+          slotExcluded.add(picked.asset.id);
         }
 
-        if (!seat) {
+        if (!choice || !seat) {
           bag.info(
             budgetExhausted ? LayoutDiagnosticCode.PropCoverageBudget : LayoutDiagnosticCode.PropNoSeat,
             budgetExhausted
@@ -241,11 +264,11 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
               : `房间 ${room.id} 的槽位 ${resolved.slot.class} 找不到合法位置`,
             { path: `rooms.${room.id}` },
           );
-          // 可穿行装饰找不到空位时跳过这一件、继续摆下一件；只有实体掩体预算耗尽
-          // （或该槽位没有可用资产）才中断整槽，避免单点落位失败带走整槽余量。
-          if (isDecor) continue;
+          if (lastDecor) continue;
           break;
         }
+
+        const decor = !choice.asset.solid;
 
         const footprintArea = areaOf(choice.asset, choice.variant.scale) * choice.asset.coverageWeight;
 
@@ -315,8 +338,10 @@ function chooseAsset(request: {
   readonly groupState?: GroupState;
   readonly material?: 'decor' | 'solid';
   readonly rng: Rng;
+  /** 调用方排除：上一个候选排不下时不再抽中。 */
+  readonly exclude?: ReadonlySet<string>;
 }): { asset: NormalizedAssetSpec; variant: NormalizedVariantSpec } | null {
-  const excluded = new Set<string>();
+  const excluded = new Set<string>(request.exclude ?? []);
   for (let attempt = 0; attempt < request.assets.length + 1; attempt++) {
     const candidates = poolFromGroup(request.groups, {
       className: request.className,
@@ -643,8 +668,8 @@ function doorPortal(room: LayoutRoom, door: LayoutDoor): { x: number; z: number 
  * 门与房心之间天然连通，剩下的连通性守卫只需要处理锚点被围死这种局部情况。
  * 用 L 形而不是 AABB，避免门偏离房心时把半个房间划成禁区。
  */
-function buildSpineZones(room: LayoutRoom, doors: readonly LayoutDoor[]): Box[] {
-  const so = SPINE_WIDTH / 2;
+function buildSpineZones(room: LayoutRoom, doors: readonly LayoutDoor[], spineWidth: number): Box[] {
+  const so = spineWidth / 2;
   const center = { x: (room.min.x + room.max.x) / 2, z: (room.min.z + room.max.z) / 2 };
   const zones: Box[] = [];
   for (const door of doors) {
@@ -680,28 +705,28 @@ function buildSpineZones(room: LayoutRoom, doors: readonly LayoutDoor[]): Box[] 
   return zones;
 }
 
-/** 门洞缓冲区：从门洞往房间内延伸 DOOR_BUFFER_DEPTH 的一段走廊，物件不得占用。 */
-function buildDoorZones(room: LayoutRoom, doors: readonly LayoutDoor[]): Box[] {
+/** 门洞缓冲区：从门洞往房间内延伸 depth 的一段走廊，物件不得占用。 */
+function buildDoorZones(room: LayoutRoom, doors: readonly LayoutDoor[], depth: number): Box[] {
   const zones: Box[] = [];
   for (const door of doors) {
     const halfWidth = door.width / 2 + DOOR_BUFFER_SIDE;
     if (door.wallAxis === "z") {
       const towardPositive = room.min.x >= door.coord - 0.05;
-      const start = towardPositive ? door.coord : door.coord - DOOR_BUFFER_DEPTH;
+      const start = towardPositive ? door.coord : door.coord - depth;
       zones.push({
-        minX: Math.min(start, start + DOOR_BUFFER_DEPTH),
-        maxX: Math.max(start, start + DOOR_BUFFER_DEPTH),
+        minX: Math.min(start, start + depth),
+        maxX: Math.max(start, start + depth),
         minZ: door.span[0] - halfWidth,
         maxZ: door.span[1] + halfWidth,
       });
     } else {
       const towardPositive = room.min.z >= door.coord - 0.05;
-      const start = towardPositive ? door.coord : door.coord - DOOR_BUFFER_DEPTH;
+      const start = towardPositive ? door.coord : door.coord - depth;
       zones.push({
         minX: door.span[0] - halfWidth,
         maxX: door.span[1] + halfWidth,
-        minZ: Math.min(start, start + DOOR_BUFFER_DEPTH),
-        maxZ: Math.max(start, start + DOOR_BUFFER_DEPTH),
+        minZ: Math.min(start, start + depth),
+        maxZ: Math.max(start, start + depth),
       });
     }
   }

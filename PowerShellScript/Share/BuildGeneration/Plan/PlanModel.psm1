@@ -161,6 +161,9 @@ function Resolve-BuildPlanOutcome {
         # 回退 resume_state（默认 frozen），不置永久 failed（占用是环境事实，退出宿主后重跑即可），
         # 也绝不继续烘焙/编译（半套产物 = 运行期 TypeLoad 抽奖）。
         'output-in-use'     = @{ State = ''; PreserveState = $true; ExitCode = 5; ReasonCode = 'output-in-use' }
+        # 判定段超预算（性能红线，不是判据缺口）：PreserveState ⇒ 回退 resume_state 可重试，
+        # 退出码 2 = 判据/前置不成立族（计划层未产出可用判定）。预算单源 = PlanContracts.DecisionBudgetMs。
+        'decision-budget-exceeded' = @{ State = ''; PreserveState = $true; ExitCode = 2; ReasonCode = 'decision-budget-exceeded' }
         'schema-violation'  = @{ State = 'failed'; ExitCode = 1; ReasonCode = 'schema-violation' }
         'build-failed'      = @{ State = 'failed'; ExitCode = 0; ReasonCode = 'build-failed' }
         'bake-failed'       = @{ State = 'failed'; ExitCode = 0; ReasonCode = 'bake-failed' }
@@ -226,7 +229,7 @@ function Invoke-BuildPlanModelSelfTest {
     Add-Case 'V7-unknown-action' ([bool](-not $t.Allowed -and $t.ExitCode -eq 2)) ("exit={0}" -f $t.ExitCode)
 
     # 结局表写入的 State 必须 ∈ 词表（PreserveState=$true 的结局不改写 state，豁免）。
-    $outcomes = @('judge-unavailable', 'output-in-use', 'schema-violation', 'build-failed', 'bake-failed', 'snapshot-failed', 'not-effective', 'provenance-not-converged')
+    $outcomes = @('judge-unavailable', 'output-in-use', 'schema-violation', 'build-failed', 'bake-failed', 'snapshot-failed', 'not-effective', 'provenance-not-converged', 'decision-budget-exceeded')
     $badStates = @($outcomes | Where-Object {
             $o = Resolve-BuildPlanOutcome -Outcome $_
             -not $o.PreserveState -and $vocab -notcontains $o.State
@@ -236,6 +239,11 @@ function Invoke-BuildPlanModelSelfTest {
     # AUDIT-12 B3：占用结局 = 忙族（exit 5 + 回退 resume_state），枚举可判。
     $o = Resolve-BuildPlanOutcome -Outcome 'output-in-use'
     Add-Case 'V9-outcome-output-in-use' ([bool]($o.PreserveState -and $o.ExitCode -eq 5 -and $o.ReasonCode -eq 'output-in-use')) `
+        ("preserve={0} exit={1}" -f $o.PreserveState, $o.ExitCode)
+
+    # 判定预算超限 = 可重试的性能红线（PreserveState + exit 2），与占用/判据缺口同族。
+    $o = Resolve-BuildPlanOutcome -Outcome 'decision-budget-exceeded'
+    Add-Case 'V10-outcome-decision-budget' ([bool]($o.PreserveState -and $o.ExitCode -eq 2 -and $o.ReasonCode -eq 'decision-budget-exceeded')) `
         ("preserve={0} exit={1}" -f $o.PreserveState, $o.ExitCode)
 
     $failed = @($cases | Where-Object { -not $_.Ok }).Count

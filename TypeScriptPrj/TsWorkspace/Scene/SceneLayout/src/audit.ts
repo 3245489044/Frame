@@ -169,7 +169,20 @@ export function auditWalkability(
   }
 
   let freeCells = 0;
-  for (let index = 0; index < blocked.length; index++) if (blocked[index] === 0) freeCells++;
+  // 场区外沿以外是野地：永远不可达，计入分母只会把可走率压成常数，分项对道具失去分辨力。
+  // 可达性仍按完整 bounds 泛洪，所以 escaped-interior 的漏口检测不受影响。
+  const interior = options.interior;
+  for (let index = 0; index < blocked.length; index++) {
+    if (blocked[index] === 1) continue;
+    if (interior) {
+      const i = index % cols;
+      const j = (index - i) / cols;
+      const x = bounds.minX + (i + 0.5) * cell;
+      const z = bounds.minZ + (j + 0.5) * cell;
+      if (x < interior.minX || x > interior.maxX || z < interior.minZ || z > interior.maxZ) continue;
+    }
+    freeCells++;
+  }
 
   const issues: WalkAuditIssue[] = [];
   if (startBlocked) {

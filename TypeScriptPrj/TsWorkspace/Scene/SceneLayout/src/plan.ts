@@ -9,9 +9,9 @@
  */
 
 import type { Diagnostic, Vec3 } from "scene-framework";
+import { canonical, digestOf as digestOfScope } from "scene-framework";
 
 import type { NormalizedLayoutConfig, LayoutRole } from "./config.js";
-import { hashSeed } from "scene-framework";
 
 export type LayoutAnchorKind = "entry" | "exit" | "loot" | "spawn";
 
@@ -285,30 +285,8 @@ export function contentDigestOf(
 }
 
 function digestOf(value: unknown): string {
-  const hash = hashSeed("scene-layout", canonical(value));
-  return hash.toString(16).padStart(8, "0");
+  return digestOfScope("scene-layout", value);
 }
 
-/**
- * 稳定序列化：键排序、数字四舍五入到 1e-4、跳过 undefined。
- * 同一份计划在任何机器上都应产出同一个字符串（不含浮点尾差）。
- */
-export function canonical(value: unknown): string {
-  if (value === null) return "null";
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return "null";
-    const rounded = Math.round(value * 1e4) / 1e4;
-    return JSON.stringify(Object.is(rounded, -0) ? 0 : rounded);
-  }
-  if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "undefined") return "null";
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record)
-      .filter((key) => record[key] !== undefined)
-      .sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
-  }
-  return "null";
-}
+/** 稳定序列化由 scene-framework 统一；包内继续公开同一符号，调用方不变。 */
+export { canonical };

@@ -28,6 +28,8 @@ export interface BuildSceneOptions {
   colliders?: ColliderSink;
   /** 过程化行为种子；默认由 sceneId + version 派生。 */
   seed?: number;
+  /** 共享单位盒；省略时由实例创建并在 dispose 释放。 */
+  unitBox?: THREE.BoxGeometry;
 }
 
 export interface SceneInstance {
@@ -48,6 +50,8 @@ export function buildScene(plan: ScenePlan, options: BuildSceneOptions): SceneIn
 
   const batches = new BatchCollector();
   const colliders = options.colliders ?? new ArrayColliderSink();
+  const unitBox = options.unitBox ?? new THREE.BoxGeometry(1, 1, 1);
+  const ownsUnitBox = options.unitBox === undefined;
   const rng = createRng(options.seed ?? hashSeed(plan.sceneId, plan.version));
   const updaters: UpdateFn[] = [];
   const disposers: Array<() => void> = [];
@@ -58,6 +62,7 @@ export function buildScene(plan: ScenePlan, options: BuildSceneOptions): SceneIn
     ...(options.assets ? { assets: options.assets } : {}),
     batches,
     colliders,
+    unitBox,
     rng,
     diagnostics,
     addUpdate(update) {
@@ -127,6 +132,7 @@ export function buildScene(plan: ScenePlan, options: BuildSceneOptions): SceneIn
         if (ctx.assets?.ownsGeometry(geometry)) continue;
         geometry.dispose();
       }
+      if (ownsUnitBox && !geometries.has(unitBox)) unitBox.dispose();
 
       batches.clear();
       root.removeFromParent();

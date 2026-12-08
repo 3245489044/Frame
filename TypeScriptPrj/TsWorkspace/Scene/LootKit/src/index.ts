@@ -20,8 +20,8 @@ export type {
 } from "./items.js";
 export { LootError } from "./items.js";
 
-export { GridInventory, defaultItemCatalog, itemSize, setDefaultItemCatalog } from "./grid.js";
-export type { AddStackResult, GridOptions } from "./grid.js";
+export { GridInventory, defaultItemCatalog, itemSize, setDefaultItemCatalog, transferStack } from "./grid.js";
+export type { AddStackResult, GridOptions, StackTransferResult } from "./grid.js";
 
 export { SearchFlow, revealedFor, searchDurationFor } from "./search.js";
 export type { ContainerSpecSource, SearchTick, SearchableContainer } from "./search.js";

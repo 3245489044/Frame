@@ -7,6 +7,12 @@
  */
 
 export type { BuildContext, PropBuilder, UpdateFn } from "./adapter/context.js";
+export { placeAsset, placePart, placeProp } from "./adapter/placement.js";
+export type {
+  PlaceAssetOptions,
+  PlacementContext,
+  PlaceSpec,
+} from "./adapter/placement.js";
 export { PropRegistry } from "./adapter/registry.js";
 export { BatchCollector } from "./adapter/batches.js";
 export type { BatchSpec, InstanceAttributeSpec } from "./adapter/batches.js";

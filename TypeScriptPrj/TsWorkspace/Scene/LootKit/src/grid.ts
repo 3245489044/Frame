@@ -27,6 +27,16 @@ export interface AddStackResult {
   readonly instances: readonly ItemInstance[];
 }
 
+/** 跨格栅转移一叠的结果；放不下的部分已放回来源格栅。 */
+export interface StackTransferResult {
+  /** 实际进入目标格栅的数量。 */
+  readonly moved: number;
+  /** 仍留在来源格栅的数量（含完全没搬动的情况）。 */
+  readonly remainder: number;
+  /** 放回来源格栅的实例，供调用方提示/记录。 */
+  readonly back: readonly ItemInstance[];
+}
+
 /** 旋转后的真实占位；不可旋转的物品忽略 rotated。 */
 export function itemSize(def: LootItemDef, rotated: boolean): readonly [number, number] {
   return rotated && def.rotatable ? [def.size[1], def.size[0]] : def.size;
@@ -202,6 +212,42 @@ export class GridInventory {
     return { added: quantity - remaining, remainder: remaining, instances };
   }
 
+  /**
+   * 跨格栅转移一叠：目标尽量装，装不下的部分放回来源原格。
+   * 先加后删——目标侧抛错（如目录缺 id）时来源不受影响；单个格栅内的原子性由 addStack/place 保证。
+   */
+  transferStack(from: GridInventory, to: GridInventory, uid: string): StackTransferResult {
+    const entry = from.entry(uid);
+    if (!entry) return { moved: 0, remainder: 0, back: [] };
+
+    const { instance } = entry;
+    const result = to.addStack(instance.itemId, instance.quantity);
+    from.remove(uid);
+
+    if (result.remainder === 0) {
+      return { moved: result.added, remainder: 0, back: [] };
+    }
+
+    // 原 uid 在原格已释放，余量按原坐标放回；部分转移时同一 uid 继续代表剩余那叠。
+    const backInstance: ItemInstance = {
+      ...instance,
+      quantity: result.remainder,
+      rotated: entry.placement.rotated,
+    };
+    const placed = from.place(backInstance, entry.placement);
+    if (placed) {
+      return {
+        moved: result.added,
+        remainder: result.remainder,
+        back: [{ ...backInstance, rotated: placed.rotated }],
+      };
+    }
+
+    // 理论上原格刚被腾空，place 必定成功；若目录/尺寸在转移途中变化，退回按堆叠补位。
+    const fallback = from.addStack(instance.itemId, result.remainder);
+    return { moved: result.added, remainder: fallback.remainder, back: fallback.instances };
+  }
+
   remove(uid: string): ItemInstance | null {
     const index = this.list.findIndex((entry) => entry.instance.uid === uid);
     if (index < 0) return null;
@@ -281,6 +327,11 @@ export class GridInventory {
     }
     return true;
   }
+}
+
+/** 跨格栅转移（自由函数入口；`from.transferStack` 是同一实现的实例入口）。 */
+export function transferStack(from: GridInventory, to: GridInventory, uid: string): StackTransferResult {
+  return from.transferStack(from, to, uid);
 }
 
 function cloneEntry(entry: GridEntry): GridEntry {

@@ -109,6 +109,7 @@ export type { SpringState } from "./math/spring.js";
 
 export type { Rng } from "./procedural/rng.js";
 export { createRng, hashSeed, parkMiller } from "./procedural/rng.js";
+export { canonical, digestOf } from "./hash.js";
 export {
   clamp01,
   fbm2,

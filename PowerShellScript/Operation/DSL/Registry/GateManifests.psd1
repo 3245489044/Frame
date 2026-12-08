@@ -2369,6 +2369,17 @@
         Note = 'Cline 交接单端口（F3）：handoff_to_cline 定义=1 / HandoffAsync 调用=1 / 不直造执行器 / 声明面齐备 / 负对照必红'
         Tier = 'fast'
     }
+    HermeticCleanup = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Agent'
+        Expect = 0
+        Family = 'Runtime'
+        Form = 'Consistency'
+        Note = '清理/断言读源同源（HermeticCleanup）：清理面经 AgentUiLibraryData.TryGetNodeStore 回退到 nodesByTask 同源 · `rnd.<container>.` 前缀保护 · 删除走 TryGetNodeDelete 单入口 · 删后同源复读；负对照（round-only/缺断言载体）'
+        Tier = 'fast'
+    }
     HistoryAssemblySurface = @{
         Args = @{
             Check = $true

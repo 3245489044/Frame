@@ -490,6 +490,7 @@ public sealed class DeclarationLayout
             new("commands", new[] { "commands" }, true, new[] { "_deprecated" }, DeclarationNaming.RoleBasename),
             new("state", new[] { "state" }, true, new[] { "_deprecated" }, DeclarationNaming.RoleBasename),
             new("relations", new[] { "relations" }, true, new[] { "_deprecated" }, DeclarationNaming.RoleBasename),
+            new("facts", new[] { "facts" }, true, new[] { "_deprecated" }, DeclarationNaming.RoleBasename),
             new("ui", new[] { "ui" }, false, new[] { "_deprecated" }, DeclarationNaming.FullPath),
             new("gather", new[] { "gather" }, false, new[] { "_deprecated" }, DeclarationNaming.FullPath),
             new("types", new[] { "types" }, false, new[] { "_deprecated" }, DeclarationNaming.FullPath),
@@ -506,7 +507,7 @@ public sealed class DeclarationLayout
 
         var bundles = new List<DeclarationBundle>
         {
-            new("core", new[] { "nodes", "workflows", "keyspaces", "commands", "state", "relations", "prompt", "llm" },
+            new("core", new[] { "nodes", "workflows", "keyspaces", "commands", "state", "relations", "facts", "prompt", "llm" },
                 Array.Empty<string>()),
             new("toolface", new[] { "keyspaces", "toolface" }, Array.Empty<string>()),
             new("ui", new[] { "ui" }, Array.Empty<string>()),

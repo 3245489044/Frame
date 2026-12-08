@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（208 件）
+## Agent（209 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
@@ -83,6 +83,7 @@
 | `GenerationRebuildChain` | full | 0 | Meta | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Meta\Check-GenerationRebuildChain.ps1` |
 | `GlassAcceptancePipeline` | fast | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-GlassAcceptancePipeline.ps1` |
 | `HandoffSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-HandoffSingle.ps1` |
+| `HermeticCleanup` | fast | 0 | Runtime | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-HermeticCleanup.ps1` |
 | `HistoryAssemblySurface` | full | 0 | Presentation | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-HistoryAssemblySurface.ps1` |
 | `HostAccessNoRestate` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-HostAccessNoRestate.ps1` |
 | `IdentityTemplatePrefix` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-IdentityTemplatePrefix.ps1` |

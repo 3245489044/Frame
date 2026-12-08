@@ -32,8 +32,23 @@ public sealed record DeclarationClosureSpec(
     string? Role = null,
     IReadOnlyList<UsharpDiagnostic>? LoadDiagnostics = null)
 {
-    /// <summary>冻结产物闭包（nodes/workflows/keyspaces/commands/state/relations + 根级段声明）。</summary>
-    public static DeclarationClosureSpec Bundle(string root) => DeclarationLayout.Default.Spec("core", root);
+    /// <summary>冻结产物闭包（nodes/workflows/keyspaces/commands/state/relations/facts + 根级段声明）。</summary>
+    /// <remarks>
+    /// **布局真源 = 配置根 <c>declaration-layout.json</c>**（缺失/非法 ⇒ 内置缺省，诊断随闭包并入编译）。
+    /// 旧实现固定读 <see cref="DeclarationLayout.Default"/>，导致「只改布局数据、新增角色（如 facts）」对闭包不可见：
+    /// 新增 <c>Config/facts/*.ushar</c> 后仍编出 0 个 <c>[FactEntity]</c>，运行期表现为 facts-plan-missing。
+    /// </remarks>
+    public static DeclarationClosureSpec Bundle(string root) => SpecFromLayout("core", root);
+
+    /// <summary>按闭包号取规格：配置布局优先（缺该闭包才回落内置），禁「改了数据但闭包不认」。</summary>
+    private static DeclarationClosureSpec SpecFromLayout(string bundleId, string root)
+    {
+        var layout = DeclarationLayout.FromRoot(root);
+        var declared = layout.Bundles.Any(b => string.Equals(b.Name, bundleId, StringComparison.OrdinalIgnoreCase));
+        return declared
+            ? layout.Spec(bundleId, root)
+            : DeclarationLayout.Default.Spec(bundleId, root);
+    }
 
     /// <summary>键空间闭包（仅 keyspaces 目录）。</summary>
     public static DeclarationClosureSpec Keyspaces(string root)

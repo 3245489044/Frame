@@ -186,8 +186,15 @@ function Get-VerifyPathRecords {
     $byRel = @{}
     foreach ($raw in @($Paths)) {
         if ([string]::IsNullOrWhiteSpace([string]$raw)) { continue }
-        $record = Get-VerifyPathRecord -RepoRoot $RepoRoot -Path ([string]$raw)
-        if ($null -ne $record) { $byRel[$record.Rel] = $record }
+        # 防御性入参归一：不依赖上游编码形态（数组可能被拼成逗号/分号/换行混合的单一串；空格不拆，合法路径可含空格）。
+        # 多路径去重成一个不存在的路径会让摘要恒为 missing ⇒ 源码改了指纹不变 ⇒ R11 误判同闭包。
+        # 只按分隔符拆分，路径内的空格与反斜杠保留（Windows 路径必须完整）。
+        $separators = [char[]]@(',', ';', [char]13, [char]10)
+        foreach ($part in ([string]$raw).Split($separators, [System.StringSplitOptions]::None)) {
+            if ([string]::IsNullOrWhiteSpace($part)) { continue }
+            $record = Get-VerifyPathRecord -RepoRoot $RepoRoot -Path $part.Trim()
+            if ($null -ne $record) { $byRel[$record.Rel] = $record }
+        }
     }
     return @($byRel.Values | Sort-Object -Property Rel)
 }

@@ -83,13 +83,24 @@ public sealed class TaskReferenceGrounding
                 return;
             }
         }
-        // 端点镜像（task / node）由关系聚拢点的 provision= 委托承担；未装配时保留兼容镜像（零回归）。
-        if (!_relations.UsesGather)
-            await EnsureTaskMirrorAsync(taskKey, ct).ConfigureAwait(false);
+        // 端点镜像（task / node）由关系聚拢点的 provision= 委托承担；未装配 ⇒ 显式失败（R-02）。
+        RequireGather();
         var result = await _relations
             .EnsureNodeTaskAsync(taskKey, nodeKey, workflowId, ct)
             .ConfigureAwait(false);
         RelationResultGuard.ThrowIfFailed(result);
+    }
+
+    /// <summary>
+    /// 端点补齐唯一原语 = 聚拢点 <c>provision=</c>；未装配 ⇒ 显式失败（R-02：禁止「无 gather 就自己镜像」）。
+    /// </summary>
+    private void RequireGather()
+    {
+        if (!_relations.UsesGather)
+        {
+            throw new InvalidOperationException(
+                "gather-unassembled：端点补齐需聚拢点装配（禁未装配时自行镜像）");
+        }
     }
 
     /// <summary>
@@ -123,13 +134,8 @@ public sealed class TaskReferenceGrounding
 
         if (existing.Count == 0) return 0;
 
-        // 端点镜像（task / node）由关系聚拢点的 provision= 委托承担；未装配时保留兼容镜像（零回归）。
-        if (!_relations.UsesGather)
-        {
-            await EnsureTaskMirrorAsync(taskKey, ct).ConfigureAwait(false);
-            foreach (var key in existing)
-                await _mirrors.EnsureNodeMirrorAsync(wf, key, null, ct).ConfigureAwait(false);
-        }
+        // 端点镜像（task / node）由关系聚拢点的 provision= 委托承担；未装配 ⇒ 显式失败（R-02）。
+        RequireGather();
 
         var result = await _relations
             .EnsureNodeTaskManyAsync(taskKey, existing, wf, ct)

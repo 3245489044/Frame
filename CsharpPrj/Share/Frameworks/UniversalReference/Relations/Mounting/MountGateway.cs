@@ -156,30 +156,19 @@ public sealed class MountGateway : IMountPort
             Actor: request.Actor,
             Origin: MapOrigin(request.Origin));
 
-        RelationResult result;
         var gather = _ports.Gather;
+        if (gather is null)
+        {
+            // 端点补齐只有一个原语（聚拢点 provision）；未装配 ⇒ 显式失败，禁止静默换写路径（R-02）。
+            return MountReceipt.Missing(request, writeOperation.Id, writeOperation.Edge, "gather-unassembled");
+        }
+
+        RelationResult result;
         try
         {
-            if (gather is not null)
-            {
-                result = await gather
-                    .InvokeByOperationAsync(writeOperation.Id, intent, relationRequest, ct)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                // 未装配聚拢点：端点 provision 由域镜像补齐（与 Gather 的 provision 语义一致）。
-                if (intent == RelationIntent.Ensure)
-                {
-                    await MirrorAsync(sourceDomain, sourceKey, ct).ConfigureAwait(false);
-                    foreach (var key in keys)
-                        await MirrorAsync(targetDomain, key, ct).ConfigureAwait(false);
-                }
-
-                result = intent == RelationIntent.Remove
-                    ? await _ports.Commands.RemoveAsync(writeOperation.Id, relationRequest, ct).ConfigureAwait(false)
-                    : await _ports.Commands.EnsureAsync(writeOperation.Id, relationRequest, ct).ConfigureAwait(false);
-            }
+            result = await gather
+                .InvokeByOperationAsync(writeOperation.Id, intent, relationRequest, ct)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
@@ -209,12 +198,6 @@ public sealed class MountGateway : IMountPort
             ok,
             reasonText,
             overall);
-    }
-
-    private static async Task MirrorAsync(IEntityDomain domain, string key, CancellationToken ct)
-    {
-        if (domain.Mirror is null) return;
-        await domain.Mirror(key, ct).ConfigureAwait(false);
     }
 
     /// <summary>中性语义 → 挂载结果（单表；新增终态 = 增一行，禁散落 switch）。</summary>

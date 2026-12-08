@@ -55,6 +55,7 @@ public sealed record UsharpFragmentDecl(
     /// <summary>投影单条 <c>[Fragment]</c>（无名 ⇒ null）。</summary>
     public static UsharpFragmentDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.FragmentPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         var unparsed = new List<string>();
@@ -74,20 +75,20 @@ public sealed record UsharpFragmentDecl(
             unknown.Add(key);
         }
 
-        var expectedRaw = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FragmentFieldExpected));
+        var expectedRaw = UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FragmentFieldExpected));
         int? expected = null;
         if (expectedRaw is not null && int.TryParse(expectedRaw, out var parsedExpected)) expected = parsedExpected;
 
         return new UsharpFragmentDecl(
             d.Name.Trim(),
-            (d.Field(UsharpLanguage.FragmentFieldKind) ?? string.Empty).Trim(),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldInBindings)),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldOutBindings)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FragmentFieldMachine)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FragmentFieldEffect)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FragmentFieldRead)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FragmentFieldWrite)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FragmentFieldComponent)),
+            (UsharpFieldReader.Field(d, UsharpLanguage.FragmentFieldKind) ?? string.Empty).Trim(),
+            UsharpLineReader.SplitList(UsharpFieldReader.Field(d, UsharpLanguage.FieldInBindings)),
+            UsharpLineReader.SplitList(UsharpFieldReader.Field(d, UsharpLanguage.FieldOutBindings)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FragmentFieldMachine)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FragmentFieldEffect)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FragmentFieldRead)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FragmentFieldWrite)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FragmentFieldComponent)),
             expectedRaw,
             expected,
             unparsed,

@@ -130,6 +130,7 @@ public sealed record UsharpFlowDecl(
 
     public static UsharpFlowDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.FlowPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         var steps = new List<UsharpFlowStep>();
         var unparsed = new List<UsharpLineIssue>();
@@ -144,22 +145,22 @@ public sealed record UsharpFlowDecl(
             if (step is not null) steps.Add(step with { LineNumber = lineNumber });
             else unparsed.Add(new UsharpLineIssue(text, lineNumber));
         }
-        var over = d.Field(UsharpLanguage.FieldOver);
-        var success = d.Field(UsharpLanguage.FieldSuccess);
+        var over = UsharpFieldReader.Field(d, UsharpLanguage.FieldOver);
+        var success = UsharpFieldReader.Field(d, UsharpLanguage.FieldSuccess);
         var process = d.HasField(UsharpLanguage.FieldProcess)
-            ? d.Field(UsharpLanguage.FieldProcess).Trim()
+            ? UsharpFieldReader.Field(d, UsharpLanguage.FieldProcess).Trim()
             : null;
         var order = d.HasField(UsharpLanguage.FieldOrder)
-            ? d.Field(UsharpLanguage.FieldOrder).Trim()
+            ? UsharpFieldReader.Field(d, UsharpLanguage.FieldOrder).Trim()
             : null;
         var stop = d.HasField(UsharpLanguage.FieldStop)
-            ? d.Field(UsharpLanguage.FieldStop).Trim()
+            ? UsharpFieldReader.Field(d, UsharpLanguage.FieldStop).Trim()
             : null;
         var budgetRaw = d.HasField(UsharpLanguage.FieldBudget)
-            ? d.Field(UsharpLanguage.FieldBudget).Trim()
+            ? UsharpFieldReader.Field(d, UsharpLanguage.FieldBudget).Trim()
             : null;
         var view = d.HasField(UsharpLanguage.FieldView)
-            ? d.Field(UsharpLanguage.FieldView).Trim()
+            ? UsharpFieldReader.Field(d, UsharpLanguage.FieldView).Trim()
             : null;
 
         return new UsharpFlowDecl(d.Name,
@@ -172,9 +173,9 @@ public sealed record UsharpFlowDecl(
             StopSpaceId = string.IsNullOrWhiteSpace(stop) ? null : stop,
             BudgetRaw = string.IsNullOrWhiteSpace(budgetRaw) ? null : budgetRaw,
             ViewId = string.IsNullOrWhiteSpace(view) ? null : view,
-            Connects = UsharpConnectDecl.ParseList(d.Field(UsharpLanguage.FieldConnects)),
+            Connects = UsharpConnectDecl.ParseList(UsharpFieldReader.Field(d, UsharpLanguage.FieldConnects)),
             RequiredPromptPorts = d.HasField(UsharpLanguage.FieldRequiredPromptPorts)
-                ? d.Field(UsharpLanguage.FieldRequiredPromptPorts)
+                ? UsharpFieldReader.Field(d, UsharpLanguage.FieldRequiredPromptPorts)
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 : Array.Empty<string>(),
             UnparsedLineIssues = unparsed,
@@ -202,10 +203,11 @@ public sealed record UsharpRefDecl(
 
     public static UsharpRefDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.RefPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var space = d.Field(UsharpLanguage.FieldSpace);
-        var key = d.Field(UsharpLanguage.FieldKey);
+        var space = UsharpFieldReader.Field(d, UsharpLanguage.FieldSpace);
+        var key = UsharpFieldReader.Field(d, UsharpLanguage.FieldKey);
 
         // 简写形态：`[Ref] Name: <SpaceId>:<Key>`（body 内含冒号）
         if (string.IsNullOrWhiteSpace(space) || string.IsNullOrWhiteSpace(key))
@@ -221,13 +223,13 @@ public sealed record UsharpRefDecl(
 
         return new UsharpRefDecl(
             d.Name, (space ?? "").Trim(), (key ?? "").Trim(),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldSrc)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldTgt)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldIntent)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldEdge)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldSrc)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldTgt)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldIntent)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldEdge)),
             d.SourceFile, d.LineNumber)
         {
-            Scope = d.HasField(UsharpLanguage.FieldScope) ? UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldScope)) : null,
+            Scope = d.HasField(UsharpLanguage.FieldScope) ? UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldScope)) : null,
         };
     }
 }

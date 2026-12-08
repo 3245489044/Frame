@@ -372,7 +372,7 @@ internal sealed class RelationGateRule : IGateRule<UsharpGateModel>
     private static void CheckViaChain(
         IConversionDiagnosticSink sink, UsharpDeriveDecl derive, IReadOnlyList<DslDeclaration> edges)
     {
-        static string End(DslDeclaration d, string key) => (d.Field(key) ?? string.Empty).Trim();
+        static string End(DslDeclaration d, string key) => (UsharpFieldReader.Field(d, key) ?? string.Empty).Trim();
 
         var firstSrc = End(edges[0], UsharpLanguage.FieldSrc);
         var lastTgt = End(edges[^1], UsharpLanguage.FieldTgt);

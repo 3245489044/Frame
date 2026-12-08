@@ -125,6 +125,7 @@ public sealed record UsharpGatherDecl(
     /// <summary>投影单条 <c>[Gather]</c> 声明（无名 ⇒ null；无法解析的续行落入 <see cref="UnparsedLines"/>，闸A 报出）。</summary>
     public static UsharpGatherDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.GatherPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         var kindField = "";
@@ -154,130 +155,67 @@ public sealed record UsharpGatherDecl(
         var bubbleAnchors = new List<string>();
         var hasPresentationMarker = false;
 
+        // 行分派表（R-01）：同一张表驱动首词识别与取值，禁止第二份 TryMarker 链。
+        var rowHandlers = new (string Marker, Action<string, string> Apply)[]
+        {
+            (UsharpLanguage.MarkerKindField, (_, v) => kindField = v),
+            (UsharpLanguage.MarkerGroupBy, (_, v) => groupBy = string.IsNullOrWhiteSpace(v) ? null : v),
+            (UsharpLanguage.MarkerReadScope, (_, v) => { readScope = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerReadSource, (_, v) => { readSource = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerReadEdge, (_, v) => { readEdge = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerReadNormalize, (_, v) => { readNormalize = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerReadOrder, (_, v) => { readOrder = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerReadEmpty, (_, v) => { readEmpty = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerReadAdapter, (_, v) => { readAdapter = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerReadKeyFamily, (_, v) => { readKeyFamily = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerReadSelection, (_, v) => { readSelection = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerReadDomain, (_, v) => { readDomain = v; hasReadMarker = true; }),
+            (UsharpLanguage.MarkerIdentity, (_, v) =>
+            {
+                identityKeys.Clear();
+                foreach (var part in v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    identityKeys.Add(part);
+                }
+                hasProjectionMarker = true;
+            }),
+            (UsharpLanguage.MarkerCollapse, (_, v) => { collapseMode = v.Trim(); hasProjectionMarker = true; }),
+            (UsharpLanguage.MarkerWindow, (l, v) =>
+            {
+                if (int.TryParse(v.Trim(), out var parsedWindow)) windowSize = parsedWindow;
+                else
+                {
+                    // 非法数字不得伪装成 0（E-13）：原文入 unparsed，由闸A 报「不可解析」而非「非正」。
+                    unparsed.Add(l);
+                    windowSize = 0;
+                }
+                hasProjectionMarker = true;
+            }),
+            (UsharpLanguage.MarkerFrameSelection, (_, v) => { frameSelection = string.IsNullOrWhiteSpace(v) ? null : v.Trim(); hasPresentationMarker = true; }),
+            (UsharpLanguage.MarkerTerminalPromotion, (_, v) => { terminalPromotion = string.IsNullOrWhiteSpace(v) ? null : v.Trim(); hasPresentationMarker = true; }),
+            (UsharpLanguage.MarkerBubbleAnchor, (l, v) =>
+            {
+                var anchor = v.Trim();
+                if (anchor.Length == 0) unparsed.Add(l);
+                else bubbleAnchors.Add(anchor);
+                hasPresentationMarker = true;
+            }),
+        };
+
         foreach (var raw in d.Continuation)
         {
             var line = raw.Trim();
             if (line.Length == 0) continue;
 
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerKindField, UsharpMarkerBoundary.WhitespaceExactLine, out var kindFieldValue))
+            var matched = false;
+            foreach (var row in rowHandlers)
             {
-                kindField = kindFieldValue;
-                continue;
+                if (!UsharpLineReader.TryMarker(line, row.Marker, UsharpMarkerBoundary.WhitespaceExactLine, out var value)) continue;
+                row.Apply(line, value);
+                matched = true;
+                break;
             }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerGroupBy, UsharpMarkerBoundary.WhitespaceExactLine, out var groupByValue))
-            {
-                groupBy = string.IsNullOrWhiteSpace(groupByValue) ? null : groupByValue;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadScope, UsharpMarkerBoundary.WhitespaceExactLine, out var readScopeValue))
-            {
-                readScope = readScopeValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadSource, UsharpMarkerBoundary.WhitespaceExactLine, out var readSourceValue))
-            {
-                readSource = readSourceValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadEdge, UsharpMarkerBoundary.WhitespaceExactLine, out var readEdgeValue))
-            {
-                readEdge = readEdgeValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadNormalize, UsharpMarkerBoundary.WhitespaceExactLine, out var readNormalizeValue))
-            {
-                readNormalize = readNormalizeValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadOrder, UsharpMarkerBoundary.WhitespaceExactLine, out var readOrderValue))
-            {
-                readOrder = readOrderValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadEmpty, UsharpMarkerBoundary.WhitespaceExactLine, out var readEmptyValue))
-            {
-                readEmpty = readEmptyValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadAdapter, UsharpMarkerBoundary.WhitespaceExactLine, out var readAdapterValue))
-            {
-                readAdapter = readAdapterValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadKeyFamily, UsharpMarkerBoundary.WhitespaceExactLine, out var readKeyFamilyValue))
-            {
-                readKeyFamily = readKeyFamilyValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadSelection, UsharpMarkerBoundary.WhitespaceExactLine, out var readSelectionValue))
-            {
-                readSelection = readSelectionValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerReadDomain, UsharpMarkerBoundary.WhitespaceExactLine, out var readDomainValue))
-            {
-                readDomain = readDomainValue;
-                hasReadMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerIdentity, UsharpMarkerBoundary.WhitespaceExactLine, out var identityValue))
-            {
-                identityKeys.Clear();
-                foreach (var part in identityValue.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                {
-                    identityKeys.Add(part);
-                }
-                hasProjectionMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerCollapse, UsharpMarkerBoundary.WhitespaceExactLine, out var collapseValue))
-            {
-                collapseMode = collapseValue.Trim();
-                hasProjectionMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerWindow, UsharpMarkerBoundary.WhitespaceExactLine, out var windowValue))
-            {
-                if (int.TryParse(windowValue.Trim(), out var parsedWindow)) windowSize = parsedWindow;
-                else
-                {
-                    // 非法数字不得伪装成 0（E-13）：原文入 unparsed，由闸A 报「不可解析」而非「非正」。
-                    unparsed.Add(line);
-                    windowSize = 0;
-                }
-                hasProjectionMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerFrameSelection, UsharpMarkerBoundary.WhitespaceExactLine, out var frameSelectionValue))
-            {
-                frameSelection = string.IsNullOrWhiteSpace(frameSelectionValue) ? null : frameSelectionValue.Trim();
-                hasPresentationMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerTerminalPromotion, UsharpMarkerBoundary.WhitespaceExactLine, out var terminalPromotionValue))
-            {
-                terminalPromotion = string.IsNullOrWhiteSpace(terminalPromotionValue) ? null : terminalPromotionValue.Trim();
-                hasPresentationMarker = true;
-                continue;
-            }
-            if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerBubbleAnchor, UsharpMarkerBoundary.WhitespaceExactLine, out var bubbleAnchorValue))
-            {
-                var anchor = bubbleAnchorValue.Trim();
-                if (anchor.Length == 0) unparsed.Add(line);
-                else bubbleAnchors.Add(anchor);
-                hasPresentationMarker = true;
-                continue;
-            }
-
+            if (matched) continue;
             if (UsharpLineReader.TryMarker(line, UsharpLanguage.MarkerFamily, UsharpMarkerBoundary.WhitespaceExactLine, out var familyValue))
             {
                 if (TryParseFamily(familyValue, out var name, out var kinds))

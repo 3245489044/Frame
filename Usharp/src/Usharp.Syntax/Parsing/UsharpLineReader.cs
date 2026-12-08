@@ -33,7 +33,14 @@ public enum UsharpFieldIssueKind
 
 /// <summary>一个在场但非法/重复的头字段或续行字段（行号用于精确诊断）。</summary>
 public sealed record UsharpFieldIssue(
-    string Field, string? Raw, int LineNumber, UsharpFieldIssueKind Kind);
+    string Field, string? Raw, int LineNumber, UsharpFieldIssueKind Kind)
+{
+    /// <summary>
+    /// 头行内段序（0-based；-1 = 不适用）。同一头行上重复键各占一段，
+    /// <see cref="LineNumber"/> 只到声明行，段序用于定位到具体那一段（R-08 方案 A）。
+    /// </summary>
+    public int SegmentIndex { get; init; } = -1;
+}
 
 /// <summary>首词标记的边界策略（调用方显式声明，禁隐式差异）。</summary>
 public enum UsharpMarkerBoundary
@@ -127,8 +134,11 @@ public static class UsharpLineReader
     }
 
     /// <summary>
-    /// 依据源文本中的原始缩进行，补齐 <see cref="DslDeclaration.ContinuationLineNumbers"/>。
-    /// 仅在映射缺失时执行；原有 <see cref="DslDeclaration.Continuation"/> 文本与顺序不变。
+    /// 兼容入口：仅当 <see cref="DslDeclaration.ContinuationLineNumbers"/> 缺失时按源文本补一次。
+    /// <para>
+    /// 终态已由 <c>DslParser</c> 持号遍历写入（R-05），本方法只为历史 DslDocument（未经该解析器）
+    /// 保底；重复续行文本在保底路径仍可能错配，故新路径禁再依赖它。
+    /// </para>
     /// </summary>
     public static void BindContinuationLineNumbers(DslDocument document, string? sourceText)
     {
@@ -230,7 +240,7 @@ public static class UsharpLineReader
             raw, Plate.DslMethod.Parsing.DslHeaderIdSeparator.FirstColon);
         var segments = parts.Segments;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var duplicates = new List<string>();
+        var duplicates = new List<(string Key, int SegmentIndex)>();
 
         for (var i = 0; i < segments.Count; i++)
         {
@@ -245,13 +255,17 @@ public static class UsharpLineReader
             if (eq <= 0) continue;
             var key = segment[..eq].Trim();
             if (key.Length == 0) continue;
-            if (!seen.Add(key)) duplicates.Add(key);
+            // 段序随重复项一并登记：同一头行重复键可定位到具体段（R-08；行号仍为声明行）。
+            if (!seen.Add(key)) duplicates.Add((key, i));
         }
 
         if (duplicates.Count == 0) return Array.Empty<UsharpFieldIssue>();
         var result = new List<UsharpFieldIssue>(duplicates.Count);
-        foreach (var key in duplicates)
-            result.Add(new UsharpFieldIssue(key, null, d.LineNumber, UsharpFieldIssueKind.DuplicateKey));
+        foreach (var (key, segmentIndex) in duplicates)
+            result.Add(new UsharpFieldIssue(key, null, d.LineNumber, UsharpFieldIssueKind.DuplicateKey)
+            {
+                SegmentIndex = segmentIndex,
+            });
         return result;
     }
 

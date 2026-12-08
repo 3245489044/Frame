@@ -22,7 +22,6 @@ public sealed class ContainerReferenceGrounding
     private readonly GraphEdgeWriter _edges;
     private readonly GraphMirrorWriter _mirrors;
     private readonly ReferenceGraphCoordinator _graph;
-    private readonly TaskReferenceGrounding _tasks;
     private readonly IRelationPorts _ports;
     private readonly ContainerRelationSurface _relations;
 
@@ -33,7 +32,8 @@ public sealed class ContainerReferenceGrounding
         _edges = edges ?? throw new ArgumentNullException(nameof(edges));
         _mirrors = mirrors ?? throw new ArgumentNullException(nameof(mirrors));
         _graph = graph ?? throw new ArgumentNullException(nameof(graph));
-        _tasks = tasks ?? throw new ArgumentNullException(nameof(tasks));
+        // task 镜像只经聚拢点 provision 承担（R-02）；此处只校验装配非空，不再持有第二写路径。
+        ArgumentNullException.ThrowIfNull(tasks);
         _ports = ports ?? throw new ArgumentNullException(nameof(ports));
         _relations = new ContainerRelationSurface(_ports);
     }
@@ -76,8 +76,9 @@ public sealed class ContainerReferenceGrounding
             throw new ContainerSelfLoopException(historyId, taskKey);
         if (!_relations.UsesGather)
         {
-            await EnsureHistoryMirrorAsync(historyId, ct).ConfigureAwait(false);
-            await _tasks.EnsureTaskMirrorAsync(taskKey, ct).ConfigureAwait(false);
+            // 端点补齐只有一个原语（聚拢点 provision=）；未装配 ⇒ 显式失败，禁止自行镜像（R-02）。
+            throw new InvalidOperationException(
+                "gather-unassembled：history_owns_task 端点补齐需聚拢点装配（禁未装配时自行镜像）");
         }
         var result = await _relations.AttachTaskAsync(historyId, taskKey, ct).ConfigureAwait(false);
         RelationResultGuard.ThrowIfFailed(result);

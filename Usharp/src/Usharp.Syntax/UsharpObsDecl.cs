@@ -50,21 +50,22 @@ public sealed record UsharpObsDecl(
 
     public static UsharpObsDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.ObsPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var required = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldRequired)) ?? UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldFields));
+        var required = UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldRequired)) ?? UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldFields));
         var unparsedEnums = new List<string>();
 
         return new UsharpObsDecl(
             d.Name,
-            ParseKind(d.Field(UsharpLanguage.FieldKind)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldParent)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldScope)),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldEntity)),
+            ParseKind(UsharpFieldReader.Field(d, UsharpLanguage.FieldKind)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldParent)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldScope)),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldEntity)),
             UsharpLineReader.SplitList(required, ','),
-            UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldMetrics), ','),
-            ParseEnums(d.Field(UsharpLanguage.FieldEnum), unparsedEnums),
-            UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldVersion)),
+            UsharpLineReader.SplitList(UsharpFieldReader.Field(d, UsharpLanguage.FieldMetrics), ','),
+            ParseEnums(UsharpFieldReader.Field(d, UsharpLanguage.FieldEnum), unparsedEnums),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldVersion)),
             d.SourceFile,
             d.LineNumber)
         {

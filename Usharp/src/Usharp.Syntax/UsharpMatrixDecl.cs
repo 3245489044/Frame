@@ -53,6 +53,7 @@ public sealed record UsharpMatrixDecl(
 
     public static UsharpMatrixDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.MatrixPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         var rows = new List<UsharpMatrixRow>();
         var rawLines = new List<string>();
@@ -72,12 +73,12 @@ public sealed record UsharpMatrixDecl(
             if (row is not null) rows.Add(row);
             else unparsed.Add(new UsharpLineIssue(line, d.ContinuationLineAt(index)));
         }
-        var over = d.Field(UsharpLanguage.FieldOver);
+        var over = UsharpFieldReader.Field(d, UsharpLanguage.FieldOver);
         return new UsharpMatrixDecl(d.Name, string.IsNullOrWhiteSpace(over) ? null : over.Trim(),
             rows, d.SourceFile, d.LineNumber)
         {
             ProcessId = d.HasField(UsharpLanguage.FieldProcess)
-                ? d.Field(UsharpLanguage.FieldProcess).Trim()
+                ? UsharpFieldReader.Field(d, UsharpLanguage.FieldProcess).Trim()
                 : null,
             RawLines = rawLines,
             UnparsedLineIssues = unparsed,

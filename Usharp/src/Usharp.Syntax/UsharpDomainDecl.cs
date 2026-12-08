@@ -83,6 +83,7 @@ public sealed record UsharpDomainDecl(
     /// <summary>投影单条 <c>[Domain]</c> 声明（无名 ⇒ null；无法解析的续行落入 <see cref="UnparsedLines"/>，闸A 报出）。</summary>
     public static UsharpDomainDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.DomainPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         var identity = "";

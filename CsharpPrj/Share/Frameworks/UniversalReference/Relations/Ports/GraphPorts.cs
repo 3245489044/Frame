@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 //   RelationMoveRequest,RelationMergeRequest,RelationGcRequest,IRelationMaintenancePort,
 //   RelationGuardPostures,RelationGuardPredicates,RelationGuard,RelationGuardContext,RelationGuardResult,IRelationGuardEvaluator,
 //   IRelationPorts,IRelationPortsProvider,IRelationOperationResolver,
-//   RelationEdgeSpec,RelationConstraintSpec,IRelationPolicy,IWorkflowNamespace,IEntityExistenceProbe,IRelationDiagnostics,
+//   RelationEdgeSpec,RelationConstraintSpec,IRelationPolicy,IWorkflowNamespace,IRowExistence,IEntityExistenceProbe,IRelationDiagnostics,
 //   RelationContainerStatus,RelationContainerResolution,IRelationContainerResolver,
 //   RelationOperation,RelationInvariant,RelationDerivation,RelationPlan,RelationBinding,RelationProvision,
 //   RelationViolationKind,RelationViolation,RelationIntent,IRelationGatherPoint,IRelationGatherPointByEdge
@@ -350,6 +350,17 @@ public enum EntityExistence
 
     /// <summary>判据不可用（探针未装配 / 读面抛错 / 类型未映射）：只能可见化，禁据此拒绝。</summary>
     Unobservable = 2,
+}
+
+/// <summary>
+/// 行存在性（只读行原语）：只回答「该实体在存储里有没有行」，
+/// **不**等价于「实体可用」（后者由 <see cref="IEntityExistenceProbe"/> 按 required 载体判定）。
+/// </summary>
+public interface IRowExistence
+{
+    Task<bool> ExistsAsync(string entityType, string id, CancellationToken ct = default);
+
+    bool IsMapped(string entityType);
 }
 
 /// <summary>端点存在性探针（写前判据；未装配 ⇒ 显式未装配实现）。</summary>

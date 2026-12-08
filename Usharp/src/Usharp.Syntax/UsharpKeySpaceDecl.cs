@@ -87,22 +87,63 @@ public sealed record UsharpKeySpaceDecl(
     /// <summary>无法识别的整行（原文 + 原始行号）。</summary>
     public IReadOnlyList<UsharpLineIssue> UnparsedLineIssues { get; init; } = Array.Empty<UsharpLineIssue>();
 
-    /// <summary>
-    /// 可识别续行首词表（**单源**：A3 双份清单收敛的第一处）。加首词只改本表；
-    /// 分派体（<see cref="From"/> 内的 TryHead 链）必须与本表同集（B3 下一步：由本表驱动 switch）。
-    /// </summary>
-    private static readonly string[] RowMarkers =
+    /// <summary>可识别续行种类（分派体按本枚举分支）。</summary>
+    private enum KeyRowKind
     {
-        "family", "surface", "axis", "canonical", "alias", "derived",
-        "port", "policy", "required-policy", "derive",
+        Family,
+        Surface,
+        Axis,
+        Canonical,
+        Alias,
+        Derived,
+        Port,
+        Policy,
+        RequiredPolicy,
+        Derive,
+    }
+
+    /// <summary>
+    /// 续行首词 → 行种类（**单源**，R-01）：<c>knownHead</c> 判定与分派体读同一张表。
+    /// 加首词只改本表一处，两处同时生效（禁再写第二份 TryHead 清单）。
+    /// </summary>
+    private static readonly (string Marker, KeyRowKind Kind)[] KeyRows =
+    {
+        ("family", KeyRowKind.Family),
+        ("surface", KeyRowKind.Surface),
+        ("axis", KeyRowKind.Axis),
+        ("canonical", KeyRowKind.Canonical),
+        ("alias", KeyRowKind.Alias),
+        ("derived", KeyRowKind.Derived),
+        ("port", KeyRowKind.Port),
+        ("policy", KeyRowKind.Policy),
+        ("required-policy", KeyRowKind.RequiredPolicy),
+        ("derive", KeyRowKind.Derive),
     };
+
+    /// <summary>首词命中（表驱动；未命中 ⇒ false，调用方按坏行处理）。</summary>
+    private static bool TryMatchRow(string head, out KeyRowKind kind, out string rest)
+    {
+        foreach (var (marker, rowKind) in KeyRows)
+        {
+            if (UsharpLineReader.TryHead(head, marker, out rest))
+            {
+                kind = rowKind;
+                return true;
+            }
+        }
+
+        kind = KeyRowKind.Family;
+        rest = string.Empty;
+        return false;
+    }
 
     /// <summary>投影单条 <c>[KeySpace]</c>（无名 ⇒ null）。</summary>
     public static UsharpKeySpaceDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.KeySpacePrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var domains = UsharpLineReader.SplitList(d.Field("domains"));
+        var domains = UsharpLineReader.SplitList(UsharpFieldReader.Field(d, "domains"));
         var families = new List<FamilyBuilder>();
         var byFamily = new Dictionary<string, FamilyBuilder>(StringComparer.Ordinal);
         var ports = new List<UsharpKeyPortDecl>();
@@ -190,12 +231,13 @@ public sealed record UsharpKeySpaceDecl(
                 FlushCanonical();
             }
 
-            var knownHead = RowMarkers.Any(m => UsharpLineReader.TryHead(head, m, out _));
+            var knownHead = TryMatchRow(head, out var rowKind, out var rowRest);
             if (knownHead)
                 UsharpLineReader.CollectBagIssues(bag, lineNumber, issues);
 
-            if (UsharpLineReader.TryHead(head, "family", out var familyId))
+            if (knownHead && rowKind == KeyRowKind.Family)
             {
+                var familyId = rowRest;
                 var family = Family(familyId);
                 family.Template = UsharpLineReader.Get(fields, "template") ?? family.Template;
                 family.FamilyPrefix = UsharpLineReader.Get(fields, "prefix") ?? family.FamilyPrefix;
@@ -219,9 +261,9 @@ public sealed record UsharpKeySpaceDecl(
                 continue;
             }
 
-            if (UsharpLineReader.TryHead(head, "surface", out var surfaceRef))
+            if (knownHead && rowKind == KeyRowKind.Surface)
             {
-                var (family, name) = UsharpLineReader.SplitRef(surfaceRef);
+                var (family, name) = UsharpLineReader.SplitRef(rowRest);
                 if (family.Length == 0 || name.Length == 0) { BadLine(line, lineNumber); continue; }
                 Family(family).Surfaces.Add(new UsharpKeySurfaceDecl(
                     family, name, UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "templates")),
@@ -229,9 +271,9 @@ public sealed record UsharpKeySpaceDecl(
                 continue;
             }
 
-            if (UsharpLineReader.TryHead(head, "axis", out var axisRef))
+            if (knownHead && rowKind == KeyRowKind.Axis)
             {
-                var (family, name) = UsharpLineReader.SplitRef(axisRef);
+                var (family, name) = UsharpLineReader.SplitRef(rowRest);
                 if (family.Length == 0 || name.Length == 0) { BadLine(line, lineNumber); continue; }
                 var required = BoolField(fields, "required", lineNumber);
                 Family(family).Axes.Add(new UsharpKeyAxisDecl(
@@ -247,9 +289,9 @@ public sealed record UsharpKeySpaceDecl(
                 continue;
             }
 
-            if (UsharpLineReader.TryHead(head, "canonical", out var canonicalRef))
+            if (knownHead && rowKind == KeyRowKind.Canonical)
             {
-                var segments = canonicalRef.Split('/', StringSplitOptions.TrimEntries);
+                var segments = rowRest.Split('/', StringSplitOptions.TrimEntries);
                 if (segments.Length != 3 || segments.Any(static s => s.Length == 0))
                 {
                     BadLine(line, lineNumber);
@@ -263,18 +305,18 @@ public sealed record UsharpKeySpaceDecl(
                 continue;
             }
 
-            if (UsharpLineReader.TryHead(head, "alias", out var aliasRef))
+            if (knownHead && rowKind == KeyRowKind.Alias)
             {
-                var (family, _) = UsharpLineReader.SplitRef(aliasRef);
+                var (family, _) = UsharpLineReader.SplitRef(rowRest);
                 var template = UsharpLineReader.Get(fields, "template") ?? UsharpLineReader.Get(fields, "templates");
                 if (family.Length == 0 || string.IsNullOrWhiteSpace(template)) { BadLine(line, lineNumber); continue; }
                 Family(family).Aliases.AddRange(UsharpLineReader.SplitList(template));
                 continue;
             }
 
-            if (UsharpLineReader.TryHead(head, "derived", out var derivedRef))
+            if (knownHead && rowKind == KeyRowKind.Derived)
             {
-                var derivedBag = StrictKeyValueArguments.Parse(new[] { derivedRef }, skip: 0, comparer: StringComparer.Ordinal);
+                var derivedBag = StrictKeyValueArguments.Parse(new[] { rowRest }, skip: 0, comparer: StringComparer.Ordinal);
                 if (derivedBag.Fields.Count == 0) { BadLine(line, lineNumber); continue; }
 
                 var derivedPair = derivedBag.Fields.First();
@@ -294,8 +336,9 @@ public sealed record UsharpKeySpaceDecl(
                 continue;
             }
 
-            if (UsharpLineReader.TryHead(head, "port", out var portName))
+            if (knownHead && rowKind == KeyRowKind.Port)
             {
+                var portName = rowRest;
                 var required = BoolField(fields, "required", lineNumber);
                 ports.Add(new UsharpKeyPortDecl(
                     portName, UsharpLineReader.Get(fields, "direction") ?? "In", UsharpLineReader.Get(fields, "family") ?? string.Empty,
@@ -309,23 +352,26 @@ public sealed record UsharpKeySpaceDecl(
                 continue;
             }
 
-            if (UsharpLineReader.TryHead(head, "policy", out var policyKey))
+            if (knownHead && rowKind == KeyRowKind.Policy)
             {
+                var policyKey = rowRest;
                 var value = UsharpLineReader.Get(fields, "value");
                 if (string.IsNullOrWhiteSpace(value)) { BadLine(line, lineNumber); continue; }
                 policies.Add(new UsharpKeyPolicyDecl(policyKey, value));
                 continue;
             }
 
-            if (UsharpLineReader.TryHead(head, "required-policy", out var requiredPolicyKey))
+            if (knownHead && rowKind == KeyRowKind.RequiredPolicy)
             {
+                var requiredPolicyKey = rowRest;
                 if (string.IsNullOrWhiteSpace(requiredPolicyKey)) { BadLine(line, lineNumber); continue; }
                 requiredPolicies.Add(new UsharpKeyRequiredPolicyDecl(requiredPolicyKey.Trim()));
                 continue;
             }
 
-            if (UsharpLineReader.TryHead(head, "derive", out var deriveName))
+            if (knownHead && rowKind == KeyRowKind.Derive)
             {
+                var deriveName = rowRest;
                 var chain = UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "chain"));
                 if (chain.Count == 0) { BadLine(line, lineNumber); continue; }
                 derives.Add(new UsharpKeyDeriveDecl(deriveName, chain));

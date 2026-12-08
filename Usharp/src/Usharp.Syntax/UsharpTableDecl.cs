@@ -51,16 +51,17 @@ public sealed record UsharpTableDecl(
     /// <summary>投影单条 <c>[Table]</c>（无名 ⇒ null）。</summary>
     public static UsharpTableDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.TablePrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var container = (d.Field(UsharpLanguage.FieldContainer) ?? string.Empty).Trim();
-        var keyColumn = (d.Field(UsharpLanguage.FieldKey) ?? string.Empty).Trim();
-        var indexRaw = (d.Field(UsharpLanguage.FieldIndex) ?? string.Empty).Trim();
+        var container = (UsharpFieldReader.Field(d, UsharpLanguage.FieldContainer) ?? string.Empty).Trim();
+        var keyColumn = (UsharpFieldReader.Field(d, UsharpLanguage.FieldKey) ?? string.Empty).Trim();
+        var indexRaw = (UsharpFieldReader.Field(d, UsharpLanguage.FieldIndex) ?? string.Empty).Trim();
         var indexColumns = SplitIndex(indexRaw);
         // 族归属与采集策略：声明面事实（缺省 = null，由门禁判红；禁在此推断默认值）。
-        var namespaceId = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldTableNamespace)?.Trim());
-        var capture = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldCapture)?.Trim().ToLowerInvariant());
-        var kind = UsharpLineReader.NullIfEmpty(d.Field(UsharpLanguage.FieldKind)?.Trim().ToLowerInvariant());
+        var namespaceId = UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldTableNamespace)?.Trim());
+        var capture = UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldCapture)?.Trim().ToLowerInvariant());
+        var kind = UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldKind)?.Trim().ToLowerInvariant());
 
         var columns = new List<UsharpColumnDecl>();
         var unparsed = new List<string>();

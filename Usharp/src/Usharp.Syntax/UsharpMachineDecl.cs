@@ -64,12 +64,13 @@ public sealed record UsharpMachineDecl(
 
     public static UsharpMachineDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.MachinePrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var over = d.Field(UsharpLanguage.FieldOver);
-        var versionRaw = d.Field(UsharpLanguage.FieldVersion);
-        var initial = d.Field(UsharpLanguage.FieldInitial);
-        var terminal = UsharpLineReader.SplitList(d.Field(UsharpLanguage.FieldTerminal), ',');
+        var over = UsharpFieldReader.Field(d, UsharpLanguage.FieldOver);
+        var versionRaw = UsharpFieldReader.Field(d, UsharpLanguage.FieldVersion);
+        var initial = UsharpFieldReader.Field(d, UsharpLanguage.FieldInitial);
+        var terminal = UsharpLineReader.SplitList(UsharpFieldReader.Field(d, UsharpLanguage.FieldTerminal), ',');
 
         int? version = null;
         if (!string.IsNullOrWhiteSpace(versionRaw) && int.TryParse(versionRaw.Trim(), out var parsed))

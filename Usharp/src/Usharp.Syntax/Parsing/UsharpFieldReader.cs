@@ -129,35 +129,56 @@ public static class UsharpFieldReader
         return bag;
     }
 
+    /// <summary>
+    /// 头字段原值单源（大小写不敏感、首值胜；缺省 ⇒ null，在场空串 ⇒ 空串）。
+    /// <para>声明头读取只经本方法：<see cref="Bag"/> 与全部 <c>(d, key)</c> 重载共用，禁再写 <c>d.Field(...)</c> 直读。</para>
+    /// </summary>
+    public static string? Raw(DslDeclaration d, string key)
+    {
+        ArgumentNullException.ThrowIfNull(d);
+        foreach (var pair in d.Fields)
+        {
+            if (string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase)) return pair.Value;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 头字段原值（缺省 ⇒ 空串）——与既有 <c>DslDeclaration.Field</c> 逐字等价，
+    /// 供尚未走净值口径的调用方迁移后保持原行为（禁再直接 <c>d.Field(...)</c>）。
+    /// </summary>
+    public static string Field(DslDeclaration d, string key) => Raw(d, key) ?? string.Empty;
+
     /// <summary>文本字段（缺省/空串 ⇒ null；净值口径单源 = <see cref="UsharpLineReader.NullIfEmpty"/>）。</summary>
     public static string? Text(DslDeclaration d, string key)
-        => UsharpLineReader.NullIfEmpty(d.Field(key));
+        => UsharpLineReader.NullIfEmpty(Raw(d, key));
 
     /// <summary>文本字段（缺省/空串 ⇒ 空串）：用于既有记录属性必须非空的字段。</summary>
     public static string OrEmpty(DslDeclaration d, string key)
-        => UsharpLineReader.NullIfEmpty(d.Field(key)) ?? string.Empty;
+        => UsharpLineReader.NullIfEmpty(Raw(d, key)) ?? string.Empty;
 
     /// <summary>列表字段（分隔符显式声明；缺省 <c>,</c>+<c>;</c>）。</summary>
     public static IReadOnlyList<string> List(DslDeclaration d, string key, params char[] separators)
-        => UsharpLineReader.SplitList(d.Field(key), separators);
+        => UsharpLineReader.SplitList(Raw(d, key), separators);
 
     /// <summary>整数字段（缺省 ⇒ Missing；在场但为空/非法 ⇒ Invalid；不猜值）。</summary>
     public static UsharpFieldParseResult<int> Int(DslDeclaration d, string key)
-        => UsharpLineReader.ParseIntField(d.HasField(key) ? d.Field(key) : null);
+        => UsharpLineReader.ParseIntField(Raw(d, key));
 
     /// <summary>整数字段（原样读取：缺省与空串都按 <see cref="UsharpLineReader.ParseIntField"/> 口径，空串 ⇒ Invalid）。</summary>
     public static UsharpFieldParseResult<int> IntRaw(DslDeclaration d, string key)
-        => UsharpLineReader.ParseIntField(d.Field(key));
+        => UsharpLineReader.ParseIntField(Raw(d, key));
 
     /// <summary>布尔字段（缺省 ⇒ Missing；非法 ⇒ Invalid；词表显式声明）。</summary>
     public static UsharpFieldParseResult<bool> Bool(
         DslDeclaration d, string key, UsharpBoolLexicon lexicon = UsharpBoolLexicon.NumericYes)
-        => UsharpLineReader.ParseBoolField(d.HasField(key) ? d.Field(key) : null, lexicon);
+        => UsharpLineReader.ParseBoolField(Raw(d, key), lexicon);
 
     /// <summary>布尔字段（原样读取：缺省即空串 ⇒ Invalid；只用于既有语义如此处）。</summary>
     public static UsharpFieldParseResult<bool> BoolRaw(
         DslDeclaration d, string key, UsharpBoolLexicon lexicon = UsharpBoolLexicon.NumericYes)
-        => UsharpLineReader.ParseBoolField(d.Field(key), lexicon);
+        => UsharpLineReader.ParseBoolField(Raw(d, key), lexicon);
 
     /// <summary>受控词（不在允许集 ⇒ Invalid；允许集为空 ⇒ 只做非空校验）。</summary>
     public static UsharpFieldRead Enum(

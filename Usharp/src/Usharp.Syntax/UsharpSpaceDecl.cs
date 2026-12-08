@@ -130,8 +130,9 @@ public sealed record UsharpSpaceDecl(
 
     public static UsharpSpaceDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.SpacePrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
-        var kindRaw = d.Field(UsharpLanguage.FieldKind)?.Trim();
+        var kindRaw = UsharpFieldReader.Field(d, UsharpLanguage.FieldKind)?.Trim();
         var declared = string.IsNullOrWhiteSpace(kindRaw) ? null : kindRaw;
 
         // kind= 在场但非法：只留诊断通道（US0006），**不做坐标装配** —— 否则非法声明会被
@@ -199,7 +200,7 @@ public sealed record UsharpSpaceDecl(
             }
             axes.Add(new UsharpAxis(m.Groups["name"].Value, valueKind, min, max));
         }
-        var contains = UsharpContainmentDecl.ParseList(d.Field(UsharpLanguage.FieldContains));
+        var contains = UsharpContainmentDecl.ParseList(UsharpFieldReader.Field(d, UsharpLanguage.FieldContains));
 
         return new UsharpSpaceDecl(d.Name, kind, axes, d.SourceFile, d.LineNumber)
         {

@@ -28,14 +28,14 @@ public sealed record UsharpProfileDecl(
 
         return new UsharpProfileDecl(
             d.Name.Trim(),
-            SplitList(d.Field("bands")),
-            IsOn(d.Field("skills")),
-            IsOn(d.Field("mode")),
-            IsOn(d.Field("tools")),
+            SplitList(UsharpFieldReader.Field(d, "bands")),
+            IsOn(UsharpFieldReader.Field(d, "skills")),
+            IsOn(UsharpFieldReader.Field(d, "mode")),
+            IsOn(UsharpFieldReader.Field(d, "tools")),
             d.SourceFile,
             d.LineNumber,
-            IsOn(d.Field("base")),
-            IsOn(d.Field("resources")));
+            IsOn(UsharpFieldReader.Field(d, "base")),
+            IsOn(UsharpFieldReader.Field(d, "resources")));
     }
 
     private static bool IsOn(string? value)

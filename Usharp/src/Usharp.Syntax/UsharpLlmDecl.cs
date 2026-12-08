@@ -38,6 +38,7 @@ public sealed record UsharpLlmDecl(
     /// <summary>投影单条 <c>[LLMDecl]</c>（无名 ⇒ null，由闸A 报出）。</summary>
     public static UsharpLlmDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.LlmDeclPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         // 续行 <key> = <value>（键序无关；后写覆盖）。历史例外：本声明续行优先于头，
@@ -49,7 +50,7 @@ public sealed record UsharpLlmDecl(
         string? Read(string key)
         {
             if (entries.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v)) return v;
-            return UsharpLanguage.NullIfEmpty(d.Field(key));
+            return UsharpLanguage.NullIfEmpty(UsharpFieldReader.Field(d, key));
         }
 
         var (outputRoot, outputType, outputFields) = ParseOutput(Read(UsharpLanguage.LlmFieldOutput));

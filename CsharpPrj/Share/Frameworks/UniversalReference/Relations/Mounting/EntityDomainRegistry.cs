@@ -42,7 +42,8 @@ public interface IEntityDomain
 
     IEntityKeyGrammar Keys { get; }
 
-    IEntityExistenceProbe? Probe { get; }
+    /// <summary>行存在性探针（域级；实体可用性由关系写前 <c>IEntityExistenceProbe</c> 按载体判定）。</summary>
+    IRowExistence? Probe { get; }
 
     Func<string, CancellationToken, Task>? Mirror { get; }
 
@@ -68,7 +69,7 @@ public interface IEntityDomain
 public sealed record EntityDomain(
     string EntityType,
     IEntityKeyGrammar Keys,
-    IEntityExistenceProbe? Probe = null,
+    IRowExistence? Probe = null,
     Func<string, CancellationToken, Task>? Mirror = null,
     string? StoreDomain = null,
     string? PurgeRecipe = null,

@@ -22,6 +22,7 @@ public sealed record UsharpBranchDecl(
 {
     public static UsharpBranchDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.BranchPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpBranchDecl(
             d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNode),
@@ -44,8 +45,9 @@ public sealed record UsharpSwitchDecl(
 
     public static UsharpSwitchDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.SwitchPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
-        var routes = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldRoutes), UsharpLanguage.FieldRoutes);
+        var routes = UsharpControlFlowFields.Parse(UsharpFieldReader.Field(d, UsharpLanguage.FieldRoutes), UsharpLanguage.FieldRoutes);
         return new UsharpSwitchDecl(
             d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNode),
             UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldSelector),
@@ -71,9 +73,10 @@ public sealed record UsharpCallDecl(
 
     public static UsharpCallDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.CallPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
-        var inBindings = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldInBindings), UsharpLanguage.FieldInBindings);
-        var outBindings = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldOutBindings), UsharpLanguage.FieldOutBindings);
+        var inBindings = UsharpControlFlowFields.Parse(UsharpFieldReader.Field(d, UsharpLanguage.FieldInBindings), UsharpLanguage.FieldInBindings);
+        var outBindings = UsharpControlFlowFields.Parse(UsharpFieldReader.Field(d, UsharpLanguage.FieldOutBindings), UsharpLanguage.FieldOutBindings);
         return new UsharpCallDecl(
             d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNode),
             UsharpFieldReader.Text(d, UsharpLanguage.FieldCallee), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldChildFlow),
@@ -102,15 +105,16 @@ public sealed record UsharpRegionDecl(
 
     public static UsharpRegionDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.RegionPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
-        var inBindings = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldInBindings), UsharpLanguage.FieldInBindings);
-        var outBindings = UsharpControlFlowFields.Parse(d.Field(UsharpLanguage.FieldOutBindings), UsharpLanguage.FieldOutBindings);
+        var inBindings = UsharpControlFlowFields.Parse(UsharpFieldReader.Field(d, UsharpLanguage.FieldInBindings), UsharpLanguage.FieldInBindings);
+        var outBindings = UsharpControlFlowFields.Parse(UsharpFieldReader.Field(d, UsharpLanguage.FieldOutBindings), UsharpLanguage.FieldOutBindings);
         return new UsharpRegionDecl(
             d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldNode),
             UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldChildFlow),
             UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldIteration),
             UsharpFieldReader.Text(d, UsharpLanguage.FieldJudge),
-            ParseInt(d.Field(UsharpLanguage.FieldMaxIterations)),
+            ParseInt(UsharpFieldReader.Field(d, UsharpLanguage.FieldMaxIterations)),
             inBindings.Map, outBindings.Map,
             d.SourceFile, d.LineNumber)
         {
@@ -135,6 +139,7 @@ public sealed record UsharpWhenDecl(
 {
     public static UsharpWhenDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.WhenPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpWhenDecl(
             d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow), UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFrom),
@@ -153,10 +158,11 @@ public sealed record UsharpGuardDecl(
 {
     public static UsharpGuardDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.GuardPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
         return new UsharpGuardDecl(
             d.Name, UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldFlow),
-            UsharpLanguage.SplitSegments(d.Field(UsharpLanguage.FieldNodes)).ToList(),
+            UsharpLanguage.SplitSegments(UsharpFieldReader.Field(d, UsharpLanguage.FieldNodes)).ToList(),
             d.SourceFile, d.LineNumber);
     }
 }

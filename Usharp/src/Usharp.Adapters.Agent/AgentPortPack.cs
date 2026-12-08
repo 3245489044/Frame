@@ -55,13 +55,13 @@ public sealed class AgentPortPack : UsharpDomainPackSpec
                         .Where(d => !string.IsNullOrWhiteSpace(d.Name))
                         .Select(d => new AgentPortNode(
                             d.Name!,
-                            UsharpLineReader.NullIfEmpty(d.Field("fn")),
-                            UsharpLineReader.SplitList(d.Field("inports"), ',', ' '),
-                            UsharpLineReader.SplitList(d.Field("outports"), ',', ' '),
+                            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "fn")),
+                            UsharpLineReader.SplitList(UsharpFieldReader.Field(d, "inports"), ',', ' '),
+                            UsharpLineReader.SplitList(UsharpFieldReader.Field(d, "outports"), ',', ' '),
                             d.SourceFile, d.LineNumber,
-                            UsharpLineReader.NullIfEmpty(d.Field("skill")),
-                            UsharpLineReader.NullIfEmpty(d.Field("llm")),
-                            UsharpLineReader.NullIfEmpty(d.Field("kind"))))),
+                            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "skill")),
+                            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "llm")),
+                            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "kind"))))),
             },
             new IGateRule<UsharpGateModel>[]
             {

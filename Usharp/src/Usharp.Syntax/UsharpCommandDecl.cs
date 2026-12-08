@@ -45,6 +45,7 @@ public sealed record UsharpCommandDecl(
     /// <summary>投影单条 <c>[Command]</c>（无名 ⇒ null）。</summary>
     public static UsharpCommandDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.CommandPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
         var ops = new List<UsharpCommandOpDecl>();
@@ -123,10 +124,10 @@ public sealed record UsharpCommandDecl(
 
         return new UsharpCommandDecl(
             action,
-            UsharpLineReader.NullIfEmpty(d.Field("channel")),
-            UsharpLineReader.NullIfEmpty(d.Field("default")),
-            UsharpLineReader.NullIfEmpty(d.Field("fallback")),
-            UsharpLineReader.SplitList(d.Field("ports")),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "channel")),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "default")),
+            UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "fallback")),
+            UsharpLineReader.SplitList(UsharpFieldReader.Field(d, "ports")),
             ops, keys, unparsed, d.SourceFile, d.LineNumber)
         {
             FieldIssues = issues,

@@ -252,10 +252,27 @@ internal readonly struct UsharpIdentitySyntax
         ArgumentNullException.ThrowIfNull(declaration);
 
         var comparer = StringComparer.OrdinalIgnoreCase;
+        if (!IsIdentityPrefix(declaration.Prefix))
+        {
+            return new UsharpIdentitySyntax(
+                string.Empty, string.Empty,
+                new Dictionary<string, string>(comparer),
+                Array.Empty<string>(), Array.Empty<string>());
+        }
+
         var head = UsharpHeaderLineParser.Parse(declaration.RawLine, comparer);
         var bag = head.Bag;
         var fields = new Dictionary<string, string>(bag.Fields, comparer);
 
         return new UsharpIdentitySyntax(head.Id, head.Body, fields, bag.Unparsed, bag.DuplicateKeys);
     }
+
+    /// <summary>身份组前缀守卫：直接调用各 <c>From</c> 时也拒绝错 kind。</summary>
+    private static bool IsIdentityPrefix(string prefix)
+        => prefix is UsharpLanguage.EntityPrefix
+            or UsharpLanguage.KeyLexiconPrefix
+            or UsharpLanguage.AnswerShapePrefix
+            or UsharpLanguage.WindowShapePrefix
+            or UsharpLanguage.KeyPolicyPrefix
+            or UsharpLanguage.KeyBridgePrefix;
 }

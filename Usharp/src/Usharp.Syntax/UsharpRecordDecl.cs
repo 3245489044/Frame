@@ -21,10 +21,11 @@ public sealed record UsharpRecordDecl(
     /// <summary>投影单条 <c>[Record]</c>（无名 ⇒ null）。</summary>
     public static UsharpRecordDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.RecordPrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var table = UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldTable));
-        var key = UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldKey));
+        var table = UsharpLanguage.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldTable));
+        var key = UsharpLanguage.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldKey));
 
         var unparsed = new List<string>();
         var body = UsharpValueParser.ParseRecordBlock(d.Continuation, unparsed);

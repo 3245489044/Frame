@@ -101,6 +101,8 @@ public static class DslParser
                 // [Compute] 例外：计算体按缩进连续性界定，空行不截断；空行以 "" 占位以保留原始行号。
                 var computeBody = string.Equals(decl2.Prefix, "[Compute]", StringComparison.Ordinal);
                 var cont = new List<string>();
+                // 持号遍历（R-05）：行号在此处即持有，禁止事后按文本回查（重复文本会互相吞并）。
+                var contLines = new List<int>();
                 int j = i + 1;
                 while (j < lines.Length)
                 {
@@ -110,6 +112,7 @@ public static class DslParser
                         if (computeBody)
                         {
                             cont.Add("");
+                            contLines.Add(j + 1);
                             j++;
                             continue;
                         }
@@ -119,11 +122,13 @@ public static class DslParser
 
                     if (l.Length == l.TrimStart().Length) break; // 非缩进
                     cont.Add(l.Trim());
+                    contLines.Add(j + 1);
                     j++;
                 }
                 if (cont.Count > 0)
                 {
                     decl2.Continuation.AddRange(cont);
+                    decl2.ContinuationLineNumbers.AddRange(contLines);
                     ApplyContinuation(decl2, cont);
                     i = j;
                 }
@@ -265,7 +270,7 @@ public static class DslParser
                 continue;
             }
 
-            foreach (var part in FieldParser.SplitOnPipe(cl))
+            foreach (var part in DslHeaderLine.SplitSegments(cl))
             {
                 var kv = FieldParser.TryParsePart(part);
                 if (kv.HasValue &&

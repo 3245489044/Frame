@@ -71,9 +71,9 @@ internal sealed class BehaviorFacetProvider : IUsharpFacetProvider
         var rules = ctx.Declarations.OfKind(DslSymbolKind.Rule)
             .Select(d => new AgentRuleEdge(
                 d.Name ?? string.Empty,
-                UsharpLineReader.NullIfEmpty(d.Field("scope")),
-                UsharpLineReader.NullIfEmpty(d.Field("when")),
-                UsharpLineReader.NullIfEmpty(d.Field("action")),
+                UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "scope")),
+                UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "when")),
+                UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, "action")),
                 d.SourceFile, d.LineNumber))
             .ToList();
 

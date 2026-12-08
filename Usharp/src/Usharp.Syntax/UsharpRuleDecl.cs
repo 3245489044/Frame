@@ -46,9 +46,10 @@ public sealed record UsharpRuleDecl(
     /// <summary>投影单条 <c>[Rule]</c>（无名 ⇒ null）。</summary>
     public static UsharpRuleDecl? From(DslDeclaration d)
     {
+        if (!UsharpLineReader.IsKind(d, UsharpLanguage.RulePrefix)) return null;
         if (string.IsNullOrWhiteSpace(d.Name)) return null;
 
-        var enabledRaw = UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldEnabled));
+        var enabledRaw = UsharpLanguage.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldEnabled));
         var enabled = enabledRaw is not null && bool.TryParse(enabledRaw, out var parsed) ? parsed : (bool?)null;
 
         var conditions = new List<string>();
@@ -79,11 +80,11 @@ public sealed record UsharpRuleDecl(
 
         return new UsharpRuleDecl(
             d.Name,
-            UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldScope)),
-            UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldAction)),
-            UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldCondition)),
-            UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldReason)),
-            UsharpLanguage.NullIfEmpty(d.Field(UsharpLanguage.FieldNextPromptHint)),
+            UsharpLanguage.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldScope)),
+            UsharpLanguage.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldAction)),
+            UsharpLanguage.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldCondition)),
+            UsharpLanguage.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldReason)),
+            UsharpLanguage.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.FieldNextPromptHint)),
             enabled,
             conditions,
             body,

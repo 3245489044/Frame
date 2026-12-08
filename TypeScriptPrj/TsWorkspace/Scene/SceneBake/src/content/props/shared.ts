@@ -115,3 +115,47 @@ export function createPropEmitter(cache: GeometryCache): PropEmit {
     ctx.batches.add(key.batchId, object.matrix);
   };
 }
+
+/**
+ * 分桶发射器：一个节点套 N 个材质桶（如枪的 ano/steel/poly/glove）。
+ *
+ * 与单桶发射器的差别只有两处：
+ * - batchId 多一段 bucketId，桶与桶不能共用一个 batch（几何/材质都不同）；
+ * - 几何缓存键同样多一段 bucketId，同一组参数配不同桶是两个几何。
+ * 实例矩阵是**同一份**：分桶只是把一个对象拆成几次 draw，不改变它摆在哪。
+ */
+export interface EmitBucket {
+  readonly id: string;
+  readonly material: string;
+}
+
+export interface EmitGroup {
+  readonly buckets: readonly EmitBucket[];
+  /** 惰性构桶：只有缓存未命中时才真正建几何，全命中时一次都不调。 */
+  geometries(): ReadonlyMap<string, THREE.BufferGeometry>;
+}
+
+export type PropEmitGroup = (
+  ctx: BuildContext,
+  kind: string,
+  params: Readonly<Record<string, unknown>>,
+  object: ScenePlanObject,
+  group: EmitGroup,
+) => void;
+
+export function createPropEmitterGroup(cache: GeometryCache): PropEmitGroup {
+  return (ctx, kind, params, object, group) => {
+    const key = propBatchKey(kind, params, object.slots);
+    for (const bucket of group.buckets) {
+      const material = ctx.materials.require(bucket.material);
+      const geometry = cache.get(`${kind}|${key.paramsKey}|${bucket.id}`, () => {
+        const built = group.geometries().get(bucket.id);
+        if (!built) throw new Error(`solidSet 桶 ${bucket.id} 没有几何`);
+        return built;
+      });
+      const batchId = `${kind}|${key.paramsKey}|${bucket.id}|${bucket.material}`;
+      ctx.batches.ensure(batchId, { geometry, material, castShadow: true, receiveShadow: true });
+      ctx.batches.add(batchId, object.matrix);
+    }
+  };
+}

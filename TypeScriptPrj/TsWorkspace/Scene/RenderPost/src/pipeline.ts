@@ -207,6 +207,20 @@ export class PostPipeline {
     return geo;
   }
 
+  /**
+   * 一次性应用视口：像素比 → 画布尺寸 → 按 drawing buffer 重建全部目标。
+   *
+   * 这是"像素比 / 画布尺寸 / 目标尺寸"三者的唯一同步点。调用方（渲染系统）只负责
+   * 提供 logical 尺寸与像素比，不再自己算 `getDrawingBufferSize`，否则一旦新增
+   * 一个 render target，就得在 4 个地方各补一次，漏一处就是一帧拉伸。
+   */
+  applyViewport(logicalWidth: number, logicalHeight: number, pixelRatio?: number): void {
+    if (pixelRatio !== undefined) this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setSize(logicalWidth, logicalHeight);
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.setSize(size.x, size.y);
+  }
+
   setSize(width: number, height: number): void {
     const w = Math.max(2, Math.floor(width));
     const h = Math.max(2, Math.floor(height));

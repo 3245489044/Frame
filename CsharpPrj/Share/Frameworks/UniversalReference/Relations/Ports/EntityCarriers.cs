@@ -100,9 +100,6 @@ public sealed record MaterializeReceipt(
 /// </summary>
 public interface IEntityMaterializer
 {
-    /// <summary>是否在 required 未满足时由调用方硬失败（shadow=false 只可见化）。</summary>
-    bool Enforce { get; }
-
     /// <summary>物化实体（返回回执；未注册 ⇒ Undecidable）。</summary>
     /// <param name="entityType">实体类型（与 <c>[FactEntity]</c> 同词表）。</param>
     /// <param name="id">实体键。</param>

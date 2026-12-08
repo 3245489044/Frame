@@ -1,0 +1,274 @@
+/**
+ * 指针锁定输入层：键鼠 + 触控统一成一份可查询状态。
+ *
+ * 口径（各项目共用，与具体画面无关）：
+ * - 视角增量按帧消费（`consumeLook`），消费后归零；未锁定指针时不累计。
+ * - 界面夺走输入（`captured`）时，移动/射击/摇杆一律归零，但按键集合仍然记录，
+ *   面板自己还能读 Esc/Tab；捕获瞬间清掉触控脉冲，避免关面板后"隔空开一枪"。
+ * - 触控按钮用 `data-touch` 标出动作名；摇杆由宿主的 zone/knob 两个元素给出。
+ * - 触摸拖视角的落点若命中界面元素（选择器由宿主注入），一律忽略。
+ */
+
+export interface PointerInputStick {
+  /** 触点区（决定最大位移半径）。 */
+  readonly zone: HTMLElement;
+  /** 滑块（只在按下时被平移，不改尺寸）。 */
+  readonly knob: HTMLElement;
+}
+
+export interface PointerInputOptions {
+  /** 指针锁定的目标画布。 */
+  readonly canvas: HTMLCanvasElement;
+  /** 虚拟摇杆；不传则关闭触控摇杆（纯桌面项目）。 */
+  readonly stick?: PointerInputStick;
+  /** 触控按钮选择器；命中元素的 `data-touch` 即动作名。不传则无触控按钮。 */
+  readonly touchSelector?: string;
+  /** 视作"按住开火"的触控动作名；默认 `fire`。 */
+  readonly fireAction?: string;
+  /** 触摸拖视角时忽略落点的选择器（界面面板、触控按钮等）。 */
+  readonly lookBlockSelectors?: string;
+  /** 触摸拖动的视角灵敏度；鼠标走 `movementX`，不受它影响。默认 1.6。 */
+  readonly touchLookScale?: number;
+  /** 需要吞掉默认行为的按键码（指针锁下空格会滚动、Tab 会切焦点）。 */
+  readonly preventDefaultCodes?: readonly string[];
+}
+
+export class PointerInput {
+  readonly keys = new Set<string>();
+  mouseDX = 0;
+  mouseDY = 0;
+  /**
+   * 界面夺走输入（面板打开）时为真：移动、射击、视角一律归零，
+   * 但按键集合仍然记录，面板自己读 Esc/Tab。
+   */
+  captured = false;
+
+  private mouseDownRaw = false;
+  private rightDownRaw = false;
+  private stickXRaw = 0;
+  private stickYRaw = 0;
+  /** 触控按钮单帧脉冲。 */
+  private readonly pulses = new Set<string>();
+  /** 触控按钮按住状态。 */
+  private readonly touchHeld = new Set<string>();
+  private readonly moveTouchId = new Map<number, { x: number; y: number }>();
+  private readonly preventCodes: readonly string[];
+
+  constructor(private readonly options: PointerInputOptions) {
+    this.preventCodes = options.preventDefaultCodes ?? [];
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('mousemove', this.onMouseMove);
+    options.canvas.addEventListener('click', this.requestLock);
+    this.bindTouch();
+  }
+
+  get mouseDown(): boolean {
+    return this.captured ? false : this.mouseDownRaw;
+  }
+
+  get rightDown(): boolean {
+    return this.captured ? false : this.rightDownRaw;
+  }
+
+  /** 触控摇杆向量，范围 [-1, 1]。 */
+  get stickX(): number {
+    return this.captured ? 0 : this.stickXRaw;
+  }
+
+  get stickY(): number {
+    return this.captured ? 0 : this.stickYRaw;
+  }
+
+  get locked(): boolean {
+    return document.pointerLockElement === this.options.canvas;
+  }
+
+  setCaptured(value: boolean): void {
+    if (this.captured === value) return;
+    this.captured = value;
+    if (!value) return;
+    // 捕获瞬间清掉卡住的触控脉冲与视角增量，避免关闭面板后"隔空开一枪"。
+    this.pulses.clear();
+    this.touchHeld.clear();
+    this.mouseDX = 0;
+    this.mouseDY = 0;
+  }
+
+  requestLock = (): void => {
+    if (this.locked || 'ontouchstart' in window) return;
+    try {
+      const request = this.options.canvas.requestPointerLock() as void | Promise<void>;
+      if (request && typeof request.catch === 'function') {
+        request.catch(() => {
+          // 嵌入/自动化环境可能拒绝指针锁定；点击画面仍可重试，不应产生未处理 rejection。
+        });
+      }
+    } catch {
+      // 不支持 Pointer Lock 的环境仍允许键盘操作；暂停由页面失焦逻辑处理。
+    }
+  };
+
+  releaseLock(): void {
+    if (document.pointerLockElement === this.options.canvas) document.exitPointerLock();
+  }
+
+  /** 局次切换时清除卡住的按键、触控和视角增量。 */
+  resetTransient(): void {
+    this.keys.clear();
+    this.mouseDX = 0;
+    this.mouseDY = 0;
+    this.mouseDownRaw = false;
+    this.rightDownRaw = false;
+    this.stickXRaw = 0;
+    this.stickYRaw = 0;
+    this.captured = false;
+    this.pulses.clear();
+    this.touchHeld.clear();
+    this.moveTouchId.clear();
+    const knob = this.options.stick?.knob;
+    if (knob) knob.style.transform = 'translate(-50%, -50%)';
+  }
+
+  /** 消费本帧的鼠标增量；捕获时清零但不返回位移。 */
+  consumeLook(): { dx: number; dy: number } {
+    const dx = this.mouseDX;
+    const dy = this.mouseDY;
+    this.mouseDX = 0;
+    this.mouseDY = 0;
+    return this.captured ? { dx: 0, dy: 0 } : { dx, dy };
+  }
+
+  pressed(code: string): boolean {
+    return this.captured ? false : this.keys.has(code);
+  }
+
+  consumeTouch(name: string): boolean {
+    // 捕获态（面板/菜单）直接拒绝，且不要删脉冲：否则关面板后这次按压被静默吞掉。
+    if (this.captured || !this.pulses.has(name)) return false;
+    this.pulses.delete(name);
+    return true;
+  }
+
+  heldTouch(name: string): boolean {
+    return this.captured ? false : this.touchHeld.has(name);
+  }
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    this.keys.add(e.code);
+    if (this.preventCodes.includes(e.code)) e.preventDefault();
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
+  private readonly onMouseDown = (e: MouseEvent): void => {
+    if (e.button === 0) this.mouseDownRaw = true;
+    if (e.button === 2) this.rightDownRaw = true;
+  };
+
+  private readonly onMouseUp = (e: MouseEvent): void => {
+    if (e.button === 0) this.mouseDownRaw = false;
+    if (e.button === 2) this.rightDownRaw = false;
+  };
+
+  private readonly onMouseMove = (e: MouseEvent): void => {
+    if (!this.locked) return;
+    this.mouseDX += e.movementX;
+    this.mouseDY += e.movementY;
+  };
+
+  private bindTouch(): void {
+    const stick = this.options.stick;
+    if (stick) this.bindStick(stick);
+    if (this.options.touchSelector) this.bindTouchButtons(this.options.touchSelector);
+    this.bindTouchLook();
+  }
+
+  private bindStick(stick: PointerInputStick): void {
+    const rect = (el: HTMLElement): DOMRect => el.getBoundingClientRect();
+
+    const updateStick = (clientX: number, clientY: number, origin: { x: number; y: number }): void => {
+      const max = rect(stick.zone).width * 0.42;
+      let dx = clientX - origin.x;
+      let dy = clientY - origin.y;
+      const len = Math.hypot(dx, dy);
+      if (len > max) {
+        dx = (dx / len) * max;
+        dy = (dy / len) * max;
+      }
+      this.stickXRaw = dx / max;
+      this.stickYRaw = dy / max;
+      stick.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+    };
+
+    stick.zone.addEventListener('pointerdown', (e) => {
+      const r = rect(stick.zone);
+      const centre = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      this.moveTouchId.set(e.pointerId, centre);
+      updateStick(e.clientX, e.clientY, centre);
+    });
+
+    stick.zone.addEventListener('pointermove', (e) => {
+      const origin = this.moveTouchId.get(e.pointerId);
+      if (origin) updateStick(e.clientX, e.clientY, origin);
+    });
+
+    const endStick = (e: PointerEvent): void => {
+      if (!this.moveTouchId.delete(e.pointerId)) return;
+      this.stickXRaw = 0;
+      this.stickYRaw = 0;
+      stick.knob.style.transform = 'translate(-50%, -50%)';
+    };
+    stick.zone.addEventListener('pointerup', endStick);
+    stick.zone.addEventListener('pointercancel', endStick);
+  }
+
+  private bindTouchButtons(selector: string): void {
+    const fire = this.options.fireAction ?? 'fire';
+    document.querySelectorAll<HTMLElement>(selector).forEach((btn) => {
+      const name = btn.dataset.touch ?? '';
+      btn.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        this.pulses.add(name);
+        this.touchHeld.add(name);
+        if (name === fire) this.mouseDownRaw = true;
+      });
+      btn.addEventListener('pointerup', () => {
+        this.touchHeld.delete(name);
+        if (name === fire) this.mouseDownRaw = false;
+      });
+    });
+  }
+
+  private bindTouchLook(): void {
+    const scale = this.options.touchLookScale ?? 1.6;
+    // 右侧空白区域拖动 = 触摸转视角
+    let lookId = -1;
+    let lastX = 0;
+    let lastY = 0;
+    window.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' || lookId !== -1) return;
+      const target = e.target as HTMLElement | null;
+      if (this.options.lookBlockSelectors && target?.closest(this.options.lookBlockSelectors)) return;
+      lookId = e.pointerId;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== lookId) return;
+      this.mouseDX += (e.clientX - lastX) * scale;
+      this.mouseDY += (e.clientY - lastY) * scale;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+    const endLook = (e: PointerEvent): void => {
+      if (e.pointerId === lookId) lookId = -1;
+    };
+    window.addEventListener('pointerup', endLook);
+    window.addEventListener('pointercancel', endLook);
+  }
+}

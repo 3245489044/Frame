@@ -53,6 +53,13 @@ export interface ScenePlanCollider {
 export interface ScenePlan {
   sceneId: string;
   version: number;
+  /**
+   * 场景能力位（来自 `SceneDecl.capabilities`，原样透传）。
+   *
+   * 装配层只能从这里判断"这张图是固定布局还是随机布局、能不能破坏"-- 不许
+   * 自己再挂一个旁路参数，否则同一事实会有两份来源。
+   */
+  capabilities?: readonly string[];
   objects: readonly ScenePlanObject[];
   anchors: readonly ScenePlanAnchor[];
   colliders: readonly ScenePlanCollider[];

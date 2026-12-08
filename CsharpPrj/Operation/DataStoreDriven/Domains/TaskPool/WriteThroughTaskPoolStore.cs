@@ -46,7 +46,9 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
         var receipt = await _materializer
             .MaterializeAsync("task", item.TaskKey, ct)
             .ConfigureAwait(false);
-        if (_materializer.Enforce && !receipt.AllRequiredPresent)
+        // 实体可用性唯一判据 = 物化回执（无 shadow 开关）：required 载体不齐 ⇒ 立即失败，
+        // 禁止「enqueue 绿 + attach 红」（缺失在此处归因，不再后移到关系写）。
+        if (!receipt.AllRequiredPresent)
         {
             throw new InvalidOperationException(
                 $"task-materialize-incomplete：task={item.TaskKey} outcome={receipt.Outcome} "

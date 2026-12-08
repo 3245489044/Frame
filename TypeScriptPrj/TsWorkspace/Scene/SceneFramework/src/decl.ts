@@ -79,6 +79,13 @@ export interface AnchorDecl {
 export interface SceneDecl {
   id: string;
   version: number;
+  /**
+   * 场景级能力位（如 `fixed-layout` / `procgen` / `destructible`）。
+   *
+   * 框架不解释这些字符串，只保证它们随计划透传到装配层——装配层据此选分支，
+   * 而不是再由调用方另传一个参数（那会让"这张图是什么"出现两份来源）。
+   */
+  capabilities?: readonly string[];
   /** 命名坐标表。loc.at / placement 可引用，避免坐标散落在节点里。 */
   matrix?: Readonly<Record<string, TransformDecl>>;
   /** 逻辑落点词表。 */

@@ -59,8 +59,17 @@ export class SearchFlow {
     return searchDurationFor(this.specOf(kind), itemCount);
   }
 
-  /** holding=false 时暂停累计时间，但不回滚已揭示的件数。 */
-  tick(target: SearchableContainer | null, dt: number, holding: boolean): SearchTick {
+  /**
+   * 推进搜索。`onReveal` 是宿主接管可见性的钩子：按 uid 记录可见性的宿主（占位被拿走、
+   * 放回物资会改变条目顺序）不能靠 `revealed` 这个数字推算前缀，应当在这里把
+   * "应可见 N 件"翻译成自己的集合。不传则维持 `target.revealed` 计数语义。
+   */
+  tick(
+    target: SearchableContainer | null,
+    dt: number,
+    holding: boolean,
+    onReveal?: (revealed: number) => void,
+  ): SearchTick {
     if (!target) return { progress: 0, revealedCount: 0, justDone: false };
     const itemCount = target.contents.count;
     const duration = this.duration(target.kind, itemCount);
@@ -76,8 +85,10 @@ export class SearchFlow {
 
     if (target.searchElapsed + 1e-9 >= duration) {
       target.searchDone = true;
+      onReveal?.(revealed);
       return { progress: 1, revealedCount, justDone: true };
     }
+    onReveal?.(revealed);
     return { progress, revealedCount, justDone: false };
   }
 }

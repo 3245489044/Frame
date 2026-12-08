@@ -1,0 +1,31 @@
+{
+  "name": "loadout-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "LoadoutKit — 引擎无关的装机规则内核：槽位/兼容/前置/互斥/预算校验与拆装连带，零依赖，目录与槽位规格全部注入。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "loadout",
+    "attachment",
+    "framework"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

@@ -36,6 +36,8 @@ interface GeometryPayload {
   readonly positions: Float32Array;
   readonly normals: Float32Array;
   readonly uvs: Float32Array | null;
+  /** 顶点色（线性 albedo）；几何没有 color 属性时为 null。 */
+  readonly colors: Float32Array | null;
   readonly indices: Uint32Array;
 }
 
@@ -96,7 +98,15 @@ function payloadOf(geometry: THREE.BufferGeometry, requireUv: boolean): Geometry
       );
     }
   }
-  return { positions, normals, uvs, indices };
+  // 顶点色是可选通道：有就必须和 position 对齐，否则写出去的 COLOR_0 会串色。
+  const colors = readAttribute(geometry, "color");
+  if (colors && colors.length !== vertexCount * 3) {
+    throw new SceneBakeError(
+      "bake/color-mismatch",
+      `几何 color 属性长度 ${colors.length} 与顶点数 ${vertexCount} 不匹配（应为 ${vertexCount * 3}）`,
+    );
+  }
+  return { positions, normals, uvs, colors, indices };
 }
 
 /** 切线纯计算：复用 position/normal/uv/index，输出每顶点 VEC4 切线。 */
@@ -117,6 +127,9 @@ function hashGeometry(payload: GeometryPayload, tangents: Float32Array): string 
   ];
   if (payload.uvs) {
     parts.push(new Uint8Array(payload.uvs.buffer, payload.uvs.byteOffset, payload.uvs.byteLength));
+  }
+  if (payload.colors) {
+    parts.push(new Uint8Array(payload.colors.buffer, payload.colors.byteOffset, payload.colors.byteLength));
   }
   parts.push(new Uint8Array(tangents.buffer, tangents.byteOffset, tangents.byteLength));
   parts.push(new Uint8Array(payload.indices.buffer, payload.indices.byteOffset, payload.indices.byteLength));
@@ -196,12 +209,31 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
 
   // ① 声明对象按批次归位（顺序 = 实例顺序）。
   const expected = new Map<string, BatchPlanEntry[]>();
+  // 分桶派生的批次（solidSet 这类「一对象 → N 材质桶」）按 `kind|paramsKey|` 前缀归属：
+  // 桶批次必须是某个计划对象生出来的，不能凭空多出一个批次。
+  const owned = new Map<string, BatchPlanEntry[]>();
   for (const object of plan.objects) {
     const key = propBatchKey(object.kind, object.params, object.slots);
     const list = expected.get(key.batchId) ?? [];
     list.push({ object });
     expected.set(key.batchId, list);
+    const prefix = `${object.kind}|${key.paramsKey}|`;
+    const ownedList = owned.get(prefix) ?? [];
+    ownedList.push({ object });
+    owned.set(prefix, ownedList);
   }
+
+  const entriesFor = (batchId: string): BatchPlanEntry[] | undefined => {
+    const direct = expected.get(batchId);
+    if (direct) return direct;
+    // 最长前缀优先：避免 `a|b|` 抢先认领 `a|b|c|` 的批次。
+    let best: { prefix: string; entries: BatchPlanEntry[] } | null = null;
+    for (const [prefix, list] of owned) {
+      if (!batchId.startsWith(prefix)) continue;
+      if (!best || prefix.length > best.prefix.length) best = { prefix, entries: list };
+    }
+    return best?.entries;
+  };
 
   root.updateMatrixWorld(true);
 
@@ -301,7 +333,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
   root.traverse((child) => {
     const instanced = child as THREE.InstancedMesh;
     if ((instanced as unknown as { isInstancedMesh?: boolean }).isInstancedMesh === true) {
-      const entries = expected.get(child.name);
+      const entries = entriesFor(child.name);
       if (!entries) {
         throw new SceneBakeError(
           "bake/batch-unknown",

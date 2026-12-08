@@ -32,7 +32,8 @@ export interface SurfacePaint {
 }
 
 export interface SolidOptions {
-  readonly paint: SurfacePaint;
+  /** 顶点表面；不给就只出几何（库里大量件不带顶点色）。 */
+  readonly paint?: SurfacePaint;
   /** 折痕角（度）。 */
   readonly crease?: number;
 }
@@ -264,10 +265,105 @@ export function creaseNormals(geometry: THREE.BufferGeometry, creaseDeg = 50): v
   geometry.setAttribute("normal", new THREE.BufferAttribute(out, 3));
 }
 
-export interface PaintOptions extends SurfacePaint {
+export interface PaintOptions extends Omit<SurfacePaint, "color"> {
+  /** 不给颜色就只做折痕法线（"只要几何"的调用走这条）。 */
+  readonly color?: number | readonly [number, number, number];
   readonly crease?: number;
+  /** 平面投影 UV 的尺度（米 → 纹理单位）；只在几何本身没有 uv 时生效。 */
+  readonly uvScale?: number;
   /** 几何自带解析法线时保留（圆角盒、车削已按折痕算过）。 */
   readonly keepNormals?: boolean;
+}
+
+/**
+ * 焊接重复顶点并出索引：放样面逐三角形产点，不焊的话一个三角就是三个顶点。
+ *
+ * 键 = 全部属性量化后的拼接（法线单独用更细的容差），所以硬边不会被打通，
+ * 只是把「同一个面上的同一个点」合并成一个索引。
+ */
+export function weldSolid(input: THREE.BufferGeometry, eps = 1e-5, normalEps = 1e-3): THREE.BufferGeometry {
+  const position = input.getAttribute("position") as THREE.BufferAttribute | undefined;
+  if (!position || position.count === 0) return input;
+  const names = Object.keys(input.attributes);
+  const index = input.getIndex();
+  const count = index ? index.count : position.count;
+  const quant = (value: number, step: number): number => Math.round(value / step);
+
+  const sources: number[] = [];
+  const cache = new Map<string, number>();
+  const indices = new Uint32Array(count);
+  let key = "";
+  for (let i = 0; i < count; i++) {
+    const source = index ? index.getX(i) : i;
+    key = "";
+    for (const name of names) {
+      const attribute = input.getAttribute(name) as THREE.BufferAttribute;
+      const step = name === "normal" ? normalEps : eps;
+      for (let c = 0; c < attribute.itemSize; c++) {
+        key += `${quant(attribute.getComponent(source, c) as number, step)},`;
+      }
+      key += "|";
+    }
+    let target = cache.get(key);
+    if (target === undefined) {
+      target = sources.length;
+      sources.push(source);
+      cache.set(key, target);
+    }
+    indices[i] = target;
+  }
+
+  const welded = new THREE.BufferGeometry();
+  for (const name of names) {
+    const attribute = input.getAttribute(name) as THREE.BufferAttribute;
+    const itemSize = attribute.itemSize;
+    const out = new Float32Array(sources.length * itemSize);
+    for (let i = 0; i < sources.length; i++) {
+      const source = sources[i] as number;
+      for (let c = 0; c < itemSize; c++) {
+        out[i * itemSize + c] = attribute.getComponent(source, c) as number;
+      }
+    }
+    welded.setAttribute(name, new THREE.BufferAttribute(out, itemSize));
+  }
+  welded.setIndex(new THREE.BufferAttribute(indices, 1));
+  welded.computeBoundingBox();
+  welded.computeBoundingSphere();
+  return welded;
+}
+
+/**
+ * 给几何补一份平面投影 UV（按顶点法线的最大分量挑投影面）。
+ *
+ * 为什么不是展开：产品管线的 uv 只服务 TEXCOORD_0 的存在性与可重复采样
+ * （atlas 会重新排布），不吃岛屿形状；为 UV 展开付一套算法不值。
+ */
+export function ensurePlanarUv(geometry: THREE.BufferGeometry, scale = 1): void {
+  if (geometry.getAttribute("uv")) return;
+  const positions = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  if (!positions) return;
+  const normals = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const count = positions.count;
+  const out = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    const nx = Math.abs(normals?.getX(i) ?? 0);
+    const ny = Math.abs(normals?.getY(i) ?? 1);
+    const nz = Math.abs(normals?.getZ(i) ?? 0);
+    const x = positions.getX(i) * scale;
+    const y = positions.getY(i) * scale;
+    const z = positions.getZ(i) * scale;
+    if (ny >= nx && ny >= nz) {
+      out[i * 2] = x;
+      out[i * 2 + 1] = z;
+    } else if (nx >= nz) {
+      out[i * 2] = z;
+      out[i * 2 + 1] = y;
+    } else {
+      out[i * 2] = x;
+      out[i * 2 + 1] = y;
+    }
+  }
+  geometry.setAttribute("uv", new THREE.BufferAttribute(out, 2));
 }
 
 /**
@@ -275,6 +371,14 @@ export interface PaintOptions extends SurfacePaint {
  * 用相邻面的法线变化估计曲率，凸边出磨损、凹边出 AO。
  */
 export function paintGeometry(input: THREE.BufferGeometry, options: PaintOptions): THREE.BufferGeometry {
+  // 没有颜色就只做折痕法线：库里的件大多不带顶点表面。
+  const paintColor = options.color;
+  if (paintColor === undefined || paintColor === null) {
+    const plain = input.getIndex() ? input.toNonIndexed() : input.clone();
+    creaseNormals(plain, options.crease ?? 50);
+    ensurePlanarUv(plain, options.uvScale);
+    return plain;
+  }
   const source = input.getIndex() ? input.toNonIndexed() : input;
   const position = source.getAttribute("position") as THREE.BufferAttribute;
   const normal = source.getAttribute("normal") as THREE.BufferAttribute | undefined;
@@ -305,7 +409,7 @@ export function paintGeometry(input: THREE.BufferGeometry, options: PaintOptions
   }
 
   const count = positions.length / 3;
-  const color = linearColor(options.color);
+  const color = linearColor(paintColor);
   const colors = new Float32Array(count * 3);
   const surfaces = new Float32Array(count * 4);
   const normalsAttr = geometry.getAttribute("normal") as THREE.BufferAttribute;
@@ -350,6 +454,7 @@ export function paintGeometry(input: THREE.BufferGeometry, options: PaintOptions
     surfaces[v * 4 + 3] = zone;
   }
 
+  ensurePlanarUv(geometry, options.uvScale);
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geometry.setAttribute("aSurf", new THREE.BufferAttribute(surfaces, 4));
   geometry.computeBoundingBox();
@@ -405,6 +510,11 @@ export function extrudeSolid(options: ExtrudeOptions): THREE.BufferGeometry {
     steps: 1,
     curveSegments: options.curveSegments ?? 6,
   });
+  // 不传 paint 就只要几何：库里的件很多不带顶点表面，这里不能强制上色。
+  if (!options.paint) {
+    creaseNormals(geometry, options.crease ?? 50);
+    return geometry;
+  }
   const painted = paintGeometry(geometry, { ...options.paint, crease: options.crease });
   geometry.dispose();
   return painted;

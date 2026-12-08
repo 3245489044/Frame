@@ -9,7 +9,7 @@
  */
 
 import { PropRegistry } from "scene-framework-three";
-import { GeometryCache, createPropEmitter, type PropParamSchema } from "./shared.js";
+import { GeometryCache, createPropEmitter, createPropEmitterGroup, type PropParamSchema } from "./shared.js";
 import { createCrateProp } from "./crate.js";
 import { createWallProp } from "./wall.js";
 import { createFloorProp } from "./floor.js";
@@ -24,6 +24,7 @@ import { createDomeShellProp } from "./domeShell.js";
 import { createBootProp } from "./boot.js";
 import { createStrandAlongProp } from "./strandAlong.js";
 import { createPanelProp } from "./panel.js";
+import { createSolidSetProp } from "./solidSet.js";
 
 export interface BuiltinProps {
   readonly registry: PropRegistry;
@@ -41,6 +42,7 @@ export interface BuiltinProps {
 export function createBuiltinProps(): BuiltinProps {
   const cache = new GeometryCache();
   const emit = createPropEmitter(cache);
+  const emitGroup = createPropEmitterGroup(cache);
 
   // 登记顺序 = kinds/schemas 的对外顺序（历史顺序：基础件 → 曲面族 → 附件族）。
   const modules = [
@@ -58,6 +60,9 @@ export function createBuiltinProps(): BuiltinProps {
     createBootProp(emit),
     createStrandAlongProp(emit),
     createPanelProp(emit),
+    // 多实体族（放样实体内核）：一个节点 → N 个材质桶。必须是最后一个，
+    // 保证既有配方的 kind 顺序与 kinds/schemas 列表逐位不变。
+    createSolidSetProp(emitGroup),
   ];
 
   const registry = new PropRegistry();

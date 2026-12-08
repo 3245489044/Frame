@@ -53,7 +53,8 @@ export class GridInventory {
   readonly rows: number;
   readonly maxWeight: number;
   private readonly makeUid: (itemId: string) => string;
-  private readonly catalog: ItemCatalog;
+  /** 本格栅使用的物品目录（持久化/整理要按同一份目录推尺寸与价格）。 */
+  readonly catalog: ItemCatalog;
   private readonly list: GridEntry[] = [];
 
   constructor(columns: number, rows: number, options: GridOptions = {}) {
@@ -93,6 +94,11 @@ export class GridInventory {
 
   get overweight(): boolean {
     return this.weight > this.maxWeight;
+  }
+
+  /** 取一个新 uid；水合时按存档坐标还原前需要先造实例，用它。 */
+  nextUid(itemId: string): string {
+    return this.makeUid(itemId);
   }
 
   /** 快照；外部修改不会穿透到背包内部。 */

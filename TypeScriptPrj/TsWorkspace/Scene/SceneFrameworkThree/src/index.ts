@@ -55,6 +55,7 @@ export {
   circleProfile,
   creaseNormals,
   dedupeProfile,
+  ensurePlanarUv,
   extrudeSide,
   extrudeSolid,
   extrudeZ,
@@ -68,6 +69,7 @@ export {
   roundedCylinderZ,
   sectionAt,
   triangleCount,
+  weldSolid,
 } from "./geometry/solid.js";
 export type {
   ContactAoOptions,

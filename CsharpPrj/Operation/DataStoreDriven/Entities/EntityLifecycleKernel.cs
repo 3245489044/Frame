@@ -22,25 +22,23 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
     private readonly EntityDomainRegistry _domains;
     private readonly Func<string, IStoreRowPort?> _rowPortOf;
     private readonly Func<IDeleteFabric?>? _deletesProvider;
+    private readonly EntityCarrierAdapterRegistry _carriers;
 
     /// <param name="domains">实体域注册表（唯一取用面）。</param>
     /// <param name="rowPortOf">存储域键 → 行端口（未装配 ⇒ null）。</param>
+    /// <param name="carriers">载体适配器注册表（<c>probe=</c>/<c>repair=</c> 的唯一执行面；必填，禁回落按实体类型分支）。</param>
     /// <param name="deletesProvider">删除流水线取用（延迟到首次 cleanup；null 或返回 null ⇒ 清理面显式拒绝）。</param>
-    /// <param name="enforce">物化 required 未满足时是否由调用方硬失败（shadow=false 只可见化；翻档一行）。</param>
     public EntityLifecycleKernel(
         EntityDomainRegistry domains,
         Func<string, IStoreRowPort?> rowPortOf,
-        Func<IDeleteFabric?>? deletesProvider = null,
-        bool enforce = false)
+        EntityCarrierAdapterRegistry carriers,
+        Func<IDeleteFabric?>? deletesProvider = null)
     {
         _domains = domains ?? throw new ArgumentNullException(nameof(domains));
         _rowPortOf = rowPortOf ?? throw new ArgumentNullException(nameof(rowPortOf));
+        _carriers = carriers ?? throw new ArgumentNullException(nameof(carriers));
         _deletesProvider = deletesProvider;
-        Enforce = enforce;
     }
-
-    /// <inheritdoc />
-    public bool Enforce { get; }
 
     /// <inheritdoc />
     public async Task<EntityLandingFacts> LandAsync(
@@ -93,12 +91,12 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
             if (result.State == CarrierState.Missing)
             {
                 hadMissing = true;
-                if (spec.RepairId.Length > 0 && domain.Mirror is not null)
+                if (spec.RepairId.Length > 0)
                 {
-                    var repaired = await RepairAsync(domain, id, ct).ConfigureAwait(false);
-                    result = repaired
+                    var repaired = await RepairCarrierAsync(domain, spec, id, ct).ConfigureAwait(false);
+                    result = repaired.Repaired
                         ? await ProbeCarrierAsync(domain, spec, id, ct).ConfigureAwait(false)
-                        : result with { ReasonCode = "repair-failed" };
+                        : result with { ReasonCode = repaired.ReasonCode ?? "repair-failed" };
                 }
             }
 
@@ -144,8 +142,26 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
         if (receipt.Items.Count == 0) return EntityPurgeFacts.Rejected(entity.Id, "delete-fabric-empty");
 
         var rowAfter = ReadRow(domain, entity.Id);
-        var endpointAfter = await ProbeEndpointAsync(domain, entity.Id, ct).ConfigureAwait(false);
+        var endpointAfter = await ProbeEndpointCarrierAsync(domain, entity.Id, ct).ConfigureAwait(false);
         return EntityPurgeFacts.From(receipt.Items[0], rowAfter, endpointAfter);
+    }
+
+    /// <summary>
+    /// 端点载体复读（清理面）：取声明面 <c>place=graph</c> 的载体，经同一适配器注册表判定
+    /// （禁另起一套端点读法）。未声明端点载体 ⇒ <see cref="EntityFace.NotApplicable"/>。
+    /// </summary>
+    private async Task<EntityFace> ProbeEndpointCarrierAsync(EntityDomain domain, string id, CancellationToken ct)
+    {
+        var specs = domain.Carriers is { Count: > 0 } declared ? declared : DefaultCarriers(domain);
+        EntityCarrierSpec? endpointSpec = null;
+        foreach (var spec in specs)
+        {
+            if (string.Equals(spec.Place, "graph", StringComparison.Ordinal)) { endpointSpec = spec; break; }
+        }
+
+        if (endpointSpec is null) return EntityFace.NotApplicable("endpoint-carrier-undeclared");
+        var result = await ProbeCarrierAsync(domain, endpointSpec, id, ct).ConfigureAwait(false);
+        return ToFace(result, "endpoint-carrier-undeclared");
     }
 
     private static IReadOnlyList<EntityCarrierSpec> DefaultCarriers(EntityDomain domain) => new[]
@@ -159,26 +175,17 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
     private async Task<CarrierResult> ProbeCarrierAsync(
         EntityDomain domain, EntityCarrierSpec spec, string id, CancellationToken ct)
     {
+        if (!_carriers.TryGetProbe(spec.ProbeId, out var probe))
+        {
+            return new CarrierResult(spec.CarrierId, spec.Place, spec.Requirement,
+                CarrierState.Unknown, "probe-adapter-unregistered:" + spec.ProbeId);
+        }
+
         try
         {
-            if (spec.ProbeId.StartsWith("row.", StringComparison.Ordinal)
-                || string.Equals(spec.Place, domain.StoreDomain ?? domain.EntityType, StringComparison.Ordinal))
-            {
-                var row = ReadRow(domain, id);
-                return new CarrierResult(spec.CarrierId, spec.Place, spec.Requirement,
-                    ToCarrierState(row.State), row.ReasonCode);
-            }
-
-            if (spec.ProbeId.StartsWith("graph.", StringComparison.Ordinal)
-                || string.Equals(spec.Place, "graph", StringComparison.Ordinal))
-            {
-                var endpoint = await ProbeEndpointAsync(domain, id, ct).ConfigureAwait(false);
-                return new CarrierResult(spec.CarrierId, spec.Place, spec.Requirement,
-                    ToCarrierState(endpoint.State), endpoint.ReasonCode);
-            }
-
+            var result = await probe.ProbeAsync(domain, spec, id, ct).ConfigureAwait(false);
             return new CarrierResult(spec.CarrierId, spec.Place, spec.Requirement,
-                CarrierState.Unknown, "probe-adapter-unavailable:" + spec.ProbeId);
+                result.State, result.ReasonCode);
         }
         catch (OperationCanceledException)
         {
@@ -191,21 +198,23 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
         }
     }
 
-    private static async Task<bool> RepairAsync(EntityDomain domain, string id, CancellationToken ct)
+    private async Task<CarrierRepairResult> RepairCarrierAsync(
+        EntityDomain domain, EntityCarrierSpec spec, string id, CancellationToken ct)
     {
-        if (domain.Mirror is null) return false;
+        if (!_carriers.TryGetRepair(spec.RepairId, out var repair))
+            return new CarrierRepairResult(false, "repair-adapter-unregistered:" + spec.RepairId);
+
         try
         {
-            await domain.Mirror(id, ct).ConfigureAwait(false);
-            return true;
+            return await repair.RepairAsync(domain, spec, id, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
-            return false;
+            return new CarrierRepairResult(false, "repair-" + ex.GetType().Name);
         }
     }
 
@@ -284,30 +293,6 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
             return EntityFace.Unobservable("mirror-" + ex.GetType().Name);
         }
 
-        return await ProbeEndpointAsync(domain, id, ct).ConfigureAwait(false);
-    }
-
-    private static async Task<EntityFace> ProbeEndpointAsync(EntityDomain domain, string id, CancellationToken ct)
-    {
-        if (domain.Probe is null) return EntityFace.NotApplicable("probe-not-declared");
-
-        try
-        {
-            var state = await domain.Probe.ProbeAsync(domain.EntityType, id, ct).ConfigureAwait(false);
-            return state switch
-            {
-                EntityExistence.Exists => EntityFace.Exists(),
-                EntityExistence.Missing => EntityFace.Missing(),
-                _ => EntityFace.Unobservable("probe-unobservable"),
-            };
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return EntityFace.Unobservable("probe-" + ex.GetType().Name);
-        }
+        return await ProbeEndpointCarrierAsync(domain, id, ct).ConfigureAwait(false);
     }
 }

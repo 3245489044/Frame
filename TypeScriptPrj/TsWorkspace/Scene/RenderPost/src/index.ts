@@ -74,3 +74,5 @@ export {
   restoreShaderPatch,
 } from './shaderPatch.js';
 export type { PatchChunk, ShaderPatch, WorldSpaceInjection } from './shaderPatch.js';
+
+export { ShadowBudget } from './shadowBudget.js';

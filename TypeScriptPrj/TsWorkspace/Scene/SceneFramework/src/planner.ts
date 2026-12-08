@@ -89,6 +89,7 @@ export class ScenePlanner {
     return {
       sceneId: this.decl.id,
       version: this.decl.version,
+      capabilities: this.decl.capabilities?.length ? [...this.decl.capabilities] : undefined,
       objects,
       anchors,
       colliders,

@@ -28,3 +28,13 @@ export type { ContainerSpecSource, SearchTick, SearchableContainer } from "./sea
 
 export { createLootRoller, createUidFactory, rollContainer } from "./roll.js";
 export type { LootRoller, LootRollConfig, LootRng } from "./roll.js";
+
+export {
+  arrangeGrid,
+  depositGrid,
+  hydrateGrid,
+  serializeGrid,
+  stackValue,
+  stacksFromStored,
+} from "./persist.js";
+export type { GridDeposit, HydrateGridOptions, HydrateGridResult, StoredGridItem } from "./persist.js";

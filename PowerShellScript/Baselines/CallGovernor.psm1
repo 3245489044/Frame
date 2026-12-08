@@ -303,6 +303,7 @@ function Get-VerifyScopeFingerprintInternal {
         [string[]]$Changed = @(),
         [string[]]$ClosurePath = @(),
         [string]$IndexPath = '',
+        [string[]]$ScopeArgs = @(),
         [switch]$DebugPayload
     )
 
@@ -310,6 +311,11 @@ function Get-VerifyScopeFingerprintInternal {
     $builder = [System.Text.StringBuilder]::new()
     [void]$builder.Append('verify-scope-v2|action|').Append($Action).Append("`n")
     [void]$builder.Append('changed-count|').Append($changedRecords.Count).Append("`n")
+    # 验证面选择参数（-Project/-Test/-Case/-Class/...）是指定闭包的结构事实：
+    # 不入摘要时不同测试工程得到同一指纹（实测撞到历史 fail 条目 ⇒ 永久拒绝复验）。
+    foreach ($scopeArg in @($ScopeArgs | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ } | Sort-Object)) {
+        [void]$builder.Append('scope-arg|').Append($scopeArg).Append("`n")
+    }
     foreach ($record in $changedRecords) { Add-VerifyPathDigest -Builder $builder -Kind 'changed' -Record $record }
     foreach ($record in @(Get-VerifyPathRecords -RepoRoot $RepoRoot -Paths $ClosurePath)) {
         Add-VerifyPathDigest -Builder $builder -Kind 'closure' -Record $record
@@ -438,6 +444,7 @@ function Get-VerifyScopeFingerprint {
         [string[]]$Changed = @(),
         [string[]]$ClosurePath = @(),
         [string]$IndexPath = '',
+        [string[]]$ScopeArgs = @(),
         [switch]$DebugPayload
     )
     return (Get-VerifyScopeFingerprintInternal @PSBoundParameters)
@@ -694,6 +701,7 @@ function Resolve-CallAdmissibility {
         [string[]]$Changed = @(),
         [string[]]$ClosurePath = @(),
         [string]$IndexPath = '',
+        [string[]]$ScopeArgs = @(),
         [switch]$SkipVerifyClaim,
         [string]$VerifyFingerprint = ''
     )
@@ -769,7 +777,7 @@ function Resolve-CallAdmissibility {
             $fingerprint = $VerifyFingerprint
         } else {
             $fingerprint = Get-VerifyScopeFingerprint -RepoRoot $RepoRoot -Action $Action -Changed $Changed `
-                -ClosurePath $ClosurePath -IndexPath $IndexPath
+                -ClosurePath $ClosurePath -IndexPath $IndexPath -ScopeArgs $ScopeArgs
         }
         if (-not $SkipVerifyClaim) {
             $legacyFingerprint = Get-LegacyVerifyScopeFingerprint -RepoRoot $RepoRoot -Action $Action -Changed $Changed

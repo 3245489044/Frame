@@ -421,6 +421,50 @@ foreach ($name in @($assemblyScopes.Keys)) {
     else { Get-ProvenanceDigest -BasePath $repoRoot -Path $asmFiles }
 }
 
+# ---- 4d. 内容判据复核（during-1）：mtime 只证明「写过」，不证明「变了」 ----
+# 事故链：生成器以相同字节重写 SurfaceSlots.g.cs ⇒ mtime 前进、源摘要不变；
+#         本脚本按 mtime 判陈旧，而 BuildConfigGeneration 按摘要判「未改写编译输入」⇒ owner 不进构建面
+#         ⇒ 产物永不被重建、stamp 永不写 ⇒ 每轮都报「陈旧 1 件、将触发补烘」（永久不自愈）。
+# 处置：mtime 降为快路径；当「上代记录的源摘要 == 本轮源摘要」且「上代记录产物摘要 == 本轮产物摘要」时判同代。
+# 判据载体 = 内容摘要（与 generation 记录同源，禁另算一份哈希）；两侧任一不可得则维持陈旧（fail-closed）。
+$previousRecord = Read-GenerationRecord -Path $provenancePath -Kind generation
+$contentFresh = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+if ([string]$previousRecord.State -eq 'ok') {
+    $prevDoc = $previousRecord.Document
+    $prevAsm = $prevDoc.PSObject.Properties['assemblies']
+    $prevArtifactSet = $prevDoc.PSObject.Properties['artifacts']
+    if ($null -ne $prevAsm -and $null -ne $prevArtifactSet) {
+        foreach ($e in @($entries)) {
+            if ([bool]$e.fresh) { continue }
+            $name = [string]$e.name
+            $scope = if ($assemblyScopes.Contains($name)) { $assemblyScopes[$name] } else { $null }
+            if ($null -eq $scope -or [string]::IsNullOrWhiteSpace([string]$scope['sourceDigest'])) { continue }
+            $prevEntry = $prevAsm.Value.PSObject.Properties[$name]
+            $prevArtifact = $prevArtifactSet.Value.PSObject.Properties[$name]
+            if ($null -eq $prevEntry -or $null -eq $prevArtifact) { continue }
+            $prevSource = [string]$prevEntry.Value.sourceDigest
+            $prevDigest = [string]$prevArtifact.Value
+            $curDigest = [string]$entryDigests[$name]
+            if ([string]::IsNullOrWhiteSpace($prevSource) -or [string]::IsNullOrWhiteSpace($prevDigest) -or [string]::IsNullOrWhiteSpace($curDigest)) { continue }
+            if ($prevSource -ne [string]$scope['sourceDigest']) { continue }   # 源真的变了 ⇒ 保持陈旧（该重建）
+            if ($prevDigest -ne $curDigest) { continue }                       # 产物与上代记录不同 ⇒ 不能判同代
+            $e.fresh = $true
+            [void]$contentFresh.Add($name)
+        }
+    }
+}
+if ($contentFresh.Count -gt 0) {
+    $staleByName = [System.Collections.Generic.List[object]]::new()
+    foreach ($s in @($stale)) {
+        if ($contentFresh.Contains([IO.Path]::GetFileNameWithoutExtension([string]$s.dll))) { continue }
+        $staleByName.Add($s)
+    }
+    $stale.Clear()
+    foreach ($s in $staleByName) { $stale.Add($s) }
+    Write-Host ("[CsharpBakeManifest] 内容判据复核：{0} 件 mtime 落后但源摘要与产物摘要均与上代记录一致 ⇒ 判同代（mtime 降为快路径）：{1}" -f
+        $contentFresh.Count, ((@($contentFresh) | Sort-Object) -join ',')) -ForegroundColor DarkGray
+}
+
 # ---------- 5. 落 manifest + stamp ----------
 # 判据语义（D9/E1）：stamp 只在「全在 ∧ 全新鲜」时写 → 存在缺项或陈旧项即触发补烘；
 # 逃生开关 -SkipFreshnessCheck 仅豁免新鲜度（存在性始终生效）。
@@ -461,7 +505,7 @@ if ($entries.Count -gt 0) {
 
     # 可复现性（独立项）：同源世代重烘两次而字节不同 ⇒ 显式可见，但不改变身份结论（B2b N2b-3）。
     $reproducible = $null
-    $previous = Read-GenerationRecord -Path $provenancePath -Kind generation
+    $previous = $previousRecord   # 同一快照：4d 已读一次（禁为可复现性再读一遍同一文件）
     if ([string]$previous.State -eq 'ok' -and [string]$previous.Document.generation -eq $generation) {
         $cmp = Test-GenerationReproducible -Recorded $previous.Document.artifacts -Current $artifacts
         if ($cmp.Known) {
@@ -532,6 +576,23 @@ if (Test-Path -LiteralPath $ScopeTable -PathType Leaf) {
     catch { }
 }
 $faceDirs = @($faceDirs | Select-Object -Unique)
+
+# 副本面双清单对齐（D9）：本步刷新的是「派生生产域」面，而计划层的 loadGroupDrift 只在「装配闭包组」面取样。
+# 两面数量本就不等，差集即「刷了但计划层看不见」的域；此处只对齐与可见化，不改任一侧职责。
+try {
+    $closureModuleForFace = Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
+    if (Test-Path -LiteralPath $closureModuleForFace -PathType Leaf) {
+        Import-Module $closureModuleForFace -Force -DisableNameChecking
+        $faceRecon = Get-ClosureFaceReconciliation -RepoRoot $repoRoot -Configuration $Configuration -ScopeTable $ScopeTable
+        if ($null -ne $faceRecon -and -not $faceRecon.Reconciled) {
+            Write-Host ("[CsharpBakeManifest] 副本面清单不一致：闭包组={0} / 派生生产域={1}（交={2}）；仅生产域有 {3} 个根，其副本漂移不进计划层 loadGroupDrift：{4}" -f `
+                    $faceRecon.ClosureGroups, $faceRecon.ProducerDomains, $faceRecon.Intersect, `
+                    @($faceRecon.OnlyProducer).Count, ((@($faceRecon.OnlyProducer) | Select-Object -First 6) -join ',')) -ForegroundColor DarkYellow
+        }
+    }
+}
+catch { Write-Host ("[CsharpBakeManifest] 副本面对齐不可得（按单面继续）：{0}" -f $_.Exception.Message) -ForegroundColor DarkYellow }
+
 foreach ($asm in $sharedCopyNames) {
     $authority = $null
     $authorityUtc = [DateTime]::MinValue

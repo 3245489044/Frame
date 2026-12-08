@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 //   RelationGuardPostures,RelationGuardPredicates,RelationGuard,RelationGuardContext,RelationGuardResult,IRelationGuardEvaluator,
 //   IRelationPorts,IRelationPortsProvider,IRelationOperationResolver,
 //   RelationEdgeSpec,RelationConstraintSpec,IRelationPolicy,IWorkflowNamespace,IRowExistence,IEntityExistenceProbe,IRelationDiagnostics,
+//   EntityMapping,
 //   RelationContainerStatus,RelationContainerResolution,IRelationContainerResolver,
 //   RelationOperation,RelationInvariant,RelationDerivation,RelationPlan,RelationBinding,RelationProvision,
 //   RelationViolationKind,RelationViolation,RelationIntent,IRelationGatherPoint,IRelationGatherPointByEdge
@@ -353,6 +354,27 @@ public enum EntityExistence
 }
 
 /// <summary>
+/// 实体类型 → 判据的映射状态（写前门的**可归因**三态；取代 <see cref="IEntityExistenceProbe.IsMapped"/> 的布尔压平）。
+/// <para>三种状态修法不同，禁止共用一句 <c>probe_unmapped</c>：</para>
+/// <list type="bullet">
+/// <item><see cref="NotRegistered"/> = 装配漏项（实体域未注册）⇒ 写前门拒绝。</item>
+/// <item><see cref="CarriersMissing"/> = 已注册但载体集未声明（声明面缺项）⇒ 判据不可用，只可见化。</item>
+/// <item><see cref="Mapped"/> = 判据可用。</item>
+/// </list>
+/// </summary>
+public enum EntityMapping
+{
+    /// <summary>实体类型未注册（装配漏项；<b>0 值 = 保守默认</b>：未显式实现 ProbeMapping 的实现不得被读成 Mapped）。</summary>
+    NotRegistered = 0,
+
+    /// <summary>判据可用（实体类型已注册且载体集非空）。</summary>
+    Mapped = 1,
+
+    /// <summary>实体类型已注册但未声明载体集（声明面缺项；判据不可用，禁据此拒绝）。</summary>
+    CarriersMissing = 2,
+}
+
+/// <summary>
 /// 行存在性（只读行原语）：只回答「该实体在存储里有没有行」，
 /// **不**等价于「实体可用」（后者由 <see cref="IEntityExistenceProbe"/> 按 required 载体判定）。
 /// </summary>
@@ -371,8 +393,20 @@ public interface IEntityExistenceProbe
     bool IsMapped(string entityType);
 
     /// <summary>
+    /// 判据映射状态（写前门归因的唯一来源）。
+    /// <para>
+    /// 缺省实现把 <see cref="IsMapped"/> 的布尔结果映射为 <see cref="EntityMapping.Mapped"/> /
+    /// <see cref="EntityMapping.NotRegistered"/>（无法区分「缺载体」的旧实现按装配漏项处理）。
+    /// </para>
+    /// </summary>
+    EntityMapping ProbeMapping(string entityType)
+        => IsMapped(entityType) ? EntityMapping.Mapped : EntityMapping.NotRegistered;
+
+    /// <summary>
     /// 三态探针（写前判据的唯一消费入口）：把「读不到」与「不存在」分开。
     /// <para>缺省实现 = 由 <see cref="ExistsAsync"/> 降级，且**任何异常都映射为 Unobservable**（禁把读面故障读成端点缺失）。</para>
+    /// <para>映射状态非 <see cref="EntityMapping.Mapped"/> ⇒ 直接 Unobservable（禁把「声明面缺项」读成「端点不存在」）。</para>
+    /// <para><b>分支判据保持既有语义</b>（<see cref="IsMapped"/> 含载体）：<see cref="ProbeMapping"/> 只供诊断归因，不参与放行/拒绝。</para>
     /// </summary>
     async Task<EntityExistence> ProbeAsync(string entityType, string id, CancellationToken ct = default)
     {

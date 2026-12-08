@@ -163,7 +163,14 @@ function Get-GeneratorSourceDigest([object]$Generator) {
 
 function Get-GeneratorFaceDigest {
     $files = [ordered]@{}
-    foreach ($rel in ($generatorRels | Sort-Object)) { $files[$rel] = Get-FileDigest $rel }
+    # 二进制只判「在/不在」，内容摘要不作工具身份（E4）：
+    #   同一份源码经两次构建（生成期自举 + 编译相位）产出的 dll 摘要本就可不同，
+    #   把它当身份键 ⇒ 每轮构建后 record 恒落后 ⇒ 下次启动全量重生成（自激）；
+    #   而工具「是否建成/是否该换」另有判据：生成前自举必重建（Sync-GeneratorBinaries），
+    #   源码变动由 toolsrc: 段捕获，缺失由 missing 捕获。
+    foreach ($rel in ($generatorRels | Sort-Object)) {
+        $files[$rel] = if (Test-Path -LiteralPath (Join-Path $root ([string]$rel)) -PathType Leaf) { 'present' } else { 'missing' }
+    }
     foreach ($generator in $faceOk) { $files[('toolsrc:{0}' -f $generator.Id)] = Get-GeneratorSourceDigest $generator }
     return $files
 }

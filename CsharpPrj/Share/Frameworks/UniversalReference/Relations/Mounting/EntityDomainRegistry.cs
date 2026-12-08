@@ -65,7 +65,14 @@ public interface IEntityDomain
 /// <param name="StoreDomain">存储域键（null ⇒ 与实体类型同名）。</param>
 /// <param name="PurgeRecipe">删除配方名（null ⇒ 未声明清理面）。</param>
 /// <param name="ObservationTables">写入的观测表集（null ⇒ 未声明）。</param>
-/// <param name="Carriers">声明面载体集（null/空 ⇒ 仅行+端点两载体，兼容旧注册）。</param>
+/// <param name="Carriers">
+/// 声明面载体集（<c>[Carrier]</c> 的运行时投影）。<b>null/空 = 未声明载体集</b> ⇒ 存在性判据不可用
+/// （映射状态 = <see cref="EntityMapping.CarriersMissing"/>，只可见化、禁据此拒绝）。
+/// <para>
+/// 不再承诺「空 ⇒ 回退行+端点两载体」：该回落语义若需要，必须在声明面显式写出，
+/// 禁由各消费方各判一套（同一事实两个真值）。
+/// </para>
+/// </param>
 public sealed record EntityDomain(
     string EntityType,
     IEntityKeyGrammar Keys,

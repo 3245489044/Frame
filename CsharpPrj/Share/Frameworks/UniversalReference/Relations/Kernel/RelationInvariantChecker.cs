@@ -196,13 +196,15 @@ public sealed class RelationInvariantChecker
     private static async Task<IReadOnlyList<RelationViolation>> TargetExistsAsync(
         RelationInvariant invariant, ResourceIdentifier target, IEntityExistenceProbe probe, CancellationToken ct)
     {
-        // 未映射实体类型 ⇒ 不可判定，与「已映射但不存在」必须区分（原实现把两者都报成 MissingEndpoint）。
+        // 判据映射状态非 Mapped ⇒ 不可判定，与「已映射但不存在」必须区分（原实现把两者都报成 MissingEndpoint）。
+        // 状态码进违规文本：NotRegistered=装配漏项 · CarriersMissing=声明面缺载体（修法不同，禁压平）。
         if (!probe.IsMapped(target.ResourceType ?? string.Empty))
         {
+            var mapping = probe.ProbeMapping(target.ResourceType ?? string.Empty);
             return new[]
             {
                 new RelationViolation(invariant.Id, RelationViolationKind.Indeterminate,
-                    $"目标端点类型 '{target.ResourceType}' 未映射存在性谓词，无法判定是否存在（target_exists）"),
+                    $"目标端点类型 '{target.ResourceType}' 存在性判据不可用（{mapping}），无法判定是否存在（target_exists）"),
             };
         }
 

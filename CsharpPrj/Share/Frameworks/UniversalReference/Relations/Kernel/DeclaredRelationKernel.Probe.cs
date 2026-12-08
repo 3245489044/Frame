@@ -31,7 +31,10 @@ public sealed partial class DeclaredRelationKernel
         if (unmapped.Count > 0)
         {
             var endpoints = string.Join(",", unmapped);
-            var reason = $"probe_unmapped：{endpoints}（实体类型未映射存在性谓词）";
+            // 归因进原因码：三种世界状态修法不同，禁压平成一句「未映射」
+            // （NotRegistered=实体域未注册/装配漏项 · CarriersMissing=已注册但 [Carrier] 载体集未声明）。
+            var reason =
+                $"probe_unmapped：{endpoints}（NotRegistered=装配漏项 · CarriersMissing=声明面缺载体）";
             diagnostics.Add(reason);
             _diagnostics?.RelationProbeUnmapped(plan.Id, plan.Edge, endpoints);
             return reason;
@@ -62,9 +65,11 @@ public sealed partial class DeclaredRelationKernel
         string entityType, string id, List<string> unmapped, List<string> missing, List<string> unavailable,
         CancellationToken ct)
     {
+        // 分支判据保持既有语义（IsMapped 含载体，零行为变更）；
+        // ProbeMapping 只把「为什么未映射」写进原因（NotRegistered=装配漏项 · CarriersMissing=声明面缺载体）。
         if (!_probe.IsMapped(entityType))
         {
-            unmapped.Add($"{entityType}:{id}");
+            unmapped.Add($"{entityType}:{id}:{_probe.ProbeMapping(entityType)}");
             return;
         }
 

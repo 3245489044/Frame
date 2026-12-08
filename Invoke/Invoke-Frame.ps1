@@ -256,6 +256,38 @@ foreach ($m in $csvMap) {
     }
 }
 
+# ── 数组形参归一（P4 补完）──
+# `pwsh -File` 把 "A,B,C" 作为**单元素**交给 [string[]] 形参（csvMap 只覆盖 *Csv 变体）。
+# 不在此展开的后果有两条，且第二条是静默的：
+#   ① 目标脚本收到一整串（下游 -Changed 语义被压平）；
+#   ② 验证指纹对「拼接串」做 Test-Path 失败 ⇒ hash='missing' ⇒ 指纹不含任何源码内容
+#      ⇒ 源码改了指纹不变 ⇒ R11 误判「同一验证闭包」并永久拒绝复验（已实测）。
+$arrayParams = @('Only', 'Project', 'Test', 'Case', 'Changed', 'ClosurePath', 'Repo', 'PathSpec', 'Pattern', 'Symbols')
+foreach ($name in $arrayParams) {
+    if (-not $bound.ContainsKey($name)) { continue }
+    $bound[$name] = @($bound[$name] |
+        ForEach-Object { [string]$_ -split '[,;]' } |
+        ForEach-Object { $_.Trim().Trim('"').Trim("'") } |
+        Where-Object { $_ } |
+        Select-Object -Unique)
+}
+# 治理面同步：指纹计算读 param 变量（不读 $bound），漏同步等同于不展开。
+foreach ($name in $arrayParams) {
+    if ($bound.ContainsKey($name)) {
+        Set-Variable -Name $name -Value @($bound[$name]) -Scope Local
+    }
+}
+# 验证面选择参数进指纹：不同测试工程/用例不得共用同一闭包指纹（否则 R11 误判已判定）。
+$scopeArgs = @(
+    @($Project | ForEach-Object { 'project=' + [string]$_ })
+    @($Test | ForEach-Object { 'test=' + [string]$_ })
+    @($Case | ForEach-Object { 'case=' + [string]$_ })
+    @($Class | ForEach-Object { 'class=' + [string]$_ })
+    @($Only | ForEach-Object { 'only=' + [string]$_ })
+    $(if ($TestSet) { 'testset=' + $TestSet })
+    $(if ($Domain) { 'domain=' + $Domain })
+)
+
 # ── 调用治理（CallGovernor）：相位 → 票据/区分力 → 参数契约 → 分账预算 → 零增益重复 ──
 # 判据载体 = 结构事实（参数集合/账本计数/声明表），不读执行者叙述；
 # shadow 模式只记录并可见化，enforce 模式按原因码拒绝（策略单源 = Baselines\CallGovernance.psd1）。
@@ -303,7 +335,7 @@ if ($isVerifyAction -and [string]::IsNullOrWhiteSpace($IndexPath)) {
 }
 $admission = Resolve-CallAdmissibility -Policy $callPolicy -Ledger $ledger -Action $Action -Phase $Phase `
     -DroppedParams $droppedParams -Ticket $Ticket -Discriminates $Discriminates `
-    -RepoRoot $repoRoot -Changed $Changed -ClosurePath $ClosurePath -IndexPath $IndexPath `
+    -RepoRoot $repoRoot -Changed $Changed -ClosurePath $ClosurePath -IndexPath $IndexPath -ScopeArgs $scopeArgs `
     -SkipVerifyClaim:$skipVerifyClaim -VerifyFingerprint $inheritedVerifyFingerprint
 if ($admission.Hard) {
     Write-Host ("[CallGovernor][{0}] {1}" -f $admission.ReasonCode, $admission.Message) -ForegroundColor Yellow

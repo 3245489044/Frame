@@ -746,8 +746,81 @@ function Get-ClosureThreeFaceDiff {
     }
 }
 
+function Get-ClosureFaceReconciliation {
+    <#
+    .SYNOPSIS
+        副本面双清单对齐（D9）：装配闭包组 vs 派生生产域。
+    .DESCRIPTION
+        「同一程序集在几个输出根里存在副本」这件事由两份清单描述，且本就不等：
+          · 装配闭包组（Get-AssemblyClosureStates，配置驱动）—— 计划层 loadGroupDrift 的取样面；
+          · 派生生产域（ProvenanceSets.props，Role=Producer，由引用边 + TargetPath 派生）—— 烘焙同源刷新的取样面。
+        差集即「副本漂移在计划层不可见」的域（D9 量级差 20 倍的直接原因）。
+        本函数只对齐与量化，不改变任一侧职责：谁为规范源由施工单裁决，裁决后再收缩到一处。
+    #>
+    param(
+        [string]$RepoRoot,
+        [string]$Configuration = 'Debug',
+        [string]$ScopeTable,
+        [AllowNull()][object[]]$States = $null
+    )
+
+    $statesList = if ($null -ne $States) { @($States) } else { @(Get-AssemblyClosureStates -RepoRoot $RepoRoot -Configuration $Configuration) }
+
+    $toFull = {
+        param([string]$p)
+        if ([string]::IsNullOrWhiteSpace($p)) { return '' }
+        return ([IO.Path]::GetFullPath($p)).TrimEnd('\', '/')
+    }
+
+    $closureSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($s in $statesList) {
+        $hasFlag = ($null -ne $s.PSObject.Properties['RootExists'])
+        if ($hasFlag -and -not [bool]$s.RootExists) { continue }
+        $full = & $toFull ([string]$s.Root)
+        if ($full -ne '') { [void]$closureSet.Add($full) }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($ScopeTable)) {
+        $ScopeTable = Join-Path $RepoRoot 'Projects\BuildFramework\Graph\props\ProvenanceSets.props'
+    }
+    $producerSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $tableReadable = $false
+    if (Test-Path -LiteralPath $ScopeTable -PathType Leaf) {
+        try {
+            [xml]$scopeDoc = Get-Content -LiteralPath $ScopeTable -Raw -Encoding UTF8
+            foreach ($node in @($scopeDoc.Project.ItemGroup.ProvenanceScope)) {
+                if ($null -eq $node -or [string]$node.Role -ne 'Producer') { continue }
+                $rel = ([string]$node.OutputRoot).Replace('$(Configuration)', $Configuration)
+                if ([string]::IsNullOrWhiteSpace($rel)) { continue }
+                $abs = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $RepoRoot $rel }
+                if (-not (Test-Path -LiteralPath $abs -PathType Container)) { continue }
+                $full = & $toFull $abs
+                if ($full -ne '') { [void]$producerSet.Add($full) }
+            }
+            $tableReadable = $true
+        }
+        catch { $tableReadable = $false }
+    }
+
+    $onlyProducer = @($producerSet | Where-Object { -not $closureSet.Contains($_) } | Sort-Object)
+    $onlyClosure = @($closureSet | Where-Object { -not $producerSet.Contains($_) } | Sort-Object)
+
+    return [pscustomobject]@{
+        Schema          = 'closure-face-reconciliation-v1'
+        ScopeTable      = $ScopeTable
+        TableReadable   = $tableReadable
+        ClosureGroups   = $closureSet.Count
+        ProducerDomains = $producerSet.Count
+        Intersect       = @($closureSet | Where-Object { $producerSet.Contains($_) }).Count
+        OnlyProducer    = @($onlyProducer | ForEach-Object { [IO.Path]::GetRelativePath($RepoRoot, $_) })
+        OnlyClosure     = @($onlyClosure | ForEach-Object { [IO.Path]::GetRelativePath($RepoRoot, $_) })
+        Reconciled      = (($onlyProducer.Count -eq 0) -and ($onlyClosure.Count -eq 0) -and $tableReadable)
+    }
+}
+
 Export-ModuleMember -Function Get-ClosureRepoRoot, Get-AssemblyClosureConfig, Get-ClosureGroups,
     Get-ClosureGroupState, Get-AssemblyClosureStates, Expand-ClosureRoot, Get-ClosureFunctionLibraryOwnership,
     Get-ClosureDuplicateAssemblyDrift, Test-AssemblyFingerprintSelfTest, Get-ClosureThreeFaceDiff,
-    New-ClosureArtifactSnapshot, Read-ClosureArtifactSnapshot, Get-ClosureArtifactSnapshotPath
+    New-ClosureArtifactSnapshot, Read-ClosureArtifactSnapshot, Get-ClosureArtifactSnapshotPath,
+    Get-ClosureFaceReconciliation
 

@@ -313,6 +313,8 @@ function decodePart(
     const detail = extra as Record<string, unknown>;
     if (typeof detail["bs"] === "number") params["bevelSegments"] = detail["bs"];
     if (typeof detail["bl"] === "number") params["bulge"] = detail["bl"];
+    // 曲面修饰：尾槽 w = 沿轴半径函数（{axis, f:[[t,k]…], tip?}），由 crate/wall 等盒类图元消费
+    if (detail["w"] && typeof detail["w"] === "object") params["warp"] = detail["w"];
   }
 
   return { kind, params, baseLength };
@@ -391,6 +393,7 @@ function compactPlaceSpec(
   const part = decodePart(code, synthetic, offset, `parts[${index}]`, materials);
   if (typeof row["bs"] === "number") part.params["bevelSegments"] = row["bs"];
   if (typeof row["bl"] === "number") part.params["bulge"] = row["bl"];
+  if (row["w"] && typeof row["w"] === "object") part.params["warp"] = row["w"];
 
   const raw = row["pat"] ?? row["pattern"];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {

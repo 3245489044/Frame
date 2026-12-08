@@ -12,7 +12,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { aabbFromBox, vec3 } from "scene-framework";
-import { applyProceduralSurface, readSurfaceExtras } from "./surfaces.js";
+import { applyProceduralSurface, createSurfaceCache, readSurfaceExtras, type SurfaceCache } from "./surfaces.js";
 
 /** 归一化后的资产包围盒：XZ 居中、min.y=0（SceneBake prop 契约）。 */
 export interface AssetFootprint {
@@ -106,13 +106,23 @@ export interface AssetInstantiateOptions {
   readonly tint?: THREE.ColorRepresentation;
 }
 
+export interface AssetLoadOptions {
+  /** 同时在飞的加载数上限；默认 6。 */
+  readonly concurrency?: number;
+}
+
 export class AssetLibrary {
   private readonly prefabs = new Map<string, AssetPrefab>();
+  /** 已登记但未必已加载的 id → url；register 只写这张表，不发请求。 */
+  private readonly sources = new Map<string, string>();
+  private readonly inFlight = new Map<string, Promise<void>>();
   private readonly geometries = new Set<THREE.BufferGeometry>();
   private readonly materials = new Set<THREE.Material>();
   private readonly tintedMaterials = new Map<string, THREE.MeshStandardMaterial>();
   private readonly surfaceDisposers: (() => void)[] = [];
   private readonly surfaced = new WeakSet<THREE.Material>();
+  /** 程序化贴图按 (preset+参数+尺寸+平铺) 共享：1575 个材质只用 7 种预设，不共享就重复烘几百次。 */
+  private readonly surfaces: SurfaceCache = createSurfaceCache();
   private readonly loader: AssetLoader;
   private readonly resolveMaterial?: AssetMaterialResolver;
   private readonly proceduralSurfaces: boolean;
@@ -123,13 +133,71 @@ export class AssetLibrary {
     this.proceduralSurfaces = options.proceduralSurfaces ?? true;
   }
 
-  /** 并行预载；同一 id 重复调用直接复用。 */
-  async preload(sources: readonly AssetSource[]): Promise<void> {
-    await Promise.all(
-      sources.map(async (source) => {
-        if (this.prefabs.has(source.id)) return;
-        this.add(source.id, await this.loader(source.url));
-      }),
+  /**
+   * 登记可加载资产（id → url），**不发起任何请求**。
+   *
+   * 启动阶段应该只调它：真正要用的件由场景在构建时按需 `load(ids)`，
+   * 一次性 preload 全部会把「场景用到几件」放大成「库存有多少件」。
+   */
+  register(sources: readonly AssetSource[]): void {
+    for (const source of sources) {
+      if (!this.sources.has(source.id)) this.sources.set(source.id, source.url);
+    }
+  }
+
+  /** 已登记（可能有 url 但尚未解出 prefab）。 */
+  knows(id: string): boolean {
+    return this.sources.has(id) || this.prefabs.has(id);
+  }
+
+  /**
+   * 并发上限内加载指名资产；同一 id 正在加载时复用同一个 Promise。
+   * 只拉 `ids` 里的件，未登记或加载失败都会指名 id 抛错。
+   */
+  async load(ids: readonly string[], options: AssetLoadOptions = {}): Promise<void> {
+    const queue = [...new Set(ids)].filter((id) => !this.prefabs.has(id));
+    const concurrency = Math.max(1, options.concurrency ?? 6);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+      while (cursor < queue.length) {
+        const id = queue[cursor++]!;
+        await this.loadOne(id);
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  private loadOne(id: string): Promise<void> {
+    if (this.prefabs.has(id)) return Promise.resolve();
+    const running = this.inFlight.get(id);
+    if (running) return running;
+    const url = this.sources.get(id);
+    if (!url) {
+      return Promise.reject(
+        new Error(`AssetLibrary: 资产 ${id} 未登记（先 register(sources) 再 load([...])）`),
+      );
+    }
+    const task = this.loader(url)
+      .then((loaded) => {
+        this.add(id, loaded);
+      })
+      .catch((error: unknown) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(`AssetLibrary: 资产 ${id} 加载失败（${url}）：${detail}`);
+      })
+      .finally(() => {
+        this.inFlight.delete(id);
+      });
+    this.inFlight.set(id, task);
+    return task;
+  }
+
+  /** 全量预载：登记 + 加载全部。批量工具/离线校验用；产品启动应改用 register + 按需 load。 */
+  async preload(sources: readonly AssetSource[], options: AssetLoadOptions = {}): Promise<void> {
+    this.register(sources);
+    await this.load(
+      sources.map((source) => source.id),
+      options,
     );
   }
 
@@ -161,7 +229,9 @@ export class AssetLibrary {
       ) {
         const surface = readSurfaceExtras((source as THREE.Material).userData);
         if (surface) {
-          this.surfaceDisposers.push(applyProceduralSurface(source as THREE.MeshStandardMaterial, surface));
+          this.surfaceDisposers.push(
+            applyProceduralSurface(source as THREE.MeshStandardMaterial, surface, this.surfaces),
+          );
           this.surfaced.add(source);
         }
       }
@@ -190,7 +260,12 @@ export class AssetLibrary {
 
   require(id: string): AssetPrefab {
     const prefab = this.prefabs.get(id);
-    if (!prefab) throw new Error(`AssetLibrary: 未加载的资产 ${id}`);
+    if (!prefab) {
+      const hint = this.sources.has(id)
+        ? `（已登记但未加载：先 await load(['${id}'])）`
+        : "（未登记：id 不在 sources 里）";
+      throw new Error(`AssetLibrary: 未加载的资产 ${id}${hint}`);
+    }
     return prefab;
   }
 
@@ -255,14 +330,17 @@ export class AssetLibrary {
   }
 
   dispose(): void {
-    // 先拆程序化贴图（uninstall 会 dispose 三张 map），再释放材质本身。
+    // 先拆程序化贴图（共享缓存统一释放），再释放材质本身。
     for (const dispose of this.surfaceDisposers) dispose();
     this.surfaceDisposers.length = 0;
+    this.surfaces.dispose();
     for (const geometry of this.geometries) geometry.dispose();
     for (const material of this.materials) material.dispose();
     this.geometries.clear();
     this.materials.clear();
     this.tintedMaterials.clear();
     this.prefabs.clear();
+    this.sources.clear();
+    this.inFlight.clear();
   }
 }

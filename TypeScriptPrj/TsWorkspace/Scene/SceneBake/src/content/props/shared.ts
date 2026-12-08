@@ -11,8 +11,27 @@
 import type * as THREE from "three";
 import type { ScenePlanObject, SlotRule } from "scene-framework";
 import type { BuildContext, PropBuilder } from "scene-framework-three";
-import { readMaterialId } from "../../bake/kindParams.js";
+import { readMaterialId, readWarp } from "../../bake/kindParams.js";
+import { applyWarp } from "../../bake/warp.js";
 import { contentHash } from "../../hash.js";
+
+/**
+ * 曲面修饰的唯一入口：几何定型（圆角/倒角/挤出）之后按参数里的 `warp` 沿轴变形。
+ *
+ * 纪律：这一层只动顶点、不动拓扑，所以任何 kind 都能挂；但必须在**定型之后**调用，
+ * 否则圆角盒的半径会被缩放函数二次扭曲。位移后法线失效，统一重算（不重算会出现
+ * 「每三角一档」的竖硬边，192px 预览里就是一片条纹）。
+ */
+export function deformByParams(
+  geometry: THREE.BufferGeometry,
+  params: Readonly<Record<string, unknown>>,
+): THREE.BufferGeometry {
+  const warp = readWarp(params);
+  if (!warp) return geometry;
+  const warped = applyWarp(geometry, warp);
+  warped.computeVertexNormals();
+  return warped;
+}
 
 /** 单个 kind 的参数表（供 kinds 动作与文档发现面使用）。 */
 export interface PropParamSchema {

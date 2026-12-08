@@ -96,12 +96,15 @@ export function buildSurfaceTextures(surface: SurfaceExtras): SurfaceTextures {
  * 把程序化表面装到材质上，返回「还原/卸载」句柄。
  *
  * 幂等：重复调用会先拆掉上一次装的贴图，避免同名材质在两次加载之间泄漏。
+ * 传入 cache 时贴图由缓存持有、多个材质共享同一份（卸载句柄不再 dispose 贴图）；
+ * 不传 cache 则每次现烘一份、由本句柄负责释放。
  */
 export function applyProceduralSurface(
   material: THREE.MeshStandardMaterial,
   surface: SurfaceExtras,
+  cache?: SurfaceCache,
 ): () => void {
-  const textures = buildSurfaceTextures(surface);
+  const textures = cache ? cache.get(surface) : buildSurfaceTextures(surface);
   const previous = {
     map: material.map,
     normalMap: material.normalMap,
@@ -128,7 +131,8 @@ export function applyProceduralSurface(
     material.metalnessMap = previous.metalnessMap;
     material.aoMap = previous.aoMap;
     material.needsUpdate = true;
-    textures.dispose();
+    // 共享缓存里的贴图由缓存统一释放，单个材质卸载时不能顺手 dispose。
+    if (!cache) textures.dispose();
   };
 }
 

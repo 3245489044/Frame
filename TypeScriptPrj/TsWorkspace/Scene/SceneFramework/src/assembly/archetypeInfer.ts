@@ -93,6 +93,8 @@ interface RowPlan {
   refine?: number;
   bs?: number;
   bevel?: number;
+  /** 逐行尾槽里与几何无关的常量（`bl`/`w` 之类）：各样品必须完全一致才带得动 */
+  extra?: Record<string, unknown>;
 }
 
 function materialKeys(recipe: CompactRecipe): string[] | null {
@@ -172,6 +174,16 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
       return (e && typeof e.bs === "number" ? e.bs : undefined) !== bs0;
     })) return null;
 
+    // 尾槽其余字段（`bl` / `w` …）：只允许比 bs 多出来的常量，各样品逐字段一致才保留
+    const restOf = (e: Record<string, unknown> | null | undefined): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(e ?? {})) if (k !== "bs") out[k] = v;
+      return out;
+    };
+    const rest0 = restOf(d0.extra);
+    const restSig = JSON.stringify(rest0);
+    if (decs.some((rows) => JSON.stringify(restOf(rows[ri].extra)) !== restSig)) return null;
+
     const cells = decs.map((rows) => cellsOf(rows[ri]));
     const out: Record<string, CellExpr> = {};
     for (const key of Object.keys(cells[0])) {
@@ -211,6 +223,7 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
       refine: d0.refine,
       bs: bs0,
       bevel: bevelPlan[ri],
+      ...(Object.keys(rest0).length > 0 ? { extra: rest0 } : {}),
     });
   }
 
@@ -263,6 +276,10 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
     if (row.rings !== undefined) spec.rings = row.rings;
     if (row.refine !== undefined) spec.refine = row.refine;
     if (row.bs !== undefined) spec.bs = row.bs;
+    if (row.extra) {
+      if (typeof row.extra.bl === "number") spec.bl = row.extra.bl;
+      if (row.extra.w !== undefined) spec.warp = row.extra.w;
+    }
     if (row.cells.rot0) spec.rot = [evalCell(row.cells.rot0, p), evalCell(row.cells.rot1, p), evalCell(row.cells.rot2, p)];
     if (row.cells.pf0x) {
       const prof: [number, number][] = [];

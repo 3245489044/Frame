@@ -14,7 +14,7 @@
 
 export type Vec3 = [number, number, number];
 
-import { composeWheelParts } from "./component.js";
+import { composeWheelParts, type DetailLevel } from "./component.js";
 
 export interface MaterialDef {
   id: string;
@@ -47,6 +47,7 @@ export const MATERIALS: Record<string, MaterialDef> = {
   sand: { id: "m_sand", color: [0.5, 0.44, 0.3], rough: 0.95, metal: 0, surface: 7 },
   tarp: { id: "m_tarp", color: [0.14, 0.22, 0.32], rough: 0.95, metal: 0, surface: 7 },
   glass: { id: "m_glass", color: [0.28, 0.36, 0.38], rough: 0.18, metal: 0.2, surface: 2 },
+  glassDark: { id: "m_glass_dark", color: [0.07, 0.11, 0.13], rough: 0.06, metal: 0.5, surface: 2 },
   plasticGreen: { id: "m_plastic_green", color: [0.12, 0.3, 0.2], rough: 0.6, metal: 0.05, surface: 3 },
   plasticBlue: { id: "m_plastic_blue", color: [0.1, 0.22, 0.4], rough: 0.6, metal: 0.05, surface: 3 },
   plasticGrey: { id: "m_plastic_grey", color: [0.4, 0.42, 0.42], rough: 0.65, metal: 0.05, surface: 3 },
@@ -69,6 +70,11 @@ export interface PartSpec {
   bevel?: number;
   bs?: number;
   bl?: number;
+  /**
+   * 曲面修饰（沿轴半径函数）：烘焙层 `applyWarp` 的入参。
+   * 只改顶点、不改拓扑，因此 triOf 不用管它；配方行里落在尾槽 `w`。
+   */
+  warp?: unknown;
   /** 柱：半径 / 高；管：半径 / 长 */
   r?: number;
   h?: number;
@@ -130,15 +136,23 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
   if (p.k === "c" || p.k === "w") {
     const size = p.size as Vec3;
     const bv = Math.min(p.bevel ?? (p.k === "w" ? 0.008 : 0.012), Math.min(...size.map(Math.abs)) * 0.2);
-    const extra = p.bs !== undefined && p.bs !== 4 ? { bs: p.bs } : undefined;
+    // 默认 bevelSegments 必须与烘焙端（decodePart → 内容层 builder）一致，否则"不写 bs"在两头读成不同值：
+    // Frame 曾按 4 估三角、烘焙按 2 建几何，预算与实物长期对不上。口径统一为 DEFAULT_BEVEL_SEGMENTS = 2。
+    const extra = p.bs !== undefined && p.bs !== 2 ? { bs: p.bs } : undefined;
+    // 尾槽字段（bl / w）必须有自己的一格：先占 rot（0 = 无旋转），再占 extra（{} = 无 bs）。
+    // 否则 bs 取默认 4（不写 extra）时，尾槽会顶到 rot 那一格，烘焙端把对象当旋转读数直接报错。
+    const needsTail = p.bl !== undefined || p.warp !== undefined;
     const row: CompactRow =
       p.k === "c" ? [vec3(p.pos), vec3(size), mi, r4(bv)] : ["w", vec3(p.pos), vec3(size), mi, r4(bv)];
-    if (rot || extra) row.push(rot ?? 0);
-    if (extra) row.push(extra);
+    if (rot || extra || needsTail) row.push(rot ?? 0);
+    if (extra || needsTail) row.push(extra ?? {});
     if (p.bl !== undefined) {
-      while (row.length <= (p.k === "c" ? 4 : 5)) row.push(null);
       const tail = row[row.length - 1];
       row[row.length - 1] = { ...(tail && typeof tail === "object" && !Array.isArray(tail) ? tail : {}), bl: r4(p.bl) };
+    }
+    if (p.warp !== undefined) {
+      const tail = row[row.length - 1];
+      row[row.length - 1] = { ...(tail && typeof tail === "object" && !Array.isArray(tail) ? tail : {}), w: p.warp };
     }
     return row;
   }
@@ -160,7 +174,7 @@ export function triOf(p: PartSpec): number {
   if (p.k === "c") {
     // 圆角盒三角口径与烘焙端一致：12 + 16s + 16s²（s=1→44, s=2→108, s=4→332）；bevel=0 退化为 12 三角直角盒
     if ((p.bevel ?? 0.012) <= 0) return 12;
-    const s = p.bs ?? 4;
+    const s = p.bs ?? 2;
     return 12 + 16 * s + 16 * s * s;
   }
   if (p.k === "w") return (p.bevel ?? 0.008) > 0 ? 96 : 12;
@@ -211,6 +225,20 @@ export interface RecipeOptions {
   views?: string[];
 }
 
+/**
+ * 三角预算：**由几何自身推导，不设全局上限**。
+ *
+ * 旧口径是 `min(20000, …)`：上限本意是拦住失控模型，但它把"高质量档"也一并钉死，
+ * 想提密度只能往配方里塞与平台相关的字段（`detail` / `cap`），一塞就破坏"配方字节可反推"。
+ * 现在预算只跟 `tris` 走——几何多密，预算同比放大，配方里不再出现任何"档位"概念；
+ * 失控保护交给出口告警（`SOFT_TRI_LIMIT`），由人决定，而不是被静默截断。
+ */
+export const SOFT_TRI_LIMIT = 120000;
+
+export function budgetOf(tris: number): number {
+  return Math.max(2000, Math.ceil(tris * 2.2) + 600);
+}
+
 export function buildPropRecipe(
   groupName: string,
   group: PropGroup,
@@ -222,7 +250,14 @@ export function buildPropRecipe(
   const built = group.build(merged);
   // 基础组件组合：构建器仍写退化轮（圆柱），装载了组件库时在这里统一换成
   // tireWheel / wheelSmall 实例，保证"配方字节"与"运行期变体"走同一条路径。
-  const parts = composeWheelParts(built, { detail: 0 }).parts;
+  // 密度不再由配方里的档位字段（meta.wheelDetail）指定，而是按几何预算自动爬升：
+  // 依次试 detail 0→2，取总三角仍在 SOFT_TRI_LIMIT 以内的最高档。确定性、可反推，
+  // 烘焙端走同一函数，因此不会出现"配方说 1 档、实物是 0 档"的双源漂移。
+  let parts = composeWheelParts(built, { detail: 0 }).parts;
+  for (const d of [1, 2] as DetailLevel[]) {
+    const cand = composeWheelParts(built, { detail: d }).parts;
+    if (cand.reduce((sum, p) => sum + triOf(p), 0) <= SOFT_TRI_LIMIT) parts = cand;
+  }
   const names: string[] = [];
   for (const p of parts) if (!names.includes(p.mat)) names.push(p.mat);
   const rows = parts.map((p) => toRow(p, names.indexOf(p.mat)));
@@ -234,12 +269,11 @@ export function buildPropRecipe(
     return row;
   });
   const tris = parts.reduce((sum, p) => sum + triOf(p), 0);
-  const maxTriangles = Math.min(20000, Math.max(2000, Math.ceil(tris * 2.2) + 600));
   const maxMeshes = Math.min(400, parts.length + 8);
   const coverage = opts.coverage ?? group.coverage;
   const views = opts.views ?? group.views;
   const budget: CompactBudget = views
-    ? { maxTriangles, maxMeshes, preview: { minCoverage: coverage, views } }
-    : [maxTriangles, maxMeshes, coverage];
+    ? { maxTriangles: budgetOf(tris), maxMeshes, preview: { minCoverage: coverage, views } }
+    : [budgetOf(tris), maxMeshes, coverage];
   return { seed: opts.seed, parts: rows, materials, budget };
 }

@@ -5,7 +5,8 @@
  * batch 通过子进程调用它实现隔离：一件崩了不影响整批。
  */
 
-import { resolve, dirname } from "node:path";
+import { resolve, dirname, join } from "node:path";
+import { readdirSync, statSync } from "node:fs";
 import { readText } from "../io.js";
 import { sha256Hex } from "../hash.js";
 import { attachLodPreview, type LodDescriptor } from "../compose/lod.js";
@@ -51,6 +52,48 @@ function recipeSource(path: string, seen = new Set<string>()): string {
   return deps.length > 0 ? `${bytes}\n${deps.join("\n")}` : bytes;
 }
 
+/**
+ * 框架指纹：build 目录里所有 .js 的最新 mtime + 总字节数 + 文件数。
+ * 摘要必须同时含「配方字节」和「框架实现」——否则改了烘焙代码、配方没动，
+ * batch 会把旧 GLB 和旧 verdict 当成未变件直接复用（实测：改完 lathe 收口后仍是
+ * `0 件构建 / 6 件未变`，warnings 全是上一次的）。
+ */
+let frameworkStamp: string | null = null;
+function frameworkStampOf(): string {
+  if (frameworkStamp !== null) return frameworkStamp;
+  const entry = process.argv[1];
+  const root = entry && entry.endsWith(".js") ? dirname(resolve(entry)) : "";
+  let latest = 0;
+  let total = 0;
+  let count = 0;
+  const walk = (dir: string): void => {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const p = join(dir, name);
+      let st;
+      try {
+        st = statSync(p);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) walk(p);
+      else if (name.endsWith(".js")) {
+        count += 1;
+        total += st.size;
+        if (st.mtimeMs > latest) latest = st.mtimeMs;
+      }
+    }
+  };
+  if (root) walk(root);
+  frameworkStamp = `${count}:${total}:${Math.round(latest)}`;
+  return frameworkStamp;
+}
+
 export function recipeDigest(recipePath: string): string {
   const bytes = recipeSource(resolve(recipePath));
   // 0.5.2：圆角盒 UV 改为"逐片正投影 + 按片自身尺度归一"（面/棱/角各一套跨度），
@@ -62,7 +105,7 @@ export function recipeDigest(recipePath: string): string {
   // 0.4.2：base 模板参与缓存摘要；0.4.1：base 链 / 旋转代号修正。
   // 0.4.0：紧凑 parts / 材质表 / 预算数组。
   // 0.3.0：配方可写 vars / repeat / matrix 公式，产物不再依赖手抄坐标。
-  return sha256Hex(`scene-bake/0.5.2-contract::${bytes}`);
+  return sha256Hex(`scene-bake/0.5.2-contract::${frameworkStampOf()}::${bytes}`);
 }
 
 /** 从 ActionResult.data 取一个字段，缺失返回 undefined。 */

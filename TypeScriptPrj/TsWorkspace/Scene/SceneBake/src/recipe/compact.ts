@@ -67,6 +67,8 @@ const KIND_BY_CODE: Readonly<Record<string, string>> = {
   l: "lathe",
   t: "pipe",
   e: "ellipsoid",
+  x: "extrude",
+  s: "sweep",
 };
 
 interface CompactRaw {
@@ -259,7 +261,7 @@ function decodePart(
   materials: readonly MaterialDecl[],
 ): PartSpec {
   const kind = KIND_BY_CODE[code] ?? code;
-  const matAt = kind === "crate" ? 2 : kind === "pillar" || kind === "pipe" ? 3 : 2;
+  const matAt = kind === "crate" ? 2 : kind === "extrude" ? 2 : kind === "sweep" ? 3 : kind === "pillar" || kind === "pipe" ? 3 : 2;
   const mat = row[offset + matAt];
   let params: Record<string, unknown>;
   let baseLength: number;
@@ -287,6 +289,26 @@ function decodePart(
       segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 20,
       refine: typeof row[offset + 4] === "number" ? row[offset + 4] : 1,
       thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "extrude") {
+    // ["x", pos, outline, mi, depth, bevel?, rot?]：轮廓沿 +Z 挤出 depth。
+    baseLength = 5;
+    params = {
+      outline: row[offset + 1],
+      depth: typeof row[offset + 3] === "number" ? row[offset + 3] : 0.1,
+      bevel: typeof row[offset + 4] === "number" ? row[offset + 4] : 0,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "sweep") {
+    // ["s", pos, spine, radii, mi, sides, refine, thick?, rot?]：脊线相对 pos。
+    baseLength = 7;
+    params = {
+      spine: row[offset + 1],
+      radii: row[offset + 2],
+      sides: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
+      refine: typeof row[offset + 5] === "number" ? row[offset + 5] : 2,
+      thickness: typeof row[offset + 6] === "number" ? row[offset + 6] : 0,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   } else if (kind === "pipe") {
@@ -554,3 +576,6 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
     ...(budget ? { budget } : {}),
   };
 }
+
+
+

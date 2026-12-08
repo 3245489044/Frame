@@ -57,8 +57,8 @@ export const MATERIALS: Record<string, MaterialDef> = {
   water: { id: "m_water", color: [0.1, 0.18, 0.21], rough: 0.12, metal: 0.15, surface: 2 },
 };
 
-/** 零件类型：c 盒 / w 墙板 / p 柱 / t 管 / l 旋成 / e 椭球 */
-export type PartKind = "c" | "w" | "p" | "t" | "l" | "e";
+/** 零件类型：c 盒 / w 墙板 / p 柱 / t 管 / l 旋成 / e 椭球 / x 挤出 / s 扫掠 */
+export type PartKind = "c" | "w" | "p" | "t" | "l" | "e" | "x" | "s";
 
 export interface PartSpec {
   k: PartKind;
@@ -84,8 +84,15 @@ export interface PartSpec {
   thick?: number;
   /** 旋成：剖面 [半径, 轴向] */
   profile?: [number, number][];
+  /** 挤出：XY 平面轮廓 [x, y]（相对零件中心），沿 +Z 挤出 depth */
+  outline?: [number, number][];
+  depth?: number;
   refine?: number;
   rings?: number;
+  /** 扫掠：脊线控制点（世界/局部坐标，行内自带中心）与截面半径 */
+  spine?: Vec3[];
+  radii?: number | number[];
+  sides?: number;
   /** 弧度 */
   rot?: Vec3;
 }
@@ -169,6 +176,17 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
     const prof = profile.map((v): [number, number] => [r4(v[0]), r4(v[1])]);
     return ["l", vec3(p.pos), prof, mi, p.seg ?? 20, p.refine ?? 1, r4(p.thick ?? 0), ...(rot ? [rot] : [])];
   }
+  if (p.k === "x") {
+    // 轮廓挤出：["x", pos, outline, mi, depth, bevel, rot?]
+    const outline = ((p.outline ?? []) as [number, number][]).map((v): [number, number] => [r4(v[0]), r4(v[1])]);
+    return ["x", vec3(p.pos), outline, mi, r4(p.depth ?? 0.1), r4(p.bevel ?? 0), ...(rot ? [rot] : [])];
+  }
+  if (p.k === "s") {
+    // 扫掠：["s", pos, spine, radii, mi, sides, refine, thick, rot?]
+    const spine = (p.spine ?? []).map(vec3);
+    const radii = Array.isArray(p.radii) ? p.radii.map(r4) : r4(p.radii ?? 0.1);
+    return ["s", vec3(p.pos), spine, radii, mi, p.sides ?? 16, p.refine ?? 2, r4(p.thick ?? 0), ...(rot ? [rot] : [])];
+  }
   return ["e", vec3(p.pos), vec3(p.size as Vec3), mi, p.seg ?? 14, p.rings ?? 8, ...(rot ? [rot] : [])];
 }
 
@@ -186,6 +204,18 @@ export function triOf(p: PartSpec): number {
     const seg = p.seg ?? 20;
     const refine = p.refine ?? 1;
     return (n - 1) * seg * 2 * (refine + 1) + seg * 2;
+  }
+  if (p.k === "x") {
+    // 盖面 2*(n-2) + 侧壁 2n；与烘焙端 ear-clip 之后的三角数一致
+    const n = (p.outline ?? []).length;
+    return Math.max(0, 2 * (n - 2)) + 2 * n;
+  }
+  if (p.k === "s") {
+    // 站数 = (脊线点-1)*refine+1；侧壁每段 sides*2，两端各一个 sides 三角的封口扇
+    const pts = (p.spine ?? []).length;
+    const sides = p.sides ?? 16;
+    const refine = p.refine ?? 2;
+    return (pts - 1) * refine * sides * 2 + 2 * sides;
   }
   const seg = p.seg ?? 14;
   const rings = p.rings ?? 8;
@@ -296,3 +326,5 @@ export function buildPropRecipe(
     : [budgetOf(tris), maxMeshes, coverage];
   return { seed: opts.seed, parts: rows, materials, budget };
 }
+
+

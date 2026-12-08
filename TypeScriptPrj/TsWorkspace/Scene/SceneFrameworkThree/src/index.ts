@@ -49,6 +49,35 @@ export {
   roundedBoxTriangleCount,
   type RoundedBoxOptions,
 } from "./geometry/roundedBox.js";
+export {
+  bakeContactAO,
+  capsuleProfile,
+  circleProfile,
+  creaseNormals,
+  dedupeProfile,
+  extrudeSide,
+  extrudeSolid,
+  extrudeZ,
+  loftSolid,
+  mergeSolids,
+  paintGeometry,
+  rectProfile,
+  revolveZ,
+  ringProfile,
+  roundProfile,
+  roundedCylinderZ,
+  sectionAt,
+  triangleCount,
+} from "./geometry/solid.js";
+export type {
+  ContactAoOptions,
+  ExtrudeOptions,
+  P2,
+  PaintOptions,
+  SolidOptions,
+  SurfacePaint,
+  V3,
+} from "./geometry/solid.js";
 
 // ─── 关卡三层契约 ──────────────────────────────────────────────
 

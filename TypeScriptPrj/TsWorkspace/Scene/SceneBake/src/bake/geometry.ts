@@ -301,11 +301,13 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
 
   // 母线加密：自适应按转折角分配站数（折角段加密），均匀路径保持历史 `refine` 倍数。
   // 首末点重合的母线是一条闭合环（管壁剖面），闭合段也要参与转折角，否则收口处会留硬折。
+  // 闭合母线判定要放在两条细分路径之前：无论走自适应还是历史 refine 倍数，
+  // 首末点重合的母线（管壁/环形剖面）都必须去掉重复末站并交给 wrapRow 收口。
+  const closed = baseProfile.length >= 3 && closedProfile(baseProfile);
   let refinement: ReturnType<typeof planRefinement> | undefined;
   let refinedPoints: number[][];
   let closedRing = false;
   if (options.adaptive) {
-    const closed = baseProfile.length >= 3 && closedProfile(baseProfile);
     refinement = closed
       ? planSectionRefinement(baseProfile, { sides: segments, baseStations: 1, maxStations: 4 })
       : planRefinement(baseProfile, { sides: segments, baseStations: 1, maxStations: 4 });
@@ -325,8 +327,12 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
     }
   } else {
     refinedPoints = resamplePolyline(baseProfile, options.refine ?? 1);
+    if (closed) {
+      // 同上：不 pop 就会留下一条首尾重合的零面积环带，且末站的极点顶点无人引用。
+      refinedPoints.pop();
+      closedRing = true;
+    }
   }
-
   const profile = refinedPoints.map((point) => new THREE.Vector2(Math.max(0, point[0] as number), point[1] as number));
   const arcLength = options.arcLengthDeg ?? 360;
   const arcStart = options.arcStartDeg ?? 0;

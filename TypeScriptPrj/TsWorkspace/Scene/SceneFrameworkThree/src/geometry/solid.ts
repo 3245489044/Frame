@@ -1,0 +1,846 @@
+/**
+ * 放样实体内核（Solid Kernel）—— 与参考 Saltline 枪械/道具同一套造形语言。
+ *
+ * 参考只用六个算子就覆盖了整座港区（集装箱、岸桥、仓库、机械狗、枪）：
+ *   profile（圆角轮廓）→ extrude（带倒角与孔）→ loft（多截面）→ revolve（车削）
+ *   → 顶点表面（颜色 + 磨损/区域）→ 体素接触 AO → 按材质合并。
+ * 本文件把这套算子落到 Three 适配层，产品侧（枪、道具、关卡件）共用同一份实现。
+ *
+ * 约定：
+ * - 轮廓在 XY 平面，挤出沿 +Z；`extrudeSide()` 把"侧视图"竖起来做成宽度方向的板。
+ * - 所有算子生成时即定位到最终局部坐标（参考也是"生成即定位"），合并前不再变换。
+ * - 颜色按 three 的颜色管理转线性空间；材质统一 `vertexColors: true`。
+ */
+
+import * as THREE from "three";
+
+export type P2 = readonly [number, number];
+export type V3 = readonly [number, number, number];
+
+/** 表面涂装：颜色 + 磨损/裸金属/区域，写进顶点色与 `aSurf`。 */
+export interface SurfacePaint {
+  /** 十六进制（按 sRGB 解释）或线性三元组。 */
+  readonly color: number | readonly [number, number, number];
+  /** 边缘磨损倍率（0 关闭）。 */
+  readonly wear?: number;
+  /** 裸金属露出，写 aSurf.z。 */
+  readonly bare?: number;
+  /** 区域标记，写 aSurf.w。 */
+  readonly zone?: number;
+  /** 基础 AO（0..1，1 表示不压暗）。 */
+  readonly ao?: number;
+}
+
+export interface SolidOptions {
+  readonly paint: SurfacePaint;
+  /** 折痕角（度）。 */
+  readonly crease?: number;
+}
+
+const MIN_DEPTH = 1e-4;
+
+// ─── 轮廓 ───────────────────────────────────────────────────────
+
+/** 去掉连续重合点：重复点会让挤出侧壁退化成零面积三角形。 */
+export function dedupeProfile(points: readonly P2[], epsilon = 1e-7): P2[] {
+  const out: P2[] = [];
+  for (const [x, y] of points) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(last[0] - x) <= epsilon && Math.abs(last[1] - y) <= epsilon) continue;
+    out.push([x, y]);
+  }
+  const first = out[0];
+  const last = out[out.length - 1];
+  if (first && last && out.length > 1 && Math.abs(first[0] - last[0]) <= epsilon && Math.abs(first[1] - last[1]) <= epsilon) {
+    out.pop();
+  }
+  return out;
+}
+
+/**
+ * 圆角多边形：逐角半径 + 相切圆弧。
+ *
+ * 半径 0 或夹角接近平角时保留尖角；`segs` 决定圆角带宽段数。
+ * 枪的机匣侧视、护木截面、枪托轮廓、弹匣截面全部由它生成。
+ */
+export function roundProfile(points: readonly P2[], radii: number | readonly number[], segs = 2): P2[] {
+  const n = points.length;
+  const out: P2[] = [];
+  for (let i = 0; i < n; i++) {
+    const r = points[i] as P2;
+    const a = points[(i + n - 1) % n] as P2;
+    const b = points[(i + 1) % n] as P2;
+    let radius = typeof radii === "number" ? radii : radii[i] ?? 0;
+    const ux = a[0] - r[0];
+    const uy = a[1] - r[1];
+    const vx = b[0] - r[0];
+    const vy = b[1] - r[1];
+    const du = Math.hypot(ux, uy);
+    const dv = Math.hypot(vx, vy);
+    const angle = du > 1e-9 && dv > 1e-9
+      ? Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (du * dv))))
+      : Math.PI;
+
+    if (radius <= 0 || angle > 3.05) {
+      out.push([r[0], r[1]]);
+      continue;
+    }
+
+    let tangent = radius / Math.tan(angle / 2);
+    const limit = 0.45 * Math.min(du, dv);
+    if (tangent > limit) {
+      tangent = limit;
+      radius = tangent * Math.tan(angle / 2);
+    }
+
+    const bx = ux / du + vx / dv;
+    const by = uy / du + vy / dv;
+    const bl = Math.hypot(bx, by);
+    const centerDist = radius / Math.sin(angle / 2);
+    const cx = r[0] + (bx / bl) * centerDist;
+    const cy = r[1] + (by / bl) * centerDist;
+
+    const start = Math.atan2(r[1] + (uy / du) * tangent - cy, r[0] + (ux / du) * tangent - cx);
+    let sweep = Math.atan2(r[1] + (vy / dv) * tangent - cy, r[0] + (vx / dv) * tangent - cx) - start;
+    while (sweep > Math.PI) sweep -= Math.PI * 2;
+    while (sweep < -Math.PI) sweep += Math.PI * 2;
+
+    for (let s = 0; s <= segs; s++) {
+      const t = start + (sweep * s) / segs;
+      out.push([cx + Math.cos(t) * radius, cy + Math.sin(t) * radius]);
+    }
+  }
+  return dedupeProfile(out);
+}
+
+/** 圆角矩形轮廓。 */
+export function rectProfile(x0: number, y0: number, x1: number, y1: number, radius: number, segs = 2): P2[] {
+  return roundProfile([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], radius, segs);
+}
+
+/** 圆形轮廓。 */
+export function circleProfile(cx: number, cy: number, radius: number, segs = 16): P2[] {
+  const out: P2[] = [];
+  for (let i = 0; i < segs; i++) {
+    const t = (i / segs) * Math.PI * 2;
+    out.push([cx + Math.cos(t) * radius, cy + Math.sin(t) * radius]);
+  }
+  return out;
+}
+
+/** 胶囊/长圆槽轮廓：弹匣底板、拉柄槽、螺钉孔。 */
+export function capsuleProfile(x0: number, y0: number, length: number, width: number, segs = 4): P2[] {
+  const out: P2[] = [];
+  const r = width / 2;
+  const half = length / 2 - r;
+  for (let i = 0; i <= segs; i++) {
+    const t = -Math.PI / 2 + (i / segs) * Math.PI;
+    out.push([x0 + half + Math.cos(t) * r, y0 + Math.sin(t) * r]);
+  }
+  for (let i = 0; i <= segs; i++) {
+    const t = Math.PI / 2 + (i / segs) * Math.PI;
+    out.push([x0 - half + Math.cos(t) * r, y0 + Math.sin(t) * r]);
+  }
+  return dedupeProfile(out);
+}
+
+/** 环形轮廓：管、消音器、镜筒、扳机护圈。 */
+export function ringProfile(cx: number, cy: number, outer: number, inner: number, segs = 16): {
+  profile: P2[];
+  holes: P2[][];
+} {
+  return { profile: circleProfile(cx, cy, outer, segs), holes: [circleProfile(cx, cy, inner, segs)] };
+}
+
+// ─── 顶点表面 ───────────────────────────────────────────────────
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function linearColor(color: number | readonly [number, number, number]): [number, number, number] {
+  if (typeof color === "number") {
+    const c = new THREE.Color(color);
+    return [c.r, c.g, c.b];
+  }
+  return [color[0], color[1], color[2]];
+}
+
+interface FaceData {
+  readonly face: Float32Array;
+  readonly mag: Float32Array;
+  readonly triCount: number;
+}
+
+function faceData(geometry: THREE.BufferGeometry): FaceData {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const triCount = Math.floor(position.count / 3);
+  const face = new Float32Array(triCount * 3);
+  const mag = new Float32Array(triCount);
+  for (let f = 0; f < triCount; f++) {
+    const a = f * 3;
+    const x0 = position.getX(a);
+    const y0 = position.getY(a);
+    const z0 = position.getZ(a);
+    const x1 = position.getX(a + 1);
+    const y1 = position.getY(a + 1);
+    const z1 = position.getZ(a + 1);
+    const x2 = position.getX(a + 2);
+    const y2 = position.getY(a + 2);
+    const z2 = position.getZ(a + 2);
+    const e1x = x1 - x0;
+    const e1y = y1 - y0;
+    const e1z = z1 - z0;
+    const e2x = x2 - x0;
+    const e2y = y2 - y0;
+    const e2z = z2 - z0;
+    const nx = e1y * e2z - e1z * e2y;
+    const ny = e1z * e2x - e1x * e2z;
+    const nz = e1x * e2y - e1y * e2x;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    face[f * 3] = nx / len;
+    face[f * 3 + 1] = ny / len;
+    face[f * 3 + 2] = nz / len;
+    mag[f] = len;
+  }
+  return { face, mag, triCount };
+}
+
+/**
+ * 按位置哈希 + 折痕角重算法线。
+ *
+ * 这是"倒角读作金属"的关键：0.4 mm 的圆角带只有两三条窄面，
+ * 共享法线才会连成一条连续高光；逐面平法线则退化成折痕。
+ */
+export function creaseNormals(geometry: THREE.BufferGeometry, creaseDeg = 50): void {
+  const data = faceData(geometry);
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const count = position.count;
+  const cosLimit = Math.cos((creaseDeg * Math.PI) / 180);
+
+  const groups = new Map<string, number[]>();
+  for (let v = 0; v < count; v++) {
+    const key = `${Math.round(position.getX(v) * 1e5)},${Math.round(position.getY(v) * 1e5)},${Math.round(position.getZ(v) * 1e5)}`;
+    const list = groups.get(key);
+    if (list) list.push(v);
+    else groups.set(key, [v]);
+  }
+
+  const out = new Float32Array(count * 3);
+  for (const list of groups.values()) {
+    const f0 = Math.floor((list[0] as number) / 3);
+    const nx0 = data.face[f0 * 3] as number;
+    const ny0 = data.face[f0 * 3 + 1] as number;
+    const nz0 = data.face[f0 * 3 + 2] as number;
+    for (const v of list) {
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      for (const u of list) {
+        const f = Math.floor(u / 3);
+        const nx = data.face[f * 3] as number;
+        const ny = data.face[f * 3 + 1] as number;
+        const nz = data.face[f * 3 + 2] as number;
+        if (nx * nx0 + ny * ny0 + nz * nz0 >= cosLimit) {
+          const m = data.mag[f] as number;
+          sx += nx * m;
+          sy += ny * m;
+          sz += nz * m;
+        }
+      }
+      const len = Math.hypot(sx, sy, sz);
+      if (len > 1e-20) {
+        out[v * 3] = sx / len;
+        out[v * 3 + 1] = sy / len;
+        out[v * 3 + 2] = sz / len;
+      } else {
+        out[v * 3] = nx0;
+        out[v * 3 + 1] = ny0;
+        out[v * 3 + 2] = nz0;
+      }
+    }
+  }
+  geometry.setAttribute("normal", new THREE.BufferAttribute(out, 3));
+}
+
+export interface PaintOptions extends SurfacePaint {
+  readonly crease?: number;
+  /** 几何自带解析法线时保留（圆角盒、车削已按折痕算过）。 */
+  readonly keepNormals?: boolean;
+}
+
+/**
+ * 写顶点色与 `aSurf`（参考 `vh`）：剔除退化三角、按折痕角重算法线、
+ * 用相邻面的法线变化估计曲率，凸边出磨损、凹边出 AO。
+ */
+export function paintGeometry(input: THREE.BufferGeometry, options: PaintOptions): THREE.BufferGeometry {
+  const source = input.getIndex() ? input.toNonIndexed() : input;
+  const position = source.getAttribute("position") as THREE.BufferAttribute;
+  const normal = source.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const raw = position.array as Float32Array;
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  for (let i = 0; i < raw.length; i += 9) {
+    const e1x = (raw[i + 3] as number) - (raw[i] as number);
+    const e1y = (raw[i + 4] as number) - (raw[i + 1] as number);
+    const e1z = (raw[i + 5] as number) - (raw[i + 2] as number);
+    const e2x = (raw[i + 6] as number) - (raw[i] as number);
+    const e2y = (raw[i + 7] as number) - (raw[i + 1] as number);
+    const e2z = (raw[i + 8] as number) - (raw[i + 2] as number);
+    if (Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x) < 1e-11) continue;
+    for (let k = 0; k < 9; k++) positions.push(raw[i + k] as number);
+    if (normal) {
+      for (let k = 0; k < 9; k++) normals.push(normal.array[i + k] as number);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  if (options.keepNormals && normals.length === positions.length) {
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  } else {
+    creaseNormals(geometry, options.crease ?? 50);
+  }
+
+  const count = positions.length / 3;
+  const color = linearColor(options.color);
+  const colors = new Float32Array(count * 3);
+  const surfaces = new Float32Array(count * 4);
+  const normalsAttr = geometry.getAttribute("normal") as THREE.BufferAttribute;
+
+  // 曲率代理（参考算法）：|Δn·e| / |e|²，凸为正、凹为负。
+  const convex = new Float32Array(count);
+  const concave = new Float32Array(count);
+  for (let f = 0; f < count; f += 3) {
+    let gMax = 0;
+    let gMin = 0;
+    for (let m = 0; m < 3; m++) {
+      const v = f + m;
+      const w = f + ((m + 1) % 3);
+      const ex = (positions[w * 3] as number) - (positions[v * 3] as number);
+      const ey = (positions[w * 3 + 1] as number) - (positions[v * 3 + 1] as number);
+      const ez = (positions[w * 3 + 2] as number) - (positions[v * 3 + 2] as number);
+      const lenSq = ex * ex + ey * ey + ez * ez;
+      if (lenSq < 1e-16) continue;
+      const g = ((normalsAttr.getX(w) - normalsAttr.getX(v)) * ex
+        + (normalsAttr.getY(w) - normalsAttr.getY(v)) * ey
+        + (normalsAttr.getZ(w) - normalsAttr.getZ(v)) * ez) / lenSq;
+      if (g > gMax) gMax = g;
+      if (g < gMin) gMin = g;
+    }
+    convex[f] = convex[f + 1] = convex[f + 2] = gMax;
+    concave[f] = concave[f + 1] = concave[f + 2] = gMin;
+  }
+
+  const wearScale = options.wear ?? 0;
+  const bare = options.bare ?? 0;
+  const zone = options.zone ?? 0;
+  const aoBase = options.ao ?? 0;
+  for (let v = 0; v < count; v++) {
+    colors[v * 3] = color[0];
+    colors[v * 3 + 1] = color[1];
+    colors[v * 3 + 2] = color[2];
+    const wear = Math.min(1, smoothstep(110, 520, convex[v] as number) * wearScale);
+    const ao = Math.min(1, aoBase + 0.7 * smoothstep(110, 520, -(concave[v] as number)));
+    surfaces[v * 4] = wear;
+    surfaces[v * 4 + 1] = ao;
+    surfaces[v * 4 + 2] = bare;
+    surfaces[v * 4 + 3] = zone;
+  }
+
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute("aSurf", new THREE.BufferAttribute(surfaces, 4));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+// ─── 挤出 ───────────────────────────────────────────────────────
+
+export interface ExtrudeOptions extends SolidOptions {
+  readonly profile: readonly P2[];
+  readonly holes?: readonly (readonly P2[])[];
+  readonly depth: number;
+  readonly bevel?: number;
+  readonly bevelSegments?: number;
+  readonly curveSegments?: number;
+}
+
+function profileExtent(profile: readonly P2[]): number {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of profile) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return Math.min(maxX - minX, maxY - minY);
+}
+
+/** 带倒角与孔的轮廓挤出（参考 `SE`）。生成时从 z=0 起，跨度为 `depth`。 */
+export function extrudeSolid(options: ExtrudeOptions): THREE.BufferGeometry {
+  const profile = dedupeProfile(options.profile);
+  const extent = profileExtent(profile);
+  const bevel = Math.max(0, Math.min(options.bevel ?? 0, extent * 0.42, options.depth / 2 - MIN_DEPTH));
+  const inner = Math.max(MIN_DEPTH, options.depth - bevel * 2);
+  const shape = new THREE.Shape(profile.map(([x, y]) => new THREE.Vector2(x, y)));
+  for (const hole of options.holes ?? []) {
+    const points = dedupeProfile(hole).map(([x, y]) => new THREE.Vector2(x, y));
+    if (points.length < 3) continue;
+    const path = new THREE.Path(points);
+    shape.holes.push(path);
+  }
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: inner,
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelOffset: -bevel,
+    bevelSegments: Math.max(1, options.bevelSegments ?? 2),
+    steps: 1,
+    curveSegments: options.curveSegments ?? 6,
+  });
+  const painted = paintGeometry(geometry, { ...options.paint, crease: options.crease });
+  geometry.dispose();
+  return painted;
+}
+
+/** 沿 +Z 挤出一段实体，跨度为 z0..z1（含倒角）。 */
+export function extrudeZ(
+  profile: readonly P2[],
+  z0: number,
+  z1: number,
+  options: Omit<ExtrudeOptions, "profile" | "depth">,
+): THREE.BufferGeometry {
+  const depth = Math.max(MIN_DEPTH, z1 - z0);
+  const bevel = Math.max(0, Math.min(options.bevel ?? 0, depth / 2 - MIN_DEPTH));
+  const geometry = extrudeSolid({ ...options, profile, depth });
+  geometry.translate(0, 0, z0 + bevel);
+  return geometry;
+}
+
+/**
+ * 侧视轮廓板：轮廓画在 (z, y) 平面，沿宽度方向挤出并立起来居中。
+ *
+ * 机匣、护木侧壁、枪托、枪口制退器、扳机都用它——侧视轮廓可以直接画出
+ * 抛壳口、导轨齿、M-LOK 槽、贴腮缺口，而不是事后用小盒子摆。
+ */
+export function extrudeSide(
+  profile: readonly P2[],
+  holes: readonly (readonly P2[])[],
+  width: number,
+  options: Omit<ExtrudeOptions, "profile" | "holes" | "depth">,
+): THREE.BufferGeometry {
+  const geometry = extrudeSolid({ ...options, profile, holes, depth: width });
+  geometry.rotateY(-Math.PI / 2);
+  geometry.translate(width / 2, 0, 0);
+  return geometry;
+}
+
+// ─── 放样 ───────────────────────────────────────────────────────
+
+/** 把 2D 轮廓放到 3D 截面：z 定位、绕 X 倾斜（rake）、缩放。 */
+export function sectionAt(
+  profile: readonly P2[],
+  z: number,
+  options: { rake?: number; sx?: number; sy?: number; cy?: number; dx?: number; dy?: number } = {},
+): V3[] {
+  const sx = options.sx ?? 1;
+  const sy = options.sy ?? 1;
+  const cy = options.cy ?? 0;
+  const dx = options.dx ?? 0;
+  const dy = options.dy ?? 0;
+  const rake = options.rake ?? 0;
+  return profile.map(([x, y]) => [x * sx + dx, (y - cy) * sy + cy + dy, z + rake * y] as V3);
+}
+
+function ringCenter(ring: readonly V3[]): V3 {
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  for (const p of ring) {
+    cx += p[0];
+    cy += p[1];
+    cz += p[2];
+  }
+  const n = ring.length || 1;
+  return [cx / n, cy / n, cz / n];
+}
+
+/**
+ * 端面封盖：从环心扇形三角化，按"期望外法线"定绕向。
+ *
+ * 放样端面几乎都是凸轮廓（弹匣、护木、枪托截面），扇形足够；
+ * 用期望法线判绕向可以避免把端面封反（反面在正面剔除下就是"漏底"）。
+ */
+function pushCap(out: number[], ring: readonly V3[], desired: V3): void {
+  const center = ringCenter(ring);
+  const fan = ring.filter((p, i) => {
+    const q = ring[(i + ring.length - 1) % ring.length] as V3;
+    return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 1e-7;
+  });
+  if (fan.length < 3) return;
+  for (let i = 0; i < fan.length; i++) {
+    const a = fan[i] as V3;
+    const b = fan[(i + 1) % fan.length] as V3;
+    const ab: V3 = [a[0] - center[0], a[1] - center[1], a[2] - center[2]];
+    const ac: V3 = [b[0] - center[0], b[1] - center[1], b[2] - center[2]];
+    const nx = ab[1] * ac[2] - ab[2] * ac[1];
+    const ny = ab[2] * ac[0] - ab[0] * ac[2];
+    const nz = ab[0] * ac[1] - ab[1] * ac[0];
+    if (nx * desired[0] + ny * desired[1] + nz * desired[2] >= 0) {
+      out.push(...center, ...a, ...b);
+    } else {
+      out.push(...center, ...b, ...a);
+    }
+  }
+}
+
+/**
+ * 多截面放样（参考 `Eu`）：截面点列数量必须一致，端面可封盖。
+ *
+ * 弹匣的弧形、护木的锥度、枪托的收分、握把的握感全靠它——
+ * 用一串不同截面代替"并排几个盒子"。
+ */
+export function loftSolid(
+  sections: readonly (readonly V3[])[],
+  options: SolidOptions & { readonly caps?: readonly [boolean, boolean] },
+): THREE.BufferGeometry {
+  const first = sections[0];
+  if (!first) throw new Error("loftSolid 需要至少一个截面");
+  const ringSize = first.length;
+  const positions: number[] = [];
+
+  const centers = sections.map((ring) => ringCenter(ring));
+  let orientation = 0;
+  for (let s = 0; s < sections.length - 1; s++) {
+    const ring = sections[s] as readonly V3[];
+    const next = sections[s + 1] as readonly V3[];
+    const center = centers[s] as V3;
+    for (let i = 0; i < ringSize; i++) {
+      const p = ring[i] as V3;
+      const q = ring[(i + 1) % ringSize] as V3;
+      const m = next[i] as V3;
+      const e1: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+      const e2: V3 = [m[0] - p[0], m[1] - p[1], m[2] - p[2]];
+      const cross: V3 = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+      ];
+      orientation += cross[0] * (p[0] - center[0]) + cross[1] * (p[1] - center[1]) + cross[2] * (p[2] - center[2]);
+    }
+  }
+
+  for (let s = 0; s < sections.length - 1; s++) {
+    const ring = sections[s] as readonly V3[];
+    const next = sections[s + 1] as readonly V3[];
+    for (let i = 0; i < ringSize; i++) {
+      const j = (i + 1) % ringSize;
+      const p = ring[i] as V3;
+      const q = ring[j] as V3;
+      const m = next[j] as V3;
+      const n = next[i] as V3;
+      if (orientation >= 0) positions.push(...p, ...q, ...m, ...p, ...m, ...n);
+      else positions.push(...p, ...m, ...q, ...p, ...n, ...m);
+    }
+  }
+
+  const caps = options.caps ?? [true, true];
+  const firstCenter = centers[0] as V3;
+  const secondCenter = centers[1] as V3 | undefined;
+  const lastCenter = centers[centers.length - 1] as V3;
+  const beforeLast = centers[centers.length - 2] as V3 | undefined;
+  if (caps[0] && secondCenter) {
+    pushCap(positions, sections[0] as readonly V3[], [
+      firstCenter[0] - secondCenter[0],
+      firstCenter[1] - secondCenter[1],
+      firstCenter[2] - secondCenter[2],
+    ]);
+  }
+  if (caps[1] && beforeLast) {
+    pushCap(positions, sections[sections.length - 1] as readonly V3[], [
+      lastCenter[0] - beforeLast[0],
+      lastCenter[1] - beforeLast[1],
+      lastCenter[2] - beforeLast[2],
+    ]);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  return paintGeometry(geometry, { ...options.paint, crease: options.crease });
+}
+
+// ─── 车削 ───────────────────────────────────────────────────────
+
+/**
+ * 剖面绕 Z 轴旋转（参考 `h0`）：剖面 x 为半径、y 为轴向（z = -y）。
+ *
+ * 相邻剖面段的法线按折痕角合并，圆头柱的端部才会是连续高光而不是硬边。
+ */
+export function revolveZ(
+  profile: readonly P2[],
+  segs: number,
+  options: SolidOptions & { readonly ox?: number; readonly oy?: number },
+): THREE.BufferGeometry {
+  const segments: ({ nr: number; nf: number; len: number } | null)[] = [];
+  for (let i = 0; i < profile.length - 1; i++) {
+    const p = profile[i] as P2;
+    const q = profile[i + 1] as P2;
+    const dx = q[0] - p[0];
+    const dy = q[1] - p[1];
+    const len = Math.hypot(dx, dy);
+    segments.push(len < 1e-8 ? null : { nr: dy / len, nf: -dx / len, len });
+  }
+  const cosLimit = Math.cos(((options.crease ?? 50) * Math.PI) / 180);
+  const ox = options.ox ?? 0;
+  const oy = options.oy ?? 0;
+  const sideNormal = (index: number, other: number): [number, number] => {
+    const current = segments[index] as { nr: number; nf: number; len: number };
+    const near = other >= 0 && other < segments.length ? segments[other] : null;
+    let x = current.nr * current.len;
+    let y = current.nf * current.len;
+    if (near && current.nr * near.nr + current.nf * near.nf >= cosLimit) {
+      x += near.nr * near.len;
+      y += near.nf * near.len;
+    }
+    const len = Math.hypot(x, y) || 1;
+    return [x / len, y / len];
+  };
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  let base = 0;
+  for (let i = 0; i < segments.length; i++) {
+    if (!segments[i]) continue;
+    let prev = i - 1;
+    let next = i + 1;
+    while (prev >= 0 && !segments[prev]) prev--;
+    while (next < segments.length && !segments[next]) next++;
+    const n0 = sideNormal(i, prev);
+    const n1 = sideNormal(i, next);
+    const p = profile[i] as P2;
+    const q = profile[i + 1] as P2;
+    for (let s = 0; s <= segs; s++) {
+      const t = (s / segs) * Math.PI * 2;
+      const cos = Math.cos(t);
+      const sin = Math.sin(t);
+      positions.push(ox + p[0] * cos, oy + p[0] * sin, -p[1], ox + q[0] * cos, oy + q[0] * sin, -q[1]);
+      normals.push(n0[0] * cos, n0[0] * sin, -n0[1], n1[0] * cos, n1[0] * sin, -n1[1]);
+    }
+    for (let s = 0; s < segs; s++) {
+      const a = base + s * 2;
+      indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+    base += (segs + 1) * 2;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  return paintGeometry(geometry, { ...options.paint, crease: options.crease, keepNormals: true });
+}
+
+/** 两端收圆的柱（参考 `m0`）：枪管、镜筒、手指、护木内衬。 */
+export function roundedCylinderZ(
+  radius: number,
+  length: number,
+  segs: number,
+  options: SolidOptions,
+): THREE.BufferGeometry {
+  const round = Math.min(radius * 0.25, length * 0.25);
+  const half = length / 2;
+  return revolveZ(
+    [
+      [0, -half],
+      [radius - round, -half],
+      [radius, -half + round],
+      [radius, half - round],
+      [radius - round, half],
+      [0, half],
+    ],
+    segs,
+    options,
+  );
+}
+
+// ─── 合并与 AO ─────────────────────────────────────────────────
+
+/** 合并成一件（只保留 position/normal/color/aSurf，参考 `Fs`）。 */
+export function mergeSolids(geometries: readonly THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const list = geometries.filter((g) => (g.getAttribute("position")?.count ?? 0) > 0);
+  if (list.length === 0) return new THREE.BufferGeometry();
+  if (list.length === 1) return list[0] as THREE.BufferGeometry;
+
+  const position: number[] = [];
+  const normal: number[] = [];
+  const color: number[] = [];
+  const surface: number[] = [];
+  for (const geometry of list) {
+    const p = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const n = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+    const c = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+    const s = geometry.getAttribute("aSurf") as THREE.BufferAttribute | undefined;
+    for (let i = 0; i < p.count; i++) {
+      position.push(p.getX(i), p.getY(i), p.getZ(i));
+      normal.push(n ? n.getX(i) : 0, n ? n.getY(i) : 0, n ? n.getZ(i) : 1);
+      color.push(c ? c.getX(i) : 1, c ? c.getY(i) : 1, c ? c.getZ(i) : 1);
+      surface.push(s ? s.getX(i) : 0, s ? s.getY(i) : 0, s ? s.getZ(i) : 0, s ? s.getW(i) : 0);
+    }
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  merged.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  merged.setAttribute("color", new THREE.Float32BufferAttribute(color, 3));
+  merged.setAttribute("aSurf", new THREE.Float32BufferAttribute(surface, 4));
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+export interface ContactAoOptions {
+  /** 体素边长（米）：枪 0.0018、道具 0.01、结构 0.03。 */
+  readonly voxel?: number;
+  /** 采样半径（米）。 */
+  readonly distance?: number;
+  /** 最大压暗比例（0..1）。 */
+  readonly strength?: number;
+}
+
+/**
+ * 接触 AO（参考 `sy` 的简化版）：把整组零件体素化，再从每个顶点向
+ * 上半球打 5 条短射线，命中就压暗顶点色。
+ *
+ * 这件东西决定"零件之间有没有缝"：导轨齿与机匣、弹匣与匣口、
+ * 护木与机匣的接缝没有 AO 就会像同一块塑料。
+ */
+export function bakeContactAO(geometries: readonly THREE.BufferGeometry[], options: ContactAoOptions = {}): void {
+  const list = geometries.filter((g) => (g.getAttribute("position")?.count ?? 0) > 0);
+  if (list.length === 0) return;
+  const voxel = options.voxel ?? 0.0018;
+  const distance = options.distance ?? 0.05;
+  const strength = options.strength ?? 0.45;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  for (const geometry of list) {
+    const p = geometry.getAttribute("position") as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i);
+      const y = p.getY(i);
+      const z = p.getZ(i);
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+  }
+  const pad = 2;
+  const nx = Math.ceil((maxX - minX) / voxel) + pad * 2;
+  const ny = Math.ceil((maxY - minY) / voxel) + pad * 2;
+  const nz = Math.ceil((maxZ - minZ) / voxel) + pad * 2;
+  if (nx * ny * nz > 48_000_000) return; // 超大件跳过，交给离线烘焙
+  const grid = new Uint8Array(nx * ny * nz);
+  const ox = minX - pad * voxel;
+  const oy = minY - pad * voxel;
+  const oz = minZ - pad * voxel;
+  const setCell = (x: number, y: number, z: number): void => {
+    const ix = Math.floor((x - ox) / voxel);
+    const iy = Math.floor((y - oy) / voxel);
+    const iz = Math.floor((z - oz) / voxel);
+    if (ix < 0 || iy < 0 || iz < 0 || ix >= nx || iy >= ny || iz >= nz) return;
+    grid[(iz * ny + iy) * nx + ix] = 1;
+  };
+
+  for (const geometry of list) {
+    const p = geometry.getAttribute("position") as THREE.BufferAttribute;
+    for (let t = 0; t < p.count; t += 3) {
+      const ax = p.getX(t);
+      const ay = p.getY(t);
+      const az = p.getZ(t);
+      const bx = p.getX(t + 1);
+      const by = p.getY(t + 1);
+      const bz = p.getZ(t + 1);
+      const cx = p.getX(t + 2);
+      const cy = p.getY(t + 2);
+      const cz = p.getZ(t + 2);
+      const e = Math.max(
+        Math.hypot(bx - ax, by - ay, bz - az),
+        Math.hypot(cx - bx, cy - by, cz - bz),
+        Math.hypot(ax - cx, ay - cy, az - cz),
+      );
+      const steps = Math.max(1, Math.ceil(e / (voxel * 0.7)));
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        for (let j = 0; j <= steps - i; j++) {
+          const v = j / steps;
+          setCell(ax + (bx - ax) * u + (cx - ax) * v, ay + (by - ay) * u + (cy - ay) * v, az + (bz - az) * u + (cz - az) * v);
+        }
+      }
+    }
+  }
+
+  const solid = (x: number, y: number, z: number): boolean => {
+    const ix = Math.floor((x - ox) / voxel);
+    const iy = Math.floor((y - oy) / voxel);
+    const iz = Math.floor((z - oz) / voxel);
+    if (ix < 0 || iy < 0 || iz < 0 || ix >= nx || iy >= ny || iz >= nz) return false;
+    return grid[(iz * ny + iy) * nx + ix] === 1;
+  };
+
+  const dirs: V3[] = [
+    [0, 1, 0],
+    [0.78, 0.62, 0],
+    [-0.78, 0.62, 0],
+    [0, 0.62, 0.78],
+    [0, 0.62, -0.78],
+  ];
+  const step = voxel * 1.5;
+  const steps = Math.max(2, Math.floor(distance / step));
+
+  for (const geometry of list) {
+    const p = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const n = geometry.getAttribute("normal") as THREE.BufferAttribute;
+    const c = geometry.getAttribute("color") as THREE.BufferAttribute;
+    for (let v = 0; v < p.count; v++) {
+      const px = p.getX(v) + n.getX(v) * voxel * 0.6;
+      const py = p.getY(v) + n.getY(v) * voxel * 0.6;
+      const pz = p.getZ(v) + n.getZ(v) * voxel * 0.6;
+      let hits = 0;
+      for (const d of dirs) {
+        for (let s = 1; s <= steps; s++) {
+          if (solid(px + d[0] * step * s, py + d[1] * step * s, pz + d[2] * step * s)) {
+            hits++;
+            break;
+          }
+        }
+      }
+      const ao = 1 - strength * (hits / dirs.length);
+      c.setX(v, c.getX(v) * ao);
+      c.setY(v, c.getY(v) * ao);
+      c.setZ(v, c.getZ(v) * ao);
+    }
+    c.needsUpdate = true;
+  }
+}
+
+/** 三角数（调试与门禁用）。 */
+export function triangleCount(geometry: THREE.BufferGeometry): number {
+  const index = geometry.getIndex();
+  if (index) return Math.floor(index.count / 3);
+  const position = geometry.getAttribute("position");
+  return Math.floor((position?.count ?? 0) / 3);
+}

@@ -488,12 +488,25 @@ export function runGates(input: GateInput): GateReport {
         });
         continue;
       }
-      if (item.coverage < budget.preview.minCoverage || item.coverage > budget.preview.maxCoverage) {
+      // 覆盖率在这里是「画面被占满的程度」，不是「面积占比」：
+      // 细长件（梯子、桅杆、龙门吊支腿）面积占比天然只有几个百分点，用面积判定会把合法形状判成缺陷。
+      // 取景是否贴合物件由归一化包围盒的最大跨度衡量（相机构图正常时该值≈1/画面边距）。
+      const fill = Math.max(item.bbox[2], item.bbox[3]);
+      if (fill > 0 && fill < budget.preview.minCoverage) {
         issues.push({
           code: "check/preview-coverage",
           severity: "warning",
-          message: `视图 ${item.view} 覆盖率 ${item.coverage.toFixed(3)} 超出 [${budget.preview.minCoverage}, ${budget.preview.maxCoverage}]`,
-          detail: { view: item.view, coverage: item.coverage },
+          message: `视图 ${item.view} 物件只占画面 ${(fill * 100).toFixed(1)}%（低于 ${(budget.preview.minCoverage * 100).toFixed(1)}%），取景没贴合物件`,
+          detail: { view: item.view, fill, coverage: item.coverage, bbox: item.bbox },
+        });
+        continue;
+      }
+      if (item.coverage > budget.preview.maxCoverage) {
+        issues.push({
+          code: "check/preview-coverage",
+          severity: "warning",
+          message: `视图 ${item.view} 覆盖率 ${item.coverage.toFixed(3)} 超出上限 ${budget.preview.maxCoverage}（画面过满，可能裁切）`,
+          detail: { view: item.view, fill, coverage: item.coverage },
         });
       }
     }

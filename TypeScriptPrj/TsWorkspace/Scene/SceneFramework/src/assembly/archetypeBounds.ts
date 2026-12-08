@@ -22,6 +22,11 @@ export interface DecodedRow {
   fil?: number;
   thick?: number;
   profile?: [number, number][];
+  outline?: [number, number][];
+  depth?: number;
+  spine?: Vec3[];
+  radii?: number | number[];
+  sides?: number;
   refine?: number;
   rings?: number;
 }
@@ -53,6 +58,19 @@ export function decodeRow(row: Array<number | string | object | null>): DecodedR
   if (k === "l") {
     d.pos = row[1] as Vec3; d.profile = row[2] as [number, number][]; d.mi = row[3] as number;
     d.seg = row[4] as number; d.refine = row[5] as number; d.thick = row[6] as number; d.rot = (row[7] as Vec3) ?? null;
+    return d;
+  }
+  if (k === "x") {
+    // ["x", pos, outline, mi, depth, bevel, rot?]
+    d.pos = row[1] as Vec3; d.outline = row[2] as [number, number][]; d.mi = row[3] as number;
+    d.depth = row[4] as number; d.bevel = row[5] as number; d.rot = (row[6] as Vec3) ?? null;
+    return d;
+  }
+  if (k === "s") {
+    // ["s", pos, spine, radii, mi, sides, refine, thick, rot?]
+    d.pos = (row[1] as Vec3) ?? [0, 0, 0]; d.spine = row[2] as Vec3[]; d.radii = row[3] as number | number[];
+    d.mi = row[4] as number; d.sides = row[5] as number; d.refine = row[6] as number;
+    d.thick = row[7] as number; d.rot = (row[8] as Vec3) ?? null;
     return d;
   }
   if (k === "e") {
@@ -95,8 +113,65 @@ function localAABB(d: DecodedRow): [Vec3, Vec3] | null {
 
 export interface RowBox { lo: Vec3; hi: Vec3 }
 
+/** 扫掠半径归一：数字 / 数字数组 / [rx,ry][] 三种写法都化成单值半径（取该站最大绝对值）。 */
+function radiiOf(value: unknown): number[] {
+  if (typeof value === "number") return [Math.abs(value)];
+  if (!Array.isArray(value)) return [0];
+  return value.map((v) => {
+    if (typeof v === "number") return Math.abs(v);
+    if (Array.isArray(v)) return Math.max(Math.abs(Number(v[0] ?? 0)), Math.abs(Number(v[1] ?? 0)));
+    return 0;
+  });
+}
+
 /** 单行包围盒；旋成体用剖面点求局部盒再转 8 个角，其余用 |R|·半尺寸 */
 export function rowAABB(d: DecodedRow): RowBox | null {
+  if (d.k === "x") {
+    const outline = d.outline ?? [];
+    if (!outline.length) return null;
+    const lo: Vec3 = [
+      Math.min(...outline.map((p) => p[0])),
+      Math.min(...outline.map((p) => p[1])),
+      0,
+    ];
+    const hi: Vec3 = [
+      Math.max(...outline.map((p) => p[0])),
+      Math.max(...outline.map((p) => p[1])),
+      Math.abs(d.depth ?? 0),
+    ];
+    const R = rotSigned(d.rot);
+    const outLo: Vec3 = [Infinity, Infinity, Infinity];
+    const outHi: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
+      const w = [0, 1, 2].map((a) => d.pos[a] + R[a][0] * x + R[a][1] * y + R[a][2] * z);
+      for (let a = 0; a < 3; a += 1) { outLo[a] = Math.min(outLo[a], w[a]); outHi[a] = Math.max(outHi[a], w[a]); }
+    }
+    return { lo: outLo, hi: outHi };
+  }
+  if (d.k === "s") {
+    const spine = d.spine ?? [];
+    if (spine.length < 2) return null;
+    const radii: number[] = d.radii === undefined ? [0] : radiiOf(d.radii as unknown);
+    const rmax = Math.max(0, ...radii);
+    const lo: Vec3 = [
+      Math.min(...spine.map((p) => p[0])) - rmax,
+      Math.min(...spine.map((p) => p[1])) - rmax,
+      Math.min(...spine.map((p) => p[2])) - rmax,
+    ];
+    const hi: Vec3 = [
+      Math.max(...spine.map((p) => p[0])) + rmax,
+      Math.max(...spine.map((p) => p[1])) + rmax,
+      Math.max(...spine.map((p) => p[2])) + rmax,
+    ];
+    const R = rotSigned(d.rot);
+    const outLo: Vec3 = [Infinity, Infinity, Infinity];
+    const outHi: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
+      const w = [0, 1, 2].map((a) => d.pos[a] + R[a][0] * x + R[a][1] * y + R[a][2] * z);
+      for (let a = 0; a < 3; a += 1) { outLo[a] = Math.min(outLo[a], w[a]); outHi[a] = Math.max(outHi[a], w[a]); }
+    }
+    return { lo: outLo, hi: outHi };
+  }
   if (d.k === "l") {
     const prof = d.profile ?? [];
     if (!prof.length) return null;
@@ -153,3 +228,5 @@ export function isClampedBevel(d: DecodedRow): boolean {
   const nominal = d.k === "w" ? 0.008 : 0.012;
   return Math.abs(d.bevel - cap) <= 1e-9 && Math.abs(d.bevel - nominal) > 1e-9;
 }
+
+

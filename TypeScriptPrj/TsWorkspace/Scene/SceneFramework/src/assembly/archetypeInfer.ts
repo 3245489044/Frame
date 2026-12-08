@@ -9,7 +9,7 @@
  *
  * 误差判据：用同一套 double 运算回算，逐件 r4 必须与样品完全相等；否则该组不登记。
  */
-import { MATERIALS, r4 } from "./archetypeRuntime.js";
+import { MATERIALS, r4, toRow } from "./archetypeRuntime.js";
 import { decodeRow, recipeAABB } from "./archetypeBounds.js";
 import type { CompactRecipe, ParamDecl, ParamValues, PartSpec, PropGroup, Vec3 } from "./archetypeRuntime.js";
 import type { DecodedRow } from "./archetypeBounds.js";
@@ -79,6 +79,19 @@ const cellsOf = (d: DecodedRow): Record<string, number> => {
     (d.profile ?? []).forEach((pt, i) => { c[`pf${i}x`] = pt[0]; c[`pf${i}y`] = pt[1]; });
     c.thick = d.thick as number;
   }
+  if (d.k === "x") {
+    (d.outline ?? []).forEach((pt, i) => { c[`ox${i}`] = pt[0]; c[`oy${i}`] = pt[1]; });
+    c.dp = d.depth as number;
+    c.bv = d.bevel as number;
+  }
+  if (d.k === "s") {
+    (d.spine ?? []).forEach((pt, i) => { c[`spx${i}`] = pt[0]; c[`spy${i}`] = pt[1]; c[`spz${i}`] = pt[2]; });
+    const rd = d.radii;
+    if (Array.isArray(rd)) {
+      if (Array.isArray(rd[0])) (rd as unknown as [number, number][]).forEach((pair, i) => { c[`rd${i}a`] = pair[0]; c[`rd${i}b`] = pair[1]; });
+      else (rd as number[]).forEach((v, i) => { c[`rd${i}`] = v; });
+    } else if (typeof rd === "number") c.rd = rd;
+  }
   if (d.rot) { c.rot0 = d.rot[0]; c.rot1 = d.rot[1]; c.rot2 = d.rot[2]; }
   if (d.extra && typeof d.extra.bl === "number") c.bl = d.extra.bl as number;
   return c;
@@ -91,6 +104,7 @@ interface RowPlan {
   seg?: number;
   rings?: number;
   refine?: number;
+  sides?: number;
   bs?: number;
   bevel?: number;
   /** 逐行尾槽里与几何无关的常量（`bl`/`w` 之类）：各样品必须完全一致才带得动 */
@@ -161,7 +175,7 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
   const usedDims = new Set<string>();
   for (let ri = 0; ri < nRows; ri += 1) {
     const d0 = decs[0][ri];
-    const consts = ["seg", "rings", "refine"] as const;
+    const consts = ["seg", "rings", "refine", "sides"] as const;
     for (const f of consts) {
       const v0 = d0[f];
       if (decs.some((rows) => rows[ri][f] !== v0)) {
@@ -221,6 +235,7 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
       seg: d0.seg,
       rings: d0.rings,
       refine: d0.refine,
+      sides: d0.sides,
       bs: bs0,
       bevel: bevelPlan[ri],
       ...(Object.keys(rest0).length > 0 ? { extra: rest0 } : {}),
@@ -286,8 +301,46 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
       for (let i = 0; row.cells[`pf${i}x`]; i += 1) prof.push([evalCell(row.cells[`pf${i}x`], p), evalCell(row.cells[`pf${i}y`], p)]);
       spec.profile = prof;
     }
+    if (row.cells.ox0) {
+      const outline: [number, number][] = [];
+      for (let i = 0; row.cells[`ox${i}`]; i += 1) outline.push([evalCell(row.cells[`ox${i}`], p), evalCell(row.cells[`oy${i}`], p)]);
+      spec.outline = outline;
+      if (row.cells.dp) spec.depth = evalCell(row.cells.dp, p);
+      if (row.cells.bv) spec.bevel = evalCell(row.cells.bv, p);
+    }
+    if (row.cells.spx0) {
+      const spine: Vec3[] = [];
+      for (let i = 0; row.cells[`spx${i}`]; i += 1) {
+        spine.push([evalCell(row.cells[`spx${i}`], p), evalCell(row.cells[`spy${i}`], p), evalCell(row.cells[`spz${i}`], p)]);
+      }
+      spec.spine = spine;
+      if (row.cells.rd !== undefined) spec.radii = evalCell(row.cells.rd, p);
+      else if (row.cells.rd0 !== undefined) {
+        const radii: number[] = [];
+        for (let i = 0; row.cells[`rd${i}`] !== undefined; i += 1) radii.push(evalCell(row.cells[`rd${i}`], p));
+        spec.radii = radii;
+      } else if (row.cells.rd0a !== undefined) {
+        const pairs: [number, number][] = [];
+        for (let i = 0; row.cells[`rd${i}a`] !== undefined; i += 1) pairs.push([evalCell(row.cells[`rd${i}a`], p), evalCell(row.cells[`rd${i}b`], p)]);
+        spec.radii = pairs as unknown as number[];
+      }
+      if (row.sides !== undefined) spec.sides = row.sides;
+    }
     return spec;
   });
+
+  // 反推必须是**无损**的：任何一行重建后与原行字节不等，就整族拒绝注册（而不是静默丢字段）。
+  for (let si = 0; si < samples.length; si += 1) {
+    const params: ParamValues = {};
+    for (const name of usedDims) params[name] = dims[si][name as "span" | "height" | "width"];
+    slotSigs.forEach((sig, i) => { params[i === 0 ? "palette" : `palette${i}`] = sig.split(",")[si]; });
+    const rebuilt = build(params);
+    const origin = samples[si].parts;
+    if (rebuilt.length !== origin.length) return null;
+    for (let ri = 0; ri < origin.length; ri += 1) {
+      if (JSON.stringify(toRow(rebuilt[ri], decs[si][ri].mi as number)) !== JSON.stringify(origin[ri])) return null;
+    }
+  }
 
   const samplesParams: ParamValues[] = samples.map((_, si) => {
     const out: ParamValues = {};
@@ -302,3 +355,4 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
     samples: samplesParams,
   };
 }
+

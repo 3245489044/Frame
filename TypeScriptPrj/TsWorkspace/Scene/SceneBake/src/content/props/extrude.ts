@@ -25,7 +25,7 @@ export function createExtrudeProp(emit: PropEmit): PropBuilderEntry {
     kind: schema.kind,
     build(ctx, params, object) {
       const outline = readOutline(params);
-      const depth = readNumber(params, "depth", 0.1, 1e-4, 40);
+      const depth = readNumber(params, "depth", 0.1, 1e-4, 400);
       emit(ctx, "extrude", params, object, () =>
         extrudeGeometry({ outline, depth, bevel: readNumber(params, "bevel", 0, 0, 0.2) }),
       );
@@ -34,3 +34,4 @@ export function createExtrudeProp(emit: PropEmit): PropBuilderEntry {
 
   return { schema, builder };
 }
+

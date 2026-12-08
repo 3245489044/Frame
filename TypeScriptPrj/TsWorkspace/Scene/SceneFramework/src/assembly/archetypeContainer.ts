@@ -4,7 +4,7 @@
  * 这是「一族一函数」的样板：改尺寸/配色只动参数，零件行序与历史配方逐行对应，
  * 因此 buildPropRecipe 出来的紧凑配方与原库件逐字节相同。
  */
-import { defaultBevelSegments, type PartSpec, type ParamDecl, type ParamValues, type PropGroup, type Vec3 } from "./archetypeRuntime.js";
+import { type PartSpec, type ParamDecl, type ParamValues, type PropGroup, type Vec3 } from "./archetypeRuntime.js";
 
 const RZ: Vec3 = [0, 0, Math.PI / 2];
 

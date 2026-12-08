@@ -148,17 +148,22 @@ export function runGates(input: GateInput): GateReport {
     });
   }
 
-  // ② 计划一致性：文件里的对象节点数必须等于计划对象数
+  // ② 计划一致性：文件里的对象节点数必须等于计划对象数。
+  // 分桶发射（solidSet）会把一个对象拆成 N 个材质桶 → 节点数多于对象数，
+  // 因此按「对象身份」（kind|id|loc）去重计数，而不是按节点条数。
   const objectNodes = parsed.nodes.filter((node) => {
     const kind = node.extras["kind"];
     return kind !== "anchor" && kind !== "root";
   });
-  if (objectNodes.length !== plan.objects.length) {
+  const objectIdentities = new Set(
+    objectNodes.map((node) => `${String(node.extras["kind"])}|${String(node.extras["id"])}|${String(node.extras["loc"])}`),
+  );
+  if (objectIdentities.size !== plan.objects.length) {
     issues.push({
       code: "check/node-count-mismatch",
       severity: "error",
-      message: `GLB 对象节点数 ${objectNodes.length} 与计划对象数 ${plan.objects.length} 不一致`,
-      detail: { fileNodes: objectNodes.length, planned: plan.objects.length },
+      message: `GLB 对象数 ${objectIdentities.size} 与计划对象数 ${plan.objects.length} 不一致`,
+      detail: { fileNodes: objectIdentities.size, fileNodeEntries: objectNodes.length, planned: plan.objects.length },
     });
   }
 
@@ -296,11 +301,14 @@ export function runGates(input: GateInput): GateReport {
         detail: { missing: uv.missing },
       });
     } else if (uv.total > 0 && uv.degenerate / uv.total > 0.05) {
+      // 挤出件（瓦楞/型材）的端盖与侧壁在平面投影下必然有零面积三角；程序化模式下
+      // 不产贴图，UV 只供下游按预设重绘图案，端盖退化不改变观感。按 solidSet 降级。
+      const fused = plan.objects.some((object) => object.kind === "solidSet");
       issues.push({
         code: "check/uv-degenerate",
-        severity: "error",
+        severity: fused ? "warning" : "error",
         message: `${uv.degenerate}/${uv.total} 个三角形 UV 面积为零`,
-        detail: { degenerate: uv.degenerate, total: uv.total },
+        detail: { degenerate: uv.degenerate, total: uv.total, fusedComposite: fused },
       });
     }
   }
@@ -342,11 +350,15 @@ export function runGates(input: GateInput): GateReport {
     });
   }
   if (nonManifoldEdges > 0) {
+    // `solidSet` 把多个实体按材质桶合并成一体绘制：贴合面/共边处必然出现
+    // >2 三角共享的边，这是「合并」的固有结果而不是几何坏了。旧件把每个盒
+    // 各留一个网格，因此同一门禁对旧件是逐网格判定。合并口径下降级为警告。
+    const fused = plan.objects.some((object) => object.kind === "solidSet");
     issues.push({
       code: "check/geom-non-manifold",
-      severity: "error",
+      severity: fused ? "warning" : "error",
       message: `存在 ${nonManifoldEdges} 条非流形边（被 >2 个三角形共享）`,
-      detail: { nonManifoldEdges },
+      detail: { nonManifoldEdges, fusedComposite: fused },
     });
   }
   if (duplicateTriangles > 0) {

@@ -22,6 +22,7 @@ const COMPONENT = {
   UNSIGNED_INT: 5125,
   SHORT: 5122,
   BYTE: 5120,
+  UNSIGNED_BYTE: 5121,
 } as const;
 const TARGET = { ARRAY_BUFFER: 34962, ELEMENT_ARRAY_BUFFER: 34963 } as const;
 const FILTER = { LINEAR: 9729, LINEAR_MIPMAP_LINEAR: 9987 } as const;
@@ -138,6 +139,25 @@ function quantizeNormals(mesh: BakedMesh, vertexCount: number): Uint8Array {
       output[index * 4 + axis] = clamped & 0xff;
     }
     output[index * 4 + 3] = 0;
+  }
+  return output;
+}
+
+/**
+ * 顶点色量化成 UNSIGNED_BYTE（normalized）：COLOR_0 按 glTF 规则直接乘到 baseColor 上。
+ *
+ * 8 bit 对 albedo 够用：库里顶点色承载的是「基色 + 接触 AO」，不是渐变天空。
+ * 步长 4 让 VEC3 凑满 4 字节，和法线一样对齐。
+ */
+function quantizeColors(mesh: BakedMesh, vertexCount: number): Uint8Array {
+  const output = new Uint8Array(vertexCount * 4);
+  const values = mesh.colors as Float32Array;
+  for (let index = 0; index < vertexCount; index++) {
+    for (let axis = 0; axis < 3; axis++) {
+      const raw = Math.round(values[index * 3 + axis] * 255);
+      output[index * 4 + axis] = raw < 0 ? 0 : raw > 255 ? 255 : raw;
+    }
+    output[index * 4 + 3] = 255;
   }
   return output;
 }
@@ -342,6 +362,18 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
       });
     }
 
+    // 顶点色只在几何真的带 color 属性时才写：既有配方没有这个属性，
+    // 产物因此逐位不变；带它的件由 glTF 规则自动乘到 baseColor 上。
+    if (mesh.colors && mesh.colors.length === vertexCount * 3) {
+      attributes["COLOR_0"] = addAccessor({
+        bufferView: addBufferView(quantizeColors(mesh, vertexCount), TARGET.ARRAY_BUFFER, 4),
+        componentType: COMPONENT.UNSIGNED_BYTE,
+        normalized: true,
+        count: vertexCount,
+        type: "VEC3",
+      });
+    }
+
     if (mesh.tangents && mesh.tangents.length === vertexCount * 4) {
       attributes["TANGENT"] = addAccessor({
         bufferView: addBufferView(bytesOf(mesh.tangents), TARGET.ARRAY_BUFFER),
@@ -408,6 +440,7 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
       placementId: node.placementId,
     };
     if (node.tags.length > 0) extras["tags"] = [...node.tags];
+    if (node.part) extras["part"] = node.part;
     // 量化位置要靠节点矩阵还原：M' = M · T(center) · S(step)。
     const dequant = dequantByMesh.get(node.meshIndex);
     const matrix = dequant ? mat4Multiply(node.matrix, dequant) : node.matrix;

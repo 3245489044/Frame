@@ -19,12 +19,15 @@ import { writeReport, reportPath, type ItemReport } from "./report.js";
 import { assertOutputPath } from "./boundary.js";
 import type { ActionResult, ActionIssue } from "./types.js";
 import type { PlanFile } from "../pipeline/solve.js";
+import type { SurfaceLayerDecl } from "../recipe/budget.js";
 
 export interface BakeItemParams {
   readonly recipePath: string;
   readonly workDir: string;
   readonly modelPath?: string;
   readonly baselineDir?: string;
+  /** 表面层覆盖（批量试跑用）：让同一份配方能产出「开 AO / 关 AO」两套字节。 */
+  readonly surface?: SurfaceLayerDecl;
 }
 
 /** 配方源字节：把 base 链一起算进摘要，模板改动必须让所有引用它的缓存失效。 */
@@ -108,6 +111,18 @@ export function recipeDigest(recipePath: string): string {
   return sha256Hex(`scene-bake/0.5.2-contract::${frameworkStampOf()}::${bytes}`);
 }
 
+/**
+ * 单件缓存摘要 = 配方源摘要 + 表面层口径。
+ *
+ * 表面层不是配方的一部分（批次级覆盖），但会改字节：不并入摘要就会出现
+ * 「同一份配方、开了 AO 却命中未开 AO 的缓存」这种静默错误。
+ */
+export function itemDigest(recipePath: string, surface?: SurfaceLayerDecl): string {
+  const base = recipeDigest(recipePath);
+  if (!surface) return base;
+  return `${base}|surface:${sha256Hex(JSON.stringify(surface)).slice(0, 12)}`;
+}
+
 /** 从 ActionResult.data 取一个字段，缺失返回 undefined。 */
 function pick(data: Record<string, unknown>, key: string): unknown {
   return data[key];
@@ -189,7 +204,7 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
   const workDir = resolve(params.workDir);
   assertOutputPath(workDir, "workDir");
   assertOutputPath(params.modelPath, "modelPath");
-  const digest = recipeDigest(params.recipePath);
+  const digest = itemDigest(params.recipePath, params.surface);
   const accum: ReportAccum = {
     digest,
     recipePath: resolve(params.recipePath),
@@ -197,7 +212,7 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
     warnings: [],
   };
 
-  const plan = runPlan({ recipePath: params.recipePath, outDir: workDir });
+  const plan = runPlan({ recipePath: params.recipePath, outDir: workDir, surfaceOverride: params.surface });
   if (plan.status === "failure") {
     accum.errors = plan.errors;
     accum.warnings = plan.warnings;
@@ -218,6 +233,7 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
     recipePath: params.recipePath,
     outDir: workDir,
     modelPath: params.modelPath,
+    surfaceOverride: params.surface,
     planSlice: accum.planSlice as PlanFile,
   });
   if (bake.status === "failure") {
@@ -243,7 +259,7 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
 
   // 预览的尺寸/视图/间距属于配方判据的一部分（budget.preview），必须转发给渲染，
   // 否则配方写了 views 也只会渲染默认 iso/front/top，且 check 的基线比对会与实拍视图错位。
-  const previewBudget = loadRecipe(params.recipePath).budget.preview;
+  const previewBudget = loadRecipe(params.recipePath, { surfaceOverride: params.surface }).budget.preview;
   const preview = runPreview({
     glbPath: accum.glbPath,
     outDir: workDir,

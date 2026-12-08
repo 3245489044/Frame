@@ -8,6 +8,7 @@ import { lodIssues } from "../compose/lod.js";
 import { planFileFromReport, planRecipe, type PlanFile } from "../pipeline/solve.js";
 import { loadRecipe } from "../recipe/load.js";
 import type { SceneBudget } from "../recipe/schema.js";
+import type { SurfaceLayerDecl } from "../recipe/budget.js";
 import { assertOutputPath } from "./boundary.js";
 import { type ActionResult, type ActionIssue, failure, success } from "./types.js";
 
@@ -19,6 +20,7 @@ export interface BakeParams {
   /** 缺省 = <outDir>/<name>.glb。 */
   readonly modelPath?: string;
   readonly budgetOverride?: SceneBudget;
+  readonly surfaceOverride?: SurfaceLayerDecl;
 }
 
 export interface BuildSlice {
@@ -46,7 +48,7 @@ export function runBake(params: BakeParams): ActionResult {
   const outDir = resolve(params.outDir);
   assertOutputPath(outDir, "outDir");
   assertOutputPath(params.modelPath, "modelPath");
-  const loaded = loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride });
+  const loaded = loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride, surfaceOverride: params.surfaceOverride });
 
   let planned;
   if (params.planSlice) {

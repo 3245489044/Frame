@@ -41,17 +41,23 @@ function corrugationSpec(spec: Record<string, unknown>): P2[] {
   const thick = readSpecNumber(spec, "thick", 1e-4, 1);
   const rise = typeof spec["rise"] === "number" ? (spec["rise"] as number) : 0.32;
   const fall = typeof spec["fall"] === "number" ? (spec["fall"] as number) : 0.68;
+  // 首尾平直带：真实板材的瓦楞不会顶到板边，留一段平面才接得上顶梁/门槛。
+  const marginRaw = typeof spec["margin"] === "number" ? (spec["margin"] as number) : 0;
+  const margin = Math.min(Math.max(marginRaw, 0), length / 2 - 1e-3);
 
-  const n = Math.max(2, Math.round(length / period));
-  const step = length / n;
+  const inner = length - margin * 2;
+  const n = Math.max(2, Math.round(inner / period));
+  const step = inner / n;
   const outer: P2[] = [];
+  if (margin > 0) outer.push([-length / 2, 0], [-length / 2 + margin, 0]);
   for (let i = 0; i < n; i++) {
-    const x = -length / 2 + i * step;
+    const x = -inner / 2 + i * step;
     outer.push([x, 0], [x + step * rise, wave], [x + step * fall, wave], [x + step, 0]);
   }
+  if (margin > 0) outer.push([length / 2 - margin, 0]);
   outer.push([length / 2, 0]);
-  const inner = [...outer].reverse().map(([x, y]) => [x, y + thick] as P2);
-  return [...outer, ...inner];
+  const innerRing = [...outer].reverse().map(([x, y]) => [x, y + thick] as P2);
+  return [...outer, ...innerRing];
 }
 
 /** 把配方的 `profile` 字段解成闭合环（+ 可选孔环）。 */
@@ -77,6 +83,20 @@ export function resolveProfile(spec: unknown, key = "profile"): ResolvedProfile 
   switch (preset) {
     case "corrugation":
       return { profile: corrugationSpec(spec as Record<string, unknown>) };
+    case "tread": {
+      // 防滑/板缝纹：本质是同一种梯形波，只是更浅更密，用来在**朝内**面上做浅起伏，
+      // 外观（朝外的那一面）保持平——顶板与地板只能用这一类，不能用 corrugation。
+      const base = spec as Record<string, unknown>;
+      const patched: Record<string, unknown> = {
+        ...base,
+        wave: typeof base["wave"] === "number" ? base["wave"] : 0.01,
+        period: typeof base["period"] === "number" ? base["period"] : 0.22,
+        margin: typeof base["margin"] === "number" ? base["margin"] : 0.05,
+        rise: typeof base["rise"] === "number" ? base["rise"] : 0.45,
+        fall: typeof base["fall"] === "number" ? base["fall"] : 0.55,
+      };
+      return { profile: corrugationSpec(patched) };
+    }
     case "rect": {
       const w = readSpecNumber(spec as Record<string, unknown>, "w", 1e-4, 400);
       const h = readSpecNumber(spec as Record<string, unknown>, "h", 1e-4, 400);

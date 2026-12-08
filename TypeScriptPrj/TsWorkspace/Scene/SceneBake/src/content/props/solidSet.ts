@@ -26,6 +26,7 @@ import {
   extrudeZ,
   loftSolid,
   mergeSolids,
+  paintGeometry,
   rectProfile,
   revolveZ,
   roundedCylinderZ,
@@ -35,6 +36,7 @@ import {
   type V3,
 } from "scene-framework-three";
 import { SceneBakeError } from "../../errors.js";
+import { bakeBox } from "../../bake/adapter.js";
 import { resolveProfile } from "../solid/profiles.js";
 import type { PropBuilderEntry, PropEmitGroup, PropParamSchema } from "./shared.js";
 
@@ -43,7 +45,8 @@ type OpName = "extrude" | "loft" | "revolve" | "cyl" | "box";
 interface BucketSpec {
   readonly id: string;
   readonly material: string;
-  readonly paint: SurfacePaint;
+  /** null = 只要几何（保留原 kind 的 UV 与顶点分布），AO 由 `bakeContactAO` 垫白后压暗。 */
+  readonly paint: SurfacePaint | null;
 }
 
 interface PartSpec {
@@ -52,6 +55,8 @@ interface PartSpec {
   readonly params: Readonly<Record<string, unknown>>;
   readonly pos: readonly [number, number, number];
   readonly rot: readonly [number, number, number];
+  /** 沿单一轴向的等距阵列：横梁、栏杆、螺栓一排都是它。 */
+  readonly repeat: { readonly axis: 0 | 1 | 2; readonly count: number; readonly step: number } | null;
 }
 
 interface SolidSetSpec {
@@ -62,6 +67,26 @@ interface SolidSetSpec {
 }
 
 const OPS: readonly OpName[] = ["extrude", "loft", "revolve", "cyl", "box"];
+
+const AXES: Record<string, 0 | 1 | 2> = { x: 0, y: 1, z: 2 };
+
+function readRepeat(
+  value: unknown,
+  key: string,
+): { readonly axis: 0 | 1 | 2; readonly count: number; readonly step: number } | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object") invalid(key, "需要对象 {axis, count, step}");
+  const repeat = value as Record<string, unknown>;
+  const axisName = repeat["axis"];
+  if (typeof axisName !== "string" || !(axisName in AXES)) {
+    invalid(key, `axis 只能是 x / y / z，实际: ${String(axisName)}`);
+  }
+  return {
+    axis: AXES[axisName] as 0 | 1 | 2,
+    count: Math.round(readNumber(repeat, "count", 2, 1, 64)),
+    step: readNumber(repeat, "step", 0.1, -50, 50),
+  };
+}
 
 function invalid(key: string, message: string, detail: Record<string, unknown> = {}): never {
   throw new SceneBakeError("props/param-invalid", `${key}: ${message}`, { key, ...detail });
@@ -137,13 +162,15 @@ function parseSpec(params: Readonly<Record<string, unknown>>): SolidSetSpec {
     buckets.push({
       id,
       material,
-      paint: {
-        color: readColor(bucket["color"] ?? 0x808080, `buckets[${index}].color`),
-        wear: readNumber(bucket, "wear", 0, 0, 1),
-        bare: readNumber(bucket, "bare", 0, 0, 1),
-        zone: readNumber(bucket, "zone", 0, 0, 8),
-        ao: readNumber(bucket, "ao", 1, 0, 1),
-      },
+      paint: bucket["color"] === null || bucket["color"] === undefined
+        ? null
+        : {
+            color: readColor(bucket["color"], `buckets[${index}].color`),
+            wear: readNumber(bucket, "wear", 0, 0, 1),
+            bare: readNumber(bucket, "bare", 0, 0, 1),
+            zone: readNumber(bucket, "zone", 0, 0, 8),
+            ao: readNumber(bucket, "ao", 1, 0, 1),
+          },
     });
   }
 
@@ -168,6 +195,7 @@ function parseSpec(params: Readonly<Record<string, unknown>>): SolidSetSpec {
       params: part,
       pos: readTriple(part, "pos", [0, 0, 0]),
       rot: readTriple(part, "rot", [0, 0, 0]),
+      repeat: readRepeat(part["repeat"], `parts[${index}].repeat`),
     });
   }
 
@@ -184,9 +212,15 @@ function parseSpec(params: Readonly<Record<string, unknown>>): SolidSetSpec {
   };
 }
 
-function buildPartGeometry(part: PartSpec, paint: SurfacePaint, crease: number): THREE.BufferGeometry {
+function buildPartGeometry(
+  part: PartSpec,
+  paint: SurfacePaint | null,
+  crease: number,
+  copyIndex = 0,
+): THREE.BufferGeometry {
   const p = part.params;
   let geometry: THREE.BufferGeometry;
+  const painted = paint ?? undefined;
 
   switch (part.op) {
     case "extrude": {
@@ -204,7 +238,7 @@ function buildPartGeometry(part: PartSpec, paint: SurfacePaint, crease: number):
         bevel: readNumber(p, "bevel", 0, 0, 0.2),
         bevelSegments: Math.round(readNumber(p, "bevelSegments", 2, 1, 8)),
         curveSegments: Math.round(readNumber(p, "curveSegments", 6, 1, 24)),
-        paint,
+        paint: painted,
         crease,
       });
       break;
@@ -224,31 +258,37 @@ function buildPartGeometry(part: PartSpec, paint: SurfacePaint, crease: number):
           return [point[0] as number, point[1] as number, point[2] as number] as V3;
         });
       });
-      geometry = loftSolid(sections, { paint, crease, caps: [true, true] });
+      geometry = loftSolid(sections, { paint: painted, crease, caps: [true, true] });
       break;
     }
     case "revolve": {
       const resolved = resolveProfile(p["profile"], "parts.profile");
       const segs = Math.round(readNumber(p, "segs", 16, 3, 64));
-      geometry = revolveZ(resolved.profile, segs, { paint, crease });
+      geometry = revolveZ(resolved.profile, segs, { paint: painted, crease });
       break;
     }
     case "cyl": {
       const radius = readNumber(p, "radius", 0.05, 1e-3, 5);
       const length = readNumber(p, "length", 0.2, 1e-3, 20);
       const segs = Math.round(readNumber(p, "segs", 12, 3, 64));
-      geometry = roundedCylinderZ(radius, length, segs, { paint, crease });
+      geometry = roundedCylinderZ(radius, length, segs, { paint: painted, crease });
       break;
     }
     case "box": {
+      // 与 crate/wall 同一套圆角盒（bakeBox）：迁移改写时几何必须逐顶点对得上，
+      // 否则「只加 AO」的升级会顺带改掉剪影。
       const size = readTriple(p, "size", [0.1, 0.1, 0.1]);
       const radius = readNumber(p, "radius", 0, 0, Math.min(...size) / 2);
-      geometry = extrudeZ(
-        rectProfile(-size[0] / 2, -size[1] / 2, size[0] / 2, size[1] / 2, radius),
-        -size[2] / 2,
-        size[2] / 2,
-        { bevel: radius > 0 ? 0 : 0, paint, crease },
-      );
+      const segments = Math.round(readNumber(p, "segments", 2, 1, 8));
+      geometry = bakeBox("crate", {
+        width: size[0],
+        height: size[1],
+        depth: size[2],
+        radius,
+        segments,
+        bulge: typeof p["bulge"] === "number" ? (p["bulge"] as number) : 0,
+      });
+      if (painted) geometry = paintGeometry(geometry, { ...painted, crease });
       break;
     }
     default:
@@ -260,8 +300,12 @@ function buildPartGeometry(part: PartSpec, paint: SurfacePaint, crease: number):
     if (part.rot[1] !== 0) geometry.rotateY(part.rot[1]);
     if (part.rot[2] !== 0) geometry.rotateZ(part.rot[2]);
   }
-  if (part.pos[0] !== 0 || part.pos[1] !== 0 || part.pos[2] !== 0) {
-    geometry.translate(part.pos[0], part.pos[1], part.pos[2]);
+  if (part.pos[0] !== 0 || part.pos[1] !== 0 || part.pos[2] !== 0 || copyIndex !== 0) {
+    const shift = part.repeat ? part.repeat.step * copyIndex : 0;
+    const x = part.pos[0] + (part.repeat?.axis === 0 ? shift : 0);
+    const y = part.pos[1] + (part.repeat?.axis === 1 ? shift : 0);
+    const z = part.pos[2] + (part.repeat?.axis === 2 ? shift : 0);
+    geometry.translate(x, y, z);
   }
   return geometry;
 }
@@ -291,11 +335,14 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
         const every: THREE.BufferGeometry[] = [];
         for (const part of spec.parts) {
           const paint = spec.buckets.find((bucket) => bucket.id === part.bucket)!.paint;
-          const geometry = buildPartGeometry(part, paint, spec.crease);
-          every.push(geometry);
-          const list = byBucket.get(part.bucket) ?? [];
-          list.push(geometry);
-          byBucket.set(part.bucket, list);
+          const copies = part.repeat?.count ?? 1;
+          for (let copy = 0; copy < copies; copy++) {
+            const geometry = buildPartGeometry(part, paint, spec.crease, copy);
+            every.push(geometry);
+            const list = byBucket.get(part.bucket) ?? [];
+            list.push(geometry);
+            byBucket.set(part.bucket, list);
+          }
         }
 
         // 接触 AO 必须**跨桶一起算**：机匣与护木分属两个桶，缝还得是它们之间的缝。

@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { SceneBakeError } from "../errors.js";
 import { loadRecipe } from "../recipe/load.js";
 import type { SceneBudget } from "../recipe/schema.js";
+import type { SurfaceLayerDecl } from "../recipe/budget.js";
 import { composePlanSlice, planRecipe, type PlannedScene } from "../pipeline/solve.js";
 import { assertOutputPath } from "./boundary.js";
 import { type ActionIssue, type ActionResult, failure, success } from "./types.js";
@@ -12,6 +13,7 @@ export interface PlanParams {
   readonly recipePath: string;
   readonly outDir: string;
   readonly budgetOverride?: SceneBudget;
+  readonly surfaceOverride?: SurfaceLayerDecl;
   readonly nameOverride?: string;
 }
 
@@ -31,7 +33,7 @@ export function runPlan(params: PlanParams): ActionResult {
   if (!params.outDir) throw new SceneBakeError("params/missing", "plan 需要 outDir");
   assertOutputPath(params.outDir, "outDir");
 
-  const loaded = loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride });
+  const loaded = loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride, surfaceOverride: params.surfaceOverride });
   const planned = planRecipe(loaded);
   const slices = composePlanSlice(planned);
 

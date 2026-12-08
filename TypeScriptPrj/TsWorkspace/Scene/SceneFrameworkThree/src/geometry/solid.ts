@@ -789,11 +789,23 @@ export function mergeSolids(geometries: readonly THREE.BufferGeometry[]): THREE.
   if (list.length === 0) return new THREE.BufferGeometry();
   if (list.length === 1) return list[0] as THREE.BufferGeometry;
 
+  // 入参可能是索引几何（bakeBox / ExtrudeGeometry 都是）：这里按**三角形汤**拼，
+  // 不先展开索引就会把顶点池当成三角形数组拼进去，拓扑直接错位。
+  const soups: THREE.BufferGeometry[] = [];
+  for (const geometry of list) {
+    if (geometry.getIndex()) {
+      const expanded = geometry.toNonIndexed();
+      soups.push(expanded);
+    } else {
+      soups.push(geometry);
+    }
+  }
+
   const position: number[] = [];
   const normal: number[] = [];
   const color: number[] = [];
   const surface: number[] = [];
-  for (const geometry of list) {
+  for (const geometry of soups) {
     const p = geometry.getAttribute("position") as THREE.BufferAttribute;
     const n = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
     const c = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
@@ -924,7 +936,14 @@ export function bakeContactAO(geometries: readonly THREE.BufferGeometry[], optio
   for (const geometry of list) {
     const p = geometry.getAttribute("position") as THREE.BufferAttribute;
     const n = geometry.getAttribute("normal") as THREE.BufferAttribute;
-    const c = geometry.getAttribute("color") as THREE.BufferAttribute;
+    // 没有顶点色就先垫一层白色：AO 只压暗，基色仍由材质给。
+    // 这样"只有几何、没有表面"的旧件也能吃到 AO，不必先上色。
+    let c = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+    if (!c) {
+      const white = new Float32Array(p.count * 3).fill(1);
+      c = new THREE.BufferAttribute(white, 3);
+      geometry.setAttribute("color", c);
+    }
     for (let v = 0; v < p.count; v++) {
       const px = p.getX(v) + n.getX(v) * voxel * 0.6;
       const py = p.getY(v) + n.getY(v) * voxel * 0.6;

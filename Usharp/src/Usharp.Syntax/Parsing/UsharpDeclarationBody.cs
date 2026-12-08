@@ -40,21 +40,14 @@ public static class UsharpDeclarationBody
             if (line.Length == 0) continue;
             if (line[0] == '#') continue;
 
-            var eq = line.IndexOf('=');
-            if (eq <= 0)
+            var kv = UsharpKeyValueLine.Split(line);
+            if (kv.IsBad)
             {
                 unparsed.Add(line);
                 continue;
             }
 
-            var key = line[..eq].Trim();
-            if (key.Length == 0)
-            {
-                unparsed.Add(line);
-                continue;
-            }
-
-            fields[key] = line[(eq + 1)..].Trim();
+            fields[kv.Key] = kv.Value;
         }
 
         return new UsharpDeclarationBodyResult(fields, unparsed);

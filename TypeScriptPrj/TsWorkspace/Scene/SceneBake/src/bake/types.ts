@@ -36,6 +36,8 @@ export interface BakedNode {
   /** 列主序 4x4（与 THREE / glTF 一致）。 */
   readonly matrix: readonly number[];
   readonly meshIndex: number;
+  /** 一个对象被拆成多材质桶时，该节点对应的桶名（首桶省略）。 */
+  readonly part?: string;
 }
 
 export interface BakedAnchor {

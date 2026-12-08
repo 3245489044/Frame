@@ -95,12 +95,29 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
       );
     }
 
+    // 摊平是「一对象一网格」，网格数会随零件数涨；重复件（集装箱/货架）本来靠实例化
+    // 复用同一份几何，摊平既超预算又不划算。超预算就退回实例化，并留一条诊断。
+    const fuseSkipped = loaded.surface.fuse && planned.plan.objects.length > loaded.budget.maxMeshes;
+    const surface = fuseSkipped ? { ...loaded.surface, fuse: false } : loaded.surface;
+    const extraDiagnostics: Diagnostic[] = fuseSkipped
+      ? [
+          {
+            code: "bake/surface-fuse-skipped",
+            severity: "warning",
+            message: `零件数 ${planned.plan.objects.length} 超过网格预算 ${loaded.budget.maxMeshes}，本件保留实例化（不摊平、不烘接触 AO）`,
+          },
+        ]
+      : [];
+
     const assembled = assembleScene(instance.root, {
       plan: planned.plan,
       materials: loaded.materials,
       provenance,
       normalize: loaded.scope === "prop",
       footprintCollider: loaded.scope === "prop",
+      surface,
+      // 程序化模式不产贴图，也就没有法线贴图可消费切线：直接不写，省每顶点 16 B。
+      tangents: loaded.budget.textures === "embedded",
     });
 
     const atlas = loaded.budget.atlas.enabled
@@ -120,7 +137,7 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
       bytes,
       gltf,
       glbSha256,
-      diagnostics: instance.diagnostics,
+      diagnostics: [...instance.diagnostics, ...extraDiagnostics],
       atlas: atlas.report,
       lod,
     };

@@ -35,14 +35,10 @@ public static class UsharpContinuation
             // 注释不是条目：`#` 起首整行跳过（含 `=` / `<=` 的注释不得被切成伪键值）。
             if (line[0] == '#') continue;
 
-            var eq = line.IndexOf('=');
-            if (eq <= 0) { unparsed.Add(line); continue; }
+            var kv = UsharpKeyValueLine.Split(line);
+            if (kv.IsBad) { unparsed.Add(line); continue; }
 
-            var key = line[..eq].Trim();
-            var value = line[(eq + 1)..].Trim();
-            if (key.Length == 0) { unparsed.Add(line); continue; }
-
-            entries.Add(new UsharpConfigEntry(key, value));
+            entries.Add(new UsharpConfigEntry(kv.Key, kv.Value));
         }
 
         return new Parsed(entries, unparsed);

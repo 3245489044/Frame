@@ -46,6 +46,9 @@ export function buildTriangleSoup(parsed: ParsedGlb): TriSoup {
     const tintB = base[2] ?? 1;
 
     for (let index = 0; index < mesh.indices.length; index += 3) {
+      let colorR = 0;
+      let colorG = 0;
+      let colorB = 0;
       for (let corner = 0; corner < 3; corner++) {
         const vertex = mesh.indices[index + corner];
         const px = mesh.positions[vertex * 3];
@@ -74,10 +77,17 @@ export function buildTriangleSoup(parsed: ParsedGlb): TriSoup {
           normals[at + 1] = 1;
           normals[at + 2] = 0;
         }
+        if (mesh.colors) {
+          colorR += mesh.colors[vertex * 3];
+          colorG += mesh.colors[vertex * 3 + 1];
+          colorB += mesh.colors[vertex * 3 + 2];
+        }
       }
-      tints[triangle * 3] = tintR;
-      tints[triangle * 3 + 1] = tintG;
-      tints[triangle * 3 + 2] = tintB;
+      // 顶点色按 glTF 规则乘到 baseColor 上；预览逐三角着色，取三顶点平均即可。
+      const hasColor = mesh.colors !== null;
+      tints[triangle * 3] = tintR * (hasColor ? colorR / 3 : 1);
+      tints[triangle * 3 + 1] = tintG * (hasColor ? colorG / 3 : 1);
+      tints[triangle * 3 + 2] = tintB * (hasColor ? colorB / 3 : 1);
       triangle++;
     }
   }

@@ -18,6 +18,7 @@ import type {
 import { SceneBakeError } from "../errors.js";
 import { contentHash, sha256Hex } from "../hash.js";
 import type { BakeMaterial, ResolvedMaterials } from "../recipe/materials.js";
+import type { ResolvedSurface } from "../recipe/budget.js";
 import { propBatchKey } from "./props.js";
 import { buildMeshSlots, toMeshSlotRules } from "./slots.js";
 import type {
@@ -31,6 +32,7 @@ import type {
   MeshSlot,
   Vec3,
 } from "./types.js";
+import { bakeContactAO, creaseNormals, ensurePlanarUv, mergeSolids, weldSolid } from "scene-framework-three";
 
 interface GeometryPayload {
   readonly positions: Float32Array;
@@ -162,6 +164,19 @@ export interface AssembleOptions {
    * prop 默认应开：否则 barrier/truck 这类多零件资产只盖住被声明碰撞的那个零件。
    */
   readonly footprintCollider?: boolean;
+  /**
+   * 表面层摊平：一对象 → 一份世界空间几何（按材质分网格）。
+   *
+   * 为什么必须摊平才能烘 AO：实例化批次里同一几何被 N 个实例共用，
+   * 顶点色只能烘一次，烘进去的遮挡在别的实例位置上是错的。摊平后每个对象
+   * 有自己的顶点，接触 AO（相邻零件缝隙变暗）才有物理意义。
+   */
+  readonly surface?: ResolvedSurface;
+  /**
+   * 是否写切线。切线只服务法线贴图；程序化模式（不产贴图）写出去就是每顶点 16 B 的死重。
+   * 缺省 true = 历史字节不变。
+   */
+  readonly tangents?: boolean;
 }
 
 /** 世界包围盒：逐 node 的 mesh 顶点乘 node.matrix。 */
@@ -239,6 +254,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
 
   const meshes: BakedMesh[] = [];
   const meshIndexByKey = new Map<string, number>();
+  const needTangents = options.tangents !== false;
   let nodes: BakedNode[] = [];
   const usedMaterials = new Map<string, BakeMaterial>();
 
@@ -303,7 +319,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
   ): number => {
     const payload = payloadOf(geometry, true);
     const slots = owner ? slotsOf(owner, payload, material) : undefined;
-    const tangent = tangentOf(payload);
+    const tangent = needTangents ? tangentOf(payload) : { tangents: new Float32Array(0) };
     const geometryKey = hashGeometry(payload, tangent.tangents);
     // 槽位规则参与去重键：同几何同主材质但分槽不同的两份网格不能被合成一份，
     // 否则先到的那份槽位会被后到的那份「借用」。无槽时键保持历史形态。
@@ -318,6 +334,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
       positions: payload.positions,
       normals: payload.normals,
       uvs: payload.uvs,
+      colors: payload.colors,
       tangents: tangent.tangents,
       indices: payload.indices,
       ...(slots && slots.length > 0 ? { slots } : {}),
@@ -329,6 +346,55 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
 
   const instanceMatrix = new THREE.Matrix4();
   const worldMatrix = new THREE.Matrix4();
+  // 一个计划对象可能被拆成多个材质桶（solidSet）。identity 仍属于同一个对象，
+  // 但 glTF 节点名必须唯一，否则消费端按名字索引时会命中错的那一片。
+  const nodePartsByKey = new Map<string, number>();
+
+  // ── 表面层摊平（可选）─────────────────────────────────────────
+  // 摊平后几何直接落在世界空间，节点矩阵退化为单位阵：这样同一份几何只对应
+  // 一个对象，AO 烘进去不会被别的实例位置借用。
+  const surface = options.surface ?? null;
+  const fuse = surface?.fuse === true;
+  interface FuseBucket {
+    readonly material: BakeMaterial;
+    readonly geometries: THREE.BufferGeometry[];
+  }
+  interface FuseEntry {
+    key: string;
+    id: string;
+    kind: string;
+    loc: string;
+    placementId: string;
+    tags: string[];
+    readonly buckets: Map<string, FuseBucket>;
+  }
+  const fused = new Map<string, FuseEntry>();
+  const fuseAdd = (
+    identity: { key: string; id: string; kind: string; loc: string; placementId: string; tags: readonly string[] },
+    material: BakeMaterial,
+    bucketId: string,
+    geometry: THREE.BufferGeometry,
+  ): void => {
+    const entry: FuseEntry =
+      fused.get(identity.key) ?? {
+        key: identity.key,
+        id: identity.id,
+        kind: identity.kind,
+        loc: identity.loc,
+        placementId: identity.placementId,
+        tags: [...identity.tags],
+        buckets: new Map(),
+      };
+    fused.set(identity.key, entry);
+    const bucket: FuseBucket = entry.buckets.get(bucketId) ?? { material, geometries: [] };
+    entry.buckets.set(bucketId, bucket);
+    bucket.geometries.push(geometry);
+  };
+  const fuseGeometry = (geometry: THREE.BufferGeometry, matrix: readonly number[]): THREE.BufferGeometry => {
+    const clone = geometry.clone();
+    clone.applyMatrix4(new THREE.Matrix4().fromArray([...matrix]));
+    return clone;
+  };
 
   root.traverse((child) => {
     const instanced = child as THREE.InstancedMesh;
@@ -350,6 +416,21 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
         );
       }
       const material = registerMaterial(instanced.material as THREE.Material);
+      // 摊平模式：只攒几何，不出节点（节点在遍历后按对象统一开）。
+      if (fuse) {
+        const bucket = child.name.split("|")[2] ?? "-";
+        for (let index = 0; index < count; index++) {
+          instanceMatrix.fromArray(instanced.instanceMatrix.array as unknown as ArrayLike<number>, index * 16);
+          worldMatrix.multiplyMatrices(instanced.matrixWorld, instanceMatrix);
+          fuseAdd(
+            entries[index]!.object,
+            material,
+            bucket,
+            fuseGeometry(instanced.geometry, worldMatrix.toArray()),
+          );
+        }
+        return;
+      }
       // 同批次的槽位规则必然一致（批次键含 slots），取首个对象即可；
       // 顶点标签由上游计划对象透传到节点 tags，装配不二次推断。
       const meshIndex = addMesh(instanced.geometry, material, entries[0]!.object);
@@ -358,8 +439,12 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
         instanceMatrix.fromArray(instanced.instanceMatrix.array as unknown as ArrayLike<number>, index * 16);
         worldMatrix.multiplyMatrices(instanced.matrixWorld, instanceMatrix);
         const object = entries[index].object;
+        const seen = nodePartsByKey.get(object.key) ?? 0;
+        nodePartsByKey.set(object.key, seen + 1);
+        // 首桶沿用对象 key（历史件逐字不变），额外桶追加 `#<bucketId>` 保证唯一。
+        const bucket = child.name.split("|")[2];
         nodes.push({
-          key: object.key,
+          key: seen === 0 ? object.key : `${object.key}#${bucket ?? seen}`,
           id: object.id,
           kind: object.kind,
           loc: object.loc,
@@ -367,6 +452,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
           tags: [...object.tags],
           matrix: worldMatrix.toArray(),
           meshIndex,
+          ...(seen === 0 ? {} : { part: bucket ?? String(seen) }),
         });
       }
       return;
@@ -382,6 +468,23 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
         );
       }
       const material = registerMaterial(mesh.material as THREE.Material);
+      if (fuse) {
+        const name = mesh.name || `mesh_${nodes.length}`;
+        fuseAdd(
+          {
+            key: `mesh/${name}`,
+            id: name,
+            kind: "mesh",
+            loc: "",
+            placementId: "",
+            tags: [],
+          },
+          material,
+          "-",
+          fuseGeometry(mesh.geometry, mesh.matrixWorld.toArray()),
+        );
+        return;
+      }
       const meshIndex = addMesh(mesh.geometry, material);
       nodes.push({
         key: `mesh/${mesh.name || `#${nodes.length}`}`,
@@ -395,6 +498,67 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
       });
     }
   });
+
+  // 摊平模式的收尾：合并 → 折痕法线 → 平面 UV → 焊接 → 跨件接触 AO → 出网格与节点。
+  if (fuse) {
+    const identityMatrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const staged: { entry: FuseEntry; bucketId: string; geometries: THREE.BufferGeometry[]; materials: BakeMaterial[] }[] = [];
+    const prepared: THREE.BufferGeometry[] = [];
+    for (const entry of fused.values()) {
+      for (const [bucketId, bucket] of entry.buckets) {
+        let merged = mergeSolids(bucket.geometries);
+        for (const geometry of bucket.geometries) geometry.dispose();
+        bucket.geometries.length = 0;
+        if (surface?.crease !== null && surface?.crease !== undefined) {
+          creaseNormals(merged, surface.crease);
+        }
+        ensurePlanarUv(merged);
+        if (surface?.weld !== null && surface?.weld !== undefined) merged = weldSolid(merged, surface.weld);
+        prepared.push(merged);
+        staged.push({ entry, bucketId, geometries: [merged], materials: [bucket.material] });
+      }
+    }
+    if (surface?.ao) {
+      // 尺度自适应：固定 0.05 m 的采样半径在 1.2 m 托盘上几乎看不出、在 6 m 集装箱上又会糊成一片。
+      // 按整件最长边估：体素 ≈ 跨度/500，采样半径 ≈ 跨度×8%。
+      let span = 0.001;
+      for (const geometry of prepared) {
+        geometry.computeBoundingBox();
+        const box = geometry.boundingBox;
+        if (!box) continue;
+        const sx = box.max.x - box.min.x;
+        const sy = box.max.y - box.min.y;
+        const sz = box.max.z - box.min.z;
+        span = Math.max(span, sx, sy, sz);
+      }
+      const voxel = surface.ao.voxel ?? Math.min(Math.max(span / 500, 2e-4), 0.02);
+      const distance = surface.ao.distance ?? Math.min(Math.max(span * 0.08, 0.01), 0.5);
+      // 一次算整件：跨零件遮挡（托盘压地板、锁定杆贴门板）只有放在一起才算得出来。
+      bakeContactAO(prepared, { voxel, distance, strength: surface.ao.strength });
+      // 细尺度 AO：单尺度半径（跨度 8%）只看得见"墙压地"这类大遮挡，看不见 0.03 m 的加强筋、
+      // 角件、锁扣贴着板面时的那条缝——而缝的对比度正是"一堆盒子"和"一具实体"的观感分界。
+      // 再叠一层跨度 0.4% 的小半径，专抓零件接缝，乘性叠加（不改三角、不改字节量级）。
+      const fineVoxel = Math.min(Math.max(span / 5000, 3e-4), 0.002);
+      const fineDistance = Math.min(Math.max(span * 0.0015, 0.003), 0.012);
+      bakeContactAO(prepared, { voxel: fineVoxel, distance: fineDistance, strength: 0.55 });
+    }
+    for (const item of staged) {
+      const geometry = item.geometries[0]!;
+      const meshIndex = addMesh(geometry, item.materials[0]!);
+      nodes.push({
+        key: item.entry.key,
+        id: item.entry.id,
+        kind: item.entry.kind,
+        loc: item.entry.loc,
+        placementId: item.entry.placementId,
+        tags: [...item.entry.tags],
+        matrix: identityMatrix,
+        meshIndex,
+        ...(item.bucketId === "-" || item.bucketId === item.entry.kind ? {} : { part: item.bucketId }),
+      });
+      geometry.dispose();
+    }
+  }
 
   if (nodes.length === 0) {
     throw new SceneBakeError(

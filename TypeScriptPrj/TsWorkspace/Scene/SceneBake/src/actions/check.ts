@@ -14,6 +14,7 @@ import { type PreviewSummary, type GateReport } from "../check/gates.js";
 import { loadRecipe } from "../recipe/load.js";
 import { DEFAULT_BUDGET, mergeBudget } from "../recipe/budget.js";
 import type { SceneBudget } from "../recipe/schema.js";
+import type { SurfaceLayerDecl } from "../recipe/budget.js";
 import { assertOutputPath } from "./boundary.js";
 import { type ActionResult, failure, success } from "./types.js";
 
@@ -56,6 +57,7 @@ export interface CheckParams {
   /** 给出则用配方里的预算；否则用默认预算（判据会变宽，仅用于快速自检）。 */
   readonly recipePath?: string;
   readonly budgetOverride?: SceneBudget;
+  readonly surfaceOverride?: SurfaceLayerDecl;
   /** 预览目录：读 preview.png + report.json 的 preview 段；缺省则现场渲染。 */
   readonly previewDir?: string;
   /** 预览段（由闭环直接传入，避免回读报告）。 */
@@ -100,7 +102,7 @@ export function runCheck(params: CheckParams): ActionResult {
     throw new SceneBakeError("params/missing", "check 需要 planSlice 或 planPath");
   }
 
-  const recipe = params.recipePath ? loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride }) : null;
+  const recipe = params.recipePath ? loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride, surfaceOverride: params.surfaceOverride }) : null;
   const budget = recipe ? recipe.budget : mergeBudget(DEFAULT_BUDGET, params.budgetOverride);
 
   const glbPath = resolve(params.glbPath);

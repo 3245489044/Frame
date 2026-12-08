@@ -1,10 +1,6 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using Plate.DslMethod.Model;
-using Usharp.Syntax;
 
-namespace Usharp.Adapters.Agent;
+namespace Usharp.Syntax;
 
 /// <summary>
 /// <c>[LLMDecl] Name: over=&lt;空间&gt;</c> 的语法视图（LLM 判定契约语言单元）。
@@ -16,6 +12,10 @@ namespace Usharp.Adapters.Agent;
 /// <para>
 /// 只做**语法**投影：LLM 推理本身非确定、不进声明语言；执行仍由内核 LLM 网关异步完成
 /// （对齐 README §10「不新增决策机制」）。契约 ↔ 装配对账由闸A（<c>US7301</c>–<c>US7304</c>）承担。
+/// </para>
+/// <para>
+/// 本类型自 <c>Usharp.Adapters.Agent</c> 迁入语法层（A13）：前缀在 Syntax 注册、投影器在 Syntax，
+/// 语言面与语法面对齐；Agent 反转包只保留 Facet/Gate。
 /// </para>
 /// </summary>
 public sealed record UsharpLlmDecl(

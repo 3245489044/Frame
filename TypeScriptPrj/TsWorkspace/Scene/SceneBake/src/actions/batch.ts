@@ -12,7 +12,8 @@ import { sha256Hex } from "../hash.js";
 import { parseGlbFile } from "../glb/parse.js";
 import { fileSize } from "../io.js";
 import { type ActionResult, type ActionIssue, success } from "./types.js";
-import { type BakeItemParams, recipeDigest, runBakeItem } from "./item.js";
+import { type BakeItemParams, itemDigest, runBakeItem } from "./item.js";
+import type { SurfaceLayerDecl } from "../recipe/budget.js";
 import { readReport, type ItemReport } from "./report.js";
 import { assetClassOf, itemWorkDir } from "./layout.js";
 import { assertOutputPath } from "./boundary.js";
@@ -29,6 +30,8 @@ interface BatchManifest {
   jobs?: number;
   modelsDir?: string;
   continueOnFail?: boolean;
+  /** 整批统一的表面层口径（fuse / 折痕 / AO / 焊接）；缺省全关。 */
+  surface?: SurfaceLayerDecl;
 }
 
 type ItemManifest = ItemReport;
@@ -179,7 +182,7 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
   for (const decl of declarations) {
     const started = Date.now();
     const workDir = itemWorkDir(outDir, decl.name);
-    const digest = recipeDigest(decl.recipePath);
+    const digest = itemDigest(decl.recipePath, manifest.surface);
     const previous = readItemManifest(workDir);
     if (previous && previous.digest === digest && previous.ok !== false && previous.glbPath && exists(previous.glbPath)) {
       const target = join(modelsDir, `${decl.name}.glb`);
@@ -212,6 +215,7 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
       workDir,
       modelPath,
       ...(decl.baseline ? { baselineDir: resolve(baseDir, decl.baseline) } : {}),
+      ...(manifest.surface ? { surface: manifest.surface } : {}),
     };
 
     let result: ActionResult | null = null;

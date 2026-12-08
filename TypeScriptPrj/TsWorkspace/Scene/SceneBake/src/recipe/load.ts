@@ -10,7 +10,7 @@ import { SceneBakeError } from "../errors.js";
 import { contentHash, sha256Hex } from "../hash.js";
 import { readJson } from "../io.js";
 import { resolve, dirname, basename } from "node:path";
-import { type ResolvedBudget, mergeBudget } from "./budget.js";
+import { type ResolvedBudget, type ResolvedSurface, type SurfaceLayerDecl, mergeBudget, resolveSurface } from "./budget.js";
 import { type CustomLocRegistry, type LocRuleIssue, bindLocRules, validateLocRules } from "./locRules.js";
 import { DEFAULT_MATERIAL, type ResolvedMaterials, resolveMaterials } from "./materials.js";
 import type { SceneRecipe, SceneBudget, ComposeDecl } from "./schema.js";
@@ -53,6 +53,8 @@ export interface LoadedRecipe {
   readonly rules: Readonly<Record<string, ProceduralLocRule>>;
   readonly materials: ResolvedMaterials;
   readonly budget: ResolvedBudget;
+  /** 表面层（fuse / 折痕 / 接触 AO / 焊接）；缺省全关，产物与历史件逐位一致。 */
+  readonly surface: ResolvedSurface;
   readonly issues: readonly LocRuleIssue[];
   readonly declDiagnostics: readonly Diagnostic[];
   readonly context: LocContext;
@@ -75,6 +77,8 @@ function normalizeProfile(value: unknown): ProfileName {
 export interface LoadRecipeOptions {
   /** 命令行临时覆盖预算（仅调试用；正式判据必须写在配方里）。 */
   budgetOverride?: SceneBudget;
+  /** 命令行临时覆盖表面层（仅调试/批量试跑用）。 */
+  surfaceOverride?: SurfaceLayerDecl;
   /** 命名自定义 loc 规则表。 */
   customRules?: CustomLocRegistry;
 }
@@ -258,6 +262,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   }
 
   const budget = mergeBudget(raw.budget, options.budgetOverride);
+  const surface = resolveSurface((raw as { surface?: SurfaceLayerDecl }).surface, options.surfaceOverride);
   const custom = options.customRules ?? {};
   const materials = resolveMaterials(materialDecls, budget.maxTextureSize, budget.textures);
 
@@ -323,6 +328,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     rules,
     materials,
     budget,
+    surface,
     issues,
     declDiagnostics: compose ? [] : [...validateSceneDecl(decl), ...unitIssues, ...deadIssues],
     // 派生失败时 validation 之前就抛错了，因此这里只需报告「派生用了几条表达式」。

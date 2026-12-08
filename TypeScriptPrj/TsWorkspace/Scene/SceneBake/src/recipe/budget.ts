@@ -45,6 +45,32 @@ export interface ResolvedAtlasBudget {
   readonly allowRotate: boolean;
 }
 
+/**
+ * 表面层：与 kind 无关的几何增强，对**所有**道具生效。
+ *
+ * 三个开关都关时产物与历史件逐位一致（这是必须守住的既有纪律）。
+ * 打开 `fuse` 会把「一对象多批实例」摊平成一个对象一份世界空间几何：
+ * 只有摊平之后接触 AO 才有意义（实例共享几何时 AO 只能烘一次，等于没烘）。
+ */
+export interface ResolvedSurface {
+  /** 摊平成一对象一几何（多材质 → 多网格）。 */
+  readonly fuse: boolean;
+  /** 折痕法线阈值（度）；null = 保留几何自带法线。 */
+  readonly crease: number | null;
+  /** 接触 AO；null = 不烘。 */
+  readonly ao: { readonly voxel: number | null; readonly distance: number | null; readonly strength: number } | null;
+  /** 焊接容差（米）；null = 不焊接。 */
+  readonly weld: number | null;
+}
+
+export const DEFAULT_SURFACE: Readonly<ResolvedSurface> = {
+  fuse: false,
+  crease: null,
+  ao: null,
+  weld: null,
+};
+
+
 export interface ResolvedBudget {
   readonly maxTriangles: number;
   readonly maxMeshes: number;
@@ -278,4 +304,54 @@ function toFwTier(tier: ResolvedLodTier): LodTier {
   return tier.maxTriangles === null
     ? { name: tier.name, density: tier.density }
     : { name: tier.name, density: tier.density, maxTriangles: tier.maxTriangles };
+}
+
+/** 表面层的原声明形态（配方 `surface` 段 / 命令行覆盖共用）。 */
+export interface SurfaceLayerDecl {
+  readonly fuse?: boolean;
+  readonly crease?: number;
+  readonly ao?: false | { voxel?: number; distance?: number; strength?: number };
+  readonly weld?: number;
+}
+
+/**
+ * 表面层合并：配方 `surface` + 命令行覆盖。
+ *
+ * 缺省全关（历史件逐位复现）；命令行覆盖只用于批量试跑，与 budgetOverride 同一性质。
+ */
+export function resolveSurface(
+  decl: SurfaceLayerDecl | undefined,
+  override?: SurfaceLayerDecl,
+): ResolvedSurface {
+  const layers = [decl, override].filter((item): item is SurfaceLayerDecl => item !== undefined && item !== null);
+  const result: {
+    fuse: boolean;
+    crease: number | null;
+    ao: { voxel: number | null; distance: number | null; strength: number } | null;
+    weld: number | null;
+  } = { fuse: false, crease: null, ao: null, weld: null };
+
+  for (const layer of layers) {
+    if (layer.fuse !== undefined) result.fuse = assertBoolean("surface.fuse", layer.fuse);
+    if (layer.crease !== undefined) {
+      result.crease = layer.crease === null ? null : assertNumber("surface.crease", layer.crease, 0, 180);
+    }
+    if (layer.weld !== undefined) {
+      result.weld = layer.weld === null ? null : assertNumber("surface.weld", layer.weld, 1e-7, 1);
+    }
+    if (layer.ao !== undefined) {
+      if (layer.ao === false) {
+        result.ao = null;
+      } else {
+        const strength = layer.ao.strength === undefined ? 0.45 : assertNumber("surface.ao.strength", layer.ao.strength, 0, 1);
+        result.ao = {
+          voxel: layer.ao.voxel === undefined ? null : assertNumber("surface.ao.voxel", layer.ao.voxel, 1e-4, 1),
+          distance: layer.ao.distance === undefined ? null : assertNumber("surface.ao.distance", layer.ao.distance, 1e-3, 5),
+          strength,
+        };
+      }
+    }
+  }
+
+  return result;
 }

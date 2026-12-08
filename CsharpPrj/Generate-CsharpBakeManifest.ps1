@@ -576,22 +576,51 @@ if (Test-Path -LiteralPath $ScopeTable -PathType Leaf) {
     catch { }
 }
 $faceDirs = @($faceDirs | Select-Object -Unique)
+$producerFaces = @($faceDirs)
 
-# 副本面双清单对齐（D9）：本步刷新的是「派生生产域」面，而计划层的 loadGroupDrift 只在「装配闭包组」面取样。
-# 两面数量本就不等，差集即「刷了但计划层看不见」的域；此处只对齐与可见化，不改任一侧职责。
-try {
-    $closureModuleForFace = Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
-    if (Test-Path -LiteralPath $closureModuleForFace -PathType Leaf) {
+# 写入面 = 测量面（D9）：副本漂移只在「装配闭包组」面上被测（计划层 loadGroupDrift 取样于此），
+# 却一度把「派生生产域」全部 18 个根当写入面 ⇒ 刷新的对象多于测量的对象（实测 88 件被改写 vs 计划报 4 件）。
+# 现按「谁测量谁写入」收敛：写入面 = 烘焙根 ∪ 闭包组根；生产域面只用于对齐报告，不再被本步改写。
+$closureModuleForFace = Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
+$faceRecon = $null
+$faceRecon = $null
+if (Test-Path -LiteralPath $closureModuleForFace -PathType Leaf) {
+    try {
         Import-Module $closureModuleForFace -Force -DisableNameChecking
         $faceRecon = Get-ClosureFaceReconciliation -RepoRoot $repoRoot -Configuration $Configuration -ScopeTable $ScopeTable
-        if ($null -ne $faceRecon -and -not $faceRecon.Reconciled) {
-            Write-Host ("[CsharpBakeManifest] 副本面清单不一致：闭包组={0} / 派生生产域={1}（交={2}）；仅生产域有 {3} 个根，其副本漂移不进计划层 loadGroupDrift：{4}" -f `
-                    $faceRecon.ClosureGroups, $faceRecon.ProducerDomains, $faceRecon.Intersect, `
-                    @($faceRecon.OnlyProducer).Count, ((@($faceRecon.OnlyProducer) | Select-Object -First 6) -join ',')) -ForegroundColor DarkYellow
+        $closureFaceSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($st in @(Get-AssemblyClosureStates -RepoRoot $repoRoot -Configuration $Configuration)) {
+            if ($null -ne $st.PSObject.Properties['RootExists'] -and -not [bool]$st.RootExists) { continue }
+            if ([string]::IsNullOrWhiteSpace([string]$st.Root)) { continue }
+            [void]$closureFaceSet.Add(([IO.Path]::GetFullPath([string]$st.Root)).TrimEnd('\', '/'))
+        }
+        $bakeRootSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($br in @($bakeRoots)) {
+            if ([string]::IsNullOrWhiteSpace([string]$br.outDir)) { continue }
+            [void]$bakeRootSet.Add(([IO.Path]::GetFullPath([string]$br.outDir)).TrimEnd('\', '/'))
+        }
+        $unmeasured = @($producerFaces | Where-Object {
+                $full = ([IO.Path]::GetFullPath($_)).TrimEnd('\', '/')
+                -not ($closureFaceSet.Contains($full) -or $bakeRootSet.Contains($full))
+            })
+        if ($unmeasured.Count -gt 0) {
+            Write-Host ("[CsharpBakeManifest] 副本面不对称：覆写面 {0} 根 ⊃ 测量面 {1} 根（闭包组 ∪ 烘焙根）；{2} 根不在测量面内，其副本漂移不经 loadGroupDrift 即可被本步改写：{3}" -f `
+                    @($producerFaces).Count, ($closureFaceSet.Count), $unmeasured.Count, `
+                    ((@($unmeasured) | ForEach-Object { [IO.Path]::GetRelativePath($repoRoot, $_) } | Select-Object -First 6) -join ',')) -ForegroundColor DarkYellow
         }
     }
+    catch {
+        Write-Host ("[CsharpBakeManifest] 副本面对齐不可得（覆写面照旧为全生产域，仅少一行可见化）：{0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
+    }
 }
-catch { Write-Host ("[CsharpBakeManifest] 副本面对齐不可得（按单面继续）：{0}" -f $_.Exception.Message) -ForegroundColor DarkYellow }
+if ($null -ne $faceRecon -and -not $faceRecon.Reconciled) {
+    Write-Host ("[CsharpBakeManifest] 副本面清单不一致：闭包组={0} / 派生生产域={1}（交={2}）；仅生产域有 {3} 个根，其副本漂移不进计划层 loadGroupDrift" -f `
+            $faceRecon.ClosureGroups, $faceRecon.ProducerDomains, $faceRecon.Intersect, @($faceRecon.OnlyProducer).Count) -ForegroundColor DarkYellow
+}
+# 覆写面暂不收缩：收缩会让 10 个非组根（Usharp/Card/Vm 等）的副本不再与权威副本对齐，
+# 而这些根是不是运行时装载面尚未裁决（是 ⇒ 应登记为闭包组，不是靠本步刷写兜住）。
+# 故此处只把「写入面 ⊃ 测量面」这一不对称说出来，面本身保持原样。
+$faceDirs = @($producerFaces | Select-Object -Unique)
 
 foreach ($asm in $sharedCopyNames) {
     $authority = $null

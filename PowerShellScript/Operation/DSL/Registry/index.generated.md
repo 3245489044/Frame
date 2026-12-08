@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（205 件）
+## Agent（208 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
@@ -25,6 +25,7 @@
 | `AgentSpec` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-AgentSpec.ps1` |
 | `AgentStorageIsolation` | fast | 0 | Boundary | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Boundary\Check-AgentStorageIsolation.ps1` |
 | `AnswerIdentity` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-AnswerIdentity.ps1` |
+| `AssemblyStepSpans` | fast | 0 | Observability | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Composition\Check-AssemblyStepSpans.ps1` |
 | `CanonicalForm` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-CanonicalForm.ps1` |
 | `CanonReplay` | fast | 0 | Meta | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Meta\Check-CanonReplay.ps1` |
 | `CapsuleTimelineSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\Agent.gates.psd1#CapsuleTimelineSingle` |
@@ -55,6 +56,7 @@
 | `DomainResolveSingleEntry` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-DomainResolveSingleEntry.ps1` |
 | `EchoConstants` | fast | 0 | Observability | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Observability\Check-EchoConstants.ps1` |
 | `EffectiveModeSingleSource` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-EffectiveModeSingleSource.ps1` |
+| `EntityCarrierParity` | fast | 0 | Declaration | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Fact\Check-EntityCarrierParity.ps1` |
 | `EntrySingleSource` | full | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-EntrySingleSource.ps1` |
 | `ExecutionLaneGate` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-ExecutionLaneGate.ps1` |
 | `FactProducerCoverage` | fast | 0 | Presentation | Drift | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-FactProducerCoverage.ps1` |
@@ -100,6 +102,7 @@
 | `LlmRoutingSurface` | full | 0 | Runtime | Boundary | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-LlmRoutingSurface.ps1` |
 | `LocInversion` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-LocInversion.ps1` |
 | `LogicalRefDrift` | fast | 0 | Declaration | Closure | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-LogicalRefDrift.ps1` |
+| `MaterializeSingle` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Fact\Check-MaterializeSingle.ps1` |
 | `McpSemantics` | fast | 0 | Contract | Closure | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-McpSemantics.ps1` |
 | `MembershipReadSymmetry` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-MembershipReadSymmetry.ps1` |
 | `MembershipSemanticsDeclared` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Declaration\Check-MembershipSemanticsDeclared.ps1` |

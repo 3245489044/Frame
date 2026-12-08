@@ -277,6 +277,17 @@
         Note = '装载组三段闭包；缺件即红并列出资产/清单；实现单源 Share\AssemblyClosure\AssemblyClosure.psm1'
         Tier = 'fast'
     }
+    AssemblyStepSpans = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Agent'
+        Expect = 0
+        Family = 'Observability'
+        Form = 'SingleSource'
+        Note = '装配步骤可归因（S1–S4）：进入即落点 / 成功失败双向耗时 / 静默看门狗 / 词表合法；正负对照 8 例'
+        Tier = 'fast'
+    }
     AssemblyVerdictClosure = @{
         Args = @{
             Check = $true
@@ -1614,6 +1625,17 @@
         Domain = 'Process'
         Expect = 0
         Note = '三入口装配计划（06 §1 G2）：P1 三档步骤名非空/唯一 / P2 三档「名称:致命性:种类」逐项等于外部基线+计划文件无表外步骤字面量 / P3 枚举值⇔EngineStartupLedger.Register 分支全覆盖且带 default / P4 枚举集对账 / P5 判据自证（未登记 Kind·重复名·Host 行数 12 三负样本必红）'
+        Tier = 'fast'
+    }
+    EntityCarrierParity = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Agent'
+        Expect = 0
+        Family = 'Declaration'
+        Form = 'Consistency'
+        Note = '事实内核载体声明/装配对齐（UFK G-EMK-1）：[FactEntity] 非空 · [Carrier] entity 闭合 · 每实体至少 1 required 载体 · AgentStorageBundle 经 FactsPlanProvider 取载体并注册 IEntityMaterializer；负对照（悬空 entity/缺 required）'
         Tier = 'fast'
     }
     EntityExistenceSingleSource = @{
@@ -2977,6 +2999,17 @@
         Domain = 'Process'
         Expect = 0
         Note = '日志模板与调用点绑定门禁：未登记 msgId / 漏绑定占位符（字面量 {x} 输出）；基线 Baselines\Process\LogTemplateBinding.psd1（只降不升）'
+        Tier = 'fast'
+    }
+    MaterializeSingle = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Agent'
+        Expect = 0
+        Family = 'Runtime'
+        Form = 'SingleSource'
+        Note = '物化单点（UFK G-EMK-2）：MaterializeCoreAsync 实现=1 · 写透入队物化调用=1 · 消费 AllRequiredPresent · 直写 mirror ≤1；负对照（双实现/双调用/不判回执）'
         Tier = 'fast'
     }
     McpSemantics = @{

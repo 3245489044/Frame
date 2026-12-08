@@ -133,7 +133,7 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
     const extra = p.bs !== undefined && p.bs !== 4 ? { bs: p.bs } : undefined;
     const row: CompactRow =
       p.k === "c" ? [vec3(p.pos), vec3(size), mi, r4(bv)] : ["w", vec3(p.pos), vec3(size), mi, r4(bv)];
-    if (rot || extra) row.push(rot ?? null);
+    if (rot || extra) row.push(rot ?? 0);
     if (extra) row.push(extra);
     if (p.bl !== undefined) {
       while (row.length <= (p.k === "c" ? 4 : 5)) row.push(null);
@@ -158,8 +158,10 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
 
 export function triOf(p: PartSpec): number {
   if (p.k === "c") {
-    const bs = p.bs ?? 4;
-    return bs >= 8 ? 1228 : bs >= 6 ? 732 : bs >= 4 ? 364 : 12;
+    // 圆角盒三角口径与烘焙端一致：12 + 16s + 16s²（s=1→44, s=2→108, s=4→332）；bevel=0 退化为 12 三角直角盒
+    if ((p.bevel ?? 0.012) <= 0) return 12;
+    const s = p.bs ?? 4;
+    return 12 + 16 * s + 16 * s * s;
   }
   if (p.k === "w") return (p.bevel ?? 0.008) > 0 ? 96 : 12;
   if (p.k === "p" || p.k === "t") return (p.seg ?? 14) * 4 + 8;

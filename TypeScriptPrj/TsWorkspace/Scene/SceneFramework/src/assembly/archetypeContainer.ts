@@ -22,8 +22,10 @@ const SHELL_PARAMS: ParamDecl[] = [
   { name: "palette", type: "enum", values: ["steel", "blue", "green", "red", "orange", "yellow", "white"], default: "steel", zh: "配色" },
 ];
 
-function shellParts(p: ParamValues, roof: boolean): PartSpec[] {
-  const { span: L, height: H, width: W, palette: c } = p as unknown as ShellParams;
+/** 集装箱系的圆角盒段数默认 2（与配重器 box() 默认一致），显式给过的 bs 不覆盖 */
+const withBoxDefault = (parts: PartSpec[]): PartSpec[] => parts.map((p) => (p.k === "c" && p.bs === undefined ? { bs: 2, ...p } : p));
+
+function shellParts(p: ParamValues, roof: boolean): PartSpec[] {  const { span: L, height: H, width: W, palette: c } = p as unknown as ShellParams;
   const t = 0.055;
   const cx = L / 2 - 0.085;
   const cz = W / 2 - 0.085;
@@ -58,7 +60,7 @@ function shellParts(p: ParamValues, roof: boolean): PartSpec[] {
   for (let i = 0; i < 4; i += 1) {
     parts.push({ k: "c", pos: [L / 2 + 0.03, H / 2, -0.78 + i * 0.52], size: [0.05, H * 0.78, 0.05], mat: "galv", bevel: 0 });
   }
-  return parts;
+  return withBoxDefault(parts);
 }
 
 function reeferParts(p: ParamValues): PartSpec[] {
@@ -69,7 +71,7 @@ function reeferParts(p: ParamValues): PartSpec[] {
     parts.push({ k: "p", pos: [L / 2 + 0.38, H / 2 - 0.15, z], r: 0.32, h: 0.06, mat: "dark", seg: 16, rot: RZ });
   }
   parts.push({ k: "c", pos: [L / 2 + 0.06, H / 2, 0.95], size: [0.05, H - 0.5, 0.05], mat: "steel", bevel: 0 });
-  return parts;
+  return withBoxDefault(parts);
 }
 
 function openTopParts(p: ParamValues): PartSpec[] {
@@ -80,7 +82,7 @@ function openTopParts(p: ParamValues): PartSpec[] {
   for (let i = 0; i < n; i += 1) {
     parts.push({ k: "c", pos: [-L / 2 + 0.4 + i * ((L - 0.8) / (n - 1)), H + 0.08, 0], size: [0.09, 0.1, W], mat: "dark", bevel: 0.003 });
   }
-  return parts;
+  return withBoxDefault(parts);
 }
 
 function flatrackParts(p: ParamValues): PartSpec[] {
@@ -96,7 +98,7 @@ function flatrackParts(p: ParamValues): PartSpec[] {
   for (const z of [-1, 1]) {
     for (const y of [0.22, H - 0.3]) parts.push({ k: "c", pos: [0, y, z * (W / 2 - 0.03)], size: [L - 0.3, 0.08, 0.06], mat: "dark", bevel: 0.003 });
   }
-  return parts;
+  return withBoxDefault(parts);
 }
 
 function tankParts(p: ParamValues): PartSpec[] {
@@ -122,7 +124,7 @@ function tankParts(p: ParamValues): PartSpec[] {
   parts.push({ k: "c", pos: [0, walk, 0], size: [L - 1.2, 0.06, 0.5], mat: "galv", bevel: 0.004 });
   for (const x of [-1, 1]) parts.push({ k: "c", pos: [x * (L / 2 - 1.4), walk - 0.45, 0], size: [0.05, 0.9, 0.5], mat: "galv", bevel: 0 });
   parts.push({ k: "p", pos: [0, walk + 0.3, 0], r: 0.16, h: 0.5, mat: "galv", seg: 12 });
-  return parts;
+  return withBoxDefault(parts);
 }
 
 export const CONTAINER_GROUPS: Record<string, PropGroup> = {

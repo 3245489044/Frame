@@ -36,6 +36,9 @@ param(
 
     # 慢件预算（R5）：-NoTimingGate 诊断期关闭；比例相对 _gate-timing.psd1
     [switch]$NoTimingGate,
+    # 效率闸豁免（仅诊断期显式声明）：允许「大批量串行」这一低效路径。
+    # 缺省禁止——串行档无耗时基线（_gate-timing.psd1 的 serial 为空）⇒ 慢件预算不可判。
+    [switch]$AllowSerialBulk,
     [string]$TimingReport = '',
     # 机读结果（机制 4）：逐门 status/rc/violations[] 落盘，供差集比对（Invoke-Verify / GateViolationDelta）。
     [string]$ResultJson = '',
@@ -144,6 +147,27 @@ $invalid = $names | Where-Object { -not $gates.ContainsKey($_) }
 if ($invalid) {
     Write-Result "FAIL" "未知门禁名称：$($invalid -join ', ')"
     Write-Result "INFO" "可用门禁：$($gates.Keys -join ', ')"
+    exit 1
+}
+
+# ---- 效率闸（EFF）：低效路径结构性不可达 ----
+# 判据载体 = 结构事实（件数 / 并发数 / 名单重复度），不读执行者叙述。
+# E1 重复判据：同批同一门禁出现多次 ⇒ 纯重复执行（禁）。
+# E2 默认串行：未显式 -Parallel（0）⇒ 按 CPU 自适应（上限 4，与 _gate-timing.psd1 的 parallel4 基线对齐）。
+# E3 大批量串行：件数 ≥4 且 parallel≤1 ⇒ 拒绝；串行档无耗时基线，慢件预算不可判（须 -AllowSerialBulk 显式声明诊断意图）。
+$dupNames = @($names | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
+if ($dupNames.Count -gt 0) {
+    Write-Result "FAIL" "[EFF] 重复判据不可运行（同批同名多次 ⇒ 纯重复执行）：$($dupNames -join ', ')"
+    exit 1
+}
+if ($Parallel -le 0 -and $names.Count -gt 1) {
+    $cpu = [Math]::Max(1, [Environment]::ProcessorCount)
+    $Parallel = [Math]::Min(4, $cpu)
+    Write-Result "INFO" "[EFF] 并发自适应：cpu=$cpu ⇒ parallel=$Parallel（禁默认串行）"
+}
+if ($Parallel -le 1 -and $names.Count -ge 4 -and -not $AllowSerialBulk) {
+    Write-Result "FAIL" ("[EFF] 大批量串行不可运行：件数={0} parallel=1；串行档无耗时基线（_gate-timing.psd1.serial 为空）" -f $names.Count)
+    Write-Result "INFO" "替代：省略 -Parallel（自适应并发），或显式 -AllowSerialBulk 声明诊断意图"
     exit 1
 }
 

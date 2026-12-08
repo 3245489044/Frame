@@ -18,15 +18,26 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
     where TItem : ITaskPoolItem
 {
     private readonly ITaskPoolPersistence<TItem> _inner;
-    private readonly ReferenceGrounding _grounding;
-    private readonly IEntityMaterializer? _materializer;
+    // 延迟解析（装配顺序无关）：任务池组合根先于存储/关系段执行是常态，
+    // 构建期取实例会把「已装配但稍后注册」误判为缺失（这正是静默降级成裸 store 的成因）。
+    private readonly Func<ReferenceGrounding?> _groundingOf;
+    private readonly Func<IEntityMaterializer?> _materializerOf;
 
     public WriteThroughTaskPoolStore(
         ITaskPoolPersistence<TItem> inner, ReferenceGrounding grounding, IEntityMaterializer? materializer = null)
+        : this(inner, () => grounding, () => materializer)
+    {
+    }
+
+    /// <summary>延迟解析构造：每次写入时才取落地端口（装配顺序无关；缺端口在首次写入即 fail-fast）。</summary>
+    public WriteThroughTaskPoolStore(
+        ITaskPoolPersistence<TItem> inner,
+        Func<ReferenceGrounding?> groundingOf,
+        Func<IEntityMaterializer?> materializerOf)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-        _grounding = grounding ?? throw new ArgumentNullException(nameof(grounding));
-        _materializer = materializer;
+        _groundingOf = groundingOf ?? throw new ArgumentNullException(nameof(groundingOf));
+        _materializerOf = materializerOf ?? throw new ArgumentNullException(nameof(materializerOf));
     }
 
     public Task InitializeAsync(CancellationToken ct = default) => _inner.InitializeAsync(ct);
@@ -37,13 +48,14 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
         ArgumentNullException.ThrowIfNull(item);
         var id = await _inner.EnqueueAsync(item, ct).ConfigureAwait(false);
 
-        if (_materializer is null)
-        {
-            await _grounding.EnsureTaskMirrorAsync(item.TaskKey, ct).ConfigureAwait(false);
-            return id;
-        }
+        // 落地单一实现：行由 inner 写入、端点由 materializer 的同源 repair 建立，
+        // 回执 RequireComplete 就是「写后同源回读」断言（row + endpoint 均 Present）。
+        // 缺 materializer ⇒ 装配缺陷：禁 endpoint-only 半落地（端点建了行没建同样不满足 required 载体）。
+        var materializer = _materializerOf() ?? throw new InvalidOperationException(
+            "taskpool-landing-materializer-missing：入队写透必须能解析 IEntityMaterializer，"
+            + "禁以 EnsureTaskMirrorAsync 单建端点（半落地不满足 entities.ushar 的 required 载体契约）。");
 
-        var receipt = await _materializer
+        var receipt = await materializer
             .MaterializeAsync("task", item.TaskKey, ct)
             .ConfigureAwait(false);
         // 实体可用性唯一判据 = 物化回执（无 shadow 开关）：required 载体不齐 ⇒ 立即失败。
@@ -70,7 +82,11 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
     {
         var removed = await _inner.DeleteAsync(taskKey, ct).ConfigureAwait(false);
         if (removed)
-            await _grounding.RemoveTaskMirrorAsync(taskKey, ct).ConfigureAwait(false);
+        {
+            var grounding = _groundingOf() ?? throw new InvalidOperationException(
+                "taskpool-landing-grounding-missing：删除写透必须能解析 ReferenceGrounding，禁静默遗留 task 图镜像。");
+            await grounding.RemoveTaskMirrorAsync(taskKey, ct).ConfigureAwait(false);
+        }
         return removed;
     }
 

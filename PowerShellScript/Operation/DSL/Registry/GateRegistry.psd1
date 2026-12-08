@@ -39,7 +39,7 @@
     }
     BuildPhaseCoverage = @{
         Carrier = 'gates.json totals 段字段（覆盖率/子账闭合/包含关系）+ 计时词汇表'
-        Declared = 'PhaseTimingCoverage'
+        Declared = 'BuildPhaseCoverage'
         Impl = 'Environment/CentralTest/Tools/Gate/Build/Check-BuildPhaseCoverage.ps1'
         Layer = 'gate'
     }

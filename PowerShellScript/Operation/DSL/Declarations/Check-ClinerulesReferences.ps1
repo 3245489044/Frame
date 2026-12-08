@@ -312,20 +312,22 @@ function Get-CyclicDefDependencies {
 function Get-GateCriterionViolations {
     param([string]$RulesRoot)
     $out = @()
-    $file = Join-Path $RulesRoot 'formula.md'
-    if (-not (Test-Path $file)) { return @() }
-    $lines = Get-Content $file -Encoding UTF8
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        $line = $lines[$i].Trim()
-        if ($line -notmatch '^\[(Gate|SM)\]\s+([A-Za-z0-9_.-]+):') { continue }
-        $kind = $Matches[1]; $name = $Matches[2]
-        $hasCrit = $line -match 'crit:(macro|micro)'
-        if ($kind -eq 'Gate' -and -not $hasCrit) {
-            $out += [pscustomobject]@{ File=$file; Line=$i+1; Name=$name; Error='Gate 缺 crit:(macro|micro)（按 dsl §0⑧ 判 ⊥）' }
-            continue
-        }
-        if ($hasCrit -and $line -match 'crit:macro' -and $line -notmatch '复算命令|recompute') {
-            $out += [pscustomobject]@{ File=$file; Line=$i+1; Name=$name; Error='crit:macro 缺机械复算命令（按 dsl §0⑧ 判 ⊥）' }
+    foreach ($lib in $COMPILE_LIBS) {
+        $file = Join-Path $RulesRoot "$lib.md"
+        if (-not (Test-Path $file)) { continue }
+        $lines = Get-Content $file -Encoding UTF8
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $line = $lines[$i].Trim()
+            if ($line -notmatch '^\[(Gate|SM)\]\s+([A-Za-z0-9_.-]+)\s*[:(]') { continue }
+            $kind = $Matches[1]; $name = $Matches[2]
+            $hasCrit = $line -match 'crit:(macro|micro)'
+            if ($kind -eq 'Gate' -and -not $hasCrit) {
+                $out += [pscustomobject]@{ File=$file; Line=$i+1; Name=$name; Error='Gate 缺 crit:(macro|micro)（按 dsl §0⑧ 判 ⊥）' }
+                continue
+            }
+            if ($hasCrit -and $line -match 'crit:macro' -and $line -notmatch '复算命令|recompute') {
+                $out += [pscustomobject]@{ File=$file; Line=$i+1; Name=$name; Error='crit:macro 缺机械复算命令（按 dsl §0⑧ 判 ⊥）' }
+            }
         }
     }
     return @($out)

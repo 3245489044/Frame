@@ -347,6 +347,8 @@ export function pickAssetFromPool(
     readonly rng: Rng;
     readonly exclude?: ReadonlySet<string>;
     readonly material?: 'decor' | 'solid';
+    /** 簇主题：命中同主题标签的候选优先，没有同主题候选时退回全池。 */
+    readonly theme?: string;
   },
 ): NormalizedAssetSpec | null {
   const filtered = pool.filter(
@@ -356,8 +358,13 @@ export function pickAssetFromPool(
       (request.material === undefined ||
         (request.material === 'decor' ? !asset.solid : asset.solid)),
   );
+  // 同簇成套：只在同主题候选里选，避免一簇里堆场件和市政件混着长。
+  const themed = request.theme
+    ? filtered.filter((asset) => asset.tags.includes(request.theme as string))
+    : [];
+  const picked = themed.length >= 2 ? themed : filtered;
   return weightedPick(
-    filtered,
+    picked,
     (asset) => {
       const base = assetWeightForRole(asset, request.role);
       const uses = request.uses.get(asset.id) ?? 0;

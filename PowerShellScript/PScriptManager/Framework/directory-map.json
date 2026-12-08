@@ -38,7 +38,8 @@
     "BuildFrameworkDataRoot": "Projects/BuildFramework/DataRoot",
     "BuildFrameworkGates": "Projects/BuildFramework/Gates",
     "BuildFrameworkBuildFact": "Projects/BuildFramework/BuildFact",
-    "CentralTestGate": "Environment/CentralTest/Tools/Gate"
+    "CentralTestGate": "Environment/CentralTest/Tools/Gate",
+    "Rules": "clinerules"
   },
   "gateDomains": {
     "Meta": ["Environment/CentralTest/Tools/Gate/Meta", "Environment/CentralTest/Tools/Gate/Agent", "Frame/PowerShellScript/Operation/DSL/Meta", "Frame/PowerShellScript/Operation/DSL/Agent"],

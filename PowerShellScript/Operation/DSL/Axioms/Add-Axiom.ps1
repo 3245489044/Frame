@@ -85,7 +85,9 @@ finally { Pop-Location }
 $validator = Join-Path $Root 'PowerShellScript/DSL/Declarations/Check-ClinerulesReferences.ps1'
 if (Test-Path $validator) {
     Write-Host "[3/3] 重编译 references 索引 ..." -ForegroundColor Cyan
-    & $validator -RulesRoot (Join-Path $Root '.clinerules') -UpdateIndex
+    $rulesDir = Join-Path $Root 'clinerules'
+    if (-not (Test-Path -LiteralPath $rulesDir)) { $rulesDir = Join-Path $Root '.clinerules' }
+    & $validator -RulesRoot $rulesDir -UpdateIndex
 }
 else { Write-Host "[3/3] 未找到校验器 $validator，跳过索引重编译" }
 

@@ -95,6 +95,21 @@ export const DEFAULT_SPINE_WIDTH = 2.6;
 /** 门内落点离墙面的距离（米），与守卫判定保持同一口径。 */
 const DOOR_PORTAL_DEPTH = 1.15;
 
+/**
+ * 单房同款上限：装饰件靠数量铺底，但不该出现「一房 30 个同样的油壶」。
+ * 触顶后该件退出本房候选，抽件自然轮到同槽位的其它模型，观感与多样性同时改善。
+ */
+const PER_ROOM_USE_CAPS: Readonly<Record<string, number>> = {
+  'cover.mass': 3,
+  'cover.low': 6,
+  'prop.tall': 4,
+  'prop.decor': 10,
+};
+
+function useCapOf(className: string): number {
+  return PER_ROOM_USE_CAPS[className] ?? 8;
+}
+
 interface Box {
   minX: number;
   minZ: number;
@@ -124,6 +139,8 @@ interface GroupState {
   readonly x: number;
   readonly z: number;
   count: number;
+  /** 簇主题（首个落位资产的主题标签）：同簇后续配件优先同主题，形成成套组合。 */
+  theme?: string;
 }
 
 export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
@@ -136,6 +153,8 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
   const spineWidth = options.spineWidth ?? DEFAULT_SPINE_WIDTH;
   // 目录按类别 × 材质预分组一次，选件不再每槽位全目录扫描。
   const assetGroups = groupAssetsByClass(options.assets);
+  // 可用的房间主题（资产 tags 的第一段），每间房抽一个，件数少的主题不入池。
+  const themePool = collectThemes(options.assets);
 
   for (const room of options.rooms) {
     const width = room.max.x - room.min.x;
@@ -145,6 +164,10 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
 
     const archetype = pickArchetype(options.archetypes, room.role, area, options.rng);
     if (!archetype) continue;
+
+    // 房间主题：整间房的散件优先同域（物流间、市政间、军械间），
+    // 让一屋东西像同一个作业现场，而不是五类杂物混撒。
+    const roomTheme = themePool.length >= 2 ? themePool[options.rng.int(0, themePool.length - 1)] : undefined;
 
     const maxCoverage = Math.min(1, options.maxCoverage ?? archetype.maxCoverage ?? DEFAULT_MAX_COVERAGE);
     const coverageLimit = area * maxCoverage;
@@ -186,11 +209,17 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
             role: room.role,
             uses,
             groupState,
+            roomTheme,
             material: resolved.material,
             exclude: slotExcluded,
             rng: options.rng,
           });
           if (!picked) break;
+          // 单房同款触顶：把该件排进排除表，下一轮抽同槽位的其它模型。
+          if ((uses.get(picked.asset.id) ?? 0) >= useCapOf(resolved.slot.class)) {
+            slotExcluded.add(picked.asset.id);
+            continue;
+          }
           lastDecor = !picked.asset.solid;
 
           const seats = buildSeats({
@@ -286,7 +315,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
           params: {
             ...asset.params,
             ...variant.params,
-            ...(asset.stack ? { layers } : {}),
+            ...(asset.stack ? { layers, layerHeight: asset.stack.layerHeight } : {}),
           },
           footprint: [seat.ex * 2, seat.ez * 2],
           assetId: asset.id,
@@ -308,9 +337,11 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
         uses.set(asset.id, (uses.get(asset.id) ?? 0) + 1);
 
         if (group) {
+          const theme = themeOf(asset);
           const existing = groups.get(group);
           if (existing) {
             existing.count += 1;
+            if (!existing.theme && theme) existing.theme = theme;
           } else {
             groups.set(group, {
               axis: longAxis,
@@ -318,6 +349,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
               x: seat.x,
               z: seat.z,
               count: 1,
+              ...(theme ? { theme } : {}),
             });
           }
         }
@@ -328,6 +360,25 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
   return { props, diagnostics: bag.toArray() };
 }
 
+/** 主题标签取资产 tags 的第一段（domain，如 logistics / military / municipal）。 */
+function themeOf(asset: NormalizedAssetSpec): string | undefined {
+  const tag = asset.tags?.[0];
+  return tag && tag.length > 0 ? tag : undefined;
+}
+
+/** 候选主题池：至少 8 件资产归在同一主题才入池，避免抽到只有一两件的小众域。 */
+const THEME_MIN_ASSETS = 8;
+
+function collectThemes(assets: readonly NormalizedAssetSpec[]): string[] {
+  const counts = new Map<string, number>();
+  for (const asset of assets) {
+    const theme = themeOf(asset);
+    if (!theme) continue;
+    counts.set(theme, (counts.get(theme) ?? 0) + 1);
+  }
+  return [...counts.entries()].filter(([, count]) => count >= THEME_MIN_ASSETS).map(([theme]) => theme);
+}
+
 /** 选资产 + 变体；同簇装满时换一个资产，避免“一簇全是同一种桶”。 */
 function chooseAsset(request: {
   readonly assets: readonly NormalizedAssetSpec[];
@@ -336,6 +387,8 @@ function chooseAsset(request: {
   readonly role: LayoutRoom["role"];
   readonly uses: ReadonlyMap<string, number>;
   readonly groupState?: GroupState;
+  /** 房间主题：簇内没有主题时的兜底，让整间房成套。 */
+  readonly roomTheme?: string;
   readonly material?: 'decor' | 'solid';
   readonly rng: Rng;
   /** 调用方排除：上一个候选排不下时不再抽中。 */
@@ -353,6 +406,7 @@ function chooseAsset(request: {
       rng: request.rng,
       exclude: excluded,
       material: request.material,
+      theme: request.groupState?.theme ?? request.roomTheme,
     });
     if (!asset) return null;
     const variant = weightedPick(variantOf(asset), (entry) => entry.weight, request.rng);

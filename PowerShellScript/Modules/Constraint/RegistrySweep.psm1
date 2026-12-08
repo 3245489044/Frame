@@ -222,7 +222,7 @@ function Test-SweepPathKeyForm
     param([string]$Key)
     if ($Key -match '^(ns|mod|dir|any):') { return $true }
     if ($Key -match '\.(cs|csproj|ps1|psd1|json|txt|md|props|targets|sln)$') { return $true }
-    if ($Key -match '^(Frame|Projects|Environment|Docs|\.clinerules)/') { return $true }
+    if ($Key -match '^(Frame|Projects|Environment|Docs|\.?clinerules)/') { return $true }
     return $false
 }
 

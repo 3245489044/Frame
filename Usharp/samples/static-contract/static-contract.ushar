@@ -2,7 +2,20 @@
   family hierarchy.node | template={nodeKey} | domain=probe
   port foo | direction=In | family=hierarchy.node | required=True
 
-[Node] probe_vocab: fn=probe_vocab | kind=internal | inports=entity_type,foo | outports=ok
+[Node] probe_vocab: fn=probe_vocab | kind=internal | inports=entity_type | outports=ok
 [Node] probe_decl: fn=probe_decl | kind=internal | inports=foo | outports=ok | nullable=bar
 [Node] probe_dup: fn=probe_dup | kind=internal | inports=foo | outports=ok
 [Node] probe_dup: fn=probe_dup | kind=internal | inports=foo | outports=ok
+
+# 入参来源判定（多端点闭包）需要流坐标：同流上游 outport / 端口词表 / 流程 input= 三者之一有源才算通过。
+# 本负样本：probe_vocab 的 inports=entity_type 三端全无来源 ⇒ US1020（line=5）。
+# probe_decl / probe_dup 的 inports=foo 由 input= 提供 ⇒ 不报（正样本对照，防「一律报」的假红）。
+[Space] ProbeStep: kind=keys
+  probe_vocab
+  probe_decl
+  probe_dup
+
+[Flow] ProbeFlow: over=ProbeStep | success=run_to_end | input=foo
+  step probe_vocab
+  step probe_decl
+  step probe_dup

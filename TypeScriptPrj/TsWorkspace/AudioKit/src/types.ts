@@ -70,6 +70,28 @@ export interface ReverbOptions {
   wet?: number;
 }
 
+export interface MusicDuckingOptions {
+  /** 压低幅度（0..1）：SFX 响起时音乐增益乘上的剩余比例，0.3 表示压到三成。 */
+  duckGain?: number;
+  /** 压低起始秒数（attack）：SFX 出现后多久内压到目标值。 */
+  attackSeconds?: number;
+  /** 回弹秒数（release）：SFX 结束后多久恢复原增益。 */
+  releaseSeconds?: number;
+  /** 触发压低的 SFX 电平阈值（0..1），低于此值不压。 */
+  threshold?: number;
+}
+
+export interface MusicOptions {
+  /** 默认交叉淡化秒数，可被 playTrack 入参覆盖。 */
+  crossfade?: number;
+  /** 状态机滞后与冷却参数。 */
+  hysteresis?: HysteresisOptions;
+  /** 音乐总线相对总音量的增益，(0,1]。 */
+  musicGain?: number;
+  /** SFX 瞬态时自动压低音乐的侧链 ducking；不传则不压。 */
+  ducking?: MusicDuckingOptions;
+}
+
 export interface KitOptions {
   voices: readonly VoiceSpec[];
   /** 传 false 关闭卷积混响（低端机/小游戏）。 */
@@ -84,8 +106,8 @@ export interface KitOptions {
   clips?: ClipChannelOptions;
   /** 空间化距离模型参数。 */
   spatial?: SpatialOptions;
-  /** 音乐轨默认交叉淡化与状态机滞后参数。 */
-  music?: { crossfade?: number; hysteresis?: HysteresisOptions; /** 音乐总线相对总音量的增益，(0,1]。 */ musicGain?: number };
+  /** 音乐轨默认交叉淡化、状态机滞后与音乐总线增益。 */
+  music?: MusicOptions;
 }
 
 export interface PlayOptions {
@@ -154,6 +176,13 @@ export interface HysteresisOptions {
   exitHoldSeconds: number;
   /** 一次切换后的冷却秒数，冷却内拒绝反向抖动请求。 */
   cooldownSeconds: number;
+  /**
+   * 挂滞后窗口的状态对：`from>to` 形式。未列出的状态转移直切。
+   * 缺省为潜入 ⇄ 交火一对；方向上“从潜入进交火”吃 enterHold，反向吃 exitHold。
+   */
+  pairs?: readonly string[];
+  /** 进入交火一侧（`pairs` 里 from 端）的状态；决定哪一侧用 enterHold。 */
+  enterStates?: readonly MusicState[];
 }
 
 export interface AudioKit {

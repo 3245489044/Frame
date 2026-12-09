@@ -112,3 +112,18 @@ dotnet run --project 'D:\Project\Main\Frame\Usharp\src\Usharp.Cli\Usharp.Cli.csp
 Remove-Item Env:USHARP_IMPL_FACTS
 Remove-Item Env:USHARP_CONTRACT_BASELINE
 ```
+
+## 面可用性（surface availability，2026-12-09 追加）
+
+**问题**：一个诊断码承担两种消费。US1023（实现面承诺未兑现）与 US1020（端口词表缺项）此前被同一根绳子捆住——`DeclarationCompileFacade` 只问"本域文档里有没有 error"，任意一条 red ⇒ 节点端口面 `Unavailable` ⇒ 13 个节点域全部不装配 ⇒ 150 条脚本一条都跑不了。
+
+**做法**（不是分级降级，而是**归属**）：
+
+- `Usharp.Semantics/Static/StaticSurfaceCatalog.cs`：面 Id → 该面独占的码集（`decl.node-port` = US1020/21/22；`decl.impl` = US1023/24/25/26/27；`decl.waiver` = US1028/29）。
+- 归属规则保守优先：**显式登记的面优先，未登记的码一律归端口面**。语法/结构类错误（未知码）必须仍然能打死端口面，否则真坏声明会变成"不影响装配"的假绿。
+- `DeclarationCompileRequest.Surface`：给定后，可用性只由「本面拥有的码」判定；与既有 `Scope`（文档子集）是**与**关系，两个过滤器各管一维。
+- `NodePortDeclarationSource` 传 `Surface = decl.node-port`：实现面/豁免面的 error 不再把端口面判死。
+
+**为何不是"把 error 降成 warning"**：降级改的是裁决，归属改的是**它是谁的问题**。实现面对不上是 `decl.impl` 的账，端口读不出来才是 `decl.node-port` 的账；两者混账时，准入只能选"一起死"或"一起过"。
+
+**实测（2026-12-09）**：US1020 92→0 后，`FrameworkSegmentB` 不再报 `agent-loop.ushar 编译失败（错误数=22）`（那 22 条正是单文件路径的词表缺失放大）；13 个节点域仍 `parse-failed`——与 US1020 无关，现由 `AgentNodeSpec` 的 `DeclaredDomainCompiler.CompileDomain(profile=SingleFileWithKeyspace)` 决定，且日志只留 `reason=parse-failed`、丢掉 `error`/`compileReason` 字段（下一个要补的可见性缺口）。

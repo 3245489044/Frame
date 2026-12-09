@@ -186,7 +186,14 @@ public static class StaticContractPredicates
         if (flows.Count == 0) yield break;
 
         var ports = facts.Ids(portKind);
+        // 端口词表为空 ⇒ 三端点里最强的那个端点缺失 ⇒ 判定**不可判定**，必须跳过而不是判缺失。
+        // 单文件编译（RoundSpecLoader 按 .ushar 逐个编译）恰好是这个形态：没有 [KeySpace] ⇒ 词表空，
+        // 若在此继续判，agent-loop.ushar 立刻产出 21 条「inport 无来源」假阳性并把主循环回退到内置骨架
+        // （实测 17:50 运行：闸A 拦截 22 条，FrameworkSegmentB fail-closed）。
+        // 「单文件路径整体不判」是既有盲区，另由装载面报出，不能靠误报来补。
+        if (ports.Count == 0) yield break;
         var steps = facts.All(stepKind);
+        var nodes = facts.All(nodeKind);
 
         foreach (var flow in flows)
         {
@@ -206,12 +213,19 @@ public static class StaticContractPredicates
 
             foreach (var step in ordered)
             {
-                var node = facts.First(nodeKind, step.Key);
+                // 节点名是**文件内命名空间**（[Node] 可按文件重名，见 US1022 的 scope=file）：
+                // 跨文件按名取节点会把 A 文件的同名节点错配到 B 文件的流程 —— 坐标必须带文件。
+                var node = nodes.FirstOrDefault(n =>
+                    string.Equals(n.Id, step.Key, StringComparison.Ordinal)
+                    && string.Equals(n.File, step.Fact.File, StringComparison.OrdinalIgnoreCase));
                 if (node is null)
                 {
-                    // 步骤指向子流：把该子流的对外产出并入本流「已产出」面。
+                    // 步骤指向子流：把该子流的对外产出并入本流「已产出」面（同样按文件匹配，避免同名流错配）。
                     if (outputField.Length == 0) continue;
-                    if (facts.First(flowKind, step.Key) is { } subFlow)
+                    var subFlow = flows.FirstOrDefault(f =>
+                        string.Equals(f.Id, step.Key, StringComparison.Ordinal)
+                        && string.Equals(f.File, step.Fact.File, StringComparison.OrdinalIgnoreCase));
+                    if (subFlow is not null)
                         foreach (var port in subFlow.Set(outputField)) produced.Add(port);
                     continue;
                 }

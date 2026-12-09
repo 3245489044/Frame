@@ -4,10 +4,17 @@ import { createMusicStateMachine } from "./musicState.js";
 import { makeImpulse, makeNoiseBuffer } from "./impulse.js";
 import { bedLayer, noiseLayer, toneLayer } from "./render.js";
 import { createSpatialSource } from "./spatial.js";
-import type { AudioKit, KitOptions, PlayOptions, VoiceSpec } from "./types.js";
+import type { AudioKit, HysteresisOptions, KitOptions, PlayOptions, VoiceSpec } from "./types.js";
 import type { SpatialSource } from "./spatial.js";
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
+
+/** 状态机缺省滞后窗口：未在配置里登记时使用。 */
+const DEFAULT_HYSTERESIS: HysteresisOptions = {
+  enterHoldSeconds: 1,
+  exitHoldSeconds: 1.5,
+  cooldownSeconds: 0.5,
+};
 
 /**
  * 音色声明的静态校验。
@@ -181,14 +188,33 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
   const musicBus = ctx.createGain();
   musicBus.gain.value = options.music?.musicGain ?? 0.8;
   musicBus.connect(dry);
+
+  // 侧链 ducking：SFX 干声电平作为侧链信号驱动压缩器，瞬态响起时自动压底音乐。
+  // 压缩器只串在音乐信号链上；SFX 接到压缩器的侧链端口，不进压缩器输出。
+  let duckCompressor: DynamicsCompressorNode | null = null;
+  const ducking = options.music?.ducking;
+  if (ducking) {
+    duckCompressor = ctx.createDynamicsCompressor();
+    duckCompressor.threshold.value = -Math.abs(ducking.threshold ?? 12);
+    duckCompressor.knee.value = 18;
+    // 目标压到 duckGain 比例：比率 = 输出衰减 / 输入衰减，由 duckGain 反推。
+    const duckGain = clamp01(ducking.duckGain ?? 0.45);
+    duckCompressor.ratio.value = 1 / Math.max(0.1, duckGain);
+    duckCompressor.attack.value = Math.max(0.001, ducking.attackSeconds ?? 0.02);
+    duckCompressor.release.value = Math.max(0.02, ducking.releaseSeconds ?? 0.28);
+    musicBus.disconnect();
+    musicBus.connect(duckCompressor);
+    duckCompressor.connect(dry);
+    // 侧链信号：SFX 干声电平送入压缩器侧链端口。
+    dry.connect(duckCompressor);
+  }
+
   const music = createMusicPlayer(ctx, {
     output: musicBus,
     clips,
     crossfade: options.music?.crossfade,
   });
-  const musicState = createMusicStateMachine(
-    options.music?.hysteresis ?? { enterHoldSeconds: 1, exitHoldSeconds: 1.5, cooldownSeconds: 0.5 },
-  );
+  const musicState = createMusicStateMachine(options.music?.hysteresis ?? DEFAULT_HYSTERESIS);
 
   let spatialSource: SpatialSource | undefined;
   const spatial = (): SpatialSource => {
@@ -214,6 +240,7 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
       clips.dispose();
       spatialSource?.disconnect();
       buffers.clear();
+      if (duckCompressor) duckCompressor.disconnect();
       musicBus.disconnect();
       dry.disconnect();
       if (convolver) convolver.disconnect();

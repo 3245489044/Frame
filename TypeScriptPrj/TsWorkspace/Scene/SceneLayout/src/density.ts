@@ -97,3 +97,25 @@ export function lineSlotCount(
   const base = Math.max(0, floor);
   return Math.round(base + q * hostEdge * roleFactor * Math.max(0, scale));
 }
+
+/**
+ * 层 C 配额：由可测几何度量与单位先验直接推导目标件数，再夹到安全上下限。
+ *
+ * 与面积 / 线密度不同，套件组数、堆场排数这类"配额"没有独立的每平米 / 每米
+ * 件数先验，先验是"每组占地 m²"或"每件占长 m"——直接用几何度量除先验得到目标。
+ *
+ * ```
+ * n = clamp( round( measure / prior ), n_min, n_max )
+ * ```
+ *
+ * @param measure 几何度量（面积 m²，或周长 / 边长 m）。
+ * @param prior 单位先验：每件 / 每组占用的度量（m² 或 m）。
+ * @param min 安全下限（再小也至少保留）。
+ * @param max 安全上限（再大也不得突破）。
+ */
+export function geometryQuota(measure: number, prior: number, min: number, max: number): number {
+  const safeMax = Math.max(min, max);
+  if (!(prior > 0)) return safeMax;
+  const target = Math.max(0, measure) / prior;
+  return Math.min(safeMax, Math.max(min, Math.round(target)));
+}

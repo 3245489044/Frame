@@ -100,7 +100,7 @@ const DOOR_PORTAL_DEPTH = 1.15;
  * 触顶后该件退出本房候选，抽件自然轮到同槽位的其它模型，观感与多样性同时改善。
  */
 const PER_ROOM_USE_CAPS: Readonly<Record<string, number>> = {
-  'cover.mass': 3,
+  'cover.mass': 5,
   'cover.low': 6,
   'prop.tall': 4,
   'prop.decor': 10,

@@ -195,6 +195,9 @@ param(
     # 诊断期只验编译（不产生效凭证）：仅 -Action invoke-buildeffective 消费。
     # 不声明会被 ValueFromRemainingArguments 吞进 RawArgs，调用治理按 R2 拒绝（诊断编译因此不可达）。
     [switch]$CompileOnly,
+    # 显式主动编译（仅 invoke-buildeffective 消费）：穿透「未改动工程不可编译」守卫。
+    # 用途：改动已提交/工作区干净（守卫看不到改动面）时仍需重编。
+    [switch]$Force,
     [switch]$IncludeDeprecated,
     [switch]$Untracked,
     [switch]$IncludeRows,

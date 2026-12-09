@@ -727,6 +727,7 @@ if ($staleGenerationCross) {
             }
             Write-LaunchConsole '  [WARN] 本仓产物与上游烘焙产物不同代 ⇒ 本次不编译，以现有产物启动；装配级同名冲突由 S5 load-group-drift 判。' 'Yellow'
             Write-LaunchConsole '  提示：若运行期出现 TypeLoadException，重跑编排（build -Stage run）后启动。' 'DarkGray'
+            Write-LaunchConsole '  手动编译：Invoke-Frame -Action invoke-buildeffective -Force -Project <csproj>（显式主动编译；改动已提交/工作区干净时守卫看不到）。' 'DarkGray'
         }
     }
 }
@@ -951,6 +952,7 @@ if ($decision -eq 'Build') {
                     $env:FILEDRIVEN_LAUNCH_ACTION = 'continue'
                     # 决策行追加「本次构建失败」事实：应用侧日志只收本进程日志，不追加就会显示成「Build 成功」。
                     $env:FILEDRIVEN_LAUNCH_DECISION = ('{0} build_result=failed launch_action=continue exit={1}' -f $decisionLine, $buildRc)
+                    Write-LaunchConsole '  提示：构建失败 ⇒ 运行产物可能与源码不同代；修复后请显式主动编译：Invoke-Frame -Action invoke-buildeffective -Force -Project <csproj>。' 'Yellow'
                 }
                 else {
                     Write-LaunchConsole ("[launch] exit 4：构建失败（exit {0}，见上方输出）" -f $buildRc) 'Red'
@@ -966,6 +968,8 @@ else {
     if ($skipReason -eq 'stale-generation') {
         Write-LaunchTrace 'STEP' '[S4] 构建：skip（fail-open：产物陈旧/跨代，以现有产物启动）'
         Write-LaunchConsole '  跳过构建（产物陈旧/跨代；fail-open 以现有产物启动）。' 'Yellow'
+        Write-LaunchConsole '  手动编译：Invoke-Frame -Action invoke-buildeffective -Force -Project <csproj>（或 build -Stage run 重跑编排）。' 'DarkGray'
+        Write-LaunchConsole '  注意：-CompileOnly 只验证编译（产物在临时目录、不更新装载面）；要生效须去掉 -CompileOnly 且关闭宿主后重跑。' 'DarkGray'
     }
     else {
         Write-LaunchTrace 'STEP' '[S4] 构建：skip（判定=新鲜）'

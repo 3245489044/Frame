@@ -247,7 +247,9 @@ export function colliderOf(
   const height = asset.stack ? asset.stack.layerHeight : asset.height;
   const w = asset.size[0] * scale;
   const d = asset.size[1] * scale;
-  return { size: [w, height * Math.max(1, layers), d] };
+  // 高度同样参与缩放：等比缩放变体（如 40ft 缩到 20ft 档）里，模型被整体缩小，
+  // 碰撞盒若只缩平面不缩高度，就会出现"视觉 1.3m 高、物理 2.6m 高"的错位。
+  return { size: [w, height * scale * Math.max(1, layers), d] };
 }
 
 export function assetWeightForRole(asset: NormalizedAssetSpec, role: LayoutRole): number {
@@ -338,6 +340,12 @@ export function poolFromGroup(
 /**
  * 在已过滤类别的候选池里选件；角色 / 排除 / 材质 / 去重权重口径与
  * `pickAssetForClass` 一致，供预分组索引复用，避免重复全目录扫描。
+ *
+ * 试过但**最终没采用**的"多铺型号"做法（2026-12-09，4 种子并集）：
+ * - 未上车件加权（fresh ×1.35）：覆盖率 439 → 413；
+ * - 按种子把权重偏置到池子某一段（分区 ×1.45 / ×1.15）：439 → 423 / 409。
+ * 两者都让单图总件数从 ~750 掉到 ~700：选件偏好改变了件尺寸分布，先烧完按面积计的
+ * 覆盖率预算，反而少见到模型。结论：提覆盖率要给容量，不是给选件加偏置。
  */
 export function pickAssetFromPool(
   pool: readonly NormalizedAssetSpec[],

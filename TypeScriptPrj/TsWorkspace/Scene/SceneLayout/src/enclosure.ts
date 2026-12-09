@@ -179,14 +179,24 @@ export function cutWalls(
   openings: readonly LayoutOpening[],
 ): LayoutWall[] {
   const result: LayoutWall[] = [];
+  // 编号按层各自从 0 起：多层时 `wall.<level>.<index>`，单层仍是 `wall.<index>`（摘要逐位不变）。
+  const perLevel = new Map<number, number>();
+  const nextIndex = (level: number): number => {
+    const value = perLevel.get(level) ?? 0;
+    perLevel.set(level, value + 1);
+    return value;
+  };
+  const idOf = (level: number, index: number): string => (level > 0 ? `wall.${level}.${index}` : `wall.${index}`);
   for (const wall of walls) {
+    const level = wall.level ?? 0;
     const cuts = openings
       .filter((opening) => opening.b === null && opening.wallAxis === wall.axis && Math.abs(opening.coord - wall.coord) < EPS)
       .map((opening) => [Math.max(wall.from, opening.span[0]), Math.min(wall.to, opening.span[1])] as const)
       .filter(([from, to]) => to > from)
       .sort((a, b) => a[0] - b[0]);
     if (cuts.length === 0) {
-      result.push({ ...wall, id: `wall.${result.length}`, index: result.length });
+      const index = nextIndex(level);
+      result.push({ ...wall, id: idOf(level, index), index });
       continue;
     }
     const segments: Array<[number, number]> = [];
@@ -202,10 +212,11 @@ export function cutWalls(
         wall.axis === "x"
           ? { x: (from + to) / 2, y: wall.center.y, z: wall.coord }
           : { x: wall.coord, y: wall.center.y, z: (from + to) / 2 };
+      const index = nextIndex(level);
       result.push({
         ...wall,
-        id: `wall.${result.length}`,
-        index: result.length,
+        id: idOf(level, index),
+        index,
         from,
         to,
         center,

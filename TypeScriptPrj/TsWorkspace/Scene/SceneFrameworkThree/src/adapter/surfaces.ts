@@ -9,7 +9,7 @@
  */
 
 import * as THREE from "three";
-import { SURFACE_PRESETS, bakeMapPixels } from "scene-framework";
+import { SURFACE_PRESETS, bakeMapPixels, surfaceProfileOf } from "scene-framework";
 
 /** 与 SceneBake 写入 `material.extras.surface` 的字段一一对应。 */
 export interface SurfaceExtras {
@@ -21,8 +21,16 @@ export interface SurfaceExtras {
   readonly procedural?: boolean;
   /** UV 平铺次数（默认 [1,1]）：大面铺小砖时由使用方给，不烘进图案。 */
   readonly repeat?: readonly [number, number];
-  /** 各向异性过滤档位（默认 8）。 */
+  /** 各向异性过滤档位（默认 16：掠射角看长墙时不糊）。 */
   readonly anisotropy?: number;
+  /**
+   * 着色期法线显示倍率（默认 1）。
+   *
+   * 凹凸强度已经是"烘焙进法线贴图的高度坡度"（`normalStrength`），着色期再乘一遍
+   * 等于平方放大：以前 `normalStrength=8` 的货柜实际是 8×8 的坡度，法线被推到接近垂直，
+   * 掠射角下就糊成"揉皱的锡纸"。这里默认 1，只有明确想要"更夸张"时才给 >1。
+   */
+  readonly normalScale?: number;
 }
 
 export interface SurfaceTextures {
@@ -31,8 +39,6 @@ export interface SurfaceTextures {
   readonly orm: THREE.DataTexture;
   dispose(): void;
 }
-
-const DEFAULT_SIZE = 128;
 
 function createTexture(
   data: Uint8ClampedArray,
@@ -63,21 +69,24 @@ function createTexture(
 /**
  * 按 surface 声明生成三张贴图。
  *
- * `size` 缺省 128：这是「够看」的档位，与产品文件里内嵌贴图的默认档位无关——
- * 反正图片不进文件，运行期多开几档不增加字节，只增加一次生成耗时。
+ * 缺省值一律来自框架的 `SURFACE_PROFILES`，而不是"1 / 128 / 8"这类散落常数：
+ * 一份预设的强度、像素边长、各向异性只应该有一个出处，否则产品侧与模型侧各填一套，
+ * 同一块钢板在道具和场景里凹凸差三倍（2026-12-09 近景"揉皱的锡纸"就是这么来的）。
+ * 显式给了 `size` / `normalStrength` / `anisotropy` 时才覆盖档位。
  */
 export function buildSurfaceTextures(surface: SurfaceExtras): SurfaceTextures {
   const factory = SURFACE_PRESETS[surface.preset];
   if (!factory) throw new Error(`未知表面预设: ${surface.preset}`);
 
-  const size = surface.size && surface.size >= 16 ? surface.size : DEFAULT_SIZE;
+  const profile = surfaceProfileOf(surface.preset);
+  const size = surface.size && surface.size >= 16 ? surface.size : profile.size;
   const repeat = surface.repeat ?? ([1, 1] as const);
-  const anisotropy = surface.anisotropy ?? 8;
+  const anisotropy = surface.anisotropy ?? profile.anisotropy;
   const pixels = bakeMapPixels(
     size,
     factory(surface.params ?? {}),
     surface.wrapNormals ?? true,
-    surface.normalStrength ?? 1,
+    surface.normalStrength ?? profile.normalStrength,
   );
 
   return {
@@ -117,7 +126,9 @@ export function applyProceduralSurface(
 
   material.map = textures.albedo;
   material.normalMap = textures.normal;
-  material.normalScale = new THREE.Vector2(surface.normalStrength ?? 1, surface.normalStrength ?? 1);
+  // 显示倍率默认 1：强度已经烘进法线图，着色期再乘一遍就是平方放大（见 SurfaceExtras.normalScale）。
+  const scale = surface.normalScale ?? 1;
+  material.normalScale = new THREE.Vector2(scale, scale);
   // 与 glTF 的通道约定一致：ORM 的 G=roughness、B=metalness、R=AO。
   material.roughnessMap = textures.orm;
   material.metalnessMap = textures.orm;
@@ -175,7 +186,8 @@ function surfaceKey(surface: SurfaceExtras): string {
     surface.normalStrength ?? 1,
     surface.wrapNormals ?? true,
     surface.repeat ?? [1, 1],
-    surface.anisotropy ?? 8,
+    surface.anisotropy ?? 16,
+    surface.normalScale ?? 1,
     names.map((name) => [name, params[name]]),
   ]);
 }

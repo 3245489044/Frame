@@ -124,11 +124,15 @@ export type { BakedPixels, SurfaceSample } from "./procedural/surface.js";
 export { bakeMapPixels } from "./procedural/surface.js";
 export type { PresetFactory, Rgb, SurfaceFn } from "./procedural/presets.js";
 export {
+  DEFAULT_SURFACE_PROFILE,
   SURFACE_PRESET_NAMES,
   SURFACE_PRESETS,
+  SURFACE_PROFILES,
   asphaltSample,
   corrugatedSample,
+  surfaceProfileOf,
 } from "./procedural/presets.js";
+export type { SurfaceProfile } from "./procedural/presets.js";
 export type { CacheParams, RecipeKey, RecipeKeyInput } from "./procedural/recipeCache.js";
 export { RecipeCache, recipeKey } from "./procedural/recipeCache.js";
 

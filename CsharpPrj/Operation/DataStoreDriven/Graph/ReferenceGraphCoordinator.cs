@@ -397,15 +397,41 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
             }
             if (verdict == GraphWriteVerdict.ClearTombstoneThenWrite) RemoveTombstoneCore(tombstoneKey);
 
-            var resource = ToResource(resourceId, metadata, symbol);
-            _endpoints[key] = resource;
-            _typeById[KeyOfType(resourceId)] = key;
-            PersistEndpointDoc(key, resource, resource.Identifier);
-            EnsureNodeInMemory(key);
-            // 图侧观察（切面）：端点落盘后上报（与 SQL 行同账本，供跨账顺序/残留判据）。
-            Observe(GraphSliceTables.Endpoints, key, GraphSliceTables.OpUpdate, null);
+            WriteEndpointCore(resourceId, metadata, symbol);
             return Task.CompletedTask;
         });
+    }
+
+    /// <summary>
+    /// 创建 / 修复路径的端点确保（**显式复活**）：先清端点墓碑，再落盘镜像。
+    /// <para>墓碑语义不变：普通业务写（写边 / 关系派生镜像）仍走 <see cref="AddResourceAsync"/>，
+    /// 墓碑存在即 SkipAndReport。只有「实体已被创建，或已由载体判据确认存在」的调用方可走本入口——
+    /// 否则删除过的实体会因为一次镜像写被无条件复活。</para>
+    /// </summary>
+    public Task EnsureResourceRevivedAsync(ResourceIdentifier resourceId, string? symbol = null,
+        IReadOnlyDictionary<string, object>? metadata = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(resourceId);
+        return MutateAsync(ct, () =>
+        {
+            RemoveEndpointTombstones(resourceId.ResourceType, resourceId.Id);
+            WriteEndpointCore(resourceId, metadata, symbol);
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <summary>端点落盘唯一实现（内存注册表 + ur_endpoints + 邻接节点 + 观察出口）；墓碑裁决在调用方。</summary>
+    private void WriteEndpointCore(
+        ResourceIdentifier resourceId, IReadOnlyDictionary<string, object>? metadata, string? symbol)
+    {
+        var key = _keys.Endpoint(resourceId);
+        var resource = ToResource(resourceId, metadata, symbol);
+        _endpoints[key] = resource;
+        _typeById[KeyOfType(resourceId)] = key;
+        PersistEndpointDoc(key, resource, resource.Identifier);
+        EnsureNodeInMemory(key);
+        // 图侧观察（切面）：端点落盘后上报（与 SQL 行同账本，供跨账顺序/残留判据）。
+        Observe(GraphSliceTables.Endpoints, key, GraphSliceTables.OpUpdate, null);
     }
 
     public Task UpdateResourceAsync(ResourceIdentifier resourceId, IReadOnlyDictionary<string, object>? metadata = null,

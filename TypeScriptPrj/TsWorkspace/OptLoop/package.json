@@ -1,0 +1,36 @@
+{
+  "name": "opt-loop",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OptLoop — 引擎无关的参数迭代优化内核：旋钮 schema、试验快照谱系、并发执行与批量编排。评测由调用方注入，框架只管流程与排名。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "optimizer",
+    "campaign",
+    "trial",
+    "genetic",
+    "framework"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "scene-framework": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

@@ -20,6 +20,14 @@ export { ASSET_INSTANCE_KEY, compactAssetInstances } from "./adapter/compact.js"
 export type { CompactOptions, CompactStats } from "./adapter/compact.js";
 export { declareSceneDeps } from "./adapter/deps.js";
 export type { DeclareSceneDepsOptions, PropDependencySource } from "./adapter/deps.js";
+export {
+  DEFAULT_DECAL_LIFT,
+  decalInstanceMatrix,
+  decalKey,
+  decalVariant,
+  groupDecals,
+} from "./decals.js";
+export type { DecalProfile, DecalProfileTable, DecalSite, DecalSurface } from "./decals.js";
 export { scatterField } from "./adapter/fields.js";
 export type { ScatterPlacement, ScatterSpec } from "./adapter/fields.js";
 export { MaterialLibrary } from "./adapter/materials.js";
@@ -31,6 +39,13 @@ export {
   readSurfaceExtras,
 } from "./adapter/surfaces.js";
 export type { SurfaceCache, SurfaceExtras, SurfaceTextures } from "./adapter/surfaces.js";
+// 预设档位表（强度/平铺物理尺寸/像素边长/各向异性）由框架定义，产品只查表，不自己填数。
+export {
+  DEFAULT_SURFACE_PROFILE,
+  SURFACE_PROFILES,
+  surfaceProfileOf,
+} from "scene-framework";
+export type { SurfaceProfile } from "scene-framework";
 export { buildScene } from "./adapter/instance.js";
 export type { BuildSceneOptions, SceneInstance } from "./adapter/instance.js";
 export { AssetLibrary, createGltfAssetLoader } from "./adapter/assets.js";

@@ -12,6 +12,8 @@ Scene\
 ├── SceneLayout\              纯核心：程序化布局（种子化房间图、门/墙、模板、锚点、连通性校验）
 │                             依赖 scene-framework，输出 LayoutPlan + layoutToSceneDecl() 桥
 ├── SceneFrameworkThree\      THREE 适配层：PropRegistry / PartBuilder / 批处理 / 材质库 / SceneInstance
+│                             实例压实（compactAssetInstances）、场景依赖走查（declareSceneDeps）
+│                             贴片分批（decals：站点→批次键 / 实例矩阵，不碰画布与材质）
 ├── SceneBake\                配方烘焙：plan → 单文件 GLB → 低分辨率预览 → 门禁 → 批量
 ├── RenderPost\               后处理管线：HDR 目标池 / SSAO / 体积光 / Bloom / 曝光 / 调色 / 终合成
 │                             平面反射走注入式 uniform 入口（PlanarReflectionSink），不持有产品材质
@@ -23,6 +25,8 @@ Scene\
 
 `RenderPost` 与 `ThreeRig` 的产品耦合点只有两处，都是注入式：平面反射的 uniform 入口、以及骨架构建用的材质槽。除此之外不认识任何产品名词。
 
+与场景组并列的零依赖运行时包（位于 `TsWorkspace` 根下，不在 `Scene\` 里）：`RuntimeKit`（运行时内核：事件/时钟/文本表）、`PopulationKit`（种群调度：捕食关系 / 配额规划 / 补充导演）、`OptLoop`（参数迭代优化：旋钮 schema / 试验谱系 / 批量编排，评测器由调用方注入）。三者都不碰 THREE 与 DOM，构建由同一脚本接线并 `tsc -b`。
+
 ## 构建与调用
 
 装配入口只有一个（依赖接线 + `tsc -b` + 产物校验）：
@@ -33,7 +37,7 @@ Frame\PowerShellScript\Scene\Build-SceneToolchain.ps1 [-Force] [-Clean] [-Quiet]
 
 业务调用走唯一入口：`Invoke-Frame.ps1 -Action scene-*`。**不要直接 `node SceneBake\build\cli.js`** —— 动作面负责参数映射、退出码归一到 0/1/2、以及 CallGovernor 的票据检查。
 
-脚本同时增量构建 `SceneLayout`（`tsc -b`）并校验 `build\index.js` 存在：它和 SceneBake 没有依赖关系，但同属场景组的纯核心，缺产物同样算装配失败。
+脚本同时增量构建 `SceneLayout`、`PopulationKit`、`OptLoop`（`tsc -b`）并校验各自的 `build\index.js`：它们和 SceneBake 没有依赖关系，但同属场景工具链的可复用内核，缺产物同样算装配失败。
 
 ## 依赖怎么来（没装东西，是复用）
 

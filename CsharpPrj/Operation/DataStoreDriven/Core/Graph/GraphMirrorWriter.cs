@@ -21,11 +21,19 @@ public sealed class GraphMirrorWriter
     public GraphMirrorWriter(ReferenceGraphCoordinator graph)
         => _graph = graph ?? throw new ArgumentNullException(nameof(graph));
 
-    /// <summary>端点镜像幂等（已存在即跳过；唯一键冲突容错）。</summary>
+    /// <summary>
+    /// 端点镜像幂等（已存在即覆盖；唯一键冲突容错）。
+    /// <para>本入口是**实体镜像**专用（实体创建 / 载体修复），走显式复活路径：端点墓碑先清再落盘。
+    /// 普通业务写（写边）仍走 <c>ReferenceGraphCoordinator.AddResourceAsync</c>，墓碑存在即跳过。</para>
+    /// </summary>
     public Task EnsureResourceAsync(ResourceIdentifier id, string? symbol, CancellationToken ct)
-        => _graph.EnsureResourceAsync(id, symbol, null, ct);
+        => _graph.EnsureResourceRevivedAsync(id, symbol, null, ct);
 
-    /// <summary>镜像业务节点内容（upsert 内容跟随；不删引用边）。</summary>
+    /// <summary>
+    /// 镜像业务节点内容（upsert 内容跟随；不删引用边）。
+    /// <para>实体镜像路径：端点走显式复活（历史删除会级联写端点墓碑，重建同键节点时必须清墓碑再落盘，
+    /// 否则 <c>session_owns</c> 等写前端点门会以「端点缺失」拒绝）。</para>
+    /// </summary>
     public Task MirrorNodeAsync(string workflowId, NodeRecord node, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(node);
@@ -43,7 +51,7 @@ public sealed class GraphMirrorWriter
             ["threadId"] = workflowId,
             ["updatedAt"] = PersistenceHelper.NowIso(),
         };
-        return _graph.UpdateResourceAsync(id, metadata, node.NodeKey, ct);
+        return _graph.EnsureResourceRevivedAsync(id, node.NodeKey, metadata, ct);
     }
 
     /// <summary>镜像 node 端点（wf.node）。</summary>

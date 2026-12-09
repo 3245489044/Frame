@@ -163,6 +163,28 @@ foreach ($name in @('typescript', '.bin')) {
 }
 Connect-Package (Join-Path $sceneLayoutNodeModules 'scene-framework') $sceneFramework
 
+# 零三方依赖的运行时包（PopulationKit / OptLoop，位于 TsWorkspace 下）：
+# PopulationKit 只吃编译期 typescript；OptLoop 额外依赖 scene-framework（随机源与摘要）。
+$zeroDepPackages = @(
+    @{ Path = (Join-Path $tsRoot 'PopulationKit'); Name = 'PopulationKit' }
+    @{ Path = (Join-Path $tsRoot 'OptLoop'); Name = 'OptLoop'; Framework = $true }
+)
+foreach ($package in $zeroDepPackages) {
+    if (-not (Test-Path -LiteralPath $package.Path -PathType Container)) {
+        throw "[scene-toolchain] 找不到包目录: $($package.Path)"
+    }
+    $packageNodeModules = Join-Path $package.Path 'node_modules'
+    if (-not (Test-Path -LiteralPath $packageNodeModules -PathType Container)) {
+        New-Item -ItemType Directory -Path $packageNodeModules | Out-Null
+    }
+    foreach ($name in @('typescript', '.bin')) {
+        Connect-Package (Join-Path $packageNodeModules $name) (Join-Path $donorNodeModules $name)
+    }
+    if ($package.Framework) {
+        Connect-Package (Join-Path $packageNodeModules 'scene-framework') $sceneFramework
+    }
+}
+
 # ── ② 构建 ─────────────────────────────────────────────────
 $tsc = Join-Path $donorNodeModules '.bin\tsc.CMD'
 if (-not (Test-Path -LiteralPath $tsc)) {
@@ -210,11 +232,29 @@ if ($layoutExit -ne 0) {
     throw "[scene-toolchain] SceneLayout tsc -b 失败（退出码 $layoutExit），见上方诊断"
 }
 
+# 零依赖运行时包：PopulationKit（种群调度）、OptLoop（优化编排）。各自增量构建。
+foreach ($package in $zeroDepPackages) {
+    Write-Step "tsc -b $($package.Path)"
+    Push-Location $package.Path
+    try {
+        & $tsc -b 2>&1 | ForEach-Object { Write-Host $_ }
+        $packageExit = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
+    if ($packageExit -ne 0) {
+        throw "[scene-toolchain] $($package.Name) tsc -b 失败（退出码 $packageExit），见上方诊断"
+    }
+}
+
 # ── ③ 产物校验：缺一即失败 ─────────────────────────────────
 $expected = @(
     @{ Path = (Join-Path $sceneFramework 'build\index.js'); Name = 'scene-framework' }
     @{ Path = (Join-Path $sceneFrameworkThree 'build\index.js'); Name = 'scene-framework-three' }
     @{ Path = (Join-Path $sceneLayout 'build\index.js'); Name = 'scene-layout' }
+    @{ Path = (Join-Path $tsRoot 'PopulationKit\build\index.js'); Name = 'population-kit' }
+    @{ Path = (Join-Path $tsRoot 'OptLoop\build\index.js'); Name = 'opt-loop' }
     @{ Path = $cliPath; Name = 'scene-bake/cli' }
 )
 

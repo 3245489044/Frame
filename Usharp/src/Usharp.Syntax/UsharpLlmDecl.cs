@@ -82,7 +82,7 @@ public sealed record UsharpLlmDecl(
         var left = arrow < 0 ? value : value[..arrow];
         var type = arrow < 0 ? null : value[(arrow + 2)..].Trim();
 
-        var tokens = left.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        var tokens = UsharpLineReader.SplitParts(left)
             .Select(TrimQuotes)
             .Where(s => s.Length > 0)
             .ToList();

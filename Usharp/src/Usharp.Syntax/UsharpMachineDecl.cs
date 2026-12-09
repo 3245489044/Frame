@@ -89,12 +89,8 @@ public sealed record UsharpMachineDecl(
 
         var transitions = new List<UsharpMachineTransition>();
         var unparsed = new List<UsharpLineIssue>();
-        for (var index = 0; index < d.Continuation.Count; index++)
+        foreach (var (text, lineNumber) in UsharpRowScanner.Scan(d))
         {
-            var text = (d.Continuation[index] ?? string.Empty).Trim();
-            if (text.Length == 0 || text[0] == '#') continue;
-
-            var lineNumber = d.ContinuationLineAt(index);
             if (!UsharpLanguage.TryReadMachineRowMarker(text, out var rest))
             {
                 unparsed.Add(new UsharpLineIssue(text, lineNumber));
@@ -106,7 +102,7 @@ public sealed record UsharpMachineDecl(
             var @internal = false;
             var shapeOk = true;
 
-            foreach (var segment in rest.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var segment in UsharpLineReader.SplitParts(rest))
             {
                 if (segment.Length == 0) continue;
                 var pair = FieldParser.TryParsePart(segment);

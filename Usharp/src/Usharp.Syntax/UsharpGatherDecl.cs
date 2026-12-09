@@ -295,8 +295,8 @@ public sealed record UsharpGatherDecl(
     private static bool TryParseShaping(string value, out UsharpGatherShaping? shaping, List<string> unparsed)
     {
         shaping = null;
-        var segments = value.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (segments.Length == 0) return false;
+        var segments = UsharpLineReader.SplitParts(value);
+        if (segments.Count == 0) return false;
 
         var kind = segments[0].Trim();
         if (kind.Length == 0) return false;

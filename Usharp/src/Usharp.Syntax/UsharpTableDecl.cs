@@ -98,8 +98,7 @@ public sealed record UsharpTableDecl(
     /// <summary>写面字段正文（多行以 <c>|</c> 合流）→ <see cref="UsharpTableWriteSpec"/>。</summary>
     private static UsharpTableWriteSpec ParseWriteSpec(IReadOnlyList<string> lines)
     {
-        var parts = string.Join(" | ", lines)
-            .Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var parts = UsharpLineReader.SplitParts(string.Join(" | ", lines));
 
         var map = UsharpLineReader.ParseFieldBag(parts, 0, StringComparer.OrdinalIgnoreCase);
 
@@ -132,8 +131,8 @@ public sealed record UsharpTableDecl(
     private static bool TryParseColumn(string line, out UsharpColumnDecl? column)
     {
         column = null;
-        var parts = line.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length == 0) return false;
+        var parts = UsharpLineReader.SplitParts(line);
+        if (parts.Count == 0) return false;
 
         var (name, type) = UsharpLanguage.SplitPair(parts[0]);
         if (name.Length == 0 || type.Length == 0) return false;

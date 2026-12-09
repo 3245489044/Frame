@@ -16,6 +16,7 @@
  */
 
 import type { LayoutRole } from "./config.js";
+import type { ThemeGrade } from "./theme.js";
 
 /**
  * 角色密度系数 R：通道类房间要留出走道，件数减薄；充实类房间按基准加满。
@@ -44,6 +45,21 @@ export const ROLE_CLEARANCE_FRACTION: Readonly<Record<LayoutRole, number>> = {
 /** 骨架 `per100m2`（件/100m²）→ 单位面积密度 ρ（件/m²）。 */
 export function perAreaDensity(per100m2: number | undefined): number {
   return Math.max(0, per100m2 ?? 0) / 100;
+}
+
+/**
+ * 主题系数 T：主族 / 配套按基准加满，跨域点缀减薄。
+ * 与角色系数 R 正交，作为件数目标的另一乘子；未登记分级退到 1。
+ */
+export const THEME_QUOTA_FACTOR: Readonly<Record<ThemeGrade, number>> = {
+  primary: 1,
+  companion: 1,
+  accent: 0.6,
+};
+
+/** 主题分级 → 件数配额乘子 T。 */
+export function themeQuotaFactor(grade: ThemeGrade): number {
+  return THEME_QUOTA_FACTOR[grade];
 }
 
 /** 净面积 `A_eff`：按角色先验比例扣掉门区 / 主脊 / 保留圆后的可用面积（m²）。 */
@@ -113,9 +129,15 @@ export function lineSlotCount(
  * @param min 安全下限（再小也至少保留）。
  * @param max 安全上限（再大也不得突破）。
  */
-export function geometryQuota(measure: number, prior: number, min: number, max: number): number {
+export function geometryQuota(
+  measure: number,
+  prior: number,
+  min: number,
+  max: number,
+  factor = 1,
+): number {
   const safeMax = Math.max(min, max);
   if (!(prior > 0)) return safeMax;
-  const target = Math.max(0, measure) / prior;
+  const target = (Math.max(0, measure) / prior) * Math.max(0, factor);
   return Math.min(safeMax, Math.max(min, Math.round(target)));
 }

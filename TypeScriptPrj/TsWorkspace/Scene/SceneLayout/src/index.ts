@@ -107,11 +107,13 @@ export {
 export {
   ROLE_CLEARANCE_FRACTION,
   ROLE_DENSITY_FACTOR,
+  THEME_QUOTA_FACTOR,
   areaSlotCount,
   effectiveArea,
   geometryQuota,
   lineSlotCount,
   perAreaDensity,
+  themeQuotaFactor,
 } from "./density.js";
 
 // ─── 主题分级 ────────────────────────────────────────────

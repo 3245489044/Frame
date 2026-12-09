@@ -132,8 +132,10 @@ public static class DeclaredDomainCompiler
             return cached.Docs;
         }
 
-        // 装载样板收敛到 UsharpSourceLoader（族内唯一实现：顶层 *.ushar + 路径序）。
-        var docs = UsharpSourceLoader.FromDirectories(new[] { directory })
+        // 装载样板收敛到 UsharpSourceLoader（族内唯一实现）。
+        // **递归口径**：keyspaces 是分层目录（agent/ contract/ toolface/），只取顶层会把 42KB 主键空间
+        // 挡在门外 —— 域文件因跨层坐标未解析而整体 compile-errors（13 个节点域同形失败的根因）。
+        var docs = UsharpSourceLoader.FromDirectories(new[] { directory }, search: SearchOption.AllDirectories)
             .Select(static source => (Path: source.Path, Text: source.Text))
             .ToArray();
 
@@ -145,11 +147,13 @@ public static class DeclaredDomainCompiler
     private static string Fingerprint(string directory)
     {
         var builder = new StringBuilder();
-        foreach (var path in Directory.EnumerateFiles(directory, "*.ushar", SearchOption.TopDirectoryOnly)
+        // 指纹必须与装载口径同形（递归）：只按顶层算指纹时，改 agent/ 下的键空间不会让上下文失效。
+        foreach (var path in Directory.EnumerateFiles(directory, "*.ushar", SearchOption.AllDirectories)
                      .OrderBy(static path => path, StringComparer.Ordinal))
         {
             var info = new FileInfo(path);
-            builder.Append(Path.GetFileName(path)).Append('|')
+            // 递归后同名文件会跨目录重名：指纹取相对路径，不取文件名。
+            builder.Append(Path.GetRelativePath(directory, path)).Append('|')
                 .Append(info.Length).Append('|')
                 .Append(info.LastWriteTimeUtc.Ticks).Append('\n');
         }

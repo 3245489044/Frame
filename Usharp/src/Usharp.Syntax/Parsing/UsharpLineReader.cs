@@ -291,35 +291,52 @@ public static class UsharpLineReader
         return raw.Split(separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
+    /// <summary>
+    /// 首词边界判定（**唯一实现**）：标记后须为空白或在 <paramref name="allowed"/> 内；
+    /// 整行即标记时按 <paramref name="wholeLineMatches"/> 判定。
+    /// <para>历史 4 个手写标记函数与 <see cref="TryMarker(string,string,UsharpMarkerBoundary,out string)"/> 共用本谓词（禁再各写一份 StartsWith/整行/下一字符判定）。</para>
+    /// </summary>
+    /// <param name="line">待判行（null ⇒ false）。</param>
+    /// <param name="marker">首词标记。</param>
+    /// <param name="wholeLineMatches">整行即标记时是否命中。</param>
+    /// <param name="allowed">除空白外允许的边界字符集（字符串字面量，零分配）。</param>
+    public static bool HasMarkerBoundary(
+        string? line, string marker, bool wholeLineMatches, string allowed = "")
+    {
+        if (line is null || !line.StartsWith(marker, StringComparison.Ordinal)) return false;
+        if (line.Length == marker.Length) return wholeLineMatches;
+
+        var next = line[marker.Length];
+        if (char.IsWhiteSpace(next)) return true;
+        return allowed.Length > 0 && allowed.IndexOf(next) >= 0;
+    }
+
     /// <summary>首词标记剥离（边界与「整行即标记」由策略决定）。</summary>
     public static bool TryMarker(string line, string marker, UsharpMarkerBoundary boundary, out string rest)
     {
         rest = string.Empty;
-        if (!line.StartsWith(marker, StringComparison.Ordinal)) return false;
 
-        if (line.Length == marker.Length)
-            return boundary is UsharpMarkerBoundary.WhitespaceExactLine
-                or UsharpMarkerBoundary.WhitespaceOrPipe
-                or UsharpMarkerBoundary.WhitespaceOrColon;
-
-        var next = line[marker.Length];
-        var matched = boundary switch
+        var wholeLineMatches = boundary is UsharpMarkerBoundary.WhitespaceExactLine
+            or UsharpMarkerBoundary.WhitespaceOrPipe
+            or UsharpMarkerBoundary.WhitespaceOrColon;
+        var allowed = boundary switch
         {
-            UsharpMarkerBoundary.Whitespace => char.IsWhiteSpace(next),
-            UsharpMarkerBoundary.WhitespaceExactLine => char.IsWhiteSpace(next),
-            UsharpMarkerBoundary.HeadNonEmpty => char.IsWhiteSpace(next),
-            UsharpMarkerBoundary.WhitespaceOrPipe => next == '|' || char.IsWhiteSpace(next),
-            UsharpMarkerBoundary.WhitespaceOrColon => next == ':' || char.IsWhiteSpace(next),
-            _ => false,
+            UsharpMarkerBoundary.WhitespaceOrPipe => "|",
+            UsharpMarkerBoundary.WhitespaceOrColon => ":",
+            _ => string.Empty,
         };
-        if (!matched) return false;
+        if (!HasMarkerBoundary(line, marker, wholeLineMatches, allowed)) return false;
 
-        rest = boundary switch
+        if (line.Length > marker.Length)
         {
-            UsharpMarkerBoundary.WhitespaceOrPipe => line[marker.Length..].TrimStart(' ', '|').Trim(),
-            UsharpMarkerBoundary.WhitespaceOrColon => line[marker.Length..].TrimStart(' ', ':').Trim(),
-            _ => line[marker.Length..].Trim(),
-        };
+            rest = boundary switch
+            {
+                UsharpMarkerBoundary.WhitespaceOrPipe => line[marker.Length..].TrimStart(' ', '|').Trim(),
+                UsharpMarkerBoundary.WhitespaceOrColon => line[marker.Length..].TrimStart(' ', ':').Trim(),
+                _ => line[marker.Length..].Trim(),
+            };
+        }
+
         return boundary != UsharpMarkerBoundary.HeadNonEmpty || rest.Length > 0;
     }
 

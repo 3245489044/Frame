@@ -17,6 +17,9 @@
 # 无 -Force：复用 facade 已加载的同一实例，禁重载顶掉调用方（D-08）。
 Import-Module (Join-Path $PSScriptRoot 'Fingerprint.psm1') -DisableNameChecking
 
+# 内容索引的进程内记忆（唯一读点 = Read-ProvenanceIndex；写入方刷新）：路径 → { Stamp; Index }。
+$script:ProvenanceIndexMemo = @{}
+
 function Get-ProvenanceSha256Text {
     param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text)
 
@@ -125,16 +128,46 @@ function Read-ProvenanceIndex {
     <#
     .SYNOPSIS
         读取内容索引（缓存）；缺件/不可解析 ⇒ 空表（命中失败即全量重算，索引不承担判定）。
+    .DESCRIPTION
+        3.86MB / 10k 条目的索引解析实测 ~1.2s，而同一构建里会被读 2–3 次（本函数自身 + 写回前的合并 + 调用方再合并）。
+        按「路径 + 长度 + mtimeTicks」做进程内记忆：文件未变即复用已解析表；写入方（Write-ProvenanceIndex）负责刷新记忆，
+        记忆失效判据与文件系统一致 ⇒ 不会把旧索引当成当前索引。
     #>
     param([Parameter(Mandatory = $true)][string]$Path)
 
+    $full = [IO.Path]::GetFullPath($Path)
+    $stamp = Get-ProvenanceIndexStamp -Path $full
+    $memo = $script:ProvenanceIndexMemo[$full]
+    if ($null -ne $memo -and [string]$memo.Stamp -eq $stamp) { return $memo.Index }
+
     $index = @{}
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $index }
-    try { $doc = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json }
-    catch { return $index }
-    if ($null -eq $doc -or [string]$doc.schema -ne 'provenance-index-v1' -or $null -eq $doc.entries) { return $index }
-    foreach ($p in @($doc.entries.PSObject.Properties)) { $index[[string]$p.Name] = $p.Value }
+    if ($stamp -ne 'missing') {
+        # -AsHashtable：同一 3.8MB 索引实测 476ms vs 738ms（且 mtimeTicks 保持 Int64，免 DateTime 归一）。
+        try { $doc = Get-Content -LiteralPath $full -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable }
+        catch { $doc = $null }
+        if ($null -ne $doc -and [string]$doc['schema'] -eq 'provenance-index-v1' -and $null -ne $doc['entries']) {
+            $entries = $doc['entries']
+            if ($entries -is [System.Collections.IDictionary]) {
+                foreach ($k in @($entries.Keys)) { $index[[string]$k] = $entries[$k] }
+            }
+            else {
+                foreach ($p in @($entries.PSObject.Properties)) { $index[[string]$p.Name] = $p.Value }
+            }
+        }
+    }
+    $script:ProvenanceIndexMemo[$full] = [pscustomobject]@{ Stamp = $stamp; Index = $index }
     return $index
+}
+
+function Get-ProvenanceIndexStamp {
+    # 索引记忆的失效判据唯一实现（长度 + mtimeTicks）；缺件/不可读 = 'missing'。
+    param([Parameter(Mandatory = $true)][string]$Path)
+    try {
+        $info = [IO.FileInfo]::new($Path)
+        if (-not $info.Exists) { return 'missing' }
+        return ('{0}|{1}' -f [int64]$info.Length, [int64]$info.LastWriteTimeUtc.Ticks)
+    }
+    catch { return 'unknown' }
 }
 
 function Write-ProvenanceIndex {
@@ -159,6 +192,11 @@ function Write-ProvenanceIndex {
     $tmp = "$Path.tmp-" + [guid]::NewGuid().ToString('N')
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $tmp -Destination $Path -Force
+    # 记忆随写刷新（同一进程内后续读取直接命中，不再解析 3.8MB）。
+    $full = [IO.Path]::GetFullPath($Path)
+    $script:ProvenanceIndexMemo[$full] = [pscustomobject]@{
+        Stamp = (Get-ProvenanceIndexStamp -Path $full); Index = $Entries
+    }
 }
 
 function Get-ProvenanceIndexedFileHashes {
@@ -226,7 +264,9 @@ function Get-ProvenanceIndexedFileHashes {
                 $fromIndex = $true
             }
         }
-        if ([string]::IsNullOrWhiteSpace($quick)) { $quick = Get-ProvenanceQuickFingerprint -Path $f }
+        # quick 只是观测字段（不参与判定：见本文档「quick 不能证明中间内容未变」）：
+        # 索引命中且未记录 quick 时不为此重新读文件（272 次首尾读取实测数百 ms，纯观测无收益）。
+        if ([string]::IsNullOrWhiteSpace($quick) -and -not $fromIndex) { $quick = Get-ProvenanceQuickFingerprint -Path $f }
         if ([string]::IsNullOrWhiteSpace($hash)) { $hash = Get-ContentHash -Path $f }
         if ($fromIndex) { $hits++ } else { $hashed++ }
 
@@ -238,11 +278,13 @@ function Get-ProvenanceIndexedFileHashes {
     # （探针 161 件 / 快照 3655 件 / 烘焙清单全量），覆盖式写会把同批文件的既有摘要整片抹掉
     # ⇒ 下一次调用全量重算（实测 2026-11-29：hits=11 / misses=3655 / hashed=3655）。
     # -FullHash 的语义 = 重建索引（独占写），保持覆盖。
+    # 新算条目极少时不写回：合并写 = 解析 3.8MB + 序列化 3.8MB（实测 ~2.9s），
+    # 而重算这几十个小文件只要几十 ms ⇒ 只在小批量时跳过（判据只看 hashed 计数，不涉判定）。
     try {
         if ($FullHash) {
             Write-ProvenanceIndex -Path $IndexPath -Entries $next
         }
-        else {
+        elseif ($hashed -ge 64 -or -not (Test-Path -LiteralPath $IndexPath -PathType Leaf)) {
             $merged = Read-ProvenanceIndex -Path $IndexPath
             foreach ($k in @($next.Keys)) { $merged[[string]$k] = $next[$k] }
             Write-ProvenanceIndex -Path $IndexPath -Entries $merged

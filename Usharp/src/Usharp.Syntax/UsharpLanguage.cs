@@ -771,12 +771,7 @@ public static class UsharpLanguage
     /// 用于防止裸键名（<c>steps</c> / <c>step2</c> / <c>step_count</c>）被误剥前缀而静默改写成另一坐标。
     /// </summary>
     public static bool HasStepMarker(string text)
-    {
-        if (!text.StartsWith(StepMarker, StringComparison.Ordinal)) return false;
-        if (text.Length == StepMarker.Length) return true;
-        var next = text[StepMarker.Length];
-        return next is ':' or '=' || char.IsWhiteSpace(next);
-    }
+        => UsharpLineReader.HasMarkerBoundary(text, StepMarker, wholeLineMatches: true, allowed: ":=");
 
     /// <summary>子流引用标记（<c>step cline_execute ~ session-cline</c>）——工作流连接链的唯一语法。</summary>
     public const char SubFlowMarker = '~';
@@ -859,10 +854,9 @@ public static class UsharpLanguage
 
         foreach (var candidate in RowMarkers)
         {
-            if (!text.StartsWith(candidate, StringComparison.Ordinal)) continue;
-            if (text.Length == candidate.Length) { marker = candidate; return true; }
-            var next = text[candidate.Length];
-            if (next == '|' || char.IsWhiteSpace(next)) { marker = candidate; return true; }
+            if (!UsharpLineReader.HasMarkerBoundary(text, candidate, wholeLineMatches: true, allowed: "|")) continue;
+            marker = candidate;
+            return true;
         }
 
         return false;
@@ -889,15 +883,10 @@ public static class UsharpLanguage
         rest = string.Empty;
         if (string.IsNullOrEmpty(text)) return false;
         var marker = MachineRowMarker;
-        if (!text.StartsWith(marker, StringComparison.Ordinal)) return false;
+        if (!UsharpLineReader.HasMarkerBoundary(text, marker, wholeLineMatches: true, allowed: ":|=")) return false;
         if (text.Length == marker.Length) return true;
-        var next = text[marker.Length];
-        if (next is ':' or '=' || char.IsWhiteSpace(next) || next == '|')
-        {
-            rest = text[marker.Length..].TrimStart(' ', '\t', ':', '=');
-            return true;
-        }
-        return false;
+        rest = text[marker.Length..].TrimStart(' ', '\t', ':', '=');
+        return true;
     }
 
     /// <summary>
@@ -910,12 +899,11 @@ public static class UsharpLanguage
         rest = string.Empty;
         if (string.IsNullOrEmpty(text)) return false;
         var marker = WriteRowMarker;
-        if (!text.StartsWith(marker, StringComparison.Ordinal)) return false;
+        if (!UsharpLineReader.HasMarkerBoundary(text, marker, wholeLineMatches: true, allowed: ":")) return false;
         if (text.Length == marker.Length) return true;
-        var next = text[marker.Length];
-        if (next == ':') { rest = text[(marker.Length + 1)..].Trim(); return true; }
-        if (char.IsWhiteSpace(next)) { rest = text[marker.Length..].TrimStart(' ', ':').Trim(); return true; }
-        return false;
+        if (text[marker.Length] == ':') { rest = text[(marker.Length + 1)..].Trim(); return true; }
+        rest = text[marker.Length..].TrimStart(' ', ':').Trim();
+        return true;
     }
 
     /// <summary>

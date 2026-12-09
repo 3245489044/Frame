@@ -55,12 +55,8 @@ public sealed record UsharpCommandDecl(
         var issues = UsharpLineReader.DuplicateHeaderFields(d).ToList();
         var action = d.Name.Trim();
 
-        for (var index = 0; index < d.Continuation.Count; index++)
+        foreach (var (line, lineNumber) in UsharpRowScanner.Scan(d))
         {
-            var lineNumber = d.ContinuationLineAt(index);
-            var line = (d.Continuation[index] ?? string.Empty).Trim();
-            if (line.Length == 0 || line[0] == '#') continue;
-
             var parts = UsharpLineReader.SplitParts(line);
             var head = parts[0];
             var bag = UsharpLineReader.ParseFieldBagStrict(parts, 1, StringComparer.OrdinalIgnoreCase);

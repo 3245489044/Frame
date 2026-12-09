@@ -103,7 +103,7 @@ public sealed record UsharpSpaceDecl(
         string? zone = null;
         var terms = new List<string>();
         var rest = m.Groups["rest"].Value ?? string.Empty;
-        foreach (var segment in rest.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var segment in UsharpLineReader.SplitParts(rest))
         {
             // `k=v` 切分单源 = 解析器字段词法（本读法不接受散文段：无 `=` 即形状非法，不静默丢弃）。
             var kv = FieldParser.TryParsePart(segment);
@@ -147,11 +147,8 @@ public sealed record UsharpSpaceDecl(
         var axes = new List<UsharpAxis>();
         var unparsed = new List<string>();
         var unparsedIssues = new List<UsharpLineIssue>();
-        for (var lineIndex = 0; lineIndex < d.Continuation.Count; lineIndex++)
+        foreach (var (line, lineNumber) in UsharpRowScanner.Scan(d))
         {
-            var line = d.Continuation[lineIndex].Trim();
-            if (line.Length == 0 || line[0] == '#') continue;
-            var lineNumber = d.ContinuationLineAt(lineIndex);
             void BadLine()
             {
                 unparsed.Add(line);

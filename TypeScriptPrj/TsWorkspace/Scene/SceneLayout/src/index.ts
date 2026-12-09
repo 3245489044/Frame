@@ -109,6 +109,7 @@ export {
   ROLE_DENSITY_FACTOR,
   areaSlotCount,
   effectiveArea,
+  lineSlotCount,
   perAreaDensity,
 } from "./density.js";
 

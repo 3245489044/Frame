@@ -23,14 +23,23 @@ public static class StaticContractRules
     /// <summary>常驻规则集（与领域包无关的通用判据）。</summary>
     public static IReadOnlyList<StaticRuleSpec> Core { get; } = new[]
     {
-        // ① 入参必须已在端口词表声明（收集式端口 nodes.* 除外）。
+        // ① 入参必须有来源（**多端点闭包**，不是词表闭包）：同流上游 outport / 端口词表 / 流程 input=。
+        //    旧口径（targetKind=Port 单一终点）把「上游已产出」与「调用方传入」两类合法 inport 全判缺失：
+        //    实测 92 条里 40 条属前者、52 条属后者 —— 且该码在启动期被当准入判据用，直接 fail-closed。
+        //    判据与数据实际来源同粒度，红线才有意义。
         StaticRuleSpec.Of(
-            "node.inport.vocabulary",
+            "flow.inport.resolve",
             UsharpDiagnosticCatalog.PortVocabularyUndeclared,
             StaticFactKind.Node,
-            StaticContractPredicates.Closure,
+            StaticContractPredicates.Resolve,
             ("field", "inports"),
-            ("targetKind", "Port"),
+            ("nodeKind", "Node"),
+            ("flowKind", "Flow"),
+            ("stepKind", "Step"),
+            ("portKind", "Port"),
+            ("upstreamField", "outports"),
+            ("inputField", "inputs"),
+            ("outputField", "outputs"),
             ("exemptPrefix", "nodes.")),
 
         // ② 可空/条件产出必须是已声明的出参（否则是「豁免了不存在的端口」＝声明自相矛盾）。

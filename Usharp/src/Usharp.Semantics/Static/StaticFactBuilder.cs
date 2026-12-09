@@ -116,18 +116,24 @@ public static class StaticFactBuilder
     {
         foreach (var flow in model.Flows)
         {
+            // 外部 I/O 面（input=/output=）：入参闭包的第三端点（另两者 = 同流上游 outport、端口词表）。
+            var flowBag = Bag(
+                ("over", flow.OverSpaceId),
+                ("success", flow.SuccessCriterion),
+                ("view", flow.ViewId),
+                ("inputs", Join(flow.Inputs)),
+                ("outputs", Join(flow.Outputs)));
+
             facts.Add(new StaticFact(
                 StaticFactKind.Flow,
                 flow.FlowId,
                 flow.SourceFile,
                 flow.LineNumber,
-                Bag(
-                    ("over", flow.OverSpaceId),
-                    ("success", flow.SuccessCriterion),
-                    ("view", flow.ViewId))));
+                flowBag));
 
-            foreach (var step in flow.Steps)
+            for (var index = 0; index < flow.Steps.Count; index++)
             {
+                var step = flow.Steps[index];
                 var key = step.Key?.Trim();
                 if (string.IsNullOrWhiteSpace(key)) continue;
 
@@ -140,6 +146,8 @@ public static class StaticFactBuilder
                         ("flow", flow.FlowId),
                         ("key", key),
                         ("subflow", step.SubFlow),
+                        // 步序：数据流闭包只认「上游」（写入顺序 = 依赖方向）。
+                        ("index", index.ToString()),
                         ("emits", Join(step.Emits)))));
 
                 // 步骤 → 目标（子流优先，否则按节点名解析）：闭包因，供 Acyclic/存在性判据复用。

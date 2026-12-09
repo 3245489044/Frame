@@ -812,6 +812,20 @@ public static class UsharpLanguage
     public const string FieldZone = "zone";
     public const string FieldTerms = "terms";
 
+    /// <summary>
+    /// <c>[Flow]</c> 外部入参面（<c>input=a,b</c>）：流程输入契约的**唯一声明位置**。
+    /// <para>
+    /// 为什么必须有：流程内节点的 inport 有三个合法来源（同流上游 outport / 端口词表 / 外部入参），
+    /// 前两者可静态推导，第三者此前**无处声明** —— 只能靠运行时「少传一个键」发现。
+    /// 本字段把第三者的真源收进声明面；与 <see cref="FieldOutput"/>（<c>[Matrix]</c> 判据读法）同名不同义，
+    /// 故另立常量，禁一词双义。
+    /// </para>
+    /// </summary>
+    public const string FieldFlowInput = "input";
+
+    /// <summary><c>[Flow]</c> 外部出参面（<c>output=x,y</c>）：供上层流程或调用方取的键（子流并入上游产出面的依据）。</summary>
+    public const string FieldFlowOutput = "output";
+
     /// <summary><c>[Matrix]</c> 判据读法的层 / 规则字段名（E1）。</summary>
     public const string FieldOutput = "output";
     public const string FieldAbsorb = "absorb";

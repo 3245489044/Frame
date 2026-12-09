@@ -121,6 +121,21 @@ public sealed record UsharpFlowDecl(
     /// </summary>
     public string? ViewId { get; init; }
 
+    /// <summary>
+    /// 外部入参面（<c>input=a,b,c</c>；**加法式 init 属性**）——流程输入契约的唯一声明位置。
+    /// <para>
+    /// 语义：这些键由**调用方/上层流程**提供，不要求在本流内有上游节点产出。
+    /// 缺省空 ⇒ 本流的每个 inport 都必须由上游产出或由端口词表提供（静态判据据此裁决）。
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<string> Inputs { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// 外部出参面（<c>output=x,y</c>；**加法式 init 属性**）——本流对外交付的键。
+    /// <para>作为子流被引用时，这些键并入上游流程的"已产出"集合（否则父流会误报缺来源）。</para>
+    /// </summary>
+    public IReadOnlyList<string> Outputs { get; init; } = Array.Empty<string>();
+
     /// <summary>无法解析为步骤的非空续行（原文 + 原始行号；注释/空行不算坏行）。</summary>
     public IReadOnlyList<UsharpLineIssue> UnparsedLineIssues { get; init; } = Array.Empty<UsharpLineIssue>();
 
@@ -176,6 +191,14 @@ public sealed record UsharpFlowDecl(
             Connects = UsharpConnectDecl.ParseList(UsharpFieldReader.Field(d, UsharpLanguage.FieldConnects)),
             RequiredPromptPorts = d.HasField(UsharpLanguage.FieldRequiredPromptPorts)
                 ? UsharpFieldReader.Field(d, UsharpLanguage.FieldRequiredPromptPorts)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                : Array.Empty<string>(),
+            Inputs = d.HasField(UsharpLanguage.FieldFlowInput)
+                ? UsharpFieldReader.Field(d, UsharpLanguage.FieldFlowInput)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                : Array.Empty<string>(),
+            Outputs = d.HasField(UsharpLanguage.FieldFlowOutput)
+                ? UsharpFieldReader.Field(d, UsharpLanguage.FieldFlowOutput)
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 : Array.Empty<string>(),
             UnparsedLineIssues = unparsed,

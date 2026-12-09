@@ -71,3 +71,29 @@ export function areaSlotCount(
   const rho = perAreaDensity(per100m2);
   return Math.round(rho * eff * roleFactor * Math.max(0, scale));
 }
+
+/**
+ * 沿线模式目标件数（套件贴宿主 / 堆场码排），未夹取到 `n_min / n_max`。
+ *
+ * ```
+ * n = round( floor + q_c · L · R(role) · S )
+ * ```
+ *
+ * @param perMeter 单位线密度 q_c（件/m），对应成组规则的 `perMeter`。
+ * @param floor 成组兜底件数：宿主再小也至少带这么多件（对应规则 `base`）。
+ * @param hostEdge 宿主可贴边长 L（m）。
+ * @param role 房间语义角色。
+ * @param scale 全局密度档 S（缺省 1，即不缩放）。
+ */
+export function lineSlotCount(
+  perMeter: number | undefined,
+  floor: number,
+  hostEdge: number,
+  role: LayoutRole,
+  scale = 1,
+): number {
+  const q = Math.max(0, perMeter ?? 0);
+  const roleFactor = ROLE_DENSITY_FACTOR[role];
+  const base = Math.max(0, floor);
+  return Math.round(base + q * hostEdge * roleFactor * Math.max(0, scale));
+}

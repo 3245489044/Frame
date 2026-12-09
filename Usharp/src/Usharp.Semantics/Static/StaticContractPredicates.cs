@@ -62,6 +62,12 @@ public static class StaticContractPredicates
     public const string Report = "report";
 
     /// <summary>
+    /// 多端点闭包：集合项必须在**若干来源面之一**命中（数据流来源判定，见 <see cref="EvaluateResolve"/>）。
+    /// <para>与 <see cref="Closure"/> 的区别在终点个数：closure 一个终点面，resolve 三个（上游 / 词表 / 入参）。</para>
+    /// </summary>
+    public const string Resolve = "resolve";
+
+    /// <summary>
     /// 装配缺省内核（注册当前已实现的全部谓词）。
     /// <para>装配点唯一：新增谓词只改本方法一处，规则目录不必感知。</para>
     /// </summary>
@@ -75,7 +81,8 @@ public static class StaticContractPredicates
             .Register(Cardinality, EvaluateCardinality)
             .Register(Acyclic, EvaluateAcyclic)
             .Register(Fresh, EvaluateFresh)
-            .Register(Report, EvaluateReport);
+            .Register(Report, EvaluateReport)
+            .Register(Resolve, EvaluateResolve);
 
     // ── closure ─────────────────────────────────────────────────────────
 
@@ -138,6 +145,95 @@ public static class StaticContractPredicates
 
         bool HasKind(string kindName, string id)
             => StaticContractPredicates.HasKind(facts, kindName, id);
+    }
+
+    // ── resolve（多端点闭包 = 数据流来源判定）───────────────────────────
+
+    /// <summary>
+    /// 多端点闭包：集合里的每一项都必须在**任意一个**来源面中命中（不是单一目标面）。
+    /// <para>
+    /// 与 <see cref="Closure"/> 的分工：closure 判「引用必须在某个声明面里存在」（∃ 一个终点面）；
+    /// resolve 判「数据从哪来」——同一条 inport 有**三个合法来源**：
+    /// ① 同流程里**上游**步骤的 outport（步序 index 更小的产出）；
+    /// ② 端口词表（<c>[KeySpace]</c> 的 <c>port</c> 行 = 实体端口）；
+    /// ③ 流程自己声明的外部入参（<c>[Flow] input=</c>）。
+    /// </para>
+    /// <para>
+    /// 为什么不能用 closure 顶替：closure 只认单一面，于是把「上游已产出」和「调用方传入」两类
+    /// 合法 inport 全判成缺失 —— 实测 92 条 US1020 里 40 条属前者、52 条属后者，全部误报，
+    /// 而误报经启动口径放大后直接 fail-closed（2026-12-09 17:33 运行：13 个节点域全 parse-failed）。
+    /// 判据必须与「数据实际有来源」同粒度，否则红线只会教人绕过它。
+    /// </para>
+    /// <para>参数：<c>field</c>（载体集合字段）、<c>nodeKind</c>/<c>flowKind</c>/<c>stepKind</c>/<c>portKind</c>
+    /// （事实种类）、<c>upstreamField</c>（步骤节点的产出字段）、<c>inputField</c>（流程外部入参字段）、
+    /// <c>outputField</c>（子流对外产出字段，可选）、<c>exemptPrefix</c>（豁免前缀，可选）。</para>
+    /// </summary>
+    public static IEnumerable<StaticViolation> EvaluateResolve(StaticFactSet facts, StaticRuleSpec rule)
+    {
+        var field = Require(rule, "field");
+        var upstreamField = Require(rule, "upstreamField");
+        var inputField = Require(rule, "inputField");
+        var outputField = rule.Arg("outputField");
+        var nodeKind = KindOf(rule, "nodeKind");
+        var flowKind = KindOf(rule, "flowKind");
+        var stepKind = KindOf(rule, "stepKind");
+        var portKind = KindOf(rule, "portKind");
+        var exemptPrefix = rule.Arg("exemptPrefix");
+
+        var flows = facts.All(flowKind);
+        // 流声明面未装载（单文件编译 / 无 [Flow]）⇒ 不判：与 closure「空表跳过」同一语义，
+        // 避免装载缺失被放大成整片误报。
+        if (flows.Count == 0) yield break;
+
+        var ports = facts.Ids(portKind);
+        var steps = facts.All(stepKind);
+
+        foreach (var flow in flows)
+        {
+            var ordered = steps
+                .Where(s => string.Equals(s.Field("flow"), flow.Id, StringComparison.Ordinal))
+                .Select(s => (
+                    Fact: s,
+                    Key: s.Field("key") ?? string.Empty,
+                    Index: int.TryParse(s.Field("index"), out var i) ? i : int.MaxValue))
+                .Where(s => s.Key.Length > 0)
+                .OrderBy(s => s.Index)
+                .ToList();
+            if (ordered.Count == 0) continue;
+
+            var declared = new HashSet<string>(flow.Set(inputField), StringComparer.Ordinal);
+            var produced = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var step in ordered)
+            {
+                var node = facts.First(nodeKind, step.Key);
+                if (node is null)
+                {
+                    // 步骤指向子流：把该子流的对外产出并入本流「已产出」面。
+                    if (outputField.Length == 0) continue;
+                    if (facts.First(flowKind, step.Key) is { } subFlow)
+                        foreach (var port in subFlow.Set(outputField)) produced.Add(port);
+                    continue;
+                }
+
+                foreach (var item in node.Set(field))
+                {
+                    if (string.IsNullOrWhiteSpace(item)) continue;
+                    if (exemptPrefix.Length > 0 && item.StartsWith(exemptPrefix, StringComparison.Ordinal)) continue;
+                    if (ports.Contains(item)) continue;
+                    if (declared.Contains(item)) continue;
+                    if (produced.Contains(item)) continue;
+
+                    yield return Violation(rule, node,
+                        $"{nodeKind} '{node.Id}' 的 {field} 项 '{item}' 在流程 '{flow.Id}' 无来源"
+                        + "（上游未产出 / 端口词表未声明 / 流程未声明 input=）",
+                        "upstream|port|input", "none");
+                }
+
+                // 本步产出只在**后续**步骤可见（写入顺序即依赖方向）：先判后并入。
+                foreach (var port in node.Set(upstreamField)) produced.Add(port);
+            }
+        }
     }
 
     // ── each（∀ 目标）───────────────────────────────────────────────────
@@ -425,6 +521,14 @@ public static class StaticContractPredicates
         var raw = Require(rule, "targetKind");
         if (!Enum.TryParse<StaticFactKind>(raw, ignoreCase: true, out var kind))
             throw new InvalidOperationException($"规则 '{rule.RuleId}' 的 targetKind='{raw}' 不是合法事实种类");
+        return kind;
+    }
+
+    private static StaticFactKind KindOf(StaticRuleSpec rule, string name)
+    {
+        var raw = Require(rule, name);
+        if (!Enum.TryParse<StaticFactKind>(raw, ignoreCase: true, out var kind))
+            throw new InvalidOperationException($"规则 '{rule.RuleId}' 的 {name}='{raw}' 不是合法事实种类");
         return kind;
     }
 

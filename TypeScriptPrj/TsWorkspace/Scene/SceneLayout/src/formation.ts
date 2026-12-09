@@ -11,6 +11,8 @@
  */
 
 import type { Rng } from "scene-framework";
+import type { LayoutRole } from "./config.js";
+import { lineSlotCount } from "./density.js";
 import type { SpatialMetrics } from "./spatial.js";
 
 export type FormationKind = "row" | "cluster" | "grid";
@@ -101,6 +103,10 @@ export interface FormationContext {
   readonly bounds: FormationBounds;
   readonly metrics: SpatialMetrics;
   readonly rng?: Rng;
+  /** 房间语义角色：进入线密度公式的角色系数 R；缺省按 main 基准。 */
+  readonly role?: LayoutRole;
+  /** 全局密度档 S；缺省 1，即不缩放。 */
+  readonly scale?: number;
 }
 
 export interface FormationSeat {
@@ -122,13 +128,22 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/** 件数公式：宿主越长，排面越完整；上下限由规则表约束。 */
-export function formationCount(spec: FormationSpec, hostLongEdge: number): number {
-  const base = spec.count?.base ?? 2;
+/**
+ * 件数公式：`n = clamp(round(floor + q_c · L · R(role) · S), n_min, n_max)`。
+ * 宿主越长排面越完整；上下限由规则表约束。
+ */
+export function formationCount(
+  spec: FormationSpec,
+  hostLongEdge: number,
+  role: LayoutRole = "main",
+  scale = 1,
+): number {
+  const floor = spec.count?.base ?? 2;
   const perMeter = spec.count?.perMeter ?? 0;
   const min = spec.count?.min ?? 2;
   const max = spec.count?.max ?? 4;
-  return clamp(Math.round(base + perMeter * hostLongEdge), Math.min(min, max), Math.max(min, max));
+  const raw = lineSlotCount(perMeter, floor, hostLongEdge, role, scale);
+  return clamp(raw, Math.min(min, max), Math.max(min, max));
 }
 
 /** 净距公式：固定缝 + 单件尺寸比例；小件靠得近，大件自然拉开。 */
@@ -308,7 +323,7 @@ function gridSeats(spec: FormationSpec, ctx: FormationContext, count: number): F
 /** 按规则产出候选座位；越界的座位直接丢弃，由调用方再做障碍/门扇区过滤。 */
 export function formationSeats(spec: FormationSpec, ctx: FormationContext): FormationSeat[] {
   const hostLong = Math.max(ctx.host.ex, ctx.host.ez) * 2;
-  const count = formationCount(spec, hostLong);
+  const count = formationCount(spec, hostLong, ctx.role ?? "main", ctx.scale ?? 1);
   if (spec.kind === "cluster") return clusterSeats(spec, ctx, count);
   if (spec.kind === "grid") return gridSeats(spec, ctx, count);
   return rowSeats(spec, ctx, count);

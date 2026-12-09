@@ -22,11 +22,21 @@ interface WallLine {
 
 const EPS = 1e-6;
 
+export interface WallOptions {
+  /** 该层楼面标高（米），写进 center.y。 */
+  readonly baseY?: number;
+  /** 层号：>0 时墙 id 加层前缀，避免跨层重名。 */
+  readonly level?: number;
+}
+
 export function buildWalls(
   rooms: readonly LayoutRoom[],
   doors: readonly LayoutDoor[],
   wall: WallSpec,
+  options?: WallOptions,
 ): LayoutWall[] {
+  const level = options?.level ?? 0;
+  const baseY = options?.baseY ?? 0;
   const lines = new Map<string, WallLine>();
 
   const addSpan = (axis: "x" | "z", coord: number, from: number, to: number, roomId: string): void => {
@@ -66,7 +76,7 @@ export function buildWalls(
         const thickness = wall.thickness;
         const height = wall.height;
         walls.push({
-          id: `wall.${index}`,
+          id: level > 0 ? `wall.${level}.${index}` : `wall.${index}`,
           index,
           axis: line.axis,
           coord: line.coord,
@@ -76,12 +86,13 @@ export function buildWalls(
           height,
           center:
             line.axis === "x"
-              ? { x: (segment.from + segment.to) / 2, y: height / 2, z: line.coord }
-              : { x: line.coord, y: height / 2, z: (segment.from + segment.to) / 2 },
+              ? { x: (segment.from + segment.to) / 2, y: baseY + height / 2, z: line.coord }
+              : { x: line.coord, y: baseY + height / 2, z: (segment.from + segment.to) / 2 },
           roomIds: coveredRooms(rooms, line.axis, line.coord, segment.from, segment.to),
           openings: lineDoors
             .filter((door) => door.span[0] < span.to && door.span[1] > span.from)
             .map((door) => door.id),
+          ...(level > 0 ? { level } : {}),
         });
       }
     }

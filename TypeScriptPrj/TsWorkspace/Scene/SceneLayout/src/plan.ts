@@ -66,6 +66,10 @@ export interface LayoutRoom {
   readonly area?: number;
   readonly groupId?: string;
   readonly contentKey?: string;
+  /** 楼层层号（0 = 首层）。单层建筑不写，保证旧摘要逐位不变。 */
+  readonly level?: number;
+  /** 该层楼面标高（米）；单层为 0 时不写。 */
+  readonly baseY?: number;
 }
 
 export interface LayoutDoor {
@@ -81,6 +85,8 @@ export interface LayoutDoor {
   readonly width: number;
   /** 开口沿墙线的世界区间。 */
   readonly span: readonly [number, number];
+  /** 层号；单层不写。 */
+  readonly level?: number;
 }
 
 export interface LayoutWall {
@@ -101,6 +107,8 @@ export interface LayoutWall {
   readonly role?: EnclosureRole;
   /** 归属的围合组 id（facade/partition）。 */
   readonly groupId?: string;
+  /** 层号；单层不写。 */
+  readonly level?: number;
 }
 
 /** 空间：矩形集合的可用区域。单矩形时与旧 LayoutRoom 同构。 */
@@ -146,6 +154,41 @@ export interface LayoutGroup {
   /** 空间并集（格），可 L/T 形。 */
   readonly footprint: readonly LayoutGridRect[];
   readonly shell?: LayoutShell;
+  /** 层号；多楼层建筑里每组 = 一栋楼的一层。 */
+  readonly level?: number;
+  /** 该层楼面标高（米）；单层不写。 */
+  readonly baseY?: number;
+}
+
+/**
+ * 层间楼梯：连接下层房间 a 与上层房间 b，`rect` 是两房重叠区的世界矩形（楼梯井）。
+ *
+ * 渲染侧据此在楼板上开洞并摆梯段；`width` 是梯段净宽，`rise` 是一层的高度。
+ */
+export interface LayoutStair {
+  readonly id: string;
+  readonly index: number;
+  readonly a: string;
+  readonly b: string;
+  readonly fromLevel: number;
+  readonly toLevel: number;
+  /** 楼梯井（世界矩形，米）。 */
+  readonly rect: LayoutRect;
+  /** 梯段净宽（米）。 */
+  readonly width: number;
+  /** 起/止标高（米）。 */
+  readonly baseY: number;
+  readonly topY: number;
+  /** 沿哪个轴爬升；`x` 表示沿 x 方向走。 */
+  readonly axis: "x" | "z";
+  readonly profileKey: string;
+}
+
+/** 楼层信息：层号、楼面标高与层高。 */
+export interface LayoutFloorInfo {
+  readonly level: number;
+  readonly baseY: number;
+  readonly height: number;
 }
 
 /** 开口：b 为 null 表示通向室外。 */
@@ -255,6 +298,10 @@ export interface LayoutPlan {
    * 只有配了 `contentPrograms` 才存在；不进结构摘要（内容归属不是几何）。
    */
   readonly programs?: Readonly<Record<string, LayoutRoomProgram>>;
+  /** 楼层清单；单层（`levels.count` 全 1）不产出，保持旧计划形状。 */
+  readonly floors?: readonly LayoutFloorInfo[];
+  /** 层间楼梯；单层不产出。 */
+  readonly stairs?: readonly LayoutStair[];
 }
 
 /** 房间 → 内容程序：`data` 是产品挂的不透明标签，框架原样透传。 */
@@ -268,6 +315,8 @@ export interface StructureDigestParts {
   readonly zone?: LayoutZone;
   readonly groups?: readonly LayoutGroup[];
   readonly openings?: readonly LayoutOpening[];
+  /** 层间楼梯：多楼层时是结构的一部分（影响可走性），单层为空不入摘要。 */
+  readonly stairs?: readonly LayoutStair[];
 }
 
 /** 结构摘要：房间、门、墙；有围合结构时追加 zone/groups/openings。 */
@@ -286,6 +335,7 @@ export function structureDigest(
     zone: parts?.zone,
     groups: parts?.groups && parts.groups.length > 0 ? parts.groups : undefined,
     openings: parts?.openings && parts.openings.length > 0 ? parts.openings : undefined,
+    stairs: parts?.stairs && parts.stairs.length > 0 ? parts.stairs : undefined,
   });
 }
 

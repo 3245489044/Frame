@@ -17,8 +17,8 @@ import type { LayoutGroup, LayoutPlan, LayoutRect, LayoutRoofSpec } from "./plan
 export interface ShellPanel {
   readonly id: string;
   readonly groupId: string;
-  /** roof = 屋顶板；parapet = 女儿墙的一条边。 */
-  readonly kind: "roof" | "parapet";
+  /** roof = 屋顶板；slab = 中间层楼板；parapet = 女儿墙的一条边。 */
+  readonly kind: "roof" | "slab" | "parapet";
   /** 平面范围（米）。 */
   readonly rect: LayoutRect;
   /** 板中心高度（米）。 */
@@ -83,6 +83,27 @@ export function buildShellFrame(plan: LayoutPlan, options: ShellFrameOptions = {
       min: { x: base.min.x - overhang, z: base.min.z - overhang },
       max: { x: base.max.x + overhang, z: base.max.z + overhang },
     };
+
+    // 多楼层：下面几层的外壳顶是**楼板**，不是屋顶——不出女儿墙、不挑檐。
+    // 只有最顶层（或单层建筑的唯一一层）才按 `shell.roof` 出屋顶与女儿墙。
+    const topLevel = (plan.floors?.length ?? 1) - 1;
+    const isTop = (group.level ?? 0) >= topLevel;
+    if (!isTop) {
+      const slabRect: LayoutRect = {
+        min: { x: base.min.x, z: base.min.z },
+        max: { x: base.max.x, z: base.max.z },
+      };
+      panels.push({
+        id: `slab.${group.id}`,
+        groupId: group.id,
+        kind: "slab",
+        rect: slabRect,
+        y: top - roofThickness / 2,
+        thickness: roofThickness,
+        height: roofThickness,
+      });
+      continue;
+    }
 
     panels.push({
       id: `roof.${group.id}`,

@@ -1396,6 +1396,15 @@
         Note = '声明面对账（D1–D6）：[Gather] 全覆盖 read-adapter / 适配器闭集 / stream-frame 键族耦合 / 视图内容域与读路径域 ⊆ [Gather] / 渲染层无 view== 分支'
         Tier = 'fast'
     }
+    DeclarationParseCoverage = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Declarations'
+        Expect = 0
+        Note = 'G1 声明解析覆盖（P1–P4/C3–C4）：单点编译（DeclaredBundle）退出码 0 · nodes/gather 与 Config/gather 独立编译 0 错 · 未解析行命中=0 · 正对照 .ushar 件数 ≥ 基线 · -SelfTest 坏续行必红'
+        Tier = 'fast'
+    }
     DeclarationRegistrationParity = @{
         Args = @{
             Check = $true
@@ -2188,6 +2197,15 @@
         Form = 'Boundary'
         Note = '门禁报告须回答「新增/既有」：D1 基线清单 schema / D2 机读结果 schema+gates 非空 / D3 差集可判 / D4 New=0 / D5 Stale=0（棘轮只降不升）；事后核对（需 -ResultJson 产物）；自检 = -NegativeControl'
         Tier = 'full'
+    }
+    GatherAdapterSingleSource = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Declarations'
+        Expect = 0
+        Note = 'B5 聚拢适配器单源（S1–S4）：side-car node-gather-adapters.json 必须不存在（存在即红）· 每段显式 read-adapter · stream-frame 必带/非 stream 禁带 read-key-family · 正对照段数 ≥ 基线 · -SelfTest 三负样本必红'
+        Tier = 'fast'
     }
     GatherClosure = @{
         Args = @{

@@ -49,6 +49,7 @@ export const LayoutDiagnosticCode = {
   GroupSealed: "layout/group-sealed",
   OpeningUnknownSpace: "layout/opening-unknown-space",
   NonGridGeometry: "layout/non-grid-geometry",
+  LevelUnreachable: "layout/level-unreachable",
 
   TemplateNoFit: "layout/template-no-fit",
   PropOutsideRoom: "layout/prop-outside-room",

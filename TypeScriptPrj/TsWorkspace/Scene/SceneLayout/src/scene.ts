@@ -72,6 +72,8 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
           ...(room.contentKey ? { contentKey: room.contentKey } : {}),
           ...(program ? { programId: program.id } : {}),
           ...(program?.data ? { program: program.data } : {}),
+          ...(room.level !== undefined ? { level: room.level } : {}),
+          ...(room.baseY !== undefined && room.baseY > 0 ? { baseY: room.baseY } : {}),
         },
         tags: ["layout", "floor", room.role],
       });
@@ -101,10 +103,12 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
 
   if (options.includeWalls !== false) {
     for (const wall of plan.walls) {
-      const loc = place(`wall.${wall.index}`, wall.center.x, wall.center.y, wall.center.z);
+      // 用 `wall.id` 而不是 `wall.index` 做节点/log 键：多楼层里 index 逐层从 0 起，会撞名。
+      // 单层时 `wall.id` 就是 `wall.<index>`，与旧声明逐字相同。
+      const loc = place(wall.id, wall.center.x, wall.center.y, wall.center.z);
       const length = wall.to - wall.from;
       nodes.push({
-        id: `wall.${wall.index}`,
+        id: wall.id,
         loc,
         kind: options.wallKind ?? "layout.wall",
         params: {
@@ -114,6 +118,7 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
           axis: wall.axis,
           coord: wall.coord,
           roomIds: wall.roomIds,
+          ...(wall.level !== undefined ? { level: wall.level } : {}),
         },
         collider: {
           size:
@@ -127,9 +132,9 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
   }
 
   for (const door of plan.doors) {
-    const loc = place(`door.${door.index}`, door.center.x, door.center.y, door.center.z);
+    const loc = place(door.id, door.center.x, door.center.y, door.center.z);
     nodes.push({
-      id: `door.${door.index}`,
+      id: door.id,
       loc,
       kind: options.doorKind ?? "layout.door",
       params: {
@@ -138,6 +143,7 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
         coord: door.coord,
         a: door.a,
         b: door.b,
+        ...(door.level !== undefined ? { level: door.level } : {}),
       },
       tags: ["layout", "door", "no-collider"],
     });
@@ -238,6 +244,14 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
                 },
               }
             : {}),
+          ...(group.level !== undefined
+            ? {
+                level: group.level,
+                baseY: group.baseY ?? 0,
+                floors: plan.floors?.length ?? 1,
+                floorHeight: plan.floors?.[0]?.height,
+              }
+            : {}),
         },
         tags: ["layout", "group", group.kind, ...(shell ? ["shell"] : [])],
       });
@@ -253,6 +267,31 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
         kind: options.gateKind ?? "layout.gateSlot",
         params: { side: gate.side, width: gate.width, centerX: gate.center.x, centerZ: gate.center.z },
         tags: ["layout", "gateSlot", gate.side, "no-collider"],
+      });
+    }
+
+    // 层间楼梯：楼梯井矩形 + 起止标高，渲染侧据此在楼板上开洞、摆梯段。
+    for (const stair of plan.stairs ?? []) {
+      const cx = (stair.rect.min.x + stair.rect.max.x) / 2;
+      const cz = (stair.rect.min.z + stair.rect.max.z) / 2;
+      const loc = place(`stair.${stair.id}`, cx, stair.baseY, cz);
+      nodes.push({
+        id: stair.id,
+        loc,
+        kind: "layout.stair",
+        params: {
+          a: stair.a,
+          b: stair.b,
+          fromLevel: stair.fromLevel,
+          toLevel: stair.toLevel,
+          rect: stair.rect,
+          width: stair.width,
+          baseY: stair.baseY,
+          topY: stair.topY,
+          axis: stair.axis,
+          profileKey: stair.profileKey,
+        },
+        tags: ["layout", "stair", "no-collider"],
       });
     }
   }

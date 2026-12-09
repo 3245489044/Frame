@@ -91,6 +91,28 @@ const scene = planScene(layoutToSceneDecl(plan, { id: "raid.layout" }));
 
 诊断码统一以 `layout/` 开头，见 `src/diagnostics.ts`。
 
+## 格网模件（`modular/`）
+
+房间生成（`generateLayout`）解决“空间怎么长”，模件解决“已经有一块格网之后，边、板、开间怎么排”。产品侧（Saltline 的建筑、厂房、围墙）原来各写一份取轴、旋转、铺排算术，这里的四个文件把它们收成纯函数：
+
+| 文件 | 职责 | 关键口径 |
+| --- | --- | --- |
+| `frame.ts` | 局部坐标系：`frameOfRect` / `localToWorld` / `axisExtent` / `footprintAtYaw` / `localAxisDirection` / `fitsLocal` | 换轴判据统一用 `\|cos\| < 0.5`（90° 的 `sin` 是 1 但 `cos` 是 ~6e-17，用 `\|sin\| > 0.5` 判 π 转角会翻车）；`fitsLocal` 按中心 + 半尺寸 + `pad`（默认 0.05）判完整落位 |
+| `facade.ts` | 立面开间编排：`planFacadeBays` | 门跨不消耗随机数；窗跨上限 `floor(非门跨 × 0.6)`；默认窗概率 0.3 |
+| `panels.ts` | 板片铺排：`rowPanels` / `columnPanels` / `gridPanels` | `align: "center" \| "node"`（面材用跨心、柱用节点线）；`gridPanels` 的 `overhang`（默认 0.2）、`slope`（行心随坡抬升、`pitch = -slope`）、`maxTiles` 超预算压单排、`order: "u" \| "v"` 决定枚举顺序 |
+| `partition.ts` | 格内分间：`partitionGrid` | 前排走廊 + BSP；每对邻间恰好一扇门；格坐标编号 `c0 / r{n}`；`rooms` 按切分顺序返回、`id` 按格坐标排序 |
+
+调用方要注意两件事，都是“同 seed 同结果”的前提：
+
+1. **切分顺序就是随机流消费顺序。** `partitionGrid` 的 `rooms` 保持切分顺序（走廊在前），`id` 才是按格坐标排的。切完直接按返回顺序抽内容；先排序再抽，同一种子会换内容。
+2. **`flipChance` 是“翻到短边”的概率，判定为 `roll < 1 - flipChance`。** 写成 `roll < flipChance` 语义反了，同一 roll 值会落到另一条轴，整片场景换布局。只有两条轴都在候选池里时才消耗这次随机数，首选轴太窄直接走另一条、不抽签。
+
+```ts
+import { frameOfRect, fitsLocal, planFacadeBays, gridPanels, partitionGrid } from "scene-layout";
+```
+
+模件只吃尺寸与一条 `rng`，不认模型名、不出 THREE 对象；贴模型、算世界坐标、做碰撞仍归调用方。单测在中央测试仓的 `modular.test.ts`（19 例）：换轴、旋转、落位判定、门/窗上限、行/列/铺满/坡度/片数/枚举顺序、分间覆盖与单门。
+
 ## 明确不做的事
 
 - 不做导航网格与 A*：布局只保证“门在、房间连”，不保证 AI 会绕墙。导航属于下一层（R3）。
@@ -110,7 +132,7 @@ Frame\PowerShellScript\Scene\Build-SceneToolchain.ps1
 tsc -b Frame\TypeScriptPrj\TsWorkspace\Scene\SceneLayout
 ```
 
-测试在中央测试仓：`Environment\CentralTest\Frame\TypeScriptTest\SceneLayout.Tests`（8 个文件 43 例），覆盖种子可玩性、门/墙互补、双摘要隔离、配置拒绝、计划篡改复检、模板落位、大网格（60×40、40 种子）、栅格可走性（整墙/开洞/漏口/半径）与 SceneDecl 桥。跑法：
+测试在中央测试仓：`Environment\CentralTest\Frame\TypeScriptTest\SceneLayout.Tests`（21 个文件 127 例），覆盖种子可玩性、门/墙互补、双摘要隔离、配置拒绝、计划篡改复检、模板落位、大网格（60×40、40 种子）、栅格可走性（整墙/开洞/漏口/半径）与 SceneDecl 桥；`modular.test.ts` 另有 19 例覆盖格网模件。跑法：
 
 ```
 cd Environment\CentralTest\Frame\TypeScriptTest\SceneLayout.Tests

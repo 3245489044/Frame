@@ -41,6 +41,8 @@ import {
   type LayoutGridInfo,
   type LayoutGroup,
   type LayoutOpening,
+  type LayoutFloorInfo,
+  type LayoutStair,
   type LayoutPlan,
   type LayoutProp,
   type LayoutRoom,
@@ -93,6 +95,8 @@ const RETRY_ON_ERROR = new Set<string>([
   LayoutDiagnosticCode.MissingEntry,
   LayoutDiagnosticCode.MissingExit,
   LayoutDiagnosticCode.PlanEmpty,
+  // 楼层长不出来 / 上下层没重叠（楼梯无处落）：换条流重长，别把"楼上没接上"当成成品。
+  LayoutDiagnosticCode.LevelUnreachable,
 ]);
 
 function needsRetry(plan: LayoutPlan): boolean {
@@ -122,6 +126,8 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
         openings: cluster.openings,
         zone: cluster.zone,
         programs: cluster.programs,
+        floors: cluster.floors,
+        stairs: cluster.stairs,
       },
       bag,
     );
@@ -278,6 +284,9 @@ interface PlanParts {
   readonly zone: LayoutZone;
   /** clusters 里已经定好的房间→program；缺省（退化路径）时在 finishPlan 里现抽。 */
   readonly programs?: ProgramAssignment;
+  /** 楼层清单与层间楼梯；单层不传。 */
+  readonly floors?: readonly LayoutFloorInfo[];
+  readonly stairs?: readonly LayoutStair[];
 }
 
 /** 内容与锚点：退化路径与簇群路径共用；parts 为空时摘要保持旧口径。 */
@@ -302,13 +311,18 @@ function finishPlan(
   const programAssign = parts?.programs ?? assignContentPrograms(rooms, config.contentPrograms, streams.random);
   const workRooms: readonly LayoutRoom[] = programAssign.rooms;
 
+  // 内容只排首层：锚点/物件的 y 目前都按地面算，楼上的东西要么穿模要么浮空。
+  // 上层先做"空壳楼层"（楼梯能上去、能搜、暂时不摆货），等排布侧接层高再放开。
+  const contentRooms: readonly LayoutRoom[] = workRooms.filter((room) => (room.level ?? 0) === 0);
+  const contentDoors: readonly LayoutDoor[] = doors.filter((door) => (door.level ?? 0) === 0);
+
   // 自动排布先定锚点（内容是语义，先占位），再让物件避让锚点；
   // 模板路径保持历史顺序（先物件，锚点再避开物件）。
   const autoSpec = config.autoLayout?.enabled ? config.autoLayout : null;
   const useAuto = Boolean(autoSpec && config.assets.length > 0);
   const autoPlacement =
     autoSpec && useAuto
-      ? runAutoLayout(workRooms, doors, config, autoSpec, streams, parts?.openings ?? [], programAssign.byRoom)
+      ? runAutoLayout(contentRooms, contentDoors, config, autoSpec, streams, parts?.openings ?? [], programAssign.byRoom)
       : null;
 
   let finalRooms: LayoutRoom[] = [...workRooms];
@@ -316,7 +330,7 @@ function finishPlan(
 
   if (!useAuto) {
     const templateByRoom = new Map<string, NonNullable<ReturnType<typeof pickTemplate>>>();
-    for (const room of workRooms) {
+    for (const room of contentRooms) {
       const template = pickTemplate(config.templates, room.role, room.grid, streams.templates);
       if (template) templateByRoom.set(room.id, template);
     }
@@ -326,14 +340,14 @@ function finishPlan(
     });
 
     const collected: LayoutProp[] = [];
-    for (const room of finalRooms) {
+    for (const room of contentRooms) {
       const template = templateByRoom.get(room.id);
       if (!template) continue;
-      const placed = placeTemplateProps(room, template, doors, streams.decor);
+      const placed = placeTemplateProps(room, template, contentDoors, streams.decor);
       collected.push(...placed.props);
       bag.merge(placed.diagnostics);
     }
-    const scatter = placeScatterProps(finalRooms, config.decor, doors, streams.decor);
+    const scatter = placeScatterProps(contentRooms, config.decor, contentDoors, streams.decor);
     collected.push(...scatter.props);
     bag.merge(scatter.diagnostics);
     props = collected;
@@ -345,11 +359,11 @@ function finishPlan(
     anchorPlacement = { anchors: autoPlacement.anchors, diagnostics: autoPlacement.diagnostics };
   } else {
     anchorPlacement = placeAnchors(
-      finalRooms,
-      doors,
+      contentRooms,
+      contentDoors,
       config,
       { loot: streams.loot, spawn: streams.spawn },
-      makeBaseYaw(finalRooms, doors),
+      makeBaseYaw(contentRooms, contentDoors),
       propFootprints(props),
       programAssign.byRoom,
     );
@@ -382,6 +396,8 @@ function finishPlan(
     anchors: anchorPlacement.anchors,
     diagnostics: bag.toArray(),
     ...(parts ? { groups: parts.groups, openings: parts.openings, zone: parts.zone } : {}),
+    ...(parts?.floors && parts.floors.length > 1 ? { floors: parts.floors } : {}),
+    ...(parts?.stairs && parts.stairs.length > 0 ? { stairs: parts.stairs } : {}),
     ...(programs ? { programs } : {}),
   };
 

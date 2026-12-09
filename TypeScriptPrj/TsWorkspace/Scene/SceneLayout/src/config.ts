@@ -75,6 +75,20 @@ export interface GroupSpec {
   shell?: GroupShellSpec;
   /** 每组对外开口数量。 */
   openings?: { min: number; max: number };
+  /**
+   * 楼层层数。缺省 1 层，与"单层厂房"逐位一致。
+   *
+   * 层与层之间不是复制：每层在**下一层的房间并集**里重新生长空间，
+   * 于是上层自然比下层小一圈（退台），并且一定能找到层间楼梯的位置。
+   */
+  levels?: LevelsSpec;
+}
+
+/** 楼层规格：层数与层高（米）。层高缺省取墙高，正好一层墙一层楼板。 */
+export interface LevelsSpec {
+  count: CountRange;
+  /** 单层层高（米）；缺省 `wall.height`。 */
+  floorHeight?: number;
 }
 
 /** 场地：入口/撤离所在边与大门宽度。 */
@@ -334,6 +348,7 @@ export interface NormalizedGroupSpec {
   readonly envelope: { readonly width: CountRange; readonly depth: CountRange };
   readonly shell: GroupShellSpec;
   readonly openings: { readonly min: number; readonly max: number };
+  readonly levels: { readonly count: CountRange; readonly floorHeight: number };
 }
 
 export interface NormalizedZoneSpec {
@@ -352,6 +367,7 @@ export const DEFAULT_GROUP: NormalizedGroupSpec = {
   envelope: { width: { min: 10, max: 18 }, depth: { min: 8, max: 16 } },
   shell: { height: 6, roof: "flat", profileKey: "shell" },
   openings: { min: 1, max: 3 },
+  levels: { count: { min: 1, max: 1 }, floorHeight: DEFAULT_WALL.height },
 };
 
 export const DEFAULT_ZONE: NormalizedZoneSpec = {
@@ -429,6 +445,11 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
           openings: {
             min: input.groups.openings?.min ?? DEFAULT_GROUP.openings.min,
             max: input.groups.openings?.max ?? DEFAULT_GROUP.openings.max,
+          },
+          levels: {
+            count: input.groups.levels?.count ?? DEFAULT_GROUP.levels.count,
+            floorHeight:
+              input.groups.levels?.floorHeight ?? (input.wall?.height ?? DEFAULT_WALL.height),
           },
         }
       : undefined,
@@ -674,6 +695,13 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
     if (!Number.isInteger(openings.min) || !Number.isInteger(openings.max) || openings.min < 0 || openings.max < openings.min) {
       bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.openings 必须是非负整数区间且 min ≤ max", {
         path: "groups.openings",
+      });
+    }
+    const levels = config.groups.levels;
+    const floorHeight = levels?.floorHeight ?? config.wall?.height ?? 3;
+    if (levels && (!rangeOk(levels.count, 1) || !(floorHeight > 0))) {
+      bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.levels 的 count 必须是 ≥ 1 的整数区间、floorHeight 必须 > 0", {
+        path: "groups.levels",
       });
     }
   }

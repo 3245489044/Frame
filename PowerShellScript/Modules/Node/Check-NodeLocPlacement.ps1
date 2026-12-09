@@ -208,7 +208,12 @@ if ($buildText -match '错误\s*(?<n>\d+)') {
 $locCoords = @($declaration.Spaces['Loc'])
 $lpCoords  = @($declaration.Spaces['LocPlacement'])
 $positionIds = @($placementIds | ForEach-Object { ConvertTo-Identifier $_ } | Sort-Object -Unique)
-$expected  = @(@($positionIds) + $locCoords | Sort-Object -Unique)
+# 非域位置（读模型/工作区专属）：不在 [Domain] placements，但必须有 loc 反解行（基线 Debt 登记）。
+$nonDomainIds = @()
+if ($g.Contains('NonDomainPlacementIds')) {
+    $nonDomainIds = @($g['NonDomainPlacementIds'].Value | ForEach-Object { ConvertTo-Identifier ([string]$_) } | Sort-Object -Unique)
+}
+$expected  = @(@($positionIds) + @($nonDomainIds) + $locCoords | Sort-Object -Unique)
 $actual    = @($lpCoords | Sort-Object -Unique)
 
 foreach ($id in $expected) {
@@ -229,7 +234,7 @@ foreach ($id in @($instanceIds | Sort-Object -Unique)) {
 
 # ---------------- C3 反解唯一（行输出恰覆盖位置 id，每位置恰一行） ----------------
 $rowKeys = @($declaration.Matrix.Keys)
-foreach ($id in $positionIds) {
+foreach ($id in @(@($positionIds) + @($nonDomainIds) | Sort-Object -Unique)) {
     if ($rowKeys -notcontains $id) {
         $violations.Add("[C3] LocToPlacement 缺行：位置 '$id' 无反解声明（该位置永不可达）")
     }

@@ -6,6 +6,14 @@
 
     MinArtifacts = @{ Value = 16; Origin = 'Derived'; DueWhen = '' }
 
+    # A6 产物新鲜度（声明源指纹）：当前冻结 manifest 的 fingerprint 与重算不一致 —— 已登记债务。
+    # 销账条件：canonical 重新生成（invoke-buildeffective / Build-Effective）后把本项改为 Derived 并更新指纹。
+    Freshness = @{
+        RegisteredFingerprint = '70eedada6a076b8c91a04540b66d83a2c42f9dee3a250c9a5135a1bcee3a0d76'
+        Origin = 'Debt'
+        DueWhen = 'B4：canonical 重生成后把本项改为 Derived 并更新为实测指纹'
+    }
+
     # 2026-12-09 实测 SHA256（生成物 = 编译结果，手改即漂移）
     Artifacts = @(
         @{ Path = 'Projects/Plug/Agent/src/Agent.Core/Runtime/Declared/declared-manifest.json'; Sha256 = 'AA1968C3B117E3CB87D230B58BD14296327ACDF1F38208BCB19E4832F24BE9BC'; Origin = 'Derived'; DueWhen = '' }

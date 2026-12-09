@@ -57,6 +57,15 @@ export interface DoorSelection {
   readonly skipped: number;
 }
 
+export interface DoorOptions {
+  /** 房间 id 表（按 rects 顺序）；缺省沿用 `room.<index>`。多楼层必须传，否则上层门会指回首层房间。 */
+  readonly roomIds?: readonly string[];
+  /** 层号：>0 时门 id 加层前缀，避免跨层重名。 */
+  readonly level?: number;
+  /** 该层楼面标高（米），写进门 center.y。 */
+  readonly baseY?: number;
+}
+
 /** 生成树 + 回路门；不依赖房间索引顺序之外的任何全局状态。 */
 export function selectDoors(
   rects: readonly Rect[],
@@ -64,6 +73,7 @@ export function selectDoors(
   cell: number,
   spec: DoorSpec,
   rng: Rng,
+  options?: DoorOptions,
 ): DoorSelection {
   const usable = candidates.filter((candidate) => (candidate.toCell - candidate.fromCell) * cell >= spec.minWidth + 0.4);
   const skipped = candidates.length - usable.length;
@@ -104,6 +114,9 @@ export function selectDoors(
     extrasPerRoom.set(candidate.b, countB + 1);
   }
 
+  const level = options?.level ?? 0;
+  const baseY = options?.baseY ?? 0;
+  const idOf = (index: number): string => options?.roomIds?.[index] ?? `room.${index}`;
   const doors = selected.map((candidate, index) => {
     const overlapFrom = candidate.fromCell * cell;
     const overlapTo = candidate.toCell * cell;
@@ -116,18 +129,19 @@ export function selectDoors(
     const span: readonly [number, number] = [start, start + width];
     const coord = candidate.coordCell * cell;
     return {
-      id: `door.${index}`,
+      id: level > 0 ? `door.${level}.${index}` : `door.${index}`,
       index,
-      a: `room.${candidate.a}`,
-      b: `room.${candidate.b}`,
+      a: idOf(candidate.a),
+      b: idOf(candidate.b),
       wallAxis: candidate.wallAxis,
       coord,
       center:
         candidate.wallAxis === "z"
-          ? { x: coord, y: 0, z: (span[0] + span[1]) / 2 }
-          : { x: (span[0] + span[1]) / 2, y: 0, z: coord },
+          ? { x: coord, y: baseY, z: (span[0] + span[1]) / 2 }
+          : { x: (span[0] + span[1]) / 2, y: baseY, z: coord },
       width,
       span,
+      ...(level > 0 ? { level } : {}),
     } satisfies LayoutDoor;
   });
 

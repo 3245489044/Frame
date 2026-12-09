@@ -77,9 +77,71 @@ export function growGroupSpaces(
     w: Math.min(size.w, space.w),
     d: Math.min(size.d, space.d),
   };
+  return growWithin(space, first, envelope.targetSpaces, config, grid, rng, minOverlap);
+}
+
+/**
+ * 上层楼层：在下一层的房间并集里重新生长。
+ *
+ * 第一间房直接**落在下层最大的那间房里**（取交集），所以上下层必然重叠，
+ * 层间楼梯一定找得到落点；其余房间照旧共边生长，但被夹进逐层内收的包络里，
+ * 于是上层比下层小一圈（退台），看起来是"楼"而不是"同一层复制一遍"。
+ */
+export function growLevelSpaces(
+  envelope: GroupEnvelope,
+  level: number,
+  lowerRects: readonly Rect[],
+  config: NormalizedLayoutConfig,
+  grid: LayoutGridInfo,
+  rng: Rng,
+  minOverlap: number,
+  targetSpaces: number,
+): Rect[] {
+  const inset = Math.min(level, Math.max(0, Math.floor(Math.min(envelope.rect.w, envelope.rect.d) / 4)));
+  const space: Rect = {
+    x: envelope.rect.x + inset,
+    z: envelope.rect.z + inset,
+    w: Math.max(2, envelope.rect.w - inset * 2),
+    d: Math.max(2, envelope.rect.d - inset * 2),
+  };
+  const anchor = pickStairAnchor(lowerRects, space);
+  if (!anchor) return [];
+  return growWithin(space, anchor, targetSpaces, config, grid, rng, minOverlap);
+}
+
+/** 下层里最大的一间，裁进上层包络；裁完小于 1 格就没有可用的锚点。 */
+function pickStairAnchor(lowerRects: readonly Rect[], space: Rect): Rect | null {
+  let best: Rect | null = null;
+  let bestArea = 0;
+  for (const rect of lowerRects) {
+    const x0 = Math.max(rect.x, space.x);
+    const z0 = Math.max(rect.z, space.z);
+    const x1 = Math.min(rect.x + rect.w, space.x + space.w);
+    const z1 = Math.min(rect.z + rect.d, space.z + space.d);
+    const w = x1 - x0;
+    const d = z1 - z0;
+    if (w < 2 || d < 2) continue;
+    const area = w * d;
+    if (area > bestArea) {
+      bestArea = area;
+      best = { x: x0, z: z0, w, d };
+    }
+  }
+  return best;
+}
+
+function growWithin(
+  space: Rect,
+  first: Rect,
+  targetSpaces: number,
+  config: NormalizedLayoutConfig,
+  grid: LayoutGridInfo,
+  rng: Rng,
+  minOverlap: number,
+): Rect[] {
   const rects: Rect[] = [first];
 
-  for (let index = 1; index < envelope.targetSpaces; index++) {
+  for (let index = 1; index < targetSpaces; index++) {
     const wanted = pickRoomSize(config.room, rng);
     let grown: Rect | null = null;
     for (let attempt = 0; attempt < GROWTH_ATTEMPTS; attempt++) {

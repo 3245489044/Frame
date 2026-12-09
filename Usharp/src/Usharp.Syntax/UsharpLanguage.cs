@@ -555,7 +555,7 @@ public static class UsharpLanguage
     public const string MarkerReadDomain = "read-domain";
 
     /// <summary>读适配器受控词（闭集；闸A 唯一判据）。</summary>
-    public static readonly string[] ReadAdapters = { "domain-node", "stream-frame", "observability", "store", "db-root", "composite" };
+    public static readonly string[] ReadAdapters = { "domain-node", "stream-frame", "observability", "store", "db-root", "composite", "archive", "run-state" };
 
     /// <summary>帧级键族受控词（闭集；仅 <c>stream-frame</c> 使用）。</summary>
     public static readonly string[] ReadKeyFamilies = { "process", "message-stream", "segment-stream", "session-view" };

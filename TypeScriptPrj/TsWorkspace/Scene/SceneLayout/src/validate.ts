@@ -51,6 +51,8 @@ export function validateLayout(plan: LayoutPlan): Diagnostic[] {
     for (let b = a + 1; b < rooms.length; b++) {
       const left = rooms[a].grid;
       const right = rooms[b].grid;
+      // 不同楼层的房间在平面上本来就该重叠（这是楼，不是平房）。
+      if ((rooms[a].level ?? 0) !== (rooms[b].level ?? 0)) continue;
       const overlap =
         left.x < right.x + right.w &&
         right.x < left.x + left.w &&
@@ -243,9 +245,10 @@ function validateSpaceStructure(plan: LayoutPlan, bag: DiagnosticBag): void {
     }
   }
 
-  // I2：组之间不得重叠；多组时最小间距 ≥ 1 格。
+  // I2：组之间不得重叠；多组时最小间距 ≥ 1 格。楼梯井把上下两层叠在一起，同层比较。
   for (let a = 0; a < groups.length; a++) {
     for (let b = a + 1; b < groups.length; b++) {
+      if ((groups[a].level ?? 0) !== (groups[b].level ?? 0)) continue;
       const relation = rectSetRelation(groups[a].footprint, groups[b].footprint);
       if (relation.overlap) {
         bag.error(

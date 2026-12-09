@@ -283,7 +283,7 @@
 | `FrontEndDrivenRenderingBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-FrontEndDrivenRenderingBoundary.ps1` |
 | `LayoutTextFit` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Constraint\Check-LayoutTextFit.ps1` |
 
-## Data（46 件）
+## Data（47 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
@@ -296,6 +296,7 @@
 | `DataCenterGenericity` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataCenterGenericity.ps1` |
 | `DataContracts` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataContracts.ps1` |
 | `DataEffectSurface` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataEffectSurface.ps1` |
+| `DataFaceSpread` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataFaceSpread.ps1` |
 | `DataSliceLayering` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataSliceLayering.ps1` |
 | `DataStoreDomainBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DataStoreDomainBoundary.ps1` |
 | `DeclarationRegistrationParity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Data\Check-DeclarationRegistrationParity.ps1` |

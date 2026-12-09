@@ -115,6 +115,12 @@
         Impl = 'Environment/CentralTest/Tools/Gate/Data/Check-DataEffectSurface.ps1'
         Layer = 'gate'
     }
+    DataFaceSpread = @{
+        Carrier = '源码静态计数（注册项=文件+标记；死词=声明面正则计数）'
+        Declared = ''
+        Impl = 'Environment/CentralTest/Tools/Gate/Data/Check-DataFaceSpread.ps1'
+        Layer = 'gate'
+    }
     DataSliceLayering = @{
         Carrier = '源码文本/类型声明计数（内核零数据库词 ∧ 同名类型=0 ∧ OnOpened=1 ∧ Update 订阅=1 ∧ 业务引用 slice_*=0）'
         Declared = 'DataSliceLayering'

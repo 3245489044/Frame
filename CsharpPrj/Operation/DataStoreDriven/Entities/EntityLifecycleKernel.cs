@@ -17,7 +17,7 @@ namespace Operation.DataStoreDriven.Entities;
 /// <para>失败面语义：端口未装配 / 读面抛错 ⇒ <see cref="EntityFaceState.Unobservable"/>；
 /// 未声明面 ⇒ <see cref="EntityFaceState.NotApplicable"/>；两者都<b>不得</b>被读成「不存在」。</para>
 /// </summary>
-public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMaterializer
+public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMaterializer, IEntityFaceQuery
 {
     private readonly EntityDomainRegistry _domains;
     private readonly Func<string, IStoreRowPort?> _rowPortOf;
@@ -114,6 +114,42 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
         }
 
         return new MaterializeReceipt(id, DecideOutcome(results, hadMissing), results, hadMissing);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// 只读语义：逐载体 <see cref="ProbeCarrierAsync"/>，<b>不走</b> repair 分支（探测与补写分离）。
+    /// 未注册实体 ⇒ Undecidable + <c>descriptor-unregistered</c>（禁折叠为 Missing）。
+    /// </remarks>
+    public async Task<EntityFaceSnapshot> InspectAsync(EntityRef entity, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        ct.ThrowIfCancellationRequested();
+
+        var domain = _domains.TryResolve(entity.EntityType);
+        if (domain is null)
+        {
+            return new EntityFaceSnapshot(entity.EntityType, entity.Id,
+                EntityFaceQueryOutcome.Undecidable, System.Array.Empty<CarrierResult>(),
+                "descriptor-unregistered");
+        }
+
+        var specs = domain.Carriers is { Count: > 0 } declared ? declared : DefaultCarriers(domain);
+        var results = new List<CarrierResult>(specs.Count);
+        foreach (var spec in specs)
+            results.Add(await ProbeCarrierAsync(domain, spec, entity.Id, ct).ConfigureAwait(false));
+
+        return new EntityFaceSnapshot(entity.EntityType, entity.Id, DecideQueryOutcome(results), results);
+    }
+
+    /// <summary>只读结论：required 全 Present ⇒ Satisfied；有 Missing ⇒ Unsatisfied；其余 ⇒ Undecidable。</summary>
+    private static EntityFaceQueryOutcome DecideQueryOutcome(IReadOnlyList<CarrierResult> results)
+    {
+        var required = results.Where(r => r.Requirement == CarrierRequirement.Required).ToList();
+        if (required.Count == 0) return EntityFaceQueryOutcome.Undecidable;
+        if (required.All(r => r.State == CarrierState.Present)) return EntityFaceQueryOutcome.Satisfied;
+        if (required.Any(r => r.State == CarrierState.Missing)) return EntityFaceQueryOutcome.Unsatisfied;
+        return EntityFaceQueryOutcome.Undecidable;
     }
 
     private static MaterializeOutcome DecideOutcome(IReadOnlyList<CarrierResult> results, bool hadMissing)

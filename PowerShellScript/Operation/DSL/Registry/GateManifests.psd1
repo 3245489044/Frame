@@ -1244,6 +1244,16 @@
         Note = '效果面守卫（E1–E4）：每键效果载体单源 · 回执 Effects 字段 · 消费面存在 · bool 型删除实现只降不升；基线 = Baselines\Data\DataEffectSurface.psd1（B1 起 enforce）'
         Tier = 'fast'
     }
+    DataFaceSpread = @{
+        Args = @{
+            Check = $true
+            SelfTest = $true
+        }
+        Domain = 'Data'
+        Expect = 0
+        Note = '数据面分散计数（M1–M4）：实体可用判定实现点 / 任务状态写点 / 删除完成判据 / 声明面死词；棘轮只降不升，注册项落点缺失与正对照面坍缩均判红'
+        Tier = 'fast'
+    }
     DataKindCoverage = @{
         Args = @{
             Check = $true

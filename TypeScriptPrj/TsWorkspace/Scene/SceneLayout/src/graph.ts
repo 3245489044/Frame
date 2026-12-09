@@ -51,6 +51,7 @@ import {
 } from "./plan.js";
 import type { SampleBox } from "./sampling.js";
 import { assignContentPrograms, programLabelsOf, type ProgramAssignment } from "./programs.js";
+import { buildRegionIndex, selectContentRegions } from "./regions.js";
 import { createLayoutStreams } from "./streams.js";
 import { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
 import { validateLayout } from "./validate.js";
@@ -311,10 +312,29 @@ function finishPlan(
   const programAssign = parts?.programs ?? assignContentPrograms(rooms, config.contentPrograms, streams.random);
   const workRooms: readonly LayoutRoom[] = programAssign.rooms;
 
-  // 内容只排首层：锚点/物件的 y 目前都按地面算，楼上的东西要么穿模要么浮空。
-  // 上层先做"空壳楼层"（楼梯能上去、能搜、暂时不摆货），等排布侧接层高再放开。
-  const contentRooms: readonly LayoutRoom[] = workRooms.filter((room) => (room.level ?? 0) === 0);
-  const contentDoors: readonly LayoutDoor[] = doors.filter((door) => (door.level ?? 0) === 0);
+  // ── 内容区域：从"体积/方块"看场景，而不是从"房间列表"看 ─────────────
+  //
+  // 这里不再写 `level === 0`。区域索引把房间、楼梯井、层高一起铺成"每层每格是什么方块"，
+  // 内容侧只挑区域、按区域倍率放东西——单层与多层共用一条路径，
+  // 楼上要变稀疏只需要 `config.contentRegions` 里给几条规则。
+  const regionIndex = buildRegionIndex({
+    rooms: workRooms,
+    walls,
+    doors,
+    stairs: parts?.stairs,
+    floors: parts?.floors,
+    cell: grid.cell,
+  });
+  const programIdOf = (roomId: string): string | undefined =>
+    (programAssign.byRoom.get(roomId) as NormalizedContentProgram | undefined)?.id;
+  const contentSelection = selectContentRegions(regionIndex, config.contentRegions, programIdOf);
+  const contentRooms: readonly LayoutRoom[] = workRooms.filter((room) =>
+    contentSelection.regions.some((region) => region.roomId === room.id),
+  );
+  const contentDoors: readonly LayoutDoor[] = doors;
+  // 楼梯井/电梯井这类"区域内占位块"同时是内容禁区：锚点采样与自动排布都要避开，
+  // 否则会摆出"货架骑在踏步上""刷怪点卡在梯井里"。
+  const stairBoxes: SampleBox[] = contentSelection.regions.flatMap((region) => region.blockers);
 
   // 自动排布先定锚点（内容是语义，先占位），再让物件避让锚点；
   // 模板路径保持历史顺序（先物件，锚点再避开物件）。
@@ -322,7 +342,18 @@ function finishPlan(
   const useAuto = Boolean(autoSpec && config.assets.length > 0);
   const autoPlacement =
     autoSpec && useAuto
-      ? runAutoLayout(contentRooms, contentDoors, config, autoSpec, streams, parts?.openings ?? [], programAssign.byRoom)
+      ? runAutoLayout(
+          contentRooms,
+          contentDoors,
+          config,
+          autoSpec,
+          streams,
+          parts?.openings ?? [],
+          programAssign.byRoom,
+          contentSelection.propScaleById,
+          contentSelection.anchorScaleById,
+          stairBoxes,
+        )
       : null;
 
   let finalRooms: LayoutRoom[] = [...workRooms];
@@ -364,8 +395,9 @@ function finishPlan(
       config,
       { loot: streams.loot, spawn: streams.spawn },
       makeBaseYaw(contentRooms, contentDoors),
-      propFootprints(props),
+      [...propFootprints(props), ...stairBoxes],
       programAssign.byRoom,
+      contentSelection.anchorScaleById,
     );
   }
   bag.merge(anchorPlacement.diagnostics);
@@ -469,10 +501,18 @@ interface AutoPlacement extends AnchorPlacement {
  * program 的密度是**乘**在全局密度上的：主仓 2.2 × 全图 2.0 = 4.4，值班间 0.9 × 2.0 = 1.8。
  * 没写 densityScale 的房间不进表（等价于 ×1）。
  */
-function densityById(programs: ReadonlyMap<string, NormalizedContentProgram>): ReadonlyMap<string, number> {
+function densityById(
+  programs: ReadonlyMap<string, NormalizedContentProgram>,
+  scale: ReadonlyMap<string, number> = new Map(),
+): ReadonlyMap<string, number> {
   const map = new Map<string, number>();
   for (const [roomId, program] of programs) {
     if (program.densityScale !== undefined && program.densityScale > 0) map.set(roomId, program.densityScale);
+  }
+  // 区域倍率乘在上面：区域说 0.6、program 说 2.2，实得 1.32。
+  for (const [roomId, factor] of scale) {
+    if (!(factor > 0)) continue;
+    map.set(roomId, (map.get(roomId) ?? 1) * factor);
   }
   return map;
 }
@@ -489,6 +529,12 @@ function runAutoLayout(
   streams: ReturnType<typeof createLayoutStreams>,
   openings: readonly LayoutOpening[] = [],
   programs: ReadonlyMap<string, NormalizedContentProgram> = new Map(),
+  /** 区域规则给出的逐房密度倍率（乘在 program/全局密度上）；缺省无。 */
+  propScaleById: ReadonlyMap<string, number> = new Map(),
+  /** 区域规则给出的逐房锚点配额倍率；缺省无。 */
+  anchorScaleById: ReadonlyMap<string, number> = new Map(),
+  /** 区域内的占位块（楼梯井等），自动排布视为禁区。 */
+  stairBoxes: readonly SampleBox[] = [],
 ): AutoPlacement {
   const bag = new DiagnosticBag();
   // 对外开口（外立面洞口）也是门：它同门一样是"必须保持贯通的通路"。
@@ -517,8 +563,9 @@ function runAutoLayout(
     config,
     { loot: streams.loot, spawn: streams.spawn },
     makeBaseYaw(rooms, allDoors),
-    [],
+    stairBoxes,
     programs,
+    anchorScaleById,
   );
   bag.merge(anchorPlacement.diagnostics);
 
@@ -527,6 +574,14 @@ function runAutoLayout(
     z: anchor.position.z,
     radius: anchor.kind === "entry" || anchor.kind === "exit" ? 3.2 : 1.5,
   }));
+  // 楼梯井：用一个圆覆盖整个井矩形（自动排布只认圆禁区），宁可稍微大一圈，
+  // 也不能让货架压在踏步上——那会同时挡住上行路线。
+  for (const box of stairBoxes) {
+    const cx = (box.minX + box.maxX) / 2;
+    const cz = (box.minZ + box.maxZ) / 2;
+    const radius = Math.hypot(box.maxX - box.minX, box.maxZ - box.minZ) / 2 + 0.5;
+    keepOut.push({ x: cx, z: cz, radius });
+  }
 
   const placement = planAutoProps({
     rooms,
@@ -536,7 +591,7 @@ function runAutoLayout(
     themes: config.themes,
     rng: streams.decor,
     densityScale: spec.densityScale,
-    densityById: densityById(programs),
+    densityById: densityById(programs, propScaleById),
     maxCoverage: spec.maxCoverage,
     decorDensityScale: spec.decorDensityScale,
     doorBufferDepth: spec.doorBufferDepth,

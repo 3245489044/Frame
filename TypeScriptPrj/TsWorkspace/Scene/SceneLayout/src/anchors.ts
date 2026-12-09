@@ -30,6 +30,8 @@ export function placeAnchors(
    * 只覆盖**数量区间**；净空、种类、排除角色仍走全局配置。
    */
   programs: ReadonlyMap<string, NormalizedContentProgram> = new Map(),
+  /** 区域规则给出的逐房配额倍率（乘在 program / 全局 perRoom 上）；缺省无。 */
+  scaleById: ReadonlyMap<string, number> = new Map(),
 ): AnchorPlacement {
   const bag = new DiagnosticBag();
   const anchors: LayoutAnchor[] = [];
@@ -48,10 +50,11 @@ export function placeAnchors(
 
   for (const room of rooms) {
     const program = programs.get(room.id);
+    const scale = scaleById.get(room.id) ?? 1;
     const loot = config.loot;
     if (loot && !isExcluded(room.role, loot.excludeRoles)) {
       const perRoom = program?.loot ?? loot.perRoom;
-      const count = streams.loot.int(perRoom.min, perRoom.max);
+      const count = scaledCount(streams.loot.int(perRoom.min, perRoom.max), scale);
       for (let index = 0; index < count; index++) {
         const point = samplePoint(room, loot.clearance ?? 0.9, doors, streams.loot, 12, blockers);
         if (!point) {
@@ -76,7 +79,7 @@ export function placeAnchors(
     const spawn = config.spawn;
     if (spawn && !isExcluded(room.role, spawn.excludeRoles ?? ["entry"])) {
       const perRoom = program?.spawn ?? spawn.perRoom;
-      const count = streams.spawn.int(perRoom.min, perRoom.max);
+      const count = scaledCount(streams.spawn.int(perRoom.min, perRoom.max), scale);
       for (let index = 0; index < count; index++) {
         const point = samplePoint(room, spawn.clearance ?? 1.2, doors, streams.spawn, 12, blockers);
         if (!point) {
@@ -125,4 +128,11 @@ export function makeBaseYaw(rooms: readonly LayoutRoom[], doors: readonly Layout
 
 function isExcluded(role: LayoutRole, roles: readonly LayoutRole[] | undefined): boolean {
   return roles?.includes(role) ?? false;
+}
+
+/** 配额倍率：四舍五入，至少 1（倍率 0 由"区域不参与排布"表达，不靠这里清零）。 */
+function scaledCount(raw: number, scale: number): number {
+  if (!(scale > 0)) return 0;
+  if (scale === 1) return raw;
+  return Math.max(1, Math.round(raw * scale));
 }

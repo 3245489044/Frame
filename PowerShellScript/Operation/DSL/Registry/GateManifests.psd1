@@ -1693,7 +1693,7 @@
         Expect = 0
         Family = 'Declaration'
         Form = 'Consistency'
-        Note = '事实内核载体声明/装配对齐（UFK G-EMK-1）：[FactEntity] 非空 · [Carrier] entity 闭合 · 每实体至少 1 required 载体 · AgentStorageBundle 经 FactsPlanProvider 取载体并注册 IEntityMaterializer；负对照（悬空 entity/缺 required）'
+        Note = '事实内核载体声明/装配对齐（UFK G-EMK-1）：[FactEntity] 非空 · [Carrier] entity 闭合 · 每实体至少 1 required 载体 · E7 required 载体 producer= 覆盖且与 owner 同源 · E8 关系 exists= 侧供给闭包（producer ∪ 可用 repair）· AgentStorageBundle 经 FactsPlanProvider 取载体并注册 IEntityMaterializer；负对照 6 条'
         Tier = 'fast'
     }
     EntityExistenceSingleSource = @{
@@ -3096,7 +3096,7 @@
         Expect = 0
         Family = 'Runtime'
         Form = 'SingleSource'
-        Note = '物化单点（UFK G-EMK-2）：MaterializeCoreAsync 实现=1 · 写透入队物化调用=1 · 消费 AllRequiredPresent · 直写 mirror ≤1；负对照（双实现/双调用/不判回执）'
+        Note = '物化单点（UFK G-EMK-2）：MaterializeCoreAsync 实现=1 · 全部物化消费点（入队/结算/产出）消费 AllRequiredPresent · 消费点≥1 · 直写 mirror ≤1；负对照（双实现/不判回执/消费面坍缩）'
         Tier = 'fast'
     }
     McpSemantics = @{

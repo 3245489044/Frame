@@ -316,6 +316,34 @@ $scopeArgs = @(
     $(if ($Domain) { 'domain=' + $Domain })
 )
 
+# SUP-07：-Plan 模式下 wrapper 的 Changed 恒为空 ⇒ 指纹退化为「闭包路径集」，同一改动面 fail 一次即永久拒验。
+# 修法 = 计划内容 hash + 计划内 Changed 一并入指纹输入（判据仍是「同一验证闭包」，不放宽一次性纪律）。
+if (-not [string]::IsNullOrWhiteSpace($Plan)) {
+    $planPath = if ([IO.Path]::IsPathRooted($Plan)) { $Plan } else { Join-Path $repoRoot ($Plan -replace '/', '\') }
+    if (Test-Path -LiteralPath $planPath) {
+        $planHash = [Convert]::ToHexString(
+            [System.Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($planPath))).Substring(0, 16)
+        $scopeArgs += @('plan=' + $planHash)
+        try {
+            $planDoc = [IO.File]::ReadAllText($planPath) | ConvertFrom-Json
+            $planChanged = @($planDoc.Changed | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ } | Select-Object -Unique)
+            if ($planChanged.Count -gt 0) {
+                $scopeArgs += @('plan-changed=' + $planChanged.Count)
+                if (@($Changed).Count -eq 0) {
+                    $Changed = $planChanged
+                    $bound['Changed'] = $Changed
+                }
+            }
+        }
+        catch {
+            Write-Host "  [WARN] -Plan 解析失败（指纹仍含内容 hash）：$planPath" -ForegroundColor Yellow
+        }
+    }
+    else {
+        Write-Host "  [WARN] -Plan 文件不存在（指纹不含计划内容）：$planPath" -ForegroundColor Yellow
+    }
+}
+
 # ── 调用治理（CallGovernor）：相位 → 票据/区分力 → 参数契约 → 分账预算 → 零增益重复 ──
 # 判据载体 = 结构事实（参数集合/账本计数/声明表），不读执行者叙述；
 # shadow 模式只记录并可见化，enforce 模式按原因码拒绝（策略单源 = Baselines\CallGovernance.psd1）。

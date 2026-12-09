@@ -204,6 +204,8 @@ export interface LayoutOpening {
   readonly height?: number;
   /** door / shutter / gap / window，产品解释。 */
   readonly profileKey: string;
+  /** 所属层号；单层不写。同一墙线每层各有一段墙，产品按这个字段认宿主。 */
+  readonly level?: number;
 }
 
 export type GateSide = "west" | "east" | "north" | "south";

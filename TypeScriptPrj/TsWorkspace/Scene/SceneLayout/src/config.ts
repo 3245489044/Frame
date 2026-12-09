@@ -19,6 +19,7 @@ import {
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import { deriveSpatialMetrics, type SpatialPolicy } from "./spatial.js";
 import type { GateSide } from "./plan.js";
+import type { ContentRegionRuleSpec } from "./regions.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
 import { resolveAssetTheme, type ThemeCatalog } from "./theme.js";
 
@@ -73,8 +74,13 @@ export interface GroupSpec {
   envelope?: { width: CountRange; depth: CountRange };
   /** 外壳规格；缺省仍按结构组生成外壳（否则 I5 要求对外开口，无法满足）。 */
   shell?: GroupShellSpec;
-  /** 每组对外开口数量。 */
-  openings?: { min: number; max: number };
+  /**
+   * 每组对外开口数量。
+   *
+   * `levels` 限定"哪几层开洞"（缺省全部层）。多层建筑的上层开洞是**通高缺口**，
+   * 玩家能从楼板上直接走出建筑，所以产品通常只在首层开洞、上层留窗（另建模子）。
+   */
+  openings?: { min: number; max: number; levels?: readonly number[] };
   /**
    * 楼层层数。缺省 1 层，与"单层厂房"逐位一致。
    *
@@ -308,6 +314,14 @@ export interface LayoutConfig {
    * 框架不认识任何具体 program 的语义，只做分配与预算覆盖。
    */
   contentPrograms?: readonly ContentProgramSpec[];
+  /**
+   * 内容区域规则：按"区域"（一层的一组房间）决定内容密度与配额。
+   *
+   * 这是把"只排首层"这类硬编码换成数据的地方：不写规则 = 所有层所有区域倍率 1；
+   * 写 `{ levels:[1,2], anchorScale:0.7 }` 就是"楼上稀疏一点"。
+   * 规则顺序即优先级，一个区域只被第一条命中的规则接管。
+   */
+  contentRegions?: readonly ContentRegionRuleSpec[];
 }
 
 export interface NormalizedLayoutConfig {
@@ -331,6 +345,7 @@ export interface NormalizedLayoutConfig {
   readonly spawn?: SpawnSpec;
   readonly decor?: DecorScatterSpec;
   readonly contentPrograms?: readonly NormalizedContentProgram[];
+  readonly contentRegions: readonly ContentRegionRuleSpec[];
 }
 
 export const DEFAULT_WALL: WallSpec = { thickness: 0.25, height: 3 };
@@ -347,7 +362,7 @@ export interface NormalizedGroupSpec {
   readonly gapCells: CountRange;
   readonly envelope: { readonly width: CountRange; readonly depth: CountRange };
   readonly shell: GroupShellSpec;
-  readonly openings: { readonly min: number; readonly max: number };
+  readonly openings: { readonly min: number; readonly max: number; readonly levels?: readonly number[] };
   readonly levels: { readonly count: CountRange; readonly floorHeight: number };
 }
 
@@ -445,6 +460,7 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
           openings: {
             min: input.groups.openings?.min ?? DEFAULT_GROUP.openings.min,
             max: input.groups.openings?.max ?? DEFAULT_GROUP.openings.max,
+            ...(input.groups.openings?.levels ? { levels: [...input.groups.openings.levels] } : {}),
           },
           levels: {
             count: input.groups.levels?.count ?? DEFAULT_GROUP.levels.count,
@@ -457,6 +473,7 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
     spawn: input.spawn,
     decor: input.decor,
     contentPrograms: input.contentPrograms?.map(normalizeContentProgram),
+    contentRegions: input.contentRegions ?? [],
   };
 }
 
@@ -695,6 +712,11 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
     if (!Number.isInteger(openings.min) || !Number.isInteger(openings.max) || openings.min < 0 || openings.max < openings.min) {
       bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.openings 必须是非负整数区间且 min ≤ max", {
         path: "groups.openings",
+      });
+    }
+    if (openings.levels && openings.levels.some((level) => !Number.isInteger(level) || level < 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.openings.levels 必须是 ≥ 0 的整数层号", {
+        path: "groups.openings.levels",
       });
     }
     const levels = config.groups.levels;

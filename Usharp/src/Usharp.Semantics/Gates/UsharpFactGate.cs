@@ -80,6 +80,14 @@ internal sealed class FactGateRule : IGateRule<UsharpGateModel>
                     $"[Carrier] '{carrier.CarrierId}'：place/key/probe 必填，required ∈ {{required,derived,optional}}",
                     carrier.SourceFile, carrier.LineNumber));
 
+            // V1 生产者覆盖：required 载体必须登记「谁写」（repair=unsupported 的行载体没有事后补齐路径）。
+            if (carrier.Entity.Length > 0
+                && string.Equals(carrier.Required, "required", StringComparison.Ordinal)
+                && carrier.Producer.Length == 0)
+                sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.CarrierProducerMissing,
+                    $"[Carrier] '{carrier.CarrierId}'：required 载体缺 producer=（该载体无人写 ⇒ 供给面为空）",
+                    carrier.SourceFile, carrier.LineNumber));
+
             if (carrier.Entity.Length > 0
                 && string.Equals(carrier.Required, "required", StringComparison.Ordinal))
                 requiredByEntity[carrier.Entity] = requiredByEntity.TryGetValue(carrier.Entity, out var n) ? n + 1 : 1;

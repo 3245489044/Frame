@@ -277,6 +277,16 @@ export type {
 } from "./render/preview.js";
 export { DEFAULT_PBR_PREVIEW, assessPreview } from "./render/preview.js";
 
+// ─── 静态合批策略（纯分组数学，执行在 scene-framework-three） ─────────
+
+export { batchKeyOf, planMeshBatches } from "./render/batchPolicy.js";
+export type {
+  BatchCandidate,
+  MeshBatchGroup,
+  MeshBatchOptions,
+  MeshBatchPlan,
+} from "./render/batchPolicy.js";
+
 // ─── 运行时基础 ───────────────────────────────────────────────
 
 export type { Disposable } from "./runtime/disposable.js";

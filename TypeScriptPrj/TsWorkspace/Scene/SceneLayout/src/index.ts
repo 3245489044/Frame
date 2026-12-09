@@ -288,6 +288,19 @@ export { countColliders, enforceColliderBudget } from "./budget.js";
 export type { ProgramAssignment } from "./programs.js";
 export { assignContentPrograms, programLabelsOf } from "./programs.js";
 
+// ─── 区域原语（按方块看场景，内容按区域排布）────────────────
+export type {
+  ContentRegionRuleSpec,
+  ContentRegionSelection,
+  LayoutRegion,
+  RegionBand,
+  RegionBlock,
+  RegionCellQuery,
+  RegionIndexInput,
+  RegionRect,
+} from "./regions.js";
+export { buildRegionIndex, selectContentRegions } from "./regions.js";
+
 // ─── 外壳板片（屋顶 / 女儿墙）─────────────────────────────
 export type { ShellFrame, ShellFrameOptions, ShellPanel } from "./shell.js";
 export { buildShellFrame, groupRectWorld, shellTop } from "./shell.js";

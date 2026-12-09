@@ -103,6 +103,12 @@ export class PostPipeline {
   private readonly handles: Record<string, THREE.Texture | null> = {};
   /** 本帧 clamp 后的玩法态：只读传给每个 Pass。 */
   private readonly frameState: Record<string, number> = {};
+  /** 本帧各段提交计数：主场景 / 反射 / 阴影 / 武器层 / 各后处理 pass。 */
+  private readonly framePassCalls: Record<string, number> = {};
+  private lastPassCalls: Record<string, number> = {};
+  /** 本帧各段三角形数；与调用数同口径，用来证明"合批没有少画东西"。 */
+  private readonly framePassTriangles: Record<string, number> = {};
+  private lastPassTriangles: Record<string, number> = {};
   private frameDt = 0;
   private frameTime = 0;
 
@@ -311,6 +317,37 @@ export class PostPipeline {
   }
 
   /**
+   * 包一段渲染，累计该段的 draw call。
+   *
+   * 口径：两次 `info.render.calls` 的差。`autoReset` 开着时每次 render 后清零、
+   * 差值与单次调用数一致；性能模式下宿主关掉 autoReset，差值同样成立。
+   */
+  private measure(key: string, work: () => void): void {
+    const before = this.renderer.info.render.calls;
+    const beforeTriangles = this.renderer.info.render.triangles;
+    work();
+    const delta = this.renderer.info.render.calls - before;
+    const triangleDelta = this.renderer.info.render.triangles - beforeTriangles;
+    this.framePassCalls[key] = (this.framePassCalls[key] ?? 0) + (delta > 0 ? delta : 0);
+    this.framePassTriangles[key] = (this.framePassTriangles[key] ?? 0) + (triangleDelta > 0 ? triangleDelta : 0);
+  }
+
+  /**
+   * 阴影单独成段：`autoUpdate=false` 时由管线显式调一次 `shadowMap.render`，
+   * 这样它的调用数不会被算进紧随其后的反射/主场景段。
+   * `autoUpdate=true` 的历史模式仍由 `renderer.render` 内部处理，阴影计入首个场景段。
+   */
+  private renderShadowIfNeeded(cam: THREE.PerspectiveCamera): void {
+    const shadowMap = this.renderer.shadowMap;
+    if (shadowMap.autoUpdate) return;
+    if (!shadowMap.needsUpdate) return;
+    this.measure('shadow', () => {
+      shadowMap.render([this.sun], this.scene, cam);
+      shadowMap.needsUpdate = false;
+    });
+  }
+
+  /**
    * 调度一个流水级：建一帧只读 ctx（inputs 是本帧已产出的句柄，outputs 为空收集器），
    * execute 完把 outputs 并回句柄表，供下一级按名消费。
    */
@@ -336,9 +373,8 @@ export class PostPipeline {
       sunStrength: this.sunStrength,
       motion: this.motion,
     };
-    pass.execute(ctx);
-    for (const name of Object.keys(outputs)) this.handles[name] = outputs[name];
-  }
+    this.measure(pass.name, () => pass.execute(ctx));
+    for (const name of Object.keys(outputs)) this.handles[name] = outputs[name];  }
 
   /** 帧初：句柄表只留场景输入；帧末清空，Pass 无法跨帧缓存纹理引用。 */
   private beginFrame(): void {
@@ -456,6 +492,8 @@ export class PostPipeline {
     this.frameDt = dt;
     this.frameTime = time;
     this.collectState(state);
+    for (const key of Object.keys(this.framePassCalls)) delete this.framePassCalls[key];
+    for (const key of Object.keys(this.framePassTriangles)) delete this.framePassTriangles[key];
 
     const cam = this.camera;
     const rank = qualityRank(this.quality);
@@ -471,12 +509,16 @@ export class PostPipeline {
       const shadowInterval = rank >= 4 ? 1 : rank === 3 ? 2 : rank === 2 ? 3 : 4;
       this.renderer.shadowMap.needsUpdate = this.frame < 2 || this.frame % shadowInterval === 0;
     }
-    this.renderReflection(cam);
+    // 阴影先单独结算一次，避免把它的 5k 次提交记到反射段上。
+    this.renderShadowIfNeeded(cam);
+    this.measure('reflection', () => this.renderReflection(cam));
 
     // 1. 场景 → HDR
-    this.renderer.setRenderTarget(this.rtScene);
-    this.renderer.clear();
-    this.renderer.render(this.scene, cam);
+    this.measure('main', () => {
+      this.renderer.setRenderTarget(this.rtScene);
+      this.renderer.clear();
+      this.renderer.render(this.scene, cam);
+    });
     this.beginFrame();
 
     // 2. SSAO（medium 及以上）
@@ -488,7 +530,7 @@ export class PostPipeline {
     this.runPass(this.volumetricPass);
 
     // 3.5 武器层：所有世界深度消费者完成后再清深度，避免污染 SSAO/体积光。
-    this.drawViewLayer();
+    this.measure('view', () => this.drawViewLayer());
 
     // 4. 合成
     this.runPass(this.compositePass);
@@ -510,7 +552,27 @@ export class PostPipeline {
     // 7. FXAA / 颗粒 → 画布
     this.runPass(this.finalPass);
 
+    this.lastPassCalls = { ...this.framePassCalls };
+    this.lastPassTriangles = { ...this.framePassTriangles };
     this.endFrame();
+  }
+
+  /**
+   * 上一帧的分段提交计数：`main` / `reflection` / `shadow` / `view` / 各后处理 pass 名。
+   *
+   * 只在整帧渲染完成后更新，读到的永远是完整一帧；性能门禁按「最贵单段」判定，
+   * 避免总数下降但某一段（例如阴影）反而变贵的假优化。
+   */
+  passStats(): Record<string, number> {
+    return { ...this.lastPassCalls };
+  }
+
+  /**
+   * 上一帧的分段三角形数。与 `passStats()` 配合是"无损"的硬证据：
+   * 同机位同冻结时钟下，合批前后每段三角形应完全一致——数字不变，说明没有少画。
+   */
+  passTriangleStats(): Record<string, number> {
+    return { ...this.lastPassTriangles };
   }
 
   /**

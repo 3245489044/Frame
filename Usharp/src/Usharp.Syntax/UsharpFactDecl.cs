@@ -47,6 +47,7 @@ public sealed record UsharpCarrierDecl(
     string Required,
     string Probe,
     string Repair,
+    string Producer,
     IReadOnlyList<string> UnparsedLines,
     string SourceFile,
     int LineNumber)
@@ -66,6 +67,7 @@ public sealed record UsharpCarrierDecl(
             UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldRequired),
             UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldProbe),
             UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldRepair),
+            UsharpFieldReader.OrEmpty(d, UsharpLanguage.FieldProducer),
             UsharpLineReader.UnparsedLines(d),
             d.SourceFile,
             d.LineNumber);

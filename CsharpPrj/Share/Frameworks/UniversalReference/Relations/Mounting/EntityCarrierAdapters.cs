@@ -13,7 +13,7 @@ public readonly record struct CarrierProbeResult(CarrierState State, string? Rea
 
 /// <summary>单载体修复结论（未修复必须带原因码，禁静默返回 false）。</summary>
 /// <param name="Repaired">是否已修复（修复后由调用方复探）。</param>
-/// <param name="ReasonCode">未修复原因（如 <c>repair-unavailable:row.upsert</c>）。</param>
+/// <param name="ReasonCode">未修复原因（如 <c>repair-declared-unsupported:node.row</c>）。</param>
 public readonly record struct CarrierRepairResult(bool Repaired, string? ReasonCode = null);
 
 /// <summary>
@@ -34,6 +34,13 @@ public interface ICarrierProbe
 /// </summary>
 public interface ICarrierRepair
 {
+    /// <summary>
+    /// 修复能力（缺省 <see cref="CarrierRepairCapability.Supported"/>：既有实现无需改动）。
+    /// <para>注册了适配器但声明能力为 <see cref="CarrierRepairCapability.Unsupported"/> ⇒ 供给面按「不可补」计，
+    /// 禁把它当成覆盖（注册 ≠ 能力）。</para>
+    /// </summary>
+    CarrierRepairCapability Capability => CarrierRepairCapability.Supported;
+
     /// <summary>修复单载体。</summary>
     Task<CarrierRepairResult> RepairAsync(
         EntityDomain domain, EntityCarrierSpec spec, string id, CancellationToken ct = default);
@@ -43,17 +50,13 @@ public interface ICarrierRepair
 /// 载体适配器注册表（唯一注册点）：<c>probe=</c> / <c>repair=</c> 符号 → 执行体。
 /// <para>装配期 <see cref="EnsureCoverage"/> 做「声明集合 ⊆ 已注册适配器」校验，缺一即 fail-fast
 /// （缺失适配器会让物化把 Unknown 当成通过，等于永久 shadow）。</para>
+/// <para>覆盖判定按<b>能力</b>而非注册：注册为 <see cref="CarrierRepairCapability.Unsupported"/> 的原语
+/// 计入缺失（<c>repair:&lt;id&gt;(unsupported)</c>），禁以挡板适配器冒充可修复。</para>
 /// </summary>
 public sealed class EntityCarrierAdapterRegistry
 {
     private readonly Dictionary<string, ICarrierProbe> _probes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ICarrierRepair> _repairs = new(StringComparer.Ordinal);
-
-    /// <summary>已注册探针符号（只读快照；门禁/自检对账用）。</summary>
-    public IReadOnlyList<string> ProbeIds => _probes.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToList();
-
-    /// <summary>已注册修复符号（只读快照；门禁/自检对账用）。</summary>
-    public IReadOnlyList<string> RepairIds => _repairs.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToList();
 
     /// <summary>注册探针（重复注册 ⇒ 抛：禁静默覆盖，单一实现原则）。</summary>
     public void RegisterProbe(string probeId, ICarrierProbe probe)
@@ -91,8 +94,15 @@ public sealed class EntityCarrierAdapterRegistry
             if (spec is null) continue;
             if (!string.IsNullOrWhiteSpace(spec.ProbeId) && !_probes.ContainsKey(spec.ProbeId))
                 missing.Add("probe:" + spec.ProbeId);
-            if (!string.IsNullOrWhiteSpace(spec.RepairId) && !_repairs.ContainsKey(spec.RepairId))
-                missing.Add("repair:" + spec.RepairId);
+            // repair=unsupported 是声明侧保留词（显式不修），不是「缺适配器」：供给面由闭包分析器计缺口。
+            if (!string.IsNullOrWhiteSpace(spec.RepairId)
+                && !CarrierRepairIds.IsUnsupported(spec.RepairId))
+            {
+                if (!_repairs.TryGetValue(spec.RepairId, out var repair))
+                    missing.Add("repair:" + spec.RepairId);
+                else if (repair.Capability != CarrierRepairCapability.Supported)
+                    missing.Add("repair:" + spec.RepairId + "(unsupported)");
+            }
         }
 
         return missing.Distinct(StringComparer.Ordinal).OrderBy(static s => s, StringComparer.Ordinal).ToList();

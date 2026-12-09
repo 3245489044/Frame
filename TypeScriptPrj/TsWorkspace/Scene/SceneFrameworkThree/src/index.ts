@@ -18,6 +18,8 @@ export { BatchCollector } from "./adapter/batches.js";
 export type { BatchSpec, InstanceAttributeSpec } from "./adapter/batches.js";
 export { ASSET_INSTANCE_KEY, compactAssetInstances } from "./adapter/compact.js";
 export type { CompactOptions, CompactStats } from "./adapter/compact.js";
+export { batchStaticMeshes, isStaticEligible } from "./adapter/batchMeshes.js";
+export type { MeshBatchOptions, MeshBatchStats } from "./adapter/batchMeshes.js";
 export { declareSceneDeps } from "./adapter/deps.js";
 export type { DeclareSceneDepsOptions, PropDependencySource } from "./adapter/deps.js";
 export {

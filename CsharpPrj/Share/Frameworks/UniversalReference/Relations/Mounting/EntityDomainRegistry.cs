@@ -105,13 +105,19 @@ public sealed record EntityDomain(
 /// <param name="Requirement">必要性。</param>
 /// <param name="ProbeId">探针符号。</param>
 /// <param name="RepairId">修复符号（空 ⇒ 不可修复）。</param>
+/// <param name="ProducerId">
+/// 生产者 id（声明面 <c>producer=</c> 的运行时投影）：required 载体必须登记「谁写」。
+/// <para>供给闭包口径 <c>supply(c) = producer(c) ∪ repair(c)</c>：有生产者即视为可兑现，
+/// 不再要求该载体可事后修复（行载体 <c>repair=unsupported</c> 正是此形态）。</para>
+/// </param>
 public sealed record EntityCarrierSpec(
     string CarrierId,
     string Place,
     string KeyTemplate,
     CarrierRequirement Requirement,
     string ProbeId,
-    string RepairId);
+    string RepairId,
+    string? ProducerId = null);
 
 /// <summary>
 /// 实体域注册表（唯一注册点；网关不认识 history/task/node 字符串）。

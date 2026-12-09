@@ -233,6 +233,7 @@ public static class UsharpDiagnosticCatalog
     public const string ScenarioShapeInvalid = "US1409";
     public const string ScenarioCriterionUnknown = "US1410";
     public const string CarrierRequiredMissing = "US1411";
+    public const string CarrierProducerMissing = "US1412";
 
     /// <summary>[Flow] 同一弱连通组件内入口流（无入边）不唯一（组合入口须恰一）。</summary>
     public const string FlowGraphEntryNotSingle = "US1308";
@@ -777,6 +778,8 @@ public static class UsharpDiagnosticCatalog
         E(ScenarioShapeInvalid, "Scenario", UsharpSeverity.Error, "[Scenario] 声明形态非法（criteria 为空 / root 非法 / recompute 缺失）", "scenario, field"),
         E(ScenarioCriterionUnknown, "Scenario", UsharpSeverity.Error, "[Scenario] criteria= 引用未声明判据", "scenario, criterion"),
         E(CarrierRequiredMissing, "Carrier", UsharpSeverity.Error, "[FactEntity] 无任何 required 载体（实体可用性不可判定）", "entity"),
+        E(CarrierProducerMissing, "Carrier", UsharpSeverity.Error,
+            "[Carrier] required 载体未声明 producer=（无人写 ⇒ 供给面为空，关系写必然自拒）", "carrier, field"),
     };
 
     /// <summary>全部码值（声明序）。</summary>

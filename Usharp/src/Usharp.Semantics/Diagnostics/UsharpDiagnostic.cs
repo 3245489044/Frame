@@ -474,4 +474,7 @@ public static class UsharpCodes
     public const string ScenarioShapeInvalid = UsharpDiagnosticCatalog.ScenarioShapeInvalid;
     public const string ScenarioCriterionUnknown = UsharpDiagnosticCatalog.ScenarioCriterionUnknown;
     public const string CarrierRequiredMissing = UsharpDiagnosticCatalog.CarrierRequiredMissing;
+
+    /// <summary>required 载体缺 <c>producer=</c>（V1 生产者覆盖）。</summary>
+    public const string CarrierProducerMissing = UsharpDiagnosticCatalog.CarrierProducerMissing;
 }

@@ -36,6 +36,33 @@ public enum CarrierState
 }
 
 /// <summary>
+/// 载体修复能力（声明面 <c>repair=</c> 的执行能力）。
+/// <para>「适配器已注册」≠「可修复」：注册为 <see cref="Unsupported"/> 的原语必须在声明面写
+/// <see cref="CarrierRepairIds.Unsupported"/>，否则供给闭包会把不可修载体当成可补。</para>
+/// </summary>
+public enum CarrierRepairCapability
+{
+    /// <summary>本原语不执行修复（显式不修；不等于 Missing）。</summary>
+    Unsupported = 0,
+
+    /// <summary>本原语可执行修复（修复后由调用方复探）。</summary>
+    Supported = 1,
+}
+
+/// <summary>载体修复符号的保留词（声明面与装配面共用；禁各自拼字面量）。</summary>
+public static class CarrierRepairIds
+{
+    /// <summary>声明面显式「不修」：该载体必须由生产者写入，禁事后伪造。</summary>
+    public const string Unsupported = "unsupported";
+
+    /// <summary>
+    /// 单一判据：该修复符号是否「显式不修」（唯一实现点，禁各消费方各自 <c>string.Equals</c>）。
+    /// </summary>
+    public static bool IsUnsupported(string? repairId)
+        => string.Equals(repairId, Unsupported, StringComparison.Ordinal);
+}
+
+/// <summary>
 /// 单载体结论（唯一探针返回元素）：<see cref="CarrierState"/> 三态 + 结构原因码。
 /// <para>禁以 <c>bool</c> 表达存在性：bool 会把 <see cref="CarrierState.Unknown"/> 压平成 Missing。</para>
 /// </summary>
@@ -91,9 +118,19 @@ public sealed record MaterializeReceipt(
     /// <summary>required 载体是否全 Present（实体可用的唯一判据）。</summary>
     public bool AllRequiredPresent => Outcome is MaterializeOutcome.Materialized or MaterializeOutcome.Repaired;
 
-    /// <summary>未满足的 required 载体 id（按声明序）。</summary>
+    /// <summary>
+    /// 已证实缺失的 required 载体 id（按声明序）。
+    /// <para>只含 <see cref="CarrierState.Missing"/>：<see cref="CarrierState.Unknown"/> 是「判据不可用」，
+    /// 压平成缺失会把「没探到」当成「不存在」（禁据此拒绝）。</para>
+    /// </summary>
     public IReadOnlyList<string> MissingCarriers => Carriers
-        .Where(c => c.Requirement == CarrierRequirement.Required && c.State != CarrierState.Present)
+        .Where(c => c.Requirement == CarrierRequirement.Required && c.State == CarrierState.Missing)
+        .Select(c => c.CarrierId)
+        .ToList();
+
+    /// <summary>判据不可用（Unknown）的 required 载体 id（按声明序；可见化用，不计缺失）。</summary>
+    public IReadOnlyList<string> UnobservableCarriers => Carriers
+        .Where(c => c.Requirement == CarrierRequirement.Required && c.State == CarrierState.Unknown)
         .Select(c => c.CarrierId)
         .ToList();
 
@@ -104,9 +141,11 @@ public sealed record MaterializeReceipt(
     public MaterializeReceipt RequireComplete()
     {
         if (AllRequiredPresent) return this;
+        var unobservable = UnobservableCarriers;
         throw new InvalidOperationException(
             $"materialize-incomplete：key={Key} outcome={Outcome} "
-            + $"missingCarriers=[{string.Join(",", MissingCarriers)}]");
+            + $"missingCarriers=[{string.Join(",", MissingCarriers)}]"
+            + (unobservable.Count == 0 ? string.Empty : $" unobservableCarriers=[{string.Join(",", unobservable)}]"));
     }
 }
 

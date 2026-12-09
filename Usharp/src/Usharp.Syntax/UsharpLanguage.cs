@@ -950,6 +950,13 @@ public static class UsharpLanguage
     /// <summary>载体修复（<c>repair=</c>：声明面符号，由适配器解析；空 = 不可修复）。</summary>
     public const string FieldRepair = "repair";
 
+    /// <summary>
+    /// 载体生产者（<c>producer=</c>：required 载体「谁写」的声明面 id）。
+    /// <para>供给闭包口径 <c>supply = producer ∪ repair</c>：<c>repair=unsupported</c> 的行载体必须登记生产者，
+    /// 否则该关系在运行期必然自拒（US1412）。</para>
+    /// </summary>
+    public const string FieldProducer = "producer";
+
     /// <summary>实体归属者（<c>owner=</c>：唯一物化入口的调用方声明）。</summary>
     public const string FieldOwner = "owner";
 

@@ -289,7 +289,13 @@ export function buildClusterGraph(
     );
     bag.merge(facade.diagnostics);
 
-    const facadeOpenings: LayoutOpening[] = facade.openings.map((opening, index) => ({
+    // `openings.levels` 限定开洞层：上层开洞是通高缺口（能直接从楼板走出建筑），
+    // 在多层的退台体上通常是"窗"而不是"门洞"，由产品另建模子；这里只负责不开洞。
+    const openingLevels = spec.openings.levels;
+    const openingsAllowed = !openingLevels || openingLevels.includes(plan.level);
+    // 不允许开洞的层：既不出开口对象，也**不切墙**（切了就是一个没有框的通高洞）。
+    const activeFacade = openingsAllowed ? facade.openings : [];
+    const facadeOpenings: LayoutOpening[] = activeFacade.map((opening, index) => ({
       ...opening,
       id: plan.level > 0 ? `opening.${plan.level}.${index}` : opening.id,
       index: 0,
@@ -308,13 +314,13 @@ export function buildClusterGraph(
       ...(multi ? { level: plan.level } : {}),
     }));
 
-    const walls = cutWalls(wallsWithRoles.walls, facade.openings);
+    const walls = cutWalls(wallsWithRoles.walls, activeFacade);
 
     const group: LayoutGroup = {
       ...provisional,
       shell: buildShell(
         { ...spec.shell, height: shellHeight },
-        facade.openings
+        activeFacade
           .filter((opening) => provisional.spaceIds.includes(opening.a))
           .map((opening) => opening.id),
       ),

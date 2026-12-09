@@ -46,7 +46,8 @@ export function samplePoint(
     });
     if (blocked) continue;
     if (blockers.some((box) => x > box.minX && x < box.maxX && z > box.minZ && z < box.maxZ)) continue;
-    return { x, y: 0, z };
+    // 地面高度跟房间走：多层时 `room.center.y` 已经是本层楼面（baseY）。
+    return { x, y: room.center.y, z };
   }
   return null;
 }

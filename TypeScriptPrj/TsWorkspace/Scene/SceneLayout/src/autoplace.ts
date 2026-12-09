@@ -407,7 +407,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
           id: `prop.${room.index}.${index++}`,
           roomId: room.id,
           kind: asset.kind,
-          position: { x: finalX, y: 0, z: finalZ },
+          position: { x: finalX, y: room.baseY ?? 0, z: finalZ },
           yaw: finalYaw,
           params: {
             ...asset.params,

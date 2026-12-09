@@ -92,7 +92,15 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
                     CarrierState.Unknown, "descriptor-unregistered") }, false);
         }
 
-        var specs = domain.Carriers is { Count: > 0 } declared ? declared : DefaultCarriers(domain);
+        var specs = domain.Carriers ?? (IReadOnlyList<EntityCarrierSpec>)Array.Empty<EntityCarrierSpec>();
+        if (specs.Count == 0)
+        {
+            // 未声明载体集 ⇒ 可用性不可判定（禁代码兜底造第二真源：声明是唯一来源）。
+            return new MaterializeReceipt(id, MaterializeOutcome.Undecidable,
+                new[] { new CarrierResult("carriers", "declaration", CarrierRequirement.Required,
+                    CarrierState.Unknown, "carriers-undeclared") }, false);
+        }
+
         var results = new List<CarrierResult>(specs.Count);
         var hadMissing = false;
 
@@ -135,7 +143,13 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
                 "descriptor-unregistered");
         }
 
-        var specs = domain.Carriers is { Count: > 0 } declared ? declared : DefaultCarriers(domain);
+        var specs = domain.Carriers ?? (IReadOnlyList<EntityCarrierSpec>)Array.Empty<EntityCarrierSpec>();
+        if (specs.Count == 0)
+        {
+            return new EntityFaceSnapshot(entity.EntityType, entity.Id,
+                EntityFaceQueryOutcome.Undecidable, System.Array.Empty<CarrierResult>(), "carriers-undeclared");
+        }
+
         var results = new List<CarrierResult>(specs.Count);
         foreach (var spec in specs)
             results.Add(await ProbeCarrierAsync(domain, spec, entity.Id, ct).ConfigureAwait(false));
@@ -228,7 +242,7 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
     /// </summary>
     private async Task<EntityFace> ProbeEndpointCarrierAsync(EntityDomain domain, string id, CancellationToken ct)
     {
-        var specs = domain.Carriers is { Count: > 0 } declared ? declared : DefaultCarriers(domain);
+        var specs = domain.Carriers ?? (IReadOnlyList<EntityCarrierSpec>)Array.Empty<EntityCarrierSpec>();
         EntityCarrierSpec? endpointSpec = null;
         foreach (var spec in specs)
         {
@@ -239,14 +253,6 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
         var result = await ProbeCarrierAsync(domain, endpointSpec, id, ct).ConfigureAwait(false);
         return ToFace(result, "endpoint-carrier-undeclared");
     }
-
-    private static IReadOnlyList<EntityCarrierSpec> DefaultCarriers(EntityDomain domain) => new[]
-    {
-        new EntityCarrierSpec("row", domain.StoreDomain ?? domain.EntityType, "NodeKey",
-            CarrierRequirement.Required, "row.exists", "row.upsert"),
-        new EntityCarrierSpec("endpoint", "graph", domain.EntityType + ".{key}",
-            CarrierRequirement.Required, "graph.endpoint", "graph.ensure"),
-    };
 
     private async Task<CarrierResult> ProbeCarrierAsync(
         EntityDomain domain, EntityCarrierSpec spec, string id, CancellationToken ct)
@@ -277,6 +283,10 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
     private async Task<CarrierRepairResult> RepairCarrierAsync(
         EntityDomain domain, EntityCarrierSpec spec, string id, CancellationToken ct)
     {
+        // 声明面显式不修：不得回落到第二个写路径伪造载体（行由生产者保证）。
+        if (CarrierRepairIds.IsUnsupported(spec.RepairId))
+            return new CarrierRepairResult(false, "repair-declared-unsupported:" + spec.CarrierId);
+
         if (!_carriers.TryGetRepair(spec.RepairId, out var repair))
             return new CarrierRepairResult(false, "repair-adapter-unregistered:" + spec.RepairId);
 

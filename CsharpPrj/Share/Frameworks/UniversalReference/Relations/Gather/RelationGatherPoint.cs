@@ -15,6 +15,7 @@ public sealed class RelationGatherPoint : IRelationGatherPoint, IRelationGatherP
     private readonly RelationAdapterRegistry _adapters;
     private readonly IRelationDiagnostics? _diagnostics;
     private readonly IRelationTransactionPort? _transactions;
+    private readonly Func<IEntityMaterializer?>? _materializerOf;
 
     public RelationGatherPoint(
         IRelationCommandPort commands,
@@ -22,7 +23,8 @@ public sealed class RelationGatherPoint : IRelationGatherPoint, IRelationGatherP
         RelationPlanCatalog catalog,
         RelationAdapterRegistry adapters,
         IRelationDiagnostics? diagnostics = null,
-        IRelationTransactionPort? transactions = null)
+        IRelationTransactionPort? transactions = null,
+        Func<IEntityMaterializer?>? materializerOf = null)
     {
         _commands = commands ?? throw new ArgumentNullException(nameof(commands));
         _queries = queries ?? throw new ArgumentNullException(nameof(queries));
@@ -30,6 +32,7 @@ public sealed class RelationGatherPoint : IRelationGatherPoint, IRelationGatherP
         _adapters = adapters ?? throw new ArgumentNullException(nameof(adapters));
         _diagnostics = diagnostics;
         _transactions = transactions;
+        _materializerOf = materializerOf;
     }
 
     // 与写入口同源：命令端口的 Describe 已含 [Edge] 声明/废弃校验，禁在本层直读目录绕过策略。
@@ -163,8 +166,40 @@ public sealed class RelationGatherPoint : IRelationGatherPoint, IRelationGatherP
 
         var ok = true;
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var materializer = _materializerOf?.Invoke();
         foreach (var entity in entities)
         {
+            // 单一执行原语（B5）：装配了物化端口 ⇒ 逐载体 probe → repair → re-probe，
+            // 不再按实体名走「只建端点」的弱供给链（端点可用但行缺失会被判成成功）。
+            if (materializer is not null)
+            {
+                foreach (var key in KeysOf(entity, plan, request))
+                {
+                    if (!seen.Add(entity + "|" + key)) continue;
+                    try
+                    {
+                        var receipt = await materializer.MaterializeAsync(entity, key, ct).ConfigureAwait(false);
+                        if (receipt.AllRequiredPresent) continue;
+
+                        var unmet = receipt.MissingCarriers.Count > 0
+                            ? receipt.MissingCarriers
+                            : receipt.UnobservableCarriers;
+                        diagnostics.Add(
+                            $"carrier-missing：{entity}:{key}｜outcome={receipt.Outcome}｜missing=[{string.Join(",", unmet)}]（{plan.Edge}）");
+                        _diagnostics?.RelationWriteUnavailable(plan.Id, plan.Edge, "carrier-missing", entity, key);
+                        ok = false;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        diagnostics.Add($"provision-failed：{entity}:{key}｜{ex.GetType().Name}: {ex.Message}");
+                        _diagnostics?.RelationWriteUnavailable(plan.Id, plan.Edge, "provision-failed", entity, key);
+                        ok = false;
+                    }
+                }
+
+                continue;
+            }
+
             var provision = _adapters.TryGet(entity);
             if (provision is null)
             {

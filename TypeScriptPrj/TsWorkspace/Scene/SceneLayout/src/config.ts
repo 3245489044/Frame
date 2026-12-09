@@ -16,8 +16,8 @@ import {
   validateArchetypes,
   type RoomArchetype,
 } from "./archetype.js";
-import { DEFAULT_DOOR_BUFFER_DEPTH, DEFAULT_SPINE_WIDTH } from "./autoplace.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
+import { deriveSpatialMetrics, type SpatialPolicy } from "./spatial.js";
 import type { GateSide } from "./plan.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
 
@@ -169,12 +169,14 @@ export interface AutoLayoutSpec {
    */
   decorDensityScale?: number;
   /**
-   * 门洞缓冲区纵深（米），默认 DEFAULT_DOOR_BUFFER_DEPTH。
-   * 该带内不许放物件；大掩体（集装箱）在默认纵深下常常找不到连续靠墙空地。
+   * 门洞缓冲区纵深（米）；缺省由 `spatial` 与实际门宽推导。
+   * 该带内不许放物件；调小才能把大掩体（集装箱）摆到门侧靠墙带。
    */
   doorBufferDepth?: number;
-  /** 门到房心的主脊通道宽度（米），默认 DEFAULT_SPINE_WIDTH。 */
+  /** 门到房心的主脊通道宽度（米）；缺省由 `spatial` 与实际门宽推导。 */
   spineWidth?: number;
+  /** 空间度量的物理覆盖项；缺省按 `DEFAULT_AGENT_RADIUS` 推导。 */
+  spatial?: Partial<SpatialPolicy>;
 }
 
 export interface LayoutConfig {
@@ -268,14 +270,18 @@ export const DEFAULT_ZONE: NormalizedZoneSpec = {
 
 /** 补齐默认值；不做合法性判断（由 validateLayoutConfig 负责）。 */
 export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConfig {
+  const doors = input.doors ?? DEFAULT_DOORS;
+  // 门缓冲/主脊不再各存一份默认常数：由“代理半径 + 最窄门宽”统一推导。
+  const spatial = deriveSpatialMetrics(input.autoLayout?.spatial ?? {}, doors.minWidth);
   const autoLayout = input.autoLayout
     ? {
         enabled: input.autoLayout.enabled ?? true,
         densityScale: input.autoLayout.densityScale ?? 1,
         maxCoverage: input.autoLayout.maxCoverage ?? DEFAULT_MAX_COVERAGE,
         decorDensityScale: input.autoLayout.decorDensityScale ?? 1,
-        doorBufferDepth: input.autoLayout.doorBufferDepth ?? DEFAULT_DOOR_BUFFER_DEPTH,
-        spineWidth: input.autoLayout.spineWidth ?? DEFAULT_SPINE_WIDTH,
+        doorBufferDepth: input.autoLayout.doorBufferDepth ?? spatial.doorBufferDepth,
+        spineWidth: input.autoLayout.spineWidth ?? spatial.spineWidth,
+        spatial: input.autoLayout.spatial ?? {},
       }
     : undefined;
   return {
@@ -292,7 +298,7 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
     branch: input.branch ?? DEFAULT_BRANCH,
     corridors: input.corridors,
     wall: input.wall ?? DEFAULT_WALL,
-    doors: input.doors ?? DEFAULT_DOORS,
+    doors,
     templates: input.templates ?? [],
     assets: normalizeAssets(input.assets ?? []),
     archetypes: input.archetypes ?? (autoLayout?.enabled ? DEFAULT_ARCHETYPES : []),
@@ -565,6 +571,27 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
     if (config.autoLayout.spineWidth !== undefined && !(config.autoLayout.spineWidth > 0)) {
       bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.spineWidth 必须 > 0", {
         path: "autoLayout.spineWidth",
+      });
+    }
+    const spatial = config.autoLayout.spatial;
+    if (spatial?.agentRadius !== undefined && !(spatial.agentRadius > 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.spatial.agentRadius 必须 > 0", {
+        path: "autoLayout.spatial.agentRadius",
+      });
+    }
+    if (spatial?.comfort !== undefined && !(spatial.comfort >= 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.spatial.comfort 必须 ≥ 0", {
+        path: "autoLayout.spatial.comfort",
+      });
+    }
+    if (spatial?.doorWidthMin !== undefined && !(spatial.doorWidthMin > 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.spatial.doorWidthMin 必须 > 0", {
+        path: "autoLayout.spatial.doorWidthMin",
+      });
+    }
+    if (spatial?.guardCandidates !== undefined && !(spatial.guardCandidates >= 1)) {
+      bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "autoLayout.spatial.guardCandidates 必须 ≥ 1", {
+        path: "autoLayout.spatial.guardCandidates",
       });
     }
     if (config.assets.length === 0) {

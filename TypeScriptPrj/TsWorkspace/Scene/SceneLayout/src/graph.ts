@@ -388,6 +388,7 @@ function runAutoLayout(
     decorDensityScale: spec.decorDensityScale,
     doorBufferDepth: spec.doorBufferDepth,
     spineWidth: spec.spineWidth,
+    spatial: spec.spatial,
     keepOut,
   });
   bag.merge(placement.diagnostics);

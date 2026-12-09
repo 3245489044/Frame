@@ -118,6 +118,22 @@ export {
 export type { AutoKeepOut, AutoLayoutOptions, AutoLayoutResult } from "./autoplace.js";
 export { planAutoProps } from "./autoplace.js";
 
+// ─── 平面几何 ────────────────────────────────────────────
+export type { Aabb } from "./aabb.js";
+export {
+  aabbContains,
+  aabbContainsPoint,
+  aabbExpanded,
+  aabbFromCenter,
+  aabbOfProp,
+  aabbOverlaps,
+  aabbUnion,
+} from "./aabb.js";
+
+// ─── 空间度量（净距/通道/守卫的公式推导） ────────────────
+export type { SpatialPolicy, SpatialMetrics } from "./spatial.js";
+export { DEFAULT_AGENT_RADIUS, deriveSpatialMetrics } from "./spatial.js";
+
 // ─── 随机流 ──────────────────────────────────────────────
 export type { LayoutStreamName, LayoutStreams } from "./streams.js";
 export { createLayoutStream, createLayoutStreams } from "./streams.js";

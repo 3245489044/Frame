@@ -29,6 +29,7 @@ import {
 } from "./assets.js";
 import type { RoomArchetype } from "./archetype.js";
 import { DEFAULT_MAX_COVERAGE, pickArchetype, resolveSlots } from "./archetype.js";
+import { deriveSpatialMetrics, type SpatialMetrics, type SpatialPolicy } from "./spatial.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { LayoutDoor, LayoutProp, LayoutRoom } from "./plan.js";
 
@@ -57,10 +58,12 @@ export interface AutoLayoutOptions {
    * 因此密度上调不会把房间封成死胡同——这条约束与模型无关，只看占地。
    */
   readonly keepPassagesOpen?: boolean;
-  /** 门洞缓冲区纵深（米），默认 DEFAULT_DOOR_BUFFER_DEPTH；调小才能把大件摆到门侧墙边。 */
+  /** 门洞缓冲区纵深（米）；缺省按 `spatial` 与实际门宽推导。 */
   readonly doorBufferDepth?: number;
-  /** 门到房心的主脊通道宽度（米），默认 DEFAULT_SPINE_WIDTH；调小给大件留出连续靠墙带。 */
+  /** 门到房心的主脊通道宽度（米）；缺省按 `spatial` 与实际门宽推导。 */
   readonly spineWidth?: number;
+  /** 空间度量的物理覆盖项；缺省用代理半径 0.35m 推导。 */
+  readonly spatial?: Partial<SpatialPolicy>;
 }
 
 export interface AutoLayoutResult {
@@ -68,32 +71,14 @@ export interface AutoLayoutResult {
   readonly diagnostics: readonly Diagnostic[];
 }
 
-const MIN_ITEM_GAP = 0.12;
-/** 可穿行装饰件彼此之间的净空：小件允许更紧凑地成簇堆放。 */
-const DECOR_ITEM_GAP = 0.02;
-/** 散点候选席位数：实体掩体保守抽样，装饰件加密抽样以填满通行空隙。 */
+/**
+ * 搜索预算（非几何量）：散点候选席位数。
+ * 所有净距、门缓冲、主脊、守卫栅格都由 `spatial.ts` 的
+ * `SpatialPolicy → SpatialMetrics` 推导；这里只剩抽样次数这类纯计算预算。
+ */
 const SCATTER_SEATS = 10;
 const DECOR_SCATTER_SEATS = 40;
-/** 门洞缓冲区纵深默认值（米）：从门洞往房间内延伸的一段走廊不让物件占用。 */
-export const DEFAULT_DOOR_BUFFER_DEPTH = 2.8;
-const DOOR_BUFFER_SIDE = 0.4;
-const SEAT_JITTER = 0.18;
 const EPS = 1e-6;
-/**
- * 可达性守卫的栅格参数。
- *
- * 这里刻意比“玩家真实半径 0.35”更保守：审计是用 0.5m 栅格中心采样判定的，
- * 一条 1.8m 的缝在几何上能过、在栅格上可能一格不剩。守卫按 0.75 半径算，
- * 等于要求房间里的通行缝 ≥ 1.5m，观感上也不会出现“贴着箱子侧身挤过去”的角落。
- */
-const GUARD_CELL = 0.4;
-const GUARD_RADIUS = 0.5;
-const GUARD_WALL_INSET = 0.35;
-const GUARD_MAX_CANDIDATES = 4;
-/** 门到房心的“主脊”通道宽度默认值（米）。横穿房间的大件不得压在这条带上。 */
-export const DEFAULT_SPINE_WIDTH = 2.6;
-/** 门内落点离墙面的距离（米），与守卫判定保持同一口径。 */
-const DOOR_PORTAL_DEPTH = 1.15;
 
 /**
  * 单房同款上限：装饰件靠数量铺底，但不该出现「一房 30 个同样的油壶」。
@@ -168,8 +153,11 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
   const keepOut = options.keepOut ?? [];
   const densityScale = options.densityScale ?? 1;
   const decorDensityScale = options.decorDensityScale ?? 1;
-  const doorBufferDepth = options.doorBufferDepth ?? DEFAULT_DOOR_BUFFER_DEPTH;
-  const spineWidth = options.spineWidth ?? DEFAULT_SPINE_WIDTH;
+  // 用实际最窄门宽推导空间度量：门变窄时主脊、门缓冲、守卫栅格一起收敛。
+  const doorWidthMin = options.doors.reduce((min, door) => Math.min(min, door.width), Infinity);
+  const spatial = deriveSpatialMetrics(options.spatial, Number.isFinite(doorWidthMin) ? doorWidthMin : 0);
+  const doorBufferDepth = options.doorBufferDepth ?? spatial.doorBufferDepth;
+  const spineWidth = options.spineWidth ?? spatial.spineWidth;
   // 目录按类别 × 材质预分组一次，选件不再每槽位全目录扫描。
   const assetGroups = groupAssetsByClass(options.assets);
   // 可用的房间主题（资产 tags 的第一段），每间房抽一个，件数少的主题不入池。
@@ -196,8 +184,8 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     const longAxis: "x" | "z" = width >= depth ? "x" : "z";
     const roomDoors = options.doors.filter((door) => door.a === room.id || door.b === room.id);
     const doorZones = [
-      ...buildDoorZones(room, roomDoors, doorBufferDepth),
-      ...buildSpineZones(room, roomDoors, spineWidth),
+      ...buildDoorZones(room, roomDoors, doorBufferDepth, spatial),
+      ...buildSpineZones(room, roomDoors, spineWidth, spatial),
     ];
     const center = { x: (room.min.x + room.max.x) / 2, z: (room.min.z + room.max.z) / 2 };
 
@@ -206,7 +194,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     const placedDecor: PlacedBox[] = [];
     const groups = new Map<string, GroupState>();
     const uses = new Map<string, number>();
-    const guard = options.keepPassagesOpen === false ? null : createPassageGuard(room, roomDoors, keepOut);
+    const guard = options.keepPassagesOpen === false ? null : createPassageGuard(room, roomDoors, keepOut, spatial);
     let covered = 0;
     let index = 0;
 
@@ -260,6 +248,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
             groupState,
             doorZones,
             keepOut,
+            spatial,
             rng: options.rng,
           });
           const ranked = rankSeats(seats, {
@@ -272,10 +261,11 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
             doorZones,
             keepOut,
             groupState,
+            spatial,
           });
 
           let candidateSeat: Seat | null = null;
-          for (const candidate of ranked.slice(0, GUARD_MAX_CANDIDATES)) {
+          for (const candidate of ranked.slice(0, spatial.guardCandidates)) {
             // 可穿行装饰不计入掩体覆盖率预算：预算只约束会挡路的实体掩体。
             if (!lastDecor) {
               const candidateArea = areaOf(picked.asset, picked.variant.scale) * picked.asset.coverageWeight;
@@ -459,20 +449,21 @@ interface SeatRequest {
   readonly groupState?: GroupState;
   readonly doorZones: readonly Box[];
   readonly keepOut: readonly AutoKeepOut[];
+  readonly spatial: SpatialMetrics;
   readonly rng: Rng;
 }
 
 function buildSeats(request: SeatRequest): Seat[] {
-  const { room, asset, variant, affinity, rng } = request;
+  const { room, asset, variant, affinity, rng, spatial } = request;
   const clearance = asset.clearance;
-  const yaws = yawOptionsOfAsset(asset, variant);
+  const yaws = preferredYaws(asset, variant, room, yawOptionsOfAsset(asset, variant));
   const seats: Seat[] = [];
 
   const push = (x: number, z: number, yaw: number): void => {
     const extents = extentOf(asset, yaw, variant.scale);
     const box: Box = { minX: x - extents.ex, minZ: z - extents.ez, maxX: x + extents.ex, maxZ: z + extents.ez };
     if (!insideRoom(box, room, clearance)) return;
-    seats.push({ x, z, yaw, ex: extents.ex, ez: extents.ez, jitter: rng.next() * SEAT_JITTER });
+    seats.push({ x, z, yaw, ex: extents.ex, ez: extents.ez, jitter: rng.next() * spatial.seatJitter });
   };
 
   const forWall = (yaw: number): void => {
@@ -605,6 +596,7 @@ interface ScoreContext {
   readonly doorZones: readonly Box[];
   readonly keepOut: readonly AutoKeepOut[];
   readonly groupState?: GroupState;
+  readonly spatial: SpatialMetrics;
 }
 
 function rankSeats(seats: readonly Seat[], context: ScoreContext): Seat[] {
@@ -624,10 +616,10 @@ function scoreSeat(seat: Seat, context: ScoreContext): number {
   const decor = !context.asset.solid;
   // 装饰件之间允许轻微贴叠；装饰件仍不得压到实体掩体上。
   // 实体掩体只与其他实体掩体做占地互斥：可穿行装饰不占碰撞空间，不能把掩体挤没。
-  const gap = decor ? DECOR_ITEM_GAP : MIN_ITEM_GAP;
+  const gap = decor ? context.spatial.decorGap : context.spatial.itemGap;
   const others = decor ? context.placedDecor : context.placedSolid;
   for (const other of others) {
-    const otherGap = other.solid ? MIN_ITEM_GAP : gap;
+    const otherGap = other.solid ? context.spatial.itemGap : gap;
     if (boxesOverlap(box, other, otherGap)) return -Infinity;
   }
   if (context.doorZones.some((zone) => boxesOverlap(box, zone, 0.05))) return -Infinity;
@@ -709,6 +701,47 @@ function yawOptionsOfAsset(asset: NormalizedAssetSpec, variant: NormalizedVarian
   return asset.rotatable ? [0, Math.PI / 2] : [0];
 }
 
+/**
+ * 朝向对齐度：纯形状比公式，不含任何尺寸/比例阈值。
+ *
+ * 记 `E = 1 - 短边/长边`（0 = 正方形，→1 = 细长），则
+ * `alignment(yaw) = E_room × E_prop(yaw)`，且只有长边同向时非零。
+ * 方形房间或方形件的 E 为 0，两个朝向得分相同，都保留；
+ * 非方形件在非方房间里只有一个朝向得分非零——这是几何上的最优解，不是经验规则。
+ */
+function orientationAlignment(extents: { ex: number; ez: number }, room: LayoutRoom): number {
+  const width = room.max.x - room.min.x;
+  const depth = room.max.z - room.min.z;
+  const longSpan = Math.max(width, depth);
+  const shortSpan = Math.min(width, depth);
+  if (longSpan <= EPS || shortSpan <= EPS) return 0;
+  const roomElongation = 1 - shortSpan / longSpan;
+  const maxExtent = Math.max(extents.ex, extents.ez);
+  const minExtent = Math.min(extents.ex, extents.ez);
+  if (maxExtent <= EPS) return 0;
+  const propElongation = 1 - minExtent / maxExtent;
+  const roomLongAxis = width >= depth ? "x" : "z";
+  const propLongAxis = extents.ex >= extents.ez ? "x" : "z";
+  return roomLongAxis === propLongAxis ? roomElongation * propElongation : 0;
+}
+
+/** 保留对齐度最高的朝向；全部为 0（方房间/方件）时原样保留。 */
+function preferredYaws(
+  asset: NormalizedAssetSpec,
+  variant: NormalizedVariantSpec,
+  room: LayoutRoom,
+  yaws: number[],
+): number[] {
+  if (yaws.length < 2) return yaws;
+  const scored = yaws.map((yaw) => ({
+    yaw,
+    alignment: orientationAlignment(extentOf(asset, yaw, variant.scale), room),
+  }));
+  const best = Math.max(...scored.map((entry) => entry.alignment));
+  if (best <= EPS) return yaws;
+  return scored.filter((entry) => entry.alignment >= best - EPS).map((entry) => entry.yaw);
+}
+
 function insideRoom(box: Box, room: LayoutRoom, clearance: number): boolean {
   return (
     box.minX >= room.min.x + clearance - EPS &&
@@ -733,29 +766,34 @@ function circleHitsBox(circle: AutoKeepOut, box: Box): boolean {
   return Math.hypot(dx, dz) < circle.radius;
 }
 
-/** 门内落点：从门洞往房间内退 DOOR_PORTAL_DEPTH 米，作为通路判定的起点。 */
-function doorPortal(room: LayoutRoom, door: LayoutDoor): { x: number; z: number } {
+/** 门内落点：从门洞往房间内退 `doorPortalDepth` 米，作为通路判定的起点。 */
+function doorPortal(room: LayoutRoom, door: LayoutDoor, spatial: SpatialMetrics): { x: number; z: number } {
   if (door.wallAxis === "z") {
     const inward = room.min.x >= door.coord - 0.05 ? 1 : -1;
-    return { x: door.coord + inward * DOOR_PORTAL_DEPTH, z: door.center.z };
+    return { x: door.coord + inward * spatial.doorPortalDepth, z: door.center.z };
   }
   const inward = room.min.z >= door.coord - 0.05 ? 1 : -1;
-  return { x: door.center.x, z: door.coord + inward * DOOR_PORTAL_DEPTH };
+  return { x: door.center.x, z: door.coord + inward * spatial.doorPortalDepth };
 }
 
 /**
- * 主脊：每道门 → 房心的 L 形通道（两段矩形，宽 SPINE_WIDTH）。
+ * 主脊：每道门 → 房心的 L 形通道（两段矩形，宽 `spineWidth`）。
  *
  * 这是“房间不被横穿封死”的结构性保证：只要主脊上不放东西，任意两道门之间、
  * 门与房心之间天然连通，剩下的连通性守卫只需要处理锚点被围死这种局部情况。
  * 用 L 形而不是 AABB，避免门偏离房心时把半个房间划成禁区。
  */
-function buildSpineZones(room: LayoutRoom, doors: readonly LayoutDoor[], spineWidth: number): Box[] {
+function buildSpineZones(
+  room: LayoutRoom,
+  doors: readonly LayoutDoor[],
+  spineWidth: number,
+  spatial: SpatialMetrics,
+): Box[] {
   const so = spineWidth / 2;
   const center = { x: (room.min.x + room.max.x) / 2, z: (room.min.z + room.max.z) / 2 };
   const zones: Box[] = [];
   for (const door of doors) {
-    const portal = doorPortal(room, door);
+    const portal = doorPortal(room, door, spatial);
     if (door.wallAxis === "x") {
       zones.push({
         minX: Math.min(portal.x, center.x),
@@ -788,10 +826,15 @@ function buildSpineZones(room: LayoutRoom, doors: readonly LayoutDoor[], spineWi
 }
 
 /** 门洞缓冲区：从门洞往房间内延伸 depth 的一段走廊，物件不得占用。 */
-function buildDoorZones(room: LayoutRoom, doors: readonly LayoutDoor[], depth: number): Box[] {
+function buildDoorZones(
+  room: LayoutRoom,
+  doors: readonly LayoutDoor[],
+  depth: number,
+  spatial: SpatialMetrics,
+): Box[] {
   const zones: Box[] = [];
   for (const door of doors) {
-    const halfWidth = door.width / 2 + DOOR_BUFFER_SIDE;
+    const halfWidth = door.width / 2 + spatial.doorBufferSide;
     if (door.wallAxis === "z") {
       const towardPositive = room.min.x >= door.coord - 0.05;
       const start = towardPositive ? door.coord : door.coord - depth;
@@ -829,32 +872,34 @@ function createPassageGuard(
   room: LayoutRoom,
   doors: readonly LayoutDoor[],
   keepOut: readonly AutoKeepOut[],
+  spatial: SpatialMetrics,
 ): PassageGuard | null {
   const width = room.max.x - room.min.x;
   const depth = room.max.z - room.min.z;
-  if (width < 3.2 || depth < 3.2) return null;
+  // 比两条错身通道还小的房间没有“通道”可言，守卫退化为无意义。
+  if (width < spatial.passingGap * 2 || depth < spatial.passingGap * 2) return null;
 
-  const cols = Math.max(1, Math.ceil(width / GUARD_CELL));
-  const rows = Math.max(1, Math.ceil(depth / GUARD_CELL));
+  const cols = Math.max(1, Math.ceil(width / spatial.guardCell));
+  const rows = Math.max(1, Math.ceil(depth / spatial.guardCell));
   const minX = room.min.x;
   const minZ = room.min.z;
   const base = new Uint8Array(cols * rows);
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
-      const x = minX + (col + 0.5) * GUARD_CELL;
-      const z = minZ + (row + 0.5) * GUARD_CELL;
+      const x = minX + (col + 0.5) * spatial.guardCell;
+      const z = minZ + (row + 0.5) * spatial.guardCell;
       const inside =
-        x > minX + GUARD_WALL_INSET &&
-        x < room.max.x - GUARD_WALL_INSET &&
-        z > minZ + GUARD_WALL_INSET &&
-        z < room.max.z - GUARD_WALL_INSET;
+        x > minX + spatial.guardWallInset &&
+        x < room.max.x - spatial.guardWallInset &&
+        z > minZ + spatial.guardWallInset &&
+        z < room.max.z - spatial.guardWallInset;
       base[row * cols + col] = inside ? 0 : 1;
     }
   }
 
   const required: Array<{ x: number; z: number }> = [];
   for (const door of doors) {
-    required.push(doorPortal(room, door));
+    required.push(doorPortal(room, door, spatial));
   }
   for (const circle of keepOut) {
     if (circle.x > room.min.x && circle.x < room.max.x && circle.z > room.min.z && circle.z < room.max.z) {
@@ -864,8 +909,8 @@ function createPassageGuard(
   if (required.length < 2) return null;
 
   const indexOfCell = (x: number, z: number): number => {
-    const col = Math.floor((x - minX) / GUARD_CELL);
-    const row = Math.floor((z - minZ) / GUARD_CELL);
+    const col = Math.floor((x - minX) / spatial.guardCell);
+    const row = Math.floor((z - minZ) / spatial.guardCell);
     if (col < 0 || col >= cols || row < 0 || row >= rows) return -1;
     return row * cols + col;
   };
@@ -900,10 +945,10 @@ function createPassageGuard(
       mask.set(base);
       for (const box of placedBoxes) {
         if (!box.solid) continue;
-        const colFrom = Math.max(0, Math.floor((box.minX - GUARD_RADIUS - minX) / GUARD_CELL));
-        const colTo = Math.min(cols - 1, Math.floor((box.maxX + GUARD_RADIUS - minX) / GUARD_CELL));
-        const rowFrom = Math.max(0, Math.floor((box.minZ - GUARD_RADIUS - minZ) / GUARD_CELL));
-        const rowTo = Math.min(rows - 1, Math.floor((box.maxZ + GUARD_RADIUS - minZ) / GUARD_CELL));
+        const colFrom = Math.max(0, Math.floor((box.minX - spatial.guardRadius - minX) / spatial.guardCell));
+        const colTo = Math.min(cols - 1, Math.floor((box.maxX + spatial.guardRadius - minX) / spatial.guardCell));
+        const rowFrom = Math.max(0, Math.floor((box.minZ - spatial.guardRadius - minZ) / spatial.guardCell));
+        const rowTo = Math.min(rows - 1, Math.floor((box.maxZ + spatial.guardRadius - minZ) / spatial.guardCell));
         for (let row = rowFrom; row <= rowTo; row++) {
           for (let col = colFrom; col <= colTo; col++) mask[row * cols + col] = 1;
         }

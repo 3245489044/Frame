@@ -51,9 +51,11 @@ public static class EndpointKeyRekey
     /// <summary>
     /// 按边集分类重键计划（纯函数：零 IO，可单测）。
     /// ① history 源：Id 归一后不同 ⇒ rekey（旧端点在迁移后清理）；
-    /// ② task 源 <c>history:*</c>：按 <c>history_owns_task</c> 1:1 映射到成员 task；无配对/歧义 ⇒ orphan（保留原边）；
-    /// ③ task 源 <c>session</c> 等：<c>ur_tasks</c> 无该行 ⇒ orphan；
-    /// ④ 其余（node / session 源）与全部 target：保持（<c>agent-round.</c> 是合法 workflowId）。
+    /// ② node 源：<c>Id</c> 已是 <c>{workflowId}.{nodeKey}[@{instanceKey}]</c> 的不动点则保持；
+    ///    否则按 <c>Location</c>（= workflowId）重键为 A 形态；缺 Location ⇒ orphan（不猜默认值，D1）；
+    /// ③ task 源 <c>history:*</c>：按 <c>history_owns_task</c> 1:1 映射到成员 task；无配对/歧义 ⇒ orphan（保留原边）；
+    /// ④ task 源 <c>session</c> 等：<c>ur_tasks</c> 无该行 ⇒ orphan；
+    /// ⑤ 其余（session 源）与全部 target：保持（<c>agent-round.</c> 是合法 workflowId）。
     /// </summary>
     /// <param name="edges">图中全部出边（<c>includeIncoming:false</c> 采集）。</param>
     /// <param name="taskKeys">实体真源 <c>ur_tasks</c> 的主键集。</param>
@@ -106,6 +108,31 @@ public static class EndpointKeyRekey
                     retired[e.Source.GetUniqueKey()] = e.Source;
                     continue;
                 }
+                unchanged++;
+                continue;
+            }
+
+            if (IsType(e.Source, NodeResourceTypes.Node))
+            {
+                // A 方案：端点 Id = {workflowId}.{nodeKey}[@{instanceKey}]，Location = workflowId。
+                // 旧数据 = 裸 nodeKey（无 wf 前缀）；Node(wf,key) 对已规范形幂等（只剥一次 wf 前缀）。
+                var workflowId = (e.Source.Location ?? string.Empty).Trim();
+                if (workflowId.Length == 0)
+                {
+                    orphans.Add(new EndpointRekeyOrphan(e.RefType, e.Source.Id, e.Target.Id,
+                        "node 端点缺 Location（A 形态要求 Location=workflowId），不猜默认值"));
+                    continue;
+                }
+
+                var newNodeId = NodeEndpointIds.Node(workflowId, e.Source.Id);
+                if (!string.Equals(newNodeId, e.Source.Id, StringComparison.Ordinal))
+                {
+                    // 不把旧端点加入 RetiredSources：node 端点可能被其它边引用，先只重键本条边。
+                    actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target,
+                        new ResourceIdentifier { ResourceType = e.Source.ResourceType, Id = newNodeId, Location = workflowId }));
+                    continue;
+                }
+
                 unchanged++;
                 continue;
             }

@@ -277,6 +277,27 @@ foreach ($name in $arrayParams) {
         Where-Object { $_ } |
         Select-Object -Unique)
 }
+# 路径类数组展开（V1 兜底）：调用方把多路径拼成单串（空格连接）时，[string[]] 形参只看到一个元素，
+# 下游 Test-Path 得 missing ⇒ 指纹不含源码内容 ⇒ R11 误判同闭包。判据载体 = 「每一段都真实存在」：
+# 全存在 ⇒ 拆成多路径；否则原样保留（合法空格路径 / 拼错路径不得被猜分）。
+foreach ($name in @('Changed', 'ClosurePath')) {
+    if (-not $bound.ContainsKey($name)) { continue }
+    $expanded = [System.Collections.Generic.List[string]]::new()
+    foreach ($pathEntry in @($bound[$name])) {
+        $raw = [string]$pathEntry
+        if ($raw -notmatch '\s') { $expanded.Add($raw); continue }
+        $parts = @($raw -split '\s+' | Where-Object { $_ })
+        $allExist = $parts.Count -gt 1
+        foreach ($p in $parts) {
+            $full = if ([IO.Path]::IsPathRooted($p)) { $p } else { Join-Path $repoRoot ($p -replace '/', '\') }
+            if (-not (Test-Path -LiteralPath $full)) { $allExist = $false; break }
+        }
+        if ($allExist) { foreach ($p in $parts) { $expanded.Add($p) } }
+        else { $expanded.Add($raw) }
+    }
+    $bound[$name] = @($expanded | Select-Object -Unique)
+}
+
 # 治理面同步：指纹计算读 param 变量（不读 $bound），漏同步等同于不展开。
 foreach ($name in $arrayParams) {
     if ($bound.ContainsKey($name)) {
@@ -333,6 +354,16 @@ $ledger = Open-CallLedger -Policy $callPolicy -RepoRoot $repoRoot -Batch $Batch 
 $script:GateBoundedActions = @('invoke-verify', 'invoke-regression', 'invoke-buildeffective')
 $boundedChild = ($env:WF_GATE_BOUNDED_CHILD -eq '1')
 $isVerifyAction = (Get-CallActionClass -Policy $callPolicy -Action $Action) -eq 'verify'
+# 验证闭包含产物面：重烘后 changed 内容不变，但被验证的 dll 已变 ⇒ 必须允许一次新领取。
+# 判据载体 = 对齐 stamp（内容哈希写盘点）；缺失不伪造（只在存在时加入）。
+if ($isVerifyAction) {
+    $alignStampRel = 'Environment\CentralTest\BuildOutput\' + $Configuration + '\.product-align.json'
+    if ((Test-Path -LiteralPath (Join-Path $repoRoot $alignStampRel) -PathType Leaf) -and
+        (@($ClosurePath) -notcontains $alignStampRel)) {
+        $ClosurePath = @(@($ClosurePath) + $alignStampRel)
+        $bound['ClosurePath'] = $ClosurePath
+    }
+}
 $willLaunchBoundedChild = (-not $boundedChild) -and ($script:GateBoundedActions -contains [string]$Action)
 $inheritedVerifyFingerprint = if ($boundedChild -and $isVerifyAction) { [string]$env:WF_VERIFY_FINGERPRINT } else { '' }
 $skipVerifyClaim = $willLaunchBoundedChild
@@ -465,6 +496,7 @@ try {
     }
 } catch {
     $rc = 2
+    Write-Host ("[Invoke-Frame][at] {0}" -f $_.InvocationInfo.PositionMessage) -ForegroundColor DarkGray
     # 失败出口单源（Dispatcher.Write-DispatchFailure）：保留类型/位置/脚本栈；禁压成一行 Message 文本。
     Write-DispatchFailure -ErrorRecord $_
 } finally {

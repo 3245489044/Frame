@@ -7,7 +7,7 @@
 
 import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 
-import type { NormalizedLayoutConfig, LayoutRole } from "./config.js";
+import type { NormalizedContentProgram, NormalizedLayoutConfig, LayoutRole } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { LayoutAnchor, LayoutDoor, LayoutRoom } from "./plan.js";
 import { samplePoint, type SampleBox } from "./sampling.js";
@@ -25,6 +25,11 @@ export function placeAnchors(
   baseYaw: (room: LayoutRoom) => number,
   /** 已被物件占用的矩形；采样会避开，避免搜刮点落进箱子里。 */
   blockers: readonly SampleBox[] = [],
+  /**
+   * 内容程序表：命中时用 program 的 perRoom 覆盖全局配额（含 0，表示这间不放）。
+   * 只覆盖**数量区间**；净空、种类、排除角色仍走全局配置。
+   */
+  programs: ReadonlyMap<string, NormalizedContentProgram> = new Map(),
 ): AnchorPlacement {
   const bag = new DiagnosticBag();
   const anchors: LayoutAnchor[] = [];
@@ -42,9 +47,11 @@ export function placeAnchors(
   }
 
   for (const room of rooms) {
+    const program = programs.get(room.id);
     const loot = config.loot;
     if (loot && !isExcluded(room.role, loot.excludeRoles)) {
-      const count = streams.loot.int(loot.perRoom.min, loot.perRoom.max);
+      const perRoom = program?.loot ?? loot.perRoom;
+      const count = streams.loot.int(perRoom.min, perRoom.max);
       for (let index = 0; index < count; index++) {
         const point = samplePoint(room, loot.clearance ?? 0.9, doors, streams.loot, 12, blockers);
         if (!point) {
@@ -68,7 +75,8 @@ export function placeAnchors(
 
     const spawn = config.spawn;
     if (spawn && !isExcluded(room.role, spawn.excludeRoles ?? ["entry"])) {
-      const count = streams.spawn.int(spawn.perRoom.min, spawn.perRoom.max);
+      const perRoom = program?.spawn ?? spawn.perRoom;
+      const count = streams.spawn.int(perRoom.min, perRoom.max);
       for (let index = 0; index < count; index++) {
         const point = samplePoint(room, spawn.clearance ?? 1.2, doors, streams.spawn, 12, blockers);
         if (!point) {

@@ -55,6 +55,11 @@ export interface AutoLayoutOptions {
   readonly rng: Rng;
   /** 全局密度倍率，默认 1。 */
   readonly densityScale?: number;
+  /**
+   * 逐房间密度倍率（乘在 `densityScale` 上）：roomId → 系数。
+   * 用来让"主仓"密、"值班间"空，而不是全图一个密度。
+   */
+  readonly densityById?: ReadonlyMap<string, number>;
   /** 可穿行小装饰（solid:false）的额外密度倍率，默认 1。 */
   readonly decorDensityScale?: number;
   /** 全局覆盖率上限，覆盖骨架自身声明。 */
@@ -209,7 +214,8 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     let covered = 0;
     let index = 0;
 
-    for (const resolved of resolveSlots(archetype, area, densityScale, options.rng, decorDensityScale, options.assets, room.role)) {
+    const roomDensity = densityScale * (options.densityById?.get(room.id) ?? 1);
+    for (const resolved of resolveSlots(archetype, area, roomDensity, options.rng, decorDensityScale, options.assets, room.role)) {
       for (let item = 0; item < resolved.count; item++) {
         const group = resolved.slot.group;
         const groupState = group ? groups.get(group) : undefined;

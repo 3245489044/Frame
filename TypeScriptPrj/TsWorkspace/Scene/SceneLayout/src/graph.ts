@@ -11,7 +11,7 @@ import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 import { makeBaseYaw, placeAnchors, type AnchorPlacement } from "./anchors.js";
 import { planAutoProps } from "./autoplace.js";
 import { buildClusterGraph } from "./clusters.js";
-import type { AutoLayoutSpec, LayoutConfig, NormalizedLayoutConfig } from "./config.js";
+import type { AutoLayoutSpec, LayoutConfig, NormalizedContentProgram, NormalizedLayoutConfig } from "./config.js";
 import { normalizeLayoutConfig, validateLayoutConfig } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import { collectAdjacency, selectDoors } from "./doors.js";
@@ -48,6 +48,7 @@ import {
   type LayoutZone,
 } from "./plan.js";
 import type { SampleBox } from "./sampling.js";
+import { assignContentPrograms } from "./programs.js";
 import { createLayoutStreams } from "./streams.js";
 import { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
 import { validateLayout } from "./validate.js";
@@ -285,22 +286,32 @@ function finishPlan(
 ): LayoutPlan {
   // ── 内容：自动排布 / 模板 + 散件 ─────────────────────────
   //
+  // ── 内容程序：每间房一个 program（`contentPrograms` 未配置时这一步是恒等） ──
+  //
+  // 一间房一条派生子路径（`content/program/<roomId>`），所以换 program 只影响那一间的内容
+  // 预算与密度，不挪结构、不挪别房间的点位。
+  const programAssign = assignContentPrograms(rooms, config.contentPrograms, streams.random);
+  const workRooms: readonly LayoutRoom[] = programAssign.rooms;
+
   // 自动排布先定锚点（内容是语义，先占位），再让物件避让锚点；
   // 模板路径保持历史顺序（先物件，锚点再避开物件）。
   const autoSpec = config.autoLayout?.enabled ? config.autoLayout : null;
   const useAuto = Boolean(autoSpec && config.assets.length > 0);
-  const autoPlacement = autoSpec && useAuto ? runAutoLayout(rooms, doors, config, autoSpec, streams, parts?.openings ?? []) : null;
+  const autoPlacement =
+    autoSpec && useAuto
+      ? runAutoLayout(workRooms, doors, config, autoSpec, streams, parts?.openings ?? [], programAssign.byRoom)
+      : null;
 
-  let finalRooms: LayoutRoom[] = [...rooms];
+  let finalRooms: LayoutRoom[] = [...workRooms];
   let props: readonly LayoutProp[] = autoPlacement?.props ?? [];
 
   if (!useAuto) {
     const templateByRoom = new Map<string, NonNullable<ReturnType<typeof pickTemplate>>>();
-    for (const room of rooms) {
+    for (const room of workRooms) {
       const template = pickTemplate(config.templates, room.role, room.grid, streams.templates);
       if (template) templateByRoom.set(room.id, template);
     }
-    finalRooms = rooms.map((room) => {
+    finalRooms = workRooms.map((room) => {
       const template = templateByRoom.get(room.id);
       return template ? { ...room, templateId: template.id } : room;
     });
@@ -331,6 +342,7 @@ function finishPlan(
       { loot: streams.loot, spawn: streams.spawn },
       makeBaseYaw(finalRooms, doors),
       propFootprints(props),
+      programAssign.byRoom,
     );
   }
   bag.merge(anchorPlacement.diagnostics);
@@ -426,6 +438,18 @@ interface AutoPlacement extends AnchorPlacement {
 }
 
 /**
+ * program 的密度是**乘**在全局密度上的：主仓 2.2 × 全图 2.0 = 4.4，值班间 0.9 × 2.0 = 1.8。
+ * 没写 densityScale 的房间不进表（等价于 ×1）。
+ */
+function densityById(programs: ReadonlyMap<string, NormalizedContentProgram>): ReadonlyMap<string, number> {
+  const map = new Map<string, number>();
+  for (const [roomId, program] of programs) {
+    if (program.densityScale !== undefined && program.densityScale > 0) map.set(roomId, program.densityScale);
+  }
+  return map;
+}
+
+/**
  * 自动排布分支：锚点先落地（它们是内容语义），再让资产目录按骨架槽位填充并避让锚点。
  * 顺序反过来会让“搜刮点落进箱子里”变成必须先删物件的补丁。
  */
@@ -436,6 +460,7 @@ function runAutoLayout(
   spec: Required<AutoLayoutSpec>,
   streams: ReturnType<typeof createLayoutStreams>,
   openings: readonly LayoutOpening[] = [],
+  programs: ReadonlyMap<string, NormalizedContentProgram> = new Map(),
 ): AutoPlacement {
   const bag = new DiagnosticBag();
   // 对外开口（外立面洞口）也是门：它同门一样是"必须保持贯通的通路"。
@@ -464,6 +489,8 @@ function runAutoLayout(
     config,
     { loot: streams.loot, spawn: streams.spawn },
     makeBaseYaw(rooms, allDoors),
+    [],
+    programs,
   );
   bag.merge(anchorPlacement.diagnostics);
 
@@ -481,6 +508,7 @@ function runAutoLayout(
     themes: config.themes,
     rng: streams.decor,
     densityScale: spec.densityScale,
+    densityById: densityById(programs),
     maxCoverage: spec.maxCoverage,
     decorDensityScale: spec.decorDensityScale,
     doorBufferDepth: spec.doorBufferDepth,

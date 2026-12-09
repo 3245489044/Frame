@@ -22,6 +22,7 @@ export type { LayoutDiagnosticCodeName } from "./diagnostics.js";
 // ─── 配置 ────────────────────────────────────────────────
 export type {
   AutoLayoutSpec,
+  ContentProgramSpec,
   CorridorSpec,
   DecorScatterSpec,
   DoorSpec,
@@ -32,6 +33,7 @@ export type {
   LayoutRole,
   LootSpec,
   NormalizedGroupSpec,
+  NormalizedContentProgram,
   NormalizedLayoutConfig,
   NormalizedZoneSpec,
   RoofStyle,
@@ -277,3 +279,7 @@ export { maximalFreeRects, markGridRect } from "./freeRects.js";
 // ─── 碰撞预算守卫 ───────────────────────────────────────
 export type { ColliderBudgetOptions, ColliderBudgetResult } from "./budget.js";
 export { countColliders, enforceColliderBudget } from "./budget.js";
+
+// ─── 内容程序 ────────────────────────────────────────────
+export type { ProgramAssignment } from "./programs.js";
+export { assignContentPrograms } from "./programs.js";

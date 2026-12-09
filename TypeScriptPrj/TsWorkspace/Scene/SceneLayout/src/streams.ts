@@ -20,7 +20,7 @@
 
 import type { Rng } from "scene-framework";
 
-import { createSceneRandom, type SceneSeed } from "./random/sceneRandom.js";
+import { createSceneRandom, type RandomScope, type SceneSeed } from "./random/sceneRandom.js";
 
 export type LayoutStreamName = "layout" | "loot" | "spawn" | "decor" | "building";
 
@@ -39,6 +39,11 @@ export interface LayoutStreams {
   readonly spaces: Rng;
   readonly facade: Rng;
   readonly templates: Rng;
+  /**
+   * 路径树本身：需要"按实体派生"的调用方（如内容 program 分配）直接用它，
+   * 不必为每一种实体在 `LayoutStreams` 上加字段。
+   */
+  readonly random: RandomScope;
 }
 
 export function createLayoutStreams(seed: SceneSeed): LayoutStreams {
@@ -79,6 +84,9 @@ export function createLayoutStreams(seed: SceneSeed): LayoutStreams {
     get templates() {
       return random.at("decor/templates");
     },
+    get random() {
+      return random;
+    },
   };
 }
 
@@ -86,3 +94,4 @@ export function createLayoutStreams(seed: SceneSeed): LayoutStreams {
 export function createLayoutStream(name: LayoutStreamName, seed: SceneSeed): Rng {
   return createSceneRandom(seed).at(name);
 }
+

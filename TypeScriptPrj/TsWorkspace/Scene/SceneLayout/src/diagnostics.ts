@@ -19,6 +19,7 @@ export const LayoutDiagnosticCode = {
   ConfigArchetypeInvalid: "layout/config-archetype-invalid",
   ConfigGroupInvalid: "layout/config-group-invalid",
   ConfigZoneInvalid: "layout/config-zone-invalid",
+  ConfigProgramInvalid: "layout/config-program-invalid",
 
   PlanEmpty: "layout/plan-empty",
   RoomOutOfBounds: "layout/room-out-of-bounds",

@@ -145,6 +145,38 @@ export interface TemplatePropSpec {
   };
 }
 
+/**
+ * 内容程序：一个"房间用途"的数据条目。
+ *
+ * 只有 id 是必需的；其余都是**覆盖项**——不写就沿用全局 `loot/spawn.perRoom` 与
+ * `autoLayout.densityScale`。这样 framework 可以只做分配，语义全留在产品侧。
+ */
+export interface ContentProgramSpec {
+  id: string;
+  /** 抽选权重（默认 1）；按权重比例铺满全图。 */
+  weight?: number;
+  /** 只分配给这些房间角色；缺省不限。用来把"卸货厅"钉在入口。 */
+  roles?: readonly LayoutRole[];
+  /** 覆盖每房间搜刮配额（含 0，表示这间不放）。 */
+  loot?: CountRange;
+  /** 覆盖每房间刷怪配额。 */
+  spawn?: CountRange;
+  /** 覆盖实体密度：与 `autoLayout.densityScale` **相乘**，不是替换。 */
+  densityScale?: number;
+  /** 同一 program 两次出现的最小间隔（按房间序号）；默认 0 = 不限。 */
+  minSeparation?: number;
+}
+
+export interface NormalizedContentProgram {
+  readonly id: string;
+  readonly weight: number;
+  readonly roles?: readonly LayoutRole[];
+  readonly loot?: CountRange;
+  readonly spawn?: CountRange;
+  readonly densityScale?: number;
+  readonly minSeparation: number;
+}
+
 export interface RoomTemplate {
   id: string;
   /** 需要的房间最小尺寸（格）。 */
@@ -224,6 +256,14 @@ export interface LayoutConfig {
   loot?: LootSpec;
   spawn?: SpawnSpec;
   decor?: DecorScatterSpec;
+  /**
+   * 内容程序表：把"每房内容预算"从全局 `loot/spawn.perRoom` 拆到**按房间**。
+   *
+   * 这是"房间差异"的框架接口：产品侧写一张 program 表（卸货厅 / 主仓 / 工坊…），
+   * 框架按权重把 program 分给每个空间，命中后该空间的搜刮/刷怪配额与密度用 program 的值。
+   * 框架不认识任何具体 program 的语义，只做分配与预算覆盖。
+   */
+  contentPrograms?: readonly ContentProgramSpec[];
 }
 
 export interface NormalizedLayoutConfig {
@@ -246,6 +286,7 @@ export interface NormalizedLayoutConfig {
   readonly loot?: LootSpec;
   readonly spawn?: SpawnSpec;
   readonly decor?: DecorScatterSpec;
+  readonly contentPrograms?: readonly NormalizedContentProgram[];
 }
 
 export const DEFAULT_WALL: WallSpec = { thickness: 0.25, height: 3 };
@@ -364,6 +405,19 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
     loot: input.loot,
     spawn: input.spawn,
     decor: input.decor,
+    contentPrograms: input.contentPrograms?.map(normalizeContentProgram),
+  };
+}
+
+function normalizeContentProgram(spec: ContentProgramSpec): NormalizedContentProgram {
+  return {
+    id: spec.id,
+    weight: spec.weight ?? 1,
+    roles: spec.roles,
+    loot: spec.loot,
+    spawn: spec.spawn,
+    densityScale: spec.densityScale,
+    minSeparation: spec.minSeparation ?? 0,
   };
 }
 
@@ -435,6 +489,40 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
       bag.error(LayoutDiagnosticCode.ConfigRoomSizeInvalid, `roomByRole.${role} 尺寸必须是正整数且 min ≤ max`, {
         path: `roomByRole.${role}`,
       });
+    }
+  }
+
+  if (config.contentPrograms) {
+    const seen = new Set<string>();
+    for (const program of config.contentPrograms) {
+      const path = `contentPrograms.${program.id}`;
+      if (!program.id || seen.has(program.id)) {
+        bag.error(LayoutDiagnosticCode.ConfigProgramInvalid, `program id 为空或重复：${program.id || "(空)"}`, { path });
+        continue;
+      }
+      seen.add(program.id);
+      if (!(program.weight > 0) || !Number.isFinite(program.weight)) {
+        bag.error(LayoutDiagnosticCode.ConfigProgramInvalid, `program ${program.id} 的 weight 必须 > 0`, { path });
+      }
+      if (program.densityScale !== undefined && !(program.densityScale > 0)) {
+        bag.error(LayoutDiagnosticCode.ConfigProgramInvalid, `program ${program.id} 的 densityScale 必须 > 0`, { path });
+      }
+      if (!Number.isInteger(program.minSeparation) || program.minSeparation < 0) {
+        bag.error(LayoutDiagnosticCode.ConfigProgramInvalid, `program ${program.id} 的 minSeparation 必须是非负整数`, { path });
+      }
+      for (const [key, range] of [
+        ["loot", program.loot],
+        ["spawn", program.spawn],
+      ] as const) {
+        if (!range) continue;
+        if (!Number.isInteger(range.min) || !Number.isInteger(range.max) || range.min < 0 || range.max < range.min) {
+          bag.error(
+            LayoutDiagnosticCode.ConfigProgramInvalid,
+            `program ${program.id} 的 ${key} 必须是非负整数区间且 min ≤ max`,
+            { path },
+          );
+        }
+      }
     }
   }
 

@@ -78,6 +78,7 @@ internal sealed class RelationGateRule : IGateRule<UsharpGateModel>
             CheckFlow(sink, model, relation);
             CheckNamespace(sink, relation, spaceIds);
             CheckRelationVocab(sink, relation);
+            CheckProvisionCoverage(sink, relation);
             CheckEmit(sink, relation, obsNames);
 
             if (string.Equals(relation.Intent, UsharpLanguage.RelationIntentEnsure, StringComparison.Ordinal))
@@ -188,6 +189,40 @@ internal sealed class RelationGateRule : IGateRule<UsharpGateModel>
             sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.RelationFieldInvalid,
                 $"[Relation] '{relation.OperationId}'：intent='{relation.Intent}' 非法或缺失（须 ensure|remove|repair）",
                 relation.SourceFile, relation.LineNumber));
+    }
+
+    /// <summary>R9：<c>exists=</c> 要检查的端点必须由 <c>provision=</c> 覆盖（显式 provision 不得漏建被要求存在的端点）。</summary>
+    /// <remarks>
+    /// 写前门（<c>exists=</c> + <c>on_missing=reject</c>）与端点补建（<c>provision=</c>）是同一份声明里的两个事实；
+    /// 显式 <c>provision=</c> 漏掉 <c>exists=</c> 的端点 ⇒ 运行期必然「端点缺失」拒绝。缺省 <c>provision</c> = src+tgt，天然覆盖。
+    /// </remarks>
+    private static void CheckProvisionCoverage(IConversionDiagnosticSink sink, UsharpRelationDecl relation)
+    {
+        if (relation.Exists.Count == 0
+            || !string.Equals(relation.Intent, UsharpLanguage.RelationIntentEnsure, StringComparison.Ordinal))
+            return;
+
+        var provisioned = string.IsNullOrWhiteSpace(relation.Provision)
+            ? new HashSet<string>(new[] { relation.Source, relation.Target }, StringComparer.Ordinal)
+            : relation.Provision
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var endpoint in relation.Exists)
+        {
+            var entity = endpoint switch
+            {
+                UsharpLanguage.RelationExistsSource => relation.Source,
+                UsharpLanguage.RelationExistsTarget => relation.Target,
+                _ => null,
+            };
+            if (entity is null || provisioned.Contains(entity)) continue;
+
+            sink.Report(UsharpGateDiagnostics.Error(UsharpCodes.RelationFieldInvalid,
+                $"[Relation] '{relation.OperationId}'：exists={endpoint}({entity}) 未被 provision= 覆盖"
+                + "（写前门要求该端点存在，但声明不允许补建 ⇒ 运行期必然端点缺失拒绝）",
+                relation.SourceFile, relation.LineNumber));
+        }
     }
 
     private static void CheckEmit(

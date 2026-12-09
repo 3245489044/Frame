@@ -290,12 +290,16 @@ public sealed class DeleteFabric : IDeleteFabric
                     // 载体无版本轴且删除后仍存在 ⇒ 完成不可判定（Unknown），不得伪装成业务拒绝。
                     return DeleteItemOutcome
                         .Of(requestedKey, carrierKey, BatchItemStatus.Unknown,
-                            $"{judged.ReasonCode}:{candidate}", probeEvidence, executed)
+                            $"{judged.ReasonCode}:{candidate}:before={judged.Before}:after={judged.After}",
+                            probeEvidence, executed)
                         with { Completion = judged, CascadeEvidence = cascadeEvidence };
                 }
 
+                // 前后版本是完成判据的唯一输入事实：拒绝文案带上它们，下一次可直接区分「删除没落」与「删除后被写回」。
                 return DeleteItemOutcome.Rejected(
-                    requestedKey, $"{judged.ReasonCode}:{candidate}", carrierKey, probeEvidence, executed)
+                    requestedKey,
+                    $"{judged.ReasonCode}:{candidate}:before={judged.Before}:after={judged.After}",
+                    carrierKey, probeEvidence, executed)
                     with { Completion = judged, CascadeEvidence = cascadeEvidence };
             }
         }

@@ -23,6 +23,13 @@ export interface ColliderBudgetOptions {
   readonly roleWeights?: Readonly<Record<string, number>>;
   /** 允许把体积件（容器/房体本体）也降级。只有在次要件不够、预算又被吃穿时才开。 */
   readonly allowVolume?: boolean;
+  /**
+   * 把内容件（非建筑部件）也纳入降级候选。内容件永远排在建筑件之前：
+   * 先摘纯装饰/低掩体，再摘环带箱体，最后才动建筑墙体——保住"建筑能挡人"这条底线。
+   */
+  readonly includeContent?: boolean;
+  /** 内容件用途 → 降级权重（越小越先摘）；缺省见 `CONTENT_WEIGHTS`。 */
+  readonly contentWeights?: Readonly<Record<string, number>>;
 }
 
 export interface ColliderBudgetResult {
@@ -34,6 +41,16 @@ export interface ColliderBudgetResult {
 }
 
 const DEFAULT_WEIGHTS: Readonly<Record<string, number>> = { deck: 1, structure: 1, wall: 2, volume: 3 };
+/** 内容件按用途分档：纯装饰 → 低掩体 → 掩体主体/营地 → 环带箱体。 */
+const CONTENT_WEIGHTS: Readonly<Record<string, number>> = {
+  'prop.decor': 0,
+  'cover.low': 1,
+  'cover.mass': 2,
+  'yard.camp': 2,
+  'yard.container': 3,
+};
+/** 建筑件整体排在内容件之后：内容权重最大 3，建筑从 10 起。 */
+const BUILDING_WEIGHT_OFFSET = 10;
 
 /** 计划里的碰撞盒总数：带 collider 的 prop + 墙 + 门。 */
 export function countColliders(plan: LayoutPlan): number {
@@ -50,14 +67,31 @@ export function enforceColliderBudget(
 
   const source = options.source ?? "building";
   const weights = options.roleWeights ?? DEFAULT_WEIGHTS;
+  const contentWeights = options.contentWeights ?? CONTENT_WEIGHTS;
+  const includeContent = options.includeContent === true;
   const maxWeight = options.allowVolume ? 3 : 2;
-  const weightOf = (prop: LayoutProp): number =>
+  const roleWeightOf = (prop: LayoutProp): number =>
     weights[String(prop.params?.buildingRole ?? "")] ?? 0;
+  const weightOf = (prop: LayoutProp): number =>
+    prop.params?.source === "building"
+      ? BUILDING_WEIGHT_OFFSET + roleWeightOf(prop)
+      : contentWeights[String(prop.params?.usage ?? "")] ?? 1.5;
 
   const candidates = plan.props
     .map((prop, index) => ({ prop, index }))
-    .filter(({ prop }) => Boolean(prop.collider) && prop.params?.source === source)
-    .filter(({ prop }) => weightOf(prop) >= 1 && weightOf(prop) <= maxWeight)
+    .filter(({ prop }) => Boolean(prop.collider))
+    .filter(({ prop }) => {
+      if (!includeContent) {
+        if (prop.params?.source !== source) return false;
+        const weight = roleWeightOf(prop);
+        return weight >= 1 && weight <= maxWeight;
+      }
+      if (prop.params?.source === "building") {
+        const weight = roleWeightOf(prop);
+        return weight >= 1 && weight <= maxWeight;
+      }
+      return true;
+    })
     .sort((a, b) => weightOf(a.prop) - weightOf(b.prop));
 
   const need = total - budget;

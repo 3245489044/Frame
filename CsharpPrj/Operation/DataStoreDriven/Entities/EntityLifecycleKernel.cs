@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Operation.DataStoreDriven.Abstractions;
+using Plate.DslMethod.Usharp;
 using UniversalWorkflowFramework.Relations;
 using UniversalWorkflowFramework.Relations.Mounting;
 using UniversalWorkflowFramework.StorageFramework.Delete;
@@ -139,7 +140,36 @@ public sealed class EntityLifecycleKernel : IEntityLifecyclePort, IEntityMateria
         foreach (var spec in specs)
             results.Add(await ProbeCarrierAsync(domain, spec, entity.Id, ct).ConfigureAwait(false));
 
-        return new EntityFaceSnapshot(entity.EntityType, entity.Id, DecideQueryOutcome(results), results);
+        var revision = ReadRowRevision(domain, entity.Id);
+        return new EntityFaceSnapshot(
+            entity.EntityType,
+            entity.Id,
+            DecideQueryOutcome(results),
+            results,
+            Revision: revision.Revision,
+            RevisionSupported: revision.Supported);
+    }
+
+    /// <summary>行载体版本（只读）：<c>[Doc]</c> 的 <c>__rev</c>；缺失/不可解析 ⇒ 0 + 不支持（禁 mtime 冒充）。</summary>
+    private (long Revision, bool Supported) ReadRowRevision(EntityDomain domain, string id)
+    {
+        IStoreRowPort? port;
+        try
+        {
+            port = _rowPortOf(domain.StoreDomain ?? domain.EntityType);
+        }
+        catch (Exception)
+        {
+            return (0, false);
+        }
+
+        if (port is null || !port.TryRead(id, out var docText) || string.IsNullOrWhiteSpace(docText))
+            return (0, false);
+
+        var raw = UsharpGet.Extract(docText, "$.__rev");
+        return long.TryParse(raw, out var revision) && revision > 0
+            ? (revision, true)
+            : (0, false);
     }
 
     /// <summary>只读结论：required 全 Present ⇒ Satisfied；有 Missing ⇒ Unsatisfied；其余 ⇒ Undecidable。</summary>

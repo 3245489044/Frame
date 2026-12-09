@@ -46,7 +46,7 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
 
   if (options.includeFloors !== false) {
     for (const room of plan.rooms) {
-      const loc = place(`floor.${room.index}`, room.center.x, 0, room.center.z);
+      const loc = place(`floor.${room.index}`, room.center.x, room.center.y, room.center.z);
       nodes.push({
         id: `floor.${room.index}`,
         loc,
@@ -111,7 +111,7 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
   }
 
   for (const door of plan.doors) {
-    const loc = place(`door.${door.index}`, door.center.x, 0, door.center.z);
+    const loc = place(`door.${door.index}`, door.center.x, door.center.y, door.center.z);
     nodes.push({
       id: `door.${door.index}`,
       loc,

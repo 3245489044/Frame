@@ -139,20 +139,11 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         ct.ThrowIfCancellationRequested();
         AssertStateConsistent(item);
         var existing = ReadEnvelope(taskKey);
-        // 状态单写（防回写降级）：轮内快照的 item.Status 常为初始 NotStarted，
-        // 不得把已迁移的 Running/Paused/Completed/Faulted/Cancelled 覆盖回 NotStarted；
-        // 状态迁移唯一入口 = UpdateStatusAsync（CAS）。
-        var proposed = item is IStatusAwareTaskPoolItem sa ? sa.Status.ToString() : null;
-        var status = proposed switch
-        {
-            null => existing.Status ?? TaskExecutionStatus.NotStarted.ToString(),
-            _ when existing.Status is not null
-                   && !string.Equals(existing.Status, TaskExecutionStatus.NotStarted.ToString(), StringComparison.Ordinal)
-                   && string.Equals(proposed, TaskExecutionStatus.NotStarted.ToString(), StringComparison.Ordinal)
-                => existing.Status!,
-            _ => proposed,
-        };
-        // 状态单源：body 镜像回到最终 envelope 值（防「envelope 新 / body 旧」的分叉落盘）。
+        // 状态单写（C3-6：禁载荷驱动 envelope）：envelope 是持久化权威，载荷 item.Status **不得**改写状态列；
+        // 状态迁移唯一入口 = UpdateStatusAsync（CAS）。轮内快照的 item.Status 常为初始 NotStarted，
+        // 若信载荷会把已迁移的 Running/Paused/... 覆盖回 NotStarted（任务被重复执行）。
+        var status = existing.Status ?? TaskExecutionStatus.NotStarted.ToString();
+        // 状态单源：body 镜像回到最终 envelope 值（唯一保留的「写」，防「envelope 新 / body 旧」的分叉落盘）。
         if (item is IStatusAwareTaskPoolItem statusItem
             && Enum.TryParse<TaskExecutionStatus>(status, ignoreCase: false, out var parsed))
         {

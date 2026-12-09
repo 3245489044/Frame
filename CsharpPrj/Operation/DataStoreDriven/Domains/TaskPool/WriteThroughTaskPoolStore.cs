@@ -22,10 +22,12 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
     // 构建期取实例会把「已装配但稍后注册」误判为缺失（这正是静默降级成裸 store 的成因）。
     private readonly Func<ReferenceGrounding?> _groundingOf;
     private readonly Func<IEntityMaterializer?> _materializerOf;
+    // 只读取证端口（与 materializer 同一内核实例；缺省从 materializer 投影，禁第二套探针）。
+    private readonly Func<IEntityFaceQuery?> _faceQueryOf;
 
     public WriteThroughTaskPoolStore(
         ITaskPoolPersistence<TItem> inner, ReferenceGrounding grounding, IEntityMaterializer? materializer = null)
-        : this(inner, () => grounding, () => materializer)
+        : this(inner, () => grounding, () => materializer, null)
     {
     }
 
@@ -33,11 +35,13 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
     public WriteThroughTaskPoolStore(
         ITaskPoolPersistence<TItem> inner,
         Func<ReferenceGrounding?> groundingOf,
-        Func<IEntityMaterializer?> materializerOf)
+        Func<IEntityMaterializer?> materializerOf,
+        Func<IEntityFaceQuery?>? faceQueryOf = null)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _groundingOf = groundingOf ?? throw new ArgumentNullException(nameof(groundingOf));
         _materializerOf = materializerOf ?? throw new ArgumentNullException(nameof(materializerOf));
+        _faceQueryOf = faceQueryOf ?? (() => _materializerOf() as IEntityFaceQuery);
     }
 
     public Task InitializeAsync(CancellationToken ct = default) => _inner.InitializeAsync(ct);
@@ -58,9 +62,19 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
         var receipt = await materializer
             .MaterializeAsync("task", item.TaskKey, ct)
             .ConfigureAwait(false);
-        // 实体可用性唯一判据 = 物化回执（无 shadow 开关）：required 载体不齐 ⇒ 立即失败。
-        // 失败条件的拼装归回执（RequireComplete），本层不再自行比较载体状态（禁第二判据点）。
-        receipt.RequireComplete();
+        // 实体可用性唯一判据 = 只读取证（present）：required 载体不齐 ⇒ 立即失败。
+        // 判据实现点 = IEntityFaceQuery（与物化同一内核实例），本层不再自行比较载体状态（禁第二判据点）。
+        var faceQuery = _faceQueryOf() ?? throw new InvalidOperationException(
+            "taskpool-landing-facequery-missing：入队写透必须能解析 IEntityFaceQuery（与 materializer 同实例）。");
+        var snapshot = await faceQuery.InspectAsync(
+            new EntityRef("task", item.TaskKey), ct).ConfigureAwait(false);
+        if (!snapshot.AllRequiredPresent)
+        {
+            throw new InvalidOperationException(
+                "taskpool-landing-required-carrier-unmet：" + string.Join(",", snapshot.UnsatisfiedRequired)
+                + "（present: " + snapshot.Outcome + "）");
+        }
+
         return id;
     }
 

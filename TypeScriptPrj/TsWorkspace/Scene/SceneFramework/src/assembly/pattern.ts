@@ -108,6 +108,14 @@ export interface PatternPlacement {
 export interface ExpandPatternOptions {
   /** 单次展开上限，默认 4096；超过报错而不是截断。 */
   readonly maxPlacements?: number;
+  /**
+   * 位置量化小数位，默认 6（1 µm）。设为 false 关闭量化。
+   * 关闭量化是给「按原始 double 写配方」的内容侧用的：手写循环算出的
+   * `-5.695 + 7 * 1.42375` 是 4.271249999999999，而 6 位定点会把它抬成 4.27125，
+   * 再经行编码的 4 位取整就跨过半格边界（4.2713 ≠ 4.2712），逐字节比对会失配。
+   * 运行期重建与内容侧共用同一份表达式时，两侧都关量化才能与既有配方对齐。
+   */
+  readonly quantize?: number | false;
 }
 
 const DEFAULT_MAX = 4096;
@@ -117,18 +125,27 @@ const DEFAULT_MAX = 4096;
  * 这类浮点尾差：几何上看不见（写进 GLB 还是同一个 float32），却会让计划哈希与
  * 配方 diff 抖动。1 µm 远低于建模精度，量化后「算出来的 0.1」与「手写的 0.1」逐位一致。
  */
-const POSITION_DIGITS = 6;
+const DEFAULT_POSITION_DIGITS = 6;
 
-function quantizePosition(value: number): number {
+function readQuantize(value: number | false | undefined): number | false {
+  if (value === undefined) return DEFAULT_POSITION_DIGITS;
+  if (value === false) return false;
+  if (!Number.isInteger(value) || value < 0 || value > 12) {
+    fail("pattern/invalid-quantize", "quantize 只能是 false 或 0..12 的整数", { value });
+  }
+  return value;
+}
+
+function quantizePosition(value: number, digits: number | false): number {
   // 用定点文本再解析回来，而不是 round(value*10^n)/10^n —— 后者会再次引入
   // `280000 * 1e-6 = 0.27999999999999997` 的尾差，等于没量化。
-  const rounded = Number(value.toFixed(POSITION_DIGITS));
+  const rounded = digits === false ? value : Number(value.toFixed(digits));
   // 避免 -0 进入 JSON（`-0` 与 `0` 文本不同，会制造无意义的字节差异）。
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
-function positionOf(x: number, y: number, z: number): readonly [number, number, number] {
-  return [quantizePosition(x), quantizePosition(y), quantizePosition(z)];
+function positionOf(x: number, y: number, z: number, digits: number | false): readonly [number, number, number] {
+  return [quantizePosition(x, digits), quantizePosition(y, digits), quantizePosition(z, digits)];
 }
 
 function fail(code: string, message: string, detail?: unknown): never {
@@ -245,6 +262,7 @@ export function expandPattern(decl: PatternDecl, options: ExpandPatternOptions =
   if (!decl || typeof decl !== "object") fail("pattern/invalid-decl", "阵列声明必须是对象", { decl });
   const max = options.maxPlacements ?? DEFAULT_MAX;
   if (!Number.isInteger(max) || max <= 0) fail("pattern/invalid-max", "maxPlacements 必须是正整数", { max });
+  const digits = readQuantize(options.quantize);
 
   const origin = decl.origin === undefined ? { x: 0, y: 0, z: 0 } : readVec(decl.origin, "origin");
   const scale = readScale(decl.scale);
@@ -258,7 +276,7 @@ export function expandPattern(decl: PatternDecl, options: ExpandPatternOptions =
     const rotation = baseRotation(line, null, "line");
     return Array.from({ length: count }, (_, index) => ({
       index: [index],
-      position: positionOf(origin.x + step.x * index, origin.y + step.y * index, origin.z + step.z * index),
+      position: positionOf(origin.x + step.x * index, origin.y + step.y * index, origin.z + step.z * index, digits),
       rotation,
       scale,
     }));
@@ -292,7 +310,7 @@ export function expandPattern(decl: PatternDecl, options: ExpandPatternOptions =
           z: position.z + step.z * i + (dim === 0 && oddRow && stagger ? stagger.z : 0),
         };
       });
-      return { index, position: positionOf(position.x, position.y, position.z), rotation, scale };
+      return { index, position: positionOf(position.x, position.y, position.z, digits), rotation, scale };
     });
   }
 
@@ -311,6 +329,7 @@ export function expandPattern(decl: PatternDecl, options: ExpandPatternOptions =
           from.x + (to.x - from.x) * t,
           from.y + (to.y - from.y) * t,
           from.z + (to.z - from.z) * t,
+          digits,
         ),
         rotation,
         scale,
@@ -351,6 +370,7 @@ export function expandPattern(decl: PatternDecl, options: ExpandPatternOptions =
         origin.x + basis.e1.x * circular.radius * cos + basis.e2.x * circular.radius * sin + basis.normal.x * rise * t,
         origin.y + basis.e1.y * circular.radius * cos + basis.e2.y * circular.radius * sin + basis.normal.y * rise * t,
         origin.z + basis.e1.z * circular.radius * cos + basis.e2.z * circular.radius * sin + basis.normal.z * rise * t,
+        digits,
       );
       const rotation: PatternRotation = axis ? spinRotation(axis, angle) : (base ?? [0, 0, 0]);
       return { index: [index], position: pos, rotation, scale };

@@ -53,6 +53,9 @@ public readonly record struct CarrierResult(
 {
     /// <summary>必要条件且已证实存在（实体可用的合取项）。</summary>
     public bool Satisfied => Requirement != CarrierRequirement.Required || State == CarrierState.Present;
+
+    /// <summary>规范实体面状态（唯一映射点经 <see cref="EntityFaceStateMapping"/>；消费方读此，不重写映射）。</summary>
+    public EntityFaceState FaceState => State.ToEntityFaceState();
 }
 
 /// <summary>物化结果（唯一回执形态）。</summary>

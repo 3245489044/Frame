@@ -134,6 +134,20 @@ export {
 export type { SpatialPolicy, SpatialMetrics } from "./spatial.js";
 export { DEFAULT_AGENT_RADIUS, deriveSpatialMetrics } from "./spatial.js";
 
+// ─── 摆位语法（声明式成组：排 / 簇 / 格）────────────────
+export type {
+  FormationBounds,
+  FormationContext,
+  FormationCount,
+  FormationExtent,
+  FormationGap,
+  FormationHost,
+  FormationKind,
+  FormationSeat,
+  FormationSpec,
+} from "./formation.js";
+export { extentAtYaw, formationCount, formationGap, formationSeats } from "./formation.js";
+
 // ─── 随机流 ──────────────────────────────────────────────
 export type { LayoutStreamName, LayoutStreams } from "./streams.js";
 export { createLayoutStream, createLayoutStreams } from "./streams.js";

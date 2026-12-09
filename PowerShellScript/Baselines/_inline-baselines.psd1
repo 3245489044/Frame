@@ -21,5 +21,10 @@
         @{ File = 'Check-ContractSingleSource.ps1'; Origin = 'Debt'; Migrated = $false; DueWhen = 'tryGetBaseline 外置为 ContractSingleSource.psd1' }
         @{ File = 'Check-NodeReadSingleSource.ps1'; Origin = 'Debt'; Migrated = $false; DueWhen = 'normalizeBaseline 外置为 NodeReadSingleSource.psd1' }
         @{ File = 'Check-UiLocDeclaration.ps1'; Origin = 'Debt'; Migrated = $false; DueWhen = 'chineseBaseline 外置为 UiLocDeclaration.psd1' }
+        # 2026-12-09 实测（M8）：恢复可执行后拦到的存量内联基线（只减不增；迁移即外置同名基线文件）。
+        @{ File = 'Check-AgentRuntimeSlots.ps1'; Origin = 'Debt'; Migrated = $false; DueWhen = 'freezeBaseline 外置为 AgentRuntimeSlots.psd1' }
+        @{ File = 'Check-UiBundleSingle.ps1'; Origin = 'Debt'; Migrated = $false; DueWhen = 'modeBaseline 外置为 UiBundleSingle.psd1' }
+        @{ File = 'Check-UiDecisionSingle.ps1'; Origin = 'Debt'; Migrated = $false; DueWhen = 'switchBaseline 外置为 UiDecisionSingle.psd1' }
+
     )
 }

@@ -32,14 +32,20 @@ public sealed class SessionReferenceGrounding
 
     /// <summary>会话根端点：幂等建 session.{name} 端点镜像。</summary>
     public Task EnsureSessionMirrorAsync(string sessionName, CancellationToken ct = default)
-        => _mirrors.EnsureResourceAsync(
-            new ResourceIdentifier { ResourceType = NodeResourceTypes.Session, Id = SessionNodeId(sessionName) },
-            SessionNodeId(sessionName), ct);
+    {
+        var sessionKey = SessionMessageKeys.SessionRootRef(sessionName);
+        return _mirrors.EnsureResourceAsync(
+            new ResourceIdentifier { ResourceType = NodeResourceTypes.Session, Id = sessionKey.Value },
+            sessionKey.Value, ct);
+    }
 
     /// <summary>移除会话根端点镜像（级联清边）。</summary>
     public Task RemoveSessionMirrorAsync(string sessionName, CancellationToken ct = default)
-        => _graph.DeleteEndpointDurablyAsync(
-            new ResourceIdentifier { ResourceType = NodeResourceTypes.Session, Id = SessionNodeId(sessionName) }, "session-removed", ct);
+    {
+        var sessionKey = SessionMessageKeys.SessionRootRef(sessionName);
+        return _graph.DeleteEndpointDurablyAsync(
+            new ResourceIdentifier { ResourceType = NodeResourceTypes.Session, Id = sessionKey.Value }, "session-removed", ct);
+    }
 
     /// <summary>会话归属边（session_owns）：把业务节点挂到会话根（幂等加法）。</summary>
     public async Task AddSessionMessageLinkAsync(string sessionName, string workflowId, string nodeKey, CancellationToken ct = default)
@@ -72,8 +78,6 @@ public sealed class SessionReferenceGrounding
             .Select(k => new NodeProjectionItem(k, workflowId, ParseMsgSeq(k)))
             .ToList();
     }
-
-    private static string SessionNodeId(string sessionName) => SessionMessageKeys.SessionRoot(sessionName);
 
     private static int ParseMsgSeq(string? nodeKey) => SessionMessageKeys.ParseSeq(nodeKey);
 }

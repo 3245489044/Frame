@@ -42,8 +42,6 @@
     ); Origin = 'Derived'; DueWhen = 'K3 重键后应清空' }
 
     # G6 node 端点 A 形态不动点（body=Node(location,body)；缺 Location/缺 wf 前缀计入）
-    # 单一计数键 = node-endpoint-shape（逐 key 展开会让基线膨胀；样本在门禁输出里可见化）
-    G6 = @{ Origin = 'Derived'; DueWhen = 'R1 重键后应降为 0'; Value = @(
-        @{ Key = 'node-endpoint-shape'; Count = 9 }
-    ) }
+    # 2026-12-09 R2 重键后实测 0（9 条已迁）；目标恒为空，新增即红。
+    G6 = @{ Origin = 'Derived'; DueWhen = '恒为空（A 方案重键已完成）'; Value = @() }
 }

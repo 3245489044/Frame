@@ -95,6 +95,12 @@ public sealed class UniversalReferenceResourceReferenceStore : IResourceReferenc
         => throw new NotSupportedException(
             "universal-reference-adapter: 读面不提供 CreatedSeq（序不可判）；有序读走 ReferenceGraphCoordinator。");
 
+    /// <summary>全边枚举不可用：底层 manager 无全边读面 ⇒ 显式 T 出口（禁逐端点拼凑冒充）。</summary>
+    public Task<IReadOnlyList<UniversalWorkflowFramework.StorageFramework.Abstractions.ResourceReference>> GetAllReferencesAsync(
+        CancellationToken ct = default)
+        => throw new NotSupportedException(
+            "universal-reference-adapter: 无全边枚举读面；请用 ReferenceGraphCoordinator / GraphResourceStore。");
+
     private ReferenceType ToReferenceType(string refType)
     {
         if (_registry is not null)

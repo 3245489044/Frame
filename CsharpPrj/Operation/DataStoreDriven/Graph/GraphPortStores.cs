@@ -82,6 +82,10 @@ public sealed class GraphResourceStore : IResourceReferenceStore
     public Task<IReadOnlyList<ResourceReference>> GetReferencesAsync(ResourceIdentifier resourceId,
         bool includeIncoming = true, CancellationToken ct = default)
         => Port.GetReferencesAsync(resourceId, includeIncoming, ct);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ResourceReference>> GetAllReferencesAsync(CancellationToken ct = default)
+        => Port.GetAllReferencesAsync(ct);
 }
 
 /// <summary>

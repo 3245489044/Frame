@@ -9,7 +9,8 @@
 
 import type { AnchorDecl, NodeDecl, SceneDecl, TransformDecl } from "scene-framework";
 
-import type { LayoutAnchorKind, LayoutPlan } from "./plan.js";
+import type { LayoutAnchorKind, LayoutGroup, LayoutPlan } from "./plan.js";
+import { shellTop } from "./shell.js";
 
 export interface LayoutSceneOptions {
   id?: string;
@@ -22,6 +23,19 @@ export interface LayoutSceneOptions {
   includeProps?: boolean;
   includeWalls?: boolean;
   includeFloors?: boolean;
+  /**
+   * 是否输出**建筑结构**节点：`layout.group`（围合组 + 外壳规格）、`layout.shell`（屋顶/女儿墙）、
+   * `layout.opening`（立面开口）、`layout.gate`（场地大门）。
+   *
+   * 默认输出——"整体是一栋建筑"这件事应该由布局层声明，而不是让每个产品自己从 layout 反推。
+   * 这些节点都**不带碰撞**：壳体挡人是产品的事（它知道墙要多厚、屋顶要不要走人）。
+   */
+  includeStructure?: boolean;
+  /** 结构节点的 kind 覆盖；缺省 layout.group / layout.shell / layout.opening / layout.gate。 */
+  groupKind?: string;
+  shellKind?: string;
+  openingKind?: string;
+  gateKind?: string;
 }
 
 const DEFAULT_ANCHOR_KINDS: Record<LayoutAnchorKind, string> = {
@@ -47,6 +61,9 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
   if (options.includeFloors !== false) {
     for (const room of plan.rooms) {
       const loc = place(`floor.${room.index}`, room.center.x, room.center.y, room.center.z);
+      // 房间分到的 program（骨架/主题/天花开间档）跟着地板节点走：渲染侧按房间建几何时，
+      // 拿到的就只是这一间房的标签，不用再去查产品的表、也不用猜 roomId 的映射。
+      const program = plan.programs?.[room.id];
       nodes.push({
         id: `floor.${room.index}`,
         loc,
@@ -56,6 +73,9 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
           depth: room.max.z - room.min.z,
           roomId: room.id,
           role: room.role,
+          ...(room.contentKey ? { contentKey: room.contentKey } : {}),
+          ...(program ? { programId: program.id } : {}),
+          ...(program?.data ? { program: program.data } : {}),
         },
         tags: ["layout", "floor", room.role],
       });
@@ -164,8 +184,100 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
     });
   }
 
-  for (const anchor of plan.anchors) {
-    const kind = options.anchorKinds?.[anchor.kind] ?? DEFAULT_ANCHOR_KINDS[anchor.kind];
+  // ── 建筑结构：组 / 外壳 / 开口 / 大门 ───────────────────────
+  //
+  // 这些节点的职责是**声明**，不是几何：告诉渲染侧"这栋楼由哪几块空间并成、外壳多高、
+  // 屋顶是平是坡、女儿墙多厚、哪条边开着 6 米宽的卸货口"。墙段节点只给墙体本身；
+  // 屋顶、女儿墙、洞口收边这些都没有对应墙段，只能由结构节点表达。
+  if (options.includeStructure !== false) {
+    const cell = plan.grid.cell;
+    for (const group of plan.groups ?? []) {
+      const center = groupCenterWorld(group, cell);
+      const loc = place(`group.${group.id}`, center.x, 0, center.z);
+      nodes.push({
+        id: `group.${group.id}`,
+        loc,
+        kind: options.groupKind ?? "layout.group",
+        params: {
+          groupKind: group.kind,
+          spaceIds: group.spaceIds,
+          cell,
+          footprint: group.footprint.map((rect) => ({
+            x: rect.x * cell,
+            z: rect.z * cell,
+            w: rect.w * cell,
+            d: rect.d * cell,
+          })),
+          ...(group.shell ? { shellHeight: group.shell.height, profileKey: group.shell.profileKey } : {}),
+        },
+        tags: ["layout", "group", group.kind],
+      });
+
+      if (!group.shell) continue;
+      const shell = group.shell;
+      // 外壳顶面：同一组立面墙顶齐平后再抬 `height`；没有立面墙时退回"外壳高度"本身。
+      const top = shellTopOf(plan, group, shell.height);
+      const shellLoc = place(`shell.${group.id}`, center.x, top, center.z);
+      nodes.push({
+        id: `shell.${group.id}`,
+        loc: shellLoc,
+        kind: options.shellKind ?? "layout.shell",
+        params: {
+          groupId: group.id,
+          height: shell.height,
+          top,
+          profileKey: shell.profileKey,
+          roof: { style: shell.roof.style, rise: shell.roof.rise, parapet: shell.roof.parapet },
+          openingIds: shell.openingIds,
+          cell,
+          footprint: group.footprint.map((rect) => ({
+            x: rect.x * cell,
+            z: rect.z * cell,
+            w: rect.w * cell,
+            d: rect.d * cell,
+          })),
+        },
+        tags: ["layout", "shell", shell.roof.style],
+      });
+    }
+
+    for (const opening of plan.openings ?? []) {
+      const mid = (opening.span[0] + opening.span[1]) / 2;
+      const loc =
+        opening.wallAxis === "x"
+          ? place(`opening.${opening.index}`, mid, 0, opening.coord)
+          : place(`opening.${opening.index}`, opening.coord, 0, mid);
+      nodes.push({
+        id: `opening.${opening.index}`,
+        loc,
+        kind: options.openingKind ?? "layout.opening",
+        params: {
+          a: opening.a,
+          b: opening.b,
+          wallAxis: opening.wallAxis,
+          coord: opening.coord,
+          span: opening.span,
+          width: opening.width,
+          ...(opening.height !== undefined ? { height: opening.height } : {}),
+          profileKey: opening.profileKey,
+        },
+        tags: ["layout", "opening", opening.profileKey, "no-collider"],
+      });
+    }
+
+    for (const gate of plan.zone?.gates ?? []) {
+      const loc = place(`gate.${gate.id}`, gate.center.x, 0, gate.center.z);
+      nodes.push({
+        id: `gate.${gate.id}`,
+        loc,
+        kind: options.gateKind ?? "layout.gate",
+        params: { side: gate.side, width: gate.width, centerX: gate.center.x, centerZ: gate.center.z },
+        tags: ["layout", "gate", gate.side, "no-collider"],
+      });
+    }
+  }
+
+  for (const anchor of plan.anchors) {    const kind = options.anchorKinds?.[anchor.kind] ?? DEFAULT_ANCHOR_KINDS[anchor.kind];
     const loc = place(`anchor.${anchor.id}`, anchor.position.x, anchor.position.y, anchor.position.z, anchor.yaw);
     anchors.push({
       id: anchor.id,
@@ -184,4 +296,28 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
     nodes,
     anchors,
   };
+}
+
+/** 组并集的外接中心（世界坐标）；用来给组/外壳节点落点，几何本身看 footprint。 */
+function groupCenterWorld(group: LayoutGroup, cell: number): { x: number; z: number } {
+  if (group.footprint.length === 0) return { x: 0, z: 0 };
+  let minX = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxZ = -Infinity;
+  for (const rect of group.footprint) {
+    minX = Math.min(minX, rect.x * cell);
+    minZ = Math.min(minZ, rect.z * cell);
+    maxX = Math.max(maxX, (rect.x + rect.w) * cell);
+    maxZ = Math.max(maxZ, (rect.z + rect.d) * cell);
+  }
+  return { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 };
+}
+
+/**
+ * 外壳顶面与屋顶板片统一在 `shell.ts`：声明节点和出壳几何必须同一口径，
+ * 否则"节点写着 9 米、屋顶画在 6 米"这种账，只有在截图里才看得出来。
+ */
+function shellTopOf(plan: LayoutPlan, group: LayoutGroup, shellHeight: number): number {
+  return shellTop(plan, group, shellHeight);
 }

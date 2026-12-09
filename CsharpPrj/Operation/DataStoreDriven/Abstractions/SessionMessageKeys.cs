@@ -47,6 +47,10 @@ public static class SessionMessageKeys
     /// <summary>会话根 Id（<c>session.{name}</c>）：会话图子图端点键，与会话消息键同族（身份前缀归一单源）。</summary>
     public static string SessionRoot(string sessionName) => NodeEndpointIds.Session(sessionName);
 
+    /// <summary>会话根键（类型化；族 = 本文法 id）：图端点构造入口的唯一透出形态。</summary>
+    public static Modules.KeySpace.Model.KeyRef SessionRootRef(string sessionName)
+        => Modules.KeySpace.Model.KeyRef.Of(KeyGrammar.GrammarId, SessionRoot(sessionName));
+
     /// <summary>
     /// 构造会话消息节点键：<c>session.{name}.r{round}.{kind}.{ordinal}</c>
     /// （逐字等价声明面 <c>messages.json</c> 的位置键模板；<c>ordinal</c> = 轮内全局到达序）。

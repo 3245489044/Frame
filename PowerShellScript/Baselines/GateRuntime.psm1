@@ -1033,10 +1033,22 @@ function New-GateContext {
 #>
 function Add-GateViolation {
     param(
-        [Parameter(Mandatory = $true, Position = 0)][string]$Id,
-        [Parameter(Mandatory = $true, Position = 1)][AllowEmptyString()][string]$Message,
-        [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Violations
+        [Parameter(Position = 0)][AllowNull()][string]$Id,
+        [Parameter(Position = 1)][AllowNull()][AllowEmptyString()][string]$Message,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Violations
     )
+    # 缺参 = 门禁脚本违约：非交互管线不得进入强制参数提示（曾导致 -Tier fast 全跑永久挂死）。
+    # 处置为显式 fail-fast（脚本非零退出），而非交互式询问。
+    $ConfirmPreference = 'None'
+    if ($null -eq $Violations) {
+        throw 'Add-GateViolation 违约：缺少 -Violations（须传 New-GateContext 的 Violations 清单）'
+    }
+    if ([string]::IsNullOrWhiteSpace($Id)) {
+        throw 'Add-GateViolation 违约：缺少 -Id（判据编号不可为空）'
+    }
+    if ($null -eq $Message) {
+        throw "Add-GateViolation 违约：$Id 缺少 -Message"
+    }
     $prefix = if ($Id -match '^\s*\[[^\]]+\]\s*$') { $Id.Trim() } else { '[' + $Id.Trim() + ']' }
     $Violations.Add("$prefix $Message")
 }

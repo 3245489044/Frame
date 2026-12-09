@@ -681,6 +681,33 @@ public sealed partial class ReferenceGraphCoordinator : IResourceReferenceStore,
         }));
     }
 
+    /// <summary>
+    /// 全边枚举（迁移/对账用）：直接读边真源 <c>ur_references</c>，不依赖端点注册表
+    /// ⇒ 未注册端点的边同样可见（与逐端点读的差异是结构事实，不是口径偏好）。
+    /// </summary>
+    public Task<IReadOnlyList<ResourceReference>> GetAllReferencesAsync(CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<ResourceReference>>(ReadLocked(ct, () =>
+        {
+            var result = new List<ResourceReference>();
+            foreach (var doc in _edges.FindAll())
+            {
+                var e = ReadEdgeDoc(doc);
+                if (e is null) continue;
+                if (string.IsNullOrWhiteSpace(e.SourceId) || string.IsNullOrWhiteSpace(e.TargetId)) continue;
+                result.Add(new ResourceReference
+                {
+                    Source = KeyToIdentifier(e.SourceId),
+                    Target = KeyToIdentifier(e.TargetId),
+                    RefType = e.RefType,
+                    Strength = e.Strength,
+                    IsIncoming = false,
+                    CreatedSeq = e.CreatedSeq,
+                });
+            }
+
+            return result;
+        }));
+
     /// <summary>旧形态端点键（剥 <c>@location</c>）；与当前键相同 ⇒ null（无需回退）。</summary>
     private string? EndpointLegacyKey(ResourceIdentifier id, string currentKey)
     {

@@ -27,7 +27,7 @@
             @{ OriginalPath = 'Frame/CsharpPrj/Operation/FrontEndDriven/ControlLookup/SplitterPanelRegistry.cs'; Kind = 'GONE'; Gate = 'CF-W-12-SemanticReadClassified'; Date = '2026-11-11'; Reason = '整类删除（余量归入 SplitterPanelHelper.cs，后者已在基线内 3 处）；原 1 处随之消失' }
         )
         Origin  = 'Verdict'
-        DueWhen = ''
+        DueWhen = 'CF-W-12 语义读取收归 Adapter 后重裁；新增销账项须先确认原路径无实体（GONE/DEPRECATED_ONLY 可判）'
     }
 
     ScanFiles = @{ Value = 390; Origin = 'Derived'; DueWhen = '' }

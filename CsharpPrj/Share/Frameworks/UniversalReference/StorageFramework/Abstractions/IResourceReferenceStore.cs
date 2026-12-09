@@ -39,6 +39,17 @@ public interface IResourceReferenceStore
 
 
     Task<IReadOnlyList<ResourceReference>> GetReferencesAsync(ResourceIdentifier resourceId, bool includeIncoming = true, CancellationToken ct = default);
+
+    /// <summary>
+    /// 全边枚举（迁移/对账用；返回图中全部引用边，含 <see cref="ResourceReference.CreatedSeq"/>）。
+    /// <para>
+    /// 缺省 = 不可判定（T 出口）：实现须显式提供；禁以「逐端点取边」冒充全边——
+    /// 后者只覆盖已注册端点，未注册端点的边会被静默漏掉（DUP-4/ERR-1）。
+    /// </para>
+    /// </summary>
+    Task<IReadOnlyList<ResourceReference>> GetAllReferencesAsync(CancellationToken ct = default)
+        => throw new NotSupportedException(
+            "resource-reference-store: 未实现全边枚举（禁以逐端点读冒充；须由边真源实现）");
 }
 
 /// <summary>一条引用关系记录。</summary>

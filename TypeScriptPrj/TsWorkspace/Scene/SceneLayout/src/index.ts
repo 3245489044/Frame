@@ -216,6 +216,7 @@ export type {
   LayoutRect,
   LayoutRoofSpec,
   LayoutRoom,
+  LayoutRoomProgram,
   LayoutShell,
   LayoutSpace,
   LayoutSurfaceRegion,
@@ -282,4 +283,8 @@ export { countColliders, enforceColliderBudget } from "./budget.js";
 
 // ─── 内容程序 ────────────────────────────────────────────
 export type { ProgramAssignment } from "./programs.js";
-export { assignContentPrograms } from "./programs.js";
+export { assignContentPrograms, programLabelsOf } from "./programs.js";
+
+// ─── 外壳板片（屋顶 / 女儿墙）─────────────────────────────
+export type { ShellFrame, ShellFrameOptions, ShellPanel } from "./shell.js";
+export { buildShellFrame, groupRectWorld, shellTop } from "./shell.js";

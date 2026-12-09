@@ -157,6 +157,13 @@ export interface ContentProgramSpec {
   weight?: number;
   /** 只分配给这些房间角色；缺省不限。用来把"卸货厅"钉在入口。 */
   roles?: readonly LayoutRole[];
+  /**
+   * 配合 `roles` 使用：声明了 roles 的 program 若设 `exclusive`，这些角色的房间**只能**用它。
+   *
+   * 没有这一条时 `roles` 只是"允许范围"——入口房照样可能抽到主仓，
+   * 而"出生区必须干净"是语义要求，不是概率问题。多个 exclusive 命中同一角色时按权重取一。
+   */
+  exclusive?: boolean;
   /** 覆盖每房间搜刮配额（含 0，表示这间不放）。 */
   loot?: CountRange;
   /** 覆盖每房间刷怪配额。 */
@@ -165,16 +172,24 @@ export interface ContentProgramSpec {
   densityScale?: number;
   /** 同一 program 两次出现的最小间隔（按房间序号）；默认 0 = 不限。 */
   minSeparation?: number;
+  /**
+   * 不透明标签：框架**不认识**内容，只负责把它原样带到 `SceneDecl`（`layout.group` / `layout.floor` 的
+   * params）。产品在这里挂 `archetypeId / themeDomain / ceiling / openingProfile` 之类的语义，
+   * 框架侧不用新增字段就能透传——这是"语义留在产品、机制留在框架"的分界。
+   */
+  data?: Readonly<Record<string, unknown>>;
 }
 
 export interface NormalizedContentProgram {
   readonly id: string;
   readonly weight: number;
   readonly roles?: readonly LayoutRole[];
+  readonly exclusive?: boolean;
   readonly loot?: CountRange;
   readonly spawn?: CountRange;
   readonly densityScale?: number;
   readonly minSeparation: number;
+  readonly data?: Readonly<Record<string, unknown>>;
 }
 
 export interface RoomTemplate {
@@ -414,10 +429,12 @@ function normalizeContentProgram(spec: ContentProgramSpec): NormalizedContentPro
     id: spec.id,
     weight: spec.weight ?? 1,
     roles: spec.roles,
+    exclusive: spec.exclusive,
     loot: spec.loot,
     spawn: spec.spawn,
     densityScale: spec.densityScale,
     minSeparation: spec.minSeparation ?? 0,
+    data: spec.data,
   };
 }
 
@@ -506,6 +523,9 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
       }
       if (program.densityScale !== undefined && !(program.densityScale > 0)) {
         bag.error(LayoutDiagnosticCode.ConfigProgramInvalid, `program ${program.id} 的 densityScale 必须 > 0`, { path });
+      }
+      if (program.exclusive && (!program.roles || program.roles.length === 0)) {
+        bag.error(LayoutDiagnosticCode.ConfigProgramInvalid, `program ${program.id} 声明了 exclusive 但没有 roles`, { path });
       }
       if (!Number.isInteger(program.minSeparation) || program.minSeparation < 0) {
         bag.error(LayoutDiagnosticCode.ConfigProgramInvalid, `program ${program.id} 的 minSeparation 必须是非负整数`, { path });

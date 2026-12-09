@@ -18,7 +18,8 @@ public sealed record EndpointRekeyAction(
     string RefType,
     ResourceIdentifier Source,
     ResourceIdentifier Target,
-    ResourceIdentifier NewSource);
+    ResourceIdentifier NewSource,
+    ResourceIdentifier? NewTarget = null);
 
 /// <summary>无法机械重键的边（可见化，不猜测、不重连）。</summary>
 public sealed record EndpointRekeyOrphan(string RefType, string SourceId, string TargetId, string Reason);
@@ -39,8 +40,8 @@ public sealed record EndpointRekeyPlan(
 public sealed record EndpointRekeyResult(int Rekeyed, int Orphans, int Retired);
 
 /// <summary>
-/// 端点键重键（数据迁移单点，K3）：把历史三重前缀 / 单层端点前缀与 <c>task:history:*</c> 会话任务边
-/// 归位到「裸身份」口径（图端点 Id 与关系内核写边一致）。
+/// 端点键重键（数据迁移单点，K3）：把历史三重前缀 / 单层端点前缀、<c>task:history:*</c> 会话任务边，
+/// 以及 node 端点（源/目标两侧）归位到统一键空间（图端点 Id 与关系内核/域投影同形）。
 /// <para>
 /// 写边铁律：本类只编排，写原语一律经 <see cref="ReferenceGraphCoordinator"/> 的
 /// <c>AddReferenceAsync/RemoveReferenceAsync</c>（唯一写边 owner），禁直接操作集合。
@@ -55,7 +56,7 @@ public static class EndpointKeyRekey
     ///    否则按 <c>Location</c>（= workflowId）重键为 A 形态；缺 Location ⇒ orphan（不猜默认值，D1）；
     /// ③ task 源 <c>history:*</c>：按 <c>history_owns_task</c> 1:1 映射到成员 task；无配对/歧义 ⇒ orphan（保留原边）；
     /// ④ task 源 <c>session</c> 等：<c>ur_tasks</c> 无该行 ⇒ orphan；
-    /// ⑤ 其余（session 源）与全部 target：保持（<c>agent-round.</c> 是合法 workflowId）。
+    /// ⑤ 其余（session 源）：<c>agent-round.</c> 是合法 workflowId，保持；node target 侧按同一 A 判据一并重键。
     /// </summary>
     /// <param name="edges">图中全部出边（<c>includeIncoming:false</c> 采集）。</param>
     /// <param name="taskKeys">实体真源 <c>ur_tasks</c> 的主键集。</param>
@@ -92,6 +93,31 @@ public static class EndpointKeyRekey
         {
             if (e.Source?.Id is null || e.Target?.Id is null) continue;
 
+            // A 方案对**两侧**同一判据：node 端点 Id = {workflowId}.{nodeKey}[@instanceKey]，Location = workflowId。
+            // 存量 target 侧（task→node 的 cross_db_link 等）同样未带 wf 前缀 ⇒ 必须一起重键，否则探针仍 miss。
+            ResourceIdentifier? newTarget = null;
+            if (IsType(e.Target, NodeResourceTypes.Node))
+            {
+                var targetWorkflowId = (e.Target.Location ?? string.Empty).Trim();
+                if (targetWorkflowId.Length == 0)
+                {
+                    orphans.Add(new EndpointRekeyOrphan(e.RefType, e.Source.Id, e.Target.Id,
+                        "node 目标端点缺 Location（A 形态要求 Location=workflowId），不猜默认值"));
+                    continue;
+                }
+
+                var newTargetId = NodeEndpointIds.Node(targetWorkflowId, e.Target.Id);
+                if (!string.Equals(newTargetId, e.Target.Id, StringComparison.Ordinal))
+                {
+                    newTarget = new ResourceIdentifier
+                    {
+                        ResourceType = e.Target.ResourceType,
+                        Id = newTargetId,
+                        Location = targetWorkflowId,
+                    };
+                }
+            }
+
             if (IsType(e.Source, NodeResourceTypes.History))
             {
                 // 规范面 = 裸身份（与关系内核写边同一键空间）；legacy history.{id} / 三重前缀一律归位。
@@ -104,8 +130,13 @@ public static class EndpointKeyRekey
                 }
                 if (!string.Equals(newId, e.Source.Id, StringComparison.Ordinal))
                 {
-                    actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target, WithId(e.Source, newId)));
+                    actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target, WithId(e.Source, newId), newTarget));
                     retired[e.Source.GetUniqueKey()] = e.Source;
+                    continue;
+                }
+                if (newTarget is not null)
+                {
+                    actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target, e.Source, newTarget));
                     continue;
                 }
                 unchanged++;
@@ -129,7 +160,14 @@ public static class EndpointKeyRekey
                 {
                     // 不把旧端点加入 RetiredSources：node 端点可能被其它边引用，先只重键本条边。
                     actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target,
-                        new ResourceIdentifier { ResourceType = e.Source.ResourceType, Id = newNodeId, Location = workflowId }));
+                        new ResourceIdentifier { ResourceType = e.Source.ResourceType, Id = newNodeId, Location = workflowId },
+                        newTarget));
+                    continue;
+                }
+
+                if (newTarget is not null)
+                {
+                    actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target, e.Source, newTarget));
                     continue;
                 }
 
@@ -153,7 +191,7 @@ public static class EndpointKeyRekey
                             $"history {historyId} 无 history_owns_task 成员边，不迁移（保留）"));
                         continue;
                     }
-                    actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target, WithId(e.Source, member)));
+                    actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target, WithId(e.Source, member), newTarget));
                     continue;
                 }
 
@@ -163,7 +201,20 @@ public static class EndpointKeyRekey
                         "ur_tasks 无该行（幻影 task 端点），不猜测重连"));
                     continue;
                 }
+
+                if (newTarget is not null)
+                {
+                    actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target, e.Source, newTarget));
+                    continue;
+                }
+
                 unchanged++;
+                continue;
+            }
+
+            if (newTarget is not null)
+            {
+                actions.Add(new EndpointRekeyAction(e.RefType, e.Source, e.Target, e.Source, newTarget));
                 continue;
             }
 
@@ -189,7 +240,8 @@ public static class EndpointKeyRekey
         {
             ct.ThrowIfCancellationRequested();
 
-            if (ports is not null && ports.Operations.ResolveByEdge(action.RefType, remove: false) is { } ensureOp)
+            if (ports is not null && action.NewTarget is null &&
+                ports.Operations.ResolveByEdge(action.RefType, remove: false) is { } ensureOp)
             {
                 var request = new RelationRequest(
                     action.NewSource.Id ?? string.Empty,
@@ -207,7 +259,10 @@ public static class EndpointKeyRekey
             }
             else
             {
-                await graph.AddReferenceAsync(action.NewSource, action.Target, action.RefType, 1.0, ct).ConfigureAwait(false);
+                // target 侧重键：target 的 Location 与 source 命名空间可不一致，单 Namespace 的 RelationRequest 无法表达
+                // ⇒ 走协调器原语（仍是唯一写边 owner；不新增第二写路径）。
+                var newTarget = action.NewTarget ?? action.Target;
+                await graph.AddReferenceAsync(action.NewSource, newTarget, action.RefType, 1.0, ct).ConfigureAwait(false);
                 await graph.RemoveReferenceAsync(action.Source, action.Target, action.RefType, ct).ConfigureAwait(false);
             }
 

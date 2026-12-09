@@ -48,7 +48,7 @@ import {
   type LayoutZone,
 } from "./plan.js";
 import type { SampleBox } from "./sampling.js";
-import { assignContentPrograms } from "./programs.js";
+import { assignContentPrograms, programLabelsOf } from "./programs.js";
 import { createLayoutStreams } from "./streams.js";
 import { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
 import { validateLayout } from "./validate.js";
@@ -358,6 +358,8 @@ function finishPlan(
 
   const digest = structureDigest(finalRooms, doors, walls, parts);
   const contentDigest = contentDigestOf(props, anchorPlacement.anchors);
+  // 程序标签随计划一起走：`SceneDecl` 从 `plan.programs` 取语义，不必再让产品把表传第二遍。
+  const programs = programLabelsOf(config.contentPrograms, programAssign.byRoom);
   const provisional: LayoutPlan = {
     seed: String(config.seed),
     digest,
@@ -371,6 +373,7 @@ function finishPlan(
     anchors: anchorPlacement.anchors,
     diagnostics: bag.toArray(),
     ...(parts ? { groups: parts.groups, openings: parts.openings, zone: parts.zone } : {}),
+    ...(programs ? { programs } : {}),
   };
 
   const validation = validateLayout(provisional);

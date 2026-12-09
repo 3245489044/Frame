@@ -665,6 +665,18 @@
         Note = 'Card 中性契约边界：CB-1 契约零依赖 / CB-2 适配器单边引用（Agent→Contract，Engine→Contract+Scene，禁互引/禁 Frame）/ CB-3 契约公开面无委托与句柄 / CB-4 契约副本唯一（Shared\CsharpPrj）；自带 Good/Bad 自证 + -NegativeControl'
         Tier = 'full'
     }
+    CarrierKeyTemplateParity = @{
+        Args = @{
+            Check = $true
+            NegativeControl = $true
+        }
+        Domain = 'KeySpace'
+        Expect = 0
+        Family = 'Declaration'
+        Form = 'Consistency'
+        Note = '载体键模板对拍（R5/B1）：graph.endpoint 载体的 key= 形状必须恰命中一个 */Endpoint 面模板（唯一承载）；边名不得模板化；负对照（无候选/多族歧义/边名模板化）必红'
+        Tier = 'fast'
+    }
     CarrierNeutral = @{
         Args = @{
             Check = $true
@@ -1625,7 +1637,7 @@
         }
         Domain = 'Data'
         Expect = 0
-        Note = '端点键一致性（node/task 加载失败）：G1 history 源 ∈ 历史根派生端点 / G2 cross_db_link task 源 ∈ 树可达成员 / G3 端点 Id 不动点 / G4 session 源不动点；基线棘轮只降不升 + 负对照'
+        Note = '端点键一致性（node/task 加载失败）：G1 history 源 ∈ 历史根派生端点 / G2 cross_db_link task 源 ∈ 树可达成员 / G3 端点 Id 不动点 / G4 session 源不动点 / G6 node 端点 A 形态不动点（body=Node(location,body)，缺 Location 或未带 wf 前缀即违规）；基线棘轮只降不升 + 负对照'
         Tier = 'fast'
     }
     EngineAssemblyPlan = @{

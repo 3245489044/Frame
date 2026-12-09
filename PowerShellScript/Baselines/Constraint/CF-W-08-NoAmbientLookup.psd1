@@ -21,7 +21,7 @@
     WriteOffs = @{
         Value   = @()
         Origin  = 'Verdict'
-        DueWhen = ''
+        DueWhen = 'CW-08 环境查找面归零（改为构造注入）后重裁；新增销账项须先确认实体不存在且债务不随实体转移'
     }
 
     # 棘轮：实现侧明确环境查找调用点（AppServiceProvider.Resolve / NodePortContractRegistry.Configure|Shared）。

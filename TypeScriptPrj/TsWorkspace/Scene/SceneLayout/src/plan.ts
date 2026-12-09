@@ -250,6 +250,17 @@ export interface LayoutPlan {
   readonly groups?: readonly LayoutGroup[];
   /** 全部开口；doors 是其中“两侧都是房间”的子集。 */
   readonly openings?: readonly LayoutOpening[];
+  /**
+   * 每间房分到的内容程序（roomId → id + 不透明标签）。
+   * 只有配了 `contentPrograms` 才存在；不进结构摘要（内容归属不是几何）。
+   */
+  readonly programs?: Readonly<Record<string, LayoutRoomProgram>>;
+}
+
+/** 房间 → 内容程序：`data` 是产品挂的不透明标签，框架原样透传。 */
+export interface LayoutRoomProgram {
+  readonly id: string;
+  readonly data?: Readonly<Record<string, unknown>>;
 }
 
 /** 结构摘要的可选扩展部分：只有非空时才进入摘要，保证退化模式逐位一致。 */
@@ -267,7 +278,9 @@ export function structureDigest(
   parts?: StructureDigestParts,
 ): string {
   return digestOf({
-    rooms,
+    // `contentKey` 是"这间房分到什么内容程序"，属于内容归属，不是结构：
+    // 把它算进结构摘要会让"改 program 表"看起来像"改了房间几何"，而实际几何一位没动。
+    rooms: rooms.map(({ contentKey, ...rest }) => rest),
     doors,
     walls,
     zone: parts?.zone,

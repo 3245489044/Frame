@@ -355,10 +355,11 @@
 | `ThreadingLogKeys` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-ThreadingLogKeys.ps1` |
 | `WorkflowProjectionContract` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-WorkflowProjectionContract.ps1` |
 
-## KeySpace（20 件）
+## KeySpace（21 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
+| `CarrierKeyTemplateParity` | fast | 0 | Declaration | Consistency | `Environment\CentralTest\Tools\Gate\KeySpace\Check-CarrierKeyTemplateParity.ps1` |
 | `DeclarationClosure` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-DeclarationClosure.ps1` |
 | `DispatchTraceSchema` | fast | 0 | Observability | Closure | `Environment\CentralTest\Tools\Gate\KeySpace\Observability\Check-DispatchTraceSchema.ps1` |
 | `ExecutionOwnership` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\KeySpace\Check-ExecutionOwnership.ps1` |

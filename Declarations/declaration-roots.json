@@ -1,0 +1,75 @@
+{
+  "$comment": "声明根清单（唯一跨仓取数入口）：门禁/装载器/生成器只从这里读根，禁各自硬编码 Projects\\Plug\\Agent\\Config。roots[].id 稳定不变；规划中的根登记在 planned[]，到期必须销账。本文件只管「根在哪」；根内目录→逻辑名的布局仍由 roots[].layout 指向的 declaration-layout.json 单源持有（域分离，禁复制 roles 表）。",
+  "schema": "declaration-roots-v1",
+  "roots": [
+    {
+      "id": "agent-config",
+      "owner": "Projects",
+      "kinds": [ "ushar", "json" ],
+      "path": "Projects/Plug/Agent/Config",
+      "layout": "Projects/Plug/Agent/Config/declaration-layout.json",
+      "roles": [ "*" ]
+    },
+    {
+      "id": "agent-node",
+      "owner": "Projects",
+      "kinds": [ "ushar" ],
+      "path": "Projects/Plug/Agent/Config/nodes",
+      "roles": [ "nodes" ]
+    },
+    {
+      "id": "agent-gather-decl",
+      "owner": "Projects",
+      "kinds": [ "ushar" ],
+      "path": "Projects/Plug/Agent/Config/nodes/gather",
+      "roles": [ "nodes" ]
+    },
+    {
+      "id": "agent-gather-view",
+      "owner": "Projects",
+      "kinds": [ "json" ],
+      "path": "Projects/Plug/Agent/Config/gather",
+      "roles": [ "gather" ],
+      "generated": true
+    },
+    {
+      "id": "agent-instance",
+      "owner": "Projects",
+      "kinds": [ "json" ],
+      "path": "Projects/Plug/Agent/Config/instances",
+      "roles": [],
+      "generated": true,
+      "generatedFrom": "agent-node"
+    },
+    {
+      "id": "agent-runtime",
+      "owner": "Projects",
+      "kinds": [ "ushar" ],
+      "path": "Projects/Plug/Agent/Config/runtime",
+      "roles": [ "runtime" ]
+    },
+    {
+      "id": "agent-ui",
+      "owner": "Projects",
+      "kinds": [ "json" ],
+      "path": "Projects/Plug/Agent/Config/ui",
+      "roles": [ "ui" ]
+    }
+  ],
+  "planned": [
+    {
+      "id": "base",
+      "owner": "Frame",
+      "path": "Frame/Declarations/base",
+      "dueWhen": "B1（base 上移）：foundation/* 与通用预算/帧类别上移后登记为正式根",
+      "state": "planned"
+    }
+  ],
+  "frozen": [
+    {
+      "id": "declared-bundle",
+      "path": "Projects/Plug/Agent/src/Agent.Core/Runtime/Declared",
+      "kinds": [ "manifest", "roundspec", "schema", "feature", "workspace-parts", "workspace-texts" ]
+    }
+  ]
+}

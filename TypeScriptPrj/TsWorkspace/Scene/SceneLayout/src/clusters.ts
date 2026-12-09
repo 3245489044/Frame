@@ -26,6 +26,7 @@ import { rectCenter, roomWorld, toGridRect, type Rect } from "./rooms.js";
 import type { LayoutStreams } from "./streams.js";
 import { buildWalls } from "./walls.js";
 import { buildZone } from "./zone.js";
+import { assignContentPrograms, type ProgramAssignment } from "./programs.js";
 
 export interface ClusterGraph {
   readonly rooms: readonly LayoutRoom[];
@@ -35,6 +36,8 @@ export interface ClusterGraph {
   readonly openings: readonly LayoutOpening[];
   readonly zone: LayoutZone;
   readonly diagnostics: readonly Diagnostic[];
+  /** 房间 → program。**在这一层就定好**，因为对外开口的宽窄要跟着房间用途走。 */
+  readonly programs: ProgramAssignment;
 }
 
 /** 生成失败（一个组都放不下）返回 null，由调用方决定回退。 */
@@ -160,9 +163,14 @@ export function buildClusterGraph(
     doorIds: doorsByRoom.get(room.id) ?? [],
   }));
 
+  // 用途分配必须早于立面开口：卸货厅的 6.4m 卷帘口、库房 3m 平门，
+  // 宽度取决于这一间房是谁。分配走 `content/program/<roomId>` 子路径，与结构流互不消费。
+  const programs = assignContentPrograms(roomsWithDoors, config.contentPrograms, streams.random);
+  const programmedRooms = programs.rooms;
+
   const wallsWithRoles = classifyWalls(
-    buildWalls(roomsWithDoors, doors, config.wall),
-    roomsWithDoors,
+    buildWalls(programmedRooms, doors, config.wall),
+    programmedRooms,
     (roomId) => roomGroup.get(roomId),
     grid.cell,
   );
@@ -182,11 +190,12 @@ export function buildClusterGraph(
   const facade = selectFacadeOpenings(
     provisionalGroups,
     wallsWithRoles.walls,
-    roomsWithDoors,
+    programmedRooms,
     grid.cell,
     streams.facade,
     { min: spec.openings.min, max: spec.openings.max, minWidth: config.doors.minWidth },
     spec.shell.height,
+    programs.byRoom,
   );
   bag.merge(facade.diagnostics);
 
@@ -215,12 +224,12 @@ export function buildClusterGraph(
     ),
   }));
 
-  const entry = entryId ? roomsWithDoors.find((room) => room.id === entryId) : undefined;
-  const exit = exitId ? roomsWithDoors.find((room) => room.id === exitId) : undefined;
+  const entry = entryId ? programmedRooms.find((room) => room.id === entryId) : undefined;
+  const exit = exitId ? programmedRooms.find((room) => room.id === exitId) : undefined;
   const zone: LayoutZone = buildZone(
     grid,
-    entry ?? roomsWithDoors[0],
-    exit ?? roomsWithDoors[roomsWithDoors.length - 1],
+    entry ?? programmedRooms[0],
+    exit ?? programmedRooms[programmedRooms.length - 1],
     entrySide,
     exitSide,
     config.zone?.gateWidth ?? 4,
@@ -228,12 +237,13 @@ export function buildClusterGraph(
   );
 
   return {
-    rooms: roomsWithDoors,
+    rooms: programmedRooms,
     doors,
     walls,
     groups,
     openings,
     zone,
+    programs,
     diagnostics: bag.toArray(),
   };
 }

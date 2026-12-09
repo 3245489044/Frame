@@ -299,6 +299,3 @@ function groupCenterWorld(group: LayoutGroup, cell: number): { x: number; z: num
  * 外壳顶面与屋顶板片统一在 `shell.ts`：声明节点和出壳几何必须同一口径，
  * 否则"节点写着 9 米、屋顶画在 6 米"这种账，只有在截图里才看得出来。
  */
-function shellTopOf(plan: LayoutPlan, group: LayoutGroup, shellHeight: number): number {
-  return shellTop(plan, group, shellHeight);
-}

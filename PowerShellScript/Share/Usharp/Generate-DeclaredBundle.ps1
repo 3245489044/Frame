@@ -12,7 +12,7 @@
           refs（logical-refs.generated.json，引用快照；转 Generate-ReferenceSnapshot.ps1 采集）。
 
 .PARAMETER ConfigRoot
-    声明配置根（含 nodes / workflows 子目录；仓库相对或绝对）。
+    声明配置根（含 nodes / workflows 子目录；仓库相对或绝对）。缺省 ⇒ 由 Frame\Declarations\declaration-roots.json 的 root=agent-config 解析（禁硬编码配置路径）。
 
 .PARAMETER OutDir
     产物输出目录（三份）。
@@ -24,11 +24,12 @@
     单份产物种类（与 -OutFile 联用）。
 
 .EXAMPLE
-    .\Generate-DeclaredBundle.ps1 -ConfigRoot 'Projects\Plug\Agent\Config' -OutDir 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared'
+    .\Generate-DeclaredBundle.ps1 -OutDir <outDir>
+    .\Generate-DeclaredBundle.ps1 -ConfigRoot <rootDir> -OutDir <outDir>
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][string]$ConfigRoot,
+    [string]$ConfigRoot = '',
     [string]$OutDir = '',
     [string]$OutFile = '',
     [ValidateSet('manifest', 'roundspec', 'schema', 'keyspace', 'commands', 'ui', 'compute', 'types', 'refs', 'interpretation')][string]$Kind = 'manifest'
@@ -38,6 +39,22 @@ $ErrorActionPreference = 'Stop'
 
 # 仓库根：本脚本位于 Frame\PowerShellScript\Share\Usharp → 上溯四级。
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
+
+# 缺省配置根 = 根清单独源（Frame\Declarations\declaration-roots.json 的 root=agent-config）。
+if ([string]::IsNullOrWhiteSpace($ConfigRoot)) {
+    $rootsPath = Join-Path $root 'Frame\Declarations\declaration-roots.json'
+    if (-not (Test-Path -LiteralPath $rootsPath)) {
+        Write-Error "未指定 -ConfigRoot 且根清单缺失：$rootsPath"
+        exit 2
+    }
+    $rootsDoc = Get-Content -LiteralPath $rootsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $configEntry = @($rootsDoc.roots | Where-Object { [string]$_.id -eq 'agent-config' }) | Select-Object -First 1
+    if ($null -eq $configEntry) {
+        Write-Error "根清单缺少 root=agent-config（$rootsPath）"
+        exit 2
+    }
+    $ConfigRoot = [string]$configEntry.path
+}
 
 # 工具程序集（须先构建 Frame\Usharp\src\Usharp.Bundle）。
 $toolDll = Join-Path $root 'Frame\Usharp\BuildOutput\Debug\Usharp.Bundle.dll'

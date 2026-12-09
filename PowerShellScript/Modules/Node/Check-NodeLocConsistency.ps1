@@ -73,7 +73,18 @@ Import-Module (Join-Path $PSScriptRoot '..\..\Baselines\GateBaseline.psm1') -For
 $g = Import-GateBaseline -Name NodeLocConsistency
 $ReadScopeBaseline = [int]$g.ReadScope.Value
 $singleSourceFile  = 'Frame\CsharpPrj\Operation\HierarchyMethod\Nodes\NodeKeys.cs'
-$declarationFile   = 'Projects\Plug\Agent\Config\nodes\foundation\placement.ushar'
+# 取数面单源 = Frame\Declarations\declaration-roots.json（禁硬编码配置路径）
+$rootsPath = Join-Path $Root 'Frame\Declarations\declaration-roots.json'
+$declarationFile = ''
+if (Test-Path -LiteralPath $rootsPath) {
+    $roots = Get-Content -LiteralPath $rootsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $nodeRootEntry = @($roots.roots | Where-Object { [string]$_.id -eq 'agent-node' }) | Select-Object -First 1
+    if ($null -ne $nodeRootEntry) {
+        $declarationFile = Join-Path (Join-Path $Root ([string]$nodeRootEntry.path -replace '/', '\')) 'foundation\placement.ushar'
+    }
+}
+if ([string]::IsNullOrWhiteSpace($declarationFile)) { $declarationFile = 'Frame\Declarations\declaration-roots.json' } # 缺根清单 ⇒ 判据在 C4 报红，此处不静默通过
+$declarationFile = if ([System.IO.Path]::IsPathRooted($declarationFile)) { $declarationFile } else { Join-Path $Root $declarationFile }
 
 $excludePattern = '\\(obj|bin|BuildOutput|_deprecated)\\'
 $scanRoots = @('Frame\CsharpPrj', 'Projects')
@@ -167,7 +178,7 @@ if (-not $singleSourceOk) {
     $violations.Add("[C4] 正对照失效：单源文件未含 DefaultWorkflowId 定义（$singleSourceFile）")
 }
 
-$declarationPath = Join-Path $Root $declarationFile
+$declarationPath = $declarationFile
 $declarationOk = (Test-Path -LiteralPath $declarationPath) -and
     ((Get-Content -LiteralPath $declarationPath -Raw) -match '\[Space\]\s+Loc\b')
 if (-not $declarationOk) {

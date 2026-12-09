@@ -178,6 +178,20 @@ export interface ContentProgramSpec {
    * 框架侧不用新增字段就能透传——这是"语义留在产品、机制留在框架"的分界。
    */
   data?: Readonly<Record<string, unknown>>;
+  /**
+   * 本房对外开口的形态：洞宽（米）与档位词（产品解释成卷帘/平门/塌口）。
+   *
+   * 和 loot/spawn/densityScale 同一层级：都是"这间房自己的规格"，不是整栋楼的规格。
+   * 不给就用全局开口规则（最宽 4.2m、档位 `gap`）——所以不配这一条时几何完全不变。
+   */
+  opening?: ProgramOpeningSpec;
+}
+
+/** 对外开口规格：宽度缺省沿用全局上限，档位缺省 `gap`。 */
+export interface ProgramOpeningSpec {
+  width?: number;
+  height?: number;
+  profile?: string;
 }
 
 export interface NormalizedContentProgram {
@@ -190,6 +204,7 @@ export interface NormalizedContentProgram {
   readonly densityScale?: number;
   readonly minSeparation: number;
   readonly data?: Readonly<Record<string, unknown>>;
+  readonly opening?: ProgramOpeningSpec;
 }
 
 export interface RoomTemplate {
@@ -435,6 +450,7 @@ function normalizeContentProgram(spec: ContentProgramSpec): NormalizedContentPro
     densityScale: spec.densityScale,
     minSeparation: spec.minSeparation ?? 0,
     data: spec.data,
+    opening: spec.opening,
   };
 }
 

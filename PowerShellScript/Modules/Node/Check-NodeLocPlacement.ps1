@@ -7,10 +7,10 @@
     沿 U12 裁决（Frame\CsharpPrj\Modules\Data\Node\docs\节点通用框架-表层语言与Usharp接入.md §13）：
     位置**不手写声明**（手写即双真源 P22），而由 `loc` 反解派生；反解表本身是声明（`[Matrix]`）。
 
-    扫描面：
-      Projects\Plug\Agent\Config\nodes\foundation\placement.ushar   （声明面：Loc 词表 / LocPlacement 键空间 / LocToPlacement 反解表）
-      Projects\Plug\Agent\Config\nodes\*.json           （位置 id 单源：各域 placements[].id）
-      Projects\Plug\Agent\Config\instances\nodes.json   （实例引用面：placements[]）
+    扫描面（全部经 Frame\Declarations\declaration-roots.json 解析，禁硬编码配置路径）：
+      root=agent-node    → foundation/placement.ushar（Loc 词表 / LocPlacement 键空间 / LocToPlacement 反解表）
+      root=agent-node    → **/*.ushar 的 [Domain] placements 段（位置 id 单源）+ *.json 的 placements[]
+      root=agent-instance → nodes.json（实例引用面：placements[]）
 
     判据：
       C1 闸A 编译：声明面经 Usharp.Cli build ⇒ 错误 0（未声明 loc / 悬空引用 / 形状非法即拦）
@@ -52,9 +52,23 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
     $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
 }
 
-$declarationFile = Join-Path $Root 'Projects\Plug\Agent\Config\nodes\foundation\placement.ushar'
-$nodesDir        = Join-Path $Root 'Projects\Plug\Agent\Config\nodes'
-$instanceFile    = Join-Path $Root 'Projects\Plug\Agent\Config\instances\nodes.json'
+# 取数面单源 = Frame\Declarations\declaration-roots.json（禁硬编码配置路径）
+$rootsPath = Join-Path $Root 'Frame\Declarations\declaration-roots.json'
+if (-not (Test-Path -LiteralPath $rootsPath)) {
+    throw "声明根清单缺失：$rootsPath（取数面不可判，禁静默通过）"
+}
+$roots = Get-Content -LiteralPath $rootsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+function Get-DeclaredRootPath {
+    param([string]$Id)
+    $entry = @($roots.roots | Where-Object { [string]$_.id -eq $Id }) | Select-Object -First 1
+    if ($null -eq $entry) { throw "根清单缺少 root=$Id" }
+    return (Join-Path $Root ([string]$entry.path -replace '/', '\'))
+}
+
+$nodeRoot        = Get-DeclaredRootPath 'agent-node'
+$declarationFile = Join-Path $nodeRoot 'foundation\placement.ushar'
+$nodesDir        = $nodeRoot
+$instanceFile    = Join-Path (Get-DeclaredRootPath 'agent-instance') 'nodes.json'
 $cliExe          = Join-Path $Root 'Frame\Usharp\BuildOutput\Debug\Usharp.Cli.exe'
 $cliProj         = Join-Path $Root 'Frame\Usharp\src\Usharp.Cli\Usharp.Cli.csproj'
 
@@ -139,6 +153,12 @@ $declaration = Get-Declaration -Path $declarationFile
 
 # ---------------- 位置 id 单源（域声明 + 实例引用） ----------------
 $placementIds = [System.Collections.Generic.List[string]]::new()
+
+# 位置 id 解析唯一实现 = Modules\Node\NodePlacementSurface.psm1（禁第二份解析口径）。
+Import-Module (Join-Path $Root 'Frame\PowerShellScript\Modules\Node\NodePlacementSurface.psm1') -DisableNameChecking -Force
+foreach ($id in @(Get-NodePlacementUnion -Root $nodesDir)) { $placementIds.Add([string]$id) }
+
+# JSON 兼容来源（历史产物；当前真源是 .ushar）
 foreach ($file in @(Get-ChildItem -LiteralPath $nodesDir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
     $doc = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
     if ($doc.PSObject.Properties.Name -contains 'placements' -and $null -ne $doc.placements) {

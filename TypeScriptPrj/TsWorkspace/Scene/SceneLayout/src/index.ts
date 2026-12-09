@@ -23,6 +23,7 @@ export type { LayoutDiagnosticCodeName } from "./diagnostics.js";
 export type {
   AutoLayoutSpec,
   ContentProgramSpec,
+  ProgramOpeningSpec,
   CorridorSpec,
   DecorScatterSpec,
   DoorSpec,
@@ -288,3 +289,29 @@ export { assignContentPrograms, programLabelsOf } from "./programs.js";
 // ─── 外壳板片（屋顶 / 女儿墙）─────────────────────────────
 export type { ShellFrame, ShellFrameOptions, ShellPanel } from "./shell.js";
 export { buildShellFrame, groupRectWorld, shellTop } from "./shell.js";
+
+// ─── 格网模件（3 m 模件建筑的纯计算层）────────────────────
+export type { LocalFrame, LocalFitQuery, LocalPoint, Size2, WorldPoint } from "./modular/frame.js";
+export {
+  QUARTER_TURNS,
+  axisExtent,
+  fitsLocal,
+  footprintAtYaw,
+  frameOfRect,
+  halfAtYaw,
+  isQuarterTurn,
+  localAxisDirection,
+  localToWorld,
+} from "./modular/frame.js";
+export type { FacadeBay, FacadeBayKind, FacadeBayOptions } from "./modular/facade.js";
+export { planFacadeBays } from "./modular/facade.js";
+export type { ColumnPanelsOptions, GridPanelsOptions, PanelPlacement, RowPanelsOptions } from "./modular/panels.js";
+export { columnPanels, gridPanels, rowPanels } from "./modular/panels.js";
+export type {
+  GridCells,
+  GridPartitionEdge,
+  GridPartitionOptions,
+  GridPartitionPlan,
+  GridRoom,
+} from "./modular/partition.js";
+export { partitionGrid } from "./modular/partition.js";

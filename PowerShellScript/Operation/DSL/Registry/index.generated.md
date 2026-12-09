@@ -335,17 +335,21 @@
 | `TaskStateIntentSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\Data.gates.psd1#TaskStateIntentSingle` |
 | `UnregisteredWriteProbe` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Spec\Data.gates.psd1#UnregisteredWriteProbe` |
 
-## Declarations（15 件）
+## Declarations（19 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
 | `ClinerulesReferences` | full | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Declarations\Check-ClinerulesReferences.ps1` |
 | `ComputeCoreSingle` | fast | 0 | Declaration | Boundary | `Environment\CentralTest\Tools\Gate\Declarations\Check-ComputeCoreSingle.ps1` |
+| `DeadlineBudget` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-DeadlineBudget.ps1` |
+| `DeclarationArtifactsDrift` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-DeclarationArtifactsDrift.ps1` |
+| `DeclarationRoots` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-DeclarationRoots.ps1` |
 | `DeclaredFlowConsumers` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-DeclaredFlowConsumers.ps1` |
 | `EmptyReasonLiveness` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-EmptyReasonLiveness.ps1` |
 | `FactFieldCoverage` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-FactFieldCoverage.ps1` |
 | `FactManifest` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-FactManifest.ps1` |
 | `FactProducerSingle` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-FactProducerSingle.ps1` |
+| `GatherDuplicateKeys` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-GatherDuplicateKeys.ps1` |
 | `InitGuards` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-InitGuards.ps1` |
 | `LogMessages` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-LogMessages.ps1` |
 | `PortContextShapeEquality` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Declarations\Check-PortContextShapeEquality.ps1` |

@@ -7,7 +7,7 @@
 
 import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 
-import type { GroupShellSpec } from "./config.js";
+import type { GroupShellSpec, NormalizedContentProgram } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type {
   LayoutGroup,
@@ -117,6 +117,7 @@ export function selectFacadeOpenings(
   rng: Rng,
   spec: { min: number; max: number; minWidth: number },
   shellHeight: number,
+  programs?: ReadonlyMap<string, NormalizedContentProgram>,
 ): OpeningSelection {
   const bag = new DiagnosticBag();
   const openings: LayoutOpening[] = [];
@@ -137,12 +138,18 @@ export function selectFacadeOpenings(
       if (placed >= count) break;
       const line = `${wall.axis}|${wall.coord.toFixed(4)}`;
       if (usedLines.has(line)) continue;
-      const span = wall.to - wall.from;
-      const width = Math.min(4.2, span - 2.4);
-      if (width < Math.max(1.6, spec.minWidth)) continue;
-      const start = rng.float(wall.from + 1.2, wall.to - 1.2 - width);
       const owner = wall.roomIds.map((id) => roomById.get(id)).find((room) => room !== undefined);
       if (!owner) continue;
+      // 这一面属于哪间房，洞就按那间房的规格开；没配 program 时完全走全局规则。
+      const want = programs?.get(owner.id)?.opening;
+      const span = wall.to - wall.from;
+      const usable = span - 2.4; // 两端各留 1.2m 墙角
+      const width = Math.min(want?.width ?? 4.2, usable);
+      if (width < Math.max(1.6, spec.minWidth)) continue;
+      // 缺省高度沿用旧规则（3.2m 上限）；program 只在自己声明了才改。
+      const wantHeight = want?.height ?? Math.min(shellHeight * 0.8, 3.2);
+      const height = Math.max(1.8, Math.min(wantHeight, shellHeight * 0.95));
+      const start = rng.float(wall.from + 1.2, wall.to - 1.2 - width);
       openings.push({
         id: `opening.${index}`,
         index,
@@ -152,8 +159,8 @@ export function selectFacadeOpenings(
         coord: wall.coord,
         span: [start, start + width],
         width,
-        height: Math.min(shellHeight * 0.8, 3.2),
-        profileKey: "gap",
+        height,
+        profileKey: want?.profile ?? "gap",
       });
       index += 1;
       placed += 1;

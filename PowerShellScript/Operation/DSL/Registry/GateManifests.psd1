@@ -1336,6 +1336,24 @@
         Note = '死配置（D1–D3）：受控键均有消费点 / MaxRetries 有结构读取点（ITaskRetryableTaskPoolItem）/ 正负对照'
         Tier = 'fast'
     }
+    DeadlineBudget = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Declarations'
+        Expect = 0
+        Note = '预算 scope 树（C1–C5）：每个 budget.<scope> 有正数 ms 或可解析 parent；parent 成环/缺失判红；正对照 scope 数 ≥ 基线；**语义 = 继承缺省，不做「子 ≤ 父」倒挂判据**；-SelfTest 成环/断裂样本必红'
+        Tier = 'fast'
+    }
+    DeclarationArtifactsDrift = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Declarations'
+        Expect = 0
+        Note = '声明产物 golden 指纹（A1–A4）：10 种 Kind + workspace/gather/ui 产物 SHA256 = 基线（16 件）/ manifest.schema 哨兵 / 篡改必红；更新基线须人工改 psd1 并附 git diff + 复核人（ANTI-GOLDEN-STAMP）'
+        Tier = 'fast'
+    }
     DeclarationCapability = @{
         Args = @{
             Check = $true
@@ -1385,6 +1403,15 @@
         Domain = 'Data'
         Expect = 0
         Note = '声明/常量一致性门：round.ushar 位置 id ↔ RoundDomainKeys PlacementId 双向差集=0 · 声明位置数 ≥ 基线（防扫描面坍缩）；基线 = Baselines\Data\DeclarationRegistrationParity.psd1（B3 起 enforce）'
+        Tier = 'fast'
+    }
+    DeclarationRoots = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Declarations'
+        Expect = 0
+        Note = '声明根闭合（C1–C6）：根清单独源 = Frame/Declarations/declaration-roots.json；根可解析/布局角色全覆盖/正对照（根数与件数 ≥ 基线）/取数面禁硬编码配置路径/planned 未销账判红；-SelfTest 三负对照'
         Tier = 'fast'
     }
     DeclarativeSurface = @{
@@ -2193,6 +2220,15 @@
         Family = 'Observability'
         Form = 'SingleSource'
         Note = '聚拢诊断单源（B2/RED-09）：NodeGatherService 内 Diagnostics 自拼 = 0 · 渲染侧由模型字段投影（BuildGatherNote）；正/负对照'
+        Tier = 'fast'
+    }
+    GatherDuplicateKeys = @{
+        Args = @{
+            Check = $true
+        }
+        Domain = 'Declarations'
+        Expect = 0
+        Note = '聚拢声明零重复（D1–D5）：同一 [Gather] 段内非 shaping 键/族名至多 1 次 · 同一 kind 只属一个 family · 正对照段/行数 ≥ 基线 · [GatherPreset] 禁 read-/key=/placement/writer；-SelfTest 三样本必红'
         Tier = 'fast'
     }
     GatherFieldMapping = @{

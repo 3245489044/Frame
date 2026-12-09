@@ -48,7 +48,7 @@ import {
   type LayoutZone,
 } from "./plan.js";
 import type { SampleBox } from "./sampling.js";
-import { assignContentPrograms, programLabelsOf } from "./programs.js";
+import { assignContentPrograms, programLabelsOf, type ProgramAssignment } from "./programs.js";
 import { createLayoutStreams } from "./streams.js";
 import { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
 import { validateLayout } from "./validate.js";
@@ -117,7 +117,12 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
       cluster.rooms,
       cluster.doors,
       cluster.walls,
-      { groups: cluster.groups, openings: cluster.openings, zone: cluster.zone },
+      {
+        groups: cluster.groups,
+        openings: cluster.openings,
+        zone: cluster.zone,
+        programs: cluster.programs,
+      },
       bag,
     );
   }
@@ -271,6 +276,8 @@ interface PlanParts {
   readonly groups: readonly LayoutGroup[];
   readonly openings: readonly LayoutOpening[];
   readonly zone: LayoutZone;
+  /** clusters 里已经定好的房间→program；缺省（退化路径）时在 finishPlan 里现抽。 */
+  readonly programs?: ProgramAssignment;
 }
 
 /** 内容与锚点：退化路径与簇群路径共用；parts 为空时摘要保持旧口径。 */
@@ -290,7 +297,9 @@ function finishPlan(
   //
   // 一间房一条派生子路径（`content/program/<roomId>`），所以换 program 只影响那一间的内容
   // 预算与密度，不挪结构、不挪别房间的点位。
-  const programAssign = assignContentPrograms(rooms, config.contentPrograms, streams.random);
+  // 簇群路径上 program 早在 clusters 里就定了（开口宽度要用），这里直接复用，
+  // 不重抽一次——重抽虽然结果相同（路径是 `content/program/<roomId>`），但会白算一遍。
+  const programAssign = parts?.programs ?? assignContentPrograms(rooms, config.contentPrograms, streams.random);
   const workRooms: readonly LayoutRoom[] = programAssign.rooms;
 
   // 自动排布先定锚点（内容是语义，先占位），再让物件避让锚点；

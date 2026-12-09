@@ -29,6 +29,8 @@ import {
 } from "./assets.js";
 import type { RoomArchetype } from "./archetype.js";
 import { DEFAULT_MAX_COVERAGE, pickArchetype, resolveSlots } from "./archetype.js";
+import { sampleEnvelopeSeat } from "./formation.js";
+import { tiltedColliderSize } from "./aabb.js";
 import { deriveSpatialMetrics, type SpatialMetrics, type SpatialPolicy } from "./spatial.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { LayoutDoor, LayoutProp, LayoutRoom } from "./plan.js";
@@ -321,30 +323,94 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
         const asset = choice.asset;
         const variant = choice.variant;
         const layers = asset.stack ? Math.max(1, Math.min(asset.stack.maxLayers, variant.layers ?? 1)) : 1;
-        const collider = toPlanCollider(colliderOf(asset, seat.yaw, layers, variant.scale));
+
+        // 槽位包络：在已通过过滤的座位上做小幅位置/yaw/倾斜扰动；包络缺省时原样保留。
+        const envelope = resolved.slot.random;
+        let finalX = seat.x;
+        let finalZ = seat.z;
+        let finalYaw = seat.yaw;
+        let finalRx = 0;
+        let finalRz = 0;
+        let finalExt = { ex: seat.ex, ez: seat.ez };
+        if (envelope) {
+          const envSeat = sampleEnvelopeSeat(
+            { kind: "row", random: envelope },
+            {
+              host: { x: seat.x, z: seat.z, ex: seat.ex, ez: seat.ez },
+              item: { ex: seat.ex, ez: seat.ez },
+              bounds: { minX: room.min.x, maxX: room.max.x, minZ: room.min.z, maxZ: room.max.z },
+              metrics: spatial,
+              rng: options.rng,
+            },
+            { x: seat.x, z: seat.z, yaw: seat.yaw },
+          );
+          const envBox: Box = {
+            minX: envSeat.x - seat.ex,
+            minZ: envSeat.z - seat.ez,
+            maxX: envSeat.x + seat.ex,
+            maxZ: envSeat.z + seat.ez,
+          };
+          // 包络后的座位必须重新过房间/门/锚点/障碍过滤；不通过就回退到原座位，
+          // 避免扰动把物件推进搜刮/刷怪点或切断走位。
+          const envOthers = decor ? placedDecor : placedSolid;
+          const envGap = decor ? spatial.decorGap : spatial.itemGap;
+          const envValid =
+            insideRoom(envBox, room, asset.clearance) &&
+            !doorZones.some((zone) => boxesOverlap(envBox, zone, 0.05)) &&
+            !keepOut.some((circle) => circleHitsBox(circle, envBox)) &&
+            !envOthers.some((other) => boxesOverlap(envBox, other, other.solid ? spatial.itemGap : envGap));
+          if (envValid) {
+            finalX = envSeat.x;
+            finalZ = envSeat.z;
+            finalYaw = envSeat.yaw;
+            finalRx = envSeat.rx;
+            finalRz = envSeat.rz;
+            finalExt = extentOf(asset, finalYaw, variant.scale);
+          }
+        }
+        // 倾斜实体件：碰撞盒按倾斜投影外扩，避免轴向盒比模型小一圈。
+        const baseCollider = colliderOf(asset, finalYaw, layers, variant.scale);
+        const tilted =
+          baseCollider && (finalRx !== 0 || finalRz !== 0)
+            ? {
+                ...baseCollider,
+                size: tiltedColliderSize(
+                  {
+                    hx: baseCollider.size[0] / 2,
+                    hy: baseCollider.size[1] / 2,
+                    hz: baseCollider.size[2] / 2,
+                  },
+                  finalRx,
+                  finalRz,
+                ),
+              }
+            : baseCollider;
+        const collider = toPlanCollider(tilted);
 
         props.push({
           id: `prop.${room.index}.${index++}`,
           roomId: room.id,
           kind: asset.kind,
-          position: { x: seat.x, y: 0, z: seat.z },
-          yaw: seat.yaw,
+          position: { x: finalX, y: 0, z: finalZ },
+          yaw: finalYaw,
           params: {
             ...asset.params,
             ...variant.params,
             ...(asset.stack ? { layers, layerHeight: asset.stack.layerHeight } : {}),
+            ...(finalRx !== 0 ? { pitch: finalRx } : {}),
+            ...(finalRz !== 0 ? { roll: finalRz } : {}),
           },
-          footprint: [seat.ex * 2, seat.ez * 2],
+          footprint: [finalExt.ex * 2, finalExt.ez * 2],
           assetId: asset.id,
           archetypeId: archetype.id,
           ...(collider ? { collider } : {}),
         });
 
         placed.push({
-          minX: seat.x - seat.ex,
-          minZ: seat.z - seat.ez,
-          maxX: seat.x + seat.ex,
-          maxZ: seat.z + seat.ez,
+          minX: finalX - finalExt.ex,
+          minZ: finalZ - finalExt.ez,
+          maxX: finalX + finalExt.ex,
+          maxZ: finalZ + finalExt.ez,
           assetId: asset.id,
           solid: asset.solid,
         });

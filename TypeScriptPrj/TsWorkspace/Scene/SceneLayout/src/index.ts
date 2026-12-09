@@ -128,7 +128,9 @@ export {
   aabbOfProp,
   aabbOverlaps,
   aabbUnion,
+  tiltedColliderSize,
 } from "./aabb.js";
+export type { TiltHalfExtent } from "./aabb.js";
 
 // ─── 空间度量（净距/通道/守卫的公式推导） ────────────────
 export type { SpatialPolicy, SpatialMetrics } from "./spatial.js";
@@ -145,8 +147,9 @@ export type {
   FormationKind,
   FormationSeat,
   FormationSpec,
+  RandomEnvelope,
 } from "./formation.js";
-export { extentAtYaw, formationCount, formationGap, formationSeats } from "./formation.js";
+export { extentAtYaw, formationCount, formationGap, formationSeats, sampleEnvelopeSeat } from "./formation.js";
 
 // ─── 随机流 ──────────────────────────────────────────────
 export type { LayoutStreamName, LayoutStreams } from "./streams.js";

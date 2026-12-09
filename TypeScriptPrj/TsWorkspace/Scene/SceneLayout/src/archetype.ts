@@ -12,6 +12,7 @@ import { DiagnosticBag, type Diagnostic } from "scene-framework";
 import type { PropAffinity, NormalizedAssetSpec } from "./assets.js";
 import type { LayoutRole } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
+import type { RandomEnvelope } from "./formation.js";
 import type { CountRange } from "./types.js";
 
 /** 槽位没写 affinity 时，退到“散落”。 */
@@ -35,6 +36,8 @@ export interface ArchetypeSlotSpec {
   readonly axis?: "auto" | "x" | "z";
   /** 该槽位不占超过房间覆盖率预算的这个比例（可选）。 */
   readonly maxShare?: number;
+  /** 单件姿态随机包络；缺省即为 0，落位与改造前一致。 */
+  readonly random?: RandomEnvelope;
 }
 
 export interface RoomArchetype {
@@ -194,6 +197,8 @@ export interface ResolvedSlot {
   readonly affinity: PropAffinity;
   /** 该槽位只允许的材质：decor=可穿行小装饰，solid=实体掩体，undefined=不限。 */
   readonly material?: 'decor' | 'solid';
+  /** 槽位声明的单件姿态包络（缺省为 0）。 */
+  readonly random?: RandomEnvelope;
 }
 
 /**
@@ -217,7 +222,7 @@ export function resolveSlots(
 
     const pushSlot = (count: number, pool: readonly NormalizedAssetSpec[], material?: 'decor' | 'solid'): void => {
       if (count <= 0 || pool.length === 0) return;
-      slots.push({ slot, count, affinity: slot.affinity ?? PROP_AFFINITY_FALLBACK, material });
+      slots.push({ slot, count, affinity: slot.affinity ?? PROP_AFFINITY_FALLBACK, material, random: slot.random });
     };
 
     if (slot.count) {

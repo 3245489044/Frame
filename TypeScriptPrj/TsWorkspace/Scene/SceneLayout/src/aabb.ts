@@ -81,3 +81,30 @@ export function aabbUnion(a: Aabb, b: Aabb): Aabb {
     maxZ: Math.max(a.maxZ, b.maxZ),
   };
 }
+
+/** 局部轴向半尺寸。 */
+export interface TiltHalfExtent {
+  readonly hx: number;
+  readonly hy: number;
+  readonly hz: number;
+}
+
+/**
+ * 倾斜件的保守 AABB 尺寸（世界轴全尺寸 [x, y, z]）。
+ *
+ * 物理层碰撞盒按轴向盒注册，不随倾斜旋转；这里把倾斜后"倒出来"的体量折算进
+ * 占地与高度，避免碰撞盒比模型小一圈、玩家能擦着模型穿过去。
+ * 仅低角度倾斜（rx/rz 各 ≤20°）使用；角度更大时应按完整 3×3 旋转重算投影。
+ */
+export function tiltedColliderSize(
+  half: TiltHalfExtent,
+  pitch: number,
+  roll: number,
+): [number, number, number] {
+  const rx = Math.abs(pitch);
+  const rz = Math.abs(roll);
+  const hx = half.hx + Math.sin(rz) * half.hy;
+  const hy = half.hy + Math.sin(rx) * half.hz + Math.sin(rz) * half.hx;
+  const hz = half.hz + Math.sin(rx) * half.hy;
+  return [hx * 2, hy * 2, hz * 2];
+}

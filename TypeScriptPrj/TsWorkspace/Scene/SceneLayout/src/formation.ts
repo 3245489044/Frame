@@ -31,6 +31,41 @@ export interface FormationGap {
   perExtent: number;
 }
 
+/**
+ * 单件姿态的随机包络：规律来自成组关系，随机只作用于关系内的每件姿态。
+ *
+ * - 位置抖动在 x/z 上独立采样；`y` 是离地抬升（堆叠/码放），不再向下压；
+ * - 朝向是混合分布：默认偏置 `baseYaw ± spread`，`freeChance` 命中后改为全向；
+ * - 倾斜按概率命中，`rx/rz` 各自在 ±max 内采样，并做落地补偿避免悬空；
+ * - `scale` 是实例层尺寸微差的占位字段，座位层不消费。
+ *
+ * 包络缺省（字段全 0 或未给 rng）时，座位坐标/朝向与改造前逐位一致。
+ */
+export interface RandomEnvelope {
+  readonly position?: {
+    /** 沿 x 抖动上限（米）。 */
+    readonly x?: number;
+    /** 沿 z 抖动上限（米）。 */
+    readonly z?: number;
+    /** 离地抬升（米）：堆叠/码放用，不向下。 */
+    readonly y?: number;
+  };
+  readonly yaw?: {
+    /** 朝向偏置半幅（弧度）：yaw = base ± spread。 */
+    readonly spread?: number;
+    /** 命中后改为全向 [0, 2π) 的概率（0–1）。 */
+    readonly freeChance?: number;
+  };
+  readonly tilt?: {
+    /** 倾斜概率（0–1）。 */
+    readonly chance?: number;
+    /** 最大倾斜角（弧度）：rx/rz 各自在 ±max 内采样。 */
+    readonly max?: number;
+  };
+  /** 可选：实例尺寸微差（倍率区间）；座位层不消费，留给实例/渲染层。 */
+  readonly scale?: { readonly min?: number; readonly max?: number };
+}
+
 export interface FormationSpec {
   readonly kind: FormationKind;
   readonly count?: Partial<FormationCount>;
@@ -39,6 +74,8 @@ export interface FormationSpec {
   readonly align?: "host-long" | "axis-x" | "axis-z";
   /** 座位抖动上限（米）；默认 0.03，保持"摆过"但不破坏成排观感 */
   readonly jitter?: number;
+  /** 单件姿态随机包络；缺省即为 0，输出与改造前一致。 */
+  readonly random?: RandomEnvelope;
 }
 
 export interface FormationExtent {
@@ -69,7 +106,13 @@ export interface FormationContext {
 export interface FormationSeat {
   readonly x: number;
   readonly z: number;
+  /** 离地抬升（米）：未倾斜/未堆叠时为 0。 */
+  readonly y: number;
   readonly yaw: number;
+  /** 倾斜角（绕世界 x，弧度；顺序 YXZ）；未倾斜为 0。 */
+  readonly rx: number;
+  /** 倾斜角（绕世界 z，弧度；顺序 YXZ）；未倾斜为 0。 */
+  readonly rz: number;
 }
 
 const TAU = Math.PI * 2;
@@ -115,6 +158,66 @@ function seatJitter(ctx: FormationContext, spec: FormationSpec): number {
   return ctx.rng ? ctx.rng.float(-limit, limit) : 0;
 }
 
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+/**
+ * 把基础座位（关系内的理想落点）套上随机包络，产出单件姿态。
+ * 包络缺省或没有 rng 时，原样返回 y=0、rx=rz=0、朝向不变的座位。
+ */
+function envelopeSeat(
+  spec: FormationSpec,
+  ctx: FormationContext,
+  base: { x: number; z: number; yaw: number },
+): FormationSeat {
+  const env = spec.random;
+  const rng = ctx.rng;
+  if (!env || !rng) {
+    return { x: base.x, z: base.z, y: 0, yaw: base.yaw, rx: 0, rz: 0 };
+  }
+
+  let x = base.x;
+  let z = base.z;
+  let y = 0;
+  if (env.position) {
+    const px = Math.max(0, env.position.x ?? 0);
+    const pz = Math.max(0, env.position.z ?? 0);
+    if (px > 0) x += rng.float(-px, px);
+    if (pz > 0) z += rng.float(-pz, pz);
+    y = Math.max(0, env.position.y ?? 0);
+  }
+
+  let yaw = base.yaw;
+  if (env.yaw) {
+    const freeChance = clamp01(env.yaw.freeChance ?? 0);
+    if (freeChance > 0 && rng.chance(freeChance)) {
+      yaw = rng.next() * TAU;
+    } else {
+      const spread = Math.max(0, env.yaw.spread ?? 0);
+      if (spread > 0) yaw = base.yaw + rng.float(-spread, spread);
+    }
+    // 规范到 [0, 2π)：存储与下游碰撞口径一致，负偏置不再外泄。
+    yaw = ((yaw % TAU) + TAU) % TAU;
+  }
+
+  let rx = 0;
+  let rz = 0;
+  if (env.tilt) {
+    const chance = clamp01(env.tilt.chance ?? 0);
+    const max = Math.max(0, env.tilt.max ?? 0);
+    if (chance > 0 && max > 0 && rng.chance(chance)) {
+      rx = rng.float(-max, max);
+      rz = rng.float(-max, max);
+      // 落地补偿：倾斜后低端触地，抬升量 = sin|rx|×半深 + sin|rz|×半宽，避免悬空穿地。
+      const lift = Math.sin(Math.abs(rx)) * ctx.item.ez + Math.sin(Math.abs(rz)) * ctx.item.ex;
+      y = Math.max(y, lift);
+    }
+  }
+
+  return { x, z, y, yaw, rx, rz };
+}
+
 /** 沿宿主长边排一排；贴哪一侧由宿主到边界的余量决定。 */
 function rowSeats(spec: FormationSpec, ctx: FormationContext, count: number): FormationSeat[] {
   const { host, item, bounds, metrics } = ctx;
@@ -146,7 +249,7 @@ function rowSeats(spec: FormationSpec, ctx: FormationContext, count: number): Fo
     const x = axis === "x" ? along : across + jitter;
     const z = axis === "x" ? across + jitter : along;
     if (!insideBounds(bounds, x, z, itemExt.ex, itemExt.ez)) continue;
-    seats.push({ x, z, yaw });
+    seats.push(envelopeSeat(spec, ctx, { x, z, yaw }));
   }
   return seats;
 }
@@ -165,7 +268,7 @@ function clusterSeats(spec: FormationSpec, ctx: FormationContext, count: number)
     const x = host.x + Math.cos(angle) * radius;
     const z = host.z + Math.sin(angle) * radius;
     if (!insideBounds(bounds, x, z, itemExt.ex, itemExt.ez)) continue;
-    seats.push({ x, z, yaw: 0 });
+    seats.push(envelopeSeat(spec, ctx, { x, z, yaw: 0 }));
   }
   return seats;
 }
@@ -197,7 +300,7 @@ function gridSeats(spec: FormationSpec, ctx: FormationContext, count: number): F
     const x = axis === "x" ? along : across;
     const z = axis === "x" ? across : along;
     if (!insideBounds(bounds, x, z, itemExt.ex, itemExt.ez)) continue;
-    seats.push({ x, z, yaw });
+    seats.push(envelopeSeat(spec, ctx, { x, z, yaw }));
   }
   return seats;
 }
@@ -209,4 +312,17 @@ export function formationSeats(spec: FormationSpec, ctx: FormationContext): Form
   if (spec.kind === "cluster") return clusterSeats(spec, ctx, count);
   if (spec.kind === "grid") return gridSeats(spec, ctx, count);
   return rowSeats(spec, ctx, count);
+}
+
+/**
+ * 对外层链路（环带排、配件贴边）单独开放的包络采样：
+ * 给定一个基础座位（关系内的理想落点），返回套完随机包络后的单件姿态。
+ * 不生成排面、不挑宿主，排数/预算/大门约束仍由调用方守住。
+ */
+export function sampleEnvelopeSeat(
+  spec: FormationSpec,
+  ctx: FormationContext,
+  base: { x: number; z: number; yaw: number },
+): FormationSeat {
+  return envelopeSeat(spec, ctx, base);
 }

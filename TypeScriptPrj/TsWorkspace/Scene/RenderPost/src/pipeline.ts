@@ -323,28 +323,17 @@ export class PostPipeline {
    * 差值与单次调用数一致；性能模式下宿主关掉 autoReset，差值同样成立。
    */
   private measure(key: string, work: () => void): void {
-    const before = this.renderer.info.render.calls;
-    const beforeTriangles = this.renderer.info.render.triangles;
+    // 测试替身常常没有 `info.render`：计量只做"有就记"，不能因此让整帧渲染抛错。
+    const counters = this.renderer.info?.render as { calls?: number; triangles?: number } | undefined;
+    const before = counters?.calls ?? 0;
+    const beforeTriangles = counters?.triangles ?? 0;
     work();
-    const delta = this.renderer.info.render.calls - before;
-    const triangleDelta = this.renderer.info.render.triangles - beforeTriangles;
+    const after = counters?.calls ?? 0;
+    const afterTriangles = counters?.triangles ?? 0;
+    const delta = after - before;
+    const triangleDelta = afterTriangles - beforeTriangles;
     this.framePassCalls[key] = (this.framePassCalls[key] ?? 0) + (delta > 0 ? delta : 0);
     this.framePassTriangles[key] = (this.framePassTriangles[key] ?? 0) + (triangleDelta > 0 ? triangleDelta : 0);
-  }
-
-  /**
-   * 阴影单独成段：`autoUpdate=false` 时由管线显式调一次 `shadowMap.render`，
-   * 这样它的调用数不会被算进紧随其后的反射/主场景段。
-   * `autoUpdate=true` 的历史模式仍由 `renderer.render` 内部处理，阴影计入首个场景段。
-   */
-  private renderShadowIfNeeded(cam: THREE.PerspectiveCamera): void {
-    const shadowMap = this.renderer.shadowMap;
-    if (shadowMap.autoUpdate) return;
-    if (!shadowMap.needsUpdate) return;
-    this.measure('shadow', () => {
-      shadowMap.render([this.sun], this.scene, cam);
-      shadowMap.needsUpdate = false;
-    });
   }
 
   /**
@@ -509,8 +498,11 @@ export class PostPipeline {
       const shadowInterval = rank >= 4 ? 1 : rank === 3 ? 2 : rank === 2 ? 3 : 4;
       this.renderer.shadowMap.needsUpdate = this.frame < 2 || this.frame % shadowInterval === 0;
     }
-    // 阴影先单独结算一次，避免把它的 5k 次提交记到反射段上。
-    this.renderShadowIfNeeded(cam);
+    // 阴影不再单独手调 `shadowMap.render`：`autoUpdate=false` 只是"不每帧重算"，
+    // 置脏后的那一次由下面反射段/主场景的 `renderer.render` 内部消费 `needsUpdate` 完成。
+    // 在 `renderer.render` 之外直接调阴影，three 的 `setProgram` 会读到 null 的
+    // `currentRenderState.state` 并抛 TypeError；`FrameLoop.tick` 一旦抛错就不再排下一帧，
+    // 整局定格——线上表现就是"进图就卡死"。代价是阴影的 draw call 记进反射/主场景段。
     this.measure('reflection', () => this.renderReflection(cam));
 
     // 1. 场景 → HDR

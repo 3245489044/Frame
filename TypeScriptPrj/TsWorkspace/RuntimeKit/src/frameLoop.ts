@@ -70,7 +70,10 @@ export class FrameLoop {
     const dt = Math.max(0, Math.min((now - this.last) / 1000, maxDelta));
     this.last = now;
     this.elapsed += dt;
-    this.update(dt, this.elapsed);
+    // 先把下一帧排上再跑 update：单帧抛错不能把整个循环断掉。
+    // 之前是先 update 后 request，任何一次异常都会让循环永久停摆，
+    // 玩家看到的就是"画面定格、时间不走、按键没反应"，且没有任何提示。
     this.handle = this.scheduler.request(this.tick);
+    this.update(dt, this.elapsed);
   };
 }

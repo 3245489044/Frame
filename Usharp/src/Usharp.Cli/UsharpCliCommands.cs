@@ -376,7 +376,8 @@ public static class UsharpCliCommands
                 continue;
             }
 
-            var compilation = UsharpCompilation.CompileSources(UsharpSourceLoader.FromPath(file));
+            var compilation = UsharpCompilation.CompileSources(
+                UsharpSourceLoader.FromPath(file), ImplFactsPath(file));
             var diagnostics = compilation.Diagnostics.ToList();
             if (group.ExpectEmit) diagnostics.AddRange(EmitFlowDiagnostics(compilation));
 
@@ -792,7 +793,24 @@ public static class UsharpCliCommands
             exitCode = ExitUsage;
             return null;
         }
-        return UsharpCompilation.CompileSources(UsharpSourceLoader.FromPath(path));
+        return UsharpCompilation.CompileSources(UsharpSourceLoader.FromPath(path), ImplFactsPath(path));
+    }
+
+    /// <summary>
+    /// 实现面事实文件的定位口径（**单点**）：环境变量 <c>USHARP_IMPL_FACTS</c> 优先（门禁/CI 显式指向，
+    /// 不落进运行期配置树）；否则取编译目录根 <c>functions.facts.json</c>，单文件编译取同目录同名文件；
+    /// 都不存在 ⇒ null（交叉判据跳过，不报错）。
+    /// <para>事实源 = <c>Usharp.Facts</c> 抽取器产出；本类只定位不解析（解析单一实现 = <c>StaticImplFacts</c>）。</para>
+    /// </summary>
+    private static string? ImplFactsPath(string path)
+    {
+        var fromEnvironment = Environment.GetEnvironmentVariable("USHARP_IMPL_FACTS");
+        if (!string.IsNullOrWhiteSpace(fromEnvironment) && File.Exists(fromEnvironment)) return fromEnvironment;
+
+        var directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(directory)) return null;
+        var candidate = Path.Combine(directory, StaticImplFacts.FileName);
+        return File.Exists(candidate) ? candidate : null;
     }
 
     private static void ReportSection(string title, IReadOnlyList<UsharpDiagnostic> items, TextWriter output, ref int errors)

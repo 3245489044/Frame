@@ -247,6 +247,37 @@ public static class UsharpCodes
     /// <summary>控制流绑定段重复键（<c>in=</c>/<c>out=</c>/<c>routes=</c>）——同键多值静默覆盖须可见化（E4）。</summary>
     public const string BindingKeyDuplicate = UsharpDiagnosticCatalog.BindingKeyDuplicate;
 
+    // 静态契约面（事实/闭包/形状；见 Static/StaticContractRules）
+    /// <summary><c>[Node]</c> 入参未在键端口词表声明。</summary>
+    public const string PortVocabularyUndeclared = UsharpDiagnosticCatalog.PortVocabularyUndeclared;
+
+    /// <summary><c>[Node]</c> 端口声明自相矛盾（可空/条件/必填越过端口集）。</summary>
+    public const string NodePortDeclConflict = UsharpDiagnosticCatalog.NodePortDeclConflict;
+
+    /// <summary><c>[Node]</c> 名同文件重复声明。</summary>
+    public const string NodeNameDuplicate = UsharpDiagnosticCatalog.NodeNameDuplicate;
+
+    /// <summary>出参未被实现产出（声明↔实现矛盾）。</summary>
+    public const string NodeOutportUnrealized = UsharpDiagnosticCatalog.NodeOutportUnrealized;
+
+    /// <summary>实现面事实文件不可解析。</summary>
+    public const string ImplFactsUnreadable = UsharpDiagnosticCatalog.ImplFactsUnreadable;
+
+    /// <summary>实现自述产出未被分支兑现。</summary>
+    public const string FunctionPortUnrealized = UsharpDiagnosticCatalog.FunctionPortUnrealized;
+
+    /// <summary>实现面抽调盲区（该函数的交叉判据被跳过）。</summary>
+    public const string ImplCoverageGap = UsharpDiagnosticCatalog.ImplCoverageGap;
+
+    /// <summary>实现面事实与源码不一致（须重抽）。</summary>
+    public const string ImplFactsStale = UsharpDiagnosticCatalog.ImplFactsStale;
+
+    /// <summary>契约豁免条目非法或已过期。</summary>
+    public const string WaiverInvalid = UsharpDiagnosticCatalog.WaiverInvalid;
+
+    /// <summary>契约豁免未命中任何诊断。</summary>
+    public const string WaiverUnmatched = UsharpDiagnosticCatalog.WaiverUnmatched;
+
     // 跨库引用（复用 DslIndex）
     public const string CrDangling = UsharpDiagnosticCatalog.CrDangling;
     public const string DeprecatedReferenced = UsharpDiagnosticCatalog.DeprecatedReferenced;

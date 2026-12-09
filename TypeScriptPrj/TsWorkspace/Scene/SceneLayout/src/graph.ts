@@ -382,6 +382,7 @@ function runAutoLayout(
     doors,
     assets: config.assets,
     archetypes: config.archetypes,
+    themes: config.themes,
     rng: streams.decor,
     densityScale: spec.densityScale,
     maxCoverage: spec.maxCoverage,

@@ -20,6 +20,7 @@ import { LayoutDiagnosticCode } from "./diagnostics.js";
 import { deriveSpatialMetrics, type SpatialPolicy } from "./spatial.js";
 import type { GateSide } from "./plan.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
+import { resolveAssetTheme, type ThemeCatalog } from "./theme.js";
 
 export type LayoutRole = "entry" | "main" | "branch" | "exit" | "corridor";
 
@@ -197,6 +198,8 @@ export interface LayoutConfig {
   templates?: readonly RoomTemplate[];
   /** 资产目录：模型无关的排布元数据。 */
   assets?: readonly AssetSpec[];
+  /** 主题目录：标签 → 域/二级族映射与规格；缺省不启用主题分级。 */
+  themes?: ThemeCatalog;
   /** 房间骨架；缺省在启用 autoLayout 时用框架内置骨架。 */
   archetypes?: readonly RoomArchetype[];
   autoLayout?: AutoLayoutSpec;
@@ -221,6 +224,7 @@ export interface NormalizedLayoutConfig {
   readonly doors: DoorSpec;
   readonly templates: readonly RoomTemplate[];
   readonly assets: readonly NormalizedAssetSpec[];
+  readonly themes?: ThemeCatalog;
   readonly archetypes: readonly RoomArchetype[];
   readonly autoLayout?: Required<AutoLayoutSpec>;
   readonly zone?: NormalizedZoneSpec;
@@ -284,6 +288,11 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
         spatial: input.autoLayout.spatial ?? {},
       }
     : undefined;
+  const catalog = input.themes;
+  const assets = normalizeAssets(input.assets ?? []).map((asset) =>
+    catalog ? { ...asset, theme: resolveAssetTheme(asset, catalog) } : asset,
+  );
+
   return {
     seed: input.seed,
     grid: {
@@ -300,7 +309,8 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
     wall: input.wall ?? DEFAULT_WALL,
     doors,
     templates: input.templates ?? [],
-    assets: normalizeAssets(input.assets ?? []),
+    assets,
+    themes: catalog,
     archetypes: input.archetypes ?? (autoLayout?.enabled ? DEFAULT_ARCHETYPES : []),
     autoLayout,
     zone: input.zone

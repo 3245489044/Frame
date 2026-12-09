@@ -1,0 +1,6 @@
+[KeySpace] ImplProbe: domains=probe
+  family hierarchy.node | template={nodeKey} | domain=probe
+  port ok | direction=Out | family=hierarchy.node
+  port rebuild_allowed | direction=Out | family=hierarchy.node
+
+[Node] purge_probe: fn=entity_purge | kind=internal | outports=ok,rebuild_allowed,status,reason_code

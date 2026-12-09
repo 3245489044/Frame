@@ -12,7 +12,9 @@ import { DiagnosticBag, type Diagnostic } from "scene-framework";
 import type { PropAffinity, NormalizedAssetSpec } from "./assets.js";
 import type { LayoutRole } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
+import { areaSlotCount } from "./density.js";
 import type { RandomEnvelope } from "./formation.js";
+import type { ThemeSpec } from "./theme.js";
 import type { CountRange } from "./types.js";
 
 /** 槽位没写 affinity 时，退到“散落”。 */
@@ -46,6 +48,8 @@ export interface RoomArchetype {
   readonly roles?: readonly LayoutRole[];
   /** 适用面积（m²）；缺省不限。 */
   readonly area?: { readonly min?: number; readonly max?: number };
+  /** 适用主题域；缺省表示不挑主题。声明后与房间主题不符的骨架降权。 */
+  readonly themes?: readonly string[];
   /** 房间内物件占地覆盖率上限（0..1），默认 0.42。 */
   readonly maxCoverage?: number;
   /** 中心留空半径（米），用于庭院/集结点。 */
@@ -172,23 +176,34 @@ export function validateArchetypes(archetypes: readonly RoomArchetype[]): Diagno
   return bag.toArray();
 }
 
-/** 按角色与面积过滤后按权重抽；没有可用骨架返回 null（房间就保持空）。 */
+/** 骨架与房间主题的亲和系数：未声明主题不限；命中主题加权，不符降权。 */
+function archetypeThemeFactor(archetype: RoomArchetype, theme: ThemeSpec): number {
+  if (!archetype.themes) return 1;
+  return archetype.themes.includes(theme.id) ? 1.5 : 0.5;
+}
+
+/** 按角色与面积过滤后按权重（含主题亲和）抽；没有可用骨架返回 null（房间就保持空）。 */
 export function pickArchetype(
   archetypes: readonly RoomArchetype[],
   role: LayoutRole,
   area: number,
   rng: Rng,
+  theme?: ThemeSpec | null,
 ): RoomArchetype | null {
   const pool = archetypes.filter((archetype) => archetypeFits(archetype, role, area) && archetype.slots.length > 0);
   if (pool.length === 0) return null;
-  const total = pool.reduce((sum, archetype) => sum + Math.max(0, archetype.weight ?? 1), 0);
+  const scored = pool.map((archetype) => ({
+    archetype,
+    score: Math.max(0, archetype.weight ?? 1) * (theme ? archetypeThemeFactor(archetype, theme) : 1),
+  }));
+  const total = scored.reduce((sum, entry) => sum + entry.score, 0);
   if (total <= 0) return pool[rng.int(0, pool.length - 1)];
   let cursor = rng.next() * total;
-  for (const archetype of pool) {
-    cursor -= Math.max(0, archetype.weight ?? 1);
-    if (cursor <= 0) return archetype;
+  for (const entry of scored) {
+    cursor -= entry.score;
+    if (cursor <= 0) return entry.archetype;
   }
-  return pool[pool.length - 1];
+  return scored[scored.length - 1].archetype;
 }
 
 export interface ResolvedSlot {
@@ -202,7 +217,7 @@ export interface ResolvedSlot {
 }
 
 /**
- * 槽位 → 实际件数：count 优先，否则按面积 × per100m2 乘对应密度倍率。
+ * 槽位 → 实际件数：count 优先，否则按面积密度公式 `ρ · A_eff · R(role) · S` 折算。
  * 模型无关分流：同一类别下，可穿行资产（solid:false）走 decorDensityScale，
  * 实体掩体走 densityScale；两类候选各自按倍率折算件数，混装槽位互不放大。
  */
@@ -213,6 +228,7 @@ export function resolveSlots(
   rng: Rng,
   decorDensityScale = densityScale,
   assets: readonly NormalizedAssetSpec[] = [],
+  role: LayoutRole = "main",
 ): ResolvedSlot[] {
   const slots: ResolvedSlot[] = [];
   for (const slot of archetype.slots) {
@@ -231,9 +247,8 @@ export function resolveSlots(
       continue;
     }
 
-    const base = Math.max(0, slot.per100m2 ?? 0) * (area / 100);
-    pushSlot(Math.round(base * Math.max(0, densityScale)), solidCandidates, 'solid');
-    pushSlot(Math.round(base * Math.max(0, decorDensityScale)), decorCandidates, 'decor');
+    pushSlot(areaSlotCount(slot.per100m2, area, role, densityScale), solidCandidates, 'solid');
+    pushSlot(areaSlotCount(slot.per100m2, area, role, decorDensityScale), decorCandidates, 'decor');
   }
   slots.sort((a, b) => {
     const priorityA = a.slot.priority ?? a.count;

@@ -25,7 +25,9 @@ public sealed class UsharpGateModel : UsharpFacetViewSet
         DslIndex index,
         UsharpFacetRegistry facets,
         IReadOnlyList<UsharpSourceFile>? sources = null,
-        Plate.DslMethod.Parsing.DslPrefixSet? prefixScope = null)
+        Plate.DslMethod.Parsing.DslPrefixSet? prefixScope = null,
+        StaticImplFacts? implFacts = null,
+        string? implFactsError = null)
         : base(facets)
     {
         Documents = documents;
@@ -33,6 +35,8 @@ public sealed class UsharpGateModel : UsharpFacetViewSet
         Index = index;
         Sources = sources ?? System.Array.Empty<UsharpSourceFile>();
         PrefixScope = prefixScope;
+        ImplFacts = implFacts ?? StaticImplFacts.None;
+        ImplFactsError = implFactsError;
 
         var flows = Flows;
         // 共享索引：一次构造，规则间复用（避免每条规则重复枚举）。
@@ -57,6 +61,15 @@ public sealed class UsharpGateModel : UsharpFacetViewSet
 
     /// <summary>本次编译的前缀作用域（核心 ∪ 已装载包；null = 未提供 ⇒ 该判据跳过）。</summary>
     public Plate.DslMethod.Parsing.DslPrefixSet? PrefixScope { get; }
+
+    /// <summary>
+    /// 实现面事实（<c>functions.facts.json</c>）：未提供 ⇒ <see cref="StaticImplFacts.None"/>，
+    /// 交叉判据因目标面为空而跳过（不是「通过」）。供给方 = 组合根 / CLI。
+    /// </summary>
+    public StaticImplFacts ImplFacts { get; }
+
+    /// <summary>实现面事实的装载错误（存在但格式非法 ⇒ 由规则报出，禁静默降级）。</summary>
+    public string? ImplFactsError { get; }
 
     /// <summary>观测声明注册中心（可为 null：未启用 <c>[Obs]</c> 闸A 时）。</summary>
     public ObsRegistry? Obs => TryGetFacet<ObsRegistry>(out var obs) ? obs : null;

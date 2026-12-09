@@ -175,8 +175,14 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
   // 子系统：Clip 通道与音乐播放器构造期不碰音频节点；PannerNode 延后到
   // 首次取用再建，避免无 Panner 能力的宿主（测试 fake context）构造即抛。
   const clips = createClipChannel(ctx, dry, options.clips);
+
+  // 音乐独立总线：音乐与 SFX 并行送出，音乐增益可在不压总音量的前提下
+  // 给枪声、脚步等瞬态音效留出余量。
+  const musicBus = ctx.createGain();
+  musicBus.gain.value = options.music?.musicGain ?? 0.8;
+  musicBus.connect(dry);
   const music = createMusicPlayer(ctx, {
-    output: dry,
+    output: musicBus,
     clips,
     crossfade: options.music?.crossfade,
   });
@@ -208,6 +214,7 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
       clips.dispose();
       spatialSource?.disconnect();
       buffers.clear();
+      musicBus.disconnect();
       dry.disconnect();
       if (convolver) convolver.disconnect();
       master.disconnect();

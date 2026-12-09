@@ -1,0 +1,8 @@
+[KeySpace] DeclaredProbe: domains=probe
+  family hierarchy.node | template={nodeKey} | domain=probe
+  port alpha | direction=Out | family=hierarchy.node
+  port beta | direction=Out | family=hierarchy.node
+
+# 负样本：本文件不断言任何节点，判据只读实现面事实（承诺 produced=[alpha,beta] vs 分支实际 [alpha]）。
+# 目的是证明「实现代码自述 vs 实现代码实际」这条判据不依赖 .ushar 是否写了 outports。
+# 事实锚点：functions.facts.json 里 probe_fn 的 file=declared.ushar / line=8

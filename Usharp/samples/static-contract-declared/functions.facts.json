@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "note": "负样本事实：描述符自述产出 alpha,beta，但唯一 return 分支只产 alpha",
+  "functions": [
+    {
+      "fn": "probe_fn",
+      "method": "ProbeAsync",
+      "file": "declared.ushar",
+      "line": 8,
+      "rejection": false,
+      "produced": ["alpha", "beta"],
+      "branches": [
+        { "id": "b1", "line": 8, "keys": ["alpha"] }
+      ]
+    }
+  ]
+}

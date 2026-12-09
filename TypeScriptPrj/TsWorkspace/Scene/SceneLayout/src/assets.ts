@@ -16,6 +16,7 @@ import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 import type { LayoutRole } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { Vec2Tuple, Vec3Tuple } from "./types.js";
+import { gradeOf, themeWeightOf, type ThemeBinding, type ThemeSpec } from "./theme.js";
 
 /** 物件与房间空间的关系偏好。 */
 export type PropAffinity = "wall" | "corner" | "center" | "line" | "cluster" | "scatter";
@@ -111,6 +112,8 @@ export interface NormalizedAssetSpec {
   readonly variants: readonly NormalizedVariantSpec[];
   readonly params: Readonly<Record<string, unknown>>;
   readonly tags: readonly string[];
+  /** 解析出的主题绑定；无主题目录时缺省。 */
+  readonly theme?: ThemeBinding;
 }
 
 const DEFAULT_CLEARANCE = 0.35;
@@ -355,8 +358,10 @@ export function pickAssetFromPool(
     readonly rng: Rng;
     readonly exclude?: ReadonlySet<string>;
     readonly material?: 'decor' | 'solid';
-    /** 簇主题：命中同主题标签的候选优先，没有同主题候选时退回全池。 */
+    /** 簇主题标签（旧匹配）：命中同标签候选优先，没有则退回全池。 */
     readonly theme?: string;
+    /** 主题分级上下文：主主题 + 配套族；提供后按分级权重梯度选件。 */
+    readonly themeContext?: { primary: ThemeSpec; companions: readonly string[] } | null;
   },
 ): NormalizedAssetSpec | null {
   const filtered = pool.filter(
@@ -366,18 +371,38 @@ export function pickAssetFromPool(
       (request.material === undefined ||
         (request.material === 'decor' ? !asset.solid : asset.solid)),
   );
-  // 同簇成套：只在同主题候选里选，避免一簇里堆场件和市政件混着长。
-  const themed = request.theme
-    ? filtered.filter((asset) => asset.tags.includes(request.theme as string))
+  const themedContext = request.themeContext ?? null;
+  // 无分级上下文时退回旧标签白名单；有上下文时主池只收主主题 + 配套族，
+  // 跨域点缀不进主池，仅在主池为空时兜底。
+  const themed =
+    !themedContext && request.theme
+      ? filtered.filter((asset) => asset.tags.includes(request.theme as string))
+      : [];
+  const themedPool = themedContext
+    ? filtered.filter((asset) => {
+        if (!asset.theme) return false;
+        const grade = gradeOf(asset.theme, themedContext.primary, themedContext.companions);
+        return grade === "primary" || grade === "companion";
+      })
     : [];
-  const picked = themed.length >= 2 ? themed : filtered;
+  const picked = themedContext
+    ? themedPool.length > 0
+      ? themedPool
+      : filtered
+    : themed.length >= 2
+      ? themed
+      : filtered;
   return weightedPick(
     picked,
     (asset) => {
       const base = assetWeightForRole(asset, request.role);
       const uses = request.uses.get(asset.id) ?? 0;
       const decay = asset.solid ? 1 + uses : 1 + uses * 0.5;
-      return base / decay;
+      let mult = 1;
+      if (themedContext && asset.theme) {
+        mult = themeWeightOf(gradeOf(asset.theme, themedContext.primary, themedContext.companions));
+      }
+      return (base / decay) * mult;
     },
     request.rng,
   );

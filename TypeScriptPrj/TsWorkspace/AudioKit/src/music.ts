@@ -33,14 +33,33 @@ export function createMusicPlayer(ctx: BaseAudioContext, options: MusicPlayerOpt
 
   let current: string | null = null;
   let activeBus: GainNode | null = null;
+  let activeStems = new Map<string, GainNode>();
   let anchor = 0;
+
+  const scheduleDisconnect = (node: AudioNode, fadeSeconds: number): void => {
+    if (typeof setTimeout !== "function") return;
+    setTimeout(() => {
+      try {
+        node.disconnect();
+      } catch {
+        /* 已断开 */
+      }
+    }, Math.max(0.05, fadeSeconds) * 1000 + 120);
+  };
 
   const fadeOutBus = (bus: GainNode | null, fadeSeconds: number): void => {
     if (!bus) return;
     bus.gain.setTargetAtTime(0.0001, ctx.currentTime, Math.max(0.05, fadeSeconds / 3));
-    if (typeof setTimeout === "function") {
-      setTimeout(() => bus.disconnect(), fadeSeconds * 1000 + 120);
+    scheduleDisconnect(bus, fadeSeconds);
+  };
+
+  /** 收掉上一轨残留的 stem 总线；新轨只启停自己的层，不叠加旧轨层。 */
+  const disposeStems = (fadeSeconds: number): void => {
+    for (const bus of activeStems.values()) {
+      bus.gain.setTargetAtTime(0.0001, ctx.currentTime, Math.max(0.05, fadeSeconds / 3));
+      scheduleDisconnect(bus, fadeSeconds);
     }
+    activeStems = new Map();
   };
 
   const playTrack = (id: string, crossfadeSeconds?: number): void => {
@@ -49,6 +68,7 @@ export function createMusicPlayer(ctx: BaseAudioContext, options: MusicPlayerOpt
     const fade = crossfadeSeconds ?? options.crossfade ?? 0.3;
 
     fadeOutBus(activeBus, fade);
+    disposeStems(fade);
     const bus = ctx.createGain();
     bus.gain.value = 0.0001;
     bus.connect(options.output);
@@ -58,7 +78,13 @@ export function createMusicPlayer(ctx: BaseAudioContext, options: MusicPlayerOpt
       if (!stem.clip) continue;
       const enabled = stemEnabled.get(stem.id) ?? true;
       if (!enabled) continue;
-      options.clips.play(stem.clip, { loop: true, gain: stem.gain ?? 1 });
+      const stemBus = ctx.createGain();
+      stemBus.gain.value = 0.0001;
+      stemBus.connect(bus);
+      activeStems.set(stem.id, stemBus);
+      const stemFade = stem.fadeIn ?? fade;
+      stemBus.gain.setTargetAtTime(stem.gain ?? 1, ctx.currentTime, Math.max(0.05, stemFade / 3));
+      options.clips.play(stem.clip, { loop: true });
     }
 
     bus.gain.setTargetAtTime(1, ctx.currentTime, Math.max(0.05, fade / 3));
@@ -67,7 +93,9 @@ export function createMusicPlayer(ctx: BaseAudioContext, options: MusicPlayerOpt
   };
 
   const fadeOut = (seconds?: number): void => {
-    fadeOutBus(activeBus, seconds ?? options.crossfade ?? 0.3);
+    const fade = seconds ?? options.crossfade ?? 0.3;
+    fadeOutBus(activeBus, fade);
+    disposeStems(fade);
     activeBus = null;
     current = null;
   };
@@ -85,6 +113,7 @@ export function createMusicPlayer(ctx: BaseAudioContext, options: MusicPlayerOpt
     playhead: () => (current === null ? 0 : ctx.currentTime - anchor),
     dispose() {
       fadeOutBus(activeBus, 0.2);
+      disposeStems(0.2);
       activeBus = null;
       tracks.clear();
       stemEnabled.clear();

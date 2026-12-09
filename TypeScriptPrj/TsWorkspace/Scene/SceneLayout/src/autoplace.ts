@@ -33,6 +33,12 @@ import { sampleEnvelopeSeat } from "./formation.js";
 import { tiltedColliderSize } from "./aabb.js";
 import { deriveSpatialMetrics, type SpatialMetrics, type SpatialPolicy } from "./spatial.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
+import {
+  collectThemeSpecs,
+  companionsOf,
+  type ThemeCatalog,
+  type ThemeSpec,
+} from "./theme.js";
 import type { LayoutDoor, LayoutProp, LayoutRoom } from "./plan.js";
 
 export interface AutoKeepOut {
@@ -66,6 +72,8 @@ export interface AutoLayoutOptions {
   readonly spineWidth?: number;
   /** 空间度量的物理覆盖项；缺省用代理半径 0.35m 推导。 */
   readonly spatial?: Partial<SpatialPolicy>;
+  /** 主题目录；缺省不启用主题分级（退回旧标签匹配）。 */
+  readonly themes?: ThemeCatalog;
 }
 
 export interface AutoLayoutResult {
@@ -162,8 +170,9 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
   const spineWidth = options.spineWidth ?? spatial.spineWidth;
   // 目录按类别 × 材质预分组一次，选件不再每槽位全目录扫描。
   const assetGroups = groupAssetsByClass(options.assets);
-  // 可用的房间主题（资产 tags 的第一段），每间房抽一个，件数少的主题不入池。
-  const themePool = collectThemes(options.assets);
+  // 主题目录驱动的入池域；无目录时退回旧标签匹配（themeSpecs 为空）。
+  const themeCatalog = options.themes;
+  const themeSpecs = themeCatalog ? collectThemeSpecs(options.assets, themeCatalog) : [];
   // 全图同款计数：跨房共享，配合 globalCapOf 压头部集中度。
   const globalUses = new Map<string, number>();
   const placedRoomCount = options.rooms.length;
@@ -174,12 +183,12 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     const area = Math.max(0, width) * Math.max(0, depth);
     if (area <= 1) continue;
 
-    const archetype = pickArchetype(options.archetypes, room.role, area, options.rng);
-    if (!archetype) continue;
-
-    // 房间主题：整间房的散件优先同域（物流间、市政间、军械间），
+    // 房间主题：整间房散件优先同域（物流间、市政间、军械间），
     // 让一屋东西像同一个作业现场，而不是五类杂物混撒。
-    const roomTheme = themePool.length >= 2 ? themePool[options.rng.int(0, themePool.length - 1)] : undefined;
+    const roomTheme = themeSpecs.length >= 2 ? pickThemeSpec(themeSpecs, room.role, options.rng) : null;
+
+    const archetype = pickArchetype(options.archetypes, room.role, area, options.rng, roomTheme);
+    if (!archetype) continue;
 
     const maxCoverage = Math.min(1, options.maxCoverage ?? archetype.maxCoverage ?? DEFAULT_MAX_COVERAGE);
     const coverageLimit = area * maxCoverage;
@@ -200,7 +209,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     let covered = 0;
     let index = 0;
 
-    for (const resolved of resolveSlots(archetype, area, densityScale, options.rng, decorDensityScale, options.assets)) {
+    for (const resolved of resolveSlots(archetype, area, densityScale, options.rng, decorDensityScale, options.assets, room.role)) {
       for (let item = 0; item < resolved.count; item++) {
         const group = resolved.slot.group;
         const groupState = group ? groups.get(group) : undefined;
@@ -222,6 +231,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
             uses,
             groupState,
             roomTheme,
+            themeContext: roomTheme ? { primary: roomTheme, companions: companionsOf(roomTheme) } : null,
             material: resolved.material,
             exclude: slotExcluded,
             rng: options.rng,
@@ -450,17 +460,20 @@ function themeOf(asset: NormalizedAssetSpec): string | undefined {
   return tag && tag.length > 0 ? tag : undefined;
 }
 
-/** 候选主题池：至少 8 件资产归在同一主题才入池，避免抽到只有一两件的小众域。 */
-const THEME_MIN_ASSETS = 8;
-
-function collectThemes(assets: readonly NormalizedAssetSpec[]): string[] {
-  const counts = new Map<string, number>();
-  for (const asset of assets) {
-    const theme = themeOf(asset);
-    if (!theme) continue;
-    counts.set(theme, (counts.get(theme) ?? 0) + 1);
+/** 按主题权重 × 角色亲和抽本房主主题；权重全 0 时均匀取。 */
+function pickThemeSpec(specs: readonly ThemeSpec[], role: LayoutRoom["role"], rng: Rng): ThemeSpec {
+  const scored = specs.map((spec) => ({
+    spec,
+    score: Math.max(0, spec.weight ?? 1) * (spec.roleAffinity?.[role] ?? 1),
+  }));
+  const total = scored.reduce((sum, entry) => sum + entry.score, 0);
+  if (total <= 0) return specs[rng.int(0, specs.length - 1)];
+  let cursor = rng.next() * total;
+  for (const entry of scored) {
+    cursor -= entry.score;
+    if (cursor <= 0) return entry.spec;
   }
-  return [...counts.entries()].filter(([, count]) => count >= THEME_MIN_ASSETS).map(([theme]) => theme);
+  return scored[scored.length - 1].spec;
 }
 
 /** 选资产 + 变体；同簇装满时换一个资产，避免“一簇全是同一种桶”。 */
@@ -471,8 +484,10 @@ function chooseAsset(request: {
   readonly role: LayoutRoom["role"];
   readonly uses: ReadonlyMap<string, number>;
   readonly groupState?: GroupState;
-  /** 房间主题：簇内没有主题时的兜底，让整间房成套。 */
-  readonly roomTheme?: string;
+  /** 房间主题规格：簇内没有主题时的兜底，让整间房成套。 */
+  readonly roomTheme?: ThemeSpec | null;
+  /** 主题分级上下文：主主题 + 配套族；缺省退回旧标签匹配。 */
+  readonly themeContext?: { primary: ThemeSpec; companions: readonly string[] } | null;
   readonly material?: 'decor' | 'solid';
   readonly rng: Rng;
   /** 调用方排除：上一个候选排不下时不再抽中。 */
@@ -490,7 +505,8 @@ function chooseAsset(request: {
       rng: request.rng,
       exclude: excluded,
       material: request.material,
-      theme: request.groupState?.theme ?? request.roomTheme,
+      theme: request.groupState?.theme,
+      themeContext: request.themeContext ?? null,
     });
     if (!asset) return null;
     const variant = weightedPick(variantOf(asset), (entry) => entry.weight, request.rng);

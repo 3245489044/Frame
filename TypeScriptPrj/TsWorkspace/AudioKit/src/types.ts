@@ -85,7 +85,7 @@ export interface KitOptions {
   /** 空间化距离模型参数。 */
   spatial?: SpatialOptions;
   /** 音乐轨默认交叉淡化与状态机滞后参数。 */
-  music?: { crossfade?: number; hysteresis?: HysteresisOptions };
+  music?: { crossfade?: number; hysteresis?: HysteresisOptions; /** 音乐总线相对总音量的增益，(0,1]。 */ musicGain?: number };
 }
 
 export interface PlayOptions {

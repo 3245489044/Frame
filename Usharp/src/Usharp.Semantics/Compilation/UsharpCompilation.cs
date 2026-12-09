@@ -90,28 +90,30 @@ public sealed class UsharpCompilation : UsharpFacetViewSet
     /// 编译磁盘文件集（**唯一装载入口**：路径 → <see cref="UsharpSourceLoader"/> → 编译）。
     /// </summary>
     public static UsharpCompilation CompileFiles(
-        IEnumerable<string> paths, IReadOnlyList<IUsharpDomainPack>? packs = null)
+        IEnumerable<string> paths, IReadOnlyList<IUsharpDomainPack>? packs = null, string? implFactsPath = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         var sources = UsharpSourceLoader.FromFiles(
             paths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => (p, (string?)null)));
-        return CompileSources(sources, packs);
+        return CompileSources(sources, packs, implFactsPath);
     }
 
     /// <summary>
     /// 编译源集（**每文件 lib 独立**，跨 lib 的 <c>[CR]</c> 解析口径与加载面一致）。
     /// 加载一律经 <see cref="UsharpSourceLoader"/>（路径 → 源集的单一实现）。
+    /// <paramref name="implFactsPath"/> = 实现面事实文件（<c>functions.facts.json</c>；null ⇒ 交叉判据跳过）。
     /// </summary>
-    public static UsharpCompilation CompileSources(IReadOnlyList<UsharpSourceFile> sources)
-        => UsharpCompilationHost.Shared.Resolve(DeclarationClosures.FromSources(sources));
+    public static UsharpCompilation CompileSources(IReadOnlyList<UsharpSourceFile> sources, string? implFactsPath = null)
+        => UsharpCompilationHost.Shared.Resolve(DeclarationClosures.FromSources(sources), null, implFactsPath);
 
     /// <summary>
     /// 编译源集（**门面**）：走 <see cref="UsharpCompilationHost"/>（按内容指纹缓存）；
     /// 真实编译体 = <see cref="CompileSourcesRaw"/>（仅 Host 调用）。
     /// </summary>
     public static UsharpCompilation CompileSources(
-        IReadOnlyList<UsharpSourceFile> sources, IReadOnlyList<IUsharpDomainPack>? packs)
-        => UsharpCompilationHost.Shared.Resolve(DeclarationClosures.FromSources(sources), packs);
+        IReadOnlyList<UsharpSourceFile> sources, IReadOnlyList<IUsharpDomainPack>? packs,
+        string? implFactsPath = null)
+        => UsharpCompilationHost.Shared.Resolve(DeclarationClosures.FromSources(sources), packs, implFactsPath);
 
     /// <summary>
     /// 真实编译体（**仅 Host 调用**；禁业务侧直呼）：解析 → 泛型索引 → 符号索引 → facet 投影 → 引用即边 → 闸A。
@@ -119,7 +121,7 @@ public sealed class UsharpCompilation : UsharpFacetViewSet
     /// </summary>
     internal static UsharpCompilation CompileSourcesRaw(
         IReadOnlyList<UsharpSourceFile> sources, IReadOnlyList<IUsharpDomainPack>? packs,
-        IReadOnlyList<UsharpDiagnostic>? loadDiagnostics = null)
+        IReadOnlyList<UsharpDiagnostic>? loadDiagnostics = null, string? implFactsPath = null)
     {
         ArgumentNullException.ThrowIfNull(sources);
         System.Threading.Interlocked.Increment(ref _compileCount);
@@ -169,7 +171,8 @@ public sealed class UsharpCompilation : UsharpFacetViewSet
         var diagnostics = new List<UsharpDiagnostic>();
         if (loadDiagnostics is { Count: > 0 }) diagnostics.AddRange(loadDiagnostics);
         diagnostics.AddRange(facets.Diagnostics);
-        diagnostics.AddRange(UsharpValidator.Validate(documents, declarations, index, facets, effectivePacks, sources, scope));
+        diagnostics.AddRange(UsharpValidator.Validate(
+            documents, declarations, index, facets, effectivePacks, sources, scope, implFactsPath));
 
         return new UsharpCompilation(documents, declarations, index, edges, facets, diagnostics);
     }

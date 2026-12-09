@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "note": "负样本事实：entity_purge 主分支有四键，早退分支只有 ok/rebuild_allowed（缺 status/reason_code）",
+  "functions": [
+    {
+      "fn": "entity_purge",
+      "method": "PurgeAsync",
+      "file": "src/Agent.Modules/Framework/Provision/EntityLifecycleOpsFunctions.cs",
+      "line": 80,
+      "rejection": true,
+      "branches": [
+        { "id": "main", "line": 104, "keys": ["ok", "rebuild_allowed", "status", "reason_code"] },
+        { "id": "early", "line": 86, "keys": ["ok", "rebuild_allowed", "reason"] }
+      ]
+    }
+  ]
+}

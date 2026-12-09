@@ -1,0 +1,9 @@
+# 静态契约负样本套件（`verify --suite samples/static-contract`）
+# 行格式：file|code|severity|line|exit[|emit]
+# 用途：各条 P0/P1 规则必须各自命中 —— 规则存在但不生效＝假绿，本套件是唯一反证。
+static-contract.ushar|US1020|error|5|1
+static-contract.ushar|US1021|error|6|1
+static-contract.ushar|US1022|error|8|1
+# 声明↔实现（P1）：outports 声明 status/reason_code，entity_purge 的 early 分支不产这两键
+# （每条命中的粒度 = 一个「事实 × 分支」，故只占 1 行，缺口在同一条诊断的 detail 里列出）
+static-impl.ushar|US1023|error|6|1

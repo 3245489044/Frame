@@ -1,0 +1,4 @@
+[KeySpace] BrokenProbe: domains=probe
+  family hierarchy.node | template={nodeKey} | domain=probe
+
+[Node] any_node: fn=any_fn | kind=internal | outports=ok

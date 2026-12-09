@@ -1,0 +1,8 @@
+[KeySpace] Probe: domains=probe
+  family hierarchy.node | template={nodeKey} | domain=probe
+  port foo | direction=In | family=hierarchy.node | required=True
+
+[Node] probe_vocab: fn=probe_vocab | kind=internal | inports=entity_type,foo | outports=ok
+[Node] probe_decl: fn=probe_decl | kind=internal | inports=foo | outports=ok | nullable=bar
+[Node] probe_dup: fn=probe_dup | kind=internal | inports=foo | outports=ok
+[Node] probe_dup: fn=probe_dup | kind=internal | inports=foo | outports=ok

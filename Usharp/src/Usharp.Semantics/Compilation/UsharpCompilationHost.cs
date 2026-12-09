@@ -37,7 +37,12 @@ public sealed class UsharpCompilationHost
     /// <summary>取编译快照（未命中才编译）。</summary>
     /// <param name="closure">声明闭包。</param>
     /// <param name="packs">领域包集（null/空 ⇒ 默认包，零回归）。</param>
-    public UsharpCompilation Resolve(DeclarationClosure closure, IReadOnlyList<IUsharpDomainPack>? packs = null)
+    /// <param name="implFactsPath">
+    /// 实现面事实文件（<c>functions.facts.json</c>；null ⇒ 交叉判据跳过）。
+    /// <b>内容指纹进缓存键</b>：事实文件变更必须让缓存失效，否则「改了事实仍报旧结论」= 假绿。
+    /// </param>
+    public UsharpCompilation Resolve(
+        DeclarationClosure closure, IReadOnlyList<IUsharpDomainPack>? packs = null, string? implFactsPath = null)
     {
         ArgumentNullException.ThrowIfNull(closure);
 
@@ -45,7 +50,8 @@ public sealed class UsharpCompilationHost
         var packSnapshot = packs is { Count: > 0 } ? packs.ToArray() : null;
         var loadDiagnostics = closure.Spec.LoadDiagnostics ?? Array.Empty<UsharpDiagnostic>();
         var key = closure.Fingerprint + "|root:" + (closure.Root ?? string.Empty)
-                  + "|layout:" + LayoutDiagnosticsKey(loadDiagnostics) + "|" + PackKey(packSnapshot);
+                  + "|layout:" + LayoutDiagnosticsKey(loadDiagnostics) + "|" + PackKey(packSnapshot)
+                  + "|impl:" + ImplFactsKey(implFactsPath);
         Lazy<UsharpCompilation> lazy;
         bool hit;
         lock (_gate)
@@ -59,7 +65,7 @@ public sealed class UsharpCompilationHost
             {
                 Interlocked.Increment(ref _misses);
                 lazy = new Lazy<UsharpCompilation>(
-                    () => UsharpCompilation.CompileSourcesRaw(closure.Sources, packSnapshot, loadDiagnostics),
+                    () => UsharpCompilation.CompileSourcesRaw(closure.Sources, packSnapshot, loadDiagnostics, implFactsPath),
                     LazyThreadSafetyMode.ExecutionAndPublication);
                 _cache[key] = lazy;
                 _insertionOrder.Enqueue(key);
@@ -87,6 +93,25 @@ public sealed class UsharpCompilationHost
 
         Volatile.Write(ref _misses, 0);
         Volatile.Write(ref _hits, 0);
+    }
+
+    /// <summary>
+    /// 实现面事实文件的缓存键成分：不存在 ⇒ <c>none</c>（无事实）；存在 ⇒ 路径 + 内容指纹。
+    /// 建立在键里而非在编译体里静默读盘 —— 事实变更必须导致重新编译，缓存不得掩盖事实更新。
+    /// </summary>
+    private static string ImplFactsKey(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path)) return "none";
+
+        try
+        {
+            return path + "#" + StaticImplFacts.Load(path, out _).Fingerprint;
+        }
+        catch (System.Exception)
+        {
+            // 读盘失败不吞：键退化为「路径 + 不可读」标记，编译体随后会把同一个错误报成药到病除前的 error。
+            return path + "#unreadable";
+        }
     }
 
     private static string LayoutDiagnosticsKey(IReadOnlyList<UsharpDiagnostic> diagnostics)

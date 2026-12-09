@@ -33,14 +33,22 @@ public static class UsharpValidator
         UsharpFacetRegistry facets,
         IReadOnlyList<IUsharpDomainPack> packs,
         IReadOnlyList<UsharpSourceFile>? sources = null,
-        DslPrefixSet? prefixScope = null)
+        DslPrefixSet? prefixScope = null,
+        string? implFactsPath = null)
     {
         ArgumentNullException.ThrowIfNull(facets);
         ArgumentNullException.ThrowIfNull(packs);
 
-        var model = new UsharpGateModel(documents, declarations, index, facets, sources, prefixScope);
+        var implFacts = StaticImplFacts.Load(implFactsPath, out var implFactsError);
+        var model = new UsharpGateModel(
+            documents, declarations, index, facets, sources, prefixScope, implFacts, implFactsError);
 
-        var rules = new List<IGateRule<UsharpGateModel>> { new UnregisteredPrefixGateRule() };
+        var rules = new List<IGateRule<UsharpGateModel>>
+        {
+            new UnregisteredPrefixGateRule(),
+            // 静态契约（事实/闭包/形状）：核心常驻闸，与领域包无关 —— 只读事实，不读包内语义。
+            new StaticContractGateRule(),
+        };
         rules.AddRange(packs.SelectMany(p => p.GateRules));
 
         var result = new GateEngine<UsharpGateModel>(rules).Run(model);

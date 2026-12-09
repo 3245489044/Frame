@@ -123,6 +123,45 @@ public static class UsharpDiagnosticCatalog
     public const string PlanFieldInvalid = "US1018";
     public const string BindingKeyDuplicate = "US1019";
 
+    // ── US102x 静态契约面（事实/闭包/形状；见 Static/StaticContractRules）────
+    /// <summary><c>[Node]</c> 入参未在键端口词表（<c>[KeySpace] port</c>）声明（收集式 <c>nodes.*</c> 除外）。</summary>
+    public const string PortVocabularyUndeclared = "US1020";
+
+    /// <summary><c>[Node]</c> 端口声明自相矛盾（<c>nullable/conditional</c> 越过 <c>outports</c>，<c>required</c> 越过 <c>inports</c>）。</summary>
+    public const string NodePortDeclConflict = "US1021";
+
+    /// <summary><c>[Node]</c> 名在同一文件（= 同一 <c>[Flow]</c>）内重复声明（读取器静默首胜 ⇒ 步骤→执行体错配）。</summary>
+    public const string NodeNameDuplicate = "US1022";
+
+    /// <summary>声明了出参但实现体从不产出（<c>outports \ (nullable∪conditional) ⊄ impl</c> ⇒ 运行期 <c>exec.port-missing</c>）。</summary>
+    public const string NodeOutportUnrealized = "US1023";
+
+    /// <summary>实现面事实文件（<c>functions.facts.json</c>）存在但不可解析（版本不符/缺键/非法 JSON）。</summary>
+    public const string ImplFactsUnreadable = "US1024";
+
+    /// <summary>
+    /// 实现**自述**产出的端口未被每个实现分支兑现（描述符第三参 <c>producedPorts</c> 的承诺 vs 实际 return 键集）。
+    /// <para>US1023 是「声明口 vs 实现」，本码是「实现代码自述 vs 实现代码实际」—— 同一矛盾在实现层先一步暴露，
+    /// 不依赖 <c>.ushar</c> 是否写了 outports。</para>
+    /// </summary>
+    public const string FunctionPortUnrealized = "US1025";
+
+    /// <summary>
+    /// 实现面覆盖缺口：抽取器看见描述符却没产出分支事实（该函数全部交叉判据被跳过）。
+    /// <para>严重度 = Warning：这是「判据瞎了」，不是「代码错了」，但必须显式可见 ——
+    /// 静默跳过会让「没抽到」与「抽到且合规」不可区分。</para>
+    /// </summary>
+    public const string ImplCoverageGap = "US1026";
+
+    /// <summary>实现面事实与源码不一致（源文件哈希不符 / 有源文件未入事实）⇒ 判据读的是旧结论。</summary>
+    public const string ImplFactsStale = "US1027";
+
+    /// <summary>豁免条目非法（缺码/缺理由、日期非法）或已过期（过期豁免不得继续抑制诊断）。</summary>
+    public const string WaiverInvalid = "US1028";
+
+    /// <summary>豁免条目未命中任何诊断（欠账可能已修好，宜移除；留着会变成永久盲区）。</summary>
+    public const string WaiverUnmatched = "US1029";
+
     // ── US1xxx 判据读法面 ───────────────────────────────────────────────
     public const string TermZoneInvalid = "US1101";
     public const string DecisionTermUndeclared = "US1102";
@@ -487,6 +526,28 @@ public static class UsharpDiagnosticCatalog
         E(CrossBlockWriteDependencyMissing, "Connect", UsharpSeverity.Error, "跨块写依赖未声明", "layer, key"),
         E(PlanFieldInvalid, "ProcessPlan", UsharpSeverity.Error, "处理编排字段取值非法", "flowId, field"),
         E(BindingKeyDuplicate, "Binding", UsharpSeverity.Error, "控制流绑定段重复键", "bindingId, key"),
+
+        E(PortVocabularyUndeclared, "StaticContract", UsharpSeverity.Error,
+            "[Node] 入参未在键端口词表声明（收集式 nodes.* 除外；闭包无终点）", "nodeId, port"),
+        E(NodePortDeclConflict, "StaticContract", UsharpSeverity.Error,
+            "[Node] 端口声明自相矛盾（nullable/conditional 越过 outports，或 required 越过 inports）", "nodeId, port"),
+        E(NodeNameDuplicate, "StaticContract", UsharpSeverity.Error,
+            "[Node] 名重复声明（读取器静默取首个 ⇒ 步骤→执行体错配）", "nodeId"),
+
+        E(NodeOutportUnrealized, "StaticContract", UsharpSeverity.Error,
+            "出参未被实现产出（声明↔实现矛盾；运行期必现 exec.port-missing）", "fn, port"),
+        E(ImplFactsUnreadable, "StaticContract", UsharpSeverity.Error,
+            "实现面事实文件不可解析（functions.facts.json）", "path"),
+        E(FunctionPortUnrealized, "StaticContract", UsharpSeverity.Error,
+            "实现自述产出未被分支兑现（承诺↔实现矛盾）", "fn, port"),
+        E(ImplCoverageGap, "StaticContract", UsharpSeverity.Warning,
+            "实现面抽调盲区（该函数的交叉判据被跳过）", "fn, file"),
+        E(ImplFactsStale, "StaticContract", UsharpSeverity.Error,
+            "实现面事实与源码不一致（须重抽 functions.facts.json）", "path"),
+        E(WaiverInvalid, "StaticContract", UsharpSeverity.Error,
+            "契约豁免条目非法或已过期（过期豁免不再抑制诊断）", "waiver"),
+        E(WaiverUnmatched, "StaticContract", UsharpSeverity.Warning,
+            "契约豁免未命中任何诊断（宜移除，否则形成永久盲区）", "waiver"),
 
         E(TermZoneInvalid, "Decision", UsharpSeverity.Error, "词元 zone= 缺失或非法", "spaceId, term"),
         E(DecisionTermUndeclared, "Decision", UsharpSeverity.Error, "when= 引用未声明词元", "ruleId, term"),

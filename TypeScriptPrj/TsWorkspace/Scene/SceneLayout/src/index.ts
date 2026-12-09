@@ -103,6 +103,28 @@ export {
   toAssetSpec,
 } from "./catalog.js";
 
+// ─── 密度系数（面积/线密度先验、角色系数纯函数）────────────
+export {
+  ROLE_CLEARANCE_FRACTION,
+  ROLE_DENSITY_FACTOR,
+  areaSlotCount,
+  effectiveArea,
+  perAreaDensity,
+} from "./density.js";
+
+// ─── 主题分级 ────────────────────────────────────────────
+export type { ThemeBinding, ThemeCatalog, ThemeGrade, ThemeSpec } from "./theme.js";
+export {
+  THEME_MIN_ASSETS,
+  THEME_WEIGHT,
+  collectThemeSpecs,
+  companionsOf,
+  gradeOf,
+  resolveAssetTheme,
+  specForSub,
+  themeWeightOf,
+} from "./theme.js";
+
 // ─── 房间骨架 ────────────────────────────────────────────
 export type { ArchetypeSlotSpec, ResolvedSlot, RoomArchetype } from "./archetype.js";
 export {

@@ -180,6 +180,19 @@ export { extentAtYaw, formationCount, formationGap, formationSeats, sampleEnvelo
 // ─── 随机流 ──────────────────────────────────────────────
 export type { LayoutStreamName, LayoutStreams } from "./streams.js";
 export { createLayoutStream, createLayoutStreams } from "./streams.js";
+export type { RandomAlgorithm, RandomScope, SceneSeed } from "./random/sceneRandom.js";
+export {
+  createSceneRandom,
+  createSceneStream,
+  encodeSceneSeed,
+  joinStreamPath,
+  observedStreamPaths,
+  resetStreamObservation,
+  streamRoot,
+  unregisteredStreamPaths,
+} from "./random/sceneRandom.js";
+export type { StreamRoot } from "./random/registry.js";
+export { isRegisteredStreamPath, STREAM_ROOTS, streamRootOf } from "./random/registry.js";
 
 // ─── 计划 ────────────────────────────────────────────────
 export type {

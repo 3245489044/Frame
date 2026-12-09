@@ -15,17 +15,28 @@ public sealed partial class RelationDerivationEngine : IRelationQueryPort, IRela
     private readonly IRelationPolicy _policy;
     private readonly IWorkflowNamespace _namespaces;
 
+    /// <summary>端点投影（实体域声明；null ⇒ 旧 <see cref="RelationEndpoints.Create"/>）。</summary>
+    private readonly Func<string, string, string?, ResourceIdentifier>? _endpoints;
+
     public RelationDerivationEngine(
         IResourceReferenceStore reader,
         RelationPlanCatalog catalog,
         IRelationPolicy policy,
-        IWorkflowNamespace namespaces)
+        IWorkflowNamespace namespaces,
+        Func<string, string, string?, ResourceIdentifier>? endpoints = null)
     {
         _reader = reader ?? throw new ArgumentNullException(nameof(reader));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
         _namespaces = namespaces ?? throw new ArgumentNullException(nameof(namespaces));
+        _endpoints = endpoints;
     }
+
+    /// <summary>端点构造（与写侧同一投影；缺省 ⇒ 旧形态）。</summary>
+    private ResourceIdentifier CreateEndpoint(string entityType, string key, string? location)
+        => _endpoints is null
+            ? RelationEndpoints.Create(entityType, key, location)
+            : _endpoints(entityType, key, location);
 
     public async Task<RelationQueryResult> EnumerateAsync(
         string edgeOrDerive, RelationScope scope, CancellationToken ct = default)
@@ -40,7 +51,7 @@ public sealed partial class RelationDerivationEngine : IRelationQueryPort, IRela
             return RelationQueryResults.Empty("edge-undeclared:" + edgeOrDerive);
 
         var sourceType = scope.SourceType ?? (string.IsNullOrWhiteSpace(edge.Source) ? "node" : edge.Source);
-        var source = RelationEndpoints.Create(sourceType, scope.SourceKey, LocationFor(sourceType, scope));
+        var source = CreateEndpoint(sourceType, scope.SourceKey, LocationFor(sourceType, scope));
         var refs = await _reader.GetReferencesAsync(source, includeIncoming: false, ct).ConfigureAwait(false);
 
         var keys = refs
@@ -77,7 +88,7 @@ public sealed partial class RelationDerivationEngine : IRelationQueryPort, IRela
             var next = new List<string>();
             foreach (var key in level)
             {
-                var source = RelationEndpoints.Create(currentType, key, LocationFor(currentType, scope));
+                var source = CreateEndpoint(currentType, key, LocationFor(currentType, scope));
                 var refs = await _reader.GetReferencesAsync(source, includeIncoming: false, ct);
                 foreach (var reference in refs)
                 {

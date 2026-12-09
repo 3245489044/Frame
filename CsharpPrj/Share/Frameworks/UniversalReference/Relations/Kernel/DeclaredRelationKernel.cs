@@ -1,3 +1,4 @@
+using UniversalWorkflowFramework.Core.Models;
 using UniversalWorkflowFramework.StorageFramework.Abstractions;
 
 namespace UniversalWorkflowFramework.Relations.Kernel;
@@ -21,6 +22,9 @@ public sealed partial class DeclaredRelationKernel : IRelationCommandPort
     private readonly IEdgeStampRepairPort? _stampRepair;
     private readonly bool _stampRepairAssembled;
 
+    /// <summary>端点投影（实体域声明；null ⇒ 旧 <see cref="RelationEndpoints.Create"/>）。</summary>
+    private readonly Func<string, string, string?, ResourceIdentifier>? _endpoints;
+
     public DeclaredRelationKernel(
         IResourceReferenceStore store,
         RelationPlanCatalog catalog,
@@ -30,7 +34,8 @@ public sealed partial class DeclaredRelationKernel : IRelationCommandPort
         IRelationDiagnostics? diagnostics = null,
         IRelationContainerResolver? containers = null,
         IRelationGuardEvaluator? guards = null,
-        IEdgeStampRepairPort? stampRepair = null)
+        IEdgeStampRepairPort? stampRepair = null,
+        Func<string, string, string?, ResourceIdentifier>? endpoints = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
@@ -43,8 +48,15 @@ public sealed partial class DeclaredRelationKernel : IRelationCommandPort
         _guards = guards;
         _stampRepairAssembled = stampRepair is not null;
         _stampRepair = stampRepair;
+        _endpoints = endpoints;
         _invariants = new RelationInvariantChecker(store);
     }
+
+    /// <summary>端点构造（唯一投影；域声明缺省 ⇒ 旧形态）。</summary>
+    private ResourceIdentifier CreateEndpoint(string entityType, string key, string? location)
+        => _endpoints is null
+            ? RelationEndpoints.Create(entityType, key, location)
+            : _endpoints(entityType, key, location);
 
     /// <summary>声明反查：走与写路径同源的解析（含 [Edge] 声明/废弃检查），未声明 ⇒ null（禁返回未校验描述）。</summary>
     public RelationOperation? Describe(string operation)

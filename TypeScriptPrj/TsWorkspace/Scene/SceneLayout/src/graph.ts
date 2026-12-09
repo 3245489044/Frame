@@ -105,16 +105,16 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
   const seeds: RoomSeed[] = [];
 
   // ── 主线：入口 + 逐间生长 ────────────────────────────────
-  const entrySize = pickRoomSize(roomSizeFor(config, "entry"), streams.layout);
-  const entryRect = pickEntryRect(entrySize, grid, streams.layout);
+  const entrySize = pickRoomSize(roomSizeFor(config, "entry"), streams.rooms);
+  const entryRect = pickEntryRect(entrySize, grid, streams.rooms);
   seeds.push({ rect: entryRect, role: "entry", parentIndex: -1 });
 
-  const mainTarget = streams.layout.int(config.mainPath.min, config.mainPath.max);
+  const mainTarget = streams.rooms.int(config.mainPath.min, config.mainPath.max);
   let prevIndex = 0;
   let prevDir: Direction | null = null;
   for (let index = 1; index < mainTarget; index++) {
-    const size = pickRoomSize(roomSizeFor(config, "main"), streams.layout);
-    const grown = growFromAny(seeds, prevIndex, prevDir, size, grid, streams.layout, 3, minOverlap);
+    const size = pickRoomSize(roomSizeFor(config, "main"), streams.rooms);
+    const grown = growFromAny(seeds, prevIndex, prevDir, size, grid, streams.rooms, 3, minOverlap);
     if (!grown) {
       const short = mainTarget - seeds.length;
       const belowMinimum = seeds.length < config.mainPath.min;
@@ -129,9 +129,9 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
   }
 
   // ── 走廊：从任意已有房间拉出狭长通道，供后续支线继续生长 ──────
-  const corridorCount = config.corridors ? streams.layout.int(config.corridors.count.min, config.corridors.count.max) : 0;
+  const corridorCount = config.corridors ? streams.rooms.int(config.corridors.count.min, config.corridors.count.max) : 0;
   for (let corridor = 0; corridor < corridorCount; corridor++) {
-    const grown = growCorridor(seeds, config.corridors!, grid, streams.layout, minOverlap);
+    const grown = growCorridor(seeds, config.corridors!, grid, streams.rooms, minOverlap);
     if (!grown) {
       bag.info(LayoutDiagnosticCode.BranchShort, `走廊 ${corridor} 没有找到可放置的墙边，跳过`, {
         path: `corridors.${corridor}`,
@@ -143,27 +143,27 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
 
   // ── 支线：从已有房间再生长 ────────────────────────────────
   // 单个基点可能四面被围死；换 3 个基点各试一次，取“长得最多”的那次提交。
-  const branchCount = config.branch.count.max > 0 ? streams.layout.int(config.branch.count.min, config.branch.count.max) : 0;
+  const branchCount = config.branch.count.max > 0 ? streams.rooms.int(config.branch.count.min, config.branch.count.max) : 0;
   for (let branch = 0; branch < branchCount; branch++) {
-    const targetRooms = streams.layout.int(config.branch.rooms.min, config.branch.rooms.max);
+    const targetRooms = streams.rooms.int(config.branch.rooms.min, config.branch.rooms.max);
     if (targetRooms === 0) continue;
 
     let bestAttempt: RoomSeed[] = [];
     for (let attempt = 0; attempt < 3; attempt++) {
-      const baseIndex = streams.layout.int(0, seeds.length - 1);
+      const baseIndex = streams.rooms.int(0, seeds.length - 1);
       let branchPrev = seeds[baseIndex].rect;
       let branchPrevIndex = baseIndex;
       let branchDir: Direction | null = null;
       const appended: RoomSeed[] = [];
       for (let index = 0; index < targetRooms; index++) {
-        const size = pickRoomSize(roomSizeFor(config, "branch"), streams.layout);
+        const size = pickRoomSize(roomSizeFor(config, "branch"), streams.rooms);
         const grown = growFrom(
           [...seeds.map((item) => item.rect), ...appended.map((item) => item.rect)],
           branchPrev,
           branchDir,
           size,
           grid,
-          streams.layout,
+          streams.rooms,
           3,
           minOverlap,
         );
@@ -221,7 +221,7 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
   // ── 门与墙 ───────────────────────────────────────────────
   const rects = seeds.map((item) => item.rect);
   const candidates = collectAdjacency(rects);
-  const selection = selectDoors(rects, candidates, grid.cell, config.doors, streams.layout);
+  const selection = selectDoors(rects, candidates, grid.cell, config.doors, streams.doors);
   if (selection.skipped > 0) {
     bag.info(
       LayoutDiagnosticCode.DoorNarrow,
@@ -270,7 +270,7 @@ function finishPlan(
   // 模板路径保持历史顺序（先物件，锚点再避开物件）。
   const autoSpec = config.autoLayout?.enabled ? config.autoLayout : null;
   const useAuto = Boolean(autoSpec && config.assets.length > 0);
-  const autoPlacement = autoSpec && useAuto ? runAutoLayout(rooms, doors, config, autoSpec, streams) : null;
+  const autoPlacement = autoSpec && useAuto ? runAutoLayout(rooms, doors, config, autoSpec, streams, parts?.openings ?? []) : null;
 
   let finalRooms: LayoutRoom[] = [...rooms];
   let props: readonly LayoutProp[] = autoPlacement?.props ?? [];
@@ -278,7 +278,7 @@ function finishPlan(
   if (!useAuto) {
     const templateByRoom = new Map<string, NonNullable<ReturnType<typeof pickTemplate>>>();
     for (const room of rooms) {
-      const template = pickTemplate(config.templates, room.role, room.grid, streams.layout);
+      const template = pickTemplate(config.templates, room.role, room.grid, streams.templates);
       if (template) templateByRoom.set(room.id, template);
     }
     finalRooms = rooms.map((room) => {
@@ -320,7 +320,7 @@ function finishPlan(
   // 两道门之间隔着整片场区与建筑，撤离距离由场地宽度决定，而不是建筑宽度。
   if (parts && config.zone?.anchors === "gates") {
     anchorPlacement = {
-      anchors: gateAnchors(anchorPlacement.anchors, parts.zone, finalRooms),
+      anchors: gateAnchors(anchorPlacement.anchors, parts.zone, finalRooms, config.zone?.siteDepth ?? 4),
       diagnostics: anchorPlacement.diagnostics,
     };
   }
@@ -349,19 +349,18 @@ function finishPlan(
 /**
  * 入口/撤离锚点从房间中心挪到场地大门口（`zone.anchors: "gates"`）。
  *
- * 落点用**出入口房间朝外的那条边**向外偏 `GATE_ANCHOR_INSET`（落在建筑外侧的场院里），
+ * 落点用**出入口房间朝外的那条边**向外偏 `siteDepth`（落在建筑外侧的场院里），
  * 切向用大门中线（= 房间中线），所以锚点正对着大门、且与产品侧围墙大门坐标一致。
- * 注意不能直接用 `zone.gates.center` 的法向坐标：那是以网格边界为准的场地线，
+ * 不能直接用 `zone.gates.center` 的法向坐标：那是以网格边界为准的场地线，
  * 房间离网格边界很远时会落到地图外（实测 spawn 距围墙 80m，BFS 从野外起算）。
  * 只换位置，不换语义：kind 仍为 entry/exit，产品侧 player.start / extraction 映射不变；
  * `roomId` 留空，校验侧对这两个锚点跳过"必须在房内"。
  */
-const GATE_ANCHOR_INSET = 3;
-
 function gateAnchors(
   anchors: readonly LayoutAnchor[],
   zone: LayoutZone,
   rooms: readonly LayoutRoom[],
+  siteDepth: number,
 ): readonly LayoutAnchor[] {
   const entry = rooms.find((room) => room.role === "entry");
   const exit = rooms.find((room) => room.role === "exit");
@@ -369,21 +368,22 @@ function gateAnchors(
     const kind: LayoutAnchor["kind"] = gate.id === "gate-entry" ? "entry" : "exit";
     const room = kind === "entry" ? entry : exit;
     const position = { x: gate.center.x, y: 0, z: gate.center.z };
+    const depth = siteDepth > 0 ? siteDepth : 4;
     let yaw = 0;
     switch (gate.side) {
       case "west":
-        position.x = (room ? room.min.x : gate.center.x) - GATE_ANCHOR_INSET;
+        position.x = (room ? room.min.x : gate.center.x) - depth;
         yaw = Math.PI / 2;
         break;
       case "east":
-        position.x = (room ? room.max.x : gate.center.x) + GATE_ANCHOR_INSET;
+        position.x = (room ? room.max.x : gate.center.x) + depth;
         yaw = -Math.PI / 2;
         break;
       case "north":
-        position.z = (room ? room.min.z : gate.center.z) - GATE_ANCHOR_INSET;
+        position.z = (room ? room.min.z : gate.center.z) - depth;
         break;
       default:
-        position.z = (room ? room.max.z : gate.center.z) + GATE_ANCHOR_INSET;
+        position.z = (room ? room.max.z : gate.center.z) + depth;
         yaw = Math.PI;
         break;
     }
@@ -415,14 +415,35 @@ function runAutoLayout(
   config: NormalizedLayoutConfig,
   spec: Required<AutoLayoutSpec>,
   streams: ReturnType<typeof createLayoutStreams>,
+  openings: readonly LayoutOpening[] = [],
 ): AutoPlacement {
   const bag = new DiagnosticBag();
+  // 对外开口（外立面洞口）也是门：它同门一样是"必须保持贯通的通路"。
+  // 不并进来时，物件会直接把洞口堵死——实测 12 种子里有 1–2 张图整栋楼从场院进不去
+  // （autoplace 只避让 doors，从不知道 openings 的存在）。
+  const passageDoors: LayoutDoor[] = openings
+    .filter((opening) => opening.b === null)
+    .map((opening) => ({
+      id: opening.id,
+      index: opening.index,
+      a: opening.a,
+      b: opening.a,
+      wallAxis: opening.wallAxis,
+      coord: opening.coord,
+      center:
+        opening.wallAxis === "x"
+          ? { x: (opening.span[0] + opening.span[1]) / 2, y: 0, z: opening.coord }
+          : { x: opening.coord, y: 0, z: (opening.span[0] + opening.span[1]) / 2 },
+      width: opening.width,
+      span: opening.span,
+    }));
+  const allDoors: readonly LayoutDoor[] = [...doors, ...passageDoors];
   const anchorPlacement = placeAnchors(
     rooms,
-    doors,
+    allDoors,
     config,
     { loot: streams.loot, spawn: streams.spawn },
-    makeBaseYaw(rooms, doors),
+    makeBaseYaw(rooms, allDoors),
   );
   bag.merge(anchorPlacement.diagnostics);
 
@@ -434,7 +455,7 @@ function runAutoLayout(
 
   const placement = planAutoProps({
     rooms,
-    doors,
+    doors: allDoors,
     assets: config.assets,
     archetypes: config.archetypes,
     themes: config.themes,

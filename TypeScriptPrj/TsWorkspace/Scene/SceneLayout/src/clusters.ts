@@ -47,10 +47,10 @@ export function buildClusterGraph(
 ): ClusterGraph | null {
   const spec = config.groups;
   if (!spec) return null;
-  const entrySide = pickSide(config.zone?.entrySides ?? ["west"], streams.building);
-  const exitSide = pickSide(config.zone?.exitSides ?? ["east"], streams.building);
+  const entrySide = pickSide(config.zone?.entrySides ?? ["west"], streams.groups);
+  const exitSide = pickSide(config.zone?.exitSides ?? ["east"], streams.groups);
 
-  const envelopes = placeGroupEnvelopes(grid, spec, streams.building);
+  const envelopes = placeGroupEnvelopes(grid, spec, streams.groups);
   if (envelopes.length === 0) {
     bag.error(LayoutDiagnosticCode.GroupShort, "一个围合组都放不下（网格或包络尺寸过小）", { path: "groups" });
     return null;
@@ -65,7 +65,7 @@ export function buildClusterGraph(
 
   const groupRects = envelopes.map((envelope) => ({
     envelope,
-    rects: growGroupSpaces(envelope, config, grid, streams.building, minOverlap),
+    rects: growGroupSpaces(envelope, config, grid, streams.spaces, minOverlap),
   }));
   if (groupRects.some((group) => group.rects.length === 0)) {
     bag.error(LayoutDiagnosticCode.GroupShort, "存在没有任何空间的围合组", { path: "groups" });
@@ -140,7 +140,7 @@ export function buildClusterGraph(
   // 门：组间有 gap，collectAdjacency 天然只会命中组内。
   const rects = finalRooms.map((room) => rectByRoom.get(room.id) as Rect);
   const candidates = collectAdjacency(rects);
-  const selection = selectDoors(rects, candidates, grid.cell, config.doors, streams.layout);
+  const selection = selectDoors(rects, candidates, grid.cell, config.doors, streams.doors);
   if (selection.skipped > 0) {
     bag.info(LayoutDiagnosticCode.DoorNarrow, `${selection.skipped} 个相邻空间对因共享墙不足未开门`, {
       path: "doors",
@@ -184,7 +184,7 @@ export function buildClusterGraph(
     wallsWithRoles.walls,
     roomsWithDoors,
     grid.cell,
-    streams.building,
+    streams.facade,
     { min: spec.openings.min, max: spec.openings.max, minWidth: config.doors.minWidth },
     spec.shell.height,
   );

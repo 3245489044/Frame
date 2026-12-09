@@ -40,18 +40,18 @@ public sealed partial class DeclaredRelationKernel
         var locationRequest = new RelationRequest(request.ToSourceKey, Namespace: request.Namespace);
         var toLocation = ResolveLocation(ensurePlan, locationRequest);
         var fromLocation = ResolveLocation(removePlan, locationRequest);
-        var toSource = RelationEndpoints.Create(ensurePlan.Source, request.ToSourceKey, toLocation);
-        var fromSource = RelationEndpoints.Create(removePlan.Source, request.FromSourceKey, fromLocation);
+        var toSource = CreateEndpoint(ensurePlan.Source, request.ToSourceKey, toLocation);
+        var fromSource = CreateEndpoint(removePlan.Source, request.FromSourceKey, fromLocation);
 
         foreach (var target in targets)
         {
             if (await EdgeExistsAsync(
-                    toSource, RelationEndpoints.Create(ensurePlan.Target, target, toLocation),
+                    toSource, CreateEndpoint(ensurePlan.Target, target, toLocation),
                     ensurePlan.Edge, ct).ConfigureAwait(false))
                 preExistingAtTo.Add(target);
 
             if (await EdgeExistsAsync(
-                    fromSource, RelationEndpoints.Create(removePlan.Target, target, fromLocation),
+                    fromSource, CreateEndpoint(removePlan.Target, target, fromLocation),
                     removePlan.Edge, ct).ConfigureAwait(false))
                 preExistingAtFrom.Add(target);
         }

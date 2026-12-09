@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using UniversalWorkflowFramework.Core.Models;
 
 namespace UniversalWorkflowFramework.Relations.Mounting;
 
@@ -65,6 +66,10 @@ public interface IEntityDomain
 /// <param name="StoreDomain">存储域键（null ⇒ 与实体类型同名）。</param>
 /// <param name="PurgeRecipe">删除配方名（null ⇒ 未声明清理面）。</param>
 /// <param name="ObservationTables">写入的观测表集（null ⇒ 未声明）。</param>
+/// <param name="Endpoint">
+/// 端点资源标识投影（键 + 命名空间 → 图端点）。null ⇒ 旧行为 <c>{EntityType, Id=key}</c>。
+/// 关系内核 / 载体探针 / 镜像必须共用本投影，禁各自拼 Id / 丢 Location。
+/// </param>
 /// <param name="Carriers">
 /// 声明面载体集（<c>[Carrier]</c> 的运行时投影）。<b>null/空 = 未声明载体集</b> ⇒ 存在性判据不可用
 /// （映射状态 = <see cref="EntityMapping.CarriersMissing"/>，只可见化、禁据此拒绝）。
@@ -81,7 +86,14 @@ public sealed record EntityDomain(
     string? StoreDomain = null,
     string? PurgeRecipe = null,
     IReadOnlyList<string>? ObservationTables = null,
-    IReadOnlyList<EntityCarrierSpec>? Carriers = null) : IEntityDomain;
+    IReadOnlyList<EntityCarrierSpec>? Carriers = null,
+    Func<string, string?, ResourceIdentifier>? Endpoint = null) : IEntityDomain
+{
+    /// <summary>端点资源标识（域自持键文法；与镜像/关系内核/探针同源）。</summary>
+    public ResourceIdentifier EndpointOf(string key, string? ns)
+        => Endpoint?.Invoke(key, ns)
+           ?? new ResourceIdentifier { ResourceType = EntityType, Id = key };
+}
 
 /// <summary>
 /// 声明面载体（<c>[Carrier]</c> 的运行时投影）：落点/键模板/必要性/探针与修复符号。

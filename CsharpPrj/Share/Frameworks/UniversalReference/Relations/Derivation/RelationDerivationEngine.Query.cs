@@ -54,7 +54,7 @@ public sealed partial class RelationDerivationEngine
 
             foreach (var key in level)
             {
-                var source = RelationEndpoints.Create(currentType, key, LocationFor(currentType, scope));
+                var source = CreateEndpoint(currentType, key, LocationFor(currentType, scope));
                 var refs = await _reader.GetReferencesAsync(source, includeIncoming: false, ct).ConfigureAwait(false);
                 foreach (var reference in refs)
                 {

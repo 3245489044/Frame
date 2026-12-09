@@ -21,13 +21,13 @@ public sealed partial class DeclaredRelationKernel
 
         var location = ResolveLocation(plan, request);
         var role = RoleOf(request.Origin);
-        var source = RelationEndpoints.Create(plan.Source, request.SourceKey, location);
+        var source = CreateEndpoint(plan.Source, request.SourceKey, location);
         var diagnostics = new List<string>();
         var removed = 0;
 
         foreach (var targetKey in targets)
         {
-            var target = RelationEndpoints.Create(plan.Target, targetKey, location);
+            var target = CreateEndpoint(plan.Target, targetKey, location);
             // 先确认边确实存在：部分存储实现在未命中时仍返回 Ok，直接以 Ok 计数会虚报删除条数。
             var existed = await EdgeExistsAsync(source, target, plan.Edge, ct).ConfigureAwait(false);
             var outcome = await _store.RemoveReferenceResultAsync(

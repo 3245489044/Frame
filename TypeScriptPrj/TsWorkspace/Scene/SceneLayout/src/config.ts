@@ -89,6 +89,11 @@ export interface ZoneSpec {
    *   适用于"场区 + 主体建筑"的形态（撤离距离由场地宽度决定，而不是建筑宽度）。
    */
   anchors?: GateAnchorMode;
+  /**
+   * 大门内沿到建筑外沿的进深（米）：`anchors: "gates"` 时锚点落在这条线上（缺省 4）。
+   * 必须小于产品侧围墙到建筑外沿的距离，否则锚点会落到围墙外（出生在地图外）。
+   */
+  siteDepth?: number;
 }
 
 export type GateAnchorMode = "rooms" | "gates";
@@ -265,6 +270,8 @@ export interface NormalizedZoneSpec {
   readonly exitSides: readonly GateSide[];
   readonly gateWidth: number;
   readonly anchors: GateAnchorMode;
+  /** 大门内沿到建筑外沿的进深（米）：`anchors: "gates"` 时锚点落在这里。 */
+  readonly siteDepth: number;
 }
 
 export const DEFAULT_GROUP: NormalizedGroupSpec = {
@@ -281,6 +288,7 @@ export const DEFAULT_ZONE: NormalizedZoneSpec = {
   exitSides: ["east"],
   gateWidth: 4,
   anchors: "rooms",
+  siteDepth: 4,
 };
 
 /** 补齐默认值；不做合法性判断（由 validateLayoutConfig 负责）。 */
@@ -330,6 +338,7 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
           exitSides: input.zone.exitSides ?? DEFAULT_ZONE.exitSides,
           gateWidth: input.zone.gateWidth ?? DEFAULT_ZONE.gateWidth,
           anchors: input.zone.anchors ?? DEFAULT_ZONE.anchors,
+          siteDepth: input.zone.siteDepth ?? DEFAULT_ZONE.siteDepth,
         }
       : undefined,
     groups: input.groups
@@ -546,7 +555,7 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
   }
 
   if (config.zone) {
-    const { entrySides, exitSides, gateWidth } = config.zone;
+    const { entrySides, exitSides, gateWidth, siteDepth } = config.zone;
     let sidesOk =
       entrySides.length > 0 &&
       exitSides.length > 0 &&
@@ -566,6 +575,9 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
       bag.error(LayoutDiagnosticCode.ConfigZoneInvalid, "zone.gateWidth 必须 > 0", { path: "zone.gateWidth" });
     } else if (gridOk && gateWidth >= Math.min(grid.width, grid.depth) * grid.cell - 4) {
       bag.error(LayoutDiagnosticCode.ConfigZoneInvalid, "zone.gateWidth 相对网格过大", { path: "zone.gateWidth" });
+    }
+    if (!(siteDepth > 0)) {
+      bag.error(LayoutDiagnosticCode.ConfigZoneInvalid, "zone.siteDepth 必须 > 0", { path: "zone.siteDepth" });
     }
   }
 

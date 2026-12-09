@@ -52,7 +52,7 @@ public sealed partial class RelationDerivationEngine : IRelationBatchQueryPort
             foreach (var state in states.Where(s => s.EmptyReason is null))
             {
                 foreach (var key in state.Level)
-                    probes.Add(RelationEndpoints.Create(state.Type, key, LocationFor(state.Type, state.Scope)));
+                    probes.Add(CreateEndpoint(state.Type, key, LocationFor(state.Type, state.Scope)));
             }
 
             var adjacency = await ReadManyAsync(probes, ct).ConfigureAwait(false);
@@ -62,7 +62,7 @@ public sealed partial class RelationDerivationEngine : IRelationBatchQueryPort
                 var next = new List<string>();
                 foreach (var key in state.Level)
                 {
-                    var id = RelationEndpoints.Create(state.Type, key, LocationFor(state.Type, state.Scope));
+                    var id = CreateEndpoint(state.Type, key, LocationFor(state.Type, state.Scope));
                     if (!adjacency.TryGetValue(RelationEndpoints.KeyOf(id), out var references)) continue;
 
                     foreach (var reference in references)

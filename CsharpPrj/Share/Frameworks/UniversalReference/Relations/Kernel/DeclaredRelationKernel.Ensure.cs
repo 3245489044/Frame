@@ -21,7 +21,7 @@ public sealed partial class DeclaredRelationKernel
 
         var location = ResolveLocation(plan, request);
         var role = RoleOf(request.Origin);
-        var source = RelationEndpoints.Create(plan.Source, request.SourceKey, location);
+        var source = CreateEndpoint(plan.Source, request.SourceKey, location);
         var diagnostics = new List<string>();
         var written = 0;
         var revived = 0;
@@ -29,7 +29,7 @@ public sealed partial class DeclaredRelationKernel
 
         foreach (var targetKey in targets)
         {
-            var target = RelationEndpoints.Create(plan.Target, targetKey, location);
+            var target = CreateEndpoint(plan.Target, targetKey, location);
 
             if (await ProbeAsync(plan, request.SourceKey, targetKey, diagnostics, ct).ConfigureAwait(false)
                 is { } missingReason)

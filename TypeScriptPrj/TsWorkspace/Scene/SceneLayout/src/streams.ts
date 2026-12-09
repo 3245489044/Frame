@@ -43,18 +43,42 @@ export interface LayoutStreams {
 
 export function createLayoutStreams(seed: SceneSeed): LayoutStreams {
   const random = createSceneRandom(seed);
+  // 用 getter 惰性取流：只用到哪条就派生哪条，观测日志里出现的路径才是"真被抽过的"，
+  // 而不是"构造时顺手建出来的"。`at()` 本身有缓存，重复访问返回同一实例，不会重置序列。
   return {
-    layout: random.at("layout"),
-    loot: random.at("loot"),
-    spawn: random.at("spawn"),
-    decor: random.at("decor"),
-    building: random.at("building"),
-    rooms: random.at("layout/rooms"),
-    doors: random.at("layout/doors"),
-    groups: random.at("layout/groups"),
-    spaces: random.at("layout/spaces"),
-    facade: random.at("layout/facade"),
-    templates: random.at("decor/templates"),
+    get layout() {
+      return random.at("layout");
+    },
+    get loot() {
+      return random.at("loot");
+    },
+    get spawn() {
+      return random.at("spawn");
+    },
+    get decor() {
+      return random.at("decor");
+    },
+    get building() {
+      return random.at("building");
+    },
+    get rooms() {
+      return random.at("layout/rooms");
+    },
+    get doors() {
+      return random.at("layout/doors");
+    },
+    get groups() {
+      return random.at("layout/groups");
+    },
+    get spaces() {
+      return random.at("layout/spaces");
+    },
+    get facade() {
+      return random.at("layout/facade");
+    },
+    get templates() {
+      return random.at("decor/templates");
+    },
   };
 }
 

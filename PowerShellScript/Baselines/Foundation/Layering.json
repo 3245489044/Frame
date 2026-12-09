@@ -31,6 +31,7 @@
     "Agent.Operation.Entry": 4,
     "Agent.Operation.Adapters": 4,
     "Agent.Operation.Store": 4,
+    "Agent.RunAudit": 4,
     "Agent.Modules": 5,
     "Agent.Modules.Framework": 5,
     "Agent.Modules.Response": 5,
@@ -88,7 +89,9 @@
     { "name": "LlmMessage", "projects": ["Agent.Contract", "Agent.Operation.Context"], "action": "rename-pending" },
     { "name": "OperationOutcome", "projects": ["Agent.Contract", "Agent.Operation.Entry"], "action": "rename-pending" },
     { "name": "Outcome", "projects": ["Agent.Contract", "Agent.Launcher"], "action": "orthogonal" },
-    { "name": "RoundVerdict", "projects": ["Agent.Modules.Framework", "Agent.Orchestration"], "action": "rename-pending" }
+    { "name": "RoundVerdict", "projects": ["Agent.Modules.Framework", "Agent.Orchestration"], "action": "rename-pending" },
+    { "name": "CriterionVerdict", "projects": ["Agent.Contract", "Agent.Modules.Response"], "action": "orthogonal", "reason": "输入域不相交：Contract 为 fn=criterion_eval 五字段裁决回执（CriterionId/Verdict/Missing/Evidence/Reason，CriterionEvaluator.cs:12）；Response 为判据声明门三字段自检（WellFormed/Axis/Reason，StateGovernance/CriterionGate.cs:19）" },
+    { "name": "Row", "projects": ["Agent.Launcher", "Agent.Operation.Adapters"], "action": "orthogonal", "reason": "定义形态不相交：Launcher 侧为泛型 UI 声明行 Row<T>(Fingerprint,Record)（UiDeclarationStore.cs:51）；Operation.Adapters 侧为非泛型变更日志行（DataChangeLogDocument.cs:17）" }
   ],
   "zeroConsumptionInterfaces": [
     { "name": "IDataRecordSink", "declared": "Agent.Contract\\DataClassification\\DataRecordWritePolicy.cs", "reason": "same-file-implementation" },

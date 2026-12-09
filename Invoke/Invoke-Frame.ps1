@@ -198,6 +198,8 @@ param(
     # 显式主动编译（仅 invoke-buildeffective 消费）：穿透「未改动工程不可编译」守卫。
     # 用途：改动已提交/工作区干净（守卫看不到改动面）时仍需重编。
     [switch]$Force,
+    # 对齐基线受控重建（D4）：仅验证类动作消费（invoke-verify / invoke-regression）。
+    [switch]$ResetAlignment,
     [switch]$IncludeDeprecated,
     [switch]$Untracked,
     [switch]$IncludeRows,

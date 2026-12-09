@@ -73,10 +73,29 @@ export function generateLayout(input: LayoutConfig): LayoutPlan {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const plan = buildLayout(config, grid, attempt);
     if (!best || plan.rooms.length > best.rooms.length) best = plan;
-    const truncated = plan.diagnostics.some((item) => item.code === LayoutDiagnosticCode.PathShort);
-    if (!truncated) return attempt === 0 ? plan : withRetryNote(plan, attempt);
+    if (!needsRetry(plan)) return attempt === 0 ? plan : withRetryNote(plan, attempt);
   }
   return best as LayoutPlan;
+}
+
+/**
+ * 什么情况该换一条派生流重试：**结构没长成形**，而不是"内容不理想"。
+ *
+ * 原来的触发条件只有主线被截断（PathShort）；单栋建筑模式下常见另一种失败——
+ * 包络里只长出 1 个空间，入口独占，撤离无处可放（GroupShort / 缺入口 / 缺撤离）。
+ * 这类失败与大参数改动无关，换一条派生流通常就好了，所以一并纳入重试。
+ * 内容层诊断（模板没位置、涂装超预算）**不重试**：那是内容和配置的事，重试只会掩盖它。
+ */
+const RETRY_ON_ERROR = new Set<string>([
+  LayoutDiagnosticCode.PathShort,
+  LayoutDiagnosticCode.GroupShort,
+  LayoutDiagnosticCode.MissingEntry,
+  LayoutDiagnosticCode.MissingExit,
+  LayoutDiagnosticCode.PlanEmpty,
+]);
+
+function needsRetry(plan: LayoutPlan): boolean {
+  return plan.diagnostics.some((item) => item.severity === "error" && RETRY_ON_ERROR.has(item.code));
 }
 
 function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attempt: number): LayoutPlan {
@@ -392,10 +411,11 @@ function gateAnchors(
   return [...gateList, ...anchors.filter((anchor) => anchor.kind !== "entry" && anchor.kind !== "exit")];
 }
 
-function withRetryNote(plan: LayoutPlan, attempt: number): LayoutPlan {  const note: Diagnostic = {
+function withRetryNote(plan: LayoutPlan, attempt: number): LayoutPlan {
+  const note: Diagnostic = {
     severity: "info",
     code: LayoutDiagnosticCode.Retried,
-    message: `原始 seed 的前 ${attempt} 次生长被截断，采用第 ${attempt + 1} 次派生流的结果`,
+    message: `前 ${attempt} 次派生流的结构不合格（房间图或围合组未长成形），采用第 ${attempt + 1} 次`,
     path: "seed",
   };
   return { ...plan, diagnostics: [note, ...plan.diagnostics] };

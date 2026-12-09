@@ -28,4 +28,21 @@ public static class UsharpRowScanner
             yield return (text, d.ContinuationLineAt(index));
         }
     }
+
+    /// <summary>
+    /// 非空续行（**含** <c>#</c> 注释；原文已 Trim）及其真实行号。
+    /// <para>供需保留注释行的消费方（如矩阵 <c>RawLines</c>）：注释是否参与解析由调用方自行判定。</para>
+    /// </summary>
+    /// <param name="d">已解析的通用声明。</param>
+    public static IEnumerable<(string Text, int Line)> ScanAll(DslDeclaration d)
+    {
+        ArgumentNullException.ThrowIfNull(d);
+
+        for (var index = 0; index < d.Continuation.Count; index++)
+        {
+            var text = (d.Continuation[index] ?? string.Empty).Trim();
+            if (text.Length == 0) continue;
+            yield return (text, d.ContinuationLineAt(index));
+        }
+    }
 }

@@ -82,7 +82,16 @@ export interface ZoneSpec {
   entrySides?: readonly GateSide[];
   exitSides?: readonly GateSide[];
   gateWidth?: number;
+  /**
+   * 入口/撤离锚点落在哪：
+   * - `rooms`（缺省）：锚点在入口/撤离房间中心，进楼即开局；
+   * - `gates`：锚点落在两道大门内沿，出生在墙外场院 —— 建筑整体是"目标"而不是"出生点"，
+   *   适用于"场区 + 主体建筑"的形态（撤离距离由场地宽度决定，而不是建筑宽度）。
+   */
+  anchors?: GateAnchorMode;
 }
+
+export type GateAnchorMode = "rooms" | "gates";
 
 export interface DoorSpec {
   minWidth: number;
@@ -255,6 +264,7 @@ export interface NormalizedZoneSpec {
   readonly entrySides: readonly GateSide[];
   readonly exitSides: readonly GateSide[];
   readonly gateWidth: number;
+  readonly anchors: GateAnchorMode;
 }
 
 export const DEFAULT_GROUP: NormalizedGroupSpec = {
@@ -270,6 +280,7 @@ export const DEFAULT_ZONE: NormalizedZoneSpec = {
   entrySides: ["west"],
   exitSides: ["east"],
   gateWidth: 4,
+  anchors: "rooms",
 };
 
 /** 补齐默认值；不做合法性判断（由 validateLayoutConfig 负责）。 */
@@ -318,6 +329,7 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
           entrySides: input.zone.entrySides ?? DEFAULT_ZONE.entrySides,
           exitSides: input.zone.exitSides ?? DEFAULT_ZONE.exitSides,
           gateWidth: input.zone.gateWidth ?? DEFAULT_ZONE.gateWidth,
+          anchors: input.zone.anchors ?? DEFAULT_ZONE.anchors,
         }
       : undefined,
     groups: input.groups

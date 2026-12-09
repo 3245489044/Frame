@@ -112,7 +112,13 @@ export function buildClusterGraph(
     ? pickExtremeGroup(groupRects, entrySide, grid, "far", entryGroup.envelope.id)
     : undefined;
   const entryRoom = entryGroup ? nearestRoom(entryGroup.rects, entrySide, grid) : undefined;
-  let exitRoom = exitGroup ? nearestRoom(exitGroup.rects, exitSide, grid) : undefined;
+  // 单组（一栋主体建筑）时没有"第二组"可选，撤离要落在同一栋里最贴撤离边的那间，
+  // 否则会退化成"最后建出来的房间"，入口撤离经常贴在一起（实测直线 15–56m，审计 exit-too-close）。
+  let exitRoom = exitGroup
+    ? nearestRoom(exitGroup.rects, exitSide, grid)
+    : entryGroup
+      ? nearestRoom(entryGroup.rects, exitSide, grid)
+      : undefined;
   if (entryRoom && exitRoom && entryRoom === exitRoom && rooms.length >= 2) {
     exitRoom = farthestRoom(rooms, entryRoom, rectByRoom);
   }

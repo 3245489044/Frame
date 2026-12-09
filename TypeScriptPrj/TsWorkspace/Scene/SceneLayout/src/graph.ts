@@ -36,6 +36,7 @@ import {
 import {
   contentDigestOf,
   structureDigest,
+  type LayoutAnchor,
   type LayoutDoor,
   type LayoutGridInfo,
   type LayoutGroup,
@@ -315,6 +316,15 @@ function finishPlan(
   }
   bag.merge(anchorPlacement.diagnostics);
 
+  // 入口/撤离落在门外场院（`zone.anchors: "gates"`）：建筑是目标，不是出生点。
+  // 两道门之间隔着整片场区与建筑，撤离距离由场地宽度决定，而不是建筑宽度。
+  if (parts && config.zone?.anchors === "gates") {
+    anchorPlacement = {
+      anchors: gateAnchors(anchorPlacement.anchors, parts.zone),
+      diagnostics: anchorPlacement.diagnostics,
+    };
+  }
+
   const digest = structureDigest(finalRooms, doors, walls, parts);
   const contentDigest = contentDigestOf(props, anchorPlacement.anchors);
   const provisional: LayoutPlan = {
@@ -336,8 +346,36 @@ function finishPlan(
   return { ...provisional, diagnostics: [...provisional.diagnostics, ...validation] };
 }
 
-function withRetryNote(plan: LayoutPlan, attempt: number): LayoutPlan {
-  const note: Diagnostic = {
+/**
+ * 入口/撤离锚点从房间中心挪到两道大门内沿（`zone.anchors: "gates"`）。
+ *
+ * 只换位置，不换语义：锚点 kind 还是 entry/exit，产品侧的 player.start / extraction 映射不变；
+ * `roomId` 留空（锚点本来就不在任何房间里），校验侧对这两个锚点跳过"必须在房内"。
+ */
+function gateAnchors(anchors: readonly LayoutAnchor[], zone: LayoutZone): readonly LayoutAnchor[] {
+  const inward = 3;
+  const gateList: LayoutAnchor[] = zone.gates.map((gate) => {
+    const kind: LayoutAnchor["kind"] = gate.id === "gate-entry" ? "entry" : "exit";
+    const position = { x: gate.center.x, y: 0, z: gate.center.z };
+    let yaw = 0;
+    if (gate.side === "west") {
+      position.x += inward;
+      yaw = Math.PI / 2;
+    } else if (gate.side === "east") {
+      position.x -= inward;
+      yaw = -Math.PI / 2;
+    } else if (gate.side === "north") {
+      position.z += inward;
+    } else {
+      position.z -= inward;
+      yaw = Math.PI;
+    }
+    return { id: kind, kind, roomId: "", position, yaw, params: { role: kind, gate: gate.id } };
+  });
+  return [...gateList, ...anchors.filter((anchor) => anchor.kind !== "entry" && anchor.kind !== "exit")];
+}
+
+function withRetryNote(plan: LayoutPlan, attempt: number): LayoutPlan {  const note: Diagnostic = {
     severity: "info",
     code: LayoutDiagnosticCode.Retried,
     message: `原始 seed 的前 ${attempt} 次生长被截断，采用第 ${attempt + 1} 次派生流的结果`,

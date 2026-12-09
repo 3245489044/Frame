@@ -49,7 +49,7 @@ public sealed record UsharpMatrixDecl(
 
     /// <summary>无法解析为矩阵行的续行原文（兼容视图；行号见 <see cref="UnparsedLineIssues"/>）。</summary>
     public IReadOnlyList<string> UnparsedLines
-        => UnparsedLineIssues.Select(i => i.Text).ToList();
+        => UsharpLineIssue.ToTexts(UnparsedLineIssues);
 
     public static UsharpMatrixDecl? From(DslDeclaration d)
     {
@@ -58,10 +58,8 @@ public sealed record UsharpMatrixDecl(
         var rows = new List<UsharpMatrixRow>();
         var rawLines = new List<string>();
         var unparsed = new List<UsharpLineIssue>();
-        for (var index = 0; index < d.Continuation.Count; index++)
+        foreach (var (line, lineNumber) in UsharpRowScanner.ScanAll(d))
         {
-            var line = d.Continuation[index].Trim();
-            if (line.Length == 0) continue;
             rawLines.Add(line);
             if (line[0] == '#') continue;
 
@@ -71,7 +69,7 @@ public sealed record UsharpMatrixDecl(
 
             var row = UsharpMatrixRow.Parse(line);
             if (row is not null) rows.Add(row);
-            else unparsed.Add(new UsharpLineIssue(line, d.ContinuationLineAt(index)));
+            else unparsed.Add(new UsharpLineIssue(line, lineNumber));
         }
         var over = UsharpFieldReader.Field(d, UsharpLanguage.FieldOver);
         return new UsharpMatrixDecl(d.Name, string.IsNullOrWhiteSpace(over) ? null : over.Trim(),

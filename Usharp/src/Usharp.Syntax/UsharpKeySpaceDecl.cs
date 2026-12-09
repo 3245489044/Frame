@@ -195,12 +195,8 @@ public sealed record UsharpKeySpaceDecl(
             canonical = null;
         }
 
-        for (var lineIndex = 0; lineIndex < d.Continuation.Count; lineIndex++)
+        foreach (var (line, lineNumber) in UsharpRowScanner.Scan(d))
         {
-            var lineNumber = d.ContinuationLineAt(lineIndex);
-            var line = (d.Continuation[lineIndex] ?? string.Empty).Trim();
-            if (line.Length == 0 || line[0] == '#') continue;
-
             var parts = UsharpLineReader.SplitParts(line);
             var head = parts[0];
             var bag = UsharpLineReader.ParseFieldBagStrict(parts, 1, StringComparer.OrdinalIgnoreCase);

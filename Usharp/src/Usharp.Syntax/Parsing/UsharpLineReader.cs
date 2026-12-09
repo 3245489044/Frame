@@ -21,7 +21,18 @@ public readonly record struct UsharpFieldParseResult<T>(UsharpFieldState State, 
 }
 
 /// <summary>一条带原始行号的声明行问题（行号缺失时回退声明头）。</summary>
-public sealed record UsharpLineIssue(string Text, int LineNumber);
+public sealed record UsharpLineIssue(string Text, int LineNumber)
+{
+    /// <summary>兼容视图：取行文本序列（与 <paramref name="issues"/> 同序）；单源消除各处 <c>Select(i =&gt; i.Text)</c>。</summary>
+    public static IReadOnlyList<string> ToTexts(IReadOnlyList<UsharpLineIssue> issues)
+    {
+        ArgumentNullException.ThrowIfNull(issues);
+
+        var texts = new List<string>(issues.Count);
+        foreach (var issue in issues) texts.Add(issue.Text);
+        return texts;
+    }
+}
 
 /// <summary>字段袋/字段值问题类别。</summary>
 public enum UsharpFieldIssueKind

@@ -154,7 +154,11 @@ export function validateLayout(plan: LayoutPlan): Diagnostic[] {
     }
   }
 
+  // `zone.anchors: "gates"` 时入口/撤离锚点就落在大门内沿，本来就不属于任何房间，
+  // 这两条锚点跳过"锚点在房内"校验；其余锚点口径不变。
+  const gateAnchors = plan.config.zone?.anchors === "gates";
   for (const anchor of anchors) {
+    if (gateAnchors && (anchor.kind === "entry" || anchor.kind === "exit")) continue;
     const room = roomById.get(anchor.roomId);
     if (!room) {
       bag.error(LayoutDiagnosticCode.AnchorOutOfRoom, `锚点 ${anchor.id} 引用了不存在的房间`, {

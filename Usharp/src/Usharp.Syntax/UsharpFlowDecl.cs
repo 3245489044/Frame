@@ -141,7 +141,7 @@ public sealed record UsharpFlowDecl(
 
     /// <summary>坏续行原文兼容视图。</summary>
     public IReadOnlyList<string> UnparsedLines
-        => UnparsedLineIssues.Select(i => i.Text).ToList();
+        => UsharpLineIssue.ToTexts(UnparsedLineIssues);
 
     public static UsharpFlowDecl? From(DslDeclaration d)
     {

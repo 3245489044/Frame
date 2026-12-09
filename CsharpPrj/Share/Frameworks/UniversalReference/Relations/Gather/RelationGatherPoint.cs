@@ -168,13 +168,20 @@ public sealed class RelationGatherPoint : IRelationGatherPoint, IRelationGatherP
             var provision = _adapters.TryGet(entity);
             if (provision is null)
             {
-                var detail = $"provision-unregistered：实体 '{entity}' 未注册 provision 适配器（{plan.Edge}）";
+                // 声明对称性（P2）：被 exists= 探针判定的端点若同时声明了 provision=，缺适配器即「声明了必补却不补」，
+                // 软跳过会把它推给下游写前门变成「端点缺失」拒绝（症状离根因极远）⇒ 此处硬失败。
+                var required = (string.Equals(entity, plan.Source, StringComparison.Ordinal) && plan.Probes("src"))
+                               || (string.Equals(entity, plan.Target, StringComparison.Ordinal) && plan.Probes("tgt"));
+                var detail = required
+                    ? $"provision-unregistered-required：实体 '{entity}' 由 exists= 判定却无 provision 适配器（{plan.Edge}）"
+                    : $"provision-unregistered：实体 '{entity}' 未注册 provision 适配器（{plan.Edge}）";
                 diagnostics.Add(detail);
                 _diagnostics?.RelationWriteUnavailable(
-                    plan.Id, plan.Edge, "provision-unregistered", entity,
+                    plan.Id, plan.Edge, required ? "provision-unregistered-required" : "provision-unregistered", entity,
                     string.Equals(entity, plan.Target, StringComparison.Ordinal) && request.Targets().Count > 0
                         ? request.Targets()[0]
                         : request.SourceKey);
+                if (required) ok = false;
                 continue;
             }
 

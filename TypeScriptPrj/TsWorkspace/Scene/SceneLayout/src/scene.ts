@@ -24,17 +24,13 @@ export interface LayoutSceneOptions {
   includeWalls?: boolean;
   includeFloors?: boolean;
   /**
-   * 是否输出**建筑结构**节点：`layout.group`（围合组 + 外壳规格）、`layout.shell`（屋顶/女儿墙）、
-   * `layout.opening`（立面开口）、`layout.gate`（场地大门）。
-   *
-   * 默认输出——"整体是一栋建筑"这件事应该由布局层声明，而不是让每个产品自己从 layout 反推。
-   * 这些节点都**不带碰撞**：壳体挡人是产品的事（它知道墙要多厚、屋顶要不要走人）。
+   * 是否输出**建筑结构**声明：一栋楼一个 `layout.group` 节点（并集、外壳规格、通向室外的开口），
+   * 外加 `layout.gateSlot`（场地大门槽位）。默认输出——"整体是一栋建筑"该由布局层声明，
+   * 而不是让每个产品自己从 layout 反推。结构节点**都不带碰撞**：壳体挡人是产品的事。
    */
   includeStructure?: boolean;
-  /** 结构节点的 kind 覆盖；缺省 layout.group / layout.shell / layout.opening / layout.gate。 */
+  /** 结构节点的 kind 覆盖；缺省 layout.group / layout.gateSlot。 */
   groupKind?: string;
-  shellKind?: string;
-  openingKind?: string;
   gateKind?: string;
 }
 
@@ -184,74 +180,30 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
     });
   }
 
-  // ── 建筑结构：组 / 外壳 / 开口 / 大门 ───────────────────────
+  // ── 建筑结构：一栋楼一个节点 ─────────────────────────────
   //
-  // 这些节点的职责是**声明**，不是几何：告诉渲染侧"这栋楼由哪几块空间并成、外壳多高、
-  // 屋顶是平是坡、女儿墙多厚、哪条边开着 6 米宽的卸货口"。墙段节点只给墙体本身；
-  // 屋顶、女儿墙、洞口收边这些都没有对应墙段，只能由结构节点表达。
+  // 这里的节点是**声明**，不是几何：告诉渲染侧"这栋楼由哪几块空间并成、外壳多高、屋顶是平是坡、
+  // 女儿墙多厚、哪些开口通向室外"。墙段节点只描述墙体本身；屋顶、女儿墙、洞口收边没有对应墙段，
+  // 只能由结构声明表达——这就是过去每个产品各算一遍的那部分。
+  //
+  // 刻意**一栋楼一个 `layout.group` 节点**，不拆成 shell / opening 独立节点：
+  // 产品侧已有同语义的 `layout.shell` / `layout.opening`（`withCompoundShell` 的 extras），
+  // 再拆一层会出现两套同类节点、渲染器可能建两遍。声明粒度 = 建筑粒度，数据全部挂在这个节点上。
   if (options.includeStructure !== false) {
     const cell = plan.grid.cell;
+    const openings = plan.openings ?? [];
     for (const group of plan.groups ?? []) {
-      const center = groupCenterWorld(group, cell);
-      const loc = place(`group.${group.id}`, center.x, 0, center.z);
-      nodes.push({
-        id: `group.${group.id}`,
-        loc,
-        kind: options.groupKind ?? "layout.group",
-        params: {
-          groupKind: group.kind,
-          spaceIds: group.spaceIds,
-          cell,
-          footprint: group.footprint.map((rect) => ({
-            x: rect.x * cell,
-            z: rect.z * cell,
-            w: rect.w * cell,
-            d: rect.d * cell,
-          })),
-          ...(group.shell ? { shellHeight: group.shell.height, profileKey: group.shell.profileKey } : {}),
-        },
-        tags: ["layout", "group", group.kind],
-      });
-
-      if (!group.shell) continue;
-      const shell = group.shell;
-      // 外壳顶面：同一组立面墙顶齐平后再抬 `height`；没有立面墙时退回"外壳高度"本身。
-      const top = shellTopOf(plan, group, shell.height);
-      const shellLoc = place(`shell.${group.id}`, center.x, top, center.z);
-      nodes.push({
-        id: `shell.${group.id}`,
-        loc: shellLoc,
-        kind: options.shellKind ?? "layout.shell",
-        params: {
-          groupId: group.id,
-          height: shell.height,
-          top,
-          profileKey: shell.profileKey,
-          roof: { style: shell.roof.style, rise: shell.roof.rise, parapet: shell.roof.parapet },
-          openingIds: shell.openingIds,
-          cell,
-          footprint: group.footprint.map((rect) => ({
-            x: rect.x * cell,
-            z: rect.z * cell,
-            w: rect.w * cell,
-            d: rect.d * cell,
-          })),
-        },
-        tags: ["layout", "shell", shell.roof.style],
-      });
-    }
-
-    for (const opening of plan.openings ?? []) {
-      const mid = (opening.span[0] + opening.span[1]) / 2;
-      const loc =
-        opening.wallAxis === "x"
-          ? place(`opening.${opening.index}`, mid, 0, opening.coord)
-          : place(`opening.${opening.index}`, opening.coord, 0, mid);
-      nodes.push({
-        id: `opening.${opening.index}`,
-        loc,
-        kind: options.openingKind ?? "layout.opening",
-        params: {
+      const footprint = group.footprint.map((rect) => ({
+        x: rect.x * cell,
+        z: rect.z * cell,
+        w: rect.w * cell,
+        d: rect.d * cell,
+      }));
+      // 开口按"a 侧房间属于哪个组"归拢；跨组的开口（组间通道）不进单栋声明。
+      const groupOpenings = openings
+        .filter((opening) => plan.rooms.find((room) => room.id === opening.a)?.groupId === group.id)
+        .map((opening) => ({
+          index: opening.index,
           a: opening.a,
           b: opening.b,
           wallAxis: opening.wallAxis,
@@ -260,24 +212,53 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
           width: opening.width,
           ...(opening.height !== undefined ? { height: opening.height } : {}),
           profileKey: opening.profileKey,
+        }));
+      const shell = group.shell;
+      const top = shell ? shellTop(plan, group, shell.height) : undefined;
+      const center = groupCenterWorld(group, cell);
+      const loc = place(`group.${group.id}`, center.x, shell && top !== undefined ? top : 0, center.z);
+      nodes.push({
+        id: `group.${group.id}`,
+        loc,
+        kind: options.groupKind ?? "layout.group",
+        params: {
+          groupKind: group.kind,
+          spaceIds: group.spaceIds,
+          cell,
+          footprint,
+          openings: groupOpenings,
+          ...(shell && top !== undefined
+            ? {
+                shell: {
+                  height: shell.height,
+                  top,
+                  profileKey: shell.profileKey,
+                  roof: { style: shell.roof.style, rise: shell.roof.rise, parapet: shell.roof.parapet },
+                  openingIds: shell.openingIds,
+                },
+              }
+            : {}),
         },
-        tags: ["layout", "opening", opening.profileKey, "no-collider"],
+        tags: ["layout", "group", group.kind, ...(shell ? ["shell"] : [])],
       });
     }
 
+    // 场地大门是"槽位"而不是成品门扇：门扇厚度/血量/有无碰撞是产品决定，
+    // 所以这里用 `layout.gateSlot`，和产品建出来的 `layout.gate` 分开，避免计数翻倍。
     for (const gate of plan.zone?.gates ?? []) {
-      const loc = place(`gate.${gate.id}`, gate.center.x, 0, gate.center.z);
+      const loc = place(`gateSlot.${gate.id}`, gate.center.x, 0, gate.center.z);
       nodes.push({
-        id: `gate.${gate.id}`,
+        id: `gateSlot.${gate.id}`,
         loc,
-        kind: options.gateKind ?? "layout.gate",
+        kind: options.gateKind ?? "layout.gateSlot",
         params: { side: gate.side, width: gate.width, centerX: gate.center.x, centerZ: gate.center.z },
-        tags: ["layout", "gate", gate.side, "no-collider"],
+        tags: ["layout", "gateSlot", gate.side, "no-collider"],
       });
     }
   }
 
-  for (const anchor of plan.anchors) {    const kind = options.anchorKinds?.[anchor.kind] ?? DEFAULT_ANCHOR_KINDS[anchor.kind];
+  for (const anchor of plan.anchors) {
+    const kind = options.anchorKinds?.[anchor.kind] ?? DEFAULT_ANCHOR_KINDS[anchor.kind];
     const loc = place(`anchor.${anchor.id}`, anchor.position.x, anchor.position.y, anchor.position.z, anchor.yaw);
     anchors.push({
       id: anchor.id,

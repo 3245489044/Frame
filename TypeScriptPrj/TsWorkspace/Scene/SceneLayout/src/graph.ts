@@ -320,7 +320,7 @@ function finishPlan(
   // 两道门之间隔着整片场区与建筑，撤离距离由场地宽度决定，而不是建筑宽度。
   if (parts && config.zone?.anchors === "gates") {
     anchorPlacement = {
-      anchors: gateAnchors(anchorPlacement.anchors, parts.zone),
+      anchors: gateAnchors(anchorPlacement.anchors, parts.zone, finalRooms),
       diagnostics: anchorPlacement.diagnostics,
     };
   }
@@ -347,28 +347,45 @@ function finishPlan(
 }
 
 /**
- * 入口/撤离锚点从房间中心挪到两道大门内沿（`zone.anchors: "gates"`）。
+ * 入口/撤离锚点从房间中心挪到场地大门口（`zone.anchors: "gates"`）。
  *
- * 只换位置，不换语义：锚点 kind 还是 entry/exit，产品侧的 player.start / extraction 映射不变；
- * `roomId` 留空（锚点本来就不在任何房间里），校验侧对这两个锚点跳过"必须在房内"。
+ * 落点用**出入口房间朝外的那条边**向外偏 `GATE_ANCHOR_INSET`（落在建筑外侧的场院里），
+ * 切向用大门中线（= 房间中线），所以锚点正对着大门、且与产品侧围墙大门坐标一致。
+ * 注意不能直接用 `zone.gates.center` 的法向坐标：那是以网格边界为准的场地线，
+ * 房间离网格边界很远时会落到地图外（实测 spawn 距围墙 80m，BFS 从野外起算）。
+ * 只换位置，不换语义：kind 仍为 entry/exit，产品侧 player.start / extraction 映射不变；
+ * `roomId` 留空，校验侧对这两个锚点跳过"必须在房内"。
  */
-function gateAnchors(anchors: readonly LayoutAnchor[], zone: LayoutZone): readonly LayoutAnchor[] {
-  const inward = 3;
+const GATE_ANCHOR_INSET = 3;
+
+function gateAnchors(
+  anchors: readonly LayoutAnchor[],
+  zone: LayoutZone,
+  rooms: readonly LayoutRoom[],
+): readonly LayoutAnchor[] {
+  const entry = rooms.find((room) => room.role === "entry");
+  const exit = rooms.find((room) => room.role === "exit");
   const gateList: LayoutAnchor[] = zone.gates.map((gate) => {
     const kind: LayoutAnchor["kind"] = gate.id === "gate-entry" ? "entry" : "exit";
+    const room = kind === "entry" ? entry : exit;
     const position = { x: gate.center.x, y: 0, z: gate.center.z };
     let yaw = 0;
-    if (gate.side === "west") {
-      position.x += inward;
-      yaw = Math.PI / 2;
-    } else if (gate.side === "east") {
-      position.x -= inward;
-      yaw = -Math.PI / 2;
-    } else if (gate.side === "north") {
-      position.z += inward;
-    } else {
-      position.z -= inward;
-      yaw = Math.PI;
+    switch (gate.side) {
+      case "west":
+        position.x = (room ? room.min.x : gate.center.x) - GATE_ANCHOR_INSET;
+        yaw = Math.PI / 2;
+        break;
+      case "east":
+        position.x = (room ? room.max.x : gate.center.x) + GATE_ANCHOR_INSET;
+        yaw = -Math.PI / 2;
+        break;
+      case "north":
+        position.z = (room ? room.min.z : gate.center.z) - GATE_ANCHOR_INSET;
+        break;
+      default:
+        position.z = (room ? room.max.z : gate.center.z) + GATE_ANCHOR_INSET;
+        yaw = Math.PI;
+        break;
     }
     return { id: kind, kind, roomId: "", position, yaw, params: { role: kind, gate: gate.id } };
   });

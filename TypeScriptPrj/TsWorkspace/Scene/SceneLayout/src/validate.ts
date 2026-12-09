@@ -321,10 +321,22 @@ function validateSpaceStructure(plan: LayoutPlan, bag: DiagnosticBag): void {
   }
 
   // I4 / I5：每个 structure 组必须对外开口，且组内沿开口连通。
+  //
+  // 多层例外：上层组不对外开口（开洞就是"从楼板走出的通高缺口"），它的"入口"是楼梯。
+  // 所以上层的 I4 换成"必须有一部通到本层的楼梯"，连通性也从楼梯落点起算。
   for (const group of groups) {
     if (group.kind !== "structure") continue;
+    const level = group.level ?? 0;
+    const stair = level > 0 ? plan.stairs?.find((item) => item.toLevel === level) : undefined;
     const entrances = openings.filter((opening) => opening.b === null && group.spaceIds.includes(opening.a));
-    if (entrances.length === 0) {
+    if (level > 0) {
+      if (!stair) {
+        bag.error(LayoutDiagnosticCode.GroupSealed, `组 ${group.id}（第 ${level} 层）没有任何楼梯进入`, {
+          path: `groups.${group.id}`,
+        });
+        continue;
+      }
+    } else if (entrances.length === 0) {
       bag.error(LayoutDiagnosticCode.GroupSealed, `组 ${group.id} 没有任何对外开口`, { path: `groups.${group.id}` });
     }
     const edges = openings.length > 0
@@ -337,7 +349,16 @@ function validateSpaceStructure(plan: LayoutPlan, bag: DiagnosticBag): void {
           )
           .map((opening) => [opening.a, opening.b as string] as const)
       : plansDoorsAsEdges(plan, group);
-    const startId = entrances[0]?.a ?? group.spaceIds[0];
+    const stairRoom =
+      stair && group.spaceIds.length > 0
+        ? plan.rooms.find((room) => {
+            if ((room.level ?? 0) !== level) return false;
+            const cx = (stair.rect.min.x + stair.rect.max.x) / 2;
+            const cz = (stair.rect.min.z + stair.rect.max.z) / 2;
+            return cx >= room.min.x && cx <= room.max.x && cz >= room.min.z && cz <= room.max.z;
+          })?.id
+        : undefined;
+    const startId = stairRoom ?? entrances[0]?.a ?? group.spaceIds[0];
     if (!startId) continue;
     const visited = new Set<string>([startId]);
     const queue = [startId];

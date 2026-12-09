@@ -1,0 +1,142 @@
+/**
+ * 静态资产实例压实：把已经建好的场景图里「同几何 + 同材质」的部件合成 InstancedMesh。
+ *
+ * 为什么放在建图之后而不是建图之中：
+ * - `AssetLibrary.instantiate()` 的语义是「每个 part 一个 Mesh」，一件模型几十个绘制调用；
+ *   同一份几何还会被阴影与反射各画一遍。建图期不知道哪些实例会重复，压实只能在建完之后做；
+ * - 与 `BatchCollector` 分开：那是构建期的声明式合批（调用方从一开始就说"这些进同一条实例流"），
+ *   本函数是事后的图压缩，不改任何构建代码，也不改实例化语义。
+ *
+ * 判等用 `geometry.uuid | material.uuid`：资产库给同资产同部件共享几何与材质，
+ * uuid 相同即同一份资源。合并后只摘「确实进了批次」的 Mesh——合不进批的（蒙皮、多材质、
+ * 隐藏、无几何、本身已是 InstancedMesh）必须留在原地，否则会连同实例组一起消失，
+ * 这正是"有这件道具却看不见"的第一现场；`skipped` 就是这类对象的计数。
+ */
+
+import * as THREE from "three";
+
+/**
+ * 资产实例在 `userData` 上的标记键：值为资产 id。
+ *
+ * 约定：谁把资产放进场景，谁负责打这个标记（`placeAsset` 的包装层或产品自己的落位函数）。
+ * 压实只认标记，不猜结构——没有标记的组一律不动。
+ */
+export const ASSET_INSTANCE_KEY = "glbId";
+
+export interface CompactStats {
+  /** 参与合并的资产实例组数。 */
+  instances: number;
+  /** 合并前的 Mesh 数。 */
+  parts: number;
+  /** 合并后新增的 InstancedMesh 数（≈ 该图的静态件绘制调用数）。 */
+  draws: number;
+  /** 进了实例组但没能合进批次的 Mesh 数。不为 0 即"有物体消失在实例组里"的证据。 */
+  skipped: number;
+}
+
+export interface CompactOptions {
+  /** 实例标记键；缺省 `ASSET_INSTANCE_KEY`。 */
+  readonly markerKey?: string;
+}
+
+interface Bucket {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  matrices: THREE.Matrix4[];
+}
+
+/**
+ * 把静态资产实例按「几何 + 材质」合并成 InstancedMesh，返回压实账目。
+ *
+ * 只处理 `isMesh` 且非 SkinnedMesh、非 InstancedMesh、材质非数组、可见的对象；
+ * 其余原样留在场景里，并计入 `skipped`。
+ */
+export function compactAssetInstances(
+  root: THREE.Object3D,
+  options: CompactOptions = {},
+): CompactStats {
+  const markerKey = options.markerKey ?? ASSET_INSTANCE_KEY;
+  const empty: CompactStats = { instances: 0, parts: 0, draws: 0, skipped: 0 };
+  root.updateMatrixWorld(true);
+
+  const targets: THREE.Object3D[] = [];
+  root.traverse((object) => {
+    if (object === root) return;
+    const id = object.userData?.[markerKey];
+    if (typeof id === "string" && object.visible !== false) targets.push(object);
+  });
+  if (targets.length === 0) return empty;
+
+  const rootInverse = root.matrixWorld.clone().invert();
+  const buckets = new Map<string, Bucket>();
+  const merged: THREE.Mesh[] = [];
+  const instanceWorld = new THREE.Matrix4();
+  const partWorld = new THREE.Matrix4();
+  let parts = 0;
+  let skipped = 0;
+
+  for (const instance of targets) {
+    instanceWorld.multiplyMatrices(rootInverse, instance.matrixWorld);
+    instance.traverse((child) => {
+      if (child === instance) return;
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      // InstancedMesh 本身就是多实例节点，当成单个部件合并会把它的实例矩阵压扁成一份。
+      if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
+        skipped++;
+        return;
+      }
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+        skipped++;
+        return;
+      }
+      if (!mesh.geometry || !mesh.material || Array.isArray(mesh.material)) {
+        skipped++;
+        return;
+      }
+      if (mesh.visible === false) {
+        skipped++;
+        return;
+      }
+
+      const material = mesh.material as THREE.Material;
+      const key = `${mesh.geometry.uuid}|${material.uuid}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = { geometry: mesh.geometry, material, matrices: [] };
+        buckets.set(key, bucket);
+      }
+      partWorld.multiplyMatrices(instanceWorld, mesh.matrix);
+      bucket.matrices.push(partWorld.clone());
+      merged.push(mesh);
+      parts++;
+    });
+  }
+
+  let draws = 0;
+  for (const bucket of buckets.values()) {
+    if (bucket.matrices.length === 0) continue;
+    const count = bucket.matrices.length;
+    const instanced = new THREE.InstancedMesh(bucket.geometry, bucket.material, count);
+    instanced.name = `batch:${bucket.material.name || bucket.material.type}`;
+    instanced.castShadow = true;
+    instanced.receiveShadow = true;
+    instanced.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    for (let i = 0; i < count; i++) instanced.setMatrixAt(i, bucket.matrices[i]);
+    instanced.instanceMatrix.needsUpdate = true;
+    instanced.computeBoundingSphere();
+    root.add(instanced);
+    draws++;
+  }
+
+  // 只摘"确实进了批次"的 Mesh：合不进批的必须留在原地，否则会连同实例组一起消失。
+  for (const mesh of merged) mesh.removeFromParent();
+  // 合并后空掉的实例组顺手摘掉；还挂着东西的组、以及本身就是可渲染节点的组（被判为实例的
+  // InstancedMesh）一律保留。
+  for (const instance of targets) {
+    if ((instance as THREE.Mesh).isMesh) continue;
+    if (instance.children.length === 0) instance.removeFromParent();
+  }
+
+  return { instances: targets.length, parts, draws, skipped };
+}

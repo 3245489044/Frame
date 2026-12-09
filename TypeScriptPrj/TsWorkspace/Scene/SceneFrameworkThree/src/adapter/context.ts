@@ -31,4 +31,11 @@ export interface PropBuilder {
     params: Readonly<Record<string, unknown>>,
     object: ScenePlanObject,
   ): void;
+  /**
+   * 该 kind 会请求的资产 id：与 builder 一起声明，供构建前一次性拿齐（见 `declareSceneDeps`）。
+   *
+   * 依赖是数据属性，不是构建的副产物——不写也能跑，但会在运行期按缺件降级；
+   * 写了就参与"构建前清单"，不用再先空建一遍去发现需求。
+   */
+  uses?(object: ScenePlanObject): readonly string[];
 }

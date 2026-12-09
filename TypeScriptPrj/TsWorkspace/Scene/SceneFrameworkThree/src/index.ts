@@ -16,6 +16,10 @@ export type {
 export { PropRegistry } from "./adapter/registry.js";
 export { BatchCollector } from "./adapter/batches.js";
 export type { BatchSpec, InstanceAttributeSpec } from "./adapter/batches.js";
+export { ASSET_INSTANCE_KEY, compactAssetInstances } from "./adapter/compact.js";
+export type { CompactOptions, CompactStats } from "./adapter/compact.js";
+export { declareSceneDeps } from "./adapter/deps.js";
+export type { DeclareSceneDepsOptions, PropDependencySource } from "./adapter/deps.js";
 export { scatterField } from "./adapter/fields.js";
 export type { ScatterPlacement, ScatterSpec } from "./adapter/fields.js";
 export { MaterialLibrary } from "./adapter/materials.js";

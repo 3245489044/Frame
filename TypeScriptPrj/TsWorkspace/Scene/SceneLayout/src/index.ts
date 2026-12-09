@@ -197,3 +197,11 @@ export type {
   WalkAuditResult,
 } from "./audit.js";
 export { auditWalkability } from "./audit.js";
+
+// ─── 网格空地（地块规划的纯算法层）────────────────────────
+export type { GridRect } from "./freeRects.js";
+export { maximalFreeRects, markGridRect } from "./freeRects.js";
+
+// ─── 碰撞预算守卫 ───────────────────────────────────────
+export type { ColliderBudgetOptions, ColliderBudgetResult } from "./budget.js";
+export { countColliders, enforceColliderBudget } from "./budget.js";

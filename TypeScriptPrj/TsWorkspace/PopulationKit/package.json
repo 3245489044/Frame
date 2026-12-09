@@ -1,0 +1,33 @@
+{
+  "name": "population-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "PopulationKit — 与引擎无关的种群调度内核：捕食关系推导 + 配额规划 + 滴灌式补充导演。零三方依赖，纯数据进出。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "population",
+    "spawn",
+    "ecology",
+    "simulation",
+    "framework"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

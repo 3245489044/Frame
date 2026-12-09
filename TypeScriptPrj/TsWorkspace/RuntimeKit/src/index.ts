@@ -11,3 +11,5 @@ export type {
 } from './persistedStore.js';
 export { PointerInput } from './pointerInput.js';
 export type { PointerInputOptions, PointerInputStick } from './pointerInput.js';
+export { createTextTable } from './text.js';
+export type { TextMessage, TextParams, TextRef, TextTable, TextTableOptions } from './text.js';

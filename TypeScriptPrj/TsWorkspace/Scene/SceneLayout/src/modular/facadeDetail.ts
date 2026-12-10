@@ -23,6 +23,8 @@
  * 线脚最后摘（轮廓最便宜、最影响远看读法）。
  */
 
+import type { FacadeBayKind } from './facade.js';
+
 export type FacadeSide = 's' | 'n' | 'w' | 'e';
 
 /** 一面墙的立面参数。`length` 是墙心线长度，`thickness` 是墙心到外皮的 2 倍。 */
@@ -113,6 +115,8 @@ export interface FacadeDetailOptions {
   readonly doorS?: number | null;
   /** 逐跨墙厚（实墙 0.33 / 窗墙 0.30 / 门墙 0.28），缺省用 `run.thickness`。 */
   readonly thicknessAt?: (s: number) => number;
+  /** 逐跨类型（solid/window/door），与 bays 同序；给了之后居中候选只落在实墙跨。 */
+  readonly baysKinds?: readonly FacadeBayKind[];
   readonly rng: () => number;
 }
 
@@ -135,6 +139,10 @@ export interface FacadeDetailResult {
   readonly tri: number;
   /** 被拒原因计数：`opening` / `band` / `overlap` / `budget` / `run` / `exhausted`。 */
   readonly rejected: Readonly<Record<string, number>>;
+  /** 按模型再细分的被拒原因（调试/探针用，运行时不消费）。 */
+  readonly rejectedByModel?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** 按 slot 拆分的件数与三角（调试/探针用）。 */
+  readonly slotBreakdown?: Readonly<Record<FacadeSlot, { count: number; tri: number }>>;
 }
 
 const EPS = 0.01;
@@ -163,9 +171,15 @@ interface Placed extends Candidate {
 const intersects = (a: Rect, b: Rect): boolean =>
   a.s0 < b.s1 && a.s1 > b.s0 && a.y0 < b.y1 && a.y1 > b.y0;
 
-/** 平面矩形相交（带间距）：同带上两件不许叠，间距按 `gap` 各让一半。 */
-const tooClose = (a: Rect, b: Rect, gap: number): boolean =>
-  a.s0 < b.s1 + gap && a.s1 > b.s0 - gap && a.y0 < b.y1 + gap * 0.5 && a.y1 > b.y0 - gap * 0.5;
+/**
+ * 排布间距检测。竖带（band）不同的件分属上下层，交接由出挑深度分层、不由排布间距解决：
+ * 只校验 s 向不贴边；同带两件才保留双向（s + y）避让，避免同一层皮叠件。
+ */
+const tooClose = (a: Rect, b: Rect, gap: number, sameBand: boolean): boolean => {
+  const sOverlap = a.s0 < b.s1 + gap && a.s1 > b.s0 - gap;
+  if (!sameBand) return sOverlap;
+  return sOverlap && a.y0 < b.y1 + gap * 0.5 && a.y1 > b.y0 - gap * 0.5;
+};
 
 const clamp = (value: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, value));
 
@@ -195,8 +209,13 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
   const bandById = new Map(bands.map((band) => [band.id, band] as const));
 
   const rejected: Record<string, number> = {};
-  const reject = (why: string): void => {
+  const rejectedByModel: Record<string, Record<string, number>> = {};
+  const reject = (why: string, rule?: FacadePieceRule): void => {
     rejected[why] = (rejected[why] ?? 0) + 1;
+    if (rule) {
+      const bucket = (rejectedByModel[rule.pieceId] ??= {});
+      bucket[why] = (bucket[why] ?? 0) + 1;
+    }
   };
 
   const placed: Placed[] = [];
@@ -213,25 +232,25 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     const rule = candidate.rule;
     const rect = rectOf(rule, candidate.s, candidate.y);
     if (rect.s0 < -halfL - 0.05 || rect.s1 > halfL + 0.05) {
-      reject('run');
+      reject('run', rule);
       return false;
     }
     if (rect.y1 > run.height + 0.2) {
-      reject('run');
+      reject('run', rule);
       return false;
     }
     if (masks.some((mask) => intersects(rect, mask))) {
-      reject('opening');
+      reject('opening', rule);
       return false;
     }
     // 带只约束「与带同高的小件」；壁柱/落水管这类整高件高度本来就跨带，不做上沿约束。
     const bandHeight = band.y1 - band.y0;
     if (candidate.y < band.y0 - 0.05 || (rule.height <= bandHeight + 0.01 && rect.y1 > band.y1 + 0.4)) {
-      reject('band');
+      reject('band', rule);
       return false;
     }
     if (rule.maxPerRun !== undefined && placed.filter((entry) => entry.rule === rule).length >= rule.maxPerRun) {
-      reject('cap');
+      reject('cap', rule);
       return false;
     }
     const gap = rule.minGap ?? (rule.slot === 'trim' ? 0 : 0.15);
@@ -240,8 +259,11 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     // 逐跨出的腰线会把壁柱整根挤掉——那是排布算法的口径错误，不是几何错误。
     if (rule.slot !== 'trim') {
       for (const other of placed) {
-        if (tooClose(rect, rectOf(other.rule, other.s, other.y), gap)) {
-          reject('overlap');
+        // 跨竖带（band）的件在 y 向已分层，交接由出挑深度承担，不做排布间距；
+        // 只有同带上两件才保留 s + y 双向避让。
+        if (candidate.band.id !== other.band.id) continue;
+        if (tooClose(rect, rectOf(other.rule, other.s, other.y), gap, true)) {
+          reject('overlap', rule);
           return false;
         }
       }
@@ -298,7 +320,7 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     for (const bandId of rule.bands) {
       const band = bandById.get(bandId);
       if (!band) continue;
-      for (const candidate of candidatesFor(rule, band, { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance })) {
+      for (const candidate of candidatesFor(rule, band, { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance, baysKinds: options.baysKinds })) {
         if (placementsOf(rule) >= cap) break;
         if (!accept(candidate, band)) continue;
         commit(candidate);
@@ -316,7 +338,7 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     for (const bandId of rule.bands) {
       const band = bandById.get(bandId);
       if (!band) continue;
-      for (const candidate of candidatesFor(rule, band, { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance })) {
+      for (const candidate of candidatesFor(rule, band, { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance, baysKinds: options.baysKinds })) {
         pool.push(candidate);
       }
     }
@@ -333,7 +355,7 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     for (const bandId of rule.bands) {
       const band = bandById.get(bandId);
       if (!band) continue;
-      for (const candidate of candidatesFor(rule, band, { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance })) {
+      for (const candidate of candidatesFor(rule, band, { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance, baysKinds: options.baysKinds })) {
         if (placementsOf(rule) >= cap) break;
         if (!accept(candidate, band)) continue;
         commit(candidate);
@@ -362,7 +384,7 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     if (victim < 0) break;
     const [removed] = placed.splice(victim, 1);
     tri -= removed?.rule.tri ?? 0;
-    reject('budget');
+    reject('budget', removed?.rule);
   }
 
   const placements: FacadePlacement[] = placed
@@ -379,7 +401,18 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
       ...(entry.mirrored ? { mirrored: true } : {}),
     }));
 
-  return { placements, tri, rejected };
+  const slotBreakdown: Record<FacadeSlot, { count: number; tri: number }> = {
+    trim: { count: 0, tri: 0 },
+    opening: { count: 0, tri: 0 },
+    attachment: { count: 0, tri: 0 },
+    roof: { count: 0, tri: 0 },
+  };
+  for (const entry of placed) {
+    slotBreakdown[entry.rule.slot].count += 1;
+    slotBreakdown[entry.rule.slot].tri += entry.rule.tri ?? 0;
+  }
+
+  return { placements, tri, rejected, rejectedByModel, slotBreakdown };
 }
 
 interface AnchorContext {
@@ -389,17 +422,20 @@ interface AnchorContext {
   readonly openings: readonly FacadeOpening[];
   readonly doorS?: number | null;
   readonly clearance: number;
+  readonly baysKinds?: readonly FacadeBayKind[];
 }
 
 /** 按锚类型生成候选：位置由带/开间/洞口推，宽度只影响窗侧锚的让位量。 */
 function* candidatesFor(rule: FacadePieceRule, band: FacadeBand, ctx: AnchorContext): Generator<Candidate> {
   const y = rule.alignY === 'top' ? band.y1 - rule.height - (rule.inset ?? 0.05) : band.y0 + (rule.inset ?? 0.05);
-  const centers: number[] = [];
-  for (let i = 0; i < ctx.bays; i++) centers.push(-ctx.halfL + (i + 0.5) * ctx.moduleWidth);
 
   for (const anchor of rule.anchors) {
     if (anchor === 'bayCenter' || anchor === 'roofEdge' || anchor === 'parapetFace') {
-      for (const s of centers) yield { rule, band, s, y, weight: rule.weight ?? 1 };
+      for (let i = 0; i < ctx.bays; i++) {
+        const kind = ctx.baysKinds?.[i];
+        if (kind && kind !== 'solid') continue;
+        yield { rule, band, s: -ctx.halfL + (i + 0.5) * ctx.moduleWidth, y, weight: rule.weight ?? 1 };
+      }
       continue;
     }
     if (anchor === 'bayEdge') {

@@ -28,7 +28,7 @@ import {
   type AssetPoolCache,
   type AssetPoolSlot,
 } from "./assets.js";
-import type { RoomArchetype } from "./archetype.js";
+import type { RoomArchetype, SlotRole } from "./archetype.js";
 import { DEFAULT_MAX_COVERAGE, pickArchetype, resolveSlots } from "./archetype.js";
 import { sampleEnvelopeSeat } from "./formation.js";
 import { tiltedColliderSize } from "./aabb.js";
@@ -290,6 +290,7 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
             keepOut,
             groupState,
             spatial,
+            ...(resolved.slotRole ? { slotRole: resolved.slotRole } : {}),
           });
 
           let candidateSeat: Seat | null = null;
@@ -731,6 +732,8 @@ interface ScoreContext {
   readonly keepOut: readonly AutoKeepOut[];
   readonly groupState?: GroupState;
   readonly spatial: SpatialMetrics;
+  /** 槽位角色分区：配套/点缀件向同组宿主主角聚集，缺省不限。 */
+  readonly slotRole?: SlotRole;
 }
 
 function rankSeats(seats: readonly Seat[], context: ScoreContext): Seat[] {
@@ -799,6 +802,17 @@ function scoreSeat(seat: Seat, context: ScoreContext): number {
       score += 0.5 + Math.min(4, nearest) * 0.18;
       break;
     }
+  }
+
+  // 宿主-配套成组：配套/点缀角色挂在同 group 时，向该组首个落位的主角锚点靠拢；
+  // 主角位不再二次聚集（锚点本身），无同组锚点时维持原评分。
+  const anchor = context.groupState;
+  if (anchor && context.slotRole !== "primary") {
+    const hostDistance = Math.hypot(seat.x - anchor.x, seat.z - anchor.z);
+    const hostReach = context.asset.cluster?.spread ?? 3.2;
+    if (hostDistance > hostReach * 1.6) return -Infinity;
+    const pull = context.slotRole === "companion" ? 1.1 : 0.65;
+    score += pull - hostDistance * 0.28;
   }
   return score;
 }

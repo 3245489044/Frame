@@ -229,7 +229,7 @@ public static class SurfaceNets
             // 面积阈值：投影后的顶点会成对撞在一起（尖角、薄壁处两个 cell 落到同一点），
             // 于是四边形退化成零面积三角。零面积三角在渲染上看不见，但几何门禁会判 error，
             // 所以在这里就丢掉——这是装配层的责任，不该让下游去修。
-            if (Math.Sqrt((gx * gx) + (gy * gy) + (gz * gz)) < 1e-9)
+            if (Math.Sqrt((gx * gx) + (gy * gy) + (gz * gz)) < 1e-8)
             {
                 return;
             }

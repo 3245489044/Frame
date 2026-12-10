@@ -291,7 +291,12 @@ export function resolveSlots(
     pushSlot(areaSlotCount(slot.per100m2, area, role, densityScale), solidCandidates, 'solid');
     pushSlot(areaSlotCount(slot.per100m2, area, role, decorDensityScale), decorCandidates, 'decor');
   }
+  // 主角槽位先落位建立组锚点，配套/点缀随后围绕它成组；再按声明 priority / 件数降序。
+  const ROLE_ORDER: Readonly<Record<SlotRole, number>> = { primary: 2, companion: 1, accent: 0 };
   slots.sort((a, b) => {
+    const roleA = ROLE_ORDER[a.slot.slotRole ?? "companion"];
+    const roleB = ROLE_ORDER[b.slot.slotRole ?? "companion"];
+    if (roleB !== roleA) return roleB - roleA;
     const priorityA = a.slot.priority ?? a.count;
     const priorityB = b.slot.priority ?? b.count;
     return priorityB - priorityA;

@@ -348,7 +348,10 @@ public sealed class SdfField
                 // 椭圆范数 → 近似欧氏距离：零集位置不受这个缩放影响（牛顿投影会把它拉回 0），
                 // 只影响窄带梯度大小与平滑并的形态；取较小半轴最保守（不会高估距离）。
                 double radial = (k - 1.0) * Math.Min(rx, rz);
-                double gap = Math.Max(Math.Max(loft.Y0 - qy, qy - loft.Y1), 0.0);
+                // 轴向是**有符号**间隙（区间内为负），不是「间隙的大小」：
+                // 一律 clamp 到 0 会让区间内 gap 恒为 0，圆角并的 inside 项恒等于 0，
+                // 整个包围盒的距离被压成 0 以下、又永远取不到负值 —— 等值面就提不出来。踩过。
+                double gap = Math.Max(loft.Y0 - qy, qy - loft.Y1);
                 double inside = Math.Min(Math.Max(radial, gap), 0.0);
                 double ox2 = Math.Max(radial, 0.0);
                 double oy2 = Math.Max(gap, 0.0);

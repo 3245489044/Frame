@@ -18,3 +18,12 @@ export type { FixedStepOptions } from './fixedStep.js';
 export { EventBus } from './events.js';
 export { ChannelRngService } from './channelRng.js';
 export type { RngService, SimClock, SimContext, SimSystem, SimulationHost } from './sim.js';
+export { PerfSampler, PERF_PROFILES } from './perfSampler.js';
+export type {
+  PerfBucket,
+  PerfFrame,
+  PerfPhase,
+  PerfProfile,
+  PerfRenderStats,
+  PerfSnapshot,
+} from './perfSampler.js';

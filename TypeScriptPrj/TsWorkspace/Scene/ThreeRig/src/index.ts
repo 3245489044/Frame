@@ -42,4 +42,11 @@ export {
   type PolypedConfig,
   type PolypedSprings,
 } from './anim/polyped.js';
+export {
+  BipedAnimator,
+  type BipedBoneNames,
+  type BipedConfig,
+  type BipedEvent,
+  type BipedSprings,
+} from './anim/biped.js';
 export type { RigAnimator } from './anim/rigAnimator.js';

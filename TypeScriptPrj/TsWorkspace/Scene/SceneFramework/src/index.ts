@@ -63,6 +63,11 @@ export type { ScenePlannerOptions } from "./planner.js";
 
 export { validateSceneDecl } from "./validation.js";
 
+// ─── 声明增量改写 ─────────────────────────────────────────────
+
+export { editDecl, SceneDeclEditor } from "./declEdit.js";
+export type { NodeEdit } from "./declEdit.js";
+
 // ─── 数学 ────────────────────────────────────────────────────
 
 export type { Mat4, Transform } from "./math/mat4.js";

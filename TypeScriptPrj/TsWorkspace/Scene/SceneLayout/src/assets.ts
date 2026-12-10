@@ -439,6 +439,8 @@ export interface WeightIndex {
   readonly size: number;
   /** 当前总权重（已被排除的候选不计）。 */
   total(): number;
+  /** 读取某件当前叶子权重（测试/审计用；不改变状态）。 */
+  leafWeight(id: string): number | undefined;
   /** 把某件权重乘以系数（同款衰减复用；系数 1 恢复基准权重）。 */
   scaleWeight(id: string, factor: number): void;
   /** 按权重抽一件；`exclude` 命中的候选本次视为 0 权，抽完立即恢复。 */
@@ -481,6 +483,10 @@ export function createWeightIndex(
   return {
     size: count,
     total: () => totalWeight,
+    leafWeight(id) {
+      const index = position.get(id);
+      return index === undefined ? undefined : leaf[index];
+    },
     scaleWeight(id, factor) {
       const index = position.get(id);
       if (index === undefined) return;
@@ -576,11 +582,11 @@ export function createAssetPoolCache(
   }
   /** 本房各件已落位次数：槽位表是懒建的，后建的表必须继承已有的同款衰减。 */
   const usesById = new Map<string, number>();
-  // 槽位角色 → 用途层级的权重偏置：主角位优先同域主角，配套位优先 companion 族，
+  // 槽位角色 → 用途层级的权重偏置：主角位优先同域主角，配套位把同域降一档、配套族升一档，
   // 点缀位优先跨域 accent；未声明 slotRole 时偏置恒为 1（零漂移）。
   const ROLE_CAST_BIAS: Readonly<Record<SlotRole, Record<PurposeCast, number>>> = {
     primary: { primary: 1.35, companion: 0.9, accent: 0.7, forbidden: 1 },
-    companion: { primary: 0.9, companion: 1.3, accent: 0.8, forbidden: 1 },
+    companion: { primary: 0.72, companion: 1.6, accent: 0.85, forbidden: 1 },
     accent: { primary: 0.8, companion: 0.9, accent: 1.25, forbidden: 1 },
   };
   // 建槽位时的基准权重：uses 全 0，即「角色基准 × 主题倍率 × 用途分层倍率」。

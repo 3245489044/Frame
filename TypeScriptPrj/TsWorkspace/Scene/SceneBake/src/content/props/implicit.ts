@@ -25,12 +25,11 @@
 
 import * as THREE from "three";
 import type { PropBuilder } from "scene-framework-three";
-import { ensurePlanarUv } from "scene-framework-three";
 import { SceneBakeError } from "../../errors.js";
 import { buildImplicitMesh, type ImplicitBlendOp, type ImplicitPrim, type ImplicitPrimKind } from "../../bake/shapeKernel.js";
 import type { PropBuilderEntry, PropEmitGroup, PropParamSchema } from "./shared.js";
 
-const PRIM_KINDS: readonly ImplicitPrimKind[] = ["sphere", "ellipsoid", "capsule", "roundedBox", "prism"];
+const PRIM_KINDS: readonly ImplicitPrimKind[] = ["sphere", "ellipsoid", "capsule", "roundedBox", "prism", "loft"];
 const BLEND_OPS: readonly ImplicitBlendOp[] = ["union", "smoothUnion", "subtract", "smoothSubtract", "intersect"];
 
 interface BucketSpec {
@@ -291,6 +290,67 @@ function unionBounds(
   return out;
 }
 
+/**
+ * 逐三角平面投影 UV。
+ *
+ * 为什么不用 `ensurePlanarUv`：它是**逐顶点**按法线最大分量挑投影面，相邻顶点被投到不同平面，
+ * 于是三角形在 UV 空间被压成零面积（实测 30 266/228 884 个三角 UV 面积为零，门禁判 error），
+ * 皮肤纹理也跟着拉成一张网格。
+ *
+ * 为什么也不能整块共用一个轴：隐式体是闭合的（补片有外表面、洞壁、埋在头里的侧壁），
+ * 任何单一投影方向都会把垂直于它的那一族面压成线。所以按**三角形**选轴：
+ * 面法线的主分量决定投到哪个坐标平面，一个三角形三个角用同一个平面 —— UV 在角上不连续，
+ * 但每个三角形都有非零 UV 面积，这是无参数化网格唯一稳的做法。
+ *
+ * 这里顶点已经是按三角形拆开的（分桶时每个三角独立取顶点），所以逐三角写 UV 不会互相覆盖。
+ */
+/**
+ * UV 统一用**毫米**（×1000），不用米。
+ * 原因是几何门禁按「UV 面积 < 1e-9」判退化，这个阈值是绝对量：
+ * 米制下 0.3 mm 的三角 UV 面积只有 5e-8 量级，Float32 在 0.03 这种坐标上
+ * 的量化步长就有 1.8e-9，面积直接掉到 0；毫米制把面积放大 1e6，同样的三角
+ * 稳定在 5e-2，判定不再受尺度影响。
+ * 隐式件的材质都是程序化纯色（无 UV 采样），换单位没有副作用。
+ */
+const UV_UNIT = 1000;
+function perTrianglePlanarUv(
+  positions: readonly number[],
+  indices: readonly number[],
+): Float32Array {
+  const count = positions.length / 3;
+  const out = new Float32Array(count * 2);
+  for (let t = 0; t + 2 < indices.length; t += 3) {
+    const a = indices[t]!;
+    const b = indices[t + 1]!;
+    const c = indices[t + 2]!;
+    const ax = positions[a * 3]!, ay = positions[a * 3 + 1]!, az = positions[a * 3 + 2]!;
+    const ux = positions[b * 3]! - ax, uy = positions[b * 3 + 1]! - ay, uz = positions[b * 3 + 2]! - az;
+    const vx = positions[c * 3]! - ax, vy = positions[c * 3 + 1]! - ay, vz = positions[c * 3 + 2]! - az;
+    const nx = Math.abs((uy * vz) - (uz * vy));
+    const ny = Math.abs((uz * vx) - (ux * vz));
+    const nz = Math.abs((ux * vy) - (uy * vx));
+    let pick: 0 | 1 | 2 = 2;
+    if (ny >= nx && ny >= nz) pick = 1;
+    else if (nx >= nz) pick = 0;
+    for (const v of [a, b, c]) {
+      const x = positions[v * 3]! * UV_UNIT;
+      const y = positions[v * 3 + 1]! * UV_UNIT;
+      const z = positions[v * 3 + 2]! * UV_UNIT;
+      if (pick === 1) {
+        out[v * 2] = x;
+        out[v * 2 + 1] = z;
+      } else if (pick === 0) {
+        out[v * 2] = z;
+        out[v * 2 + 1] = y;
+      } else {
+        out[v * 2] = x;
+        out[v * 2 + 1] = y;
+      }
+    }
+  }
+  return out;
+}
+
 export function createImplicitProp(emitGroup: PropEmitGroup): PropBuilderEntry {
   const schema: PropParamSchema = {
     kind: "implicit",
@@ -390,8 +450,21 @@ export function createImplicitProp(emitGroup: PropEmitGroup): PropBuilderEntry {
           geometry.setAttribute("position", new THREE.Float32BufferAttribute(sink.positions, 3));
           geometry.setAttribute("normal", new THREE.Float32BufferAttribute(sink.normals, 3));
           geometry.setIndex(sink.indices);
-          // 隐式网格没有参数面，UV 只能是平面投影；门禁要求有 UV 时才不至于缺属性。
-          ensurePlanarUv(geometry);
+          const uv = perTrianglePlanarUv(sink.positions, sink.indices);
+          geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+          if (process.env["SCENEBAKE_UV_DEBUG"]) {
+            let bad = 0;
+            const idx = sink.indices;
+            for (let t = 0; t + 2 < idx.length; t += 3) {
+              const a = idx[t]!, b = idx[t + 1]!, c = idx[t + 2]!;
+              const ar = Math.abs(
+                (uv[b * 2]! - uv[a * 2]!) * (uv[c * 2 + 1]! - uv[a * 2 + 1]!)
+                - (uv[c * 2]! - uv[a * 2]!) * (uv[b * 2 + 1]! - uv[a * 2 + 1]!),
+              ) * 0.5;
+              if (!(ar > 1e-9)) bad++;
+            }
+            process.stderr.write(`[uv-dbg] bucket=${label} tris=${idx.length / 3} bad=${bad} verts=${sink.positions.length / 3}\n`);
+          }
           geometry.computeBoundingBox();
           geometry.computeBoundingSphere();
           built.set(String(label), geometry);

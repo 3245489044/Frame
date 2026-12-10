@@ -9,6 +9,7 @@
 
 import type { ScenePlan } from "scene-framework";
 import { analyzeGeometry } from "scene-framework";
+import { readRingSampling } from "../bake/kindParams.js";
 import type { ParsedGlb } from "../glb/parse.js";
 import type { ResolvedBudget } from "../recipe/budget.js";
 import type { SilhouetteTargets } from "../recipe/skeleton.js";
@@ -467,7 +468,40 @@ export function runGates(input: GateInput): GateReport {
     });
   }
 
-  // ⑤ 碰撞体：退化与互穿
+  // ⑥ 环向采样充足性：取点表只能重排顶点，**表示不了**比顶点更密的特征。
+  // 判据只看参数域（段数 / 褶数），不需要读网格：每褶周期少于 4 个顶点时，峰与谷不可能同时
+  // 落在顶点上，波形被削平并产生拍频（同一组参数在粗段数上读成「有的褶深、有的褶浅」）。
+  // 注意这条与「疏密是否均匀」是两件事——均匀由 `ringSpacing:"chord"` 直接解，不看段数。
+  const MIN_SAMPLES_PER_PERIOD = 4;
+  let ringUndersampled = 0;
+  const ringSamples: unknown[] = [];
+  for (const object of plan.objects) {
+    const ring = readRingSampling(object.kind, object.params);
+    if (ring === undefined || ring.periodCount < 1) continue;
+    const perPeriod = ring.segments / ring.periodCount;
+    if (perPeriod >= MIN_SAMPLES_PER_PERIOD) continue;
+    ringUndersampled++;
+    if (ringSamples.length < 8) {
+      ringSamples.push({
+        key: object.key,
+        kind: object.kind,
+        segments: ring.segments,
+        periodCount: ring.periodCount,
+        perPeriod: Number(perPeriod.toFixed(2)),
+        suggestedSegments: Math.min(ring.maxSegments, ring.periodCount * MIN_SAMPLES_PER_PERIOD),
+      });
+    }
+  }
+  if (ringUndersampled > 0) {
+    issues.push({
+      code: "check/ring-undersampled",
+      severity: "warning",
+      message: `${ringUndersampled} 件的环向特征每周期顶点数不足 ${MIN_SAMPLES_PER_PERIOD}（褶的峰谷落不到顶点上，波形会被削平/拍频）`,
+      detail: { undersampled: ringUndersampled, samples: ringSamples },
+    });
+  }
+
+  // ⑦ 碰撞体：退化与互穿
   const colliders = plan.colliders;
   let degenerate = 0;
   for (const collider of colliders) {

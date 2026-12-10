@@ -28,6 +28,7 @@
 import type { SceneDecl } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { readCurveSpec, sampleCurve, type CurveSpec } from "../bake/curve.js";
+import { analyzeJoints, checkContinuity } from "../bake/segments.js";
 
 export interface CurveSpineReport {
   /** 被展开成点列的节点数。 */
@@ -35,7 +36,19 @@ export interface CurveSpineReport {
   /** 曲线库条目数（`decl.curves` 的键数；没有就是 0）。 */
   readonly library: number;
   /** 逐节点的「谁用了哪条曲线、采了几站」，进报告用。 */
-  readonly entries: readonly { readonly id: string; readonly curve: string; readonly kind: string; readonly samples: number; readonly arcLength: boolean }[];
+  readonly entries: readonly {
+    readonly id: string;
+    readonly curve: string;
+    readonly kind: string;
+    readonly samples: number;
+    readonly arcLength: boolean;
+    /** 段结构曲线的接头数（只有 `kind: "segments"` 才有）。 */
+    readonly joints?: number;
+    /** 接头最大切向夹角（度）：不写 `continuity` 时也记录，方便事后查「这道折是哪来的」。 */
+    readonly maxJointAngleDeg?: number;
+    /** 声明的连续性（`G1` / `G2`），没声明就是 undefined。 */
+    readonly continuity?: string;
+  }[];
 }
 
 export interface CurveSpineResult {
@@ -63,6 +76,11 @@ function mergeSpec(librarySpec: CurveSpec, override: Params, key: string): Curve
       key,
     });
   }
+  if (override["segments"] !== undefined || override["start"] !== undefined) {
+    throw new SceneBakeError("curve/library-override", `${key}: 引用曲线库时不能再写 start / segments（段结构属于曲线身份）`, {
+      key,
+    });
+  }
   const samples = override["samples"] === undefined ? librarySpec.samples : Math.round(Number(override["samples"]));
   if (!Number.isFinite(samples) || samples < 2 || samples > 64) {
     throw new SceneBakeError("curve/param-invalid", `${key}.samples: 采样数必须在 [2,64]，实际 ${String(override["samples"])}`, {
@@ -70,20 +88,62 @@ function mergeSpec(librarySpec: CurveSpec, override: Params, key: string): Curve
     });
   }
   const kind = override["kind"] === undefined ? librarySpec.kind : String(override["kind"]);
-  if (kind !== "monotone" && kind !== "catmull" && kind !== "bspline") {
-    throw new SceneBakeError("curve/param-invalid", `${key}.kind: 只能是 monotone / catmull / bspline，实际 ${kind}`, { key });
+  if (kind !== "monotone" && kind !== "catmull" && kind !== "bspline" && kind !== "segments") {
+    throw new SceneBakeError(
+      "curve/param-invalid",
+      `${key}.kind: 只能是 monotone / catmull / bspline / segments，实际 ${kind}`,
+      { key },
+    );
+  }
+  if (kind !== librarySpec.kind) {
+    // 换 kind 就是换曲线身份：点的含义都不一样了（插值控制点 vs 段端点）。
+    throw new SceneBakeError("curve/library-override", `${key}.kind: 不能把库里的 ${librarySpec.kind} 改写成 ${kind}`, {
+      key,
+      libraryKind: librarySpec.kind,
+    });
   }
   const arcLength = override["arcLength"] === undefined ? librarySpec.arcLength : override["arcLength"] === true;
-  return { kind, points: librarySpec.points, samples, arcLength };
+  const maxSagitta = override["maxSagitta"] === undefined ? librarySpec.maxSagitta : Number(override["maxSagitta"]);
+  if (maxSagitta !== undefined && (!Number.isFinite(maxSagitta) || maxSagitta <= 0 || maxSagitta > 0.05)) {
+    throw new SceneBakeError("curve/param-invalid", `${key}.maxSagitta: 必须在 (0,0.05] 米内`, { key });
+  }
+  return {
+    ...librarySpec,
+    kind: kind as CurveSpec["kind"],
+    samples,
+    arcLength,
+    ...(maxSagitta === undefined ? {} : { maxSagitta }),
+  };
 }
 
 /** 把一条 curve spec 采成 `[x,y,z]` 点列（脊线只接受三维）。 */
 function spineFromSpec(spec: CurveSpec, key: string): [number, number, number][] {
+  // 段结构（`kind: "segments"`）自己声明了连续性要求时，在**采样之前**判：
+  // 折了就是配方写错了，交一张缝上的网格比报错更糟（缝会被当成造型问题查半天）。
+  if (spec.kind === "segments" && spec.continuity !== undefined) {
+    const { violations, joints } = checkContinuity(
+      {
+        start: spec.start ?? [],
+        segments: spec.segments ?? [],
+        samples: spec.samples,
+        continuity: spec.continuity,
+      },
+      key,
+    );
+    if (violations.length > 0) {
+      throw new SceneBakeError("curve/continuity", `${key}: ${violations[0]!.reason}`, {
+        key,
+        declared: spec.continuity,
+        violations,
+        joints: joints.length,
+      });
+    }
+  }
   const rows = sampleCurve(spec);
   if (rows[0]!.length !== 3) {
     throw new SceneBakeError(
       "curve/param-invalid",
-      `${key}.points: 脊线需要三维控制点 [x,y,z]，实际每行 ${rows[0]!.length} 个分量`,
+      `${key}: 脊线需要三维点 [x,y,z]，实际每行 ${rows[0]!.length} 个分量`,
       { key, width: rows[0]!.length },
     );
   }
@@ -154,12 +214,29 @@ export function expandCurveSpines(decl: SceneDecl, curves?: unknown): CurveSpine
     }
 
     spines += 1;
+    const jointReports =
+      resolvedSpec.kind === "segments"
+        ? analyzeJoints(
+            { start: resolvedSpec.start ?? [], segments: resolvedSpec.segments ?? [], samples: resolvedSpec.samples },
+            key,
+          )
+        : null;
     entries.push({
       id: String((node as { id?: unknown }).id ?? "?"),
       curve: typeof curveName === "string" && curveName.length > 0 ? curveName : "inline",
       kind: resolvedSpec.kind,
       samples: resolvedSpec.samples,
       arcLength: resolvedSpec.arcLength,
+      ...(jointReports === null
+        ? {}
+        : {
+            joints: jointReports.length,
+            maxJointAngleDeg:
+              jointReports.length === 0
+                ? 0
+                : Math.max(...jointReports.map((joint) => joint.angleDeg)),
+          }),
+      ...(resolvedSpec.continuity === undefined ? {} : { continuity: resolvedSpec.continuity }),
     });
 
     return { ...(node as object), params: { ...params, spine } } as unknown as SceneDecl["nodes"][number];

@@ -8,7 +8,8 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { bakePanel } from "../../bake/adapter.js";
-import { readNumber, readRipple, readSpine, readPleats, readPanel } from "../../bake/kindParams.js";
+import { readNumber, readRipple, readSpine, readPleats, readPanel, readPanelOutline, readRingSpacing, ringSegments } from "../../bake/kindParams.js";
+import { SceneBakeError } from "../../errors.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 export function createPanelProp(emit: PropEmit): PropBuilderEntry {
@@ -25,6 +26,13 @@ export function createPanelProp(emit: PropEmit): PropBuilderEntry {
       { name: "sides", type: "number", default: "32", note: "方位向分段 3–128" },
       { name: "pleats", type: "{count,depth}", default: "关", note: "褶：沿方位角加减半径，改变截面形状" },
       { name: "hem", type: "{flare,start,power,waveCycles,waveAmplitude}", default: "关", note: "下摆外扩与波浪边" },
+      {
+        name: "outline",
+        type: "{power,side,front,back}",
+        default: "关（圆弧）",
+        note: "截面轮廓：超椭圆指数 power 2–6、侧向/前/后半径倍数 0.3–3；拼成一件外套的各片必须给同一组值，否则侧缝会开口",
+      },
+      { name: "ringSpacing", type: "\"angle\"|\"arc\"", default: "angle（带 outline 自动 arc）", note: "弧上取点：angle 参数角 / arc 弧长均分；弧长模式下褶与 UV 都按弧长比例走" },
       { name: "thickness", type: "number", default: "0.008", note: "布厚（米）：成壳加布边" },
       { name: "wrinkle", type: "{amplitude,cycles,phase}", default: "关", note: "布面起伏：沿法线的正弦位移（不是褶）" },
       { name: "material", type: "string", default: "m_default", note: "材质 id" },
@@ -34,13 +42,25 @@ export function createPanelProp(emit: PropEmit): PropBuilderEntry {
   const builder: PropBuilder = {
     kind: schema.kind,
     build(ctx, params, object) {
+      const spacing = readRingSpacing(params);
+      if (spacing === "chord") {
+        // 显式拒绝而不是静默降级成 arc：布板的褶相位挂在 `u`（弧长比例）上，取点表要量的轮廓
+        // 因此依赖取点本身，弦长均分在这里是个不动点问题。`lathe` / `sweep` 的径向是纯角度函数。
+        throw new SceneBakeError(
+          "props/param-invalid",
+          "panel 不支持 ringSpacing:\"chord\"（褶相位与弧长比例 u 耦合）；改用 lathe/sweep，或退回 \"arc\"",
+          { kind: "panel" },
+        );
+      }
       emit(ctx, "panel", params, object, () =>
         bakePanel({
           spine: readSpine(params),
           sections: readPanel(params),
-          sides: Math.round(readNumber(params, "sides", 32, 3, 128)),
+          sides: ringSegments("panel", params),
           pleats: readPleats(params),
           hem: readPanelHem(params),
+          outline: readPanelOutline(params),
+          ringSpacing: spacing,
           wrinkle: readRipple(params),
           thickness: readNumber(params, "thickness", 0.008, 0, 0.2),
         }),

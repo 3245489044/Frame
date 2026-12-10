@@ -22,17 +22,40 @@
 
 import { SceneBakeError } from "../errors.js";
 import { sampleMonotone } from "./profileFormula.js";
+import { polylineLength, resampleByArcLength } from "./polyline.js";
+import { sampleSegmented, readSegmentedSpec, type SegmentSpec } from "./segments.js";
+import { selectAdaptive } from "./tolerance.js";
 
-export type CurveKind = "monotone" | "catmull" | "bspline";
+export type CurveKind = "monotone" | "catmull" | "bspline" | "segments";
 
 export interface CurveSpec {
   readonly kind: CurveKind;
+  /** 控制点（`kind: "segments"` 时为空：形状由 `start` + `segments` 决定）。 */
   readonly points: readonly (readonly number[])[];
+  /** 解析原语段的起点（仅 `kind: "segments"`）。 */
+  readonly start?: readonly number[];
+  /** 解析原语段列表（仅 `kind: "segments"`）。 */
+  readonly segments?: readonly SegmentSpec[];
+  /** 站点数（含两端）。给 `maxSagitta` 时它是**站数上限**。 */
   readonly samples: number;
   readonly arcLength: boolean;
+  /**
+   * 弦高容限（米）：按几何误差挑站位置。
+   *
+   * 与 `profile.maxSagitta` 同一套内核（`bake/tolerance.ts`）：脊线弯的地方站密、直的地方站省，
+   * 于是「每段偏离真实曲线 ≤ 容限」可以写进规格，而不是靠 `samples` 试。
+   */
+  readonly maxSagitta?: number;
+  /**
+   * 接头连续性要求（仅 `kind: "segments"`）：`G1` = 切向连续，`G2` = 再加曲率连续。
+   *
+   * 不写就**只记录不判**——直角、硬折是合法造型（发梢、装甲棱线），门禁不替设计师拍板；
+   * 写了就按指标卡死，把「腋下那道折」变成一条能验收的规格。
+   */
+  readonly continuity?: "G1" | "G2";
 }
 
-const KINDS: readonly CurveKind[] = ["monotone", "catmull", "bspline"];
+const KINDS: readonly CurveKind[] = ["monotone", "catmull", "bspline", "segments"];
 const MAX_POINTS = 32;
 const MAX_SAMPLES = 64;
 
@@ -51,38 +74,63 @@ export function readCurveSpec(value: unknown, key = "curve"): CurveSpec | null {
   if (typeof value !== "object") invalid(key, "必须是 {points, samples} 对象或点数组");
 
   const record = value as Record<string, unknown>;
-  const rawPoints = record["points"];
-  if (!Array.isArray(rawPoints) || rawPoints.length < 2) invalid(`${key}.points`, "至少 2 个控制点");
-  if (rawPoints.length > MAX_POINTS) invalid(`${key}.points`, `最多 ${MAX_POINTS} 个控制点，实际 ${rawPoints.length}`);
-
-  const widths = new Set<number>();
-  const points: number[][] = rawPoints.map((row, index) => {
-    if (!Array.isArray(row) || row.length < 2 || row.length > 3) {
-      invalid(`${key}.points[${index}]`, "每行必须是 2 或 3 个分量");
-    }
-    const numbers = row.map((item) => Number(item));
-    if (!numbers.every((item) => Number.isFinite(item))) {
-      invalid(`${key}.points[${index}]`, "分量必须是有限数字");
-    }
-    widths.add(numbers.length);
-    return numbers;
-  });
-  if (widths.size !== 1) invalid(`${key}.points`, "所有行必须同宽（2 或 3 列）");
-
-  const samples = Math.round(Number(record["samples"] ?? 0));
-  if (!Number.isFinite(samples) || samples < 2 || samples > MAX_SAMPLES) {
-    invalid(`${key}.samples`, `采样数必须在 [2,${MAX_SAMPLES}]，实际 ${String(record["samples"])}`);
-  }
-
+  // `kind` 先读：`segments` 没有控制点，形状由 `start` + `segments` 决定，不能先按 points 校验。
   const kindValue = record["kind"] ?? "monotone";
   if (typeof kindValue !== "string" || !KINDS.includes(kindValue as CurveKind)) {
     invalid(`${key}.kind`, `只能是 ${KINDS.join(" / ")}，实际 ${String(kindValue)}`);
+  }
+  const segmentsSpec = kindValue === "segments" ? readSegmentedSpec(record, key) : null;
+
+  const rawPoints = record["points"];
+  const points: number[][] = [];
+  if (segmentsSpec === null) {
+    if (!Array.isArray(rawPoints) || rawPoints.length < 2) invalid(`${key}.points`, "至少 2 个控制点");
+    if (rawPoints.length > MAX_POINTS) invalid(`${key}.points`, `最多 ${MAX_POINTS} 个控制点，实际 ${rawPoints.length}`);
+
+    const widths = new Set<number>();
+    for (const [index, row] of rawPoints.entries()) {
+      if (!Array.isArray(row) || row.length < 2 || row.length > 3) {
+        invalid(`${key}.points[${index}]`, "每行必须是 2 或 3 个分量");
+      }
+      const numbers = row.map((item) => Number(item));
+      if (!numbers.every((item) => Number.isFinite(item))) {
+        invalid(`${key}.points[${index}]`, "分量必须是有限数字");
+      }
+      widths.add(numbers.length);
+      points.push(numbers);
+    }
+    if (widths.size !== 1) invalid(`${key}.points`, "所有行必须同宽（2 或 3 列）");
+  }
+
+  const samples = Math.round(Number(record["samples"] ?? 0));
+  const sagittaRaw = record["maxSagitta"];
+  let maxSagitta: number | undefined;
+  if (sagittaRaw !== undefined && sagittaRaw !== null) {
+    if (typeof sagittaRaw !== "number" || !Number.isFinite(sagittaRaw) || sagittaRaw <= 0 || sagittaRaw > 0.05) {
+      invalid(`${key}.maxSagitta`, `必须在 (0, 0.05] 米内，实际 ${String(sagittaRaw)}`);
+    }
+    maxSagitta = sagittaRaw;
+  }
+  if (maxSagitta === undefined) {
+    if (!Number.isFinite(samples) || samples < 2 || samples > MAX_SAMPLES) {
+      invalid(`${key}.samples`, `采样数必须在 [2,${MAX_SAMPLES}]，实际 ${String(record["samples"])}`);
+    }
+  } else if (record["samples"] !== undefined && (!Number.isFinite(samples) || samples < 2 || samples > MAX_SAMPLES)) {
+    invalid(`${key}.samples`, `站数上限必须在 [2,${MAX_SAMPLES}]，实际 ${String(record["samples"])}`);
   }
 
   const arcValue = record["arcLength"] ?? false;
   if (typeof arcValue !== "boolean") invalid(`${key}.arcLength`, "必须是布尔值");
 
-  return { kind: kindValue as CurveKind, points, samples, arcLength: arcValue };
+  return {
+    kind: kindValue as CurveKind,
+    points,
+    ...(segmentsSpec === null ? {} : { start: segmentsSpec.start, segments: segmentsSpec.segments }),
+    samples: maxSagitta === undefined ? samples : Math.max(2, Math.round(samples || MAX_SAMPLES)),
+    arcLength: arcValue,
+    ...(maxSagitta === undefined ? {} : { maxSagitta }),
+    ...(segmentsSpec?.continuity === undefined ? {} : { continuity: segmentsSpec.continuity }),
+  };
 }
 
 /** 弦长参数：累计相邻控制点距离（所有通道一起算）。重复点会退化成零长段，直接报错。 */
@@ -202,79 +250,51 @@ function sampleBspline(points: readonly (readonly number[])[], samples: number):
   return out;
 }
 
-function polylineLength(rows: readonly (readonly number[])[]): number[] {
-  const lengths: number[] = [0];
-  for (let i = 1; i < rows.length; i++) {
-    const a = rows[i - 1]!;
-    const b = rows[i]!;
-    let sum = 0;
-    for (let c = 0; c < a.length; c++) {
-      const d = b[c]! - a[c]!;
-      sum += d * d;
-    }
-    lengths.push(lengths[i - 1]! + Math.sqrt(sum));
-  }
-  return lengths;
-}
-
-/** 按累计弧长把一条密采样的折线重采成 `samples` 个等距点。 */
-function resampleByArcLength(rows: readonly (readonly number[])[], samples: number): number[][] {
-  const lengths = polylineLength(rows);
-  const total = lengths[lengths.length - 1]!;
-  if (!(total > 1e-9)) {
-    throw new SceneBakeError("curve/points-degenerate", "曲线总弧长为零，无法按弧长重采样", {});
-  }
-  const width = rows[0]!.length;
-  const out: number[][] = [];
-  let cursor = 0;
-  for (let s = 0; s < samples; s++) {
-    const target = samples === 1 ? 0 : (total * s) / (samples - 1);
-    while (cursor < rows.length - 2 && lengths[cursor + 1]! < target) cursor++;
-    const spanStart = lengths[cursor]!;
-    const spanEnd = lengths[cursor + 1]!;
-    const h = spanEnd - spanStart;
-    const alpha = h === 0 ? 0 : (target - spanStart) / h;
-    const row: number[] = [];
-    for (let c = 0; c < width; c++) {
-      row.push(rows[cursor]![c]! + (rows[cursor + 1]![c]! - rows[cursor]![c]!) * alpha);
-    }
-    out.push(row);
-  }
-  return out;
-}
-
-/** 采样一条曲线 → `samples` 行、每行与输入同宽。 */
+/** 采样一条曲线 → `samples` 行（或容限模式下的自适应行数），每行与输入同宽。 */
 export function sampleCurve(spec: CurveSpec): number[][] {
-  const { points, samples, kind, arcLength } = spec;
+  // 解析原语段（line / arc / cubic）走独立内核：它的采样口径是「逐段」，不是「过控制点插值」。
+  if (spec.kind === "segments") {
+    return sampleSegmented(
+      {
+        start: spec.start ?? [],
+        segments: spec.segments ?? [],
+        samples: spec.samples,
+        ...(spec.maxSagitta === undefined ? {} : { maxSagitta: spec.maxSagitta }),
+      },
+      "curve",
+    );
+  }
+  const { points, samples, kind, arcLength, maxSagitta } = spec;
   const ks = chordParameters(points);
   const width = points[0]!.length;
 
-  if (kind === "monotone" && !arcLength) {
-    const channels: number[][] = [];
-    for (let c = 0; c < width; c++) {
-      channels.push(sampleMonotone(ks, points.map((row) => row[c]!), samples));
-    }
-    const rows: number[][] = [];
-    for (let s = 0; s < samples; s++) rows.push(channels.map((channel) => channel[s]!));
-    return rows;
-  }
-
-  // 弧长等距要先密采样：密度决定重采样误差（每段至少 16 个点）。
-  const denseCount = arcLength ? Math.min(512, Math.max(64, samples * 8)) : samples;
-  const dense =
+  // 三种插值都能按「要多少行」密采样，容限层才有得挑（`selectAdaptive` 会按需要加密重来）。
+  const buildDense = (count: number): number[][] =>
     kind === "monotone"
       ? (() => {
           const channels: number[][] = [];
           for (let c = 0; c < width; c++) {
-            channels.push(sampleMonotone(ks, points.map((row) => row[c]!), denseCount));
+            channels.push(sampleMonotone(ks, points.map((row) => row[c]!), count));
           }
           const rows: number[][] = [];
-          for (let s = 0; s < denseCount; s++) rows.push(channels.map((channel) => channel[s]!));
+          for (let s = 0; s < count; s++) rows.push(channels.map((channel) => channel[s]!));
           return rows;
         })()
       : kind === "catmull"
-        ? sampleCatmull(points, ks, denseCount)
-        : sampleBspline(points, denseCount);
+        ? sampleCatmull(points, ks, count)
+        : sampleBspline(points, count);
+
+  if (maxSagitta !== undefined) {
+    // 容限与「等弧长重采样」是两种摊法，同时写时容限优先：等弧长会按固定个数重新均分，
+    // 把按曲率挑好的位置抹掉。要等弧长就别写 maxSagitta。
+    const selection = selectAdaptive((rows) => buildDense(rows), maxSagitta, samples, "curve");
+    const dense = buildDense(selection.rows);
+    return selection.indices.map((index) => [...dense[index]!]);
+  }
+
+  // 弧长等距要先密采样：密度决定重采样误差（每段至少 16 个点）。
+  const denseCount = arcLength ? Math.min(512, Math.max(64, samples * 8)) : samples;
+  const dense = buildDense(denseCount);
 
   if (!arcLength) return dense;
 

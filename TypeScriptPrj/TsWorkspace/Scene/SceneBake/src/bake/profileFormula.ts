@@ -23,6 +23,8 @@
  */
 
 import { SceneBakeError } from "../errors.js";
+import { readCurveSpec, sampleCurve } from "./curve.js";
+import { selectAdaptive } from "./tolerance.js";
 
 /** 一行控制点：`[t, r]` / `[t, rx, rz]` / `[t, c, rx, rz]`。 */
 export type ProfileRow = readonly number[];
@@ -32,8 +34,20 @@ export interface ProfileFormula {
   readonly axis: "x" | "y" | "z";
   /** 控制点，自变量必须严格递增。 */
   readonly points: readonly ProfileRow[];
-  /** 采样站数（含两端）。 */
+  /**
+   * 采样站数（含两端）。给 `maxSagitta` 时它变成**站数上限**（缺省 48）。
+   */
   readonly samples: number;
+  /**
+   * 弦高容限（米）：按几何误差挑站位置，而不是均匀取点。
+   *
+   * 剖面过去只能给「几站」，站距一样，于是肘部/颈口这类高曲率段永远被削成直棱、
+   * 直段又白给站。给容限后站数由曲率决定：容限 0.2 mm 的意义是「任何一段的折线偏离
+   * 真实母线都不超过 0.2 mm」，与站数无关。见 `bake/tolerance.ts`。
+   */
+  readonly maxSagitta?: number;
+  /** 容限模式的站数上限（= `samples`）。 */
+  readonly maxStations: number;
 }
 
 const AXIS_INDEX: Record<"x" | "y" | "z", 0 | 1 | 2> = { x: 0, y: 1, z: 2 };
@@ -71,8 +85,24 @@ export function readProfileFormula(
   if (widths.size !== 1) invalid(`${key}.points`, "所有行必须同宽（2 / 3 / 4 列）");
 
   const samples = Math.round(Number(record["samples"] ?? 0));
-  if (!Number.isFinite(samples) || samples < 2 || samples > 48) {
-    invalid(`${key}.samples`, `采样数必须在 [2,48]，实际 ${String(record["samples"])}`);
+  const sagittaRaw = record["maxSagitta"];
+  let maxSagitta: number | undefined;
+  if (sagittaRaw !== undefined && sagittaRaw !== null) {
+    if (typeof sagittaRaw !== "number" || !Number.isFinite(sagittaRaw) || sagittaRaw <= 0 || sagittaRaw > 0.05) {
+      invalid(`${key}.maxSagitta`, `必须在 (0, 0.05] 米内，实际 ${String(sagittaRaw)}`);
+    }
+    maxSagitta = sagittaRaw;
+  }
+  let stationCap = samples;
+  if (maxSagitta === undefined) {
+    if (!Number.isFinite(samples) || samples < 2 || samples > 48) {
+      invalid(`${key}.samples`, `采样数必须在 [2,48]，实际 ${String(record["samples"])}`);
+    }
+  } else if (record["samples"] === undefined) {
+    // 容限模式：`samples` 只是上限，缺省取历史最大值，语义不丢。
+    stationCap = 48;
+  } else if (!Number.isFinite(samples) || samples < 2 || samples > 48) {
+    invalid(`${key}.samples`, `站数上限必须在 [2,48]，实际 ${String(record["samples"])}`);
   }
 
   const axisValue = record["axis"] ?? "y";
@@ -85,7 +115,46 @@ export function readProfileFormula(
       invalid(`${key}.points[${index}].t`, "自变量必须严格递增（剖面不能回头）");
     }
   }
-  return { axis: axisValue, points, samples };
+  return {
+    axis: axisValue,
+    points,
+    samples: maxSagitta === undefined ? samples : stationCap,
+    ...(maxSagitta === undefined ? {} : { maxSagitta }),
+    maxStations: maxSagitta === undefined ? samples : stationCap,
+  };
+}
+
+/**
+ * 按 `samples`（均匀）或 `maxSagitta`（容限）采样整条剖面：返回自变量与各通道的值。
+ *
+ * 两条路径共用同一个「参数 → 通道值」的插值（单调三次），差别只在**取哪些参数**：
+ * 均匀路径逐位沿用历史行为；容限路径先密采样成参考折线，再按弦高挑站。
+ */
+function sampleFormula(formula: ProfileFormula): { params: number[]; values: number[][] } {
+  const ts = formula.points.map((row) => row[0]!);
+  const width = formula.points[0]!.length;
+  const channels: number[][] = [];
+  for (let c = 1; c < width; c++) channels.push(formula.points.map((row) => row[c]!));
+
+  if (formula.maxSagitta === undefined) {
+    return {
+      params: sampleMonotone(ts, ts, formula.samples),
+      values: channels.map((channel) => sampleMonotone(ts, channel, formula.samples)),
+    };
+  }
+
+  const build = (rows: number): number[][] => {
+    const params = sampleMonotone(ts, ts, rows);
+    const values = channels.map((channel) => sampleMonotone(ts, channel, rows));
+    // 误差判据用**全部通道**（含自变量）：半径与轴向偏移同时偏差才算偏离母线。
+    return params.map((param, index) => [param, ...values.map((channel) => channel[index]!)]);
+  };
+  const selection = selectAdaptive(build, formula.maxSagitta, formula.maxStations, "profile");
+  const reference = build(selection.rows);
+  return {
+    params: selection.indices.map((index) => reference[index]![0]!),
+    values: channels.map((_channel, c) => selection.indices.map((index) => reference[index]![c + 1]!)),
+  };
 }
 
 /** 单调三次插值（Fritsch–Carlson）：过点、段内不过冲。 */
@@ -152,17 +221,69 @@ export function sampleMonotone(
  * 展开 sweep 的剖面公式 → 显式 spine + radii（与手写版同构）。
  * 4 列 `[t, c, rx, rz]` 同时给出轴线上的偏移 c（脊线在另两轴上的位置）。
  */
+/**
+ * 采样一份剖面对象（两种写法共用，返回同一形状）：
+ * - 控制点写法 `{points, samples, maxSagitta?}`：单调三次插值；
+ * - 段写法 `{kind:"segments", start, segments, samples, maxSagitta?}`：解析直线/圆弧/三次段。
+ *
+ * 为什么要并存：单调插值**处处光滑**，画不出「直壁 + 圆角 + 平顶」这种硬表面母线——直壁
+ * 会被插成微鼓，圆角会被并进过渡。段写法则把直段写成直的、把圆角写成真圆弧，切线精确，
+ * 站数还更少。两者下游完全同构，所以几何工厂/预算/门禁无感。
+ */
+export interface ProfileSamples {
+  readonly axis: "x" | "y" | "z";
+  readonly width: number;
+  readonly params: number[];
+  readonly values: number[][];
+}
+
+export function sampleProfileObject(
+  params: Readonly<Record<string, unknown>>,
+  key = "profile",
+): ProfileSamples | null {
+  const raw = params[key];
+  if (raw === undefined || raw === null || Array.isArray(raw)) return null;
+  if (typeof raw !== "object") invalid(key, "必须是 {points,...} 或 {kind:\"segments\",...} 对象");
+  const record = raw as Record<string, unknown>;
+
+  if (record["kind"] === "segments") {
+    const spec = readCurveSpec(record, key);
+    if (!spec || spec.kind !== "segments") invalid(key, "kind 为 segments 但段结构缺失");
+    const rows = sampleCurve(spec);
+    const width = rows[0]!.length;
+    if (width < 2) invalid(`${key}.segments`, "段每行至少 2 列（[t,r]）");
+    const axis = record["axis"] ?? "y";
+    if (axis !== "x" && axis !== "y" && axis !== "z") invalid(`${key}.axis`, `只能是 x/y/z，实际 ${String(axis)}`);
+    return {
+      axis,
+      width,
+      params: rows.map((row) => row[0]!),
+      values: Array.from({ length: width - 1 }, (_unused, c) => rows.map((row) => row[c + 1]!)),
+    };
+  }
+
+  const formula = readProfileFormula(params, key);
+  if (!formula) return null;
+  const sampled = sampleFormula(formula);
+  return { axis: formula.axis, width: formula.points[0]!.length, ...sampled };
+}
+
+/**
+ * 展开 sweep 的剖面公式 → 显式 spine + radii（与手写版同构）。
+ * 4 列 `[t, c, rx, rz]` 同时给出轴线上的偏移 c（脊线在另两轴上的位置）。
+ */
 export function expandSweepProfile(
   params: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  const formula = readProfileFormula(params);
-  if (!formula) return params;
-  const width = formula.points[0]!.length;
+  const sampled = sampleProfileObject(params);
+  if (!sampled) return params;
+  const { width } = sampled;
   if (width !== 3 && width !== 4) {
-    invalid("profile.points", "sweep 的剖面公式每行必须是 [t,rx,rz] 或 [t,c,rx,rz]");
+    invalid("profile", "sweep 的剖面每行必须是 [t,rx,rz] 或 [t,c,rx,rz]");
   }
 
-  const ts = formula.points.map((row) => row[0]!);
+  const rxValues = width === 4 ? sampled.values[1]! : sampled.values[0]!;
+  const rzValues = width === 4 ? sampled.values[2]! : sampled.values[1]!;
 
   // 分工：`spine` 写成曲线对象时，路径由曲线层（`recipe/curveSpine.ts`）负责，
   // 这里只出**半径**。否则两层都会写 spine，谁后跑谁覆盖——那是最难查的一类形变。
@@ -170,61 +291,47 @@ export function expandSweepProfile(
   const spineValue = params["spine"];
   const spineOwnedByCurve = spineValue !== undefined && spineValue !== null && !Array.isArray(spineValue) && typeof spineValue === "object";
   if (spineOwnedByCurve) {
-    const rx = sampleMonotone(ts, formula.points.map((row) => (width === 4 ? row[2]! : row[1]!)), formula.samples);
-    const rz = sampleMonotone(ts, formula.points.map((row) => (width === 4 ? row[3]! : row[2]!)), formula.samples);
-    const radii: [number, number][] = rx.map((value, index) => {
-      if (!(value > 0) || !(rz[index]! > 0)) invalid("profile.points", `采样出非正半径（rx ${value} / rz ${rz[index]!}）`);
-      return [value, rz[index]!];
+    const radii: [number, number][] = rxValues.map((value, index) => {
+      if (!(value > 0) || !(rzValues[index]! > 0)) {
+        invalid("profile.points", `采样出非正半径（rx ${value} / rz ${rzValues[index]!}）`);
+      }
+      return [value, rzValues[index]!];
     });
     const { profile: _dropped, ...rest } = params as Record<string, unknown>;
     return { ...rest, radii };
   }
 
-  const axisIndex = AXIS_INDEX[formula.axis];
-  const channels: number[][] = [[], [], [], []];
-  for (let c = 1; c < 4; c++) {
-    const column = formula.points.map((row) => {
-      if (width === 4) return row[c] ?? 0;
-      return c === 1 ? 0 : row[c - 1] ?? 0;
-    });
-    channels[c] = sampleMonotone(ts, column, formula.samples);
-  }
-
+  const axisIndex = AXIS_INDEX[sampled.axis];
+  const offsetAxis = sampled.axis === "y" ? 2 : 1;
   const spine: [number, number, number][] = [];
   const radii: [number, number][] = [];
-  for (let s = 0; s < formula.samples; s++) {
-    const along = sampleMonotone(ts, ts, formula.samples)[s]!;
+  for (let s = 0; s < sampled.params.length; s++) {
     const point: [number, number, number] = [0, 0, 0];
-    point[axisIndex] = along;
-    // 另两轴：第一通道作「偏移 c」，落在与 axis 不同的第一个轴上（y 轴剖面 → z 偏移）。
-    const offsetAxis = formula.axis === "y" ? 2 : 1;
-    point[offsetAxis] = channels[1]![s]!;
-    spine.push(point);
-    const rx = width === 4 ? channels[2]![s]! : channels[1]![s]!;
-    const rz = width === 4 ? channels[3]![s]! : channels[2]![s]!;
+    point[axisIndex] = sampled.params[s]!;
+    // 另两轴：4 列时第一通道是「偏移 c」，落在与 axis 不同的第一个轴上（y 轴剖面 → z 偏移）。
+    point[offsetAxis] = width === 4 ? sampled.values[0]![s]! : 0;
+    const rx = rxValues[s]!;
+    const rz = rzValues[s]!;
     if (!(rx > 0) || !(rz > 0)) invalid("profile.points", `采样出非正半径（rx ${rx} / rz ${rz}）`);
+    spine.push(point);
     radii.push([rx, rz]);
   }
   const { profile: _dropped, ...rest } = params as Record<string, unknown>;
   return { ...rest, spine, radii };
 }
 
-/** 展开 lathe 的母线公式 → 显式 `[[r, y], ...]`。 */
+/** 展开 lathe 的母线（控制点或段结构）→ 显式 `[[r, y], ...]`。 */
 export function expandLatheProfile(
   params: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  const formula = readProfileFormula(params);
-  if (!formula) return params;
-  if (formula.points[0]!.length !== 2) {
-    invalid("profile.points", "lathe 的母线公式每行必须是 [y,r]");
+  const sampled = sampleProfileObject(params);
+  if (!sampled) return params;
+  if (sampled.width !== 2) {
+    invalid("profile", "lathe 的母线每行必须是 [y,r]（两列）");
   }
-  const ts = formula.points.map((row) => row[0]!);
-  const rs = formula.points.map((row) => row[1]!);
-  const sampledY = sampleMonotone(ts, ts, formula.samples);
-  const sampledR = sampleMonotone(ts, rs, formula.samples);
-  const profile: [number, number][] = sampledR.map((r, index) => {
-    if (!(r >= 0)) invalid("profile.points", `采样出负半径 ${r}`);
-    return [r, sampledY[index]!];
+  const profile: [number, number][] = sampled.values[0]!.map((r, index) => {
+    if (!(r >= 0)) invalid("profile", `采样出负半径 ${r}`);
+    return [r, sampled.params[index]!];
   });
   const { profile: _dropped, ...rest } = params as Record<string, unknown>;
   return { ...rest, profile };

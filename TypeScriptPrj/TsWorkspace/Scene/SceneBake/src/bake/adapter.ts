@@ -21,14 +21,14 @@ import {
   roundedCylinderGeometry,
   sweepGeometry,
 } from "./geometry.js";
-import type { SweepWidthAxis } from "./geometry.js";
+import type { RingSpacing, SectionOutline, SweepWidthAxis } from "./geometry.js";
 import { applySurface } from "./surface.js";
 import { crestGeometry, skullCapGeometry } from "./cap.js";
 import type { CrestOptions } from "./cap.js";
 import { mergeGeometries } from "./merge.js";
 import { panelGeometry } from "./panel.js";
-import type { PanelHemOptions, PanelOptions, PanelPleatsOptions, PanelSection } from "./panel.js";
-import { applyPleats, applyWarp } from "./warp.js";
+import type { PanelHemOptions, PanelOptions, PanelOutline, PanelPleatsOptions, PanelSection } from "./panel.js";
+import { applyWarp } from "./warp.js";
 import type { WarpOptions } from "./warp.js";
 import type { PlateOptions, RippleOptions } from "./surface.js";
 import { extrudeGeometry } from "./extrude.js";
@@ -128,6 +128,8 @@ export function bakeLathe(options: {
   adaptive?: boolean;
   stationBudget?: number;
   pleats?: PanelPleatsOptions;
+  /** 环上取点：`arc` 弧长均分 / `chord` 弦长均分（均按含褶轮廓量）；缺省 / `angle` = 参数角。 */
+  ringSpacing?: RingSpacing;
   warp?: WarpOptions;
   ripple?: RippleOptions;
   thickness: number;
@@ -143,11 +145,12 @@ export function bakeLathe(options: {
     arcLengthEndDeg: options.arcLengthEndDeg,
     adaptive: options.adaptive,
     stationBudget: options.stationBudget,
+    pleats: options.pleats,
+    ringSpacing: options.ringSpacing,
   });
-  // 变形顺序固定：褶与半径函数都是顶点级改动，必须在成壳之前，
-  // 否则壳体厚度会跟着变形一起被压扁/拉长。
-  const pleated = options.pleats ? applyPleats(base, options.pleats) : base;
-  const warped = options.warp ? applyWarp(pleated, options.warp) : pleated;
+  // 变形顺序固定：褶现在在**生成期**求值（`revolveProfile` 的 `radiusAt`），
+  // 这样「一圈按弧长取点」才能把褶算进轮廓；半径函数仍在成壳之前。
+  const warped = options.warp ? applyWarp(base, options.warp) : base;
   return applySurface(warped, {
     ripple: options.ripple,
     thickness: options.thickness,
@@ -172,6 +175,8 @@ export function bakeSweep(options: {
   warp?: WarpOptions;
   /** 截面轮廓（超椭圆 + 前后不对称）；缺省 = 椭圆，历史字节不变。 */
   section?: SectionOutline;
+  /** 环上取点：`arc` 弧长均分；缺省 / `angle` = 参数角（历史字节不变）。 */
+  ringSpacing?: RingSpacing;
 }): THREE.BufferGeometry {
   const base = sweepGeometry({
     spine: options.spine,
@@ -184,6 +189,7 @@ export function bakeSweep(options: {
     clampToSpine: options.clampToSpine,
     adaptive: options.adaptive,
     section: options.section,
+    ringSpacing: options.ringSpacing,
   });
   const warped = options.warp ? applyWarp(base, options.warp) : base;
   return applySurface(warped, {
@@ -299,6 +305,9 @@ export function bakePanel(options: {
   sides: number;
   pleats?: PanelPleatsOptions;
   hem?: PanelHemOptions;
+  outline?: PanelOutline;
+  /** 弧上取点：`arc` 弧长均分；缺省 / `angle` = 参数角（纯圆弧布板字节不变）。没有 `chord`：见 `PanelOptions`。 */
+  ringSpacing?: "angle" | "arc";
   warp?: WarpOptions;
   wrinkle?: RippleOptions;
   thickness: number;
@@ -309,6 +318,8 @@ export function bakePanel(options: {
     sides: options.sides,
     pleats: options.pleats,
     hem: options.hem,
+    outline: options.outline,
+    ringSpacing: options.ringSpacing,
   } satisfies PanelOptions);
   const warped = options.warp ? applyWarp(base, options.warp) : base;
   return applySurface(warped, { ripple: options.wrinkle, thickness: options.thickness });

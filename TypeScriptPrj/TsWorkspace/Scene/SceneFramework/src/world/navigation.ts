@@ -199,6 +199,16 @@ export class NavGrid {
     return cell !== null && this.blocked[cell.j * this.cols + cell.i] === 0;
   }
 
+  /**
+   * 把指定坐标落在的导航格涂黑（不可走）。
+   * 供产品侧叠加地形可达性：孤立断坎格不该进敌人可走域；可跳接格不在此列。
+   */
+  blockAt(x: number, z: number): void {
+    const cell = this.cellOf(x, z);
+    if (!cell) return;
+    this.blocked[cell.j * this.cols + cell.i] = 1;
+  }
+
   /** 找最近的可走格；默认最多外扩 10 格。 */
   nearestWalkable(x: number, z: number, maxRing = MAX_NEAREST_RING): NavPoint | null {
     const start = this.cellOf(x, z);

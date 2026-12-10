@@ -133,6 +133,16 @@ export interface GroundSite {
   readonly midFill: number;
   readonly midCut: number;
   readonly maxSkirt: number;
+  /** 占地压到的平台 id（全部相交的，按计划顺序）。 */
+  readonly pads: readonly string[];
+  /**
+   * 占地跨在平台边界上：有的平台只盖住一部分，没有哪个平台能盖住整块占地。
+   *
+   * 这不是"坡陡"，是**结构冲突**——楼的一半站在 A 台、一半悬在 B 台，
+   * 无论 `seat` 取 min/mid/max 都会有一侧埋土或悬空。落位资格必须直接否掉它，
+   * 而不是拿坡度阈值去蒙。
+   */
+  readonly crossesPadEdge: boolean;
 }
 
 export interface GroundGradient {
@@ -245,10 +255,16 @@ export function resolveGround(plan: GroundPlan): GroundSurface {
 
   // 顺序即语义：先按统一规则排一次，后面"首个命中即此格归属"才和产品侧栅格化一致。
   const pads: ResolvedPad[] = orderGroundPads(plan.pads).map((pad) => {
-    const base = rangeOf(fieldAt, pad.rect, cell);
-    const h = pad.h === "auto" ? seatValue(base, pad.seat ?? "mid") : pad.h;
+    // 两个区间各管一件事，不能合并：
+    // - `span`：**整块矩形**（含边界），用来量"这块平台要跨过多大落差"——`edge:'auto'` 分档、
+    //   坡宽反推都读它，边界那一圈高差正是要跨的那一部分；
+    // - `own`：**内部**（去掉一圈边界带），只用来定 `h:'auto'` 的标高——双线性在矩形边界会
+    //   吸到邻台标高，拿它取 max 会让平台虚高（实测 lot pad 边缘虚高最多 1.13m）。
+    const span = rangeOf(fieldAt, pad.rect, cell);
+    const own = pad.h === "auto" ? rangeOf(fieldAt, interiorOf(pad.rect, cell), cell) : span;
+    const h = pad.h === "auto" ? seatValue(own, pad.seat ?? "mid") : pad.h;
     // 平台自身与下层的最大偏离：auto 边缘按它分档，缓坡按它反推宽度。
-    const drop = Math.max(h - base.min, base.max - h, 0);
+    const drop = Math.max(h - span.min, span.max - h, 0);
     const edge: "slope" | "riser" =
       pad.edge === "auto" ? (drop <= stepUp ? "slope" : "riser") : pad.edge;
     const apron =
@@ -764,6 +780,14 @@ export function groundSiteOf(
   const range = surface.range(rect);
   const edge = ringRangeOf(surface, rect, probe);
   const mid = (range.min + range.max) / 2;
+  // 压在哪些平台上、能不能被单块平台完整盖住：落位资格的硬条件（见 `crossesPadEdge`）。
+  const touching: string[] = [];
+  let covering = false;
+  for (const pad of surface.plan.pads) {
+    if (!groundRectsOverlap(pad.rect, rect)) continue;
+    touching.push(pad.id);
+    if (!covering && groundRectContainsRect(pad.rect, rect)) covering = true;
+  }
   return {
     range,
     edge,
@@ -771,7 +795,24 @@ export function groundSiteOf(
     midFill: Math.max(0, mid - edge.min),
     midCut: Math.max(0, edge.max - mid),
     maxSkirt: Math.max(0, range.max - edge.min),
+    pads: touching,
+    crossesPadEdge: touching.length > 0 && !covering,
   };
+}
+
+/** 两个矩形是否有正面积交叠（贴边不算）。 */
+function groundRectsOverlap(a: GroundRect, b: GroundRect): boolean {
+  return a.min.x < b.max.x && b.min.x < a.max.x && a.min.z < b.max.z && b.min.z < a.max.z;
+}
+
+/** `outer` 是否完整包住 `inner`（含贴边）。 */
+function groundRectContainsRect(outer: GroundRect, inner: GroundRect): boolean {
+  return (
+    outer.min.x <= inner.min.x + EPS &&
+    outer.min.z <= inner.min.z + EPS &&
+    outer.max.x >= inner.max.x - EPS &&
+    outer.max.z >= inner.max.z - EPS
+  );
 }
 
 /** 沿矩形四边向外 `offset` 米的一圈高度区间（四角重复采样不影响 min/max）。 */
@@ -841,6 +882,23 @@ function sampleField(field: GroundField, x: number, z: number): number {
   const h0 = at(i, j) + (at(i1, j) - at(i, j)) * tx;
   const h1 = at(i, j1) + (at(i1, j1) - at(i, j1)) * tx;
   return h0 + (h1 - h0) * tz;
+}
+
+/**
+ * 矩形的"内部"：四边各收进 `inset` 米。
+ *
+ * 用途只有一个——`h:'auto'` 取标高时避开边界过渡带。收到比半宽还窄就退化成中心十字，
+ * 再窄就用中心点，保证窄条（走廊、散水）也有确定值。
+ */
+function interiorOf(rect: GroundRect, inset: number): GroundRect {
+  const w = rect.max.x - rect.min.x;
+  const d = rect.max.z - rect.min.z;
+  const ix = Math.max(0, Math.min(inset, w / 2 - 1e-6));
+  const iz = Math.max(0, Math.min(inset, d / 2 - 1e-6));
+  return {
+    min: { x: rect.min.x + ix, z: rect.min.z + iz },
+    max: { x: rect.max.x - ix, z: rect.max.z - iz },
+  };
 }
 
 function rangeOf(at: (x: number, z: number) => number, rect: GroundRect, cell: number): GroundRange {

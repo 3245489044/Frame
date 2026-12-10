@@ -9,10 +9,59 @@
  */
 
 import { SceneBakeError } from "../errors.js";
+import { readCurveSpec, sampleCurve } from "./curve.js";
 import type { RippleOptions, PlateOptions } from "./surface.js";
-import type { LatheOptions, SweepOptions, SweepWidthAxis } from "./geometry.js";
-import type { PanelSection, PanelPleatsOptions } from "./panel.js";
+import type { LatheOptions, RingSpacing, SectionOutline, SweepOptions, SweepWidthAxis } from "./geometry.js";
+import type { PanelOutline, PanelSection, PanelPleatsOptions } from "./panel.js";
 import type { WarpOptions, WarpAxis } from "./warp.js";
+
+/**
+ * 环向段数的**唯一来源**：每个 kind 的参数名、缺省值与合法区间。
+ *
+ * 门禁 `check/ring-undersampled` 要靠它算「每特征周期几个顶点」，几何侧要靠它读段数。
+ * 两边各写一份 28/32/16，迟早会分叉——所以表在这里，`latheOptions` / `sweepOptions` /
+ * `panel` builder 都从这里取。
+ */
+const RING_SEGMENTS: Record<string, { key: "segments" | "sides"; fallback: number; min: number; max: number }> = {
+  lathe: { key: "segments", fallback: 28, min: 3, max: 128 },
+  panel: { key: "sides", fallback: 32, min: 3, max: 128 },
+  sweep: { key: "sides", fallback: 16, min: 3, max: 64 },
+};
+
+export function ringSegments(
+  kind: "lathe" | "panel" | "sweep",
+  params: Readonly<Record<string, unknown>>,
+): number;
+export function ringSegments(kind: string, params: Readonly<Record<string, unknown>>): number | undefined;
+export function ringSegments(kind: string, params: Readonly<Record<string, unknown>>): number | undefined {
+  const spec = RING_SEGMENTS[kind];
+  if (spec === undefined) return undefined;
+  return Math.round(readNumber(params, spec.key, spec.fallback, spec.min, spec.max));
+}
+
+/** 环向采样画像：给门禁判断「每特征周期几个顶点」，不产几何。 */
+export interface RingSampling {
+  readonly segments: number;
+  /** 该 kind 允许的最大段数：建议值不能越过它。 */
+  readonly maxSegments: number;
+  /** 特征周期数（目前只有 `pleats.count`）：0 = 这件的环向没有周期特征。 */
+  readonly periodCount: number;
+}
+
+/** 读一件的环向采样画像；不是环向原语（盒、椭球……）返回 `undefined`。 */
+export function readRingSampling(
+  kind: string,
+  params: Readonly<Record<string, unknown>>,
+): RingSampling | undefined {
+  const spec = RING_SEGMENTS[kind];
+  if (spec === undefined) return undefined;
+  const pleats = readPleats(params);
+  return {
+    segments: Math.round(readNumber(params, spec.key, spec.fallback, spec.min, spec.max)),
+    maxSegments: spec.max,
+    periodCount: pleats && pleats.depth > 0 ? Math.round(pleats.count) : 0,
+  };
+}
 
 /** 数字参数：缺省回落，越界/非有限直接拒绝。 */
 export function readNumber(
@@ -284,9 +333,38 @@ export function readSweepRadii(
 
 /** 挤出轮廓点列：[[x,y],...]，≥3 点，坐标有限；孔环留待第二版。 */
 export function readOutline(params: Readonly<Record<string, unknown>>): [number, number][] {
-  const value = params["outline"];
+  const raw = params["outline"];
+  // 段写法（`{kind:"segments", start, segments}`）：轮廓天然**闭合**，末尾自动补回起点，
+  // 所以圆角矩形只需写 4 条直线 + 4 段圆弧，而不是几十个手抄点。
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    if (record["kind"] === "segments") {
+      const spec = readCurveSpec(record, "outline");
+      if (!spec || spec.kind !== "segments") {
+        throw new SceneBakeError("props/param-invalid", "outline.kind 为 segments 但段结构缺失", { value: raw });
+      }
+      const rows = sampleCurve(spec);
+      const width = rows[0]!.length;
+      if (width !== 2) {
+        throw new SceneBakeError("props/param-invalid", `outline 段每行必须是 [x,y]，实际 ${width} 列`, { value: raw });
+      }
+      const points: [number, number][] = rows.map((row) => [row[0]!, row[1]!]);
+      const first = points[0]!;
+      const last = points[points.length - 1]!;
+      if (Math.hypot(last[0] - first[0], last[1] - first[1]) > 1e-9) points.push([first[0], first[1]]);
+      else points.pop();
+      if (points.length < 3) {
+        throw new SceneBakeError("props/param-invalid", `outline 段采出 ${points.length} 点，不足 3 点`, { value: raw });
+      }
+      if (points.length > 128) {
+        throw new SceneBakeError("props/param-invalid", `参数 outline 最多 128 点，实际 ${points.length}`, { value: raw });
+      }
+      return points;
+    }
+  }
+  const value = raw;
   if (!Array.isArray(value) || value.length < 3) {
-    throw new SceneBakeError("props/param-invalid", "参数 outline 必须是至少 3 个 [x,y] 的数组", { value });
+    throw new SceneBakeError("props/param-invalid", "参数 outline 必须是至少 3 个 [x,y] 的数组，或 {kind:\"segments\",...}", { value });
   }
   if (value.length > 128) {
     throw new SceneBakeError("props/param-invalid", `参数 outline 最多 128 点，实际 ${value.length}`, { value });
@@ -304,10 +382,85 @@ export function readOutline(params: Readonly<Record<string, unknown>>): [number,
   });
 }
 
-/** lathe 参数表 → `LatheOptions`（内容 builder 与几何工厂注入共用）。 */
-export function latheOptions(
+/**
+ * 截面轮廓 `section`：`{power, front, back, ref}`。
+ *
+ * 缺省返回 `undefined`（= 椭圆、两侧同半径，走历史路径逐位不变）。四项都可单写：
+ * `{power: 2.6}` 就是「方中带圆」，`{front: 1.08, back: 0.94}` 就是「胸挺背平」。
+ * 越界一律 `props/param-invalid`，不静默钳制——形变参数被悄悄夹住最难查。
+ */
+export function readSection(params: Readonly<Record<string, unknown>>): SectionOutline | undefined {
+  const raw = params["section"];
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new SceneBakeError("props/param-invalid", `参数 section 必须是 {power, front, back, ref} 对象`, {
+      value: raw,
+    });
+  }
+  const record = raw as Record<string, unknown>;
+  /** 标量或逐站数组（数组长度在几何层对 `radii` 站数校验，此处只管数值域）。 */
+  const series = (key: "power" | "front" | "back", fallback: number, min: number, max: number) => {
+    const value = record[key];
+    if (value === undefined) return fallback;
+    if (typeof value === "number") return readNumber(record, key, fallback, min, max);
+    if (Array.isArray(value)) {
+      if (value.length < 2 || value.length > 48) {
+        throw new SceneBakeError("props/param-invalid", `参数 section.${key} 数组长度必须是 2..48，实际: ${value.length}`, {
+          value,
+        });
+      }
+      return value.map((entry, index) => {
+        if (typeof entry !== "number" || !Number.isFinite(entry) || entry < min || entry > max) {
+          throw new SceneBakeError(
+            "props/param-invalid",
+            `参数 section.${key}[${index}] 必须是 ${min}..${max} 的数字，实际: ${String(entry)}`,
+            { value: entry },
+          );
+        }
+        return entry;
+      });
+    }
+    throw new SceneBakeError("props/param-invalid", `参数 section.${key} 必须是数字或数字数组`, { value });
+  };
+  const power = series("power", 2, 2, 10);
+  const front = series("front", 1, 0.3, 3);
+  const back = series("back", 1, 0.3, 3);
+  const refValue = record["ref"] ?? "+z";
+  const allowed = ["+x", "-x", "+y", "-y", "+z", "-z"] as const;
+  if (typeof refValue !== "string" || !(allowed as readonly string[]).includes(refValue)) {
+    throw new SceneBakeError("props/param-invalid", `参数 section.ref 只能是 ${allowed.join(" / ")}，实际: ${String(refValue)}`, {
+      value: refValue,
+    });
+  }
+  return { power, front, back, ref: refValue as SectionOutline["ref"] };
+}
+
+/**
+ * 布板截面轮廓 `outline`：`{power, side, front, back}`。
+ *
+ * 缺省返回 `undefined`（圆弧，历史字节不变）。拼成一件外套的多片**必须给同一组值**：
+ * 侧缝（±90°）处的缩放退化成 `(front+back)/2`，各片一致才不会开口。
+ */
+export function readPanelOutline(params: Readonly<Record<string, unknown>>): PanelOutline | undefined {
+  const raw = params["outline"];
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new SceneBakeError("props/param-invalid", `参数 outline 必须是 {power, side, front, back} 对象`, {
+      value: raw,
+    });
+  }
+  const record = raw as Record<string, unknown>;
+  const power = readNumber(record, "power", 2, 2, 6);
+  const side = readNumber(record, "side", 1, 0.3, 3);
+  const front = readNumber(record, "front", 1, 0.3, 3);
+  const back = readNumber(record, "back", 1, 0.3, 3);
+  if (power === 2 && side === 1 && front === 1 && back === 1) return undefined;
+  return { power, side, front, back };
+}
+
+/** lathe 参数表 → `LatheOptions`（内容 builder 与几何工厂注入共用）。 */export function latheOptions(
   params: Readonly<Record<string, unknown>>,
-): LatheOptions & { refine: number; pleats?: PanelPleatsOptions } {
+): LatheOptions & { refine: number } {
   const stationBudget = params["stationBudget"];
   if (stationBudget !== undefined && (typeof stationBudget !== "number" || !Number.isFinite(stationBudget) || stationBudget < 2)) {
     throw new SceneBakeError(
@@ -318,7 +471,7 @@ export function latheOptions(
   }
   return {
     profile: readProfile(params),
-    segments: Math.round(readNumber(params, "segments", 28, 3, 128)),
+    segments: ringSegments("lathe", params),
     refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
     arcStartDeg: readNumber(params, "arcStartDeg", 0, -360, 360),
     arcLengthDeg: readNumber(params, "arcLengthDeg", 360, 5, 360),
@@ -327,6 +480,7 @@ export function latheOptions(
     adaptive: params["adaptive"] === true,
     ...(typeof stationBudget === "number" ? { stationBudget: Math.round(stationBudget) } : {}),
     pleats: readPleats(params),
+    ringSpacing: readRingSpacing(params),
   };
 }
 
@@ -344,13 +498,33 @@ export function sweepOptions(
     refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
     spine,
     radii: readSweepRadii(params, spine.length),
-    sides: Math.round(readNumber(params, "sides", 16, 3, 64)),
+    sides: ringSegments("sweep", params),
     capStart: params["capStart"] !== false,
     capEnd: params["capEnd"] !== false,
     widthAxis: readWidthAxis(params),
     clampToSpine: params["clampToSpine"] === true,
     adaptive: params["adaptive"] === true,
+    section: readSection(params),
+    ringSpacing: readRingSpacing(params),
   };
+}
+
+/**
+ * `ringSpacing`：环上取点档位，`angle`（默认，读成 `undefined`）/ `arc` / `chord`。
+ *
+ * 三档的差别是**目标量**：参数角等分 / 弧长等分 / 弦长等分。取点表的内核是
+ * `buildArcAngleLut` 与 `buildChordAngleLut`（`bake/geometry.ts`），`sweep` / `lathe` 共用；
+ * `panel` 只支持前两档（褶相位挂在弧长比例 `u` 上，见 `PanelOptions.ringSpacing`）。
+ */
+export function readRingSpacing(params: Readonly<Record<string, unknown>>): RingSpacing | undefined {
+  const value = params["ringSpacing"];
+  if (value === undefined || value === "angle") return undefined;
+  if (value === "arc" || value === "chord") return value;
+  throw new SceneBakeError(
+    "props/param-invalid",
+    `参数 ringSpacing 只能是 angle / arc / chord，实际: ${String(value)}`,
+    { value },
+  );
 }
 
 /**

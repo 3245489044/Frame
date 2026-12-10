@@ -18,6 +18,7 @@
 
 import * as THREE from "three";
 import { SceneBakeError } from "../errors.js";
+import { buildArcAngleLut } from "./geometry.js";
 
 export interface PanelSection {
   /** 沿脊线的归一化位置（按弧长，0 = 起点，1 = 终点）。 */
@@ -48,6 +49,26 @@ export interface PanelHemOptions {
   readonly waveAmplitude?: number;
 }
 
+/**
+ * 布板截面轮廓：把「水平圆弧」升级成可描述的轮廓。
+ *
+ * 与 `sweep` 的 `SectionOutline` 同一套心智模型（超椭圆 + 前后不对称 + 侧向倍数），
+ * 差别只在标架固定：布板的截面永远水平、0° 指向 +Z，所以不需要 `ref`。
+ *
+ * 三片布拼成一件外套时，**接缝两侧必须给同一组数值**：`t→0` 处（±90°）的缩放退化成
+ * `(front+back)/2`，与 arc 从哪一片算起无关，所以只要各片 `outline` 相等，缝上不会开口。
+ */
+export interface PanelOutline {
+  /** 超椭圆指数：2 = 圆弧（默认），2.4–3.4 是「布撑起来的方中带圆」。 */
+  readonly power: number;
+  /** 侧向（±X）半径倍数。 */
+  readonly side: number;
+  /** 前向（+Z）半径倍数。 */
+  readonly front: number;
+  /** 后向（−Z）半径倍数。 */
+  readonly back: number;
+}
+
 export interface PanelOptions {
   /** 脊线：至少 2 点；站的位置按这条折线的**弧长**取样。 */
   readonly spine: readonly (readonly [number, number, number])[];
@@ -57,6 +78,20 @@ export interface PanelOptions {
   readonly sides: number;
   readonly pleats?: PanelPleatsOptions;
   readonly hem?: PanelHemOptions;
+  /** 截面轮廓；缺省 = 圆弧，走历史路径逐位不变。 */
+  readonly outline?: PanelOutline;
+  /**
+   * 弧上取点方式：`angle`（参数角，默认）/ `arc`（弧长均分）。
+   *
+   * 与 `sweep.ringSpacing` 同一套语义：带 `outline` 的布板自动走弧长（轮廓不是圆弧，参数角
+   * 会拐角密、平边疏），纯圆弧布板默认参数角、字节不变。弧长模式下 `pleats` 的相位与 UV 的
+   * `u` 都改由**弧长比例**驱动，所以褶沿布面等距，不再是「角度等距、实际疏密不一」。
+   *
+   * 没有 `chord`：布板的褶相位挂在 `u`（弧长比例）上，取点表要量的轮廓因此依赖取点本身，
+   * 是个不动点问题；要开弦长均分得先把褶改成角度相位。`lathe` / `sweep` 的径向是纯角度
+   * 函数，所以那两处已经能用。
+   */
+  readonly ringSpacing?: "angle" | "arc";
 }
 
 const DEG = Math.PI / 180;
@@ -154,6 +189,38 @@ export function samplePanelSections(
   return out;
 }
 
+/**
+ * 一个布板顶点的世界坐标：半径 r 已经是「含褶、含下摆外扩」的站半径，
+ * `outline` 只在它上面改**方向上的分配**（超椭圆指数 + 三向倍数）。
+ *
+ * 缺省（无 outline 或 power 2 / 1 / 1 / 1）必须逐位等于历史式 `sin/cos · r`，
+ * 否则所有既有服装的哈希都会漂。
+ */
+function panelVertex(
+  center: THREE.Vector3,
+  angle: number,
+  r: number,
+  outline: PanelOutline | undefined,
+): [number, number, number] {
+  const sin = Math.sin(angle);
+  const cos = Math.cos(angle);
+  if (
+    outline === undefined ||
+    (outline.power === 2 && outline.side === 1 && outline.front === 1 && outline.back === 1)
+  ) {
+    return [center.x + sin * r, center.y, center.z + cos * r];
+  }
+  const exponent = 2 / outline.power;
+  let dx = Math.sign(sin) * Math.pow(Math.abs(sin), exponent) * r * outline.side;
+  let dz = Math.sign(cos) * Math.pow(Math.abs(cos), exponent) * r;
+  const length = Math.hypot(dx, dz) || 1;
+  const t = Math.max(-1, Math.min(1, dz / length));
+  const scale = 0.5 * (1 + t) * outline.front + 0.5 * (1 - t) * outline.back;
+  dx *= scale;
+  dz *= scale;
+  return [center.x + dx, center.y, center.z + dz];
+}
+
 /** 布板：逐站水平圆弧截面，首末站各留一排边界边（成壳时就是布边）。 */
 export function panelGeometry(options: PanelOptions): THREE.BufferGeometry {
   const sides = Math.max(3, Math.min(Math.round(options.sides), 128));
@@ -161,6 +228,7 @@ export function panelGeometry(options: PanelOptions): THREE.BufferGeometry {
   const sampled = samplePanelSections(options.sections, stations);
 
   const pleats = options.pleats;
+  const outline = options.outline;
   const hem = options.hem ?? {};
   const flare = Math.max(0, hem.flare ?? 0);
   const flareStart = Math.min(0.95, Math.max(0, hem.start ?? 0.5));
@@ -169,6 +237,39 @@ export function panelGeometry(options: PanelOptions): THREE.BufferGeometry {
   const waveAmplitude = Math.max(0, hem.waveAmplitude ?? 0);
 
   const centers = sampled.map((section) => pointAt(options.spine, section.t));
+
+  // 弧长取点：布板截面是**一段**弧（不是闭合环），且每站弧长随弧度区间的扇角变，
+  // 所以 LUT 按站建。带 outline 的布板自动启用（圆弧截面上它与参数角等价，字节不变）；
+  // **显式写的 `ringSpacing` 优先**，`"angle"` 可以把自动行为关掉（对照实验靠这条）。
+  const flatOutline =
+    outline === undefined ||
+    (outline.power === 2 && outline.side === 1 && outline.front === 1 && outline.back === 1);
+  const arcMode = options.ringSpacing !== undefined ? options.ringSpacing === "arc" : !flatOutline;
+  const origin = new THREE.Vector3();
+  const unitOffset = (angle: number): [number, number] => {
+    const point = panelVertex(origin, angle, 1, outline);
+    return [point[0], point[2]];
+  };
+  const arcCache = new Map<number, number[]>();
+  const arcAngleAt = (station: number, startDeg: number, span: number, j: number): number => {
+    let lut = arcCache.get(station);
+    if (lut === undefined) {
+      // 与 `sweep` 共用同一份弧长均分内核；布板是**开弧**，所以传实际角度区间而不是 0..2π。
+      lut = buildArcAngleLut(
+        (angle, out) => {
+          const point = unitOffset(angle);
+          out[0] = point[0];
+          out[1] = 0;
+          out[2] = point[1];
+        },
+        sides,
+        startDeg * DEG,
+        span * DEG,
+      );
+      arcCache.set(station, lut);
+    }
+    return lut[j]!;
+  };
 
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -183,14 +284,15 @@ export function panelGeometry(options: PanelOptions): THREE.BufferGeometry {
     const span = Math.min(360, Math.max(5, spanDeg));
 
     for (let j = 0; j <= sides; j++) {
+      // `u` 是**弧长比例**（弧长模式下角度由它反查）；褶与 UV 都吃这个 u，所以褶沿布面等距。
       const u = j / sides;
-      const angle = (startDeg + span * u) * DEG;
+      const angle = arcMode ? arcAngleAt(i, startDeg, span, j) : (startDeg + span * u) * DEG;
       let r = radius;
       if (pleats && pleats.count > 0) r += pleats.depth * Math.cos(Math.PI * 2 * pleats.count * u);
       if (waveCycles > 0 && waveAmplitude > 0 && grow > 0) {
         r += waveAmplitude * grow * Math.cos(Math.PI * 2 * waveCycles * u);
       }
-      positions.push(center.x + Math.sin(angle) * r, center.y, center.z + Math.cos(angle) * r);
+      positions.push(...panelVertex(center, angle, r, outline));
       uvs.push(u, t);
     }
   }

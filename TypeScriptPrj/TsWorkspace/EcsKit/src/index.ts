@@ -76,6 +76,11 @@ export type { ComponentSpec, WorldStats } from './world.js';
 export { EcsScheduler, ecsContext } from './systems.js';
 export type { EcsContext, EcsSystem, SystemTiming } from './systems.js';
 
+export { EcsRuntime } from './runtime.js';
+export type { EcsRuntimeOptions } from './runtime.js';
+
+export { EntityQueue, EntityTable } from './registry.js';
+
 export { EventQueue } from './queue.js';
 
 export { SpatialHash } from './spatial.js';

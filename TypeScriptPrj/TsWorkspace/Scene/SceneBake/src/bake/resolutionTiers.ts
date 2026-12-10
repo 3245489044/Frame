@@ -58,10 +58,21 @@ export function scaleDeclResolution(decl: SceneDecl, scale: number): ResolutionS
     }
     if (!value || typeof value !== "object") return;
     const node = value as Record<string, unknown>;
+    // 容限模式（同一个对象里带 `maxSagitta`）：这一层的「密度旋钮」是**容限**，不是站数。
+    // `samples` 在容限模式下只是站数上限，按比例压上限不加多半点好处，却会把容限生生逼爆
+    // （低档要求「0.3 mm 只能给 24 站」→ `geometry/sample-budget`）。所以：容限按密度放宽，
+    // 站数上限原样保留——低档顺理成章地变粗，而不是变不可能。
+    const sagitta = node["maxSagitta"];
+    const toleranceMode = typeof sagitta === "number" && sagitta > 0;
+    if (toleranceMode) {
+      node["maxSagitta"] = Math.max(1e-5, Math.min(0.05, sagitta / scale));
+      counter.scaledParams += 1;
+    }
     for (const [key, raw] of Object.entries(node)) {
       if (typeof raw === "number") {
         const rule = RESOLUTION_KEYS[key];
         if (!rule) continue;
+        if (key === "samples" && toleranceMode) continue;
         node[key] = clampSample(raw, scale, rule.min, rule.max);
         counter.scaledParams += 1;
         continue;

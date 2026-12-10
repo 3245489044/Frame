@@ -81,6 +81,9 @@ world.flush(); // 结算命令缓冲
 | `world.view(all, none?)` | 按组件**集合**缓存查询实例：`[A,B]` 与 `[B,A]` 同一个视图，可当常量持有 | 只做缓存，不改变匹配语义 |
 | `EventQueue<T>` | 系统间事件：FIFO `drain/collect`、容量上限、`dropped` 计数 | 不认事件内容，只保证顺序与有界 |
 | `scheduler.profile` | 逐系统耗时：`timings()` 给 `calls/totalMs/maxMs/lastMs`，`resetTimings()` 归零 | 默认关闭，开了才有 `performance.now()` 开销 |
+| `EcsRuntime` | 世界+调度器+时钟纪律的装配体：`step(dt, time?, afterSystems?)`、`clear/stop`、`setProfiling/timings` | 只认"宿主给了时间戳就以它为准"，不认帧从哪来 |
+| `EntityTable<K>` | 业务键 ↔ 实体双向表，销毁自动摘除（`get/set/has/keyOf/delete/keys/values/clear/dispose`） | 只写台账，不动实体 |
+| `EntityQueue` | 出生序 FIFO，销毁自动出队；`evictOldest(limit)` 按出生序丢最旧并销毁 | 只在遍历外调用；不排序、不按优先级 |
 
 ```ts
 const spatial = new SpatialHash(6);
@@ -108,12 +111,50 @@ scheduler.update(ctx, dt);
 for (const timing of scheduler.timings()) console.log(timing.id, timing.totalMs);
 ```
 
+### 运行时装配：`EcsRuntime`
+
+`EcsRuntime` 存在的理由不是省几行代码，而是把一条**踩过两次的规则**写进框架：
+
+> `ctx.time` 是**本帧起始时刻**。宿主给了时间戳就以它为准、帧末不回写；没给才按 `dt` 累加。
+
+为什么必须这样：状态/冷却这类判定是 `until <= now`，而 `dt` 逐帧累加与宿主算的 `frame * dt`
+在半帧边界上会分叉（`3 <= 2.9999999999999996` 为假、`3 <= 3.0000000000000004` 为真）。
+产品侧实测过：多算一拍 dot = 0.133 hp。这种差异不会报错，只会在"和旧实现逐位比"时暴露。
+
+```ts
+const runtime = new EcsRuntime({ world, systems: MY_SYSTEMS, services: { rng, events } });
+
+// 宿主时钟接管：给了 time 就用它，帧末不自增
+runtime.step(dt, hostClock, () => {
+  // 收尾槽位：系统跑完、命令结算之后，时钟推进之前
+  // 读到的 runtime.time 仍是本帧起始时刻 → 落残渣、同步空间索引、收网格
+});
+```
+
+`clear()` 只清内容、不重置时钟与步数（宿主的时间轴是连续的）；`stop()` 调每个系统 `stop`
+之后禁止再 `step`；构造函数里就 `start` 一遍，之后 `register` 的系统会被补一次 `start`。
+
+### 台账：`EntityTable` / `EntityQueue`
+
+两套手写运行时的重复代码里，出现频率最高的两段是"编号→实体 的 Map + 销毁时 delete"和
+"出生顺序数组 + `indexOf`/`splice` + 超上限 `shift`"。两者都已经挂好 `onEntityDestroyed`
+钩子，用完 `dispose()` 解绑即可，业务侧只管 `set` / `push`。
+
+```ts
+const bySerial = new EntityTable<number>(world);   // 销毁自动摘除
+bySerial.set(serial, entity);
+
+const spawned = new EntityQueue(world);            // 出生序
+spawned.push(entity);
+spawned.evictOldest(60);                           // 超出丢最旧并 destroy
+```
+
 ## 验证
 
 ```bash
 node node_modules/typescript/bin/tsc -p tsconfig.json   # 类型检查
-node --test test/world.test.mjs test/extensions.test.mjs test/infra.test.mjs  # 31 项行为测试
-node test/bench.mjs                                      # 吞吐基准
+node --test test/*.test.mjs                             # 49 项行为测试
+node test/bench.mjs                                     # 吞吐基准
 ```
 
 本机实测（Node 22 / Windows）：

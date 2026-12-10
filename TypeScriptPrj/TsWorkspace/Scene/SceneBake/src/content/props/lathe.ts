@@ -8,7 +8,7 @@
 import type { PropBuilder } from "scene-framework-three";
 import { LATHE_KIND, bakeLathe, geometryFactory } from "../../bake/adapter.js";
 import { expandLatheProfile } from "../../bake/profileFormula.js";
-import { readNumber, readPlates, readPleats, readProfile, readRipple, readWarp } from "../../bake/kindParams.js";
+import { readNumber, readPlates, readPleats, readProfile, readRipple, readRingSpacing, readWarp } from "../../bake/kindParams.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 export function createLatheProp(emit: PropEmit): PropBuilderEntry {
@@ -25,7 +25,8 @@ export function createLatheProp(emit: PropEmit): PropBuilderEntry {
       { name: "arcStartEndDeg", type: "number", default: "同 arcStartDeg", note: "剖面末点的起始方位角：与顶部插值，用于上合下开的开襟" },
       { name: "arcLengthEndDeg", type: "number", default: "同 arcLengthDeg", note: "剖面末点的跨度：与顶部插值，让开襟越往下越开" },
       { name: "thickness", type: "number", default: "0", note: "壳厚（米）：>0 时生成有边缘厚度的闭合壳（需剖面开口）" },
-      { name: "pleats", type: "{count,depth}", default: "关", note: "褶：沿方位角加减**截面半径**（改轮廓），一圈 count 道、depth 米深" },
+      { name: "pleats", type: "{count,depth}", default: "关", note: "褶：沿方位角加减**截面半径**（改轮廓），一圈 count 道、depth 米深；生成期求值" },
+      { name: "ringSpacing", type: "\"angle\"|\"arc\"|\"chord\"", default: "angle（带褶自动 arc）", note: "环上取点：arc 按**含褶**轮廓做弧长均分 / chord 弦长均分（褶周期顶点少时弧长仍不匀，实测 1.18×）；带褶缺省 arc" },
       { name: "warp", type: "{axis,f,tip}", default: "关", note: "通用变形：沿轴的半径函数 f=[t,k] 与局部推心 tip（收腰/收踝/下颌）" },
       { name: "ripple", type: "{amplitude,cycles,phase}", default: "关", note: "沿法线的正弦位移：裙摆/瓦楞/褶皱" },
       { name: "plates", type: "{bands,thickness,gap,step}", default: "关", note: "分片甲：沿母线切 N 片、每片独立成壳（叠甲的读法）" },
@@ -54,6 +55,7 @@ export function createLatheProp(emit: PropEmit): PropBuilderEntry {
           arcStartEndDeg: readNumber(expanded, "arcStartEndDeg", readNumber(expanded, "arcStartDeg", 0, -360, 360), -360, 360),
           arcLengthEndDeg: readNumber(expanded, "arcLengthEndDeg", readNumber(expanded, "arcLengthDeg", 360, 5, 360), 5, 360),
           pleats: readPleats(expanded),
+          ringSpacing: readRingSpacing(expanded),
           warp: readWarp(expanded),
           ripple: readRipple(expanded),
           thickness: readNumber(expanded, "thickness", 0, 0, 0.2),

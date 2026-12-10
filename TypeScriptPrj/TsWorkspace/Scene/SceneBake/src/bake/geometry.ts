@@ -33,6 +33,16 @@ export interface RoundedBoxOptions {
 
 type Triple = [number, number, number];
 
+/**
+ * 环上取点档位（`sweep` / `lathe` / `panel` 共用同一套语义）：
+ *
+ * - `angle`：参数角 `u = j/segments` 等分。只对圆才等距，但字节与历史资产一致。
+ * - `arc`：弧长均分。对超椭圆、扁椭圆、带褶回转体都成立（`buildArcAngleLut`）。
+ * - `chord`：弦长均分。顶点之间连的是弦，曲率大处弦短于弧，采样不足时「等弧长」仍会留宽窄差；
+ *   这一档直接解「相邻顶点直线距离相等」（`buildChordAngleLut`）。
+ */
+export type RingSpacing = "angle" | "arc" | "chord";
+
 /** 圆角盒：委托给全仓唯一的 Minkowski 内核（scene-framework-three），本包不再保留第二份实现。 */
 export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeometry {
   return roundedBoxSolid({
@@ -260,6 +270,164 @@ export interface LatheOptions {
    * 不偷偷降档——降档会让「配方说加密了」与产品长得不一样。
    */
   readonly stationBudget?: number;
+  /**
+   * 褶：沿方位角对**半径**做正弦加减（改轮廓，不是法向起伏）。
+   *
+   * 与旧路径的唯一差别是**何时施加**：以前是成壳后在网格上按 `uv.x` 缩放半径（`applyPleats`），
+   * 生成期并不知道轮廓长什么样；现在在生成期求值，于是「一圈按弧长取点」才可能把褶算进去。
+   */
+  readonly pleats?: { readonly count: number; readonly depth: number };
+  /**
+   * 环上取点：`angle`（参数角）/ `arc`（弧长均分，按**含褶**的轮廓量）/ `chord`（弦长均分）。
+   *
+   * 纯圆截面本来就等距，所以这两档只有在「带褶」时才有区别：褶峰处的弧比褶谷长，
+   * 按角度取点会在峰上稀、谷里密。弧长之后仍有残余是因为顶点连的是弦——褶峰处弦短于弧，
+   * 112 段 / 16 褶只剩每周期 7 个顶点时实测 1.18×，`chord` 直接把目标换成弦长。
+   */
+  readonly ringSpacing?: RingSpacing;
+}
+
+/**
+ * 弧长均分表：把「一圈/一段弧上的 `segments+1` 个取点位置」从**参数角**换成**等弧长**。
+ *
+ * 为什么这是内核而不是某个 kind 的私事：参数角等分只对圆才等距。超椭圆（`power > 2`）拐角
+ * 密、平边疏（`power 4` 实测 8.3 / 30.9 mm，3.7×）；椭圆只要 `rx ≠ ry` 也不等（头 64 边 1.15×）；
+ * 布板带 `outline` 时同样（方中带圆实测 4.77×）。加分段数只是把不均匀细分下去，不改分布。
+ *
+ * 做法：沿 `[startRad, startRad+spanRad]` 密采样（默认 `max(128, min(1024, segments*8))` 段）
+ * 累计弧长，再把第 `sample/segments` 段的目标弧长反查回角度（段内线性插值）。
+ *
+ * `radial(angle, out)` 给出该角度上的径向向量（长度即半径，写进 `out` 的三分量）；
+ * 闭合环传 `0 → 2π`，开弧传实际角度区间 —— 两者用同一份数学，`sweep` / `panel` 共用。
+ */
+export function buildArcAngleLut(
+  radial: (angle: number, out: number[]) => void,
+  segments: number,
+  startRad: number,
+  spanRad: number,
+  density?: number,
+): number[] {
+  const steps = Math.max(16, Math.round(density ?? Math.max(128, Math.min(1024, segments * 8))));
+  const cumulative: number[] = [0];
+  const current: number[] = [0, 0, 0];
+  const previous: number[] = [0, 0, 0];
+  radial(startRad, previous);
+  for (let k = 1; k <= steps; k++) {
+    radial(startRad + (spanRad * k) / steps, current);
+    cumulative.push(
+      cumulative[k - 1]! +
+        Math.hypot(current[0]! - previous[0]!, current[1]! - previous[1]!, current[2]! - previous[2]!),
+    );
+    previous[0] = current[0]!;
+    previous[1] = current[1]!;
+    previous[2] = current[2]!;
+  }
+  const total = cumulative[steps]!;
+  const lut: number[] = [];
+  let cursor = 0;
+  for (let sample = 0; sample <= segments; sample++) {
+    if (!(total > 1e-12)) {
+      lut.push(startRad + (spanRad * sample) / segments);
+      continue;
+    }
+    const target = (sample / segments) * total;
+    while (cursor < steps - 1 && cumulative[cursor + 1]! < target) cursor++;
+    const before = cumulative[cursor]!;
+    const after = cumulative[cursor + 1]!;
+    const fraction = after - before > 1e-12 ? (target - before) / (after - before) : 0;
+    lut.push(startRad + (spanRad * (cursor + fraction)) / steps);
+  }
+  return lut;
+}
+
+/**
+ * 弦长均分表：把取点从「等弧长」推到「等弦长」。
+ *
+ * 弧长均分保证的是**曲线上**的间隔相等；顶点之间连的却是**弦**。曲率大的地方弦总是短于弧
+ * （褶峰、超椭圆拐角），于是弧长均分之后四边形仍有宽窄差：裙摆 112 段 / 16 褶实测残余 1.18×，
+ * 每褶周期只有 7 个顶点——表没错，是「等弧长」这个目标本身在采样不足时不等于「等弦长」。
+ *
+ * 做法：目标弦长 `L` 未知，先按「`L` 越大终点角越大」对它做割线搜索。给定 `L`，从起点
+ * 逐点解 `|P(t) − P(t_prev)| = L`：先以名义步长 `跨度/segments` 找到第一个越过 `L` 的窗口，
+ * 再在该窗口内二分（窗口不跨周期，弦长可视为单调，避免全局二分的多解陷阱）。
+ *
+ * 首末点与弧长模式**完全相同**（`lut[0] = start`、`lut[segments] = start+span`），所以闭合环
+ * 接缝不会裂、开壳两条边界边不动——变的只是中间点的分布。
+ */
+export function buildChordAngleLut(
+  radial: (angle: number, out: number[]) => void,
+  segments: number,
+  startRad: number,
+  spanRad: number,
+): number[] {
+  const limit = startRad + spanRad;
+  const scratch: number[] = [0, 0, 0];
+  const pointAt = (angle: number): number[] => {
+    radial(angle, scratch);
+    return [scratch[0]!, scratch[1]!, scratch[2]!];
+  };
+  const distance = (a: readonly number[], b: readonly number[]): number =>
+    Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+
+  // 名义步长与周长：前者做「第一个越界窗口」的搜索步，后者给目标弦长的搜索区间定上界。
+  const step = Math.abs(spanRad) / Math.max(1, segments);
+  const probe = Math.max(64, Math.min(2048, segments * 8));
+  let perimeter = 0;
+  let previous = pointAt(startRad);
+  for (let k = 1; k <= probe; k++) {
+    const current = pointAt(startRad + (spanRad * k) / probe);
+    perimeter += distance(current, previous);
+    previous = current;
+  }
+  if (!(perimeter > 1e-9)) return new Array<number>(segments + 1).fill(0).map((_, j) => startRad + (spanRad * j) / segments);
+
+  /** 按目标弦长铺一圈，返回铺完后的角度序列；铺不下（剩下的弦都不够长）返回 null。 */
+  const lay = (target: number): number[] | null => {
+    const angles: number[] = [startRad];
+    let cursor = startRad;
+    let anchor = pointAt(startRad);
+    for (let j = 1; j <= segments; j++) {
+      let lo = cursor;
+      let hi = Math.min(limit, cursor + step);
+      let scans = 0;
+      while (distance(pointAt(hi), anchor) < target) {
+        if (hi >= limit - 1e-12) return null;
+        lo = hi;
+        hi = Math.min(limit, hi + step);
+        if (++scans > segments + 8) return null;
+      }
+      for (let iteration = 0; iteration < 40; iteration++) {
+        const mid = 0.5 * (lo + hi);
+        if (distance(pointAt(mid), anchor) < target) lo = mid;
+        else hi = mid;
+      }
+      cursor = hi;
+      anchor = pointAt(cursor);
+      angles.push(cursor);
+    }
+    return angles;
+  };
+
+  // 目标弦长二分：`lay(L)` 的终点角随 L 单调增，找到「终点正好落在 limit」的那一档。
+  let low = 0;
+  let high = perimeter;
+  let best: number[] | null = null;
+  for (let iteration = 0; iteration < 40; iteration++) {
+    const mid = 0.5 * (low + high);
+    const laid = lay(mid);
+    if (laid === null) {
+      high = mid; // 弦太长，铺不到终点
+      continue;
+    }
+    best = laid;
+    if (laid[segments]! > limit - 1e-12) high = mid;
+    else low = mid;
+  }
+  const angles = best ?? lay(perimeter / Math.max(1, segments)) ?? new Array<number>(segments + 1).fill(0).map((_, j) => startRad + (spanRad * j) / segments);
+  // 首末点钉回参数端点：闭合环的接缝与开壳的边界边都依赖这一条。
+  angles[0] = startRad;
+  angles[segments] = limit;
+  return angles;
 }
 
 /**
@@ -276,6 +444,7 @@ function revolveProfile(
   startDeg: readonly [number, number],
   lengthDeg: readonly [number, number],
   wrapRow = false,
+  options: Pick<LatheOptions, "pleats" | "ringSpacing"> = {},
 ): THREE.BufferGeometry {
   const count = profile.length;
   const open = Math.abs(lengthDeg[0] - 360) > 1e-9 || Math.abs(lengthDeg[1] - 360) > 1e-9 ||
@@ -285,6 +454,24 @@ function revolveProfile(
   const uvs: number[] = [];
   const rowIndex: number[] = [];
   const rowPole: boolean[] = [];
+
+  // 褶在生成期求值：`radiusAt(θ)` 是「该站在这个方位角上的半径」。
+  // 相位仍按**角度**给（褶是等角度的竖棱，与柱身理解一致），弧长表量的就是这条含褶轮廓。
+  const pleatCount = options.pleats && options.pleats.depth > 0 ? Math.round(options.pleats.count) : 0;
+  const pleatDepth = pleatCount >= 1 ? options.pleats!.depth : 0;
+  const radiusAt = (radius: number, startDeg: number, spanDeg: number, angle: number): number => {
+    if (!(pleatDepth > 0)) return radius;
+    const span = (spanDeg * Math.PI) / 180;
+    if (!(Math.abs(span) > 1e-12)) return radius;
+    const phase = ((angle - (startDeg * Math.PI) / 180) / span) * pleatCount;
+    const scaled = radius + pleatDepth * Math.cos(Math.PI * 2 * phase);
+    return scaled > 0 ? scaled : 0;
+  };
+  // 取点档位：显式 `ringSpacing` 优先；缺省「带褶就自动 arc」——无褶的旋转体是正圆，
+  // 参数角与弧长逐位等价，所以自动只影响真正有褶的件（裙摆、瓦楞、柱身竖棱）。
+  const spacing: RingSpacing =
+    options.ringSpacing !== undefined ? options.ringSpacing : pleatDepth > 0 ? "arc" : "angle";
+  const arcCache = new Map<number, number[]>();
 
   for (let i = 0; i < count; i++) {
     const point = profile[i]!;
@@ -301,10 +488,32 @@ function revolveProfile(
       uvs.push(0.5, f);
       continue;
     }
+    let angles: number[] | null = null;
+    if (spacing !== "angle") {
+      // 每站一条取点表（开壳的起止角逐站不同，不能共用）；量的是含褶轮廓。
+      angles = arcCache.get(i) ?? null;
+      if (angles === null) {
+        const startRad = (start * Math.PI) / 180;
+        const spanRad = (length * Math.PI) / 180;
+        const radial = (angle: number, out: number[]): void => {
+          const radius = radiusAt(point.x, start, length, angle);
+          out[0] = radius * Math.sin(angle);
+          out[1] = 0;
+          out[2] = radius * Math.cos(angle);
+        };
+        angles =
+          spacing === "chord"
+            ? buildChordAngleLut(radial, segments, startRad, spanRad)
+            : buildArcAngleLut(radial, segments, startRad, spanRad);
+        arcCache.set(i, angles);
+      }
+    }
     for (let j = 0; j < columns; j++) {
+      // `t` 在弧长模式下就是**弧长比例**（UV 也跟着它，与 sweep/panel 同一套语义）。
       const t = j / segments;
-      const angle = ((start + length * t) * Math.PI) / 180;
-      positions.push(point.x * Math.sin(angle), point.y, point.x * Math.cos(angle));
+      const angle = angles === null ? ((start + length * t) * Math.PI) / 180 : angles[j]!;
+      const radius = radiusAt(point.x, start, length, angle);
+      positions.push(radius * Math.sin(angle), point.y, radius * Math.cos(angle));
       uvs.push(t, f);
     }
   }
@@ -403,7 +612,14 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
       throw new Error("lathe.arcLengthDeg / arcLengthEndDeg 必须在 (0, 360] 内");
     }
   }
-  const geometry = revolveProfile(profile, segments, [arcStart, arcStartEnd], [arcLength, arcLengthEnd], closedRing);
+  const geometry = revolveProfile(
+    profile,
+    segments,
+    [arcStart, arcStartEnd],
+    [arcLength, arcLengthEnd],
+    closedRing,
+    { pleats: options.pleats, ringSpacing: options.ringSpacing },
+  );
   if (refinement) geometry.userData["refinement"] = refinement;
   return geometry;
 }
@@ -431,13 +647,17 @@ export type SweepWidthAxis = "auto" | "x" | "y" | "z";
  * - `ref`：判定「前」的世界轴，默认 `+z`（角色面朝 +Z 时的胸前方向）。与脊线朝向无关，
  *   竖直脊线、斜脊线、回头脊线都用同一个「前」。
  *
+ * 每个参数可以是标量（沿整条脊线同一值），也可以是**与 `radii` 等长的数组**（逐站取值，
+ * 与半径一起细分重采样）。后者才是躯干要的东西：胸只在胸围那几站往前鼓，到腰就收回来，
+ * 全身同一个 `front` 只会得到一只桶。
+ *
  * 默认值（power 2 / front 1 / back 1）走**历史代码路径**，逐位不变——这是这类内核改动
  * 能进管线的门槛，不能让所有既有资产的 `glbSha256` 漂移。
  */
 export interface SectionOutline {
-  readonly power: number;
-  readonly front: number;
-  readonly back: number;
+  readonly power: number | readonly number[];
+  readonly front: number | readonly number[];
+  readonly back: number | readonly number[];
   readonly ref: "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
 }
 
@@ -445,7 +665,15 @@ export const DEFAULT_SECTION: SectionOutline = { power: 2, front: 1, back: 1, re
 
 /** 是否是「椭圆、两侧同半径」的平凡截面：是则走历史路径。 */
 export function isEllipseSection(section: SectionOutline | undefined): boolean {
-  return section === undefined || (section.power === 2 && section.front === 1 && section.back === 1);
+  if (section === undefined) return true;
+  return (
+    typeof section.power === "number" &&
+    typeof section.front === "number" &&
+    typeof section.back === "number" &&
+    section.power === 2 &&
+    section.front === 1 &&
+    section.back === 1
+  );
 }
 
 function sectionRefVector(ref: SectionOutline["ref"]): [number, number, number] {
@@ -498,6 +726,13 @@ export interface SweepOptions {
    * 见 `SectionOutline`。
    */
   readonly section?: SectionOutline;
+  /**
+   * 环上取点方式：`angle`（参数角）/ `arc`（弧长均分）/ `chord`（弦长均分）。
+   *
+   * 默认按截面类型自动选：椭圆截面默认 `angle`（历史字节不变），带 `section` 的轮廓件默认 `arc`。
+   * 椭圆只要 `rx ≠ ry` 就不等距（头 64 边 1.15×），要均匀就把这件显式设成 `arc` / `chord`。
+   */
+  readonly ringSpacing?: RingSpacing;
 }
 
 /** 沿脊线扫掠椭圆截面（平行移动坐标架，避免扭转）。 */
@@ -589,10 +824,25 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   const clampToSpine = options.clampToSpine === true;
   const section = options.section;
   const ellipseSection = isEllipseSection(section);
-  const sectionPower = section ? section.power : 2;
-  const sectionFront = section ? section.front : 1;
-  const sectionBack = section ? section.back : 1;
   const sectionRef = sectionRefVector(section ? section.ref : "+z");
+
+  /**
+   * 截面参数按站展开：标量 → 每站同值；数组 → 与 `radii` 同一套细分重采样，
+   * 这样「胸围那几站往前鼓」才对得上半径本身的起伏。
+   */
+  const sectionSeries = (values: number | readonly number[] | undefined, fallback: number): number[] => {
+    if (values === undefined) return new Array<number>(stations).fill(fallback);
+    if (typeof values === "number") return new Array<number>(stations).fill(values);
+    if (values.length !== options.radii.length) {
+      throw new Error(
+        `sweep 的 section 数组长度必须等于 radii 站数（${options.radii.length}），实际 ${values.length}`,
+      );
+    }
+    const refined = refinement
+      ? resampleSegments(values.map((value) => [value]), refinement.perSegment)
+      : resamplePolyline(values.map((value) => [value]), refine);
+    return refined.map((row) => row[0]!);
+  };
 
   /**
    * 截面平面内的径向向量（世界坐标，未加中心）。
@@ -604,25 +854,28 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     const [rx, ry] = stationRadii[index];
     const normalAxis = rxAxes[index];
     const binormalAxis = ryAxes[index];
+    const power = sectionPowerAt[index]!;
+    const front = sectionFrontAt[index]!;
+    const back = sectionBackAt[index]!;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     let u = cos;
     let v = sin;
-    if (sectionPower !== 2) {
-      const exponent = 2 / sectionPower;
+    if (power !== 2) {
+      const exponent = 2 / power;
       u = Math.sign(cos) * Math.pow(Math.abs(cos), exponent);
       v = Math.sign(sin) * Math.pow(Math.abs(sin), exponent);
     }
     let dx = normalAxis.x * rx * u + binormalAxis.x * ry * v;
     let dy = normalAxis.y * rx * u + binormalAxis.y * ry * v;
     let dz = normalAxis.z * rx * u + binormalAxis.z * ry * v;
-    if (sectionFront !== 1 || sectionBack !== 1) {
+    if (front !== 1 || back !== 1) {
       const length = Math.hypot(dx, dy, dz) || 1;
       const t = Math.max(
         -1,
         Math.min(1, (dx * sectionRef[0] + dy * sectionRef[1] + dz * sectionRef[2]) / length),
       );
-      const scale = 0.5 * (1 + t) * sectionFront + 0.5 * (1 - t) * sectionBack;
+      const scale = 0.5 * (1 + t) * front + 0.5 * (1 - t) * back;
       dx *= scale;
       dy *= scale;
       dz *= scale;
@@ -650,6 +903,59 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     rxAxes.push(new THREE.Vector3().crossVectors(tangents[i], width).normalize());
   }
 
+  // 截面参数此刻才能按站展开（`stations` 与细分信息都已定），让「胸围那几站往前鼓」与半径起伏同源。
+  const sectionPowerAt = sectionSeries(section ? section.power : undefined, 2);
+  const sectionFrontAt = sectionSeries(section ? section.front : undefined, 1);
+  const sectionBackAt = sectionSeries(section ? section.back : undefined, 1);
+
+  /** 环上取点：按**弧长 / 弦长**均分，而不是按参数角（表与 `panel` / `lathe` 共用同一个内核）。 */
+  const sectionAngleCache = new Map<number, number[]>();
+  const ringAngleAt = (
+    index: number,
+    j: number,
+    radial: (i: number, a: number, o: number[]) => void,
+    spacing: Exclude<RingSpacing, "angle">,
+  ): number => {
+    let lut = sectionAngleCache.get(index);
+    if (lut === undefined) {
+      const sample = (angle: number, out: number[]): void => radial(index, angle, out);
+      lut =
+        spacing === "chord"
+          ? buildChordAngleLut(sample, sides, 0, Math.PI * 2)
+          : buildArcAngleLut(sample, sides, 0, Math.PI * 2);
+      sectionAngleCache.set(index, lut);
+    }
+    return lut[j]!;
+  };
+
+  /** 椭圆轮廓（历史路径）的径向向量：`N·rx·cosθ + B·ry·sinθ`。 */
+  const ellipseRadial = (index: number, angle: number, out: number[]): void => {
+    const [rx, ry] = stationRadii[index];
+    const normalAxis = rxAxes[index];
+    const binormalAxis = ryAxes[index];
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    out[0] = normalAxis.x * rx * cos + binormalAxis.x * ry * sin;
+    out[1] = normalAxis.y * rx * cos + binormalAxis.y * ry * sin;
+    out[2] = normalAxis.z * rx * cos + binormalAxis.z * ry * sin;
+  };
+  /** 当前件用哪套轮廓算弧长表：有 `section` 就是超椭圆，否则是椭圆。 */
+  const ringRadial = (index: number, angle: number, out: number[]): void => {
+    if (!ellipseSection) {
+      sectionRadial(index, angle, out);
+      return;
+    }
+    ellipseRadial(index, angle, out);
+  };
+  // 轮廓件恒走弧长（没有历史字节要保）；纯椭圆件默认仍按参数角，由 `ringSpacing` 显式开启。
+  // 显式写的 `ringSpacing` 优先：`"angle"` 能把轮廓件的弧长/弦长也关掉（对照实验靠这条）。
+  const ringSpacing: RingSpacing =
+    options.ringSpacing !== undefined ? options.ringSpacing : !ellipseSection ? "arc" : "angle";
+  const ringAngle = (index: number, j: number): number =>
+    ringSpacing === "angle"
+      ? (j / sides) * Math.PI * 2
+      : ringAngleAt(index, j, ringRadial, ringSpacing);
+
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
@@ -667,7 +973,8 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     const flatY = clampToSpine && (i === 0 || i === stations - 1) ? center.y : null;
     const [rx, ry] = stationRadii[i];
     for (let j = 0; j <= sides; j++) {
-      const angle = (j / sides) * Math.PI * 2;
+      // 轮廓截面恒走弧长均分；纯椭圆默认走参数角（历史路径，逐位不变）。
+      const angle = ringAngle(i, j);
       if (!ellipseSection) {
         // 轮廓截面：点由 `sectionRadial` 给出，法线用「脊线切向 × 截面切向」的数值叉积，
         // 因为它对超椭圆与前后缩放都成立（解析式要按 n 与缩放分段写，容易写错符号）。
@@ -740,7 +1047,8 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     normals.push(tangents[stationIndex].x * sign, tangents[stationIndex].y * sign, tangents[stationIndex].z * sign);
     uvs.push(0.5, 0.5);
     for (let j = 0; j < sides; j++) {
-      const angle = (j / sides) * Math.PI * 2;
+      // 与环上同一套取点（必须！否则封口环与壁环顶点错位，端面会裂缝）
+      const angle = ringAngle(stationIndex, j);
       if (!ellipseSection) {
         const radial: number[] = [0, 0, 0];
         sectionRadial(stationIndex, angle, radial);

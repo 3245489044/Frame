@@ -15,11 +15,33 @@ import {
 import { SceneBakeError } from "../errors.js";
 import { contentHash } from "../hash.js";
 import { planCompose } from "../compose/plan.js";
+import { createBuiltinProps } from "../bake/props.js";
+import { auditParamNames } from "../bake/paramAudit.js";
+import type { PropParamSchema } from "../content/props/shared.js";
 import { readJson } from "../io.js";
 import { type LoadedRecipe } from "../recipe/load.js";
 import type { PlanMeta } from "../recipe/schema.js";
 
 export const PLAN_FILE_SCHEMA = "scene-plan-file/v1";
+
+/**
+ * 内置 kind 的参数表，进程内取一次。
+ *
+ * `createBuiltinProps()` 会建几何缓存与发射器，每件都建一次纯属浪费；这里只借它的
+ * `schemas`（静态数据），取完立刻 `dispose`。表是编译期常量，缓存不会陈旧。
+ */
+let builtinSchemaCache: readonly PropParamSchema[] | null = null;
+function builtinSchemas(): readonly PropParamSchema[] {
+  if (builtinSchemaCache === null) {
+    const props = createBuiltinProps();
+    try {
+      builtinSchemaCache = props.schemas;
+    } finally {
+      props.dispose();
+    }
+  }
+  return builtinSchemaCache;
+}
 
 export interface PlannedScene {
   readonly plan: ScenePlan;
@@ -41,8 +63,13 @@ export function planRecipe(loaded: LoadedRecipe): PlannedScene {
 
   const plan = planScene(loaded.decl, { locProvider: provider, context: loaded.context });
 
+  // 参数名审计：读不到的键会被参数读取器静默忽略（改了没反应），所以在计划期就和该 kind 的
+  // 参数表对一次账。判据直接取自 content 层 `schema.params`，不在这里重抄一份参数名。
+  const auditDiagnostics = auditParamNames(loaded.decl.nodes, builtinSchemas());
+
   const diagnostics: Diagnostic[] = [
     ...loaded.declDiagnostics,
+    ...auditDiagnostics,
     ...loaded.issues.map((issue) => ({
       severity: "error" as const,
       code: issue.code,

@@ -76,6 +76,9 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     stems: [
       { id: "bed", gain: 0.5, slots: ["bass"] },
       { id: "pad", gain: 0.8, slots: ["pad"] },
+      // menu 之前只有贝斯 + 长和弦：没有任何"句子"，听十分钟就是一层垫子。
+      // 加一条稀疏的拨弦旋律，音量压到 0.55（它是"有人在场"的提示，不是主角）。
+      { id: "melody", gain: 0.55, slots: ["pluck"] },
     ],
     density: 0.35,
   },
@@ -92,6 +95,8 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
       { id: "bed", gain: 0.55, slots: ["bass"] },
       { id: "pad", gain: 0.7, slots: ["pad"] },
       { id: "rhythm", gain: 0.65, slots: ["kick", "hat"] },
+      // 潜行段同样缺"句子"：鼓 + 和弦 + 贝斯是氛围，不是音乐。
+      { id: "melody", gain: 0.6, slots: ["pluck"] },
     ],
     density: 0.3,
   },

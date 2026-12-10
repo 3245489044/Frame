@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Share.Conversation.Ports;
 using Share.TaskStatusPool.TaskPool;
+using UniversalWorkflowFramework.Presence;
 using UniversalWorkflowFramework.Relations;
 
 namespace Operation.DataStoreDriven.Core;
@@ -73,6 +74,18 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
             throw new InvalidOperationException(
                 "taskpool-landing-required-carrier-unmet：" + string.Join(",", snapshot.UnsatisfiedRequired)
                 + "（present: " + snapshot.Outcome + "）");
+        }
+
+        // 写后读自证（消费方同一探针 = _inner.ProbeAsync，与 ITaskQuery 读面同源）：
+        // 实体面断言通过不蕴含「读面读得到」；分叉必须在写路径上 fail-fast，不留到业务命令。
+        var selfCheck = await new WriteReadSelfCheck()
+            .VerifyAsync("task:" + item.TaskKey, new TaskPoolPresenceProbe(_inner.ProbeAsync), item.TaskKey, ct)
+            .ConfigureAwait(false);
+        if (!selfCheck.Ok)
+        {
+            throw new InvalidOperationException(
+                "taskpool-write-read-diverged：" + (selfCheck.ReasonCode ?? WriteReadSelfCheck.DivergedCode)
+                + "（writeFace=" + selfCheck.WriteFace + "，probe=" + selfCheck.Probe.State + "）");
         }
 
         return id;

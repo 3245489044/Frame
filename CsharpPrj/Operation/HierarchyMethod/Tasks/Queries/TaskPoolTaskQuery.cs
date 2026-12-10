@@ -44,10 +44,22 @@ public sealed class TaskPoolTaskQuery<TItem> : ITaskQuery where TItem : ITaskPoo
     public async Task<Share.Conversation.Ports.TaskProbe> ProbeAsync(TaskKey key, CancellationToken ct = default)
     {
         if (key.IsEmpty) return Share.Conversation.Ports.TaskProbe.Absent("task-key-empty");
-        var probe = await _persistence.ProbeAsync(key.Value, ct).ConfigureAwait(false);
-        return probe.Exists
-            ? new Share.Conversation.Ports.TaskProbe(true, probe.Revision, probe.RevisionSupported, probe.Reason)
-            : Share.Conversation.Ports.TaskProbe.Absent(probe.Reason ?? "ur_tasks");
+        try
+        {
+            var probe = await _persistence.ProbeAsync(key.Value, ct).ConfigureAwait(false);
+            return probe.Exists
+                ? new Share.Conversation.Ports.TaskProbe(true, probe.Revision, probe.RevisionSupported, probe.Reason)
+                : Share.Conversation.Ports.TaskProbe.Absent(probe.Reason ?? "ur_tasks");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // 读面异常 ⇒ 不可判定（presence.* 原因码），禁折叠为「不存在」。
+            return new Share.Conversation.Ports.TaskProbe(false, 0, false, "presence.read-failed");
+        }
     }
 
     public async Task<IReadOnlyList<TaskKey>> GetMembersAsync(ContainerKey history, CancellationToken ct = default)

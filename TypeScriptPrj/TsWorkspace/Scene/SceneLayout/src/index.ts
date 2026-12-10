@@ -234,6 +234,7 @@ export { canonical, contentDigestOf, structureDigest } from "./plan.js";
 
 // ─── 地面契约（平台 / 坡道 / 高度场 / 装配体 / 验收）────────
 export type {
+  AssemblyDeck,
   GroundAuditOptions,
   GroundAuditResult,
   GroundDiagnostic,
@@ -263,6 +264,7 @@ export type {
 export {
   GROUND_PRIORITY,
   GROUND_STEP_UP,
+  MIN_DECK_THICKNESS,
   auditGround,
   groundRectArea,
   groundRectContains,
@@ -273,6 +275,10 @@ export {
   seatValue,
   unionGroundRect,
 } from "./ground.js";
+
+// ─── 表面分层（贴地面的统一阶梯） ────────────────────────
+export type { SurfaceConflict, SurfaceLayer, SurfaceLevel } from "./layers.js";
+export { SURFACE_LAYERS, SURFACE_MIN_GAP, coplanarConflicts, layerY } from "./layers.js";
 
 // ─── 生成与校验 ──────────────────────────────────────────
 export { generateLayout } from "./graph.js";

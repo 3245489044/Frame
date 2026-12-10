@@ -19,6 +19,7 @@
 
 import type { Diagnostic } from "scene-framework";
 
+import { SURFACE_LAYERS } from "./layers.js";
 import type { LayoutPlan } from "./plan.js";
 
 /** 世界坐标矩形（米）。与 `LayoutRect` 同构，直接互换。 */
@@ -344,6 +345,30 @@ export interface LayoutAssemblyPart {
 }
 
 /**
+ * 楼面（地板）：装配体的"脚站在哪块板上"。
+ *
+ * 为什么必须进契约：没有它，一栋楼可以合法地"没有地板"——框架只知道一栋楼有哪些件、
+ * 共同基面在哪，不知道脚下有没有实体面。于是产品侧漏掉楼板层，框架也查不出来，
+ * 楼内只剩地形可用，而地形和铺装又只差几毫米（见 `layers.ts`），看起来就是地板时有时无。
+ *
+ * 契约只有一条：**楼板顶面 = 装配体基面**（`baseY`）。所以楼板不需要声明顶面高程，
+ * 只声明厚度；顶面由基面决定，墙脚永远落在板上，不存在"板比墙高/低"的第二种解释。
+ * 楼板顶面相对地面基准面的抬升由 `SURFACE_LAYERS.deck` 统一给出——产品按
+ * `layerY('deck', baseY)` 落位，楼板自然比周围铺装高一步，不会共面。
+ */
+export interface AssemblyDeck {
+  /** 板厚（米，向下）。必须 ≥ `MIN_DECK_THICKNESS`：薄过这个数就只是贴图，不是楼面。 */
+  readonly thickness: number;
+  /** 楼板比占地边界内收多少（米）；0 = 出到墙外皮。 */
+  readonly inset?: number;
+  /** 楼面材质键（产品解释，框架不读）。 */
+  readonly surface?: string;
+}
+
+/** 楼板最小板厚（米）：再薄就是贴面，承担不了"人在上面走"的语义。 */
+export const MIN_DECK_THICKNESS = 0.06;
+
+/**
  * 装配体：一组必须一起升降的物件。
  *
  * 契约只有一句：`prop.position.y = baseY + part.localY`，且 `baseY` 由整个 `rect` 一次解出。
@@ -363,6 +388,11 @@ export interface LayoutAssembly {
   /** 落位基面（米）；由 `seatAssemblies` 写入，计划里必须给初值（未落位填 0）。 */
   readonly baseY: number;
   /**
+   * 楼面：声明了就必须有实体板。缺省 = 不要求（旧计划兼容），
+   * `auditGround({ requireDeck: true })` 时才把"建筑没有楼面"判成缺陷。
+   */
+  readonly deck?: AssemblyDeck;
+  /**
    * 已建裙座/基础的深度（米，向下）。由产品按 `SeatedAssembly.footing` 建几何后回写；
    * 缺省 = 未声明，门禁不要求（旧计划兼容）。
    */
@@ -370,7 +400,10 @@ export interface LayoutAssembly {
   readonly parts: readonly LayoutAssemblyPart[];
 }
 
-export type GroundDiagnosticCode = "ground/missing-part" | "ground/duplicate-part";
+export type GroundDiagnosticCode =
+  | "ground/missing-part"
+  | "ground/duplicate-part"
+  | "ground/deck";
 
 export interface GroundDiagnostic extends Diagnostic {
   readonly code: GroundDiagnosticCode;
@@ -386,6 +419,11 @@ export interface SeatedAssembly {
   readonly skirt: number;
   /** `baseY - edge.min`：基面低于外围最低地面多少；`base:'plinth'` 时由基础补齐。 */
   readonly footing: number;
+  /**
+   * 楼板顶面世界高程（米）。声明了 `deck` 时为 `baseY + SURFACE_LAYERS.deck`，
+   * 否则等于 `baseY`（没有楼面，脚下就是地面）。产品按这个数落楼板，不再自己算抬升。
+   */
+  readonly deckTopY: number;
   /** `range.max - baseY`：土高出基面的高度（正数 = 穿透）。 */
   readonly penetration: number;
 }
@@ -418,6 +456,9 @@ export function seatAssemblies(plan: LayoutPlan, surface: GroundSurface, options
     const baseY = seatValue(range, assembly.seat);
     const site = groundSiteOf(surface, assembly.rect);
     const footing = Math.max(0, baseY - site.edge.min);
+    // 楼板顶面：有楼面才抬一档（`SURFACE_LAYERS.deck`），没有就与基面齐平。
+    // 产品拿这个数落板，读数与审计用的是同一个来源，不存在"板抬多少"的第二份解释。
+    const deckTopY = baseY + (assembly.deck ? SURFACE_LAYERS.deck : 0);
     assemblies.push({
       id: assembly.id,
       baseY,
@@ -425,6 +466,7 @@ export function seatAssemblies(plan: LayoutPlan, surface: GroundSurface, options
       edge: site.edge,
       skirt: baseY - range.min,
       footing,
+      deckTopY,
       penetration: range.max - baseY,
     });
     const seen = new Set<string>();
@@ -489,6 +531,8 @@ export type GroundIssueCode =
   | "ground/penetration"
   | "ground/assembly-shear"
   | "ground/footing"
+  | "ground/no-deck"
+  | "ground/deck-thickness"
   | "ground/pad-flat"
   | "ground/pad-conflict"
   | "ground/drape"
@@ -516,6 +560,8 @@ export interface GroundMetrics {
   readonly padConflictShare: number;
   /** 表面分区跨过的高度落差（米，取最大）。 */
   readonly surfaceDropMax: number;
+  /** 缺楼面的建筑装配体数（只在 `requireDeck` 开启时统计，否则恒 0）。 */
+  readonly deckMissing: number;
 }
 
 export interface GroundAuditOptions {
@@ -527,6 +573,12 @@ export interface GroundAuditOptions {
   readonly padTolerance?: number;
   /** 表面分区落差容差（米），默认 0.15。 */
   readonly drapeTolerance?: number;
+  /**
+   * 要求 `kind: 'building'` 的装配体必须声明楼面（`deck`）。默认 false（旧计划兼容）。
+   * 建筑这类"人要站进去"的体量应当开启：没有楼面的楼在几何上就是四面墙扣在地上，
+   * 脚下的面全靠地形与铺装的毫米级抬升，这正是"地板时有时无"的来源。
+   */
+  readonly requireDeck?: boolean;
 }
 
 export interface GroundAuditResult {
@@ -556,8 +608,30 @@ export function auditGround(
   let penetrationMax = 0;
   let footingMax = 0;
   let shearMax = 0;
+  let deckMissing = 0;
 
   for (const assembly of plan.assemblies ?? []) {
+    // 楼面：声明了的必须够厚；要求了楼面却没声明的直接判缺陷。
+    // 两条都只查"声明的语义"，不猜几何——厚度是否真的建出来由产品自己的几何门禁管。
+    if (assembly.deck) {
+      if (!(assembly.deck.thickness >= MIN_DECK_THICKNESS)) {
+        issues.push({
+          code: "ground/deck-thickness",
+          message:
+            `装配体 ${assembly.id} 的楼板厚 ${assembly.deck.thickness.toFixed(3)}m，` +
+            `低于 ${MIN_DECK_THICKNESS.toFixed(2)}m（再薄就是贴面，不是楼面）`,
+          id: assembly.id,
+        });
+      }
+    } else if (options.requireDeck && assembly.kind === "building") {
+      deckMissing++;
+      issues.push({
+        code: "ground/no-deck",
+        message: `装配体 ${assembly.id} 是建筑但没有声明楼面（deck）：楼内没有实体地板，只能靠地面与铺装`,
+        id: assembly.id,
+      });
+    }
+
     const range = surface.range(assembly.rect);
     const penetration = range.max - assembly.baseY;
     if (penetration > penetrationMax) penetrationMax = penetration;
@@ -683,6 +757,7 @@ export function auditGround(
       padDropMax,
       padConflictShare,
       surfaceDropMax,
+      deckMissing,
     },
   };
 }

@@ -22,6 +22,7 @@ import type {
   UiPointerEvent,
   UiScreen,
   UiTheme,
+  UiComponents,
 } from './types.js';
 import { layoutScreen, prepareScreen, type PreparedScreen } from './layout.js';
 import { UiPainter, type UiHandle, type UiSurface } from './paint.js';
@@ -429,6 +430,8 @@ export interface UiHostOptions {
   readonly data?: UiData;
   readonly translate?: (key: string) => string;
   readonly measure?: UiMeasure;
+  /** 组件表：屏里出现 `use` 节点时必须给，展开在校验与布局之前。 */
+  readonly components?: UiComponents;
   readonly onAction?: (action: string, value: string | number | undefined, meta?: UiActionMeta) => void;
   readonly onPointer?: (event: UiPointerEvent) => void;
   /** 最上层 host 才收到按键；返回 true 表示已消费。 */
@@ -478,7 +481,7 @@ export class UiHost implements UiHostLike {
     this.surface = createDomSurface(this.container);
     this.painter = new UiPainter(this.surface);
     this.measure = options.measure ?? createDomMeasure();
-    this.prepared = prepareScreen(options.screen, options.theme);
+    this.prepared = prepareScreen(options.screen, options.theme, options.components);
     this.data = options.data ?? options.screen.fixtures?.default ?? {};
     this.dismissible = options.dismissible ?? false;
     this.dismissKeys = options.dismissKeys ?? ['Escape'];

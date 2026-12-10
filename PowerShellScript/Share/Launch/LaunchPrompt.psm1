@@ -71,16 +71,19 @@ function Read-LaunchStaleGenerationDecision {
 function Resolve-LaunchBuildConfirm {
     <#
     .SYNOPSIS
-        「是否编译」的唯一决策原语（跨代 / git 变更共用）—— 只回答 Build|Skip，不写账、不落盘。
+        「是否/如何编译」的唯一决策原语（跨代 / git 变更共用）—— 只回答选择，不写账、不落盘。
     .DESCRIPTION
         顺序（表驱动，禁调用点各自拼分支）：
-          显式意图（--build-only / Accept）⇒ Build（source=intent）
-          Policy=build|skip              ⇒ 对应结论（source=policy）
+          显式意图（--build-only / Accept）⇒ Incremental（source=intent）
+          Policy=build|skip              ⇒ Incremental|Skip（source=policy）
           不可交互                        ⇒ NonInteractiveDefault（source=non-interactive）
-          可交互                          ⇒ 询问；y⇒Build / 其余⇒Skip（source=user）
-        答案原语复用 Read-LaunchStaleGenerationDecision（y/yes 与 n/no/空 的判定只有一处）。
+          可交互                          ⇒ 询问（source=user）：
+              y = 按改动编译（Incremental：构建面由改动归属收敛）
+              f = 全量强制（Forced：票据闭包，等价 --fast）
+              其余 = 不编译（Skip）
+        答案原语单源 = Read-LaunchBuildChoice / Read-LaunchStaleGenerationDecision。
     .OUTPUTS
-        { Build(bool); Source('intent'|'policy'|'non-interactive'|'user') }
+        { Mode('Skip'|'Incremental'|'Forced'); Build(bool); Source('intent'|'policy'|'non-interactive'|'user') }
     #>
     [CmdletBinding()]
     param(
@@ -88,18 +91,48 @@ function Resolve-LaunchBuildConfirm {
         [ValidateSet('prompt', 'build', 'skip')][string]$Policy = 'prompt',
         [ValidateSet('Build', 'Skip')][string]$NonInteractiveDefault = 'Build',
         [switch]$ExplicitIntent,
-        [string]$PromptText = '  是否编译？[y/N]',
+        [switch]$AllowForce,
+        [string]$PromptText = '  编译方式 [y=按改动 / f=全量强制 / N=取消]：',
         [scriptblock]$AnswerProvider = $null
     )
 
-    if ($ExplicitIntent) { return [pscustomobject]@{ Build = $true; Source = 'intent' } }
-    if ($Policy -eq 'build') { return [pscustomobject]@{ Build = $true; Source = 'policy' } }
-    if ($Policy -eq 'skip') { return [pscustomobject]@{ Build = $false; Source = 'policy' } }
+    if ($ExplicitIntent) { return [pscustomobject]@{ Mode = 'Incremental'; Build = $true; Source = 'intent' } }
+    if ($Policy -eq 'build') { return [pscustomobject]@{ Mode = 'Incremental'; Build = $true; Source = 'policy' } }
+    if ($Policy -eq 'skip') { return [pscustomobject]@{ Mode = 'Skip'; Build = $false; Source = 'policy' } }
     if ($null -eq $AnswerProvider -and -not (Test-LaunchPromptAvailable)) {
-        return [pscustomobject]@{ Build = ($NonInteractiveDefault -eq 'Build'); Source = 'non-interactive' }
+        $mode = if ($NonInteractiveDefault -eq 'Build') { 'Incremental' } else { 'Skip' }
+        return [pscustomobject]@{ Mode = $mode; Build = ($mode -ne 'Skip'); Source = 'non-interactive' }
     }
-    $choice = Read-LaunchStaleGenerationDecision -PromptText $PromptText -AnswerProvider $AnswerProvider
-    return [pscustomobject]@{ Build = ($choice -eq 'Build'); Source = 'user' }
+    if ($AllowForce) {
+        $choice = Read-LaunchBuildChoice -PromptText $PromptText -AnswerProvider $AnswerProvider
+    }
+    else {
+        $choice = if ((Read-LaunchStaleGenerationDecision -PromptText $PromptText -AnswerProvider $AnswerProvider) -eq 'Build') { 'Incremental' } else { 'Skip' }
+    }
+    return [pscustomobject]@{ Mode = $choice; Build = ($choice -ne 'Skip'); Source = 'user' }
+}
+
+function Read-LaunchBuildChoice {
+    <#
+    .SYNOPSIS
+        编译方式交互答案：y=Incremental / f=Forced / 其余=Skip（不可交互/读取失败 ⇒ Skip）。
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$PromptText = '  编译方式 [y=按改动 / f=全量强制 / N=取消]：',
+        [scriptblock]$AnswerProvider = $null
+    )
+
+    if ($null -eq $AnswerProvider) {
+        if (-not (Test-LaunchPromptAvailable)) { return 'Skip' }
+        $AnswerProvider = { param($text) Read-Host $text }
+    }
+    $answer = ''
+    try { $answer = [string](& $AnswerProvider $PromptText) } catch { return 'Skip' }
+    $a = $answer.Trim()
+    if ($a -match '^(?i)f(orce)?$') { return 'Forced' }
+    if ($a -match '^(?i)y(es)?$') { return 'Incremental' }
+    return 'Skip'
 }
 
 function Test-LaunchStaleCause {
@@ -145,4 +178,4 @@ function Read-LaunchStaleReport {
     catch { return $null }
 }
 
-Export-ModuleMember -Function Test-LaunchPromptAvailable, Read-LaunchStaleDecision, Read-LaunchStaleGenerationDecision, Resolve-LaunchBuildConfirm, Test-LaunchStaleCause, Read-LaunchStaleReport
+Export-ModuleMember -Function Test-LaunchPromptAvailable, Read-LaunchStaleDecision, Read-LaunchStaleGenerationDecision, Read-LaunchBuildChoice, Resolve-LaunchBuildConfirm, Test-LaunchStaleCause, Read-LaunchStaleReport

@@ -120,13 +120,15 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
       hepta: [[0, 1, 0, 4], [0, 0, 1, 0], [0, 1, 0, 4, 0, 0, 1, 4]],
     },
     reverb: { seconds: 2, decay: 2.6, wet: 0.3 },
+    // 换了 sub + 人声铺底以后低频全在中间、宽度掉到 0.16：把 220Hz 以上的 side 推起来。
+    width: { sideGainDb: 4, sideHighpass: 200 },
     stems: [
       // stealth = 纯低频 sub + 人声铺底 + 鼓边/沙锤点数 + 马林巴提问、钟琴应答。
-      { id: "bed", gain: 0.6, slots: ["sub"] },
-      { id: "pad", gain: 0.72, slots: ["choir"] },
-      { id: "rhythm", gain: 0.6, slots: ["kick", "shaker", "rim", "tom"] },
+      { id: "bed", gain: 0.38, slots: ["sub"] },
+      { id: "pad", gain: 0.5, slots: ["choir"] },
+      { id: "rhythm", gain: 0.55, slots: ["kick", "shaker", "rim", "tom"] },
       // 潜行段同样缺"句子"：鼓 + 和弦 + 贝斯是氛围，不是音乐。
-      { id: "melody", gain: 0.6, slots: ["marimba", "bell"] },
+      { id: "melody", gain: 0.5, slots: ["marimba", "bell"] },
     ],
     density: 0.3,
   },
@@ -139,6 +141,9 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     },
     reverb: { seconds: 1.6, decay: 2.4, wet: 0.22 },
     width: { sideGainDb: 4.5, sideHighpass: 220 },
+    // 军鼓响弦 + 木吉他 + 铜管把 4k 以上能量抬了近 30dB（hf4k −56 → −26）。
+    // 战斗段该亮，但"亮"不等于"薄"：5kHz 以上压 1.5dB，镲片还在，齿音退后。
+    tone: { shelfDb: -2.5, shelfHz: 4500 },
     stems: [
       // combat = 电贝斯 + 弦乐群 + 全套鼓（kick/hat/snare/tom）+ 木吉他琶音、铜管应答。
       { id: "bed", gain: 0.6, slots: ["pick"] },
@@ -704,13 +709,13 @@ function buildRhythm(
   };
   patterns.push(kick, kickPickup, hat, hatOpen, hatGhost);
 
-  // 军鼓：只有"反拍 2/4"（step 4 / 12）。整套鼓里最能把"电子 loop"变成"乐队"的
-  // 就是这一下——镲片再花，没有军鼓也还是打点机。
+  // 反拍 2/4（step 4 / 12）：整套鼓里最能把"电子 loop"变成"乐队"的就是这一下。
+  // 用哪个 slot 由原型决定——combat 是军鼓、stealth 是鼓边，pattern 本身与乐器无关。
   const snareSlot = recipe.slots[2];
   const snare: Pattern | null = snareSlot
     ? (() => {
         const pattern: Pattern = {
-          id: `${brief.id}:snare`,
+          id: `${brief.id}:backbeat`,
           division: DIVISION,
           bars: 1,
           voice: voice(snareSlot),

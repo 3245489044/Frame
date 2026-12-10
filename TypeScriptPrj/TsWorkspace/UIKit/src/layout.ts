@@ -26,7 +26,9 @@ import type {
   UiCondition,
   UiTextSpec,
   UiVerdict,
+  UiComponents,
 } from './types.js';
+import { resolveScreen } from './components.js';
 import {
   color,
   formatValue,
@@ -895,6 +897,8 @@ export interface LayoutOptions {
   readonly runGates?: boolean;
   /** 运行期不需要账本哈希；烘焙脚本保持默认开。 */
   readonly computeHash?: boolean;
+  /** 组件表：给了就把屏里的 `use` 节点先展开再布局。 */
+  readonly components?: UiComponents;
 }
 
 /** 静态校验一次，之后每次重绘只做布局。 */
@@ -904,9 +908,13 @@ export interface PreparedScreen {
   readonly issues: readonly UiIssue[];
 }
 
-export function prepareScreen(screen: UiScreen, theme: UiTheme): PreparedScreen {
-  const issues = validateScreen(screen, theme).map((entry) => ({ ...entry, screen: screen.id }));
-  return { screen, theme, issues };
+export function prepareScreen(screen: UiScreen, theme: UiTheme, components?: UiComponents): PreparedScreen {
+  const resolved = resolveScreen(screen, components);
+  const issues = [
+    ...resolved.issues,
+    ...validateScreen(resolved.screen, theme).map((entry) => ({ ...entry, screen: screen.id })),
+  ];
+  return { screen: resolved.screen, theme, issues };
 }
 
 /**
@@ -964,5 +972,5 @@ export function layoutScreen(prepared: PreparedScreen, options: LayoutOptions): 
 
 /** 烘焙一屏：校验 → 布局 → 门禁 → 账本。脚本/测试入口保持不变。 */
 export function bakeScreen(screen: UiScreen, theme: UiTheme, options: LayoutOptions): UiPlan {
-  return layoutScreen(prepareScreen(screen, theme), options);
+  return layoutScreen(prepareScreen(screen, theme, options.components), options);
 }

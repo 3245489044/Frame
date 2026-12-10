@@ -6,8 +6,9 @@
  * 必须等布局算出来才知道，归门禁管（`gates.ts`）。
  */
 
-import type { UiCondition, UiIssue, UiNode, UiScreen, UiStyle, UiTheme } from './types.js';
+import type { UiComponents, UiCondition, UiIssue, UiNode, UiScreen, UiStyle, UiTheme } from './types.js';
 import { parseColor, parseLength } from './tokens.js';
+import { resolveScreen } from './components.js';
 
 const KINDS = new Set(['box', 'text', 'bar', 'rule', 'list', 'grid', 'button', 'input', 'select', 'spacer']);
 const DEPTH_LIMIT = 12;
@@ -116,6 +117,12 @@ function walk(
     seen.set(id, (previous ?? 0) + 1);
   }
   const kind = node.kind ?? 'box';
+  if (node.use) {
+    out.push({
+      code: 'ui/unresolved-component', severity: 'fail', screen: screen.id, node: id,
+      detail: `节点仍引用组件 "${node.use}"：校验前必须先 resolveScreen，或给 bakeScreen 传 components`,
+    });
+  }
   if (!KINDS.has(kind)) {
     out.push({ code: 'ui/bad-kind', severity: 'fail', screen: screen.id, node: id, detail: `未知 kind '${kind}'` });
   }
@@ -199,8 +206,13 @@ function walk(
   return count;
 }
 
-export function validateScreen(screen: UiScreen, theme: UiTheme): UiIssue[] {
+export function validateScreen(screen: UiScreen, theme: UiTheme, components?: UiComponents): UiIssue[] {
   const out: UiIssue[] = [];
+  const resolved = components ? resolveScreen(screen, components) : null;
+  if (resolved) {
+    out.push(...resolved.issues);
+    screen = resolved.screen;
+  }
   if (screen.schema !== 'ui-screen/v1') {
     out.push({ code: 'ui/schema', severity: 'fail', screen: screen.id ?? '?', detail: `schema 应为 ui-screen/v1，收到 '${String(screen.schema)}'` });
   }

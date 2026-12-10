@@ -264,6 +264,17 @@ export interface UiResponsive extends Partial<Omit<UiNode, 'id' | 'responsive'>>
 export interface UiNode {
   /** 同屏唯一；重复项由框架加 `#下标` 派生出唯一绘制键。 */
   readonly id: string;
+  /**
+   * 引用组件：声明后本节点被组件模板替换，`params` 做参数插值、`slots`/`children` 填槽。
+   * 展开发生在校验与布局之前，运行期与烘焙看到的是同一棵展开后的树。
+   */
+  readonly use?: string;
+  /** 组件参数：模板里用 `{{name}}` 取值；整串命中时保留原始类型（数字/对象）。 */
+  readonly params?: Readonly<Record<string, unknown>>;
+  /** 具名插槽内容；`children` 等价于 `slots.body`。 */
+  readonly slots?: Readonly<Record<string, readonly UiNode[]>>;
+  /** 模板侧的槽位占位：`{ "slot": "body" }` 会被替换成实例传进来的节点。 */
+  readonly slot?: string;
   readonly kind?: UiNodeKind;
   /** 语义角色，仅用于排查与门禁归组（`panel`/`stat`/`label` …）。 */
   readonly role?: string;
@@ -326,6 +337,23 @@ export interface UiScreen {
   readonly budget?: UiBudget;
   readonly fixtures?: Readonly<Record<string, UiData>>;
 }
+
+/**
+ * 组件：一段可参数化的节点模板。等价于建模侧的 `components/*.json` 装配件。
+ *
+ * 约束：模板里只允许 `{{param}}` 插值、`{ "slot": "name" }` 占位，
+ * **不允许**读数据（`bind`）以外的运行时逻辑——组件是结构复用，不是脚本。
+ */
+export interface UiComponent {
+  readonly schema?: 'ui-component/v1';
+  readonly id: string;
+  /** 参数默认值；实例 `params` 覆盖它。 */
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly root: UiNode;
+}
+
+/** 组件表：键是 `use` 里写的名字。 */
+export type UiComponents = Readonly<Record<string, UiComponent>>;
 
 export interface UiRect {
   readonly x: number;

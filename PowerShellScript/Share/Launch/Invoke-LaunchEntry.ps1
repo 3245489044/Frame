@@ -769,24 +769,33 @@ elseif ($decision -eq 'Refuse') {
     }
 }
 
-# ---- S3.6 git 变更处置：git 变更（commit-changed / worktree-dirty）由人确认是否编译 ----
+# ---- S3.6 git 变更处置：git 变更（commit-changed / worktree-dirty）由人确认如何编译 ----
 # 决策原语唯一实现 = LaunchPrompt.Resolve-LaunchBuildConfirm；落地唯一实现 = Set-LaunchBuildDecisionState。
-# 确认编译 ⇒ reason='forced'（与 --fast 同源）⇒ 计划层构建面=票据闭包，不会落 no-compile-impact。
+# y=按改动编译（增量，构建面由改动归属收敛）/ f=全量强制（reason=forced，与 --fast 同源）/ N=不编译。
 $gitChangeReason = ($reason -like 'commit-changed:*') -or ($reason -like 'worktree-dirty:*')
 if ($gitChangeReason -and ($decision -eq 'Build' -or $decision -eq 'Skip')) {
     $gateDecision = $decision
     $confirm = Resolve-LaunchBuildConfirm -GateDecision $decision -Policy 'prompt' -NonInteractiveDefault $decision `
-        -ExplicitIntent:([bool]($options.BuildOnly -or $acceptIntent))
-    Write-LaunchTrace 'STEP' ("[S3.6] git 变更处置：gate={0} choice={1} source={2} reason={3}" -f `
-            $gateDecision, $(if ($confirm.Build) { 'Build' } else { 'Skip' }), [string]$confirm.Source, $reason)
-    if ($confirm.Build) {
-        if ($gateDecision -ne 'Build' -or $reason -ne 'forced') {
-            $state = Set-LaunchBuildDecisionState -Decision 'Build' -Reason 'forced' -Kind 'user-confirm-build' `
-                -RevisionReason 'git 变更：用户确认编译' -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
+        -ExplicitIntent:([bool]($options.BuildOnly -or $acceptIntent)) -AllowForce
+    $buildMode = [string]$confirm.Mode
+    Write-LaunchTrace 'STEP' ("[S3.6] git 变更处置：gate={0} mode={1} source={2} reason={3}" -f `
+            $gateDecision, $buildMode, [string]$confirm.Source, $reason)
+    if ($buildMode -eq 'Forced') {
+        $state = Set-LaunchBuildDecisionState -Decision 'Build' -Reason 'forced' -Kind 'user-confirm-build' `
+            -RevisionReason 'git 变更：用户确认全量强制编译' -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
+        $decision = [string]$state.Decision
+        $reason = [string]$state.Reason
+        Write-LaunchConsole '  已确认：全量强制编译（reason=forced，票据闭包，与 --fast 同源）。' 'Cyan'
+    }
+    elseif ($buildMode -eq 'Incremental') {
+        if ($gateDecision -ne 'Build') {
+            # 判定层因工作树脏给 Skip；确认后改判 Build，保留原原因 ⇒ 构建面按改动归属收敛（不强制全量）。
+            $state = Set-LaunchBuildDecisionState -Decision 'Build' -Reason $reason -Kind 'user-confirm-build' `
+                -RevisionReason 'git 变更：用户确认按改动编译' -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
             $decision = [string]$state.Decision
             $reason = [string]$state.Reason
         }
-        Write-LaunchConsole '  已确认：按 launch 票据闭包强制编译（reason=forced，与 --fast 同源）。' 'Cyan'
+        Write-LaunchConsole '  已确认：按改动编译（构建面由改动归属收敛；无编译影响时为 0 工程）。' 'Cyan'
     }
     else {
         if ($gateDecision -ne 'Skip') {

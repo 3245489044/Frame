@@ -122,10 +122,10 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
           family: frame.style.fontFamily ?? 'monospace',
           spacing: frame.style.letterSpacing ?? 0,
         }) + Math.max(0, [...frame.text].length - 1) * (frame.style.letterSpacing ?? 0) * (frame.style.fontSize ?? 14);
-        if (measured > frame.rect.w + 1) {
+        if (measured > frame.inner.w + 1) {
           out.push({
             code: 'ui/text-clip', severity: 'fail', screen, node: frame.node,
-            detail: `文字宽 ${Math.round(measured)}px 超过帧宽 ${Math.round(frame.rect.w)}px 且未开省略`,
+            detail: `文字宽 ${Math.round(measured)}px 超过可用宽 ${Math.round(frame.inner.w)}px 且未开省略`,
           });
         }
       }

@@ -143,7 +143,7 @@ function parseSpec(params: Readonly<Record<string, unknown>>): ImplicitSpec {
 
     let outline: (readonly [number, number])[] | null = null;
     if (prim["outline"] !== undefined) {
-      if (kind !== "prism") invalid(`prims[${index}].outline`, "只有 prism 能用 outline");
+      if (kind !== "prism" && kind !== "paint") invalid(`prims[${index}].outline`, "只有 prism / paint 能用 outline");
       const rawOutline = prim["outline"];
       if (!Array.isArray(rawOutline) || rawOutline.length < 3) {
         invalid(`prims[${index}].outline`, "至少要三个点");
@@ -441,6 +441,9 @@ export function createImplicitProp(emitGroup: PropEmitGroup): PropBuilderEntry {
           for (const point of prim.outline) contour.push([point[0], point[1]]);
           // prism 的 params 口径：[起始索引, 点数, 半深度]
           shape = [start, prim.outline.length, shape[2] ?? 0.05];
+          // paint 复用轮廓池，靠 P5 子类型 = 1 声明「我这次是挤出形状而不是椭球」。
+          // 不能让 kind 自己区分：kind 只有一个值，而 paint 要能给任意形状分区。
+          if (prim.kind === "paint") shape = [shape[0]!, shape[1]!, shape[2]!, 0, 0, 1];
         }
         if (prim.sections) {
           const start = contour.length;

@@ -42,6 +42,7 @@ function frameHtml(frame: UiFrame): string {
   if (style.fontFamily) parts.push(`font-family:${style.fontFamily}`);
   if (style.uppercase) parts.push('text-transform:uppercase');
   parts.push('box-sizing:border-box', 'display:flex', 'align-items:center');
+  if (frame.pad) parts.push(`padding:${frame.pad.map((value) => `${value}px`).join(' ')}`);
   parts.push(`justify-content:${style.align === 'center' ? 'center' : style.align === 'right' ? 'flex-end' : 'flex-start'}`);
   parts.push(`text-align:${style.align ?? 'left'}`);
   parts.push(`white-space:${frame.text?.includes('\n') ? 'pre-wrap' : 'nowrap'}`);

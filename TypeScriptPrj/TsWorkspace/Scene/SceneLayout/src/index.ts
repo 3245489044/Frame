@@ -409,3 +409,29 @@ export type {
   GridRoom,
 } from "./modular/partition.js";
 export { partitionGrid } from "./modular/partition.js";
+
+// ─── 体量（格块集合：挖角 / 加建 / 占据与朝外判定）─────────
+export type {
+  MassingBlock,
+  MassingCells,
+  MassingCorner,
+  MassingLayout,
+  MassingOp,
+  MassingRect,
+  MassingRole,
+  MassingSide,
+  MassingSpec,
+} from "./modular/massing.js";
+export {
+  annexRect,
+  cornerCut,
+  edgeOpen,
+  massingBounds,
+  massingIssues,
+  massingKey,
+  massingOccupancy,
+  planMassing,
+  rectanglesOverlap,
+  rectMassing,
+  subtractCorner,
+} from "./modular/massing.js";

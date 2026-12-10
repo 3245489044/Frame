@@ -151,7 +151,7 @@ export function readPath(data: UiData | undefined, path: string): unknown {
   return cursor;
 }
 
-/** 颜色解析：token 名 → 主题色；带 `bind` 的按数据值查映射。 */
+/** 颜色解析：token 名 → 主题色；带 `bind` 的按数据值查映射（映射值同样是 token）。 */
 export function color(
   value: ColorToken | undefined,
   theme: UiTheme,
@@ -161,7 +161,9 @@ export function color(
   if (typeof value === 'string') return theme.colors[value] ?? value;
   const key = readPath(data, value.bind);
   const name = key === undefined || key === null ? '' : String(key);
-  return value.map[name] ?? value.fallback;
+  const mapped = value.map[name] ?? value.fallback;
+  if (mapped === undefined) return undefined;
+  return theme.colors[mapped] ?? mapped;
 }
 
 /** 样式里可能引用 token：字级、圆角、描边宽度都在这里落到具体值。 */

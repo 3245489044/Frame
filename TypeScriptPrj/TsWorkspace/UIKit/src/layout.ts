@@ -384,10 +384,16 @@ function frameOf(
   style: UiPaintStyle,
   ctx: Ctx,
   tag: UiFrame['tag'],
-  extra: { text?: string; attrs?: Record<string, string>; control?: UiFrame['control'] },
+  extra: {
+    text?: string;
+    attrs?: Record<string, string>;
+    control?: UiFrame['control'];
+    pad?: readonly [number, number, number, number];
+  },
 ): UiFrame {
   const order = ctx.order++;
   const z = node.z;
+  const isLeaf = node.kind === 'text' || node.kind === 'button' || node.kind === 'input' || node.kind === 'select';
   return {
     key,
     node: node.id,
@@ -398,6 +404,7 @@ function frameOf(
     inner: { x: round2(inner.x), y: round2(inner.y), w: round2(inner.w), h: round2(inner.h) },
     style,
     kind: node.kind ?? 'box',
+    ...(isLeaf && extra.pad ? { pad: extra.pad } : {}),
     ...extra,
   };
 }
@@ -473,7 +480,12 @@ function place(
     }
   }
 
-  const frame = frameOf(node, key, parent, rect, inner, paint, ctx, tag, { text, attrs, control });
+  const frame = frameOf(node, key, parent, rect, inner, paint, ctx, tag, {
+    text,
+    attrs,
+    control,
+    pad: [pad.top, pad.right, pad.bottom, pad.left],
+  });
   ctx.frames.push(frame);
 
   if (kind === 'bar') {
@@ -510,6 +522,11 @@ function place(
 
   if (flow === 'grid') {
     placeGrid(node, items, inner, key, ctx);
+    return;
+  }
+
+  if (flow === 'overlay') {
+    placeOverlay(items, inner, key, ctx);
     return;
   }
 
@@ -559,6 +576,34 @@ function place(
     const itemKey = `${key}/${item.node.id}${item.suffix === '' ? '' : `#${item.suffix}`}`;
     place(item.node, itemRect, itemKey, key, ctx, item.data);
     cursor += main + gap + between;
+  });
+}
+
+/**
+ * overlay：所有子节点叠在同一块区域上，按九宫格锚点 + 偏移落位。
+ * 没有锚点就等于左上角对齐（再叠 `offset`），要居中就写 `anchor: { x: 'center', y: 'center' }`。
+ */
+function placeOverlay(items: readonly RepeatItem[], inner: UiRect, key: string, ctx: Ctx): void {
+  const theme = ctx.theme;
+  items.forEach((item) => {
+    const node = item.node;
+    const size = intrinsic(node, inner.w, inner.h, ctx, item.data);
+    const width = parseLength(node.width, theme);
+    const height = parseLength(node.height, theme);
+    const w = width.mode === 'fill' ? inner.w : size.w;
+    const h = height.mode === 'fill' ? inner.h : size.h;
+    const anchor = node.anchor ?? {};
+    const offset = node.offset ?? {};
+    let x = inner.x;
+    let y = inner.y;
+    if (anchor.x === 'center') x = inner.x + (inner.w - w) / 2;
+    else if (anchor.x === 'right') x = inner.x + inner.w - w;
+    if (anchor.y === 'center') y = inner.y + (inner.h - h) / 2;
+    else if (anchor.y === 'bottom') y = inner.y + inner.h - h;
+    x += anchor.dx ?? offset.x ?? 0;
+    y += anchor.dy ?? offset.y ?? 0;
+    const itemKey = `${key}/${node.id}${item.suffix === '' ? '' : `#${item.suffix}`}`;
+    place(node, { x, y, w, h }, itemKey, key, ctx, item.data);
   });
 }
 
@@ -640,8 +685,10 @@ export function bakeScreen(screen: UiScreen, theme: UiTheme, options: LayoutOpti
     order: 0,
   };
 
-  const root = screen.root;
   const viewport = { w: Math.max(1, Math.round(options.viewport.w)), h: Math.max(1, Math.round(options.viewport.h)) };
+  const root: UiNode = screen.pointer
+    ? { ...screen.root, style: { pointer: screen.pointer, ...screen.root.style } }
+    : screen.root;
   const rootRect: UiRect = { x: 0, y: 0, w: viewport.w, h: viewport.h };
   if (isVisible(root, data)) {
     place(root, rootRect, root.id, null, ctx, data);

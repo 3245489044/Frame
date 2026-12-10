@@ -397,8 +397,27 @@ public sealed class SdfField
             case PrimKind.Sphere:
                 return Math.Sqrt((qx * qx) + (qy * qy) + (qz * qz)) - p.P0;
 
-            case PrimKind.Ellipsoid:
             case PrimKind.Paint:
+            {
+                // P5 是**形状子类型**：0 = 椭球（P0..P2 为半轴），1 = 挤出轮廓（P0=起点，P1=点数，P2=半深）。
+                // 一个 prim 只能有一个 Kind，而 paint 需要「任何形状的分区」，
+                // 所以用一个参数位做子类型分发，比再开 PaintPrism / PaintBox 一串枚举干净。
+                if (p.P5 > 0.5)
+                {
+                    int start = (int)p.P0;
+                    int count = (int)p.P1;
+                    double d2 = PolygonDistance(qx, qy, start, count);
+                    double w0 = d2;
+                    double w1 = Math.Abs(qz) - p.P2;
+                    double oxp = Math.Max(w0, 0);
+                    double oyp = Math.Max(w1, 0);
+                    return Math.Min(Math.Max(w0, w1), 0) + Math.Sqrt((oxp * oxp) + (oyp * oyp));
+                }
+
+                goto case PrimKind.Ellipsoid;
+            }
+
+            case PrimKind.Ellipsoid:
             {
                 double ax = qx / p.P0;
                 double ay = qy / p.P1;

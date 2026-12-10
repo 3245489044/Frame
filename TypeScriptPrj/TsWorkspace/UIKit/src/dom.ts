@@ -50,6 +50,7 @@ class DomHandle implements UiHandle {
     style.justifyContent = frame.style.align === 'center' ? 'center' : frame.style.align === 'right' ? 'flex-end' : 'flex-start';
     style.textAlign = frame.style.align ?? 'left';
     style.boxSizing = 'border-box';
+    style.padding = frame.pad ? frame.pad.map((value) => `${value}px`).join(' ') : '';
 
     if (frame.text !== undefined && el.textContent !== frame.text) el.textContent = frame.text;
 

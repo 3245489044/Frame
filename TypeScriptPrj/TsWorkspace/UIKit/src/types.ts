@@ -286,6 +286,8 @@ export interface UiFrame {
   readonly rect: UiRect;
   /** 容器内容区（border box 去掉 padding）；叶子等于 rect。 */
   readonly inner: UiRect;
+  /** 叶子节点的内边距，绘制层据此把文字缩进（容器已按 inner 摆子节点，不再重复）。 */
+  readonly pad?: readonly [number, number, number, number];
   readonly style: UiPaintStyle;
   readonly text?: string;
   readonly attrs?: Readonly<Record<string, string>>;

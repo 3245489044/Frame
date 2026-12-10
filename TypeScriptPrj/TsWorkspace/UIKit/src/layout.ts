@@ -232,20 +232,31 @@ function textSize(node: UiNode, paint: UiPaintStyle, ctx: Ctx, data: UiData, ava
 }
 
 function repeatItems(node: UiNode, data: UiData): readonly RepeatItem[] {
-  if (!node.repeat) return [{ node, data, suffix: '' }];
+  if (!node.repeat) return [];
   const list = readPath(data, node.repeat.bind);
   if (!Array.isArray(list) || list.length === 0) return [];
   return list.map((entry, index) => {
-    const scope = entry !== null && typeof entry === 'object'
-      ? ({ ...data, item: entry, index } as UiData)
-      : ({ ...data, item: entry, index } as UiData);
+    const scope = ({ ...data, item: entry, index } as UiData);
     const keyValue = node.repeat?.key ? readPath(scope, `item.${node.repeat.key}`) : index;
     return { node: node.repeat!.item, data: scope, suffix: String(keyValue) };
   });
 }
 
-function childNodes(node: UiNode): readonly UiNode[] {
-  return node.children ?? [];
+/** 容器的子项：静态 `children` 在前，`repeat` 展开项在后；空列表再补一条空态文案。 */
+function childrenOf(node: UiNode, data: UiData): readonly RepeatItem[] {
+  const items: RepeatItem[] = (node.children ?? []).map((child) => ({ node: child, data, suffix: '' }));
+  if (node.repeat) {
+    const repeated = repeatItems(node, data);
+    items.push(...repeated);
+    if (repeated.length === 0 && node.repeat.empty) {
+      items.push({
+        node: { id: `${node.id}[empty]`, kind: 'text', text: node.repeat.empty },
+        data,
+        suffix: 'empty',
+      });
+    }
+  }
+  return items;
 }
 
 function intrinsic(node: UiNode, availW: number, availH: number, ctx: Ctx, data: UiData): Size {
@@ -343,7 +354,7 @@ function flowSize(
     const rows = Math.ceil(items.length / columns);
     return { w: availW, h: rows * cellH + Math.max(0, rows - 1) * gapPx };
   }
-  const items = repeatItems(node, data);
+  const items = childrenOf(node, data);
   if (items.length === 0) return { w: 0, h: 0 };
   const sizes = items.map((item) => intrinsic(item.node, availW, availH, ctx, item.data));
   if (flow === 'row') {
@@ -391,7 +402,7 @@ function frameOf(
   };
 }
 
-function controlOf(node: UiNode, ctx: Ctx, data: UiData): UiFrame['control'] | undefined {
+function controlOf(node: UiNode, data: UiData): UiFrame['control'] | undefined {
   const control = node.control;
   if (!control) return undefined;
   const raw = control.value ? readPath(data, control.value) : undefined;
@@ -438,7 +449,7 @@ function place(
       : kind === 'select' ? 'select'
         : kind === 'text' ? 'span' : 'div';
 
-  const control = controlOf(node, ctx, data);
+  const control = controlOf(node, data);
   const attrs: Record<string, string> = { 'data-ui-key': key, 'data-ui-node': node.id };
   if (node.role) attrs['data-ui-role'] = node.role;
   if (control) attrs['data-ui-action'] = control.action;
@@ -494,13 +505,7 @@ function place(
   }
 
   const flow = kind === 'list' ? 'column' : kind === 'grid' ? 'grid' : node.flow ?? 'column';
-  const items = repeatItems(node, data);
-  if (kind === 'list' && items.length === 0 && node.repeat?.empty) {
-    const emptyNode: UiNode = { id: `${node.id}[empty]`, kind: 'text', text: node.repeat.empty };
-    const size = intrinsic(emptyNode, inner.w, inner.h, ctx, data);
-    place(emptyNode, { ...inner, w: size.w, h: size.h }, `${key}/${emptyNode.id}`, key, ctx, data);
-    return;
-  }
+  const items = childrenOf(node, data);
   if (items.length === 0) return;
 
   if (flow === 'grid') {

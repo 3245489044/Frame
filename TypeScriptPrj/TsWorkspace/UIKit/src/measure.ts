@@ -8,16 +8,16 @@
 
 import type { UiMeasure, UiMeasureFont } from './types.js';
 
-/** 半角字符宽度系数（等宽字体下所有字符同宽）。 */
+/** 半角字符宽度系数（等宽字体下所有字符同宽；全角字符不受此影响）。 */
 function charFactor(char: string, monospace: boolean): number {
-  if (monospace) return 0.6;
   const code = char.codePointAt(0) ?? 0;
-  // CJK / 全角标点 / 假名：占一个全角
+  // CJK / 全角标点 / 假名：占一个全角。等宽字体对 CJK 也是 1em，不能按半角系数算。
   if (code >= 0x1100 && (code <= 0x115f || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xac00 && code <= 0xd7a3)
     || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe4f) || (code >= 0xff00 && code <= 0xff60)
     || (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x20000 && code <= 0x3fffd))) {
     return 1;
   }
+  if (monospace) return 0.6;
   if (char === ' ') return 0.3;
   if ('iIl1.,:;|![](){}\'`'.includes(char)) return 0.35;
   if (char >= 'A' && char <= 'Z') return 0.68;
@@ -82,8 +82,10 @@ export function wrapText(
   }
   flush();
   if (lines.length === 0) lines.push('');
-  if (lines.length > maxLines) {
-    return { lines: lines.slice(0, maxLines), truncated: true };
+  // 折行时行尾的空格不该占位：预览里会读成"莫名缩进"。
+  const trimmed = lines.map((line) => line.replace(/\s+$/u, ''));
+  if (trimmed.length > maxLines) {
+    return { lines: trimmed.slice(0, maxLines), truncated: true };
   }
-  return { lines, truncated: false };
+  return { lines: trimmed, truncated: false };
 }

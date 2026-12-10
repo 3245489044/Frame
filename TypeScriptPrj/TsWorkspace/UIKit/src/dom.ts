@@ -240,8 +240,10 @@ export class UiHost {
     this.paint();
   }
 
-  show(): void {
+  /** 一次完成"显隐 + 数据"，避免先画一遍旧数据再画新数据。 */
+  show(data?: UiData): void {
     this.options.container.style.display = 'block';
+    if (data) this.data = data;
     this.paint();
   }
 

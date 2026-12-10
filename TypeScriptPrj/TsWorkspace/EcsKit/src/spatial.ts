@@ -101,7 +101,7 @@ export class SpatialHash {
     out.length = 0;
     if (!(radius >= 0)) return out;
     const r2 = radius * radius;
-    this.scan(x, z, radius, (key, px, pz, dx, dz, d2) => {
+    this.scan(x, z, radius, (key, px, pz, _dx, _dz, d2) => {
       if (d2 > r2) return;
       out.push({ key, x: px, z: pz, distance: Math.sqrt(d2) });
     });
@@ -129,7 +129,7 @@ export class SpatialHash {
     if (!(radius >= 0)) return null;
     const r2 = radius * radius;
     let best: SpatialHit | null = null;
-    this.scan(x, z, radius, (key, px, pz, dx, dz, d2) => {
+    this.scan(x, z, radius, (key, px, pz, _dx, _dz, d2) => {
       if (d2 > r2) return;
       const distance = Math.sqrt(d2);
       if (!best || distance < best.distance || (distance === best.distance && key < best.key)) {

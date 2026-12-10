@@ -82,4 +82,4 @@ export type { SpatialHit } from './spatial.js';
 export { ResourceStore } from './resources.js';
 
 export { fingerprint } from './fingerprint.js';
-export type { FingerprintField } from './fingerprint.js';
+export type { FingerprintField, FingerprintObjectField } from './fingerprint.js';

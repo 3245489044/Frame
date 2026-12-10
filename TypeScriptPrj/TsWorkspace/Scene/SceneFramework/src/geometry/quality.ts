@@ -118,9 +118,9 @@ export function analyzeGeometry(source: QualitySource): QualityReport {
   let degenerate = 0;
   let duplicate = 0;
   let isolated = 0;
-  let stretched = 0;
-  let stretchSum = 0;
-  let stretchSamples = 0;
+  // 第一遍只收集逐三角密度比；归一与判定在收集完成后做（需要中位数）。
+  const stretchRatios: number[] = [];
+  const stretchIndex: number[] = [];
 
   const edgeCount = new Map<string, number>();
   const referenced = new Uint8Array(vertexCount);
@@ -149,15 +149,37 @@ export function analyzeGeometry(source: QualitySource): QualityReport {
       edgeCount.set(key, (edgeCount.get(key) ?? 0) + 1);
     }
 
-    // UV 拉伸：UV 面积 / 3D 面积（按几何尺度归一到与 UV 同量纲这里只比比值趋势）。
+    // UV 拉伸：先记下每个三角的「UV 面积 / 3D 面积」，最后按本网格的中位数归一。
+    // 直接拿比值与常数比是尺度相关的：参数域 UV（0..1 铺满整件）比值在 1e-4 量级，
+    // 米制 UV（1 单位 = 固定米数）比值在 4 量级，同一份几何会因为 UV 口径不同被判成
+    // 「全件拉伸」。真正的拉伸是**同一网格内**纹素密度忽大忽小，所以判据必须是
+    // 相对本网格中位密度的偏差。
     if (source.uvs && source.uvs.length === vertexCount * 2 && area3d > EPS) {
       const area2d = triArea2d(source.uvs, a, b, c);
       if (area2d > EPS) {
-        const ratio = area2d / area3d;
-        stretchSum += ratio;
-        stretchSamples++;
-        if (ratio > UV_STRETCH_RATIO || ratio < 1 / UV_STRETCH_RATIO) stretched++;
+        stretchRatios.push(area2d / area3d);
+        stretchIndex.push(stretchRatios.length - 1);
+      } else {
+        stretchIndex.push(-1);
       }
+    } else {
+      stretchIndex.push(-1);
+    }
+  }
+
+  // UV 拉伸（第二遍）：以本网格中位密度为基准，偏离超过阈值才算拉伸。
+  let stretchSum = 0;
+  let stretchSamples = 0;
+  let stretched = 0;
+  if (stretchRatios.length > 0) {
+    const sortedRatios = [...stretchRatios].sort((x, y) => x - y);
+    const median = sortedRatios[Math.floor(sortedRatios.length / 2)] ?? 1;
+    for (const index of stretchIndex) {
+      if (index < 0) continue;
+      const ratio = stretchRatios[index] / median;
+      stretchSum += ratio;
+      stretchSamples++;
+      if (ratio > UV_STRETCH_RATIO || ratio < 1 / UV_STRETCH_RATIO) stretched++;
     }
   }
 

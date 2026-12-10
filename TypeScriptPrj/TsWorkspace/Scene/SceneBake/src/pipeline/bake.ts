@@ -16,6 +16,13 @@ import { assembleScene } from "../bake/assemble.js";
 import { createBuiltinProps } from "../bake/props.js";
 import type { BakedAsset, BakedProvenance } from "../bake/types.js";
 import { applyAtlasUv, disabledAtlasUvReport, type AtlasUvReport } from "../bake/uvAtlas.js";
+import { applyMetricUv } from "../bake/uvMetric.js";
+
+/** 预算里 `uv.metersPerTile` 为 null 时保持历史行为（参数域 UV，不做重标）。 */
+function applyMetricUvF<T extends Parameters<typeof applyMetricUv>[0]>(asset: T, metersPerTile: number | null): T {
+  if (metersPerTile === null) return asset;
+  return applyMetricUv(asset, { metersPerTile }).asset as T;
+}
 import { composeAsset } from "../compose/bake.js";
 import { describeLod, type LodDescriptor } from "../compose/lod.js";
 import { SceneBakeError } from "../errors.js";
@@ -61,9 +68,10 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
   // 装配模式：几何来自已有零件，不走 PropRegistry / buildScene。
   if (loaded.compose) {
     const composed = composeAsset(loaded, provenance);
+    const metric = applyMetricUvF(composed, loaded.budget.uv.metersPerTile);
     const atlas = loaded.budget.atlas.enabled
-      ? applyAtlasUv(composed, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
-      : { asset: composed, report: disabledAtlasUvReport(composed) };
+      ? applyAtlasUv(metric, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
+      : { asset: metric, report: disabledAtlasUvReport(metric) };
     const { bytes, gltf } = writeGlb(atlas.asset);
     const glbSha256 = sha256Hex(bytes);
     const lod = describeLod(atlas.asset, {
@@ -120,9 +128,12 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
       tangents: loaded.budget.textures === "embedded",
     });
 
+    // 米制 UV：把参数域 UV 重标成「一个平铺周期 = 固定米数」。
+    // 必须在写 GLB 之前、atlas 重打包之前：先统一度量，再让打包器去排岛。
+    const metric = applyMetricUvF(assembled, loaded.budget.uv.metersPerTile);
     const atlas = loaded.budget.atlas.enabled
-      ? applyAtlasUv(assembled, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
-      : { asset: assembled, report: disabledAtlasUvReport(assembled) };
+      ? applyAtlasUv(metric, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
+      : { asset: metric, report: disabledAtlasUvReport(metric) };
 
     const { bytes, gltf } = writeGlb(atlas.asset);
     const glbSha256 = sha256Hex(bytes);

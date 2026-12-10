@@ -2,9 +2,11 @@
  * CPU z-buffer 光栅器：确定性、零依赖、单件毫秒级。
  *
  * 刻意不做的事：无抗锯齿、无抖动、无阴影、无半透明。低分辨率下的可读性靠
- * 「等比取景 + 平面着色 + 深度断差描边」，而不是采样技巧——后者会破坏像素级可比性。
+ * 「等比取景 + 深度断差描边」，而不是采样技巧——后者会破坏像素级可比性。
  *
- * 着色：ambient 0.30 + 0.70 × |N·L|，N 取三角面法线（平面着色），L 固定于世界空间。
+ * 着色：ambient 0.30 + 0.70 × |N·L|，N 按重心坐标逐像素插值（Gouraud），L 固定于世界空间。
+ * 曾经是「逐三角一个颜色」（平面着色），代价是光滑曲面被切成明暗竖纹——那是渲染伪影，
+ * 不是几何缺陷，但看图时无法分辨，会把人骗去改本来正确的曲面。
  */
 
 import { type ViewFrame, type ViewName, frameView, project } from "./camera.js";
@@ -50,6 +52,11 @@ export interface RenderOptions {
   readonly shading?: ShadingMode;
   /** 屏幕空间环境光遮蔽：凹处（甲片搭接、布料褶皱、肢体相接）变暗。 */
   readonly ao?: boolean;
+  /**
+   * 程序化表面求值（默认开启）：按材质声明的预设逐像素算 albedo。
+   * 关掉即退回纯基色快照——用于「几何本身长什么样」的对照，不用于交付目检。
+   */
+  readonly textures?: boolean;
 }
 
 export interface RenderResult {
@@ -75,6 +82,11 @@ function renderOne(soup: TriSoup, frame: ViewFrame, size: number, options: Rende
   const positions = soup.positions;
   const normals = soup.normals;
   const tints = soup.tints;
+  const uvs = soup.uvs;
+  const surfaceOfTriangle = soup.surfaceOfTriangle;
+  const surfaces = soup.surfaces;
+  // 程序化贴图求值开关：关掉就是纯基色快照（对齐历史预览，也便于对照）。
+  const sampleSurfaces = options.textures !== false && surfaces.length > 0;
 
   for (let triangle = 0; triangle < soup.triangleCount; triangle++) {
     const base = triangle * 9;
@@ -98,24 +110,35 @@ function renderOne(soup: TriSoup, frame: ViewFrame, size: number, options: Rende
     const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
     const maxY = Math.min(size - 1, Math.ceil(Math.max(y0, y1, y2)));
 
-    const normalX = (normals[base] + normals[base + 3] + normals[base + 6]) / 3;
-    const normalY = (normals[base + 1] + normals[base + 4] + normals[base + 7]) / 3;
-    const normalZ = (normals[base + 2] + normals[base + 5] + normals[base + 8]) / 3;
-    const normalLength = Math.hypot(normalX, normalY, normalZ) || 1;
-    const nx = normalX / normalLength;
-    const ny = normalY / normalLength;
-    const nz = normalZ / normalLength;
-    const lambert = Math.min(1, Math.abs(nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]));
-    const shade = AMBIENT + (1 - AMBIENT) * lambert;
+    // 顶点法线：逐像素按重心坐标插值后再归一化（Gouraud）。
+    // 早先这里是「三个顶点法线取平均、整块三角一个颜色」，等价于平面着色——曲面会被
+    // 切成一条条硬边（裙褶、靴筒、大腿上那种明暗竖纹），看图的人会把它当成几何缺陷。
+    // 光栅器本来就逐像素算 w0/w1/w2，插值法线的代价只是一次 sqrt。
+    const n0x = normals[base];
+    const n0y = normals[base + 1];
+    const n0z = normals[base + 2];
+    const n1x = normals[base + 3];
+    const n1y = normals[base + 4];
+    const n1z = normals[base + 5];
+    const n2x = normals[base + 6];
+    const n2y = normals[base + 7];
+    const n2z = normals[base + 8];
 
     const tr = Math.min(1, Math.max(0, tints[triangle * 3]));
     const tg = Math.min(1, Math.max(0, tints[triangle * 3 + 1]));
     const tb = Math.min(1, Math.max(0, tints[triangle * 3 + 2]));
 
-    // 转 sRGB 输出（与贴图 albedo 同一口径，视觉亮度一致）。
-    const r = Math.round(toSrgbByte(tr * shade));
-    const g = Math.round(toSrgbByte(tg * shade));
-    const b = Math.round(toSrgbByte(tb * shade));
+    // 表面预设：按材质声明逐像素求值（与引擎内嵌贴图同一份图案定义）。
+    const surfaceIndex = sampleSurfaces ? surfaceOfTriangle[triangle] : -1;
+    const surface = surfaceIndex >= 0 ? surfaces[surfaceIndex] : null;
+    const uvBase = triangle * 6;
+    const u0 = uvs[uvBase];
+    const v0 = uvs[uvBase + 1];
+    const u1 = uvs[uvBase + 2];
+    const v1 = uvs[uvBase + 3];
+    const u2 = uvs[uvBase + 4];
+    const v2 = uvs[uvBase + 5];
+    const hasUv = surface !== null && (u0 !== 0 || v0 !== 0 || u1 !== 0 || v1 !== 0 || u2 !== 0 || v2 !== 0);
 
     for (let py = minY; py <= maxY; py++) {
       for (let px = minX; px <= maxX; px++) {
@@ -131,12 +154,33 @@ function renderOne(soup: TriSoup, frame: ViewFrame, size: number, options: Rende
         const at = py * size + px;
         if (z <= depth[at]) continue;
 
+        const ix = w0 * n0x + w1 * n1x + w2 * n2x;
+        const iy = w0 * n0y + w1 * n1y + w2 * n2y;
+        const iz = w0 * n0z + w1 * n1z + w2 * n2z;
+        const length = Math.hypot(ix, iy, iz) || 1;
+        const lambert = Math.min(1, Math.abs((ix * LIGHT[0] + iy * LIGHT[1] + iz * LIGHT[2]) / length));
+        const shade = AMBIENT + (1 - AMBIENT) * lambert;
+
         depth[at] = z;
         covered[at] = 1;
         const offset = at * 4;
-        rgba[offset] = r;
-        rgba[offset + 1] = g;
-        rgba[offset + 2] = b;
+        // 程序化表面：UV 环绕平铺，逐像素求值。表面预设自带颜色，所以不再乘基色
+        // （与 glTF 一致：有贴图的材质把 baseColorFactor 写成白色，避免颜色被平方）。
+        let cr = tr;
+        let cg = tg;
+        let cb = tb;
+        if (hasUv && surface) {
+          const uu = w0 * u0 + w1 * u1 + w2 * u2;
+          const vv = w0 * v0 + w1 * v1 + w2 * v2;
+          const sample = surface(uu - Math.floor(uu), vv - Math.floor(vv));
+          cr = sample.r;
+          cg = sample.g;
+          cb = sample.b;
+        }
+        // 转 sRGB 输出（与贴图 albedo 同一口径，视觉亮度一致）。
+        rgba[offset] = Math.round(toSrgbByte(cr * shade));
+        rgba[offset + 1] = Math.round(toSrgbByte(cg * shade));
+        rgba[offset + 2] = Math.round(toSrgbByte(cb * shade));
         rgba[offset + 3] = 255;
       }
     }

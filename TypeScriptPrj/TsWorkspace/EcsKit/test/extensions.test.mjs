@@ -121,6 +121,20 @@ test('fingerprint：同操作序列相等，数值列一改立刻不同，对象
   assert.equal(fingerprint(a, fields), fingerprint(b, fields));
 });
 
+test('fingerprint：对象组件按路径参与哈希', () => {
+  const world = new World();
+  world.spawn(Pos, Label);
+  const fields = [{ type: Pos, path: 'x' }];
+  const before = fingerprint(world, [], fields);
+  world.query(Pos).first().a.x = 1;
+  assert.notEqual(before, fingerprint(world, [], fields));
+  // 路径缺失按 NaN 混入，不会静默变成 0
+  assert.notEqual(
+    fingerprint(world, [], [{ type: Pos, path: 'missing.value' }]),
+    fingerprint(world, [], [{ type: Pos, path: 'x' }]),
+  );
+});
+
 test('fingerprint：销毁后重建同数据，版本位变化使指纹不同', () => {
   const world = new World();
   const fields = [{ type: Speed, field: 'vx' }];

@@ -267,6 +267,14 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
     }
 
     if (pixels) {
+      // 有贴图时把三个 PBR 因子归一到「不改变贴图」的 1：glTF 语义是
+      // factor × texture，若仍写着材质自己的颜色/粗糙度，贴图会被平方一次
+      // （基色越深越黑、粗糙度越乘越哑），这是贴图上线后最常见的「越贴越脏」。
+      pbr["baseColorFactor"] = [1, 1, 1, 1];
+      pbr["metallicFactor"] = 1;
+      pbr["roughnessFactor"] = 1;
+    }
+    if (pixels) {
       const size = material.textureSize;
       const albedoPng = encodePng({ width: size, height: size, rgba: rgbaBytes(pixels.albedo) });
       const normalPng = encodePng({ width: size, height: size, rgba: rgbaBytes(pixels.normal) });
@@ -303,7 +311,23 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
         normalTexture: { index: normalTex, scale: material.normalStrength },
         occlusionTexture: { index: ormTex, strength: 1 },
         ...extra,
-        extras: { textureSize: size },
+        // 内嵌模式下也保留表面声明：预览器不解析 PNG，它按同一份预设逐像素求值，
+        // 于是「预览看到的」和「引擎贴图看到的」共用一份图案定义，不会各画各的。
+        extras: {
+          textureSize: size,
+          ...(material.surface
+            ? {
+                surface: {
+                  preset: material.surface.preset,
+                  params: { ...material.surface.params },
+                  size: material.surface.size,
+                  normalStrength: material.surface.normalStrength,
+                  wrapNormals: material.surface.wrapNormals,
+                  procedural: false,
+                },
+              }
+            : {}),
+        },
       });
     } else {
       // 程序化模式（budget.textures = none）：不写任何 image，只留 PBR 因子 +

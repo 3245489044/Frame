@@ -135,6 +135,63 @@ function uvDegenerateRatio(parsed: ParsedGlb): { missing: number; degenerate: nu
   return { missing, degenerate, total };
 }
 
+/** 绕序与顶点法线反向的三角占全部三角的比例（在网格自身空间里算，不需求逆矩阵）。 */
+function windingMismatchRatio(parsed: ParsedGlb): { ratio: number; worst: string; worstRatio: number } {
+  let total = 0;
+  let bad = 0;
+  let worst = "";
+  let worstRatio = 0;
+  // 网格本身没有名字，名字挂在引用它的节点上。
+  const nameOfMesh = new Map<number, string>();
+  for (const node of parsed.nodes) {
+    if (node.meshIndex === undefined || nameOfMesh.has(node.meshIndex)) continue;
+    nameOfMesh.set(node.meshIndex, node.name);
+  }
+  for (let meshIndex = 0; meshIndex < parsed.meshes.length; meshIndex++) {
+    const mesh = parsed.meshes[meshIndex]!;
+    const name = nameOfMesh.get(meshIndex) ?? `mesh#${meshIndex}`;
+    const { positions, normals, indices } = mesh;
+    if (!normals || normals.length !== positions.length) continue;
+    let meshBad = 0;
+    let meshTotal = 0;
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i]!;
+      const b = indices[i + 1]!;
+      const c = indices[i + 2]!;
+      const ax = positions[a * 3]!;
+      const ay = positions[a * 3 + 1]!;
+      const az = positions[a * 3 + 2]!;
+      const ux = positions[b * 3]! - ax;
+      const uy = positions[b * 3 + 1]! - ay;
+      const uz = positions[b * 3 + 2]! - az;
+      const vx = positions[c * 3]! - ax;
+      const vy = positions[c * 3 + 1]! - ay;
+      const vz = positions[c * 3 + 2]! - az;
+      const fx = uy * vz - uz * vy;
+      const fy = uz * vx - ux * vz;
+      const fz = ux * vy - uy * vx;
+      if (Math.hypot(fx, fy, fz) < 1e-12) continue;
+      const nx = normals[a * 3]! + normals[b * 3]! + normals[c * 3]!;
+      const ny = normals[a * 3 + 1]! + normals[b * 3 + 1]! + normals[c * 3 + 1]!;
+      const nz = normals[a * 3 + 2]! + normals[b * 3 + 2]! + normals[c * 3 + 2]!;
+      const dot = fx * nx + fy * ny + fz * nz;
+      const scale = Math.hypot(fx, fy, fz) * Math.hypot(nx, ny, nz);
+      if (!(scale > 1e-12)) continue;
+      meshTotal++;
+      // 归一化后判方向：纯数值噪声（极细长三角）不算错。
+      if (dot / scale < -0.5) meshBad++;
+    }
+    total += meshTotal;
+    bad += meshBad;
+    const ratio = meshTotal > 0 ? meshBad / meshTotal : 0;
+    if (ratio > worstRatio) {
+      worstRatio = ratio;
+      worst = name;
+    }
+  }
+  return { ratio: total > 0 ? bad / total : 0, worst, worstRatio };
+}
+
 export function runGates(input: GateInput): GateReport {
   const { budget, plan, parsed, fileBytes, preview, golden } = input;
   const issues: GateIssue[] = [...(input.upstreamErrors ?? [])];
@@ -209,6 +266,28 @@ export function runGates(input: GateInput): GateReport {
       message: `贴图边长 ${textureMax} 超过预算 ${budget.maxTextureSize}`,
       detail: { actual: textureMax, budget: budget.maxTextureSize },
     });
+  }
+
+  // ③b 朝向自洽：glTF 规定正面绕序为逆时针、顶点法线朝外，两者必须同向。
+  // 不同向时预览器（|N·L| + 无剔除）完全看不出来，但引擎里开了背面剔除就会整件消失、
+  // 法线朝里还会把 PBR 光照整个反掉。这条曾经真实发生过（椭球类件几乎 100% 反向）。
+  {
+    const mismatch = windingMismatchRatio(parsed);
+    if (mismatch.worstRatio > 0.25) {
+      issues.push({
+        code: "check/winding-normal",
+        severity: "error",
+        message: `绕序与顶点法线反向的三角占比 ${(mismatch.worstRatio * 100).toFixed(1)}%（${mismatch.worst}），引擎开启背面剔除会露内壁`,
+        detail: { overall: mismatch.ratio, worst: mismatch.worst, worstRatio: mismatch.worstRatio },
+      });
+    } else if (mismatch.worstRatio > 0.05) {
+      issues.push({
+        code: "check/winding-normal",
+        severity: "warning",
+        message: `网格 ${mismatch.worst} 有 ${(mismatch.worstRatio * 100).toFixed(1)}% 三角的绕序与法线反向`,
+        detail: { overall: mismatch.ratio, worst: mismatch.worst, worstRatio: mismatch.worstRatio },
+      });
+    }
   }
 
   // ④ 资产契约（prop）：归一化 / footprint 与几何一致 / 碰撞包含几何 / UV 可用。

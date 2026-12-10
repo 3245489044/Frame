@@ -46,6 +46,16 @@ export interface ResolvedAtlasBudget {
 }
 
 /**
+ * 米制 UV：把参数域 UV 重标成「一个平铺周期的真实长度」。
+ *
+ * 缺省 0.5 m 一平铺：512px 贴图 ≈ 1024 texel/m，角色近景够用、远景也不过采样。
+ * 关掉（`metersPerTile: null`）即保持历史行为（参数域 UV、跨件密度不一致）。
+ */
+export interface ResolvedUvBudget {
+  readonly metersPerTile: number | null;
+}
+
+/**
  * 表面层：与 kind 无关的几何增强，对**所有**道具生效。
  *
  * 三个开关都关时产物与历史件逐位一致（这是必须守住的既有纪律）。
@@ -80,6 +90,7 @@ export interface ResolvedBudget {
   readonly preview: Required<PreviewBudget>;
   readonly lod: ResolvedLodBudget;
   readonly atlas: ResolvedAtlasBudget;
+  readonly uv: ResolvedUvBudget;
 }
 
 /** 缺省三档：高精度复用单件预算上限，因此「源模型就超预算」能被显式判出来。 */
@@ -99,6 +110,7 @@ export const DEFAULT_BUDGET: Readonly<ResolvedBudget> = {
   preview: DEFAULT_PREVIEW_BUDGET,
   lod: { tiers: DEFAULT_LOD_TIERS },
   atlas: { enabled: false, slack: 1.2, allowRotate: true },
+  uv: { metersPerTile: 0.5 },
 };
 
 /** 合并过程中的可变形态（对外仍返回只读的 ResolvedBudget）。 */
@@ -111,6 +123,7 @@ type MutableBudget = {
   preview: Required<PreviewBudget>;
   lod: { tiers: ResolvedLodTier[] };
   atlas: ResolvedAtlasBudget;
+  uv: { metersPerTile: number | null };
 };
 
 const ALLOWED_VIEWS = new Set(["iso", "front", "top", "back", "bottom"]);
@@ -181,6 +194,7 @@ type BudgetLayer = {
   readonly preview?: PreviewBudget;
   readonly lod?: LodBudget | ResolvedLodBudget;
   readonly atlas?: AtlasBudget | ResolvedAtlasBudget;
+  readonly uv?: { readonly metersPerTile?: number | null };
 };
 
 export function mergeBudget(base: BudgetLayer | undefined, override: BudgetLayer | undefined): ResolvedBudget {
@@ -194,6 +208,7 @@ export function mergeBudget(base: BudgetLayer | undefined, override: BudgetLayer
     preview: { ...DEFAULT_PREVIEW_BUDGET },
     lod: { tiers: [...DEFAULT_LOD_TIERS] },
     atlas: { ...DEFAULT_BUDGET.atlas },
+    uv: { ...DEFAULT_BUDGET.uv },
   };
 
   for (const layer of layers) {
@@ -215,6 +230,14 @@ export function mergeBudget(base: BudgetLayer | undefined, override: BudgetLayer
         );
       }
       result.textures = layer.textures;
+    }
+    if (layer.uv) {
+      const meters = layer.uv.metersPerTile;
+      if (meters === null) {
+        result.uv.metersPerTile = null;
+      } else if (meters !== undefined) {
+        result.uv.metersPerTile = assertNumber("uv.metersPerTile", meters, 0.01, 50);
+      }
     }
     if (layer.preview) {
       const preview = layer.preview;

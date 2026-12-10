@@ -10,6 +10,7 @@ import { FinalPass } from './passes/finalPass.js';
 import { GRADE_STATE_KEYS, GradePass } from './passes/gradePass.js';
 import { SsaoPass } from './passes/ssaoPass.js';
 import { SunVisibilityPass } from './passes/sunVisibilityPass.js';
+import { ShadowRegion } from './shadowRegion.js';
 import { VolumetricPass } from './passes/volumetricPass.js';
 import { createLensDirt } from './passes/lensDirt.js';
 import { msaaSamples, planarReflectionScale } from './core/renderTargetPolicy.js';
@@ -145,6 +146,11 @@ export class PostPipeline {
    */
   private shadowDriver: 'auto' | 'host' = 'auto';
   private shadowRefreshPending = false;
+  private readonly shadowRegion = new ShadowRegion();
+  /** 被 `cullShadowCasters` 临时关掉投影的对象，帧末复原。 */
+  private readonly casterCulled: THREE.Object3D[] = [];
+  /** 关掉后 `shadowRefreshRelevant()` 一律返回 true（等价于只看"有没有东西在动"）。 */
+  private shadowRegionGate = true;
   private disposed = false;
 
   constructor(
@@ -279,6 +285,91 @@ export class PostPipeline {
   /** 请求下一帧重算阴影贴图（仅 `host` 模式有意义；多次调用合并为一次）。 */
   requestShadowRefresh(): void {
     this.shadowRefreshPending = true;
+  }
+
+  /**
+   * 按当前相机重算"阴影活跃区"。
+   *
+   * 必须由宿主在**渲染之前**（相机矩阵已定稿之后）调用：`shadowRefreshRelevant()`
+   * 用的就是这里算出来的盒子，晚一帧收窄/放宽都会让判据落到错的帧上。
+   */
+  updateShadowRegion(): void {
+    if (!this.shadowRegionGate) return;
+    this.camera.updateMatrixWorld();
+    this.shadowRegion.update(this.camera, this.sun, 0);
+  }
+
+  /**
+   * 这些会动的投影体里，有没有任何一个的影子上得了屏？
+   *
+   * 用来让"有东西在动就重算阴影"变成"有东西动、且它的影子可能在画面里才重算"。
+   * 判据见 `ShadowRegion`：影子落在接收面上的点在光的坐标系里与投影体共享 xy，
+   * 所以只要投影体不在"可见接收面的 xy 包围盒 × 阴影相机 z 量程"里，重算一遍得到的
+   * 贴图与上一帧完全一样——可以直接跳过，像素不变。
+   *
+   * 还没算过区域时返回 true（宁可多算，不漏算）。
+   */
+  shadowRefreshRelevant(points: readonly { x: number; y: number; z: number }[], radius = 1.2): boolean {
+    if (!this.shadowRegionGate) return true;
+    return this.shadowRegion.anyRelevant(points, radius);
+  }
+
+  /** 关掉"投影体不可见就不重算阴影"的判据（排障用：想确认某帧的影子是否真的没变）。 */
+  setShadowRegionGate(enabled: boolean): void {
+    this.shadowRegionGate = enabled;
+  }
+
+  /**
+   * 阴影 pass 的投影体剔除：把"影子不可能落在画面里"的投影体暂时关掉 `castShadow`。
+   *
+   * 只吃包围球，判据与 `shadowRefreshRelevant` 同源（见 `ShadowRegion`）：投影体在光的
+   * 坐标系里的 xy 只要落在可见接收面的 xy 包围盒之外，它的影子就不可能上屏，剔除它得到
+   * 的阴影贴图与原来逐字节相同。**必须**在每次阴影重算之前调用、这一帧渲染结束后
+   * `restoreShadowCasters()` 复原，否则下一帧的投影体集合就被污染了。
+   */
+  cullShadowCasters(root: THREE.Object3D): number {
+    if (!this.shadowRegionGate) return 0;
+    root.updateMatrixWorld(true);
+    const sphere = new THREE.Sphere();
+    const cameraFrustum = this.shadowCullFrustum.setFromProjectionMatrix(
+      this.shadowCullMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse),
+    );
+    const casters: THREE.Mesh[] = [];
+
+    // 第一遍：把"视锥内、且真的接收阴影"的面当接收面，它们的 xy 才是影子能落到的范围。
+    // 只按视锥角点算范围会宽松到"整条 200 m 视锥的横向footprint"，几乎等于整张图。
+    this.shadowRegion.begin();
+    root.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const geometry = mesh.geometry as THREE.BufferGeometry | undefined;
+      if (!geometry) return;
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      const local = geometry.boundingSphere;
+      if (!local) return;
+      sphere.copy(local).applyMatrix4(mesh.matrixWorld);
+      if (!cameraFrustum.intersectsSphere(sphere)) return;
+      if (mesh.receiveShadow) this.shadowRegion.addReceiver(sphere.center, sphere.radius);
+      if (mesh.castShadow) casters.push(mesh);
+    });
+    this.shadowRegion.end();
+
+    let culled = 0;
+    for (const mesh of casters) {
+      const geometry = mesh.geometry as THREE.BufferGeometry;
+      sphere.copy(geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld);
+      if (this.shadowRegion.contains(sphere.center, sphere.radius)) continue;
+      mesh.castShadow = false;
+      this.casterCulled.push(mesh);
+      culled += 1;
+    }
+    return culled;
+  }
+
+  /** 复原被 `cullShadowCasters` 关掉的投影体。 */
+  restoreShadowCasters(): void {
+    for (const object of this.casterCulled) (object as THREE.Mesh).castShadow = true;
+    this.casterCulled.length = 0;
   }
 
   /** 开启/关闭帧时间自适应降档；管线自己降档后通过 onDemote 通知宿主。 */

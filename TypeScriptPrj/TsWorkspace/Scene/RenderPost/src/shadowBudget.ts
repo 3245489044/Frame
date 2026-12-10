@@ -41,8 +41,14 @@ export class ShadowBudget {
     this.active = active;
   }
 
-  /** 推进时间并返回本帧是否需要重算阴影。 */
-  consume(dt: number): boolean {
+  /**
+   * 推进时间并返回本帧是否需要重算阴影。
+   *
+   * `dynamicRelevant` 是宿主给出的"这一帧会动的投影体里，有没有谁的影子可能上屏"。
+   * 为 false 时**不兑现**这次动态刷新，也不清空累加器——累加器继续攒着，等投影体
+   * 进画面后立刻补刷一次。静态变更（`markStatic`）不受这个开关影响：内容变了就必须重算。
+   */
+  consume(dt: number, dynamicRelevant = true): boolean {
     this.accumulator += Math.max(0, dt);
     if (this.staticDirty) {
       this.staticDirty = false;
@@ -50,6 +56,7 @@ export class ShadowBudget {
       return true;
     }
     if (this.active && this.accumulator >= this.dynamicInterval) {
+      if (!dynamicRelevant) return false;
       this.accumulator = 0;
       return true;
     }

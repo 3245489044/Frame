@@ -66,11 +66,32 @@ world.flush(); // 结算命令缓冲
 | 迁移成本 | 现有类字段可原样搬入 | 需要拆成标量字段 |
 | 性能 | 与手写 class 同级（一次间接寻址） | 顺序扫描，无属性开销 |
 
+## 通用设施（不含游戏语义）
+
+| 设施 | 用途 | 语义边界 |
+|---|---|---|
+| `SpatialHash` | XZ 均匀网格：`insert/move/remove`、`collectCircle`（排序）、`queryCircle`（零分配）、`nearest`（等距取小 key） | 只认"number key + 平面坐标"，不知道实体/敌人 |
+| `ResourceStore`（`world.resources`） | 世界级单例：配置、时钟、随机源、空间索引 | string key，类型由调用方承诺 |
+| `fingerprint(world, numeric, objects)` | 确定性校验：实体句柄+版本、archetype 顺序、数值列位模式、对象组件按 `pos.x` 路径 | 对象列只取调用方点名的数值字段 |
+| `Query.first()` / `firstEntity()` | 单例查找，不分配整份名单 | 与 `entities()[0]` 等价但零数组 |
+
+```ts
+const spatial = new SpatialHash(6);
+world.resources.set('spatial', spatial);
+
+spatial.insert(entity, pose.x, pose.z);
+for (const hit of spatial.collectCircle(x, z, 6)) {
+  // hit.key / hit.distance，按距离升序、同距按 key 升序 → 可重放
+}
+
+const mark = fingerprint(world, [{ type: Health, field: 'hp' }], [{ type: Pose, path: 'pos.x' }]);
+```
+
 ## 验证
 
 ```bash
 node node_modules/typescript/bin/tsc -p tsconfig.json   # 类型检查
-node --test test/world.test.mjs                          # 10 项行为测试
+node --test test/world.test.mjs test/extensions.test.mjs # 19 项行为测试
 node test/bench.mjs                                      # 吞吐基准
 ```
 
@@ -82,4 +103,4 @@ node test/bench.mjs                                      # 吞吐基准
 | 2 万实体 × 3 系统 | 259.61 µs |
 | 每步 spawn + destroy 1000 个实体 | 471.50 µs（≈0.47 µs/次结构变更） |
 
-结论写在 `Product/SaltlineExtract/Docs/ECS架构重构-可行性与实施分析-2026-12-10.md`：这套内核在当前实体规模下不是性能方案，它的价值是把多套实体运行时收成一套生命周期与查询。
+结论写在 `Product/SaltlineExtract/Docs/ECS架构重构-可行性与实施分析-2026-12-10.md`：这套内核在当前实体规模下不是性能方案，它的价值是把多套实体运行时收成一套生命周期与查询。落地第一版（敌人语义切片）见同目录 `ECS落地-敌人切片-2026-12-10.md`。

@@ -512,6 +512,125 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       return { r, g, b, height, rough, metal: 0, ao };
     };
   },
+
+  /**
+   * 皮肤：角色近景用。动漫脸的观感要求是「极低频色差 + 极细颗粒」，
+   * 所以明度只做 ±4% 的颊部泛红与毛孔颗粒，粗糙度波动也很小——
+   * 皮肤一旦做出强斑块就会变成「脏」，这是与建筑脏化面（concrete/rust）相反的取向。
+   */
+  skin: (params) => {
+    const base = color(params, "baseColor", [0.86, 0.70, 0.62]);
+    const flush = color(params, "flushColor", [0.92, 0.58, 0.54]);
+    const scale = num(params, "scale", 3);
+    const flushAmount = num(params, "flush", 0.35);
+    const pores = num(params, "pores", 180);
+    return (u, v) => {
+      const blush = smooth01(0.25, 0.85, tileFbm(u * scale, v * scale, 3, 3));
+      const pore = noise2(u * pores, v * pores);
+      const fine = fbm2(u * 40, v * 40, 2);
+      const warm = blush * flushAmount;
+      const shade = 0.98 + (fine - 0.5) * 0.05 + (pore - 0.5) * 0.035;
+      return {
+        r: clamp01(mixN(base[0], flush[0], warm) * shade),
+        g: clamp01(mixN(base[1], flush[1], warm) * shade),
+        b: clamp01(mixN(base[2], flush[2], warm) * shade),
+        // 高度只留毛孔级：皮肤不应有肉眼可见的起伏，否则会像皮革。
+        height: clamp01(0.5 + (pore - 0.5) * 0.25),
+        rough: clamp01(0.62 + (fine - 0.5) * 0.08 - warm * 0.04),
+        metal: 0,
+        ao: clamp01(0.97 + (pore - 0.5) * 0.03),
+      };
+    };
+  },
+
+  /**
+   * 发丝：沿 v 方向拉长的高频条纹，模拟束状走向。
+   * 关键是各向异性比要足够大（u 高频、v 低频），否则会读成「布料」。
+   */
+  hair_strand: (params) => {
+    const base = color(params, "baseColor", [0.13, 0.16, 0.28]);
+    const tip = color(params, "tipColor", [0.30, 0.44, 0.72]);
+    const strands = num(params, "strands", 26);
+    const aniso = num(params, "aniso", 0.06);
+    return (u, v) => {
+      // 拉丝：u 方向细分多、v 方向几乎不变 → 竖向发束。
+      const fiber = tileFbm(u * strands, v * strands * aniso, 8, 3);
+      const clump = tileFbm(u * 4, v * 2, 4, 2);
+      const along = tileFbm(u * 2, v * 12, 2, 3);
+      const t = clamp01(fiber * 0.6 + clump * 0.4);
+      const shade = 0.72 + 0.5 * t;
+      return {
+        r: clamp01(mixN(base[0], tip[0], t * 0.55) * shade),
+        g: clamp01(mixN(base[1], tip[1], t * 0.55) * shade),
+        b: clamp01(mixN(base[2], tip[2], t * 0.55) * shade),
+        // 高度做成锯齿状沟槽 → 法线贴图给出各向异性高光。
+        height: clamp01(0.5 + (fiber - 0.5) * 0.9 + (along - 0.5) * 0.2),
+        rough: clamp01(0.34 + 0.18 * (1 - t)),
+        metal: 0,
+        ao: clamp01(0.88 + 0.1 * fiber),
+      };
+    };
+  },
+
+  /**
+   * 布料：经纬压扁的平纹组织 + 起毛。比 fabric 更「平织、密、干净」，
+   * 适合裙与衬衫这类二次元服装；fabric 保留给沙袋那种粗织物。
+   */
+  cloth_weave: (params) => {
+    const base = color(params, "baseColor", [0.20, 0.23, 0.30]);
+    const weave = num(params, "weave", 96);
+    const slub = num(params, "slub", 0.35);
+    return (u, v) => {
+      const warp = noise2(u * weave, v * weave * 0.08);
+      const weft = noise2(u * weave * 0.08, v * weave);
+      const fuzz = fbm2(u * 26, v * 26, 3);
+      const yarn = tileFbm(u * 8, v * 8, 8, 2);
+      // 经纬交织处压暗，形成可见的织点阵。
+      const knot = Math.abs(warp - weft);
+      const shade = clamp01(0.9 + 0.1 * (warp + weft - 1) - 0.05 * knot);
+      const mottle = 1 + (yarn - 0.5) * slub;
+      return {
+        r: clamp01(base[0] * shade * mottle),
+        g: clamp01(base[1] * shade * mottle),
+        b: clamp01(base[2] * shade * mottle),
+        height: clamp01(0.35 + 0.3 * warp + 0.3 * weft - 0.2 * knot),
+        rough: clamp01(0.84 + 0.1 * fuzz),
+        metal: 0,
+        ao: clamp01(0.9 + 0.08 * (1 - knot)),
+      };
+    };
+  },
+
+  /**
+   * 机能面料：平纹底 + 加强筋网格 + 轻微涂层反光。
+   * 同时给高频织纹与低频结构线，远看清爽、近看有信息——3A 服装近景的常见处理。
+   */
+  tech_weave: (params) => {
+    const base = color(params, "baseColor", [0.16, 0.20, 0.28]);
+    const rib = color(params, "ribColor", [0.30, 0.36, 0.46]);
+    const weave = num(params, "weave", 110);
+    const ribs = num(params, "ribs", 12);
+    const ribWidth = num(params, "ribWidth", 0.16);
+    return (u, v) => {
+      const warp = noise2(u * weave, v * weave * 0.08);
+      const weft = noise2(u * weave * 0.08, v * weave);
+      const micro = fbm2(u * 34, v * 34, 2);
+      // 加强筋：两个方向各一组低频条纹，取最大值合成网格。
+      const rv = Math.abs(((v * ribs) % 1) - 0.5) * 2;
+      const ru = Math.abs(((u * ribs) % 1) - 0.5) * 2;
+      const ribMask = Math.max(1 - clamp01(rv / ribWidth), 1 - clamp01(ru / ribWidth));
+      const shade = clamp01(0.9 + 0.1 * (warp + weft - 1));
+      return {
+        r: clamp01(mixN(base[0] * shade, rib[0], ribMask * 0.8) * (0.97 + 0.06 * micro)),
+        g: clamp01(mixN(base[1] * shade, rib[1], ribMask * 0.8) * (0.97 + 0.06 * micro)),
+        b: clamp01(mixN(base[2] * shade, rib[2], ribMask * 0.8) * (0.97 + 0.06 * micro)),
+        height: clamp01(0.3 + 0.25 * warp + 0.25 * weft + 0.25 * ribMask),
+        rough: clamp01(0.58 + 0.16 * micro - 0.18 * ribMask),
+        metal: 0.04 * ribMask,
+        ao: clamp01(0.88 + 0.1 * (1 - ribMask)),
+      };
+    };
+  },
 };
 
 /**

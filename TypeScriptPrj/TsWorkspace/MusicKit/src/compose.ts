@@ -48,6 +48,12 @@ interface ArchetypeSpec {
   reverb: { seconds: number; decay: number; wet: number };
   /** 主音色（高频架式衰减）；只有需要"久听不刺"的原型才给。 */
   tone?: { shelfDb: number; shelfHz: number };
+  /**
+   * 立体声加宽。鼓驱动的曲子（combat/extraction）能量都在居中的底鼓与贝斯上，
+   * 实测宽度只有 0.13–0.15，听起来就是"单声道"——把 side 推高一点，
+   * 但分频点抬到 200Hz 让低频仍然咬合在中间。
+   */
+  width?: { sideGainDb: number; sideHighpass: number };
   stems: readonly StemRecipe[];
   density: number;
 }
@@ -93,8 +99,12 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
       hepta: [[0, 5, 2, 6], [0, 3, 4, 2]],
     },
     reverb: { seconds: 1.6, decay: 2.4, wet: 0.22 },
+    width: { sideGainDb: 4.5, sideHighpass: 220 },
     stems: [
       { id: "bed", gain: 0.55, slots: ["bass"] },
+      // combat 之前只有"贝斯 + 鼓 + 拨弦"，中频是空的：既没有和声把耳朵"垫住"，
+      // 也没有任何宽的东西（底鼓和贝斯都在正中），所以实测宽度只有 0.14。
+      { id: "pad", gain: 0.62, slots: ["pad"] },
       { id: "rhythm", gain: 1, slots: ["kick", "hat"] },
       { id: "push", gain: 0.9, slots: ["pluck"] },
     ],
@@ -108,6 +118,7 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
       hepta: [[0, 5, 3, 4], [0, 3, 2, 4]],
     },
     reverb: { seconds: 2.2, decay: 2.2, wet: 0.24 },
+    width: { sideGainDb: 4.5, sideHighpass: 220 },
     stems: [
       { id: "bed", gain: 0.5, slots: ["bass"] },
       { id: "rhythm", gain: 0.8, slots: ["kick", "hat"] },
@@ -125,7 +136,7 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     reverb: { seconds: 3.2, decay: 1.8, wet: 0.36 },
     stems: [
       { id: "pad", gain: 0.8, slots: ["pad"] },
-      { id: "melody", gain: 0.8, slots: ["bell"] },
+      { id: "melody", gain: 0.88, slots: ["bell"] },
     ],
     density: 0.2,
   },
@@ -230,6 +241,7 @@ export function composeTrack(brief: ComposeBrief): ComposeResult {
     reverb: { ...reverb },
     normalize: { mode: "peak", targetDb: -1 },
     ...(spec.tone ? { tone: { ...spec.tone } } : {}),
+    ...(spec.width ? { width: { ...spec.width } } : {}),
     stems,
   };
 
@@ -524,15 +536,19 @@ function buildRhythm(
     if (bar === plan.breakBar) continue; // break：鼓全撤，只留和声与旋律
     const isFill = fill !== null && bar === plan.fillBar;
     const isBuild = bar === plan.build;
-    // build 段只留镲片（gain 0.62），鼓在下一小节才砸进来——这是"攒力"
-    if (!isBuild) {
-      refs.push({ pattern: kick.id, from: bar, to: bar + 1, gain: bar === plan.main ? 0.9 : 1 });
-    }
+    // build 段：鼓只给 0.55（能听见、但明显没到顶），镲片照常——攒力靠"下一小节砸满"，
+    // 不靠"前面什么都不放"（整小节真空会听成卡带）。
+    refs.push({
+      pattern: kick.id,
+      from: bar,
+      to: bar + 1,
+      gain: isBuild ? 0.55 : bar === plan.main ? 0.9 : 1,
+    });
     refs.push({
       pattern: isFill ? fill.id : hat.id,
       from: bar,
       to: bar + 1,
-      gain: isBuild ? 0.62 : 1,
+      gain: isBuild ? 0.85 : 1,
     });
   }
   return { id: recipe.id, gain: recipe.gain, patterns: refs };

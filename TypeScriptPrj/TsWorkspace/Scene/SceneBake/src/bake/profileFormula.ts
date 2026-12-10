@@ -24,6 +24,7 @@
 
 import { SceneBakeError } from "../errors.js";
 import { readCurveSpec, sampleCurve } from "./curve.js";
+import { type ProfileMethod, sampleProfileSpline } from "./shapeKernel.js";
 import { selectAdaptive } from "./tolerance.js";
 
 /** 一行控制点：`[t, r]` / `[t, rx, rz]` / `[t, c, rx, rz]`。 */
@@ -34,6 +35,15 @@ export interface ProfileFormula {
   readonly axis: "x" | "y" | "z";
   /** 控制点，自变量必须严格递增。 */
   readonly points: readonly ProfileRow[];
+  /**
+   * 插值方法（默认 `monotone`）。
+   *
+   * - `monotone`：Fritsch–Carlson 单调三次，保形不过冲，但只到 C1——二阶导在每个站点跳，
+   *   视觉上就是「颌线一节一节」（实测 9 站 7 处跳变，最坏 30 倍）。
+   * - `spline`：三次样条（自然边界），C2，曲率连续，允许局部极值（肌肉/腰窝靠它表达）；
+   *   数学在 C# `Plate.Shape` 里，经 WASM 调用，TypeScript 不重写。
+   */
+  readonly method: ProfileMethod;
   /**
    * 采样站数（含两端）。给 `maxSagitta` 时它变成**站数上限**（缺省 48）。
    */
@@ -110,6 +120,12 @@ export function readProfileFormula(
     invalid(`${key}.axis`, `只能是 x/y/z，实际 ${String(axisValue)}`);
   }
 
+  const methodRaw = record["method"] ?? "monotone";
+  if (methodRaw !== "monotone" && methodRaw !== "spline") {
+    invalid(`${key}.method`, `只能是 monotone / spline，实际 ${String(methodRaw)}`);
+  }
+  const method: ProfileMethod = methodRaw;
+
   for (let index = 1; index < points.length; index++) {
     if (!(points[index]![0]! > points[index - 1]![0]!)) {
       invalid(`${key}.points[${index}].t`, "自变量必须严格递增（剖面不能回头）");
@@ -118,6 +134,7 @@ export function readProfileFormula(
   return {
     axis: axisValue,
     points,
+    method,
     samples: maxSagitta === undefined ? samples : stationCap,
     ...(maxSagitta === undefined ? {} : { maxSagitta }),
     maxStations: maxSagitta === undefined ? samples : stationCap,
@@ -136,16 +153,23 @@ function sampleFormula(formula: ProfileFormula): { params: number[]; values: num
   const channels: number[][] = [];
   for (let c = 1; c < width; c++) channels.push(formula.points.map((row) => row[c]!));
 
+  // 参数轴永远是线性的（控制点自带 t），所以它只走单调插值——两种方法在参数上逐位相同，
+  // 差异只出现在通道值上。这样切换 method 不会挪动站位置，只会改变曲率分布。
+  const interpolate = (channel: readonly number[], count: number): number[] =>
+    formula.method === "spline"
+      ? sampleProfileSpline(ts, channel, count)
+      : sampleMonotone(ts, channel, count);
+
   if (formula.maxSagitta === undefined) {
     return {
       params: sampleMonotone(ts, ts, formula.samples),
-      values: channels.map((channel) => sampleMonotone(ts, channel, formula.samples)),
+      values: channels.map((channel) => interpolate(channel, formula.samples)),
     };
   }
 
   const build = (rows: number): number[][] => {
     const params = sampleMonotone(ts, ts, rows);
-    const values = channels.map((channel) => sampleMonotone(ts, channel, rows));
+    const values = channels.map((channel) => interpolate(channel, rows));
     // 误差判据用**全部通道**（含自变量）：半径与轴向偏移同时偏差才算偏离母线。
     return params.map((param, index) => [param, ...values.map((channel) => channel[index]!)]);
   };

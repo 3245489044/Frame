@@ -48,6 +48,7 @@ const SPEC_KEYS: ReadonlySet<string> = new Set([
   "arcLength",
   "axis",
   "closed",
+  "method",
 ]);
 
 export interface ParamAuditNode {

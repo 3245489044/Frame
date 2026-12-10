@@ -21,6 +21,7 @@ import { type CatalogParams, runCatalog } from "./actions/catalog.js";
 import { type BatchParams, runBatch } from "./actions/batch.js";
 import { type KindsParams, runKinds } from "./actions/kinds.js";
 import { type BakeItemParams, runBakeItem } from "./actions/item.js";
+import { openShapeKernel, shapeKernelFailure, shapeKernelReady } from "./bake/shapeKernel.js";
 
 const ACTIONS = ["plan", "bake", "preview", "check", "catalog", "batch", "kinds", "bake-item"] as const;
 type ActionName = (typeof ACTIONS)[number];
@@ -93,6 +94,13 @@ async function main(argv: readonly string[]): Promise<number> {
     const parsed = parseArgs(argv);
     outPath = parsed.outPath;
     const params = readJson<unknown>(parsed.paramsPath);
+    // Shape 内核（C#/WASM）只在配方真的用到 `profile.method:"spline"` 时才必须存在：
+    // 这里**尽量**载入，载入失败不致命，由用到它的那次调用抛 shape/kernel-unavailable。
+    const frameworkDir = process.env["SCENEBAKE_SHAPE_WASM"];
+    if (frameworkDir && !shapeKernelReady()) {
+      const ok = await openShapeKernel(frameworkDir);
+      if (!ok) process.stderr.write(`[scene-bake] Shape 内核未载入：${shapeKernelFailure()}\n`);
+    }
     result = await dispatch(parsed.action, params);
   } catch (error) {
     const issue = toFailure(error);

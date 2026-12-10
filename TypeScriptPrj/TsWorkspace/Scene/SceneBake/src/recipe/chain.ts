@@ -30,6 +30,7 @@
 
 import type { SceneDecl } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
+import { sampleProfileObject } from "../bake/profileFormula.js";
 import { MIRROR_PARAM } from "./mirror.js";
 
 export const CHAIN_PARAM = "chain";
@@ -52,6 +53,25 @@ interface ChainRunDecl {
   readonly bow?: number;
   /** 宽度轴（sweep.widthAxis），默认 auto。 */
   readonly widthAxis?: "auto" | "x" | "y" | "z";
+  /**
+   * 沿**整条 run**（弧长归一化 0→1）的双半径剖面，复用 `profile` 那套公式机制。
+   *
+   * 为什么必须按弧长而不是按骨段：肌肉的形状跨关节连续，按骨段各插各的，关节处必然出现
+   * 折点；按整条 run 的参数插，膝眼、腓肠肌、脚踝的起伏才是一条曲线上的三个极值。
+   * 给了 `profile` 时本段的 `radii`（骨点半径）不再参与插值。
+   */
+  readonly profile?: ChainRunProfile;
+  /** 椭圆截面的幂次/前后差异（与 `sweep.section` 同构），作用于本段所有站。 */
+  readonly section?: Readonly<Record<string, unknown>>;
+}
+
+interface ChainRunProfile {
+  /** 控制点 `[t, r]`（圆）或 `[t, rx, rz]`（椭圆），t 是沿 run 的归一化参数 0→1。 */
+  readonly points: readonly (readonly number[])[];
+  /** 站数（2–48，默认 16）。它同时决定 spine 的采样密度。 */
+  readonly samples?: number;
+  /** `monotone`（保形，默认）/ `spline`（C2，能表达肌肉的局部极值）。 */
+  readonly method?: "monotone" | "spline";
 }
 
 interface ChainBridgeDecl {
@@ -163,12 +183,77 @@ function lerp(a: readonly [number, number, number], b: readonly [number, number,
   return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
 }
 
+function span(a: readonly [number, number, number], b: readonly [number, number, number]): number {
+  return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+}
+
+/**
+ * 带剖面的 run：先把「骨点 + 越界」折成一条中心线，再按**弧长均匀**布站，
+ * 半径从剖面公式取（可 C2）。这样膝眼和腓肠肌是同一根曲线上的三个极值，
+ * 而不是两段各自线性收放的锥管在关节处对折。
+ */
+function buildRunProfiled(
+  run: ChainRunDecl,
+  points: readonly (readonly [number, number, number])[],
+  key: string,
+): { spine: [number, number, number][]; radii: [number, number][] } {
+  const profile = run.profile!;
+  const count = Math.min(48, Math.max(2, Math.round(profile.samples ?? 16)));
+  const sampled = sampleProfileObject({ [key]: { ...profile, samples: count } }, key);
+  if (!sampled) fail("chain/invalid", `${key} 读不出剖面`);
+  if (sampled.params.length !== count) {
+    fail("chain/mismatch", `${key} 采样站数 ${sampled.params.length} 与请求的 ${count} 不一致`, { count });
+  }
+  const radiusX = sampled.values[0]!;
+  const radiusZ = sampled.values[1] ?? radiusX;
+
+  const [overStart, overEnd] = overshootPair(run);
+  const head = points[run.from]!;
+  const next = points[run.from + 1]!;
+  const headLength = span(head, next) || 1;
+  const vertices: [number, number, number][] = [lerp(head, next, overStart === 0 ? 0 : -overStart / headLength)];
+  for (let index = run.from + 1; index <= run.to - 1; index += 1) {
+    vertices.push([...points[index]!] as [number, number, number]);
+  }
+  const tailA = points[run.to - 1]!;
+  const tailB = points[run.to]!;
+  const tailLength = span(tailA, tailB) || 1;
+  vertices.push(lerp(tailA, tailB, overEnd === 0 ? 1 : 1 + overEnd / tailLength));
+
+  const cumulative = [0];
+  for (let index = 1; index < vertices.length; index += 1) {
+    cumulative.push(cumulative[index - 1]! + span(vertices[index - 1]!, vertices[index]!));
+  }
+  const total = cumulative.at(-1)!;
+  if (!(total > 0)) fail("chain/degenerate", `${key}：这条 run 的长度为 0`, { key });
+
+  const bow = run.bow ?? 0;
+  const spine: [number, number, number][] = [];
+  const radii: [number, number][] = [];
+  for (let station = 0; station < count; station += 1) {
+    const u = station / (count - 1);
+    const target = u * total;
+    let segment = 0;
+    while (segment < vertices.length - 2 && target > cumulative[segment + 1]!) segment += 1;
+    const length = cumulative[segment + 1]! - cumulative[segment]!;
+    const local = length === 0 ? 0 : (target - cumulative[segment]!) / length;
+    const point = lerp(vertices[segment]!, vertices[segment + 1]!, local);
+    if (bow !== 0) point[2] += bow * 4 * u * (1 - u);
+    spine.push(point);
+    radii.push([radiusX[station]!, radiusZ[station]!]);
+  }
+
+  return { spine, radii };
+}
+
 /** 一条 run 展成一段 sweep 的 spine + radii。 */
 function buildRun(
   chain: ChainDecl,
   run: ChainRunDecl,
   points: readonly (readonly [number, number, number])[],
+  index: number,
 ): { spine: [number, number, number][]; radii: [number, number][] } {
+  if (run.profile) return buildRunProfiled(run, points, `chain.runs[${index}].profile`);
   const samples = Math.max(1, Math.round(run.samples ?? 3));
   const [overStart, overEnd] = overshootPair(run);
   const spine: [number, number, number][] = [];
@@ -249,7 +334,7 @@ export function expandChains(decl: SceneDecl, bones: BoneTable): SceneDecl {
     }
 
     for (const [index, run] of chain.runs.entries()) {
-      const { spine, radii } = buildRun(chain, run, points);
+      const { spine, radii } = buildRun(chain, run, points, index);
       const id = `${node.id}R${index}`;
       locs[`l_${id}`] = { at: { pos: [0, 0, 0] } };
       nodes.push({
@@ -260,6 +345,7 @@ export function expandChains(decl: SceneDecl, bones: BoneTable): SceneDecl {
         params: {
           ...shared,
           ...(run.widthAxis && run.widthAxis !== "auto" ? { widthAxis: run.widthAxis } : {}),
+          ...(run.section !== undefined ? { section: run.section } : {}),
           material: run.material,
           spine,
           radii,

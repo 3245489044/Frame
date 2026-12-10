@@ -16,6 +16,21 @@ public enum PrimKind
     /// </para>
     /// </summary>
     Prism = 4,
+
+    /// <summary>
+    /// 放样体（P0=站表起始点索引，P1=点数（= 2×站数），P3=法向外扩量）。
+    /// <para>
+    /// 站表每站占**两个点**：`(y, cz)` + `(rx, rz)` —— 和 head 母线 `[t, c, rx, rz]` 同一口径，
+    /// 于是「配方里写的那根母线」与「隐式场里的这张面」是**同一组控制点 + 同一套自然三次样条**，
+    /// 不是「拟合出一个差不多大的椭球」。差别在接缝：眼周补片与头壳如果只形状相近，
+    /// 边缘必露一条缝；用同一根母线就重合，只剩外扩量那 0.2 mm。
+    /// </para>
+    /// <para>
+    /// 内插走 <see cref="PlateShape.Curve.NaturalCubicSpline"/>（C2）：头部的颌线一条折就是
+    /// 「一节一节」，椭球/线性插值做不到曲率连续。
+    /// </para>
+    /// </summary>
+    Loft = 5,
 }
 
 /// <summary>
@@ -44,9 +59,28 @@ public struct Prim
 
     /// <summary>
     /// Sphere: P0=r；Ellipsoid: P0,P1,P2=半轴；Capsule: P0,P1,P2=端点相对中心的偏移, P3=r；
-    /// RoundedBox: P0,P1,P2=半尺寸, P3=圆角；Prism: P0=轮廓起始索引, P1=点数, P2=半深度。
+    /// RoundedBox: P0,P1,P2=半尺寸, P3=圆角；Prism: P0=轮廓起始索引, P1=点数, P2=半深度；
+    /// Loft: P0=站表起始索引, P1=点数(=2×站数), P3=法向外扩。
     /// </summary>
     public double P0, P1, P2, P3, P4, P5;
+}
+
+/// <summary>
+/// 放样体的预处理结果：三条样条（rx / rz / cz 各一条）+ y 定义域 + 外扩量。
+/// 在 <see cref="SdfField"/> 构造时建一次，逐点求值只做三次多项式求值。
+/// </summary>
+internal sealed class LoftCurve
+{
+    public required double[] Ts;
+    public required double[] Rx;
+    public required double[] Rz;
+    public required double[] Cz;
+    public required double[] MRx;
+    public required double[] MRz;
+    public required double[] MCz;
+    public double Y0;
+    public double Y1;
+    public double Grow;
 }
 
 /// <summary>
@@ -64,9 +98,10 @@ public sealed class SdfField
 {
     private readonly Prim[] _prims;
     private readonly double[] _contour;
+    private readonly LoftCurve?[] _lofts;
 
     /// <param name="prims">基本体列表，按顺序折叠。</param>
-    /// <param name="contour">2D 轮廓点表（扁平 x,y），供 <see cref="PrimKind.Prism"/> 引用。</param>
+    /// <param name="contour">2D 轮廓点表（扁平 x,y），供 <see cref="PrimKind.Prism"/> / <see cref="PrimKind.Loft"/> 引用。</param>
     public SdfField(Prim[] prims, double[]? contour = null)
     {
         if (prims == null || prims.Length == 0)
@@ -76,6 +111,59 @@ public sealed class SdfField
 
         _prims = prims;
         _contour = contour ?? Array.Empty<double>();
+
+        // 放样体的三次样条在构造期建一次：逐点求值只做一次三点查找 + 三次多项式，
+        // 而 surface nets 在 n³ 网格上要调几百万次，放在求值里必卡。
+        _lofts = new LoftCurve?[prims.Length];
+        for (int i = 0; i < prims.Length; i++)
+        {
+            if (prims[i].Kind == PrimKind.Loft)
+            {
+                _lofts[i] = BuildLoft(in prims[i]);
+            }
+        }
+    }
+
+    private LoftCurve BuildLoft(in Prim p)
+    {
+        int start = (int)p.P0;
+        int points = (int)p.P1;
+        int stations = points / 2;
+        if (stations < 2 || start < 0 || ((start + points) * 2) > _contour.Length)
+        {
+            throw new ArgumentException("Loft 站表越界或站数不足 2");
+        }
+
+        var ts = new double[stations];
+        var rx = new double[stations];
+        var rz = new double[stations];
+        var cz = new double[stations];
+        for (int i = 0; i < stations; i++)
+        {
+            int a = (start + (i * 2)) * 2;
+            ts[i] = _contour[a];
+            cz[i] = _contour[a + 1];
+            rx[i] = _contour[a + 2];
+            rz[i] = _contour[a + 3];
+            if (i > 0 && ts[i] <= ts[i - 1])
+            {
+                throw new ArgumentException("Loft 站表必须按 y 严格递增");
+            }
+        }
+
+        return new LoftCurve
+        {
+            Ts = ts,
+            Rx = rx,
+            Rz = rz,
+            Cz = cz,
+            MRx = PlateShape.Curve.NaturalCubicSpline.SecondDerivatives(ts, rx, ReadOnlySpan<double>.Empty),
+            MRz = PlateShape.Curve.NaturalCubicSpline.SecondDerivatives(ts, rz, ReadOnlySpan<double>.Empty),
+            MCz = PlateShape.Curve.NaturalCubicSpline.SecondDerivatives(ts, cz, ReadOnlySpan<double>.Empty),
+            Y0 = ts[0],
+            Y1 = ts[stations - 1],
+            Grow = p.P3,
+        };
     }
 
     public int Count => _prims.Length;
@@ -95,7 +183,7 @@ public sealed class SdfField
         for (int i = 0; i < _prims.Length; i++)
         {
             ref readonly Prim p = ref _prims[i];
-            double s = Evaluate(in p, x, y, z);
+            double s = Evaluate(i, in p, x, y, z);
 
             bool subtractive = p.Op == BlendOp.Subtract || p.Op == BlendOp.SmoothSubtract;
             if (!subtractive)
@@ -175,7 +263,7 @@ public sealed class SdfField
 
     private static double Mix(double a, double b, double t) => a + ((b - a) * t);
 
-    private double Evaluate(in Prim p, double x, double y, double z)
+    private double Evaluate(int index, in Prim p, double x, double y, double z)
     {
         double qx = x - p.Cx;
         double qy = y - p.Cy;
@@ -235,6 +323,36 @@ public sealed class SdfField
                 double ox = Math.Max(w0, 0);
                 double oy = Math.Max(w1, 0);
                 return Math.Min(Math.Max(w0, w1), 0) + Math.Sqrt((ox * ox) + (oy * oy));
+            }
+
+            case PrimKind.Loft:
+            {
+                LoftCurve? loft = _lofts[index];
+                if (loft == null)
+                {
+                    return double.PositiveInfinity;
+                }
+
+                // 径向用椭圆范数（零集 = 该 y 处的椭圆截面），轴向用「到 y 定义域的间隙」，
+                // 两者按圆角并合成 —— 于是端面是圆角封口，不是一刀切的平面。
+                double ty = Math.Clamp(qy, loft.Y0, loft.Y1);
+                double cz = PlateShape.Curve.NaturalCubicSpline.Evaluate(loft.Ts, loft.Cz, loft.MCz, ty);
+                double rx = PlateShape.Curve.NaturalCubicSpline.Evaluate(loft.Ts, loft.Rx, loft.MRx, ty) + loft.Grow;
+                double rz = PlateShape.Curve.NaturalCubicSpline.Evaluate(loft.Ts, loft.Rz, loft.MRz, ty) + loft.Grow;
+                if (rx < 1e-6) { rx = 1e-6; }
+                if (rz < 1e-6) { rz = 1e-6; }
+
+                double ex = qx / rx;
+                double ez = (qz - cz) / rz;
+                double k = Math.Sqrt((ex * ex) + (ez * ez));
+                // 椭圆范数 → 近似欧氏距离：零集位置不受这个缩放影响（牛顿投影会把它拉回 0），
+                // 只影响窄带梯度大小与平滑并的形态；取较小半轴最保守（不会高估距离）。
+                double radial = (k - 1.0) * Math.Min(rx, rz);
+                double gap = Math.Max(Math.Max(loft.Y0 - qy, qy - loft.Y1), 0.0);
+                double inside = Math.Min(Math.Max(radial, gap), 0.0);
+                double ox2 = Math.Max(radial, 0.0);
+                double oy2 = Math.Max(gap, 0.0);
+                return inside + Math.Sqrt((ox2 * ox2) + (oy2 * oy2));
             }
 
             default:

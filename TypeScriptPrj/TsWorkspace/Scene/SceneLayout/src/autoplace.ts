@@ -229,12 +229,12 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     let index = 0;
 
     const roomDensity = densityScale * (options.densityById?.get(room.id) ?? 1);
-    for (const resolved of resolveSlots(archetype, area, roomDensity, options.rng, decorDensityScale, options.assets, room.role)) {
+    for (const resolved of resolveSlots(archetype, area, roomDensity, options.rng, decorDensityScale, options.assets, room.role, roomPurpose?.id)) {
       for (let item = 0; item < resolved.count; item++) {
         const group = resolved.slot.group;
         const groupState = group ? groups.get(group) : undefined;
         // 槽位候选只按「类别 × 材质 × 簇主题」取一次；排除集从这个物件的配额状态起步。
-        const slot = pools.slot(resolved.slot.class, resolved.material, groupState?.theme);
+        const slot = pools.slot(resolved.slot.class, resolved.material, groupState?.theme, resolved.slotRole);
         const slotExcluded = capExcluded(slot.base, resolved.slot.class, uses, globalUses, placedRoomCount);
 
         let choice: { asset: NormalizedAssetSpec; variant: NormalizedVariantSpec } | null = null;

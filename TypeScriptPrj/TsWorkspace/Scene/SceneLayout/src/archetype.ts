@@ -20,6 +20,9 @@ import type { CountRange } from "./types.js";
 /** 槽位没写 affinity 时，退到“散落”。 */
 const PROP_AFFINITY_FALLBACK: PropAffinity = "scatter";
 
+/** 槽位在用途内的角色分区：主角位 / 配套位 / 点缀位；缺省由选件分层兜底。 */
+export type SlotRole = "primary" | "companion" | "accent";
+
 /** 一个槽位：一类空间需求。 */
 export interface ArchetypeSlotSpec {
   /** 槽位类别，与 AssetSpec.classes 对齐。 */
@@ -30,7 +33,7 @@ export interface ArchetypeSlotSpec {
   readonly per100m2?: number;
   /** 绝对件数区间。 */
   readonly count?: CountRange;
-  /** 同组的槽位互相靠近，用来形成“簇/排/巷”。 */
+  /** 同组的槽位互相靠近，用来形成"簇/排/巷"。 */
   readonly group?: string;
   /** 先放的槽位优先级高；缺省按 per100m2 换算后的件数降序。 */
   readonly priority?: number;
@@ -40,6 +43,10 @@ export interface ArchetypeSlotSpec {
   readonly maxShare?: number;
   /** 单件姿态随机包络；缺省即为 0，落位与改造前一致。 */
   readonly random?: RandomEnvelope;
+  /** 槽位角色分区：决定选件时优先取用途的哪一层；缺省不限。 */
+  readonly slotRole?: SlotRole;
+  /** 只在这些用途下启用本槽位；缺省不限。与用途 `id` 对齐，框架不解释取值。 */
+  readonly purposes?: readonly string[];
 }
 
 export interface RoomArchetype {
@@ -156,6 +163,13 @@ export function validateArchetypes(archetypes: readonly RoomArchetype[]): Diagno
       if (!slot.class) {
         bag.error(LayoutDiagnosticCode.ConfigArchetypeInvalid, `骨架 ${archetype.id} 有槽位缺少 class`, { path });
       }
+      if (slot.slotRole && !["primary", "companion", "accent"].includes(slot.slotRole)) {
+        bag.error(
+          LayoutDiagnosticCode.ConfigArchetypeInvalid,
+          `骨架 ${archetype.id} 槽位 ${slot.class} 的 slotRole 必须是 primary/companion/accent`,
+          { path },
+        );
+      }
       if (slot.count) {
         if (!Number.isInteger(slot.count.min) || !Number.isInteger(slot.count.max) || slot.count.min < 0 || slot.count.max < slot.count.min) {
           bag.error(
@@ -228,6 +242,8 @@ export interface ResolvedSlot {
   readonly material?: 'decor' | 'solid';
   /** 槽位声明的单件姿态包络（缺省为 0）。 */
   readonly random?: RandomEnvelope;
+  /** 槽位角色分区；缺省不限。 */
+  readonly slotRole?: SlotRole;
 }
 
 /**
@@ -243,16 +259,27 @@ export function resolveSlots(
   decorDensityScale = densityScale,
   assets: readonly NormalizedAssetSpec[] = [],
   role: LayoutRole = "main",
+  /** 房间用途 id：用于过滤 `purposes` 限定的槽位；缺省不过滤。 */
+  purposeId?: string,
 ): ResolvedSlot[] {
   const slots: ResolvedSlot[] = [];
   for (const slot of archetype.slots) {
+    // 用途定向槽位：只在匹配用途下启用；未声明 purposes 的槽位始终保留。
+    if (slot.purposes && purposeId && !slot.purposes.includes(purposeId)) continue;
     const candidates = assets.filter((asset) => asset.classes.includes(slot.class));
     const decorCandidates = candidates.filter((asset) => !asset.solid);
     const solidCandidates = candidates.filter((asset) => asset.solid);
 
     const pushSlot = (count: number, pool: readonly NormalizedAssetSpec[], material?: 'decor' | 'solid'): void => {
       if (count <= 0 || pool.length === 0) return;
-      slots.push({ slot, count, affinity: slot.affinity ?? PROP_AFFINITY_FALLBACK, material, random: slot.random });
+      slots.push({
+        slot,
+        count,
+        affinity: slot.affinity ?? PROP_AFFINITY_FALLBACK,
+        material,
+        random: slot.random,
+        ...(slot.slotRole ? { slotRole: slot.slotRole } : {}),
+      });
     };
 
     if (slot.count) {

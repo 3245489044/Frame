@@ -135,7 +135,7 @@ export {
 } from "./theme.js";
 
 // ─── 房间骨架 ────────────────────────────────────────────
-export type { ArchetypeSlotSpec, ResolvedSlot, RoomArchetype } from "./archetype.js";
+export type { ArchetypeSlotSpec, ResolvedSlot, RoomArchetype, SlotRole } from "./archetype.js";
 export {
   DEFAULT_ARCHETYPES,
   DEFAULT_MAX_COVERAGE,

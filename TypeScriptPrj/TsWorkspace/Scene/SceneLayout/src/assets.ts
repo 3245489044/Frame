@@ -17,7 +17,8 @@ import type { LayoutRole } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { Vec2Tuple, Vec3Tuple } from "./types.js";
 import { gradeOf, themeWeightOf, type ThemeBinding, type ThemeSpec } from "./theme.js";
-import { castAgainstPurpose, purposeCastWeight, type NormalizedPurpose } from "./purpose.js";
+import { castAgainstPurpose, purposeCastWeight, type NormalizedPurpose, type PurposeCast } from "./purpose.js";
+import type { SlotRole } from "./archetype.js";
 
 /** 物件与房间空间的关系偏好。 */
 export type PropAffinity = "wall" | "corner" | "center" | "line" | "cluster" | "scatter";
@@ -542,6 +543,7 @@ export interface AssetPoolCache {
     className: string,
     material: 'decor' | 'solid' | undefined,
     theme: string | undefined,
+    role?: SlotRole,
   ): AssetPoolSlot;
   pick(
     slot: AssetPoolSlot,
@@ -574,14 +576,26 @@ export function createAssetPoolCache(
   }
   /** 本房各件已落位次数：槽位表是懒建的，后建的表必须继承已有的同款衰减。 */
   const usesById = new Map<string, number>();
+  // 槽位角色 → 用途层级的权重偏置：主角位优先同域主角，配套位优先 companion 族，
+  // 点缀位优先跨域 accent；未声明 slotRole 时偏置恒为 1（零漂移）。
+  const ROLE_CAST_BIAS: Readonly<Record<SlotRole, Record<PurposeCast, number>>> = {
+    primary: { primary: 1.35, companion: 0.9, accent: 0.7, forbidden: 1 },
+    companion: { primary: 0.9, companion: 1.3, accent: 0.8, forbidden: 1 },
+    accent: { primary: 0.8, companion: 0.9, accent: 1.25, forbidden: 1 },
+  };
   // 建槽位时的基准权重：uses 全 0，即「角色基准 × 主题倍率 × 用途分层倍率」。
-  const purposeMult = (asset: NormalizedAssetSpec): number =>
-    purpose ? purposeCastWeight(castAgainstPurpose(asset, purpose)) : 1;
+  const purposeMult = (asset: NormalizedAssetSpec, role?: SlotRole): number => {
+    const cast = purpose ? castAgainstPurpose(asset, purpose) : null;
+    if (!cast) return 1;
+    const base = purposeCastWeight(cast);
+    const bias = role ? ROLE_CAST_BIAS[role][cast] : 1;
+    return base * bias;
+  };
   const themeMult = themeContext ? weightOf({ role, uses: EMPTY_USES, themeContext }) : null;
   const baseWithoutTheme = weightOf({ role, uses: EMPTY_USES });
-  const baseWeightFor = (asset: NormalizedAssetSpec): number => {
+  const baseWeightFor = (asset: NormalizedAssetSpec, role?: SlotRole): number => {
     const base = baseWithoutTheme(asset);
-    return base * (themeMult ? themeMult(asset) : 1) * purposeMult(asset);
+    return base * (themeMult ? themeMult(asset) : 1) * purposeMult(asset, role);
   };
   /** 同款衰减系数（实体强去重、装饰中等去重）。 */
   const factorOf = (assetId: string): number => {
@@ -589,12 +603,10 @@ export function createAssetPoolCache(
     const solid = solids.get(assetId) ?? true;
     return 1 / (solid ? 1 + uses : 1 + uses * 0.5);
   };
-  const slotWeight =
-    (asset: NormalizedAssetSpec): number => baseWeightFor(asset) * factorOf(asset.id);
 
   return {
-    slot(className, material, theme) {
-      const key = `${className}::${material ?? 'any'}::${themeContext ? 'ctx' : (theme ?? '')}`;
+    slot(className, material, theme, castRole) {
+      const key = `${className}::${material ?? 'any'}::${themeContext ? 'ctx' : (theme ?? '')}::${castRole ?? ''}`;
       const cached = slots.get(key);
       if (cached) return cached;
       const base = poolFromGroup(groups, { className, material }).filter(
@@ -615,6 +627,8 @@ export function createAssetPoolCache(
         themed = [];
       }
       for (const asset of base) solids.set(asset.id, asset.solid);
+      const slotWeight = (asset: NormalizedAssetSpec): number =>
+        baseWeightFor(asset, castRole) * factorOf(asset.id);
       const slot: AssetPoolSlot = {
         base,
         themed,

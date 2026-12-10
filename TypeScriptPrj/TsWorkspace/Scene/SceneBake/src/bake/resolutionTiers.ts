@@ -36,6 +36,10 @@ const RESOLUTION_KEYS: Readonly<Record<string, { readonly min: number; readonly 
   sections: { min: 2, max: 96 },
   bevelSegments: { min: 1, max: 8 },
   refine: { min: 1, max: 6 },
+  // 隐式场（`implicit`）：`resolution` 是每轴格数，三角数按格距平方走 ——
+  // 它是纯度最高的密度旋钮（改它不动任何造型参数）。漏掉它，低档就跟源档一模一样，
+  // `lod/target-missed` 必然报「目标减半、实际没动」。
+  resolution: { min: 4, max: 256 },
 };
 
 export interface ResolutionScaleReport {

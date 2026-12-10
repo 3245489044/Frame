@@ -335,6 +335,8 @@ export type {
   SchedulableStage,
 } from "./runtime/buildScheduler.js";
 export { BuildScheduler } from "./runtime/buildScheduler.js";
+export type { StagePlanEntry } from "./runtime/stagePlan.js";
+export { orderStages, planStages, runStagesNow, satisfiesStage } from "./runtime/stagePlan.js";
 export type {
   DisposableWorld,
   WorldHandleOf,

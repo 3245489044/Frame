@@ -215,6 +215,34 @@ public static class SurfaceNets
         // 球面朝 −x 的一侧，用 +x 去比会把绕序判反，症状是「恰好一半三角形反了」。
         var indices = new List<int>();
 
+        void AddTri(int a, int b, int c, double nx, double ny, double nz)
+        {
+            double ax = positions[(a * 3) + 0], ay = positions[(a * 3) + 1], az = positions[(a * 3) + 2];
+            double bx = positions[(b * 3) + 0], by = positions[(b * 3) + 1], bz = positions[(b * 3) + 2];
+            double cx = positions[(c * 3) + 0], cy = positions[(c * 3) + 1], cz = positions[(c * 3) + 2];
+            double ux = bx - ax, uy = by - ay, uz = bz - az;
+            double vx = cx - ax, vy = cy - ay, vz = cz - az;
+            double gx = (uy * vz) - (uz * vy);
+            double gy = (uz * vx) - (ux * vz);
+            double gz = (ux * vy) - (uy * vx);
+
+            // 面积阈值：投影后的顶点会成对撞在一起（尖角、薄壁处两个 cell 落到同一点），
+            // 于是四边形退化成零面积三角。零面积三角在渲染上看不见，但几何门禁会判 error，
+            // 所以在这里就丢掉——这是装配层的责任，不该让下游去修。
+            if (Math.Sqrt((gx * gx) + (gy * gy) + (gz * gz)) < 1e-9)
+            {
+                return;
+            }
+
+            if (((gx * nx) + (gy * ny) + (gz * nz)) < 0)
+            {
+                indices.Add(a); indices.Add(c); indices.Add(b);
+                return;
+            }
+
+            indices.Add(a); indices.Add(b); indices.Add(c);
+        }
+
         void Quad(int c0, int c1, int c2, int c3)
         {
             if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0)
@@ -226,27 +254,39 @@ public static class SurfaceNets
             double ny = normals[(c0 * 3) + 1] + normals[(c1 * 3) + 1] + normals[(c2 * 3) + 1] + normals[(c3 * 3) + 1];
             double nz = normals[(c0 * 3) + 2] + normals[(c1 * 3) + 2] + normals[(c2 * 3) + 2] + normals[(c3 * 3) + 2];
 
-            // 用两条对角线叉积判朝向：让面法线与梯度同向（外法线）
-            double ax = positions[(c0 * 3) + 0], ay = positions[(c0 * 3) + 1], az = positions[(c0 * 3) + 2];
-            double bx = positions[(c2 * 3) + 0], by = positions[(c2 * 3) + 1], bz = positions[(c2 * 3) + 2];
-            double ux = bx - ax, uy = by - ay, uz = bz - az;
-            double cx = positions[(c3 * 3) + 0], cy = positions[(c3 * 3) + 1], cz = positions[(c3 * 3) + 2];
-            double vx = cx - ax, vy = cy - ay, vz = cz - az;
-            double px = (uy * vz) - (uz * vy);
-            double py = (uz * vx) - (ux * vz);
-            double pz = (ux * vy) - (uy * vx);
-            bool flip = ((px * nx) + (py * ny) + (pz * nz)) < 0;
+            // 四个角可能只有三个不同（两个 cell 的顶点撞在一起），按实际点数降级成三角/丢弃，
+            // 而不是硬塞两个三角再让它们各自退化。
+            // 不用 stackalloc：这个函数在 res³ 的内层循环里被调用数百万次，循环内 stackalloc 会一路累积。
+            int v0 = -1, v1 = -1, v2 = -1, v3 = -1, n = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                int c = i == 0 ? c0 : i == 1 ? c1 : i == 2 ? c2 : c3;
+                if (c == v0 || c == v1 || c == v2 || c == v3)
+                {
+                    continue;
+                }
 
-            if (flip)
-            {
-                indices.Add(c0); indices.Add(c2); indices.Add(c1);
-                indices.Add(c0); indices.Add(c3); indices.Add(c2);
+                if (n == 0) { v0 = c; }
+                else if (n == 1) { v1 = c; }
+                else if (n == 2) { v2 = c; }
+                else { v3 = c; }
+
+                n++;
             }
-            else
+
+            if (n < 3)
             {
-                indices.Add(c0); indices.Add(c1); indices.Add(c2);
-                indices.Add(c0); indices.Add(c2); indices.Add(c3);
+                return;
             }
+
+            if (n == 3)
+            {
+                AddTri(v0, v1, v2, nx, ny, nz);
+                return;
+            }
+
+            AddTri(v0, v1, v2, nx, ny, nz);
+            AddTri(v0, v2, v3, nx, ny, nz);
         }
 
         for (int k = 0; k < n; k++)

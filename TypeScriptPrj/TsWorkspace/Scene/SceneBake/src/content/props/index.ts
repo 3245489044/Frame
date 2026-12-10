@@ -25,6 +25,7 @@ import { createBootProp } from "./boot.js";
 import { createStrandAlongProp } from "./strandAlong.js";
 import { createPanelProp } from "./panel.js";
 import { createSolidSetProp } from "./solidSet.js";
+import { createImplicitProp } from "./implicit.js";
 
 export interface BuiltinProps {
   readonly registry: PropRegistry;
@@ -63,6 +64,9 @@ export function createBuiltinProps(): BuiltinProps {
     // 多实体族（放样实体内核）：一个节点 → N 个材质桶。必须是最后一个，
     // 保证既有配方的 kind 顺序与 kinds/schemas 列表逐位不变。
     createSolidSetProp(emitGroup),
+    // 隐式装配族：同样一个节点 → N 个材质桶（按主导 prim 的 label 分区），
+    // 排在 solidSet 之后，历史 kinds 顺序不受影响。
+    createImplicitProp(emitGroup),
   ];
 
   const registry = new PropRegistry();

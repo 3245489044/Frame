@@ -6,8 +6,10 @@
  * - `ui/contrast`：文字与背景的 WCAG 对比度不足
  * - `ui/tap-target`：可点区域小于 44×44（触屏最小命中）
  * - `ui/overlap`：两个可点区域大面积重叠（点哪个都说不清）
+ * - `ui/grid-overlap`：固定网格里两件物品压在同一格
  * - `ui/text-clip`：关掉省略号后文字仍被裁掉
- * - `ui/offscreen`：帧落到视口外
+ * - `ui/text-truncated`：折行被 maxLines 截断（警告，说明原文没显示全）
+ * - `ui/offscreen`：帧落到视口外（滚动/裁剪容器的后代除外）
  * - `ui/empty`：屏没有画出任何帧
  */
 
@@ -23,14 +25,20 @@ export interface UiGateInput {
   readonly data: UiData;
   /** 与布局同一把尺子；缺省用确定性估算器。 */
   readonly measure?: UiMeasure;
+  /** 单屏绘制帧上限；缺省 260。 */
+  readonly budget?: number;
 }
 
 const EPS = 0.75;
 const MIN_TAP = 44;
 const HARD_TAP = 28;
+const FRAME_BUDGET = 260;
 
 function isInteractive(frame: UiFrame): boolean {
-  return frame.control !== undefined && frame.control.kind !== 'text' && frame.control.kind !== 'range';
+  if (frame.control) {
+    return frame.control.kind !== 'text' && frame.control.kind !== 'range' && !frame.control.disabled;
+  }
+  return frame.interaction !== undefined;
 }
 
 function area(rect: { w: number; h: number }): number {
@@ -41,6 +49,10 @@ function intersection(a: UiFrame['rect'], b: UiFrame['rect']): number {
   const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
   const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
   return w > 0 && h > 0 ? w * h : 0;
+}
+
+function cellOverlap(a: NonNullable<UiFrame['gridPlace']>, b: NonNullable<UiFrame['gridPlace']>): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
 /** 有效背景：自身有 bg 就用自身，否则向上找最近的不透明背景，再退到主题底色。 */
@@ -61,6 +73,26 @@ function effectiveBg(frame: UiFrame, byKey: Map<string, UiFrame>, theme: UiTheme
   return result;
 }
 
+function chainOf(frame: UiFrame, byKey: Map<string, UiFrame>): UiFrame[] {
+  const out: UiFrame[] = [];
+  let cursor = frame.parent ? byKey.get(frame.parent) : undefined;
+  while (cursor) {
+    out.push(cursor);
+    cursor = cursor.parent ? byKey.get(cursor.parent) : undefined;
+  }
+  return out;
+}
+
+/** `a` 是否是 `b` 的祖先：卡片里的按钮与卡片本身不算"重叠"。 */
+function isAncestor(a: UiFrame, b: UiFrame, byKey: Map<string, UiFrame>): boolean {
+  let cursor = b.parent ? byKey.get(b.parent) : undefined;
+  while (cursor) {
+    if (cursor.key === a.key) return true;
+    cursor = cursor.parent ? byKey.get(cursor.parent) : undefined;
+  }
+  return false;
+}
+
 export function runUiGates(input: UiGateInput): UiIssue[] {
   const { screen, theme, viewport, frames } = input;
   const measure = input.measure ?? estimateMeasure;
@@ -72,11 +104,23 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
   }
 
   for (const frame of frames) {
+    if (!Number.isFinite(frame.rect.x) || !Number.isFinite(frame.rect.y)
+      || !Number.isFinite(frame.rect.w) || !Number.isFinite(frame.rect.h)) {
+      out.push({
+        code: 'ui/bad-frame', severity: 'fail', screen, node: frame.node,
+        detail: `帧坐标不是有限数：(${frame.rect.x}, ${frame.rect.y}, ${frame.rect.w}×${frame.rect.h})`,
+      });
+      continue;
+    }
     if (frame.kind === 'spacer') continue;
-    // 视口外：允许 1px 浮点误差
-    if (frame.rect.x < -1 || frame.rect.y < -1
+    const chain = chainOf(frame, byKey);
+    // 滚动/裁剪容器里的内容越出视口是设计意图：它不是缺陷，不能按 offscreen 报。
+    const inScroller = chain.some((entry) => entry.scroll !== undefined);
+    const clippedByAncestor = chain.some((entry) => entry.style.clip);
+
+    if (!inScroller && (frame.rect.x < -1 || frame.rect.y < -1
       || frame.rect.x + frame.rect.w > viewport.w + 1
-      || frame.rect.y + frame.rect.h > viewport.h + 1) {
+      || frame.rect.y + frame.rect.h > viewport.h + 1)) {
       out.push({
         code: 'ui/offscreen', severity: 'warn', screen, node: frame.node,
         detail: `帧落在视口外：(${frame.rect.x}, ${frame.rect.y}, ${frame.rect.w}×${frame.rect.h}) > ${viewport.w}×${viewport.h}`,
@@ -84,7 +128,7 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
     }
 
     const parent = frame.parent ? byKey.get(frame.parent) : undefined;
-    if (parent && !parent.style.clip && frame.kind !== 'bar') {
+    if (parent && !parent.style.clip && !parent.scroll && !inScroller && !clippedByAncestor && frame.kind !== 'bar') {
       const overX = frame.rect.x + frame.rect.w - (parent.inner.x + parent.inner.w);
       const overY = frame.rect.y + frame.rect.h - (parent.inner.y + parent.inner.h);
       const underX = parent.inner.x - frame.rect.x;
@@ -121,13 +165,19 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
           weight: frame.style.fontWeight ?? 400,
           family: frame.style.fontFamily ?? 'monospace',
           spacing: frame.style.letterSpacing ?? 0,
-        }) + Math.max(0, [...frame.text].length - 1) * (frame.style.letterSpacing ?? 0) * (frame.style.fontSize ?? 14);
+        }) + [...frame.text].length * (frame.style.letterSpacing ?? 0) * (frame.style.fontSize ?? 14);
         if (measured > frame.inner.w + 1) {
           out.push({
             code: 'ui/text-clip', severity: 'fail', screen, node: frame.node,
             detail: `文字宽 ${Math.round(measured)}px 超过可用宽 ${Math.round(frame.inner.w)}px 且未开省略`,
           });
         }
+      }
+      if (frame.truncated) {
+        out.push({
+          code: 'ui/text-truncated', severity: 'warn', screen, node: frame.node,
+          detail: `文字超过 ${frame.text.split('\n').length} 行上限，已按 maxLines 截断`,
+        });
       }
     }
 
@@ -152,6 +202,7 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
     for (let j = i + 1; j < interactive.length; j++) {
       const a = interactive[i];
       const b = interactive[j];
+      if (a.key === b.key || isAncestor(a, b, byKey) || isAncestor(b, a, byKey)) continue;
       const overlap = intersection(a.rect, b.rect);
       const smaller = Math.min(area(a.rect), area(b.rect));
       if (overlap > 1 && smaller > 0 && overlap / smaller > 0.3) {
@@ -163,7 +214,23 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
     }
   }
 
-  const budget = 260;
+  // 固定网格里两件物品压在同一格，命中与拖拽都会说不清。
+  const gridded = frames.filter((frame) => frame.gridPlace !== undefined);
+  for (let i = 0; i < gridded.length; i++) {
+    for (let j = i + 1; j < gridded.length; j++) {
+      const a = gridded[i];
+      const b = gridded[j];
+      if (a.parent !== b.parent) continue;
+      if (cellOverlap(a.gridPlace!, b.gridPlace!)) {
+        out.push({
+          code: 'ui/grid-overlap', severity: 'fail', screen, node: a.node,
+          detail: `与 ${b.node} 落在同一格 (${a.gridPlace!.x},${a.gridPlace!.y},${a.gridPlace!.w}×${a.gridPlace!.h})`,
+        });
+      }
+    }
+  }
+
+  const budget = input.budget ?? FRAME_BUDGET;
   if (frames.length > budget) {
     out.push({
       code: 'ui/frame-budget', severity: frames.length > budget * 2 ? 'fail' : 'warn', screen,

@@ -25,5 +25,6 @@ public sealed class UnassembledEntityExistenceProbe : IEntityExistenceProbe
     public Task<bool> ExistsAsync(string entityType, string id, CancellationToken ct = default)
         => Task.FromResult(false);
 
-    public bool IsMapped(string entityType) => false;
+    // 显式接口实现：未装配探针不公开映射面（唯一公开权威 = EntityExistenceRegistry）。
+    bool IEntityExistenceProbe.IsMapped(string entityType) => false;
 }

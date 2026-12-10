@@ -4,6 +4,8 @@
  * 这是 UI 版的 `preview.png`：提交前必须真的看一眼。因为帧就是绝对矩形，
  * 预览页和运行期 DOM 是同一份坐标，**看图等于看真实排版**，不会出现
  * "设计稿居中、运行期偏左"这种两套排版的问题。
+ *
+ * 与运行期一样按 `frame.parent` 嵌套：裁剪容器真的裁、滚动容器只显示视口那一段。
  */
 
 import type { UiFrame, UiIssue, UiPlan, UiTheme } from './types.js';
@@ -20,21 +22,41 @@ function px(value: number | undefined): string {
   return value === undefined ? '0' : `${Math.round(value * 100) / 100}px`;
 }
 
-function frameHtml(frame: UiFrame): string {
+function frameStyle(frame: UiFrame, index: number, originX: number, originY: number): string {
   const style = frame.style;
   const parts: string[] = [
     'position:absolute',
-    `left:${px(frame.rect.x)}`,
-    `top:${px(frame.rect.y)}`,
+    `left:${px(frame.rect.x - originX)}`,
+    `top:${px(frame.rect.y - originY)}`,
     `width:${px(frame.rect.w)}`,
     `height:${px(frame.rect.h)}`,
-    `background:${style.bg ?? 'transparent'}`,
+    `z-index:${index}`,
+    `background-color:${style.bg ?? 'transparent'}`,
   ];
+  if (style.image) {
+    parts.push(
+      `background-image:url('${style.image.replace(/'/g, '%27')}')`,
+      `background-size:${style.imageFit === 'contain' ? 'contain' : 'cover'}`,
+      'background-position:center',
+      'background-repeat:no-repeat',
+    );
+  }
+  if (style.grid) {
+    const grid = style.grid;
+    const stepX = grid.cellW + grid.gap;
+    const stepY = grid.cellH + grid.gap;
+    parts.push(
+      `background-image:linear-gradient(to right, ${grid.color} 0 1px, transparent 1px),linear-gradient(to bottom, ${grid.color} 0 1px, transparent 1px)`,
+      `background-size:${stepX}px ${stepY}px, ${stepX}px ${stepY}px`,
+      'background-repeat:repeat',
+    );
+  }
   if (style.color) parts.push(`color:${style.color}`);
   if (style.opacity !== undefined) parts.push(`opacity:${style.opacity}`);
   if (style.borderWidth && style.borderColor) parts.push(`border:${style.borderWidth}px solid ${style.borderColor}`);
   if (style.radius) parts.push(`border-radius:${style.radius}px`);
   if (style.shadow) parts.push(`box-shadow:${style.shadow}`);
+  if (style.textShadow) parts.push(`text-shadow:${style.textShadow}`);
   if (style.fontSize) parts.push(`font-size:${style.fontSize}px`);
   if (style.lineHeight) parts.push(`line-height:${style.lineHeight}px`);
   if (style.fontWeight) parts.push(`font-weight:${style.fontWeight}`);
@@ -46,17 +68,42 @@ function frameHtml(frame: UiFrame): string {
   parts.push(`justify-content:${style.align === 'center' ? 'center' : style.align === 'right' ? 'flex-end' : 'flex-start'}`);
   parts.push(`text-align:${style.align ?? 'left'}`);
   parts.push(`white-space:${frame.text?.includes('\n') ? 'pre-wrap' : 'nowrap'}`);
-  if (style.ellipsis || style.clip) {
-    parts.push('overflow:hidden');
-    if (style.ellipsis) parts.push('text-overflow:ellipsis');
-  }
+  const textLike = frame.tag === 'span' || frame.tag === 'button' || frame.tag === 'input' || frame.tag === 'select';
+  if (frame.scroll || style.clip || (textLike && style.ellipsis)) parts.push('overflow:hidden');
+  if (textLike && style.ellipsis) parts.push('text-overflow:ellipsis');
+  return parts.join(';');
+}
+
+function frameHtml(
+  frame: UiFrame,
+  index: number,
+  originX: number,
+  originY: number,
+  children: ReadonlyMap<string | null, readonly UiFrame[]>,
+): string {
+  const kids = children.get(frame.key) ?? [];
+  const childOriginX = frame.rect.x + (frame.style.borderWidth ?? 0);
+  const childOriginY = frame.rect.y + (frame.style.borderWidth ?? 0);
+  const inner = kids
+    .map((child, childIndex) => frameHtml(child, childIndex, childOriginX, childOriginY, children))
+    .join('');
   const text = frame.text === undefined ? '' : escapeHtml(frame.text);
-  return `<div data-node="${escapeHtml(frame.node)}" style="${parts.join(';')}">${text}</div>`;
+  return `<div data-node="${escapeHtml(frame.node)}" style="${frameStyle(frame, index, originX, originY)}">${text}${inner}</div>`;
 }
 
 export function renderScreenHtml(plan: UiPlan, theme: UiTheme): string {
-  const frames = [...plan.frames].sort((a, b) => a.order - b.order || (a.key < b.key ? -1 : 1));
-  return `<div class="ui-screen" data-screen="${escapeHtml(plan.screen)}" style="position:relative;width:${plan.viewport.w}px;height:${plan.viewport.h}px;background:${theme.colors.bg ?? '#070d0f'};overflow:hidden;font-family:${theme.font}">${frames.map(frameHtml).join('')}</div>`;
+  const byKey = new Map(plan.frames.map((frame) => [frame.key, frame]));
+  const children = new Map<string | null, UiFrame[]>();
+  for (const frame of plan.frames) {
+    const parent = frame.parent !== null && byKey.has(frame.parent) ? frame.parent : null;
+    const bucket = children.get(parent) ?? [];
+    bucket.push(frame);
+    children.set(parent, bucket);
+  }
+  for (const bucket of children.values()) bucket.sort((a, b) => a.order - b.order);
+  const roots = [...(children.get(null) ?? [])].sort((a, b) => a.order - b.order);
+  const body = roots.map((frame, index) => frameHtml(frame, index, 0, 0, children)).join('');
+  return `<div class="ui-screen" data-screen="${escapeHtml(plan.screen)}" style="position:relative;width:${plan.viewport.w}px;height:${plan.viewport.h}px;background:${theme.colors.bg ?? '#070d0f'};overflow:hidden;font-family:${theme.font}">${body}</div>`;
 }
 
 function issueList(issues: readonly UiIssue[]): string {

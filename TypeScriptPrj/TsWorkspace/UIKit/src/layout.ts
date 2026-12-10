@@ -12,8 +12,10 @@
 import type {
   UiData,
   UiFrame,
+  UiGridPlace,
   UiIssue,
   UiNode,
+  UiOption,
   UiPlan,
   UiRect,
   UiMeasure,
@@ -25,7 +27,18 @@ import type {
   UiTextSpec,
   UiVerdict,
 } from './types.js';
-import { color, formatValue, parseLength, readPath, radiusOf, space, stroke, typeToken } from './tokens.js';
+import {
+  color,
+  formatValue,
+  imageValue,
+  numberValue,
+  parseLength,
+  readPath,
+  radiusOf,
+  space,
+  stroke,
+  typeToken,
+} from './tokens.js';
 import { estimateMeasure, wrapText } from './measure.js';
 import { validateScreen } from './validate.js';
 import { runUiGates } from './gates.js';
@@ -122,6 +135,26 @@ function resolveStyle(node: UiNode, data: UiData): UiStyle {
   return style;
 }
 
+/**
+ * 响应式覆盖：视口条件成立时按声明顺序把布局/样式字段叠上去。
+ * 面板三栏在窄屏切单栏只需要一条 `responsive`，不必复制整棵子树。
+ */
+function applyResponsive(node: UiNode, data: UiData): UiNode {
+  const list = node.responsive;
+  if (!list || list.length === 0) return node;
+  let merged = node;
+  for (const entry of list) {
+    if (!evalCondition(entry.when, data)) continue;
+    const { when: _when, style, ...rest } = entry;
+    merged = {
+      ...merged,
+      ...rest,
+      ...(style ? { style: { ...merged.style, ...style } } : {}),
+    };
+  }
+  return merged;
+}
+
 function textOf(
   spec: UiTextSpec | undefined,
   ctx: Ctx,
@@ -171,7 +204,7 @@ function paintStyle(
     borderColor: border,
     borderWidth,
     radius: radiusOf(style, theme),
-    opacity: style.opacity,
+    opacity: numberValue(style.opacity, data),
     fontSize: type.size,
     lineHeight: type.line,
     fontWeight: style.weight ?? type.weight,
@@ -179,6 +212,10 @@ function paintStyle(
     fontFamily: type.family,
     align: style.align ?? 'left',
     shadow,
+    textShadow: style.textShadow ? theme.textShadow?.[style.textShadow] : undefined,
+    transition: style.transition,
+    image: imageValue(style.image, data),
+    imageFit: style.image ? style.imageFit ?? 'cover' : undefined,
     fill: color(style.fill ?? (kind === 'bar' ? 'accent' : undefined), theme, data),
     track: color(style.track ?? (kind === 'bar' ? 'line' : undefined), theme, data),
     pointerEvents: style.pointer,
@@ -212,23 +249,45 @@ function fontOf(paint: UiPaintStyle): { size: number; weight: number; family: st
 function textWidth(text: string, paint: UiPaintStyle, ctx: Ctx): number {
   const font = fontOf(paint);
   const spacing = (paint.letterSpacing ?? 0) * font.size;
-  return ctx.measure(text, font) + Math.max(0, [...text].length - 1) * spacing;
+  // CSS 的 letter-spacing 在**每个**字符后都加一次（含行尾），漏掉这一挡会让居中文字整体左移被裁。
+  return ctx.measure(text, font) + [...text].length * spacing;
 }
 
-/** 单条/折行文本的固有尺寸（不含 padding）。 */
-function textSize(node: UiNode, paint: UiPaintStyle, ctx: Ctx, data: UiData, availW: number): Size {
+/** 单条/折行文本的固有尺寸（不含 padding）；`truncated` 表示末行被 maxLines 截断。 */
+function textSize(
+  node: UiNode,
+  paint: UiPaintStyle,
+  ctx: Ctx,
+  data: UiData,
+  availW: number,
+): { size: Size; truncated: boolean } {
   const { text } = textOf(node.text, ctx, data);
   const font = fontOf(paint);
   const line = paint.lineHeight ?? font.size * 1.4;
   const spacing = (paint.letterSpacing ?? 0) * font.size;
-  const widthOf = (value: string): number => ctx.measure(value, font) + Math.max(0, [...value].length - 1) * spacing;
+  const widthOf = (value: string): number => ctx.measure(value, font) + [...value].length * spacing;
   if (!node.text?.wrap) {
-    return { w: widthOf(text), h: line };
+    return { size: { w: widthOf(text), h: line }, truncated: false };
   }
   const maxLines = node.text.maxLines ?? 3;
-  const wrapped = wrapText(text, Math.max(1, availW), font, (value, f) => ctx.measure(value, f) + Math.max(0, [...value].length - 1) * spacing, maxLines);
-  const maxLineWidth = wrapped.lines.reduce((max, value) => Math.max(max, widthOf(value)), 0);
-  return { w: maxLineWidth, h: line * wrapped.lines.length };
+  const wrapped = wrapText(
+    text,
+    Math.max(1, availW),
+    font,
+    (value, f) => ctx.measure(value, f) + [...value].length * spacing,
+    maxLines,
+  );
+  const lines = truncateLines(wrapped.lines, wrapped.truncated);
+  const maxLineWidth = lines.reduce((max, value) => Math.max(max, widthOf(value)), 0);
+  return { size: { w: maxLineWidth, h: line * lines.length }, truncated: wrapped.truncated };
+}
+
+/** 截断时在末行补省略号：布局、DOM、预览三处读到的是同一串字。 */
+function truncateLines(lines: readonly string[], truncated: boolean): readonly string[] {
+  if (!truncated || lines.length === 0) return lines;
+  const copy = [...lines];
+  copy[copy.length - 1] = `${copy[copy.length - 1]}…`;
+  return copy;
 }
 
 function repeatItems(node: UiNode, data: UiData): readonly RepeatItem[] {
@@ -259,19 +318,41 @@ function childrenOf(node: UiNode, data: UiData): readonly RepeatItem[] {
   return items;
 }
 
-function intrinsic(node: UiNode, availW: number, availH: number, ctx: Ctx, data: UiData): Size {
+function intrinsic(nodeInput: UiNode, availW: number, availH: number, ctx: Ctx, data: UiData): Size {
+  const node = applyResponsive(nodeInput, data);
   if (!isVisible(node, data)) return { w: 0, h: 0 };
   const theme = ctx.theme;
   const kind = node.kind ?? 'box';
   const pad = paddingOf(node, theme);
-  const innerAvailW = Math.max(0, availW - pad.left - pad.right);
-  const innerAvailH = Math.max(0, availH - pad.top - pad.bottom);
   const paint = paintStyle(node, resolveStyle(node, data), ctx, data);
+  // 边框在 border-box 里占掉内区：内容尺寸、折行宽度、子帧原点都要把它算进去。
+  const border = paint.borderWidth ?? 0;
+  const insetL = pad.left + border;
+  const insetR = pad.right + border;
+  const insetT = pad.top + border;
+  const insetB = pad.bottom + border;
+  const width = parseLength(node.width, theme);
+  const height = parseLength(node.height, theme);
+  const minW = lengthOf(node.minWidth, theme, availW, 0);
+  const maxW = lengthOf(node.maxWidth, theme, availW, Number.POSITIVE_INFINITY);
+  const minH = lengthOf(node.minHeight, theme, availH, 0);
+  const maxH = lengthOf(node.maxHeight, theme, availH, Number.POSITIVE_INFINITY);
+  const outerW = width.mode === 'px' ? width.value : width.mode === 'pct' ? availW * width.value : undefined;
+  const outerH = height.mode === 'px' ? height.value : height.mode === 'pct' ? availH * height.value : undefined;
+  // 先过 min/max 再排版：`width:100% + maxWidth:460` 的折行/网格列数必须按 460 算。
+  const effectiveW = outerW !== undefined ? clamp(outerW, minW, maxW) : undefined;
+  const effectiveH = outerH !== undefined ? clamp(outerH, minH, maxH) : undefined;
+  const innerAvailW = effectiveW !== undefined
+    ? Math.max(0, effectiveW - insetL - insetR)
+    : Math.max(0, Math.min(availW, maxW) - insetL - insetR);
+  const innerAvailH = effectiveH !== undefined
+    ? Math.max(0, effectiveH - insetT - insetB)
+    : Math.max(0, Math.min(availH, maxH) - insetT - insetB);
   let content: Size = { w: 0, h: 0 };
 
   switch (kind) {
     case 'text':
-      content = textSize(node, paint, ctx, data, innerAvailW);
+      content = textSize(node, paint, ctx, data, innerAvailW).size;
       break;
     case 'bar':
       content = { w: 0, h: node.bar?.thickness ?? 4 };
@@ -288,9 +369,9 @@ function intrinsic(node: UiNode, availW: number, availH: number, ctx: Ctx, data:
       const label = kind === 'button' ? textOf(node.text, ctx, data).text : '';
       const textW = label === '' ? 0 : textWidth(label, paint, ctx);
       const control = node.control;
-      const minW = control?.kind === 'range' ? space(theme, 12) : control?.kind === 'select' ? space(theme, 16) : 0;
+      const minControlW = control?.kind === 'range' ? space(theme, 12) : control?.kind === 'select' ? space(theme, 16) : 0;
       content = {
-        w: Math.max(textW, minW),
+        w: Math.max(textW, minControlW),
         h: paint.lineHeight ?? (paint.fontSize ?? 14) * 1.4,
       };
       break;
@@ -304,16 +385,12 @@ function intrinsic(node: UiNode, availW: number, availH: number, ctx: Ctx, data:
     }
   }
 
-  let w = content.w + pad.left + pad.right;
-  let h = content.h + pad.top + pad.bottom;
-  const width = parseLength(node.width, theme);
-  if (width.mode === 'px') w = width.value;
-  else if (width.mode === 'pct') w = availW * width.value;
-  const height = parseLength(node.height, theme);
-  if (height.mode === 'px') h = height.value;
-  else if (height.mode === 'pct') h = availH * height.value;
-  w = clamp(w, lengthOf(node.minWidth, theme, availW, 0), lengthOf(node.maxWidth, theme, availW, Number.POSITIVE_INFINITY));
-  h = clamp(h, lengthOf(node.minHeight, theme, availH, 0), lengthOf(node.maxHeight, theme, availH, Number.POSITIVE_INFINITY));
+  let w = content.w + insetL + insetR;
+  let h = content.h + insetT + insetB;
+  if (effectiveW !== undefined) w = effectiveW;
+  if (effectiveH !== undefined) h = effectiveH;
+  w = clamp(w, minW, maxW);
+  h = clamp(h, minH, maxH);
   return { w: Math.max(0, round2(w)), h: Math.max(0, round2(h)) };
 }
 
@@ -322,6 +399,58 @@ function lengthOf(value: unknown, theme: UiTheme, base: number, fallback: number
   if (parsed.mode === 'px') return parsed.value;
   if (parsed.mode === 'pct') return base * parsed.value;
   return fallback;
+}
+
+interface GridMetrics {
+  readonly columns: number;
+  readonly rows: number;
+  readonly cellW: number;
+  readonly cellH: number;
+  readonly gap: number;
+}
+
+/** 网格的列宽/行高/间距只在这里算一次：布局、格线、落格三处共用。 */
+function gridMetrics(
+  node: UiNode,
+  innerW: number,
+  innerH: number,
+  ctx: Ctx,
+  data: UiData,
+  items: readonly RepeatItem[],
+): GridMetrics {
+  const theme = ctx.theme;
+  const grid = node.grid ?? {};
+  const gapValue = parseLength(grid.gap ?? node.gap, theme);
+  const gap = gapValue.mode === 'px' ? gapValue.value : 0;
+  const minCell = grid.minCell ?? 64;
+  const declaredColumns = numberValue(grid.columns, data);
+  const columns = Math.max(1, declaredColumns ?? Math.floor((innerW + gap) / (minCell + gap)));
+  const cellW = Math.max(0, (innerW - gap * (columns - 1)) / columns);
+  const cellH = grid.cellHeight ?? Math.max(
+    0,
+    ...items.map((item) => intrinsic(item.node, cellW, innerH, ctx, item.data).h),
+  );
+  const autoRows = Math.ceil(items.length / columns);
+  const placedRows = items.reduce((max, item) => {
+    const place = readPlace(node, item.data);
+    return place ? Math.max(max, place.y + place.h) : max;
+  }, 0);
+  const rows = Math.max(autoRows, placedRows, numberValue(grid.rows, data) ?? 0);
+  return { columns, rows, cellW, cellH, gap };
+}
+
+/** 固定网格的落位：取 `grid.place` 指向的对象，非法值按自动流处理。 */
+function readPlace(node: UiNode, data: UiData): UiGridPlace | null {
+  const path = node.grid?.place;
+  if (!path) return null;
+  const raw = readPath(data, path);
+  if (raw === null || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  const pick = (key: string, fallback: number): number => {
+    const numeric = Number(value[key]);
+    return Number.isFinite(numeric) ? Math.max(0, Math.round(numeric)) : fallback;
+  };
+  return { x: pick('x', 0), y: pick('y', 0), w: Math.max(1, pick('w', 1)), h: Math.max(1, pick('h', 1)) };
 }
 
 /** 容器的内容尺寸（不含自身 padding）。 */
@@ -337,22 +466,21 @@ function flowSize(
   const gap = gapOf(node, theme);
   const flow = kind === 'list' ? 'column' : kind === 'grid' ? 'grid' : node.flow ?? 'column';
   if (flow === 'grid') {
-    const items = repeatItems(node, data);
-    if (items.length === 0) return { w: availW, h: 0 };
-    const grid = node.grid ?? {};
-    const cellGap = parseLength(grid.gap ?? node.gap, theme);
-    const gapPx = cellGap.mode === 'px' ? cellGap.value : 0;
-    const minCell = grid.minCell ?? 64;
-    const columns = Math.max(1, grid.columns ?? Math.floor((availW + gapPx) / (minCell + gapPx)));
-    const cellW = grid.columns !== undefined && grid.columns > 0
-      ? Math.max(0, (availW - gapPx * (columns - 1)) / columns)
-      : minCell;
-    const cellH = grid.cellHeight ?? Math.max(
-      0,
-      ...items.map((item) => intrinsic(item.node, cellW, availH, ctx, item.data).h),
-    );
-    const rows = Math.ceil(items.length / columns);
-    return { w: availW, h: rows * cellH + Math.max(0, rows - 1) * gapPx };
+    const items = childrenOf(node, data);
+    if (items.length === 0) {
+      // 空容器也要占住声明的行数，否则搜空的箱子会让整列塌成 0 高。
+      const declaredRows = numberValue(node.grid?.rows, data) ?? 0;
+      const cellH = node.grid?.cellHeight ?? 0;
+      return {
+        w: availW,
+        h: declaredRows > 0 ? declaredRows * cellH + (declaredRows - 1) * gap : 0,
+      };
+    }
+    const metrics = gridMetrics(node, availW, availH, ctx, data, items);
+    return {
+      w: availW,
+      h: metrics.rows * metrics.cellH + Math.max(0, metrics.rows - 1) * metrics.gap,
+    };
   }
   const items = childrenOf(node, data);
   if (items.length === 0) return { w: 0, h: 0 };
@@ -388,6 +516,10 @@ function frameOf(
     text?: string;
     attrs?: Record<string, string>;
     control?: UiFrame['control'];
+    interaction?: UiFrame['interaction'];
+    scroll?: UiFrame['scroll'];
+    gridPlace?: UiFrame['gridPlace'];
+    truncated?: boolean;
     pad?: readonly [number, number, number, number];
   },
 ): UiFrame {
@@ -405,51 +537,84 @@ function frameOf(
     style,
     kind: node.kind ?? 'box',
     ...(isLeaf && extra.pad ? { pad: extra.pad } : {}),
+    ...(node.scroll ? { scroll: node.scroll } : {}),
     ...extra,
   };
+}
+
+function actionOf(spec: { action: string; actionBind?: string }, data: UiData): string {
+  if (!spec.actionBind) return spec.action;
+  const bound = readPath(data, spec.actionBind);
+  return bound === undefined || bound === null || bound === '' ? spec.action : String(bound);
+}
+
+function optionList(raw: unknown): readonly UiOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is { value: unknown; label: unknown } => entry !== null && typeof entry === 'object')
+    .map((entry) => ({ value: String(entry.value ?? ''), label: String(entry.label ?? '') }));
 }
 
 function controlOf(node: UiNode, data: UiData): UiFrame['control'] | undefined {
   const control = node.control;
   if (!control) return undefined;
+  const action = actionOf(control, data);
+  if (action === '') return undefined;
   const raw = control.value ? readPath(data, control.value) : undefined;
   const kind = node.kind === 'button'
     ? 'button'
     : control.kind ?? (node.kind === 'select' ? 'select' : 'text');
-  const value = kind === 'range' || kind === 'text'
-    ? (raw === undefined || raw === null ? '' : String(raw))
-    : (raw === undefined || raw === null ? '' : String(raw));
+  const text = raw === undefined || raw === null ? '' : String(raw);
   return {
-    action: control.action,
+    action,
     kind,
-    value: kind === 'range' ? Number(value) || 0 : value,
+    value: kind === 'range' ? Number(text) || 0 : text,
     min: control.min,
     max: control.max,
     step: control.step,
-    placeholder: control.placeholder,
-    options: control.options,
+    placeholder: control.placeholderBind
+      ? String(readPath(data, control.placeholderBind) ?? '')
+      : control.placeholder,
+    options: control.optionsBind ? optionList(readPath(data, control.optionsBind)) : control.options,
+    disabled: control.disabledWhen ? evalCondition(control.disabledWhen, data) : false,
   };
 }
 
+function interactionOf(node: UiNode, data: UiData): UiFrame['interaction'] | undefined {
+  const spec = node.interaction;
+  if (!spec) return undefined;
+  if (spec.disabledWhen && evalCondition(spec.disabledWhen, data)) return undefined;
+  const action = actionOf(spec, data);
+  if (action === '') return undefined;
+  const raw = spec.value ? readPath(data, spec.value) : undefined;
+  const value = raw === undefined || raw === null
+    ? undefined
+    : typeof raw === 'number' ? raw : String(raw);
+  return { action, value, drag: spec.drag };
+}
+
 function place(
-  node: UiNode,
+  nodeInput: UiNode,
   rect: UiRect,
   key: string,
   parent: string | null,
   ctx: Ctx,
   data: UiData,
+  gridPlace?: UiGridPlace,
 ): void {
+  const node = applyResponsive(nodeInput, data);
   if (!isVisible(node, data)) return;
   const theme = ctx.theme;
   const kind = node.kind ?? 'box';
   const style = resolveStyle(node, data);
-  const paint = paintStyle(node, style, ctx, data);
+  let paint = paintStyle(node, style, ctx, data);
   const pad = paddingOf(node, theme);
+  const border = paint.borderWidth ?? 0;
   const inner: UiRect = {
-    x: rect.x + pad.left,
-    y: rect.y + pad.top,
-    w: Math.max(0, rect.w - pad.left - pad.right),
-    h: Math.max(0, rect.h - pad.top - pad.bottom),
+    x: rect.x + border + pad.left,
+    y: rect.y + border + pad.top,
+    w: Math.max(0, rect.w - (border + pad.left) - (border + pad.right)),
+    h: Math.max(0, rect.h - (border + pad.top) - (border + pad.bottom)),
   };
   const tag: UiFrame['tag'] = kind === 'button' ? 'button'
     : kind === 'input' ? 'input'
@@ -457,11 +622,25 @@ function place(
         : kind === 'text' ? 'span' : 'div';
 
   const control = controlOf(node, data);
-  const attrs: Record<string, string> = { 'data-ui-key': key, 'data-ui-node': node.id };
+  const interaction = interactionOf(node, data);
+  const attrs: Record<string, string> = { 'data-ui-key': key, 'data-ui-node': node.id, 'data-ui-kind': kind };
   if (node.role) attrs['data-ui-role'] = node.role;
-  if (control) attrs['data-ui-action'] = control.action;
+  if (node.ariaLabel) {
+    const label = readPath(data, node.ariaLabel);
+    if (label !== undefined && label !== null) attrs['aria-label'] = String(label);
+  }
+  if (control) {
+    if (control.disabled) attrs['data-ui-disabled'] = 'true';
+    else attrs['data-ui-action'] = control.action;
+  }
+  if (interaction) {
+    attrs['data-ui-action'] = interaction.action;
+    if (interaction.value !== undefined) attrs['data-ui-value'] = String(interaction.value);
+    if (interaction.drag) attrs['data-ui-drag'] = 'true';
+  }
 
   let text: string | undefined;
+  let truncated = false;
   if (kind === 'text' || kind === 'button') {
     const resolved = textOf(node.text, ctx, data);
     if (resolved.missing) {
@@ -472,11 +651,34 @@ function place(
     }
     text = resolved.text;
     if (node.text?.wrap && resolved.text !== '') {
-      const width = Math.max(1, rect.w);
       const font = fontOf(paint);
       const spacing = (paint.letterSpacing ?? 0) * font.size;
-      const wrapped = wrapText(resolved.text, width, font, (value, f) => ctx.measure(value, f) + Math.max(0, [...value].length - 1) * spacing, node.text.maxLines ?? 3);
-      text = wrapped.lines.join('\n');
+      const wrapped = wrapText(
+        resolved.text,
+        Math.max(1, inner.w),
+        font,
+        (value, f) => ctx.measure(value, f) + [...value].length * spacing,
+        node.text.maxLines ?? 3,
+      );
+      text = truncateLines(wrapped.lines, wrapped.truncated).join('\n');
+      truncated = wrapped.truncated;
+    }
+  }
+
+  let gridItems: readonly RepeatItem[] | null = null;
+  if (kind === 'grid' && node.grid?.showCells) {
+    gridItems = childrenOf(node, data);
+    const metrics = gridMetrics(node, inner.w, inner.h, ctx, data, gridItems);
+    if (metrics.cellW > 0 && metrics.cellH > 0) {
+      paint = {
+        ...paint,
+        grid: {
+          cellW: round2(metrics.cellW),
+          cellH: round2(metrics.cellH),
+          gap: round2(metrics.gap),
+          color: color(node.grid.cellColor ?? 'lineSoft', theme, data) ?? 'transparent',
+        },
+      };
     }
   }
 
@@ -484,6 +686,9 @@ function place(
     text,
     attrs,
     control,
+    interaction,
+    truncated,
+    ...(gridPlace ? { gridPlace } : {}),
     pad: [pad.top, pad.right, pad.bottom, pad.left],
   });
   ctx.frames.push(frame);
@@ -517,11 +722,11 @@ function place(
   }
 
   const flow = kind === 'list' ? 'column' : kind === 'grid' ? 'grid' : node.flow ?? 'column';
-  const items = childrenOf(node, data);
+  const items = gridItems ?? childrenOf(node, data);
   if (items.length === 0) return;
 
   if (flow === 'grid') {
-    placeGrid(node, items, inner, key, ctx);
+    placeGrid(node, items, inner, key, ctx, data);
     return;
   }
 
@@ -586,7 +791,7 @@ function place(
 function placeOverlay(items: readonly RepeatItem[], inner: UiRect, key: string, ctx: Ctx): void {
   const theme = ctx.theme;
   items.forEach((item) => {
-    const node = item.node;
+    const node = applyResponsive(item.node, item.data);
     const size = intrinsic(node, inner.w, inner.h, ctx, item.data);
     const width = parseLength(node.width, theme);
     const height = parseLength(node.height, theme);
@@ -600,33 +805,49 @@ function placeOverlay(items: readonly RepeatItem[], inner: UiRect, key: string, 
     else if (anchor.x === 'right') x = inner.x + inner.w - w;
     if (anchor.y === 'center') y = inner.y + (inner.h - h) / 2;
     else if (anchor.y === 'bottom') y = inner.y + inner.h - h;
-    x += anchor.dx ?? offset.x ?? 0;
-    y += anchor.dy ?? offset.y ?? 0;
+    x += numberValue(anchor.dx, item.data) ?? numberValue(offset.x, item.data) ?? 0;
+    y += numberValue(anchor.dy, item.data) ?? numberValue(offset.y, item.data) ?? 0;
     const itemKey = `${key}/${node.id}${item.suffix === '' ? '' : `#${item.suffix}`}`;
     place(node, { x, y, w, h }, itemKey, key, ctx, item.data);
   });
 }
 
-function placeGrid(node: UiNode, items: readonly RepeatItem[], inner: UiRect, key: string, ctx: Ctx): void {
-  const theme = ctx.theme;
-  const grid = node.grid ?? {};
-  const gapValue = parseLength(grid.gap ?? node.gap, theme);
-  const gap = gapValue.mode === 'px' ? gapValue.value : 0;
-  const minCell = grid.minCell ?? 64;
-  const columns = Math.max(1, grid.columns ?? Math.floor((inner.w + gap) / (minCell + gap)));
-  const cellW = Math.max(0, (inner.w - gap * (columns - 1)) / columns);
-  const cellH = grid.cellHeight ?? Math.max(0, ...items.map((item) => intrinsic(item.node, cellW, inner.h, ctx, item.data).h));
+function placeGrid(
+  node: UiNode,
+  items: readonly RepeatItem[],
+  inner: UiRect,
+  key: string,
+  ctx: Ctx,
+  data: UiData,
+): void {
+  const metrics = gridMetrics(node, inner.w, inner.h, ctx, data, items);
+  const fixed = node.grid?.place !== undefined;
   items.forEach((item, index) => {
-    const column = index % columns;
-    const row = Math.floor(index / columns);
+    const placed = readPlace(node, item.data);
+    if (fixed && !placed) {
+      ctx.issues.push({
+        code: 'ui/grid-unplaced',
+        severity: 'warn',
+        screen: '',
+        node: item.node.id,
+        detail: `落格路径 '${node.grid?.place}' 取不到 {x,y,w,h}，该条不落帧`,
+      });
+      return;
+    }
+    const cell: UiGridPlace = placed ?? {
+      x: index % metrics.columns,
+      y: Math.floor(index / metrics.columns),
+      w: 1,
+      h: 1,
+    };
     const rect: UiRect = {
-      x: inner.x + column * (cellW + gap),
-      y: inner.y + row * (cellH + gap),
-      w: cellW,
-      h: cellH,
+      x: inner.x + cell.x * (metrics.cellW + metrics.gap),
+      y: inner.y + cell.y * (metrics.cellH + metrics.gap),
+      w: metrics.cellW * cell.w + metrics.gap * (cell.w - 1),
+      h: metrics.cellH * cell.h + metrics.gap * (cell.h - 1),
     };
     const itemKey = `${key}/${item.node.id}#${item.suffix}`;
-    place(item.node, rect, itemKey, key, ctx, item.data);
+    place(item.node, rect, itemKey, key, ctx, item.data, cell);
   });
 }
 
@@ -664,28 +885,53 @@ export interface LayoutOptions {
   readonly data?: UiData;
   readonly measure?: UiMeasure;
   readonly translate?: (key: string) => string;
+  /** 运行期关掉门禁；烘焙脚本保持默认开。 */
+  readonly runGates?: boolean;
+  /** 运行期不需要账本哈希；烘焙脚本保持默认开。 */
+  readonly computeHash?: boolean;
+}
+
+/** 静态校验一次，之后每次重绘只做布局。 */
+export interface PreparedScreen {
+  readonly screen: UiScreen;
+  readonly theme: UiTheme;
+  readonly issues: readonly UiIssue[];
+}
+
+export function prepareScreen(screen: UiScreen, theme: UiTheme): PreparedScreen {
+  const issues = validateScreen(screen, theme).map((entry) => ({ ...entry, screen: screen.id }));
+  return { screen, theme, issues };
 }
 
 /**
- * 烘焙一屏：校验 → 布局 → 门禁 → 账本。
+ * 布局一屏：校验结果来自 `prepareScreen`，这里只算帧。
  *
  * `data` 缺省时用配方里的 `fixtures.default`；没有 fixture 的屏只能在烘焙脚本里
  * 显式给数据，否则绑定全空、门禁会报一串 `ui/bind-missing`——这是有意的。
+ * 布局数据里注入保留命名空间 `$viewport` / `$screen`，配方据此做窄屏分支。
  */
-export function bakeScreen(screen: UiScreen, theme: UiTheme, options: LayoutOptions): UiPlan {
+export function layoutScreen(prepared: PreparedScreen, options: LayoutOptions): UiPlan {
+  const { screen, theme } = prepared;
   const measure = options.measure ?? estimateMeasure;
-  const data = options.data ?? screen.fixtures?.default ?? {};
-  const validation = validateScreen(screen, theme);
+  const viewport = {
+    w: Math.max(1, Math.round(options.viewport.w)),
+    h: Math.max(1, Math.round(options.viewport.h)),
+  };
+  const baseData = options.data ?? screen.fixtures?.default ?? {};
+  const data: UiData = {
+    ...baseData,
+    $viewport: { w: viewport.w, h: viewport.h },
+    $screen: { id: screen.id },
+  };
   const ctx: Ctx = {
     theme,
     measure,
     translate: options.translate,
     frames: [],
-    issues: validation.map((entry) => ({ ...entry, screen: screen.id })),
+    issues: prepared.issues.map((entry) => ({ ...entry, screen: screen.id })),
     order: 0,
   };
 
-  const viewport = { w: Math.max(1, Math.round(options.viewport.w)), h: Math.max(1, Math.round(options.viewport.h)) };
   const root: UiNode = screen.pointer
     ? { ...screen.root, style: { pointer: screen.pointer, ...screen.root.style } }
     : screen.root;
@@ -695,7 +941,9 @@ export function bakeScreen(screen: UiScreen, theme: UiTheme, options: LayoutOpti
   }
 
   const frames = ctx.frames;
-  const gates = runUiGates({ screen: screen.id, theme, viewport, frames, data, measure });
+  const gates = options.runGates === false
+    ? []
+    : runUiGates({ screen: screen.id, theme, viewport, frames, data, measure, budget: screen.budget?.frames });
   const issues = [...ctx.issues.map((entry) => ({ ...entry, screen: screen.id })), ...gates];
   return {
     screen: screen.id,
@@ -704,6 +952,11 @@ export function bakeScreen(screen: UiScreen, theme: UiTheme, options: LayoutOpti
     frames,
     issues,
     verdict: verdictOf(issues),
-    hash: planHash(screen, viewport, frames),
+    hash: options.computeHash === false ? '' : planHash(screen, viewport, frames),
   };
+}
+
+/** 烘焙一屏：校验 → 布局 → 门禁 → 账本。脚本/测试入口保持不变。 */
+export function bakeScreen(screen: UiScreen, theme: UiTheme, options: LayoutOptions): UiPlan {
+  return layoutScreen(prepareScreen(screen, theme), options);
 }

@@ -18,7 +18,7 @@ import { SceneBakeError } from "../errors.js";
 export interface ReliefBump {
   /** 沿脊线的归一化位置 0→1（0 = 起点，1 = 终点）。 */
   readonly at: number;
-  /** 沿脊线的高斯尺度（0→1，同单位）；越小越「点状」。 */
+  /** 沿脊线的高斯尺度（0→1，同单位）；越小越「点状」。compact 核下即**支撑半径**。 */
   readonly span: number;
   /** 环向中心角（度）。0 = 正面（+z 侧），±180 = 背面。 */
   readonly deg: number;
@@ -26,7 +26,39 @@ export interface ReliefBump {
   readonly degSpan: number;
   /** 位移（米）。正 = 外凸（鼻梁/唇珠），负 = 内凹（眼窝/人中）。 */
   readonly height: number;
+  /**
+   * 核形状。默认 "gaussian"。
+   *
+   * "gaussian" 的支撑是无限大的：`span` 是 σ，在 `at ± span` 处权重仍有 0.37，
+   * `at ± 2·span` 处还有 0.018。于是「让起伏平滑」所需的宽 span 必然「污染邻居」——
+   * 实测鼻梁的 at 落在鼻根、span 0.135，把眼线高度（距 at 只有 0.075）也推前 7.7 mm，
+   * 而眼球/眼睑补片不跟着走，眼睛上半整片沉进皮肤。这是核的性质，不是参数能调的。
+   *
+   * "compact" 用紧支撑核 w = (1−u²)³（|u| < 1，u = hypot(轴向, 环向)）：
+   * 支撑外**严格为 0**，且在 |u| = 1 处值与一二阶导都为 0，仍然 C² 平滑。
+   * 于是「局部」与「平滑」不再互相矛盾 —— 需要限定作用范围的特征（鼻、唇、眼窝、
+   * 颏唇沟）用它；需要与邻居自然融合的大面积起伏（颅顶、颊部整体鼓起）仍可用 gaussian。
+   */
+  readonly shape?: ReliefShape;
 }
+
+export type ReliefShape = "gaussian" | "compact";
+
+const RELIEF_SHAPES: readonly ReliefShape[] = ["gaussian", "compact"];
+
+/**
+ * 位移方向。
+ *
+ * - `normal`（默认）：沿该顶点处**表面的外法线**平移 `shift` 米。位移量与截面尺寸无关，
+ *   椭圆截面、锥形收窄、球冠处都不会改变「隆起 3 mm」的实际含义，也不会自交。
+ * - `radial`：沿「顶点到脊线」的径向缩放。只在圆形截面上与 `normal` 等价；
+ *   椭圆截面（rx≠rz）上两者夹角可达 30°+，在下颌那种陡收窄处会把相邻站的推出方向
+ *   互相拧起来，表面自交 → 逐站的 z-fighting（实测正脸下半部 4 条断续白花纹）。
+ *   保留它只为兼容既有配方，新配方一律用 `normal`。
+ */
+export type ReliefDirection = "normal" | "radial";
+
+const RELIEF_DIRECTIONS: readonly ReliefDirection[] = ["normal", "radial"];
 
 const DEG = Math.PI / 180;
 
@@ -40,6 +72,7 @@ function readBumps(value: unknown, key: string): ReliefBump[] {
     const deg = Number(record["deg"]);
     const degSpan = Number(record["degSpan"]);
     const height = Number(record["height"]);
+    const shape = record["shape"] === undefined ? "gaussian" : String(record["shape"]);
     const checks: [string, number, boolean][] = [
       [`${key}[${index}].at`, at, Number.isFinite(at) && at >= 0 && at <= 1],
       [`${key}[${index}].span`, span, Number.isFinite(span) && span > 0 && span <= 1],
@@ -50,7 +83,13 @@ function readBumps(value: unknown, key: string): ReliefBump[] {
     for (const [name, _value, ok] of checks) {
       if (!ok) throw new SceneBakeError("props/param-invalid", `${name}: 取值越界`, { relief: record });
     }
-    return { at, span, deg, degSpan, height };
+    if (!RELIEF_SHAPES.includes(shape as ReliefShape)) {
+      throw new SceneBakeError("props/param-invalid", `${key}[${index}].shape: 未知核形状`, {
+        relief: record,
+        allowed: RELIEF_SHAPES,
+      });
+    }
+    return { at, span, deg, degSpan, height, shape: shape as ReliefShape };
   });
 }
 
@@ -93,11 +132,20 @@ export function applyRelief(
   geometry: THREE.BufferGeometry,
   spine: readonly (readonly [number, number, number])[],
   bumps: readonly ReliefBump[],
+  direction: ReliefDirection = "normal",
 ): THREE.BufferGeometry {
   if (bumps.length === 0) return geometry;
   const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
   if (!position) throw new SceneBakeError("relief/position-missing", "relief 需要 position 属性");
   if (spine.length < 2) throw new SceneBakeError("relief/spine-too-short", "relief 需要 ≥2 个脊线点");
+
+  const clone = geometry.clone();
+  // `direction:"normal"` 必须先把**原始面**的法线算出来：位移方向用的是「这一处表面朝哪」，
+  // 不是「相对于脊线中心朝哪」。若用径向，椭圆截面（rx≠rz）上两个方向不等，
+  // 在陡收窄的下颌处夹角可达 30°+，相邻站的推出方向互相拧 → 面自交 → 逐站 z-fighting。
+  const needsNormals = direction === "normal";
+  if (needsNormals && !clone.getAttribute("normal")) clone.computeVertexNormals();
+  const normal = needsNormals ? (clone.getAttribute("normal") as THREE.BufferAttribute) : undefined;
 
   // 预计算每段的长度与累计长度，用于把顶点投到脊线上取归一化 t。
   const segments = spine.length - 1;
@@ -112,7 +160,6 @@ export function applyRelief(
   }
   const total = cumulative[segments]! || 1;
 
-  const clone = geometry.clone();
   const attribute = clone.getAttribute("position") as THREE.BufferAttribute;
   for (let vertex = 0; vertex < attribute.count; vertex += 1) {
     const px = attribute.getX(vertex);
@@ -174,13 +221,34 @@ export function applyRelief(
       if (difference > 180) difference -= 360;
       if (difference < -180) difference += 360;
       const lateral = difference / bump.degSpan;
-      const weight = Math.exp(-(axial * axial) - (lateral * lateral));
-      if (weight > 1e-4) shift += bump.height * weight;
+      let weight: number;
+      if (bump.shape === "compact") {
+        // 紧支撑核：u 为归一化椭圆半径，支撑外严格 0，支撑边界处 C² 连续。
+        const u = Math.hypot(axial, lateral);
+        if (u >= 1) continue;
+        const inner = 1 - u * u;
+        weight = inner * inner * inner;
+      } else {
+        weight = Math.exp(-(axial * axial) - (lateral * lateral));
+        if (weight <= 1e-4) continue;
+      }
+      shift += bump.height * weight;
     }
 
     if (shift !== 0) {
-      const scale = (radius + shift) / radius;
-      attribute.setXYZ(vertex, cx + rx * scale, cy + ry * scale, cz + rz * scale);
+      if (normal) {
+        // 沿该顶点的**真实外法线**平移。位移量以米为单位，与半径无关——
+        // 这是「隆起 3 mm」在任何截面尺寸下都等于 3 mm 的唯一写法。
+        attribute.setXYZ(
+          vertex,
+          px + normal.getX(vertex) * shift,
+          py + normal.getY(vertex) * shift,
+          pz + normal.getZ(vertex) * shift,
+        );
+      } else {
+        const scale = (radius + shift) / radius;
+        attribute.setXYZ(vertex, cx + rx * scale, cy + ry * scale, cz + rz * scale);
+      }
     }
   }
 

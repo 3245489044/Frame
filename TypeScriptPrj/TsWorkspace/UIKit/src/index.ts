@@ -19,4 +19,5 @@ export * from './layout.js';
 export * from './gates.js';
 export * from './paint.js';
 export * from './preview.js';
+export * from './stage.js';
 export * from './dom.js';

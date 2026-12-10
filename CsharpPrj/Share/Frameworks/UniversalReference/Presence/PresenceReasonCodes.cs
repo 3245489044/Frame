@@ -21,6 +21,9 @@ public static class PresenceReasonCodes
     /// <summary>已证实不存在（读面 id + 查询键）。</summary>
     public const string AbsentConfirmed = Prefix + "absent-confirmed";
 
+    /// <summary>键非法/为空（不可判定；禁折叠为不存在）。</summary>
+    public const string InvalidKey = Prefix + "invalid-key";
+
     /// <summary>该键类型不支持该探针。</summary>
     public const string UnsupportedKind = Prefix + "unsupported-kind";
 }

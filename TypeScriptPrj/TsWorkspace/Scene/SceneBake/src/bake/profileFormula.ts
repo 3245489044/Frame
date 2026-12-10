@@ -56,11 +56,37 @@ export interface ProfileFormula {
    * 真实母线都不超过 0.2 mm」，与站数无关。见 `bake/tolerance.ts`。
    */
   readonly maxSagitta?: number;
+  /**
+   * 沿母线参数 `t` 的最大站距（t 的步长，0–1 归一化）。
+   *
+   * `maxSagitta` 只管「曲线别失真」，管不了「每几毫米得有一个顶点」——两者是不同的需求：
+   * 一段几乎笔直的母线（弦高 ≈ 0）用 3 站就够画圆了，但**浮雕核的支撑边界**落在
+   * 3 站的间距里就无处兑现，顶点直接跨过边界，正脸上留下一道硬折痕。
+   *
+   * 也就是说：`maxSagitta` 是**几何精度**规格，`maxSpacing` 是**采样分辨率**规格。
+   * 需要做表面起伏（`relief`）的部件必须给 `maxSpacing`，值 = 最窄起伏的支撑宽度 / 3：
+   * 支撑 6 mm 的起伏要求站距 ≤ 2 mm，头高 199 mm 即 `maxSpacing ≈ 0.01`。
+   *
+   * 与 `maxStations` 冲突时显式失败，不静默降级——交一个比规格粗的网格比报错更糟。
+   */
+  readonly maxSpacing?: number;
   /** 容限模式的站数上限（= `samples`）。 */
   readonly maxStations: number;
 }
 
 const AXIS_INDEX: Record<"x" | "y" | "z", 0 | 1 | 2> = { x: 0, y: 1, z: 2 };
+
+/**
+ * 母线纵向采样的上限。
+ *
+ * 原先是硬编码 48（与 `curve.ts` 的 `MAX_SAMPLES` 各写一份，值还不一样）。
+ * 但「控制点数」和「采样数」是两件事：控制点表达**整体轮廓**（16 点够），
+ * 采样数决定**浮雕核的支撑边界能不能被兑现**。compact 核在边界处 C² 连续，
+ * 采样不足时顶点直接跨过边界，正脸上会留下一条条硬折痕（实测唇/鼻下/颏/颊四条）。
+ * 2.5 mm 站距需要 80 站（头高 199 mm），48 站只有 4.1 mm，压不下去。
+ * 放宽到 96 与 `curve.ts` 的 64 一同作为上限；三角数由门禁 `budget-triangles` 兜底。
+ */
+const MAX_PROFILE_SAMPLES = 96;
 
 function invalid(key: string, message: string, detail?: Record<string, unknown>): never {
   throw new SceneBakeError("props/param-invalid", `${key}: ${message}`, detail ?? {});
@@ -105,14 +131,14 @@ export function readProfileFormula(
   }
   let stationCap = samples;
   if (maxSagitta === undefined) {
-    if (!Number.isFinite(samples) || samples < 2 || samples > 48) {
-      invalid(`${key}.samples`, `采样数必须在 [2,48]，实际 ${String(record["samples"])}`);
+    if (!Number.isFinite(samples) || samples < 2 || samples > MAX_PROFILE_SAMPLES) {
+      invalid(`${key}.samples`, `采样数必须在 [2,${MAX_PROFILE_SAMPLES}]，实际 ${String(record["samples"])}`);
     }
   } else if (record["samples"] === undefined) {
     // 容限模式：`samples` 只是上限，缺省取历史最大值，语义不丢。
-    stationCap = 48;
-  } else if (!Number.isFinite(samples) || samples < 2 || samples > 48) {
-    invalid(`${key}.samples`, `站数上限必须在 [2,48]，实际 ${String(record["samples"])}`);
+    stationCap = MAX_PROFILE_SAMPLES;
+  } else if (!Number.isFinite(samples) || samples < 2 || samples > MAX_PROFILE_SAMPLES) {
+    invalid(`${key}.samples`, `站数上限必须在 [2,${MAX_PROFILE_SAMPLES}]，实际 ${String(record["samples"])}`);
   }
 
   const axisValue = record["axis"] ?? "y";
@@ -126,6 +152,15 @@ export function readProfileFormula(
   }
   const method: ProfileMethod = methodRaw;
 
+  const spacingRaw = record["maxSpacing"];
+  let maxSpacing: number | undefined;
+  if (spacingRaw !== undefined && spacingRaw !== null) {
+    if (typeof spacingRaw !== "number" || !Number.isFinite(spacingRaw) || spacingRaw <= 0 || spacingRaw > 0.25) {
+      invalid(`${key}.maxSpacing`, `必须在 (0, 0.25] 内（母线参数的步长），实际 ${String(spacingRaw)}`);
+    }
+    maxSpacing = spacingRaw;
+  }
+
   for (let index = 1; index < points.length; index++) {
     if (!(points[index]![0]! > points[index - 1]![0]!)) {
       invalid(`${key}.points[${index}].t`, "自变量必须严格递增（剖面不能回头）");
@@ -137,6 +172,7 @@ export function readProfileFormula(
     method,
     samples: maxSagitta === undefined ? samples : stationCap,
     ...(maxSagitta === undefined ? {} : { maxSagitta }),
+    ...(maxSpacing === undefined ? {} : { maxSpacing }),
     maxStations: maxSagitta === undefined ? samples : stationCap,
   };
 }
@@ -175,10 +211,49 @@ function sampleFormula(formula: ProfileFormula): { params: number[]; values: num
   };
   const selection = selectAdaptive(build, formula.maxSagitta, formula.maxStations, "profile");
   const reference = build(selection.rows);
+  const indices =
+    formula.maxSpacing === undefined
+      ? selection.indices
+      : refineBySpacing(selection.indices, reference, formula.maxSpacing, formula.maxStations);
   return {
-    params: selection.indices.map((index) => reference[index]![0]!),
-    values: channels.map((_channel, c) => selection.indices.map((index) => reference[index]![c + 1]!)),
+    params: indices.map((index) => reference[index]![0]!),
+    values: channels.map((_channel, c) => indices.map((index) => reference[index]![c + 1]!)),
   };
+}
+
+/**
+ * 在已挑好的站之间补站，使相邻站的参数差 ≤ `spacing`。
+ *
+ * 为什么不并进 `selectAdaptive`：弦高和站距是两个独立的规格，混进一个判据里会让
+ * 「容限达标但站太稀」和「站够密但曲线失真」这两种失败无法区分。这里只做补站，
+ * 不挪动已选站的位置——补站落在参考折线的整行号上，所以补出来的点仍精确在母线上。
+ */
+function refineBySpacing(
+  indices: readonly number[],
+  reference: readonly (readonly number[])[],
+  spacing: number,
+  maxStations: number,
+): number[] {
+  const out: number[] = [indices[0]!];
+  for (let i = 1; i < indices.length; i++) {
+    const a = indices[i - 1]!;
+    const b = indices[i]!;
+    const span = Math.abs(reference[b]![0]! - reference[a]![0]!);
+    const pieces = Math.max(1, Math.ceil(span / spacing - 1e-9));
+    for (let k = 1; k < pieces; k++) {
+      const at = Math.round(a + ((b - a) * k) / pieces);
+      if (out[out.length - 1] !== at) out.push(at);
+    }
+    if (out[out.length - 1] !== b) out.push(b);
+  }
+  if (out.length > maxStations) {
+    throw new SceneBakeError(
+      "geometry/sample-budget",
+      `profile.maxSpacing ${spacing} 需要 ${out.length} 站，超过站数上限 ${maxStations}；放稀 maxSpacing 或提高 samples`,
+      { maxSpacing: spacing, needed: out.length, maxStations },
+    );
+  }
+  return out;
 }
 
 /** 单调三次插值（Fritsch–Carlson）：过点、段内不过冲。 */

@@ -118,7 +118,14 @@ export function partitionGrid(options: GridPartitionOptions): GridPartitionPlan 
   // `created` 保留切分顺序（走廊在前、其余按 pending 顺序），房间内容按这个顺序抽。
   const created: { rect: Rect; corridor: boolean }[] = [];
   let block: Rect = { x: 0, z: 0, w: cells.w, d: cells.d };
-  if (corridorDepth > 0 && cells.d >= corridorDepth + 2) {
+  // 走廊条件：进深方向要留得下"走廊 + 至少一排房间"，即 `corridorDepth + 1`。
+  //
+  // 以前写的是 `+ 2`（走廊 + 两排房间），结果 2 格深的楼体**一整栋没有走廊**：
+  // 体量算子把 4×2 的地块切成 4×1/3×1 之后，绝大多数楼都落在 d = 2 这一档，
+  // 于是"走廊"这个 program 在实际场景里从来不出现，内饰只能在屋里空摆。
+  // 只留一排 3 m 深的房间不是缺陷而是这类临建的标准剖面（走廊一侧开门、房间贴外墙采光），
+  // 所以判据放到 `+ 1`：有进深就切走廊，切不出来才退化成通间。
+  if (corridorDepth > 0 && cells.d >= corridorDepth + 1) {
     created.push({ rect: { x: 0, z: 0, w: cells.w, d: corridorDepth }, corridor: true });
     block = { x: 0, z: corridorDepth, w: cells.w, d: cells.d - corridorDepth };
   }

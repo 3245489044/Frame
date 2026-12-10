@@ -79,7 +79,8 @@ public sealed class WriteThroughTaskPoolStore<TItem> : ITaskPoolPersistence<TIte
         // 写后读自证（消费方同一探针 = _inner.ProbeAsync，与 ITaskQuery 读面同源）：
         // 实体面断言通过不蕴含「读面读得到」。本批为 shadow 档：分叉可见化但不阻断入队
         // （MacroFirst：新判据不得把主流程变成硬失败；翻 enforce 由装配显式开启）。
-        var selfCheck = await new WriteReadSelfCheck()
+        IWriteReadSelfCheck selfCheckPort = new WriteReadSelfCheck();
+        var selfCheck = await selfCheckPort
             .VerifyAsync("task:" + item.TaskKey, new TaskPoolPresenceProbe(_inner.ProbeAsync), item.TaskKey, ct)
             .ConfigureAwait(false);
         if (!selfCheck.Ok)

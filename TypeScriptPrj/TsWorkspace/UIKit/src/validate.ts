@@ -31,6 +31,23 @@ function styleTokens(style: UiStyle | undefined, theme: UiTheme, nodeId: string,
   if (style.shadow !== undefined && theme.shadow?.[style.shadow] === undefined) {
     push('ui/unknown-token', `阴影 '${style.shadow}' 未在主题登记`);
   }
+  if (style.textShadow !== undefined && theme.textShadow?.[style.textShadow] === undefined) {
+    push('ui/unknown-token', `文字阴影 '${style.textShadow}' 未在主题登记`);
+  }
+  if (style.image !== undefined) {
+    // 只认能离线复现的两种来源：内嵌 data URI 与 http(s)。相对路径在预览页/运行期是两套根。
+    const image = style.image;
+    if (typeof image === 'string') {
+      if (!/^(data:image\/|https?:\/\/)/.test(image)) {
+        push('ui/bad-image', `背景图只接受 data:image/* 或 http(s) URL，收到 '${image.slice(0, 32)}…'`);
+      }
+    } else if (typeof image?.bind !== 'string' || image.bind.length === 0) {
+      push('ui/bad-image', '背景图绑定缺少 bind 路径');
+    }
+  }
+  if (style.imageFit !== undefined && style.imageFit !== 'cover' && style.imageFit !== 'contain') {
+    push('ui/bad-image', `imageFit 只接受 cover/contain，收到 '${String(style.imageFit)}'`);
+  }
   if (style.radius !== undefined) {
     if (typeof style.radius === 'string' && style.radius.startsWith('rad:')) {
       const index = Number(style.radius.slice(4));
@@ -43,7 +60,12 @@ function styleTokens(style: UiStyle | undefined, theme: UiTheme, nodeId: string,
   }
 }
 
-function spaceTokens(node: UiNode, theme: UiTheme, out: UiIssue[], screen: string): void {
+function spaceTokens(
+  node: Pick<UiNode, 'id' | 'gap' | 'padding' | 'grid' | 'width' | 'height'>,
+  theme: UiTheme,
+  out: UiIssue[],
+  screen: string,
+): void {
   const check = (value: unknown): void => {
     if (typeof value !== 'string' || !value.startsWith('sp:')) return;
     const index = Number(value.slice(3));
@@ -108,19 +130,53 @@ function walk(
     styleTokens(state.style, theme, id, out, screen.id);
     conditionPath(state.when, id, out, screen.id);
   }
+  for (const entry of node.responsive ?? []) {
+    conditionPath(entry.when, id, out, screen.id);
+    styleTokens(entry.style, theme, id, out, screen.id);
+    spaceTokens({ ...node, ...entry, id }, theme, out, screen.id);
+    if (entry.grid?.cellColor !== undefined && typeof entry.grid.cellColor === 'string') {
+      if (theme.colors[entry.grid.cellColor] === undefined && !parseColor(entry.grid.cellColor)) {
+        out.push({ code: 'ui/unknown-token', severity: 'fail', screen: screen.id, node: id, detail: `格线色 '${entry.grid.cellColor}' 未登记` });
+      }
+    }
+  }
   conditionPath(node.visibleWhen, id, out, screen.id);
+  conditionPath(node.control?.disabledWhen, id, out, screen.id);
+  conditionPath(node.interaction?.disabledWhen, id, out, screen.id);
   spaceTokens(node, theme, out, screen.id);
 
-  if ((kind === 'text' || kind === 'button') && !node.text && !node.control?.action) {
+  const grid = node.grid;
+  if (grid?.cellColor !== undefined && typeof grid.cellColor === 'string') {
+    if (theme.colors[grid.cellColor] === undefined && !parseColor(grid.cellColor)) {
+      out.push({ code: 'ui/unknown-token', severity: 'fail', screen: screen.id, node: id, detail: `格线色 '${grid.cellColor}' 未登记` });
+    }
+  }
+  if (grid?.place !== undefined && (grid.columns === undefined || grid.cellHeight === undefined)) {
+    out.push({
+      code: 'ui/bad-grid', severity: 'fail', screen: screen.id, node: id,
+      detail: 'grid.place 需要同时写 columns 与 cellHeight，否则落格尺寸不可复现',
+    });
+  }
+  if (node.scroll !== undefined && node.scroll !== 'y' && node.scroll !== 'x' && node.scroll !== 'both') {
+    out.push({ code: 'ui/bad-scroll', severity: 'fail', screen: screen.id, node: id, detail: `scroll 只接受 y/x/both，收到 '${String(node.scroll)}'` });
+  }
+  if (node.interaction && !node.interaction.action && !node.interaction.actionBind) {
+    out.push({ code: 'ui/missing-action', severity: 'fail', screen: screen.id, node: id, detail: 'interaction 没有 action' });
+  }
+  if (node.interaction?.value !== undefined && node.interaction.value.trim() === '') {
+    out.push({ code: 'ui/bad-bind', severity: 'fail', screen: screen.id, node: id, detail: 'interaction.value 是空路径' });
+  }
+
+  if ((kind === 'text' || kind === 'button') && !node.text && !node.control?.action && !node.control?.actionBind) {
     out.push({ code: 'ui/missing-text', severity: 'warn', screen: screen.id, node: id, detail: '文本节点没有 text 规格' });
   }
-  if (kind === 'button' && !node.control?.action) {
+  if (kind === 'button' && !node.control?.action && !node.control?.actionBind) {
     out.push({ code: 'ui/missing-action', severity: 'fail', screen: screen.id, node: id, detail: '按钮没有 control.action' });
   }
-  if ((kind === 'input' || kind === 'select') && !node.control?.action) {
+  if ((kind === 'input' || kind === 'select') && !node.control?.action && !node.control?.actionBind) {
     out.push({ code: 'ui/missing-action', severity: 'fail', screen: screen.id, node: id, detail: '输入控件没有 control.action' });
   }
-  if (kind === 'select' && !(node.control?.options?.length)) {
+  if (kind === 'select' && !(node.control?.options?.length) && node.control?.optionsBind === undefined) {
     out.push({ code: 'ui/missing-options', severity: 'fail', screen: screen.id, node: id, detail: 'select 没有 options' });
   }
   if (kind === 'bar') {

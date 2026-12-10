@@ -82,10 +82,11 @@ export function rectMassing(cells: MassingCells): MassingLayout {
 }
 
 /**
- * 从一块矩形里切掉一个角块，返回仍为矩形的分解结果（0–2 块）。
+ * 从一块矩形里切掉一个角块，返回仍为矩形的分解结果（最多 4 块）。
  *
- * 只做"切一刀"：角块贴住哪条边，就沿另一轴切。切完的每一块都还是矩形，
- * 下游（墙/屋面/楼板/铺装）继续按矩形处理——这是"不发明新形状"的关键。
+ * 做法是**十字分解**：切口把矩形横切成"下带 / 中带 / 上带"，中带再竖切成左右两块，
+ * 零面积的块直接丢掉。这样切块是否贴满某条边都不影响正确性——
+ * 早期版本按"贴边就一刀切"分四种情况写，切口只占角上 1 格时会把没切的格一起切掉。
  */
 export function subtractCorner(rect: MassingRect, cut: MassingRect): MassingRect[] {
   const x0 = Math.max(rect.u0, cut.u0);
@@ -94,27 +95,15 @@ export function subtractCorner(rect: MassingRect, cut: MassingRect): MassingRect
   const z1 = Math.min(rect.v0 + rect.d, cut.v0 + cut.d);
   if (x1 <= x0 || z1 <= z0) return [rect]; // 不相交
 
-  const left = x0 - rect.u0;
-  const right = rect.u0 + rect.w - x1;
-  const bottom = z0 - rect.v0;
-  const top = rect.v0 + rect.d - z1;
-  // 贴边（某一侧余量为 0）→ 一刀切成两块。
-  if (left === 0) return [{ u0: x1, v0: rect.v0, w: right, d: rect.d }];
-  if (right === 0) return [{ u0: rect.u0, v0: rect.v0, w: left, d: rect.d }];
-  if (bottom === 0) return [{ u0: rect.u0, v0: z1, w: rect.w, d: top }];
-  if (top === 0) return [{ u0: rect.u0, v0: rect.v0, w: rect.w, d: bottom }];
-
-  // 内切（四边都不贴）→ 沿余量小的轴切一刀，剩两块矩形。
-  if (left <= right) {
-    return [
-      { u0: rect.u0, v0: rect.v0, w: left, d: rect.d },
-      { u0: x1, v0: rect.v0, w: right, d: rect.d },
-    ].filter((piece) => piece.w > 0 && piece.d > 0);
-  }
-  return [
-    { u0: rect.u0, v0: rect.v0, w: rect.w, d: bottom },
-    { u0: rect.u0, v0: z1, w: rect.w, d: top },
-  ].filter((piece) => piece.w > 0 && piece.d > 0);
+  const pieces: MassingRect[] = [
+    // 下带 / 上带：整宽，夹在切口之外。
+    { u0: rect.u0, v0: rect.v0, w: rect.w, d: z0 - rect.v0 },
+    { u0: rect.u0, v0: z1, w: rect.w, d: rect.v0 + rect.d - z1 },
+    // 中带：左右两块。
+    { u0: rect.u0, v0: z0, w: x0 - rect.u0, d: z1 - z0 },
+    { u0: x1, v0: z0, w: rect.u0 + rect.w - x1, d: z1 - z0 },
+  ];
+  return pieces.filter((piece) => piece.w > 0 && piece.d > 0);
 }
 
 /** 角 → 该角上的切块矩形（`w`/`d` 是切块的格数，超界自动夹到格网内）。 */

@@ -87,12 +87,6 @@
             Target = '..\PowerShellScript\Share\Observe\Watch-AgentObserve.ps1'
         }
 
-        # ---------- 门禁 ----------
-        'invoke-gatecheck' = @{
-            Kind = 'Ps'
-            Target = '..\PowerShellScript\Operation\DSL\Tooling\Invoke-GateCheck.ps1'
-        }
-
         # ---------- 引用对账（scan 只读 / apply 受控写 / manual 人工项）----------
         # 参数契约：目标脚本 -ConfigRoot 由本入口的 -Config 重命名提供；-DataRefMode/-AutoRegister/-Manual/-DryRun/-ShowDetail 同名直传。
         'invoke-dataref' = @{
@@ -101,29 +95,9 @@
             Renames = @{ Config = 'ConfigRoot' }
         }
 
-        # ---------- KeySpace 组合动作（P4：只编排，不复制判据） ----------
-        # keyspace-check：一次调用覆盖 KeySpace 域全部门禁；-Json/-EmitActual 时直接聚合 actual 表。
-        'keyspace-check' = @{
-            Kind    = 'Ps'
-            Target  = '..\PowerShellScript\Operation\DSL\KeySpace\Invoke-KeySpaceCheck.ps1'
-            Renames = @{ OnlyPath = 'Only' }
-        }
-        # keyspace-verify：改键面文件后一次验证；计划缺 KeySpace 门禁即显式列缺口（fail-loud）。
-        'keyspace-verify' = @{
-            Kind   = 'Ps'
-            Target = '..\PowerShellScript\Operation\DSL\KeySpace\Invoke-KeySpaceVerify.ps1'
-            Always = @('Changed')
-        }
-
         # ---------- 验证 / 回归 / 定位（转发到 CentralTest 单一实现入口）----------
         # ContractTable：目标本身是分发器 ⇒ 契约取「被转发动作的最终实现件」param
         #   （否则接受分发器全参面 ⇒ 多参数静默忽略，等于放宽 arg-contract）。
-        'invoke-verify' = @{
-            Kind = 'Ps'
-            Target = '..\..\Environment\CentralTest\Invoke-CentralTest.ps1'
-            ContractTable = 'Internal\entries.psd1'
-            Fixed = @{ Action = 'verify' }
-        }
         'invoke-regression' = @{
             Kind = 'Ps'
             Target = '..\..\Environment\CentralTest\Invoke-CentralTest.ps1'

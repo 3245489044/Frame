@@ -79,6 +79,10 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         var rev = existing.Revision > 0 ? existing.Revision + 1 : 1;
         var text = _codec.SerializeRecord(RecordId(item.TaskKey), TableId, item.TaskKey, item, Envelope(status, createdAt, now, rev));
         var id = InsertReturningId(KvUsharpTable.UpsertSql(Table), Params(("k", item.TaskKey), ("d", text)));
+        // 仅诊断：写后同源复读（区分 H1 跨连接隔离 / H2 NodeKey 未落；判定后删除，不改语义）。
+        var after = ReadEnvelope(item.TaskKey);
+        System.Diagnostics.Debug.WriteLine(
+            $"[taskpool.enqueue.afterwrite] key={item.TaskKey} id={id} readable={after.Status is not null} rev={after.Revision}");
         return Task.FromResult(id);
     }
 

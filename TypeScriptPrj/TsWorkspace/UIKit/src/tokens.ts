@@ -6,7 +6,7 @@
  * 所以：**配方引用 token，解析只在 tokens.ts**。
  */
 
-import type { ColorToken, Length, UiData, UiStyle, UiTheme, UiTypeToken } from './types.js';
+import type { ColorToken, ImageRef, Length, UiData, UiNumberRef, UiStyle, UiTheme, UiTypeToken } from './types.js';
 
 export interface ParsedLength {
   readonly mode: 'auto' | 'fill' | 'px' | 'pct';
@@ -140,6 +140,16 @@ export function contrastRatio(a: Rgba, b: Rgba): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** 数值引用：静态数字，或从数据取值后按 `scale`/`offset` 换算。取不到时回退 `fallback`。 */
+export function numberValue(ref: UiNumberRef | undefined, data: UiData): number | undefined {
+  if (ref === undefined) return undefined;
+  if (typeof ref === 'number') return Number.isFinite(ref) ? ref : undefined;
+  const raw = readPath(data, ref.bind);
+  const numeric = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(numeric)) return ref.fallback;
+  return numeric * (ref.scale ?? 1) + (ref.offset ?? 0);
+}
+
 export function readPath(data: UiData | undefined, path: string): unknown {
   if (!data) return undefined;
   let cursor: unknown = data;
@@ -164,6 +174,18 @@ export function color(
   const mapped = value.map[name] ?? value.fallback;
   if (mapped === undefined) return undefined;
   return theme.colors[mapped] ?? mapped;
+}
+
+/** 背景图引用：静态字符串直接用；带 `bind` 的从数据取，取不到回退 `fallback`。 */
+export function imageValue(
+  value: ImageRef | undefined,
+  data?: UiData,
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string') return value;
+  const raw = readPath(data, value.bind);
+  if (typeof raw === 'string' && raw.length > 0) return raw;
+  return value.fallback;
 }
 
 /** 样式里可能引用 token：字级、圆角、描边宽度都在这里落到具体值。 */

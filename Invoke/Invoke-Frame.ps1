@@ -33,10 +33,9 @@
 param(
     [Parameter(Mandatory = $true, Position = 0)]
     [ValidateSet(
-        'search-repo', 'test-jsonfiles', 'invoke-gatecheck',
-        'keyspace-check', 'keyspace-verify',
+        'search-repo', 'test-jsonfiles',
         'locate-batch', 'call-shell',
-        'invoke-verify', 'invoke-regression', 'locate-test', 'locate-build', 'locate-port', 'locate-failure',
+        'invoke-regression', 'locate-test', 'locate-build', 'locate-port', 'locate-failure',
         'invoke-buildeffective', 'launch', 'invoke-launch-selftest', 'launch-smoke', 'llm-gate',
         'build',
         'invoke-specgen', 'get-spec-chain', 'new-spec-chain', 'use-spec-chain', 'set-spec-chain',

@@ -133,13 +133,11 @@ public interface ITaskQuery
 
     /// <summary>
     /// 存在性 + 版本探针（读己之写的判据载体）。
-    /// <para>缺省实现 = <see cref="ExistsAsync"/> + 版本不支持（显式 <c>revision-unsupported</c>）。</para>
+    /// <para>默认实现 = 不可判定（<c>presence.probe-unregistered</c>）：未覆写 ⇒ 不声称存在性，
+    /// 防止把 bool 读面折叠成「不存在」。实现必须显式覆写并给出真实版本语义。</para>
     /// </summary>
-    async Task<TaskProbe> ProbeAsync(TaskKey key, CancellationToken ct = default)
-    {
-        var exists = await ExistsAsync(key, ct).ConfigureAwait(false);
-        return new TaskProbe(exists, 0, false, "revision-unsupported");
-    }
+    Task<TaskProbe> ProbeAsync(TaskKey key, CancellationToken ct = default)
+        => Task.FromResult(TaskProbe.Absent("presence.probe-unregistered"));
 
     Task<IReadOnlyList<TaskKey>> GetMembersAsync(ContainerKey history, CancellationToken ct = default);
     Task<IReadOnlyList<ContainerKey>> GetHistoriesAsync(TaskKey task, CancellationToken ct = default);

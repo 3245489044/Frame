@@ -37,10 +37,14 @@ interface StemRecipe {
 interface ArchetypeSpec {
   bpm: readonly [number, number];
   scales: readonly ScaleName[];
-  /**
-   * 和声进行按"音阶长度"分开写：五声调式只有 5 个音级，套七声的
-   * i–VI–III–VII 会跨八度乱走。每小节一个级数，循环使用。
-   */
+/**
+ * 和声进行按"音阶长度"分开写：五声调式只有 5 个音级，套七声的
+ * i–VI–III–VII 会跨八度乱走。每小节一个级数，循环使用。
+ *
+ * 每档给一条 4 小节短进行和一条 8 小节长进行：8 小节的曲子如果只有 4 个和弦，
+ * 和声两遍就回到原点，旋律再怎么变也还是"同一段"。8 小节进行保证整首走完
+ * 才回到主和弦。
+ */
   progressions: {
     penta: readonly (readonly number[])[];
     hepta: readonly (readonly number[])[];
@@ -63,8 +67,8 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     bpm: [72, 90],
     scales: ["minorPentatonic", "dorian"],
     progressions: {
-      penta: [[0, 0, 3, 2], [0, 2, 3, 2]],
-      hepta: [[0, 5, 2, 6], [0, 3, 4, 0]],
+      penta: [[0, 0, 3, 2], [0, 2, 3, 2], [0, 0, 3, 2, 0, 4, 3, 2]],
+      hepta: [[0, 5, 2, 6], [0, 3, 4, 0], [0, 5, 2, 6, 0, 3, 4, 2]],
     },
     reverb: { seconds: 2.2, decay: 2, wet: 0.18 },
     // menu 是"长时间悬在后台"的音乐：3kHz 以上压 2.5dB，久听不刺。
@@ -80,8 +84,8 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     scales: ["phrygian", "minor"],
     progressions: {
       // phrygian 的 bII 是"威胁感"的来源，但只在第二小节出现，别一直杵着
-      penta: [[0, 0, 3, 0], [0, 3, 2, 0]],
-      hepta: [[0, 1, 0, 4], [0, 0, 1, 0]],
+      penta: [[0, 0, 3, 0], [0, 3, 2, 0], [0, 0, 1, 0, 0, 3, 2, 0]],
+      hepta: [[0, 1, 0, 4], [0, 0, 1, 0], [0, 1, 0, 4, 0, 0, 1, 4]],
     },
     reverb: { seconds: 2, decay: 2.6, wet: 0.3 },
     stems: [
@@ -95,8 +99,8 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     bpm: [118, 140],
     scales: ["minorPentatonic", "minor"],
     progressions: {
-      penta: [[0, 0, 3, 2], [0, 3, 2, 3]],
-      hepta: [[0, 5, 2, 6], [0, 3, 4, 2]],
+      penta: [[0, 0, 3, 2], [0, 3, 2, 3], [0, 0, 3, 2, 0, 3, 4, 2]],
+      hepta: [[0, 5, 2, 6], [0, 3, 4, 2], [0, 5, 2, 6, 0, 3, 4, 2]],
     },
     reverb: { seconds: 1.6, decay: 2.4, wet: 0.22 },
     width: { sideGainDb: 4.5, sideHighpass: 220 },
@@ -114,8 +118,8 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     bpm: [100, 116],
     scales: ["dorian", "major"],
     progressions: {
-      penta: [[0, 3, 2, 3], [0, 2, 3, 4]],
-      hepta: [[0, 5, 3, 4], [0, 3, 2, 4]],
+      penta: [[0, 3, 2, 3], [0, 2, 3, 4], [0, 3, 2, 3, 0, 2, 4, 1]],
+      hepta: [[0, 5, 3, 4], [0, 3, 2, 4], [0, 5, 3, 4, 0, 3, 2, 4]],
     },
     reverb: { seconds: 2.2, decay: 2.2, wet: 0.24 },
     width: { sideGainDb: 4.5, sideHighpass: 220 },
@@ -131,8 +135,8 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     bpm: [58, 72],
     scales: ["major", "dorian"],
     progressions: {
-      penta: [[0, 0, 3, 2], [0, 2, 0, 3]],
-      hepta: [[0, 5, 3, 0], [0, 3, 0, 5]],
+      penta: [[0, 0, 3, 2], [0, 2, 0, 3], [0, 0, 3, 2, 0, 4, 3, 2]],
+      hepta: [[0, 5, 3, 0], [0, 3, 0, 5], [0, 5, 3, 0, 0, 3, 4, 5]],
     },
     reverb: { seconds: 3.2, decay: 1.8, wet: 0.36 },
     stems: [
@@ -271,6 +275,8 @@ interface NoteCell {
   step: number;
   degree: number;
   len?: number;
+  /** 相对力度系数（邻音等装饰音用），不写 = 1。 */
+  vel?: number;
 }
 
 interface HitCell {
@@ -370,6 +376,67 @@ const MELODY_MOTIFS: readonly (readonly NoteCell[])[] = [
 ];
 
 // ---------------------------------------------------------------------------
+// 动机算子
+//
+// 单调的根因不是"音符少"，而是"每小节同一句"。人对重复的容忍度大约是
+// 两小节：第三小节必须给出"同一主题的另一种说法"。所以主题不是复制粘贴，
+// 而是过一遍算子：移位、倒影、逆行、加邻音、推迟进入。
+//
+// 算子只改音级与步号，不引入音外音——调式约束在这里同样成立。
+// ---------------------------------------------------------------------------
+
+/** 整体移级：五声调式里 +2 是三度，不是"升高两个半音"，换调也不会跑调。 */
+function shiftDegrees(motif: readonly NoteCell[], degrees: number): NoteCell[] {
+  return motif.map((cell) => ({ ...cell, degree: cell.degree + degrees }));
+}
+
+/** 倒影：以第一个音为轴把上行变下行，轮廓变了、调式不变。 */
+function invertDegrees(motif: readonly NoteCell[], axis: number): NoteCell[] {
+  return motif.map((cell) => ({ ...cell, degree: 2 * axis - cell.degree }));
+}
+
+/** 推迟进入：应答句晚半拍/一拍进来，才有"对话"而不是"复读"。 */
+function pushLater(motif: readonly NoteCell[], steps: number, span: number): NoteCell[] {
+  return motif
+    .map((cell) => {
+      const step = Math.min(span - 1, cell.step + steps);
+      const len = Math.max(1, Math.min(cell.len ?? 2, span - step));
+      return { ...cell, step, len };
+    })
+    .sort((a, b) => a.step - b.step);
+}
+
+/** 逆行：把一小节从后往前读，用来收尾（最像"这句话说完了"）。 */
+function retrogradeMotif(motif: readonly NoteCell[], span: number): NoteCell[] {
+  return motif
+    .map((cell) => {
+      const len = cell.len ?? 2;
+      return { ...cell, step: Math.max(0, span - cell.step - len), len };
+    })
+    .sort((a, b) => a.step - b.step);
+}
+
+/** 加邻音：长音前绕一个上方邻音（十六分），只是经过，不改骨架。 */
+function ornamentMotif(motif: readonly NoteCell[], rng: Rng, maxAdd = 2): NoteCell[] {
+  const out: NoteCell[] = [];
+  const occupied = new Set(motif.map((cell) => cell.step));
+  let added = 0;
+  for (const cell of motif) {
+    const len = cell.len ?? 2;
+    if (added < maxAdd && len >= 4 && cell.step >= 2 && rng.next() < 0.85) {
+      const step = cell.step - 2;
+      if (!occupied.has(step) && !occupied.has(step + 1)) {
+        out.push({ step, degree: cell.degree + 1, len: 1, vel: 0.42 });
+        occupied.add(step);
+        added += 1;
+      }
+    }
+    out.push(cell);
+  }
+  return out.sort((a, b) => a.step - b.step);
+}
+
+// ---------------------------------------------------------------------------
 // 各层生成
 // ---------------------------------------------------------------------------
 
@@ -384,26 +451,34 @@ function buildBed(
   patterns: Pattern[],
   plan: Arrangement,
 ): StemSpec {
-  const figure = pick(rng, bassFigures(density));
-  const steps: NoteEvent[] = figure.map((cell) => ({
-    step: cell.step,
-    degree: cell.degree,
-    len: cell.len,
-    vel: round2(accentOf(cell.step) + rng.next() * 0.04),
-  }));
-  const pattern: Pattern = {
-    id: `${brief.id}:bed`,
-    division: DIVISION,
-    bars: 1,
-    voice: voice(recipe.slots[0] ?? "bass"),
-    steps,
+  // 两条贝斯型换着走：一直同一条十六分型，耳朵两小节就把它归成"底噪"。
+  const figures = bassFigures(density);
+  const first = pick(rng, figures);
+  const second = figures.length > 1 ? pick(rng, figures.filter((figure) => figure !== first)) : first;
+  const make = (suffix: string, cells: readonly NoteCell[]): Pattern => {
+    const pattern: Pattern = {
+      id: `${brief.id}:bed${suffix}`,
+      division: DIVISION,
+      bars: 1,
+      voice: voice(recipe.slots[0] ?? "bass"),
+      steps: cells.map((cell) => ({
+        step: cell.step,
+        degree: cell.degree,
+        len: cell.len,
+        vel: round2(accentOf(cell.step) + rng.next() * 0.04),
+      })),
+    };
+    patterns.push(pattern);
+    return pattern;
   };
-  patterns.push(pattern);
+  const figureA = make("", first);
+  const figureB = second === first ? figureA : make("-b", second);
+
   return {
     id: recipe.id,
     gain: recipe.gain,
     patterns: eachBar(bars, (bar) => ({
-      pattern: pattern.id,
+      pattern: bar % 2 === 1 ? figureB.id : figureA.id,
       from: bar,
       to: bar + 1,
       transpose: chordAt(bar),
@@ -426,17 +501,29 @@ function buildPad(
   // 一小节一个和弦：铺底必须跟着每小节换，否则 pad 还停在主和弦、贝斯已经走了，
   // 直接变成不协和（之前 pad 是 2 小节、贝斯 1 小节，第 2 小节就在打架）。
   // 抬一个八度：主音在 E1–E2（41–82Hz），pad 不抬就是和贝斯抢同一片低频。
-  const steps: NoteEvent[] = [{ step: 0, degree: 0, octave: 1, len: 14, vel: 0.62 }];
-  if (rng.next() < 0.6) steps.push({ step: 0, degree: 2, octave: 1, len: 12, vel: 0.4 });
-  if (rng.next() < 0.35) steps.push({ step: 0, degree: 4, octave: 1, len: 10, vel: 0.28 });
-  const pattern: Pattern = {
-    id: `${brief.id}:pad`,
-    division: DIVISION,
-    bars: 1,
-    voice: voice(recipe.slots[0] ?? "pad"),
-    steps,
+  //
+  // 再加"和声节奏"：半小节处换一次色彩音（四度/二度），两小节交替。
+  // 之前整小节只有一个长音，和声是静止的——静久了就听成 drone，不是伴奏。
+  const makePad = (suffix: string, steps: NoteEvent[]): Pattern => {
+    const pattern: Pattern = {
+      id: `${brief.id}:pad${suffix}`,
+      division: DIVISION,
+      bars: 1,
+      voice: voice(recipe.slots[0] ?? "pad"),
+      steps,
+    };
+    patterns.push(pattern);
+    return pattern;
   };
-  patterns.push(pattern);
+  const padA = makePad("", [
+    { step: 0, degree: 0, octave: 1, len: 8, vel: 0.6 },
+    { step: 8, degree: 4, octave: 1, len: 8, vel: 0.32 },
+  ]);
+  const padB = makePad("-b", [
+    { step: 0, degree: 0, octave: 1, len: 8, vel: 0.56 },
+    { step: 2, degree: 2, octave: 1, len: 6, vel: 0.3 },
+    { step: 8, degree: 2, octave: 1, len: 8, vel: 0.3 },
+  ]);
 
   // 加花小节的铺底加一个八度上的高声部：整首曲子的最高点放在这里，
   // 循环回前奏时才有"落下来"的落差。
@@ -462,7 +549,7 @@ function buildPad(
     patterns: eachBar(bars, (bar) => {
       const refs: StemPatternRef[] = [
         {
-          pattern: pattern.id,
+          pattern: bar % 2 === 1 ? padB.id : padA.id,
           from: bar,
           to: bar + 1,
           transpose: chordAt(bar),
@@ -500,6 +587,16 @@ function buildRhythm(
     steps: kickSteps,
   };
 
+  // 每 4 小节来一脚"提前踩"的底鼓：鼓组有句法，四小节一次呼吸。
+  // 全曲同一条 kick，哪怕只有四个音，也会被听成节拍器。
+  const kickPickup: Pattern = {
+    id: `${brief.id}:kick-pick`,
+    division: DIVISION,
+    bars: 1,
+    voice: voice(recipe.slots[0] ?? "kick"),
+    steps: [...kickSteps, { step: 15, vel: 0.46 }],
+  };
+
   const hatFigure = density < 0.4 ? HAT_OFFBEAT : density < 0.75 ? HAT_EIGHTHS : HAT_SIXTEENTH_GHOSTS;
   const hatSteps: NoteEvent[] = hatFigure.map((cell) => ({
     step: cell.step,
@@ -512,7 +609,32 @@ function buildRhythm(
     voice: voice(recipe.slots[1] ?? "hat"),
     steps: hatSteps,
   };
-  patterns.push(kick, hat);
+
+  // 镲片三型轮转（每小节换一型，三小节一循环）：
+  // 1) 原型；2) 抽掉每拍最后一个八分、在 4 的后半拍补一个开镲；
+  // 3) 原型 + 十六分幽灵音。三型只差几个音，但每小节的高频纹理都不一样。
+  const hatOpenSteps: NoteEvent[] = hatSteps
+    .filter((cell) => cell.step % 8 !== 6)
+    .concat([{ step: 14, vel: 0.58 }])
+    .sort((a, b) => a.step - b.step);
+  const hatOpen: Pattern = {
+    id: `${brief.id}:hat-open`,
+    division: DIVISION,
+    bars: 1,
+    voice: voice(recipe.slots[1] ?? "hat"),
+    steps: hatOpenSteps,
+  };
+  const hatGhostSteps: NoteEvent[] = hatSteps
+    .concat([3, 7, 11, 15].filter((step) => !hatSteps.some((cell) => cell.step === step)).map((step) => ({ step, vel: 0.16 })))
+    .sort((a, b) => a.step - b.step);
+  const hatGhost: Pattern = {
+    id: `${brief.id}:hat-ghost`,
+    division: DIVISION,
+    bars: 1,
+    voice: voice(recipe.slots[1] ?? "hat"),
+    steps: hatGhostSteps,
+  };
+  patterns.push(kick, kickPickup, hat, hatOpen, hatGhost);
 
   // 加花：最后一个八分滚成十六分，力度线性抬到 0.62，末尾一脚踩空（14 位留白）。
   let fill: Pattern | null = null;
@@ -532,6 +654,7 @@ function buildRhythm(
     patterns.push(fill);
   }
 
+  const hats = [hat, hatOpen, hatGhost];
   const refs: StemPatternRef[] = [];
   for (let bar = plan.intro; bar < bars; bar++) {
     if (bar === plan.breakBar) continue; // break：鼓全撤，只留和声与旋律
@@ -539,14 +662,16 @@ function buildRhythm(
     const isBuild = bar === plan.build;
     // build 段：鼓只给 0.55（能听见、但明显没到顶），镲片照常——攒力靠"下一小节砸满"，
     // 不靠"前面什么都不放"（整小节真空会听成卡带）。
+    const usePickup = !isFill && bar % 4 === 3;
     refs.push({
-      pattern: kick.id,
+      pattern: usePickup ? kickPickup.id : kick.id,
       from: bar,
       to: bar + 1,
       gain: isBuild ? 0.55 : bar === plan.main ? 0.9 : 1,
     });
+    const hatPattern = hats[bar % hats.length]!;
     refs.push({
-      pattern: isFill && fill !== null ? fill.id : hat.id,
+      pattern: isFill && fill !== null ? fill.id : hatPattern.id,
       from: bar,
       to: bar + 1,
       gain: isBuild ? 0.85 : 1,
@@ -570,58 +695,79 @@ function buildMelody(
   // 否则"旋律层"和铺底挤在同一片低频，混起来只剩一团嗡嗡。
   const octave = recipe.slots[0] === "bell" ? 3 : 2;
 
-  // 主题是**一小节的动机 + 一小节的变奏**，动机落在八分/四分网格上。
-  // 之前的写法是"每隔三步加一个随机偏移"，等于把音符全塞在十六分的缝里
-  // （实测 s9/s15/s18/s20），没有一个音踩拍，听着就是"不会弹"。
+  // 主题是**四句一循环**，不是一句无限复读：
+  //   A  陈述：动机原样
+  //   B  应答：换一个对比动机，晚半拍进来
+  //   A' 变奏：动机加邻音、末音抬高
+  //   C  收束：动机倒影 / 逆行，落在长音上
+  // 每句一小节（而不是两小节），所以在 4 小节的短曲里也有 3 句变化。
   const motif = pick(rng, MELODY_MOTIFS);
-  const steps: NoteEvent[] = [];
-  const head = density < 0.4 ? motif.slice(0, Math.max(2, motif.length - 1)) : motif;
-  for (const cell of head) {
-    steps.push({ step: cell.step, degree: cell.degree, octave, len: cell.len ?? 2, vel: round2(0.5 + rng.next() * 0.16) });
-  }
+  const contrast = pick(rng, MELODY_MOTIFS.filter((item) => item !== motif));
+  const axis = motif[0]?.degree ?? 0;
 
-  // 变奏：节奏照搬，末音抬高一级并把长音拉开，制造"一个乐句说完"的收束感。
-  const tail = pick(rng, [-1, 0, 1]);
-  for (const cell of head.slice(0, -1)) {
-    steps.push({ step: DIVISION + cell.step, degree: cell.degree, octave, len: cell.len ?? 2, vel: round2(0.46 + rng.next() * 0.14) });
-  }
-  const lastCell = head[head.length - 1]!;
-  steps.push({
-    step: DIVISION + lastCell.step,
-    degree: Math.max(0, Math.min(7, lastCell.degree + tail)),
-    octave,
-    len: 6,
-    vel: 0.56,
-  });
-
-  const pattern: Pattern = {
-    id: `${brief.id}:${recipe.id}`,
-    division: DIVISION,
-    bars: 2,
-    voice: voice(recipe.slots[0] ?? "pluck"),
-    // 乐句内的力度弧线：一小节比一小节更"往前推"（0.92 → 1.04），
-    // 收束音再压回来。平直力度的旋律，哪怕音高对，也像在念稿子。
-    steps: steps.map((cell) => ({
-      ...cell,
-      vel: round2(Math.max(0.2, Math.min(1, cell.vel! * (0.92 + 0.12 * (cell.step / (DIVISION * 2))) * (cell.len === 6 ? 0.94 : 1)))),
-    })),
+  const shape = (cells: readonly NoteCell[], lift: number, tailDegrees: number): NoteCell[] => {
+    const thin = density < 0.4 ? cells.slice(0, Math.max(2, cells.length - 1)) : cells;
+    const out = thin.map((cell) => ({ ...cell }));
+    const last = out[out.length - 1];
+    if (last) {
+      last.degree += tailDegrees;
+      last.len = Math.max(last.len ?? 2, 6);
+      last.len = Math.min(last.len, DIVISION - last.step);
+      out[out.length - 1] = { ...last, degree: last.degree + lift };
+    }
+    return out.sort((a, b) => a.step - b.step);
   };
-  patterns.push(pattern);
+
+  const phrases: NoteCell[][] = [
+    shape(motif, 0, pick(rng, [0, 1])),          // A 陈述
+    shape(pushLater(contrast, 2, DIVISION), 0, pick(rng, [0, 1, 2])), // B 应答（晚半拍）
+    shape(ornamentMotif(motif, rng), 0, 1),      // A' 变奏（邻音 + 末音抬高）
+    shape(retrogradeMotif(motif, DIVISION), 1, 0), // C 收束（逆行 + 抬八度）
+  ];
+
+  const melodyPatterns = phrases.map((cells, index) => {
+    const pattern: Pattern = {
+      id: `${brief.id}:${recipe.id}-p${index}`,
+      division: DIVISION,
+      bars: 1,
+      voice: voice(recipe.slots[0] ?? "pluck"),
+      // 句内力度弧线：一小节里越往后越"往前推"（0.9 → 1.02），收束音压回来。
+      // 平直力度的旋律，哪怕音高对，也像在念稿子。
+      steps: cells.map((cell) => ({
+        step: cell.step,
+        degree: cell.degree,
+        octave,
+        len: cell.len ?? 2,
+        vel: round2(
+          Math.max(
+            0.16,
+            Math.min(1, (cell.vel ?? 1) * (0.92 + 0.1 * (cell.step / DIVISION)) * (cell.len === 6 ? 0.94 : 1)),
+          ),
+        ),
+      })),
+    };
+    patterns.push(pattern);
+    return pattern;
+  });
 
   // 乐句进入点跟着段落走：前奏只有 bed + pad，旋律从主体（main）第一小节进来。
   const enter = Math.max(plan.main, 0);
+  // 循环起点按种子旋转，避免 100 首全是"从 A 开始"。
+  const offset = rng.int(melodyPatterns.length);
   const refs: StemPatternRef[] = [];
-  for (let bar = enter; bar + 2 <= bars; bar += 2) {
+  for (let bar = enter; bar < bars; bar++) {
+    const slot = (bar - enter + offset) % melodyPatterns.length;
     refs.push({
-      pattern: pattern.id,
+      pattern: melodyPatterns[slot]!.id,
       from: bar,
-      to: bar + 2,
+      to: bar + 1,
       transpose: chordAt(bar),
-      gain: bar + 2 > bars - 1 ? 0.85 : 1,
+      // 加花小节让位给鼓，break 小节旋律顶到最前（这时候只剩它和和声）。
+      gain: bar === plan.fillBar ? 0.86 : bar === plan.breakBar ? 1.06 : 1,
     });
   }
   if (refs.length === 0) {
-    refs.push({ pattern: pattern.id, from: 0, to: Math.min(2, bars), transpose: chordAt(0) });
+    refs.push({ pattern: melodyPatterns[offset]!.id, from: 0, to: Math.min(1, bars), transpose: chordAt(0) });
   }
   return { id: recipe.id, gain: recipe.gain, patterns: refs };
 }

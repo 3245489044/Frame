@@ -988,73 +988,10 @@ foreach ($precondition in @($contract['Preconditions'])) {
     switch ([string]$precondition) {
         'none' { Write-LaunchTrace 'STEP' '[S5] 前置：none（跳过）' }
         'assembly-closure' {
-            # 门禁落点单源 = GateRuntime.Find-GateScript（委托 directory-map.json 的 gateDomains）；
-            # 禁在本脚本内联硬编码 DSL/Gate 物理路径——门禁搬迁后启动面必须自动跟随。
-            $gateRuntime = Join-Path $repoRoot 'Frame\PowerShellScript\Baselines\GateRuntime.psm1'
-            $closureGate = ''
-            if (Test-Path -LiteralPath $gateRuntime) {
-                Import-Module $gateRuntime -Force -DisableNameChecking
-                try { $closureGate = [string](Find-GateScript -Name 'AssemblyClosure' -Domain 'Meta') } catch { $closureGate = '' }
-            }
-            else {
-                Write-LaunchTrace 'WARN' ('[S5] 装配闭包：门禁运行时缺失 ' + $gateRuntime)
-            }
-            Write-LaunchTrace 'EVIDENCE' ('[S5] 装配闭包：gate=' + $closureGate)
-            if ([string]::IsNullOrWhiteSpace($closureGate) -or -not (Test-Path -LiteralPath $closureGate)) {
-                Write-LaunchTrace 'ERROR' ('[S5] 装配闭包：fail 缺失断言件 ' + $closureGate + '（解析面 AssemblyClosure@Meta）')
-                Write-LaunchConsole '[launch] exit 2：装配闭包断言件缺失（解析面 AssemblyClosure@Meta 不可得）' 'Red'
-                Exit-Launch -Code 2
-            }
-            $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            # fail-closed：先置全局哨兵 -1（禁写局部 $LASTEXITCODE：嵌套脚本里会遮蔽自动变量、读不到子脚本退出码）
-            $global:LASTEXITCODE = -1
-            $closureJudgeFailed = $false
-            # 采集 + 回显：A5 违规行参与验收降级修订（E4），不能只打印后丢弃。
-            $closureText = [System.Collections.Generic.List[string]]::new()
-            try {
-                & $closureGate -Check -HostGroup ([string]$contract['Host']['Group']) 6>&1 2>&1 | ForEach-Object {
-                    $line = if ($_ -is [System.Management.Automation.InformationRecord]) { [string]$_.MessageData } else { [string]$_ }
-                    $closureText.Add($line)
-                    Write-Host $line
-                }
-            }
-            catch {
-                $sw.Stop()
-                if ($failOpen) {
-                    $closureJudgeFailed = $true
-                    Write-LaunchTrace 'WARN' ('[S5] 装配闭包：判定异常（fail-open 继续启动）' + $_.Exception.Message)
-                    Write-LaunchConsole ('  [WARN] 装配闭包判定不可得（' + $_.Exception.Message + '）⇒ fail-open 继续启动。') 'Yellow'
-                }
-                else {
-                    Write-LaunchTrace 'ERROR' ('[S5] 装配闭包：异常 ' + $_.Exception.Message)
-                    Write-LaunchConsole ('[launch] exit 3：装配闭包判定不可得（' + $_.Exception.Message + '）') 'Red'
-                    Exit-Launch -Code 3
-                }
-            }
-            $closureRc = if ($closureJudgeFailed) { 0 } else { Get-BuildNativeExitCode -Fallback -1 }
-            $sw.Stop()
-            $closureState = if ($closureJudgeFailed) { 'unavailable' } elseif ($closureRc -eq 0) { 'ok' } else { 'fail' }
-            Write-LaunchTrace 'STEP' ("[S5] 装配闭包：result={0} exit={1} took_ms={2}" -f $closureState, $closureRc, [int]$sw.Elapsed.TotalMilliseconds)
-            # 漂移条数不在此处派生：closure-facts 是构建前测量，与 S5 后的门禁结论不同拍；
-            # 解析门禁文本又属第二真值（ConsumedClosure CC12 明令禁止）。判定表只承载 result/code，
-            # 明细由上方门禁输出承载（禁写 0 冒充「无漂移」）。
-            $script:LaunchVerdict.closure = [ordered]@{ result = $closureState; code = $closureRc }
-            if ($closureRc -ne 0) {
-                # load-group-drift 默认阻断（D6）：同名程序集跨组不同版 ⇒ TypeLoad/MissingMethod 抽奖。
-                # 与 S3.5 的 stale-generation（烘焙代际不一致）是两个事实；本段只管装配级同名冲突。
-                # 逃生 = 显式授权（WF_ALLOW_MIXED_GENERATION=1，落 trace + 降 acceptance），禁由 fail-open 默认放行。
-                $allowMixed = ([Environment]::GetEnvironmentVariable('WF_ALLOW_MIXED_GENERATION') -eq '1')
-                if (-not $allowMixed) {
-                    Write-LaunchTrace 'ERROR' ("[S5] 装配闭包未通过（exit {0}）：load-group-drift 默认阻断（授权：WF_ALLOW_MIXED_GENERATION=1）" -f $closureRc)
-                    Write-LaunchConsole (('  [拒绝] 装配闭包未通过（exit {0}，见上方违规明细）⇒ load-group-drift 默认拒绝启动。') -f $closureRc) 'Red'
-                    Write-LaunchConsole '  处置：build -Stage run 收敛到同代后重试；确需以混合代启动时显式 set WF_ALLOW_MIXED_GENERATION=1。' 'Yellow'
-                    Exit-Launch -Code 3
-                }
-                Write-LaunchTrace 'WARN' ("[S5] 装配闭包未通过（exit {0}）：显式授权 WF_ALLOW_MIXED_GENERATION=1 ⇒ 以 load-group-drift 状态继续启动" -f $closureRc)
-                Write-LaunchConsole (('  [WARN] 装配闭包未通过（exit {0}）但已显式授权 ⇒ 继续启动；混合代可能 TypeLoadException/MissingMethodException。') -f $closureRc) 'Yellow'
-                # E4：装配闭包红 = load-group-drift/缺件。授权启动也禁止验收账保持 green（否则「已知漂移」与「绿色验收」并存）。
-                Write-LaunchTrace 'EVIDENCE' ('[S5] 装配闭包未通过（exit {0}）：漂移事实由 closure-facts 承载，验收状态唯一写点 = 判决表出口。' -f $closureRc)
-            }
+            # check 相关逻辑已按裁决移除：判据件 Check-AssemblyClosure.ps1 已删除，不再执行装配闭包门禁。
+            Write-LaunchTrace 'STEP' '[S5] 装配闭包：check 已移除（跳过；不阻断启动）'
+            Write-LaunchConsole '  [WARN] 装配闭包门禁已移除：本次启动不做 load-group-drift 判定。' 'Yellow'
+            $script:LaunchVerdict.closure = [ordered]@{ result = 'skipped'; code = 0 }
         }
         'binary-contract' {
             # 成本闸（单一判据，非开关）：成员级闭包需全量解析面元数据（实测 ~40s）。

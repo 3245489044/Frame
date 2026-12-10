@@ -93,6 +93,16 @@ function isAncestor(a: UiFrame, b: UiFrame, byKey: Map<string, UiFrame>): boolea
   return false;
 }
 
+/** 被滚动/裁剪容器包住的帧：超出部分根本点不到，不能和外面的兄弟算重叠。 */
+function clippedByContainer(frame: UiFrame, byKey: Map<string, UiFrame>): boolean {
+  let cursor = frame.parent ? byKey.get(frame.parent) : undefined;
+  while (cursor) {
+    if (cursor.scroll !== undefined || cursor.style.clip) return true;
+    cursor = cursor.parent ? byKey.get(cursor.parent) : undefined;
+  }
+  return false;
+}
+
 export function runUiGates(input: UiGateInput): UiIssue[] {
   const { screen, theme, viewport, frames } = input;
   const measure = input.measure ?? estimateMeasure;
@@ -203,6 +213,7 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
       const a = interactive[i];
       const b = interactive[j];
       if (a.key === b.key || isAncestor(a, b, byKey) || isAncestor(b, a, byKey)) continue;
+      if (clippedByContainer(a, byKey) || clippedByContainer(b, byKey)) continue;
       const overlap = intersection(a.rect, b.rect);
       const smaller = Math.min(area(a.rect), area(b.rect));
       if (overlap > 1 && smaller > 0 && overlap / smaller > 0.3) {

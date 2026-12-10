@@ -201,11 +201,31 @@ export function bakeSweep(options: {
     ? applyRelief(base, options.spine, options.relief)
     : base;
   const warped = options.warp ? applyWarp(relieved, options.warp) : relieved;
-  return applySurface(warped, {
+  const out = applySurface(warped, {
     ripple: options.ripple,
     thickness: options.thickness,
     plates: options.plates,
   });
+  // 把参数化曲面查询透传到**最终**几何：`applySurface` 会新建 geometry，userData 不继承，
+  // 不透传的话这个接口在最外层就丢了，等于不存在。
+  //
+  // 语义边界（必须写清，否则调用方会拿它当「最终皮面」用）：
+  // - `sample(t, φ)` 给出的是**放样基面**：放样本身那张面，不含 relief 起伏、不含壳厚；
+  // - `shellOffset` 是壳厚（= thickness），要贴在壳外就沿法线再外移这个量；
+  // - `reliefCount > 0` 说明这张基面上还叠着浮雕，浮雕是逐点变化的、无法用一个偏移表达，
+  //   所以此处**不假装** sample 已经包含它。
+  //
+  // 这样定位类用途（「贴在第 0.55 站、90°、法线朝哪」）语义是精确的；要精确落在浮雕顶上
+  // 的用途需要把浮雕求值也接进来，那是下一步，不是靠这里糊一层近似。
+  const surface = base.userData["surface"] as Record<string, unknown> | undefined;
+  if (surface !== undefined) {
+    out.userData["surface"] = {
+      ...surface,
+      shellOffset: options.thickness,
+      reliefCount: options.relief?.length ?? 0,
+    };
+  }
+  return out;
 }
 
 /**

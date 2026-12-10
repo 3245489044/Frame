@@ -299,7 +299,11 @@ export function createDomSurface(host: HTMLElement): DomSurface {
     const frame = frames.get(key);
     if (!frame || !pointerHandler) return;
     drag = { frame, pointerId: event.pointerId, el };
-    el.setPointerCapture?.(event.pointerId);
+    try {
+      el.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* 合成事件没有活动指针：只是少了捕获，拖动会话仍可继续 */
+    }
     event.preventDefault();
     pointerHandler(frame, 'down', event);
   };
@@ -311,7 +315,12 @@ export function createDomSurface(host: HTMLElement): DomSurface {
     if (!drag || drag.pointerId !== event.pointerId) return;
     const session = drag;
     drag = null;
-    session.el.releasePointerCapture?.(event.pointerId);
+    // 捕获可能已被系统收回（pointercancel / 元素换父）：释放失败不能吞掉这次 up。
+    try {
+      session.el.releasePointerCapture?.(event.pointerId);
+    } catch {
+      /* 没有活动指针时的 NotFoundError 可以忽略 */
+    }
     pointerHandler?.(session.frame, phase, event);
   };
   const onPointerUp = (event: PointerEvent): void => endDrag('up', event);

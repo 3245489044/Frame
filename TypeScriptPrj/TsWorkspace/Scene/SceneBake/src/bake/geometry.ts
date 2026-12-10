@@ -1187,6 +1187,96 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   ensureOutward(geometry);
+  // ── 曲面查询接口（同源采样）──
+  //
+  // sweep 原本一次性吐 BufferGeometry 就结束：站点、标架、超椭圆指数、环向谐波全在闭包里，
+  // 函数一返回就丢了。于是任何「想知道这件皮在哪」的地方——眼周补片要顺着皮的曲率铺环、
+  // 耳机圆盘要贴到颅侧、鼻根要落在鼻梁上——都只能把同一套公式**再抄一遍**。
+  //
+  // 抄一遍就必然漂移，而且这是被实测过的：补片拿椭圆去盖「超椭圆 + 环向谐波」的头壳，
+  // ±30 mm 内差 3–5 mm，结果是要么整块埋进脸里、要么浮出一圈台阶（这就是某版眼睛
+  // 「忽然变样」的成因）。数值上的根因不在公式写错，在**同一件几何有两份实现**。
+  //
+  // 这里把建造时用的那份数据留在几何体上。`sample` 与建造循环调的是**同一个**
+  // `ringRadial`/`sectionRadial`、同一份 `points`/`rxAxes`/`ryAxes`、同一条 `flatY`
+  // 规则，所以物理上不可能不同步。下游不必知道截面是椭圆还是超椭圆、有几条谐波，
+  // 只给 (t, φ) 即可——这才是「通用」：形状再变，查询接口不变。
+  //
+  // 语义：
+  // - `t` ∈ [0,1]，沿母线**弧长**归一化，与 section 系数曲线的自变量同源；
+  // - φ 单位为度，0 = 第一半径轴（`radii[0]` 一侧），90 = 第二半径轴；
+  // - 返回**节点局部坐标**下的点与外向单位法线。t 方向按最近站取（离散，站距由
+  //   profile / refine 决定，实测头部 2.2 mm），环向连续。
+  const nearestStation = (t: number): number => {
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0));
+    let best = 0;
+    let bestDelta = Infinity;
+    for (let i = 0; i < stations; i++) {
+      const delta = Math.abs(stationT[i]! - clamped);
+      if (delta < bestDelta) {
+        bestDelta = delta;
+        best = i;
+      }
+    }
+    return best;
+  };
+  geometry.userData["surface"] = {
+    stations,
+    stationT: [...stationT],
+    totalLength,
+    stationIndexAt: nearestStation,
+    sample: (
+      t: number,
+      phi: number,
+    ): { readonly point: readonly [number, number, number]; readonly normal: readonly [number, number, number] } => {
+      const i = nearestStation(t);
+      const center = points[i]!;
+      const angle = (phi * Math.PI) / 180;
+      const flatY = clampToSpine && (i === 0 || i === stations - 1) ? center.y : null;
+      const radial: number[] = [0, 0, 0];
+      ringRadial(i, angle, radial);
+      const point: [number, number, number] = [
+        center.x + radial[0]!,
+        flatY === null ? center.y + radial[1]! : flatY,
+        center.z + radial[2]!,
+      ];
+      let normal: [number, number, number];
+      if (!ellipseSection) {
+        // 与建造循环同一套数值叉积（对超椭圆、前后缩放都成立）。
+        const step = 1e-3;
+        const before: number[] = [0, 0, 0];
+        const after: number[] = [0, 0, 0];
+        sectionRadial(i, angle - step, before);
+        sectionRadial(i, angle + step, after);
+        const dxd = after[0]! - before[0]!;
+        const dyd = after[1]! - before[1]!;
+        const dzd = after[2]! - before[2]!;
+        const tangent = tangents[i]!;
+        let nx = tangent.y * dzd - tangent.z * dyd;
+        let ny = tangent.z * dxd - tangent.x * dzd;
+        let nz = tangent.x * dyd - tangent.y * dxd;
+        if (nx * radial[0]! + ny * radial[1]! + nz * radial[2]! < 0) {
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+        }
+        const length = Math.hypot(nx, ny, nz) || 1;
+        normal = [nx / length, ny / length, nz / length];
+      } else {
+        const [rx, ry] = stationRadii[i]!;
+        const normalAxis = rxAxes[i]!;
+        const binormalAxis = ryAxes[i]!;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const nx = normalAxis.x * (cos / Math.max(rx, 1e-6)) + binormalAxis.x * (sin / Math.max(ry, 1e-6));
+        const ny = normalAxis.y * (cos / Math.max(rx, 1e-6)) + binormalAxis.y * (sin / Math.max(ry, 1e-6));
+        const nz = normalAxis.z * (cos / Math.max(rx, 1e-6)) + binormalAxis.z * (sin / Math.max(ry, 1e-6));
+        const length = Math.hypot(nx, ny, nz) || 1;
+        normal = [nx / length, ny / length, nz / length];
+      }
+      return { point, normal };
+    },
+  };
   if (refinement) {
     geometry.userData["refinement"] = {
       totalStations: refinement.totalStations,

@@ -631,7 +631,10 @@ function place(
   }
   if (control) {
     if (control.disabled) attrs['data-ui-disabled'] = 'true';
-    else attrs['data-ui-action'] = control.action;
+    else {
+      attrs['data-ui-action'] = control.action;
+      if (control.value !== undefined) attrs['data-ui-value'] = String(control.value);
+    }
   }
   if (interaction) {
     attrs['data-ui-action'] = interaction.action;
@@ -737,20 +740,22 @@ function place(
 
   const isRow = flow === 'row';
   const gap = gapOf(node, theme);
-  const sizes = items.map((item) => intrinsic(item.node, inner.w, inner.h, ctx, item.data));
+  // 响应式先合并再量：窄屏覆盖的 width/grow 必须参与主轴分配，不能等 place 时才生效。
+  const defs = items.map((item) => applyResponsive(item.node, item.data));
+  const sizes = defs.map((def, index) => intrinsic(def, inner.w, inner.h, ctx, items[index].data));
   const mainOf = (index: number): number => (isRow ? sizes[index].w : sizes[index].h);
   const crossOf = (index: number): number => (isRow ? sizes[index].h : sizes[index].w);
   const flexIndexes: number[] = [];
   let fixed = 0;
-  items.forEach((item, index) => {
-    const length = parseLength(isRow ? item.node.width : item.node.height, theme);
-    const grow = item.node.grow ?? 0;
+  defs.forEach((def, index) => {
+    const length = parseLength(isRow ? def.width : def.height, theme);
+    const grow = def.grow ?? 0;
     if (grow > 0 || length.mode === 'fill') flexIndexes.push(index);
     else fixed += mainOf(index);
   });
   const available = (isRow ? inner.w : inner.h) - gap * (items.length - 1);
   const remaining = available - fixed;
-  const growSum = flexIndexes.reduce((sum, index) => sum + Math.max(0.0001, items[index].node.grow ?? 1), 0);
+  const growSum = flexIndexes.reduce((sum, index) => sum + Math.max(0.0001, defs[index].grow ?? 1), 0);
   const justify = node.justify ?? 'start';
   let cursor = isRow ? inner.x : inner.y;
   if (flexIndexes.length === 0) {
@@ -762,12 +767,13 @@ function place(
     : 0;
 
   items.forEach((item, index) => {
+    const def = defs[index];
     const flexible = flexIndexes.includes(index);
     const main = flexible && growSum > 0
-      ? Math.max(0, remaining) * Math.max(0.0001, item.node.grow ?? 1) / growSum
+      ? Math.max(0, remaining) * Math.max(0.0001, def.grow ?? 1) / growSum
       : mainOf(index);
     let cross = crossOf(index);
-    const crossLength = parseLength(isRow ? item.node.height : item.node.width, theme);
+    const crossLength = parseLength(isRow ? def.height : def.width, theme);
     const align = node.align ?? 'start';
     if (crossLength.mode === 'fill' || (align === 'stretch' && crossLength.mode === 'auto')) {
       cross = isRow ? inner.h : inner.w;

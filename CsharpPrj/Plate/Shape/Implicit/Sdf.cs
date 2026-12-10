@@ -47,6 +47,20 @@ public enum PrimKind
     /// </para>
     /// </summary>
     SectionLoft = 6,
+
+    /// <summary>
+    /// 分区着色（P0,P1,P2 = 椭球半轴，与 <see cref="Ellipsoid"/> 同一口径）。
+    /// <para>
+    /// **不参与折叠、不改距离**，只把落在它内部的点的材质标签强制改成本 prim 的 Label。
+    /// </para>
+    /// <para>
+    /// 这是「毫米级分区」唯一能站得住的抽象。瞳孔、虹膜纹、指甲边、唇中缝这类分区
+    /// 如果做成几何台阶（把件抬高 0.15 mm 再 union），在半身模型 0.5 mm 的格距下
+    /// 必然被 surface nets 直接抹掉：格距是全局预算的产物，不可能为 20 mm 的零件改到 0.1 mm。
+    /// 把「形状」交给距离场、把「归属」交给标签，两者才互不牵制 —— 分区再细也不花一个三角。
+    /// </para>
+    /// </summary>
+    Paint = 7,
 }
 
 /// <summary>
@@ -280,11 +294,19 @@ public sealed class SdfField
         double d = double.PositiveInfinity;
         double bestAbs = double.MaxValue;
         int bestLabel = -1;
+        int paintLabel = 0;
 
         for (int i = 0; i < _prims.Length; i++)
         {
             ref readonly Prim p = ref _prims[i];
             double s = Evaluate(i, in p, x, y, z);
+
+            // paint 只改标签：不折叠、不参与「谁离得最近」，后写的覆盖先写的。
+            if (p.Kind == PrimKind.Paint)
+            {
+                if (s < 0) paintLabel = p.Label;
+                continue;
+            }
 
             bool subtractive = p.Op == BlendOp.Subtract || p.Op == BlendOp.SmoothSubtract;
             if (!subtractive)
@@ -300,7 +322,7 @@ public sealed class SdfField
             d = double.IsPositiveInfinity(d) ? s : Fold(d, s, p.Op, p.K);
         }
 
-        label = bestLabel;
+        label = paintLabel != 0 ? paintLabel : bestLabel;
         return d;
     }
 
@@ -376,6 +398,7 @@ public sealed class SdfField
                 return Math.Sqrt((qx * qx) + (qy * qy) + (qz * qz)) - p.P0;
 
             case PrimKind.Ellipsoid:
+            case PrimKind.Paint:
             {
                 double ax = qx / p.P0;
                 double ay = qy / p.P1;

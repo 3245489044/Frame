@@ -29,7 +29,7 @@ import { SceneBakeError } from "../../errors.js";
 import { buildImplicitMesh, type ImplicitBlendOp, type ImplicitPrim, type ImplicitPrimKind } from "../../bake/shapeKernel.js";
 import type { PropBuilderEntry, PropEmitGroup, PropParamSchema } from "./shared.js";
 
-const PRIM_KINDS: readonly ImplicitPrimKind[] = ["sphere", "ellipsoid", "capsule", "roundedBox", "prism", "loft", "sectionLoft"];
+const PRIM_KINDS: readonly ImplicitPrimKind[] = ["sphere", "ellipsoid", "capsule", "roundedBox", "prism", "loft", "sectionLoft", "paint"];
 const BLEND_OPS: readonly ImplicitBlendOp[] = ["union", "smoothUnion", "subtract", "smoothSubtract", "intersect"];
 
 interface BucketSpec {
@@ -267,6 +267,7 @@ function primBounds(prim: PrimSpec): [number, number, number, number, number, nu
       return [cx - r, cy - r, cz - r, cx + r, cy + r, cz + r];
     }
     case "ellipsoid":
+    case "paint":
       return [cx - (p[0] ?? 0.05), cy - (p[1] ?? 0.05), cz - (p[2] ?? 0.05), cx + (p[0] ?? 0.05), cy + (p[1] ?? 0.05), cz + (p[2] ?? 0.05)];
     case "capsule": {
       const r = p[3] ?? 0.02;
@@ -574,3 +575,4 @@ export function createImplicitProp(emitGroup: PropEmitGroup): PropBuilderEntry {
 
   return { schema, builder };
 }
+

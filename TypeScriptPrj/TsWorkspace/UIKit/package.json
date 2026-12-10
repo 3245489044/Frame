@@ -1,0 +1,33 @@
+{
+  "name": "ui-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "UIKit — 与业务无关的声明式 UI：ui-screen 配方 + 纯函数布局求解 + 绘制帧差分 + 对比度/溢出/命中门禁 + 静态预览表。零三方依赖。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "ui",
+    "layout",
+    "declarative",
+    "framework",
+    "hud"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

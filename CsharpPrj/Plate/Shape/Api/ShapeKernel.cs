@@ -235,7 +235,7 @@ public static class ShapeKernel
             int kind = reader.Int32(ref cursor);
             int op = reader.Int32(ref cursor);
             int label = reader.Int32(ref cursor);
-            if (kind < 0 || kind > (int)Implicit.PrimKind.SectionLoft || op < 0 || op > 4)
+            if (kind < 0 || kind > (int)Implicit.PrimKind.Paint || op < 0 || op > 4)
             {
                 status = ShapeProtocol.StatusInvalidInput;
                 return 0;

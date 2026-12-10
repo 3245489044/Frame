@@ -1,0 +1,340 @@
+/**
+ * UiKit 声明层：**界面的结构、样式、数据绑定都是数据，不是 DOM 操作代码**。
+ *
+ * 与 SceneBake 同构，只是烘焙产物从 GLB 换成「绘制帧」：
+ *
+ * | 建模侧 | UI 侧 |
+ * | --- | --- |
+ * | `scene-recipe/v1` 配方 | `ui-screen/v1` 屏配方 |
+ * | `nodes` + `params` | `kind` 节点树 + 布局/样式字段 |
+ * | `materials` / 表面预设 | `ui-theme/v1` token 表（色/间距/字级/圆角） |
+ * | `@node.param.0` 派生表达式 | `bind` 数据路径 + `{path}` 模板 |
+ * | `plan → bake → preview → check` | `layout → paint → preview → gates` |
+ * | `preview.png` / `report.json` | `preview.html` / `report.json` |
+ *
+ * 三条硬约束：
+ * 1. **布局是纯函数**：同配方 + 同数据 + 同视口 → 同一串帧（含哈希），可在 Node 里跑测试，
+ *    不依赖浏览器；DOM 只是把帧落地的一层适配器。
+ * 2. **文案不写进配方**：文字一律走 `bind`（运行时数据）或 `template`（数据插值）；
+ *    需要 i18n 时由宿主传 `translate`。配方里写死中文意味着换语言要改结构。
+ * 3. **禁止在配方里表达"像素魔法数"**：间距/字号/颜色只能引用 token，字面量只留给
+ *    一次性尺寸（如面板宽度 620）。手写 px 会在多视口门禁里立刻暴露。
+ */
+
+/** 长度：数字 = px；`'fill'` = 吃掉父容器主轴剩余；`'50%'` = 父容器内容区百分比；`'auto'` = 内容尺寸。 */
+export type Length = number | string;
+
+/** 数据路径，按 `.` 取值：`hp`、`loot.stacks`、`item.rarity`。 */
+export type Bind = string;
+
+/** 颜色：token 名（`accent`）/ 字面量（`#79e2c4`、`rgba(… )`）/ 按数据映射（稀有度着色）。 */
+export type ColorToken = string | ColorMap;
+
+export interface ColorMap {
+  readonly bind: Bind;
+  readonly map: Readonly<Record<string, string>>;
+  readonly fallback?: string;
+}
+
+/** 字级 token：字号/行高/字重/字距/字体族。 */
+export interface UiTypeToken {
+  readonly size: number;
+  /** 行高，缺省 = size × 1.4。 */
+  readonly line?: number;
+  readonly weight?: number;
+  /** em 单位字距（0.2 = 0.2em）。 */
+  readonly spacing?: number;
+  readonly family?: string;
+}
+
+/** 主题：全仓唯一的色/距/字级来源；等价于建模侧的材质表。 */
+export interface UiTheme {
+  readonly schema: 'ui-theme/v1';
+  readonly id: string;
+  /** 默认字体族；type token 可覆盖。 */
+  readonly font: string;
+  readonly colors: Readonly<Record<string, string>>;
+  /** 间距刻度（px），配方用 `sp:2` 引用。 */
+  readonly space: readonly number[];
+  readonly type: Readonly<Record<string, UiTypeToken>>;
+  /** 圆角刻度（px），配方用 `rad:1` 引用。 */
+  readonly radius: readonly number[];
+  /** 描边宽度刻度（px），配方用 `line:0` 引用。 */
+  readonly stroke: readonly number[];
+  readonly shadow?: Readonly<Record<string, string>>;
+}
+
+/** 节点样式。所有字段可被 `states` 覆盖。 */
+export interface UiStyle {
+  readonly bg?: ColorToken;
+  readonly color?: ColorToken;
+  readonly border?: ColorToken;
+  readonly borderWidth?: number;
+  readonly radius?: Length;
+  readonly opacity?: number;
+  /** 字级 token 名。 */
+  readonly font?: string;
+  readonly weight?: number;
+  /** em 字距，覆盖字级里的值。 */
+  readonly spacing?: number;
+  readonly align?: 'left' | 'center' | 'right';
+  readonly shadow?: string;
+  /** 进度条已填充部分的颜色。 */
+  readonly fill?: ColorToken;
+  /** 进度条底槽颜色。 */
+  readonly track?: ColorToken;
+  readonly pointer?: 'auto' | 'none';
+  readonly cursor?: string;
+  readonly uppercase?: boolean;
+  readonly ellipsis?: boolean;
+  readonly clip?: boolean;
+}
+
+/** 文字内容：`literal` / `bind` / `template` / `key` 四选一（template 优先）。 */
+export interface UiTextSpec {
+  readonly literal?: string;
+  readonly bind?: Bind;
+  /** i18n 键，由宿主 `translate` 解析。 */
+  readonly key?: string;
+  /** `'{name} ×{qty}'`：花括号里是数据路径，原地插值。 */
+  readonly template?: string;
+  readonly format?: 'int' | 'clock' | 'pad2' | 'percent' | 'fixed1' | 'ratio';
+  readonly prefix?: string;
+  readonly suffix?: string;
+  /** 按宽度折行；缺省单行（超出由 `ellipsis` 截断）。 */
+  readonly wrap?: boolean;
+  readonly maxLines?: number;
+}
+
+/** 可见性/状态条件：多个字段同时成立才算成立。 */
+export interface UiCondition {
+  readonly path: Bind;
+  readonly eq?: unknown;
+  readonly ne?: unknown;
+  readonly gt?: number;
+  readonly lt?: number;
+  readonly truthy?: boolean;
+  readonly in?: readonly unknown[];
+  readonly not?: UiCondition;
+}
+
+/** 具名状态：条件成立时把 `style` 叠在基础样式上，按声明顺序后者胜。 */
+export interface UiState {
+  readonly when: UiCondition;
+  readonly style?: UiStyle;
+}
+
+export type UiNodeKind =
+  | 'box'
+  | 'text'
+  | 'bar'
+  | 'rule'
+  | 'list'
+  | 'grid'
+  | 'button'
+  | 'input'
+  | 'select'
+  | 'spacer';
+
+/** overlay 子节点的九宫格锚点；`dx/dy` 是锚定后的像素偏移。 */
+export interface UiAnchor {
+  readonly x?: 'left' | 'center' | 'right';
+  readonly y?: 'top' | 'center' | 'bottom';
+  readonly dx?: number;
+  readonly dy?: number;
+}
+
+/** 数据列表：`bind` 指向数组，`item` 是单条模板（在模板里用 `item.*` 取字段）。 */
+export interface UiRepeat {
+  readonly bind: Bind;
+  readonly item: UiNode;
+  /** 稳定键，取 `item` 里的字段；缺省用下标。 */
+  readonly key?: Bind;
+  /** 空列表时显示的文案。 */
+  readonly empty?: UiTextSpec;
+}
+
+export interface UiGridSpec {
+  /** 固定列数；缺省按 `minCell` 自适应。 */
+  readonly columns?: number;
+  readonly minCell?: number;
+  readonly cellHeight?: number;
+  readonly gap?: Length;
+}
+
+export interface UiBarSpec {
+  /** 0..1 的比例（`max` 缺省 1）。 */
+  readonly value: Bind;
+  readonly max?: number | Bind;
+  readonly thickness?: number;
+}
+
+export interface UiOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+export interface UiControlSpec {
+  /** 动作名，绘制后经 `onAction(action, value)` 回来；不再给每个按钮绑一次监听。 */
+  readonly action: string;
+  readonly value?: Bind;
+  readonly kind?: 'text' | 'range' | 'select';
+  readonly options?: readonly UiOption[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
+  readonly placeholder?: string;
+}
+
+export interface UiNode {
+  /** 同屏唯一；重复项由框架加 `#下标` 派生出唯一绘制键。 */
+  readonly id: string;
+  readonly kind?: UiNodeKind;
+  /** 语义角色，仅用于排查与门禁归组（`panel`/`stat`/`label` …）。 */
+  readonly role?: string;
+  readonly flow?: 'row' | 'column' | 'overlay';
+  readonly gap?: Length;
+  /** 内边距：单值 = 四边；数组按 CSS 顺序 `[上, 右, 下, 左]`。 */
+  readonly padding?: Length | readonly [Length, Length, Length, Length];
+  readonly align?: 'start' | 'center' | 'end' | 'stretch';
+  readonly justify?: 'start' | 'center' | 'end' | 'between';
+  readonly width?: Length;
+  readonly height?: Length;
+  /** 主轴剩余空间的权重；`0` = 不参与分配。 */
+  readonly grow?: number;
+  readonly minWidth?: Length;
+  readonly maxWidth?: Length;
+  readonly minHeight?: Length;
+  readonly maxHeight?: Length;
+  readonly anchor?: UiAnchor;
+  /** overlay 子节点的左上角偏移（无锚点时生效）。 */
+  readonly offset?: { readonly x?: number; readonly y?: number };
+  /** 同层叠放顺序；越大越上。 */
+  readonly z?: number;
+  readonly style?: UiStyle;
+  readonly states?: Readonly<Record<string, UiState>>;
+  readonly visibleWhen?: UiCondition;
+  readonly text?: UiTextSpec;
+  readonly bar?: UiBarSpec;
+  readonly repeat?: UiRepeat;
+  readonly grid?: UiGridSpec;
+  readonly control?: UiControlSpec;
+  readonly children?: readonly UiNode[];
+}
+
+export type UiData = Readonly<Record<string, unknown>>;
+
+export interface UiBudget {
+  /** 单屏绘制帧上限；超了在门禁里报 `ui/budget`。 */
+  readonly nodes?: number;
+}
+
+/** 一屏 = 一个配方文件。`fixtures` 是门禁与预览用的命名数据样本。 */
+export interface UiScreen {
+  readonly schema: 'ui-screen/v1';
+  readonly id: string;
+  /** 必须与主题 id 一致；换主题必须显式改配方，避免"看起来像换了皮"。 */
+  readonly theme: string;
+  readonly layer?: 'hud' | 'overlay';
+  readonly pointer?: 'auto' | 'none';
+  readonly root: UiNode;
+  readonly budget?: UiBudget;
+  readonly fixtures?: Readonly<Record<string, UiData>>;
+}
+
+export interface UiRect {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** 落地样式：token 已解析成具体数值，绘制层不再认识主题。 */
+export interface UiPaintStyle {
+  readonly bg?: string;
+  readonly color?: string;
+  readonly borderColor?: string;
+  readonly borderWidth?: number;
+  readonly radius?: number;
+  readonly opacity?: number;
+  readonly fontSize?: number;
+  readonly lineHeight?: number;
+  readonly fontWeight?: number;
+  readonly letterSpacing?: number;
+  readonly fontFamily?: string;
+  readonly align?: 'left' | 'center' | 'right';
+  readonly shadow?: string;
+  readonly fill?: string;
+  readonly track?: string;
+  readonly pointerEvents?: 'auto' | 'none';
+  readonly cursor?: string;
+  readonly uppercase?: boolean;
+  readonly ellipsis?: boolean;
+  readonly clip?: boolean;
+}
+
+/** 一张绘制帧 = 一个绝对矩形 + 一份落地样式；DOM 与预览页都只消费它。 */
+export interface UiFrame {
+  /** 唯一绘制键（DOM key / 静态页 id）。 */
+  readonly key: string;
+  /** 所属节点 id（重复项会重复，排查用）。 */
+  readonly node: string;
+  readonly parent: string | null;
+  readonly tag: 'div' | 'span' | 'button' | 'input' | 'select';
+  /** 绘制顺序，同时用于 z-index。 */
+  readonly order: number;
+  readonly rect: UiRect;
+  /** 容器内容区（border box 去掉 padding）；叶子等于 rect。 */
+  readonly inner: UiRect;
+  readonly style: UiPaintStyle;
+  readonly text?: string;
+  readonly attrs?: Readonly<Record<string, string>>;
+  readonly control?: UiControl;
+  readonly kind: UiNodeKind;
+}
+
+export interface UiControl {
+  readonly action: string;
+  readonly kind: 'button' | 'text' | 'range' | 'select';
+  readonly value?: string | number;
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
+  readonly placeholder?: string;
+  readonly options?: readonly UiOption[];
+}
+
+export type UiSeverity = 'fail' | 'warn';
+
+/** 门禁条目：code 与 SceneBake 的 `check/*` 同构，便于统一读结论。 */
+export interface UiIssue {
+  readonly code: string;
+  readonly severity: UiSeverity;
+  readonly screen: string;
+  readonly node?: string;
+  readonly detail: string;
+}
+
+export type UiVerdict = 'pass' | 'warn' | 'fail';
+
+/** 烘焙产物：一屏在某一视口下的全部绘制帧 + 门禁结论。 */
+export interface UiPlan {
+  readonly screen: string;
+  readonly theme: string;
+  readonly viewport: { readonly w: number; readonly h: number };
+  readonly frames: readonly UiFrame[];
+  readonly issues: readonly UiIssue[];
+  readonly verdict: UiVerdict;
+  /** 内容哈希（帧序列 + 视口 + 屏 id），同输入必须同哈希。 */
+  readonly hash: string;
+}
+
+export interface UiMeasureFont {
+  readonly size: number;
+  readonly weight: number;
+  readonly family: string;
+  readonly spacing: number;
+}
+
+/** 文本度量：默认等宽估算；浏览器里换成 canvas 实测（见 `dom.ts`）。 */
+export type UiMeasure = (text: string, font: UiMeasureFont) => number;

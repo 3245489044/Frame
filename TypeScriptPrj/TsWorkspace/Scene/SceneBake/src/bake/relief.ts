@@ -125,6 +125,145 @@ function frameOf(tangent: readonly [number, number, number]): {
 }
 
 /**
+ * 脊线框架：把「点投到脊线上」所需的段长与累计长预计算一次。
+ *
+ * 单独成公共函数，是为了让**建造**（`applyRelief` 逐顶点位移）与**查询**
+ * （外部问「脸上这一处的浮雕抬了多少」）走同一条投影。此前这条投影只活在
+ * `applyRelief` 的循环体里，任何需要「某点抬了多少」的地方都只能重写一遍，
+ * 而重写必然与建造漂移——这是本项目反复付学费的地方。
+ */
+export interface ReliefFrame {
+  readonly spine: readonly (readonly [number, number, number])[];
+  readonly lengths: readonly number[];
+  readonly cumulative: readonly number[];
+  readonly total: number;
+}
+
+export function buildReliefFrame(
+  spine: readonly (readonly [number, number, number])[],
+): ReliefFrame {
+  if (spine.length < 2) {
+    throw new SceneBakeError("relief/spine-too-short", "relief 需要 ≥2 个脊线点");
+  }
+  const segments = spine.length - 1;
+  const lengths: number[] = [];
+  const cumulative: number[] = [0];
+  for (let index = 0; index < segments; index += 1) {
+    const a = spine[index]!;
+    const b = spine[index + 1]!;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    lengths.push(length);
+    cumulative.push(cumulative[index]! + length);
+  }
+  return { spine, lengths, cumulative, total: cumulative[segments]! || 1 };
+}
+
+/** 一个点在脊线框架里的定位：沿轴参数 t、环心、切向、半径、环向角（弧度）。 */
+export interface ReliefProbe {
+  readonly t: number;
+  readonly center: readonly [number, number, number];
+  readonly tangent: readonly [number, number, number];
+  readonly radius: number;
+  readonly angle: number;
+}
+
+/** 把点投到脊线上（最近段的最近点）。返回 null 表示点落在脊线上，无环向角可言。 */
+export function probeRelief(
+  frame: ReliefFrame,
+  point: readonly [number, number, number],
+): ReliefProbe | null {
+  const { spine, lengths, cumulative, total } = frame;
+  const segments = spine.length - 1;
+  const px = point[0];
+  const py = point[1];
+  const pz = point[2];
+
+  let best = 0;
+  let bestLocal = 0;
+  let bestDistance = Infinity;
+  for (let index = 0; index < segments; index += 1) {
+    const a = spine[index]!;
+    const b = spine[index + 1]!;
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const dz = b[2] - a[2];
+    const square = dx * dx + dy * dy + dz * dz;
+    const raw = square === 0 ? 0 : ((px - a[0]) * dx + (py - a[1]) * dy + (pz - a[2]) * dz) / square;
+    const local = Math.min(1, Math.max(0, raw));
+    const cx = a[0] + dx * local;
+    const cy = a[1] + dy * local;
+    const cz = a[2] + dz * local;
+    const distance = (px - cx) ** 2 + (py - cy) ** 2 + (pz - cz) ** 2;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = index;
+      bestLocal = local;
+    }
+  }
+
+  const a = spine[best]!;
+  const b = spine[best + 1]!;
+  const segmentLength = lengths[best]! || 1;
+  const tangent: [number, number, number] = [
+    (b[0] - a[0]) / segmentLength,
+    (b[1] - a[1]) / segmentLength,
+    (b[2] - a[2]) / segmentLength,
+  ];
+  const center: [number, number, number] = [
+    a[0] + (b[0] - a[0]) * bestLocal,
+    a[1] + (b[1] - a[1]) * bestLocal,
+    a[2] + (b[2] - a[2]) * bestLocal,
+  ];
+  const rx = px - center[0];
+  const ry = py - center[1];
+  const rz = pz - center[2];
+  const radius = Math.hypot(rx, ry, rz);
+  if (radius < 1e-9) return null;
+
+  const { a: axisA, b: axisB } = frameOf(tangent);
+  const angle = Math.atan2(
+    rx * axisB[0] + ry * axisB[1] + rz * axisB[2],
+    rx * axisA[0] + ry * axisA[1] + rz * axisA[2],
+  );
+  return {
+    t: (cumulative[best]! + lengths[best]! * bestLocal) / total,
+    center,
+    tangent,
+    radius,
+    angle,
+  };
+}
+
+/**
+ * 给定轴参数 t 与环向角（弧度），求浮雕的位移量（米）。
+ *
+ * 这是浮雕的**唯一**求值入口：建造（逐顶点）与查询（任意参数点）都调它，
+ * 所以「烘出来抬了多少」与「查询说那里抬了多少」不可能不一致。
+ */
+export function reliefShiftAt(t: number, angle: number, bumps: readonly ReliefBump[]): number {
+  let shift = 0;
+  for (const bump of bumps) {
+    const axial = (t - bump.at) / bump.span;
+    let difference = (angle / DEG - bump.deg) % 360;
+    if (difference > 180) difference -= 360;
+    if (difference < -180) difference += 360;
+    const lateral = difference / bump.degSpan;
+    if (bump.shape === "compact") {
+      // 紧支撑核：u 为归一化椭圆半径，支撑外严格 0，支撑边界处 C² 连续。
+      const u = Math.hypot(axial, lateral);
+      if (u < 1) {
+        const inner = 1 - u * u;
+        shift += bump.height * (inner * inner * inner);
+      }
+    } else {
+      const weight = Math.exp(-(axial * axial) - (lateral * lateral));
+      if (weight > 1e-4) shift += bump.height * weight;
+    }
+  }
+  return shift;
+}
+
+/**
  * 对一个 sweep 几何施加浮雕。必须在**生成脊线之后、成壳之前**调用：
  * 位移沿径向，成壳（厚度/板）要在位移后的面上做偏移，否则内外两层会错位。
  */
@@ -147,18 +286,9 @@ export function applyRelief(
   if (needsNormals && !clone.getAttribute("normal")) clone.computeVertexNormals();
   const normal = needsNormals ? (clone.getAttribute("normal") as THREE.BufferAttribute) : undefined;
 
-  // 预计算每段的长度与累计长度，用于把顶点投到脊线上取归一化 t。
-  const segments = spine.length - 1;
-  const lengths: number[] = [];
-  const cumulative: number[] = [0];
-  for (let index = 0; index < segments; index += 1) {
-    const a = spine[index]!;
-    const b = spine[index + 1]!;
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    lengths.push(length);
-    cumulative.push(cumulative[index]! + length);
-  }
-  const total = cumulative[segments]! || 1;
+  // 脊线框架（段长/累计长/总长）只算一次；投影与核求值都走公共函数，
+  // 与外部查询共用同一份实现——这才谈得上「查询说抬多少，烘出来就是多少」。
+  const frame = buildReliefFrame(spine);
 
   const attribute = clone.getAttribute("position") as THREE.BufferAttribute;
   for (let vertex = 0; vertex < attribute.count; vertex += 1) {
@@ -166,89 +296,25 @@ export function applyRelief(
     const py = attribute.getY(vertex);
     const pz = attribute.getZ(vertex);
 
-    // 1) 投到脊线：最近段的最近点即该顶点的环心。
-    let best = 0;
-    let bestLocal = 0;
-    let bestDistance = Infinity;
-    for (let index = 0; index < segments; index += 1) {
-      const a = spine[index]!;
-      const b = spine[index + 1]!;
-      const dx = b[0] - a[0];
-      const dy = b[1] - a[1];
-      const dz = b[2] - a[2];
-      const square = dx * dx + dy * dy + dz * dz;
-      const raw = square === 0 ? 0 : ((px - a[0]) * dx + (py - a[1]) * dy + (pz - a[2]) * dz) / square;
-      const local = Math.min(1, Math.max(0, raw));
-      const cx = a[0] + dx * local;
-      const cy = a[1] + dy * local;
-      const cz = a[2] + dz * local;
-      const distance = (px - cx) ** 2 + (py - cy) ** 2 + (pz - cz) ** 2;
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = index;
-        bestLocal = local;
-      }
-    }
+    const probe = probeRelief(frame, [px, py, pz]);
+    if (probe === null) continue;
+    const shift = reliefShiftAt(probe.t, probe.angle, bumps);
+    if (shift === 0) continue;
 
-    const a = spine[best]!;
-    const b = spine[best + 1]!;
-    const tangent: [number, number, number] = [
-      (b[0] - a[0]) / (lengths[best]! || 1),
-      (b[1] - a[1]) / (lengths[best]! || 1),
-      (b[2] - a[2]) / (lengths[best]! || 1),
-    ];
-    const cx = a[0] + (b[0] - a[0]) * bestLocal;
-    const cy = a[1] + (b[1] - a[1]) * bestLocal;
-    const cz = a[2] + (b[2] - a[2]) * bestLocal;
-    const t = (cumulative[best]! + lengths[best]! * bestLocal) / total;
-
-    const rx = px - cx;
-    const ry = py - cy;
-    const rz = pz - cz;
-    const radius = Math.hypot(rx, ry, rz);
-    if (radius < 1e-9) continue;
-
-    const { a: axisA, b: axisB } = frameOf(tangent);
-    const angle = Math.atan2(
-      rx * axisB[0] + ry * axisB[1] + rz * axisB[2],
-      rx * axisA[0] + ry * axisA[1] + rz * axisA[2],
-    );
-
-    let shift = 0;
-    for (const bump of bumps) {
-      const axial = (t - bump.at) / bump.span;
-      let difference = (angle / DEG - bump.deg) % 360;
-      if (difference > 180) difference -= 360;
-      if (difference < -180) difference += 360;
-      const lateral = difference / bump.degSpan;
-      let weight: number;
-      if (bump.shape === "compact") {
-        // 紧支撑核：u 为归一化椭圆半径，支撑外严格 0，支撑边界处 C² 连续。
-        const u = Math.hypot(axial, lateral);
-        if (u >= 1) continue;
-        const inner = 1 - u * u;
-        weight = inner * inner * inner;
-      } else {
-        weight = Math.exp(-(axial * axial) - (lateral * lateral));
-        if (weight <= 1e-4) continue;
-      }
-      shift += bump.height * weight;
-    }
-
-    if (shift !== 0) {
-      if (normal) {
-        // 沿该顶点的**真实外法线**平移。位移量以米为单位，与半径无关——
-        // 这是「隆起 3 mm」在任何截面尺寸下都等于 3 mm 的唯一写法。
-        attribute.setXYZ(
-          vertex,
-          px + normal.getX(vertex) * shift,
-          py + normal.getY(vertex) * shift,
-          pz + normal.getZ(vertex) * shift,
-        );
-      } else {
-        const scale = (radius + shift) / radius;
-        attribute.setXYZ(vertex, cx + rx * scale, cy + ry * scale, cz + rz * scale);
-      }
+    if (normal) {
+      // 沿该顶点的**真实外法线**平移。位移量以米为单位，与半径无关——
+      // 这是「隆起 3 mm」在任何截面尺寸下都等于 3 mm 的唯一写法。
+      attribute.setXYZ(
+        vertex,
+        px + normal.getX(vertex) * shift,
+        py + normal.getY(vertex) * shift,
+        pz + normal.getZ(vertex) * shift,
+      );
+    } else {
+      // 径向分支：沿「顶点到环心」缩放，只在圆形截面上与法线方向等价。
+      const scale = (probe.radius + shift) / probe.radius;
+      const [cx, cy, cz] = probe.center;
+      attribute.setXYZ(vertex, cx + (px - cx) * scale, cy + (py - cy) * scale, cz + (pz - cz) * scale);
     }
   }
 

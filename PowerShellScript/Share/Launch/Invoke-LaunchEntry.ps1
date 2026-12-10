@@ -236,6 +236,33 @@ function Set-LaunchDecisionOverride {
     return $true
 }
 
+function Set-LaunchBuildDecisionState {
+    <#
+    .SYNOPSIS
+        构建确认结果的唯一落地实现（账本改判 + 运行环境 + 判定行）—— S3.5/S3.6 禁各自拼。
+    .DESCRIPTION
+        Build：reason 统一为 'forced'（声明面 = BuildInputFacts.psd1:ForcedReasons，与 --fast 同源）
+        ⇒ 计划层把构建面设为票据闭包并真正编译，避免「改判 Build 却被 no-compile-impact 跳过」。
+        Skip：清 WF_BUILD_DECISION，禁账写 Build 而实际 Skip。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('Build', 'Skip')][string]$Decision,
+        [Parameter(Mandatory = $true)][string]$Reason,
+        [Parameter(Mandatory = $true)][string]$Kind,
+        [Parameter(Mandatory = $true)][string]$RevisionReason,
+        [int]$TookMs = 0,
+        $ChangedProjectCount = $null
+    )
+
+    if (-not (Set-LaunchDecisionOverride -Decision $Decision -ReasonCode $Reason -Kind $Kind -RevisionReason $RevisionReason)) {
+        Write-LaunchTrace 'WARN' ('[S3] 决策账同步失败（{0}）：账本缺失或不可读' -f $Kind)
+    }
+    if ($Decision -eq 'Skip') { [Environment]::SetEnvironmentVariable('WF_BUILD_DECISION', $null) }
+    $line = Format-LaunchDecisionLine -Decision $Decision -Reason $Reason -TookMs $TookMs -ChangedProjectCount $ChangedProjectCount
+    Publish-LaunchDecision -Line $line -Decision $Decision -Reason $Reason
+    return [pscustomobject]@{ Decision = $Decision; Reason = $Reason; Line = $line }
+}
+
 # ── 启动判定载体（I1：同一事实单出口）──────────────────────────────────────
 # 为什么需要：S4/S5 原本各自拼措辞（「构建完成：exit=4」与「构建异常」同屏，「已记 unproven」与账本无关），
 # 同一事实有多个出口 ⇒ 出现互相矛盾的结论。现在 S3/S4/S5 只写这张表，渲染只在 Write-LaunchVerdict 一处。
@@ -627,7 +654,7 @@ if ($null -ne $gateJson) {
 $decisionColor = if ($decision -eq 'Skip') { 'Green' } else { 'Yellow' }
 Write-LaunchConsole ("  构建判定：{0}（{1}）" -f $decision, $reason) $decisionColor
 if ($reason -like 'worktree-dirty:*') {
-    Write-LaunchConsole '  工作区有构建相关改动 ⇒ 按策略不自动编译；由编排层按判决表执行（build -Stage run）。' 'DarkGray'
+    Write-LaunchConsole '  工作区有构建相关改动 ⇒ 交互启动由人确认是否编译（S3.6）；不可交互时按判决表执行（build -Stage run）。' 'DarkGray'
 }
 
 # 命令模式：只出证据，不构建、不启动
@@ -703,27 +730,21 @@ if ($staleGenerationCross) {
             Exit-Launch -Code 7
         }
         'Build' {
-            if ($decision -ne 'Build') {
-                $decision = 'Build'
-                $decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $reason -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
-                Publish-LaunchDecision -Line $decisionLine
-            }
-            # 跨代且判定层原本 Refuse（脏策略）⇒ 账本改判为 Build，原始判定留修订（禁账实两结论）。
-            if ($reason -like 'stale-generation:*') {
-                if (-not (Set-LaunchDecisionOverride -Decision 'Build' -Kind 'stale-confirm' -RevisionReason '跨代：用户确认重建')) {
-                    Write-LaunchTrace 'WARN' '[S3.5] 决策账同步失败（用户确认）：账本缺失或不可读'
-                }
+            # 跨代处置 = 用户/意图确认重建：账实单一写点（原判 Refuse 时留 decisionRevision）。
+            if ($decision -ne 'Build' -or $reason -like 'stale-generation:*') {
+                $state = Set-LaunchBuildDecisionState -Decision 'Build' -Reason $reason -Kind 'stale-confirm' `
+                    -RevisionReason '跨代：用户确认重建' -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
+                $decision = [string]$state.Decision
+                $reason = [string]$state.Reason
             }
             Write-LaunchConsole '  跨代处置：按选择重建（构建面 = launch 票据闭包，由计划层按跨代/改动收敛）。' 'Cyan'
         }
         default {
             if ($decision -ne 'Skip') {
-                $decision = 'Skip'
-                $skipReason = 'stale-generation'
-                # 不派发构建 ⇒ 决策账不得继续传给下游（避免账写 Build 实际 Skip）。
-                [Environment]::SetEnvironmentVariable('WF_BUILD_DECISION', $null)
-                $decisionLine = Format-LaunchDecisionLine -Decision $decision -Reason $skipReason -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
-                Publish-LaunchDecision -Line $decisionLine
+                $state = Set-LaunchBuildDecisionState -Decision 'Skip' -Reason 'stale-generation' -Kind 'stale-skip' `
+                    -RevisionReason '跨代：不重编（以现有产物启动）' -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
+                $decision = [string]$state.Decision
+                $reason = [string]$state.Reason
             }
             Write-LaunchConsole '  [WARN] 本仓产物与上游烘焙产物不同代 ⇒ 本次不编译，以现有产物启动；装配级同名冲突由 S5 load-group-drift 判。' 'Yellow'
             Write-LaunchConsole '  提示：若运行期出现 TypeLoadException，重跑编排（build -Stage run）后启动。' 'DarkGray'
@@ -745,6 +766,37 @@ elseif ($decision -eq 'Refuse') {
         Write-LaunchTrace 'ERROR' ("[S3.5] 判据缺口拒绝启动：{0}" -f $reason)
         Write-LaunchConsole '[launch] exit 7：构建判据不可得（无法判定源码↔产物是否同代）⇒ 拒绝启动，也不回退全量构建。' 'Red'
         Exit-Launch -Code 7
+    }
+}
+
+# ---- S3.6 git 变更处置：git 变更（commit-changed / worktree-dirty）由人确认是否编译 ----
+# 决策原语唯一实现 = LaunchPrompt.Resolve-LaunchBuildConfirm；落地唯一实现 = Set-LaunchBuildDecisionState。
+# 确认编译 ⇒ reason='forced'（与 --fast 同源）⇒ 计划层构建面=票据闭包，不会落 no-compile-impact。
+$gitChangeReason = ($reason -like 'commit-changed:*') -or ($reason -like 'worktree-dirty:*')
+if ($gitChangeReason -and ($decision -eq 'Build' -or $decision -eq 'Skip')) {
+    $gateDecision = $decision
+    $confirm = Resolve-LaunchBuildConfirm -GateDecision $decision -Policy 'prompt' -NonInteractiveDefault $decision `
+        -ExplicitIntent:([bool]($options.BuildOnly -or $acceptIntent))
+    Write-LaunchTrace 'STEP' ("[S3.6] git 变更处置：gate={0} choice={1} source={2} reason={3}" -f `
+            $gateDecision, $(if ($confirm.Build) { 'Build' } else { 'Skip' }), [string]$confirm.Source, $reason)
+    if ($confirm.Build) {
+        if ($gateDecision -ne 'Build' -or $reason -ne 'forced') {
+            $state = Set-LaunchBuildDecisionState -Decision 'Build' -Reason 'forced' -Kind 'user-confirm-build' `
+                -RevisionReason 'git 变更：用户确认编译' -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
+            $decision = [string]$state.Decision
+            $reason = [string]$state.Reason
+        }
+        Write-LaunchConsole '  已确认：按 launch 票据闭包强制编译（reason=forced，与 --fast 同源）。' 'Cyan'
+    }
+    else {
+        if ($gateDecision -ne 'Skip') {
+            $state = Set-LaunchBuildDecisionState -Decision 'Skip' -Reason 'user-declined-build' -Kind 'user-skip-build' `
+                -RevisionReason 'git 变更：用户选择不编译' -TookMs ([int]$sw.Elapsed.TotalMilliseconds) -ChangedProjectCount $changedProjectCount
+            $decision = [string]$state.Decision
+            $reason = [string]$state.Reason
+        }
+        Write-LaunchConsole '  [WARN] 不编译：以现有产物启动（运行产物可能与源码不同代）。' 'Yellow'
+        Write-LaunchConsole '  手动编译：Invoke-Frame -Action invoke-buildeffective -Force -Project <csproj>。' 'DarkGray'
     }
 }
 
@@ -1122,6 +1174,9 @@ $workingRoot = [string]$contract['Host']['WorkingRoot']
 $workingDirectory = if ($workingRoot -eq 'RepoRoot' -or [string]::IsNullOrWhiteSpace($workingRoot)) { $repoRoot } else { Join-Path $repoRoot $workingRoot }
 
 Write-LaunchConsole ("  启动：{0}" -f $target) 'Cyan'
+if ($options.Interactive) {
+    Write-LaunchConsole '  交互运行器在前台等待输入；launcher 会一直等到它退出（菜单内输入 exit 结束）。' 'DarkGray'
+}
 Write-LaunchTrace 'STEP' ("[S6] 启动：begin target={0} argv={1}" -f $target, ($argumentList -join ' '))
 
 $psi = [System.Diagnostics.ProcessStartInfo]::new($target)

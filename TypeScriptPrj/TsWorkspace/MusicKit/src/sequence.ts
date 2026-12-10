@@ -37,6 +37,7 @@ export function expandStem(
     const stepSeconds = bar / pattern.division;
     const stepSpan = pattern.division * patternBars;
     const shift = pattern.shift ?? 0;
+    const swing = Math.min(0.5, Math.max(0, pattern.swing ?? 0));
     const transpose = ref.transpose ?? 0;
     const refGain = ref.gain ?? 1;
 
@@ -54,8 +55,10 @@ export function expandStem(
           (event.midi ?? degreeToMidi(track.key.root, track.key.scale, (event.degree ?? 0) + transpose)) +
           (event.octave ?? 0) * 12;
         const shiftedStep = ((event.step + shift * repeat) % stepSpan + stepSpan) % stepSpan;
+        // 摇摆：奇数步往后推，落点仍在同一小节内（末步的推挤会被下一步的第一拍吸收）。
+        const swingOffset = swing > 0 && shiftedStep % 2 === 1 ? swing : 0;
         notes.push({
-          start: offsetSeconds + shiftedStep * stepSeconds,
+          start: offsetSeconds + (shiftedStep + swingOffset) * stepSeconds,
           duration: Math.max(stepSeconds * 0.25, (event.len ?? 1) * stepSeconds),
           midi,
           velocity: clamp01(event.vel ?? 0.8) * refGain,

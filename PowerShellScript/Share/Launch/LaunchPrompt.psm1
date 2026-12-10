@@ -68,6 +68,40 @@ function Read-LaunchStaleGenerationDecision {
     return 'Skip'
 }
 
+function Resolve-LaunchBuildConfirm {
+    <#
+    .SYNOPSIS
+        「是否编译」的唯一决策原语（跨代 / git 变更共用）—— 只回答 Build|Skip，不写账、不落盘。
+    .DESCRIPTION
+        顺序（表驱动，禁调用点各自拼分支）：
+          显式意图（--build-only / Accept）⇒ Build（source=intent）
+          Policy=build|skip              ⇒ 对应结论（source=policy）
+          不可交互                        ⇒ NonInteractiveDefault（source=non-interactive）
+          可交互                          ⇒ 询问；y⇒Build / 其余⇒Skip（source=user）
+        答案原语复用 Read-LaunchStaleGenerationDecision（y/yes 与 n/no/空 的判定只有一处）。
+    .OUTPUTS
+        { Build(bool); Source('intent'|'policy'|'non-interactive'|'user') }
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('Build', 'Skip')][string]$GateDecision,
+        [ValidateSet('prompt', 'build', 'skip')][string]$Policy = 'prompt',
+        [ValidateSet('Build', 'Skip')][string]$NonInteractiveDefault = 'Build',
+        [switch]$ExplicitIntent,
+        [string]$PromptText = '  是否编译？[y/N]',
+        [scriptblock]$AnswerProvider = $null
+    )
+
+    if ($ExplicitIntent) { return [pscustomobject]@{ Build = $true; Source = 'intent' } }
+    if ($Policy -eq 'build') { return [pscustomobject]@{ Build = $true; Source = 'policy' } }
+    if ($Policy -eq 'skip') { return [pscustomobject]@{ Build = $false; Source = 'policy' } }
+    if ($null -eq $AnswerProvider -and -not (Test-LaunchPromptAvailable)) {
+        return [pscustomobject]@{ Build = ($NonInteractiveDefault -eq 'Build'); Source = 'non-interactive' }
+    }
+    $choice = Read-LaunchStaleGenerationDecision -PromptText $PromptText -AnswerProvider $AnswerProvider
+    return [pscustomobject]@{ Build = ($choice -eq 'Build'); Source = 'user' }
+}
+
 function Test-LaunchStaleCause {
     <#
     .SYNOPSIS
@@ -111,4 +145,4 @@ function Read-LaunchStaleReport {
     catch { return $null }
 }
 
-Export-ModuleMember -Function Test-LaunchPromptAvailable, Read-LaunchStaleDecision, Read-LaunchStaleGenerationDecision, Test-LaunchStaleCause, Read-LaunchStaleReport
+Export-ModuleMember -Function Test-LaunchPromptAvailable, Read-LaunchStaleDecision, Read-LaunchStaleGenerationDecision, Resolve-LaunchBuildConfirm, Test-LaunchStaleCause, Read-LaunchStaleReport

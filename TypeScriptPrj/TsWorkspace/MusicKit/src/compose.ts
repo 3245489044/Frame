@@ -25,8 +25,34 @@ import type {
 export const ARCHETYPES = ["menu", "stealth", "combat", "extraction", "ambient"] as const;
 export type Archetype = (typeof ARCHETYPES)[number];
 
-/** 音色槽位：与 voices.json 的 id 对齐，可用 palette 覆盖成别的音色。 */
-export type VoiceSlot = "bass" | "pad" | "pluck" | "bell" | "kick" | "hat";
+/**
+ * 音色槽位：与 voices.json 的 id 对齐，可用 palette 覆盖成别的音色。
+ *
+ * 槽位不等同于"乐器"——同一槽位在不同原型里可以换成另一件乐器：
+ * `bed` 在 combat 是电贝斯、在 stealth 是纯 sub；`pad` 在 menu 是弦乐群、
+ * 在 ambient 是人声。用槽位而不是写死乐器名，配方才能在原型间复用。
+ */
+export type VoiceSlot =
+  | "bass"
+  | "sub"
+  | "pick"
+  | "pad"
+  | "string"
+  | "choir"
+  | "pluck"
+  | "guitar"
+  | "ep"
+  | "marimba"
+  | "bell"
+  | "flute"
+  | "brass"
+  | "kick"
+  | "snare"
+  | "tom"
+  | "rim"
+  | "hat"
+  | "shaker"
+  | "ride";
 
 interface StemRecipe {
   id: string;
@@ -71,14 +97,17 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
       hepta: [[0, 5, 2, 6], [0, 3, 4, 0], [0, 5, 2, 6, 0, 3, 4, 2]],
     },
     reverb: { seconds: 2.2, decay: 2, wet: 0.18 },
-    // menu 是"长时间悬在后台"的音乐：3kHz 以上压 2.5dB，久听不刺。
-    tone: { shelfDb: -2.5, shelfHz: 3000 },
+    // menu 是"长时间悬在后台"的音乐：3kHz 以上压 3.5dB，久听不刺。
+    // 换了弦乐群 + 电钢以后上分音多了 11dB（实测 hf4k −52.8 → −41.8），压深一档补回来。
+    tone: { shelfDb: -3.5, shelfHz: 2800 },
     stems: [
-      { id: "bed", gain: 0.5, slots: ["bass"] },
-      { id: "pad", gain: 0.8, slots: ["pad"] },
+      // 音色按"这个场景该有什么乐队"选，而不是五个原型共用同一套合成器：
+      // menu = 电钢琴 + 弦乐群 + 电贝斯（温暖、不抢话）。
+      { id: "bed", gain: 0.45, slots: ["pick"] },
+      { id: "pad", gain: 0.8, slots: ["choir"] },
       // menu 之前只有贝斯 + 长和弦：没有任何"句子"，听十分钟就是一层垫子。
       // 加一条稀疏的拨弦旋律，音量压到 0.55（它是"有人在场"的提示，不是主角）。
-      { id: "melody", gain: 0.55, slots: ["pluck"] },
+      { id: "melody", gain: 0.55, slots: ["ep", "marimba"] },
     ],
     density: 0.35,
   },
@@ -92,11 +121,12 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     },
     reverb: { seconds: 2, decay: 2.6, wet: 0.3 },
     stems: [
-      { id: "bed", gain: 0.55, slots: ["bass"] },
-      { id: "pad", gain: 0.7, slots: ["pad"] },
-      { id: "rhythm", gain: 0.65, slots: ["kick", "hat"] },
+      // stealth = 纯低频 sub + 人声铺底 + 鼓边/沙锤点数 + 马林巴提问、钟琴应答。
+      { id: "bed", gain: 0.6, slots: ["sub"] },
+      { id: "pad", gain: 0.72, slots: ["choir"] },
+      { id: "rhythm", gain: 0.6, slots: ["kick", "shaker", "rim", "tom"] },
       // 潜行段同样缺"句子"：鼓 + 和弦 + 贝斯是氛围，不是音乐。
-      { id: "melody", gain: 0.6, slots: ["pluck"] },
+      { id: "melody", gain: 0.6, slots: ["marimba", "bell"] },
     ],
     density: 0.3,
   },
@@ -110,12 +140,13 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     reverb: { seconds: 1.6, decay: 2.4, wet: 0.22 },
     width: { sideGainDb: 4.5, sideHighpass: 220 },
     stems: [
-      { id: "bed", gain: 0.55, slots: ["bass"] },
+      // combat = 电贝斯 + 弦乐群 + 全套鼓（kick/hat/snare/tom）+ 木吉他琶音、铜管应答。
+      { id: "bed", gain: 0.6, slots: ["pick"] },
       // combat 之前只有"贝斯 + 鼓 + 拨弦"，中频是空的：既没有和声把耳朵"垫住"，
       // 也没有任何宽的东西（底鼓和贝斯都在正中），所以实测宽度只有 0.14。
-      { id: "pad", gain: 0.62, slots: ["pad"] },
-      { id: "rhythm", gain: 1, slots: ["kick", "hat"] },
-      { id: "push", gain: 0.9, slots: ["pluck"] },
+      { id: "pad", gain: 0.6, slots: ["string"] },
+      { id: "rhythm", gain: 0.95, slots: ["kick", "hat", "snare", "tom"] },
+      { id: "push", gain: 0.85, slots: ["guitar", "brass"] },
     ],
     density: 0.75,
   },
@@ -129,10 +160,11 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     reverb: { seconds: 2.2, decay: 2.2, wet: 0.24 },
     width: { sideGainDb: 4.5, sideHighpass: 220 },
     stems: [
-      { id: "bed", gain: 0.5, slots: ["bass"] },
-      { id: "pad", gain: 0.6, slots: ["pad"] },
-      { id: "rhythm", gain: 0.8, slots: ["kick", "hat"] },
-      { id: "melody", gain: 0.85, slots: ["pluck"] },
+      // extraction = 贝斯 + 人声铺底 + 沙锤/军鼓/通鼓 + 马林巴提问、长笛应答。
+      { id: "bed", gain: 0.55, slots: ["bass"] },
+      { id: "pad", gain: 0.62, slots: ["choir"] },
+      { id: "rhythm", gain: 0.75, slots: ["kick", "shaker", "snare", "tom"] },
+      { id: "melody", gain: 0.8, slots: ["marimba", "flute"] },
     ],
     density: 0.55,
   },
@@ -145,8 +177,9 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     },
     reverb: { seconds: 3.2, decay: 1.8, wet: 0.36 },
     stems: [
-      { id: "pad", gain: 0.8, slots: ["pad"] },
-      { id: "melody", gain: 0.88, slots: ["bell"] },
+      // ambient = 人声铺底 + 长笛与钟琴的远距离对答。没有鼓，也没有贝斯。
+      { id: "pad", gain: 0.8, slots: ["choir"] },
+      { id: "melody", gain: 0.85, slots: ["flute", "bell"] },
     ],
     density: 0.2,
   },
@@ -198,6 +231,21 @@ function arrangeFor(bars: number): Arrangement {
   if (bars >= 8) return { intro: 2, build: 2, main: 3, breakBar: 6, fillBar: 7 };
   if (bars >= 4) return { intro: 1, build: -1, main: 1, breakBar: -1, fillBar: 3 };
   return { intro: 0, build: -1, main: 0, breakBar: -1, fillBar: -1 };
+}
+
+type Section = "intro" | "build" | "main" | "break" | "fill";
+
+/**
+ * 小节 → 段落。各层只问"我在哪一段"，不各自拿 intro/main 的下标去比大小：
+ * 之前 bed/pad 用 `bar < intro`、rhythm 用 `bar === build`、melody 用 `bar === main`
+ * 各写一套，段边界一改就不同步（build 明明是 1 小节，鼓的 0.55 只作用在 1 小节上）。
+ */
+function sectionOf(bar: number, plan: Arrangement): Section {
+  if (bar === plan.fillBar) return "fill";
+  if (bar === plan.breakBar) return "break";
+  if (bar < plan.intro) return "intro";
+  if (bar === plan.build) return "build";
+  return "main";
 }
 
 export function composeTrack(brief: ComposeBrief): ComposeResult {
@@ -478,18 +526,25 @@ function buildBed(
   };
   const figureA = make("", first);
   const figureB = second === first ? figureA : make("-b", second);
+  // 加花前一拍的"吸气"：把这条型的尾巴剁掉，留半拍空。
+  // 鼓在下一小节砸满时，前面这点空才是"进来"的感觉，而不是一层压一层地糊着走。
+  const breath = make("-breath", first.slice(0, Math.max(1, first.length - 1)));
 
   return {
     id: recipe.id,
     gain: recipe.gain,
-    patterns: eachBar(bars, (bar) => ({
-      pattern: bar % 2 === 1 ? figureB.id : figureA.id,
-      from: bar,
-      to: bar + 1,
-      transpose: chordAt(bar),
-      // 前奏收一点、break 段再收一点：段落之间的"进出"靠增益，不靠换素材
-      gain: bar < plan.intro ? 0.82 : bar === plan.breakBar ? 0.9 : bar === plan.fillBar ? 0.9 : 1,
-    })),
+    patterns: eachBar(bars, (bar) => {
+      const section = sectionOf(bar, plan);
+      const resting = plan.fillBar > 0 && bar === plan.fillBar - 1;
+      return {
+        pattern: resting ? breath.id : bar % 2 === 1 ? figureB.id : figureA.id,
+        from: bar,
+        to: bar + 1,
+        transpose: chordAt(bar),
+        // 段落之间的"进出"靠增益，不靠换素材
+        gain: section === "intro" ? 0.82 : section === "break" || section === "fill" ? 0.9 : 1,
+      };
+    }),
   };
 }
 
@@ -558,7 +613,7 @@ function buildPad(
           from: bar,
           to: bar + 1,
           transpose: chordAt(bar),
-          gain: bar < plan.intro ? 0.86 : bar === plan.breakBar ? 1.08 : 1,
+          gain: sectionOf(bar, plan) === "intro" ? 0.86 : sectionOf(bar, plan) === "break" ? 1.08 : 1,
         },
       ];
       if (fillId && bar === plan.fillBar) {
@@ -603,6 +658,9 @@ function buildRhythm(
   };
 
   const hatFigure = density < 0.4 ? HAT_OFFBEAT : density < 0.75 ? HAT_EIGHTHS : HAT_SIXTEENTH_GHOSTS;
+  // 摇摆量跟着密度走：稀疏的 offbeat 镲几乎不需要摇（本来就在反拍上），
+  // 密到十六分以后，正拍对齐会露出"机器"感。
+  const hatSwing = density < 0.4 ? 0.06 : density < 0.75 ? 0.12 : 0.16;
   const hatSteps: NoteEvent[] = hatFigure.map((cell) => ({
     step: cell.step,
     vel: round2(Math.max(0.1, cell.vel + rng.next() * 0.03)),
@@ -613,6 +671,7 @@ function buildRhythm(
     bars: 1,
     voice: voice(recipe.slots[1] ?? "hat"),
     steps: hatSteps,
+    swing: hatSwing,
   };
 
   // 镲片三型轮转（每小节换一型，三小节一循环）：
@@ -628,6 +687,7 @@ function buildRhythm(
     bars: 1,
     voice: voice(recipe.slots[1] ?? "hat"),
     steps: hatOpenSteps,
+    swing: hatSwing,
   };
   const hatGhostSteps: NoteEvent[] = hatSteps
     .concat([3, 7, 11, 15].filter((step) => !hatSteps.some((cell) => cell.step === step)).map((step) => ({ step, vel: 0.16 })))
@@ -637,9 +697,53 @@ function buildRhythm(
     division: DIVISION,
     bars: 1,
     voice: voice(recipe.slots[1] ?? "hat"),
-    steps: hatGhostSteps,
+    // 幽灵音走 prob：种子按"层:型:小节"命名，所以每小节漏掉的位置天然不同——
+    // 同一张谱子，循环第三遍和第一遍的高频细碎纹理不一样，但同种子永远可复现。
+    steps: hatGhostSteps.map((cell) => (cell.step % 2 === 1 ? { ...cell, prob: 0.62 } : cell)),
+    swing: hatSwing,
   };
   patterns.push(kick, kickPickup, hat, hatOpen, hatGhost);
+
+  // 军鼓：只有"反拍 2/4"（step 4 / 12）。整套鼓里最能把"电子 loop"变成"乐队"的
+  // 就是这一下——镲片再花，没有军鼓也还是打点机。
+  const snareSlot = recipe.slots[2];
+  const snare: Pattern | null = snareSlot
+    ? (() => {
+        const pattern: Pattern = {
+          id: `${brief.id}:snare`,
+          division: DIVISION,
+          bars: 1,
+          voice: voice(snareSlot),
+          steps: [
+            { step: 4, vel: 0.78 },
+            { step: 12, vel: 0.86 },
+          ],
+          swing: hatSwing,
+        };
+        patterns.push(pattern);
+        return pattern;
+      })()
+    : null;
+
+  // 通鼓：只出现在加花小节，替掉两个镲片音。加花有了"音高下降"才像鼓手在收尾。
+  const tomSlot = recipe.slots[3];
+  const tomFill: Pattern | null = tomSlot
+    ? (() => {
+        const pattern: Pattern = {
+          id: `${brief.id}:tom-fill`,
+          division: DIVISION,
+          bars: 1,
+          voice: voice(tomSlot),
+          steps: [
+            { step: 8, vel: 0.7, degree: 0 },
+            { step: 12, vel: 0.8, degree: -1 },
+            { step: 14, vel: 0.9, degree: -2 },
+          ],
+        };
+        patterns.push(pattern);
+        return pattern;
+      })()
+    : null;
 
   // 加花：最后一个八分滚成十六分，力度线性抬到 0.62，末尾一脚踩空（14 位留白）。
   let fill: Pattern | null = null;
@@ -664,7 +768,7 @@ function buildRhythm(
   for (let bar = plan.intro; bar < bars; bar++) {
     if (bar === plan.breakBar) continue; // break：鼓全撤，只留和声与旋律
     const isFill = fill !== null && bar === plan.fillBar;
-    const isBuild = bar === plan.build;
+    const section = sectionOf(bar, plan);
     // build 段：鼓只给 0.55（能听见、但明显没到顶），镲片照常——攒力靠"下一小节砸满"，
     // 不靠"前面什么都不放"（整小节真空会听成卡带）。
     const usePickup = !isFill && bar % 4 === 3;
@@ -672,15 +776,21 @@ function buildRhythm(
       pattern: usePickup ? kickPickup.id : kick.id,
       from: bar,
       to: bar + 1,
-      gain: isBuild ? 0.55 : bar === plan.main ? 0.9 : 1,
+      gain: section === "build" ? 0.55 : bar === plan.main ? 0.9 : 1,
     });
     const hatPattern = hats[bar % hats.length]!;
     refs.push({
       pattern: isFill && fill !== null ? fill.id : hatPattern.id,
       from: bar,
       to: bar + 1,
-      gain: isBuild ? 0.85 : 1,
+      gain: section === "build" ? 0.85 : 1,
     });
+    if (snare && section === "main") {
+      refs.push({ pattern: snare.id, from: bar, to: bar + 1, gain: 1 });
+    }
+    if (tomFill && isFill) {
+      refs.push({ pattern: tomFill.id, from: bar, to: bar + 1, gain: 0.95 });
+    }
   }
   return { id: recipe.id, gain: recipe.gain, patterns: refs };
 }
@@ -730,23 +840,38 @@ function buildMelody(
     shape(retrogradeMotif(motif, DIVISION), 1, 0), // C 收束（逆行 + 抬八度）
   ];
 
+  // 四句不只换音，也换**奏法**：断奏的应答、连奏的变奏、末句留白。
+  // 同一台合成器上，"长短 + 轻重"的差别比换音高更容易被听成两个人在对话。
+  const ARTICULATION: Array<{ len: number | null; vel: number; cutFrom: number }> = [
+    { len: null, vel: 1, cutFrom: DIVISION },        // A 陈述：原样
+    { len: 1, vel: 1.08, cutFrom: DIVISION },        // B 应答：断奏，往前顶
+    { len: 4, vel: 0.94, cutFrom: DIVISION },        // A' 变奏：连奏，稍收
+    { len: null, vel: 1, cutFrom: DIVISION - 4 },    // C 收束：最后一拍留白，接回循环
+  ];
+
   const melodyPatterns = phrases.map((cells, index) => {
+    const art = ARTICULATION[index] ?? ARTICULATION[0]!;
+    const voiced = cells.filter((cell) => cell.step < art.cutFrom);
+    // 后半组乐句换一件乐器应答：同一句旋律，"电钢提问、马林巴回答"——
+    // 这是不用加声部就能做出的音色对话。没有第二个 slot 的曲子保持单音色。
+    const answer = recipe.slots[1];
+    const slot = answer && index >= 2 ? answer : (recipe.slots[0] ?? "pluck");
     const pattern: Pattern = {
       id: `${brief.id}:${recipe.id}-p${index}`,
       division: DIVISION,
       bars: 1,
-      voice: voice(recipe.slots[0] ?? "pluck"),
-      // 句内力度弧线：一小节里越往后越"往前推"（0.9 → 1.02），收束音压回来。
+      voice: voice(slot),
+      // 句内力度弧线：一小节里越往后越"往前推"（0.92 → 1.02），收束音压回来。
       // 平直力度的旋律，哪怕音高对，也像在念稿子。
-      steps: cells.map((cell) => ({
+      steps: voiced.map((cell) => ({
         step: cell.step,
         degree: cell.degree,
         octave,
-        len: cell.len ?? 2,
+        len: art.len ?? cell.len ?? 2,
         vel: round2(
           Math.max(
             0.16,
-            Math.min(1, (cell.vel ?? 1) * (0.92 + 0.1 * (cell.step / DIVISION)) * (cell.len === 6 ? 0.94 : 1)),
+            Math.min(1, (cell.vel ?? 1) * art.vel * (0.92 + 0.1 * (cell.step / DIVISION)) * (cell.len === 6 ? 0.94 : 1)),
           ),
         ),
       })),
@@ -755,7 +880,7 @@ function buildMelody(
     return pattern;
   });
 
-  // 乐句进入点跟着段落走：前奏只有 bed + pad，旋律从主体（main）第一小节进来。
+  // 乐句进入点跟着段落走：前奏/build 只有铺底和镲片，旋律从主体第一小节进来。
   const enter = Math.max(plan.main, 0);
   // 循环起点按种子旋转，避免 100 首全是"从 A 开始"。
   const offset = rng.int(melodyPatterns.length);

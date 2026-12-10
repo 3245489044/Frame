@@ -30,7 +30,7 @@ import { panelGeometry } from "./panel.js";
 import type { PanelHemOptions, PanelOptions, PanelOutline, PanelPleatsOptions, PanelSection } from "./panel.js";
 import { applyWarp } from "./warp.js";
 import type { WarpOptions } from "./warp.js";
-import { applyRelief, readRelief } from "./relief.js";
+import { applyRelief, buildReliefFrame, probeRelief, readRelief, reliefShiftAt } from "./relief.js";
 import type { ReliefBump } from "./relief.js";
 import type { PlateOptions, RippleOptions } from "./surface.js";
 import { extrudeGeometry } from "./extrude.js";
@@ -219,10 +219,35 @@ export function bakeSweep(options: {
   // 的用途需要把浮雕求值也接进来，那是下一步，不是靠这里糊一层近似。
   const surface = base.userData["surface"] as Record<string, unknown> | undefined;
   if (surface !== undefined) {
+    const bumps = options.relief ?? [];
+    // 浮雕框架建一次：`reliefAt` 要把基面点投到**原始**脊线上取 (t, θ)。
+    // 这一步不能省——sweep 的 t 是「细分后」脊线的弧长归一化，而 `applyRelief` 的 t 是
+    // 「原始折线」的弧长归一化，两者分母不同。直接把调用方的 t 交给浮雕求值，位置会整体
+    // 偏一段距离，症状是「浮雕没长在该长的地方」，而肉眼看不出是参数化问题。
+    // 投影回原始脊线则自动完成这次映射，且与建造逐顶点走的路径完全一致。
+    const frame = bumps.length > 0 ? buildReliefFrame(options.spine) : undefined;
     out.userData["surface"] = {
       ...surface,
       shellOffset: options.thickness,
-      reliefCount: options.relief?.length ?? 0,
+      reliefCount: bumps.length,
+      /**
+       * 该 (t, φ) 处的浮雕位移量（米）。和 `shellOffset` 一样是**叠加量**而不是坐标：
+       * 要落在浮雕面上就是 `sample(t,φ).point + normal·(shellOffset + reliefAt(t,φ))`。
+       *
+       * 拆成两个标量、而不让 `sample` 直接返回「含浮雕的面」，是因为浮雕是逐点变化的
+       * 位移场：折进 sample 只能给近似值（且法线也随之改变），而近似在这里没有用——
+       * 消费者要么只做定位（不需要浮雕），要么要精确落在浮雕顶上（需要精确位移）。
+       */
+      reliefAt: (t: number, phi: number): number => {
+        if (frame === undefined) return 0;
+        const baseSample = surface["sample"] as (
+          t: number,
+          phi: number,
+        ) => { readonly point: readonly [number, number, number] };
+        const probe = probeRelief(frame, baseSample(t, phi).point);
+        if (probe === null) return 0;
+        return reliefShiftAt(probe.t, probe.angle, bumps);
+      },
     };
   }
   return out;

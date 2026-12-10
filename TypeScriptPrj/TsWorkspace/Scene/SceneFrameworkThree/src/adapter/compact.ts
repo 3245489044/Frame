@@ -32,17 +32,43 @@ export interface CompactStats {
   draws: number;
   /** 进了实例组但没能合进批次的 Mesh 数。不为 0 即"有物体消失在实例组里"的证据。 */
   skipped: number;
+  /** 分块边长（米）；0 表示不分块（整张图的同类部件共用一批）。 */
+  chunkSize: number;
 }
 
 export interface CompactOptions {
   /** 实例标记键；缺省 `ASSET_INSTANCE_KEY`。 */
   readonly markerKey?: string;
+  /**
+   * 空间分块边长（米）；0/缺省 = 不分块。
+   *
+   * 不分块时，一个"部件类型"的 InstancedMesh 的包围盒覆盖整张图，于是**永远在视锥里**：
+   * 40 个分布在全图的实例组只看得见 5 个，剩下 35 个的顶点照样提交。分块后按格各建一批，
+   * 视锥剔除才有东西可剔——代价是批次数变多（同一部件类型在几格里出现就建几批）。
+   */
+  readonly chunkSize?: number;
 }
 
 interface Bucket {
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
   matrices: THREE.Matrix4[];
+}
+
+/**
+ * 祖先链上是否有动态/禁合批标记。
+ *
+ * 与 `isStaticEligible` 同一套语义（`dynamic` / `noBatch` 谁打上谁生效）：
+ * 压实会摘掉 Mesh 并把它折进 InstancedMesh，一旦被压，单独 `visible = false`
+ * 就再也藏不掉这一件（藏的是整批）。可采集/可破坏的件必须靠这条线留住自己的身份。
+ */
+function markedDynamic(object: THREE.Object3D): boolean {
+  let node: THREE.Object3D | null = object;
+  while (node) {
+    if (node.userData?.dynamic === true || node.userData?.noBatch === true) return true;
+    node = node.parent;
+  }
+  return false;
 }
 
 /**
@@ -56,14 +82,15 @@ export function compactAssetInstances(
   options: CompactOptions = {},
 ): CompactStats {
   const markerKey = options.markerKey ?? ASSET_INSTANCE_KEY;
-  const empty: CompactStats = { instances: 0, parts: 0, draws: 0, skipped: 0 };
+  const chunkSize = Math.max(0, options.chunkSize ?? 0);
+  const empty: CompactStats = { instances: 0, parts: 0, draws: 0, skipped: 0, chunkSize };
   root.updateMatrixWorld(true);
 
   const targets: THREE.Object3D[] = [];
   root.traverse((object) => {
     if (object === root) return;
     const id = object.userData?.[markerKey];
-    if (typeof id === "string" && object.visible !== false) targets.push(object);
+    if (typeof id === "string" && object.visible !== false && !markedDynamic(object)) targets.push(object);
   });
   if (targets.length === 0) return empty;
 
@@ -100,13 +127,20 @@ export function compactAssetInstances(
       }
 
       const material = mesh.material as THREE.Material;
-      const key = `${mesh.geometry.uuid}|${material.uuid}`;
+      partWorld.multiplyMatrices(instanceWorld, mesh.matrix);
+      // 分组格按"部件在世界里的落点"算：同一部件类型散落在不同区域时要各建一批，否则
+      // 这一批的包围盒还是覆盖整张图，分块就白分了。
+      let key = `${mesh.geometry.uuid}|${material.uuid}`;
+      if (chunkSize > 0) {
+        const cellX = Math.floor(partWorld.elements[12] / chunkSize);
+        const cellZ = Math.floor(partWorld.elements[14] / chunkSize);
+        key += `|c${cellX},${cellZ}`;
+      }
       let bucket = buckets.get(key);
       if (!bucket) {
         bucket = { geometry: mesh.geometry, material, matrices: [] };
         buckets.set(key, bucket);
       }
-      partWorld.multiplyMatrices(instanceWorld, mesh.matrix);
       bucket.matrices.push(partWorld.clone());
       merged.push(mesh);
       parts++;
@@ -138,5 +172,5 @@ export function compactAssetInstances(
     if (instance.children.length === 0) instance.removeFromParent();
   }
 
-  return { instances: targets.length, parts, draws, skipped };
+  return { instances: targets.length, parts, draws, skipped, chunkSize };
 }

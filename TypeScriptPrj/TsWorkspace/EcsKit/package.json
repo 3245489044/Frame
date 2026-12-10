@@ -1,0 +1,35 @@
+{
+  "name": "ecs-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "EcsKit — 与 C# 侧 ECS.Core 同构的 TypeScript 实体组件系统内核：Entity(id+version)、ArchetypeSignature(位集合)、Chunk(容量 64 的列式存储)、EntityManager/SystemManager、All/Any/None 查询。零三方依赖，浏览器/Node 均可引用。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs",
+    "bench": "tsc -p tsconfig.json && node test/bench.mjs"
+  },
+  "keywords": [
+    "ecs",
+    "entity",
+    "archetype",
+    "chunk",
+    "framework"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

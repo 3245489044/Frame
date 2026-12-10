@@ -95,6 +95,8 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
         depth: region.rect.max.z - region.rect.min.z,
         centerX: cx,
         centerZ: cz,
+        // 跨坡的区域必须声明 drape：渲染侧据此按地面格细分，而不是摊一张平板。
+        ...(region.drape ? { drape: true } : {}),
         ...(region.params ?? {}),
       },
       tags: ["layout", "surface"],

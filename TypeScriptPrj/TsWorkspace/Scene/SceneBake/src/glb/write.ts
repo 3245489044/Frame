@@ -190,13 +190,18 @@ function padTo(value: Uint8Array, boundary: number, filler: number): Uint8Array 
 }
 
 /**
- * 摆放精度固定到 1e-6（微米级，远低于任何建模意义）。
+ * 矩阵取整精度：1e-9（纳米级）。
  *
- * 双精度尾数（0.029999999329447746）纯属 JSON 噪声：一个 16 元矩阵能吃掉 200 字节。
- * 取整本身是确定性的，因此不影响「同配方 → 同字节」。
+ * 这里同时装两种量：**摆放平移**（米，1e-6 就够）和**位置量化步长**
+ * （step = extent / 65534，见 quantizePositions）。小件的 step 落在 1e-6 附近，
+ * 若按 1e-6 取整，一次四舍五入就等于改尺寸：
+ *   - extent 0.10 m → step 1.53e-6 → 记成 2e-6，件放大 31%；
+ *   - extent 0.03 m → step 4.6e-7 → 记成 0，整件塌成一个点（虹膜、螺栓、扣具全没）。
+ * 因此取到 1e-9：平移仍无噪声，step 的舍入误差降到 1e-9 量级（相对误差 < 0.2%）。
+ * 取整本身是确定性的，不影响「同配方 → 同字节」。
  */
 function round6(value: number): number {
-  const rounded = Math.round(value * 1e6) / 1e6;
+  const rounded = Math.round(value * 1e9) / 1e9;
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 

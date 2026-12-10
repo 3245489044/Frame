@@ -1,0 +1,720 @@
+/**
+ * 地面契约：布局计划里的「地」。
+ *
+ * 为什么要有这一层：布局计划过去只描述"物件摆在哪"，`y` 既是楼层堆叠又是场地标高，
+ * 地面只能作为产品侧的事后处理存在。于是同一件事被消费点各写一遍：
+ *
+ * - 房内地坪要平 → 产品侧自己钉平；
+ * - 一栋楼是多件装配体 → 每件各采一次地形高，楼被切成阶梯；
+ * - 铺装是一张平板 → 取中心点高度，跨坡一侧埋一侧悬。
+ *
+ * 这一层把三件事变成契约，而不是让每个消费点自己决定：
+ *
+ * 1. **地面是计划数据**（`GroundPlan` = 平台 + 坡道 + 可选高度场），可序列化、可复算；
+ * 2. **平台压平与边缘策略是声明的**（`GroundPad.edge`：缓坡收边 / 挡土陡坎）；
+ * 3. **装配体按区间只落位一次**（`seatAssemblies`：一栋楼一个基面，禁止逐件采样）。
+ *
+ * 纯函数、零 THREE、零 DOM、零随机：同一份计划永远解出同一个面。
+ */
+
+import type { Diagnostic } from "scene-framework";
+
+import type { LayoutPlan } from "./plan.js";
+
+/** 世界坐标矩形（米）。与 `LayoutRect` 同构，直接互换。 */
+export interface GroundRect {
+  readonly min: { readonly x: number; readonly z: number };
+  readonly max: { readonly x: number; readonly z: number };
+}
+
+/**
+ * 平台边缘策略：
+ * - `slope`：平台外向 `apron` 范围内按 smoothstep 收敛到原地形（吃掉高差的缓坡）；
+ * - `riser`：平台边界即陡坎，平台外立刻回到原地形（挡土墙/散水由产品建）；
+ * - `auto`：高差 ≤ `stepUp` 走 `slope`，否则走 `riser`。
+ */
+export type GroundPadEdge = "slope" | "riser" | "auto";
+
+/** 平台标高取法：区间最低 / 最高 / 中点（挖填平衡）。 */
+export type GroundSeat = "min" | "max" | "mid";
+
+/**
+ * 平台：一块"要站人的平面"。
+ *
+ * 房间地坪、建筑地块、铺装区域、堆场排、门口广场都是平台——差别只在 `priority` 与 `edge`，
+ * 不是五套实现。`h: 'auto'` 表示"按原地形自行取一个标高"，取法由 `seat` 决定。
+ */
+export interface GroundPad {
+  readonly id: string;
+  /** 谁要求的这块平面：`room:<id>` / `lot:<id>` / `surface:<id>` / `plaza:<id>`。 */
+  readonly owner: string;
+  readonly rect: GroundRect;
+  /** 恒定标高（米）；`'auto'` 时按 `seat` 从原地形推出。 */
+  readonly h: number | "auto";
+  readonly edge: GroundPadEdge;
+  /** 收坡宽度（米）；仅 `edge: 'slope'` 且未给 `auto` 时有效。缺省按 `maxGrade` 反推。 */
+  readonly apron?: number | "auto";
+  /** 冲突时谁压谁：大者优先。同优先级按"面积小者优先"，再按 id 稳定排序。 */
+  readonly priority?: number;
+  /** `h: 'auto'` 时的取法，默认 `mid`。 */
+  readonly seat?: GroundSeat;
+  readonly tags?: readonly string[];
+}
+
+/** 坡道：沿某一轴线性升降的矩形（走廊、门前坡）。 */
+export interface GroundRamp {
+  readonly id: string;
+  readonly owner: string;
+  readonly rect: GroundRect;
+  /** 沿哪条轴爬升；`from` 在 min 端，`to` 在 max 端。 */
+  readonly axis: "x" | "z";
+  readonly from: number;
+  readonly to: number;
+  readonly priority?: number;
+}
+
+/** 连续高度场（行主序）。`mask`/`label` 只在产品侧保留，不属于契约。 */
+export interface GroundField {
+  readonly cell: number;
+  readonly x0: number;
+  readonly z0: number;
+  readonly nx: number;
+  readonly nz: number;
+  /** 第 j 行第 i 列 = heights[j * nx + i]。 */
+  readonly heights: readonly number[];
+}
+
+/**
+ * 地面计划：唯一的地面真值。
+ *
+ * 三层按 `priority` 叠：平台 → 坡道 → 高度场 → 0。上层覆盖下层；
+ * 平台的 `apron` 只把"平台高差"收敛到下层高度，不改变下层本身的起伏。
+ */
+export interface GroundPlan {
+  readonly pads: readonly GroundPad[];
+  readonly ramps?: readonly GroundRamp[];
+  readonly field?: GroundField;
+  /** 采样格（米），默认 0.5；`range()` 的缺省步长也取它。 */
+  readonly cell?: number;
+  /** 可一次越过的台阶高（米），默认 0.45；`edge: 'auto'` 用它分档。 */
+  readonly stepUp?: number;
+  /** 按坡率反推 apron 时用的坡率，默认 0.12（12%）。 */
+  readonly maxGrade?: number;
+}
+
+/** 采样结果：高度 + 命中哪一层。消费端按 `kind` 决定后续策略，不必再自己判断。 */
+export interface GroundSample {
+  readonly h: number;
+  readonly kind: "pad" | "ramp" | "field" | "base";
+  readonly owner?: string;
+}
+
+/** 矩形内的高度统计。装配体与铺装必须按区间决策——中心点采样正是穿模的成因。 */
+export interface GroundRange {
+  readonly min: number;
+  readonly max: number;
+  readonly mean: number;
+  /** `max - min`：这块地有多不平。 */
+  readonly drop: number;
+}
+
+export interface GroundGradient {
+  x: number;
+  z: number;
+}
+
+export interface GroundSurface {
+  readonly plan: GroundPlan;
+  readonly cell: number;
+  /** 地面高度（米）。所有消费点的唯一入口。 */
+  heightAt(x: number, z: number): number;
+  /** 同上，但带"命中哪一层/哪块平台"，贴地策略按它分支。 */
+  sample(x: number, z: number): GroundSample;
+  /** 矩形内 min/max/mean/drop；`step` 缺省取 `cell`。 */
+  range(rect: GroundRect, step?: number): GroundRange;
+  /** 地面梯度（米/米，中心差分）。 */
+  gradientAt(x: number, z: number, out?: GroundGradient): GroundGradient;
+  /** 坡率 |∇h|（tan，不是角度）。 */
+  slopeAt(x: number, z: number): number;
+  /** 平台解析后的标高（`h: 'auto'` 已经解完）；不是平台返回 null。 */
+  padHeight(id: string): number | null;
+}
+
+/** 常用优先级：产品直接用这些常量，别各写魔法数。 */
+export const GROUND_PRIORITY = {
+  room: 30,
+  lot: 20,
+  plaza: 15,
+  surface: 10,
+  yard: 5,
+} as const;
+
+const DEFAULT_CELL = 0.5;
+const DEFAULT_STEP_UP = 0.45;
+const DEFAULT_MAX_GRADE = 0.12;
+const EPS = 1e-6;
+
+interface ResolvedPad {
+  readonly id: string;
+  readonly owner: string;
+  readonly rect: GroundRect;
+  readonly h: number;
+  readonly edge: "slope" | "riser";
+  readonly apron: number;
+  readonly priority: number;
+}
+
+/**
+ * 计划 → 可采样的地面。
+ *
+ * `h: 'auto'` 与 `edge: 'auto'` 在这里一次解完（用下层高度，不含平台自身），
+ * 保证下游拿到的每个平台都是确定的数字，不再依赖调用顺序。
+ */
+export function resolveGround(plan: GroundPlan): GroundSurface {
+  const cell = plan.cell && plan.cell > 0 ? plan.cell : DEFAULT_CELL;
+  const stepUp = plan.stepUp ?? DEFAULT_STEP_UP;
+  const maxGrade = plan.maxGrade && plan.maxGrade > 0 ? plan.maxGrade : DEFAULT_MAX_GRADE;
+  const field = plan.field;
+
+  const fieldAt = (x: number, z: number): number => (field ? sampleField(field, x, z) : 0);
+
+  const pads: ResolvedPad[] = plan.pads.map((pad) => {
+    const base = rangeOf(fieldAt, pad.rect, cell);
+    const h = pad.h === "auto" ? seatValue(base, pad.seat ?? "mid") : pad.h;
+    // 平台自身与下层的最大偏离：auto 边缘按它分档，缓坡按它反推宽度。
+    const drop = Math.max(h - base.min, base.max - h, 0);
+    const edge: "slope" | "riser" =
+      pad.edge === "auto" ? (drop <= stepUp ? "slope" : "riser") : pad.edge;
+    const apron =
+      edge !== "slope"
+        ? 0
+        : pad.apron === undefined || pad.apron === "auto"
+          ? Math.min(24, drop / maxGrade)
+          : Math.max(0, pad.apron);
+    return { id: pad.id, owner: pad.owner, rect: pad.rect, h, edge, apron, priority: pad.priority ?? 0 };
+  });
+
+  pads.sort(
+    (a, b) =>
+      b.priority - a.priority ||
+      areaOf(a.rect) - areaOf(b.rect) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  const ramps = (plan.ramps ?? [])
+    .slice()
+    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+  const sample = (x: number, z: number): GroundSample => {
+    for (const pad of pads) {
+      if (contains(pad.rect, x, z)) return { h: pad.h, kind: "pad", owner: pad.id };
+    }
+    for (const ramp of ramps) {
+      if (contains(ramp.rect, x, z)) return { h: rampHeight(ramp, x, z), kind: "ramp", owner: ramp.id };
+    }
+    // 收坡带：只在不落在任何平台/坡道内时生效，避免把两块平台之间的窄缝变成斜坡。
+    let best: ResolvedPad | null = null;
+    let bestDistance = Infinity;
+    for (const pad of pads) {
+      if (pad.apron <= EPS) continue;
+      const d = distanceToRect(pad.rect, x, z);
+      if (d > pad.apron) continue;
+      if (d < bestDistance - EPS) {
+        best = pad;
+        bestDistance = d;
+      }
+    }
+    if (best) {
+      const base = fieldAt(x, z);
+      const t = 1 - bestDistance / best.apron;
+      const s = t * t * (3 - 2 * t);
+      return { h: base + (best.h - base) * s, kind: "pad", owner: best.id };
+    }
+    if (field) return { h: fieldAt(x, z), kind: "field" };
+    return { h: 0, kind: "base" };
+  };
+
+  const heightAt = (x: number, z: number): number => sample(x, z).h;
+  const padHeights = new Map(pads.map((pad) => [pad.id, pad.h] as const));
+
+  return {
+    plan,
+    cell,
+    heightAt,
+    sample,
+    padHeight: (id) => padHeights.get(id) ?? null,
+    range: (rect, step) => rangeOf(heightAt, rect, step ?? cell),
+    gradientAt: (x, z, out) => {
+      const h = Math.max(0.05, cell * 0.5);
+      const target = out ?? { x: 0, z: 0 };
+      target.x = (heightAt(x + h, z) - heightAt(x - h, z)) / (2 * h);
+      target.z = (heightAt(x, z + h) - heightAt(x, z - h)) / (2 * h);
+      return target;
+    },
+    slopeAt: (x, z) => {
+      const h = Math.max(0.05, cell * 0.5);
+      const gx = (heightAt(x + h, z) - heightAt(x - h, z)) / (2 * h);
+      const gz = (heightAt(x, z + h) - heightAt(x, z - h)) / (2 * h);
+      return Math.hypot(gx, gz);
+    },
+  };
+}
+
+// ── 装配体：一栋楼一个刚体基面 ──────────────────────────────
+
+/** 装配件：相对装配体基面的堆叠高（米），**不含地面**。 */
+export interface LayoutAssemblyPart {
+  readonly propId: string;
+  readonly localY: number;
+}
+
+/**
+ * 装配体：一组必须一起升降的物件。
+ *
+ * 契约只有一句：`prop.position.y = baseY + part.localY`，且 `baseY` 由整个 `rect` 一次解出。
+ * 这条把"逐件采样"从根上断掉——屋面错台、墙板错缝都是逐件采样的直接后果。
+ */
+export interface LayoutAssembly {
+  readonly id: string;
+  /** 产品解释：`building` / `propStack` / 其它。 */
+  readonly kind: string;
+  readonly rect: GroundRect;
+  readonly seat: GroundSeat;
+  /**
+   * 骑坡姿势：`flatten` 靠平台压平（配合 GroundPad），`plinth` 由产品按 `skirt` 建裙座，
+   * `stilt` 落柱，`cut` 切坡。框架只算高差，几何归产品。
+   */
+  readonly base: "flatten" | "plinth" | "stilt" | "cut";
+  /** 落位基面（米）；由 `seatAssemblies` 写入，计划里必须给初值（未落位填 0）。 */
+  readonly baseY: number;
+  readonly parts: readonly LayoutAssemblyPart[];
+}
+
+export type GroundDiagnosticCode = "ground/missing-part" | "ground/duplicate-part";
+
+export interface GroundDiagnostic extends Diagnostic {
+  readonly code: GroundDiagnosticCode;
+}
+
+export interface SeatedAssembly {
+  readonly id: string;
+  readonly baseY: number;
+  readonly range: GroundRange;
+  /** `baseY - range.min`：基面以下需要填/挡的高度（裙座、散水、挡土）。 */
+  readonly skirt: number;
+  /** `range.max - baseY`：土高出基面的高度（正数 = 穿透）。 */
+  readonly penetration: number;
+}
+
+export interface SeatOptions {
+  /** 顺带把 `sit: 'ground'` 的散件按点高落位（默认 false，保持旧计划逐位不变）。 */
+  readonly seatLoose?: boolean;
+}
+
+export interface SeatResult {
+  readonly plan: LayoutPlan;
+  readonly assemblies: readonly SeatedAssembly[];
+  readonly diagnostics: readonly GroundDiagnostic[];
+}
+
+/**
+ * 按地面落位：装配体一次定基面，散件按声明贴地。
+ *
+ * 返回新计划（不改入参）。没有 `plan.assemblies` 时逐位返回原物件，
+ * 保证"不接地面的旧场景"一位不变。
+ */
+export function seatAssemblies(plan: LayoutPlan, surface: GroundSurface, options: SeatOptions = {}): SeatResult {
+  const diagnostics: GroundDiagnostic[] = [];
+  const propsById = new Map(plan.props.map((prop) => [prop.id, prop] as const));
+  const seatByProp = new Map<string, { baseY: number; localY: number }>();
+  const assemblies: SeatedAssembly[] = [];
+
+  for (const assembly of plan.assemblies ?? []) {
+    const range = surface.range(assembly.rect);
+    const baseY = seatValue(range, assembly.seat);
+    assemblies.push({
+      id: assembly.id,
+      baseY,
+      range,
+      skirt: baseY - range.min,
+      penetration: range.max - baseY,
+    });
+    const seen = new Set<string>();
+    for (const part of assembly.parts) {
+      if (!propsById.has(part.propId)) {
+        diagnostics.push({
+          severity: "warning",
+          code: "ground/missing-part",
+          message: `装配体 ${assembly.id} 的部件 ${part.propId} 不在 props 里`,
+        });
+        continue;
+      }
+      if (seen.has(part.propId)) {
+        diagnostics.push({
+          severity: "warning",
+          code: "ground/duplicate-part",
+          message: `装配体 ${assembly.id} 重复登记部件 ${part.propId}`,
+        });
+        continue;
+      }
+      seen.add(part.propId);
+      seatByProp.set(part.propId, { baseY, localY: part.localY });
+    }
+  }
+
+  const seatedIds = new Set(assemblies.map((assembly) => assembly.id));
+  const props = plan.props.map((prop) => {
+    const seat = seatByProp.get(prop.id);
+    if (seat) {
+      const y = seat.baseY + seat.localY;
+      return y === prop.position.y ? prop : { ...prop, position: { ...prop.position, y } };
+    }
+    if (!options.seatLoose || prop.sit !== "ground") return prop;
+    const localY = Number(prop.params.localY ?? 0) || 0;
+    const y = surface.heightAt(prop.position.x, prop.position.z) + localY;
+    return y === prop.position.y ? prop : { ...prop, position: { ...prop.position, y } };
+  });
+
+  return {
+    plan: {
+      ...plan,
+      props,
+      assemblies: plan.assemblies?.map((assembly) =>
+        seatedIds.has(assembly.id)
+          ? { ...assembly, baseY: assemblies.find((item) => item.id === assembly.id)?.baseY ?? assembly.baseY }
+          : assembly,
+      ),
+    },
+    assemblies,
+    diagnostics,
+  };
+}
+
+// ── 地面验收 ────────────────────────────────────────────────
+
+export type GroundIssueCode =
+  | "ground/invalid-assembly"
+  | "ground/penetration"
+  | "ground/assembly-shear"
+  | "ground/pad-flat"
+  | "ground/pad-conflict"
+  | "ground/drape"
+  | "ground/missing-part"
+  | "ground/duplicate-part";
+
+export interface GroundIssue {
+  readonly code: GroundIssueCode;
+  readonly message: string;
+  readonly id?: string;
+}
+
+export interface GroundMetrics {
+  readonly pads: number;
+  readonly assemblies: number;
+  /** 所有装配体里"土高出基面"的最大值（米）。 */
+  readonly penetrationMax: number;
+  /** 所有装配体里"部件各自基面"的最大离散（米）。 */
+  readonly shearMax: number;
+  /** 平台内高度落差不达标的格（米，取最大；只看该平台真正管辖的格）。 */
+  readonly padDropMax: number;
+  /** 平台被别的平台压掉的面积占比（取最大）。 */
+  readonly padConflictShare: number;
+  /** 表面分区跨过的高度落差（米，取最大）。 */
+  readonly surfaceDropMax: number;
+}
+
+export interface GroundAuditOptions {
+  /** 穿透容差（米），默认 0.05。 */
+  readonly penetrationTolerance?: number;
+  /** 装配体部件基面离散容差（米），默认 0.02。 */
+  readonly shearTolerance?: number;
+  /** 平台内高度落差容差（米），默认 0.01。 */
+  readonly padTolerance?: number;
+  /** 表面分区落差容差（米），默认 0.15。 */
+  readonly drapeTolerance?: number;
+}
+
+export interface GroundAuditResult {
+  readonly ok: boolean;
+  readonly issues: readonly GroundIssue[];
+  readonly metrics: GroundMetrics;
+}
+
+/**
+ * 地面验收：四条通用断言 + 四项指标。
+ *
+ * 平地场景（所有平台与地面等高、没有装配体）恒为绿，不需要按场景分叉——
+ * 这是它能进框架门禁的前提。
+ */
+export function auditGround(
+  plan: LayoutPlan,
+  surface: GroundSurface,
+  options: GroundAuditOptions = {},
+): GroundAuditResult {
+  const penetrationTolerance = options.penetrationTolerance ?? 0.05;
+  const shearTolerance = options.shearTolerance ?? 0.02;
+  const padTolerance = options.padTolerance ?? 0.01;
+  const drapeTolerance = options.drapeTolerance ?? 0.15;
+  const issues: GroundIssue[] = [];
+  const propsById = new Map(plan.props.map((prop) => [prop.id, prop] as const));
+
+  let penetrationMax = 0;
+  let shearMax = 0;
+
+  for (const assembly of plan.assemblies ?? []) {
+    const range = surface.range(assembly.rect);
+    const penetration = range.max - assembly.baseY;
+    if (penetration > penetrationMax) penetrationMax = penetration;
+    if (penetration > penetrationTolerance) {
+      issues.push({
+        code: "ground/penetration",
+        message:
+          `装配体 ${assembly.id} 占地内地面最高 ${range.max.toFixed(2)}m，` +
+          `基面 ${assembly.baseY.toFixed(2)}m，土高出基面 ${penetration.toFixed(2)}m`,
+        id: assembly.id,
+      });
+    }
+
+    const seen = new Set<string>();
+    let shearMin = Infinity;
+    let shearMaxLocal = -Infinity;
+    for (const part of assembly.parts) {
+      const prop = propsById.get(part.propId);
+      if (!prop) {
+        issues.push({
+          code: "ground/missing-part",
+          message: `装配体 ${assembly.id} 的部件 ${part.propId} 不在 props 里`,
+          id: assembly.id,
+        });
+        continue;
+      }
+      if (seen.has(part.propId)) {
+        issues.push({
+          code: "ground/duplicate-part",
+          message: `装配体 ${assembly.id} 重复登记部件 ${part.propId}`,
+          id: assembly.id,
+        });
+        continue;
+      }
+      seen.add(part.propId);
+      // 部件的"实际基面" = 落位 y − 自身堆叠高；同一装配体应当只有一个值。
+      const base = prop.position.y - part.localY;
+      if (base < shearMin) shearMin = base;
+      if (base > shearMaxLocal) shearMaxLocal = base;
+    }
+    if (shearMin < Infinity && shearMaxLocal > -Infinity) {
+      const shear = shearMaxLocal - shearMin;
+      if (shear > shearMax) shearMax = shear;
+      if (shear > shearTolerance) {
+        issues.push({
+          code: "ground/assembly-shear",
+          message:
+            `装配体 ${assembly.id} 的部件基面在 ${shearMin.toFixed(2)}~${shearMaxLocal.toFixed(2)}m 之间，` +
+            `错台 ${shear.toFixed(2)}m（应共用同一基面）`,
+          id: assembly.id,
+        });
+      }
+    }
+  }
+
+  let padDropMax = 0;
+  let padConflictShare = 0;
+  for (const pad of plan.ground?.pads ?? []) {
+    const stats = padStats(surface, pad);
+    if (stats.drop > padDropMax) padDropMax = stats.drop;
+    if (stats.mismatchShare > padConflictShare) padConflictShare = stats.mismatchShare;
+    if (stats.drop > padTolerance) {
+      issues.push({
+        code: "ground/pad-flat",
+        message: `平台 ${pad.id} 内高度落差 ${stats.drop.toFixed(2)}m，超过 ${padTolerance.toFixed(2)}m`,
+        id: pad.id,
+      });
+    }
+    // 被别的平台压掉：这不是"平台不平"，是两个平台抢同一块地（地块/房间重叠）。
+    if (stats.mismatchShare > 0.02) {
+      issues.push({
+        code: "ground/pad-conflict",
+        message:
+          `平台 ${pad.id} 有 ${(stats.mismatchShare * 100).toFixed(0)}% 的面积被标高不同的平台覆盖` +
+          `（${stats.foreignOwners.join(', ')}），要么让开、要么合并`,
+        id: pad.id,
+      });
+    }
+  }
+
+  let surfaceDropMax = 0;
+  for (const region of plan.zone?.surfaces ?? []) {
+    const drop = surface.range(region.rect).drop;
+    if (drop > surfaceDropMax) surfaceDropMax = drop;
+    if (!region.drape && drop > drapeTolerance) {
+      issues.push({
+        code: "ground/drape",
+        message:
+          `表面分区 ${region.id} 跨 ${drop.toFixed(2)}m 落差但未声明 drape，` +
+          `单张平板会一侧埋进地、一侧悬空`,
+        id: region.id,
+      });
+    }
+  }
+
+  return {
+    ok: issues.length === 0,
+    issues,
+    metrics: {
+      pads: plan.ground?.pads.length ?? 0,
+      assemblies: plan.assemblies?.length ?? 0,
+      penetrationMax,
+      shearMax,
+      padDropMax,
+      padConflictShare,
+      surfaceDropMax,
+    },
+  };
+}
+
+/**
+ * 平台管辖范围内的高度统计。
+ *
+ * "平台内"只算**它自己**管辖的格：两块平台抢同一块地时，被压掉的那块不该报"不平"
+ * （那不是地面问题，是重叠），所以分开算 `drop` 与 `foreignShare`。
+ */
+function padStats(
+  surface: GroundSurface,
+  pad: GroundPad,
+): { drop: number; mismatchShare: number; foreignOwners: string[] } {
+  const { rect } = pad;
+  const step = surface.cell;
+  const nx = Math.max(1, Math.min(64, Math.ceil((rect.max.x - rect.min.x) / step)));
+  const nz = Math.max(1, Math.min(64, Math.ceil((rect.max.z - rect.min.z) / step)));
+  let min = Infinity;
+  let max = -Infinity;
+  let total = 0;
+  let mismatch = 0;
+  const foreignOwners = new Set<string>();
+  const ownHeight = surface.padHeight(pad.id);
+  for (let j = 0; j <= nz; j++) {
+    const z = rect.min.z + ((rect.max.z - rect.min.z) * j) / nz;
+    for (let i = 0; i <= nx; i++) {
+      const x = rect.min.x + ((rect.max.x - rect.min.x) * i) / nx;
+      total += 1;
+      const sample = surface.sample(x, z);
+      if (sample.kind === "pad" && sample.owner !== pad.id) {
+        // 同高的相邻平台互相压一格是常态（共墙、退让一格的走廊），不算冲突；
+        // 只有标高不同却抢同一块地，才说明"谁该压平谁"没有答案。
+        if (ownHeight === null || Math.abs(sample.h - ownHeight) > 0.01) {
+          mismatch += 1;
+          if (sample.owner) foreignOwners.add(sample.owner);
+        }
+        continue;
+      }
+      if (sample.h < min) min = sample.h;
+      if (sample.h > max) max = sample.h;
+    }
+  }
+  return {
+    drop: min === Infinity ? 0 : max - min,
+    mismatchShare: total > 0 ? mismatch / total : 0,
+    foreignOwners: [...foreignOwners].sort(),
+  };
+}
+
+// ── 工具 ────────────────────────────────────────────────────
+
+/** 多个矩形并成外包矩形；空数组返回退化矩形。 */
+export function unionGroundRect(rects: readonly GroundRect[]): GroundRect {
+  if (rects.length === 0) return { min: { x: 0, z: 0 }, max: { x: 0, z: 0 } };
+  let minX = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxZ = -Infinity;
+  for (const rect of rects) {
+    if (rect.min.x < minX) minX = rect.min.x;
+    if (rect.min.z < minZ) minZ = rect.min.z;
+    if (rect.max.x > maxX) maxX = rect.max.x;
+    if (rect.max.z > maxZ) maxZ = rect.max.z;
+  }
+  return { min: { x: minX, z: minZ }, max: { x: maxX, z: maxZ } };
+}
+
+export function groundRectContains(rect: GroundRect, x: number, z: number): boolean {
+  return x >= rect.min.x && x <= rect.max.x && z >= rect.min.z && z <= rect.max.z;
+}
+
+export function groundRectArea(rect: GroundRect): number {
+  return Math.max(0, rect.max.x - rect.min.x) * Math.max(0, rect.max.z - rect.min.z);
+}
+
+/** 区间取标高；`mid` 取区间中点（挖填平衡）。 */
+export function seatValue(range: GroundRange, seat: GroundSeat): number {
+  if (seat === "min") return range.min;
+  if (seat === "max") return range.max;
+  return (range.min + range.max) / 2;
+}
+
+function contains(rect: GroundRect, x: number, z: number): boolean {
+  return x >= rect.min.x && x <= rect.max.x && z >= rect.min.z && z <= rect.max.z;
+}
+
+function areaOf(rect: GroundRect): number {
+  return (rect.max.x - rect.min.x) * (rect.max.z - rect.min.z);
+}
+
+function distanceToRect(rect: GroundRect, x: number, z: number): number {
+  const dx = Math.max(rect.min.x - x, 0, x - rect.max.x);
+  const dz = Math.max(rect.min.z - z, 0, z - rect.max.z);
+  return Math.hypot(dx, dz);
+}
+
+function rampHeight(ramp: GroundRamp, x: number, z: number): number {
+  const min = ramp.axis === "x" ? ramp.rect.min.x : ramp.rect.min.z;
+  const max = ramp.axis === "x" ? ramp.rect.max.x : ramp.rect.max.z;
+  const span = max - min;
+  if (span <= EPS) return ramp.from;
+  const t = Math.min(1, Math.max(0, ((ramp.axis === "x" ? x : z) - min) / span));
+  return ramp.from + (ramp.to - ramp.from) * t;
+}
+
+/** 场采样：双线性，越界按最近格钳制（不产生外部悬崖）。 */
+function sampleField(field: GroundField, x: number, z: number): number {
+  const { cell, x0, z0, nx, nz, heights } = field;
+  if (nx <= 0 || nz <= 0 || heights.length < nx * nz) return 0;
+  const fx = (x - x0) / cell;
+  const fz = (z - z0) / cell;
+  const cx = Math.min(nx - 1, Math.max(0, fx));
+  const cz = Math.min(nz - 1, Math.max(0, fz));
+  const i = Math.min(nx - 2 >= 0 ? nx - 2 : 0, Math.floor(cx));
+  const j = Math.min(nz - 2 >= 0 ? nz - 2 : 0, Math.floor(cz));
+  const tx = cx - i;
+  const tz = cz - j;
+  const at = (ii: number, jj: number): number => heights[jj * nx + ii];
+  const i1 = Math.min(nx - 1, i + 1);
+  const j1 = Math.min(nz - 1, j + 1);
+  const h0 = at(i, j) + (at(i1, j) - at(i, j)) * tx;
+  const h1 = at(i, j1) + (at(i1, j1) - at(i, j1)) * tx;
+  return h0 + (h1 - h0) * tz;
+}
+
+function rangeOf(at: (x: number, z: number) => number, rect: GroundRect, cell: number): GroundRange {
+  const width = Math.max(0, rect.max.x - rect.min.x);
+  const depth = Math.max(0, rect.max.z - rect.min.z);
+  const step = cell > 0 ? cell : DEFAULT_CELL;
+  // 上限 64×64：装配体/平台都是十几米量级，1 格内 64 段已远密于任何几何精度。
+  const nx = Math.max(1, Math.min(64, Math.ceil(width / step)));
+  const nz = Math.max(1, Math.min(64, Math.ceil(depth / step)));
+  let min = Infinity;
+  let max = -Infinity;
+  let sum = 0;
+  let count = 0;
+  for (let j = 0; j <= nz; j++) {
+    const z = rect.min.z + (depth * j) / nz;
+    for (let i = 0; i <= nx; i++) {
+      const x = rect.min.x + (width * i) / nx;
+      const h = at(x, z);
+      if (h < min) min = h;
+      if (h > max) max = h;
+      sum += h;
+      count += 1;
+    }
+  }
+  if (count === 0) return { min: 0, max: 0, mean: 0, drop: 0 };
+  return { min, max, mean: sum / count, drop: max - min };
+}

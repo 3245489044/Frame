@@ -12,6 +12,7 @@ import type { Diagnostic, Vec3 } from "scene-framework";
 import { canonical, digestOf as digestOfScope } from "scene-framework";
 
 import type { NormalizedLayoutConfig, LayoutRole } from "./config.js";
+import type { GroundPlan, LayoutAssembly } from "./ground.js";
 
 export type LayoutAnchorKind = "entry" | "exit" | "loot" | "spawn";
 
@@ -231,6 +232,11 @@ export interface LayoutSurfaceRegion {
   /** 表面键：产品侧映射到材质与脚步声（concrete/metal/asphalt/dirt/gravel/wood/water）。 */
   readonly surface: string;
   readonly rect: LayoutRect;
+  /**
+   * 是否按地面切开：`true` 时产品按地面格细分这张面，`false`/缺省才是一张平板。
+   * 单张平板只取一个高度，跨坡必然一侧埋一侧悬——所以"跨坡就声明 drape"由审计强制。
+   */
+  readonly drape?: boolean;
   /** 可选渲染参数（如散布种子），原样透传给产品装配层。 */
   readonly params?: Readonly<Record<string, unknown>>;
 }
@@ -264,6 +270,11 @@ export interface LayoutProp {
   readonly assetId?: string;
   /** 产出该物件的房间骨架 id（自动排布）。 */
   readonly archetypeId?: string;
+  /**
+   * 贴地策略：`ground` 按点高落位（散件），`deck` 已是固定楼面（一栋楼的楼板/家具），
+   * `parent` 跟随装配体基面（屋顶件、女儿墙）。装配体成员由 `assemblies` 决定，这里不重复。
+   */
+  readonly sit?: "ground" | "deck" | "parent";
 }
 
 export interface LayoutAnchor {
@@ -304,6 +315,16 @@ export interface LayoutPlan {
   readonly floors?: readonly LayoutFloorInfo[];
   /** 层间楼梯；单层不产出。 */
   readonly stairs?: readonly LayoutStair[];
+  /**
+   * 地面：房间地坪 / 建筑地块 / 铺装压平的唯一真值。
+   * 缺省表示"这张场景没有地面起伏"（平地），此时一切按 y=0 解释，旧计划形状不变。
+   */
+  readonly ground?: GroundPlan;
+  /**
+   * 装配体：必须共用同一基面的物件组（一栋楼 = 一个装配体）。
+   * 缺省时不做装配体落位，逐件 y 原样消费。
+   */
+  readonly assemblies?: readonly LayoutAssembly[];
 }
 
 /** 房间 → 内容程序：`data` 是产品挂的不透明标签，框架原样透传。 */

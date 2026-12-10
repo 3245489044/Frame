@@ -230,6 +230,43 @@ export type {
 } from "./plan.js";
 export { canonical, contentDigestOf, structureDigest } from "./plan.js";
 
+// ─── 地面契约（平台 / 坡道 / 高度场 / 装配体 / 验收）────────
+export type {
+  GroundAuditOptions,
+  GroundAuditResult,
+  GroundDiagnostic,
+  GroundDiagnosticCode,
+  GroundField,
+  GroundGradient,
+  GroundIssue,
+  GroundIssueCode,
+  GroundMetrics,
+  GroundPad,
+  GroundPadEdge,
+  GroundPlan,
+  GroundRamp,
+  GroundRange,
+  GroundRect,
+  GroundSample,
+  GroundSeat,
+  GroundSurface,
+  LayoutAssembly,
+  LayoutAssemblyPart,
+  SeatOptions,
+  SeatResult,
+  SeatedAssembly,
+} from "./ground.js";
+export {
+  GROUND_PRIORITY,
+  auditGround,
+  groundRectArea,
+  groundRectContains,
+  resolveGround,
+  seatAssemblies,
+  seatValue,
+  unionGroundRect,
+} from "./ground.js";
+
 // ─── 生成与校验 ──────────────────────────────────────────
 export { generateLayout } from "./graph.js";
 export { validateLayout } from "./validate.js";
@@ -320,6 +357,19 @@ export {
 } from "./modular/frame.js";
 export type { FacadeBay, FacadeBayKind, FacadeBayOptions } from "./modular/facade.js";
 export { planFacadeBays } from "./modular/facade.js";
+export type {
+  FacadeAnchorKind,
+  FacadeBand,
+  FacadeDetailOptions,
+  FacadeDetailResult,
+  FacadeOpening,
+  FacadePieceRule,
+  FacadePlacement,
+  FacadeRun,
+  FacadeSide,
+  FacadeSlot,
+} from "./modular/facadeDetail.js";
+export { FACADE_SIDE_YAW, planFacadeDetail } from "./modular/facadeDetail.js";
 export type { ColumnPanelsOptions, GridPanelsOptions, PanelPlacement, RowPanelsOptions } from "./modular/panels.js";
 export { columnPanels, gridPanels, rowPanels } from "./modular/panels.js";
 export type {

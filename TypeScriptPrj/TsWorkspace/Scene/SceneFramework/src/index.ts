@@ -287,6 +287,11 @@ export type {
   MeshBatchPlan,
 } from "./render/batchPolicy.js";
 
+// ─── 材质签名（"着色等价"的判定，执行在 scene-framework-three） ───────
+
+export { signatureOf } from "./render/materialSignature.js";
+export type { MaterialSignatureInput } from "./render/materialSignature.js";
+
 // ─── 运行时基础 ───────────────────────────────────────────────
 
 export type { Disposable } from "./runtime/disposable.js";

@@ -66,6 +66,14 @@ function issueList(issues: readonly UiIssue[]): string {
   }).join('');
 }
 
+/** 单屏独立预览页：出图/嵌入工单时用，不带预览表外壳。 */
+export function renderScreenPage(plan: UiPlan, theme: UiTheme): string {
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8" /><title>${escapeHtml(plan.screen)} · ${plan.viewport.w}×${plan.viewport.h}</title>
+<style>html,body{margin:0;padding:0;background:${theme.colors.bg ?? '#070d0f'};}</style></head>
+<body>${renderScreenHtml(plan, theme)}</body></html>`;
+}
+
 export interface PreviewEntry {
   readonly plan: UiPlan;
   readonly label?: string;

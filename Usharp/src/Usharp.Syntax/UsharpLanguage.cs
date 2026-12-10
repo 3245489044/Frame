@@ -36,6 +36,15 @@ public static class UsharpLanguage
     public const string FieldTransitionGuard = "guard";
     public const string FieldInternal = "internal";
 
+    /// <summary><c>[Machine]</c> 权威来源字段（<c>authority=declared|external</c>；缺省 declared）。</summary>
+    public const string MachineFieldAuthority = "authority";
+
+    /// <summary><c>[Machine]</c> 外部实现引用（<c>impl=</c>；authority=external 时必填）。</summary>
+    public const string MachineFieldImpl = "impl";
+
+    /// <summary>状态机权威闭集：declared=C# 声明拓扑；external=外部实现（本处只登记引用，禁复制拓扑）。</summary>
+    public static readonly string[] MachineAuthorities = { "declared", "external" };
+
     // ---- 基础片段语言单元（[Fragment]；node/task/history/turn 的声明式片段）----
 
     /// <summary>

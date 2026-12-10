@@ -74,7 +74,9 @@ export { CommandBuffer, QueryBuilder, World, withValue } from './world.js';
 export type { ComponentSpec, WorldStats } from './world.js';
 
 export { EcsScheduler, ecsContext } from './systems.js';
-export type { EcsContext, EcsSystem } from './systems.js';
+export type { EcsContext, EcsSystem, SystemTiming } from './systems.js';
+
+export { EventQueue } from './queue.js';
 
 export { SpatialHash } from './spatial.js';
 export type { SpatialHit } from './spatial.js';

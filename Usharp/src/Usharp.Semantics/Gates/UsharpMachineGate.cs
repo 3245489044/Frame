@@ -43,6 +43,45 @@ internal sealed class MachineGateRule : IGateRule<UsharpGateModel>
                 Report(sink, UsharpCodes.MachineShapeInvalid,
                     $"{label}: id 须形如 agent.<aggregate>.<machine>（小写/数字/连字符）", machine);
 
+            foreach (var key in machine.UnknownFieldKeys)
+            {
+                if (UsharpMachineDecl.ForbiddenFields.Contains(key, StringComparer.OrdinalIgnoreCase))
+                    Report(sink, UsharpCodes.MachineInstanceFieldForbidden,
+                        $"{label}: 含实例字段 '{key}'（定义只允许类型级事实；实例状态归状态内核）", machine);
+                else
+                    Report(sink, UsharpCodes.MachineShapeInvalid,
+                        $"{label}: 未知字段 '{key}'（头字段 over/version/initial/terminal/authority/impl；"
+                        + "迁移行 from/event/to/step/guard/priority/internal）", machine);
+            }
+
+            var authority = (machine.Authority ?? string.Empty).Trim();
+            if (!UsharpLanguage.MachineAuthorities.Contains(authority, StringComparer.OrdinalIgnoreCase))
+            {
+                Report(sink, UsharpCodes.MachineShapeInvalid,
+                    $"{label}: authority='{authority}' 不在闭集（{string.Join("|", UsharpLanguage.MachineAuthorities)}）", machine);
+            }
+            else if (machine.IsExternal)
+            {
+                // 外部权威机：声明面只登记可解析引用，拓扑由实现面承担（禁复制第二拓扑）。
+                if (string.IsNullOrWhiteSpace(machine.Impl))
+                    Report(sink, UsharpCodes.MachineShapeInvalid,
+                        $"{label}: authority=external 时 impl= 必填（外部实现引用不可空）", machine);
+
+                if (machine.Version is not null
+                    || !string.IsNullOrWhiteSpace(machine.Initial)
+                    || machine.Terminal.Count > 0
+                    || !string.IsNullOrWhiteSpace(machine.OverSpaceId)
+                    || machine.Transitions.Count > 0
+                    || machine.UnparsedLineIssues.Count > 0)
+                {
+                    Report(sink, UsharpCodes.MachineShapeInvalid,
+                        $"{label}: authority=external 禁声明拓扑（over/version/initial/terminal/transition）"
+                        + "——外部机只登记引用，拓扑归实现面", machine);
+                }
+
+                continue;
+            }
+
             if (machine.Version is null || machine.Version <= 0)
                 Report(sink, UsharpCodes.MachineShapeInvalid,
                     $"{label}: version 缺失或非正整数（事件/投影都带版本）", machine);
@@ -58,17 +97,6 @@ internal sealed class MachineGateRule : IGateRule<UsharpGateModel>
                     $"{label}: 迁移行不可解析（'{issue.Text}'）—— 形如 "
                     + "transition from=<s> | event=<e> | to=<s> [| step=…]",
                     machine, issue.LineNumber);
-
-            foreach (var key in machine.UnknownFieldKeys)
-            {
-                if (UsharpMachineDecl.ForbiddenFields.Contains(key, StringComparer.OrdinalIgnoreCase))
-                    Report(sink, UsharpCodes.MachineInstanceFieldForbidden,
-                        $"{label}: 含实例字段 '{key}'（定义只允许类型级事实；实例状态归状态内核）", machine);
-                else
-                    Report(sink, UsharpCodes.MachineShapeInvalid,
-                        $"{label}: 未知字段 '{key}'（头字段 over/version/initial/terminal；"
-                        + "迁移行 from/event/to/step/guard/priority/internal）", machine);
-            }
 
             if (string.IsNullOrWhiteSpace(machine.OverSpaceId)
                 || !model.Spaces.TryGet(machine.OverSpaceId, out var space))

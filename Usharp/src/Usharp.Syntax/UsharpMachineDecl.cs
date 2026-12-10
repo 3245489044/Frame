@@ -29,6 +29,8 @@ public sealed record UsharpMachineDecl(
     string? OverSpaceId,
     int? Version,
     string Initial,
+    string Authority,
+    string Impl,
     IReadOnlyList<string> Terminal,
     IReadOnlyList<UsharpMachineTransition> Transitions,
     IReadOnlyList<string> UnknownFieldKeys,
@@ -36,9 +38,16 @@ public sealed record UsharpMachineDecl(
     string SourceFile,
     int LineNumber)
 {
-    /// <summary>头字段合法集（<c>over/version/initial/terminal</c>）。</summary>
+    /// <summary>头字段合法集（<c>over/version/initial/terminal/authority/impl</c>）。</summary>
     public static readonly IReadOnlyList<string> HeaderFields =
-        new[] { UsharpLanguage.FieldOver, UsharpLanguage.FieldVersion, UsharpLanguage.FieldInitial, UsharpLanguage.FieldTerminal };
+        new[]
+        {
+            UsharpLanguage.FieldOver, UsharpLanguage.FieldVersion, UsharpLanguage.FieldInitial, UsharpLanguage.FieldTerminal,
+            UsharpLanguage.MachineFieldAuthority, UsharpLanguage.MachineFieldImpl,
+        };
+
+    /// <summary>外部权威机（拓扑不在声明面：只登记可解析引用，禁复制第二拓扑）。</summary>
+    public bool IsExternal => string.Equals(Authority, "external", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>迁移行合法字段集。</summary>
     public static readonly IReadOnlyList<string> TransitionFields = new[]
@@ -70,6 +79,8 @@ public sealed record UsharpMachineDecl(
         var over = UsharpFieldReader.Field(d, UsharpLanguage.FieldOver);
         var versionRaw = UsharpFieldReader.Field(d, UsharpLanguage.FieldVersion);
         var initial = UsharpFieldReader.Field(d, UsharpLanguage.FieldInitial);
+        var authority = (UsharpFieldReader.Field(d, UsharpLanguage.MachineFieldAuthority) ?? "declared").Trim();
+        var impl = UsharpLineReader.NullIfEmpty(UsharpFieldReader.Field(d, UsharpLanguage.MachineFieldImpl)) ?? string.Empty;
         var terminal = UsharpLineReader.SplitList(UsharpFieldReader.Field(d, UsharpLanguage.FieldTerminal), ',');
 
         int? version = null;
@@ -150,6 +161,8 @@ public sealed record UsharpMachineDecl(
             UsharpLineReader.NullIfEmpty(over),
             version,
             (initial ?? string.Empty).Trim(),
+            authority,
+            impl,
             terminal,
             transitions,
             unknown.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),

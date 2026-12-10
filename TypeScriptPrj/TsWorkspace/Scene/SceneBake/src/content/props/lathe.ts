@@ -7,6 +7,7 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { LATHE_KIND, bakeLathe, geometryFactory } from "../../bake/adapter.js";
+import { expandLatheProfile } from "../../bake/profileFormula.js";
 import { readNumber, readPlates, readPleats, readProfile, readRipple, readWarp } from "../../bake/kindParams.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
@@ -35,26 +36,28 @@ export function createLatheProp(emit: PropEmit): PropBuilderEntry {
   const builder: PropBuilder = {
     kind: schema.kind,
     build(ctx, params, object) {
+      // 母线公式先展开成显式 [[r,y],...]，下游（工厂/缓存/门禁）看到的手写形态。
+      const expanded = expandLatheProfile(params);
       // 与旧实现同口径：profile/segments 装配期即时校验，其余参数在几何首次成型时校验。
-      const profile = readProfile(params);
-      const segments = Math.round(readNumber(params, "segments", 28, 3, 128));
-      emit(ctx, LATHE_KIND, params, object, () =>
-        geometryFactory.build(LATHE_KIND, params) ??
+      const profile = readProfile(expanded);
+      const segments = Math.round(readNumber(expanded, "segments", 28, 3, 128));
+      emit(ctx, LATHE_KIND, expanded, object, () =>
+        geometryFactory.build(LATHE_KIND, expanded) ??
         bakeLathe({
           profile,
           segments,
-          refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
-          adaptive: params["adaptive"] === true,
-          ...(typeof params["stationBudget"] === "number" ? { stationBudget: params["stationBudget"] } : {}),
-          arcStartDeg: readNumber(params, "arcStartDeg", 0, -360, 360),
-          arcLengthDeg: readNumber(params, "arcLengthDeg", 360, 5, 360),
-          arcStartEndDeg: readNumber(params, "arcStartEndDeg", readNumber(params, "arcStartDeg", 0, -360, 360), -360, 360),
-          arcLengthEndDeg: readNumber(params, "arcLengthEndDeg", readNumber(params, "arcLengthDeg", 360, 5, 360), 5, 360),
-          pleats: readPleats(params),
-          warp: readWarp(params),
-          ripple: readRipple(params),
-          thickness: readNumber(params, "thickness", 0, 0, 0.2),
-          plates: readPlates(params),
+          refine: Math.round(readNumber(expanded, "refine", 2, 1, 6)),
+          adaptive: expanded["adaptive"] === true,
+          ...(typeof expanded["stationBudget"] === "number" ? { stationBudget: expanded["stationBudget"] } : {}),
+          arcStartDeg: readNumber(expanded, "arcStartDeg", 0, -360, 360),
+          arcLengthDeg: readNumber(expanded, "arcLengthDeg", 360, 5, 360),
+          arcStartEndDeg: readNumber(expanded, "arcStartEndDeg", readNumber(expanded, "arcStartDeg", 0, -360, 360), -360, 360),
+          arcLengthEndDeg: readNumber(expanded, "arcLengthEndDeg", readNumber(expanded, "arcLengthDeg", 360, 5, 360), 5, 360),
+          pleats: readPleats(expanded),
+          warp: readWarp(expanded),
+          ripple: readRipple(expanded),
+          thickness: readNumber(expanded, "thickness", 0, 0, 0.2),
+          plates: readPlates(expanded),
         }),
       );
     },

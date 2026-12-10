@@ -77,7 +77,7 @@ public static class AspectGainEvaluator
 {
     /// <summary>
     /// 按片段声明归因分量（单一实现）：<c>component=M|T|C</c> 为声明面权威；
-    /// 未声明才退化为 <c>kind=history</c> / read 含 history/context ⇒ Memory，<c>kind=node|task|turn</c> 且绑 effect ⇒ ControlFlow，其余 ⇒ Tool。
+    /// 未声明才退化为 <c>kind=history</c> / read 含 history/context ⇒ Memory，非 history/context 的 kind 且绑 effect ⇒ ControlFlow，其余 ⇒ Tool。
     /// </summary>
     public static AspectComponent Attribute(string kind, string? read, string? effect, string? component = null)
     {
@@ -101,7 +101,7 @@ public static class AspectGainEvaluator
         if (k == "history" || r.Contains("history", StringComparison.Ordinal) || r.Contains("context", StringComparison.Ordinal))
             return AspectComponent.Memory;
 
-        if (k is "task" or "node" or "turn" && !string.IsNullOrWhiteSpace(effect))
+        if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(effect))
             return AspectComponent.ControlFlow;
 
         return AspectComponent.Tool;

@@ -87,6 +87,12 @@ internal sealed class FragmentGateRule : IGateRule<UsharpGateModel>
                     $"{label}: effect='{fragment.Effect}' 不在闭集（{string.Join("|", UsharpLanguage.FragmentEffects)}）",
                     fragment);
 
+            // 迁移效果必须绑定状态机：无 machine= 的 transition 是不可接线声明（US1301–US1304 补口）。
+            if (string.Equals((fragment.Effect ?? string.Empty).Trim(), "transition", StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrWhiteSpace(fragment.MachineId))
+                Report(sink, UsharpCodes.FragmentBindingUnknown,
+                    $"{label}: effect=transition 必须绑定 machine=（禁声明无接线迁移）", fragment);
+
             if (!string.IsNullOrWhiteSpace(fragment.MachineId) && !machines.Contains(fragment.MachineId.Trim()))
                 Report(sink, UsharpCodes.FragmentBindingUnknown,
                     $"{label}: machine='{fragment.MachineId}' 未在声明闭包内声明（须为已声明 [Machine] id）",

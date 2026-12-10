@@ -12,6 +12,9 @@
  * 4. 掩膜：洞口矩形外扩净空，任何贴墙件与它相交就拒（这是最要紧的一条）；
  * 5. 规则表：槽位 + 允许的带/锚 + 占地 + 权重 + 上限 + 对称 + 间距。
  *
+ * 一条例外：`slot:'trim'` 之间不做互斥（勒脚/腰线/檐口/壁柱是同一层皮的连续段落），
+ * 它们的交接由各自的出挑深度分层，不由排布间距解决。
+ *
  * 两条硬约束：
  * - **线脚确定性**：`slot:'trim'` 不消费随机，按跨/结构线逐件出，加一扇窗不会重排别的立面；
  * - **确定性抽样**：候选先排序再抽，同一 (run, rules, rng) 逐件一致。
@@ -100,7 +103,7 @@ export interface FacadeDetailOptions {
   readonly rules: readonly FacadePieceRule[];
   /** 附着件密度（件 / 100 m² 立面），缺省 6。 */
   readonly density?: number;
-  /** 本面最多几件（含线脚），缺省 24。 */
+  /** 本面随机件上限（洞口/附着/屋顶，不含线脚），缺省 24。 */
   readonly maxPieces?: number;
   /** 本面三角上限，缺省 6000。 */
   readonly maxTri?: number;
@@ -232,10 +235,15 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
       return false;
     }
     const gap = rule.minGap ?? (rule.slot === 'trim' ? 0 : 0.15);
-    for (const other of placed) {
-      if (tooClose(rect, rectOf(other.rule, other.s, other.y), gap)) {
-        reject('overlap');
-        return false;
+    // 线脚之间不互斥：勒脚、腰线、檐口、壁柱是同一层皮的连续段落，交接靠**出挑深度**分层
+    // （檐口 0.30 > 勒脚/壁柱 0.16 > 腰线 0.13），而不是靠排布间距。若让它们互相排斥，
+    // 逐跨出的腰线会把壁柱整根挤掉——那是排布算法的口径错误，不是几何错误。
+    if (rule.slot !== 'trim') {
+      for (const other of placed) {
+        if (tooClose(rect, rectOf(other.rule, other.s, other.y), gap)) {
+          reject('overlap');
+          return false;
+        }
       }
     }
     return true;
@@ -334,8 +342,11 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
   }
 
   // ── 5. 预算：超了按 屋顶 → 洞口 → 附着 → 线脚 从后往前摘 ─────────────────
+  // `maxPieces` 只管随机件（洞口/附着/屋顶）：线脚是确定性结构，件数由跨数与结构线决定，
+  // 不该和抽样件抢额度——否则"3 跨的楼要挂 11 段线脚"会被 4 件的配额直接砍成半截。
   let tri = placed.reduce((sum, entry) => sum + (entry.rule.tri ?? 0), 0);
-  const overBudget = (): boolean => placed.length > maxPieces || tri > maxTri;
+  const randomCount = (): number => placed.filter((entry) => entry.rule.slot !== 'trim').length;
+  const overBudget = (): boolean => randomCount() > maxPieces || tri > maxTri;
   while (overBudget()) {
     const order: FacadeSlot[] = ['roof', 'opening', 'attachment', 'trim'];
     let victim = -1;

@@ -313,7 +313,12 @@ function Write-ProvenanceDomainRecords {
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Projects,
         [Parameter(Mandatory = $true)][string]$RepoRoot,
         [string]$Configuration = 'Debug',
-        [string[]]$SkipRoots = @()
+        [string[]]$SkipRoots = @(),
+        # 已算好的逐文件摘要表（rel → { sha256 … }，Get-ProvenanceIndexedFileHashes 形态）。
+        # 给出时本函数**零内容 IO**：整树只在上游哈希一次，域内取子集纯内存归一（同摘要口径）。
+        [AllowNull()][System.Collections.IDictionary]$Hashes = $null,
+        # 只写这些域（绝对路径，大小写不敏感）。空 = 全部：缺省行为与增量重构前一致。
+        [AllowEmptyCollection()][string[]]$ScopeFilter = @()
     )
 
     Initialize-ProvenanceScopeKernel
@@ -334,12 +339,21 @@ function Write-ProvenanceDomainRecords {
     if ([string]::IsNullOrWhiteSpace($buildId)) { $buildId = New-ProvenanceBuildId }
     $toolchain = Get-GenerationToolchainId -RepoRoot $RepoRoot
     $written = [System.Collections.Generic.List[string]]::new()
+    $skipped = [System.Collections.Generic.List[string]]::new()
+    # 域过滤集（调用方已判定「本轮需要重写」的域）：一次归一，循环内只查表，禁逐域比较字符串。
+    $filter = [System.Collections.Generic.HashSet[string]]::new((Get-ProvenanceScopePathComparer))
+    foreach ($s in @($ScopeFilter)) {
+        if ([string]::IsNullOrWhiteSpace([string]$s)) { continue }
+        [void]$filter.Add(([IO.Path]::GetFullPath([string]$s)).TrimEnd([IO.Path]::DirectorySeparatorChar))
+    }
+    $hasTable = ($null -ne $Hashes)
 
     foreach ($scope in @($Scopes)) {
         $root = [string]$scope.Scope
         if ([string]::IsNullOrWhiteSpace($root)) { continue }
         $rootNorm = [IO.Path]::GetFullPath($root).TrimEnd([IO.Path]::DirectorySeparatorChar)
         if ($skip.Contains($rootNorm)) { continue }
+        if ($filter.Count -gt 0 -and -not $filter.Contains($rootNorm)) { [void]$skipped.Add($rootNorm); continue }
         if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
 
         $members = @($Projects | Where-Object {
@@ -356,13 +370,28 @@ function Write-ProvenanceDomainRecords {
             $dll = [string]$m.TargetPath
             if (-not [string]::IsNullOrWhiteSpace($dll) -and (Test-Path -LiteralPath $dll -PathType Leaf)) {
                 $name = [IO.Path]::GetFileNameWithoutExtension($dll)
-                if (-not $artifacts.Contains($name)) { $artifacts[$name] = [string](Get-ContentHash -Path $dll) }
+                if (-not $artifacts.Contains($name)) {
+                    $digest = ''
+                    if ($hasTable) {
+                        $relDll = Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath $dll
+                        if ($Hashes.Contains($relDll)) { $digest = [string]$Hashes[$relDll].sha256 }
+                    }
+                    # 表里没有（调用方未覆盖该件）⇒ 回落单件哈希：缓存缺失不得改变判据。
+                    if ([string]::IsNullOrWhiteSpace($digest)) { $digest = [string](Get-ContentHash -Path $dll) }
+                    $artifacts[$name] = $digest
+                }
             }
         }
         if ($artifacts.Count -eq 0) { continue }
 
         $allInputs = @(@($shared) + @($inputFiles) | Select-Object -Unique)
-        $sourceDigest = Get-ProvenanceDigest -BasePath $RepoRoot -Path @($allInputs)
+        # 同一摘要口径的两条阶梯：有表 ⇒ 纯内存归一（零 IO）；无表 ⇒ 内核摘要原语（保持独立可调用）。
+        $sourceDigest = if ($hasTable) {
+            Get-ProvenanceDigestFromHashes -BasePath $RepoRoot -Path @($allInputs) -Hashes $Hashes
+        }
+        else {
+            Get-ProvenanceDigest -BasePath $RepoRoot -Path @($allInputs)
+        }
         $generation = Get-GenerationIdentityHash -SourceDigest $sourceDigest -Configuration $Configuration -ToolchainId $toolchain
         $inputRel = @($allInputs | ForEach-Object { Get-ProvenanceRelativePath -BasePath $RepoRoot -FullPath ([string]$_) } | Sort-Object -Unique)
 
@@ -380,7 +409,7 @@ function Write-ProvenanceDomainRecords {
         [void]$written.Add($path)
     }
 
-    return [pscustomobject]@{ Written = @($written); Count = $written.Count }
+    return [pscustomobject]@{ Written = @($written); Skipped = @($skipped); Count = $written.Count }
 }
 
 
@@ -445,5 +474,5 @@ function Invoke-ProvenanceScopesSelfTest {
 }
 
 Export-ModuleMember -Function Resolve-ProvenanceScopeDirectory, Resolve-ProvenanceScopes, ConvertTo-ProvenanceScopeTableXml,
-    Write-ProvenanceScopeTable, Read-ProvenanceInputsDump, Write-ProvenanceDomainRecords, Invoke-ProvenanceScopesSelfTest
+    Get-ProvenanceScopePathComparer, Write-ProvenanceScopeTable, Read-ProvenanceInputsDump, Write-ProvenanceDomainRecords, Invoke-ProvenanceScopesSelfTest
 

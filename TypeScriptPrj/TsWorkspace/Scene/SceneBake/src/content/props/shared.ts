@@ -14,6 +14,7 @@ import type { BuildContext, PropBuilder } from "scene-framework-three";
 import { readMaterialId, readWarp } from "../../bake/kindParams.js";
 import { applyWarp } from "../../bake/warp.js";
 import { contentHash } from "../../hash.js";
+import { applyMirrorParam } from "./mirrorGeometry.js";
 
 /**
  * 曲面修饰的唯一入口：几何定型（圆角/倒角/挤出）之后按参数里的 `warp` 沿轴变形。
@@ -110,7 +111,10 @@ export function createPropEmitter(cache: GeometryCache): PropEmit {
   return (ctx, kind, params, object, geometryFor) => {
     const key = propBatchKey(kind, params, object.slots);
     const material = ctx.materials.require(key.materialId);
-    const geometry = cache.get(`${kind}|${key.paramsKey}`, () => geometryFor(key.paramsKey));
+    // 镜像标记参与批次键（它不是 material），所以翻面版与原件是两个几何，各自缓存。
+    const geometry = cache.get(`${kind}|${key.paramsKey}`, () =>
+      applyMirrorParam(params, geometryFor(key.paramsKey)),
+    );
     ctx.batches.ensure(key.batchId, { geometry, material, castShadow: true, receiveShadow: true });
     ctx.batches.add(key.batchId, object.matrix);
   };
@@ -151,7 +155,7 @@ export function createPropEmitterGroup(cache: GeometryCache): PropEmitGroup {
       const geometry = cache.get(`${kind}|${key.paramsKey}|${bucket.id}`, () => {
         const built = group.geometries().get(bucket.id);
         if (!built) throw new Error(`solidSet 桶 ${bucket.id} 没有几何`);
-        return built;
+        return applyMirrorParam(params, built);
       });
       const batchId = `${kind}|${key.paramsKey}|${bucket.id}|${bucket.material}`;
       ctx.batches.ensure(batchId, { geometry, material, castShadow: true, receiveShadow: true });

@@ -95,6 +95,7 @@ export class World {
   private readonly archetypeList: Archetype[] = [];
   private readonly archetypeOrder = new Map<Archetype, number>();
   private readonly queryCache = new Map<string, readonly Archetype[]>();
+  private readonly viewCache = new Map<string, QueryBase>();
   private readonly emptyArchetype: Archetype;
 
   private locationsArchetype: Int32Array = new Int32Array(256).fill(-1);
@@ -145,6 +146,34 @@ export class World {
   /** 复杂的 All/Any/None 组合用构建器；`each` 的逐类型泛型这里没有，走 `chunks`。 */
   queryBuilder(): QueryBuilder {
     return new QueryBuilder(this);
+  }
+
+  /**
+   * 复用的查询视图：按"组件集合"缓存同一个 `QueryBase` 实例。
+   *
+   * 系统每帧都要查同一批组件，`world.query(...)` 每次都会新建 `QueryBase` 和一个
+   * `matcher` 闭包——闭包又去撞 `match()` 的签名缓存，等于每帧多两次分配。
+   * 这里按"排序后的组件 id 串"缓存实例，系统可以把它当常量持有（`this.moving = world.view([...])`）。
+   *
+   * 条件用**集合**语义：`[Pos, Vel]` 与 `[Vel, Pos]` 命中同一个视图，调用方不必关心顺序；
+   * 新 archetype 出现时 `match()` 自己会重建列表，缓存的 `QueryBase` 不需要失效。
+   */
+  view(all: readonly AnyComponentType[], none: readonly AnyComponentType[] = []): QueryBase {
+    if (all.length === 0) {
+      throw new Error('view 至少需要一个 all 条件（要遍历全部实体请直接用 archetypes()）');
+    }
+    const key = viewKey(all, none);
+    let query = this.viewCache.get(key);
+    if (!query) {
+      query = new QueryBase(this, this.matcher(all, null, none.length > 0 ? none : null));
+      this.viewCache.set(key, query);
+    }
+    return query;
+  }
+
+  /** 已缓存的查询视图数量（诊断用）。 */
+  get viewCount(): number {
+    return this.viewCache.size;
   }
 
   // ── 实体生命周期 ────────────────────────────────────────────────────────
@@ -545,6 +574,15 @@ export class World {
 function removeFrom<T>(list: T[], item: T): void {
   const index = list.indexOf(item);
   if (index >= 0) list.splice(index, 1);
+}
+
+/** 视图缓存键：id 排序后拼接，保证 `[A,B]` 与 `[B,A]` 是同一个键。 */
+function viewKey(all: readonly AnyComponentType[], none: readonly AnyComponentType[]): string {
+  const ids = all.map((type) => type.id).sort((a, b) => a - b);
+  const key = ids.join(',');
+  if (none.length === 0) return key;
+  const excluded = none.map((type) => type.id).sort((a, b) => a - b);
+  return `${key}|${excluded.join(',')}`;
 }
 
 function addToHookMap(

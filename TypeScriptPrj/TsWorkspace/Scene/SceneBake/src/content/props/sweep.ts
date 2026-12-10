@@ -7,6 +7,7 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { SWEEP_KIND, bakeSweep, geometryFactory } from "../../bake/adapter.js";
+import { expandSweepProfile } from "../../bake/profileFormula.js";
 import {
   readNumber,
   readPlates,
@@ -41,26 +42,28 @@ export function createSweepProp(emit: PropEmit): PropBuilderEntry {
   const builder: PropBuilder = {
     kind: schema.kind,
     build(ctx, params, object) {
+      // 剖面公式先展开成显式 spine/radii：几何工厂、缓存键、门禁看到的都是同一份参数。
+      const expanded = expandSweepProfile(params);
       // 与旧实现同口径：spine/radii/sides 装配期即时校验，其余参数在几何首次成型时校验。
-      const spine = readSpine(params);
-      const radii = readSweepRadii(params, spine.length);
-      const sides = Math.round(readNumber(params, "sides", 16, 3, 64));
-      emit(ctx, SWEEP_KIND, params, object, () =>
-        geometryFactory.build(SWEEP_KIND, params) ??
+      const spine = readSpine(expanded);
+      const radii = readSweepRadii(expanded, spine.length);
+      const sides = Math.round(readNumber(expanded, "sides", 16, 3, 64));
+      emit(ctx, SWEEP_KIND, expanded, object, () =>
+        geometryFactory.build(SWEEP_KIND, expanded) ??
         bakeSweep({
-          refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
+          refine: Math.round(readNumber(expanded, "refine", 2, 1, 6)),
           spine,
           radii,
           sides,
-          capStart: params["capStart"] !== false,
-          capEnd: params["capEnd"] !== false,
-          ripple: readRipple(params),
-          thickness: readNumber(params, "thickness", 0, 0, 0.2),
-          plates: readPlates(params),
-          widthAxis: readWidthAxis(params),
-          clampToSpine: params["clampToSpine"] === true,
-          adaptive: params["adaptive"] === true,
-          warp: readWarp(params),
+          capStart: expanded["capStart"] !== false,
+          capEnd: expanded["capEnd"] !== false,
+          ripple: readRipple(expanded),
+          thickness: readNumber(expanded, "thickness", 0, 0, 0.2),
+          plates: readPlates(expanded),
+          widthAxis: readWidthAxis(expanded),
+          clampToSpine: expanded["clampToSpine"] === true,
+          adaptive: expanded["adaptive"] === true,
+          warp: readWarp(expanded),
         }),
       );
     },

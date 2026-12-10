@@ -19,6 +19,9 @@ import { resolveDerive } from "./derive.js";
 import { expandSkeleton, expandSilhouette, type SilhouetteTargets } from "./skeleton.js";
 import { expandBoneSpines } from "./boneSpine.js";
 import { expandRepeats } from "./repeat.js";
+import { expandProfiles } from "./expandProfiles.js";
+import { expandMirrors } from "./mirror.js";
+import { expandChains } from "./chain.js";
 import { checkLocRuleUsage, checkParamUnits } from "../check/units.js";
 
 export const PIPELINE_VERSION = "scene-bake/0.5.0";
@@ -275,9 +278,12 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   // 会让引用它的分量为未解，整份配方落到 derive/unresolved。
   const bones = !compose && raw.skeleton ? expandSkeleton(raw.skeleton) : undefined;
   const silhouette = !compose && raw.skeleton ? expandSilhouette(raw.skeleton.silhouette) : undefined;
-  const expanded = compose
+  const expandedRaw = compose
     ? null
     : expandRepeats(raw.decl as SceneDecl, raw.repeat, raw.vars ?? {});
+  // 剖面公式必须在计划之前展开：批次的几何缓存键按参数分桶，计划与烘焙若看到
+  // 不同形态（公式 vs 站表），同一节点会算出两个 key（bake/batch-unknown）。
+  const expanded = expandedRaw && { ...expandedRaw, decl: expandProfiles(expandedRaw.decl) };
   // 单位校验必须发生在派生之前：`@x.size.0` 解成数字之后，「这是直径还是半径」就无从判断了。
   const unitIssues = expanded ? checkParamUnits(expanded.decl) : [];
   const derived = compose
@@ -291,7 +297,15 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     : { id: raw.id, version: raw.version ?? 1, matrix: {}, locs: {}, placements: [], nodes: [] };
   // 骨段取样必须排在派生之后：from/to 指的就是骨点表，骨架没展开时无从取值。
   const boneSpines = bones ? expandBoneSpines(derivedDecl, bones as unknown as Record<string, number | readonly number[]>) : null;
-  const decl: SceneDecl = boneSpines ? boneSpines.decl : derivedDecl;
+  // 骨链（chain）也排在派生之后：它要算「一条腿/一条胳膊」每段的站点与越界，
+  // 需要骨点数字；展开后是显式 spine + radii，与手写版同构。
+  const chained =
+    bones && boneSpines
+      ? expandChains(boneSpines.decl, bones as unknown as Record<string, number | readonly number[]>)
+      : boneSpines?.decl ?? derivedDecl;
+  // 镜像必须在派生之后：落点坐标要已经是数字，才能把 pos.x 取负。
+  // 展开后节点数会变多（一件对称件 = 原件 + 镜像件），计划与门禁看到的是同一份展开结果。
+  const decl: SceneDecl = expandMirrors(chained);
   const locRuleDecls = (derived?.locRules ?? raw.locRules) as unknown as Parameters<typeof bindLocRules>[0];
   const rules = bindLocRules(locRuleDecls, custom);
   const issues = validateLocRules(locRuleDecls, custom);

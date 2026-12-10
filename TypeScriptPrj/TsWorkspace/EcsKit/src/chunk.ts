@@ -87,22 +87,27 @@ export class Chunk {
   /**
    * swap-remove 一行，返回被挪到该位置的实体句柄（没有挪动则 NULL_ENTITY）。
    * 调用方负责用返回值修正"被挪实体"的 chunk/row 索引。
+   *
+   * 对象列在最后一行**一律**置空：删的正好是最后一行时不做这一步，那个组件对象
+   * （可能是 Mesh、brain、Vector3）会被这个 chunk 一直强引用着，直到同名位置被新
+   * 实体覆盖 —— 池子里实体换手频率低，等于静默泄漏。
    */
   removeRow(row: number): Entity {
     if (row < 0 || row >= this.count) throw new RangeError(`Chunk 行号越界: ${row}`);
     const last = this.count - 1;
     let moved: Entity = NULL_ENTITY;
-    if (row !== last) {
-      for (const column of this.columns.values()) {
-        if (column.kind === 'object') {
-          column.values[row] = column.values[last];
-          column.values[last] = undefined;
-        } else {
-          for (const field of Object.keys(column.fields)) {
-            column.fields[field][row] = column.fields[field][last];
-          }
+    const swap = row !== last;
+    for (const column of this.columns.values()) {
+      if (column.kind === 'object') {
+        if (swap) column.values[row] = column.values[last];
+        column.values[last] = undefined;
+      } else if (swap) {
+        for (const field of Object.keys(column.fields)) {
+          column.fields[field][row] = column.fields[field][last];
         }
       }
+    }
+    if (swap) {
       moved = this.entities[last];
       this.entities[row] = moved;
     }

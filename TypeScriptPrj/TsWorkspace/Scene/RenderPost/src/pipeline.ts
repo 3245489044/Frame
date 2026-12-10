@@ -147,10 +147,6 @@ export class PostPipeline {
   private shadowDriver: 'auto' | 'host' = 'auto';
   private shadowRefreshPending = false;
   private readonly shadowRegion = new ShadowRegion();
-  /** 被 `cullShadowCasters` 临时关掉投影的对象，帧末复原。 */
-  private readonly casterCulled: THREE.Object3D[] = [];
-  private readonly shadowCullFrustum = new THREE.Frustum();
-  private readonly shadowCullMatrix = new THREE.Matrix4();
   /** 关掉后 `shadowRefreshRelevant()` 一律返回 true（等价于只看"有没有东西在动"）。 */
   private shadowRegionGate = true;
   private disposed = false;
@@ -322,57 +318,15 @@ export class PostPipeline {
   }
 
   /**
-   * 阴影 pass 的投影体剔除：把"影子不可能落在画面里"的投影体暂时关掉 `castShadow`。
+   * 停止按对象剔投影体（2026-12-10 实测结论，别再往回走）。
    *
-   * 只吃包围球，判据与 `shadowRefreshRelevant` 同源（见 `ShadowRegion`）：投影体在光的
-   * 坐标系里的 xy 只要落在可见接收面的 xy 包围盒之外，它的影子就不可能上屏，剔除它得到
-   * 的阴影贴图与原来逐字节相同。**必须**在每次阴影重算之前调用、这一帧渲染结束后
-   * `restoreShadowCasters()` 复原，否则下一帧的投影体集合就被污染了。
+   * 装配后的世界里 1,948 个投影体有 1,720 个是 InstancedMesh（49,117 实例），一批的
+   * 包围盒覆盖整张图，三家的视锥剔除已经"全都要"；装配后的几何
+   * `geometry.boundingSphere` 还是无效值（实测半径 ~5.7e4 m），基于包围球的判据只会
+   * 退化成永不否决。证据在 `scripts/shadow-cull-audit.mjs`。要压阴影段 draw 只能减少
+   * 全量重算次数（静态/动态分图），不是按对象剔。
    */
-  cullShadowCasters(root: THREE.Object3D): number {
-    if (!this.shadowRegionGate) return 0;
-    root.updateMatrixWorld(true);
-    const sphere = new THREE.Sphere();
-    const cameraFrustum = this.shadowCullFrustum.setFromProjectionMatrix(
-      this.shadowCullMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse),
-    );
-    const casters: THREE.Mesh[] = [];
 
-    // 第一遍：把"视锥内、且真的接收阴影"的面当接收面，它们的 xy 才是影子能落到的范围。
-    // 只按视锥角点算范围会宽松到"整条 200 m 视锥的横向footprint"，几乎等于整张图。
-    this.shadowRegion.begin();
-    root.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const geometry = mesh.geometry as THREE.BufferGeometry | undefined;
-      if (!geometry) return;
-      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-      const local = geometry.boundingSphere;
-      if (!local) return;
-      sphere.copy(local).applyMatrix4(mesh.matrixWorld);
-      if (!cameraFrustum.intersectsSphere(sphere)) return;
-      if (mesh.receiveShadow) this.shadowRegion.addReceiver(sphere.center, sphere.radius);
-      if (mesh.castShadow) casters.push(mesh);
-    });
-    this.shadowRegion.end();
-
-    let culled = 0;
-    for (const mesh of casters) {
-      const geometry = mesh.geometry as THREE.BufferGeometry;
-      sphere.copy(geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld);
-      if (this.shadowRegion.contains(sphere.center, sphere.radius)) continue;
-      mesh.castShadow = false;
-      this.casterCulled.push(mesh);
-      culled += 1;
-    }
-    return culled;
-  }
-
-  /** 复原被 `cullShadowCasters` 关掉的投影体。 */
-  restoreShadowCasters(): void {
-    for (const object of this.casterCulled) (object as THREE.Mesh).castShadow = true;
-    this.casterCulled.length = 0;
-  }
 
   /** 开启/关闭帧时间自适应降档；管线自己降档后通过 onDemote 通知宿主。 */
   setAdaptiveQuality(options: AdaptiveQualityOptions | null): void {

@@ -58,7 +58,7 @@ export function shapeKernelFailure(): string | null {
 }
 
 /** 内核期望的 ABI 版本；与 C# `ShapeProtocol.AbiVersion` 必须同步。 */
-const EXPECTED_ABI = 4;
+const EXPECTED_ABI = 5;
 
 /**
  * 载入内核。`frameworkDir` 指向 `dotnet publish -r browser-wasm` 产物里的 `_framework` 目录。
@@ -315,7 +315,7 @@ export function fitProfile(request: ProfileFitRequest): ProfileFitResult {
 }
 
 /** 隐式基本体种类；数值与 C# `PlateShape.Implicit.PrimKind` 一一对应。 */
-export type ImplicitPrimKind = "sphere" | "ellipsoid" | "capsule" | "roundedBox" | "prism" | "loft";
+export type ImplicitPrimKind = "sphere" | "ellipsoid" | "capsule" | "roundedBox" | "prism" | "loft" | "sectionLoft";
 /** 累积算子；数值与 C# `PlateShape.Implicit.BlendOp` 一一对应。 */
 export type ImplicitBlendOp = "union" | "smoothUnion" | "subtract" | "smoothSubtract" | "intersect";
 
@@ -326,6 +326,7 @@ const PRIM_KIND_CODE: Readonly<Record<ImplicitPrimKind, number>> = {
   roundedBox: 3,
   prism: 4,
   loft: 5,
+  sectionLoft: 6,
 };
 const BLEND_OP_CODE: Readonly<Record<ImplicitBlendOp, number>> = {
   union: 0,
@@ -339,7 +340,8 @@ const BLEND_OP_CODE: Readonly<Record<ImplicitBlendOp, number>> = {
  * 一个隐式基本体。`params` 按种类解释，与 C# `Prim.P0..P5` 同位：
  * sphere `[r]`；ellipsoid `[rx, ry, rz]`；capsule `[ax, ay, az, r]`（端点相对中心）；
  * roundedBox `[hx, hy, hz, r]`；prism `[轮廓起始索引, 点数, 半深度]`（索引指向请求里的 `contour`）；
- * loft `[站表起始索引, 点数(=2×站数), 0, 法向外扩]`（站表也指向 `contour`，每站占两点：`(y,cz)` + `(rx,rz)`）。
+ * loft `[站表起始索引, 点数(=2×站数), 0, 法向外扩]`（站表也指向 `contour`，每站占两点：`(y,cz)` + `(rx,rz)`）；
+ * sectionLoft `[站表起始索引, 站数, 每站环点数, 法向外扩]`（每站占 `1+N` 个轮廓点：`(y,cz)` + N 个 `(dx,dz)`）。
  */
 export interface ImplicitPrim {
   readonly kind: ImplicitPrimKind;

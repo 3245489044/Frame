@@ -21,8 +21,8 @@ namespace PlateShape.Protocol;
 /// </summary>
 public static class ShapeProtocol
 {
-    /// <summary>协议版本；改动任何算子的载荷布局都必须 +1（JS 侧启动即校验）。</summary>
-    public const int AbiVersion = 4;
+    /// <summary>协议版本；改动任何算子的载荷布局或基本体语义都必须 +1（JS 侧启动即校验）。</summary>
+    public const int AbiVersion = 5;
 
     public const int StatusOk = 0;
     public const int StatusBadOp = -1;

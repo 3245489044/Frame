@@ -15,7 +15,7 @@ import { parseGlbFile } from "../glb/parse.js";
 import type { ViewName } from "../preview/camera.js";
 import { type OffscreenAcquirer, type OffscreenUnavailableReason, renderOffscreenViews } from "../preview/offscreen.js";
 import { renderViews, type ShadingMode } from "../preview/raster.js";
-import { buildTriangleSoup } from "../preview/soup.js";
+import { buildTriangleSoup, clipTriangleSoup, type ClipBox } from "../preview/soup.js";
 
 export type PreviewRendererMode = "raster" | "offscreen" | "auto";
 
@@ -38,6 +38,11 @@ export interface PreviewOptions {
   readonly environmentIntensity?: number;
   /** 离屏上下文获取器（测试或宿主注入）。 */
   readonly acquire?: OffscreenAcquirer;
+  /**
+   * 局部特写裁剪盒（世界单位）。给了就只渲染质心落在盒内的三角形，
+   * 取景仍由裁剪结果的包围盒推出——用于头部/手部等亚米级部件的验收视图。
+   */
+  readonly clip?: ClipBox;
 }
 
 /** 单视图统计：`meanDepth` 为 null 表示该路径不回读深度。 */
@@ -183,9 +188,10 @@ function attemptFrame(
 
 export function renderPreview(glbPath: string, options: PreviewOptions): PreviewOutput {
   const parsed = parseGlbFile(glbPath);
-  const soup = buildTriangleSoup(parsed);
+  const full = buildTriangleSoup(parsed);
+  const soup = options.clip ? clipTriangleSoup(full, options.clip) : full;
   if (soup.triangleCount === 0) {
-    throw new Error("GLB 不含任何三角面，无法渲染预览");
+    throw new Error(options.clip ? "裁剪盒内没有三角面，特写视图为空" : "GLB 不含任何三角面，无法渲染预览");
   }
 
   const main = attemptFrame(

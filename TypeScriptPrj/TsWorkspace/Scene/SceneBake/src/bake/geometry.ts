@@ -654,11 +654,52 @@ export type SweepWidthAxis = "auto" | "x" | "y" | "z";
  * 默认值（power 2 / front 1 / back 1）走**历史代码路径**，逐位不变——这是这类内核改动
  * 能进管线的门槛，不能让所有既有资产的 `glbSha256` 漂移。
  */
+/**
+ * 一个截面系数：常值、与 `radii` 等长的逐站数组，或 `[t, value]` 点列（t∈[0,1] 为沿脊线弧长）。
+ * 第三种让「系数随高度演变」成为一等写法，而不是逐站手抄几十个数。
+ */
+export type SectionCoefficient = number | readonly number[] | readonly (readonly [number, number])[];
+
 export interface SectionOutline {
-  readonly power: number | readonly number[];
-  readonly front: number | readonly number[];
-  readonly back: number | readonly number[];
+  readonly power: SectionCoefficient;
+  readonly front: SectionCoefficient;
+  readonly back: SectionCoefficient;
   readonly ref: "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
+  /**
+   * 环向谐波：把截面从「一个椭圆」升级成「一条任意闭曲线」。
+   *
+   * 语义：每条通道在宽/厚两路上各给一个乘子，
+   * `w(φ) = 1 + Σ_k ax_k·cos(k·(φ − ψ_k))`、`d(φ) = 1 + Σ_k az_k·cos(k·(φ − ψ_k))`，
+   * 截面点 = `N·rx·cosθ·w(φ) + B·ry·sinθ·d(φ)`。`ψ_k` 是**波峰朝向**（不是相位偏移）：
+   * 写 45 就是一个峰正对 45°，其余峰间隔 `360/k`。系数可逐站给（`[t, value]` 点列）。
+   * 于是**每一条通道是一个可沿高度演变的函数**，而不是一个常数：
+   * - `k=1` 偏心：截面中心前后/左右平移（下巴前伸、后脑外扩）；
+   * - `k=2` 方/菱：两瓣调制，把圆压成椭圆方肩或菱形腰；
+   * - `k=3` 三角/心形：三瓣调制，前突后收的「心形脸」；
+   * - `k=4` 方截面：四瓣调制，出颧弓双峰与下颌角两个对称的凸棱。
+   *
+   * 与 `power` 的分工：`power` 只改**整体曲率阶数**（全局方中带圆），谐波改**局部凸凹的位置**。
+   * 要「圆头脸但在下颌两角收出折棱」，只能用后者——一个常数指数做不到。
+   */
+  readonly harmonics?: readonly SectionHarmonic[];
+}
+
+/**
+ * 单条环向谐波通道。角度 0° = 第一半径轴（`rx` 方向），90° = 第二半径轴（`ry` 方向）。
+ *
+ * 幅度分两路：`amplitudeX` 只调制宽轴分量、`amplitudeZ` 只调制厚轴分量。
+ * 两路分开是必须的——下巴「两侧收窄」与「前后不塌」是同一站位上的两个独立需求，
+ * 合成一个径向乘子会互相拖（收窄 50% 就把前后撑大 50%）。
+ */
+export interface SectionHarmonic {
+  /** 环向波数：1..8，取整。 */
+  readonly k: number;
+  /** 宽轴分量相对扰动 -0.6..0.6（标量 / 与 radii 等长数组 / `[t, value]` 点列）。 */
+  readonly amplitudeX: SectionCoefficient;
+  /** 厚轴分量相对扰动 -0.6..0.6。 */
+  readonly amplitudeZ: SectionCoefficient;
+  /** 相位（度）：波峰所在角度，0 = 宽轴正向。 */
+  readonly phase?: SectionCoefficient;
 }
 
 export const DEFAULT_SECTION: SectionOutline = { power: 2, front: 1, back: 1, ref: "+z" };
@@ -666,6 +707,7 @@ export const DEFAULT_SECTION: SectionOutline = { power: 2, front: 1, back: 1, re
 /** 是否是「椭圆、两侧同半径」的平凡截面：是则走历史路径。 */
 export function isEllipseSection(section: SectionOutline | undefined): boolean {
   if (section === undefined) return true;
+  if (section.harmonics !== undefined && section.harmonics.length > 0) return false;
   return (
     typeof section.power === "number" &&
     typeof section.front === "number" &&
@@ -821,28 +863,72 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
         : widthAxisOption === "z"
           ? new THREE.Vector3(0, 0, 1)
           : null;
+  // 沿脊线的累计弧长与归一化参数 t∈[0,1]：所有「系数曲线」以 t 为自变量，
+  // 于是「下颌角那一段」跟着形状走，脊线换长度也不会错位。
+  let runLength = 0;
+  const lengths: number[] = [0];
+  for (let i = 1; i < stations; i++) {
+    runLength += points[i].distanceTo(points[i - 1]);
+    lengths.push(runLength);
+  }
+  const totalLength = runLength > 0 ? runLength : 1;
+  const stationT = lengths.map((value) => value / totalLength);
+
   const clampToSpine = options.clampToSpine === true;
   const section = options.section;
   const ellipseSection = isEllipseSection(section);
   const sectionRef = sectionRefVector(section ? section.ref : "+z");
 
   /**
-   * 截面参数按站展开：标量 → 每站同值；数组 → 与 `radii` 同一套细分重采样，
-   * 这样「胸围那几站往前鼓」才对得上半径本身的起伏。
+   * 截面参数按站展开，三种写法：
+   * - 标量 → 每站同值；
+   * - 与 `radii` 等长的数字数组 → 走同一套细分重采样，与半径起伏严格同源；
+   * - `[t, value]` 点列（t∈[0,1] 为沿脊线的归一化弧长）→ 按站的位置求值。
+   *
+   * 第三种是「系数是函数」的写法：一个截面参数沿高度演化，才可能做出
+   * 「颧部方、额头圆、下巴收」这种同一件几何里的形状变化。前两种只是它的退化。
    */
-  const sectionSeries = (values: number | readonly number[] | undefined, fallback: number): number[] => {
+  const expandCoefficients = (
+    values: number | readonly number[] | readonly (readonly [number, number])[] | undefined,
+    fallback: number,
+  ): number[] => {
     if (values === undefined) return new Array<number>(stations).fill(fallback);
     if (typeof values === "number") return new Array<number>(stations).fill(values);
-    if (values.length !== options.radii.length) {
+    const first = values[0];
+    if (Array.isArray(first)) {
+      const knots = (values as readonly (readonly [number, number])[]).map((knot) => [knot[0]!, knot[1]!]);
+      return stationT.map((t) => {
+        if (knots.length === 0) return fallback;
+        if (knots.length === 1) return knots[0]![1]!;
+        if (t <= knots[0]![0]!) return knots[0]![1]!;
+        const last = knots[knots.length - 1]!;
+        if (t >= last[0]!) return last[1]!;
+        let segment = 0;
+        while (segment < knots.length - 2 && t > knots[segment + 1]![0]!) segment++;
+        const a = knots[Math.max(0, segment - 1)]!;
+        const b = knots[segment]!;
+        const c = knots[segment + 1]!;
+        const d = knots[Math.min(knots.length - 1, segment + 2)]!;
+        const span = c[0]! - b[0]! || 1;
+        // 曲线比折线更接近「沿高度渐变」的直觉；系数幅度本身很小，过冲无害。
+        return catmullRom(a, b, c, d, (t - b[0]!) / span)[1]!;
+      });
+    }
+    const series = values as readonly number[];
+    if (series.length !== options.radii.length) {
       throw new Error(
-        `sweep 的 section 数组长度必须等于 radii 站数（${options.radii.length}），实际 ${values.length}`,
+        `sweep 的 section 数组长度必须等于 radii 站数（${options.radii.length}），实际 ${series.length}`,
       );
     }
     const refined = refinement
-      ? resampleSegments(values.map((value) => [value]), refinement.perSegment)
-      : resamplePolyline(values.map((value) => [value]), refine);
+      ? resampleSegments(series.map((value) => [value]), refinement.perSegment)
+      : resamplePolyline(series.map((value) => [value]), refine);
     return refined.map((row) => row[0]!);
   };
+  const sectionSeries = (
+    values: number | readonly number[] | readonly (readonly [number, number])[] | undefined,
+    fallback: number,
+  ): number[] => expandCoefficients(values, fallback);
 
   /**
    * 截面平面内的径向向量（世界坐标，未加中心）。
@@ -866,9 +952,26 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
       u = Math.sign(cos) * Math.pow(Math.abs(cos), exponent);
       v = Math.sign(sin) * Math.pow(Math.abs(sin), exponent);
     }
-    let dx = normalAxis.x * rx * u + binormalAxis.x * ry * v;
-    let dy = normalAxis.y * rx * u + binormalAxis.y * ry * v;
-    let dz = normalAxis.z * rx * u + binormalAxis.z * ry * v;
+    // 两条分量半径：宽轴（N）与厚轴（B）。谐波按分量调制，所以「左右收窄」与
+    // 「前后加厚」能分开写——纯径向调制做不到这件事（收窄的同时会把另一向撑大）。
+    let widthRadius = rx * u;
+    let depthRadius = ry * v;
+    if (harmonics.length > 0) {
+      let widthScale = 1;
+      let depthScale = 1;
+      for (let h = 0; h < harmonics.length; h++) {
+        const term = harmonics[h]!;
+        const wave = Math.cos(term.k * (angle - harmonicPhase[h]![index]!));
+        widthScale += harmonicAmplitudeX[h]![index]! * wave;
+        depthScale += harmonicAmplitudeZ[h]![index]! * wave;
+      }
+      // 0.05 是几何安全阀（负半径会让环自交），不是造型参数，正常取值不会碰到。
+      widthRadius *= widthScale < 0.05 ? 0.05 : widthScale;
+      depthRadius *= depthScale < 0.05 ? 0.05 : depthScale;
+    }
+    let dx = normalAxis.x * widthRadius + binormalAxis.x * depthRadius;
+    let dy = normalAxis.y * widthRadius + binormalAxis.y * depthRadius;
+    let dz = normalAxis.z * widthRadius + binormalAxis.z * depthRadius;
     if (front !== 1 || back !== 1) {
       const length = Math.hypot(dx, dy, dz) || 1;
       const t = Math.max(
@@ -907,6 +1010,12 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   const sectionPowerAt = sectionSeries(section ? section.power : undefined, 2);
   const sectionFrontAt = sectionSeries(section ? section.front : undefined, 1);
   const sectionBackAt = sectionSeries(section ? section.back : undefined, 1);
+  const harmonics = section?.harmonics ?? [];
+  const harmonicAmplitudeX = harmonics.map((term) => sectionSeries(term.amplitudeX, 0));
+  const harmonicAmplitudeZ = harmonics.map((term) => sectionSeries(term.amplitudeZ, 0));
+  const harmonicPhase = harmonics.map((term) =>
+    sectionSeries(term.phase, 0).map((degrees) => (degrees * Math.PI) / 180),
+  );
 
   /** 环上取点：按**弧长 / 弦长**均分，而不是按参数角（表与 `panel` / `lathe` 共用同一个内核）。 */
   const sectionAngleCache = new Map<number, number[]>();
@@ -959,12 +1068,6 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
-  let runLength = 0;
-  const lengths: number[] = [0];
-  for (let i = 1; i < stations; i++) {
-    runLength += points[i].distanceTo(points[i - 1]);
-    lengths.push(runLength);
-  }
 
   for (let i = 0; i < stations; i++) {
     const center = points[i];

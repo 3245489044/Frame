@@ -31,6 +31,22 @@ public enum PrimKind
     /// </para>
     /// </summary>
     Loft = 5,
+
+    /// <summary>
+    /// 任意截面放样（P0=站表起始点索引，P1=站数，P2=每站环点数，P3=法向外扩量）。
+    /// <para>
+    /// 与 <see cref="Loft"/> 的区别只有一处，但这一处决定「脸和补片是不是同一张皮」：
+    /// 每一站的截面是**一条任意闭合环**（点表），不是一个椭圆（rx/rz 两个数）。
+    /// 于是超椭圆、环向谐波、逐站形状演变这些「一条椭圆表达不了」的截面，
+    /// 可以由**造型侧算好点**再喂进来，隐式场只负责放样——数学只有一处真源。
+    /// </para>
+    /// <para>
+    /// 站表布局（每个站点占 `1 + N` 个点，contour 是扁平 x,y）：
+    /// <c>[y, cz]</c> 后跟 N 个 <c>[dx, dz]</c>（相对环心的偏移，逆时针闭合，不重复首点）。
+    /// 站间按 y 线性插值；截面形态的曲率连续性由喂进来的站密度保证（站密 2–3 mm 时误差远低于像素）。
+    /// </para>
+    /// </summary>
+    SectionLoft = 6,
 }
 
 /// <summary>
@@ -84,6 +100,26 @@ internal sealed class LoftCurve
 }
 
 /// <summary>
+/// 任意截面放样体的预处理结果：每站的环点偏移与环心，外加 y 定义域与外扩量。
+/// 站间线性插值（点表规模大，逐环做样条得不偿失；曲率由站密度保证）。
+/// </summary>
+internal sealed class SectionLoftData
+{
+    public required double[] Ys;
+    public required double[] Cz;
+    /// <summary>扁平 `[station * RingCount + j]`，相对环心的 x 偏移。</summary>
+    public required double[] OffX;
+    /// <summary>同上，z 偏移。</summary>
+    public required double[] OffZ;
+    public int RingCount;
+    public double Grow;
+
+    public double Y0 => Ys[0];
+
+    public double Y1 => Ys[Ys.Length - 1];
+}
+
+/// <summary>
 /// 隐式场：一串基本体按顺序折叠成一个距离场。
 /// <para>
 /// 这是 L2 的核心表达力，也是「眼睑围住眼球」唯一可行的做法：闭合壳并排永远只能「鼓或吞」，
@@ -99,6 +135,10 @@ public sealed class SdfField
     private readonly Prim[] _prims;
     private readonly double[] _contour;
     private readonly LoftCurve?[] _lofts;
+    private readonly SectionLoftData?[] _sectionLofts;
+    /// <summary>任意截面放样求值用的临时环缓冲（求值是单线程的，避免每次分配）。</summary>
+    private double[] _ringX = Array.Empty<double>();
+    private double[] _ringZ = Array.Empty<double>();
 
     /// <param name="prims">基本体列表，按顺序折叠。</param>
     /// <param name="contour">2D 轮廓点表（扁平 x,y），供 <see cref="PrimKind.Prism"/> / <see cref="PrimKind.Loft"/> 引用。</param>
@@ -115,13 +155,74 @@ public sealed class SdfField
         // 放样体的三次样条在构造期建一次：逐点求值只做一次三点查找 + 三次多项式，
         // 而 surface nets 在 n³ 网格上要调几百万次，放在求值里必卡。
         _lofts = new LoftCurve?[prims.Length];
+        _sectionLofts = new SectionLoftData?[prims.Length];
         for (int i = 0; i < prims.Length; i++)
         {
             if (prims[i].Kind == PrimKind.Loft)
             {
                 _lofts[i] = BuildLoft(in prims[i]);
             }
+            else if (prims[i].Kind == PrimKind.SectionLoft)
+            {
+                _sectionLofts[i] = BuildSectionLoft(in prims[i]);
+            }
         }
+    }
+
+    private SectionLoftData BuildSectionLoft(in Prim p)
+    {
+        int start = (int)p.P0;
+        int stations = (int)p.P1;
+        int ring = (int)p.P2;
+        if (stations < 2 || ring < 3)
+        {
+            throw new ArgumentException("SectionLoft 至少需要 2 站、每站 3 个环点");
+        }
+
+        int perStation = 1 + ring;
+        int totalPoints = stations * perStation;
+        if (start < 0 || ((start + totalPoints) * 2) > _contour.Length)
+        {
+            throw new ArgumentException("SectionLoft 站表越界");
+        }
+
+        var ys = new double[stations];
+        var cz = new double[stations];
+        var offX = new double[stations * ring];
+        var offZ = new double[stations * ring];
+        for (int i = 0; i < stations; i++)
+        {
+            int basePoint = start + (i * perStation);
+            ys[i] = _contour[basePoint * 2];
+            cz[i] = _contour[(basePoint * 2) + 1];
+            if (i > 0 && ys[i] <= ys[i - 1])
+            {
+                throw new ArgumentException("SectionLoft 站表必须按 y 严格递增");
+            }
+
+            for (int j = 0; j < ring; j++)
+            {
+                int point = basePoint + 1 + j;
+                offX[(i * ring) + j] = _contour[point * 2];
+                offZ[(i * ring) + j] = _contour[(point * 2) + 1];
+            }
+        }
+
+        if (ring > _ringX.Length)
+        {
+            _ringX = new double[ring];
+            _ringZ = new double[ring];
+        }
+
+        return new SectionLoftData
+        {
+            Ys = ys,
+            Cz = cz,
+            OffX = offX,
+            OffZ = offZ,
+            RingCount = ring,
+            Grow = p.P3,
+        };
     }
 
     private LoftCurve BuildLoft(in Prim p)
@@ -358,9 +459,123 @@ public sealed class SdfField
                 return inside + Math.Sqrt((ox2 * ox2) + (oy2 * oy2));
             }
 
+            case PrimKind.SectionLoft:
+            {
+                SectionLoftData? section = _sectionLofts[index];
+                if (section == null)
+                {
+                    return double.PositiveInfinity;
+                }
+
+                // 轴向：与 Loft 同一套圆角并（区间内 gap 为负，端面才不是一刀切）。
+                double ty = Math.Clamp(qy, section.Y0, section.Y1);
+                int seg = FindStation(section.Ys, ty);
+                int segB = seg + 1;
+                double y0 = section.Ys[seg];
+                double y1 = section.Ys[segB];
+                double u = y1 > y0 ? (ty - y0) / (y1 - y0) : 0.0;
+
+                double cz = section.Cz[seg] + ((section.Cz[segB] - section.Cz[seg]) * u);
+                int ring = section.RingCount;
+                double grow = section.Grow;
+                int ringA = seg * ring;
+                int ringB = segB * ring;
+                for (int j = 0; j < ring; j++)
+                {
+                    double ox = section.OffX[ringA + j] + ((section.OffX[ringB + j] - section.OffX[ringA + j]) * u);
+                    double oz = section.OffZ[ringA + j] + ((section.OffZ[ringB + j] - section.OffZ[ringA + j]) * u);
+                    // 外扩沿环心径向：对近似圆截面是精确法向，对方截面偏差远小于外扩量本身。
+                    double r = Math.Sqrt((ox * ox) + (oz * oz));
+                    if (r > 1e-9)
+                    {
+                        double scale = (r + grow) / r;
+                        ox *= scale;
+                        oz *= scale;
+                    }
+
+                    _ringX[j] = ox;
+                    _ringZ[j] = cz + oz;
+                }
+
+                double d2 = PolygonDistanceFrom(_ringX, _ringZ, ring, qx, qz);
+                double gap = Math.Max(section.Y0 - qy, qy - section.Y1);
+                double inside = Math.Min(Math.Max(d2, gap), 0.0);
+                double gx = Math.Max(d2, 0.0);
+                double gy = Math.Max(gap, 0.0);
+                return inside + Math.Sqrt((gx * gx) + (gy * gy));
+            }
+
             default:
                 throw new ArgumentException($"未知基本体 {(int)p.Kind}");
         }
+    }
+
+    /// <summary>在严格递增的 y 站表里定位区间（二分；surface nets 逐点都要查，不能线性扫）。</summary>
+    private static int FindStation(double[] ys, double y)
+    {
+        int low = 0;
+        int high = ys.Length - 1;
+        if (y <= ys[0])
+        {
+            return 0;
+        }
+
+        if (y >= ys[high])
+        {
+            return high - 1;
+        }
+
+        while (high - low > 1)
+        {
+            int mid = (low + high) >> 1;
+            if (ys[mid] <= y)
+            {
+                low = mid;
+            }
+            else
+            {
+                high = mid;
+            }
+        }
+
+        return low;
+    }
+
+    /// <summary>同上，但多边形来自临时缓冲（任意截面放样的插值环）。</summary>
+    private static double PolygonDistanceFrom(double[] xs, double[] zs, int count, double px, double pz)
+    {
+        if (count < 3)
+        {
+            return double.PositiveInfinity;
+        }
+
+        int last = count - 1;
+        double dx = px - xs[0];
+        double dy = pz - zs[0];
+        double best = (dx * dx) + (dy * dy);
+        double sign = 1.0;
+
+        for (int i = 0, j = last; i <= last; j = i, i++)
+        {
+            double vix = xs[i], viy = zs[i];
+            double vjx = xs[j], vjy = zs[j];
+            double ex = vjx - vix, ey = vjy - viy;
+            double wx = px - vix, wy = pz - viy;
+            double ee = (ex * ex) + (ey * ey);
+            double t = ee <= 1e-18 ? 0 : Math.Clamp(((wx * ex) + (wy * ey)) / ee, 0.0, 1.0);
+            double bx = wx - (ex * t), by = wy - (ey * t);
+            best = Math.Min(best, (bx * bx) + (by * by));
+
+            bool c1 = pz >= viy;
+            bool c2 = pz < vjy;
+            bool c3 = (ex * wy) > (ey * wx);
+            if ((c1 && c2 && c3) || (!c1 && !c2 && !c3))
+            {
+                sign = -sign;
+            }
+        }
+
+        return sign * Math.Sqrt(best);
     }
 
     /// <summary>

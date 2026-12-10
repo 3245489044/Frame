@@ -29,7 +29,7 @@ import { SceneBakeError } from "../../errors.js";
 import { buildImplicitMesh, type ImplicitBlendOp, type ImplicitPrim, type ImplicitPrimKind } from "../../bake/shapeKernel.js";
 import type { PropBuilderEntry, PropEmitGroup, PropParamSchema } from "./shared.js";
 
-const PRIM_KINDS: readonly ImplicitPrimKind[] = ["sphere", "ellipsoid", "capsule", "roundedBox", "prism", "loft"];
+const PRIM_KINDS: readonly ImplicitPrimKind[] = ["sphere", "ellipsoid", "capsule", "roundedBox", "prism", "loft", "sectionLoft"];
 const BLEND_OPS: readonly ImplicitBlendOp[] = ["union", "smoothUnion", "subtract", "smoothSubtract", "intersect"];
 
 interface BucketSpec {
@@ -47,6 +47,8 @@ interface PrimSpec {
   readonly outline: readonly (readonly [number, number])[] | null;
   /** 放样体站表 `[y, cz, rx, rz]`，与 head 母线同一口径。 */
   readonly sections: readonly (readonly [number, number, number, number])[] | null;
+  /** 任意截面放样站表：每站一个闭合环，环点相对环心的 `[dx, dz]`，逆时针、不重复首点。 */
+  readonly rings: readonly (readonly [number, number, readonly (readonly [number, number])[]])[] | null;
 }
 
 interface ImplicitSpec {
@@ -179,6 +181,47 @@ function parseSpec(params: Readonly<Record<string, unknown>>): ImplicitSpec {
       }
     }
 
+    let rings: (readonly [number, number, readonly (readonly [number, number])[]])[] | null = null;
+    if (prim["rings"] !== undefined) {
+      if (kind !== "sectionLoft") invalid(`prims[${index}].rings`, "只有 sectionLoft 能用 rings");
+      const rawRings = prim["rings"];
+      if (!Array.isArray(rawRings) || rawRings.length < 2) {
+        invalid(`prims[${index}].rings`, "至少两个环站");
+      }
+      let ringCount = 0;
+      rings = rawRings.map((row, rowIndex) => {
+        if (!Array.isArray(row) || row.length !== 3) {
+          invalid(`prims[${index}].rings[${rowIndex}]`, "必须是 [y, cz, [[dx,dz],…]]");
+        }
+        const y = row[0];
+        const cz = row[1];
+        const points = row[2];
+        if (typeof y !== "number" || !Number.isFinite(y) || typeof cz !== "number" || !Number.isFinite(cz)) {
+          invalid(`prims[${index}].rings[${rowIndex}]`, "y 与 cz 必须是有限数字");
+        }
+        if (!Array.isArray(points) || points.length < 3) {
+          invalid(`prims[${index}].rings[${rowIndex}].points`, "环至少 3 个点");
+        }
+        if (ringCount === 0) ringCount = points.length;
+        if (points.length !== ringCount) {
+          invalid(`prims[${index}].rings[${rowIndex}].points`, `每站环点数必须一致（首站 ${ringCount}，本站 ${points.length}）`);
+        }
+        const ring = points.map((point, pointIndex) => {
+          if (!Array.isArray(point) || point.length !== 2
+            || point.some((item) => typeof item !== "number" || !Number.isFinite(item))) {
+            invalid(`prims[${index}].rings[${rowIndex}].points[${pointIndex}]`, "必须是 [dx,dz]");
+          }
+          return [point[0] as number, point[1] as number] as const;
+        });
+        return [y, cz, ring] as const;
+      });
+      for (let row = 1; row < rings.length; row++) {
+        if (rings[row]![0] <= rings[row - 1]![0]) {
+          invalid(`prims[${index}].rings`, "站必须按 y 严格递增");
+        }
+      }
+    }
+
     prims.push({
       kind: kind as ImplicitPrimKind,
       op: op as ImplicitBlendOp,
@@ -188,6 +231,7 @@ function parseSpec(params: Readonly<Record<string, unknown>>): ImplicitSpec {
       k: readNumber(prim, "k", 0, 0, 1),
       outline,
       sections,
+      rings,
     });
   }
 
@@ -260,6 +304,25 @@ function primBounds(prim: PrimSpec): [number, number, number, number, number, nu
         maxZ = Math.max(maxZ, sectionCz + rz);
       }
       return [cx + minX, cy + minY, cz + minZ, cx + maxX, cy + maxY, cz + maxZ];
+    }
+    case "sectionLoft": {
+      const rows = prim.rings ?? [];
+      if (rows.length === 0) return [cx, cy, cz, cx, cy, cz];
+      let minY = Number.POSITIVE_INFINITY, maxY = Number.NEGATIVE_INFINITY;
+      let minX = Number.POSITIVE_INFINITY, maxX = Number.NEGATIVE_INFINITY;
+      let minZ = Number.POSITIVE_INFINITY, maxZ = Number.NEGATIVE_INFINITY;
+      for (const [y, ringCz, points] of rows) {
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+        for (const [dx, dz] of points) {
+          minX = Math.min(minX, dx);
+          maxX = Math.max(maxX, dx);
+          minZ = Math.min(minZ, ringCz + dz);
+          maxZ = Math.max(maxZ, ringCz + dz);
+        }
+      }
+      const grow = p[3] ?? 0;
+      return [cx + minX - grow, cy + minY, cz + minZ - grow, cx + maxX + grow, cy + maxY, cz + maxZ + grow];
     }
     default:
       invalid("prims.kind", `未实现的包围盒: ${prim.kind}`);
@@ -387,11 +450,24 @@ export function createImplicitProp(emitGroup: PropEmitGroup): PropBuilderEntry {
           // loft 的 params 口径：[站表起始索引, 点数(=2×站数), 0, 法向外扩]
           shape = [start, prim.sections.length * 2, 0, shape[3] ?? 0];
         }
+        if (prim.rings) {
+          const start = contour.length;
+          const ringCount = prim.rings[0]![2].length;
+          for (const [y, ringCz, points] of prim.rings) {
+            contour.push([y, ringCz]);
+            for (const [dx, dz] of points) contour.push([dx, dz]);
+          }
+          // sectionLoft 的 params 口径：[站表起始索引, 站数, 每站环点数, 法向外扩]
+          shape = [start, prim.rings.length, ringCount, shape[3] ?? 0];
+        }
         if (prim.kind === "prism" && !prim.outline) {
           invalid(`prims[${index}]`, "prism 必须给 outline（或用 params 手写索引，不推荐）");
         }
         if (prim.kind === "loft" && !prim.sections) {
           invalid(`prims[${index}]`, "loft 必须给 sections（或用 params 手写索引，不推荐）");
+        }
+        if (prim.kind === "sectionLoft" && !prim.rings) {
+          invalid(`prims[${index}]`, "sectionLoft 必须给 rings（或用 params 手写索引，不推荐）");
         }
         return {
           kind: prim.kind,

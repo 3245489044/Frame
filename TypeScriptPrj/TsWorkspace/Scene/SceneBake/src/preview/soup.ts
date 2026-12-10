@@ -27,6 +27,69 @@ export interface TriSoup {
   readonly bounds: { min: readonly [number, number, number]; max: readonly [number, number, number] };
 }
 
+/** 轴对齐裁剪盒：世界单位，与 soup.bounds 同一坐标系。 */
+export interface ClipBox {
+  readonly min: readonly [number, number, number];
+  readonly max: readonly [number, number, number];
+}
+
+/**
+ * 按 AABB 裁剪三角汤，只保留**质心**落在盒内的三角形。
+ *
+ * 用途是局部特写验收（头、手、脚）：整身预览每米只有几百像素，五官尺寸
+ * 远低于可分辨阈值，任何造型改动都看不出来。裁剪后取景仍由 `frameView`
+ * 从裁剪结果的包围盒推出，所以构图依旧可复现，不引入手动机位。
+ */
+export function clipTriangleSoup(soup: TriSoup, box: ClipBox): TriSoup {
+  const keep: number[] = [];
+  for (let triangle = 0; triangle < soup.triangleCount; triangle++) {
+    const at = triangle * 9;
+    const cx = (soup.positions[at] + soup.positions[at + 3] + soup.positions[at + 6]) / 3;
+    const cy = (soup.positions[at + 1] + soup.positions[at + 4] + soup.positions[at + 7]) / 3;
+    const cz = (soup.positions[at + 2] + soup.positions[at + 5] + soup.positions[at + 8]) / 3;
+    if (cx < box.min[0] || cx > box.max[0]) continue;
+    if (cy < box.min[1] || cy > box.max[1]) continue;
+    if (cz < box.min[2] || cz > box.max[2]) continue;
+    keep.push(triangle);
+  }
+
+  const count = keep.length;
+  const positions = new Float32Array(count * 9);
+  const normals = new Float32Array(count * 9);
+  const uvs = new Float32Array(count * 6);
+  const tints = new Float32Array(count * 3);
+  const surfaceOfTriangle = new Int32Array(count);
+  const min: [number, number, number] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+  const max: [number, number, number] = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
+
+  for (let index = 0; index < count; index++) {
+    const source = keep[index] * 9;
+    positions.set(soup.positions.subarray(source, source + 9), index * 9);
+    normals.set(soup.normals.subarray(source, source + 9), index * 9);
+    uvs.set(soup.uvs.subarray((keep[index] * 6), (keep[index] * 6) + 6), index * 6);
+    tints.set(soup.tints.subarray(keep[index] * 3, keep[index] * 3 + 3), index * 3);
+    surfaceOfTriangle[index] = soup.surfaceOfTriangle[keep[index]];
+    for (let corner = 0; corner < 3; corner++) {
+      for (let axis = 0; axis < 3; axis++) {
+        const value = positions[index * 9 + corner * 3 + axis];
+        if (value < min[axis]) min[axis] = value;
+        if (value > max[axis]) max[axis] = value;
+      }
+    }
+  }
+
+  if (count === 0) {
+    min[0] = 0;
+    min[1] = 0;
+    min[2] = 0;
+    max[0] = 0;
+    max[1] = 0;
+    max[2] = 0;
+  }
+
+  return { positions, normals, uvs, tints, surfaceOfTriangle, surfaces: soup.surfaces, triangleCount: count, bounds: { min, max } };
+}
+
 export function buildTriangleSoup(parsed: ParsedGlb): TriSoup {
   let triangleEstimate = 0;
   for (const node of parsed.nodes) {

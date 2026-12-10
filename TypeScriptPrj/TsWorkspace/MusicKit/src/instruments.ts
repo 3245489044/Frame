@@ -21,7 +21,12 @@ export interface SampleBank {
   sampleRate: number;
   /** 单声道 one-shot；立体声由 `stack` 在渲染时铺开。 */
   data: Float32Array;
+  /** 力度层：soft 只用于弱奏，音色更暗。 */
+  layer: VelocityLayer;
 }
+
+/** 力度层：同一音高录两遍——弱奏暗、强奏亮，这才是"会呼吸"的乐器。 */
+export type VelocityLayer = "soft" | "hard";
 
 interface Partial {
   /** 相对基频的倍数；非整数比 = 金属/钟琴类音色。 */
@@ -43,8 +48,13 @@ interface InstrumentRecipe {
   partials: readonly Partial[];
   /** 击弦/气声噪声：给拨弦、镲片一点"起振毛刺"。 */
   noise?: { gain: number; decay: number; bandHz: number; bandQ: number };
-  /** 输出一级低通（Hz）：分音再多，最后都要收在可听频段里。 */
+  /** 输出低通（Hz）：分音再多，最后都要收在可听频段里。 */
   lowpass: number;
+  /**
+   * 低通阶数：1 = 一阶（−6dB/oct，保留"毛刺"），2 = 两阶（−12dB/oct，铺底/贝斯用）。
+   * 一阶低通压不住 4k 以上的分音，这是上一版 menu 还偏亮的真正原因。
+   */
+  slope?: number;
   /** 起音瞬间的音高滑落（半音、秒）：底鼓的"咚"就是靠这个。 */
   sweep?: { semitones: number; seconds: number };
   /** 轻微拍频（Hz）：让长音"活"起来，不是死正弦。 */
@@ -67,6 +77,7 @@ const RECIPES: Record<string, InstrumentRecipe> = {
       { ratio: 4, gain: 0.07, decay: 0.35 },
     ],
     lowpass: 700,
+    slope: 2,
     driftHz: 0.7,
   },
   // 铺底：6 个分音、慢起振 0.35s、低通 1300，靠 0.4Hz 拍频制造"呼吸"
@@ -83,7 +94,8 @@ const RECIPES: Record<string, InstrumentRecipe> = {
       { ratio: 5, gain: 0.1, decay: 1.6 },
       { ratio: 6, gain: 0.06, decay: 1.2 },
     ],
-    lowpass: 1300,
+    lowpass: 1200,
+    slope: 2,
     driftHz: 0.4,
   },
   // 拨弦：快起振 + 击弦噪声，衰减 0.9s
@@ -123,6 +135,7 @@ const RECIPES: Record<string, InstrumentRecipe> = {
     partials: [{ ratio: 1, gain: 1, decay: 0.22 }],
     noise: { gain: 0.22, decay: 0.05, bandHz: 120, bandQ: 1.2 },
     lowpass: 1600,
+    slope: 2,
     sweep: { semitones: 14, seconds: 0.06 },
   },
   // 镲片：纯噪声，带通 7kHz，衰减 0.09s
@@ -143,16 +156,21 @@ export function instrumentIds(): string[] {
   return Object.keys(RECIPES);
 }
 
-/** 取（或构建）某个音区的 one-shot；未知乐器返回 null，由调用方回落旧路径。 */
-export function getBank(instrument: string, sampleRate: number, midi?: number): SampleBank | null {
+/** 取（或构建）某个音区 + 力度层的 one-shot；未知乐器返回 null，由调用方回落旧路径。 */
+export function getBank(
+  instrument: string,
+  sampleRate: number,
+  midi?: number,
+  layer: VelocityLayer = "hard",
+): SampleBank | null {
   const recipe = RECIPES[instrument];
   if (!recipe) return null;
   const zone = nearestZone(recipe, midi);
-  const key = `${instrument}@${sampleRate}#${zone}`;
+  const key = `${instrument}@${sampleRate}#${zone}#${layer}`;
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
 
-  const bank = bake(instrument, recipe, sampleRate, zone);
+  const bank = bake(instrument, recipe, sampleRate, zone, layer);
   cache.set(key, bank);
   return bank;
 }
@@ -173,10 +191,22 @@ function nearestZone(recipe: InstrumentRecipe, midi: number | undefined): number
   return best;
 }
 
-function bake(id: string, recipe: InstrumentRecipe, sampleRate: number, baseMidi: number): SampleBank {
+function bake(
+  id: string,
+  recipe: InstrumentRecipe,
+  sampleRate: number,
+  baseMidi: number,
+  layer: VelocityLayer,
+): SampleBank {
   const frames = Math.max(1, Math.round(recipe.seconds * sampleRate));
   const data = new Float32Array(frames);
   const baseHz = 440 * Math.pow(2, (baseMidi - 69) / 12);
+  // 弱奏层：高次分音收 28%、输出低通降 18%、噪声减 30%——不是"音量小一点"，
+  // 是"同一件乐器用更小的力气拉"，频谱重心确实更低。
+  const soft = layer === "soft";
+  const upper = soft ? 0.72 : 1;
+  const lowpassHz = recipe.lowpass * (soft ? 0.82 : 1);
+  const noiseGain = recipe.noise ? recipe.noise.gain * (soft ? 0.7 : 1) : 0;
 
   for (const partial of recipe.partials) {
     const freq = baseHz * partial.ratio;
@@ -187,7 +217,8 @@ function bake(id: string, recipe: InstrumentRecipe, sampleRate: number, baseMidi
     const driftLayers = recipe.driftHz ? [1, 0.38] : [1];
     for (let layer = 0; layer < driftLayers.length; layer++) {
       const drift = layer === 0 ? 0 : (recipe.driftHz ?? 0);
-      const gain = (partial.gain * (driftLayers[layer] ?? 1)) / 1.38;
+      const shape = partial.ratio > 1 ? upper : 1;
+      const gain = (partial.gain * (driftLayers[layer] ?? 1) * shape) / 1.38;
       let phase = layer * 0.25; // 错开初相，避免两路同时起振
       for (let i = 0; i < frames; i++) {
         const t = i / sampleRate;
@@ -224,16 +255,18 @@ function bake(id: string, recipe: InstrumentRecipe, sampleRate: number, baseMidi
       y2 = y1;
       y1 = y0;
       const t = i / sampleRate;
-      data[i] = data[i]! + y0 * spec.gain * Math.min(1, t / 0.0015) * Math.exp(-t / spec.decay);
+      data[i] = data[i]! + y0 * noiseGain * Math.min(1, t / 0.0015) * Math.exp(-t / spec.decay);
     }
   }
 
-  // 输出低通（一阶）+ 末尾 20ms 淡出，避免 one-shot 尾部截断产生"咔"
-  const coef = 1 - Math.exp((-TAU * recipe.lowpass) / sampleRate);
-  let lp = 0;
-  for (let i = 0; i < frames; i++) {
-    lp += (data[i]! - lp) * coef;
-    data[i] = lp;
+  // 输出低通 + 末尾 20ms 淡出，避免 one-shot 尾部截断产生"咔"
+  const coef = 1 - Math.exp((-TAU * lowpassHz) / sampleRate);
+  for (let pass = 0; pass < Math.max(1, recipe.slope ?? 1); pass++) {
+    let lp = 0;
+    for (let i = 0; i < frames; i++) {
+      lp += (data[i]! - lp) * coef;
+      data[i] = lp;
+    }
   }
   const fade = Math.min(frames, Math.round(0.02 * sampleRate));
   for (let i = 0; i < fade; i++) data[frames - 1 - i] = data[frames - 1 - i]! * (i / fade);
@@ -245,7 +278,7 @@ function bake(id: string, recipe: InstrumentRecipe, sampleRate: number, baseMidi
     for (let i = 0; i < frames; i++) data[i] = data[i]! * norm;
   }
 
-  return { id, baseMidi, sampleRate, data };
+  return { id, baseMidi, sampleRate, data, layer };
 }
 
 /** 确定性白噪（xorshift32）：同一乐器每次构建得到同一段噪声。 */

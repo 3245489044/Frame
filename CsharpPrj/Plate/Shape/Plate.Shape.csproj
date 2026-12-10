@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 形状内核（Shape）：曲面/曲线的"复杂数学"唯一实现地。
+         边界纪律：本工程是纯计算层，只允许依赖 Mathematics（矩阵/向量/拟合/求解/场），
+         不得引用 IO、UI、Scene、Card 运行期；也不得反向依赖任何 Product 工程。
+         消费方：Projects/Card/Card.ShapeWasm（browser-wasm 宿主）+ 烘焙期 Node 调用。
+         数学不进 TS：TS 侧只做装箱/拆箱与配方解析，避免同一算法两份实现漂移。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Plate.Shape</AssemblyName>
+    <RootNamespace>PlateShape</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 张量积曲面拟合会用到矩阵与最小二乘基元；P0 只用到曲线插值，故此处先在位、后续直接消费。 -->
+    <ProjectReference Include="..\Mathematics\Mathematics.csproj" />
+  </ItemGroup>
+
+</Project>

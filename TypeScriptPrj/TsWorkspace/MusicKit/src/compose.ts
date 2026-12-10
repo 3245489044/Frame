@@ -46,6 +46,8 @@ interface ArchetypeSpec {
     hepta: readonly (readonly number[])[];
   };
   reverb: { seconds: number; decay: number; wet: number };
+  /** 主音色（高频架式衰减）；只有需要"久听不刺"的原型才给。 */
+  tone?: { shelfDb: number; shelfHz: number };
   stems: readonly StemRecipe[];
   density: number;
 }
@@ -58,7 +60,9 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
       penta: [[0, 0, 3, 2], [0, 2, 3, 2]],
       hepta: [[0, 5, 2, 6], [0, 3, 4, 0]],
     },
-    reverb: { seconds: 2.4, decay: 2.2, wet: 0.26 },
+    reverb: { seconds: 2.2, decay: 2, wet: 0.18 },
+    // menu 是"长时间悬在后台"的音乐：3kHz 以上压 2.5dB，久听不刺。
+    tone: { shelfDb: -2.5, shelfHz: 3000 },
     stems: [
       { id: "bed", gain: 0.5, slots: ["bass"] },
       { id: "pad", gain: 0.8, slots: ["pad"] },
@@ -152,22 +156,27 @@ const DIVISION = 16;
 
 /**
  * 段落：一首曲子不能从头到尾同一套乐器全开。
- * - 前奏（`intro` 小节）只留 bed + pad，给耳朵一个"进入"；
- * - 主体（`entry` 起）鼓与旋律进来；
- * - 最后一小节鼓加花（十六分滚奏），循环回前奏时才有"落回去"的感觉。
+ * intro（前奏，只有 bed+pad）→ build（只有镲片，鼓在攒力）→ main（全开）
+ * → break（抽掉鼓，只留和声铺底，制造落差）→ fill（十六分滚奏回去）。
  * 没有段落，8 小节和 4 小节的听感就是"同一段无限重复"。
  */
 interface Arrangement {
+  /** 前奏结束小节（不含）。 */
   intro: number;
-  entry: number;
-  /** 加花小节；-1 = 不加 */
+  /** build 小节（只有镲片）；-1 = 无。 */
+  build: number;
+  /** 主体开始小节。 */
+  main: number;
+  /** 抽掉鼓的小节；-1 = 无。 */
+  breakBar: number;
+  /** 加花小节；-1 = 无。 */
   fillBar: number;
 }
 
 function arrangeFor(bars: number): Arrangement {
-  if (bars >= 8) return { intro: 2, entry: 2, fillBar: bars - 1 };
-  if (bars >= 4) return { intro: 1, entry: 1, fillBar: bars - 1 };
-  return { intro: 0, entry: 0, fillBar: -1 };
+  if (bars >= 8) return { intro: 2, build: 2, main: 3, breakBar: 6, fillBar: 7 };
+  if (bars >= 4) return { intro: 1, build: -1, main: 1, breakBar: -1, fillBar: 3 };
+  return { intro: 0, build: -1, main: 0, breakBar: -1, fillBar: -1 };
 }
 
 export function composeTrack(brief: ComposeBrief): ComposeResult {
@@ -220,6 +229,7 @@ export function composeTrack(brief: ComposeBrief): ComposeResult {
     key: { root, scale },
     reverb: { ...reverb },
     normalize: { mode: "peak", targetDb: -1 },
+    ...(spec.tone ? { tone: { ...spec.tone } } : {}),
     stems,
   };
 
@@ -384,8 +394,8 @@ function buildBed(
       from: bar,
       to: bar + 1,
       transpose: chordAt(bar),
-      // 前奏收一点、加花小节再收一点：段落之间的"进出"靠增益，不靠换素材
-      gain: bar < plan.intro ? 0.82 : bar === plan.fillBar ? 0.88 : 1,
+      // 前奏收一点、break 段再收一点：段落之间的"进出"靠增益，不靠换素材
+      gain: bar < plan.intro ? 0.82 : bar === plan.breakBar ? 0.9 : bar === plan.fillBar ? 0.9 : 1,
     })),
   };
 }
@@ -443,7 +453,7 @@ function buildPad(
           from: bar,
           to: bar + 1,
           transpose: chordAt(bar),
-          gain: bar < plan.intro ? 0.9 : 1,
+          gain: bar < plan.intro ? 0.86 : bar === plan.breakBar ? 1.08 : 1,
         },
       ];
       if (fillId && bar === plan.fillBar) {
@@ -510,14 +520,19 @@ function buildRhythm(
   }
 
   const refs: StemPatternRef[] = [];
-  for (let bar = plan.entry; bar < bars; bar++) {
-    refs.push({ pattern: kick.id, from: bar, to: bar + 1 });
+  for (let bar = plan.intro; bar < bars; bar++) {
+    if (bar === plan.breakBar) continue; // break：鼓全撤，只留和声与旋律
     const isFill = fill !== null && bar === plan.fillBar;
+    const isBuild = bar === plan.build;
+    // build 段只留镲片（gain 0.62），鼓在下一小节才砸进来——这是"攒力"
+    if (!isBuild) {
+      refs.push({ pattern: kick.id, from: bar, to: bar + 1, gain: bar === plan.main ? 0.9 : 1 });
+    }
     refs.push({
       pattern: isFill ? fill.id : hat.id,
       from: bar,
       to: bar + 1,
-      gain: bar === plan.entry ? 0.85 : 1,
+      gain: isBuild ? 0.62 : 1,
     });
   }
   return { id: recipe.id, gain: recipe.gain, patterns: refs };
@@ -567,12 +582,17 @@ function buildMelody(
     division: DIVISION,
     bars: 2,
     voice: voice(recipe.slots[0] ?? "pluck"),
-    steps,
+    // 乐句内的力度弧线：一小节比一小节更"往前推"（0.92 → 1.04），
+    // 收束音再压回来。平直力度的旋律，哪怕音高对，也像在念稿子。
+    steps: steps.map((cell) => ({
+      ...cell,
+      vel: round2(Math.max(0.2, Math.min(1, cell.vel! * (0.92 + 0.12 * (cell.step / (DIVISION * 2))) * (cell.len === 6 ? 0.94 : 1)))),
+    })),
   };
   patterns.push(pattern);
 
-  // 乐句进入点跟着段落走：前奏只有 bed + pad，旋律从主体第一小节进来。
-  const enter = Math.max(plan.entry, 0);
+  // 乐句进入点跟着段落走：前奏只有 bed + pad，旋律从主体（main）第一小节进来。
+  const enter = Math.max(plan.main, 0);
   const refs: StemPatternRef[] = [];
   for (let bar = enter; bar + 2 <= bars; bar += 2) {
     refs.push({

@@ -17,6 +17,7 @@ import type { LayoutRole } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { Vec2Tuple, Vec3Tuple } from "./types.js";
 import { gradeOf, themeWeightOf, type ThemeBinding, type ThemeSpec } from "./theme.js";
+import { castAgainstPurpose, purposeCastWeight, type NormalizedPurpose } from "./purpose.js";
 
 /** 物件与房间空间的关系偏好。 */
 export type PropAffinity = "wall" | "corner" | "center" | "line" | "cluster" | "scatter";
@@ -82,6 +83,10 @@ export interface AssetSpec {
   readonly variants?: readonly AssetVariantSpec[];
   readonly params?: Readonly<Record<string, unknown>>;
   readonly tags?: readonly string[];
+  /** 一级语义域：与用途规格的 `domain`/`forbiddenDomains` 对齐；缺省不参与用途亲和。 */
+  readonly domain?: string;
+  /** 家族键：命中用途 `companions` 清单即为配套族；缺省不参与配套分级。 */
+  readonly family?: string;
 }
 
 export interface NormalizedVariantSpec {
@@ -114,6 +119,10 @@ export interface NormalizedAssetSpec {
   readonly tags: readonly string[];
   /** 解析出的主题绑定；无主题目录时缺省。 */
   readonly theme?: ThemeBinding;
+  /** 一级语义域（来自资产声明，用途分层查表用）。 */
+  readonly domain?: string;
+  /** 家族键（来自资产声明，用途配套分级用）。 */
+  readonly family?: string;
 }
 
 const DEFAULT_CLEARANCE = 0.35;
@@ -150,6 +159,8 @@ export function normalizeAsset(spec: AssetSpec): NormalizedAssetSpec {
     })),
     params: spec.params ?? {},
     tags: spec.tags ?? [],
+    ...(spec.domain ? { domain: spec.domain } : {}),
+    ...(spec.family ? { family: spec.family } : {}),
   };
 }
 
@@ -550,6 +561,8 @@ export function createAssetPoolCache(
   groups: ReadonlyMap<string, readonly NormalizedAssetSpec[]>,
   role: LayoutRole,
   themeContext: { primary: ThemeSpec; companions: readonly string[] } | null,
+  /** 房间用途身份；提供后按 primary/companion/accent/forbidden 分层加权。缺省不启用。 */
+  purpose?: NormalizedPurpose | null,
 ): AssetPoolCache {
   const slots = new Map<string, AssetPoolSlot>();
   const all: AssetPoolSlot[] = [];
@@ -561,8 +574,15 @@ export function createAssetPoolCache(
   }
   /** 本房各件已落位次数：槽位表是懒建的，后建的表必须继承已有的同款衰减。 */
   const usesById = new Map<string, number>();
-  // 建槽位时的基准权重：uses 全 0，即「角色基准 × 主题倍率」。
-  const baseWeightFor = themeContext ? weightOf({ role, uses: EMPTY_USES, themeContext }) : weightOf({ role, uses: EMPTY_USES });
+  // 建槽位时的基准权重：uses 全 0，即「角色基准 × 主题倍率 × 用途分层倍率」。
+  const purposeMult = (asset: NormalizedAssetSpec): number =>
+    purpose ? purposeCastWeight(castAgainstPurpose(asset, purpose)) : 1;
+  const baseWeightFor = (asset: NormalizedAssetSpec): number => {
+    const base = baseWithoutTheme(asset);
+    return base * (themeContext ? themeMult(asset) : 1) * purposeMult(asset);
+  };
+  const themeMult = themeContext ? weightOf({ role, uses: EMPTY_USES, themeContext }) : undefined;
+  const baseWithoutTheme = weightOf({ role, uses: EMPTY_USES });
   /** 同款衰减系数（实体强去重、装饰中等去重）。 */
   const factorOf = (assetId: string): number => {
     const uses = usesById.get(assetId) ?? 0;

@@ -64,6 +64,11 @@ export interface MusicVoice {
   noise?: { decay: number; bandHz: number; bandQ?: number };
   /** 立体声叠层；缺省单层居中。 */
   stack?: readonly StackVoice[];
+  /**
+   * 长音颤音深度（音分）；缺省 6。铺底和贝斯给 0–2：和弦一起颤会听成"抖"，
+   * 只有独奏旋律才该有明显颤音。
+   */
+  vibratoCents?: number;
   gain?: number;
 }
 
@@ -145,6 +150,11 @@ export interface MusicTrack {
    * 里让贝斯和鼓不打架的常规手段）。缺省 `{ depthDb: 3.5 }`；null 关闭。
    */
   sidechain?: { depthDb: number } | null;
+  /**
+   * 主音色：在高频段做架式衰减（`shelfDb` 为负 = 变暗）。
+   * menu 这类"背景音乐"需要压 3kHz 以上，否则长音听久了刺耳；律动类通常不用。
+   */
+  tone?: { shelfDb: number; shelfHz: number } | null;
 }
 
 export type ScaleName = "minorPentatonic" | "minor" | "major" | "dorian" | "phrygian";

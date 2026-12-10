@@ -101,8 +101,8 @@ export function reverbWet(
     }
   }
 
-  // 湿声整体做一级 3.5kHz 低通：混响的刺/金属味全在 4k 以上，干声不动。
-  const lpCoef = 1 - Math.exp((-Math.PI * 2 * 3500) / sampleRate);
+  // 湿声整体做一级 2.5kHz 低通：混响的刺/金属味全在 4k 以上，干声不动。
+  const lpCoef = 1 - Math.exp((-Math.PI * 2 * 2500) / sampleRate);
   let lp = 0;
   for (let i = 0; i < wet.length; i++) {
     lp += (wet[i]! - lp) * lpCoef;
@@ -334,6 +334,32 @@ export function widenStereo(
     const widened = side + high * (gain - 1);
     buffer[index] = mid + widened;
     buffer[index + 1] = mid - widened;
+  }
+}
+
+/**
+ * 高频架式衰减（master tone）：`low + high * g`，一阶分频。
+ * 用途只有一个——把"刺"的那一段（3–5kHz）整体压一点，而不动中低频。
+ */
+export function shelfCut(
+  buffer: Float32Array,
+  sampleRate: number,
+  shelfDb: number,
+  shelfHz: number,
+  channels = 2,
+): void {
+  if (shelfDb === 0) return;
+  const gain = dbToGain(shelfDb);
+  const coef = 1 - Math.exp((-Math.PI * 2 * shelfHz) / sampleRate);
+  const frames = Math.floor(buffer.length / channels);
+  for (let channel = 0; channel < channels; channel++) {
+    let low = 0;
+    for (let frame = 0; frame < frames; frame++) {
+      const index = frame * channels + channel;
+      const value = buffer[index]!;
+      low += (value - low) * coef;
+      buffer[index] = low + (value - low) * gain;
+    }
   }
 }
 

@@ -67,6 +67,8 @@ export interface LayoutRoom {
   readonly area?: number;
   readonly groupId?: string;
   readonly contentKey?: string;
+  /** 房间用途身份 id（来自 `purposes` 表）；未分配时缺省。不属于结构几何，不进结构摘要。 */
+  readonly purposeId?: string;
   /** 楼层层号（0 = 首层）。单层建筑不写，保证旧摘要逐位不变。 */
   readonly level?: number;
   /** 该层楼面标高（米）；单层为 0 时不写。 */
@@ -315,6 +317,11 @@ export interface LayoutPlan {
    * 只有配了 `contentPrograms` 才存在；不进结构摘要（内容归属不是几何）。
    */
   readonly programs?: Readonly<Record<string, LayoutRoomProgram>>;
+  /**
+   * 每间房分到的用途身份（roomId → purposeId）。
+   * 只有配了 `purposes` 才存在；与 programs 解耦，不进结构摘要。
+   */
+  readonly purposes?: Readonly<Record<string, string>>;
   /** 楼层清单；单层（`levels.count` 全 1）不产出，保持旧计划形状。 */
   readonly floors?: readonly LayoutFloorInfo[];
   /** 层间楼梯；单层不产出。 */

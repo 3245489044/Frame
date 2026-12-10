@@ -317,8 +317,10 @@ export type {
   WalkAuditIssueCode,
   WalkAuditOptions,
   WalkAuditResult,
+  WalkRaster,
+  WalkRasterOptions,
 } from "./audit.js";
-export { auditWalkability } from "./audit.js";
+export { auditWalkability, walkRaster } from "./audit.js";
 
 // ─── 网格空地（地块规划的纯算法层）────────────────────────
 export type { GridRect } from "./freeRects.js";

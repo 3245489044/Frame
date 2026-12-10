@@ -20,6 +20,7 @@ export const LayoutDiagnosticCode = {
   ConfigGroupInvalid: "layout/config-group-invalid",
   ConfigZoneInvalid: "layout/config-zone-invalid",
   ConfigProgramInvalid: "layout/config-program-invalid",
+  ConfigPurposeInvalid: "layout/config-purpose-invalid",
 
   PlanEmpty: "layout/plan-empty",
   RoomOutOfBounds: "layout/room-out-of-bounds",

@@ -57,6 +57,21 @@ export interface DoorSelection {
   readonly skipped: number;
 }
 
+/** 门 → 无向邻接表：roomId → 相邻 roomId 列表（用途配套继承、相邻亲和复用）。 */
+export function neighborMapOf(doors: readonly LayoutDoor[]): ReadonlyMap<string, readonly string[]> {
+  const map = new Map<string, string[]>();
+  const push = (from: string, to: string): void => {
+    const list = map.get(from) ?? [];
+    if (!list.includes(to)) list.push(to);
+    map.set(from, list);
+  };
+  for (const door of doors) {
+    push(door.a, door.b);
+    push(door.b, door.a);
+  }
+  return map;
+}
+
 export interface DoorOptions {
   /** 房间 id 表（按 rects 顺序）；缺省沿用 `room.<index>`。多楼层必须传，否则上层门会指回首层房间。 */
   readonly roomIds?: readonly string[];

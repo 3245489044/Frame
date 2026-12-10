@@ -17,6 +17,7 @@ import {
   type RoomArchetype,
 } from "./archetype.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
+import { normalizePurpose, validatePurposes, type NormalizedPurpose, type PurposeSpec } from "./purpose.js";
 import { deriveSpatialMetrics, type SpatialPolicy } from "./spatial.js";
 import type { GateSide } from "./plan.js";
 import type { ContentRegionRuleSpec } from "./regions.js";
@@ -315,6 +316,13 @@ export interface LayoutConfig {
    */
   contentPrograms?: readonly ContentProgramSpec[];
   /**
+   * 用途表：把"房间身份"（领域 / 骨架亲和 / 配套家族 / 禁止域 / 角色亲和）单独成表。
+   *
+   * 与 `contentPrograms` 解耦：program 管预算，purpose 管身份。不配此表时用途分配恒等，
+   * 选件与骨架的用途约束也不生效，布局与基线逐位一致。
+   */
+  purposes?: readonly PurposeSpec[];
+  /**
    * 内容区域规则：按"区域"（一层的一组房间）决定内容密度与配额。
    *
    * 这是把"只排首层"这类硬编码换成数据的地方：不写规则 = 所有层所有区域倍率 1；
@@ -345,6 +353,7 @@ export interface NormalizedLayoutConfig {
   readonly spawn?: SpawnSpec;
   readonly decor?: DecorScatterSpec;
   readonly contentPrograms?: readonly NormalizedContentProgram[];
+  readonly purposes?: readonly NormalizedPurpose[];
   readonly contentRegions: readonly ContentRegionRuleSpec[];
 }
 
@@ -473,6 +482,7 @@ export function normalizeLayoutConfig(input: LayoutConfig): NormalizedLayoutConf
     spawn: input.spawn,
     decor: input.decor,
     contentPrograms: input.contentPrograms?.map(normalizeContentProgram),
+    purposes: input.purposes?.map(normalizePurpose),
     contentRegions: input.contentRegions ?? [],
   };
 }
@@ -675,6 +685,7 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
   // 资产目录与骨架：模型无关层，单独校验（空目录只告警，不阻断）。
   bag.merge(validateAssets(config.assets));
   bag.merge(validateArchetypes(config.archetypes));
+  bag.merge(validatePurposes(config.purposes ?? []));
 
   if (config.groups) {
     const { count, spaces, gapCells, envelope, shell, openings } = config.groups;

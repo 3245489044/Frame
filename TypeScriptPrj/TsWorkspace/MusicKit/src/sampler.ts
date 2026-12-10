@@ -30,7 +30,10 @@ export function addSampledNote(
   gainScale: number,
 ): boolean {
   if (!voice.instrument) return false;
-  const bank = getBank(voice.instrument, sampleRate, note.midi);
+  const velocity = Math.max(0, Math.min(1, note.velocity));
+  // 力度分层：同一条旋律强拍用 hard（亮）、弱拍用 soft（暗），
+  // 这是"有表情"的底层前提——只有音量变化的话，听感还是机械的。
+  const bank = getBank(voice.instrument, sampleRate, note.midi, velocity >= 0.7 ? "hard" : "soft");
   if (!bank) return false;
 
   const env = voice.envelope;
@@ -48,7 +51,6 @@ export function addSampledNote(
   const total = Math.min(body + release, out.left.length - start);
   if (total <= 0) return true;
 
-  const velocity = Math.max(0, Math.min(1, note.velocity));
   const amp = (voice.gain ?? 1) * velocity * gainScale;
   if (amp <= 0) return true;
 
@@ -56,7 +58,10 @@ export function addSampledNote(
   const cutoff = 1200 + 9000 * Math.pow(velocity, 1.4);
   const lpCoef = 1 - Math.exp((-TAU * Math.min(cutoff, sampleRate * 0.45)) / sampleRate);
   // 颤音：只在撑得住的长音上出现，短促音加颤音会变成"羊叫"。
-  const vibratoCents = note.duration >= 0.7 ? 6 : note.duration >= 0.35 ? 2.5 : 0;
+  // 深度由音色决定：和弦/铺底给 2 音分以内，独奏旋律才给 5–6。
+  const vibratoMax = voice.vibratoCents ?? 6;
+  const vibratoCents =
+    vibratoMax <= 0 ? 0 : note.duration >= 0.7 ? vibratoMax : Math.min(vibratoMax, 2.5);
 
   const spread = voice.humanizeCents ? rng.signed() * voice.humanizeCents : 0;
   const stack = voice.stack && voice.stack.length > 0 ? voice.stack : CENTER;

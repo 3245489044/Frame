@@ -17,6 +17,7 @@ import {
   peakOf,
   removeDcStereo,
   reverbWet,
+  shelfCut,
   widenStereo,
 } from "./post.js";
 import { barSeconds, expandStem } from "./sequence.js";
@@ -109,6 +110,10 @@ export function renderTrack(
     const width = track.width === null ? null : (track.width ?? { sideGainDb: 3, sideHighpass: 140 });
     if (width && width.sideGainDb !== 0) {
       widenStereo(buffer, sampleRate, width.sideGainDb, width.sideHighpass, CHANNELS);
+    }
+
+    if (track.tone) {
+      shelfCut(buffer, sampleRate, track.tone.shelfDb, track.tone.shelfHz, CHANNELS);
     }
 
     stems[stem.id] = buffer;

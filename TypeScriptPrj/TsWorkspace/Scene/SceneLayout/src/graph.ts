@@ -14,7 +14,7 @@ import { buildClusterGraph } from "./clusters.js";
 import type { AutoLayoutSpec, LayoutConfig, NormalizedContentProgram, NormalizedLayoutConfig } from "./config.js";
 import { normalizeLayoutConfig, validateLayoutConfig } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
-import { collectAdjacency, selectDoors } from "./doors.js";
+import { collectAdjacency, neighborMapOf, selectDoors } from "./doors.js";
 import {
   candidateRect,
   configGridInfo,
@@ -51,6 +51,7 @@ import {
 } from "./plan.js";
 import type { SampleBox } from "./sampling.js";
 import { assignContentPrograms, programLabelsOf, type ProgramAssignment } from "./programs.js";
+import { assignPurposes, type PurposeAssignment } from "./purposeAssign.js";
 import { buildRegionIndex, selectContentRegions } from "./regions.js";
 import { createLayoutStreams } from "./streams.js";
 import { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
@@ -285,6 +286,8 @@ interface PlanParts {
   readonly zone: LayoutZone;
   /** clusters 里已经定好的房间→program；缺省（退化路径）时在 finishPlan 里现抽。 */
   readonly programs?: ProgramAssignment;
+  /** clusters 里已经定好的房间→purpose；缺省（退化路径）时在 finishPlan 里现抽。 */
+  readonly purposes?: PurposeAssignment;
   /** 楼层清单与层间楼梯；单层不传。 */
   readonly floors?: readonly LayoutFloorInfo[];
   readonly stairs?: readonly LayoutStair[];
@@ -312,6 +315,11 @@ function finishPlan(
   const programAssign = parts?.programs ?? assignContentPrograms(rooms, config.contentPrograms, streams.random);
   const workRooms: readonly LayoutRoom[] = programAssign.rooms;
 
+  // ── 用途身份：与 program 同一条派生流、同一批房间；未配 purposes 时恒等 ──
+  const purposeAssign =
+    parts?.purposes ?? assignPurposes(workRooms, config.purposes, streams.random, neighborMapOf(doors));
+  const purposeRooms: readonly LayoutRoom[] = purposeAssign.rooms;
+
   // ── 内容区域：从"体积/方块"看场景，而不是从"房间列表"看 ─────────────
   //
   // 这里不再写 `level === 0`。区域索引把房间、楼梯井、层高一起铺成"每层每格是什么方块"，
@@ -328,7 +336,7 @@ function finishPlan(
   const programIdOf = (roomId: string): string | undefined =>
     (programAssign.byRoom.get(roomId) as NormalizedContentProgram | undefined)?.id;
   const contentSelection = selectContentRegions(regionIndex, config.contentRegions, programIdOf);
-  const contentRooms: readonly LayoutRoom[] = workRooms.filter((room) =>
+  const contentRooms: readonly LayoutRoom[] = purposeRooms.filter((room) =>
     contentSelection.regions.some((region) => region.roomId === room.id),
   );
   const contentDoors: readonly LayoutDoor[] = doors;
@@ -356,7 +364,7 @@ function finishPlan(
         )
       : null;
 
-  let finalRooms: LayoutRoom[] = [...workRooms];
+  let finalRooms: LayoutRoom[] = [...purposeRooms];
   let props: readonly LayoutProp[] = autoPlacement?.props ?? [];
 
   if (!useAuto) {
@@ -415,6 +423,11 @@ function finishPlan(
   const contentDigest = contentDigestOf(props, anchorPlacement.anchors);
   // 程序标签随计划一起走：`SceneDecl` 从 `plan.programs` 取语义，不必再让产品把表传第二遍。
   const programs = programLabelsOf(config.contentPrograms, programAssign.byRoom);
+  // 用途身份表：roomId → purposeId；未分配用途时缺省，保持旧计划形状。
+  const purposeLabels: Record<string, string> | undefined =
+    purposeAssign.byRoom.size > 0
+      ? Object.fromEntries([...purposeAssign.byRoom].map(([roomId, purpose]) => [roomId, purpose.id]))
+      : undefined;
   const provisional: LayoutPlan = {
     seed: String(config.seed),
     digest,
@@ -431,6 +444,7 @@ function finishPlan(
     ...(parts?.floors && parts.floors.length > 1 ? { floors: parts.floors } : {}),
     ...(parts?.stairs && parts.stairs.length > 0 ? { stairs: parts.stairs } : {}),
     ...(programs ? { programs } : {}),
+    ...(purposeLabels ? { purposes: purposeLabels } : {}),
   };
 
   const validation = validateLayout(provisional);
@@ -745,7 +759,7 @@ function shuffle(values: readonly number[], rng: Rng): number[] {
   return result;
 }
 
-/** 配置错误时的空计划：仍然带 digest，便于工具链断定为“未生成”而不是“生成失败”。 */
+/** 配置错误时的空计划：仍然带 digest，便于工具链断定为”未生成”而不是”生成失败”。 */
 function emptyPlan(config: NormalizedLayoutConfig, grid: LayoutGridInfo, diagnostics: readonly Diagnostic[]): LayoutPlan {
   return {
     seed: String(config.seed),

@@ -13,7 +13,7 @@ import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 
 import type { NormalizedLayoutConfig } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
-import { collectAdjacency, selectDoors } from "./doors.js";
+import { collectAdjacency, neighborMapOf, selectDoors } from "./doors.js";
 import { buildShell, classifyWalls, cutWalls, selectFacadeOpenings } from "./enclosure.js";
 import {
   growGroupSpaces,
@@ -38,6 +38,7 @@ import type { LayoutStreams } from "./streams.js";
 import { buildWalls } from "./walls.js";
 import { buildZone } from "./zone.js";
 import { assignContentPrograms, type ProgramAssignment } from "./programs.js";
+import { assignPurposes, type PurposeAssignment } from "./purposeAssign.js";
 
 export interface ClusterGraph {
   readonly rooms: readonly LayoutRoom[];
@@ -360,6 +361,10 @@ export function buildClusterGraph(
     }
   }
 
+  // 用途身份：与 program 同一批角色房间；邻接表由门推导，供配套用途相邻继承。
+  const purposeNeighbors = neighborMapOf(doorsAll);
+  const purposes = assignPurposes(programmedRooms, config.purposes, streams.random, purposeNeighbors);
+
   const entry = entryId ? programmedById.get(entryId) : undefined;
   const exit = exitId ? programmedById.get(exitId) : undefined;
   const zone: LayoutZone = buildZone(
@@ -381,13 +386,14 @@ export function buildClusterGraph(
     : [];
 
   return {
-    rooms: programmedRooms,
+    rooms: purposes.rooms,
     doors: doorsAll,
     walls: wallsAll,
     groups: groupsAll,
     openings: openingsAll,
     zone,
     programs,
+    purposes: purposes as PurposeAssignment,
     stairs,
     floors,
     diagnostics: bag.toArray(),

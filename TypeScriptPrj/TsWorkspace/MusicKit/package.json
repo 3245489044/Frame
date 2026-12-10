@@ -1,0 +1,33 @@
+{
+  "name": "music-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "MusicKit — 与业务无关的程序化音乐：音级化音色 + 网格序列器 + 确定性随机 + 纯 Node 渲染 + 构建期门禁。零三方依赖，不依赖 WebAudio。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "audio",
+    "music",
+    "procedural",
+    "sequencer",
+    "framework"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

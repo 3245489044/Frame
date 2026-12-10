@@ -7,6 +7,8 @@
  */
 
 import type { ClipChannel, ClipChannelOptions } from "./clip.js";
+import type { MusicDucker } from "./duck.js";
+import type { MixGraph } from "./mix.js";
 import type { MusicPlayer } from "./music.js";
 import type { MusicStateMachine } from "./musicState.js";
 import type { SpatialSource } from "./spatial.js";
@@ -57,10 +59,19 @@ export interface VoiceSpec {
   /** 缓冲总长（秒），应覆盖最长一层。 */
   duration: number;
   layers: readonly VoiceLayer[];
-  /** 未烘完或烘焙失败时的实时兜底：单振荡器短音。 */
+  /**
+   * 未烘完或烘焙失败时的实时兜底模板。
+   * 不给就**安静地不发声**——默认塞一个 520Hz 方波会让"缺资产"听起来像
+   * 电子蜂鸣，是最难排查的一类噪声；要兜底就显式声明。
+   */
   fallback?: { wave?: OscillatorType; freq: number; peak?: number; dur?: number };
   /** 作为环境循环音播放时的参数；不给则该音色只能一次性播放。 */
   loop?: { filterHz: number; q?: number; gain: number; fadeIn?: number; fadeOut?: number };
+  /**
+   * 并发闸门：连射/密集脚步时防止节点无限堆积。
+   * 两个条件都缺省即不限流（保持旧行为）。
+   */
+  limit?: { maxConcurrent?: number; minIntervalSeconds?: number };
 }
 
 export interface ReverbOptions {
@@ -70,14 +81,22 @@ export interface ReverbOptions {
   wet?: number;
 }
 
+/**
+ * 音乐压低参数：事件驱动，不是信号侧链。
+ *
+ * 触发条件是"这一发 SFX 的合成峰值"，不是 dBFS——旧实现把它写成 12 再当成
+ * 压缩器阈值用，语义与实现是对不上的。
+ */
 export interface MusicDuckingOptions {
   /** 压低幅度（0..1）：SFX 响起时音乐增益乘上的剩余比例，0.3 表示压到三成。 */
   duckGain?: number;
-  /** 压低起始秒数（attack）：SFX 出现后多久内压到目标值。 */
+  /** attack 秒数：SFX 出现后多久压到目标值。 */
   attackSeconds?: number;
-  /** 回弹秒数（release）：SFX 结束后多久恢复原增益。 */
+  /** hold 秒数：压住不放的时间；连射时窗口顺延，避免一下一下地喘。 */
+  holdSeconds?: number;
+  /** release 秒数：保持结束后多久回弹到基准增益。 */
   releaseSeconds?: number;
-  /** 触发压低的 SFX 电平阈值（0..1），低于此值不压。 */
+  /** 触发压低所需的最小瞬时峰值（0..1）；低于此值（脚步、雨声）不压。 */
   threshold?: number;
 }
 
@@ -88,16 +107,46 @@ export interface MusicOptions {
   hysteresis?: HysteresisOptions;
   /** 音乐总线相对总音量的增益，(0,1]。 */
   musicGain?: number;
-  /** SFX 瞬态时自动压低音乐的侧链 ducking；不传则不压。 */
+  /** SFX 瞬态时自动压低音乐的事件驱动 ducking；不传则不压。 */
   ducking?: MusicDuckingOptions;
+}
+
+/** 总线末端的软限幅；只在接近满刻度时介入，防多音叠加削波。 */
+export interface LimiterOptions {
+  /** dBFS，默认 -1。 */
+  threshold?: number;
+  ratio?: number;
+  attack?: number;
+  release?: number;
+  knee?: number;
+}
+
+/**
+ * 混音总线参数：这些数字决定"整体听起来多大声、多湿"，
+ * 与具体音色无关，因此独立于 VoiceSpec。
+ */
+export interface MixOptions {
+  /** 总音量（0..1）。 */
+  volume?: number;
+  /** 总线上限，给叠加留余量。 */
+  masterGain?: number;
+  dryGain?: number;
+  /** 音乐总线增益；缺省跟随 MusicOptions.musicGain。 */
+  musicGain?: number;
+  reverb?: ReverbOptions | false;
+  limiter?: LimiterOptions | false;
 }
 
 export interface KitOptions {
   voices: readonly VoiceSpec[];
-  /** 传 false 关闭卷积混响（低端机/小游戏）。 */
+  /** @deprecated 用 `mix.reverb`；保留仅为平滑迁移。 */
   reverb?: ReverbOptions | false;
+  /** @deprecated 用 `mix.dryGain`；保留仅为平滑迁移。 */
   dryGain?: number;
+  /** @deprecated 用 `mix.volume`；保留仅为平滑迁移。 */
   volume?: number;
+  /** 总线拓扑参数（音量/干湿/限幅）。 */
+  mix?: MixOptions;
   /** 噪声源长度（秒），需长于最长 noise 层的 delay + dur。 */
   noiseSeconds?: number;
   /** 注入离线渲染构造器，便于在无 WebAudio 的环境里替换。 */
@@ -124,9 +173,14 @@ export interface PlayOptions {
 
 export interface ClipPlayOptions {
   loop?: boolean;
+  /** 循环区间（秒）；只在 loop 为真时生效，越界或倒置会被忽略。 */
+  loopStart?: number;
+  loopEnd?: number;
   rate?: number;
   offset?: number;
   gain?: number;
+  /** 落点；缺省为 ClipChannel 构造时的输出。音乐 stem 必须传音乐总线。 */
+  output?: AudioNode;
 }
 
 // ---------------------------------------------------------------------------
@@ -159,11 +213,16 @@ export interface StemSpec {
   gain?: number;
   fadeIn?: number;
   fadeOut?: number;
+  /** 该层的循环区间（秒），覆盖曲目的 loopStart/loopEnd；烘焙产物整段即循环，通常不用填。 */
+  loopStart?: number;
+  loopEnd?: number;
 }
 
 export interface MusicTrackSpec {
   id: string;
   stems: readonly StemSpec[];
+  /** 整轨增益（0..1），用于不同曲目之间的响度对齐。 */
+  gain?: number;
   loopStart?: number;
   loopEnd?: number;
   bpm?: number;
@@ -202,4 +261,8 @@ export interface AudioKit {
   readonly music: MusicPlayer;
   /** 音乐状态机（纯逻辑，时钟外部注入）。 */
   readonly musicState: MusicStateMachine;
+  /** 总线拓扑（master/dry/music/ambience/reverb），供诊断与二次接线。 */
+  readonly mix: MixGraph;
+  /** 事件驱动音乐压低；只在配置了 `music.ducking` 时真实动作。 */
+  readonly ducker: MusicDucker;
 }

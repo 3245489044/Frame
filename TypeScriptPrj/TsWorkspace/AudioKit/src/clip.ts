@@ -45,11 +45,23 @@ export function createClipChannel(
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.loop = options.loop ?? false;
+    // 循环点必须在 start 之前设置，且 loopEnd 需要落在缓冲内、晚于 loopStart；
+    // 烘焙曲目靠构建期的尾部折叠做到无缝，这里只负责把区间如实下发给浏览器。
+    if (source.loop && options.loopEnd !== undefined && options.loopEnd > 0) {
+      const end = Math.min(buffer.duration, options.loopEnd);
+      const start = Math.max(0, Math.min(options.loopStart ?? 0, end - 0.01));
+      if (end > start) {
+        source.loopStart = start;
+        source.loopEnd = end;
+      }
+    }
     source.playbackRate.value = options.rate ?? 1;
     const gain = ctx.createGain();
     gain.gain.value = options.gain ?? 1;
     source.connect(gain);
-    gain.connect(output);
+    // 允许调用方指定落点：音乐 stem 必须落在音乐总线上，否则既不受 ducking
+    // 影响，也不受音乐增益约束（旧实现直接接干声，等于绕过了整条音乐链）。
+    gain.connect(options.output ?? output);
     source.start(0, options.offset ?? 0);
   };
 

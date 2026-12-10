@@ -1,0 +1,96 @@
+/**
+ * 序列器：把 track/pattern 展开成"第几秒、哪个音、多响、多久"的事件表。
+ *
+ * 纯函数、不碰采样，因此可以在 Node 里单测、在浏览器里预听。
+ * 随机只走命名流（`track:stem:pattern:小节`），保证：
+ * 1. 同配方同种子 → 同事件表；
+ * 2. 新增一个小节不会改变其它小节的序列。
+ */
+
+import { createChannelRng } from "./rng.js";
+import { degreeToMidi } from "./scale.js";
+import type {
+  MusicLibrary,
+  MusicTrack,
+  Pattern,
+  ScheduledNote,
+  StemSpec,
+} from "./types.js";
+
+export function barSeconds(track: Pick<MusicTrack, "bpm" | "beatsPerBar">): number {
+  return (track.beatsPerBar * 60) / track.bpm;
+}
+
+export function expandStem(
+  track: MusicTrack,
+  stem: StemSpec,
+  library: MusicLibrary,
+): ScheduledNote[] {
+  const bar = barSeconds(track);
+  const notes: ScheduledNote[] = [];
+  const rootSeed = track.id;
+
+  for (const ref of stem.patterns) {
+    const pattern = library.patterns[ref.pattern];
+    if (!pattern) continue;
+    const patternBars = Math.max(1, pattern.bars ?? 1);
+    const stepSeconds = bar / pattern.division;
+    const stepSpan = pattern.division * patternBars;
+    const shift = pattern.shift ?? 0;
+    const transpose = ref.transpose ?? 0;
+    const refGain = ref.gain ?? 1;
+
+    for (let startBar = ref.from; startBar + patternBars <= ref.to; startBar += patternBars) {
+      const repeat = (startBar - ref.from) / patternBars;
+      const offsetSeconds = startBar * bar;
+      const rng = createChannelRng(rootSeed, `${stem.id}:${pattern.id}:${startBar}`);
+
+      for (const event of pattern.steps) {
+        const probability = event.prob ?? 1;
+        if (probability < 1 && rng.next() > probability) continue;
+        if (event.step < 0 || event.step >= stepSpan) continue;
+
+        const midi =
+          (event.midi ?? degreeToMidi(track.key.root, track.key.scale, (event.degree ?? 0) + transpose)) +
+          (event.octave ?? 0) * 12;
+        const shiftedStep = ((event.step + shift * repeat) % stepSpan + stepSpan) % stepSpan;
+        notes.push({
+          start: offsetSeconds + shiftedStep * stepSeconds,
+          duration: Math.max(stepSeconds * 0.25, (event.len ?? 1) * stepSeconds),
+          midi,
+          velocity: clamp01(event.vel ?? 0.8) * refGain,
+          voiceId: pattern.voice,
+          seed: `${stem.id}:${pattern.id}:${startBar}:${event.step}`,
+        });
+      }
+    }
+  }
+
+  notes.sort((a, b) => a.start - b.start || a.midi - b.midi);
+  return notes;
+}
+
+/** 曲目总事件数，供预算门禁"这一轨是不是空的"使用。 */
+export function countEvents(track: MusicTrack, library: MusicLibrary): number {
+  return track.stems.reduce((sum, stem) => sum + expandStem(track, stem, library).length, 0);
+}
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+/** pattern 的网格自检：越界步、未知 voice、division 非法都在构建期拦下。 */
+export function patternIssues(pattern: Pattern): string[] {
+  const issues: string[] = [];
+  if (!(pattern.division > 0)) issues.push(`pattern "${pattern.id}" 的 division 必须大于 0`);
+  const span = pattern.division * Math.max(1, pattern.bars ?? 1);
+  for (const event of pattern.steps) {
+    if (event.step < 0 || event.step >= span) {
+      issues.push(`pattern "${pattern.id}" 有步号 ${event.step} 越界（0..${span - 1}）`);
+    }
+    if (event.prob !== undefined && !(event.prob >= 0 && event.prob <= 1)) {
+      issues.push(`pattern "${pattern.id}" 有 prob 越界（必须 0..1）`);
+    }
+  }
+  return issues;
+}

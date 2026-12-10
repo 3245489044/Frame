@@ -69,6 +69,8 @@ export {
   areaOf,
   assetWeightForRole,
   colliderOf,
+  createAssetPoolCache,
+  createWeightIndex,
   extentOf,
   groupAssetsByClass,
   normalizeAsset,

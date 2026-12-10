@@ -392,18 +392,244 @@ export function pickAssetFromPool(
     : themed.length >= 2
       ? themed
       : filtered;
-  return weightedPick(
-    picked,
-    (asset) => {
-      const base = assetWeightForRole(asset, request.role);
-      const uses = request.uses.get(asset.id) ?? 0;
-      const decay = asset.solid ? 1 + uses : 1 + uses * 0.5;
-      let mult = 1;
-      if (themedContext && asset.theme) {
-        mult = themeWeightOf(gradeOf(asset.theme, themedContext.primary, themedContext.companions));
-      }
-      return (base / decay) * mult;
-    },
-    request.rng,
-  );
+  return weightedPick(picked, weightOf(request), request.rng);
 }
+
+/** 选件权重：角色基准 × 同款衰减 × 主题分级倍率。抽成函数供池缓存复用同一口径。 */
+function weightOf(request: {
+  readonly role: LayoutRole;
+  readonly uses: ReadonlyMap<string, number>;
+  readonly themeContext?: { primary: ThemeSpec; companions: readonly string[] } | null;
+}): (asset: NormalizedAssetSpec) => number {
+  const themedContext = request.themeContext ?? null;
+  return (asset) => {
+    const base = assetWeightForRole(asset, request.role);
+    const uses = request.uses.get(asset.id) ?? 0;
+    const decay = asset.solid ? 1 + uses : 1 + uses * 0.5;
+    let mult = 1;
+    if (themedContext && asset.theme) {
+      mult = themeWeightOf(gradeOf(asset.theme, themedContext.primary, themedContext.companions));
+    }
+    return (base / decay) * mult;
+  };
+}
+
+/**
+ * 权重索引：Fenwick（树状数组）前缀和。
+ *
+ * 为什么不用「数组过滤 + 逐项累加」：自动排布是拒绝采样，同一槽位一次摆放要抽上百次，
+ * 每次重算总和与线性扫描都是 O(候选数)。这里把总和变成 O(1)、抽样变成 O(log n)，
+ * 同款衰减按 id 改一个叶子即可，不需要重建。
+ *
+ * 抽样口径与 `weightedPick` 一致：`rng.next() * 总和`，按下标顺序找第一个前缀和越过的候选。
+ */
+export interface WeightIndex {
+  readonly size: number;
+  /** 当前总权重（已被排除的候选不计）。 */
+  total(): number;
+  /** 把某件权重乘以系数（同款衰减复用；系数 1 恢复基准权重）。 */
+  scaleWeight(id: string, factor: number): void;
+  /** 按权重抽一件；`exclude` 命中的候选本次视为 0 权，抽完立即恢复。 */
+  pick(rng: Rng, exclude?: ReadonlySet<string> | null): NormalizedAssetSpec | null;
+}
+
+export function createWeightIndex(
+  items: readonly NormalizedAssetSpec[],
+  weightAt: (asset: NormalizedAssetSpec) => number,
+): WeightIndex {
+  const count = items.length;
+  const leaf = new Float64Array(count);
+  /** 基准权重：衰减一律按「基准 × 系数」覆盖，避免连乘漂移。 */
+  const base = new Float64Array(count);
+  const tree = new Float64Array(count + 1);
+  const position = new Map<string, number>();
+  let totalWeight = 0;
+  for (let i = 0; i < count; i++) {
+    const weight = Math.max(0, weightAt(items[i]));
+    base[i] = weight;
+    leaf[i] = weight;
+    totalWeight += weight;
+    position.set(items[i].id, i);
+  }
+  // 线性建树：每个节点先把自身计入，再并到父节点。
+  for (let i = 1; i <= count; i++) {
+    tree[i] += leaf[i - 1];
+    const parent = i + (i & -i);
+    if (parent <= count) tree[parent] += tree[i];
+  }
+
+  const writeLeaf = (index: number, weight: number): void => {
+    const delta = weight - leaf[index];
+    if (delta === 0) return;
+    leaf[index] = weight;
+    totalWeight += delta;
+    for (let node = index + 1; node <= count; node += node & -node) tree[node] += delta;
+  };
+
+  return {
+    size: count,
+    total: () => totalWeight,
+    scaleWeight(id, factor) {
+      const index = position.get(id);
+      if (index === undefined) return;
+      writeLeaf(index, Math.max(0, base[index] * factor));
+    },
+    pick(rng, exclude) {
+      if (count === 0) return null;
+      const saved: number[] = [];
+      if (exclude && exclude.size > 0) {
+        for (const id of exclude) {
+          const index = position.get(id);
+          if (index === undefined || leaf[index] === 0) continue;
+          saved.push(index, leaf[index]);
+          writeLeaf(index, 0);
+        }
+      }
+      let picked: NormalizedAssetSpec | null = null;
+      if (totalWeight > 0) {
+        let target = rng.next() * totalWeight;
+        let cursor = 0;
+        let step = 1;
+        while (step * 2 <= count) step *= 2;
+        for (; step > 0; step >>= 1) {
+          const next = cursor + step;
+          if (next <= count && tree[next] <= target) {
+            cursor = next;
+            target -= tree[next];
+          }
+        }
+        picked = cursor < count ? items[cursor] : items[count - 1];
+      }
+      for (let i = saved.length - 2; i >= 0; i -= 2) writeLeaf(saved[i], saved[i + 1]);
+      return picked;
+    },
+  };
+}
+
+/** 一个槽位（类别 + 材质 + 主题）预筛后的候选，`base` 已按角色/材质过滤。 */
+export interface AssetPoolSlot {
+  readonly base: readonly NormalizedAssetSpec[];
+  readonly themed: readonly NormalizedAssetSpec[];
+  /** 权重索引；`themed` 非空时才有第二份。 */
+  readonly tables: { readonly base: WeightIndex; readonly themed: WeightIndex | null };
+}
+
+/**
+ * 房间级候选池缓存。
+ *
+ * 为什么需要：自动排布是**拒绝采样**——一个槽位放不下就排除一件再抽，
+ * 单间实测平均每个物件要抽 190 次（`bench` 侧统计：19 万次抽取 / 1000 件）。
+ * 每次抽取都重新按 角色/材质/排除/主题分级 过滤整个类别池（平均 450 条），
+ * 于是 8700 万次无谓遍历——这就是布局段 9 秒的大头。
+ *
+ * 角色、材质、主题分级在同一间房里是常量，只有"排除集"和"同款衰减"在变。
+ * 前四者建槽位时算一次；衰减由 `notePlaced` 改一个叶子；排除集临时置零再恢复。
+ * 抽样结果与 `pickAssetFromPool` 同口径（同样的候选顺序、权重与 RNG 消耗）。
+ */
+export interface AssetPoolCache {
+  slot(
+    className: string,
+    material: 'decor' | 'solid' | undefined,
+    theme: string | undefined,
+  ): AssetPoolSlot;
+  pick(
+    slot: AssetPoolSlot,
+    request: {
+      readonly rng: Rng;
+      readonly exclude?: ReadonlySet<string>;
+    },
+  ): NormalizedAssetSpec | null;
+  /**
+   * 某件资产在本房又落了一件：按同款衰减刷新它在各槽位索引里的权重。
+   * 只在**成功落位**后调用一次（失败重试不改权重）。
+   */
+  notePlaced(assetId: string, uses: number): void;
+}
+
+export function createAssetPoolCache(
+  groups: ReadonlyMap<string, readonly NormalizedAssetSpec[]>,
+  role: LayoutRole,
+  themeContext: { primary: ThemeSpec; companions: readonly string[] } | null,
+): AssetPoolCache {
+  const slots = new Map<string, AssetPoolSlot>();
+  const all: AssetPoolSlot[] = [];
+  // 实体/装饰属性按「全目录」建档：槽位是懒建的，只靠 `slot()` 填表会漏掉
+  // "先在某类别落位、后面才建另一个类别槽位"的资产，导致衰减口径不一致。
+  const solids = new Map<string, boolean>();
+  for (const bucket of groups.values()) {
+    for (const asset of bucket) solids.set(asset.id, asset.solid);
+  }
+  /** 本房各件已落位次数：槽位表是懒建的，后建的表必须继承已有的同款衰减。 */
+  const usesById = new Map<string, number>();
+  // 建槽位时的基准权重：uses 全 0，即「角色基准 × 主题倍率」。
+  const baseWeightFor = themeContext ? weightOf({ role, uses: EMPTY_USES, themeContext }) : weightOf({ role, uses: EMPTY_USES });
+  /** 同款衰减系数（实体强去重、装饰中等去重）。 */
+  const factorOf = (assetId: string): number => {
+    const uses = usesById.get(assetId) ?? 0;
+    const solid = solids.get(assetId) ?? true;
+    return 1 / (solid ? 1 + uses : 1 + uses * 0.5);
+  };
+  const slotWeight =
+    (asset: NormalizedAssetSpec): number => baseWeightFor(asset) * factorOf(asset.id);
+
+  return {
+    slot(className, material, theme) {
+      const key = `${className}::${material ?? 'any'}::${themeContext ? 'ctx' : (theme ?? '')}`;
+      const cached = slots.get(key);
+      if (cached) return cached;
+      const base = poolFromGroup(groups, { className, material }).filter(
+        (asset) =>
+          (!asset.roles || asset.roles.includes(role)) &&
+          (material === undefined || (material === 'decor' ? !asset.solid : asset.solid)),
+      );
+      let themed: readonly NormalizedAssetSpec[];
+      if (themeContext) {
+        themed = base.filter((asset) => {
+          if (!asset.theme) return false;
+          const grade = gradeOf(asset.theme, themeContext.primary, themeContext.companions);
+          return grade === "primary" || grade === "companion";
+        });
+      } else if (theme) {
+        themed = base.filter((asset) => asset.tags.includes(theme));
+      } else {
+        themed = [];
+      }
+      for (const asset of base) solids.set(asset.id, asset.solid);
+      const slot: AssetPoolSlot = {
+        base,
+        themed,
+        tables: {
+          base: createWeightIndex(base, slotWeight),
+          // 旧标签主题池要求命中两件以上才信主题信号，不足两件的池子等价于不存在。
+          themed: themed.length >= (themeContext ? 1 : 2) ? createWeightIndex(themed, slotWeight) : null,
+        },
+      };
+      slots.set(key, slot);
+      all.push(slot);
+      return slot;
+    },
+
+    pick(slot, request) {
+      // 分级上下文：主池非空即用主池；旧标签：命中两件以上才信主题信号。
+      const themedTable = slot.tables.themed;
+      if (themedTable) {
+        const themed = themedTable.pick(request.rng, request.exclude);
+        if (themed) return themed;
+      }
+      return slot.tables.base.pick(request.rng, request.exclude);
+    },
+
+    notePlaced(assetId, uses) {
+      usesById.set(assetId, uses);
+      if (!solids.has(assetId)) return;
+      const factor = factorOf(assetId);
+      for (const slot of all) {
+        slot.tables.base.scaleWeight(assetId, factor);
+        slot.tables.themed?.scaleWeight(assetId, factor);
+      }
+    },
+  };
+}
+
+/** 建索引用的空用法表：等价于「每件都还没放过」。 */
+const EMPTY_USES: ReadonlyMap<string, number> = new Map<string, number>();

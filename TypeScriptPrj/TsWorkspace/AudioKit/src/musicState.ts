@@ -21,7 +21,14 @@ export interface MusicStateMachine {
 /** 缺省滞后对：潜入 ⇄ 交火。 */
 const DEFAULT_PAIRS: ReadonlySet<string> = new Set(["stealth>combat", "combat>stealth"]);
 /** 缺省“进入交火”一侧：从这一侧出发的转移吃 enterHold。 */
-const DEFAULT_ENTER_STATES: ReadonlySet<MusicState> = new Set(["stealth"]);
+const DEFAULT_ENTER_STATES: ReadonlySet<MusicState> = new Set<"stealth">(["stealth"]);
+
+/** 未在配置里登记时的出厂滞后窗口；集中在这里，kit 不再内联常量。 */
+export const MUSIC_STATE_DEFAULTS: HysteresisOptions = {
+  enterHoldSeconds: 1,
+  exitHoldSeconds: 1.5,
+  cooldownSeconds: 0.5,
+};
 
 export function createMusicStateMachine(options: HysteresisOptions): MusicStateMachine {
   const pairs = options.pairs ? new Set(options.pairs) : DEFAULT_PAIRS;

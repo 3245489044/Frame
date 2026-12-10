@@ -20,12 +20,13 @@ import type { NormalizedAssetSpec, NormalizedVariantSpec, PropAffinity } from ".
 import {
   areaOf,
   colliderOf,
+  createAssetPoolCache,
   extentOf,
   groupAssetsByClass,
-  pickAssetFromPool,
-  poolFromGroup,
   variantOf,
   weightedPick,
+  type AssetPoolCache,
+  type AssetPoolSlot,
 } from "./assets.js";
 import type { RoomArchetype } from "./archetype.js";
 import { DEFAULT_MAX_COVERAGE, pickArchetype, resolveSlots } from "./archetype.js";
@@ -191,6 +192,14 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     // 房间主题：整间房散件优先同域（物流间、市政间、军械间），
     // 让一屋东西像同一个作业现场，而不是五类杂物混撒。
     const roomTheme = themeSpecs.length >= 2 ? pickThemeSpec(themeSpecs, room.role, options.rng) : null;
+    // 房间级候选池：角色 / 材质 / 主题分级在一间房里是常量，只有排除集变化。
+    // 预筛一次，把"每抽一次就重过滤整个类别池"的重复工作从 19 万次降到每房每槽一次。
+    const roomThemeContext = roomTheme ? { primary: roomTheme, companions: companionsOf(roomTheme) } : null;
+    // 静尺度不可行的资产先剔出去：净空后连"最小缩放"都塞不进这间房的候选，
+    // 每次抽到都只会被 buildSeats 全否掉，白白消耗一次抽取和一次座位枚举。
+    const roomAssets = fitAssetsForRoom(options.assets, room);
+    const roomGroups = roomAssets.length === options.assets.length ? assetGroups : groupAssetsByClass(roomAssets);
+    const pools = createAssetPoolCache(roomGroups, room.role, roomThemeContext);
 
     const archetype = pickArchetype(options.archetypes, room.role, area, options.rng, roomTheme);
     if (!archetype) continue;
@@ -219,7 +228,9 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
       for (let item = 0; item < resolved.count; item++) {
         const group = resolved.slot.group;
         const groupState = group ? groups.get(group) : undefined;
-        const slotExcluded = new Set<string>();
+        // 槽位候选只按「类别 × 材质 × 簇主题」取一次；排除集从这个物件的配额状态起步。
+        const slot = pools.slot(resolved.slot.class, resolved.material, groupState?.theme);
+        const slotExcluded = capExcluded(slot.base, resolved.slot.class, uses, globalUses, placedRoomCount);
 
         let choice: { asset: NormalizedAssetSpec; variant: NormalizedVariantSpec } | null = null;
         let seat: Seat | null = null;
@@ -228,17 +239,11 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
 
         // 实体掩体大件排不下时，排除该件、回退同池更小 footprint 的候选再试；
         // 覆盖率预算耗尽或候选池耗尽才放弃这一件。
-        for (let attempt = 0; attempt <= options.assets.length; attempt++) {
+        for (let attempt = 0; attempt <= slot.base.length; attempt++) {
           const picked = chooseAsset({
-            assets: options.assets,
-            groups: assetGroups,
-            className: resolved.slot.class,
-            role: room.role,
-            uses,
+            pools,
+            slot,
             groupState,
-            roomTheme,
-            themeContext: roomTheme ? { primary: roomTheme, companions: companionsOf(roomTheme) } : null,
-            material: resolved.material,
             exclude: slotExcluded,
             rng: options.rng,
           });
@@ -435,6 +440,9 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
         if (!decor) covered += footprintArea;
         uses.set(asset.id, (uses.get(asset.id) ?? 0) + 1);
         globalUses.set(asset.id, (globalUses.get(asset.id) ?? 0) + 1);
+        // 同款衰减体现在索引里：落位后刷新该件在本房各槽位的权重，
+        // 后续抽取自然滑向其它候选，不需要每次抽取重算 O(候选数) 的权重。
+        pools.notePlaced(asset.id, uses.get(asset.id) ?? 1);
 
         if (group) {
           const theme = themeOf(asset);
@@ -482,43 +490,76 @@ function pickThemeSpec(specs: readonly ThemeSpec[], role: LayoutRoom["role"], rn
   return scored[scored.length - 1].spec;
 }
 
+/**
+ * 房级尺寸预筛：扣掉两侧净空后，资产是否可能有任何合法座位。
+ *
+ * 只判尺寸，不判障碍（那要等实际座位枚举）。作用是砍掉"必然被拒"的候选：
+ * 大件在窄屋里被反复抽中、反复全否，是单件平均 190 次抽取的主要来源之一。
+ * 取最小缩放变体判断，保证不漏掉"小规格能塞进去"的资产。
+ */
+function fitAssetsForRoom(
+  assets: readonly NormalizedAssetSpec[],
+  room: LayoutRoom,
+): readonly NormalizedAssetSpec[] {
+  const width = room.max.x - room.min.x;
+  const depth = room.max.z - room.min.z;
+  return assets.filter((asset) => {
+    let scale = Infinity;
+    for (const variant of variantOf(asset)) scale = Math.min(scale, variant.scale);
+    if (!Number.isFinite(scale)) scale = 1;
+    const w = asset.size[0] * scale + asset.clearance * 2;
+    const d = asset.size[1] * scale + asset.clearance * 2;
+    if (width >= w - EPS && depth >= d - EPS) return true;
+    return asset.rotatable && width >= d - EPS && depth >= w - EPS;
+  });
+}
+
+/**
+ * 配额预筛：单房同款 / 全图同款已满的资产，直接从本次抽取的候选里剔掉。
+ * 交给 `pick` 前一次性算好，避免"抽中 → 判超限 → 排除 → 再抽"的空转。
+ */
+function capExcluded(
+  pool: readonly NormalizedAssetSpec[],
+  className: string,
+  uses: ReadonlyMap<string, number>,
+  globalUses: ReadonlyMap<string, number>,
+  roomCount: number,
+): Set<string> {
+  const useCap = useCapOf(className);
+  const globalCap = globalCapOf(className, roomCount);
+  const banned = new Set<string>();
+  for (const asset of pool) {
+    if ((uses.get(asset.id) ?? 0) >= useCap || (globalUses.get(asset.id) ?? 0) >= globalCap) banned.add(asset.id);
+  }
+  return banned;
+}
+
 /** 选资产 + 变体；同簇装满时换一个资产，避免“一簇全是同一种桶”。 */
 function chooseAsset(request: {
-  readonly assets: readonly NormalizedAssetSpec[];
-  readonly groups: ReadonlyMap<string, readonly NormalizedAssetSpec[]>;
-  readonly className: string;
-  readonly role: LayoutRoom["role"];
-  readonly uses: ReadonlyMap<string, number>;
+  /** 房间级候选池缓存：角色/材质/主题只算一次，逐次抽取只按排除集过滤。 */
+  readonly pools: AssetPoolCache;
+  /** 已按类别 × 材质 × 簇主题解析好的槽位候选（含权重索引）。 */
+  readonly slot: AssetPoolSlot;
   readonly groupState?: GroupState;
-  /** 房间主题规格：簇内没有主题时的兜底，让整间房成套。 */
-  readonly roomTheme?: ThemeSpec | null;
-  /** 主题分级上下文：主主题 + 配套族；缺省退回旧标签匹配。 */
-  readonly themeContext?: { primary: ThemeSpec; companions: readonly string[] } | null;
-  readonly material?: 'decor' | 'solid';
   readonly rng: Rng;
-  /** 调用方排除：上一个候选排不下时不再抽中。 */
-  readonly exclude?: ReadonlySet<string>;
+  /** 调用方排除：配额已满或上一个候选排不下的资产。 */
+  readonly exclude: ReadonlySet<string>;
 }): { asset: NormalizedAssetSpec; variant: NormalizedVariantSpec } | null {
-  const excluded = new Set<string>(request.exclude ?? []);
-  for (let attempt = 0; attempt < request.assets.length + 1; attempt++) {
-    const candidates = poolFromGroup(request.groups, {
-      className: request.className,
-      material: request.material,
-    });
-    const asset = pickAssetFromPool(candidates, {
-      role: request.role,
-      uses: request.uses,
-      rng: request.rng,
-      exclude: excluded,
-      material: request.material,
-      theme: request.groupState?.theme,
-      themeContext: request.themeContext ?? null,
-    });
+  // 排除集只在"簇装满"时才会增补：直接复用调用方那份，需要写时再拷——
+  // 外层每个 item 要重试上百次，逐次 `new Set(上游)` 会把 O(n²) 的拷贝塞进热路径。
+  let excluded: ReadonlySet<string> = request.exclude;
+  let owned = false;
+  for (let attempt = 0; attempt <= request.slot.base.length; attempt++) {
+    const asset = request.pools.pick(request.slot, { rng: request.rng, exclude: excluded });
     if (!asset) return null;
     const variant = weightedPick(variantOf(asset), (entry) => entry.weight, request.rng);
     if (!variant) return null;
     if (asset.cluster && request.groupState && request.groupState.count >= asset.cluster.max) {
-      excluded.add(asset.id);
+      if (!owned) {
+        excluded = new Set(excluded);
+        owned = true;
+      }
+      (excluded as Set<string>).add(asset.id);
       continue;
     }
     return { asset, variant };

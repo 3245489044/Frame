@@ -13,3 +13,8 @@ export { PointerInput } from './pointerInput.js';
 export type { PointerInputOptions, PointerInputStick } from './pointerInput.js';
 export { createTextTable } from './text.js';
 export type { TextMessage, TextParams, TextRef, TextTable, TextTableOptions } from './text.js';
+export { FixedStepSimulationHost } from './fixedStep.js';
+export type { FixedStepOptions } from './fixedStep.js';
+export { EventBus } from './events.js';
+export { ChannelRngService } from './channelRng.js';
+export type { RngService, SimClock, SimContext, SimSystem, SimulationHost } from './sim.js';

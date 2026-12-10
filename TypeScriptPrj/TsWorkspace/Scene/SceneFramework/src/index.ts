@@ -325,3 +325,32 @@ export type {
 } from "./interaction/index.js";
 export { InteractionController, InteractionRegistry, resolveFocus } from "./interaction/index.js";
 export type { InteractionEvents, InteractionTick } from "./interaction/index.js";
+
+// ─── 世界运行时（引用计数常驻 + 分帧构建，零 THREE）───────────────
+
+export type {
+  BuildBudget,
+  BuildContextLike,
+  BuildSchedulerOptions,
+  SchedulableStage,
+} from "./runtime/buildScheduler.js";
+export { BuildScheduler } from "./runtime/buildScheduler.js";
+export type {
+  DisposableWorld,
+  WorldHandleOf,
+  WorldManagerOf,
+  WorldManagerOptions,
+  WorldManagerStats,
+} from "./runtime/worldManager.js";
+export { WorldManagerImpl } from "./runtime/worldManager.js";
+
+// ─── 可见性 / LOD（纯 CPU 数学，执行在 scene-framework-three）──────
+
+export type {
+  CameraSnapshot,
+  RenderLodLevel,
+  RenderProxy,
+  RenderScenePort,
+  RenderSceneStats,
+} from "./render/renderSceneContracts.js";
+export { CulledRenderScene } from "./render/renderScene.js";

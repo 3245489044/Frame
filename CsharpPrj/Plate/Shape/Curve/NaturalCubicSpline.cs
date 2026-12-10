@@ -188,6 +188,101 @@ public static class NaturalCubicSpline
         return result;
     }
 
+    /// <summary>
+    /// 求站点二阶导（弯矩）。暴露出来是为了**反解**：样条对站点纵坐标是线性泛函，
+    /// 反求控制点时需要「单位响应」，光有等参数采样算不出来。
+    /// </summary>
+    public static double[] SecondDerivatives(
+        ReadOnlySpan<double> ts,
+        ReadOnlySpan<double> values,
+        ReadOnlySpan<double> endSlopes)
+    {
+        int n = ts.Length;
+        if (n == 0 || values.Length < n)
+        {
+            return Array.Empty<double>();
+        }
+
+        if (n == 1)
+        {
+            return new double[1];
+        }
+
+        var h = new double[n - 1];
+        for (int i = 0; i < n - 1; i++)
+        {
+            h[i] = ts[i + 1] - ts[i];
+            if (h[i] <= 0)
+            {
+                throw new ArgumentException("ts 必须严格递增");
+            }
+        }
+
+        if (n == 2)
+        {
+            return new double[2];
+        }
+
+        var m = new double[n];
+        if (endSlopes.Length >= 2)
+        {
+            SolveClamped(ts, values, h, endSlopes[0], endSlopes[1], m);
+        }
+        else
+        {
+            SolveNatural(values, h, m);
+        }
+
+        return m;
+    }
+
+    /// <summary>
+    /// 在任意参数 t 处求值（超出站点范围按端点外推为常数段边界值）。
+    /// 与 <see cref="Sample"/> 共用同一组弯矩，保证「等参数采样」与「逐点求值」结果一致。
+    /// </summary>
+    public static double Evaluate(
+        ReadOnlySpan<double> ts,
+        ReadOnlySpan<double> values,
+        ReadOnlySpan<double> secondDerivatives,
+        double t)
+    {
+        int n = ts.Length;
+        if (n == 0)
+        {
+            return 0;
+        }
+
+        if (n == 1)
+        {
+            return values[0];
+        }
+
+        if (t <= ts[0])
+        {
+            return values[0];
+        }
+
+        if (t >= ts[n - 1])
+        {
+            return values[n - 1];
+        }
+
+        int seg = 0;
+        while (seg < n - 2 && t > ts[seg + 1])
+        {
+            seg++;
+        }
+
+        double hi = ts[seg + 1] - ts[seg];
+        double dx = t - ts[seg];
+        double m0 = secondDerivatives[seg];
+        double m1 = secondDerivatives[seg + 1];
+        double b = ((values[seg + 1] - values[seg]) / hi) - ((hi * ((2 * m0) + m1)) / 6);
+        double c = m0 / 2;
+        double d = (m1 - m0) / (6 * hi);
+        return values[seg] + (b * dx) + (c * dx * dx) + (d * dx * dx * dx);
+    }
+
     private static double[] Emit(
         ReadOnlySpan<double> ts,
         ReadOnlySpan<double> values,

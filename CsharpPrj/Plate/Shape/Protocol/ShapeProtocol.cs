@@ -22,7 +22,7 @@ namespace PlateShape.Protocol;
 public static class ShapeProtocol
 {
     /// <summary>协议版本；改动任何算子的载荷布局都必须 +1（JS 侧启动即校验）。</summary>
-    public const int AbiVersion = 1;
+    public const int AbiVersion = 4;
 
     public const int StatusOk = 0;
     public const int StatusBadOp = -1;
@@ -37,7 +37,13 @@ public static class ShapeProtocol
     /// <summary>剖面采样：控制点行 → 等参数位置采样行。</summary>
     public const int OpSampleProfile = 1;
 
-    public const int OpCount = 2;
+    /// <summary>剖面反解：目标轮廓点 → 控制站纵坐标（带二阶差分正则与下界约束）。</summary>
+    public const int OpFitProfile = 2;
+
+    /// <summary>隐式装配：基本体场 → 等值面网格（位置/法线/材质标签）。</summary>
+    public const int OpImplicitMesh = 3;
+
+    public const int OpCount = 4;
 
     /// <summary>小端写入器（按需扩容，单次调用内复用）。</summary>
     public sealed class Writer

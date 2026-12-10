@@ -233,8 +233,12 @@ export interface LayoutSurfaceRegion {
   readonly surface: string;
   readonly rect: LayoutRect;
   /**
-   * 是否按地面切开：`true` 时产品按地面格细分这张面，`false`/缺省才是一张平板。
-   * 单张平板只取一个高度，跨坡必然一侧埋一侧悬——所以"跨坡就声明 drape"由审计强制。
+   * 是否按地面切开：**缺省为 `true`**（跨坡时按地面格细分这张面）。
+   *
+   * 为什么要翻转缺省：CAD 里"一块铺装是一张面"是常态，但在这类起伏场地上，
+   * 单张平板只取一个高度，跨坡必然一侧埋土、一侧悬空。所以"贴地"才是安全缺省，
+   * 只有明确知道这块面是水平的（机库地坪、室内楼板）才写 `drape: false`；
+   * 那样一旦它真的跨了坡，`ground/drape` 会把它报出来。
    */
   readonly drape?: boolean;
   /** 可选渲染参数（如散布种子），原样透传给产品装配层。 */

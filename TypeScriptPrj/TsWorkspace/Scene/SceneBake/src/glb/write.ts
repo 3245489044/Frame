@@ -214,7 +214,51 @@ export interface GlbWriteResult {
   readonly gltf: Record<string, unknown>;
 }
 
-export function writeGlb(asset: BakedAsset): GlbWriteResult {
+export interface GlbWriteOptions {
+  /**
+   * 贴图边长上限（2 的幂）：低模档按距离缩放贴图分辨率用。
+   * 缺省 = 不缩（源档产物与改动前逐位一致）。
+   */
+  readonly textureSizeCap?: number;
+}
+
+/** 把边长夹到 2 的幂，且不超过上限。 */
+function capTextureSize(size: number, cap: number | undefined): number {
+  if (cap === undefined || !(cap > 0) || cap >= size) return size;
+  let result = 64;
+  for (let candidate = 64; candidate <= size; candidate *= 2) {
+    if (candidate <= cap) result = candidate;
+  }
+  return result;
+}
+
+/** 2×2 盒式降采样（RGBA，边长按 2 的幂整除）；用于低模档减贴图字节。 */
+function downsampleRgba(rgba: Uint8Array, size: number, target: number): Uint8Array {
+  let source = rgba;
+  let current = size;
+  while (current > target) {
+    const half = current >> 1;
+    const out = new Uint8Array(half * half * 4);
+    for (let y = 0; y < half; y++) {
+      for (let x = 0; x < half; x++) {
+        const at = (y * half + x) * 4;
+        for (let channel = 0; channel < 4; channel++) {
+          const sum =
+            (source[((y * 2) * current + x * 2) * 4 + channel] as number) +
+            (source[((y * 2) * current + x * 2 + 1) * 4 + channel] as number) +
+            (source[((y * 2 + 1) * current + x * 2) * 4 + channel] as number) +
+            (source[((y * 2 + 1) * current + x * 2 + 1) * 4 + channel] as number);
+          out[at + channel] = Math.round(sum / 4);
+        }
+      }
+    }
+    source = out;
+    current = half;
+  }
+  return source;
+}
+
+export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbWriteResult {
   const bin = new ByteWriter();
   const bufferViews: BufferViewDef[] = [];
   const accessors: AccessorDef[] = [];
@@ -275,10 +319,17 @@ export function writeGlb(asset: BakedAsset): GlbWriteResult {
       pbr["roughnessFactor"] = 1;
     }
     if (pixels) {
-      const size = material.textureSize;
-      const albedoPng = encodePng({ width: size, height: size, rgba: rgbaBytes(pixels.albedo) });
-      const normalPng = encodePng({ width: size, height: size, rgba: rgbaBytes(pixels.normal) });
-      const ormPng = encodePng({ width: size, height: size, rgba: rgbaBytes(pixels.orm) });
+      // 低模档可以按档压贴图：源档不设上限，产物与改动前逐位一致。
+      const size = capTextureSize(material.textureSize, options.textureSizeCap);
+      const encode = (rgba: Uint8Array): Uint8Array =>
+        encodePng({
+          width: size,
+          height: size,
+          rgba: size === material.textureSize ? rgba : downsampleRgba(rgba, material.textureSize, size),
+        });
+      const albedoPng = encode(rgbaBytes(pixels.albedo));
+      const normalPng = encode(rgbaBytes(pixels.normal));
+      const ormPng = encode(rgbaBytes(pixels.orm));
 
       const albedoImage = images.push({
         bufferView: addBufferView(albedoPng),

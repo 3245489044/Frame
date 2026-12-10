@@ -187,6 +187,44 @@ test('EventQueue：drain 重入与非法容量都直接报错', () => {
   assert.throws(() => new EventQueue(0), /容量必须是正整数/);
 });
 
+test('World：销毁钩子里还能读到组件（拆表现要最后一份值）', () => {
+  const world = new World();
+  const Body = defineObject('infra.Body3', () => ({ tag: '' }));
+  const entity = world.spawn({ type: Body, value: { tag: 'corpse' } });
+
+  let seen = null;
+  let aliveAtHook = null;
+  const off = world.onEntityDestroyed((handle) => {
+    aliveAtHook = world.isAlive(handle);
+    seen = world.get(handle, Body).tag;
+  });
+  world.destroy(entity);
+  off();
+
+  assert.equal(aliveAtHook, true, '钩子触发时实体尚未摘行');
+  assert.equal(seen, 'corpse');
+  assert.equal(world.isAlive(entity), false);
+  assert.equal(world.entityCount, 0);
+});
+
+test('World：销毁钩子里禁止同步改结构，但允许投递命令', () => {
+  const world = new World();
+  const entity = world.spawn(Position);
+  const queued = [];
+  world.onEntityDestroyed((handle) => {
+    assert.throws(() => world.add(handle, Speed), /不能在 onEntityDestroyed 钩子里同步执行/);
+    assert.throws(() => world.spawn(Position), /不能在 onEntityDestroyed 钩子里同步执行/);
+    world.commands.spawn({ type: Position, value: { x: 5, z: 5 } });
+    queued.push(handle);
+  });
+
+  world.destroy(entity);
+  assert.equal(world.query(Position).count, 0, '投递的命令要等 flush');
+  world.flush();
+  assert.equal(world.query(Position).count, 1, 'flush 后命令生效');
+  assert.equal(queued.length, 1);
+});
+
 test('World：销毁后句柄失效、版本递增、复用槽位不复活旧句柄', () => {
   const world = new World();
   const first = world.spawn(Position);

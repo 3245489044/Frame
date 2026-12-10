@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { SceneBakeError } from "../errors.js";
 import { writeBytesAtomic } from "../io.js";
 import { bakePlan } from "../pipeline/bake.js";
+import { buildResolutionTiers } from "../bake/resolutionTiers.js";
 import { lodIssues } from "../compose/lod.js";
 import { planFileFromReport, planRecipe, type PlanFile } from "../pipeline/solve.js";
 import { loadRecipe } from "../recipe/load.js";
@@ -39,6 +40,8 @@ export interface BuildSlice {
   readonly atlas?: Record<string, unknown>;
   /** 多档 LOD 登记（04-B）：档位 / 预算 / 折减集 / 共享复用对账。 */
   readonly lod?: Record<string, unknown>;
+  /** 低模档文件（名 → 绝对路径）；档位身份仍看 `lod.tiers[].entryHash`，路径只作对账。 */
+  readonly lodFiles?: Record<string, string>;
 }
 
 export function runBake(params: BakeParams): ActionResult {
@@ -72,10 +75,35 @@ export function runBake(params: BakeParams): ActionResult {
     planned = planRecipe(loaded);
   }
 
-  const build = bakePlan(loaded, planned);
+  // 低模档产线：过程化配方走「参数域重建」（同一套公式、低采样密度），
+  // 外部装配件没有公式可重建，才退回网格后处理折减。
+  const build = bakePlan(
+    loaded,
+    planned,
+    loaded.compose
+      ? {}
+      : {
+          lodTierBuilder: (asset) =>
+            buildResolutionTiers(loaded, loaded.budget.lod.tiers, {
+              sourceTriangles: asset.stats.uniqueTriangleCount,
+              tangents: loaded.budget.textures === "embedded",
+            }),
+        },
+  );
 
   const modelPath = resolve(params.modelPath ?? join(outDir, `${loaded.name}.glb`));
   writeBytesAtomic(modelPath, build.bytes);
+
+  // 低模档各出一份 GLB：命名 `<stem>.lod<序号>.glb`（序号 = 档位在表里的位置，high 恒为 0）。
+  // 档位身份（entryHash）只认哈希，不认路径；这里的路径只进报告的对账字段。
+  const stem = modelPath.replace(/\.glb$/i, "");
+  const lodPaths = new Map<string, string>();
+  build.lodTiers.forEach((tier, index) => {
+    const path = `${stem}.lod${index + 1}.glb`;
+    assertOutputPath(path, "lodPath");
+    writeBytesAtomic(path, tier.bytes);
+    lodPaths.set(tier.name, path);
+  });
 
   const stats: Record<string, number> = { ...build.asset.stats };
   const data = {
@@ -91,8 +119,16 @@ export function runBake(params: BakeParams): ActionResult {
     materialCount: build.asset.stats.materialCount,
     textureSizeMax: build.asset.stats.textureSizeMax,
     fileBytes: build.bytes.length,
+    lodTiers: build.lodTiers.map((tier) => ({
+      name: tier.name,
+      triangleCount: tier.triangleCount,
+      vertexCount: tier.vertexCount,
+      fileBytes: tier.fileBytes,
+      glbSha256: tier.glbSha256,
+      path: lodPaths.get(tier.name) ?? null,
+      reachedTarget: tier.reachedTarget,
+    })),
   };
-
   const buildSlice: BuildSlice = {
     schema: "scene-build/v1",
     name: loaded.name,
@@ -107,6 +143,7 @@ export function runBake(params: BakeParams): ActionResult {
     generatedBy: "SceneBake/0.1.0",
     atlas: { ...build.atlas },
     lod: { ...build.lod },
+    ...(lodPaths.size > 0 ? { lodFiles: Object.fromEntries(lodPaths) } : {}),
   };
 
   // 档位超预算 / 图集装不下：都是「必须被看见」的状态，进告警而不是塞进日志。
@@ -131,8 +168,11 @@ export function runBake(params: BakeParams): ActionResult {
     );
   }
 
+  const lodSummary = build.lodTiers
+    .map((tier) => `${tier.name} ${tier.triangleCount} 三角 / ${(tier.fileBytes / 1024).toFixed(0)} KB`)
+    .join("，");
   return success(
-    `已烘焙 ${loaded.name}.glb（${build.asset.stats.triangleCount} 三角 / ${build.bytes.length} 字节）`,
+    `已烘焙 ${loaded.name}.glb（${build.asset.stats.triangleCount} 三角 / ${build.bytes.length} 字节）${lodSummary ? ` + LOD：${lodSummary}` : ""}`,
     {
       ...data,
       buildSlice,

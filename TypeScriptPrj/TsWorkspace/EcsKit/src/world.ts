@@ -107,6 +107,8 @@ export class World {
   private liveCount = 0;
 
   private iterating = 0;
+  /** 正在执行 `onEntityDestroyed` 钩子的层数：钩子里世界还是"活着"的，但不许改结构。 */
+  private destroyNotifying = 0;
 
   private readonly createdHooks: Array<(entity: Entity) => void> = [];
   private readonly destroyedHooks: Array<(entity: Entity) => void> = [];
@@ -209,9 +211,23 @@ export class World {
     return entity;
   }
 
+  /**
+   * 销毁实体。
+   *
+   * `onEntityDestroyed` 在**摘行之前**通知：表现层拆模型时常常需要最后一份组件值
+   * （`Pose.pos` 决定碎屑从哪来、`Spec` 决定用哪种特效），摘完再通知就只能拿到一个
+   * 已经读不出组件的句柄。代价是钩子执行期间世界仍是"实体活着"的状态，所以钩子里
+   * 禁止任何同步结构变更（加删组件、spawn、destroy）——需要就投 `world.commands`。
+   */
   destroy(entity: Entity): boolean {
     this.assertStructuralChange('destroy');
     if (!this.isAlive(entity)) return false;
+    this.destroyNotifying++;
+    try {
+      this.notifyDestroyed(entity);
+    } finally {
+      this.destroyNotifying--;
+    }
     const index = entityIndex(entity);
     const archetype = this.archetypeList[this.locationsArchetype[index]];
     const chunkIndex = this.locationsChunk[index];
@@ -226,7 +242,6 @@ export class World {
     this.versions[index] = nextVersion(this.versions[index]);
     this.freeSlots.push(index);
     this.liveCount--;
-    this.notifyDestroyed(entity);
     return true;
   }
 
@@ -542,6 +557,12 @@ export class World {
   }
 
   private assertStructuralChange(operation: string): void {
+    if (this.destroyNotifying > 0) {
+      throw new Error(
+        `${operation} 不能在 onEntityDestroyed 钩子里同步执行（此时实体还没摘行，迁移会让销毁指向错行）。` +
+          '请改用 world.commands.* 投递，钩子返回后统一结算。',
+      );
+    }
     if (this.iterating > 0) {
       throw new Error(
         `${operation} 不能在查询遍历中执行（swap-remove 会挪走正在遍历的行）。` +

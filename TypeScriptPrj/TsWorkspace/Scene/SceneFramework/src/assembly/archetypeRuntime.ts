@@ -68,6 +68,14 @@ export interface PartSpec {
   /** 全尺寸（c/w/e） */
   size?: Vec3;
   bevel?: number;
+  /**
+   * 圆角比例：半径 = br × 最小边（与 `bevel` 二选一，比例优先）。
+   *
+   * 存在的理由不是"多一个字段"，而是同一个族的形状不该随尺寸漂移：绝对值写死时，
+   * 0.6 m 与 1.5 m 两档的圆角占边长比例会从 2% 掉到 0.8%，读起来像两种工艺。
+   * 比例只在写入侧参与解析（`resolveBevel`），行里落的仍是绝对值，下游解码器不用改。
+   */
+  br?: number;
   bs?: number;
   bl?: number;
   /**
@@ -138,12 +146,25 @@ export interface PropGroup {
 export const r4 = (v: number): number => Math.round(v * 10000) / 10000;
 export const vec3 = (v: Vec3): Vec3 => [r4(v[0]), r4(v[1]), r4(v[2])];
 
+/**
+ * 圆角半径的唯一解析口：比例（`br`）优先，否则用绝对值（`bevel`），并按最小边钳制。
+ *
+ * 写入（toRow）、估算（triOf）、默认段数（defaultBevelSegments）三处必须走同一个函数，
+ * 否则"行字节 / 三角口径 / 段数"会各算各的——历史上这三处漂移过三次。
+ */
+export function resolveBevel(p: PartSpec): number {
+  const size = (p.size as Vec3 | undefined) ?? [0, 0, 0];
+  const minSide = Math.min(...size.map((v) => Math.abs(v)));
+  const raw = p.br !== undefined ? p.br * minSide : (p.bevel ?? (p.k === "w" ? 0.008 : 0.012));
+  if (!(raw > 0) || !(minSide > 0)) return 0;
+  return Math.min(raw, minSide * 0.2);
+}
+
 export function toRow(p: PartSpec, mi: number): CompactRow {
   const rot = p.rot ? vec3(p.rot) : undefined;
   if (p.k === "c" || p.k === "w") {
     const size = p.size as Vec3;
-    const minSide = Math.min(...size.map(Math.abs));
-    const bv = Math.min(p.bevel ?? (p.k === "w" ? 0.008 : 0.012), minSide * 0.2);
+    const bv = resolveBevel(p);
     // bevelSegments 的唯一默认来自 bevelSegmentsFor(minSide)：大块体给 4 段、中件 3 段、薄片 1–2 段。
     // 默认值 2 时不写 extra（省字节）；任何非 2 的档位都写进 extra，烘焙端读到的就是它。
     const bs = p.bs ?? 2;
@@ -193,11 +214,11 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
 export function triOf(p: PartSpec): number {
   if (p.k === "c") {
     // 圆角盒三角口径与烘焙端一致：12 + 16s + 16s²（s=1→44, s=2→108, s=3→204, s=4→332）；bevel=0 退化为 12 三角直角盒
-    if ((p.bevel ?? 0.012) <= 0) return 12;
+    if (resolveBevel(p) <= 0) return 12;
     const s = p.bs ?? 2;
     return 12 + 16 * s + 16 * s * s;
   }
-  if (p.k === "w") return (p.bevel ?? 0.008) > 0 ? 96 : 12;
+  if (p.k === "w") return resolveBevel(p) > 0 ? 96 : 12;
   if (p.k === "p" || p.k === "t") return (p.seg ?? 14) * 4 + 8;
   if (p.k === "l") {
     const n = (p.profile ?? []).length;
@@ -285,8 +306,7 @@ export function bevelSegmentsFor(minSide: number): 1 | 2 | 3 | 4 {
 export function defaultBevelSegments(p: PartSpec): number {
   const size = (p.size as Vec3 | undefined) ?? [0, 0, 0];
   const minSide = Math.min(...size.map(Math.abs));
-  const bv = Math.min(p.bevel ?? (p.k === "w" ? 0.008 : 0.012), minSide * 0.2);
-  return bv > 0 ? bevelSegmentsFor(minSide) : 2;
+  return resolveBevel(p) > 0 ? bevelSegmentsFor(minSide) : 2;
 }
 
 export function budgetOf(tris: number): number {

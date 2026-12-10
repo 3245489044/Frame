@@ -25,5 +25,9 @@ public sealed class TaskStateStore
     public TaskStateMachine? Get(string id)
         => string.IsNullOrWhiteSpace(id) ? null : _states.TryGetValue(id, out var s) ? s : null;
 
+    /// <summary>移除状态槽（任务载体行已删除 ⇒ 内存态不得继续冒充事实）。</summary>
+    public bool Remove(string id)
+        => !string.IsNullOrWhiteSpace(id) && _states.TryRemove(id, out _);
+
     public IEnumerable<string> GetAllIds() => _states.Keys.ToArray();
 }

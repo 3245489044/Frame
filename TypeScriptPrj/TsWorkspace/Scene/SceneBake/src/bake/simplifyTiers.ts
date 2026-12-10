@@ -1,0 +1,258 @@
+/**
+ * LOD 档位执行端：把「档位登记」变成真的低模 GLB。
+ *
+ * `compose/lod.ts` 一直只能登记描述（`descriptor-only`），因为拓扑重写没有执行端。
+ * 本模块接上 `scene-framework` 的 `simplifyMesh`，逐网格折减到该档目标三角数，
+ * 再按同一套写端（`glb/write.ts`）出字节，于是每档都有独立哈希、独立文件。
+ *
+ * 三条纪律：
+ * 1. **逐网格折减、节点结构不动**：LOD 变的是几何密度，不是装配关系。节点/落点/材质槽
+ *    原样保留，消费端换文件即可，不需要第二套节点表。
+ * 2. **折不动的网格原样保留**：多材质槽网格（三角分组语义会被重排破坏）、带顶点色的网格
+ *    （属性映射未实现）一律跳过并在报告里留痕，绝不悄悄产出一份错色的低模。
+ * 3. **目标达成如实登记**：折减率受合法性检查限制，达不到目标就记真实三角数，
+ *    由 `lodIssues` 归到告警，不四舍五入成「差不多」。
+ */
+
+import { computeTangents, simplifyMesh } from "scene-framework";
+import { writeGlb } from "../glb/write.js";
+import { sha256Hex } from "../hash.js";
+import type { ResolvedLodTier } from "../recipe/budget.js";
+import type { BakedAsset, BakedMesh, BakedStats } from "./types.js";
+
+/** 单档产物（未落盘）。 */
+export interface LodTierBuild {
+  readonly name: string;
+  readonly density: number;
+  /** 该档目标三角数（按唯一几何算）。 */
+  readonly targetTriangles: number;
+  /** 实际达成的三角数（唯一几何口径）。 */
+  readonly triangleCount: number;
+  readonly vertexCount: number;
+  readonly bytes: Uint8Array;
+  readonly glbSha256: string;
+  readonly fileBytes: number;
+  readonly collapsedEdges: number;
+  readonly rejectedCollapses: number;
+  /** 被跳过的网格数（多槽 / 顶点色）与它们的键，供报告对账。 */
+  readonly skippedMeshes: number;
+  readonly skippedMeshKeys: readonly string[];
+  readonly reachedTarget: boolean;
+  /** 产线策略：`mesh` = 网格后处理折减（外部/装配资产）；`resolution` = 参数域重建（过程化配方）。 */
+  readonly strategy: "mesh" | "resolution";
+}
+
+export interface BuildLodTiersOptions {
+  /** 是否写切线（与源档同口径：贴图内嵌时才需要）。 */
+  readonly tangents?: boolean;
+}
+
+/**
+ * 面积配额（water-filling）：按表面积比例分预算，碰到「不该再压」的件就把余额
+ * 让给还能压的件，直到预算分完或全部顶到上限。
+ *
+ * 之所以不直接 `share × budget`：碎件（纽扣、指节、徽记）面积占比极小而三角数
+ * 有个保底，硬按比例给会把它们的份额压到保底以下，剩下的预算就白扔了 —— 实测
+ * 下手那一版 medium 档只剩 39.6k / 目标 53.3k，等于白白丢掉四分之一质量。
+ */
+function allocateQuotas(areas: readonly number[], sourceTriangles: readonly number[], budget: number): number[] {
+  const count = areas.length;
+  const floor = 24;
+  const caps = sourceTriangles.map((tris) => Math.max(floor, Math.round(tris * 0.95)));
+  const quotas = sourceTriangles.map(() => floor);
+  const open = new Set<number>();
+  let remaining = Math.max(0, budget - floor * count);
+  for (let index = 0; index < count; index++) {
+    if ((caps[index] as number) > floor) open.add(index);
+  }
+
+  while (open.size > 0 && remaining > 0) {
+    let weightSum = 0;
+    for (const index of open) weightSum += areas[index] as number;
+    if (!(weightSum > 0)) {
+      // 全零面积（退化件）：按件均分。
+      weightSum = open.size;
+    }
+    let spent = 0;
+    const capped: number[] = [];
+    for (const index of open) {
+      const weight = weightSum > 0 && (areas[index] as number) > 0 ? (areas[index] as number) : 1;
+      const want = (remaining * weight) / (weightSum > 0 ? weightSum : open.size);
+      const next = Math.min(caps[index] as number, quotas[index] as number + Math.floor(want));
+      spent += next - (quotas[index] as number);
+      quotas[index] = next;
+      if (next >= (caps[index] as number)) capped.push(index);
+    }
+    remaining -= spent;
+    for (const index of capped) open.delete(index);
+    // 浮点或整数取整导致分不动了就收手，别死循环。
+    if (spent === 0) break;
+  }
+
+  return quotas;
+}
+
+/** 网格表面积（三角面积求和）：面积配额的分母。 */
+function meshArea(mesh: BakedMesh): number {
+  const { positions, indices } = mesh;
+  let area = 0;
+  for (let at = 0; at + 2 < indices.length; at += 3) {
+    const a = (indices[at] as number) * 3;
+    const b = (indices[at + 1] as number) * 3;
+    const c = (indices[at + 2] as number) * 3;
+    const ux = (positions[b] as number) - (positions[a] as number);
+    const uy = (positions[b + 1] as number) - (positions[a + 1] as number);
+    const uz = (positions[b + 2] as number) - (positions[a + 2] as number);
+    const vx = (positions[c] as number) - (positions[a] as number);
+    const vy = (positions[c + 1] as number) - (positions[a + 1] as number);
+    const vz = (positions[c + 2] as number) - (positions[a + 2] as number);
+    area += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  }
+  return area;
+}
+
+/** 网格是否可折减：多材质槽 / 顶点色网格暂不折（语义会被重排破坏）。 */
+function reducible(mesh: BakedMesh): boolean {
+  if (mesh.slots && mesh.slots.length > 0) return false;
+  if (mesh.colors && mesh.colors.length > 0) return false;
+  return true;
+}
+
+function simplifyMeshOf(
+  mesh: BakedMesh,
+  targetTriangles: number,
+  options: BuildLodTiersOptions,
+): { mesh: BakedMesh; skipped: boolean; collapsedEdges: number; rejectedCollapses: number } {
+  const sourceTriangles = mesh.indices.length / 3;
+  if (!reducible(mesh) || sourceTriangles <= 8 || targetTriangles >= sourceTriangles) {
+    return { mesh, skipped: true, collapsedEdges: 0, rejectedCollapses: 0 };
+  }
+
+  const simplified = simplifyMesh(
+    { positions: mesh.positions, indices: mesh.indices, uvs: mesh.uvs },
+    { targetTriangles },
+  );
+  if (simplified.triangleCount === 0) {
+    return { mesh, skipped: true, collapsedEdges: 0, rejectedCollapses: 0 };
+  }
+
+  const tangents =
+    options.tangents === true && simplified.uvs
+      ? computeTangents({
+          positions: simplified.positions,
+          normals: simplified.normals,
+          uvs: simplified.uvs,
+          indices: simplified.indices,
+        }).tangents
+      : null;
+
+  return {
+    mesh: {
+      key: `${mesh.key}|lod`,
+      materialId: mesh.materialId,
+      positions: simplified.positions,
+      normals: simplified.normals,
+      uvs: simplified.uvs,
+      colors: null,
+      tangents,
+      indices: simplified.indices,
+    },
+    skipped: false,
+    collapsedEdges: simplified.collapsedEdges,
+    rejectedCollapses: simplified.rejectedCollapses,
+  };
+}
+
+function restats(asset: BakedAsset, meshes: readonly BakedMesh[]): BakedStats {
+  let uniqueTriangles = 0;
+  let vertices = 0;
+  const triangleByMesh: number[] = [];
+  for (const mesh of meshes) {
+    const triangles = mesh.indices.length / 3;
+    triangleByMesh.push(triangles);
+    uniqueTriangles += triangles;
+    vertices += mesh.positions.length / 3;
+  }
+  let drawn = 0;
+  for (const node of asset.nodes) {
+    const triangles = triangleByMesh[node.meshIndex];
+    if (triangles !== undefined) drawn += triangles;
+  }
+  return {
+    ...asset.stats,
+    triangleCount: drawn,
+    uniqueTriangleCount: uniqueTriangles,
+    vertexCount: vertices,
+    meshCount: meshes.length,
+  };
+}
+
+/**
+ * 按档位表产出低模资产与字节。
+ *
+ * 密度 ≥ 1 的档就是源档，不在这里出（它的身份是烘焙主产物）；超预算档也不出，
+ * 由 `compose/lod.ts` 记 `rejected-budget`。
+ */
+export function buildLodTiers(
+  asset: BakedAsset,
+  tiers: readonly ResolvedLodTier[],
+  options: BuildLodTiersOptions = {},
+): LodTierBuild[] {
+  const builds: LodTierBuild[] = [];
+
+  for (const tier of tiers) {
+    if (tier.density >= 1) continue;
+    const target = Math.max(4, Math.round(asset.stats.uniqueTriangleCount * tier.density));
+    if (tier.maxTriangles !== null && target > tier.maxTriangles) continue;
+
+    const meshes: BakedMesh[] = [];
+    const skippedMeshes: string[] = [];
+    let collapsedEdges = 0;
+    let rejectedCollapses = 0;
+
+    // 配额按表面积分：三角预算的本质是「外形要花多少面」，不是「每个件都砍一半」。
+    // 逐件同比例会把大面（裙面、外套）和碎件（纽扣、指节）一起砍，裙褶这种
+    // 保形全靠面密度的部位先烂，而指甲盖大小的件砍掉 3/4 也没人看得出来。
+    const quotas = allocateQuotas(
+      asset.meshes.map((mesh) => meshArea(mesh)),
+      asset.meshes.map((mesh) => mesh.indices.length / 3),
+      target,
+    );
+
+    for (let index = 0; index < asset.meshes.length; index++) {
+      const mesh = asset.meshes[index] as BakedMesh;
+      const meshTarget = quotas[index] as number;
+      const result = simplifyMeshOf(mesh, meshTarget, options);
+      if (result.skipped && !reducible(mesh)) skippedMeshes.push(mesh.key);
+      meshes.push(result.mesh);
+      collapsedEdges += result.collapsedEdges;
+      rejectedCollapses += result.rejectedCollapses;
+    }
+
+    const stats = restats(asset, meshes);
+    const tierAsset: BakedAsset = { ...asset, meshes, stats };
+    // 贴图也跟着档位降：低模档看的是距离，纹理密度按同一比例缩，字节才不会全被 24 张 PNG 占着。
+    const textureSizeCap = Math.max(64, Math.round(asset.stats.textureSizeMax * tier.density));
+    const { bytes } = writeGlb(tierAsset, { textureSizeCap });
+
+    builds.push({
+      name: tier.name,
+      density: tier.density,
+      targetTriangles: target,
+      triangleCount: stats.uniqueTriangleCount,
+      vertexCount: stats.vertexCount,
+      bytes,
+      glbSha256: sha256Hex(bytes),
+      fileBytes: bytes.length,
+      collapsedEdges: collapsedEdges,
+      rejectedCollapses,
+      skippedMeshes: skippedMeshes.length,
+      skippedMeshKeys: skippedMeshes,
+      // 达成判据按全档唯一三角数算（逐网格守恒不成立：小网格有最小三角数下限）。
+      reachedTarget: stats.uniqueTriangleCount <= Math.round(target * 1.05),
+      strategy: "mesh",
+    });
+  }
+
+  return builds;
+}

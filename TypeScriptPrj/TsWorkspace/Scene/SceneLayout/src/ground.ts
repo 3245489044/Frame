@@ -165,6 +165,29 @@ interface ResolvedPad {
 }
 
 /**
+ * 平台叠放顺序：**全框架只有这一处定义**。
+ *
+ * 谁在上：`priority` 大者 → 面积小者 → id 字典序。语义是"更具体的要求压过更笼统的要求"：
+ * 库房地块压过整片院子，房间地坪压过地块。
+ *
+ * 为什么必须导出：产品侧常常要**自己栅格化**同一份平台（高度场先烘一遍再采样）。
+ * 如果两边各写一套顺序，同一格会解出两个高度——装配体按 A 落位、地面按 B 起伏，
+ * 就变成"楼悬在土里"。唯一顺序是这条契约的一部分，不是实现细节。
+ */
+export function orderGroundPads<T extends { readonly id: string; readonly rect: GroundRect; readonly priority?: number }>(
+  pads: readonly T[],
+): T[] {
+  return pads
+    .slice()
+    .sort(
+      (a, b) =>
+        (b.priority ?? 0) - (a.priority ?? 0) ||
+        areaOf(a.rect) - areaOf(b.rect) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+}
+
+/**
  * 计划 → 可采样的地面。
  *
  * `h: 'auto'` 与 `edge: 'auto'` 在这里一次解完（用下层高度，不含平台自身），
@@ -178,7 +201,8 @@ export function resolveGround(plan: GroundPlan): GroundSurface {
 
   const fieldAt = (x: number, z: number): number => (field ? sampleField(field, x, z) : 0);
 
-  const pads: ResolvedPad[] = plan.pads.map((pad) => {
+  // 顺序即语义：先按统一规则排一次，后面"首个命中即此格归属"才和产品侧栅格化一致。
+  const pads: ResolvedPad[] = orderGroundPads(plan.pads).map((pad) => {
     const base = rangeOf(fieldAt, pad.rect, cell);
     const h = pad.h === "auto" ? seatValue(base, pad.seat ?? "mid") : pad.h;
     // 平台自身与下层的最大偏离：auto 边缘按它分档，缓坡按它反推宽度。
@@ -194,12 +218,6 @@ export function resolveGround(plan: GroundPlan): GroundSurface {
     return { id: pad.id, owner: pad.owner, rect: pad.rect, h, edge, apron, priority: pad.priority ?? 0 };
   });
 
-  pads.sort(
-    (a, b) =>
-      b.priority - a.priority ||
-      areaOf(a.rect) - areaOf(b.rect) ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
   const ramps = (plan.ramps ?? [])
     .slice()
     .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -545,11 +563,12 @@ export function auditGround(
   for (const region of plan.zone?.surfaces ?? []) {
     const drop = surface.range(region.rect).drop;
     if (drop > surfaceDropMax) surfaceDropMax = drop;
-    if (!region.drape && drop > drapeTolerance) {
+    // 贴地是缺省（`drape !== false`）；这里只在"明确声明成平板却跨了坡"时报。
+    if (region.drape === false && drop > drapeTolerance) {
       issues.push({
         code: "ground/drape",
         message:
-          `表面分区 ${region.id} 跨 ${drop.toFixed(2)}m 落差但未声明 drape，` +
+          `表面分区 ${region.id} 跨 ${drop.toFixed(2)}m 落差却声明成平铺（drape:false），` +
           `单张平板会一侧埋进地、一侧悬空`,
         id: region.id,
       });

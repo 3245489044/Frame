@@ -750,6 +750,8 @@ public static class DeclaredBundleBuilder
         foreach (var machine in compilation.Machines)
         {
             if (string.IsNullOrWhiteSpace(machine.MachineId)) continue;
+            // 外部权威机（authority=external）拓扑归实现面；manifest 只收声明面拓扑机。
+            if (machine.IsExternal) continue;
 
             IReadOnlyList<string> states = Array.Empty<string>();
             if (!string.IsNullOrWhiteSpace(machine.OverSpaceId)

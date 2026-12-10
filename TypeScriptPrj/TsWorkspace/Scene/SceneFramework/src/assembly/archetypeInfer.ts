@@ -107,6 +107,8 @@ interface RowPlan {
   sides?: number;
   bs?: number;
   bevel?: number;
+  /** 比例圆角（与 bevel 互斥）：重建时按尺寸还原半径 */
+  ratio?: number;
   /** 逐行尾槽里与几何无关的常量（`bl`/`w` 之类）：各样品必须完全一致才带得动 */
   extra?: Record<string, unknown>;
 }
@@ -156,12 +158,27 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
     slotOf[ri] = slot;
   }
 
-  // 圆角名义值
+  // 圆角：**比例优先**。同一行的 bevel/minSide 在各样品间恒定，说明它是比例圆角——
+  // 反解成 br，重建时由 resolveBevel 按尺寸还原；否则退回"名义绝对值 + 钳制"的老口径。
+  // 这条分支是"形状随尺寸缩放"能进反推的唯一入口：旧口径要求一个绝对值吃遍所有尺寸档，
+  // 于是同族 0.6 m / 1.5 m 只能二选一。
   const bevelPlan = new Array<number | undefined>(nRows).fill(undefined);
+  const ratioPlan = new Array<number | undefined>(nRows).fill(undefined);
   for (let ri = 0; ri < nRows; ri += 1) {
     const d0 = decs[0][ri];
     if (d0.k !== "c" && d0.k !== "w") continue;
     const ds = decs.map((rows) => rows[ri]);
+    const minOf = (d: DecodedRow): number => Math.min(...(d.size as Vec3).map(Math.abs));
+    const ratios = ds.map((d) => (d.bevel as number) / minOf(d));
+    const r0 = r4(ratios[0]);
+    if (
+      r0 > 0 &&
+      ratios.every((r) => r4(r) === r0) &&
+      ds.every((d) => r4(Math.min(r0 * minOf(d), minOf(d) * 0.2)) === d.bevel)
+    ) {
+      ratioPlan[ri] = r0;
+      continue;
+    }
     const cands = [...new Set([...ds.map((d) => d.bevel as number), ...NOMINAL_BEVEL])];
     const pick = cands.find((b) => ds.every((d) => {
       const cap = Math.min(b, Math.min(...(d.size as Vec3).map(Math.abs)) * 0.2);
@@ -238,6 +255,7 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
       sides: d0.sides,
       bs: bs0,
       bevel: bevelPlan[ri],
+      ratio: ratioPlan[ri],
       ...(Object.keys(rest0).length > 0 ? { extra: rest0 } : {}),
     });
   }
@@ -280,7 +298,8 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
       mat: row.mat.startsWith("$") ? String(p[row.mat.slice(1)]) : row.mat,
     };
     if (row.cells.sx) spec.size = [evalCell(row.cells.sx, p), evalCell(row.cells.sy, p), evalCell(row.cells.sz, p)];
-    if (row.bevel !== undefined) spec.bevel = row.bevel;
+    if (row.ratio !== undefined) spec.br = row.ratio;
+    else if (row.bevel !== undefined) spec.bevel = row.bevel;
     if (row.cells.r) spec.r = evalCell(row.cells.r, p);
     if (row.cells.h) spec.h = evalCell(row.cells.h, p);
     if (row.cells.len) spec.len = evalCell(row.cells.len, p);

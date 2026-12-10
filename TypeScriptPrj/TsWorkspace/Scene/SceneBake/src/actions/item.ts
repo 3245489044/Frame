@@ -246,6 +246,9 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
 
   accum.glbPath = String(bake.data["glbPath"]);
   accum.glbSha256 = String(bake.data["glbSha256"]);
+  // 烘焙成功路径的告警同样要进报告：LOD 档位超预算 / 目标未达成 / 图集 UV 回退
+  // 都只在 bake 段产生，漏掉这一步等于这些状态从来没被看见过。
+  accum.warnings = [...accum.warnings, ...bake.warnings];
   const buildSlice = pick(bake.data, "buildSlice") as BuildSlice | undefined;
   accum.buildSlice = buildSlice;
   accum.stats = {

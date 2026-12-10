@@ -21,7 +21,9 @@ import type { ResolvedLodTier } from "../recipe/budget.js";
 export type LodTierStatus =
   /** 密度 1：就是烘焙出来的那份 GLB，登记它的真实身份。 */
   | "source"
-  /** 只有档位描述，没有对应二进制（拓扑重写端未接）。 */
+  /** 已产出该档低模 GLB（`bake/simplifyTiers.ts` 执行端），哈希是那一份自己的。 */
+  | "built"
+  /** 只有档位描述，没有对应二进制（执行端拒绝或该档几何不可折）。 */
   | "descriptor-only"
   /** 目标超出该档预算：显式拒绝，不产该档。 */
   | "rejected-budget";
@@ -46,6 +48,21 @@ export interface LodTierProducts {
   readonly previewHash: string | null;
 }
 
+/** 已产出的低模档：真实字节身份 + 真实几何量（不用估算值冒充）。 */
+export interface LodBuiltTier {
+  readonly name: string;
+  readonly glbSha256: string;
+  readonly triangleCount: number;
+  readonly vertexCount: number;
+  readonly fileBytes: number;
+  readonly collapsedEdges: number;
+  readonly rejectedCollapses: number;
+  readonly skippedMeshes: number;
+  readonly reachedTarget: boolean;
+  /** 产线策略：参数域重建（过程化配方）还是网格后处理折减（外部/装配资产）。 */
+  readonly strategy: "mesh" | "resolution";
+}
+
 export interface LodTierEntry {
   readonly name: string;
   readonly density: number;
@@ -58,6 +75,8 @@ export interface LodTierEntry {
   readonly status: LodTierStatus;
   readonly products: LodTierProducts;
   readonly reduction: LodReduction;
+  /** 该档真实产物的几何量；`descriptor-only` / `rejected-budget` 档没有。 */
+  readonly built: LodBuiltTier | null;
   /** 档位条目哈希：与目录、时间、路径无关。 */
   readonly entryHash: string;
 }
@@ -89,6 +108,8 @@ export interface DescribeLodOptions {
   readonly planHash: string;
   readonly glbSha256?: string | null;
   readonly previewHash?: string | null;
+  /** 已产出的低模档（按 name 对齐）；缺省 = 执行端没产出，档位只能记描述。 */
+  readonly builtTiers?: readonly LodBuiltTier[];
 }
 
 export interface LodIssue {
@@ -159,6 +180,10 @@ function tierHashInput(entry: Omit<LodTierEntry, "entryHash">): string {
     keepVertices: entry.reduction.keepVertices,
     estimatedTriangles: entry.reduction.estimatedTriangles,
     achievable: entry.reduction.achievable,
+    // 真的产出了就按真实几何入账：折减率不是估算值说了算。
+    builtTriangles: entry.built?.triangleCount ?? null,
+    builtReachedTarget: entry.built?.reachedTarget ?? null,
+    builtStrategy: entry.built?.strategy ?? null,
   });
 }
 
@@ -176,6 +201,22 @@ export function describeLod(asset: BakedAsset, options: DescribeLodOptions): Lod
 
   const reuse = reuseSummaryOf(asset);
   const flat = flattenMeshes(asset);
+  const builtByName = new Map<string, LodBuiltTier>();
+  for (const build of options.builtTiers ?? []) {
+    // 只挑登记字段：执行端对象还带着整段 GLB 字节，直接塞进报告会把报告撑成几百 MB。
+    builtByName.set(build.name, {
+      name: build.name,
+      glbSha256: build.glbSha256,
+      triangleCount: build.triangleCount,
+      vertexCount: build.vertexCount,
+      fileBytes: build.fileBytes,
+      collapsedEdges: build.collapsedEdges,
+      rejectedCollapses: build.rejectedCollapses,
+      skippedMeshes: build.skippedMeshes,
+      reachedTarget: build.reachedTarget,
+      strategy: build.strategy,
+    });
+  }
 
   // 绘制口径判预算，唯一口径定折减目标：两者都是真实量，混用会把预算判成假的。
   const drawnPlan = planLodTiers(asset.stats.triangleCount, tiers.map(toFwTier));
@@ -209,11 +250,23 @@ export function describeLod(asset: BakedAsset, options: DescribeLodOptions): Lod
           })();
 
     const rejected = plan.withinBudget === false;
-    const status: LodTierStatus = rejected ? "rejected-budget" : tier.density >= 1 ? "source" : "descriptor-only";
+    const built = rejected ? null : (builtByName.get(tier.name) ?? null);
+    const status: LodTierStatus = rejected
+      ? "rejected-budget"
+      : tier.density >= 1
+        ? "source"
+        : built
+          ? "built"
+          : "descriptor-only";
 
     const products: LodTierProducts = {
-      // 只有源档能指认烘焙出的那份 GLB；其余档没有二进制，就明说没有。
-      glbSha256: status === "source" ? (options.glbSha256 ?? null) : null,
+      // 源档指认烘焙出的那份 GLB；built 档指认自己那份；其余档没有二进制，就明说没有。
+      glbSha256:
+        status === "source"
+          ? (options.glbSha256 ?? null)
+          : status === "built"
+            ? (built?.glbSha256 ?? null)
+            : null,
       planHash: options.planHash,
       previewHash: status === "source" ? (options.previewHash ?? null) : null,
     };
@@ -228,6 +281,7 @@ export function describeLod(asset: BakedAsset, options: DescribeLodOptions): Lod
       status,
       products,
       reduction,
+      built,
     } satisfies Omit<LodTierEntry, "entryHash">;
 
     return { ...partial, entryHash: sha256Hex(tierHashInput(partial)) };
@@ -266,6 +320,18 @@ export function lodIssues(lod: LodDescriptor): LodIssue[] {
         code: "lod/tier-over-budget",
         message: `档位 ${entry.name} 目标 ${entry.targetTriangles} 超出预算 ${entry.maxTriangles ?? ""}，已显式拒绝该档`,
         detail: { tier: entry.name, targetTriangles: entry.targetTriangles, maxTriangles: entry.maxTriangles },
+      });
+    }
+    if (entry.status === "built" && entry.built && !entry.built.reachedTarget) {
+      issues.push({
+        code: "lod/target-missed",
+        message: `档位 ${entry.name} 目标 ${entry.uniqueTargetTriangles} 三角，实际 ${entry.built.triangleCount}（合法性检查拒掉 ${entry.built.rejectedCollapses} 次塌边）`,
+        detail: {
+          tier: entry.name,
+          targetTriangles: entry.uniqueTargetTriangles,
+          achievedTriangles: entry.built.triangleCount,
+          rejectedCollapses: entry.built.rejectedCollapses,
+        },
       });
     }
   }

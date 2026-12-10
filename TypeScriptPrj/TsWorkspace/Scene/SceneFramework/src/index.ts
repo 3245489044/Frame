@@ -209,7 +209,7 @@ export type {
   PropGroup,
   RecipeOptions,
 } from "./assembly/archetypeRuntime.js";
-export { MATERIALS, SOFT_TRI_LIMIT, WHEEL_DETAIL, bevelSegmentsFor, defaultBevelSegments, assertParams, budgetOf, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
+export { MATERIALS, SOFT_TRI_LIMIT, WHEEL_DETAIL, bevelSegmentsFor, defaultBevelSegments, resolveBevel, assertParams, budgetOf, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
 export { CONTAINER_GROUPS } from "./assembly/archetypeContainer.js";
 export type { DecodedRow, RowBox, RecipeAABB } from "./assembly/archetypeBounds.js";
 export { decodeRow, isClampedBevel, recipeAABB, rowAABB, rotSigned } from "./assembly/archetypeBounds.js";
@@ -267,6 +267,8 @@ export type { AtlasRect, AtlasSlot, AtlasPackResult, AtlasRotatingPackResult } f
 export { AtlasError, packAtlas, packAtlasRotating, rectsOverlap } from "./geometry/atlas.js";
 export type { SimplifyEdge, SimplifyEdgeQuality, SimplifyEdgeRef, SimplifyOptions, SimplifyPlan } from "./geometry/simplify.js";
 export { SimplifyError, edgeCollapseCost, edgeCollapseError, planSimplification } from "./geometry/simplify.js";
+export type { SimplifyMeshOptions, SimplifyMeshResult, SimplifyMeshSource } from "./geometry/simplifyExecute.js";
+export { simplifyMesh } from "./geometry/simplifyExecute.js";
 export { UvError, markSeamEdges, projectIslandToSlot } from "./geometry/uv.js";
 export type {
   AssetChannels,

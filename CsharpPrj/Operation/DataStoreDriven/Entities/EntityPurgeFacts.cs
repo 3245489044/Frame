@@ -30,8 +30,11 @@ public sealed record EntityPurgeFacts(
     IReadOnlyList<string> PendingRebuildBlockers,
     string? ReasonCode)
 {
-    /// <summary>删除是否成立（含幂等跳过）；不可判定（Unknown）不算成立。</summary>
-    public bool Ok => Status is BatchItemStatus.Ok or BatchItemStatus.Skipped;
+    /// <summary>删除是否成立：回执态成立 ∧ 行面事实成立（行已消失/不适用 ∨ 版本前进）。</summary>
+    /// <para>禁只看回执状态：<c>Skipped/Ok</c> 与「实体仍在且版本未前进」同时出现时，删除不成立。</para>
+    public bool Ok => Status is BatchItemStatus.Ok or BatchItemStatus.Skipped
+        && (RowAfter.State is EntityFaceState.Missing or EntityFaceState.NotApplicable
+            || Completion?.Kind == DeleteCompletionKind.RevisionAdvanced);
 
     /// <summary>是否允许重建同键实体（判据 = 阻断项为空，不是删除状态）。</summary>
     public bool RebuildAllowed => PendingRebuildBlockers.Count == 0;

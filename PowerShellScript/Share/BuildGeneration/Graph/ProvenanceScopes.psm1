@@ -307,6 +307,12 @@ function Write-ProvenanceDomainRecords {
         输入集 = 域内工程自身源（compile/resource/analyzer/project）∪ 仓库级共享属性；
         产物集 = 域内工程在位 TargetPath 的摘要（内核唯一实现）。
         -SkipRoots 命中的域不写（该域由专属写者负责，例如权威烘焙清单）。
+    .PARAMETER Hashes
+        已算好的逐文件摘要表（rel → { sha256 … }）。给出时本函数零内容 IO：整树由上游
+        Get-ProvenanceIndexedFileHashes 一次哈希，域内只取子集做纯内存归一（与单件摘要同构）。
+    .PARAMETER ScopeFilter
+        只写这些域（绝对路径，大小写不敏感）。空 = 全部（等价于增量重构前的整量语义）。
+        调用方据此实现「未变域不重写」，写入清单由返回值的 Written/Skipped 给出。
     #>
     param(
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Scopes,

@@ -147,7 +147,7 @@ function Compare-ConsumedArtifacts {
     $current = ConvertTo-ProvenanceArtifactMap -Value $CurrentArtifacts
 
     # 逐件「缺件」必须有归属依据（记录侧该上游的产物名快照：upstream.names；旧记录回落 upstreamArtifacts）。
-    # 无归属依据时 linked 是多上游并集（FileDriven/PrjBridge 的 163 项横跨多个产物根），
+    # 无归属依据时 linked 是多上游并集（实测 163 项横跨多个产物根），
     # 按单域 artifacts 做差集会把别的域的件误判成「上游已移除」⇒ 永久 Unrecorded。
     $attribution = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($n in @($UpstreamNames)) {

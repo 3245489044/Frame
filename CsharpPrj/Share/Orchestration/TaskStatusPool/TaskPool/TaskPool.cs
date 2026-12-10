@@ -187,6 +187,30 @@ namespace Share.TaskStatusPool.TaskPool
             return true;
         }
 
+        /// <summary>
+        /// 遗忘任务状态槽（载体行已删除时调用）：在途（Running/Paused）拒绝遗忘并返回 false；
+        /// 否则移除内存状态/激活标记/暂停句柄/重试账，使后续查询按「不存在」而非旧终态回答。
+        /// </summary>
+        public bool TryForget(string taskKey)
+        {
+            if (string.IsNullOrWhiteSpace(taskKey)) return false;
+            var key = taskKey.Trim();
+            lock (_lock)
+            {
+                if (_inFlight.Contains(key)) return false;
+            }
+
+            var state = _states.Get(key);
+            if (state is { CurrentState: TaskExecutionStatus.Running or TaskExecutionStatus.Paused })
+                return false;
+
+            _pauses.TryRemove(key, out _);
+            _activeFlags.TryRemove(key, out _);
+            _kinds.TryRemove(key, out _);
+            _attempts.Remove(key);
+            return _states.Remove(key);
+        }
+
         public async Task<long> EnqueueAsync(TItem item, CancellationToken ct = default)
         {
             ArgumentNullException.ThrowIfNull(item);

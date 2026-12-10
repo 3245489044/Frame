@@ -14,6 +14,7 @@ import type { Diagnostic } from "scene-framework";
 import { MaterialLibrary, buildScene } from "scene-framework-three";
 import { assembleScene } from "../bake/assemble.js";
 import { createBuiltinProps } from "../bake/props.js";
+import { type LodTierBuild, buildLodTiers } from "../bake/simplifyTiers.js";
 import type { BakedAsset, BakedProvenance } from "../bake/types.js";
 import { applyAtlasUv, disabledAtlasUvReport, type AtlasUvReport } from "../bake/uvAtlas.js";
 import { applyMetricUv } from "../bake/uvMetric.js";
@@ -41,9 +42,22 @@ export interface BakedBuild {
   readonly atlas: AtlasUvReport;
   /** 多档 LOD 登记。 */
   readonly lod: LodDescriptor;
+  /** 已产出的低模档字节（密度 ≥ 1 的档不在此列，它就是主产物）。 */
+  readonly lodTiers: readonly LodTierBuild[];
 }
 
-export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuild {
+export interface BakePlanOptions {
+  /**
+   * 低模档产线注入点。不给 = 走默认的网格后处理折减（QEM）。
+   * 过程化配方会给「参数域重建」这一支（见 `bake/resolutionTiers.ts`）：
+   * 只有配方有公式可重建时才走这条路，外部装配件仍然只能折网格。
+   */
+  readonly lodTierBuilder?: (asset: BakedAsset) => readonly LodTierBuild[];
+  /** 贴图长边上限（低模档按密度降采样用）；不给 = 源尺寸。 */
+  readonly textureSizeCap?: number;
+}
+
+export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: BakePlanOptions = {}): BakedBuild {
   if (planned.errorCount > 0) {
     throw new SceneBakeError(
       "pipeline/plan-has-errors",
@@ -72,14 +86,32 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
     const atlas = loaded.budget.atlas.enabled
       ? applyAtlasUv(metric, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
       : { asset: metric, report: disabledAtlasUvReport(metric) };
-    const { bytes, gltf } = writeGlb(atlas.asset);
+    const { bytes, gltf } = options.textureSizeCap
+      ? writeGlb(atlas.asset, { textureSizeCap: options.textureSizeCap })
+      : writeGlb(atlas.asset);
     const glbSha256 = sha256Hex(bytes);
+    // 低模档先出字节，再登记：登记段里的 `built` 必须是真产物，不是估算。
+    const lodTiers = options.lodTierBuilder
+      ? options.lodTierBuilder(atlas.asset)
+      : buildLodTiers(atlas.asset, loaded.budget.lod.tiers, {
+          tangents: loaded.budget.textures === "embedded",
+        });
     const lod = describeLod(atlas.asset, {
       tiers: loaded.budget.lod.tiers,
       planHash: planned.planHash,
       glbSha256,
+      builtTiers: lodTiers,
     });
-    return { asset: atlas.asset, bytes, gltf, glbSha256, diagnostics: [], atlas: atlas.report, lod };
+    return {
+      asset: atlas.asset,
+      bytes,
+      gltf,
+      glbSha256,
+      diagnostics: [],
+      atlas: atlas.report,
+      lod,
+      lodTiers,
+    };
   }
 
   const props = createBuiltinProps();
@@ -135,12 +167,20 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
       ? applyAtlasUv(metric, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
       : { asset: metric, report: disabledAtlasUvReport(metric) };
 
-    const { bytes, gltf } = writeGlb(atlas.asset);
+    const { bytes, gltf } = options.textureSizeCap
+      ? writeGlb(atlas.asset, { textureSizeCap: options.textureSizeCap })
+      : writeGlb(atlas.asset);
     const glbSha256 = sha256Hex(bytes);
+    const lodTiers = options.lodTierBuilder
+      ? options.lodTierBuilder(atlas.asset)
+      : buildLodTiers(atlas.asset, loaded.budget.lod.tiers, {
+          tangents: loaded.budget.textures === "embedded",
+        });
     const lod = describeLod(atlas.asset, {
       tiers: loaded.budget.lod.tiers,
       planHash: planned.planHash,
       glbSha256,
+      builtTiers: lodTiers,
     });
 
     return {
@@ -151,6 +191,7 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene): BakedBuil
       diagnostics: [...instance.diagnostics, ...extraDiagnostics],
       atlas: atlas.report,
       lod,
+      lodTiers,
     };
   } finally {
     instance?.dispose();

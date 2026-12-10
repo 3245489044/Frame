@@ -56,6 +56,10 @@ world.flush(); // 结算命令缓冲
 3. **结构变更必须延迟**。C# 靠写锁把结构变更串行化；单线程没有锁，swap-remove 会把正在遍历的行挪走，所以遍历期间只能投 `world.commands`。
 4. **句柄不入档**。版本只有 12 位（4,096 次回收），长期存盘要用业务 id（现有 `enemyId` / `uid` 那套）。
 
+此外有一处与 C# 不同、但属于**有意改良**：`onEntityDestroyed` 在摘行之前触发。
+拆模型/放碎屑时通常要最后一份组件值（`Pose.pos`、`Spec`），摘完再通知就只剩一个读不出
+组件的句柄。代价是钩子里世界还"活着"，所以钩子内禁止同步结构变更——用 `world.commands`。
+
 ## 两种组件的取舍
 
 | | 对象组件 `defineObject` | 数值组件 `defineNumeric` |
@@ -74,6 +78,9 @@ world.flush(); // 结算命令缓冲
 | `ResourceStore`（`world.resources`） | 世界级单例：配置、时钟、随机源、空间索引 | string key，类型由调用方承诺 |
 | `fingerprint(world, numeric, objects)` | 确定性校验：实体句柄+版本、archetype 顺序、数值列位模式、对象组件按 `pos.x` 路径 | 对象列只取调用方点名的数值字段 |
 | `Query.first()` / `firstEntity()` | 单例查找，不分配整份名单 | 与 `entities()[0]` 等价但零数组 |
+| `world.view(all, none?)` | 按组件**集合**缓存查询实例：`[A,B]` 与 `[B,A]` 同一个视图，可当常量持有 | 只做缓存，不改变匹配语义 |
+| `EventQueue<T>` | 系统间事件：FIFO `drain/collect`、容量上限、`dropped` 计数 | 不认事件内容，只保证顺序与有界 |
+| `scheduler.profile` | 逐系统耗时：`timings()` 给 `calls/totalMs/maxMs/lastMs`，`resetTimings()` 归零 | 默认关闭，开了才有 `performance.now()` 开销 |
 
 ```ts
 const spatial = new SpatialHash(6);
@@ -85,13 +92,27 @@ for (const hit of spatial.collectCircle(x, z, 6)) {
 }
 
 const mark = fingerprint(world, [{ type: Health, field: 'hp' }], [{ type: Pose, path: 'pos.x' }]);
+
+// 查询视图：系统里当字段缓存，不必每帧新建 QueryBase
+const moving = world.view([Position, Velocity], [Frozen]);
+moving.chunks((chunk) => { /* ... */ });
+
+// 事件：满了丢并计数，不抛错也不无界增长
+const hits = new EventQueue<{ target: Entity; amount: number }>(128);
+hits.push({ target, amount: 10 });
+hits.drain((hit) => applyDamage(hit.target, hit.amount));
+
+// 逐系统耗时（排障/门禁时开）
+scheduler.profile = true;
+scheduler.update(ctx, dt);
+for (const timing of scheduler.timings()) console.log(timing.id, timing.totalMs);
 ```
 
 ## 验证
 
 ```bash
 node node_modules/typescript/bin/tsc -p tsconfig.json   # 类型检查
-node --test test/world.test.mjs test/extensions.test.mjs # 19 项行为测试
+node --test test/world.test.mjs test/extensions.test.mjs test/infra.test.mjs  # 31 项行为测试
 node test/bench.mjs                                      # 吞吐基准
 ```
 

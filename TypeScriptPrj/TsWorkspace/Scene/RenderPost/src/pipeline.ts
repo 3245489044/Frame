@@ -149,6 +149,8 @@ export class PostPipeline {
   private readonly shadowRegion = new ShadowRegion();
   /** 被 `cullShadowCasters` 临时关掉投影的对象，帧末复原。 */
   private readonly casterCulled: THREE.Object3D[] = [];
+  private readonly shadowCullFrustum = new THREE.Frustum();
+  private readonly shadowCullMatrix = new THREE.Matrix4();
   /** 关掉后 `shadowRefreshRelevant()` 一律返回 true（等价于只看"有没有东西在动"）。 */
   private shadowRegionGate = true;
   private disposed = false;

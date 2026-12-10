@@ -57,6 +57,8 @@ namespace Share.TaskStatusPool.TaskPool
         private readonly ConcurrentDictionary<string, string> _taskGroup = new(StringComparer.Ordinal);
         // 失败重入队尝试账（有界；键 = TaskKey）。只在「可重试任务失败」路径读写。
         private readonly BoundedKeyLedger<int> _attempts = new();
+        // 每任务完成等待（入队并等待）：等待位生命周期唯一实例，宿主 handler 经 Awaiters 提前兑现。
+        private readonly TaskAwaiterRegistry<TResult> _awaiters = new();
         private int _slotSeq;
 
         private readonly object _lock = new();
@@ -115,6 +117,12 @@ namespace Share.TaskStatusPool.TaskPool
 
         /// <inheritdoc />
         public int AvailableSlots => _gate.CurrentCount;
+
+        /// <summary>任务完成等待者注册表（入队并等待的唯一兑现/失败出口）。</summary>
+        public TaskAwaiterRegistry<TResult> Awaiters => _awaiters;
+
+        /// <summary>在途等待者数量（诊断：不随时间无界增长）。</summary>
+        public int PendingAwaiters => _awaiters.Count;
 
         // ---- 生命周期 ----
 
@@ -223,7 +231,7 @@ namespace Share.TaskStatusPool.TaskPool
             }
 
             var state = _states.Get(key);
-            if (state is { CurrentState: TaskExecutionStatus.Running or TaskExecutionStatus.Paused })
+            if (state is not null && TaskStatusSemantics.IsInFlight(state.CurrentState))
                 return false;
 
             _pauses.TryRemove(key, out _);
@@ -278,7 +286,7 @@ namespace Share.TaskStatusPool.TaskPool
             // 否则 GetOrCreate 返回旧终态会导致任务不再出队（清理后重跑同 taskKey 失效）。在途（Running/Paused）由上层守卫拦截，不在此重置。
             var state = _states.GetOrCreate(item.TaskKey);
             var cur = state.CurrentState;
-            if (cur is TaskExecutionStatus.Completed or TaskExecutionStatus.Faulted or TaskExecutionStatus.Cancelled)
+            if (TaskStatusSemantics.IsTerminal(cur))
             {
                 state.TryTransitionTo(TaskExecutionStatus.NotStarted, _ => true);
             }
@@ -286,6 +294,52 @@ namespace Share.TaskStatusPool.TaskPool
             // 状态迁移真值：from 取复位前真实内存态（消除恒 NotStarted→NotStarted 的日志失真——取消/完成后重跑可见 Cancelled/Completed→NotStarted）。
             Emit(item.TaskKey, cur, TaskExecutionStatus.NotStarted, "enqueued");
             return id;
+        }
+
+        /// <summary>
+        /// 入队并等待（等待位生命周期单点）：先登记等待位，再执行宿主入队钩子；成功/失败由 handler 经
+        /// <see cref="Awaiters"/> 兑现（handler 先兑现 = 失败优先于副作用），池内兜底兑现兜住未提前兑现的宿主。
+        /// </summary>
+        public async Task<TResult> EnqueueAndWaitAsync(
+            string taskKey, Func<CancellationToken, Task<long>> enqueue, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(enqueue);
+            if (string.IsNullOrWhiteSpace(taskKey))
+                throw new ArgumentException("TaskKey cannot be empty", nameof(taskKey));
+
+            // 同键并发等待 = 调用方误用：显式失败（不覆盖先到者 TCS，避免永久等待）。
+            if (!_awaiters.TryRegister(taskKey, out var completion))
+                throw new InvalidOperationException(
+                    $"任务 {taskKey} 已有一个等待中的 EnqueueAndWaitAsync；同一 taskKey 不支持并发等待。");
+
+            try
+            {
+                await enqueue(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 入队失败：释放等待位（此时处理体尚未启动）。
+                _awaiters.Remove(taskKey);
+                throw;
+            }
+
+            try
+            {
+                return await completion!.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 取消 / 超时 / 失败：释放等待位（任务仍可能在池内继续执行，此时不再回投结果）。
+                _awaiters.Remove(taskKey);
+                throw;
+            }
+        }
+
+        /// <summary>入队并等待（条目版）：入队动作 = <see cref="EnqueueAsync(TItem,CancellationToken)"/>。</summary>
+        public Task<TResult> EnqueueAndWaitAsync(TItem item, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            return EnqueueAndWaitAsync(item.TaskKey, token => EnqueueAsync(item, token), ct);
         }
 
         // ---- 暂停 / 恢复 / 取消（双源收敛：Loop 主动 + External 强制）----
@@ -344,7 +398,7 @@ namespace Share.TaskStatusPool.TaskPool
         {
             var state = _states.GetOrCreate(taskKey);
             var from = state.CurrentState;
-            if (from is TaskExecutionStatus.Completed or TaskExecutionStatus.Faulted or TaskExecutionStatus.Cancelled)
+            if (TaskStatusSemantics.IsTerminal(from))
                 return;
 
             if (from == TaskExecutionStatus.Running && _pauses.TryGetValue(taskKey, out var h) && h.IsPaused)
@@ -361,6 +415,8 @@ namespace Share.TaskStatusPool.TaskPool
 
         public async Task<int> PauseAllAsync(CancellationToken ct = default)
         {
+            // 先关派发闸：暂停期间新信号不派发新任务（在途由任务级暂停句柄挂起）。
+            _pauseManager.RequestGlobalPause();
             int count = 0;
             foreach (var id in _states.GetAllIds())
             {
@@ -390,6 +446,8 @@ namespace Share.TaskStatusPool.TaskPool
 
         public async Task<int> ResumeAllAsync(CancellationToken ct = default)
         {
+            // 开派发闸：唤醒被全局暂停挡在 drain 前的 worker。
+            _pauseManager.ResumeGlobalPause();
             int count = 0;
             foreach (var id in _states.GetAllIds())
             {
@@ -522,7 +580,9 @@ namespace Share.TaskStatusPool.TaskPool
             try
             {
                 // 队列级全局暂停（TCS 反应式）：暂停只挡派发，在途自然跑完。
-                await DrainAsync(t => _pauseManager.WaitForResumeAsync(t), ct).ConfigureAwait(false);
+                // 队列级全局暂停（TCS 反应式）：暂停只挡派发，在途自然跑完。
+                // 不套 DrainAsync：drain 超时只约束持久化 await，不能把「人为暂停」误判成存储卡死。
+                await _pauseManager.WaitForResumeAsync(ct).ConfigureAwait(false);
 
                 // C4：容量门先于取件/置 Running——不得出现「持久化 Running 但 handler 未进入」的假状态。
                 acquired = await AcquireCapacityAsync(ct).ConfigureAwait(false);
@@ -585,6 +645,8 @@ namespace Share.TaskStatusPool.TaskPool
                 try
                 {
                     var result = await _handler(item, key, ct).ConfigureAwait(false);
+                    // 兜底兑现：宿主 handler 通常已提前 Complete（失败优先于副作用），此处对未提前兑现的宿主兜底。
+                    _awaiters.Complete(key, result);
                     var st = _states.Get(key);
                     var target = (_outcomePolicy ?? AlwaysCompletePolicy<TResult>.Instance).ToStatus(result);
                     if (target == TaskExecutionStatus.Completed
@@ -609,8 +671,9 @@ namespace Share.TaskStatusPool.TaskPool
                             "任务终态策略只允许 Completed / Faulted。");
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException ex)
                 {
+                    _awaiters.Fail(key, ex);
                     var st = _states.Get(key);
                     if (st is not null && st.TryCancel())
                     {
@@ -619,8 +682,10 @@ namespace Share.TaskStatusPool.TaskPool
                             actual == TaskExecutionStatus.Cancelled ? "cancelled" : "terminal_conflict");
                     }
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    // 直跑等待方先收到失败（宿主 handler 已提前 Fail 时为 no-op）。
+                    _awaiters.Fail(key, ex);
                     // 失败裁决：先看「可重试任务的上限」，用尽才落终态（AX-ZR：重试须显式上限，禁无限重派）。
                     var st = _states.Get(key);
                     var requeued = false;
@@ -666,12 +731,14 @@ namespace Share.TaskStatusPool.TaskPool
                     TaskPoolConsumptionPhase.DrainEnd, sw.ElapsedMilliseconds, pendingCount, key,
                     skipped: skipped, skippedRows: skippedRows, slot: slot, executionId: key));
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
             {
-                // 停机取消：不记为故障。
+                // 停机取消：不记为故障；未提前兑现的等待方收到取消。
+                if (item is not null) _awaiters.Fail(item.TaskKey, ex);
             }
             catch (Exception ex)
             {
+                if (item is not null) _awaiters.Fail(item.TaskKey, ex);
                 sw.Stop();
                 ConsumptionObserved?.Invoke(this, new TaskPoolConsumptionEventArgs(
                     TaskPoolConsumptionPhase.DrainFault, sw.ElapsedMilliseconds, pendingCount, item?.TaskKey,
@@ -963,7 +1030,7 @@ namespace Share.TaskStatusPool.TaskPool
             {
                 // ERR-40：只统计真实状态迁移（终态成员不重复计数，避免返还虚高取消数）。
                 var state = _states.Get(key)?.CurrentState ?? TaskExecutionStatus.NotStarted;
-                if (state is TaskExecutionStatus.Completed or TaskExecutionStatus.Faulted or TaskExecutionStatus.Cancelled)
+                if (TaskStatusSemantics.IsTerminal(state))
                     continue;
                 await CancelAsync(key, ct).ConfigureAwait(false);
                 count++;

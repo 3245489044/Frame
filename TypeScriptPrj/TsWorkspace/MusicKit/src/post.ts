@@ -403,3 +403,20 @@ export function measureStereo(
     centroidHz: zeroCrossRate(mid, sampleRate),
   };
 }
+
+/**
+ * 交错立体声 → 左右两条独立数组。
+ *
+ * 运行期把渲染结果塞进 `AudioBuffer` 需要逐声道写入（`copyToChannel`），
+ * 而烘焙管线里一直是交错格式；这是两条管线之间唯一需要转换的一步。
+ */
+export function deinterleaveStereo(buffer: Float32Array, channels = 2): { left: Float32Array; right: Float32Array } {
+  const frames = Math.floor(buffer.length / channels);
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  for (let frame = 0; frame < frames; frame++) {
+    left[frame] = buffer[frame * channels]!;
+    right[frame] = channels > 1 ? buffer[frame * channels + 1]! : buffer[frame * channels]!;
+  }
+  return { left, right };
+}

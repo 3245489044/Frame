@@ -52,6 +52,7 @@ import {
 import type { SampleBox } from "./sampling.js";
 import { assignContentPrograms, programLabelsOf, type ProgramAssignment } from "./programs.js";
 import { assignPurposes, type PurposeAssignment } from "./purposeAssign.js";
+import type { NormalizedPurpose } from "./purpose.js";
 import { buildRegionIndex, selectContentRegions } from "./regions.js";
 import { createLayoutStreams } from "./streams.js";
 import { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
@@ -361,6 +362,7 @@ function finishPlan(
           contentSelection.propScaleById,
           contentSelection.anchorScaleById,
           stairBoxes,
+          purposeAssign.byRoom,
         )
       : null;
 
@@ -549,6 +551,8 @@ function runAutoLayout(
   anchorScaleById: ReadonlyMap<string, number> = new Map(),
   /** 区域内的占位块（楼梯井等），自动排布视为禁区。 */
   stairBoxes: readonly SampleBox[] = [],
+  /** 逐房用途身份；缺省不启用用途分层。 */
+  purposeById: ReadonlyMap<string, NormalizedPurpose> = new Map(),
 ): AutoPlacement {
   const bag = new DiagnosticBag();
   // 对外开口（外立面洞口）也是门：它同门一样是"必须保持贯通的通路"。
@@ -612,6 +616,7 @@ function runAutoLayout(
     spineWidth: spec.spineWidth,
     spatial: spec.spatial,
     keepOut,
+    purposeById,
   });
   bag.merge(placement.diagnostics);
 

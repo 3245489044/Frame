@@ -469,33 +469,6 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   const target = params.targetTriangles;
   const maxCollapses = params.maxCollapses > 0 ? params.maxCollapses : inputTriangleCount * 4;
 
-  /** 节点法线（面积加权 + 归一）：规划端拿它算法线偏转代价。 */
-  const computeNodeNormals = (): Float64Array => {
-    const out = new Float64Array(nodeCount * 3);
-    for (let tri = 0; tri < triCount; tri++) {
-      if (triAlive[tri] === 0) continue;
-      const weight = triArea[tri] as number;
-      if (weight <= 0) continue;
-      const nx = (triNormal[tri * 3] as number) * weight;
-      const ny = (triNormal[tri * 3 + 1] as number) * weight;
-      const nz = (triNormal[tri * 3 + 2] as number) * weight;
-      for (const node of [triA[tri] as number, triB[tri] as number, triC[tri] as number]) {
-        out[node * 3] += nx;
-        out[node * 3 + 1] += ny;
-        out[node * 3 + 2] += nz;
-      }
-    }
-    for (let node = 0; node < nodeCount; node++) {
-      const len = Math.hypot(out[node * 3] as number, out[node * 3 + 1] as number, out[node * 3 + 2] as number);
-      if (len > 1e-20) {
-        out[node * 3] = (out[node * 3] as number) / len;
-        out[node * 3 + 1] = (out[node * 3 + 1] as number) / len;
-        out[node * 3 + 2] = (out[node * 3 + 2] as number) / len;
-      }
-    }
-    return out;
-  };
-
   /** 节点是否在网格边界上（存在只被一个三角使用的边）。 */
   const isBoundary = (node: number): boolean => {
     const counts = new Map<number, number>();
@@ -555,7 +528,6 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     return [nx / length, ny / length, nz / length];
   };
 
-  let normals = computeNodeNormals();
   const heap = new MinHeap();
   const queued = new Set<number>();
   /** 边 → 入堆时定下的塌点（二次误差最小候选）。 */
@@ -732,7 +704,6 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       quadrics[b * QUAD_STRIDE + k] = (quadrics[b * QUAD_STRIDE + k] as number) + (quadrics[a * QUAD_STRIDE + k] as number);
     }
 
-    normals = computeNodeNormals();
     for (const tri of [...(incident[b] as Set<number>)]) {
       if (triAlive[tri] === 0) continue;
       const a0 = triA[tri] as number;
@@ -750,7 +721,6 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   }
 
   // ── 输出 ─────────────────────────────────────────────────────
-  normals = computeNodeNormals();
   const emitMap = new Map<string, number>();
   const outPositions: number[] = [];
   const outNormals: number[] = [];

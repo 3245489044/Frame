@@ -176,7 +176,7 @@ function fillTone(
 
     let sample: number;
     if (harmonics === 1) {
-      sample = waveAt(voice.wave, wrapped);
+      sample = waveAt(voice.wave ?? 'sine', wrapped);
     } else {
       let sum = 0;
       let norm = 0;

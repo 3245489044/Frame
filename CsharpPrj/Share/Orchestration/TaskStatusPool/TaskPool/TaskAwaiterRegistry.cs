@@ -6,8 +6,9 @@ namespace Share.TaskStatusPool.TaskPool;
 
 /// <summary>
 /// 任务完成等待者注册表（通用，Agent 无关）：把「入队并等待任务产物」的 TCS 生命周期
-/// （注册 → 兑现 → 失败 → 移除）收敛为单一实现，供 <see cref="TaskPoolHost{TItem,TResult}"/>
-/// 与各宿主适配器共用，禁止各自维护 <c>Dictionary&lt;taskKey, TaskCompletionSource&gt;</c>。
+/// （注册 → 兑现 → 失败 → 移除）收敛为单一实现。实例由任务池单点持有（<c>TaskPool.Awaiters</c>），
+/// <see cref="TaskPoolHost{TItem,TResult}"/> 与各宿主适配器共用该出口，禁止各自维护
+/// <c>Dictionary&lt;taskKey, TaskCompletionSource&gt;</c>。
 /// <para>纪律：同一 taskKey 只允许一个在途等待者（冲突显式返回 false，由调用方抛明确异常）；
 /// 取消/入队失败必须 <see cref="Remove"/>，否则任务键会永久占用等待位。</para>
 /// </summary>

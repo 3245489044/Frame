@@ -60,6 +60,7 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
       // 房间分到的 program（骨架/主题/天花开间档）跟着地板节点走：渲染侧按房间建几何时，
       // 拿到的就只是这一间房的标签，不用再去查产品的表、也不用猜 roomId 的映射。
       const program = plan.programs?.[room.id];
+      const purposeId = plan.purposes?.[room.id];
       nodes.push({
         id: `floor.${room.index}`,
         loc,
@@ -72,6 +73,7 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
           ...(room.contentKey ? { contentKey: room.contentKey } : {}),
           ...(program ? { programId: program.id } : {}),
           ...(program?.data ? { program: program.data } : {}),
+          ...(purposeId ? { purposeId } : {}),
           ...(room.level !== undefined ? { level: room.level } : {}),
           ...(room.baseY !== undefined && room.baseY > 0 ? { baseY: room.baseY } : {}),
         },

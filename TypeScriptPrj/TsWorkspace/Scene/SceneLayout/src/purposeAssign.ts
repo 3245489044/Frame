@@ -12,7 +12,8 @@
  */
 
 import type { NormalizedPurpose, PurposeSpec } from "./purpose.js";
-import type { LayoutRole, LayoutRoom } from "./plan.js";
+import type { LayoutRoom } from "./plan.js";
+import type { LayoutRole } from "./config.js";
 import type { RandomScope } from "./random/sceneRandom.js";
 import { purposesForRole, purposeRoleAffinity } from "./purpose.js";
 

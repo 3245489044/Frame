@@ -57,7 +57,7 @@ export interface PurposeSpec {
   /** 与本用途配套成对的用途 id：相邻房间按此表继承/互补，缺省不做相邻约束。 */
   readonly pairedWith?: readonly string[];
   /** 角色亲和倍率：缺省 1，越高越适配该角色；与 `roles` 允许范围叠加。 */
-  readonly roleAffinity?: Readonly<Record<LayoutRole, number>>;
+  readonly roleAffinity?: Partial<Record<LayoutRole, number>>;
   /** 材质/做旧倾向标签，原样交给产品侧变体与 aging 层，框架不解释。 */
   readonly tone?: string;
   /** 同一种用途两次出现的最小间隔（按房间序号）；默认 0 = 不限。 */
@@ -76,7 +76,7 @@ export interface NormalizedPurpose {
   readonly companions: readonly string[];
   readonly forbiddenDomains: readonly string[];
   readonly pairedWith: readonly string[];
-  readonly roleAffinity: Readonly<Record<LayoutRole, number>>;
+  readonly roleAffinity: Partial<Record<LayoutRole, number>>;
   readonly tone?: string;
   readonly minSeparation: number;
 }

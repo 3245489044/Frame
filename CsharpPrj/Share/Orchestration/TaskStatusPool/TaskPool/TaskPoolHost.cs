@@ -12,7 +12,6 @@ public sealed class TaskPoolHost<TItem, TResult> : IAsyncDisposable
     where TItem : ITaskPoolItem
 {
     private readonly TaskPool<TItem, TResult> _pool;
-    private readonly TaskAwaiterRegistry<TResult> _awaiters = new();
 
     public TaskPoolHost(
         ITaskPoolPersistence<TItem> persistence,
@@ -31,12 +30,12 @@ public sealed class TaskPoolHost<TItem, TResult> : IAsyncDisposable
                 try
                 {
                     var result = await handler(item, executionId, ct).ConfigureAwait(false);
-                    _awaiters.Complete(item.TaskKey, result);
+                    _pool.Awaiters.Complete(item.TaskKey, result);
                     return result;
                 }
                 catch (Exception ex)
                 {
-                    _awaiters.Fail(item.TaskKey, ex);
+                    _pool.Awaiters.Fail(item.TaskKey, ex);
                     throw;
                 }
             },
@@ -49,7 +48,7 @@ public sealed class TaskPoolHost<TItem, TResult> : IAsyncDisposable
     }
 
     /// <summary>在途等待者数量（诊断）。</summary>
-    public int PendingAwaiters => _awaiters.Count;
+    public int PendingAwaiters => _pool.PendingAwaiters;
 
     public ITaskPool<TItem> Pool => _pool;
 
@@ -71,26 +70,8 @@ public sealed class TaskPoolHost<TItem, TResult> : IAsyncDisposable
 
     public Task<long> EnqueueAsync(TItem item, CancellationToken ct = default) => _pool.EnqueueAsync(item, ct);
 
-    public async Task<TResult> EnqueueAndWaitAsync(TItem item, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(item);
-        // 同键并发等待 = 调用方误用：显式失败（不覆盖先到者 TCS，避免永久等待）。
-        if (!_awaiters.TryRegister(item.TaskKey, out var completion))
-            throw new InvalidOperationException(
-                $"任务 {item.TaskKey} 已有一个等待中的 EnqueueAndWaitAsync；同一 taskKey 不支持并发等待。");
-
-        try
-        {
-            await _pool.EnqueueAsync(item, ct).ConfigureAwait(false);
-            return await completion!.WaitAsync(ct).ConfigureAwait(false);
-        }
-        catch
-        {
-            // 入队失败 / 取消 / 超时：释放等待位（任务仍可能在池内继续执行，此时不再回投结果）。
-            _awaiters.Remove(item.TaskKey);
-            throw;
-        }
-    }
+    public Task<TResult> EnqueueAndWaitAsync(TItem item, CancellationToken ct = default)
+        => _pool.EnqueueAndWaitAsync(item, ct);
 
     public Task PauseAsync(string taskKey, string? source = null, string? reason = null, CancellationToken ct = default)
         => _pool.PauseAsync(taskKey, source, reason, ct);

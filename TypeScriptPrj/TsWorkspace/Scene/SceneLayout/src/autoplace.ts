@@ -41,6 +41,7 @@ import {
   type ThemeSpec,
 } from "./theme.js";
 import type { LayoutDoor, LayoutProp, LayoutRoom } from "./plan.js";
+import type { NormalizedPurpose } from "./purpose.js";
 
 export interface AutoKeepOut {
   readonly x: number;
@@ -80,6 +81,8 @@ export interface AutoLayoutOptions {
   readonly spatial?: Partial<SpatialPolicy>;
   /** 主题目录；缺省不启用主题分级（退回旧标签匹配）。 */
   readonly themes?: ThemeCatalog;
+  /** 逐房用途身份：roomId → 用途规格；缺省不启用用途分层。 */
+  readonly purposeById?: ReadonlyMap<string, NormalizedPurpose>;
 }
 
 export interface AutoLayoutResult {
@@ -195,13 +198,15 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
     // 房间级候选池：角色 / 材质 / 主题分级在一间房里是常量，只有排除集变化。
     // 预筛一次，把"每抽一次就重过滤整个类别池"的重复工作从 19 万次降到每房每槽一次。
     const roomThemeContext = roomTheme ? { primary: roomTheme, companions: companionsOf(roomTheme) } : null;
+    // 房间用途身份：与主题分级叠加，选件按用途分层加权、骨架按用途偏好亲和。
+    const roomPurpose = options.purposeById?.get(room.id) ?? null;
     // 静尺度不可行的资产先剔出去：净空后连"最小缩放"都塞不进这间房的候选，
     // 每次抽到都只会被 buildSeats 全否掉，白白消耗一次抽取和一次座位枚举。
     const roomAssets = fitAssetsForRoom(options.assets, room);
     const roomGroups = roomAssets.length === options.assets.length ? assetGroups : groupAssetsByClass(roomAssets);
-    const pools = createAssetPoolCache(roomGroups, room.role, roomThemeContext);
+    const pools = createAssetPoolCache(roomGroups, room.role, roomThemeContext, roomPurpose);
 
-    const archetype = pickArchetype(options.archetypes, room.role, area, options.rng, roomTheme);
+    const archetype = pickArchetype(options.archetypes, room.role, area, options.rng, roomTheme, roomPurpose);
     if (!archetype) continue;
 
     const maxCoverage = Math.min(1, options.maxCoverage ?? archetype.maxCoverage ?? DEFAULT_MAX_COVERAGE);

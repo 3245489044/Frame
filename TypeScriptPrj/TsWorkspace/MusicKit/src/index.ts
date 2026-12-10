@@ -20,3 +20,5 @@ export * from "./render.js";
 export * from "./validate.js";
 export * from "./gates.js";
 export * from "./compose.js";
+export * from "./bundle.js";
+export * from "./analyze.js";

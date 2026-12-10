@@ -50,6 +50,8 @@ export interface ClusterGraph {
   readonly diagnostics: readonly Diagnostic[];
   /** 房间 → program。**在这一层就定好**，因为对外开口的宽窄要跟着房间用途走。 */
   readonly programs: ProgramAssignment;
+  /** 房间 → purpose 身份；缺省配置时为空分配。 */
+  readonly purposes: PurposeAssignment;
   /** 层间楼梯；单层为空。 */
   readonly stairs: readonly LayoutStair[];
   /** 楼层清单；单层为空。 */

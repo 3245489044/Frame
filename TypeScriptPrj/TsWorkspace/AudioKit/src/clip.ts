@@ -21,6 +21,8 @@ export interface ClipChannel {
   register(id: string, buffer: AudioBuffer): void;
   /** 拉取并解码缓存；失败返回 false 并打日志，不 reject。 */
   load(id: string, url: string): Promise<boolean>;
+  /** 释放一段缓冲（运行期合成曲目切走时回收，避免长局内存只涨不落）。 */
+  release(id: string): boolean;
   play(id: string, options?: ClipPlayOptions): void;
   dispose(): void;
 }
@@ -83,6 +85,7 @@ export function createClipChannel(
       }
     },
     play,
+    release: (id) => buffers.delete(id),
     dispose() {
       buffers.clear();
     },

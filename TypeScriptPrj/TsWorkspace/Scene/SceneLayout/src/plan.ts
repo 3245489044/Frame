@@ -361,9 +361,9 @@ export function structureDigest(
   parts?: StructureDigestParts,
 ): string {
   return digestOf({
-    // `contentKey` 是"这间房分到什么内容程序"，属于内容归属，不是结构：
-    // 把它算进结构摘要会让"改 program 表"看起来像"改了房间几何"，而实际几何一位没动。
-    rooms: rooms.map(({ contentKey, ...rest }) => rest),
+    // `contentKey` / `purposeId` 是"这间房分到什么内容程序/用途身份"，属于内容归属，
+    // 不是结构：算进结构摘要会让"改 program/purpose 表"看起来像改了房间几何，而实际几何一位没动。
+    rooms: rooms.map(({ contentKey, purposeId, ...rest }) => rest),
     doors,
     walls,
     zone: parts?.zone,

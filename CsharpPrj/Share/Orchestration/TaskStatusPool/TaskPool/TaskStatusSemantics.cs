@@ -14,6 +14,10 @@ public static class TaskStatusSemantics
             or TaskExecutionStatus.Faulted
             or TaskExecutionStatus.Cancelled;
 
+    /// <summary>在途（运行中/暂停中）：编辑、删除、重复入队守卫的唯一判据。</summary>
+    public static bool IsInFlight(TaskExecutionStatus status)
+        => status is TaskExecutionStatus.Running or TaskExecutionStatus.Paused;
+
     /// <summary>激活标志是否可置位：终态不得再被唤醒消费。</summary>
     public static bool IsActiveAllowed(TaskExecutionStatus status) => !IsTerminal(status);
 

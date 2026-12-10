@@ -334,6 +334,20 @@ export { countColliders, enforceColliderBudget } from "./budget.js";
 export type { ProgramAssignment } from "./programs.js";
 export { assignContentPrograms, programLabelsOf } from "./programs.js";
 
+// ─── 房间用途（purpose）──────────────────────────────────
+export type { NormalizedPurpose, PurposeCast, PurposeSpec } from "./purpose.js";
+export {
+  PURPOSE_CAST_WEIGHT,
+  castAgainstPurpose,
+  normalizePurpose,
+  purposeRoleAffinity,
+  purposeCastWeight,
+  purposesForRole,
+  validatePurposes,
+} from "./purpose.js";
+export type { PurposeAssignment } from "./purposeAssign.js";
+export { assignPurposes, purposeIndex } from "./purposeAssign.js";
+
 // ─── 区域原语（按方块看场景，内容按区域排布）────────────────
 export type {
   ContentRegionRuleSpec,

@@ -79,12 +79,14 @@ public sealed class TaskPoolOptions
             : Share.TaskStatusPool.TaskPool.GroupWaitMode.Await;
     }
 
-    /// <summary>写门有界等待预算（毫秒）。0 = 沿用 WriteCoordinator 既有构造预算。</summary>
+    /// <summary>写门有界等待预算（毫秒）。0 = 沿用 WriteCoordinator 既有构造预算。
+    /// <para>由宿主读取并注入写协调器；任务池本体不读取本项（池容量门只用 <see cref="CapacityWaitMs"/>）。</para></summary>
     public int WriteGateBudgetMs { get; set; }
 
-    /// <summary>消费循环低频终局兜底校验间隔（毫秒）。默认 0 = 关闭（纯事件驱动，向后兼容）。</summary>
-    /// **唯一节流点**：事件驱动空闲等待的每个超周期唤醒一次补跑 drain；若存在「未被消费的 NotStarted 且 Active」条目
+    /// <summary>消费循环低频终局兜底校验间隔（毫秒）。默认 0 = 关闭（纯事件驱动，向后兼容）。
+    /// <para><b>唯一节流点</b>：事件驱动空闲等待的每个超周期唤醒一次补跑 drain；若存在「未被消费的 NotStarted 且 Active」条目
     /// （信号在某次该发而未发的路径丢失 → 睡死），即被纠偏消费；系统确无待办时该次 drain 立即空返回（ListAsync 空 → 无额外 DB 压力）。
-    /// 与「写即醒拾」配合：前者从源头保证信号必发，本项兜底因 legacy 直写等历史残留行产生的睡死。建议仅在有"NotStarted 可能滞留"的池上启用。</summary>
+    /// 与「写即醒拾」配合：前者从源头保证信号必发，本项兜底因 legacy 直写等历史残留行产生的睡死。建议仅在有
+    /// "NotStarted 可能滞留"的池上启用。</para></summary>
     public int IdleReconcileIntervalMs { get; set; }
 }

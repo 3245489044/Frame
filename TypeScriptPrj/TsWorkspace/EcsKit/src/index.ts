@@ -86,6 +86,15 @@ export { EventQueue } from './queue.js';
 export { SpatialHash } from './spatial.js';
 export type { SpatialHit } from './spatial.js';
 
+export { chainDamage, flatKnockback, nearestInSphere, selectChain, selectInCone, selectInSphere } from './damage.js';
+export type {
+  ChainStep,
+  ConeQueryOptions,
+  DamageTarget,
+  SphereQueryOptions,
+  Vec3Like,
+} from './damage.js';
+
 export { ResourceStore } from './resources.js';
 
 export { fingerprint } from './fingerprint.js';

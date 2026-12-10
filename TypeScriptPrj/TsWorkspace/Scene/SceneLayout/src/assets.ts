@@ -577,12 +577,12 @@ export function createAssetPoolCache(
   // 建槽位时的基准权重：uses 全 0，即「角色基准 × 主题倍率 × 用途分层倍率」。
   const purposeMult = (asset: NormalizedAssetSpec): number =>
     purpose ? purposeCastWeight(castAgainstPurpose(asset, purpose)) : 1;
+  const themeMult = themeContext ? weightOf({ role, uses: EMPTY_USES, themeContext }) : null;
+  const baseWithoutTheme = weightOf({ role, uses: EMPTY_USES });
   const baseWeightFor = (asset: NormalizedAssetSpec): number => {
     const base = baseWithoutTheme(asset);
-    return base * (themeContext ? themeMult(asset) : 1) * purposeMult(asset);
+    return base * (themeMult ? themeMult(asset) : 1) * purposeMult(asset);
   };
-  const themeMult = themeContext ? weightOf({ role, uses: EMPTY_USES, themeContext }) : undefined;
-  const baseWithoutTheme = weightOf({ role, uses: EMPTY_USES });
   /** 同款衰减系数（实体强去重、装饰中等去重）。 */
   const factorOf = (assetId: string): number => {
     const uses = usesById.get(assetId) ?? 0;

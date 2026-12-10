@@ -57,17 +57,15 @@ public sealed class TaskStateMachine
     /// <summary>Paused → Running（非终止）。</summary>
     public bool TryResume() => TryTransitionFrom(TaskExecutionStatus.Paused, TaskExecutionStatus.Running);
 
-    /// <summary>→ Completed（禁止从 Completed/Faulted 终态迁移）。</summary>
+    /// <summary>→ Completed（终态不可再迁移；终态集合单源 = <see cref="TaskStatusSemantics.IsTerminal"/>）。</summary>
     public bool TryComplete() => TryTransitionTo(TaskExecutionStatus.Completed,
-        s => s != TaskExecutionStatus.Completed && s != TaskExecutionStatus.Faulted);
+        s => !TaskStatusSemantics.IsTerminal(s));
 
-    /// <summary>→ Faulted（禁止从 Completed 终态迁移）。</summary>
+    /// <summary>→ Faulted（终态不可再迁移）。</summary>
     public bool TryFault() => TryTransitionTo(TaskExecutionStatus.Faulted,
-        s => s != TaskExecutionStatus.Completed);
+        s => !TaskStatusSemantics.IsTerminal(s));
 
-    /// <summary>→ Cancelled（禁止从 Completed/Faulted/Cancelled 终态迁移）。</summary>
+    /// <summary>→ Cancelled（终态不可再迁移）。</summary>
     public bool TryCancel() => TryTransitionTo(TaskExecutionStatus.Cancelled,
-        s => s != TaskExecutionStatus.Completed
-          && s != TaskExecutionStatus.Faulted
-          && s != TaskExecutionStatus.Cancelled);
+        s => !TaskStatusSemantics.IsTerminal(s));
 }

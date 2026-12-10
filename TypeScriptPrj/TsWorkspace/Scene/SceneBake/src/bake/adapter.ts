@@ -30,6 +30,8 @@ import { panelGeometry } from "./panel.js";
 import type { PanelHemOptions, PanelOptions, PanelOutline, PanelPleatsOptions, PanelSection } from "./panel.js";
 import { applyWarp } from "./warp.js";
 import type { WarpOptions } from "./warp.js";
+import { applyRelief, readRelief } from "./relief.js";
+import type { ReliefBump } from "./relief.js";
 import type { PlateOptions, RippleOptions } from "./surface.js";
 import { extrudeGeometry } from "./extrude.js";
 import {
@@ -177,6 +179,8 @@ export function bakeSweep(options: {
   section?: SectionOutline;
   /** 环上取点：`arc` 弧长均分；缺省 / `angle` = 参数角（历史字节不变）。 */
   ringSpacing?: RingSpacing;
+  /** 径向浮雕（鼻梁/眼窝/唇线）：成壳之前施加，位置在脊线参数空间里给出。 */
+  relief?: readonly ReliefBump[];
 }): THREE.BufferGeometry {
   const base = sweepGeometry({
     spine: options.spine,
@@ -191,7 +195,12 @@ export function bakeSweep(options: {
     section: options.section,
     ringSpacing: options.ringSpacing,
   });
-  const warped = options.warp ? applyWarp(base, options.warp) : base;
+  // 顺序固定：脊线→几何 → warp（粗形）→ **relief（皮上起伏）** → surface（厚度/板）。
+  // relief 必须在 warp 之后：warp 会改半径，先浮雕再缩放会把起伏一起缩掉。
+  const relieved = options.relief && options.relief.length > 0
+    ? applyRelief(base, options.spine, options.relief)
+    : base;
+  const warped = options.warp ? applyWarp(relieved, options.warp) : relieved;
   return applySurface(warped, {
     ripple: options.ripple,
     thickness: options.thickness,
@@ -220,6 +229,7 @@ export function bakeSweepFromParams(params: Readonly<Record<string, unknown>>): 
   return bakeSweep({
     ...sweepOptions(params),
     warp: readWarp(params),
+    relief: readRelief(params),
     ripple: readRipple(params),
     thickness: readNumber(params, "thickness", 0, 0, 0.2),
     plates: readPlates(params),

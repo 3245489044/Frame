@@ -182,19 +182,33 @@ function archetypeThemeFactor(archetype: RoomArchetype, theme: ThemeSpec): numbe
   return archetype.themes.includes(theme.id) ? 1.5 : 0.5;
 }
 
-/** 按角色与面积过滤后按权重（含主题亲和）抽；没有可用骨架返回 null（房间就保持空）。 */
+/** 骨架与用途的亲和系数：未声明用途偏好不限；命中用途加权，不符降权。 */
+function archetypePurposeFactor(
+  archetype: RoomArchetype,
+  purpose?: { readonly archetypes?: readonly string[] } | null,
+): number {
+  const preferred = purpose?.archetypes;
+  if (!preferred || preferred.length === 0) return 1;
+  return preferred.includes(archetype.id) ? 1.5 : 0.5;
+}
+
+/** 按角色与面积过滤后按权重（含主题/用途亲和）抽；没有可用骨架返回 null（房间就保持空）。 */
 export function pickArchetype(
   archetypes: readonly RoomArchetype[],
   role: LayoutRole,
   area: number,
   rng: Rng,
   theme?: ThemeSpec | null,
+  purpose?: { readonly archetypes?: readonly string[] } | null,
 ): RoomArchetype | null {
   const pool = archetypes.filter((archetype) => archetypeFits(archetype, role, area) && archetype.slots.length > 0);
   if (pool.length === 0) return null;
   const scored = pool.map((archetype) => ({
     archetype,
-    score: Math.max(0, archetype.weight ?? 1) * (theme ? archetypeThemeFactor(archetype, theme) : 1),
+    score:
+      Math.max(0, archetype.weight ?? 1) *
+      (theme ? archetypeThemeFactor(archetype, theme) : 1) *
+      archetypePurposeFactor(archetype, purpose),
   }));
   const total = scored.reduce((sum, entry) => sum + entry.score, 0);
   if (total <= 0) return pool[rng.int(0, pool.length - 1)];

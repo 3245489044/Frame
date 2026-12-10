@@ -121,6 +121,7 @@ const SPEC: Record<Archetype, ArchetypeSpec> = {
     width: { sideGainDb: 4.5, sideHighpass: 220 },
     stems: [
       { id: "bed", gain: 0.5, slots: ["bass"] },
+      { id: "pad", gain: 0.6, slots: ["pad"] },
       { id: "rhythm", gain: 0.8, slots: ["kick", "hat"] },
       { id: "melody", gain: 0.85, slots: ["pluck"] },
     ],
@@ -545,7 +546,7 @@ function buildRhythm(
       gain: isBuild ? 0.55 : bar === plan.main ? 0.9 : 1,
     });
     refs.push({
-      pattern: isFill ? fill.id : hat.id,
+      pattern: isFill && fill !== null ? fill.id : hat.id,
       from: bar,
       to: bar + 1,
       gain: isBuild ? 0.85 : 1,

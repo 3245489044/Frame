@@ -12,14 +12,12 @@ public enum GroupWaitMode
 }
 
 /// <summary>
-/// 组策略单源（通用）：并发上限、成员上限、完成判定、等待语义、组级超时、探针缺失策略。
+/// 组策略单源（通用）：成员上限、完成判定、等待语义、组级超时、探针缺失策略。
+/// <para>并发上限单源 = <see cref="TaskPoolOptions.MaxConcurrency"/>（池容量门），本类不另存第二份。</para>
 /// <para>领域侧只做声明映射，不得在框架层出现领域词（history/task_owns_task 等）。</para>
 /// </summary>
 public sealed class GroupPolicy
 {
-    /// <summary>并发处理上限（与容量门同一真值；默认 1 = 串行）。</summary>
-    public int MaxConcurrency { get; set; } = 1;
-
     /// <summary>组成员上限（缺省 8，硬上界 32；提交期校验，超限拒收不截断）。</summary>
     public int MaxMembers { get; set; } = 8;
 

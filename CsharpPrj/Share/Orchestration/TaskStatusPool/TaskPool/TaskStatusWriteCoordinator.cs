@@ -154,9 +154,21 @@ public sealed class TaskStatusWriteCoordinator<TItem>
     }
 
     /// <summary>整快照写（终态/会话完成）：单次载荷写 + 终态 Active 收敛 + 可选发布 + 回执。</summary>
+    public Task<TaskStatusWriteReceipt> ReplaceSnapshotAsync(
+        string taskKey,
+        TItem item,
+        bool publish = false,
+        CancellationToken ct = default)
+        => ReplaceSnapshotAsync(taskKey, item, writer: null, publish, ct);
+
+    /// <summary>
+    /// 整快照写（带外部写面）：<paramref name="writer"/> 非空时由调用方提供唯一整快照写（如会话 NodeWrite 合并策略），
+    /// 协调器只负责终态收敛、前后探针与回执，禁再追加第二次载荷写。
+    /// </summary>
     public async Task<TaskStatusWriteReceipt> ReplaceSnapshotAsync(
         string taskKey,
         TItem item,
+        Func<string, TItem, CancellationToken, Task>? writer,
         bool publish = false,
         CancellationToken ct = default)
     {
@@ -170,7 +182,11 @@ public sealed class TaskStatusWriteCoordinator<TItem>
         if (TaskStatusSemantics.IsTerminal(target)) _projection.SetActive(item, false);
 
         if (!string.IsNullOrWhiteSpace(key))
-            await _persistence.UpdatePayloadAsync(key, item, ct).ConfigureAwait(false);
+        {
+            if (writer is not null) await writer(key, item, ct).ConfigureAwait(false);
+            else await _persistence.UpdatePayloadAsync(key, item, ct).ConfigureAwait(false);
+        }
+
         var afterProbe = string.IsNullOrWhiteSpace(key)
             ? beforeProbe
             : await _persistence.ProbeAsync(key, ct).ConfigureAwait(false);

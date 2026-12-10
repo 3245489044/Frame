@@ -48,6 +48,9 @@ public sealed class InMemoryTaskPoolPersistence<TItem> : ITaskPoolPersistence<TI
     {
         if (!_items.TryGetValue(taskKey, out var entry) || entry.Status != from)
             return Task.FromResult(false);
+        // 快照驱动条目与状态列同步：真实载体读回时 Status 已由状态列映射，测试双件必须同形
+        // （否则状态迁移后快照服务读到的仍是旧载荷状态，完成判据误判为 status-not-target）。
+        if (entry.Item is IStatusAwareTaskPoolItem statusAware) statusAware.Status = to;
         _items[taskKey] = entry with { Status = to };
         return Task.FromResult(true);
     }

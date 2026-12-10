@@ -45,7 +45,7 @@ namespace FrontEndDriven.Utils
         /// <para>为什么不复用写回 10s：放弃结构写入 ≠ 没执行（BeginInvoke 已入队，委托可能稍后执行并挂载），
         /// 调用方拿到「失败」时控件树仍可能被改；故结构写入必须是最后放弃的入口，上界严格大于写回上界。</para>
         /// </summary>
-        public const int StructureWriteMarshalGiveUpMs = 21_000;
+        public static int StructureWriteMarshalGiveUpMs => (int)UiTimeouts.StructureWriteGiveUp.TotalMilliseconds;
 
         /// <summary>结构写入链统一使用的封送上界。</summary>
         public static WaitBound StructureWriteMarshalBound

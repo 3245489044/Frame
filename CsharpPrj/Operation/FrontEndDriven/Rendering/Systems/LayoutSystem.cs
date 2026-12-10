@@ -29,6 +29,9 @@ internal enum LayoutEntrySource
     /// <summary>内容管线 / 单测直调（非几何反应式入口）。</summary>
     Legacy,
 
+    /// <summary>内容管线（RenderPipelineStages → LayoutSystem.Update）；结构变更后的显式重算，非几何脏块路径。</summary>
+    ContentPipeline,
+
     /// <summary>几何反应式入口 LayoutSubsystem.Reflow。</summary>
     GeometrySubsystem
 }
@@ -196,10 +199,10 @@ public class LayoutSystem
     /// <summary>DPI 契约违规次数（非 0 = 有 DIP→像素换算发生在设备 DPI 未知时）。</summary>
     internal int DpiContractViolations { get; private set; }
 
-    /// <summary>内容管线 / 单测入口：只消费显式 Pending（结构变更后的重算），不做几何脏块判定。</summary>
+    /// <summary>内容管线入口：只消费显式 Pending（结构变更后的重算），不做几何脏块判定。</summary>
     public void Update()
     {
-        RecordEntry(string.Empty, LayoutEntrySource.Legacy);
+        RecordEntry(string.Empty, LayoutEntrySource.ContentPipeline);
 
         var candidates = _candidates.AllCandidates;
         var work = BuildPendingWorkSet(candidates, onlyExistingPending: true);
@@ -1398,8 +1401,12 @@ public class LayoutSystem
     {
         LastEntrySource = source;
 
-        // 契约②：几何反应式重算的唯一入口是 LayoutSubsystem。
-        if (EnforceGeometryContracts && source != LayoutEntrySource.GeometrySubsystem)
+        // 契约②：几何重算只允许两条**已声明**入口（内容管线 / 几何反应式子系统）。
+        // Legacy = 未分类入口（含单测直调）：生产装配（EnforceGeometryContracts=true）下 fail-closed，
+        // 不再「只计数 + Warn 后继续重算」——那会让绕过 LayoutSubsystem 的路径长期存在却仍然绿。
+        if (EnforceGeometryContracts
+            && source != LayoutEntrySource.GeometrySubsystem
+            && source != LayoutEntrySource.ContentPipeline)
         {
             EntryContractViolations++;
             FrontEndDrivenLog.Log("LayoutContract_entry_bypassed", new
@@ -1407,6 +1414,9 @@ public class LayoutSystem
                 scope = string.IsNullOrEmpty(scope) ? "(all)" : scope,
                 source = source.ToString(),
             });
+            throw new InvalidOperationException(
+                $"布局重算入口违约：source={source}（生产只允许 GeometrySubsystem / ContentPipeline；" +
+                "单测缝请以 EnforceGeometryContracts=false 装配）");
         }
     }
 

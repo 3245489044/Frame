@@ -21,6 +21,21 @@ export function barSeconds(track: Pick<MusicTrack, "bpm" | "beatsPerBar">): numb
   return (track.beatsPerBar * 60) / track.bpm;
 }
 
+/**
+ * 摇摆的"层权重"：同一首曲子只该有一个摇摆量，各层按自己的功能分到不同比例。
+ *
+ * 上一版只给镲片加 swing，贝斯和旋律还在死网格上——鼓在摇、贝斯在正拍，
+ * 听感就是"各弹各的"。真正的律动是整套乐队的重心一起往后挪：
+ * 鼓最明显、旋律次之、长音几乎不需要（长音的起音本来就不在反拍上）。
+ */
+const SWING_WEIGHT: Record<string, number> = {
+  rhythm: 1,
+  melody: 0.7,
+  push: 0.7,
+  bed: 0.5,
+  pad: 0,
+};
+
 export function expandStem(
   track: MusicTrack,
   stem: StemSpec,
@@ -29,6 +44,7 @@ export function expandStem(
   const bar = barSeconds(track);
   const notes: ScheduledNote[] = [];
   const rootSeed = track.id;
+  const groove = Math.min(0.5, Math.max(0, track.groove?.swing ?? 0));
 
   for (const ref of stem.patterns) {
     const pattern = library.patterns[ref.pattern];
@@ -37,7 +53,8 @@ export function expandStem(
     const stepSeconds = bar / pattern.division;
     const stepSpan = pattern.division * patternBars;
     const shift = pattern.shift ?? 0;
-    const swing = Math.min(0.5, Math.max(0, pattern.swing ?? 0));
+    // 层内可以再补一点（`pattern.swing`），但主摇摆来自 track.groove，全曲共享一个数。
+    const swing = Math.min(0.5, Math.max(0, (pattern.swing ?? 0) + groove * (SWING_WEIGHT[stem.id] ?? 0.5)));
     const transpose = ref.transpose ?? 0;
     const refGain = ref.gain ?? 1;
 

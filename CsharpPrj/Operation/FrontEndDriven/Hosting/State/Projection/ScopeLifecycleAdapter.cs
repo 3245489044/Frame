@@ -9,6 +9,7 @@ using FrontEndDriven.Lifecycle;
 using FrontEndDriven.Pipeline;
 using FrontEndDriven.Validation;
 using Modules.Threading;
+using Modules.Threading.Settlement;
 using Share.StateManagement;
 using TConfig;
 using TConfig.Abstractions;
@@ -59,7 +60,7 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
         _hostMount = hostMount ?? throw new ArgumentNullException(nameof(hostMount));
         _platform = platform;
 
-        var budget = afterLoadBudget ?? TimingDefaults.HangStall;
+        var budget = afterLoadBudget ?? UiTimeouts.AfterLoad;
         if (budget <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(afterLoadBudget), "afterLoad 上界必须为正（无上界会让 Loading 永久停住）");
         _afterLoadBudget = budget;
@@ -179,15 +180,15 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
         if (succeeded)
         {
             var afterLoadHooks = config.Lifecycle?.OnAfterLoad;
-            Task? hookWork = afterLoadHooks is { Count: > 0 }
+            Task<CallOutcomeKind>? afterLoadWork = afterLoadHooks is { Count: > 0 }
                 ? ExecuteHooksSafelyAsync(afterLoadHooks, scope)
-                : config.InitCommands is { Count: > 0 }
+                : (config.InitCommandSpecs is { Count: > 0 } || config.InitCommands is { Count: > 0 })
                     ? ExecuteInitCommandsAsync(config, scope)
                     : null;
-            if (hookWork is not null)
+            if (afterLoadWork is not null)
             {
                 var bound = WaitBound.Bounded("scope.afterLoad:" + scope, (int)_afterLoadBudget.TotalMilliseconds);
-                var hook = await BoundedWait.AwaitAsync(CompletedTrue(hookWork), bound, cancellationToken).ConfigureAwait(false);
+                var hook = await BoundedWait.AwaitAsync(CompletedTrue(afterLoadWork), bound, cancellationToken).ConfigureAwait(false);
                 if (!hook.IsSuccess)
                 {
                     // E01：挂载态必须先回滚再落 Failed——afterLoad 失败时控件树虽已挂，但本 scope 不是「可用已挂载」，
@@ -198,6 +199,23 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
                         hook.Outcome == TimeoutOutcome.Abandoned
                             ? $"afterLoad 超过 {_afterLoadBudget.TotalMilliseconds:F0}ms 未返回（钩子仍在执行；scope 落 Failed，不再停在 Loading）"
                             : $"afterLoad {hook.Outcome}: {hook.Error?.Message}");
+                }
+
+                // U6 单判据：afterLoad 的实际结局并入 load 结论。
+                // 「渲染成功」与「交互初始化不可用」不得同时为真（旧实现只 Log 后继续 SetSuccess）。
+                var afterLoadKind = await afterLoadWork.ConfigureAwait(false);
+                if (afterLoadKind != CallOutcomeKind.Completed)
+                {
+                    if (InitCommandFailureIsFatal)
+                    {
+                        _containers.MarkMounted(scope, mounted: false);
+                        return Reject(scope, configPath, "afterLoad-" + afterLoadKind,
+                            $"afterLoad 未全部成功（{afterLoadKind}）：initCommands/onAfterLoad 失败即 load 失败；" +
+                            "回退开关 FILEDRIVEN_INIT_COMMAND_POLICY=warn");
+                    }
+
+                    FrontEndDrivenLog.Log("ScopeLifecycleAdapter_afterLoad_degraded",
+                        new { scope, outcome = afterLoadKind.ToString(), policy = "warn" });
                 }
             }
         }
@@ -241,30 +259,43 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
         return new ScopeLoadResult(scope, false, 0, 0, error);
     }
 
-    // ── 生命周期钩子执行（安全包装：钩子失败仅记日志，不阻断加载主流程）──
+    // ── 生命周期钩子执行（安全包装：钩子失败记日志并归结局，不阻断后续清理）──
 
-    private async Task ExecuteHooksSafelyAsync(IEnumerable<string> hookNames, string scope)
+    /// <summary>
+    /// initCommands 失败策略（U6 回退位）：fail（默认，失败即 load 失败）/ warn（仅可见化降级）。
+    /// 回退：<c>FILEDRIVEN_INIT_COMMAND_POLICY=warn</c>。
+    /// </summary>
+    private static readonly bool InitCommandFailureIsFatal = ResolveInitCommandPolicy();
+
+    private static bool ResolveInitCommandPolicy()
+    {
+        var raw = Environment.GetEnvironmentVariable("FILEDRIVEN_INIT_COMMAND_POLICY");
+        return !string.Equals(raw, "warn", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<CallOutcomeKind> ExecuteHooksSafelyAsync(IEnumerable<string> hookNames, string scope)
     {
         if (_platform == null)
-            return;
+            return CallOutcomeKind.Completed;
 
         try
         {
-            await LifecycleHookExecutor.ExecuteHooksAsync(_platform, hookNames, scope).ConfigureAwait(false);
+            return await LifecycleHookExecutor.ExecuteHooksAsync(_platform, hookNames, scope).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             FrontEndDrivenLog.Log("ScopeLifecycleAdapter_lifecycle_hook_error",
                 new { scope, error = ex.Message, exceptionType = ex.GetType().FullName });
+            return CallOutcomeKind.Failed;
         }
     }
 
     /// <summary>
     /// initCommands 执行（initCommands → lifecycle.onAfterLoad 迁移期双支持）：
     /// 收敛为 <see cref="InitCommandExecutor"/> 的薄委托，与 lifecycle 钩子共用同一命令语义
-    /// （裸函数名 / `exec &lt;Func&gt; [k=v...] output=&lt;Control&gt;`）。
+    /// （裸函数名 / `exec &lt;Func&gt; [k=v...] output=&lt;Control&gt;`）。返回批量最差结局。
     /// </summary>
-    private Task ExecuteInitCommandsAsync(UIConfiguration config, string scope)
+    private Task<CallOutcomeKind> ExecuteInitCommandsAsync(UIConfiguration config, string scope)
         => config.InitCommandSpecs is { Count: > 0 }
             ? InitCommandExecutor.ExecuteSpecsAsync(_platform, config.InitCommandSpecs, scope)   // B3：带 requires 相位门 + pending 重放
             : InitCommandExecutor.ExecuteAllAsync(_platform, config.InitCommands, scope);        // 旧字符串通道（零回归）

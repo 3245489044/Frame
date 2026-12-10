@@ -21,11 +21,11 @@ namespace UiBackend.Html;
 /// </summary>
 public sealed class UiThreadMarshaler
 {
-    /// <summary>封送告警节拍（毫秒，唯一写者）：只告警不截断。</summary>
-    public const int MarshalWarnAfterMs = 5_000;
+    /// <summary>封送告警节拍（毫秒，唯一来源 = <see cref="UiTimeouts.MarshalWarn"/>）。</summary>
+    public static int MarshalWarnAfterMs => (int)UiTimeouts.MarshalWarn.TotalMilliseconds;
 
-    /// <summary>放弃上界（毫秒，唯一来源）：10s 覆盖实测最长合法 UI 阻塞（8141ms），Host 提示更大时按 <see cref="BudgetHintMs"/> 上抬。</summary>
-    public const int MarshalGiveUpMs = 10_000;
+    /// <summary>放弃上界（毫秒，唯一来源 = <see cref="UiTimeouts.MarshalGiveUp"/>）：10s 覆盖实测最长合法 UI 阻塞（8141ms），Host 提示更大时按 <see cref="BudgetHintMs"/> 上抬。</summary>
+    public static int MarshalGiveUpMs => (int)UiTimeouts.MarshalGiveUp.TotalMilliseconds;
 
     /// <summary>同步封送统一上界：句柄创建前后、同步/异步等待共用同一份声明，不再一处分档一处无界。</summary>
     public static WaitBound MarshalBound

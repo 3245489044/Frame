@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Modules.Threading;
 
 namespace UiBackend.Html;
 
@@ -19,7 +20,7 @@ public sealed class LoopbackProbe
 {
     private const int ProbeAttempts = 3;
     private const int ProbeDelayMs = 150;
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ProbeTimeout = UiTimeouts.LoopbackProbe;
 
     private readonly IWebViewHost _host;
     private readonly UiThreadMarshaler _marshaler;

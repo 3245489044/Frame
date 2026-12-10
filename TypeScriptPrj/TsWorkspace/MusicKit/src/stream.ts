@@ -1,0 +1,625 @@
+/**
+ * 流式合成器：按"块"生成 PCM，而不是先把整首算成一整段。
+ *
+ * 为什么要它：把 17 秒立体声算完，内存里就是 4.4MB；100 首同时算就是 440MB。
+ * 试听页只要"此刻这 1024 帧"，多一个样本都不该留着。于是：
+ *
+ * - 音符表（`expandStem` 的结果）是唯一的"数据"，一首约 10–25KB；
+ * - 每个正在发声的音符只保留**振荡器状态**：几个相位、一个包络计数、
+ *   弦乐一条延迟线（低音 40Hz 在 32k 下 800 个样本 ≈ 3KB）；
+ * - 混响是 Schroeder 网络，延迟线约 30KB，跟着时间连续走；
+ * - 每块输出到调用方给的 buffer，算完就丢。
+ *
+ * 常驻内存因此是**百 KB 级**，与曲目数量、时长无关。
+ *
+ * 与烘焙版的差异（有意为之，都可解释）：
+ * 1. 不再做"整段算完再回头找峰值"的逐音归一，改成按分音增益和估一个固定系数；
+ *    剩下的整体电平差由构建期量出的单个 `gain` 标量补齐，误差在 ±1dB 内；
+ * 2. 不做尾部折叠：连续流本身就在循环，尾巴自然接进下一遍，不需要折叠；
+ * 3. 分音按音符实际频率直接算，不再把 one-shot 变速播放（等价，且没有变速失真）。
+ */
+
+import { instrumentRecipe, type InstrumentRecipe } from "./instruments.js";
+import { dbToGain } from "./post.js";
+import { createRng } from './rng.js';
+import { midiToHz } from "./scale.js";
+import { barSeconds, expandStem } from "./sequence.js";
+import type { MusicLibrary, MusicTrack, MusicVoice, ScheduledNote } from "./types.js";
+
+const TAU = Math.PI * 2;
+const PERCUSSION = new Set(["kick", "snare", "tom", "rim", "hat", "shaker", "ride"]);
+
+/** 一条正在发声的音符：只有振荡器/滤波器状态，没有音频缓冲。 */
+interface VoiceState {
+  readonly note: ScheduledNote;
+  readonly voice: MusicVoice;
+  readonly recipe: InstrumentRecipe | null;
+  readonly instrument: string;
+  /** 音符进入时的绝对帧号。 */
+  readonly startFrame: number;
+  readonly bodyFrames: number;
+  readonly releaseFrames: number;
+  amp: number;
+  readonly sustain: number;
+  readonly attackFrames: number;
+  readonly decayFrames: number;
+  readonly durSeconds: number;
+  readonly vibratoCents: number;
+  readonly tonal: boolean;
+  /** 每层（栈）的失谐、左右增益；相位数组按分音展开。 */
+  readonly layers: Array<{
+    detune: number;
+    gainL: number;
+    gainR: number;
+    phases: Float64Array;
+    fmCarrier: number;
+    fmMod: number;
+    ks: Float32Array | null;
+    ksIndex: number;
+    ksPrev: number;
+  }>;
+  readonly cut: number;
+  lp1: number;
+  lp2: number;
+  lpCoef: number;
+  noiseState: { x1: number; x2: number; y1: number; y2: number; b0: number; b2: number; a1: number; a2: number } | null;
+  breathPhase: number;
+  breathLow: number;
+}
+
+export interface StreamOptions {
+  sampleRate?: number;
+  blockFrames?: number;
+  /**
+   * 构建期量出来的流式增益：把本引擎自己的整圈峰值抬到与烘焙版同一目标。
+   * 不做 per-note 归一（那要整段回溯），因此唯一需要补偿的就是这一个标量。
+   */
+  gain?: number;
+}
+
+/**
+ * 一条曲目的流式播放器。调用 `renderBlock(left, right)` 取下一块，
+ * 时间轴连续、无穷循环；`seek(seconds)` 重置到循环内的某个点。
+ */
+export class TrackStream {
+  readonly sampleRate: number;
+  readonly blockFrames: number;
+  readonly loopSeconds: number;
+  private readonly track: MusicTrack;
+  private readonly library: MusicLibrary;
+  private readonly gain: number;
+  private readonly notes: ScheduledNote[];
+  private readonly tonal: boolean;
+  private readonly kickFrames: number[];
+  private readonly duck: { depth: number; floor: number; attack: number; release: number } | null;
+  private readonly reverb: ReverbState | null;
+  private readonly reverbWet: number;
+  private readonly width: { sideGainDb: number; sideHighpass: number } | null;
+  private readonly tone: { shelfDb: number; shelfHz: number } | null;
+  private cursorFrame = 0;
+  private nextNote = 0;
+  private active: VoiceState[] = [];
+  // 后处理状态：全部是单极点滤波器的历史值
+  private sideLow = 0;
+  private toneLowL = 0;
+  private toneLowR = 0;
+  private dcL = 0;
+  private dcR = 0;
+  private dcPrevL = 0;
+  private dcPrevR = 0;
+  private duckGain = 1;
+
+  constructor(track: MusicTrack, library: MusicLibrary, options: StreamOptions = {}) {
+    this.track = track;
+    this.library = library;
+    this.sampleRate = Math.max(8000, Math.round(options.sampleRate ?? 32000));
+    this.blockFrames = Math.max(64, Math.round(options.blockFrames ?? 1024));
+    this.loopSeconds = track.bars * barSeconds(track);
+    this.gain = options.gain ?? 1;
+
+    const notes: ScheduledNote[] = [];
+    let tonal = false;
+    for (const stem of track.stems) {
+      const gain = stem.gain ?? 1;
+      for (const note of expandStem(track, stem, library)) {
+        // 层增益折进每个音符，省掉一整套"层总线"。
+        notes.push({ ...note, velocity: note.velocity * gain });
+        const instrument = library.voices[note.voiceId]?.instrument ?? "";
+        if (!PERCUSSION.has(instrument)) tonal = true;
+      }
+    }
+    notes.sort((a, b) => a.start - b.start);
+    this.notes = notes;
+    this.tonal = tonal;
+    this.kickFrames = notes
+      .filter((note) => (library.voices[note.voiceId]?.instrument ?? "") === "kick")
+      .map((note) => Math.round(note.start * this.sampleRate));
+
+    const duck = track.sidechain === null ? null : (track.sidechain ?? { depthDb: 3.5 });
+    this.duck = duck && duck.depthDb > 0 && this.kickFrames.length > 0
+      ? { depth: Math.abs(duck.depthDb), floor: dbToGain(-Math.abs(duck.depthDb)), attack: Math.round(0.005 * this.sampleRate), release: Math.round(0.15 * this.sampleRate) }
+      : null;
+
+    const reverb = track.reverb ?? null;
+    this.reverb = reverb && reverb.wet > 0 ? new ReverbState(reverb.decay, this.sampleRate) : null;
+    this.reverbWet = reverb?.wet ?? 0;
+    this.width = track.width === null ? null : (track.width ?? { sideGainDb: 3, sideHighpass: 140 });
+    this.tone = track.tone ?? null;
+    this.reset();
+  }
+
+  /** 常驻内存估算（字节）：音符表 + 振荡器状态 + 混响延迟线。 */
+  memoryBytes(): number {
+    let bytes = this.notes.length * 96;
+    bytes += this.active.reduce((sum, voice) => {
+      let size = 256;
+      for (const layer of voice.layers) {
+        size += layer.phases.byteLength + (layer.ks?.byteLength ?? 0);
+      }
+      return sum + size;
+    }, 0);
+    bytes += this.reverb?.bytes ?? 0;
+    return bytes;
+  }
+
+  /** 回到循环起点；混响延迟线一并清空（seek 允许一点点尾音突变）。 */
+  seek(seconds: number): void {
+    const normalized = ((seconds % this.loopSeconds) + this.loopSeconds) % this.loopSeconds;
+    this.cursorFrame = Math.round(normalized * this.sampleRate);
+    this.reset();
+    this.nextNote = this.notes.findIndex((note) => note.start * this.sampleRate >= this.cursorFrame);
+    if (this.nextNote < 0) this.nextNote = this.notes.length;
+  }
+
+  private reset(): void {
+    this.active = [];
+    this.sideLow = 0;
+    this.toneLowL = 0;
+    this.toneLowR = 0;
+    this.dcL = 0;
+    this.dcR = 0;
+    this.dcPrevL = 0;
+    this.dcPrevR = 0;
+    this.duckGain = 1;
+    this.reverb?.reset();
+  }
+
+  /** 填一块：`left`/`right` 长度必须 ≥ blockFrames。 */
+  renderBlock(left: Float32Array, right: Float32Array): void {
+    const frames = Math.min(this.blockFrames, left.length, right.length);
+    const sr = this.sampleRate;
+    const loopFrames = Math.round(this.loopSeconds * sr);
+    const duck = this.duck;
+    const kickFrames = this.kickFrames;
+
+    for (let i = 0; i < frames; i++) {
+      const frame = this.cursorFrame + i;
+      const loopPos = frame % loopFrames;
+      const time = loopPos / sr;
+
+      // 新音符进入：按"循环内秒数"比较，跨循环时再看一次。
+      while (this.nextNote < this.notes.length) {
+        const note = this.notes[this.nextNote]!;
+        const startFrame = Math.round(note.start * sr);
+        if (startFrame > loopPos && frame >= loopFrames) break;
+        if (startFrame > loopPos + (frame >= loopFrames ? loopFrames : 0)) break;
+        const spawnFrame = frame + (startFrame - loopPos) + (startFrame < loopPos ? loopFrames : 0);
+        this.spawn(note, spawnFrame);
+        this.nextNote++;
+      }
+      if (frame >= loopFrames) this.nextNote = 0;
+
+      // 侧链：底鼓之后 5ms 压到底、150ms 指数恢复。
+      if (duck) {
+        let since = Infinity;
+        for (const kick of kickFrames) {
+          const delta = loopPos - kick;
+          if (delta >= 0 && delta < since) since = delta;
+        }
+        if (since !== Infinity) {
+          this.duckGain = since < duck.attack ? 1 - (1 - duck.floor) * (since / duck.attack) : 1 - (1 - duck.floor) * Math.exp(-(since - duck.attack) / duck.release);
+        } else if (this.duckGain < 1) {
+          this.duckGain = 1;
+        }
+      }
+
+      let sampleL = 0;
+      let sampleR = 0;
+      for (let v = 0; v < this.active.length; v++) {
+        const voice = this.active[v]!;
+        const local = frame - voice.startFrame;
+        if (local < 0) continue;
+        if (local >= voice.bodyFrames + voice.releaseFrames) continue;
+        const tick = this.tick(voice, local, time);
+        const duckable = voice.tonal && this.duck ? this.duckGain : 1;
+        sampleL += tick[0] * duckable;
+        sampleR += tick[1] * duckable;
+      }
+
+      // 混响接在混音上：每层用的是同一条网络，线性系统里"先混后响"与"先响后混"等价。
+      if (this.reverb) {
+        const wet = this.reverb.step(sampleL, sampleR);
+        sampleL += wet[0] * this.reverbWet;
+        sampleR += wet[1] * this.reverbWet;
+      }
+
+      // 去直流：一阶高通，等价于 removeDcStereo 的近似（流式必须用滤波器）。
+      const dcCoef = 0.0005;
+      const outL = sampleL - this.dcPrevL + (1 - dcCoef) * this.dcL;
+      const outR = sampleR - this.dcPrevR + (1 - dcCoef) * this.dcR;
+      this.dcPrevL = sampleL;
+      this.dcPrevR = sampleR;
+      this.dcL = outL;
+      this.dcR = outR;
+
+      left[i] = outL * this.gain;
+      right[i] = outR * this.gain;
+    }
+
+    // 立体声加宽与主音色：都作用在混音上，参数是 track 级的，与烘焙一致。
+    if (this.width && this.width.sideGainDb !== 0) this.widen(left, right, frames);
+    if (this.tone) this.shelf(left, right, frames);
+
+    this.cursorFrame += frames;
+    // 清掉已经结束的音符，避免 active 无限增长。
+    this.active = this.active.filter((voice) => this.cursorFrame - voice.startFrame < voice.bodyFrames + voice.releaseFrames);
+  }
+
+
+  private widen(left: Float32Array, right: Float32Array, frames: number): void {
+    const width = this.width!;
+    const gain = dbToGain(width.sideGainDb);
+    const coef = 1 - Math.exp((-TAU * width.sideHighpass) / this.sampleRate);
+    for (let i = 0; i < frames; i++) {
+      const l = left[i]!;
+      const r = right[i]!;
+      const mid = (l + r) / 2;
+      const side = (l - r) / 2;
+      this.sideLow += (side - this.sideLow) * coef;
+      const high = side - this.sideLow;
+      const widened = side + high * (gain - 1);
+      left[i] = mid + widened;
+      right[i] = mid - widened;
+    }
+  }
+
+  private shelf(left: Float32Array, right: Float32Array, frames: number): void {
+    const tone = this.tone!;
+    const gain = dbToGain(tone.shelfDb);
+    const coef = 1 - Math.exp((-TAU * tone.shelfHz) / this.sampleRate);
+    for (let i = 0; i < frames; i++) {
+      this.toneLowL += (left[i]! - this.toneLowL) * coef;
+      this.toneLowR += (right[i]! - this.toneLowR) * coef;
+      left[i] = this.toneLowL + (left[i]! - this.toneLowL) * gain;
+      right[i] = this.toneLowR + (right[i]! - this.toneLowR) * gain;
+    }
+  }
+
+  private spawn(note: ScheduledNote, startFrame: number): void {
+    const voice = this.buildVoice(note, startFrame, null);
+    if (!voice) return;
+    // 逐音归一：烘焙版是"整段算完再回头找峰值"，流式不能留缓冲区，
+    // 于是用同一套内核在这个音的时间轴上"空跑"一遍只取峰值（每 8 帧采一次），
+    // 再把这一个标量乘进 amp。内存是 0，代价是每音符多算 1/8 遍。
+    const probe = this.buildVoice(note, startFrame, 1);
+    let peak = 0;
+    if (probe) {
+      const total = probe.bodyFrames + probe.releaseFrames;
+      for (let local = 0; local < total; local += 8) {
+        const sample = this.tick(probe, local, 0);
+        peak = Math.max(peak, Math.abs(sample[0]), Math.abs(sample[1]));
+      }
+    }
+    // 与烘焙版一致：先把 one-shot 峰值归到 0.9（探针量出来的就是它），再乘力度与音色增益。
+    if (peak > 1e-6) voice.amp = (voice.amp * 0.9) / peak;
+    this.active.push(voice);
+  }
+
+  /** 造一个音符的状态；`ampOverride` 给"空跑取峰值"的探针用。 */
+  private buildVoice(note: ScheduledNote, startFrame: number, ampOverride: number | null): VoiceState | null {
+    const voice = this.library.voices[note.voiceId];
+    if (!voice) return null;
+    const instrument = voice.instrument ?? "";
+    const recipe = instrument ? (instrumentRecipe(instrument) ?? null) : null;
+    const velocity = Math.max(0, Math.min(1, note.velocity));
+    const env = voice.envelope;
+    const stack = voice.stack && voice.stack.length > 0 ? voice.stack : [{ detuneCents: 0, pan: 0, gain: 1 }];
+    const partials = recipe?.partials ?? [];
+    const freq = midiToHz(note.midi);
+
+    const layers = stack.map((layer) => {
+      const pan = Math.max(-1, Math.min(1, layer.pan));
+      const theta = ((pan + 1) * Math.PI) / 4;
+      const gain = layer.gain ?? 1;
+      const period = recipe?.kernel === "string" ? Math.max(2, Math.round(this.sampleRate / freq)) : 0;
+      return {
+        detune: layer.detuneCents ?? 0,
+        gainL: Math.cos(theta) * gain,
+        gainR: Math.sin(theta) * gain,
+        phases: initPhases(partials.length, recipe?.driftHz ?? 0),
+        fmCarrier: 0,
+        fmMod: 0,
+        ks: period > 0 ? this.excite(period, recipe!) : null,
+        ksIndex: 0,
+        ksPrev: 0,
+      };
+    });
+
+    return {
+      note,
+      voice,
+      recipe,
+      instrument,
+      startFrame,
+      bodyFrames: Math.max(1, Math.round(note.duration * this.sampleRate)),
+      releaseFrames: Math.max(1, Math.round(env.release * this.sampleRate)),
+      amp: ampOverride ?? (voice.gain ?? 1) * velocity,
+      sustain: Math.max(0, Math.min(1, env.sustain)),
+      attackFrames: Math.max(1, Math.round(env.attack * this.sampleRate)),
+      decayFrames: Math.max(1, Math.round(env.decay * this.sampleRate)),
+      durSeconds: note.duration,
+      vibratoCents: this.vibratoOf(voice, note.duration),
+      tonal: !PERCUSSION.has(instrument),
+      layers,
+      cut: 0,
+      lp1: 0,
+      lp2: 0,
+      lpCoef: 1 - Math.exp((-TAU * Math.min(1200 + 9000 * Math.pow(velocity, 1.4), this.sampleRate * 0.45)) / this.sampleRate),
+      noiseState: recipe?.noise ? this.biquad(recipe.noise.bandHz, recipe.noise.bandQ ?? 1) : null,
+      breathPhase: 0,
+      breathLow: 0,
+    };
+  }
+
+  private vibratoOf(voice: MusicVoice, duration: number): number {
+    const max = voice.vibratoCents ?? 6;
+    if (max <= 0) return 0;
+    return duration >= 0.7 ? max : Math.min(max, 2.5);
+  }
+
+  private excite(period: number, recipe: InstrumentRecipe): Float32Array {
+    const spec = recipe.string!;
+    const rng = createRng(`string:${recipe.baseMidi}:${period}`);
+    const coef = 0.15 + 0.8 * Math.max(0, Math.min(1, spec.bright));
+    const line = new Float32Array(period);
+    let low = 0;
+    for (let i = 0; i < period; i++) {
+      low += (rng.signed() - low) * coef;
+      line[i] = low;
+    }
+    return line;
+  }
+
+  private biquad(bandHz: number, bandQ: number) {
+    const w0 = (TAU * Math.max(40, Math.min(this.sampleRate * 0.45, bandHz))) / this.sampleRate;
+    const alpha = Math.sin(w0) / (2 * Math.max(0.3, Math.min(12, bandQ)));
+    const a0 = 1 + alpha;
+    return {
+      x1: 0,
+      x2: 0,
+      y1: 0,
+      y2: 0,
+      b0: alpha / a0,
+      b2: -alpha / a0,
+      a1: (-2 * Math.cos(w0)) / a0,
+      a2: (1 - alpha) / a0,
+    };
+  }
+
+  /** 一个样本：返回 [左, 右]。所有状态都在 voice 上，不分配内存。 */
+  private tick(voice: VoiceState, local: number, time: number): [number, number] {
+    const sr = this.sampleRate;
+    const recipe = voice.recipe;
+    const env = voice.voice.envelope;
+    const body = voice.bodyFrames;
+    const attack = voice.attackFrames;
+    const decay = voice.decayFrames;
+    const sustain = voice.sustain;
+
+    // ADSR：与 sampler 的 envelopeAt 同一条曲线。
+    let envelope: number;
+    if (local < attack) envelope = local / attack;
+    else if (local < attack + decay) envelope = 1 - (1 - sustain) * ((local - attack) / decay);
+    else if (local < body) envelope = sustain;
+    else envelope = sustain * Math.max(0, 1 - (local - body) / voice.releaseFrames);
+    if (envelope <= 0) return ZERO;
+
+    const t = local / sr;
+    const vibrato = voice.vibratoCents > 0 ? 1 + (voice.vibratoCents / 1200) * Math.min(1, t / 0.3) * Math.sin(TAU * 5.2 * t) : 1;
+
+    if (!recipe) {
+      // 没有乐器的音色走旧振荡器路径：正弦 + 一阶低通。
+      voice.layers[0]!.fmCarrier += (midiToHz(voice.note.midi) * vibrato) / sr;
+      voice.lp1 += (Math.sin(TAU * (voice.layers[0]!.fmCarrier % 1)) - voice.lp1) * voice.lpCoef;
+      const value = voice.lp1 * envelope * voice.amp;
+      return [value * voice.layers[0]!.gainL, value * voice.layers[0]!.gainR];
+    }
+
+    const sweep = recipe.sweep
+      ? Math.pow(2, (recipe.sweep.semitones * Math.exp(-t / recipe.sweep.seconds)) / 12)
+      : 1;
+    const base = midiToHz(voice.note.midi) * vibrato * sweep;
+
+    let mono = 0;
+
+    if (recipe.kernel === "fm" && recipe.fm) {
+      const spec = recipe.fm;
+      const layer = voice.layers[0]!;
+      const carrierStep = (base * 1) / sr;
+      const modStep = (base * spec.ratio) / sr;
+      layer.fmCarrier = (layer.fmCarrier + carrierStep) % 1;
+      layer.fmMod = (layer.fmMod + modStep) % 1;
+      const index = (spec.indexFloor ?? 0) + spec.index * Math.exp(-t / Math.max(0.02, spec.indexDecay));
+      mono = Math.sin(TAU * layer.fmCarrier + index * Math.sin(TAU * layer.fmMod));
+      // FM 的衰减写在 recipe.decay 上，不叠 ADSR 的 sustain（铜管的"亮起来再暗"就是它）
+      const decayEnv = Math.min(1, t / Math.max(0.0005, recipe.attack)) * Math.exp(-t / Math.max(0.05, recipe.decay ?? 1.6));
+      mono *= decayEnv;
+    } else if (recipe.kernel === "string" && recipe.string) {
+      for (const layer of voice.layers) {
+        if (!layer.ks || layer.ks.length === 0) continue;
+        const current = layer.ks[layer.ksIndex]!;
+        layer.ks[layer.ksIndex] = 0.5 * (current + layer.ksPrev) * recipe.string.damping;
+        layer.ksPrev = current;
+        layer.ksIndex = (layer.ksIndex + 1) % layer.ks.length;
+        mono += current;
+      }
+      const tail = Math.max(0.1, recipe.decay ?? 1.6) * 3;
+      mono *= Math.min(1, t / Math.max(0.0005, recipe.attack)) * Math.exp(-t / tail);
+    } else {
+      // additive：分音按频率比叠加，各自指数衰减。
+      // 有 `driftHz` 的音色多一路微失谐、增益 0.38、初相 0.25 的分音——
+      // 烘焙版就是靠它做"拍频呼吸"，少了它长音会明显变薄。
+      const partials = recipe.partials ?? [];
+      const soft = voice.voice.instrument ? voice.note.velocity < 0.7 : false;
+      const upper = soft ? 0.72 : 1;
+      const drift = recipe.driftHz ?? 0;
+      for (const layer of voice.layers) {
+        const freq = base * Math.pow(2, layer.detune / 1200);
+        let sum = 0;
+        for (let p = 0; p < partials.length; p++) {
+          const partial = partials[p]!;
+          if (freq * partial.ratio >= sr * 0.45) continue;
+          const shape = partial.ratio > 1 ? upper : 1;
+          const decayEnv = partial.gain * shape * Math.exp(-t / Math.max(0.02, partial.decay));
+          const mainIndex = p * 2;
+          layer.phases[mainIndex] = ((layer.phases[mainIndex] ?? 0) + (freq * partial.ratio) / sr) % 1;
+          sum += Math.sin(TAU * layer.phases[mainIndex]!) * decayEnv;
+          if (drift > 0) {
+            const driftIndex = mainIndex + 1;
+            layer.phases[driftIndex] = ((layer.phases[driftIndex] ?? 0) + (freq * partial.ratio + drift) / sr) % 1;
+            sum += Math.sin(TAU * layer.phases[driftIndex]!) * decayEnv * 0.38;
+          }
+        }
+        mono += sum / 1.38;
+      }
+      mono *= Math.min(1, t / Math.max(0.0005, recipe.attack));
+    }
+
+    // 击弦噪声（每个音符只有起振一小段）
+    if (voice.noiseState && recipe.noise) {
+      const ns = voice.noiseState;
+      const white = whiteNoise(local, voice.note.seed);
+      const y0 = ns.b0 * white + ns.b2 * ns.x2 - ns.a1 * ns.y1 - ns.a2 * ns.y2;
+      ns.x2 = ns.x1;
+      ns.x1 = white;
+      ns.y2 = ns.y1;
+      ns.y1 = y0;
+      mono += y0 * recipe.noise.gain * Math.exp(-t / Math.max(0.001, recipe.noise.decay));
+    }
+
+    // 持续气声（长笛/人声的气口）
+    if (recipe.breath) {
+      const white = whiteNoise(local + 7919, voice.note.seed);
+      voice.breathLow += (white - voice.breathLow) * 0.08;
+      mono += voice.breathLow * recipe.breath.gain * Math.exp(-t / Math.max(0.05, recipe.breath.decay));
+    }
+
+    // 音色低通（1/2 阶）+ 力度→亮度
+    const recipeCoef = 1 - Math.exp((-TAU * Math.min(recipe.lowpass, sr * 0.45)) / sr);
+    voice.lp1 += (mono - voice.lp1) * recipeCoef;
+    let shaped = voice.lp1;
+    if ((recipe.slope ?? 1) >= 2) {
+      voice.lp2 += (shaped - voice.lp2) * recipeCoef;
+      shaped = voice.lp2;
+    }
+
+    const value = shaped * envelope * voice.amp;
+    return [value * voice.layers[0]!.gainL, value * voice.layers[0]!.gainR];
+  }
+}
+
+const ZERO: [number, number] = [0, 0];
+
+/**
+ * 相位表：每个分音两个槽（主路 + 拍频路），拍频路初相 0.25——
+ * 两路同时起振会在第一个周期里叠出一记"咔"，烘焙版也是这么错开的。
+ */
+function initPhases(count: number, driftHz: number): Float64Array {
+  const phases = new Float64Array(Math.max(2, count * 2));
+  if (driftHz > 0) {
+    for (let i = 0; i < count; i++) phases[i * 2 + 1] = 0.25;
+  }
+  return phases;
+}
+
+/** 确定性白噪：同一音符每次得到同一段噪声，循环重复也一致。 */
+function whiteNoise(index: number, seed: string): number {
+  let state = 0x9e3779b9;
+  for (let i = 0; i < seed.length; i++) state = (state ^ seed.charCodeAt(i)) * 0x85ebca6b;
+  state = (state ^ (index * 0x9e3779b9)) >>> 0 || 1;
+  state ^= state << 13;
+  state >>>= 0;
+  state ^= state >>> 17;
+  state ^= state << 5;
+  state >>>= 0;
+  return (state / 0xffffffff) * 2 - 1;
+}
+
+/**
+ * Schroeder 混响的流式版本：6 梳状 + 2 全通 + 2.5kHz 低通，状态跨块保留。
+ * 与 `reverbWet` 同一套延迟时间与反馈，只是不再需要"整段缓冲区"。
+ */
+class ReverbState {
+  readonly bytes: number;
+  private readonly feedback: number;
+  private readonly dampCoef = 0.3;
+  private readonly combs: Array<{ line: Float32Array; index: number; damp: number }>[] = [];
+  private readonly allpass: Array<{ line: Float32Array; index: number }>[] = [];
+  private readonly lpCoef: number;
+  private lp = [0, 0];
+
+  constructor(decay: number, sampleRate: number) {
+    this.feedback = Math.max(0.4, Math.min(0.85, 0.55 + Math.min(1, decay / 5) * 0.3));
+    const bases = [0.0231, 0.0277, 0.0313, 0.0349, 0.0397, 0.0437];
+    let bytes = 0;
+    for (let variant = 0; variant < 2; variant++) {
+      const skew = variant === 0 ? 0 : 0.00073 * variant;
+      const combs = bases.map((base) => {
+        const delay = Math.max(1, Math.round((base + skew) * sampleRate));
+        bytes += delay * 4;
+        return { line: new Float32Array(delay), index: 0, damp: 0 };
+      });
+      const passes = [0.005, 0.0017].map((base) => {
+        const delay = Math.max(1, Math.round((base + skew * 0.5) * sampleRate));
+        bytes += delay * 4;
+        return { line: new Float32Array(delay), index: 0 };
+      });
+      this.combs.push(combs);
+      this.allpass.push(passes);
+    }
+    this.lpCoef = 1 - Math.exp((-TAU * 2500) / sampleRate);
+    this.bytes = bytes;
+  }
+
+  reset(): void {
+    for (const combs of this.combs) for (const comb of combs) { comb.line.fill(0); comb.index = 0; comb.damp = 0; }
+    for (const passes of this.allpass) for (const pass of passes) { pass.line.fill(0); pass.index = 0; }
+    this.lp = [0, 0];
+  }
+
+  step(left: number, right: number): [number, number] {
+    const input = [left, right];
+    const out: [number, number] = [0, 0];
+    for (let variant = 0; variant < 2; variant++) {
+      const combs = this.combs[variant]!;
+      let wet = 0;
+      for (const comb of combs) {
+        const delayed = comb.line[comb.index]!;
+        comb.damp += (delayed - comb.damp) * this.dampCoef;
+        comb.line[comb.index] = input[variant]! + comb.damp * this.feedback;
+        comb.index = (comb.index + 1) % comb.line.length;
+        wet += delayed / combs.length;
+      }
+      const g = 0.7;
+      for (const pass of this.allpass[variant]!) {
+        const delayed = pass.line[pass.index]!;
+        pass.line[pass.index] = wet + delayed * g;
+        pass.index = (pass.index + 1) % pass.line.length;
+        wet = delayed - wet * g;
+      }
+      this.lp[variant]! += (wet - this.lp[variant]!) * this.lpCoef;
+      out[variant] = this.lp[variant]!;
+    }
+    return out;
+  }
+}

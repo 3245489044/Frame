@@ -387,6 +387,17 @@ export function instrumentIds(): string[] {
   return Object.keys(RECIPES);
 }
 
+/**
+ * 音色配方（只读）。流式合成器需要按采样点自己算，不能再吃 one-shot；
+ * 但它必须吃**同一张配方**，否则"烘焙版"和"流式版"就是两件乐器。
+ */
+export function instrumentRecipe(id: string): Readonly<InstrumentRecipe> | undefined {
+  return RECIPES[id];
+}
+
+export type { InstrumentRecipe };
+
+
 /** 取（或构建）某个音区 + 力度层的 one-shot；未知乐器返回 null，由调用方回落旧路径。 */
 export function getBank(
   instrument: string,

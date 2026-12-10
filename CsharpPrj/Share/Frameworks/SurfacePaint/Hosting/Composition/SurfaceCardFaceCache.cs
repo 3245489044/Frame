@@ -159,9 +159,22 @@ public sealed class SurfaceCardFaceCache
     public void Store(in Key key, Bitmap face)
     {
         ArgumentNullException.ThrowIfNull(face);
-        var master = (Bitmap)face.Clone();
         lock (_gate)
         {
+            // 克隆必须在锁内：锁外克隆与 TryRent 的克隆/使用会并发触碰同一 GDI+ 位图，
+            // 实测抛 "Object is currently in use elsewhere"（surface.refresh.failed.card）。
+            Bitmap master;
+            try
+            {
+                master = (Bitmap)face.Clone();
+            }
+            catch (Exception)
+            {
+                // 引擎位图已不可克隆（设备丢失/已被释放）：按「本次未入缓存」显式记账，不吞成静默成功。
+                Interlocked.Increment(ref _cloneFailures);
+                return;
+            }
+
             if (_entries.TryGetValue(key, out var existing))
             {
                 existing.Master.Dispose();

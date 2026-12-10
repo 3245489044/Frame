@@ -14,6 +14,7 @@ using FrameworkAbstractions.Execution;
 using FrameworkAbstractions.WinFormsAbstractions;
 using Modules.Parsing.Parsing;
 using Modules.Threading;
+using Modules.Threading.Settlement;
 
 namespace BackEndDriven.CommandExecution;
 
@@ -263,11 +264,16 @@ public class LoadSystem : CommandSystemBase, IAsyncCommandSystem
     public override void Execute(Entity entity, CommandMetaComponent meta)
         => WinFormsUiWaitPolicy.Instance.GetResult(ExecuteAsync(entity, meta), nameof(LoadSystem));
 
-    /// <summary>预算感知重载：配置加载是短同步段，不消费令牌——显式声明丢弃，避免接口默认实现再次掩盖。</summary>
+    /// <summary>
+    /// 预算感知重载：令牌真正贯通到加载链（旧实现显式丢弃 ⇒ 弃置后仍写回已失效实体，UI-3/UI-9）。
+    /// </summary>
     public Task ExecuteAsync(Entity entity, CommandMetaComponent meta, CancellationToken cancellationToken)
-        => ExecuteAsync(entity, meta);
+        => ExecuteCoreAsync(entity, meta, cancellationToken);
 
-    public async Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
+    public Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
+        => ExecuteCoreAsync(entity, meta, CancellationToken.None);
+
+    private async Task ExecuteCoreAsync(Entity entity, CommandMetaComponent meta, CancellationToken cancellationToken)
     {
         var target = meta.Target;
         if (string.IsNullOrWhiteSpace(target))
@@ -295,8 +301,37 @@ public class LoadSystem : CommandSystemBase, IAsyncCommandSystem
             && meta.Parameters.TryGetValue("modifier", out var modifier)
             && string.Equals(modifier?.ToString(), "show", StringComparison.OrdinalIgnoreCase);
 
-        var result = await renderSvc.LoadAndShowAsync(fullPath, new LoadRenderOptions { Show = show })
-            .ConfigureAwait(false);
+        // 唯一竞速 + 唯一弃置语义：复用 Modules.Threading.BoundedRun（不在此自写 WhenAny）。
+        var run = await BoundedRun.RunAsync(
+            _ => renderSvc.LoadAndShowAsync(fullPath, new LoadRenderOptions { Show = show }),
+            UiTimeouts.AsyncCommandDefault,
+            cancellationToken).ConfigureAwait(false);
+
+        var kind = OutcomeMapping.FromBoundedRunOutcome(run.Kind);
+        var settlement = new UiSettlement();
+        settlement.Seal(kind);
+
+        if (run.Kind != BoundedRunOutcomeKind.Completed)
+        {
+            if (kind == CallOutcomeKind.Abandoned)
+            {
+                // 弃置：工作仍在跑、实体归属可能已失效 ⇒ 禁止任何终态写入，只落可见事实。
+                BackEndLog.Log("Command_Load_settlement_blocked", new
+                {
+                    command = "load",
+                    outcome = kind.ToString(),
+                    target,
+                    budgetMs = (long)UiTimeouts.AsyncCommandDefault.TotalMilliseconds,
+                });
+                return;
+            }
+
+            settlement.TryWrite(() => SetFailure(entity,
+                $"load: {kind}（预算 {UiTimeouts.AsyncCommandDefault.TotalSeconds:F0}s）"));
+            return;
+        }
+
+        var result = run.Value!;
 
         // Phase A·活动作用域标定：加载成功后，将命令作用域标定为「实际渲染到的 scope」（融入主内容区时为 Content），
         // 命令 get/set/click 据此优先在活动 scope 内寻址，消除「同名控件跨 scope 串扰」（如 clearButton 误中 MainLayout）。
@@ -311,11 +346,11 @@ public class LoadSystem : CommandSystemBase, IAsyncCommandSystem
         if (result.Succeeded)
         {
             // 保留向后兼容：渲染结果摘要 / 只读原始文本 回写 CommandResultComponent.ResultValue。
-            SetSuccess(entity, result.ConfigText ?? result.Summary);
+            settlement.TryWriteSuccess(() => SetSuccess(entity, result.ConfigText ?? result.Summary));
         }
         else
         {
-            SetFailure(entity, $"load: {result.Error ?? "渲染失败"}");
+            settlement.TryWrite(() => SetFailure(entity, $"load: {result.Error ?? "渲染失败"}"));
         }
     }
 }

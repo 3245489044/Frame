@@ -161,6 +161,12 @@ export interface MusicTrack {
    * menu 这类"背景音乐"需要压 3kHz 以上，否则长音听久了刺耳；律动类通常不用。
    */
   tone?: { shelfDb: number; shelfHz: number } | null;
+  /**
+   * 全曲共享的律动：`swing` 0..0.5，按层权重摊到各声部（鼓 1.0 / 旋律 0.7 /
+   * 贝斯 0.5 / 长音 0）。放在 track 上而不是 pattern 上，是为了让"整套乐队
+   * 一起摇"，而不是只有镲片在摇、贝斯还在死网格上。
+   */
+  groove?: { swing: number } | null;
 }
 
 export type ScaleName = "minorPentatonic" | "minor" | "major" | "dorian" | "phrygian";

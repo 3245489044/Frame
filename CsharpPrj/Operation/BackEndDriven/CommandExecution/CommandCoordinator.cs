@@ -52,7 +52,8 @@ public class CommandSystemCoordinator
     /// 既不失败也不完成，无预算账、无归因）；声明了 timeout 的命令优先用声明值，不受此缺省影响。
     /// 回退：<c>FILEDRIVEN_COMMAND_TIMEOUT_MS=0</c> 显式恢复「不限」。
     /// </summary>
-    private const long DefaultAsyncCommandBudgetFallbackMs = 300_000;
+    private static readonly long DefaultAsyncCommandBudgetFallbackMs =
+        (long)UiTimeouts.AsyncCommandDefault.TotalMilliseconds;
 
     private static readonly long DefaultAsyncCommandBudgetMs = ResolveDefaultAsyncCommandBudgetMs();
 

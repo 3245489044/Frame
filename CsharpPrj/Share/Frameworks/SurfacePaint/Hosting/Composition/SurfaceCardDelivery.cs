@@ -157,6 +157,15 @@ internal sealed class SurfaceCardDelivery
 
         SurfaceMaterialFrameDocument? frameDocument = null;
         job.Request.Plans?.TryLatestDocument(job.Card.Key, SurfaceBackendKind.Cpu, out frameDocument);
+        // 所有权相位前置（UI-7）：先把引擎好帧交给缓存（内部持锁克隆），再合成/提交该面。
+        // 原顺序是「先合成再克隆」——克隆发生时帧泵可能正在使用同一 GDI+ 位图，
+        // 实测抛 "Object is currently in use elsewhere"（surface.refresh.failed.card @ Store）。
+        // 入缓存的前提是「像素属于本拍请求」：滞后像素已由帧泵按自己的 token 落缓存，这里不得再登记一次。
+        if (!reused && kind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey
+            && pixelCurrent)
+            _cardFaces.Store(storeKey, face);
+
+
         var cardFace = BuildCardFace(
             job.Card, job.Entry, job.CardLight, job.Material, face, kind,
             _viewport, job.PointerTouched, usedBackdrop, job.CardLayered && usedBackdrop is not null,
@@ -169,9 +178,6 @@ internal sealed class SurfaceCardDelivery
         // 复用的克隆归帧库释放（Owned=true）；首次的引擎好帧入缓存（内部再克隆一份）。
         // 入缓存的前提是「像素属于本拍请求」：滞后像素已由帧泵按自己的 token 落缓存，这里不得再登记一次。
         if (reused) cardFace = cardFace with { Owned = true };
-        else if (kind == SurfaceBackendKind.Engine && face is not null && faceKey is { } storeKey
-                 && pixelCurrent)
-            _cardFaces.Store(storeKey, face);
 
         // 缺面归因的唯一写点：上游环节（未提交 / 已提交未读 / 回读被拒 / 建面失败）是主事实；
         // 槽禁用是正交事实，单独携带，绝不再覆盖上游环节（否则 slot-paced 与 frame-not-ready 无法区分）。

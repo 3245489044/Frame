@@ -6,6 +6,9 @@ namespace Modules.Threading;
 /// </summary>
 public static class TimingDefaults
 {
+    // 装配期层级不变式（一次；破坏即 fail-fast）。UI 分区数值单源 = UiTimeouts。
+    static TimingDefaults() => UiTimeouts.Validate();
+
     // —— 调度 / 空闲看门狗 ——
     /// <summary>AEF 空闲看门狗默认窗口（心跳超窗即判挂起）。</summary>
     public static TimeSpan AefIdleWindow { get; } = TimeSpan.FromSeconds(30);
@@ -17,8 +20,8 @@ public static class TimingDefaults
     /// <summary>管线阶段默认超时（对齐 WorkflowExecution.Node 的 30000ms）。</summary>
     public static TimeSpan PipelineStage { get; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>UI 等待命令默认超时。</summary>
-    public static TimeSpan UiWaitCommand { get; } = TimeSpan.FromSeconds(30);
+    /// <summary>UI 等待命令默认超时（数值单源 = <see cref="UiTimeouts.AfterLoad"/>）。</summary>
+    public static TimeSpan UiWaitCommand => UiTimeouts.AfterLoad;
 
     // 函数/命令调用默认超时的权威常量已收敛到 InteractionDefaults.DefaultFunctionTimeoutMs
     // （交互层单一来源，D2）；此处不再保留同名属性，避免第二处「30s」。
@@ -48,8 +51,12 @@ public static class TimingDefaults
     public static TimeSpan ClineHistory { get; } = TimeSpan.FromSeconds(60);
 
     // —— 卡死取证（Hang Diagnostics，慢路径进度心跳）——
-    /// <summary>慢路径心跳停更默认阈值：<see cref="HangProbe"/> 的 Tick 超过此未更新即判卡死候选。</summary>
-    public static TimeSpan HangStall { get; } = TimeSpan.FromSeconds(30);
+    /// <summary>
+    /// 慢路径心跳停更默认阈值：<see cref="HangProbe"/> 的 Tick 超过此未更新即判卡死候选。
+    /// <para>数值单源 = <see cref="UiTimeouts.CommandHang"/>（未声明 timeout 的命令上界同为该阈值；
+    /// 同值时真实原因与判卡归因会互相覆盖，故取自同一层级表的**外层**项）。</para>
+    /// </summary>
+    public static TimeSpan HangStall => UiTimeouts.CommandHang;
 
     /// <summary>卡死取证最近日志环默认容量（仅在取证瞬间读取）。</summary>
     public static int HangLogRingCapacity { get; } = 200;

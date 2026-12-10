@@ -22,3 +22,4 @@ export * from "./gates.js";
 export * from "./compose.js";
 export * from "./bundle.js";
 export * from "./analyze.js";
+export * from "./stream.js";

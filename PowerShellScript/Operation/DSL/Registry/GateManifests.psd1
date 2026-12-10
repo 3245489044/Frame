@@ -5002,6 +5002,30 @@
         Note = '任务状态迁移提交（R6）：Pause/Resume/Cancel 唯一提交点 · 控制面直调原语=0 · 回执含真实版本探针 · 版本未前进不得报完成 · Cancel 必落库'
         Tier = 'fast'
     }
+    TaskStatusParity = @{
+        Args = @{
+            Check = $true
+            SelfTest = $true
+        }
+        Domain = 'Agent'
+        Expect = 0
+        Family = 'Runtime'
+        Form = 'Consistency'
+        Note = '任务状态词表对账（P1–P6）：枚举终态 · 展示矩阵全词表 · HSM 终态→池终态显式映射 · 删除回执不混执行状态 · 语义单源 · 第二实现=0；负对照必红'
+        Tier = 'fast'
+    }
+    TaskStatusSingleWriter = @{
+        Args = @{
+            Check = $true
+            SelfTest = $true
+        }
+        Domain = 'Process'
+        Expect = 0
+        Family = 'Runtime'
+        Form = 'SingleSource'
+        Note = '任务状态单写（S1–S4）：直写标记=0 · 状态提交调用点=基线 · 行 patch 直调池=基线 · 扫描面正对照；负对照必红'
+        Tier = 'fast'
+    }
     TemplateAccessSingleEntry = @{
         Args = @{
             Check = $true

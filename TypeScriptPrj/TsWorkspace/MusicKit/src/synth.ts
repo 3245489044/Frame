@@ -11,6 +11,7 @@
  */
 
 import { createRng } from "./rng.js";
+import { addSampledNote, type StereoBuffer } from "./sampler.js";
 import { midiToHz } from "./scale.js";
 import type { MusicVoice, ScheduledNote, Wave } from "./types.js";
 
@@ -216,5 +217,33 @@ export function renderNotes(
     const voice = voices[note.voiceId];
     if (!voice) continue;
     renderNote(out, sampleRate, voice, note, gainScale);
+  }
+}
+
+/**
+ * 批量渲染到立体声：有 `instrument` 的音色走采样器（自带声像与叠层宽度），
+ * 没有的走旧振荡器路径，居中并等量写进左右（结果与旧单声道完全一致）。
+ */
+export function renderNotesStereo(
+  out: StereoBuffer,
+  sampleRate: number,
+  voices: Record<string, MusicVoice>,
+  notes: readonly ScheduledNote[],
+  gainScale = 1,
+): void {
+  const mono = new Float32Array(out.left.length);
+  for (const note of notes) {
+    const voice = voices[note.voiceId];
+    if (!voice) continue;
+    if (voice.instrument && addSampledNote(out, sampleRate, voice, note, gainScale)) continue;
+
+    mono.fill(0);
+    renderNote(mono, sampleRate, voice, note, gainScale);
+    for (let i = 0; i < mono.length; i++) {
+      const value = mono[i]!;
+      if (value === 0) continue;
+      out.left[i] = out.left[i]! + value;
+      out.right[i] = out.right[i]! + value;
+    }
   }
 }

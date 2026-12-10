@@ -246,7 +246,7 @@ namespace Share.TaskStatusPool.TaskPool
             if (IsInFlight(key) || state.CurrentState == TaskExecutionStatus.Paused) return false;
 
             if (!state.TryTransitionTo(status, _ => true)) return false;
-            if (IsTerminalStatus(status)) _activeFlags[key] = false;
+            if (TaskStatusSemantics.IsTerminal(status)) _activeFlags[key] = false;
             return true;
         }
 
@@ -777,7 +777,7 @@ namespace Share.TaskStatusPool.TaskPool
                 if (persisted != to)
                 {
                     _states.Get(taskKey)?.TryTransitionTo(persisted, _ => true);
-                    if (!IsTerminalStatus(persisted)) return persisted;
+                    if (!TaskStatusSemantics.IsTerminal(persisted)) return persisted;
                 }
             }
 
@@ -797,7 +797,7 @@ namespace Share.TaskStatusPool.TaskPool
             }
 
             // 终态不得带 Active=true（重启回填/毒化对齐会把已终结任务重新当成可消费候选）。
-            if (IsTerminalStatus(persisted)
+            if (TaskStatusSemantics.IsTerminal(persisted)
                 && latest is IActivatableTaskPoolItem activatable && activatable.Active)
             {
                 activatable.Active = false;
@@ -806,15 +806,9 @@ namespace Share.TaskStatusPool.TaskPool
 
             if (dirty) await _persistence.UpdatePayloadAsync(taskKey, latest, ct).ConfigureAwait(false);
 
-            if (IsTerminalStatus(persisted)) _activeFlags[taskKey] = false;
+            if (TaskStatusSemantics.IsTerminal(persisted)) _activeFlags[taskKey] = false;
             return persisted;
         }
-
-        /// <summary>终态判定（唯一集合；与 <see cref="TaskSnapshotStatusService{TItem}.IsTerminal"/> 同义）。</summary>
-        private static bool IsTerminalStatus(TaskExecutionStatus status)
-            => status is TaskExecutionStatus.Completed
-                or TaskExecutionStatus.Faulted
-                or TaskExecutionStatus.Cancelled;
 
         /// <summary>激活判定：实现 <see cref="IActivatableTaskPoolItem"/> 的条目以 Active 标志为准；未实现（无激活语义）恒真（向后兼容）。</summary>
         private static bool IsActive(TItem item)

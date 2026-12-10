@@ -5,7 +5,7 @@
 
 <!-- PROTO_AUTO:gateIndex:BEGIN -->
 
-## Agent（209 件）
+## Agent（210 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
@@ -170,6 +170,7 @@
 | `SurfaceSourceSingle` | fast | 0 | Presentation | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Presentation\Check-SurfaceSourceSingle.ps1` |
 | `TaskConcurrencySemantics` | fast | 0 | Runtime | Closure | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-TaskConcurrencySemantics.ps1` |
 | `TaskHistorySingleEntry` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-TaskHistorySingleEntry.ps1` |
+| `TaskStatusParity` | fast | 0 | Runtime | Consistency | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-TaskStatusParity.ps1` |
 | `TemplateAccessSingleEntry` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Runtime\Check-TemplateAccessSingleEntry.ps1` |
 | `ToolCallConvergence` | fast | 0 | Contract | SingleSource | `Environment\CentralTest\Tools\Gate\Agent\Contract\Check-ToolCallConvergence.ps1` |
 | `ToolFaceClosed` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Agent\Work\Check-ToolFaceClosed.ps1` |
@@ -546,7 +547,7 @@
 | `KeyGrammar` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-KeyGrammar.ps1` |
 | `RecognizerVocabulary` | full | 0 | — | — | `Frame\PowerShellScript\Modules\Parsing\Check-RecognizerVocabulary.ps1` |
 
-## Process（41 件）
+## Process（42 件）
 
 | Gate | Tier | Expect | Family | Form | 脚本/载体 |
 |---|---|---|---|---|---|---|
@@ -584,6 +585,7 @@
 | `RunConvergence` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-RunConvergence.ps1` |
 | `SpecExempt` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-SpecExempt.ps1` |
 | `SurfaceRenderBoundary` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-SurfaceRenderBoundary.ps1` |
+| `TaskStatusSingleWriter` | fast | 0 | Runtime | SingleSource | `Environment\CentralTest\Tools\Gate\Process\Check-TaskStatusSingleWriter.ps1` |
 | `TestDoubleParity` | full | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-TestDoubleParity.ps1` |
 | `TextKernelPurity` | fast | 0 | — | — | `Environment\CentralTest\Tools\Gate\Process\Check-TextKernelPurity.ps1` |
 | `UiSingleEntry` | fast | 0 | — | — | `Frame\PowerShellScript\Operation\DSL\Process\Check-UiSingleEntry.ps1` |

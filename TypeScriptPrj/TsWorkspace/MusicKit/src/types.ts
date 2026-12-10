@@ -28,10 +28,30 @@ export interface FilterSpec {
   env?: number;
 }
 
+/** 立体声叠层：同一音符叠几份、各自失谐与声像，宽度就是这么来的。 */
+export interface StackVoice {
+  /** 失谐（音分）；±6~9 分会产生 1Hz 级的拍频，听起来"活"。 */
+  detuneCents: number;
+  /** 声像 −1..1；0 = 居中。 */
+  pan: number;
+  gain: number;
+  /**
+   * 额外的起始延迟（毫秒）。3–10ms 的左右差（Haas 效应）会让同一个音
+   * 在听觉上"铺开"，比单纯调声像宽得多；超过 30ms 会被听成两个音。
+   */
+  delayMs?: number;
+}
+
 /** 音色：一个音符怎么发声。与 SFX 的 VoiceSpec 同构，但多了音高与包络。 */
 export interface MusicVoice {
   id: string;
-  wave: Wave;
+  /**
+   * 采样乐器 id。给了就走采样器（`instruments.ts` 生成的 one-shot），
+   * `wave/harmonics/filter/noise` 全部忽略——这是"合成器 → 采样器"的开关。
+   */
+  instrument?: string;
+  /** 旧路径（纯振荡器）的波形；没有 instrument 时必填。 */
+  wave?: Wave;
   /** 固定移调（音分），用于同一波形做出高低不同的乐器。 */
   detune?: number;
   envelope: Envelope;
@@ -42,6 +62,8 @@ export interface MusicVoice {
   humanizeCents?: number;
   /** 噪声型（打击乐）：衰减秒数与带通中心；给了就忽略 wave。 */
   noise?: { decay: number; bandHz: number; bandQ?: number };
+  /** 立体声叠层；缺省单层居中。 */
+  stack?: readonly StackVoice[];
   gain?: number;
 }
 
@@ -113,6 +135,16 @@ export interface MusicTrack {
    * 缺省 { mode: 'peak', targetDb: -1 }。
    */
   normalize?: { mode: "peak" | "rms"; targetDb: number };
+  /**
+   * 声场宽度（M/S 上只放大 140Hz 以上的 side）。
+   * 缺省 `{ sideGainDb: 3, sideHighpass: 140 }`；0 表示关掉。
+   */
+  width?: { sideGainDb: number; sideHighpass: number } | null;
+  /**
+   * 侧链：每次底鼓触发时，把其它层压一点再放开（EDM 的"呼吸"，也是真实混音
+   * 里让贝斯和鼓不打架的常规手段）。缺省 `{ depthDb: 3.5 }`；null 关闭。
+   */
+  sidechain?: { depthDb: number } | null;
 }
 
 export type ScaleName = "minorPentatonic" | "minor" | "major" | "dorian" | "phrygian";
@@ -150,8 +182,10 @@ export interface StemStat {
 export interface RenderResult {
   trackId: string;
   sampleRate: number;
-  /** 每层样本数（= 整小节长度，tail 已折回头部）。 */
+  /** 每层帧数（= 整小节长度，tail 已折回头部）。 */
   length: number;
+  /** 声道数（当前恒为 2，样本按 L,R 交错存放）。 */
+  channels: number;
   loopSeconds: number;
   stems: Record<string, Float32Array>;
   stats: Record<string, StemStat>;

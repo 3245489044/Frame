@@ -13,6 +13,8 @@ export * from "./scale.js";
 export * from "./rng.js";
 export * from "./sequence.js";
 export * from "./synth.js";
+export * from "./instruments.js";
+export * from "./sampler.js";
 export * from "./post.js";
 export * from "./render.js";
 export * from "./validate.js";

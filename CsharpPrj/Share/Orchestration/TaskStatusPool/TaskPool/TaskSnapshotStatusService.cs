@@ -65,12 +65,6 @@ public sealed class TaskSnapshotStatusService<TItem>
         _projection = projection ?? SnapshotTaskStatusProjection<TItem>.Instance;
     }
 
-    /// <summary>终态判定（唯一集合：Completed / Faulted / Cancelled）。</summary>
-    public static bool IsTerminal(TaskExecutionStatus status)
-        => status is TaskExecutionStatus.Completed
-            or TaskExecutionStatus.Faulted
-            or TaskExecutionStatus.Cancelled;
-
     /// <summary>
     /// 直写快照状态（不进入消费循环、不激活）：快照不存在或状态未落库返回 null（不伪造新行）。
     /// <para>状态迁移唯一入口 = <see cref="ITaskPoolPersistence{TItem}.UpdateStatusAsync"/>；
@@ -101,7 +95,7 @@ public sealed class TaskSnapshotStatusService<TItem>
 
             mutate?.Invoke(item);
             _projection.SetStatus(item, status);
-            if (IsTerminal(status)) _projection.SetActive(item, false);
+            if (TaskStatusSemantics.IsTerminal(status)) _projection.SetActive(item, false);
             await _persistence.UpdatePayloadAsync(key, item, ct).ConfigureAwait(false);
             return item;
         }
@@ -109,12 +103,12 @@ public sealed class TaskSnapshotStatusService<TItem>
         return default;
     }
 
-    /// <summary>读取持久化权威状态（不存在 ⇒ NotStarted）。</summary>
-    public async Task<TaskExecutionStatus> ReadAsync(string taskKey, CancellationToken ct = default)
+    /// <summary>读取持久化权威状态；行不存在 ⇒ null（不可判定，禁默认成 NotStarted）。</summary>
+    public async Task<TaskExecutionStatus?> ReadAsync(string taskKey, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(taskKey)) return TaskExecutionStatus.NotStarted;
+        if (string.IsNullOrWhiteSpace(taskKey)) return null;
         var item = await _persistence.GetAsync(taskKey.Trim(), ct).ConfigureAwait(false);
-        return item is null ? TaskExecutionStatus.NotStarted : _projection.GetStatus(item);
+        return item is null ? null : _projection.GetStatus(item);
     }
 
     /// <summary>
@@ -126,6 +120,6 @@ public sealed class TaskSnapshotStatusService<TItem>
         if (string.IsNullOrWhiteSpace(taskKey)) return false;
         var item = await _persistence.GetAsync(taskKey.Trim(), ct).ConfigureAwait(false);
         if (item is null) return false;
-        return _projection.GetStatus(item) == TaskExecutionStatus.NotStarted && _projection.IsActive(item);
+        return TaskStatusSemantics.IsDequeuable(_projection.GetStatus(item), _projection.IsActive(item));
     }
 }

@@ -150,6 +150,26 @@ export interface ComposeResult {
 
 const DIVISION = 16;
 
+/**
+ * 段落：一首曲子不能从头到尾同一套乐器全开。
+ * - 前奏（`intro` 小节）只留 bed + pad，给耳朵一个"进入"；
+ * - 主体（`entry` 起）鼓与旋律进来；
+ * - 最后一小节鼓加花（十六分滚奏），循环回前奏时才有"落回去"的感觉。
+ * 没有段落，8 小节和 4 小节的听感就是"同一段无限重复"。
+ */
+interface Arrangement {
+  intro: number;
+  entry: number;
+  /** 加花小节；-1 = 不加 */
+  fillBar: number;
+}
+
+function arrangeFor(bars: number): Arrangement {
+  if (bars >= 8) return { intro: 2, entry: 2, fillBar: bars - 1 };
+  if (bars >= 4) return { intro: 1, entry: 1, fillBar: bars - 1 };
+  return { intro: 0, entry: 0, fillBar: -1 };
+}
+
 export function composeTrack(brief: ComposeBrief): ComposeResult {
   const spec = SPEC[brief.archetype];
   const seed = brief.seed ?? brief.id;
@@ -167,6 +187,7 @@ export function composeTrack(brief: ComposeBrief): ComposeResult {
   const progression = pick(rng, progressionSet);
   const chordAt = (bar: number): number => progression[bar % progression.length] ?? 0;
   const voice = (slot: VoiceSlot): string => brief.palette?.[slot] ?? slot;
+  const plan = arrangeFor(bars);
 
   const patterns: Pattern[] = [];
   const stems: StemSpec[] = [];
@@ -175,16 +196,16 @@ export function composeTrack(brief: ComposeBrief): ComposeResult {
     const stemRng = createChannelRng(seed, `stem:${recipe.id}`);
     switch (recipe.id) {
       case "bed":
-        stems.push(buildBed(brief, recipe, stemRng, bars, density, chordAt, voice, patterns));
+        stems.push(buildBed(brief, recipe, stemRng, bars, density, chordAt, voice, patterns, plan));
         break;
       case "pad":
-        stems.push(buildPad(brief, recipe, stemRng, bars, chordAt, voice, patterns));
+        stems.push(buildPad(brief, recipe, stemRng, bars, chordAt, voice, patterns, plan));
         break;
       case "rhythm":
-        stems.push(buildRhythm(brief, recipe, stemRng, bars, density, voice, patterns));
+        stems.push(buildRhythm(brief, recipe, stemRng, bars, density, voice, patterns, plan));
         break;
       default:
-        stems.push(buildMelody(brief, recipe, stemRng, bars, chordAt, density, voice, patterns));
+        stems.push(buildMelody(brief, recipe, stemRng, bars, chordAt, density, voice, patterns, plan));
         break;
     }
   }
@@ -338,6 +359,7 @@ function buildBed(
   chordAt: (bar: number) => number,
   voice: (slot: VoiceSlot) => string,
   patterns: Pattern[],
+  plan: Arrangement,
 ): StemSpec {
   const figure = pick(rng, bassFigures(density));
   const steps: NoteEvent[] = figure.map((cell) => ({
@@ -357,7 +379,14 @@ function buildBed(
   return {
     id: recipe.id,
     gain: recipe.gain,
-    patterns: eachBar(bars, (bar) => ({ pattern: pattern.id, from: bar, to: bar + 1, transpose: chordAt(bar) })),
+    patterns: eachBar(bars, (bar) => ({
+      pattern: pattern.id,
+      from: bar,
+      to: bar + 1,
+      transpose: chordAt(bar),
+      // 前奏收一点、加花小节再收一点：段落之间的"进出"靠增益，不靠换素材
+      gain: bar < plan.intro ? 0.82 : bar === plan.fillBar ? 0.88 : 1,
+    })),
   };
 }
 
@@ -369,6 +398,7 @@ function buildPad(
   chordAt: (bar: number) => number,
   voice: (slot: VoiceSlot) => string,
   patterns: Pattern[],
+  plan: Arrangement,
 ): StemSpec {
   // 一小节一个和弦：铺底必须跟着每小节换，否则 pad 还停在主和弦、贝斯已经走了，
   // 直接变成不协和（之前 pad 是 2 小节、贝斯 1 小节，第 2 小节就在打架）。
@@ -384,10 +414,43 @@ function buildPad(
     steps,
   };
   patterns.push(pattern);
+
+  // 加花小节的铺底加一个八度上的高声部：整首曲子的最高点放在这里，
+  // 循环回前奏时才有"落下来"的落差。
+  let fillId: string | null = null;
+  if (plan.fillBar >= 0) {
+    const lift: Pattern = {
+      id: `${brief.id}:pad-lift`,
+      division: DIVISION,
+      bars: 1,
+      voice: voice(recipe.slots[0] ?? "pad"),
+      steps: [
+        { step: 0, degree: 0, octave: 2, len: 12, vel: 0.34 },
+        { step: 0, degree: 2, octave: 2, len: 8, vel: 0.24 },
+      ],
+    };
+    patterns.push(lift);
+    fillId = lift.id;
+  }
+
   return {
     id: recipe.id,
     gain: recipe.gain,
-    patterns: eachBar(bars, (bar) => ({ pattern: pattern.id, from: bar, to: bar + 1, transpose: chordAt(bar) })),
+    patterns: eachBar(bars, (bar) => {
+      const refs: StemPatternRef[] = [
+        {
+          pattern: pattern.id,
+          from: bar,
+          to: bar + 1,
+          transpose: chordAt(bar),
+          gain: bar < plan.intro ? 0.9 : 1,
+        },
+      ];
+      if (fillId && bar === plan.fillBar) {
+        refs.push({ pattern: fillId, from: bar, to: bar + 1, transpose: chordAt(bar) });
+      }
+      return refs;
+    }).flat(),
   };
 }
 
@@ -399,6 +462,7 @@ function buildRhythm(
   density: number,
   voice: (slot: VoiceSlot) => string,
   patterns: Pattern[],
+  plan: Arrangement,
 ): StemSpec {
   // 鼓和镲都从**固定节奏型**里挑，而不是随机抽时刻：
   // 之前镲片是"每个八分音符都掷一次骰子"，出来的是 2,6,8,10,12,14 这种残疾节奏，
@@ -426,14 +490,37 @@ function buildRhythm(
     steps: hatSteps,
   };
   patterns.push(kick, hat);
-  return {
-    id: recipe.id,
-    gain: recipe.gain,
-    patterns: eachBar(bars, (bar) => [
-      { pattern: kick.id, from: bar, to: bar + 1 },
-      { pattern: hat.id, from: bar, to: bar + 1 },
-    ]).flat(),
-  };
+
+  // 加花：最后一个八分滚成十六分，力度线性抬到 0.62，末尾一脚踩空（14 位留白）。
+  let fill: Pattern | null = null;
+  if (plan.fillBar >= 0) {
+    const roll: NoteEvent[] = [];
+    for (let step = 0; step < DIVISION; step++) {
+      if (step >= 14) continue;
+      roll.push({ step, vel: round2(0.28 + (step / 16) * 0.34 + (step % 4 === 0 ? 0.08 : 0)) });
+    }
+    fill = {
+      id: `${brief.id}:fill`,
+      division: DIVISION,
+      bars: 1,
+      voice: voice(recipe.slots[1] ?? "hat"),
+      steps: roll,
+    };
+    patterns.push(fill);
+  }
+
+  const refs: StemPatternRef[] = [];
+  for (let bar = plan.entry; bar < bars; bar++) {
+    refs.push({ pattern: kick.id, from: bar, to: bar + 1 });
+    const isFill = fill !== null && bar === plan.fillBar;
+    refs.push({
+      pattern: isFill ? fill.id : hat.id,
+      from: bar,
+      to: bar + 1,
+      gain: bar === plan.entry ? 0.85 : 1,
+    });
+  }
+  return { id: recipe.id, gain: recipe.gain, patterns: refs };
 }
 
 function buildMelody(
@@ -445,6 +532,7 @@ function buildMelody(
   density: number,
   voice: (slot: VoiceSlot) => string,
   patterns: Pattern[],
+  plan: Arrangement,
 ): StemSpec {
   // 旋律必须离开贝斯音域：拨弦抬两个八度（E3–E5），钟琴抬三个八度（E4–E6），
   // 否则"旋律层"和铺底挤在同一片低频，混起来只剩一团嗡嗡。
@@ -483,11 +571,17 @@ function buildMelody(
   };
   patterns.push(pattern);
 
-  // 8 小节才留 4 小节前奏；4 小节曲目从第 3 小节进（只剩半段，好过整段空着）。
-  const enter = bars >= 8 ? 4 : bars >= 4 ? 2 : 0;
+  // 乐句进入点跟着段落走：前奏只有 bed + pad，旋律从主体第一小节进来。
+  const enter = Math.max(plan.entry, 0);
   const refs: StemPatternRef[] = [];
   for (let bar = enter; bar + 2 <= bars; bar += 2) {
-    refs.push({ pattern: pattern.id, from: bar, to: bar + 2, transpose: chordAt(bar) });
+    refs.push({
+      pattern: pattern.id,
+      from: bar,
+      to: bar + 2,
+      transpose: chordAt(bar),
+      gain: bar + 2 > bars - 1 ? 0.85 : 1,
+    });
   }
   if (refs.length === 0) {
     refs.push({ pattern: pattern.id, from: 0, to: Math.min(2, bars), transpose: chordAt(0) });

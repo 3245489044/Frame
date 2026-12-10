@@ -170,6 +170,8 @@ export function bakeSweep(options: {
   clampToSpine?: boolean;
   adaptive?: boolean;
   warp?: WarpOptions;
+  /** 截面轮廓（超椭圆 + 前后不对称）；缺省 = 椭圆，历史字节不变。 */
+  section?: SectionOutline;
 }): THREE.BufferGeometry {
   const base = sweepGeometry({
     spine: options.spine,
@@ -181,6 +183,7 @@ export function bakeSweep(options: {
     widthAxis: options.widthAxis,
     clampToSpine: options.clampToSpine,
     adaptive: options.adaptive,
+    section: options.section,
   });
   const warped = options.warp ? applyWarp(base, options.warp) : base;
   return applySurface(warped, {

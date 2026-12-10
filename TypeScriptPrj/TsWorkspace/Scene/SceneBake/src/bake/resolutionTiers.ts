@@ -132,12 +132,15 @@ export function buildResolutionTiers(
     let scale = tier.density;
     let best = bakeAt(scale, tier.density);
     let bestError = Math.abs(best.asset.stats.uniqueTriangleCount - targetTriangles);
-    // 至多再校一次：够紧就停，避免「为了 3% 预算多烘一遍」。
-    for (let pass = 0; pass < 2; pass++) {
+    // 至多再校两次：够紧就停，避免「为了 3% 预算多烘一遍」。
+    // 三角数随尺度大致按 s^1.7 走（`refine` 管纵向、`sides` 管横向，两者同时缩），
+    // 所以按 1/1.7 次方反解比纯平方反解更不容易停在预算一半的位置。
+    for (let pass = 0; pass < 3; pass++) {
       const actual = best.asset.stats.uniqueTriangleCount;
-      if (actual <= targetTriangles * 1.05 && actual >= targetTriangles * 0.95) break;
+      // 预算对低模是**上限**：超了是真实成本，欠了是白丢质量。落在 90%–100% 才算解决。
+      if (actual <= targetTriangles && actual >= targetTriangles * 0.9) break;
       const ratio = targetTriangles / Math.max(1, actual);
-      const next = Math.max(0.2, Math.min(0.98, scale * Math.sqrt(ratio)));
+      const next = Math.max(0.2, Math.min(0.98, scale * Math.pow(ratio, 1 / 1.7)));
       if (Math.abs(next - scale) < 0.02) break;
       scale = next;
       const attempt = bakeAt(scale, tier.density);

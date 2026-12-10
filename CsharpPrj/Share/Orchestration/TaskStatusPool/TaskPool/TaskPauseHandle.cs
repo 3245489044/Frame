@@ -49,17 +49,11 @@ public sealed class TaskPauseHandle
             waitTask = _tcs.Task;
         }
 
-        using var registration = cancellationToken.Register(() =>
-        {
-            lock (_lock)
-            {
-                _tcs.TrySetCanceled(cancellationToken);
-            }
-        });
-
         try
         {
-            await waitTask.ConfigureAwait(false);
+            // WaitAsync 只观察本次取消，不污染共享 _tcs（与 TaskPauseManager 同语义）：
+            // 否则一次取消会让同一暂停窗口内的后续等待立即返回，暂停门被静默击穿。
+            await waitTask.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

@@ -74,8 +74,9 @@ export interface PartSpec {
    * 存在的理由不是"多一个字段"，而是同一个族的形状不该随尺寸漂移：绝对值写死时，
    * 0.6 m 与 1.5 m 两档的圆角占边长比例会从 2% 掉到 0.8%，读起来像两种工艺。
    * 比例只在写入侧参与解析（`resolveBevel`），行里落的仍是绝对值，下游解码器不用改。
+   * 写 `"auto"` 表示按 `bevelRatioFor(minSide)` 的档位取比例——族代码不再自己挑数字。
    */
-  br?: number;
+  br?: number | "auto";
   bs?: number;
   bl?: number;
   /**
@@ -155,7 +156,8 @@ export const vec3 = (v: Vec3): Vec3 => [r4(v[0]), r4(v[1]), r4(v[2])];
 export function resolveBevel(p: PartSpec): number {
   const size = (p.size as Vec3 | undefined) ?? [0, 0, 0];
   const minSide = Math.min(...size.map((v) => Math.abs(v)));
-  const raw = p.br !== undefined ? p.br * minSide : (p.bevel ?? (p.k === "w" ? 0.008 : 0.012));
+  const br = p.br === "auto" ? bevelRatioFor(minSide) : p.br;
+  const raw = br !== undefined ? br * minSide : (p.bevel ?? (p.k === "w" ? 0.008 : 0.012));
   if (!(raw > 0) || !(minSide > 0)) return 0;
   return Math.min(raw, minSide * 0.2);
 }
@@ -300,6 +302,29 @@ export function bevelSegmentsFor(minSide: number): 1 | 2 | 3 | 4 {
   if (minSide >= 0.25) return 3;
   if (minSide >= 0.08) return 2;
   return 1;
+}
+
+/**
+ * 圆角比例档位：`br:"auto"` 的取值表，全库只有这一份。
+ *
+ * 阈值刻意与 `bevelSegmentsFor` 的尺寸断点对齐（1.5 / 0.6 / 0.25 / 0.08 m）：
+ * 半径与段数必须在同一处分档，否则会出现"4 段圆角包着 1 mm 的边"——
+ * 段数给了曲面预算，半径却撑不出曲面，读起来只是一条浅浅的倒角。
+ *
+ * 取值依据（换算成绝对半径看更直观）：
+ *   最小边 < 0.08 m  6%  → 2 cm 型材得 1.2 mm   （型材棱边，够亮一条边光）
+ *   0.08–0.25 m      5%  → 10 cm 板得 5 mm
+ *   0.25–0.6 m      3.5%→ 40 cm 柜体得 14 mm
+ *   0.6–1.5 m       2.5%→ 1 m 箱体得 25 mm
+ *   ≥ 1.5 m          2%  → 2.7 m 墙板得 54 mm
+ * 高宽比再大也不超过 resolveBevel 的 20% 钳制，所以极端细条不会自交。
+ */
+export function bevelRatioFor(minSide: number): number {
+  if (minSide >= 1.5) return 0.02;
+  if (minSide >= 0.6) return 0.025;
+  if (minSide >= 0.25) return 0.035;
+  if (minSide >= 0.08) return 0.05;
+  return 0.06;
 }
 
 /** c/w 件的默认圆角段数（toRow / triOf / infer 共用，避免三处各写一个默认值）。 */

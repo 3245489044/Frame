@@ -72,8 +72,10 @@ public sealed class TaskSnapshotStatusService<TItem>
             or TaskExecutionStatus.Cancelled;
 
     /// <summary>
-    /// 直写快照状态（不进入消费循环、不激活）：快照不存在返回 null（不伪造新行）。
-    /// <paramref name="mutate"/> 供调用方在同一写入内附带字段（如 Failure 信封）。
+    /// 直写快照状态（不进入消费循环、不激活）：快照不存在或状态未落库返回 null（不伪造新行）。
+    /// <para>状态迁移唯一入口 = <see cref="ITaskPoolPersistence{TItem}.UpdateStatusAsync"/>；
+    /// 载荷 Status 不得驱动状态列（持久化实现会把载荷内 Status 回退到 envelope）。
+    /// <paramref name="mutate"/> 供调用方在同一写入内附带字段（如 Failure 信封）。</para>
     /// </summary>
     public async Task<TItem?> ApplyAsync(
         string taskKey,
@@ -83,14 +85,28 @@ public sealed class TaskSnapshotStatusService<TItem>
     {
         if (string.IsNullOrWhiteSpace(taskKey)) return default;
         var key = taskKey.Trim();
-        var item = await _persistence.GetAsync(key, ct).ConfigureAwait(false);
-        if (item is null) return default;
 
-        mutate?.Invoke(item);
-        _projection.SetStatus(item, status);
-        if (IsTerminal(status)) _projection.SetActive(item, false);
-        await _persistence.UpdatePayloadAsync(key, item, ct).ConfigureAwait(false);
-        return item;
+        // 并发状态写：以最新持久化状态为 from，CAS 未命中时重读重试（有界，不无限自旋）。
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var item = await _persistence.GetAsync(key, ct).ConfigureAwait(false);
+            if (item is null) return default;
+
+            var current = _projection.GetStatus(item);
+            if (current != status
+                && !await _persistence.UpdateStatusAsync(key, current, status, ct).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            mutate?.Invoke(item);
+            _projection.SetStatus(item, status);
+            if (IsTerminal(status)) _projection.SetActive(item, false);
+            await _persistence.UpdatePayloadAsync(key, item, ct).ConfigureAwait(false);
+            return item;
+        }
+
+        return default;
     }
 
     /// <summary>读取持久化权威状态（不存在 ⇒ NotStarted）。</summary>

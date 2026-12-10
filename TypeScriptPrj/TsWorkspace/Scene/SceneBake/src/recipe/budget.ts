@@ -53,6 +53,8 @@ export interface ResolvedAtlasBudget {
  */
 export interface ResolvedUvBudget {
   readonly metersPerTile: number | null;
+  /** 接缝相位：`world` = 每件 u=0 对齐世界 +X 方位（默认）；`parametric` = 历史行为。 */
+  readonly seamPhase: "world" | "parametric";
 }
 
 /**
@@ -110,7 +112,7 @@ export const DEFAULT_BUDGET: Readonly<ResolvedBudget> = {
   preview: DEFAULT_PREVIEW_BUDGET,
   lod: { tiers: DEFAULT_LOD_TIERS },
   atlas: { enabled: false, slack: 1.2, allowRotate: true },
-  uv: { metersPerTile: 0.5 },
+  uv: { metersPerTile: 0.5, seamPhase: "world" },
 };
 
 /** 合并过程中的可变形态（对外仍返回只读的 ResolvedBudget）。 */
@@ -123,7 +125,7 @@ type MutableBudget = {
   preview: Required<PreviewBudget>;
   lod: { tiers: ResolvedLodTier[] };
   atlas: ResolvedAtlasBudget;
-  uv: { metersPerTile: number | null };
+  uv: { metersPerTile: number | null; seamPhase: "world" | "parametric" };
 };
 
 const ALLOWED_VIEWS = new Set(["iso", "front", "top", "back", "bottom"]);
@@ -194,7 +196,7 @@ type BudgetLayer = {
   readonly preview?: PreviewBudget;
   readonly lod?: LodBudget | ResolvedLodBudget;
   readonly atlas?: AtlasBudget | ResolvedAtlasBudget;
-  readonly uv?: { readonly metersPerTile?: number | null };
+  readonly uv?: { readonly metersPerTile?: number | null; readonly seamPhase?: "world" | "parametric" };
 };
 
 export function mergeBudget(base: BudgetLayer | undefined, override: BudgetLayer | undefined): ResolvedBudget {
@@ -237,6 +239,17 @@ export function mergeBudget(base: BudgetLayer | undefined, override: BudgetLayer
         result.uv.metersPerTile = null;
       } else if (meters !== undefined) {
         result.uv.metersPerTile = assertNumber("uv.metersPerTile", meters, 0.01, 50);
+      }
+      const phase = layer.uv.seamPhase;
+      if (phase !== undefined) {
+        if (phase !== "world" && phase !== "parametric") {
+          throw new SceneBakeError(
+            "recipe/budget-invalid",
+            `uv.seamPhase 只接受 world / parametric，实际: ${String(phase)}`,
+            { value: phase },
+          );
+        }
+        result.uv.seamPhase = phase;
       }
     }
     if (layer.preview) {

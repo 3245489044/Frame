@@ -18,6 +18,7 @@ import { type LodTierBuild, buildLodTiers } from "../bake/simplifyTiers.js";
 import type { BakedAsset, BakedProvenance } from "../bake/types.js";
 import { applyAtlasUv, disabledAtlasUvReport, type AtlasUvReport } from "../bake/uvAtlas.js";
 import { applyMetricUv } from "../bake/uvMetric.js";
+import { applySeamPhase, type UvSeamPhaseReport } from "../bake/uvSeamPhase.js";
 
 /** 预算里 `uv.metersPerTile` 为 null 时保持历史行为（参数域 UV，不做重标）。 */
 function applyMetricUvF<T extends Parameters<typeof applyMetricUv>[0]>(asset: T, metersPerTile: number | null): T {
@@ -40,6 +41,8 @@ export interface BakedBuild {
   readonly diagnostics: readonly Diagnostic[];
   /** 图集写端 UV 登记（关闭时 `enabled=false`，仍写段以免让人猜）。 */
   readonly atlas: AtlasUvReport;
+  /** 接缝相位对齐登记（关闭时 enabled=false 语义：offset 全 0）。 */
+  readonly seamPhase: UvSeamPhaseReport;
   /** 多档 LOD 登记。 */
   readonly lod: LodDescriptor;
   /** 已产出的低模档字节（密度 ≥ 1 的档不在此列，它就是主产物）。 */
@@ -82,7 +85,9 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: B
   // 装配模式：几何来自已有零件，不走 PropRegistry / buildScene。
   if (loaded.compose) {
     const composed = composeAsset(loaded, provenance);
-    const metric = applyMetricUvF(composed, loaded.budget.uv.metersPerTile);
+    // 相位在米制重标之前定：米制是逐轴等比缩放，不影响「u=0 ↔ 世界方位 0」。
+    const phased = applySeamPhase(composed, { enabled: loaded.budget.uv.seamPhase === "world" });
+    const metric = applyMetricUvF(phased.asset, loaded.budget.uv.metersPerTile);
     const atlas = loaded.budget.atlas.enabled
       ? applyAtlasUv(metric, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
       : { asset: metric, report: disabledAtlasUvReport(metric) };
@@ -109,6 +114,7 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: B
       glbSha256,
       diagnostics: [],
       atlas: atlas.report,
+      seamPhase: phased.report,
       lod,
       lodTiers,
     };
@@ -162,7 +168,8 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: B
 
     // 米制 UV：把参数域 UV 重标成「一个平铺周期 = 固定米数」。
     // 必须在写 GLB 之前、atlas 重打包之前：先统一度量，再让打包器去排岛。
-    const metric = applyMetricUvF(assembled, loaded.budget.uv.metersPerTile);
+    const phased = applySeamPhase(assembled, { enabled: loaded.budget.uv.seamPhase === "world" });
+    const metric = applyMetricUvF(phased.asset, loaded.budget.uv.metersPerTile);
     const atlas = loaded.budget.atlas.enabled
       ? applyAtlasUv(metric, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
       : { asset: metric, report: disabledAtlasUvReport(metric) };
@@ -190,6 +197,7 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: B
       glbSha256,
       diagnostics: [...instance.diagnostics, ...extraDiagnostics],
       atlas: atlas.report,
+      seamPhase: phased.report,
       lod,
       lodTiers,
     };

@@ -418,6 +418,53 @@ function closedProfile(points: readonly (readonly number[])[]): boolean {
 /** 截面第二半径（`radii[1]`）的定向轴。 */
 export type SweepWidthAxis = "auto" | "x" | "y" | "z";
 
+/**
+ * 截面轮廓（section outline）：把「椭圆截面」升级成可描述的轮廓。
+ *
+ * 为什么需要：`[rx, ry]` 两个自由度只够做法兰盘。人的躯干截面是「胸前面圆、背后较平、
+ * 侧向收」，肩胛、下颌、靴筒都是「方中带圆」。这些形状的差异不在半径大小，在**轮廓形状**。
+ *
+ * 三个参数各管一件事，全部作用在截面平面内，不改脊线：
+ * - `power`：超椭圆指数。2 = 椭圆（默认）；2.4–3.2 是「方中带圆」的正区；越大越接近圆角矩形。
+ * - `front` / `back`：沿 `ref` 方向正/负侧的半径倍数，做前后不对称（胸挺背平）。
+ *   按 `(1+t)/2` 在两侧之间平滑混合（`t` 是截面径向与 `ref` 的夹角余弦），所以侧面不会留一道硬折痕。
+ * - `ref`：判定「前」的世界轴，默认 `+z`（角色面朝 +Z 时的胸前方向）。与脊线朝向无关，
+ *   竖直脊线、斜脊线、回头脊线都用同一个「前」。
+ *
+ * 默认值（power 2 / front 1 / back 1）走**历史代码路径**，逐位不变——这是这类内核改动
+ * 能进管线的门槛，不能让所有既有资产的 `glbSha256` 漂移。
+ */
+export interface SectionOutline {
+  readonly power: number;
+  readonly front: number;
+  readonly back: number;
+  readonly ref: "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
+}
+
+export const DEFAULT_SECTION: SectionOutline = { power: 2, front: 1, back: 1, ref: "+z" };
+
+/** 是否是「椭圆、两侧同半径」的平凡截面：是则走历史路径。 */
+export function isEllipseSection(section: SectionOutline | undefined): boolean {
+  return section === undefined || (section.power === 2 && section.front === 1 && section.back === 1);
+}
+
+function sectionRefVector(ref: SectionOutline["ref"]): [number, number, number] {
+  switch (ref) {
+    case "+x":
+      return [1, 0, 0];
+    case "-x":
+      return [-1, 0, 0];
+    case "+y":
+      return [0, 1, 0];
+    case "-y":
+      return [0, -1, 0];
+    case "-z":
+      return [0, 0, -1];
+    default:
+      return [0, 0, 1];
+  }
+}
+
 export interface SweepOptions {
   /** 脊线控制点 `[x,y,z]`，至少 2 个；曲线按折线直接连（不插值）。 */
   readonly spine: readonly (readonly [number, number, number])[];
@@ -446,6 +493,11 @@ export interface SweepOptions {
    * 取代均匀 `refine` 倍数估算；方案与三角数估算写入 `geometry.userData.refinement`。
    */
   readonly adaptive?: boolean;
+  /**
+   * 截面轮廓（超椭圆 + 前后不对称）。缺省 = 椭圆、两侧同半径，走历史路径逐位不变。
+   * 见 `SectionOutline`。
+   */
+  readonly section?: SectionOutline;
 }
 
 /** 沿脊线扫掠椭圆截面（平行移动坐标架，避免扭转）。 */
@@ -535,6 +587,50 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
           ? new THREE.Vector3(0, 0, 1)
           : null;
   const clampToSpine = options.clampToSpine === true;
+  const section = options.section;
+  const ellipseSection = isEllipseSection(section);
+  const sectionPower = section ? section.power : 2;
+  const sectionFront = section ? section.front : 1;
+  const sectionBack = section ? section.back : 1;
+  const sectionRef = sectionRefVector(section ? section.ref : "+z");
+
+  /**
+   * 截面平面内的径向向量（世界坐标，未加中心）。
+   *
+   * 超椭圆用参数式 `sign(c)·|c|^(2/n)`：`n = 2` 退化成圆，所以平凡情形可以与椭圆共用
+   * 同一串数字（不必走 `Math.pow`，避免末位差异把历史资产的哈希带跑）。
+   */
+  const sectionRadial = (index: number, angle: number, out: number[]): void => {
+    const [rx, ry] = stationRadii[index];
+    const normalAxis = rxAxes[index];
+    const binormalAxis = ryAxes[index];
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    let u = cos;
+    let v = sin;
+    if (sectionPower !== 2) {
+      const exponent = 2 / sectionPower;
+      u = Math.sign(cos) * Math.pow(Math.abs(cos), exponent);
+      v = Math.sign(sin) * Math.pow(Math.abs(sin), exponent);
+    }
+    let dx = normalAxis.x * rx * u + binormalAxis.x * ry * v;
+    let dy = normalAxis.y * rx * u + binormalAxis.y * ry * v;
+    let dz = normalAxis.z * rx * u + binormalAxis.z * ry * v;
+    if (sectionFront !== 1 || sectionBack !== 1) {
+      const length = Math.hypot(dx, dy, dz) || 1;
+      const t = Math.max(
+        -1,
+        Math.min(1, (dx * sectionRef[0] + dy * sectionRef[1] + dz * sectionRef[2]) / length),
+      );
+      const scale = 0.5 * (1 + t) * sectionFront + 0.5 * (1 - t) * sectionBack;
+      dx *= scale;
+      dy *= scale;
+      dz *= scale;
+    }
+    out[0] = dx;
+    out[1] = dy;
+    out[2] = dz;
+  };
   const rxAxes: THREE.Vector3[] = [];
   const ryAxes: THREE.Vector3[] = [];
   for (let i = 0; i < stations; i++) {
@@ -572,6 +668,39 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     const [rx, ry] = stationRadii[i];
     for (let j = 0; j <= sides; j++) {
       const angle = (j / sides) * Math.PI * 2;
+      if (!ellipseSection) {
+        // 轮廓截面：点由 `sectionRadial` 给出，法线用「脊线切向 × 截面切向」的数值叉积，
+        // 因为它对超椭圆与前后缩放都成立（解析式要按 n 与缩放分段写，容易写错符号）。
+        const radial: number[] = [0, 0, 0];
+        sectionRadial(i, angle, radial);
+        positions.push(
+          center.x + radial[0]!,
+          flatY === null ? center.y + radial[1]! : flatY,
+          center.z + radial[2]!,
+        );
+        const step = 1e-3;
+        const before: number[] = [0, 0, 0];
+        const after: number[] = [0, 0, 0];
+        sectionRadial(i, angle - step, before);
+        sectionRadial(i, angle + step, after);
+        const dxd = after[0]! - before[0]!;
+        const dyd = after[1]! - before[1]!;
+        const dzd = after[2]! - before[2]!;
+        const tangent = tangents[i];
+        let nx = tangent.y * dzd - tangent.z * dyd;
+        let ny = tangent.z * dxd - tangent.x * dzd;
+        let nz = tangent.x * dyd - tangent.y * dxd;
+        // 外向：法线与径向同侧。环序由 ensureOutward 兜底，但法线方向不归它管。
+        if (nx * radial[0]! + ny * radial[1]! + nz * radial[2]! < 0) {
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+        }
+        const length = Math.hypot(nx, ny, nz) || 1;
+        normals.push(nx / length, ny / length, nz / length);
+        uvs.push(j / sides, runLength === 0 ? 0 : lengths[i] / runLength);
+        continue;
+      }
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
       positions.push(
@@ -612,11 +741,21 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     uvs.push(0.5, 0.5);
     for (let j = 0; j < sides; j++) {
       const angle = (j / sides) * Math.PI * 2;
-      positions.push(
-        center.x + normalAxis.x * rx * Math.cos(angle) + binormalAxis.x * ry * Math.sin(angle),
-        flatY === null ? center.y + normalAxis.y * rx * Math.cos(angle) + binormalAxis.y * ry * Math.sin(angle) : flatY,
-        center.z + normalAxis.z * rx * Math.cos(angle) + binormalAxis.z * ry * Math.sin(angle),
-      );
+      if (!ellipseSection) {
+        const radial: number[] = [0, 0, 0];
+        sectionRadial(stationIndex, angle, radial);
+        positions.push(
+          center.x + radial[0]!,
+          flatY === null ? center.y + radial[1]! : flatY,
+          center.z + radial[2]!,
+        );
+      } else {
+        positions.push(
+          center.x + normalAxis.x * rx * Math.cos(angle) + binormalAxis.x * ry * Math.sin(angle),
+          flatY === null ? center.y + normalAxis.y * rx * Math.cos(angle) + binormalAxis.y * ry * Math.sin(angle) : flatY,
+          center.z + normalAxis.z * rx * Math.cos(angle) + binormalAxis.z * ry * Math.sin(angle),
+        );
+      }
       normals.push(tangents[stationIndex].x * sign, tangents[stationIndex].y * sign, tangents[stationIndex].z * sign);
       uvs.push(0.5 + 0.5 * Math.cos(angle), 0.5 + 0.5 * Math.sin(angle));
     }

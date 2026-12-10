@@ -675,12 +675,21 @@ export function resolveDerive(
     ...placement,
     transform: { ...placement.transform },
   }));
+  // 曲线库（`decl.curves`）与 matrix/locs 同性质：控制点就是坐标声明，最常见的写法是
+  // 引用骨点（`["@bone.hip.0", "@bone.hip.1", 0.02]`）。不在这里解，曲线层拿到的是字符串，
+  // 报错会指向「分量必须有限」，根因却是「派生没扫到这张表」。
+  const curvesSource = (decl as { curves?: unknown }).curves;
+  let workingCurves: Record<string, unknown> | undefined =
+    curvesSource && typeof curvesSource === "object" && !Array.isArray(curvesSource)
+      ? { ...(curvesSource as Record<string, unknown>) }
+      : undefined;
+  const curveEntries = workingCurves ? Object.keys(workingCurves) : [];
 
   const varEntries = vars ? Object.keys(vars) : [];
   const matrixEntries = Object.keys(workingMatrix);
   const placementCount = workingPlacements?.length ?? 0;
 
-  for (let pass = 0; pass <= nodes.length + locEntries.length + varEntries.length + matrixEntries.length + placementCount + 2; pass++) {
+  for (let pass = 0; pass <= nodes.length + locEntries.length + varEntries.length + matrixEntries.length + placementCount + curveEntries.length + 2; pass++) {
     const counter: Counter = { count: 0, resolved: 0 };
 
     if (vars) {
@@ -712,9 +721,16 @@ export function resolveDerive(
       ).value;
     }
 
+    if (workingCurves) {
+      const resolvedCurves: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(workingCurves)) {
+        resolvedCurves[key] = resolveValue(value, nodeLookup, locLookup, bonesLookup, varsLookup, counter).value;
+      }
+      workingCurves = resolvedCurves;
+    }
+
     if (workingPlacements) {
-      for (const placement of workingPlacements) {
-        placement.transform = resolveValue(
+      for (const placement of workingPlacements) {        placement.transform = resolveValue(
           placement.transform,
           nodeLookup,
           locLookup,
@@ -758,6 +774,7 @@ export function resolveDerive(
           matrix: workingMatrix as unknown as SceneDecl["matrix"],
           locs: workingDeclLocs as unknown as SceneDecl["locs"],
           ...(workingPlacements ? { placements: workingPlacements } : {}),
+          ...(workingCurves ? { curves: workingCurves } : {}),
           nodes: workingNodes,
         } as unknown as SceneDecl,
         locRules: workingLocs,

@@ -163,6 +163,23 @@ export function expandSweepProfile(
   }
 
   const ts = formula.points.map((row) => row[0]!);
+
+  // 分工：`spine` 写成曲线对象时，路径由曲线层（`recipe/curveSpine.ts`）负责，
+  // 这里只出**半径**。否则两层都会写 spine，谁后跑谁覆盖——那是最难查的一类形变。
+  // 判据是「spine 不是数组」，与曲线层的判据一致（数组形态 = 手写点列）。
+  const spineValue = params["spine"];
+  const spineOwnedByCurve = spineValue !== undefined && spineValue !== null && !Array.isArray(spineValue) && typeof spineValue === "object";
+  if (spineOwnedByCurve) {
+    const rx = sampleMonotone(ts, formula.points.map((row) => (width === 4 ? row[2]! : row[1]!)), formula.samples);
+    const rz = sampleMonotone(ts, formula.points.map((row) => (width === 4 ? row[3]! : row[2]!)), formula.samples);
+    const radii: [number, number][] = rx.map((value, index) => {
+      if (!(value > 0) || !(rz[index]! > 0)) invalid("profile.points", `采样出非正半径（rx ${value} / rz ${rz[index]!}）`);
+      return [value, rz[index]!];
+    });
+    const { profile: _dropped, ...rest } = params as Record<string, unknown>;
+    return { ...rest, radii };
+  }
+
   const axisIndex = AXIS_INDEX[formula.axis];
   const channels: number[][] = [[], [], [], []];
   for (let c = 1; c < 4; c++) {

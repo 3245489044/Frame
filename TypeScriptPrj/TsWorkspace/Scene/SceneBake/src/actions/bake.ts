@@ -38,6 +38,10 @@ export interface BuildSlice {
   readonly generatedBy: string;
   /** 图集写端 UV 登记（04-C）：关闭时 enabled=false，回退逐网格留痕。 */
   readonly atlas?: Record<string, unknown>;
+  /** 接缝相位对齐登记：跨件相位离散度对齐前后 + 逐件平移量。 */
+  readonly uvSeamPhase?: Record<string, unknown>;
+  /** 曲线脊线登记：哪些节点把 spine 写成了曲线、用的哪种插值、采了几站。 */
+  readonly curveSpine?: Record<string, unknown>;
   /** 多档 LOD 登记（04-B）：档位 / 预算 / 折减集 / 共享复用对账。 */
   readonly lod?: Record<string, unknown>;
   /** 低模档文件（名 → 绝对路径）；档位身份仍看 `lod.tiers[].entryHash`，路径只作对账。 */
@@ -142,6 +146,13 @@ export function runBake(params: BakeParams): ActionResult {
     fileBytes: build.bytes.length,
     generatedBy: "SceneBake/0.1.0",
     atlas: { ...build.atlas },
+    uvSeamPhase: { ...build.seamPhase },
+    curveSpine: {
+      schema: "scene-curve-spine/v1",
+      spines: loaded.curveSpine.spines,
+      library: loaded.curveSpine.library,
+      entries: loaded.curveSpine.entries.map((entry) => ({ ...entry })),
+    },
     lod: { ...build.lod },
     ...(lodPaths.size > 0 ? { lodFiles: Object.fromEntries(lodPaths) } : {}),
   };

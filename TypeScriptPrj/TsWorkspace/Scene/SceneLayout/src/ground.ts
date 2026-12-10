@@ -118,19 +118,49 @@ export interface GroundRange {
   readonly drop: number;
 }
 
+/**
+ * 一块候选占地的地形画像：**区间**（不是中心点）+ 外围一圈的自然地面。
+ *
+ * 选址、落位、基础三件事读同一份画像：
+ * - `drop` 决定这块地能不能盖楼（占地内坡差）；
+ * - `midFill / midCut` 决定挖填是否平衡；
+ * - `maxSkirt` 是"按最高点落位"时低侧要补的高度。
+ */
+export interface GroundSite {
+  readonly range: GroundRange;
+  readonly edge: GroundRange;
+  readonly drop: number;
+  readonly midFill: number;
+  readonly midCut: number;
+  readonly maxSkirt: number;
+}
+
 export interface GroundGradient {
   x: number;
   z: number;
 }
 
-export interface GroundSurface {
+/**
+ * 一行高度真值：**只需要"能采样"的消费端**（地形网格、贴地铺装、标线）用这个类型。
+ *
+ * 它是 `GroundSurface` 的窄化视图，不是另立一套地面：产品把 `resolveGround` 解出来的
+ * 那个 surface 直接传进来即可。为什么要把这条窄口子显式写出来——几何只需要高度，
+ * 不需要平台/坡道/审计能力；依赖越窄，几何层越不可能偷偷长出第二套地面规则
+ * （旧的地形网格就是靠 `isRamp` + "有没有高度场"自己判断该怎么采样，于是渲染面
+ * 和碰撞面分了家）。
+ */
+export interface GroundHeightField {
+  /** 地面高度（米）。 */
+  heightAt(x: number, z: number): number;
+}
+
+export interface GroundSurface extends GroundHeightField {
   readonly plan: GroundPlan;
   readonly cell: number;
   /** 地面高度（米）。所有消费点的唯一入口。 */
   heightAt(x: number, z: number): number;
   /** 同上，但带"命中哪一层/哪块平台"，贴地策略按它分支。 */
-  sample(x: number, z: number): GroundSample;
-  /** 矩形内 min/max/mean/drop；`step` 缺省取 `cell`。 */
+  sample(x: number, z: number): GroundSample;  /** 矩形内 min/max/mean/drop；`step` 缺省取 `cell`。 */
   range(rect: GroundRect, step?: number): GroundRange;
   /** 地面梯度（米/米，中心差分）。 */
   gradientAt(x: number, z: number, out?: GroundGradient): GroundGradient;
@@ -149,8 +179,20 @@ export const GROUND_PRIORITY = {
   yard: 5,
 } as const;
 
+/**
+ * 可一次越过的台阶高（米）：契约里"平面到这里为止"的那条线。
+ *
+ * 它同时是三个东西的判据，所以必须是单源：
+ * 1. `GroundPad.edge: 'auto'` 按它分「收坡」还是「陡坎」；
+ * 2. 消费端渲染/物理按它决定"这一处是台阶还是坡"（网格在超过它的格里立陡坎）；
+ * 3. 审计按它判"是不是把可走面切成了台地"。
+ *
+ * 写成常量而不是各处 0.45：同一处高差，量的人、画的人、走的人必须得到同一个答案。
+ */
+export const GROUND_STEP_UP = 0.45;
+
 const DEFAULT_CELL = 0.5;
-const DEFAULT_STEP_UP = 0.45;
+const DEFAULT_STEP_UP = GROUND_STEP_UP;
 const DEFAULT_MAX_GRADE = 0.12;
 const EPS = 1e-6;
 
@@ -304,6 +346,11 @@ export interface LayoutAssembly {
   readonly base: "flatten" | "plinth" | "stilt" | "cut";
   /** 落位基面（米）；由 `seatAssemblies` 写入，计划里必须给初值（未落位填 0）。 */
   readonly baseY: number;
+  /**
+   * 已建裙座/基础的深度（米，向下）。由产品按 `SeatedAssembly.footing` 建几何后回写；
+   * 缺省 = 未声明，门禁不要求（旧计划兼容）。
+   */
+  readonly footing?: number;
   readonly parts: readonly LayoutAssemblyPart[];
 }
 
@@ -317,8 +364,12 @@ export interface SeatedAssembly {
   readonly id: string;
   readonly baseY: number;
   readonly range: GroundRange;
+  /** 占地外一圈自然地面的高度区间（用于算基础埋深，不含平台）。 */
+  readonly edge: GroundRange;
   /** `baseY - range.min`：基面以下需要填/挡的高度（裙座、散水、挡土）。 */
   readonly skirt: number;
+  /** `baseY - edge.min`：基面低于外围最低地面多少；`base:'plinth'` 时由基础补齐。 */
+  readonly footing: number;
   /** `range.max - baseY`：土高出基面的高度（正数 = 穿透）。 */
   readonly penetration: number;
 }
@@ -349,11 +400,15 @@ export function seatAssemblies(plan: LayoutPlan, surface: GroundSurface, options
   for (const assembly of plan.assemblies ?? []) {
     const range = surface.range(assembly.rect);
     const baseY = seatValue(range, assembly.seat);
+    const site = groundSiteOf(surface, assembly.rect);
+    const footing = Math.max(0, baseY - site.edge.min);
     assemblies.push({
       id: assembly.id,
       baseY,
       range,
+      edge: site.edge,
       skirt: baseY - range.min,
+      footing,
       penetration: range.max - baseY,
     });
     const seen = new Set<string>();
@@ -398,7 +453,11 @@ export function seatAssemblies(plan: LayoutPlan, surface: GroundSurface, options
       props,
       assemblies: plan.assemblies?.map((assembly) =>
         seatedIds.has(assembly.id)
-          ? { ...assembly, baseY: assemblies.find((item) => item.id === assembly.id)?.baseY ?? assembly.baseY }
+          ? {
+              ...assembly,
+              baseY: assemblies.find((item) => item.id === assembly.id)?.baseY ?? assembly.baseY,
+              footing: assemblies.find((item) => item.id === assembly.id)?.footing ?? assembly.footing,
+            }
           : assembly,
       ),
     },
@@ -413,6 +472,7 @@ export type GroundIssueCode =
   | "ground/invalid-assembly"
   | "ground/penetration"
   | "ground/assembly-shear"
+  | "ground/footing"
   | "ground/pad-flat"
   | "ground/pad-conflict"
   | "ground/drape"
@@ -430,6 +490,8 @@ export interface GroundMetrics {
   readonly assemblies: number;
   /** 所有装配体里"土高出基面"的最大值（米）。 */
   readonly penetrationMax: number;
+  /** 所有装配体里"外围低地低于基面"的最大值（米，基础应补的深度）。 */
+  readonly footingMax: number;
   /** 所有装配体里"部件各自基面"的最大离散（米）。 */
   readonly shearMax: number;
   /** 平台内高度落差不达标的格（米，取最大；只看该平台真正管辖的格）。 */
@@ -476,6 +538,7 @@ export function auditGround(
   const propsById = new Map(plan.props.map((prop) => [prop.id, prop] as const));
 
   let penetrationMax = 0;
+  let footingMax = 0;
   let shearMax = 0;
 
   for (const assembly of plan.assemblies ?? []) {
@@ -490,6 +553,23 @@ export function auditGround(
           `基面 ${assembly.baseY.toFixed(2)}m，土高出基面 ${penetration.toFixed(2)}m`,
         id: assembly.id,
       });
+    }
+
+    // 基础埋深：只量声明了 `footing` 的装配体（产品回写实际几何深度）。
+    // 没声明的旧计划不判——否则会把"还没建裙座"的历史数据当成缺陷刷满整张图。
+    if (assembly.footing !== undefined) {
+      const site = groundSiteOf(surface, assembly.rect);
+      const required = Math.max(0, assembly.baseY - site.edge.min);
+      if (required > footingMax) footingMax = required;
+      if (assembly.base === "plinth" && required - assembly.footing > penetrationTolerance) {
+        issues.push({
+          code: "ground/footing",
+          message:
+            `装配体 ${assembly.id} 基面 ${assembly.baseY.toFixed(2)}m，外围最低 ${site.edge.min.toFixed(2)}m，` +
+            `需要裙座 ${required.toFixed(2)}m，实际只有 ${assembly.footing.toFixed(2)}m`,
+          id: assembly.id,
+        });
+      }
     }
 
     const seen = new Set<string>();
@@ -582,6 +662,7 @@ export function auditGround(
       pads: plan.ground?.pads.length ?? 0,
       assemblies: plan.assemblies?.length ?? 0,
       penetrationMax,
+      footingMax,
       shearMax,
       padDropMax,
       padConflictShare,
@@ -667,6 +748,56 @@ export function seatValue(range: GroundRange, seat: GroundSeat): number {
   if (seat === "min") return range.min;
   if (seat === "max") return range.max;
   return (range.min + range.max) / 2;
+}
+
+/**
+ * 候选占地的地形画像。
+ *
+ * `edge` 取占地外 `probe` 米的一圈（默认一个采样格）：平台边缘/外扩带已经落在圈外，
+ * 量到的就是"楼真正站上去之后，脚边露出多少自然地面"。
+ */
+export function groundSiteOf(
+  surface: GroundSurface,
+  rect: GroundRect,
+  probe = Math.max(1, surface.cell * 2.5),
+): GroundSite {
+  const range = surface.range(rect);
+  const edge = ringRangeOf(surface, rect, probe);
+  const mid = (range.min + range.max) / 2;
+  return {
+    range,
+    edge,
+    drop: range.drop,
+    midFill: Math.max(0, mid - edge.min),
+    midCut: Math.max(0, edge.max - mid),
+    maxSkirt: Math.max(0, range.max - edge.min),
+  };
+}
+
+/** 沿矩形四边向外 `offset` 米的一圈高度区间（四角重复采样不影响 min/max）。 */
+function ringRangeOf(surface: GroundSurface, rect: GroundRect, offset: number): GroundRange {
+  const step = Math.max(0.5, surface.cell / 2);
+  let min = Infinity;
+  let max = -Infinity;
+  let sum = 0;
+  let count = 0;
+  const add = (x: number, z: number): void => {
+    const h = surface.heightAt(x, z);
+    if (h < min) min = h;
+    if (h > max) max = h;
+    sum += h;
+    count += 1;
+  };
+  for (let x = rect.min.x; x <= rect.max.x + EPS; x += step) {
+    add(x, rect.min.z - offset);
+    add(x, rect.max.z + offset);
+  }
+  for (let z = rect.min.z; z <= rect.max.z + EPS; z += step) {
+    add(rect.min.x - offset, z);
+    add(rect.max.x + offset, z);
+  }
+  if (count === 0) return { min: 0, max: 0, mean: 0, drop: 0 };
+  return { min, max, mean: sum / count, drop: max - min };
 }
 
 function contains(rect: GroundRect, x: number, z: number): boolean {

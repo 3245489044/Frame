@@ -120,24 +120,42 @@ namespace Share.TaskStatusPool.TaskPool
 
         public void Start(CancellationToken ct = default)
         {
-            if (_started) return;
-            _started = true;
-            _loopCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            // 空闲兜底：定时把 tick 写入**同一唤醒通道**（而非旁路 Task.WhenAny+Task.Delay）——
-            // 保证「单一读者、始终恰有一个挂起读」，消除放弃挂起读/每次迭代分配定时器的语义歧义。
-            if (_idleReconcile > TimeSpan.Zero)
-                _reconcileTimer = new Timer(_ => _signal.Writer.TryWrite(true), null, _idleReconcile, _idleReconcile);
-            _consumer = Task.Run(() => ConsumeLoopAsync(_loopCts.Token));
+            lock (_lock)
+            {
+                if (_disposed) throw new ObjectDisposedException(GetType().Name);
+                if (_started) return;
+                // StopAsync 为销毁式（信号通道已完成）：再次 Start 只会得到「立即退出」的假运行，必须 fail-fast。
+                if (_signal.Reader.Completion.IsCompleted)
+                    throw new InvalidOperationException("任务池已停止（StopAsync 为销毁式），不可重新启动。");
+
+                _started = true;
+                var loopCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                _loopCts = loopCts;
+                // 空闲兜底：定时把 tick 写入**同一唤醒通道**（而非旁路 Task.WhenAny+Task.Delay）——
+                // 保证「单一读者、始终恰有一个挂起读」，消除放弃挂起读/每次迭代分配定时器的语义歧义。
+                if (_idleReconcile > TimeSpan.Zero)
+                    _reconcileTimer = new Timer(_ => _signal.Writer.TryWrite(true), null, _idleReconcile, _idleReconcile);
+                _consumer = Task.Run(() => ConsumeLoopAsync(loopCts.Token));
+            }
         }
 
         public async Task StopAsync()
         {
-            if (!_started) return;
-            _started = false;
-            var cts = _loopCts;
-            _loopCts = null;
-            var timer = _reconcileTimer;
-            _reconcileTimer = null;
+            CancellationTokenSource? cts;
+            Task? consumer;
+            Timer? timer;
+            lock (_lock)
+            {
+                if (!_started) return;
+                _started = false;
+                cts = _loopCts;
+                _loopCts = null;
+                consumer = _consumer;
+                _consumer = null;
+                timer = _reconcileTimer;
+                _reconcileTimer = null;
+            }
+
             timer?.Dispose();
             _signal.Writer.TryComplete();
             if (cts is not null)
@@ -145,10 +163,10 @@ namespace Share.TaskStatusPool.TaskPool
                 cts.Cancel();
                 try
                 {
-                    if (_consumer is not null)
+                    if (consumer is not null)
                     {
                         var budget = _capacityWaitMs > 0 ? _capacityWaitMs : 5_000;
-                        await _consumer.WaitAsync(TimeSpan.FromMilliseconds(budget)).ConfigureAwait(false);
+                        await consumer.WaitAsync(TimeSpan.FromMilliseconds(budget)).ConfigureAwait(false);
                     }
                 }
                 catch (TimeoutException ex)
@@ -164,8 +182,12 @@ namespace Share.TaskStatusPool.TaskPool
 
         public async ValueTask DisposeAsync()
         {
-            if (_disposed) return;
-            _disposed = true;
+            lock (_lock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+            }
+
             await StopAsync().ConfigureAwait(false);
             _gate.Dispose();
             _pauseManager.ResumeGlobalPause();
@@ -209,6 +231,35 @@ namespace Share.TaskStatusPool.TaskPool
             _kinds.TryRemove(key, out _);
             _attempts.Remove(key);
             return _states.Remove(key);
+        }
+
+        /// <summary>
+        /// 直写路径的内存对齐：把绕过消费循环的持久化状态写（WriteStatus / 休眠扫描）同步到内存状态机，
+        /// 避免 GetStatusAsync 以旧内存态压过持久化事实。在途/暂停任务由状态机权威，拒绝直写覆盖。
+        /// </summary>
+        public bool AlignState(string taskKey, TaskExecutionStatus status)
+        {
+            if (string.IsNullOrWhiteSpace(taskKey)) return false;
+            var key = taskKey.Trim();
+            var state = _states.GetOrCreate(key);
+            if (state.CurrentState == status) return true;
+            if (IsInFlight(key) || state.CurrentState == TaskExecutionStatus.Paused) return false;
+
+            if (!state.TryTransitionTo(status, _ => true)) return false;
+            if (IsTerminalStatus(status)) _activeFlags[key] = false;
+            return true;
+        }
+
+        /// <summary>删除任务（单点）：在途拒绝删除（先取消）；命中删除后同步遗忘内存态，避免旧终态继续作答。</summary>
+        public async Task<bool> DeleteAsync(string taskKey, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(taskKey)) return false;
+            var key = taskKey.Trim();
+            if (IsInFlight(key)) return false;
+
+            var deleted = await _persistence.DeleteAsync(key, ct).ConfigureAwait(false);
+            if (deleted) TryForget(key);
+            return deleted;
         }
 
         public async Task<long> EnqueueAsync(TItem item, CancellationToken ct = default)
@@ -269,7 +320,9 @@ namespace Share.TaskStatusPool.TaskPool
             var state = _states.GetOrCreate(taskKey);
             if (state.CurrentState != TaskExecutionStatus.Paused) return;
 
-            if (_pauses.TryGetValue(taskKey, out var handle) && handle.IsPaused)
+            // 只有「本进程内确实有在途处理体」的暂停才回到 Running；否则回到 NotStarted 重新出队。
+            // 重启回填（ProcessPendingAsync）产生的是持久化 Paused 行，本进程没有处理体，不能复活成无人执行的 Running。
+            if (IsInFlight(taskKey) && _pauses.TryGetValue(taskKey, out var handle) && handle.IsPaused)
             {
                 handle.Resume(); // 唤醒在途处理体
                 if (state.TryResume())
@@ -280,6 +333,7 @@ namespace Share.TaskStatusPool.TaskPool
             }
             else if (state.TryTransitionTo(TaskExecutionStatus.NotStarted, s => s == TaskExecutionStatus.Paused))
             {
+                _pauses.TryRemove(taskKey, out _);
                 await _persistence.UpdateStatusAsync(taskKey, TaskExecutionStatus.Paused, TaskExecutionStatus.NotStarted, ct).ConfigureAwait(false);
                 Emit(taskKey, TaskExecutionStatus.Paused, TaskExecutionStatus.NotStarted, "resumed");
                 await _signal.Writer.WriteAsync(true, ct).ConfigureAwait(false); // 重新可出队
@@ -298,8 +352,8 @@ namespace Share.TaskStatusPool.TaskPool
 
             if (state.TryCancel())
             {
-                await TerminalizeAsync(taskKey, from, TaskExecutionStatus.Cancelled, ct).ConfigureAwait(false);
-                Emit(taskKey, from, TaskExecutionStatus.Cancelled, "cancelled");
+                var actual = await TerminalizeAsync(taskKey, from, TaskExecutionStatus.Cancelled, ct).ConfigureAwait(false);
+                Emit(taskKey, from, actual, actual == TaskExecutionStatus.Cancelled ? "cancelled" : "terminal_conflict");
             }
         }
 
@@ -342,7 +396,7 @@ namespace Share.TaskStatusPool.TaskPool
                 var state = _states.Get(id);
                 if (state is null || state.CurrentState != TaskExecutionStatus.Paused) continue;
 
-                if (_pauses.TryGetValue(id, out var handle) && handle.IsPaused)
+                if (IsInFlight(id) && _pauses.TryGetValue(id, out var handle) && handle.IsPaused)
                 {
                     handle.Resume();
                     if (state.TryResume())
@@ -354,6 +408,7 @@ namespace Share.TaskStatusPool.TaskPool
                 }
                 else if (state.TryTransitionTo(TaskExecutionStatus.NotStarted, s => s == TaskExecutionStatus.Paused))
                 {
+                    _pauses.TryRemove(id, out _);
                     await _persistence.UpdateStatusAsync(id, TaskExecutionStatus.Paused, TaskExecutionStatus.NotStarted, ct).ConfigureAwait(false);
                     Emit(id, TaskExecutionStatus.Paused, TaskExecutionStatus.NotStarted, "resumed-all");
                     count++;
@@ -379,6 +434,12 @@ namespace Share.TaskStatusPool.TaskPool
             return Task.CompletedTask;
         }
 
+        /// <summary>本进程内是否存在该任务的在途处理体（Paused 恢复分支的判据）。</summary>
+        private bool IsInFlight(string taskKey)
+        {
+            lock (_lock) return _inFlight.Contains(taskKey);
+        }
+
         // ---- 回填（重启续跑 / 手动驱动）----
 
         public async Task<int> ProcessPendingAsync(CancellationToken ct = default)
@@ -402,7 +463,8 @@ namespace Share.TaskStatusPool.TaskPool
                 var state = _states.GetOrCreate(item.TaskKey);
                 if (state.CurrentState == TaskExecutionStatus.NotStarted)
                     state.TryTransitionTo(TaskExecutionStatus.Paused, s => s == TaskExecutionStatus.NotStarted);
-                _pauses.GetOrAdd(item.TaskKey, _ => new TaskPauseHandle()).Pause();
+                // 不创建暂停句柄：本进程没有该任务的在途处理体，句柄会让 Resume 走 Paused→Running 分支，
+                // 把任务卡成「Running 但无人执行」。恢复时应回到 NotStarted 重新出队。
             }
 
             // 事件驱动重启：一个信号即驱动整条消费链（每个完成触发取下一个），无需一次性 drain 空。
@@ -530,14 +592,16 @@ namespace Share.TaskStatusPool.TaskPool
                         && st.TryComplete())
                     {
                         _attempts.Remove(key); // 成功即清尝试账（同一键的后续执行从头计）
-                        await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Completed, ct).ConfigureAwait(false);
-                        Emit(key, TaskExecutionStatus.Running, TaskExecutionStatus.Completed, "completed");
+                        var actual = await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Completed, ct).ConfigureAwait(false);
+                        Emit(key, TaskExecutionStatus.Running, actual,
+                            actual == TaskExecutionStatus.Completed ? "completed" : "terminal_conflict");
                     }
                     else if (target == TaskExecutionStatus.Faulted
                         && st is not null && st.TryFault())
                     {
-                        await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Faulted, ct).ConfigureAwait(false);
-                        Emit(key, TaskExecutionStatus.Running, TaskExecutionStatus.Faulted, "faulted_by_outcome");
+                        var actual = await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Faulted, ct).ConfigureAwait(false);
+                        Emit(key, TaskExecutionStatus.Running, actual,
+                            actual == TaskExecutionStatus.Faulted ? "faulted_by_outcome" : "terminal_conflict");
                     }
                     else if (target is not (TaskExecutionStatus.Completed or TaskExecutionStatus.Faulted))
                     {
@@ -550,8 +614,9 @@ namespace Share.TaskStatusPool.TaskPool
                     var st = _states.Get(key);
                     if (st is not null && st.TryCancel())
                     {
-                        await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Cancelled, ct).ConfigureAwait(false);
-                        Emit(key, TaskExecutionStatus.Running, TaskExecutionStatus.Cancelled, "cancelled");
+                        var actual = await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Cancelled, ct).ConfigureAwait(false);
+                        Emit(key, TaskExecutionStatus.Running, actual,
+                            actual == TaskExecutionStatus.Cancelled ? "cancelled" : "terminal_conflict");
                     }
                 }
                 catch (Exception)
@@ -566,8 +631,9 @@ namespace Share.TaskStatusPool.TaskPool
                         {
                             try
                             {
-                                await _persistence.UpdateStatusAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.NotStarted, ct).ConfigureAwait(false);
-                                if (st.TryRequeue())
+                                // 内存重入队必须与持久化迁移同成同败：CAS 未命中即回落终态，禁「内存 NotStarted / 持久化 Running」半态。
+                                var moved = await _persistence.UpdateStatusAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.NotStarted, ct).ConfigureAwait(false);
+                                if (moved && st.TryRequeue())
                                 {
                                     _attempts.Set(key, attempt + 1);
                                     Emit(key, TaskExecutionStatus.Running, TaskExecutionStatus.NotStarted, "requeued");
@@ -582,8 +648,9 @@ namespace Share.TaskStatusPool.TaskPool
                     if (!requeued && st is not null && st.TryFault())
                     {
                         _attempts.Remove(key);
-                        await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Faulted, ct).ConfigureAwait(false);
-                        Emit(key, TaskExecutionStatus.Running, TaskExecutionStatus.Faulted, "faulted");
+                        var actual = await TerminalizeAsync(key, TaskExecutionStatus.Running, TaskExecutionStatus.Faulted, ct).ConfigureAwait(false);
+                        Emit(key, TaskExecutionStatus.Running, actual,
+                            actual == TaskExecutionStatus.Faulted ? "faulted" : "terminal_conflict");
                     }
                 }
                 finally
@@ -697,23 +764,41 @@ namespace Share.TaskStatusPool.TaskPool
         /// <para>B3b 修复：对快照驱动条目（<see cref="IStatusAwareTaskPoolItem"/>），载荷内 Status 为权威 ——
         /// 必须在写回载荷前置为终态，否则 <c>UpdatePayloadAsync</c> 会用载荷内旧状态覆盖刚写入的 Status 列
         /// （表现为终态被回滚成 NotStarted，Completed/Faulted 查询恒 0）。</para></summary>
-        private async Task TerminalizeAsync(
+        private async Task<TaskExecutionStatus> TerminalizeAsync(
             string taskKey, TaskExecutionStatus from, TaskExecutionStatus to, CancellationToken ct)
         {
-            await _persistence.UpdateStatusAsync(taskKey, from, to, ct).ConfigureAwait(false);
+            var moved = await _persistence.UpdateStatusAsync(taskKey, from, to, ct).ConfigureAwait(false);
+            var persisted = to;
+            if (!moved)
+            {
+                // CAS 未命中：以持久化为准，绝不谎报目标终态（典型：完成与外部取消竞争）。
+                var observed = await _persistence.GetAsync(taskKey, ct).ConfigureAwait(false);
+                persisted = observed is IStatusAwareTaskPoolItem observedStatus ? observedStatus.Status : from;
+                if (persisted != to)
+                {
+                    _states.Get(taskKey)?.TryTransitionTo(persisted, _ => true);
+                    if (!IsTerminalStatus(persisted)) return persisted;
+                }
+            }
 
             // 以持久化最新快照为准（不拿消费期旧对象覆盖并发写入的 Failure/结果字段）。
             var latest = await _persistence.GetAsync(taskKey, ct).ConfigureAwait(false);
-            if (latest is null) return;
+            if (latest is null)
+            {
+                _activeFlags[taskKey] = false;
+                return persisted;
+            }
 
             var dirty = false;
-            if (latest is IStatusAwareTaskPoolItem statusAware && statusAware.Status != to)
+            if (latest is IStatusAwareTaskPoolItem statusAware && statusAware.Status != persisted)
             {
-                statusAware.Status = to;
+                statusAware.Status = persisted;
                 dirty = true;
             }
 
-            if (latest is IActivatableTaskPoolItem activatable && activatable.Active)
+            // 终态不得带 Active=true（重启回填/毒化对齐会把已终结任务重新当成可消费候选）。
+            if (IsTerminalStatus(persisted)
+                && latest is IActivatableTaskPoolItem activatable && activatable.Active)
             {
                 activatable.Active = false;
                 dirty = true;
@@ -721,8 +806,15 @@ namespace Share.TaskStatusPool.TaskPool
 
             if (dirty) await _persistence.UpdatePayloadAsync(taskKey, latest, ct).ConfigureAwait(false);
 
-            _activeFlags[taskKey] = false;
+            if (IsTerminalStatus(persisted)) _activeFlags[taskKey] = false;
+            return persisted;
         }
+
+        /// <summary>终态判定（唯一集合；与 <see cref="TaskSnapshotStatusService{TItem}.IsTerminal"/> 同义）。</summary>
+        private static bool IsTerminalStatus(TaskExecutionStatus status)
+            => status is TaskExecutionStatus.Completed
+                or TaskExecutionStatus.Faulted
+                or TaskExecutionStatus.Cancelled;
 
         /// <summary>激活判定：实现 <see cref="IActivatableTaskPoolItem"/> 的条目以 Active 标志为准；未实现（无激活语义）恒真（向后兼容）。</summary>
         private static bool IsActive(TItem item)

@@ -18,6 +18,7 @@ import { expandCompactRecipe, isCompactRecipe } from "./compact.js";
 import { resolveDerive } from "./derive.js";
 import { expandSkeleton, expandSilhouette, type SilhouetteTargets } from "./skeleton.js";
 import { expandBoneSpines } from "./boneSpine.js";
+import { expandCurveSpines, type CurveSpineReport } from "./curveSpine.js";
 import { expandRepeats } from "./repeat.js";
 import { expandProfiles } from "./expandProfiles.js";
 import { expandMirrors } from "./mirror.js";
@@ -49,6 +50,8 @@ export interface LoadedRecipe {
   readonly boneCount: number;
   /** 沿骨段取样的脊线条数（0 表示没有节点用 spineBone）。 */
   readonly boneSpineCount: number;
+  /** 曲线脊线展开结果（0 表示没有节点把 spine 写成曲线对象）。 */
+  readonly curveSpine: CurveSpineReport;
   /** 剪影目标（`skeleton.silhouette` 的函数模型采样）；缺省 = 门禁不比对剪影。 */
   readonly silhouette: SilhouetteTargets | undefined;
   /** 装配模式：复用已烘好的零件；与 decl 互斥。 */
@@ -295,14 +298,20 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   const derivedDecl: SceneDecl = derived
     ? derived.decl
     : { id: raw.id, version: raw.version ?? 1, matrix: {}, locs: {}, placements: [], nodes: [] };
+  // 曲线脊线必须排在派生之后：控制点常写成 `@bone.hip.0`，派生没解完就采不出数字。
+  // 也要排在骨段取样之前：`spineBone` 是「沿骨段现取」，曲线是「按控制点采」，两者互斥；
+  // 同存的节点由 spineBone 覆盖（那是更具体的意图），所以曲线先跑。
+  const curveSpines = expandCurveSpines(derivedDecl);
   // 骨段取样必须排在派生之后：from/to 指的就是骨点表，骨架没展开时无从取值。
-  const boneSpines = bones ? expandBoneSpines(derivedDecl, bones as unknown as Record<string, number | readonly number[]>) : null;
+  const boneSpines = bones
+    ? expandBoneSpines(curveSpines.decl, bones as unknown as Record<string, number | readonly number[]>)
+    : null;
   // 骨链（chain）也排在派生之后：它要算「一条腿/一条胳膊」每段的站点与越界，
   // 需要骨点数字；展开后是显式 spine + radii，与手写版同构。
   const chained =
     bones && boneSpines
       ? expandChains(boneSpines.decl, bones as unknown as Record<string, number | readonly number[]>)
-      : boneSpines?.decl ?? derivedDecl;
+      : boneSpines?.decl ?? curveSpines.decl;
   // 镜像必须在派生之后：落点坐标要已经是数字，才能把 pos.x 取负。
   // 展开后节点数会变多（一件对称件 = 原件 + 镜像件），计划与门禁看到的是同一份展开结果。
   const decl: SceneDecl = expandMirrors(chained);
@@ -337,6 +346,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     repeatCount: expanded?.count ?? 0,
     boneCount: bones ? Object.keys(bones).length : 0,
     boneSpineCount: boneSpines?.spineCount ?? 0,
+    curveSpine: curveSpines.report,
     silhouette,
     compose,
     rules,

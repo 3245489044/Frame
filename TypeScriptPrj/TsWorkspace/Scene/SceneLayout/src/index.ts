@@ -237,6 +237,7 @@ export type {
   GroundDiagnostic,
   GroundDiagnosticCode,
   GroundField,
+  GroundHeightField,
   GroundGradient,
   GroundIssue,
   GroundIssueCode,
@@ -249,6 +250,7 @@ export type {
   GroundRect,
   GroundSample,
   GroundSeat,
+  GroundSite,
   GroundSurface,
   LayoutAssembly,
   LayoutAssemblyPart,
@@ -258,9 +260,11 @@ export type {
 } from "./ground.js";
 export {
   GROUND_PRIORITY,
+  GROUND_STEP_UP,
   auditGround,
   groundRectArea,
   groundRectContains,
+  groundSiteOf,
   orderGroundPads,
   resolveGround,
   seatAssemblies,

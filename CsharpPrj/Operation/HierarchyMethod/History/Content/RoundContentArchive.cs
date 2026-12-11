@@ -160,7 +160,7 @@ public sealed class RoundContentArchive : IRoundContentArchive
         lock (_writerSync)
         {
             return _archiveWriter ??= new NodeContentMaterializeService(
-                framework, _spec.WriterId, _spec.NodePlacementIds);
+                framework, _spec.WriterId, _spec.NodePlacementIds, _spec.NodeType);
         }
     }
 

@@ -29,7 +29,11 @@
     { "path": "Scene/SceneLayout" },
     { "path": "Scene/SceneFrameworkThree" },
     { "path": "Scene/RenderPost" },
-    { "path": "Scene/ThreeRig" }
+    { "path": "Scene/ThreeRig" },
+    { "path": "Scene/ViewmodelKit" },
+    { "path": "Scene/WeaponKit" },
+    { "path": "Scene/ViewCameraKit" },
+    { "path": "Scene/ViewFxKit" }
   ],
   "files": []
 }

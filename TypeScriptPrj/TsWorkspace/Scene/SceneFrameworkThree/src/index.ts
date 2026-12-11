@@ -42,6 +42,20 @@ export { scatterField } from "./adapter/fields.js";
 export type { ScatterPlacement, ScatterSpec } from "./adapter/fields.js";
 export { MaterialLibrary } from "./adapter/materials.js";
 export type { RegisterMaterialOptions } from "./adapter/materials.js";
+
+// ─── 材质通道策略（不透明 / alphaTest / 透明叠加）─────────────
+
+export {
+  CHANNEL_POLICIES,
+  MaterialPolicyRegistry,
+  applyChannelPolicy,
+  channelOf,
+  policyFor,
+} from "./materialChannel.js";
+export type {
+  MaterialChannel,
+  MaterialChannelPolicy,
+} from "./materialChannel.js";
 export {
   applyProceduralSurface,
   buildSurfaceTextures,

@@ -1,0 +1,37 @@
+{
+  "name": "viewmodel-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ViewmodelKit — 第一人称视图模型内核：基准位姿插值、后坐/摆动/步行/冲量反馈轨道、视图层节点遍历。引擎无关，只消费结构化视角状态。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "viewmodel",
+    "first-person",
+    "recoil",
+    "sway",
+    "pose",
+    "framework"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "scene-framework": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

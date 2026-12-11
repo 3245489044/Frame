@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Modules.KeySpace.Model;
 using Modules.KeySpace.Rules;
 using Modules.Node;
+using Modules.Node.Carriers;
 using Modules.Node.Identity;
 using Modules.Node.Materialization;
 using Plate.DslMethod.Usharp;
@@ -29,11 +30,17 @@ public sealed class NodeContentMaterializeService
     private readonly NodeFramework _framework;
     private readonly string _writerId;
     private readonly IReadOnlyList<string> _placementIds;
+    private readonly string? _nodeType;
 
     /// <param name="framework">所属域的节点框架。</param>
     /// <param name="writerId">写入者 id（须等于目标位置声明的 <c>writer</c>）。</param>
     /// <param name="placementIds">显式位置 id 集（禁留空：留空即退化为按 Domain 物化）。</param>
-    public NodeContentMaterializeService(NodeFramework framework, string writerId, IReadOnlyList<string> placementIds)
+    /// <param name="nodeType">逐写覆写的节点类型；null ⇒ 回退载体构造期约定（零回归）。</param>
+    public NodeContentMaterializeService(
+        NodeFramework framework,
+        string writerId,
+        IReadOnlyList<string> placementIds,
+        string? nodeType = null)
     {
         _framework = framework ?? throw new ArgumentNullException(nameof(framework));
         if (string.IsNullOrWhiteSpace(writerId))
@@ -48,7 +55,12 @@ public sealed class NodeContentMaterializeService
 
         _writerId = writerId;
         _placementIds = placementIds.ToArray();
+        _nodeType = nodeType;
     }
+
+    /// <summary>逐写写元数据（节点类型覆写；其余字段回退载体约定）。</summary>
+    private CarrierWriteMeta? WriteMeta =>
+        string.IsNullOrWhiteSpace(_nodeType) ? null : new CarrierWriteMeta(NodeType: _nodeType);
 
     /// <summary>所属框架（消费方诊断/读投影复用）。</summary>
     public NodeFramework Framework => _framework;
@@ -103,7 +115,7 @@ public sealed class NodeContentMaterializeService
         string key, string json, IReadOnlyDictionary<string, string>? expectedValues, CancellationToken ct = default)
         => MaterializeRequestAsync(
             key,
-            new NodeMaterializeRequest(key, json ?? string.Empty, PlacementIds: _placementIds, WriterId: _writerId),
+            new NodeMaterializeRequest(key, json ?? string.Empty, PlacementIds: _placementIds, WriterId: _writerId, Meta: WriteMeta),
             expectedValues,
             ct);
 
@@ -133,6 +145,7 @@ public sealed class NodeContentMaterializeService
                 string.Empty,
                 PlacementIds: _placementIds,
                 WriterId: _writerId,
+                Meta: WriteMeta,
                 Payload: payload),
             expectedValues,
             ct);

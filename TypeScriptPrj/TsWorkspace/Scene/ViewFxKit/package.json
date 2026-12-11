@@ -1,0 +1,36 @@
+{
+  "name": "view-fx-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ViewFxKit — 视图层特效通道注册表：不透明/alphaTest/透明叠加分类、深度写与 renderOrder 策略、特效挂载契约。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "fx",
+    "transparent",
+    "render-order",
+    "material-channel",
+    "framework"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "scene-framework": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

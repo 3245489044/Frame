@@ -1,0 +1,36 @@
+{
+  "name": "view-camera-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ViewCameraKit — 第一人称双相机分层内核：主/视图相机位姿投影、图层隔离、FOV 跟随策略、视图灯光契约。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "camera",
+    "first-person",
+    "layer",
+    "projection",
+    "framework"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "scene-framework": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

@@ -42,3 +42,11 @@ public interface IRoundContentArchive
     /// <summary>列出会话全部已归档轮次（按轮次升序）。</summary>
     Task<IReadOnlyList<int>> ListRoundsAsync(string sessionId, CancellationToken ct = default);
 }
+
+/// <summary>
+/// Claude Code 腿专用归档标记端口（语义同 <see cref="IRoundContentArchive"/>，隔离到 <c>claude_messages</c> 节点类型）。
+/// <para>用于服务槽按类型区分「Cline 通用归档」与「ClaudeCode 专用归档」，避免两条腿的归档行混入同一判别值。</para>
+/// </summary>
+public interface IClaudeCodeRoundContentArchive : IRoundContentArchive
+{
+}

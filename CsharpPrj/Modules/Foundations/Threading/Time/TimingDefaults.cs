@@ -20,8 +20,12 @@ public static class TimingDefaults
     /// <summary>管线阶段默认超时（对齐 WorkflowExecution.Node 的 30000ms）。</summary>
     public static TimeSpan PipelineStage { get; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>UI 等待命令默认超时（数值单源 = <see cref="UiTimeouts.AfterLoad"/>）。</summary>
-    public static TimeSpan UiWaitCommand => UiTimeouts.AfterLoad;
+    /// <summary>
+    /// UI 等待命令默认超时（数值单源 = <see cref="UiTimeouts.CommandHang"/>）。
+    /// <para>等待命令是**最外层**消费者：必须晚于 scope 加载的整批预算（<see cref="UiTimeouts.AfterLoadBatchCap"/>）落定，
+    /// 否则外层先报「命令超时」，而内层还在合法预算内工作（UI-1 同族归因倒置）。</para>
+    /// </summary>
+    public static TimeSpan UiWaitCommand => UiTimeouts.CommandHang;
 
     // 函数/命令调用默认超时的权威常量已收敛到 InteractionDefaults.DefaultFunctionTimeoutMs
     // （交互层单一来源，D2）；此处不再保留同名属性，避免第二处「30s」。

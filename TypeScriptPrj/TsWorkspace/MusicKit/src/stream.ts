@@ -29,6 +29,28 @@ import type { MusicLibrary, MusicTrack, MusicVoice, ScheduledNote } from "./type
 const TAU = Math.PI * 2;
 const PERCUSSION = new Set(["kick", "snare", "tom", "rim", "hat", "shaker", "ride"]);
 
+/**
+ * 正弦查表（8192 点 + 线性插值）。
+ *
+ * 一段 30 秒的曲子、十来件乐器同响，逐样本 `Math.sin` 要跑两亿次以上——这是构建
+ * 一次要半小时的真正原因，也是浏览器里 ScriptProcessor 卡顿的原因。查表的误差
+ * 到 -80dB 以下，听不出来；速度上快 5–8 倍。
+ */
+const SIN_BITS = 13;
+const SIN_SIZE = 1 << SIN_BITS;
+const SIN_MASK = SIN_SIZE - 1;
+const SIN_TABLE = new Float32Array(SIN_SIZE + 1);
+for (let i = 0; i <= SIN_SIZE; i++) SIN_TABLE[i] = Math.sin((TAU * i) / SIN_SIZE);
+
+/** `phase` 单位是"圈"（0–1），与相位数组的存放方式一致。 */
+function fastSin(phase: number): number {
+  const x = phase * SIN_SIZE;
+  const index = x | 0;
+  const frac = x - index;
+  const a = SIN_TABLE[index & SIN_MASK]!;
+  return a + (SIN_TABLE[(index + 1) & SIN_MASK]! - a) * frac;
+}
+
 /** 一条正在发声的音符：只有振荡器/滤波器状态，没有音频缓冲。 */
 interface VoiceState {
   readonly note: ScheduledNote;
@@ -49,11 +71,19 @@ interface VoiceState {
   /** 每层（栈）的失谐、左右增益；相位数组按分音展开。 */
   readonly layers: Array<{
     detune: number;
+    /** 失谐折算成频率比，起音时算一次（原来逐样本 `2^(c/1200)`）。 */
+    ratio: number;
     gainL: number;
     gainR: number;
     phases: Float64Array;
+    /** 分音的指数衰减用乘法递推：`env *= mul`，逐样本不再算 exp。 */
+    partialEnv: Float64Array;
+    partialMul: Float64Array;
     fmCarrier: number;
     fmMod: number;
+    /** FM 调制指数的指数衰减也走乘法递推。 */
+    fmIndexEnv: number;
+    fmIndexMul: number;
     ks: Float32Array | null;
     ksIndex: number;
     ksPrev: number;
@@ -62,7 +92,22 @@ interface VoiceState {
   lp1: number;
   lp2: number;
   lpCoef: number;
+  /** 音色低通的系数与阶数：起音时算一次，逐样本不做 exp。 */
+  recipeCoef: number;
+  lowpass2: boolean;
+  /** fm/string 的整体衰减，同样是乘法递推。 */
+  decayEnv: number;
+  decayMul: number;
+  noiseEnv: number;
+  noiseMul: number;
+  breathEnv: number;
+  breathMul: number;
   noiseState: { x1: number; x2: number; y1: number; y2: number; b0: number; b2: number; a1: number; a2: number } | null;
+  /** 这个音符的确定性噪声种子（xorshift 状态），逐样本推进，不再每帧算一遍 hash。 */
+  noiseSeed: number;
+  /** 本样本的左右输出：用字段传结果，避免每样本分配一个数组。 */
+  outL: number;
+  outR: number;
   breathPhase: number;
   breathLow: number;
 }
@@ -110,6 +155,16 @@ export class TrackStream {
   private dcPrevL = 0;
   private dcPrevR = 0;
   private duckGain = 1;
+  /** 侧链的底鼓游标（按循环内帧号单调前进）。 */
+  private duckNext = 0;
+  private lastLoopPos = -1;
+  /** 侧链包络的递推量：`duckQ` 0→1 表示"压到底→完全恢复"。 */
+  private duckQ = 1;
+  private readonly duckMul: number;
+  private reverbL = 0;
+  private reverbR = 0;
+  /** `音色|音高|力度层 → 峰值`：每个键只算一次，几十个标量。 */
+  private readonly peakCache = new Map<string, number>();
 
   constructor(track: MusicTrack, library: MusicLibrary, options: StreamOptions = {}) {
     this.track = track;
@@ -147,6 +202,7 @@ export class TrackStream {
     this.reverbWet = reverb?.wet ?? 0;
     this.width = track.width === null ? null : (track.width ?? { sideGainDb: 3, sideHighpass: 140 });
     this.tone = track.tone ?? null;
+    this.duckMul = Math.exp(-1 / Math.max(1, 0.15 * this.sampleRate));
     this.reset();
   }
 
@@ -183,6 +239,7 @@ export class TrackStream {
     this.dcPrevL = 0;
     this.dcPrevR = 0;
     this.duckGain = 1;
+    this.duckNext = 0;
     this.reverb?.reset();
   }
 
@@ -199,27 +256,30 @@ export class TrackStream {
       const loopPos = frame % loopFrames;
       const time = loopPos / sr;
 
-      // 新音符进入：按"循环内秒数"比较，跨循环时再看一次。
+      // 新音符进入：游标只前进，循环回到开头时归零。
+      // 这里必须是"比较一次"而不是每次跨循环再搜一遍：后者会让每个样本重复触发整圈音符。
+      if (loopPos < this.lastLoopPos) {
+        this.nextNote = 0;
+        this.lastLoopPos = 0;
+      }
+      this.lastLoopPos = loopPos;
       while (this.nextNote < this.notes.length) {
         const note = this.notes[this.nextNote]!;
-        const startFrame = Math.round(note.start * sr);
-        if (startFrame > loopPos && frame >= loopFrames) break;
-        if (startFrame > loopPos + (frame >= loopFrames ? loopFrames : 0)) break;
-        const spawnFrame = frame + (startFrame - loopPos) + (startFrame < loopPos ? loopFrames : 0);
-        this.spawn(note, spawnFrame);
+        if (Math.round(note.start * sr) > loopPos) break;
+        this.spawn(note, frame);
         this.nextNote++;
       }
-      if (frame >= loopFrames) this.nextNote = 0;
 
-      // 侧链：底鼓之后 5ms 压到底、150ms 指数恢复。
+      // 侧链：底鼓之后 5ms 压到底、150ms 指数恢复。指数用乘法递推，逐帧一次 exp 都不做。
       if (duck) {
-        let since = Infinity;
-        for (const kick of kickFrames) {
-          const delta = loopPos - kick;
-          if (delta >= 0 && delta < since) since = delta;
+        while (this.duckNext < kickFrames.length && kickFrames[this.duckNext]! <= loopPos) {
+          this.duckNext++;
+          this.duckQ = 0;
         }
-        if (since !== Infinity) {
-          this.duckGain = since < duck.attack ? 1 - (1 - duck.floor) * (since / duck.attack) : 1 - (1 - duck.floor) * Math.exp(-(since - duck.attack) / duck.release);
+        if (this.duckNext > 0) {
+          const since = loopPos - kickFrames[this.duckNext - 1]!;
+          this.duckQ = since < duck.attack ? since / duck.attack : this.duckQ * this.duckMul;
+          this.duckGain = 1 - (1 - duck.floor) * this.duckQ;
         } else if (this.duckGain < 1) {
           this.duckGain = 1;
         }
@@ -232,17 +292,17 @@ export class TrackStream {
         const local = frame - voice.startFrame;
         if (local < 0) continue;
         if (local >= voice.bodyFrames + voice.releaseFrames) continue;
-        const tick = this.tick(voice, local, time);
+        this.tick(voice, local);
         const duckable = voice.tonal && this.duck ? this.duckGain : 1;
-        sampleL += tick[0] * duckable;
-        sampleR += tick[1] * duckable;
+        sampleL += voice.outL * duckable;
+        sampleR += voice.outR * duckable;
       }
 
       // 混响接在混音上：每层用的是同一条网络，线性系统里"先混后响"与"先响后混"等价。
       if (this.reverb) {
-        const wet = this.reverb.step(sampleL, sampleR);
-        sampleL += wet[0] * this.reverbWet;
-        sampleR += wet[1] * this.reverbWet;
+        this.reverb.step(sampleL, sampleR);
+        sampleL += this.reverbL * this.reverbWet;
+        sampleR += this.reverbR * this.reverbWet;
       }
 
       // 去直流：一阶高通，等价于 removeDcStereo 的近似（流式必须用滤波器）。
@@ -300,17 +360,27 @@ export class TrackStream {
   private spawn(note: ScheduledNote, startFrame: number): void {
     const voice = this.buildVoice(note, startFrame, null);
     if (!voice) return;
-    // 逐音归一：烘焙版是"整段算完再回头找峰值"，流式不能留缓冲区，
-    // 于是用同一套内核在这个音的时间轴上"空跑"一遍只取峰值（每 8 帧采一次），
-    // 再把这一个标量乘进 amp。内存是 0，代价是每音符多算 1/8 遍。
-    const probe = this.buildVoice(note, startFrame, 1);
-    let peak = 0;
-    if (probe) {
-      const total = probe.bodyFrames + probe.releaseFrames;
-      for (let local = 0; local < total; local += 8) {
-        const sample = this.tick(probe, local, 0);
-        peak = Math.max(peak, Math.abs(sample[0]), Math.abs(sample[1]));
+    // 逐音归一：烘焙版是"整段算完再回头找峰值"，流式不能留缓冲区，于是用同一套内核
+    // "空跑"出这一个音的峰值，再把这个标量乘进 amp。
+    //
+    // 峰值只由（音色、音高、力度层）决定，与音符长度无关——所以按这三个键缓存：
+    // 一首曲子里同一个贝斯音高会重复几十次，只有第一次真的算。
+    const layer = note.velocity >= 0.7 ? "h" : "s";
+    const key = `${voice.instrument}|${note.midi}|${layer}`;
+    let peak = this.peakCache.get(key);
+    if (peak === undefined) {
+      const probe = this.buildVoice(note, startFrame, 1);
+      peak = 0;
+      if (probe) {
+        // 只跑到 1.5s：one-shot 的峰值一定在起振附近，跑完整个音是浪费。
+        const total = Math.min(probe.bodyFrames + probe.releaseFrames, Math.round(1.5 * this.sampleRate));
+        for (let local = 0; local < total; local += 16) {
+          this.tick(probe, local);
+          const value = Math.max(Math.abs(probe.outL), Math.abs(probe.outR));
+          if (value > peak) peak = value;
+        }
       }
+      this.peakCache.set(key, peak);
     }
     // 与烘焙版一致：先把 one-shot 峰值归到 0.9（探针量出来的就是它），再乘力度与音色增益。
     if (peak > 1e-6) voice.amp = (voice.amp * 0.9) / peak;
@@ -341,13 +411,30 @@ export class TrackStream {
       const theta = ((pan + 1) * Math.PI) / 4;
       const gain = layer.gain ?? 1;
       const period = recipe?.kernel === "string" ? Math.max(2, Math.round(this.sampleRate / freq)) : 0;
+      const soft = instrument ? velocity < 0.7 : false;
+      const upper = soft ? 0.72 : 1;
+      const partialEnv = new Float64Array(Math.max(1, partials.length));
+      const partialMul = new Float64Array(Math.max(1, partials.length));
+      for (let p = 0; p < partials.length; p++) {
+        const partial = partials[p]!;
+        partialEnv[p] = partial.gain * (partial.ratio > 1 ? upper : 1);
+        partialMul[p] = Math.exp(-1 / Math.max(1, Math.max(0.02, partial.decay) * this.sampleRate));
+      }
+      const detune = (layer.detuneCents ?? 0) + (voice.detune ?? 0) + spread;
       return {
-        detune: (layer.detuneCents ?? 0) + (voice.detune ?? 0) + spread,
+        detune,
+        ratio: Math.pow(2, detune / 1200),
         gainL: Math.cos(theta) * gain,
         gainR: Math.sin(theta) * gain,
         phases: initPhases(partials.length, recipe?.driftHz ?? 0, phase0),
+        partialEnv,
+        partialMul,
         fmCarrier: 0,
         fmMod: 0,
+        fmIndexEnv: 1,
+        fmIndexMul: recipe?.fm
+          ? Math.exp(-1 / Math.max(1, Math.max(0.02, recipe.fm.indexDecay) * this.sampleRate))
+          : 1,
         ks: period > 0 ? this.excite(period, recipe!) : null,
         ksIndex: 0,
         ksPrev: 0,
@@ -374,9 +461,29 @@ export class TrackStream {
       lp1: 0,
       lp2: 0,
       lpCoef: 1 - Math.exp((-TAU * Math.min(1200 + 9000 * Math.pow(velocity, 1.4), this.sampleRate * 0.45)) / this.sampleRate),
+      recipeCoef: 1 - Math.exp((-TAU * Math.min(recipe?.lowpass ?? 4000, this.sampleRate * 0.45)) / this.sampleRate),
+      lowpass2: (recipe?.slope ?? 1) >= 2,
       noiseState: recipe?.noise ? this.biquad(recipe.noise.bandHz, recipe.noise.bandQ ?? 1) : null,
+      noiseSeed: seedOf(`${note.seed}:noise`),
+      decayEnv: 1,
+      decayMul: recipe
+        ? Math.exp(
+            -1 /
+              Math.max(
+                1,
+                (recipe.kernel === "string" ? Math.max(0.1, recipe.decay ?? 1.6) * 3 : Math.max(0.05, recipe.decay ?? 1.6)) *
+                  this.sampleRate,
+              ),
+          )
+        : 1,
+      noiseEnv: 1,
+      noiseMul: recipe?.noise ? Math.exp(-1 / Math.max(1, Math.max(0.001, recipe.noise.decay) * this.sampleRate)) : 1,
+      breathEnv: 1,
+      breathMul: recipe?.breath ? Math.exp(-1 / Math.max(1, Math.max(0.05, recipe.breath.decay) * this.sampleRate)) : 1,
       breathPhase: 0,
       breathLow: 0,
+      outL: 0,
+      outR: 0,
     };
   }
 
@@ -415,8 +522,8 @@ export class TrackStream {
     };
   }
 
-  /** 一个样本：返回 [左, 右]。所有状态都在 voice 上，不分配内存。 */
-  private tick(voice: VoiceState, local: number, time: number): [number, number] {
+  /** 一个样本：结果写进 `voice.outL/outR`。所有状态都在 voice 上，不分配内存。 */
+  private tick(voice: VoiceState, local: number): void {
     const sr = this.sampleRate;
     const recipe = voice.recipe;
     const env = voice.voice.envelope;
@@ -431,113 +538,136 @@ export class TrackStream {
     else if (local < attack + decay) envelope = 1 - (1 - sustain) * ((local - attack) / decay);
     else if (local < body) envelope = sustain;
     else envelope = sustain * Math.max(0, 1 - (local - body) / voice.releaseFrames);
-    if (envelope <= 0) return ZERO;
+    if (envelope <= 0) {
+      voice.outL = 0;
+      voice.outR = 0;
+      return;
+    }
 
     const t = local / sr;
-    const vibrato = voice.vibratoCents > 0 ? 1 + (voice.vibratoCents / 1200) * Math.min(1, t / 0.3) * Math.sin(TAU * 5.2 * t) : 1;
+    // 颤音是低频正弦：只有带 vibrato 的音色才付这份钱。
+    const vibrato = voice.vibratoCents > 0
+      ? 1 + (voice.vibratoCents / 1200) * Math.min(1, t / 0.3) * fastSin(((5.2 * t) % 1 + 1) % 1)
+      : 1;
 
     if (!recipe) {
       // 没有乐器的音色走旧振荡器路径：正弦 + 一阶低通。
-      voice.layers[0]!.fmCarrier += (midiToHz(voice.note.midi) * vibrato) / sr;
-      voice.lp1 += (Math.sin(TAU * (voice.layers[0]!.fmCarrier % 1)) - voice.lp1) * voice.lpCoef;
+      const carrier = voice.layers[0]!.fmCarrier + (midiToHz(voice.note.midi) * vibrato) / sr;
+      voice.layers[0]!.fmCarrier = carrier >= 1 ? carrier - 1 : carrier;
+      voice.lp1 += (fastSin(voice.layers[0]!.fmCarrier) - voice.lp1) * voice.lpCoef;
       const value = voice.lp1 * envelope * voice.amp;
-      return [value * voice.layers[0]!.gainL, value * voice.layers[0]!.gainR];
+      voice.outL = value * voice.layers[0]!.gainL;
+      voice.outR = value * voice.layers[0]!.gainR;
+      return;
     }
 
     const sweep = recipe.sweep
       ? Math.pow(2, (recipe.sweep.semitones * Math.exp(-t / recipe.sweep.seconds)) / 12)
       : 1;
-    const base = midiToHz(voice.note.midi) * vibrato * sweep;
+    const baseHz = midiToHz(voice.note.midi) * vibrato * sweep;
+    const ramp = Math.min(1, t / Math.max(0.0005, recipe.attack));
 
     let mono = 0;
 
     if (recipe.kernel === "fm" && recipe.fm) {
       const spec = recipe.fm;
       const layer = voice.layers[0]!;
-      const carrierStep = (base * 1) / sr;
-      const modStep = (base * spec.ratio) / sr;
-      layer.fmCarrier = (layer.fmCarrier + carrierStep) % 1;
-      layer.fmMod = (layer.fmMod + modStep) % 1;
-      const index = (spec.indexFloor ?? 0) + spec.index * Math.exp(-t / Math.max(0.02, spec.indexDecay));
-      mono = Math.sin(TAU * layer.fmCarrier + index * Math.sin(TAU * layer.fmMod));
+      const carrier = layer.fmCarrier + baseHz / sr;
+      layer.fmCarrier = carrier >= 1 ? carrier - 1 : carrier;
+      const mod = layer.fmMod + (baseHz * spec.ratio) / sr;
+      layer.fmMod = mod >= 1 ? mod - 1 : mod;
+      layer.fmIndexEnv = layer.fmIndexEnv! * layer.fmIndexMul!;
+      const index = (spec.indexFloor ?? 0) + spec.index * (layer.fmIndexEnv ?? 0);
+      let phase = layer.fmCarrier + index * fastSin(layer.fmMod);
+      phase -= Math.floor(phase);
+      mono = fastSin(phase);
       // FM 的衰减写在 recipe.decay 上，不叠 ADSR 的 sustain（铜管的"亮起来再暗"就是它）
-      const decayEnv = Math.min(1, t / Math.max(0.0005, recipe.attack)) * Math.exp(-t / Math.max(0.05, recipe.decay ?? 1.6));
-      mono *= decayEnv;
+      voice.decayEnv *= voice.decayMul;
+      mono *= voice.decayEnv * ramp;
     } else if (recipe.kernel === "string" && recipe.string) {
+      const damping = recipe.string.damping;
       for (const layer of voice.layers) {
         if (!layer.ks || layer.ks.length === 0) continue;
         const current = layer.ks[layer.ksIndex]!;
-        layer.ks[layer.ksIndex] = 0.5 * (current + layer.ksPrev) * recipe.string.damping;
+        layer.ks[layer.ksIndex] = 0.5 * (current + layer.ksPrev) * damping;
         layer.ksPrev = current;
         layer.ksIndex = (layer.ksIndex + 1) % layer.ks.length;
         mono += current;
       }
-      const tail = Math.max(0.1, recipe.decay ?? 1.6) * 3;
-      mono *= Math.min(1, t / Math.max(0.0005, recipe.attack)) * Math.exp(-t / tail);
+      voice.decayEnv *= voice.decayMul;
+      mono *= ramp * voice.decayEnv;
     } else {
-      // additive：分音按频率比叠加，各自指数衰减。
+      // additive：分音按频率比叠加，各自指数衰减（衰减系数是乘出来的，不再逐样本 exp）。
       // 有 `driftHz` 的音色多一路微失谐、增益 0.38、初相 0.25 的分音——
       // 烘焙版就是靠它做"拍频呼吸"，少了它长音会明显变薄。
       const partials = recipe.partials ?? [];
-      const soft = voice.voice.instrument ? voice.note.velocity < 0.7 : false;
-      const upper = soft ? 0.72 : 1;
       const drift = recipe.driftHz ?? 0;
+      const nyquist = sr * 0.45;
       for (const layer of voice.layers) {
-        const freq = base * Math.pow(2, layer.detune / 1200);
+        const freq = baseHz * layer.ratio;
         let sum = 0;
+        const phases = layer.phases;
+        const envs = layer.partialEnv;
+        const muls = layer.partialMul;
         for (let p = 0; p < partials.length; p++) {
           const partial = partials[p]!;
-          if (freq * partial.ratio >= sr * 0.45) continue;
-          const shape = partial.ratio > 1 ? upper : 1;
-          const decayEnv = partial.gain * shape * Math.exp(-t / Math.max(0.02, partial.decay));
+          const partialHz = freq * partial.ratio;
+          if (partialHz >= nyquist) {
+            envs[p] = 0;
+            continue;
+          }
           const mainIndex = p * 2;
-          layer.phases[mainIndex] = ((layer.phases[mainIndex] ?? 0) + (freq * partial.ratio) / sr) % 1;
-          sum += Math.sin(TAU * layer.phases[mainIndex]!) * decayEnv;
+          const mainPhase = phases[mainIndex]! + partialHz / sr;
+          phases[mainIndex] = mainPhase >= 1 ? mainPhase - 1 : mainPhase;
+          const level = envs[p]!;
+          if (level > 1e-7) sum += fastSin(mainPhase) * level;
           if (drift > 0) {
             const driftIndex = mainIndex + 1;
-            layer.phases[driftIndex] = ((layer.phases[driftIndex] ?? 0) + (freq * partial.ratio + drift) / sr) % 1;
-            sum += Math.sin(TAU * layer.phases[driftIndex]!) * decayEnv * 0.38;
+            const driftPhase = phases[driftIndex]! + (partialHz + drift) / sr;
+            phases[driftIndex] = driftPhase >= 1 ? driftPhase - 1 : driftPhase;
+            sum += fastSin(driftPhase) * level * 0.38;
           }
+          envs[p] = level * muls[p]!;
         }
         mono += sum / 1.38;
       }
-      mono *= Math.min(1, t / Math.max(0.0005, recipe.attack));
+      mono *= ramp;
     }
 
     // 击弦噪声（每个音符只有起振一小段）
     if (voice.noiseState && recipe.noise) {
       const ns = voice.noiseState;
-      const white = whiteNoise(local, voice.note.seed);
+      const white = nextNoise(voice);
       const y0 = ns.b0 * white + ns.b2 * ns.x2 - ns.a1 * ns.y1 - ns.a2 * ns.y2;
       ns.x2 = ns.x1;
       ns.x1 = white;
       ns.y2 = ns.y1;
       ns.y1 = y0;
-      mono += y0 * recipe.noise.gain * Math.exp(-t / Math.max(0.001, recipe.noise.decay));
+      voice.noiseEnv *= voice.noiseMul;
+      mono += y0 * recipe.noise.gain * voice.noiseEnv;
     }
 
     // 持续气声（长笛/人声的气口）
     if (recipe.breath) {
-      const white = whiteNoise(local + 7919, voice.note.seed);
+      const white = nextNoise(voice);
       voice.breathLow += (white - voice.breathLow) * 0.08;
-      mono += voice.breathLow * recipe.breath.gain * Math.exp(-t / Math.max(0.05, recipe.breath.decay));
+      voice.breathEnv *= voice.breathMul;
+      mono += voice.breathLow * recipe.breath.gain * voice.breathEnv;
     }
 
-    // 音色低通（1/2 阶）+ 力度→亮度
-    const recipeCoef = 1 - Math.exp((-TAU * Math.min(recipe.lowpass, sr * 0.45)) / sr);
-    voice.lp1 += (mono - voice.lp1) * recipeCoef;
+    // 音色低通（1/2 阶），系数在起音时算一次
+    voice.lp1 += (mono - voice.lp1) * voice.recipeCoef;
     let shaped = voice.lp1;
-    if ((recipe.slope ?? 1) >= 2) {
-      voice.lp2 += (shaped - voice.lp2) * recipeCoef;
+    if (voice.lowpass2) {
+      voice.lp2 += (shaped - voice.lp2) * voice.recipeCoef;
       shaped = voice.lp2;
     }
 
     const value = shaped * envelope * voice.amp;
-    return [value * voice.layers[0]!.gainL, value * voice.layers[0]!.gainR];
+    voice.outL = value * voice.layers[0]!.gainL;
+    voice.outR = value * voice.layers[0]!.gainR;
   }
 }
-
-const ZERO: [number, number] = [0, 0];
 
 /**
  * 相位表：每个分音两个槽（主路 + 拍频路），拍频路初相 0.25——
@@ -552,16 +682,22 @@ function initPhases(count: number, driftHz: number, offset: number): Float64Arra
   return phases;
 }
 
-/** 确定性白噪：同一音符每次得到同一段噪声，循环重复也一致。 */
-function whiteNoise(index: number, seed: string): number {
+/** 噪声种子：把一个字符串折成 xorshift 的初态，之后逐样本推进（O(1)）。 */
+function seedOf(seed: string): number {
   let state = 0x9e3779b9;
   for (let i = 0; i < seed.length; i++) state = (state ^ seed.charCodeAt(i)) * 0x85ebca6b;
-  state = (state ^ (index * 0x9e3779b9)) >>> 0 || 1;
+  return (state >>> 0) || 1;
+}
+
+/** 确定性白噪：同一音符每次得到同一段噪声，循环重复也一致。 */
+function nextNoise(voice: VoiceState): number {
+  let state = voice.noiseSeed;
   state ^= state << 13;
   state >>>= 0;
   state ^= state >>> 17;
   state ^= state << 5;
   state >>>= 0;
+  voice.noiseSeed = state;
   return (state / 0xffffffff) * 2 - 1;
 }
 
@@ -577,6 +713,9 @@ class ReverbState {
   private readonly allpass: Array<{ line: Float32Array; index: number }>[] = [];
   private readonly lpCoef: number;
   private lp = [0, 0];
+  /** 这次 `step` 的湿声（读它，而不是每样本返回一个元组）。 */
+  lastL = 0;
+  lastR = 0;
 
   constructor(decay: number, sampleRate: number) {
     this.feedback = Math.max(0.4, Math.min(0.85, 0.55 + Math.min(1, decay / 5) * 0.3));
@@ -607,7 +746,7 @@ class ReverbState {
     this.lp = [0, 0];
   }
 
-  step(left: number, right: number): [number, number] {
+  step(left: number, right: number): void {
     const input = [left, right];
     const out: [number, number] = [0, 0];
     for (let variant = 0; variant < 2; variant++) {
@@ -630,6 +769,7 @@ class ReverbState {
       this.lp[variant]! += (wet - this.lp[variant]!) * this.lpCoef;
       out[variant] = this.lp[variant]!;
     }
-    return out;
+    this.lastL = out[0]!;
+    this.lastR = out[1]!;
   }
 }

@@ -50,6 +50,21 @@ public static class StateCenterFactory
     {
         var center = new StateCenter(cell);
 
+        // L2 预算组合律（批 2：shadow → 可 enforce）：把「批量 ≥ 单条 + slack」「路径和 ≤ 单条上限」
+        // 「单条 ≤ 批量」「批量 < 判卡」算成可复算清单。缺省只落日志；声明位 FILEDRIVEN_LOAD_BUDGET_ASSERT=enforce 时装配期 fail-fast。
+        var budgetViolations = LoadBudget.FromUiTimeouts().Violations();
+        if (budgetViolations.Count > 0)
+        {
+            if (LoadBudget.AssertEnforced)
+            {
+                throw new InvalidOperationException(
+                    "加载预算组合律不成立（UiTimeouts 数值单源违约）：" + string.Join(" | ", budgetViolations));
+            }
+
+            Diagnostics.FrontEndDrivenLog.Log("LoadBudget_composition_violation",
+                new { mode = "shadow", count = budgetViolations.Count, violations = budgetViolations });
+        }
+
         var composition = new CompositionLifecycleAdapter(gate.Composition);
         // 阶段4：HostMountService 直接实现 IContainerLifecycle——容器生命周期 Provider 收敛到宿主服务单一实现，
         // ContainerLifecycleAdapter 已删除（寻址/挂载/计数/状态/注册全经 HostMountService）。

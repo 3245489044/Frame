@@ -122,6 +122,17 @@ export class PostPipeline {
   private frame = 0;
   /** 参考 quality.planar：high 0.5 / ultra 0.75 / medium 0.5 / low 0。 */
   private planarScale = 0.5;
+  /**
+   * 平面反射的重算间隔（帧）。1 = 每帧重画（旧行为）。
+   *
+   * 反射是一整趟场景提交（本工程实测与主场景同量级），而它在水里只是半分辨率、还被法线扰动过，
+   * 隔帧复用上一张的视觉差≈一帧的时间差；代价却直接砍掉 1/N 的反射提交。
+   * 两张目标纹理共用同一份 (纹理, 镜像 VP)，跳过时两者一起不动，投影关系不会错位。
+   */
+  private reflectInterval = 1;
+  private reflectTick = 0;
+  /** 目标纹理里已经有内容（首帧必须真渲一次，否则水面会采到空纹理）。 */
+  private reflectReady = false;
   private readonly tmpSunDir = new THREE.Vector3();
   private readonly tmpCamPos = new THREE.Vector3();
   private readonly tmpSunNdc = new THREE.Vector3();
@@ -437,6 +448,13 @@ export class PostPipeline {
       if (sink) sink.uReflectOn.value = 0;
       return;
     }
+    // 隔帧复用：目标纹理与镜像 VP 一起保留，等价于"反射慢 N 帧"，不会出现错位。
+    this.reflectTick += 1;
+    if (this.reflectInterval > 1 && this.reflectReady && this.reflectTick % this.reflectInterval !== 0) {
+      sink.tReflect.value = this.rtReflect.texture;
+      sink.uReflectOn.value = 1;
+      return;
+    }
     const hidden: THREE.Object3D[] = [];
     this.scene.traverse((o) => {
       if ((o.userData.noReflect || o.userData.weapon) && o.visible) {
@@ -478,6 +496,17 @@ export class PostPipeline {
     for (const o of hidden) o.visible = true;
     sink.tReflect.value = this.rtReflect.texture;
     sink.uReflectOn.value = 1;
+    this.reflectReady = true;
+  }
+
+  /** 平面反射的重算间隔（帧）：1 = 每帧，N = 每 N 帧重画一次（其余帧复用上一张）。 */
+  setReflectionInterval(frames: number): void {
+    this.reflectInterval = Math.max(1, Math.floor(frames));
+    if (this.reflectInterval === 1) this.reflectTick = 0;
+  }
+
+  get reflectionInterval(): number {
+    return this.reflectInterval;
   }
 
   /** 武器层：所有世界深度消费者（SSAO/体积光）跑完后再补渲并清深度。 */

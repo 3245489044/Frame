@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Modules.Threading;
 using Modules.Threading.Settlement;
@@ -15,9 +16,34 @@ using FrontEndDriven.Eventing;
 using Share.EventBindingOrchestrator.Abstractions;
 using Share.EventBindingOrchestrator.Execution;
 using Share.EventBindingOrchestrator.Invocation;
+using Share.StateManagement;
 using TConfig;
 
 namespace FrontEndDriven.Lifecycle;
+
+/// <summary>
+/// 批量执行结论（B3：逐条 optional）。
+/// <para><see cref="RequiredWorst"/> 决定 load 是否否决；<see cref="OptionalWorst"/> / <see cref="OptionalFailures"/>
+/// 只降级不否决——但必须可见（L4：降级是一等结果，不是日志脚注）。</para>
+/// </summary>
+public sealed record InitBatchResult(
+    CallOutcomeKind RequiredWorst,
+    CallOutcomeKind OptionalWorst,
+    IReadOnlyList<string> OptionalFailures)
+{
+    public static readonly InitBatchResult Completed =
+        new(CallOutcomeKind.Completed, CallOutcomeKind.Completed, Array.Empty<string>());
+
+    public bool RequiredFailed => RequiredWorst != CallOutcomeKind.Completed;
+
+    public bool HasOptionalFailure => OptionalFailures.Count > 0;
+
+    /// <summary>无逐条策略的通道（裸函数名批 / 生命周期钩子批）适配：整体视为必需。</summary>
+    public static InitBatchResult FromSingle(CallOutcomeKind kind)
+        => kind == CallOutcomeKind.Completed
+            ? Completed
+            : new InitBatchResult(kind, CallOutcomeKind.Completed, Array.Empty<string>());
+}
 
 /// <summary>
 /// 通用初始化命令执行器（框架级单一实现）：统一 <c>initCommands</c> 与 <c>lifecycle.onAfterLoad</c> 两条命令通道。
@@ -34,7 +60,8 @@ public static class InitCommandExecutor
     /// <para>返回值 = 本次批量中**最差**结局：调用方据此决定 load 是否成功
     /// （禁把「执行失败」折叠成日志后仍报成功，见 U6）。</para>
     /// </summary>
-    public static async Task<CallOutcomeKind> ExecuteAllAsync(EventPlatform? platform, IEnumerable<string>? commands, string scope)
+    public static async Task<CallOutcomeKind> ExecuteAllAsync(EventPlatform? platform, IEnumerable<string>? commands, string scope,
+        CancellationToken cancellationToken = default)
     {
         if (platform is null || commands is null)
             return CallOutcomeKind.Completed;
@@ -42,6 +69,14 @@ public static class InitCommandExecutor
         var worst = CallOutcomeKind.Completed;
         foreach (var raw in commands)
         {
+            // L3 取消短路：预算/命令取消后不再逐条发起（此前会继续跑到最后一条，把取消拖成超时）。
+            if (cancellationToken.IsCancellationRequested)
+            {
+                FrontEndDrivenLog.Log("InitCommandExecutor_cancelled",
+                    new { scope, command = raw, loadStages = LoadSession.DescribeStages() });
+                return Worse(worst, CallOutcomeKind.Canceled);
+            }
+
             var entry = raw?.Trim();
             if (string.IsNullOrWhiteSpace(entry))
                 continue;
@@ -57,7 +92,13 @@ public static class InitCommandExecutor
                 else
                 {
                     FrontEndDrivenLog.Log("InitCommandExecutor_failed",
-                        new { scope, command = entry, outcome = kind.ToString() });
+                        new
+                        {
+                            scope,
+                            command = entry,
+                            outcome = kind.ToString(),
+                            loadStages = LoadSession.DescribeStages(),
+                        });
                 }
             }
             catch (Exception ex)
@@ -72,50 +113,81 @@ public static class InitCommandExecutor
     }
 
     /// <summary>
-    /// 批量执行结构化命令（B3：带 <c>requires</c> 相位门）。未达前置 ⇒ 登记 pending 待相位跃迁后幂等重放；
-    /// 达前置 ⇒ 立即执行（单条异常不阻断后续）。
+    /// 批量执行结构化命令（B3：带 <c>requires</c> 相位门 + 逐条 <c>optional</c>）。未达前置 ⇒ 登记 pending
+    /// 待相位跃迁后幂等重放；达前置 ⇒ 立即执行（单条异常不阻断后续）。
+    /// <para>逐条策略取代全局 <c>InitCommandFailureIsFatal</c>：必需条目失败进
+    /// <see cref="InitBatchResult.RequiredWorst"/>（可否决加载），可选条目失败只进
+    /// <see cref="InitBatchResult.OptionalFailures"/>（降级可见、不否决加载）。</para>
     /// </summary>
-    public static async Task<CallOutcomeKind> ExecuteSpecsAsync(EventPlatform? platform, IEnumerable<InitCommandSpec>? specs, string scope)
+    public static async Task<InitBatchResult> ExecuteSpecsAsync(EventPlatform? platform, IEnumerable<InitCommandSpec>? specs, string scope,
+        CancellationToken cancellationToken = default)
     {
         if (platform is null || specs is null)
-            return CallOutcomeKind.Completed;
+            return InitBatchResult.Completed;
 
-        var worst = CallOutcomeKind.Completed;
+        var requiredWorst = CallOutcomeKind.Completed;
+        var optionalWorst = CallOutcomeKind.Completed;
+        var optionalFailures = new List<string>();
+
         foreach (var spec in specs)
         {
+            // L3 取消短路：预算/命令取消后不再发起后续条目，也不把 pending 留给已取消的加载。
+            if (cancellationToken.IsCancellationRequested)
+            {
+                FrontEndDrivenLog.Log("InitCommandExecutor_cancelled",
+                    new { scope, command = spec?.Exec, loadStages = LoadSession.DescribeStages() });
+                return new InitBatchResult(Worse(requiredWorst, CallOutcomeKind.Canceled), optionalWorst, optionalFailures);
+            }
+
             if (spec is null || string.IsNullOrWhiteSpace(spec.Exec))
                 continue;
 
             var entry = ComposeEntry(spec);
+            var optional = spec.Optional == true;
 
             if (!InitCommandGate.IsSatisfied(spec.Requires))
             {
                 var requires = spec.Requires!;
-                InitCommandGate.RegisterPending(requires, () => ExecuteAsync(platform, entry, scope));
+                // 取消令牌随 pending 捕获：加载已取消时重放必须短路返回，不得在失效 UI 上跑初始化（D13）。
+                InitCommandGate.RegisterPending(requires, () =>
+                    cancellationToken.IsCancellationRequested
+                        ? Task.FromResult(CallOutcomeKind.Canceled)
+                        : ExecuteAsync(platform, entry, scope));
                 FrontEndDrivenLog.Log("InitCommandExecutor_pending",
-                    new { scope, command = entry, requires = string.Join(",", requires) });
+                    new { scope, command = entry, requires = string.Join(",", requires), optional });
                 continue;
             }
 
+            CallOutcomeKind kind;
             try
             {
-                var kind = await ExecuteAsync(platform, entry, scope).ConfigureAwait(false);
-                worst = Worse(worst, kind);
-                if (kind != CallOutcomeKind.Completed)
-                {
-                    FrontEndDrivenLog.Log("InitCommandExecutor_failed",
-                        new { scope, command = entry, outcome = kind.ToString() });
-                }
+                kind = await ExecuteAsync(platform, entry, scope).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                worst = Worse(worst, CallOutcomeKind.Failed);
+                kind = CallOutcomeKind.Failed;
                 FrontEndDrivenLog.Log("InitCommandExecutor_error",
                     new { scope, command = entry, error = ex.Message, exceptionType = ex.GetType().FullName });
             }
+
+            if (kind == CallOutcomeKind.Completed)
+                continue;
+
+            if (optional)
+            {
+                optionalWorst = Worse(optionalWorst, kind);
+                optionalFailures.Add($"{spec.Exec}:{kind}");
+                FrontEndDrivenLog.Log("InitCommandExecutor_optional_failed",
+                    new { scope, command = entry, outcome = kind.ToString(), loadStages = LoadSession.DescribeStages() });
+                continue;
+            }
+
+            requiredWorst = Worse(requiredWorst, kind);
+            FrontEndDrivenLog.Log("InitCommandExecutor_failed",
+                new { scope, command = entry, outcome = kind.ToString(), loadStages = LoadSession.DescribeStages() });
         }
 
-        return worst;
+        return new InitBatchResult(requiredWorst, optionalWorst, optionalFailures);
     }
 
     /// <summary>由结构化声明组装命令串（补 `exec ` 前缀 + 追加 `output=` 目标；已含则原样）。</summary>
@@ -146,7 +218,7 @@ public static class InitCommandExecutor
             return await ExecuteExecAsync(platform, command, scope).ConfigureAwait(false);
         }
 
-        var budgetMs = (int)UiTimeouts.AfterLoad.TotalMilliseconds;
+        var budgetMs = (int)UiTimeouts.AfterLoadCap.TotalMilliseconds;
         var result = await platform.InvokeFunctionAsync(command,
             source: "LifecycleHook", timeoutMs: budgetMs, scope: scope).ConfigureAwait(false);
         return MapInvocation(result.Outcome);
@@ -169,7 +241,7 @@ public static class InitCommandExecutor
         }
 
         var result = await platform.InvokeFunctionAsync(symbol, namedParams,
-            source: "LifecycleHook", timeoutMs: (int)UiTimeouts.AfterLoad.TotalMilliseconds, scope: scope).ConfigureAwait(false);
+            source: "LifecycleHook", timeoutMs: (int)UiTimeouts.AfterLoadCap.TotalMilliseconds, scope: scope).ConfigureAwait(false);
 
         if (result.IsSuccess)
         {
@@ -183,7 +255,17 @@ public static class InitCommandExecutor
         {
             // 执行、参数绑定、契约、超时、渲染等真实失败不得再执行一次工作流（避免副作用重复与错误掩盖）。
             FrontEndDrivenLog.Log("InitCommandExecutor_function_failed",
-                new { scope, symbol, outcome = result.Outcome, errorCode = result.ErrorCode, error = result.ErrorMessage });
+                new
+                {
+                    scope,
+                    symbol,
+                    outcome = result.Outcome,
+                    errorCode = result.ErrorCode,
+                    error = result.ErrorMessage,
+                    elapsedMs = result.ElapsedMs,
+                    // D21：超时行必须能回答「最后完成段是什么」——阶段轨迹由加载会话统一采集。
+                    loadStages = LoadSession.DescribeStages(),
+                });
             return MapInvocation(result.Outcome);
         }
 
@@ -223,7 +305,7 @@ public static class InitCommandExecutor
                 ["workflowName"] = workflowName,
                 ["input"] = input
             },
-            source: "LifecycleHook", timeoutMs: (int)UiTimeouts.AfterLoad.TotalMilliseconds, scope: scope).ConfigureAwait(false);
+            source: "LifecycleHook", timeoutMs: (int)UiTimeouts.AfterLoadCap.TotalMilliseconds, scope: scope).ConfigureAwait(false);
 
         if (!result.IsSuccess)
         {

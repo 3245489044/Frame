@@ -13,7 +13,7 @@
  * - 组件嵌套组件是允许的，但同一个组件不能出现在自己的展开栈里（`ui/component-cycle`）。
  */
 
-import type { UiComponent, UiComponents, UiIssue, UiNode, UiScreen } from './types.js';
+import type { UiComponent, UiComponents, UiIssue, UiNode, UiScreen } from '../spec/types.js';
 
 const WHOLE = /^\{\{\s*([\w.-]+)\s*\}\}$/;
 const INLINE = /\{\{\s*([\w.-]+)\s*\}\}/g;

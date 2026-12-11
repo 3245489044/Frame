@@ -13,9 +13,22 @@
  * - `ui/empty`：屏没有画出任何帧
  */
 
-import type { UiData, UiFrame, UiIssue, UiMeasure, UiTheme } from './types.js';
-import { estimateMeasure } from './measure.js';
-import { composite, contrastRatio, parseColor, readPath } from './tokens.js';
+import type { UiData, UiFrame, UiIssue, UiMeasure, UiTheme } from '../spec/types.js';
+import { estimateMeasure } from '../layout/measure.js';
+import { composite, contrastRatio, parseColor, readPath } from '../spec/tokens.js';
+import { fontOfPaint, textWidth } from '../layout/text.js';
+import { boundsOf } from '../layout/transform.js';
+import {
+  CONTRAST_BODY,
+  CONTRAST_LARGE,
+  LARGE_TEXT_BOLD_SIZE,
+  LARGE_TEXT_SIZE,
+  LARGE_TEXT_WEIGHT,
+  OVERFLOW_EPSILON,
+  OVERFLOW_FAIL_PX,
+  TAP_TARGET_HARD,
+  TAP_TARGET_MIN,
+} from '../spec/constants.js';
 
 export interface UiGateInput {
   readonly screen: string;
@@ -29,9 +42,7 @@ export interface UiGateInput {
   readonly budget?: number;
 }
 
-const EPS = 0.75;
-const MIN_TAP = 44;
-const HARD_TAP = 28;
+/** 单屏绘制帧上限；这是**预算口径**，不是排版度量，所以留在本文件。 */
 const FRAME_BUDGET = 260;
 
 function isInteractive(frame: UiFrame): boolean {
@@ -139,14 +150,16 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
 
     const parent = frame.parent ? byKey.get(frame.parent) : undefined;
     if (parent && !parent.style.clip && !parent.scroll && !inScroller && !clippedByAncestor && frame.kind !== 'bar') {
-      const overX = frame.rect.x + frame.rect.w - (parent.inner.x + parent.inner.w);
-      const overY = frame.rect.y + frame.rect.h - (parent.inner.y + parent.inner.h);
-      const underX = parent.inner.x - frame.rect.x;
-      const underY = parent.inner.y - frame.rect.y;
+      // 有变换时按 AABB 判：旋转后的角落可能已经压出父容器，而 `rect` 还在原位。
+      const box = boundsOf(frame);
+      const overX = box.x + box.w - (parent.inner.x + parent.inner.w);
+      const overY = box.y + box.h - (parent.inner.y + parent.inner.h);
+      const underX = parent.inner.x - box.x;
+      const underY = parent.inner.y - box.y;
       const worst = Math.max(overX, overY, underX, underY);
-      if (worst > EPS) {
+      if (worst > OVERFLOW_EPSILON) {
         out.push({
-          code: 'ui/overflow', severity: worst > 8 ? 'fail' : 'warn', screen, node: frame.node,
+          code: 'ui/overflow', severity: worst > OVERFLOW_FAIL_PX ? 'fail' : 'warn', screen, node: frame.node,
           detail: `越出父容器 ${parent.node} ${Math.round(worst * 10) / 10}px`,
         });
       }
@@ -157,25 +170,20 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
       const fg = frame.style.color ? parseColor(frame.style.color) : null;
       const bg = effectiveBg(frame, byKey, theme);
       if (fg && bg) {
-        const size = frame.style.fontSize ?? 14;
-        const weight = frame.style.fontWeight ?? 400;
-        const large = size >= 24 || (size >= 18.66 && weight >= 700);
+        const font = fontOfPaint(frame.style);
+        const large = font.size >= LARGE_TEXT_SIZE
+          || (font.size >= LARGE_TEXT_BOLD_SIZE && font.weight >= LARGE_TEXT_WEIGHT);
         const ratio = contrastRatio(composite(fg, bg), bg);
-        const min = large ? 3 : 4.5;
+        const min = large ? CONTRAST_LARGE : CONTRAST_BODY;
         if (ratio < min) {
           out.push({
             code: 'ui/contrast', severity: 'fail', screen, node: frame.node,
-            detail: `对比度 ${ratio.toFixed(2)} < ${min}（字号 ${size}px）`,
+            detail: `对比度 ${ratio.toFixed(2)} < ${min}（字号 ${font.size}px）`,
           });
         }
       }
       if (!frame.style.ellipsis && !frame.text.includes('\n')) {
-        const measured = measure(frame.text, {
-          size: frame.style.fontSize ?? 14,
-          weight: frame.style.fontWeight ?? 400,
-          family: frame.style.fontFamily ?? 'monospace',
-          spacing: frame.style.letterSpacing ?? 0,
-        }) + [...frame.text].length * (frame.style.letterSpacing ?? 0) * (frame.style.fontSize ?? 14);
+        const measured = textWidth(frame.text, fontOfPaint(frame.style), measure);
         if (measured > frame.inner.w + 1) {
           out.push({
             code: 'ui/text-clip', severity: 'fail', screen, node: frame.node,
@@ -192,16 +200,18 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
     }
 
     if (isInteractive(frame)) {
-      const minSide = Math.min(frame.rect.w, frame.rect.h);
-      if (minSide < HARD_TAP) {
+      // 命中区按 AABB 算：缩放 0.5 的按钮，视觉只有一半大，手指也点不到原来的 44。
+      const box = boundsOf(frame);
+      const minSide = Math.min(box.w, box.h);
+      if (minSide < TAP_TARGET_HARD) {
         out.push({
           code: 'ui/tap-target', severity: 'fail', screen, node: frame.node,
-          detail: `可点区域 ${Math.round(frame.rect.w)}×${Math.round(frame.rect.h)}，短边 < ${HARD_TAP}px`,
+          detail: `可点区域 ${Math.round(box.w)}×${Math.round(box.h)}，短边 < ${TAP_TARGET_HARD}px`,
         });
-      } else if (minSide < MIN_TAP) {
+      } else if (minSide < TAP_TARGET_MIN) {
         out.push({
           code: 'ui/tap-target', severity: 'warn', screen, node: frame.node,
-          detail: `可点区域短边 ${Math.round(minSide)}px < ${MIN_TAP}px`,
+          detail: `可点区域短边 ${Math.round(minSide)}px < ${TAP_TARGET_MIN}px`,
         });
       }
     }
@@ -214,8 +224,10 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
       const b = interactive[j];
       if (a.key === b.key || isAncestor(a, b, byKey) || isAncestor(b, a, byKey)) continue;
       if (clippedByContainer(a, byKey) || clippedByContainer(b, byKey)) continue;
-      const overlap = intersection(a.rect, b.rect);
-      const smaller = Math.min(area(a.rect), area(b.rect));
+      const boxA = boundsOf(a);
+      const boxB = boundsOf(b);
+      const overlap = intersection(boxA, boxB);
+      const smaller = Math.min(area(boxA), area(boxB));
       if (overlap > 1 && smaller > 0 && overlap / smaller > 0.3) {
         out.push({
           code: 'ui/overlap', severity: 'fail', screen, node: a.node,

@@ -777,11 +777,21 @@ export interface SweepOptions {
   readonly ringSpacing?: RingSpacing;
 }
 
+/**
+ * 扫掠壳的环向分段上限。
+ *
+ * 曾经硬写 64。64 边在头壳上等于每格 5.6°（约 7 mm），而一只眼裂只占 24°，
+ * 也就是 4 格——任何要开窗的壳在这个密度下都只能开出多边形孔，眼眶边缘无法成形。
+ * 上限本身不是造型参数，是「分辨率天花板」，所以抬到 256 由配方自己选；
+ * 代价是三角形数线性增长，预算由 `maxTriangles` 把关。
+ */
+export const MAX_SWEEP_SIDES = 256;
+
 /** 沿脊线扫掠椭圆截面（平行移动坐标架，避免扭转）。 */
 export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   if (options.spine.length < 2) throw new Error("sweep 脊线至少需要 2 个点");
   if (options.radii.length !== options.spine.length) throw new Error("sweep 半径数量必须与脊线点数一致");
-  const sides = Math.max(3, Math.min(Math.round(options.sides), 64));
+  const sides = Math.max(3, Math.min(Math.round(options.sides), MAX_SWEEP_SIDES));
 
   // 参数域细分：脊线与半径同步重采样，二者站数必须保持一致。
   // 自适应模式按转折角方案逐段分配子步数（折角段加密、平直段降站），非均匀样条插值；
@@ -1220,62 +1230,100 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     }
     return best;
   };
+  /** 单站采样：与建造循环同一套数值（原 `sample` 的主体，抽出来供连续版复用）。 */
+  const sampleAtStation = (
+    i: number,
+    phi: number,
+  ): { readonly point: readonly [number, number, number]; readonly normal: readonly [number, number, number] } => {
+    const center = points[i]!;
+    const angle = (phi * Math.PI) / 180;
+    const flatY = clampToSpine && (i === 0 || i === stations - 1) ? center.y : null;
+    const radial: number[] = [0, 0, 0];
+    ringRadial(i, angle, radial);
+    const point: [number, number, number] = [
+      center.x + radial[0]!,
+      flatY === null ? center.y + radial[1]! : flatY,
+      center.z + radial[2]!,
+    ];
+    let normal: [number, number, number];
+    if (!ellipseSection) {
+      // 与建造循环同一套数值叉积（对超椭圆、前后缩放都成立）。
+      const step = 1e-3;
+      const before: number[] = [0, 0, 0];
+      const after: number[] = [0, 0, 0];
+      sectionRadial(i, angle - step, before);
+      sectionRadial(i, angle + step, after);
+      const dxd = after[0]! - before[0]!;
+      const dyd = after[1]! - before[1]!;
+      const dzd = after[2]! - before[2]!;
+      const tangent = tangents[i]!;
+      let nx = tangent.y * dzd - tangent.z * dyd;
+      let ny = tangent.z * dxd - tangent.x * dzd;
+      let nz = tangent.x * dyd - tangent.y * dxd;
+      if (nx * radial[0]! + ny * radial[1]! + nz * radial[2]! < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+      const length = Math.hypot(nx, ny, nz) || 1;
+      normal = [nx / length, ny / length, nz / length];
+    } else {
+      const [rx, ry] = stationRadii[i]!;
+      const normalAxis = rxAxes[i]!;
+      const binormalAxis = ryAxes[i]!;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const nx = normalAxis.x * (cos / Math.max(rx, 1e-6)) + binormalAxis.x * (sin / Math.max(ry, 1e-6));
+      const ny = normalAxis.y * (cos / Math.max(rx, 1e-6)) + binormalAxis.y * (sin / Math.max(ry, 1e-6));
+      const nz = normalAxis.z * (cos / Math.max(rx, 1e-6)) + binormalAxis.z * (sin / Math.max(ry, 1e-6));
+      const length = Math.hypot(nx, ny, nz) || 1;
+      normal = [nx / length, ny / length, nz / length];
+    }
+    return { point, normal };
+  };
+
+  /** `t` 方向连续采样：相邻两站线性混合。
+   *
+   * 离散版（`sample`）按最近站取，站距实测 2.2 mm——直接拿它铺参数域网格，每跨一站就
+   * 出一级台阶。这里在两站之间做线性混合，位置与法线都插，误差远小于渲染可见尺度。
+   */
+  const sampleSmooth = (
+    t: number,
+    phi: number,
+  ): { readonly point: readonly [number, number, number]; readonly normal: readonly [number, number, number] } => {
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0));
+    let lo = 0;
+    while (lo < stations - 2 && stationT[lo + 1]! < clamped) lo++;
+    const hi = Math.min(lo + 1, stations - 1);
+    const t0 = stationT[lo]!;
+    const t1 = stationT[hi]!;
+    const span = t1 - t0;
+    const f = span > 1e-9 ? Math.min(1, Math.max(0, (clamped - t0) / span)) : 0;
+    if (f <= 0) return sampleAtStation(lo, phi);
+    if (f >= 1) return sampleAtStation(hi, phi);
+    const a = sampleAtStation(lo, phi);
+    const b = sampleAtStation(hi, phi);
+    const point: [number, number, number] = [
+      a.point[0] + (b.point[0] - a.point[0]) * f,
+      a.point[1] + (b.point[1] - a.point[1]) * f,
+      a.point[2] + (b.point[2] - a.point[2]) * f,
+    ];
+    const nx = a.normal[0] + (b.normal[0] - a.normal[0]) * f;
+    const ny = a.normal[1] + (b.normal[1] - a.normal[1]) * f;
+    const nz = a.normal[2] + (b.normal[2] - a.normal[2]) * f;
+    const length = Math.hypot(nx, ny, nz) || 1;
+    return { point, normal: [nx / length, ny / length, nz / length] };
+  };
+
   geometry.userData["surface"] = {
     stations,
     stationT: [...stationT],
     totalLength,
     stationIndexAt: nearestStation,
-    sample: (
-      t: number,
-      phi: number,
-    ): { readonly point: readonly [number, number, number]; readonly normal: readonly [number, number, number] } => {
-      const i = nearestStation(t);
-      const center = points[i]!;
-      const angle = (phi * Math.PI) / 180;
-      const flatY = clampToSpine && (i === 0 || i === stations - 1) ? center.y : null;
-      const radial: number[] = [0, 0, 0];
-      ringRadial(i, angle, radial);
-      const point: [number, number, number] = [
-        center.x + radial[0]!,
-        flatY === null ? center.y + radial[1]! : flatY,
-        center.z + radial[2]!,
-      ];
-      let normal: [number, number, number];
-      if (!ellipseSection) {
-        // 与建造循环同一套数值叉积（对超椭圆、前后缩放都成立）。
-        const step = 1e-3;
-        const before: number[] = [0, 0, 0];
-        const after: number[] = [0, 0, 0];
-        sectionRadial(i, angle - step, before);
-        sectionRadial(i, angle + step, after);
-        const dxd = after[0]! - before[0]!;
-        const dyd = after[1]! - before[1]!;
-        const dzd = after[2]! - before[2]!;
-        const tangent = tangents[i]!;
-        let nx = tangent.y * dzd - tangent.z * dyd;
-        let ny = tangent.z * dxd - tangent.x * dzd;
-        let nz = tangent.x * dyd - tangent.y * dxd;
-        if (nx * radial[0]! + ny * radial[1]! + nz * radial[2]! < 0) {
-          nx = -nx;
-          ny = -ny;
-          nz = -nz;
-        }
-        const length = Math.hypot(nx, ny, nz) || 1;
-        normal = [nx / length, ny / length, nz / length];
-      } else {
-        const [rx, ry] = stationRadii[i]!;
-        const normalAxis = rxAxes[i]!;
-        const binormalAxis = ryAxes[i]!;
-        const cos = Math.cos(angle);
-        const sin = Math.sin(angle);
-        const nx = normalAxis.x * (cos / Math.max(rx, 1e-6)) + binormalAxis.x * (sin / Math.max(ry, 1e-6));
-        const ny = normalAxis.y * (cos / Math.max(rx, 1e-6)) + binormalAxis.y * (sin / Math.max(ry, 1e-6));
-        const nz = normalAxis.z * (cos / Math.max(rx, 1e-6)) + binormalAxis.z * (sin / Math.max(ry, 1e-6));
-        const length = Math.hypot(nx, ny, nz) || 1;
-        normal = [nx / length, ny / length, nz / length];
-      }
-      return { point, normal };
-    },
+    /** 离散版：按最近站取（站点严格对齐的调用者用）。 */
+    sample: (t: number, phi: number) => sampleAtStation(nearestStation(t), phi),
+    /** 连续版：跨站线性混合，供参数域网格使用。 */
+    sampleSmooth,
   };
   if (refinement) {
     geometry.userData["refinement"] = {

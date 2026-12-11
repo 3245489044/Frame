@@ -31,10 +31,29 @@ namespace Share.StateManagement
         event Action<ScopeLifecycleInfo>? ScopeStateChanged;
     }
 
+    /// <summary>
+    /// 加载结果（L1 单一结果契约）：<see cref="Outcome"/> 是结构化真源，
+    /// <see cref="Error"/> 退化为面向旧消费方的只读投影（由 Outcome 单点生成，不得再各自自拼）。
+    /// </summary>
     public sealed record LoadResult(
         string Scope,
         bool Succeeded,
         long ConfigVersion,
         int NodeCount,
-        string? Error = null);
+        string? Error = null)
+    {
+        /// <summary>结构化结局（phase + reasonCode + 真实计数 + 降级项；全部载荷的唯一承载点）。</summary>
+        public LoadOutcome? Outcome { get; init; }
+
+        /// <summary>受控判据码（如 <c>postload-timeout</c>）；无结构化结局时为 null。</summary>
+        public string? FailureCode => Outcome is { } outcome ? LoadOutcomeText.Code(outcome) : null;
+
+        /// <summary>当前失败相位（成功或无结构化结局时为 null）。</summary>
+        public LoadPhase? FailurePhase => Outcome is { Succeeded: false } outcome ? outcome.Phase : null;
+
+        /// <summary>单一文案出口（旧消费方读 <see cref="Error"/>，新消费方读本方法/Outcome）。</summary>
+        public string Describe() => Outcome is { } outcome
+            ? LoadOutcomeText.Describe(Scope, outcome)
+            : Error ?? (Succeeded ? $"scope '{Scope}' 已加载" : $"scope '{Scope}' 加载失败");
+    }
 }

@@ -1,9 +1,11 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using FrameworkAbstractions.ComponentRegistry;
+using Modules.Threading;
 using Plate.HtmlViewer;
 using TConfig;
 using UiBackend.Abstractions;
@@ -31,6 +33,18 @@ public sealed class HtmlAttachmentCoordinator
 
     /// <summary>最近一次装配降级签名（降级不是失败：页面可用、交互缺口；同样去重防刷屏）。</summary>
     private string? _lastAttachDegraded;
+
+    /// <summary>
+    /// 单飞闸：并发 / 重入装配**只跑一次**，其余调用共享同一份结论。
+    /// <para>病灶：initCommands 自愈装配与宿主 OnLoad 装配同时命中时，两次完整装配会各自
+    /// <c>AttachHostMessage</c> 订阅一次 ⇒ 同一条消息被处理两遍（双触发）、探针耗时翻倍。
+    /// 锁只保护「取/建任务」与少量集合，不覆盖装配过程本身。</para>
+    /// </summary>
+    private readonly object _attachGate = new();
+    private Task<HtmlAttachReport>? _inflightAttach;
+
+    /// <summary>已接线附加宿主控件（幂等登记：重复接线 = 双订阅消息桥）。随解装配一起清空。</summary>
+    private readonly HashSet<string> _extraHosts = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="backend">宿主装配态只读端口（实时读取）。</param>
     /// <param name="host">目标宿主槽实例（装配写回点）。</param>
@@ -87,6 +101,8 @@ public sealed class HtmlAttachmentCoordinator
         if (previous is null) return;
         _host.DetachHtmlUi();
         previous.Dispose();
+        // 新 runtime 无任何附加宿主接线 ⇒ 登记表必须一起清空，否则重挂后被幂等闸跳过（数据库页消息桥静默失效）。
+        lock (_attachGate) _extraHosts.Clear();
         _backend.DiagnosticsSink?.Invoke("HtmlChannel_attach",
             "HTML 后端绑定控件实例已变更（配置重载/作用域重建）→ 解装配旧运行时并重新装配（消除『已装配但执行器在旧实例』的落地断链）。");
     }
@@ -124,12 +140,30 @@ public sealed class HtmlAttachmentCoordinator
     /// <see cref="IHtmlBackendAttachment.ConfigPath"/> —— 消除「完整装配生产无调用点」缺口。
     /// </summary>
     public async Task<string> AttachAsync() => (await AttachReportAsync().ConfigureAwait(false)).Text;
+
     /// <summary>
-    /// 装配的**可判别结果**：失败不再是「一段可以随手丢弃的字符串」——调用方拿到的是
-    /// <see cref="HtmlAttachReport"/>，必须显式判断 <see cref="HtmlAttachReport.IsFailure"/>
-    /// 才能继续在 runtime 上分发（失败态同时写入 <see cref="LastAttachFailure"/> 与 DiagnosticsSink）。
+    /// 装配的**可判别结果**（单飞入口）：并发/重入调用共享同一次装配，不再各装一遍。
+    /// <para><b>取消语义</b>：装配过程自身有界（句柄强制 ≤ <see cref="UiTimeouts.HandleCreate"/>、
+    /// 回流探针 ≤ 3×<see cref="UiTimeouts.LoopbackProbe"/>），且结论被多个调用方共享，
+    /// 因此**不让某个调用方的令牌中途拆掉共享装配**；<paramref name="ct"/> 只约束该调用方的等待
+    /// （取消即抛 <see cref="OperationCanceledException"/>，装配仍在后台跑完并让后来者命中幂等闸）。</para>
     /// </summary>
-    public async Task<HtmlAttachReport> AttachReportAsync(CancellationToken ct = default)
+    public Task<HtmlAttachReport> AttachReportAsync(CancellationToken ct = default)
+    {
+        Task<HtmlAttachReport> flight;
+        lock (_attachGate)
+        {
+            // 已完成的旧任务不再复用：装配身份可能已被控件重建改掉，必须重新判据。
+            flight = _inflightAttach is { IsCompleted: false } pending
+                ? pending
+                : (_inflightAttach = AttachCoreAsync());
+        }
+
+        return ct.CanBeCanceled ? flight.WaitAsync(ct) : flight;
+    }
+
+    /// <summary>装配唯一执行体（只由 <see cref="AttachReportAsync"/> 在单飞闸内调用）。</summary>
+    private async Task<HtmlAttachReport> AttachCoreAsync()
     {
         // B1 幂等装配（**身份化**）：仅当「已装配 ∧ 运行时绑定的通道仍是当前解析到的控件实例」才跳过重复装配。
         // 只看 HasHtmlUi 会把「控件已被配置重载/作用域重建换掉」误判为「已装配」——旧运行时把
@@ -158,9 +192,14 @@ public sealed class HtmlAttachmentCoordinator
             // 句柄就绪强制（治「handleCreated=False 空等 10s」）：装配等待只订阅 HandleCreated，
             // 而不可见页签/未显示 Form 上的控件句柄**永不自动创建** ⇒ 必须先在控件所属 UI 线程强制创建。
             // 失败即带结构原因立即失败（父链为空 / Form 已释放 / UI 线程未接管），不再把 10s 空等当结论。
-            if (!viewer.IsHandleCreated && !TryEnsureHandle(viewer, out var handleReason))
-                return ReportFailureReport(
-                    $"{_labels.HostControlNotFound(_hostControl)}（宿主控件句柄无法创建：{handleReason}；{DescribeViewer(viewer)}）");
+            if (!viewer.IsHandleCreated)
+            {
+                var ensure = await TryEnsureHandleAsync(viewer).ConfigureAwait(false);
+                if (!ensure.Ok)
+                    return ReportFailureReport(
+                        $"{_labels.HostControlNotFound(_hostControl)}（宿主控件句柄无法创建：{ensure.Reason}；{DescribeViewer(viewer)}）");
+            }
+
             var registry = _registryProvider();
             if (registry is null)
                 return ReportFailureReport(_labels.RegistryNotAttached);
@@ -194,9 +233,9 @@ public sealed class HtmlAttachmentCoordinator
                 report.TransportLoopbackOk = false;
                 for (var attempt = 1; attempt <= ProbeAttempts && !report.TransportLoopbackOk; attempt++)
                 {
-                    report.TransportLoopbackOk = await runtime.Channel.LoopbackProbeAsync(ct).ConfigureAwait(false);
+                    report.TransportLoopbackOk = await runtime.Channel.LoopbackProbeAsync(CancellationToken.None).ConfigureAwait(false);
                     if (!report.TransportLoopbackOk && attempt < ProbeAttempts)
-                        await Task.Delay(200, ct).ConfigureAwait(false);
+                        await Task.Delay(200).ConfigureAwait(false);
                 }
                 _backend.DiagnosticsSink?.Invoke("HtmlChannel_loopback",
                     report.TransportLoopbackOk
@@ -268,17 +307,18 @@ public sealed class HtmlAttachmentCoordinator
     /// 在控件所属 UI 线程强制创建句柄（不可见页签同样生效）。
     /// <para>判据载体 = <see cref="HtmlViewer.IsHandleCreated"/>：`Control.Handle` 取值会强制 `CreateHandle()`
     /// （`CreateControl()` 对**不可见**控件不生效，故不能作为本处的实现）。</para>
-    /// <para>有界等待（2s）：UI 线程被长任务占用时立即以结构原因失败，不把封送等待上限（10s）当结论。</para>
+    /// <para>有界等待（<see cref="UiTimeouts.HandleCreate"/>）：UI 线程被长任务占用时以结构原因失败，
+    /// 不把封送等待上限（10s）当结论。等待经 <c>Control.InvokeAsync</c> 完成，
+    /// **不再 `Thread.Sleep(20)` 轮询**——轮询既占线程又让「UI 泵被占用」与「句柄不该创建」混成同一个超时。</para>
     /// </summary>
-    private static bool TryEnsureHandle(HtmlViewer viewer, out string reason)
+    private static async Task<(bool Ok, string Reason)> TryEnsureHandleAsync(HtmlViewer viewer)
     {
-        reason = string.Empty;
-        if (viewer.IsHandleCreated) return true;
-        if (viewer.IsDisposed) { reason = "控件已释放"; return false; }
+        if (viewer.IsHandleCreated) return (true, string.Empty);
+        if (viewer.IsDisposed) return (false, "控件已释放");
 
         var form = viewer.FindForm();
-        if (form is null) { reason = "父链为空（控件未挂到 Form）⇒ 句柄不会被创建"; return false; }
-        if (form.IsDisposed) { reason = "宿主 Form 已释放"; return false; }
+        if (form is null) return (false, "父链为空（控件未挂到 Form）⇒ 句柄不会被创建");
+        if (form.IsDisposed) return (false, "宿主 Form 已释放");
 
         void Force()
         {
@@ -290,29 +330,29 @@ public sealed class HtmlAttachmentCoordinator
         {
             if (form.InvokeRequired)
             {
-                form.BeginInvoke((Action)Force);
-                var until = Environment.TickCount64 + 2_000;
-                while (!viewer.IsDisposed && !viewer.IsHandleCreated && Environment.TickCount64 < until)
-                    Thread.Sleep(20);
+                // .NET 9+：封送到 UI 线程并异步等待其完成；超时由本处有界窗口裁决。
+                await form.InvokeAsync(Force).WaitAsync(UiTimeouts.HandleCreate).ConfigureAwait(false);
             }
             else
             {
                 Force();
             }
         }
+        catch (TimeoutException)
+        {
+            return (false, $"UI 线程封送超过 {UiTimeouts.HandleCreate.TotalMilliseconds:F0}ms（UI 泵被长任务占用）");
+        }
         catch (Exception ex)
         {
-            reason = $"UI 线程强制创建句柄失败：{ex.GetType().Name}: {ex.Message}";
-            return false;
+            return (false, $"UI 线程强制创建句柄失败：{ex.GetType().Name}: {ex.Message}");
         }
 
-        if (viewer.IsHandleCreated) return true;
-        reason = "UI 线程强制创建后句柄仍不存在（UI 泵占用或控件未挂到可创建父链）";
-        return false;
+        if (viewer.IsHandleCreated) return (true, string.Empty);
+        return (false, "UI 线程强制创建后句柄仍不存在（控件未挂到可创建父链）");
     }
 
     /// <summary>自愈装配的可判别结果（同 <see cref="AttachReportAsync"/>：失败必须被调用方显式处理）。
-    /// <paramref name="ct"/> 为**有界/可取消**入口：取消即中止回流探针与重试等待，返回失败结论（不无限挂起）。</summary>
+    /// <paramref name="ct"/> 只约束**本次调用方的等待**（装配自身有界且结论共享，不因单个等待方取消而拆掉装配）。</summary>
     public async Task<HtmlAttachReport> EnsureAttachedReportAsync(CancellationToken ct = default)
     {
         // 身份化判据（A）：控件实例被配置重载/作用域重建换掉后，旧运行时的执行器留在旧实例 ⇒ 必须重挂。
@@ -341,7 +381,21 @@ public sealed class HtmlAttachmentCoordinator
         if (runtime is null) return _labels.NotAttached;
         var viewer = _backend.HtmlViewerResolver?.Invoke(extraHostControl);
         if (viewer is null) return $"未找到宿主控件 {extraHostControl}（未 sideload 或 resolver 未注入）";
-        return runtime.AttachHostMessage(viewer, extraHostControl, _backend.HtmlContentSink);
+
+        // 幂等登记：同一控件重复接线会二次订阅 events.message（一条消息处理两遍）。
+        lock (_attachGate)
+        {
+            if (!_extraHosts.Add(extraHostControl)) return null;
+        }
+
+        var error = runtime.AttachHostMessage(viewer, extraHostControl, _backend.HtmlContentSink);
+        if (error is not null)
+        {
+            // 接线失败必须撤销登记，否则下一次重试会被幂等闸当成「已接线」而静默跳过。
+            lock (_attachGate) _extraHosts.Remove(extraHostControl);
+        }
+
+        return error;
     }
 
 }

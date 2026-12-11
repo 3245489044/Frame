@@ -26,6 +26,9 @@ import { createStrandAlongProp } from "./strandAlong.js";
 import { createPanelProp } from "./panel.js";
 import { createSolidSetProp } from "./solidSet.js";
 import { createImplicitProp } from "./implicit.js";
+import { createQuadTopologyProp } from "./quadTopology.js";
+import { createPatchLayoutProp } from "./patchLayout.js";
+import { createParamGridProp } from "./paramGrid.js";
 
 export interface BuiltinProps {
   readonly registry: PropRegistry;
@@ -67,6 +70,16 @@ export function createBuiltinProps(): BuiltinProps {
     // 隐式装配族：同样一个节点 → N 个材质桶（按主导 prim 的 label 分区），
     // 排在 solidSet 之后，历史 kinds 顺序不受影响。
     createImplicitProp(emitGroup),
+    // 拓扑族：环带网格（内环是真孔）。新增内核，排在最后，
+    // 既有配方的 kind 顺序与 kinds/schemas 列表逐位不变。
+    createQuadTopologyProp(emit),
+    // 面片族：命名边界曲线 + Coons 四边片，片间共索引零缝。
+    // 它是第三个内核（前三者分工：放样 = 回转体，环带 = 带孔区域，面片 = 任意四边区域）。
+    // 仍然排在最后，既有配方的 kind 顺序逐位不变。
+    createPatchLayoutProp(emit),
+    // 参数域族：拓扑铺在平 (u,v) 域、形状交给映射函数。整张覆盖型曲面 + 域内留孔，
+    // 孔边按径向投到椭圆，不产生角部帐篷。仍然排在最后，既有 kind 顺序逐位不变。
+    createParamGridProp(emit),
   ];
 
   const registry = new PropRegistry();

@@ -7,6 +7,7 @@
  */
 
 import type { ColorToken, ImageRef, Length, UiData, UiNumberRef, UiStyle, UiTheme, UiTypeToken } from './types.js';
+import { DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, lineHeightOf } from './constants.js';
 
 export interface ParsedLength {
   readonly mode: 'auto' | 'fill' | 'px' | 'pct';
@@ -66,12 +67,12 @@ export function stroke(theme: UiTheme, index: number): number {
 /** 字级；未登记的 token 回落到 `body`，再由门禁报错（布局不能因为缺 token 直接崩）。 */
 export function typeToken(theme: UiTheme, name: string | undefined): UiTypeToken & { readonly line: number } {
   const key = name ?? 'body';
-  const token = theme.type[key] ?? theme.type.body ?? { size: 14 };
+  const token = theme.type[key] ?? theme.type.body ?? { size: DEFAULT_FONT_SIZE };
   return {
     ...token,
     size: token.size,
-    line: token.line ?? Math.round(token.size * 1.4 * 100) / 100,
-    weight: token.weight ?? 400,
+    line: token.line ?? lineHeightOf(token.size),
+    weight: token.weight ?? DEFAULT_FONT_WEIGHT,
     spacing: token.spacing ?? 0,
     family: token.family ?? theme.font,
   };

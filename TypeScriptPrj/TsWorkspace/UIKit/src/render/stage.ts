@@ -10,7 +10,7 @@
  * 舞台不拥有业务：动作只往宿主回调，Esc 只调宿主的 `onDismiss`。
  */
 
-import type { UiActionMeta } from './types.js';
+import type { UiActionMeta } from '../spec/types.js';
 
 export type UiLayer = 'hud' | 'overlay' | 'panel' | 'system';
 

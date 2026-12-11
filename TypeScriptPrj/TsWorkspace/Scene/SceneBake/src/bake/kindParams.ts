@@ -12,6 +12,7 @@ import { SceneBakeError } from "../errors.js";
 import { readCurveSpec, sampleCurve } from "./curve.js";
 import type { RippleOptions, PlateOptions } from "./surface.js";
 import type { LatheOptions, RingSpacing, SectionCoefficient, SectionOutline, SweepOptions, SweepWidthAxis } from "./geometry.js";
+import { MAX_SWEEP_SIDES } from "./geometry.js";
 import type { PanelOutline, PanelSection, PanelPleatsOptions } from "./panel.js";
 import type { WarpOptions, WarpAxis } from "./warp.js";
 
@@ -25,7 +26,7 @@ import type { WarpOptions, WarpAxis } from "./warp.js";
 const RING_SEGMENTS: Record<string, { key: "segments" | "sides"; fallback: number; min: number; max: number }> = {
   lathe: { key: "segments", fallback: 28, min: 3, max: 128 },
   panel: { key: "sides", fallback: 32, min: 3, max: 128 },
-  sweep: { key: "sides", fallback: 16, min: 3, max: 64 },
+  sweep: { key: "sides", fallback: 16, min: 3, max: MAX_SWEEP_SIDES },
 };
 
 export function ringSegments(

@@ -8,7 +8,8 @@
  * 与运行期一样按 `frame.parent` 嵌套：裁剪容器真的裁、滚动容器只显示视口那一段。
  */
 
-import type { UiFrame, UiIssue, UiPlan, UiTheme } from './types.js';
+import type { UiFrame, UiIssue, UiPlan, UiTheme } from '../spec/types.js';
+import { transformCss, transformOriginCss } from './transform.js';
 
 const ESCAPES: Readonly<Record<string, string>> = {
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -63,6 +64,11 @@ function frameStyle(frame: UiFrame, index: number, originX: number, originY: num
   if (style.letterSpacing) parts.push(`letter-spacing:${style.letterSpacing}em`);
   if (style.fontFamily) parts.push(`font-family:${style.fontFamily}`);
   if (style.uppercase) parts.push('text-transform:uppercase');
+  // 变换与 DOM 共用同一段字符串，避免"预览转了、实机没转"。
+  const css = transformCss(style.transform);
+  const origin = transformOriginCss(style.transform);
+  if (css) parts.push(`transform:${css}`);
+  if (origin) parts.push(`transform-origin:${origin}`);
   parts.push('box-sizing:border-box', 'display:flex', 'align-items:center');
   if (frame.pad) parts.push(`padding:${frame.pad.map((value) => `${value}px`).join(' ')}`);
   parts.push(`justify-content:${style.align === 'center' ? 'center' : style.align === 'right' ? 'flex-end' : 'flex-start'}`);

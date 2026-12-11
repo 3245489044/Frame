@@ -120,6 +120,13 @@ public class InitCommandSpec
 
     /// <summary>前置判定项（如 <c>phase&gt;=FrameworkAssembled</c> / <c>capability:agent.conversation</c>）；缺省 null = 无门。</summary>
     public List<string>? Requires { get; set; }
+
+    /// <summary>
+    /// 逐条失败策略：<c>true</c> = 可选（失败只降级、不否决加载）；<c>false</c> = 必需；
+    /// 缺省 <c>null</c> = 继承 scope 的老口径（<c>InitCommandFailureIsFatal</c>）。
+    /// <para>按条声明取代一处全局开关：同一条链上「装饰性预热」与「消息桥装配」不可能共用一个成败口径。</para>
+    /// </summary>
+    public bool? Optional { get; set; }
 }
 
 public enum ComponentType

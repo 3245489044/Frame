@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace FrameworkAbstractions.WinFormsAbstractions;
@@ -31,18 +32,27 @@ public sealed class LoadRenderResult
 
     public int HostChildCount { get; set; }
 
+    /// <summary>失败相位（resolved/render/postload；成功为 null）。原样来自 <c>LoadOutcome</c>，不再由服务层自造。</summary>
+    public string? Stage { get; set; }
+
+    /// <summary>受控判据码（如 <c>postload-timeout</c>）；成功为 null。</summary>
+    public string? ReasonCode { get; set; }
+
+    /// <summary>物理挂载数（失败时也保留真实值，不因失败清零）。</summary>
+    public int MountedCount { get; set; }
+
     /// <summary>只读退化路径返回的原始配置文本（向后兼容旧 load 返回 JSON 文本）。</summary>
     public string? ConfigText { get; set; }
 
     /// <summary>同 <c>(配置绝对路径, scope)</c> 已挂载而幂等跳过（未重复渲染）。</summary>
     public bool AlreadyMounted { get; set; }
 
-    /// <summary>渲染结果摘要（写回 CommandResultComponent.ResultValue）。</summary>
+    /// <summary>渲染结果摘要（写回 CommandResultComponent.ResultValue）。失败时带 stage/reasonCode，便于脚本归因。</summary>
     public string Summary =>
         Succeeded
             ? $"rendered scope={Scope}, nodeCount={NodeCount}, hostChildCount={HostChildCount}"
               + (AlreadyMounted ? ", already-mounted" : string.Empty)
-            : $"failed scope={Scope}: {Error}";
+            : $"failed scope={Scope} stage={Stage ?? "unknown"} reason={ReasonCode ?? "unknown"}: {Error}";
 }
 
 /// <summary>
@@ -60,6 +70,9 @@ public interface IConfigLoadRenderService
     /// </summary>
     LoadRenderResult LoadAndShow(string configPath, LoadRenderOptions? options = null);
 
-    /// <summary>异步入口（UI 线程唯一允许的形态）：等待渲染完成但不阻塞消息循环。</summary>
-    Task<LoadRenderResult> LoadAndShowAsync(string configPath, LoadRenderOptions? options = null);
+    /// <summary>异步入口（UI 线程唯一允许的形态）：等待渲染完成但不阻塞消息循环。
+    /// <para>取消贯通（L3）：令牌必须一路传到 <c>ScopeLifecycleAdapter.RenderAsync</c>，
+    /// 外层预算放弃/命令取消后，加载链内的 afterLoad 工作收到取消而不是「只放弃等待、工作照跑」。</para></summary>
+    Task<LoadRenderResult> LoadAndShowAsync(string configPath, LoadRenderOptions? options = null,
+        CancellationToken cancellationToken = default);
 }

@@ -11,7 +11,7 @@
  * 子帧签名未变被跳过"时留下挂在已脱离元素上的句柄。
  */
 
-import type { UiFrame, UiPlan } from './types.js';
+import type { UiFrame, UiPlan } from '../spec/types.js';
 
 export interface UiHandle {
   /** 写入一帧；实现方负责逐属性比较，避免无意义的重排。 */

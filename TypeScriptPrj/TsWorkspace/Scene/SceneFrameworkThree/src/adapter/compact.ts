@@ -14,6 +14,7 @@
  */
 
 import * as THREE from "three";
+import { tintFreeSignature } from "./materialCanon.js";
 
 /**
  * 资产实例在 `userData` 上的标记键：值为资产 id。
@@ -47,12 +48,58 @@ export interface CompactOptions {
    * 视锥剔除才有东西可剔——代价是批次数变多（同一部件类型在几格里出现就建几批）。
    */
   readonly chunkSize?: number;
+  /**
+   * 把「只有色调不同」的材质并进同一批，色值改走 `instanceColor`。
+   *
+   * 判据是 `tintFreeSignature`（除 `color` 外逐字段相等），因此着色输入完全一致、像素不变：
+   * 母材质把 color 置白，各实例的颜色乘在 diffuse 的同一处（`diffuse = map * color * instanceColor`）。
+   * 默认关闭，保持"材质实例必须同一个"的老语义。
+   */
+  readonly splitTint?: boolean;
 }
 
 interface Bucket {
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
   matrices: THREE.Matrix4[];
+  /** `splitTint` 打开时逐实例记的色调（母材质须置白）。 */
+  colors?: THREE.Color[];
+}
+
+/**
+ * 给批次打「落点中心 + 半径」，供远景裁撤判距。
+ *
+ * 分块关掉时一批覆盖全图，这时标一个很大的半径——`ChunkCuller` 会据此判定"这一批不能按距离裁"，
+ * 从而保持原来的整批可见行为。只有真分了块，裁撤才有意义。
+ */
+function tagChunkExtent(
+  instanced: THREE.InstancedMesh,
+  geometry: THREE.BufferGeometry,
+  matrices: readonly THREE.Matrix4[],
+): void {
+  let sumX = 0;
+  let sumY = 0;
+  let sumZ = 0;
+  for (const m of matrices) {
+    sumX += m.elements[12];
+    sumY += m.elements[13];
+    sumZ += m.elements[14];
+  }
+  const n = Math.max(1, matrices.length);
+  const cx = sumX / n;
+  const cy = sumY / n;
+  const cz = sumZ / n;
+  let maxOffset = 0;
+  for (const m of matrices) {
+    const dx = m.elements[12] - cx;
+    const dy = m.elements[13] - cy;
+    const dz = m.elements[14] - cz;
+    maxOffset = Math.max(maxOffset, Math.sqrt(dx * dx + dy * dy + dz * dz));
+  }
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  const geometryRadius = geometry.boundingSphere?.radius ?? 0;
+  instanced.userData.chunkCenter = { x: cx, y: cy, z: cz };
+  instanced.userData.chunkRadius = maxOffset + geometryRadius;
 }
 
 /**
@@ -83,6 +130,7 @@ export function compactAssetInstances(
 ): CompactStats {
   const markerKey = options.markerKey ?? ASSET_INSTANCE_KEY;
   const chunkSize = Math.max(0, options.chunkSize ?? 0);
+  const splitTint = options.splitTint === true;
   const empty: CompactStats = { instances: 0, parts: 0, draws: 0, skipped: 0, chunkSize };
   root.updateMatrixWorld(true);
 
@@ -130,7 +178,9 @@ export function compactAssetInstances(
       partWorld.multiplyMatrices(instanceWorld, mesh.matrix);
       // 分组格按"部件在世界里的落点"算：同一部件类型散落在不同区域时要各建一批，否则
       // 这一批的包围盒还是覆盖整张图，分块就白分了。
-      let key = `${mesh.geometry.uuid}|${material.uuid}`;
+      // splitTint 打开时键里用「去掉色调的签名」：只有 color 不同的材质落进同一桶。
+      const materialKey = splitTint ? tintFreeSignature(material) : material.uuid;
+      let key = `${mesh.geometry.uuid}|${materialKey}`;
       if (chunkSize > 0) {
         const cellX = Math.floor(partWorld.elements[12] / chunkSize);
         const cellZ = Math.floor(partWorld.elements[14] / chunkSize);
@@ -138,8 +188,12 @@ export function compactAssetInstances(
       }
       let bucket = buckets.get(key);
       if (!bucket) {
-        bucket = { geometry: mesh.geometry, material, matrices: [] };
+        bucket = { geometry: mesh.geometry, material, matrices: [], colors: splitTint ? [] : undefined };
         buckets.set(key, bucket);
+      }
+      if (splitTint) {
+        const tint = (material as { color?: THREE.Color }).color;
+        bucket.colors!.push(tint ? tint.clone() : new THREE.Color(1, 1, 1));
       }
       bucket.matrices.push(partWorld.clone());
       merged.push(mesh);
@@ -151,14 +205,35 @@ export function compactAssetInstances(
   for (const bucket of buckets.values()) {
     if (bucket.matrices.length === 0) continue;
     const count = bucket.matrices.length;
-    const instanced = new THREE.InstancedMesh(bucket.geometry, bucket.material, count);
+    // 一桶里出现多种色调时，母材质复制一份并置白，色值改由 instanceColor 承载。
+    // 只有一种色调就不必复制：直接用原件，实例颜色保持默认白，结果与原来逐位一致。
+    let material = bucket.material;
+    let colors: THREE.Color[] | undefined;
+    if (splitTint && bucket.colors && count > 1) {
+      const first = bucket.colors[0];
+      const varied = bucket.colors.some((c) => !c.equals(first));
+      if (varied) {
+        material = bucket.material.clone();
+        const tint = (material as { color?: THREE.Color }).color;
+        tint?.setRGB(1, 1, 1);
+        colors = bucket.colors;
+      }
+    }
+    const instanced = new THREE.InstancedMesh(bucket.geometry, material, count);
     instanced.name = `batch:${bucket.material.name || bucket.material.type}`;
     instanced.castShadow = true;
     instanced.receiveShadow = true;
     instanced.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     for (let i = 0; i < count; i++) instanced.setMatrixAt(i, bucket.matrices[i]);
     instanced.instanceMatrix.needsUpdate = true;
+    if (colors) {
+      for (let i = 0; i < count; i++) instanced.setColorAt(i, colors[i]);
+      if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
+    }
     instanced.computeBoundingSphere();
+    // 记下这一批的落点范围：远景裁撤（`ChunkCuller`）靠它判断"这一批离相机多远"，
+    // 不必每帧重算 19k 个实例矩阵。半径用"落点最远距离 + 几何包围球"，保证实例没被算漏。
+    tagChunkExtent(instanced, bucket.geometry, bucket.matrices);
     root.add(instanced);
     draws++;
   }

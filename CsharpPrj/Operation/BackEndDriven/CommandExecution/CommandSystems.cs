@@ -270,8 +270,9 @@ public class LoadSystem : CommandSystemBase, IAsyncCommandSystem
     public Task ExecuteAsync(Entity entity, CommandMetaComponent meta, CancellationToken cancellationToken)
         => ExecuteCoreAsync(entity, meta, cancellationToken);
 
+    /// <summary>兼容入口（未携带命令令牌）：退回宿主终止令牌，不写死不可取消（加载链 CancellationToken.None 归零的判据之一）。</summary>
     public Task ExecuteAsync(Entity entity, CommandMetaComponent meta)
-        => ExecuteCoreAsync(entity, meta, CancellationToken.None);
+        => ExecuteCoreAsync(entity, meta, TerminationScope.Current?.Token ?? CancellationToken.None);
 
     private async Task ExecuteCoreAsync(Entity entity, CommandMetaComponent meta, CancellationToken cancellationToken)
     {
@@ -302,8 +303,9 @@ public class LoadSystem : CommandSystemBase, IAsyncCommandSystem
             && string.Equals(modifier?.ToString(), "show", StringComparison.OrdinalIgnoreCase);
 
         // 唯一竞速 + 唯一弃置语义：复用 Modules.Threading.BoundedRun（不在此自写 WhenAny）。
+        // L3：外层令牌必须进加载链（此前 `_ =>` 直接丢弃，取消只能放弃等待、工作照跑）。
         var run = await BoundedRun.RunAsync(
-            _ => renderSvc.LoadAndShowAsync(fullPath, new LoadRenderOptions { Show = show }),
+            ct => renderSvc.LoadAndShowAsync(fullPath, new LoadRenderOptions { Show = show }, ct),
             UiTimeouts.AsyncCommandDefault,
             cancellationToken).ConfigureAwait(false);
 
@@ -350,7 +352,10 @@ public class LoadSystem : CommandSystemBase, IAsyncCommandSystem
         }
         else
         {
-            settlement.TryWrite(() => SetFailure(entity, $"load: {result.Error ?? "渲染失败"}"));
+            // 批 1（L1/L5）：失败文案只由 LoadOutcomeText 生成，命令边界只补「命令名 + 判据码」，
+            // 不再把 afterLoad/render/resolve 的真因压成同一句「渲染失败」（D3）。
+            settlement.TryWrite(() => SetFailure(entity,
+                $"load[{result.Stage ?? "unknown"}/{result.ReasonCode ?? "unknown"}]: {result.Error ?? "加载失败"}"));
         }
     }
 }

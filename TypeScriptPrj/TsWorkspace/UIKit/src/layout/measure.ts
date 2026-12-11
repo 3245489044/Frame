@@ -6,7 +6,7 @@
  * 浏览器里由 `dom.ts` 注入 canvas 实测版本，估算器只做兜底。
  */
 
-import type { UiMeasure, UiMeasureFont } from './types.js';
+import type { UiMeasure, UiMeasureFont } from '../spec/types.js';
 
 /** 半角字符宽度系数（等宽字体下所有字符同宽；全角字符不受此影响）。 */
 function charFactor(char: string, monospace: boolean): number {

@@ -48,7 +48,10 @@ namespace Share.StateManagement
                 current.ConfigVersion > 0 &&
                 string.Equals(current.ConfigPath, configPath, StringComparison.OrdinalIgnoreCase))
             {
-                return new LoadResult(scope, true, current.ConfigVersion, current.NodeCount);
+                return new LoadResult(scope, true, current.ConfigVersion, current.NodeCount)
+                {
+                    Outcome = LoadOutcome.Success with { MountedCount = current.NodeCount },
+                };
             }
 
             // Empty/Declared/Loaded(重载) → Loading
@@ -65,11 +68,27 @@ namespace Share.StateManagement
             }
             catch (OperationCanceledException)
             {
-                result = new LoadResult(scope, false, 0, 0, $"加载被取消（scope={scope}）");
+                result = new LoadResult(scope, false, 0, 0, $"加载被取消（scope={scope}）")
+                {
+                    Outcome = new LoadOutcome
+                    {
+                        Phase = LoadPhase.Unknown,
+                        Reason = LoadReasonCode.Cancelled,
+                        Detail = nameof(OperationCanceledException),
+                    },
+                };
             }
             catch (Exception ex)
             {
-                result = new LoadResult(scope, false, 0, 0, ex.Message);
+                result = new LoadResult(scope, false, 0, 0, ex.Message)
+                {
+                    Outcome = new LoadOutcome
+                    {
+                        Phase = LoadPhase.Unknown,
+                        Reason = LoadReasonCode.Exception,
+                        Detail = $"{ex.GetType().Name}: {ex.Message}",
+                    },
+                };
             }
 
             if (result.Succeeded)

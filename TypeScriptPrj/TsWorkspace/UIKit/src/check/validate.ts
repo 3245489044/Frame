@@ -6,9 +6,10 @@
  * 必须等布局算出来才知道，归门禁管（`gates.ts`）。
  */
 
-import type { UiComponents, UiCondition, UiIssue, UiNode, UiScreen, UiStyle, UiTheme } from './types.js';
-import { parseColor, parseLength } from './tokens.js';
-import { resolveScreen } from './components.js';
+import type { UiComponents, UiCondition, UiIssue, UiNode, UiScreen, UiStyle, UiTheme } from '../spec/types.js';
+import { parseColor, parseLength } from '../spec/tokens.js';
+import { resolveScreen } from '../expand/components.js';
+import { collectAssetRefs } from '../expand/assets.js';
 
 const KINDS = new Set(['box', 'text', 'bar', 'rule', 'list', 'grid', 'button', 'input', 'select', 'spacer']);
 const DEPTH_LIMIT = 12;
@@ -34,6 +35,26 @@ function styleTokens(style: UiStyle | undefined, theme: UiTheme, nodeId: string,
   }
   if (style.textShadow !== undefined && theme.textShadow?.[style.textShadow] === undefined) {
     push('ui/unknown-token', `文字阴影 '${style.textShadow}' 未在主题登记`);
+  }
+  if (style.transform !== undefined) {
+    const t = style.transform;
+    const origin = t.origin;
+    if (origin !== undefined && typeof origin === 'object') {
+      for (const key of ['x', 'y'] as const) {
+        const value = origin[key];
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
+          push('ui/bad-transform', `transform.origin.${key} 必须是 0..1 的比例，收到 ${String(value)}`);
+        }
+      }
+    } else if (origin !== undefined && !['center', 'top-left', 'top', 'bottom'].includes(origin)) {
+      push('ui/bad-transform', `transform.origin 只接受 center/top-left/top/bottom 或 {x,y}，收到 '${String(origin)}'`);
+    }
+    if (typeof t.scale === 'number' && (!Number.isFinite(t.scale) || t.scale <= 0)) {
+      push('ui/bad-transform', `transform.scale 必须 > 0，收到 ${t.scale}`);
+    }
+    if (typeof t.rotate === 'number' && !Number.isFinite(t.rotate)) {
+      push('ui/bad-transform', `transform.rotate 必须是有限角度，收到 ${t.rotate}`);
+    }
   }
   if (style.image !== undefined) {
     // 只认能离线复现的两种来源：内嵌 data URI 与 http(s)。相对路径在预览页/运行期是两套根。
@@ -167,6 +188,13 @@ function walk(
   if (node.scroll !== undefined && node.scroll !== 'y' && node.scroll !== 'x' && node.scroll !== 'both') {
     out.push({ code: 'ui/bad-scroll', severity: 'fail', screen: screen.id, node: id, detail: `scroll 只接受 y/x/both，收到 '${String(node.scroll)}'` });
   }
+  // CSS 变换会连带转动子树，但布局按未变换矩形算子节点——容器的门禁判据因此会失真。
+  if (node.style?.transform !== undefined && (node.children?.length ?? 0) > 0) {
+    out.push({
+      code: 'ui/transform-with-children', severity: 'fail', screen: screen.id, node: id,
+      detail: '带 transform 的节点不能有子节点：子节点的位置/命中判据会与实际视觉不一致，请把变换下沉到叶子',
+    });
+  }
   if (node.interaction && !node.interaction.action && !node.interaction.actionBind) {
     out.push({ code: 'ui/missing-action', severity: 'fail', screen: screen.id, node: id, detail: 'interaction 没有 action' });
   }
@@ -223,6 +251,22 @@ export function validateScreen(screen: UiScreen, theme: UiTheme, components?: Ui
     });
   }
   const count = walk(screen.root, 0, screen, theme, new Map(), out);
+  for (const id of collectAssetRefs(screen)) {
+    if (!screen.assets || !(id in screen.assets)) {
+      out.push({
+        code: 'ui/unknown-asset', severity: 'fail', screen: screen.id,
+        detail: `引用了不存在的图片资源 "${id}"（assets 里没有这一条）`,
+      });
+    }
+  }
+  for (const [id, url] of Object.entries(screen.assets ?? {})) {
+    if (typeof url !== 'string' || !/^(data:|https?:)/.test(url)) {
+      out.push({
+        code: 'ui/bad-asset', severity: 'fail', screen: screen.id,
+        detail: `资源 "${id}" 不是 data:/http(s): URL`,
+      });
+    }
+  }
   const budget = screen.budget?.nodes ?? 220;
   if (count > budget) {
     out.push({

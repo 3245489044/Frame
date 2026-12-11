@@ -9,16 +9,32 @@
  * 1. 布局与门禁是纯函数，Node 与浏览器给出同一串帧；
  * 2. 配方不含文案，只有数据绑定；
  * 3. 颜色/间距/字级只来自主题 token。
+ *
+ * 源码按职责分六层（依赖只能从上往下，见 docs/04-能力分层.md）：
+ *   spec   类型/常量/token 解析 —— 不依赖任何层
+ *   expand 组件展开、资源表解析 —— 只依赖 spec
+ *   layout 度量、文本宽度、布局求解 —— 依赖 spec/expand
+ *   paint  帧差分落地 —— 只认帧，不认识主题
+ *   render DOM 表面、舞台、预览页 —— 依赖 layout/paint
+ *   check  校验与门禁 —— 只读帧，不回写
  */
 
-export * from './types.js';
-export * from './components.js';
-export * from './tokens.js';
-export * from './measure.js';
-export * from './validate.js';
-export * from './layout.js';
-export * from './gates.js';
-export * from './paint.js';
-export * from './preview.js';
-export * from './stage.js';
-export * from './dom.js';
+export * from './spec/types.js';
+export * from './spec/constants.js';
+export * from './spec/tokens.js';
+
+export * from './expand/components.js';
+export * from './expand/assets.js';
+
+export * from './layout/measure.js';
+export * from './layout/text.js';
+export * from './layout/solve.js';
+
+export * from './paint/paint.js';
+
+export * from './check/validate.js';
+export * from './check/gates.js';
+
+export * from './render/dom.js';
+export * from './render/preview.js';
+export * from './render/stage.js';

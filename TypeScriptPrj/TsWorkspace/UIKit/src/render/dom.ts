@@ -23,9 +23,11 @@ import type {
   UiScreen,
   UiTheme,
   UiComponents,
-} from './types.js';
-import { layoutScreen, prepareScreen, type PreparedScreen } from './layout.js';
-import { UiPainter, type UiHandle, type UiSurface } from './paint.js';
+} from '../spec/types.js';
+import { layoutScreen, prepareScreen, type PreparedScreen } from '../layout/solve.js';
+import { estimateMeasure } from '../layout/measure.js';
+import { transformCss, transformOriginCss } from './transform.js';
+import { UiPainter, type UiHandle, type UiSurface } from '../paint/paint.js';
 import type { UiHostLike, UiLayer, UiStage } from './stage.js';
 
 interface HandleContext {
@@ -105,6 +107,8 @@ class DomHandle implements UiHandle {
     style.letterSpacing = frame.style.letterSpacing ? `${frame.style.letterSpacing}em` : '';
     style.textTransform = frame.style.uppercase ? 'uppercase' : '';
     style.padding = frame.pad ? frame.pad.map((value) => `${value}px`).join(' ') : '';
+    style.transform = transformCss(frame.style.transform) ?? '';
+    style.transformOrigin = transformOriginCss(frame.style.transform) ?? '';
 
     if (frame.style.image) {
       style.backgroundImage = `url("${frame.style.image.replace(/"/g, '%22')}")`;
@@ -408,7 +412,8 @@ export function createDomMeasure(): UiDomMeasure {
   const context = canvas.getContext('2d');
   const cache = new Map<string, number>();
   const measure: UiDomMeasure = (text, font) => {
-    if (!context) return text.length * font.size * 0.6;
+    // 没有 canvas：退回同一个确定性估算器，别在这里另写一份"字数 × 0.6"。
+    if (!context) return estimateMeasure(text, font);
     const key = `${font.weight}|${font.size}|${font.family}|${text}`;
     const hit = cache.get(key);
     if (hit !== undefined) return hit;

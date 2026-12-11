@@ -3,12 +3,14 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using FrameworkAbstractions.ComponentRegistry;
 using FrameworkAbstractions.WinFormsAbstractions;
 using FrontEndDriven.Container;
 using FrontEndDriven.Diagnostics;
 using FrontEndDriven.State.Commands;
+using Modules.Threading;
 using Share.StateManagement;
 using TConfig;
 
@@ -66,8 +68,11 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
             LoadAndShowAsync(configPath, options),
             "ConfigLoadRenderService.LoadAndShow");
 
-    /// <summary>异步入口（UI 线程唯一允许的形态）：等待渲染完成但不阻塞消息循环。</summary>
-    public async Task<LoadRenderResult> LoadAndShowAsync(string configPath, LoadRenderOptions? options = null)
+    /// <summary>异步入口（UI 线程唯一允许的形态）：等待渲染完成但不阻塞消息循环。
+    /// <para>取消贯通（L3）：<paramref name="cancellationToken"/> 一路传进 scope 渲染段，
+    /// 命令取消 / 外层预算放弃后不再出现「加载链内工作继续跑」。</para></summary>
+    public async Task<LoadRenderResult> LoadAndShowAsync(string configPath, LoadRenderOptions? options = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(configPath))
             return new LoadRenderResult { Succeeded = false, Error = "配置文件路径为空" };
@@ -75,7 +80,21 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         var scope = Path.GetFileNameWithoutExtension(configPath);
         try
         {
-            return await LoadAndShowCoreAsync(configPath, options ?? new LoadRenderOptions()).ConfigureAwait(true);
+            return await LoadAndShowCoreAsync(configPath, options ?? new LoadRenderOptions(), cancellationToken)
+                .ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            FrontEndDrivenLog.Log("ConfigLoadRender_cancelled", new { scope, configPath });
+            return new LoadRenderResult
+            {
+                Scope = scope,
+                ConfigPath = configPath,
+                Succeeded = false,
+                Stage = "resolve",
+                ReasonCode = "cancelled",
+                Error = $"scope '{scope}' 加载被取消（命令/外层预算已取消）",
+            };
         }
         catch (Exception ex)
         {
@@ -91,7 +110,8 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         }
     }
 
-    private async Task<LoadRenderResult> LoadAndShowCoreAsync(string configPath, LoadRenderOptions options)
+    private async Task<LoadRenderResult> LoadAndShowCoreAsync(string configPath, LoadRenderOptions options,
+        CancellationToken cancellationToken = default)
     {
         var configBaseName = Path.GetFileNameWithoutExtension(configPath);
         var result = new LoadRenderResult { Scope = configBaseName, ConfigPath = configPath };
@@ -195,11 +215,37 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         // ③ 渲染进主内容区（Content scope，替换既有内容——同 scope 重载天然消解 Content 冲突，作为整体融入主窗口）。
         FrontEndDrivenLog.Log("ConfigLoadRender_RenderIntoContent",
             new { configBaseName, contentScope, configPath });
-        var ok = await _executor.LoadToScopeAsync(contentScope!, configPath).ConfigureAwait(false);
-        if (!ok)
+
+        // 加载会话（§12.1 唯一会话对象）：令牌 + 预算 + 阶段轨迹随异步上下文流动，
+        // 供 initCommands 内的渲染函数读取最后完成段（D21）与取消令牌（L3）。
+        using var session = LoadSession.Begin(contentScope!, configPath, cancellationToken, UiTimeouts.AfterLoadBatchCap);
+
+        // L1 单一结果契约：消费 LoadResult（含 LoadOutcome），不再接收 bool 后自拼失败文案（D3）。
+        var scopeLoad = await _executor.LoadToScopeAsync(contentScope!, configPath, cancellationToken).ConfigureAwait(false);
+        result.MountedCount = scopeLoad.Outcome?.MountedCount ?? 0;
+        result.NodeCount = scopeLoad.NodeCount;
+
+        if (!scopeLoad.Succeeded)
         {
             result.Succeeded = false;
-            result.Error = $"scope '{contentScope}' 渲染失败（宿主为空或渲染未成功），配置可能未渲染进 ECS 渲染世界";
+            result.Stage = (scopeLoad.Outcome?.Phase ?? LoadPhase.Unknown).ToString().ToLowerInvariant();
+            result.ReasonCode = scopeLoad.FailureCode ?? "unknown";
+            result.HostChildCount = scopeLoad.NodeCount;
+            // 唯一文案出口 = LoadOutcomeText（真因原样透传：postload-timeout / render-failed / resolve-*）。
+            result.Error = scopeLoad.Describe();
+
+            FrontEndDrivenLog.Log("ConfigLoadRender_load_failed", new
+            {
+                configBaseName,
+                contentScope,
+                configPath,
+                stage = result.Stage,
+                reasonCode = result.ReasonCode,
+                mounted = result.MountedCount,
+                nodeCount = result.NodeCount,
+                elapsed = LoadOutcomeText.DescribeElapsed(scopeLoad.Outcome),
+                error = result.Error,
+            });
             return result;
         }
 
@@ -207,7 +253,19 @@ public sealed class ConfigLoadRenderService : IConfigLoadRenderService
         _mountedByScope[contentScope!] = normalizedPath;
         result.Succeeded = true;
         result.HostChildCount = _hostMount.GetDirectChildCount(contentScope!);
-        result.NodeCount = GetNodeCount(contentScope!);
+        // NodeCount 优先取状态中心实时值；探测失败(0)时回退本次渲染的已挂载数（0 不得同时表示「空」与「探测失败」）。
+        var liveNodeCount = GetNodeCount(contentScope!);
+        result.NodeCount = liveNodeCount == 0 ? result.MountedCount : liveNodeCount;
+        FrontEndDrivenLog.Log("ConfigLoadRender_load_outcome", new
+        {
+            configBaseName,
+            contentScope,
+            stage = "completed",
+            mounted = result.MountedCount,
+            nodeCount = result.NodeCount,
+            hostChildCount = result.HostChildCount,
+            elapsed = LoadOutcomeText.DescribeElapsed(scopeLoad.Outcome),
+        });
         return result;
     }
 

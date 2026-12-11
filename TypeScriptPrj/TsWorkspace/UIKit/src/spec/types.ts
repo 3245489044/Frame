@@ -123,6 +123,24 @@ export interface UiStyle {
   readonly image?: ImageRef;
   /** `cover` 铺满裁切（缺省），`contain` 完整放进框内。 */
   readonly imageFit?: 'cover' | 'contain';
+  /**
+   * 旋转/缩放（2D 仿射，绕锚点）。**只允许用在没有子节点的节点上**：
+   * CSS 变换会连带转动整个子树，而布局仍按未变换的矩形算子节点，
+   * 一旦容器带变换，子节点的门禁判据就会"看着出界、判据说没事"。
+   */
+  readonly transform?: UiTransformStyle;
+}
+
+/** 变换锚点：九宫格简写，或 0..1 的比例坐标。 */
+export type UiTransformOrigin = 'center' | 'top-left' | 'top' | 'bottom' | { readonly x: number; readonly y: number };
+
+export interface UiTransformStyle {
+  /** 顺时针角度（deg）。负值为逆时针。 */
+  readonly rotate?: UiNumberRef;
+  /** 等比缩放倍数；`1` 等于不缩放。 */
+  readonly scale?: UiNumberRef;
+  /** 锚点，缺省 `center`。 */
+  readonly origin?: UiTransformOrigin;
 }
 
 /** 文字内容：`literal` / `bind` / `template` / `key` 四选一（template 优先）。 */
@@ -336,7 +354,15 @@ export interface UiScreen {
   readonly root: UiNode;
   readonly budget?: UiBudget;
   readonly fixtures?: Readonly<Record<string, UiData>>;
+  /**
+   * 图片资源表：id → `data:`/`http(s):` URL。节点或夹具里写 `asset:<id>` 即引用这里的一条，
+   * 引擎在布局时替换成真 URL。目的是让同一张图在屏内（甚至跨屏）只存一份。
+   */
+  readonly assets?: UiAssets;
 }
+
+/** 资源表：键是 `asset:` 后面的 id，值是可直接塞进 `<img src>` 的 URL。 */
+export type UiAssets = Readonly<Record<string, string>>;
 
 /**
  * 组件：一段可参数化的节点模板。等价于建模侧的 `components/*.json` 装配件。
@@ -391,6 +417,16 @@ export interface UiPaintStyle {
   readonly imageFit?: 'cover' | 'contain';
   /** 网格格线（只对 `grid.showCells` 生效）：由绘制层画成背景渐变。 */
   readonly grid?: { readonly cellW: number; readonly cellH: number; readonly gap: number; readonly color: string };
+  /** 已解析的变换：角度、倍数、锚点比例。几何与 CSS 都从这里取，不再回读配方。 */
+  readonly transform?: UiResolvedTransform;
+}
+
+/** 解析后的变换：`ox/oy` 是 0..1 的锚点比例（相对自身边框盒）。 */
+export interface UiResolvedTransform {
+  readonly rotate: number;
+  readonly scale: number;
+  readonly ox: number;
+  readonly oy: number;
 }
 
 /** 一张绘制帧 = 一个绝对矩形 + 一份落地样式；DOM 与预览页都只消费它。 */
@@ -404,6 +440,11 @@ export interface UiFrame {
   /** 绘制顺序，同时用于 z-index。 */
   readonly order: number;
   readonly rect: UiRect;
+  /**
+   * 变换后的轴对齐包围盒；没有 `transform` 时不写（门禁因此对未变换节点零开销）。
+   * 门禁一律读它，不读 `rect`——旋转 45° 的正方形，`rect` 还在原位，视觉已经出界。
+   */
+  readonly bounds?: UiRect;
   /** 容器内容区（border box 去掉 padding）；叶子等于 rect。 */
   readonly inner: UiRect;
   /** 叶子节点的内边距，绘制层据此把文字缩进（容器已按 inner 摆子节点，不再重复）。 */

@@ -440,12 +440,43 @@ function bake(
   baseMidi: number,
   layer: VelocityLayer,
 ): SampleBank {
-  const frames = Math.max(1, Math.round(recipe.seconds * sampleRate));
-  const data = new Float32Array(frames);
   const baseHz = 440 * Math.pow(2, (baseMidi - 69) / 12);
+  const data = renderKernel(id, recipe, sampleRate, baseHz, layer === "soft")!;
+  return { id, baseMidi, sampleRate, data, layer };
+}
+
+/**
+ * 内核真值：按**真实音高**直接算一个音（不经过 bank 变速）。
+ *
+ * bank 是"录一个音区、播放时变速"的采样器思路，变速会连带拉伸衰减时间——
+ * 例如人声 baseMidi 55 弹 midi 52 时衰减会被拉长 19%。流式合成器逐音现算，
+ * 没有这个偏差，所以校验流式必须拿这个函数当真值，而不是拿 bank。
+ */
+export function renderInstrumentNote(
+  id: string,
+  sampleRate: number,
+  hz: number,
+  soft = false,
+  seconds?: number,
+): Float32Array | null {
+  const recipe = RECIPES[id];
+  if (!recipe) return null;
+  return renderKernel(id, recipe, sampleRate, hz, soft, seconds ?? recipe.seconds);
+}
+
+/** 内核本体：分音 / FM / 弦 + 噪声 + 气声 + 低通 + 尾部淡出 + 峰值归一到 0.9。 */
+function renderKernel(
+  id: string,
+  recipe: InstrumentRecipe,
+  sampleRate: number,
+  baseHz: number,
+  soft: boolean,
+  seconds = recipe.seconds,
+): Float32Array {
+  const frames = Math.max(1, Math.round(seconds * sampleRate));
+  const data = new Float32Array(frames);
   // 弱奏层：高次分音收 28%、输出低通降 18%、噪声减 30%——不是"音量小一点"，
   // 是"同一件乐器用更小的力气拉"，频谱重心确实更低。
-  const soft = layer === "soft";
   const lowpassHz = recipe.lowpass * (soft ? 0.82 : 1);
   const noiseGain = recipe.noise ? recipe.noise.gain * (soft ? 0.7 : 1) : 0;
 
@@ -530,7 +561,7 @@ function bake(
     for (let i = 0; i < frames; i++) data[i] = data[i]! * norm;
   }
 
-  return { id, baseMidi, sampleRate, data, layer };
+  return data;
 }
 
 /** 分音叠加内核：现有 6 件乐器的路径，逻辑与之前完全一致。 */

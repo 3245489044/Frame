@@ -22,15 +22,16 @@ import {
   sweepGeometry,
 } from "./geometry.js";
 import type { RingSpacing, SectionOutline, SweepWidthAxis } from "./geometry.js";
-import { applySurface } from "./surface.js";
 import { crestGeometry, skullCapGeometry } from "./cap.js";
 import type { CrestOptions } from "./cap.js";
 import { mergeGeometries } from "./merge.js";
 import { panelGeometry } from "./panel.js";
 import type { PanelHemOptions, PanelOptions, PanelOutline, PanelPleatsOptions, PanelSection } from "./panel.js";
-import { applyWarp } from "./warp.js";
+import { applyShapePost } from "./post.js";
+import { openShellWindows, readOpenings } from "./shellHoles.js";
+import type { ShellWindowSpec } from "./shellHoles.js";
 import type { WarpOptions } from "./warp.js";
-import { applyRelief, buildReliefFrame, probeRelief, readRelief, reliefShiftAt } from "./relief.js";
+import { readRelief } from "./relief.js";
 import type { ReliefBump } from "./relief.js";
 import type { PlateOptions, RippleOptions } from "./surface.js";
 import { extrudeGeometry } from "./extrude.js";
@@ -150,10 +151,9 @@ export function bakeLathe(options: {
     pleats: options.pleats,
     ringSpacing: options.ringSpacing,
   });
-  // 变形顺序固定：褶现在在**生成期**求值（`revolveProfile` 的 `radiusAt`），
-  // 这样「一圈按弧长取点」才能把褶算进轮廓；半径函数仍在成壳之前。
-  const warped = options.warp ? applyWarp(base, options.warp) : base;
-  return applySurface(warped, {
+  // 变形顺序固定（`applyShapePost`）：褶在生成期已求值，本层只做 warp → surface。
+  return applyShapePost(base, {
+    warp: options.warp,
     ripple: options.ripple,
     thickness: options.thickness,
     plates: options.plates,
@@ -181,6 +181,8 @@ export function bakeSweep(options: {
   ringSpacing?: RingSpacing;
   /** 径向浮雕（鼻梁/眼窝/唇线）：成壳之前施加，位置在脊线参数空间里给出。 */
   relief?: readonly ReliefBump[];
+  /** 开窗：在扫掠壳上挖洞并桥接内环（眼眶/口裂）。成壳之前施加。 */
+  openings?: readonly ShellWindowSpec[];
 }): THREE.BufferGeometry {
   const base = sweepGeometry({
     spine: options.spine,
@@ -195,62 +197,22 @@ export function bakeSweep(options: {
     section: options.section,
     ringSpacing: options.ringSpacing,
   });
-  // 顺序固定：脊线→几何 → warp（粗形）→ **relief（皮上起伏）** → surface（厚度/板）。
-  // relief 必须在 warp 之后：warp 会改半径，先浮雕再缩放会把起伏一起缩掉。
-  const relieved = options.relief && options.relief.length > 0
-    ? applyRelief(base, options.spine, options.relief)
-    : base;
-  const warped = options.warp ? applyWarp(relieved, options.warp) : relieved;
-  const out = applySurface(warped, {
+  // 顺序固定（定义在 `post.ts` 的 `applyShapePost` 里，四处共用一份）：
+  // 基面 → 开窗 → relief（皮上起伏）→ warp（粗形）→ surface（厚度/板）；再把参数化查询接口透传。
+  // relief 在 warp 之前：warp 改半径尺度，先浮雕再缩放会把起伏一起缩掉。
+  // 开窗必须在 relief/surface 之前：它按栅格下标删 quad，成壳后就找不到那张栅格了。
+  const shell =
+    options.openings && options.openings.length > 0
+      ? openShellWindows(base, options.sides, options.openings)
+      : base;
+  return applyShapePost(shell, {
+    relief: options.relief,
+    reliefSpine: options.spine,
+    warp: options.warp,
     ripple: options.ripple,
     thickness: options.thickness,
     plates: options.plates,
   });
-  // 把参数化曲面查询透传到**最终**几何：`applySurface` 会新建 geometry，userData 不继承，
-  // 不透传的话这个接口在最外层就丢了，等于不存在。
-  //
-  // 语义边界（必须写清，否则调用方会拿它当「最终皮面」用）：
-  // - `sample(t, φ)` 给出的是**放样基面**：放样本身那张面，不含 relief 起伏、不含壳厚；
-  // - `shellOffset` 是壳厚（= thickness），要贴在壳外就沿法线再外移这个量；
-  // - `reliefCount > 0` 说明这张基面上还叠着浮雕，浮雕是逐点变化的、无法用一个偏移表达，
-  //   所以此处**不假装** sample 已经包含它。
-  //
-  // 这样定位类用途（「贴在第 0.55 站、90°、法线朝哪」）语义是精确的；要精确落在浮雕顶上
-  // 的用途需要把浮雕求值也接进来，那是下一步，不是靠这里糊一层近似。
-  const surface = base.userData["surface"] as Record<string, unknown> | undefined;
-  if (surface !== undefined) {
-    const bumps = options.relief ?? [];
-    // 浮雕框架建一次：`reliefAt` 要把基面点投到**原始**脊线上取 (t, θ)。
-    // 这一步不能省——sweep 的 t 是「细分后」脊线的弧长归一化，而 `applyRelief` 的 t 是
-    // 「原始折线」的弧长归一化，两者分母不同。直接把调用方的 t 交给浮雕求值，位置会整体
-    // 偏一段距离，症状是「浮雕没长在该长的地方」，而肉眼看不出是参数化问题。
-    // 投影回原始脊线则自动完成这次映射，且与建造逐顶点走的路径完全一致。
-    const frame = bumps.length > 0 ? buildReliefFrame(options.spine) : undefined;
-    out.userData["surface"] = {
-      ...surface,
-      shellOffset: options.thickness,
-      reliefCount: bumps.length,
-      /**
-       * 该 (t, φ) 处的浮雕位移量（米）。和 `shellOffset` 一样是**叠加量**而不是坐标：
-       * 要落在浮雕面上就是 `sample(t,φ).point + normal·(shellOffset + reliefAt(t,φ))`。
-       *
-       * 拆成两个标量、而不让 `sample` 直接返回「含浮雕的面」，是因为浮雕是逐点变化的
-       * 位移场：折进 sample 只能给近似值（且法线也随之改变），而近似在这里没有用——
-       * 消费者要么只做定位（不需要浮雕），要么要精确落在浮雕顶上（需要精确位移）。
-       */
-      reliefAt: (t: number, phi: number): number => {
-        if (frame === undefined) return 0;
-        const baseSample = surface["sample"] as (
-          t: number,
-          phi: number,
-        ) => { readonly point: readonly [number, number, number] };
-        const probe = probeRelief(frame, baseSample(t, phi).point);
-        if (probe === null) return 0;
-        return reliefShiftAt(probe.t, probe.angle, bumps);
-      },
-    };
-  }
-  return out;
 }
 
 /**
@@ -275,6 +237,7 @@ export function bakeSweepFromParams(params: Readonly<Record<string, unknown>>): 
     ...sweepOptions(params),
     warp: readWarp(params),
     relief: readRelief(params),
+    openings: readOpenings(params),
     ripple: readRipple(params),
     thickness: readNumber(params, "thickness", 0, 0, 0.2),
     plates: readPlates(params),
@@ -290,7 +253,8 @@ export function bakeEllipsoid(options: {
   warp?: WarpOptions;
 }): THREE.BufferGeometry {
   const base = ellipsoidGeometry({ radii: options.radii, segments: options.segments, rings: options.rings });
-  return options.warp ? applyWarp(base, options.warp) : base;
+  // 椭球没有壳，thickness 传 0：`applySurface` 在该值下不生成壳，等价于只走 warp。
+  return applyShapePost(base, { warp: options.warp, thickness: 0 });
 }
 
 /**
@@ -344,8 +308,11 @@ export function bakeSkullCap(options: {
         crestGeometry({ ...crest, base: crest.base ?? [0, ay * 0.96, -options.radii[2] * 0.16] }),
       ])
     : cap;
-  const warped = options.warp ? applyWarp(base, options.warp) : base;
-  return applySurface(warped, { ripple: options.ripple, thickness: options.thickness });
+  return applyShapePost(base, {
+    warp: options.warp,
+    ripple: options.ripple,
+    thickness: options.thickness,
+  });
 }
 /**
  * 布板（烘焙专用）：随高度张开、可带褶与下摆外扩的布/皮。
@@ -376,8 +343,11 @@ export function bakePanel(options: {
     outline: options.outline,
     ringSpacing: options.ringSpacing,
   } satisfies PanelOptions);
-  const warped = options.warp ? applyWarp(base, options.warp) : base;
-  return applySurface(warped, { ripple: options.wrinkle, thickness: options.thickness });
+  return applyShapePost(base, {
+    warp: options.warp,
+    ripple: options.wrinkle,
+    thickness: options.thickness,
+  });
 }
 
 /** 工厂是否已登记某基础 kind（供排障与诊断使用）。 */

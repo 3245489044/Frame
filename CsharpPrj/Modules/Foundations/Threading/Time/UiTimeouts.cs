@@ -36,12 +36,26 @@ public static class UiTimeouts
     /// <summary>慢命令告警阈值（只告警，不终止）。</summary>
     public static readonly TimeSpan CommandSlow = TimeSpan.FromSeconds(15);
 
-    /// <summary>afterLoad / initCommands 等待上界（scope 生命周期据此落 Failed，不再停在 Loading）。</summary>
+    /// <summary>afterLoad / initCommands 单次函数等待上界（函数级；scope 生命周期不据此落 Failed）。</summary>
     public static readonly TimeSpan AfterLoad = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// scope afterLoad 相位的**单条预算**（initCommands/onAfterLoad 整体一条命令的上界）。
+    /// <para>必须 &gt; <see cref="AfterLoad"/>：函数级超时先落定（归因 = 该函数超时），
+    /// 本预算只作「工作仍未返回」的兜底取消，不得与函数超时同值（同值 ⇒ 归因竞争）。</para>
+    /// </summary>
+    public static readonly TimeSpan AfterLoadCap = TimeSpan.FromSeconds(35);
+
+    /// <summary>
+    /// scope afterLoad 相位的**整批预算**（一个 scope 的 PostLoad 相位总量，取消后不再发起后续条目）。
+    /// <para>必须 &gt; 单条预算：否则第一条刚跑完批量就已到期（D5 零余量病灶）；
+    /// 必须 &lt; <see cref="CommandHang"/>：外层判卡不得先于真实原因落定。</para>
+    /// </summary>
+    public static readonly TimeSpan AfterLoadBatchCap = TimeSpan.FromSeconds(40);
+
+    /// <summary>
     /// 命令卡死判据（看门狗阈值）。
-    /// <para><b>必须 &gt; <see cref="AfterLoad"/></b>：同值时真实原因（afterLoad 未回）与
+    /// <para><b>必须 &gt; <see cref="AfterLoadBatchCap"/></b>：同值时真实原因（afterLoad 未回/被取消）与
     /// 外层归因（判卡）会在同一时刻竞争，先到者改写归因（UI-1 病灶）。</para>
     /// </summary>
     public static readonly TimeSpan CommandHang = TimeSpan.FromSeconds(45);
@@ -57,7 +71,11 @@ public static class UiTimeouts
     {
         Require(HandleCreate, MarshalGiveUp, nameof(HandleCreate));
         Require(MarshalGiveUp, AfterLoad, nameof(MarshalGiveUp));
+        // 加载相位阶梯：函数级(30) < 单条预算(35) < 整批预算(40) < 判卡(45)。
+        Require(AfterLoad, AfterLoadCap, nameof(AfterLoad));
+        Require(AfterLoadCap, AfterLoadBatchCap, nameof(AfterLoadCap));
         Require(AfterLoad, CommandHang, nameof(AfterLoad));
+        Require(AfterLoadBatchCap, CommandHang, nameof(AfterLoadBatchCap));
         Require(CommandSlow, CommandHang, nameof(CommandSlow));
         Require(StructureWriteGiveUp, AsyncCommandDefault, nameof(StructureWriteGiveUp));
     }

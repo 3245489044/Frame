@@ -27,8 +27,11 @@ import type {
   UiTextSpec,
   UiVerdict,
   UiComponents,
-} from './types.js';
-import { resolveScreen } from './components.js';
+  UiAssets,
+  UiResolvedTransform,
+} from '../spec/types.js';
+import { resolveScreen } from '../expand/components.js';
+import { resolveAsset } from '../expand/assets.js';
 import {
   color,
   formatValue,
@@ -40,10 +43,13 @@ import {
   space,
   stroke,
   typeToken,
-} from './tokens.js';
+} from '../spec/tokens.js';
 import { estimateMeasure, wrapText } from './measure.js';
-import { validateScreen } from './validate.js';
-import { runUiGates } from './gates.js';
+import { fontOfPaint, textWidth, widthFn } from './text.js';
+import { lineHeightRaw, DEFAULT_TRANSFORM_SCALE } from '../spec/constants.js';
+import { boundsOf, originRatio, transformBounds } from './transform.js';
+import { validateScreen } from '../check/validate.js';
+import { runUiGates } from '../check/gates.js';
 
 interface Ctx {
   readonly theme: UiTheme;
@@ -51,6 +57,8 @@ interface Ctx {
   readonly translate?: (key: string) => string;
   readonly frames: UiFrame[];
   readonly issues: UiIssue[];
+  /** 图片资源表：样式里的 `asset:<id>` 在这里解析成真 URL。 */
+  readonly assets?: UiAssets;
   order: number;
 }
 
@@ -186,6 +194,16 @@ function textOf(
   return { text: `${spec.prefix ?? ''}${text}${spec.suffix ?? ''}`, missing };
 }
 
+/**
+ * 图片取值：先按数据绑定算出字符串，再解析 `asset:<id>`。
+ * 资源缺失时返回 `undefined`（该帧不画图），静态校验会报 `ui/unknown-asset`。
+ */
+function imageOf(spec: UiStyle['image'], data: UiData, assets?: UiAssets): string | undefined {
+  const raw = imageValue(spec, data);
+  const resolved = resolveAsset(raw, assets);
+  return typeof resolved === 'string' ? resolved : undefined;
+}
+
 function paintStyle(
   node: UiNode,
   style: UiStyle,
@@ -216,8 +234,9 @@ function paintStyle(
     shadow,
     textShadow: style.textShadow ? theme.textShadow?.[style.textShadow] : undefined,
     transition: style.transition,
-    image: imageValue(style.image, data),
+    image: imageOf(style.image, data, ctx.assets),
     imageFit: style.image ? style.imageFit ?? 'cover' : undefined,
+    transform: transformOf(style.transform, data),
     fill: color(style.fill ?? (kind === 'bar' ? 'accent' : undefined), theme, data),
     track: color(style.track ?? (kind === 'bar' ? 'line' : undefined), theme, data),
     pointerEvents: style.pointer,
@@ -239,20 +258,20 @@ function defaultColor(kind: string): string | undefined {
   return undefined;
 }
 
-function fontOf(paint: UiPaintStyle): { size: number; weight: number; family: string; spacing: number } {
-  return {
-    size: paint.fontSize ?? 14,
-    weight: paint.fontWeight ?? 400,
-    family: paint.fontFamily ?? 'monospace',
-    spacing: paint.letterSpacing ?? 0,
-  };
-}
-
-function textWidth(text: string, paint: UiPaintStyle, ctx: Ctx): number {
-  const font = fontOf(paint);
-  const spacing = (paint.letterSpacing ?? 0) * font.size;
-  // CSS 的 letter-spacing 在**每个**字符后都加一次（含行尾），漏掉这一挡会让居中文字整体左移被裁。
-  return ctx.measure(text, font) + [...text].length * spacing;
+/**
+ * 解析变换：角度与倍数可绑数据，锚点走九宫格简写或比例坐标。
+ * 没写或写成"等价于不动"（0° / 1×）时返回 undefined——省掉 CSS 里的无用 `transform`，
+ * 也让未变换的屏保持与加这个能力之前**逐字节一致**的帧。
+ */
+function transformOf(spec: UiStyle['transform'], data: UiData): UiResolvedTransform | undefined {
+  if (!spec) return undefined;
+  const rotate = numberValue(spec.rotate, data) ?? 0;
+  const scale = numberValue(spec.scale, data) ?? DEFAULT_TRANSFORM_SCALE;
+  if (!Number.isFinite(rotate) || !Number.isFinite(scale)) return undefined;
+  if (rotate === 0 && scale === DEFAULT_TRANSFORM_SCALE) return undefined;
+  if (scale <= 0) return undefined;
+  const { ox, oy } = originRatio(spec.origin);
+  return { rotate, scale, ox, oy };
 }
 
 /** 单条/折行文本的固有尺寸（不含 padding）；`truncated` 表示末行被 maxLines 截断。 */
@@ -264,21 +283,14 @@ function textSize(
   availW: number,
 ): { size: Size; truncated: boolean } {
   const { text } = textOf(node.text, ctx, data);
-  const font = fontOf(paint);
-  const line = paint.lineHeight ?? font.size * 1.4;
-  const spacing = (paint.letterSpacing ?? 0) * font.size;
-  const widthOf = (value: string): number => ctx.measure(value, font) + [...value].length * spacing;
+  const font = fontOfPaint(paint);
+  const line = paint.lineHeight ?? lineHeightRaw(font.size);
+  const widthOf = widthFn(font, ctx.measure);
   if (!node.text?.wrap) {
     return { size: { w: widthOf(text), h: line }, truncated: false };
   }
   const maxLines = node.text.maxLines ?? 3;
-  const wrapped = wrapText(
-    text,
-    Math.max(1, availW),
-    font,
-    (value, f) => ctx.measure(value, f) + [...value].length * spacing,
-    maxLines,
-  );
+  const wrapped = wrapText(text, Math.max(1, availW), font, widthOf, maxLines);
   const lines = truncateLines(wrapped.lines, wrapped.truncated);
   const maxLineWidth = lines.reduce((max, value) => Math.max(max, widthOf(value)), 0);
   return { size: { w: maxLineWidth, h: line * lines.length }, truncated: wrapped.truncated };
@@ -369,7 +381,7 @@ function intrinsic(nodeInput: UiNode, availW: number, availH: number, ctx: Ctx, 
     case 'input':
     case 'select': {
       const label = kind === 'button' ? textOf(node.text, ctx, data).text : '';
-      const textW = label === '' ? 0 : textWidth(label, paint, ctx);
+      const textW = label === '' ? 0 : textWidth(label, fontOfPaint(paint), ctx.measure);
       const control = node.control;
       const minControlW = control?.kind === 'range' ? space(theme, 12) : control?.kind === 'select' ? space(theme, 16) : 0;
       content = {
@@ -528,13 +540,18 @@ function frameOf(
   const order = ctx.order++;
   const z = node.z;
   const isLeaf = node.kind === 'text' || node.kind === 'button' || node.kind === 'input' || node.kind === 'select';
+  const box: UiRect = { x: round2(rect.x), y: round2(rect.y), w: round2(rect.w), h: round2(rect.h) };
+  // 变换后重算 AABB：门禁读 `bounds`，绘制层仍用 `rect` 摆盒子。
+  const transform = style.transform;
+  const bounds = transform ? roundRect(transformBounds(box, transform)) : undefined;
   return {
     key,
     node: node.id,
     parent,
     tag,
     order: z !== undefined ? order + z * 1000 : order,
-    rect: { x: round2(rect.x), y: round2(rect.y), w: round2(rect.w), h: round2(rect.h) },
+    rect: box,
+    ...(bounds ? { bounds } : {}),
     inner: { x: round2(inner.x), y: round2(inner.y), w: round2(inner.w), h: round2(inner.h) },
     style,
     kind: node.kind ?? 'box',
@@ -542,6 +559,10 @@ function frameOf(
     ...(node.scroll ? { scroll: node.scroll } : {}),
     ...extra,
   };
+}
+
+function roundRect(rect: UiRect): UiRect {
+  return { x: round2(rect.x), y: round2(rect.y), w: round2(rect.w), h: round2(rect.h) };
 }
 
 function actionOf(spec: { action: string; actionBind?: string }, data: UiData): string {
@@ -656,13 +677,11 @@ function place(
     }
     text = resolved.text;
     if (node.text?.wrap && resolved.text !== '') {
-      const font = fontOf(paint);
-      const spacing = (paint.letterSpacing ?? 0) * font.size;
       const wrapped = wrapText(
         resolved.text,
         Math.max(1, inner.w),
-        font,
-        (value, f) => ctx.measure(value, f) + [...value].length * spacing,
+        fontOfPaint(paint),
+        widthFn(fontOfPaint(paint), ctx.measure),
         node.text.maxLines ?? 3,
       );
       text = truncateLines(wrapped.lines, wrapped.truncated).join('\n');
@@ -943,6 +962,7 @@ export function layoutScreen(prepared: PreparedScreen, options: LayoutOptions): 
     translate: options.translate,
     frames: [],
     issues: prepared.issues.map((entry) => ({ ...entry, screen: screen.id })),
+    assets: screen.assets,
     order: 0,
   };
 

@@ -153,6 +153,17 @@ function signatureInput(material: AnyMaterial): MaterialSignatureInput {
   };
 }
 
+/**
+ * 去掉「逐实例色调」后的着色签名。
+ *
+ * `material.color` 在着色里只是 `diffuse * color`，而 `InstancedMesh.instanceColor` 乘在同一个位置，
+ * 于是"只有 color 不同"的材质可以共用一个（color 置白）母材质，把各自的色值搬进实例属性——
+ * 像素完全不变，批次数却能塌下来。这个签名就是那条等价线的判据：除 color 外逐字段相等。
+ */
+export function tintFreeSignature(material: THREE.Material): string {
+  return signatureOf({ ...signatureInput(material as AnyMaterial), color: "#ffffff" });
+}
+
 /** 默认资格线：在"能合批"的基础上，再加"共享实例不会串台"的约束。 */
 function defaultEligible(
   mesh: THREE.Mesh,
@@ -184,14 +195,25 @@ function defaultEligible(
 }
 
 /**
- * 把 `root` 下静态网格的等价材质归一化成同一个实例。
+ * 可复用的材质池：跨多次调用共享同一张「签名 → 材质」表。
  *
- * 返回的 `groups` 就是"归一化后还剩多少种着色"，可以直接和合批后的批次数对照：
- * 批次数不可能小于 groups（一个批次至少一个材质）。
+ * 建图是分批的：模型按需流入、道具逐件落位，`canonicalizeStaticMaterials` 只在整图建完时扫一次，
+ * 之后流进来的资产（实测 1 万多个部件）永远进不了归一化。池化以后，谁把对象放进场景，
+ * 谁就对那棵子树调用一次 `canonicalize`，等价材质在第一件落地时就被共享。
  */
-export function canonicalizeStaticMaterials(
+export interface MaterialCanonicalizer {
+  /** 池里当前的不同材质数（≈ 着色种类）。 */
+  readonly size: number;
+  /** 把 `root` 子树并入池，等价材质换成池里已有的实例。 */
+  canonicalize(root: THREE.Object3D): MaterialCanonStats;
+  /** 清空池（换图或释放资源时调用）。 */
+  clear(): void;
+}
+
+function canonWithPool(
   root: THREE.Object3D,
-  options: MaterialCanonOptions = {},
+  options: MaterialCanonOptions,
+  pool: Map<string, THREE.Material>,
 ): MaterialCanonStats {
   const eligible = options.eligible
     ? (mesh: THREE.Mesh, r: THREE.Object3D) =>
@@ -201,7 +223,6 @@ export function canonicalizeStaticMaterials(
   let scanned = 0;
   let candidates = 0;
   let merged = 0;
-  const bySignature = new Map<string, THREE.Material>();
   const meshes: THREE.Mesh[] = [];
 
   root.traverse((object) => {
@@ -217,9 +238,9 @@ export function canonicalizeStaticMaterials(
   for (const mesh of meshes) {
     const material = mesh.material as AnyMaterial;
     const signature = signatureOf(signatureInput(material));
-    const canonical = bySignature.get(signature);
+    const canonical = pool.get(signature);
     if (!canonical) {
-      bySignature.set(signature, material);
+      pool.set(signature, material);
       continue;
     }
     if (canonical === material) continue;
@@ -231,7 +252,39 @@ export function canonicalizeStaticMaterials(
     scanned,
     candidates,
     merged,
-    groups: bySignature.size,
+    groups: pool.size,
     skipped: scanned - candidates,
   };
+}
+
+/** 创建可复用材质池；`options` 与一次性归一化完全同义。 */
+export function createMaterialCanonicalizer(
+  options: MaterialCanonOptions = {},
+): MaterialCanonicalizer {
+  const pool = new Map<string, THREE.Material>();
+  return {
+    get size() {
+      return pool.size;
+    },
+    canonicalize(root) {
+      return canonWithPool(root, options, pool);
+    },
+    clear() {
+      pool.clear();
+    },
+  };
+}
+
+/**
+ * 把 `root` 下静态网格的等价材质归一化成同一个实例。
+ *
+ * 返回的 `groups` 就是"归一化后还剩多少种着色"，可以直接和合批后的批次数对照：
+ * 批次数不可能小于 groups（一个批次至少一个材质）。
+ */
+export function canonicalizeStaticMaterials(
+  root: THREE.Object3D,
+  options: MaterialCanonOptions = {},
+): MaterialCanonStats {
+  const pool = new Map<string, THREE.Material>();
+  return canonWithPool(root, options, pool);
 }

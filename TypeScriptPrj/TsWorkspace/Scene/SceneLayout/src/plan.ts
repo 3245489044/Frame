@@ -130,12 +130,62 @@ export interface LayoutSpace {
   readonly tags: readonly string[];
 }
 
+/** 屋顶族风格。 */
+export type RoofStyle = "flat" | "gable" | "shed" | "hip" | "none";
+
+/**
+ * 屋顶规格：纯数据契约，几何由 {@link RoofPlanner} 按族规则展开。
+ *
+ * 过去 gable/shed 只回传 `rise`，坡面三角形不在框架展开，下游各自斜放一块板，
+ * 于是出现一平一陡、板缘插地、檐口失控。这里把坡顶几何参数收进契约：
+ * 脊向、出檐、坡度、檐口高全部由框架派生，产品只选族与风格。
+ */
 export interface LayoutRoofSpec {
-  readonly style: "flat" | "gable" | "shed" | "none";
-  /** 坡高（米）；flat/none 为 0。 */
+  readonly style: RoofStyle;
+  /** 坡高（米）；flat/none 为 0。脊线高出檐口的垂直距离。 */
   readonly rise: number;
-  /** 女儿墙高度（米）；0 表示无。 */
+  /** 女儿墙高度（米）；0 表示无。仅 flat 屋面使用，坡顶用封檐 + 脊饰替代。 */
   readonly parapet: number;
+  /**
+   * 脊线走向：`x` = 脊沿 x 轴延伸（坡面朝 z 向两侧下）；`z` = 脊沿 z 轴延伸。
+   * 缺省由围合矩形短边自动判定（脊平行于长边）。
+   */
+  readonly ridgeAxis?: "x" | "z";
+  /** 四边出檐量（米），相对墙外皮；缺省 0.4。四边一致，禁止各边不同。 */
+  readonly overhang?: number;
+  /** 坡面坡度角（度）；与 `rise` 二选一，缺省按 `rise / 半跨` 派生。 */
+  readonly pitchDeg?: number;
+  /** 檐口相对楼面层顶的抬高（米）；缺省 0，檐口压在墙顶。 */
+  readonly eaveLift?: number;
+}
+
+/** 一片坡面的几何描述：由 Planner 从围合矩形 + 族规则推出。 */
+export interface RoofSlope {
+  /** 坡面朝向：north / south / east / west（相对脊向）。 */
+  readonly side: "north" | "south" | "east" | "west";
+  /** 坡面顶点世界坐标（米，墙顶基面）；檐口边低、脊线边高。双坡为四点，四坡端坡为三角形三点。 */
+  readonly corners: readonly Vec3[];
+  /** 坡面坡度角（度）。 */
+  readonly pitchDeg: number;
+  /** 坡面水平投影宽度（米，半跨）。 */
+  readonly halfSpan: number;
+}
+
+/** 屋顶展开结果：脊线、坡面、檐口线、出檐量。 */
+export interface RoofPlan {
+  /** 所属组 id。 */
+  readonly groupId: string;
+  readonly style: RoofStyle;
+  /** 脊线两端世界坐标（米）；flat/none 退化为矩形中线。 */
+  readonly ridge: readonly [Vec3, Vec3];
+  /** 坡面列表；flat 为空数组。 */
+  readonly slopes: readonly RoofSlope[];
+  /** 四边出檐量（米）。 */
+  readonly overhang: number;
+  /** 檐口标高（米，世界）。 */
+  readonly eaveY: number;
+  /** 脊线标高（米，世界）。 */
+  readonly ridgeY: number;
 }
 
 /** 外壳：纯数据规格，几何由产品构建。 */

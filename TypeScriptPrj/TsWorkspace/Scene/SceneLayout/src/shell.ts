@@ -13,6 +13,7 @@
  */
 
 import type { LayoutGroup, LayoutPlan, LayoutRect, LayoutRoofSpec } from "./plan.js";
+import { planRoof } from "./roof/planner.js";
 
 export interface ShellPanel {
   readonly id: string;
@@ -79,9 +80,15 @@ export function buildShellFrame(plan: LayoutPlan, options: ShellFrameOptions = {
     groups.push(group.id);
 
     const top = shellTop(plan, group, shell.height);
+    // 墙外皮围合矩形（不含出檐）；出檐由屋顶规格/规划器统一给出。
+    const bodyRect: LayoutRect = {
+      min: { x: base.min.x, z: base.min.z },
+      max: { x: base.max.x, z: base.max.z },
+    };
+    const roofOverhang = shell.roof.overhang ?? overhang;
     const rect: LayoutRect = {
-      min: { x: base.min.x - overhang, z: base.min.z - overhang },
-      max: { x: base.max.x + overhang, z: base.max.z + overhang },
+      min: { x: base.min.x - roofOverhang, z: base.min.z - roofOverhang },
+      max: { x: base.max.x + roofOverhang, z: base.max.z + roofOverhang },
     };
 
     // 多楼层：下面几层的外壳顶是**楼板**，不是屋顶——不出女儿墙、不挑檐。
@@ -105,15 +112,35 @@ export function buildShellFrame(plan: LayoutPlan, options: ShellFrameOptions = {
       continue;
     }
 
-    panels.push({
-      id: `roof.${group.id}`,
-      groupId: group.id,
-      kind: "roof",
-      rect,
-      y: top - roofThickness / 2,
-      thickness: roofThickness,
-      height: roofThickness,
-    });
+    // 坡顶（gable/shed/hip）由规划器展开成脊线 + 坡面；flat/none 仍出水平顶板。
+    const roofPlan = planRoof(group.id, bodyRect, top, shell.roof);
+    const isPitched = shell.roof.style !== "flat" && shell.roof.style !== "none";
+
+    if (isPitched) {
+      // 每片坡面一片板；板高取坡厚，檐口标高落在墙顶。坡面几何见 RoofPlan.slopes。
+      for (const slope of roofPlan.slopes) {
+        panels.push({
+          id: `roof.${group.id}.${slope.side}`,
+          groupId: group.id,
+          kind: "roof",
+          rect,
+          y: roofPlan.eaveY,
+          thickness: roofThickness,
+          height: roofThickness,
+          side: slope.side,
+        });
+      }
+    } else {
+      panels.push({
+        id: `roof.${group.id}`,
+        groupId: group.id,
+        kind: "roof",
+        rect,
+        y: top - roofThickness / 2,
+        thickness: roofThickness,
+        height: roofThickness,
+      });
+    }
 
     const height = parapetHeightOf(shell.roof, options.parapetHeight) ?? 0;
     if (height <= 0) continue;

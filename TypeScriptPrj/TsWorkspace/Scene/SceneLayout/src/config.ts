@@ -50,7 +50,7 @@ export interface WallSpec {
   height: number;
 }
 
-export type RoofStyle = "flat" | "gable" | "shed" | "none";
+export type RoofStyle = "flat" | "gable" | "shed" | "hip" | "none";
 
 /** 组外壳的静态档：F1 只用一档，F2 再由 shell 目录按权重抽。 */
 export interface GroupShellSpec {

@@ -261,8 +261,7 @@ export type {
   SeatOptions,
   SeatResult,
   SeatedAssembly,
-} from "./ground.js";
-export {
+} from "./ground.js";export {
   GROUND_PRIORITY,
   GROUND_STEP_UP,
   MIN_DECK_THICKNESS,
@@ -280,6 +279,17 @@ export {
 // ─── 表面分层（贴地面的统一阶梯） ────────────────────────
 export type { SurfaceConflict, SurfaceLayer, SurfaceLevel } from "./layers.js";
 export { SURFACE_LAYERS, SURFACE_MIN_GAP, coplanarConflicts, layerY } from "./layers.js";
+
+// ─── 地形分区（高程 + 坡度 + 材质带一体判定）──────────────
+export type { CellBandKind, TerrainBand, TerrainBandCriteria, TerrainBandSample } from "./terrain/bands.js";
+export {
+  BAND_CELL_KIND,
+  DEFAULT_BAND_CRITERIA,
+  bandBlendT,
+  bandCellKindOf,
+  bandConflictScore,
+  classifyBand,
+} from "./terrain/bands.js";
 
 // ─── 生成与校验 ──────────────────────────────────────────
 export { generateLayout } from "./graph.js";
@@ -371,6 +381,41 @@ export { buildRegionIndex, selectContentRegions } from "./regions.js";
 // ─── 外壳板片（屋顶 / 女儿墙）─────────────────────────────
 export type { ShellFrame, ShellFrameOptions, ShellPanel } from "./shell.js";
 export { buildShellFrame, groupRectWorld, shellTop } from "./shell.js";
+
+// ─── 屋顶规划（脊线 / 坡面 / 檐口 + 结构审计）─────────────
+export type {
+  RoofAuditInput,
+  RoofIssue,
+  RoofIssueCode,
+} from "./roof/audit.js";
+export { ROOF_TOLERANCE, auditRoof } from "./roof/audit.js";
+export type {
+  RoofPlan,
+  RoofSlope,
+} from "./plan.js";
+export {
+  DEFAULT_ROOF_OVERHANG,
+  DEFAULT_ROOF_RISE,
+  defaultRidgeAxis,
+  planRoof,
+} from "./roof/planner.js";
+export type {
+  RoofPanelGeom,
+  RoofRafter,
+  RoofFascia,
+  RoofGeometry,
+  RoofSide,
+} from "./roof/geometry.js";
+export {
+  DEFAULT_ROOF_THICKNESS,
+  DEFAULT_RAFTER_SPACING,
+  DEFAULT_FASCIA_HEIGHT,
+  DEFAULT_FASCIA_THICKNESS,
+  panelGeom,
+  raftersOf,
+  fasciaOf,
+  deriveRoofGeometry,
+} from "./roof/geometry.js";
 
 // ─── 格网模件（3 m 模件建筑的纯计算层）────────────────────
 export type { LocalFrame, LocalFitQuery, LocalPoint, Size2, WorldPoint } from "./modular/frame.js";

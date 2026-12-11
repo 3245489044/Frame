@@ -17,10 +17,11 @@
  * 纯函数、零 THREE、零 DOM、零随机：同一份计划永远解出同一个面。
  */
 
-import type { Diagnostic } from "scene-framework";
+import { clamp01, type Diagnostic } from "scene-framework";
 
 import { SURFACE_LAYERS } from "./layers.js";
 import type { LayoutPlan } from "./plan.js";
+import { classifyBand, bandConflictScore, bandCellKindOf, type CellBandKind, type TerrainBand, type TerrainBandCriteria } from "./terrain/bands.js";
 
 /** 世界坐标矩形（米）。与 `LayoutRect` 同构，直接互换。 */
 export interface GroundRect {
@@ -83,6 +84,19 @@ export interface GroundField {
   readonly nz: number;
   /** 第 j 行第 i 列 = heights[j * nx + i]。 */
   readonly heights: readonly number[];
+  /**
+   * 分区噪声掩码 0..1，与 heights 同格同序；用于联合判定材质带（草/土/岩/沙）。
+   * 缺省时按中性 0.5 处理，分区只随高程与坡度走，不引入额外随机。
+   */
+  readonly masks?: readonly number[];
+  /**
+   * 结构格类型数值编码（口径见 `BAND_CELL_KIND`），与 heights 同格同序。
+   * 用于把坎壁/崖面固定为岩、台地顶面固定为草，离散标记按最近格读取，不做双线性软化。
+   * 缺省按连续坡处理。
+   */
+  readonly kinds?: readonly number[];
+  /** 分区阈值口径；缺省取 {@link DEFAULT_BAND_CRITERIA}。 */
+  readonly bandCriteria?: TerrainBandCriteria;
 }
 
 /**
@@ -108,6 +122,8 @@ export interface GroundSample {
   readonly h: number;
   readonly kind: "pad" | "ramp" | "field" | "base";
   readonly owner?: string;
+  /** 该点地形分区材质带；仅 `kind: "field"` 由高度场联合判定给出，其余层为 undefined。 */
+  readonly band?: TerrainBand;
 }
 
 /** 矩形内的高度统计。装配体与铺装必须按区间决策——中心点采样正是穿模的成因。 */
@@ -177,6 +193,11 @@ export interface GroundSurface extends GroundHeightField {
   gradientAt(x: number, z: number, out?: GroundGradient): GroundGradient;
   /** 坡率 |∇h|（tan，不是角度）。 */
   slopeAt(x: number, z: number): number;
+  /**
+   * 地形分区材质带：由高程 + 坡度 + 噪声掩码联合判定，是分区唯一出口。
+   * 渲染、植被、铺装都读这一个结果，禁止消费点自己按 UV 噪声推材质带。
+   */
+  bandAt(x: number, z: number): TerrainBand;
   /** 平台解析后的标高（`h: 'auto'` 已经解完）；不是平台返回 null。 */
   padHeight(id: string): number | null;
 }
@@ -251,8 +272,28 @@ export function resolveGround(plan: GroundPlan): GroundSurface {
   const stepUp = plan.stepUp ?? DEFAULT_STEP_UP;
   const maxGrade = plan.maxGrade && plan.maxGrade > 0 ? plan.maxGrade : DEFAULT_MAX_GRADE;
   const field = plan.field;
+  const criteria = field?.bandCriteria;
 
   const fieldAt = (x: number, z: number): number => (field ? sampleField(field, x, z) : 0);
+  const maskAt = (x: number, z: number): number => (field ? sampleMask(field, x, z) : 0.5);
+  // 结构格类型是离散标记：按最近格读取，不做双线性插值（插值会把坎壁软化成坡）。
+  const kindAt = (x: number, z: number) => (field ? sampleKind(field, x, z) : undefined);
+
+  /** 坡度必须只读底层高度场，禁止经 `sample`/`heightAt` 折返平台层（否则坡 → 样 → 坡成环爆栈）。 */
+  const slopeAt = (x: number, z: number): number => {
+    const h = Math.max(0.05, cell * 0.5);
+    const gx = (fieldAt(x + h, z) - fieldAt(x - h, z)) / (2 * h);
+    const gz = (fieldAt(x, z + h) - fieldAt(x, z - h)) / (2 * h);
+    return Math.hypot(gx, gz);
+  };
+  // 分区判定只看地形场本身的坡率：直接对场高度差分，不经过 heightAt→sample 分类链路。
+  // 若反过来调对外 slopeAt，会形成 sample→slopeAt→heightAt→sample 的递归环。
+  const fieldSlopeAt = (x: number, z: number): number => {
+    const h = Math.max(0.05, cell * 0.5);
+    const gx = (fieldAt(x + h, z) - fieldAt(x - h, z)) / (2 * h);
+    const gz = (fieldAt(x, z + h) - fieldAt(x, z - h)) / (2 * h);
+    return Math.hypot(gx, gz);
+  };
 
   // 顺序即语义：先按统一规则排一次，后面"首个命中即此格归属"才和产品侧栅格化一致。
   const pads: ResolvedPad[] = orderGroundPads(plan.pads).map((pad) => {
@@ -306,7 +347,13 @@ export function resolveGround(plan: GroundPlan): GroundSurface {
       const s = t * t * (3 - 2 * t);
       return { h: base + (best.h - base) * s, kind: "pad", owner: best.id };
     }
-    if (field) return { h: fieldAt(x, z), kind: "field" };
+    if (field) {
+      const h = fieldAt(x, z);
+      const slope = fieldSlopeAt(x, z);
+      const kind = kindAt(x, z);
+      const band = classifyBand(h, slope, maskAt(x, z), criteria, kind);
+      return { h, kind: "field", band };
+    }
     return { h: 0, kind: "base" };
   };
 
@@ -327,12 +374,9 @@ export function resolveGround(plan: GroundPlan): GroundSurface {
       target.z = (heightAt(x, z + h) - heightAt(x, z - h)) / (2 * h);
       return target;
     },
-    slopeAt: (x, z) => {
-      const h = Math.max(0.05, cell * 0.5);
-      const gx = (heightAt(x + h, z) - heightAt(x - h, z)) / (2 * h);
-      const gz = (heightAt(x, z + h) - heightAt(x, z - h)) / (2 * h);
-      return Math.hypot(gx, gz);
-    },
+    slopeAt,
+    bandAt: (x, z) =>
+      classifyBand(fieldAt(x, z), slopeAt(x, z), maskAt(x, z), criteria, kindAt(x, z)),
   };
 }
 
@@ -583,6 +627,8 @@ export type GroundIssueCode =
   | "ground/pad-flat"
   | "ground/pad-conflict"
   | "ground/drape"
+  | "ground/band-conflict"
+  | "ground/edge-drop"
   | "ground/missing-part"
   | "ground/duplicate-part";
 
@@ -609,6 +655,12 @@ export interface GroundMetrics {
   readonly surfaceDropMax: number;
   /** 缺楼面的建筑装配体数（只在 `requireDeck` 开启时统计，否则恒 0）。 */
   readonly deckMissing: number;
+  /** 陡坡露岩格占比 0..1：坡率 ≥ 岩石阈值且分区为 rock 的格数 / 有效格数。 */
+  readonly slopeRockShare: number;
+  /** 分区与坡度冲突的最大冲突度 0..1（陡坡铺草/缓坡露岩）。 */
+  readonly bandConflictMax: number;
+  /** 高度场边界一圈的最大落差（米）；边界未平滑收边时会出现垂直陡坎。 */
+  readonly edgeDropMax: number;
 }
 
 export interface GroundAuditOptions {
@@ -807,6 +859,21 @@ export function auditGround(
     }
   }
 
+  // ─── 地形分区审计：陡坡露岩占比 / 分区冲突 / 边界落差 ───
+  const terrain = terrainAudit(surface);
+  if (terrain.bandConflictMax > drapeTolerance) {
+    issues.push({
+      code: "ground/band-conflict",
+      message: `地形分区与坡度冲突度最大 ${terrain.bandConflictMax.toFixed(2)}：陡坡铺草或缓坡露岩，材质带与地形坡度脱节`,
+    });
+  }
+  if (terrain.edgeDropMax > drapeTolerance) {
+    issues.push({
+      code: "ground/edge-drop",
+      message: `高度场边界一圈最大落差 ${terrain.edgeDropMax.toFixed(2)}m，边界未平滑收边，存在垂直陡坎`,
+    });
+  }
+
   return {
     ok: issues.length === 0,
     issues,
@@ -820,7 +887,83 @@ export function auditGround(
       padConflictShare,
       surfaceDropMax,
       deckMissing,
+      slopeRockShare: terrain.slopeRockShare,
+      bandConflictMax: terrain.bandConflictMax,
+      edgeDropMax: terrain.edgeDropMax,
     },
+  };
+}
+
+/**
+ * 地形分区审计：扫高度场，统计陡坡露岩占比、分区—坡度冲突度、边界落差。
+ *
+ * 无高度场（纯平台/平地场景）时三项指标恒为 0，平地场景审计保持全绿、不按场景分叉。
+ * 采样网格上限与 {@link rangeOf} 一致（64×64），不随占地放大无限加密。
+ */
+function terrainAudit(surface: GroundSurface): {
+  slopeRockShare: number;
+  bandConflictMax: number;
+  edgeDropMax: number;
+} {
+  const field = surface.plan.field;
+  if (!field) return { slopeRockShare: 0, bandConflictMax: 0, edgeDropMax: 0 };
+
+  const { cell, x0, z0, nx, nz, heights } = field;
+  if (nx <= 0 || nz <= 0 || heights.length < nx * nz) {
+    return { slopeRockShare: 0, bandConflictMax: 0, edgeDropMax: 0 };
+  }
+  const sx = Math.max(1, Math.min(64, nx));
+  const sz = Math.max(1, Math.min(64, nz));
+  const criteria = field.bandCriteria;
+
+  let rockCells = 0;
+  let conflictMax = 0;
+  let sampled = 0;
+  // 边界一圈格高度：沿边界环顺序记录，用于量相邻格的局部突变（未平滑收边的陡坎），
+  // 而不是边界一圈的全局极差——线性缓坡横贯全场时全局极差等于总高差，不代表边界有坎。
+  const ring: Array<{ i: number; j: number; h: number }> = [];
+  const H: number[][] = [];
+
+  for (let j = 0; j < sz; j += 1) {
+    H[j] = [];
+    const z = z0 + cell * ((nz * j) / (sz - 1 || 1));
+    for (let i = 0; i < sx; i += 1) {
+      const x = x0 + cell * ((nx * i) / (sx - 1 || 1));
+      const h = surface.heightAt(x, z);
+      const slope = surface.slopeAt(x, z);
+      const band = surface.bandAt(x, z);
+      const kind = sampleKind(field, x, z);
+      H[j][i] = h;
+      sampled += 1;
+      if (band === "rock") rockCells += 1;
+      const conflict = bandConflictScore(band, slope, criteria, kind);
+      if (conflict > conflictMax) conflictMax = conflict;
+      if (i === 0 || i === sx - 1 || j === 0 || j === sz - 1) ring.push({ i, j, h });
+    }
+  }
+
+  let edgeDrop = 0;
+  if (ring.length > 0) {
+    // 沿边界环取每条相邻边的局部高差；线性坡相邻格只差一格坡度，陡坎才会在相邻格出现突变。
+    const inRing = (i: number, j: number) => i === 0 || i === sx - 1 || j === 0 || j === sz - 1;
+    for (const p of ring) {
+      const neighbors: Array<[number, number]> = [
+        [p.i + 1, p.j],
+        [p.i - 1, p.j],
+        [p.i, p.j + 1],
+        [p.i, p.j - 1],
+      ];
+      for (const [ni, nj] of neighbors) {
+        if (ni < 0 || ni >= sx || nj < 0 || nj >= sz || !inRing(ni, nj)) continue;
+        edgeDrop = Math.max(edgeDrop, Math.abs(H[p.j][p.i] - H[nj][ni]));
+      }
+    }
+  }
+
+  return {
+    slopeRockShare: sampled > 0 ? rockCells / sampled : 0,
+    bandConflictMax: conflictMax,
+    edgeDropMax: edgeDrop,
   };
 }
 
@@ -1001,7 +1144,9 @@ function rampHeight(ramp: GroundRamp, x: number, z: number): number {
   return ramp.from + (ramp.to - ramp.from) * t;
 }
 
-/** 场采样：双线性，越界按最近格钳制（不产生外部悬崖）。 */
+/**
+ * 场采样：双线性，越界按最近格钳制（不产生外部悬崖）。
+ */
 function sampleField(field: GroundField, x: number, z: number): number {
   const { cell, x0, z0, nx, nz, heights } = field;
   if (nx <= 0 || nz <= 0 || heights.length < nx * nz) return 0;
@@ -1019,6 +1164,41 @@ function sampleField(field: GroundField, x: number, z: number): number {
   const h0 = at(i, j) + (at(i1, j) - at(i, j)) * tx;
   const h1 = at(i, j1) + (at(i1, j1) - at(i, j1)) * tx;
   return h0 + (h1 - h0) * tz;
+}
+
+/**
+ * 分区掩码采样：与 {@link sampleField} 同一网格双线性插值；未给 masks 时返回中性 0.5。
+ * 越界同样钳到最近格，避免边界掩码突变造成分区色带。
+ */
+function sampleMask(field: GroundField, x: number, z: number): number {
+  const { cell, x0, z0, nx, nz, masks } = field;
+  if (!masks || nx <= 0 || nz <= 0 || masks.length < nx * nz) return 0.5;
+  const fx = (x - x0) / cell;
+  const fz = (z - z0) / cell;
+  const cx = Math.min(nx - 1, Math.max(0, fx));
+  const cz = Math.min(nz - 1, Math.max(0, fz));
+  const i = Math.min(nx - 2 >= 0 ? nx - 2 : 0, Math.floor(cx));
+  const j = Math.min(nz - 2 >= 0 ? nz - 2 : 0, Math.floor(cz));
+  const tx = cx - i;
+  const tz = cz - j;
+  const at = (ii: number, jj: number): number => masks[jj * nx + ii];
+  const i1 = Math.min(nx - 1, i + 1);
+  const j1 = Math.min(nz - 1, j + 1);
+  const m0 = at(i, j) + (at(i1, j) - at(i, j)) * tx;
+  const m1 = at(i, j1) + (at(i1, j1) - at(i, j1)) * tx;
+  return clamp01(m0 + (m1 - m0) * tz);
+}
+
+/**
+ * 结构格类型采样：最近格读取（离散标记不插值）；未给 kinds 或无法识别时返回 undefined。
+ * 越界钳到最近格，与 {@link sampleField} 同一网格口径，避免边界标记突变造成分区跳变。
+ */
+function sampleKind(field: GroundField, x: number, z: number): CellBandKind | undefined {
+  const { cell, x0, z0, nx, nz, kinds } = field;
+  if (!kinds || nx <= 0 || nz <= 0 || kinds.length < nx * nz) return undefined;
+  const i = Math.min(nx - 1, Math.max(0, Math.round((x - x0) / cell)));
+  const j = Math.min(nz - 1, Math.max(0, Math.round((z - z0) / cell)));
+  return bandCellKindOf(kinds[j * nx + i]) ?? undefined;
 }
 
 /**

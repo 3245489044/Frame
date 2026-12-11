@@ -63,6 +63,18 @@ export function localToWorld(frame: LocalFrame, local: LocalPoint): WorldPoint {
   };
 }
 
+/** 世界 (x, z) → 局部 (u, v)：`localToWorld` 的逆，同一个旋转，转回来。 */
+export function worldToLocal(frame: LocalFrame, world: WorldPoint): LocalPoint {
+  const c = Math.cos(frame.yaw);
+  const s = Math.sin(frame.yaw);
+  const dx = world.x - frame.cx;
+  const dz = world.z - frame.cz;
+  return {
+    u: dx * c + dz * s,
+    v: -dx * s + dz * c,
+  };
+}
+
 /** 世界轴尺寸 (w, d) 在给定朝向下，局部 u / v 方向的可用长度。 */
 export function axisExtent(
   world: { readonly w: number; readonly d: number },

@@ -29,8 +29,11 @@ import type {
   UiComponents,
   UiAssets,
   UiResolvedTransform,
+  UiFitSpec,
+  UiRigs,
 } from '../spec/types.js';
 import { resolveScreen } from '../expand/components.js';
+import { resolveLayers } from '../expand/layers.js';
 import { resolveAsset } from '../expand/assets.js';
 import {
   color,
@@ -47,7 +50,7 @@ import {
 import { estimateMeasure, wrapText } from './measure.js';
 import { fontOfPaint, textWidth, widthFn } from './text.js';
 import { lineHeightRaw, DEFAULT_TRANSFORM_SCALE } from '../spec/constants.js';
-import { boundsOf, originRatio, transformBounds } from './transform.js';
+import { originRatio, matrixOf, multiply, aabb, isIdentity, IDENTITY, type Mat2D } from './transform.js';
 import { validateScreen } from '../check/validate.js';
 import { runUiGates } from '../check/gates.js';
 
@@ -59,12 +62,26 @@ interface Ctx {
   readonly issues: UiIssue[];
   /** 图片资源表：样式里的 `asset:<id>` 在这里解析成真 URL。 */
   readonly assets?: UiAssets;
+  /** 当前祖先变换的累积矩阵；`place` 进出时压栈/弹栈。 */
+  matrix: Mat2D;
   order: number;
 }
 
 interface Size {
   readonly w: number;
   readonly h: number;
+}
+
+/**
+ * `fit` 的缩放倍数：设计盒子等比贴进槽位。
+ * 取 0 表示不可用（尺寸非法/槽位塌成 0），调用方按"没有 fit"处理。
+ */
+function fitScaleOf(fit: UiFitSpec, slot: UiRect): number {
+  if (!(fit.w > 0) || !(fit.h > 0)) return 0;
+  const sx = slot.w / fit.w;
+  const sy = slot.h / fit.h;
+  const scale = fit.mode === 'cover' ? Math.max(sx, sy) : Math.min(sx, sy);
+  return Number.isFinite(scale) && scale > 0 ? scale : 0;
 }
 
 interface Pad {
@@ -535,15 +552,17 @@ function frameOf(
     gridPlace?: UiFrame['gridPlace'];
     truncated?: boolean;
     pad?: readonly [number, number, number, number];
+    /** 自变换与累积矩阵；缺省即单位阵（未变换节点不付代价）。 */
+    matrix?: { readonly own: Mat2D; readonly world: Mat2D };
   },
 ): UiFrame {
   const order = ctx.order++;
   const z = node.z;
   const isLeaf = node.kind === 'text' || node.kind === 'button' || node.kind === 'input' || node.kind === 'select';
   const box: UiRect = { x: round2(rect.x), y: round2(rect.y), w: round2(rect.w), h: round2(rect.h) };
-  // 变换后重算 AABB：门禁读 `bounds`，绘制层仍用 `rect` 摆盒子。
-  const transform = style.transform;
-  const bounds = transform ? roundRect(transformBounds(box, transform)) : undefined;
+  // 双盒子：`localBounds` 只含自身变换（判父容器溢出），`bounds` 含祖先（判出屏/重叠）。
+  const own = extra.matrix?.own ?? IDENTITY;
+  const world = extra.matrix?.world ?? IDENTITY;
   return {
     key,
     node: node.id,
@@ -551,12 +570,14 @@ function frameOf(
     tag,
     order: z !== undefined ? order + z * 1000 : order,
     rect: box,
-    ...(bounds ? { bounds } : {}),
+    ...(isIdentity(own) ? {} : { localBounds: roundRect(aabb(box, own)) }),
+    ...(isIdentity(world) ? {} : { bounds: roundRect(aabb(box, world)) }),
     inner: { x: round2(inner.x), y: round2(inner.y), w: round2(inner.w), h: round2(inner.h) },
     style,
     kind: node.kind ?? 'box',
     ...(isLeaf && extra.pad ? { pad: extra.pad } : {}),
     ...(node.scroll ? { scroll: node.scroll } : {}),
+    ...(node.outOfFlow ? { outOfFlow: true } : {}),
     ...extra,
   };
 }
@@ -633,11 +654,41 @@ function place(
   let paint = paintStyle(node, style, ctx, data);
   const pad = paddingOf(node, theme);
   const border = paint.borderWidth ?? 0;
+
+  // 设计尺寸自适应：自身矩形只是「摆放槽」，子树改在 `fit.w × fit.h` 的设计坐标里排，
+  // 再用一次绕中心的等比缩放把设计盒子贴回槽里。
+  //
+  // 关键点：缩放**进的是 paint.transform**，不是另开一条通路。这样几何（`matrixOf`）
+  // 与 CSS（`transformCss`）读的是同一份数据，DOM 里不可能和计算出的包围盒对不上。
+  // 代价是 fit 会强制中心锚点——设计盒子本来就居中放在槽里，中心才是它的自然支点。
+  let box = rect;
+  if (node.fit) {
+    const fitScale = fitScaleOf(node.fit, rect);
+    if (fitScale > 0) {
+      box = {
+        x: rect.x + (rect.w - node.fit.w) / 2,
+        y: rect.y + (rect.h - node.fit.h) / 2,
+        w: node.fit.w,
+        h: node.fit.h,
+      };
+      const base = paint.transform;
+      paint = {
+        ...paint,
+        transform: {
+          rotate: base?.rotate ?? 0,
+          scale: (base?.scale ?? DEFAULT_TRANSFORM_SCALE) * fitScale,
+          ox: 0.5,
+          oy: 0.5,
+        },
+      };
+    }
+  }
+
   const inner: UiRect = {
-    x: rect.x + border + pad.left,
-    y: rect.y + border + pad.top,
-    w: Math.max(0, rect.w - (border + pad.left) - (border + pad.right)),
-    h: Math.max(0, rect.h - (border + pad.top) - (border + pad.bottom)),
+    x: box.x + border + pad.left,
+    y: box.y + border + pad.top,
+    w: Math.max(0, box.w - (border + pad.left) - (border + pad.right)),
+    h: Math.max(0, box.h - (border + pad.top) - (border + pad.bottom)),
   };
   const tag: UiFrame['tag'] = kind === 'button' ? 'button'
     : kind === 'input' ? 'input'
@@ -706,7 +757,11 @@ function place(
     }
   }
 
-  const frame = frameOf(node, key, parent, rect, inner, paint, ctx, tag, {
+  const ownMatrix = paint.transform
+    ? matrixOf({ x: box.x, y: box.y, w: box.w, h: box.h }, paint.transform)
+    : IDENTITY;
+  const worldMatrix = isIdentity(ownMatrix) ? ctx.matrix : multiply(ctx.matrix, ownMatrix);
+  const frame = frameOf(node, key, parent, box, inner, paint, ctx, tag, {
     text,
     attrs,
     control,
@@ -714,10 +769,15 @@ function place(
     truncated,
     ...(gridPlace ? { gridPlace } : {}),
     pad: [pad.top, pad.right, pad.bottom, pad.left],
+    ...(isIdentity(ownMatrix) && isIdentity(worldMatrix) ? {} : { matrix: { own: ownMatrix, world: worldMatrix } }),
   });
   ctx.frames.push(frame);
 
-  if (kind === 'bar') {
+  // 子树继承累积矩阵：祖先变换会算进每个后代的 `bounds`。
+  const savedMatrix = ctx.matrix;
+  ctx.matrix = worldMatrix;
+  try {
+    if (kind === 'bar') {
     const raw = readPath(data, node.bar?.value ?? '');
     const numeric = typeof raw === 'number' ? raw : Number(raw);
     const maxRaw = node.bar?.max;
@@ -809,6 +869,9 @@ function place(
     place(item.node, itemRect, itemKey, key, ctx, item.data);
     cursor += main + gap + between;
   });
+  } finally {
+    ctx.matrix = savedMatrix;
+  }
 }
 
 /**
@@ -918,6 +981,8 @@ export interface LayoutOptions {
   readonly computeHash?: boolean;
   /** 组件表：给了就把屏里的 `use` 节点先展开再布局。 */
   readonly components?: UiComponents;
+  /** 骨架表：给了就把屏里的 `layer` 节点先展开再布局。 */
+  readonly layers?: UiRigs;
 }
 
 /** 静态校验一次，之后每次重绘只做布局。 */
@@ -927,13 +992,20 @@ export interface PreparedScreen {
   readonly issues: readonly UiIssue[];
 }
 
-export function prepareScreen(screen: UiScreen, theme: UiTheme, components?: UiComponents): PreparedScreen {
-  const resolved = resolveScreen(screen, components);
+export function prepareScreen(
+  screen: UiScreen,
+  theme: UiTheme,
+  components?: UiComponents,
+  layers?: UiRigs,
+): PreparedScreen {
+  const expanded = resolveScreen(screen, components);
+  const withLayers = resolveLayers(expanded.screen, layers);
   const issues = [
-    ...resolved.issues,
-    ...validateScreen(resolved.screen, theme).map((entry) => ({ ...entry, screen: screen.id })),
+    ...expanded.issues,
+    ...withLayers.issues,
+    ...validateScreen(withLayers.screen, theme, components, layers).map((entry) => ({ ...entry, screen: screen.id })),
   ];
-  return { screen: resolved.screen, theme, issues };
+  return { screen: withLayers.screen, theme, issues };
 }
 
 /**
@@ -963,6 +1035,7 @@ export function layoutScreen(prepared: PreparedScreen, options: LayoutOptions): 
     frames: [],
     issues: prepared.issues.map((entry) => ({ ...entry, screen: screen.id })),
     assets: screen.assets,
+    matrix: IDENTITY,
     order: 0,
   };
 
@@ -992,5 +1065,5 @@ export function layoutScreen(prepared: PreparedScreen, options: LayoutOptions): 
 
 /** 烘焙一屏：校验 → 布局 → 门禁 → 账本。脚本/测试入口保持不变。 */
 export function bakeScreen(screen: UiScreen, theme: UiTheme, options: LayoutOptions): UiPlan {
-  return layoutScreen(prepareScreen(screen, theme, options.components), options);
+  return layoutScreen(prepareScreen(screen, theme, options.components, options.layers), options);
 }

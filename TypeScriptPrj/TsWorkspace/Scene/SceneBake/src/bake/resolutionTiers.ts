@@ -29,11 +29,13 @@ import type { LodTierBuild } from "./simplifyTiers.js";
  */
 const RESOLUTION_KEYS: Readonly<Record<string, { readonly min: number; readonly max: number }>> = {
   // 下限取各 kind 校验器的公共合法下限：低于它烘焙会直接 `props/param-invalid`。
+  // `sections` 的 6 来自 `boot`（鞋底横截边数 6–40）——它是唯一吃标量 `sections` 的 kind，
+  // 早先这里写 2，低档重建把 26 缩到 5，整条 LOD 链就崩在校验上（高预算配方必触发）。
   sides: { min: 4, max: 96 },
   segments: { min: 6, max: 96 },
   rings: { min: 3, max: 96 },
-  samples: { min: 3, max: 96 },
-  sections: { min: 2, max: 96 },
+  samples: { min: 4, max: 96 },
+  sections: { min: 6, max: 96 },
   bevelSegments: { min: 1, max: 8 },
   refine: { min: 1, max: 6 },
   // 隐式场（`implicit`）：`resolution` 是每轴格数，三角数按格距平方走 ——

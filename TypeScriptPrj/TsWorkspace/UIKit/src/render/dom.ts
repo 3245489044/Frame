@@ -23,6 +23,7 @@ import type {
   UiScreen,
   UiTheme,
   UiComponents,
+  UiRigs,
 } from '../spec/types.js';
 import { layoutScreen, prepareScreen, type PreparedScreen } from '../layout/solve.js';
 import { estimateMeasure } from '../layout/measure.js';
@@ -437,6 +438,8 @@ export interface UiHostOptions {
   readonly measure?: UiMeasure;
   /** 组件表：屏里出现 `use` 节点时必须给，展开在校验与布局之前。 */
   readonly components?: UiComponents;
+  /** 骨架表（`layers/*.json`）：屏里出现 `layer` 节点时必须给。注意与上面的 `layer`（z 轴层）无关。 */
+  readonly layers?: UiRigs;
   readonly onAction?: (action: string, value: string | number | undefined, meta?: UiActionMeta) => void;
   readonly onPointer?: (event: UiPointerEvent) => void;
   /** 最上层 host 才收到按键；返回 true 表示已消费。 */
@@ -486,7 +489,7 @@ export class UiHost implements UiHostLike {
     this.surface = createDomSurface(this.container);
     this.painter = new UiPainter(this.surface);
     this.measure = options.measure ?? createDomMeasure();
-    this.prepared = prepareScreen(options.screen, options.theme, options.components);
+    this.prepared = prepareScreen(options.screen, options.theme, options.components, options.layers);
     this.data = options.data ?? options.screen.fixtures?.default ?? {};
     this.dismissible = options.dismissible ?? false;
     this.dismissKeys = options.dismissKeys ?? ['Escape'];

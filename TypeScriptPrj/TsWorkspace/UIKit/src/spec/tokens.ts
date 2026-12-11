@@ -152,7 +152,9 @@ export function numberValue(ref: UiNumberRef | undefined, data: UiData): number 
 }
 
 export function readPath(data: UiData | undefined, path: string): unknown {
-  if (!data) return undefined;
+  // 路径来自配方/样式，会是 `undefined`（例如把 `border` 写成对象却漏了 `bind`）。
+  // 这种写法该由门禁报，不能让它抛异常把整屏烘焙打断。
+  if (!data || typeof path !== 'string') return undefined;
   let cursor: unknown = data;
   for (const segment of path.split('.')) {
     if (cursor === null || cursor === undefined) return undefined;

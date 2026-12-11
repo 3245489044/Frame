@@ -1,0 +1,12 @@
+{
+  "name": "scene-judge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "模型质量评判框架：通用测量器 + 规则 + 规格（spec）。与模型语义无关，适用于角色/道具/建筑/地形。",
+  "main": "index.mjs",
+  "scripts": {
+    "measure": "node index.mjs measure",
+    "judge": "node index.mjs judge"
+  }
+}

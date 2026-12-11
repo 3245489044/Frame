@@ -383,6 +383,7 @@ export {
   isQuarterTurn,
   localAxisDirection,
   localToWorld,
+  worldToLocal,
 } from "./modular/frame.js";
 export type { FacadeBay, FacadeBayKind, FacadeBayOptions } from "./modular/facade.js";
 export { planFacadeBays } from "./modular/facade.js";

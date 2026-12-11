@@ -124,11 +124,24 @@ export interface UiStyle {
   /** `cover` 铺满裁切（缺省），`contain` 完整放进框内。 */
   readonly imageFit?: 'cover' | 'contain';
   /**
-   * 旋转/缩放（2D 仿射，绕锚点）。**只允许用在没有子节点的节点上**：
-   * CSS 变换会连带转动整个子树，而布局仍按未变换的矩形算子节点，
-   * 一旦容器带变换，子节点的门禁判据就会"看着出界、判据说没事"。
+   * 旋转/缩放（2D 仿射，绕锚点）。可以写在容器上：祖先变换会累计到子帧的
+   * 世界包围盒里，门禁仍按真实几何判定（见 `layout/transform.ts` 的双盒子说明）。
    */
   readonly transform?: UiTransformStyle;
+}
+
+/**
+ * 设计尺寸自适应：把节点自身矩形当**摆放槽**，子树改在 `w × h` 这组设计坐标里排版，
+ * 再用一次绕中心缩放把设计盒子贴回槽里。
+ *
+ * 用途：一张 512×880 画的立绘骨架，塞进 HUD 小头像（96×160）和大立绘（420×720）时
+ * 不必写两份配方、也不必在配方里手算倍数——倍数由槽位算出来。
+ */
+export interface UiFitSpec {
+  readonly w: number;
+  readonly h: number;
+  /** `contain`：完整放进（缺省）；`cover`：铺满槽位，超出部分由槽位裁。 */
+  readonly mode?: 'contain' | 'cover';
 }
 
 /** 变换锚点：九宫格简写，或 0..1 的比例坐标。 */
@@ -287,6 +300,20 @@ export interface UiNode {
    * 展开发生在校验与布局之前，运行期与烘焙看到的是同一棵展开后的树。
    */
   readonly use?: string;
+  /**
+   * 引用部件组（`layers/*.json` 里的一具骨架）：展开成「overlay 子树 + fit」，
+   * 部件位置都在骨架的设计坐标里。展开同样发生在布局之前，运行期只需给 `layers` 表。
+   */
+  readonly layer?: string;
+  /**
+   * 节点脱离父容器排版（绝对落位、不贡献父尺寸）。骨架部件自动带这个标记：
+   * 关节件本来就该伸出父件的框，门禁不能把"小腿伸出大腿框"当布局溢出。
+   */
+  readonly outOfFlow?: boolean;
+  /** 骨架姿势：部件 id → 绕该部件支点的角度增量 / 隐藏。只对 `layer` 节点有意义。 */
+  readonly pose?: UiRigPoses;
+  /** 设计尺寸自适应：自身矩形是摆放槽，子树在这组设计坐标里排（见 `place()`）。 */
+  readonly fit?: UiFitSpec;
   /** 组件参数：模板里用 `{{name}}` 取值；整串命中时保留原始类型（数字/对象）。 */
   readonly params?: Readonly<Record<string, unknown>>;
   /** 具名插槽内容；`children` 等价于 `slots.body`。 */
@@ -381,6 +408,79 @@ export interface UiComponent {
 /** 组件表：键是 `use` 里写的名字。 */
 export type UiComponents = Readonly<Record<string, UiComponent>>;
 
+/**
+ * 骨架的一件：一个部件 = 一块图（或纯色占位）+ 在设计坐标里的位置、尺寸、旋转支点。
+ *
+ * 与组件的区别：组件是**结构**复用（列表、面板），骨架是**一张画的解剖**
+ * （头/躯干/上臂/前臂/裙/袜）。同一具骨架在不同槽位复用时靠 `fit` 缩放，
+ * 不需要为每个尺寸重写坐标。
+ */
+export interface UiRigPart {
+  readonly id: string;
+  /** 部件图：`asset:<id>` 或 `data:`/`http(s):`。没有图时可用 `color` 占位（骨架阶段）。 */
+  readonly asset?: string;
+  /** 占位色：token 名或字面量。没有素材时先摆色块，之后换成 `asset` 即可。 */
+  readonly color?: ColorToken;
+  /** 部件左上角（设计坐标）。 */
+  readonly at: { readonly x: number; readonly y: number };
+  readonly size: { readonly w: number; readonly h: number };
+  /**
+   * 父部件：本件挂在它下面，跟着它转（靴子跟小腿、手跟前臂、刘海跟头）。
+   *
+   * `at` 仍写**设计坐标**（不是父局部坐标）——作者只画一张解剖图，
+   * 展开时引擎减去父位置，换算成父局部偏移。缺省是根级部件。
+   */
+  readonly parent?: string;
+  /** 旋转支点：0..1 相对部件框（肩/肘/髋/膝）。缺省中心。 */
+  readonly pivot?: { readonly x: number; readonly y: number };
+  /** 静态角度（deg）：摆姿势写在骨架里，动作角度由实例的 `style.transform` 叠。 */
+  readonly rotate?: number;
+  /** 叠放顺序：越大越上（头发在脸之上、裙在腿之上）。 */
+  readonly z?: number;
+  readonly radius?: Length;
+  readonly opacity?: number;
+  /** 变体：条件不成立时这件不画（换表情/换装备）。条件读屏的数据，骨架里不写死文案。 */
+  readonly when?: UiCondition;
+}
+
+/**
+ * 一具骨架 = 一个 `layers/<id>.json`。
+ *
+ * 类型名用 `UiRig` 而不是 `UiLayer`：舞台那边的 `UiLayer` 已经占用了"z 轴层"
+ * 这个含义（hud/overlay/panel/system），两者混在一个导出面里会读错。
+ *
+ * 刻意不做嵌套骨架：叠加层（表情、武器）由屏里再放一个 `layer` 节点表达，
+ * 比"骨架里再引用骨架"好读，也不会出现循环引用。
+ */
+export interface UiRig {
+  readonly schema: 'ui-rig/v1';
+  readonly id: string;
+  /** 设计尺寸：部件坐标的坐标系，也是 `fit` 的基准。 */
+  readonly design: { readonly w: number; readonly h: number };
+  /** 骨架锚点（设计坐标）：整具骨架旋转/缩放时的支点，通常取脚底或握点。 */
+  readonly pivot?: { readonly x: number; readonly y: number };
+  readonly parts: readonly UiRigPart[];
+}
+
+/** 骨架表：键是 `layer` 里写的名字。 */
+export type UiRigs = Readonly<Record<string, UiRig>>;
+
+/**
+ * 摆在某个部件上的姿势增量：绕该部件自己的 `pivot` 再转多少度。
+ *
+ * 为什么姿势留在实例上：骨架文件是"解剖"，`pose` 是"这一帧的动作"。
+ * 同一具骨架在屏里出现两次（站姿 / 行走），只差一个 `pose` 表。
+ */
+export interface UiRigPose {
+  /** 在骨架静态角度上叠加的角度（deg）。 */
+  readonly rotate?: number;
+  /** 这件不画（卸装备、断肢、低头藏脸）。 */
+  readonly hide?: boolean;
+}
+
+/** 实例的姿势表：部件 id → 增量。 */
+export type UiRigPoses = Readonly<Record<string, UiRigPose>>;
+
 export interface UiRect {
   readonly x: number;
   readonly y: number;
@@ -441,10 +541,15 @@ export interface UiFrame {
   readonly order: number;
   readonly rect: UiRect;
   /**
-   * 变换后的轴对齐包围盒；没有 `transform` 时不写（门禁因此对未变换节点零开销）。
-   * 门禁一律读它，不读 `rect`——旋转 45° 的正方形，`rect` 还在原位，视觉已经出界。
+   * **含全部祖先变换**的轴对齐包围盒（世界坐标）。出屏、兄弟重叠、命中尺寸读它；
+   * 没有变换链时不写（门禁因此对未变换节点零开销）。
    */
   readonly bounds?: UiRect;
+  /**
+   * **只含自身变换**的轴对齐包围盒（父局部坐标）。溢出父容器读它——CSS 的
+   * `overflow:hidden` 就是在父的局部坐标系里剪的，用世界坐标会误判。
+   */
+  readonly localBounds?: UiRect;
   /** 容器内容区（border box 去掉 padding）；叶子等于 rect。 */
   readonly inner: UiRect;
   /** 叶子节点的内边距，绘制层据此把文字缩进（容器已按 inner 摆子节点，不再重复）。 */
@@ -461,6 +566,11 @@ export interface UiFrame {
   readonly gridPlace?: UiGridPlace;
   /** 文本因 maxLines 被截断（末行已补省略号）。 */
   readonly truncated?: boolean;
+  /**
+   * 脱离父容器排版：绝对落位、不参与父尺寸，因此**越出父框不算缺陷**。
+   * 骨架部件就是这种（小腿本来就要伸出大腿的框），门禁据它跳过 `ui/overflow`。
+   */
+  readonly outOfFlow?: boolean;
 }
 
 export interface UiControl {

@@ -69,37 +69,20 @@ interface Bucket {
 /**
  * 给批次打「落点中心 + 半径」，供远景裁撤判距。
  *
- * 分块关掉时一批覆盖全图，这时标一个很大的半径——`ChunkCuller` 会据此判定"这一批不能按距离裁"，
- * 从而保持原来的整批可见行为。只有真分了块，裁撤才有意义。
+ * 半径取 `InstancedMesh.boundingSphere`（three 用它做视锥剔除，已经把所有实例矩阵算进去），
+ * 而不是 `geometry.boundingSphere`——本工程的几何是 KHR_mesh_quantization 的 int16，
+ * 节点矩阵里带着反量化缩放，几何包围球是"量化单位"里的 3 万级数值，直接拿来当米用会
+ * 把所有批次都判成跨全图（实测 2,495 批全部豁免，裁撤等于没开）。
  */
-function tagChunkExtent(
-  instanced: THREE.InstancedMesh,
-  geometry: THREE.BufferGeometry,
-  matrices: readonly THREE.Matrix4[],
-): void {
-  let sumX = 0;
-  let sumY = 0;
-  let sumZ = 0;
-  for (const m of matrices) {
-    sumX += m.elements[12];
-    sumY += m.elements[13];
-    sumZ += m.elements[14];
+function tagChunkExtent(instanced: THREE.InstancedMesh): void {
+  const sphere = instanced.boundingSphere;
+  if (!sphere) {
+    instanced.userData.chunkCenter = { x: 0, y: 0, z: 0 };
+    instanced.userData.chunkRadius = Number.POSITIVE_INFINITY;
+    return;
   }
-  const n = Math.max(1, matrices.length);
-  const cx = sumX / n;
-  const cy = sumY / n;
-  const cz = sumZ / n;
-  let maxOffset = 0;
-  for (const m of matrices) {
-    const dx = m.elements[12] - cx;
-    const dy = m.elements[13] - cy;
-    const dz = m.elements[14] - cz;
-    maxOffset = Math.max(maxOffset, Math.sqrt(dx * dx + dy * dy + dz * dz));
-  }
-  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-  const geometryRadius = geometry.boundingSphere?.radius ?? 0;
-  instanced.userData.chunkCenter = { x: cx, y: cy, z: cz };
-  instanced.userData.chunkRadius = maxOffset + geometryRadius;
+  instanced.userData.chunkCenter = { x: sphere.center.x, y: sphere.center.y, z: sphere.center.z };
+  instanced.userData.chunkRadius = sphere.radius;
 }
 
 /**
@@ -232,8 +215,8 @@ export function compactAssetInstances(
     }
     instanced.computeBoundingSphere();
     // 记下这一批的落点范围：远景裁撤（`ChunkCuller`）靠它判断"这一批离相机多远"，
-    // 不必每帧重算 19k 个实例矩阵。半径用"落点最远距离 + 几何包围球"，保证实例没被算漏。
-    tagChunkExtent(instanced, bucket.geometry, bucket.matrices);
+    // 不必每帧重算 19k 个实例矩阵。
+    tagChunkExtent(instanced);
     root.add(instanced);
     draws++;
   }

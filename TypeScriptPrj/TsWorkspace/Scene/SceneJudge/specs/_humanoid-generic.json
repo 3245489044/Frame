@@ -1,0 +1,88 @@
+{
+  "schema": "scene-judge/spec/v1",
+  "id": "humanoid-generic",
+  "source": "manual · 通用契约（不针对任何具体模型，阈值取工程下限）",
+  "appliesTo": "任意由多个闭合/开放壳拼装的人形或机械角色 GLB",
+  "rules": [
+    {
+      "id": "tri-budget-generic",
+      "path": "contract.triangleCount",
+      "op": "lte",
+      "value": 400000,
+      "severity": "blocking",
+      "note": "超过此数通常是密度失控而非细节需要；预算由 spec 定，代码里没有"
+    },
+    {
+      "id": "no-degenerate",
+      "path": "topology.degenerate",
+      "op": "lte",
+      "value": 0,
+      "severity": "blocking",
+      "note": "零面积面会在着色时产生 NaN 法线"
+    },
+    {
+      "id": "no-nonmanifold",
+      "path": "topology.nonManifold",
+      "op": "lte",
+      "value": 0,
+      "severity": "blocking",
+      "note": "一条边挂三个以上面，法线无法定义，任何 DCC 都会报错"
+    },
+    {
+      "id": "no-shell-selfintersect",
+      "path": "topology.sameMeshSelfIntersect",
+      "op": "lte",
+      "value": 0,
+      "severity": "error",
+      "note": "同一个壳穿过自己是缺陷；不同壳互相穿插（眼球埋进脸、发片插进头壳）是装配常态，不计入"
+    },
+    {
+      "id": "winding-consistent",
+      "path": "topology.flippedEdgeRatio",
+      "op": "lte",
+      "value": 0.002,
+      "severity": "warn",
+      "note": "绕序不一致的边占比，超过 0.2% 会出现局部黑面"
+    },
+    {
+      "id": "mirror-symmetric",
+      "path": "geometry.symmetryDeviation.median",
+      "op": "lte",
+      "value": 0.0005,
+      "severity": "error",
+      "note": "镜像后最近点距离中位数 ≤ 0.5 mm。人形正脸不对称会立刻读成歪嘴歪眼"
+    },
+    {
+      "id": "min-feature-resolvable",
+      "path": "geometry.minFeature",
+      "op": "gte",
+      "value": 0.00015,
+      "severity": "warn",
+      "note": "边长 p5 ≥ 0.15 mm；小于此的特征在 1080p 全身画幅里折算不到一个像素"
+    },
+    {
+      "id": "no-over-creased",
+      "path": "curvature.creaseVertexRatio",
+      "op": "lte",
+      "value": 0.05,
+      "severity": "warn",
+      "note": "邻域法线最大偏角 >40° 的顶点不得超过 5%，否则读成满身折痕"
+    },
+    {
+      "id": "has-structure",
+      "path": "curvature.structureVertexRatio",
+      "op": "gte",
+      "value": 0.02,
+      "severity": "warn",
+      "note": "邻域偏角 >15° 的顶点至少 2%。低于此说明整个模型近似球面/平面，即所谓「面团」"
+    },
+    {
+      "id": "duplicate-vertices",
+      "path": "topology.duplicateVertexRatio",
+      "op": "lte",
+      "value": 0.2,
+      "severity": "info",
+      "note": "量化到 0.01 mm 后重合的顶点占比。接缝合处重复是正常的，超过 20% 说明拼接过碎"
+    }
+  ]
+}

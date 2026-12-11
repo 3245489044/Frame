@@ -1,0 +1,49 @@
+{
+  "schema": "scene-judge/spec/v1",
+  "id": "role_deepseek",
+  "extends": "_humanoid-generic.json",
+  "source": "manual · 本角色专属预算与比例（继承通用契约）",
+  "appliesTo": "role_deepseek · 1.62 m 二次元少女 · 纯程序化无贴图",
+  "rules": [
+    {
+      "id": "tri-budget-role",
+      "path": "contract.triangleCount",
+      "op": "lte",
+      "value": 260000,
+      "severity": "blocking",
+      "note": "人形中高模档，用户在 s63 之后已上调预算；上限 260k 仍留出余量"
+    },
+    {
+      "id": "tri-budget-lowest",
+      "path": "contract.triangleCount",
+      "op": "gte",
+      "value": 120000,
+      "severity": "warn",
+      "note": "低于 120k 时 30 列脸宽控制会退化到肉眼可见的折面"
+    },
+    {
+      "id": "body-proportion",
+      "path": "geometry.aspect.wh",
+      "op": "between",
+      "value": [0.2, 0.45],
+      "severity": "warn",
+      "note": "正立人形包围盒宽/高应在 0.2–0.45；超出说明四肢张开或整体被压扁"
+    },
+    {
+      "id": "subject-not-mushy",
+      "path": "subject.slopeRatio",
+      "op": "lte",
+      "value": 0.09,
+      "severity": "warn",
+      "note": "主体（皮肤）= 顶点最多的材质。缓坡占比（3°–15° 邻域偏角）不得超过 9%。原型件 5.7%，s63 7.4%，s65 13.5%——超过 9% 时五官边界开始糊成一片"
+    },
+    {
+      "id": "material-count",
+      "path": "contract.materialCount",
+      "op": "between",
+      "value": [4, 24],
+      "severity": "info",
+      "note": "材质超过 24 个时 draw call 开始吃掉小场景的性能"
+    }
+  ]
+}

@@ -158,8 +158,12 @@ export class TrackStream {
   /** 侧链的底鼓游标（按循环内帧号单调前进）。 */
   private duckNext = 0;
   private lastLoopPos = -1;
-  /** 侧链包络的递推量：`duckQ` 0→1 表示"压到底→完全恢复"。 */
-  private duckQ = 1;
+  /** 上一条循环里"最近的底鼓"在圈内的位置；回绕之后它是唯一能对上的时间锚点。 */
+  private lastKick = -1;
+  /** 已经至少跨过一次循环回绕：此时 `duckNext === 0` 意味着最近的底鼓在上一圈。 */
+  private wrapped = false;
+  /** 侧链包络的递推量：`duckQ` 0=不压、1=压到底，attack 段线性爬升、之后指数回落。 */
+  private duckQ = 0;
   private readonly duckMul: number;
   private reverbL = 0;
   private reverbR = 0;
@@ -191,6 +195,7 @@ export class TrackStream {
     this.kickFrames = notes
       .filter((note) => (library.voices[note.voiceId]?.instrument ?? "") === "kick")
       .map((note) => Math.round(note.start * this.sampleRate));
+    this.lastKick = this.kickFrames.length > 0 ? this.kickFrames[this.kickFrames.length - 1]! : -1;
 
     const duck = track.sidechain === null ? null : (track.sidechain ?? { depthDb: 3.5 });
     this.duck = duck && duck.depthDb > 0 && this.kickFrames.length > 0
@@ -240,6 +245,11 @@ export class TrackStream {
     this.dcPrevR = 0;
     this.duckGain = 1;
     this.duckNext = 0;
+    this.duckQ = 0;
+    this.wrapped = false;
+    // 游标复位而不清 `lastLoopPos`，会让 seek 后的第一帧被误判成"回绕"，
+    // 于是把开头到目标点之间的所有音符一次性重触发（拖进度条就是一声炸响）。
+    this.lastLoopPos = -1;
     this.reverb?.reset();
   }
 
@@ -260,6 +270,9 @@ export class TrackStream {
       // 这里必须是"比较一次"而不是每次跨循环再搜一遍：后者会让每个样本重复触发整圈音符。
       if (loopPos < this.lastLoopPos) {
         this.nextNote = 0;
+        // 侧链游标也要归零，否则新一圈的底鼓永远不会再被 >0 的游标看见。
+        this.duckNext = 0;
+        this.wrapped = true;
         this.lastLoopPos = 0;
       }
       this.lastLoopPos = loopPos;
@@ -271,16 +284,28 @@ export class TrackStream {
       }
 
       // 侧链：底鼓之后 5ms 压到底、150ms 指数恢复。指数用乘法递推，逐帧一次 exp 都不做。
+      //
+      // "距最近底鼓多久"必须按循环取模。回绕之后最近的底鼓落在上一圈，
+      // 直接用 loopPos 减它的圈内位置会得到负数：duckQ 变负、duckGain 被放大到上万倍，
+      // 于是每过一次循环点，整段音乐就变成削平的噪音（实测 +56.8dB、47.8% 样本超出 ±1）。
       if (duck) {
         while (this.duckNext < kickFrames.length && kickFrames[this.duckNext]! <= loopPos) {
           this.duckNext++;
           this.duckQ = 0;
         }
+        let since = -1;
         if (this.duckNext > 0) {
-          const since = loopPos - kickFrames[this.duckNext - 1]!;
+          since = loopPos - kickFrames[this.duckNext - 1]!;
+        } else if (this.wrapped && this.lastKick >= 0 && this.lastKick < loopFrames) {
+          since = loopPos + loopFrames - this.lastKick;
+        }
+        if (since >= 0) {
           this.duckQ = since < duck.attack ? since / duck.attack : this.duckQ * this.duckMul;
+          // 兜底：包络只允许落在 [0,1]，任何未来的算术错误最多是"该压没压"，不会变成增益失控。
+          this.duckQ = this.duckQ < 0 ? 0 : this.duckQ > 1 ? 1 : this.duckQ;
           this.duckGain = 1 - (1 - duck.floor) * this.duckQ;
-        } else if (this.duckGain < 1) {
+        } else {
+          this.duckQ = 0;
           this.duckGain = 1;
         }
       }

@@ -6,9 +6,10 @@
  * 必须等布局算出来才知道，归门禁管（`gates.ts`）。
  */
 
-import type { UiComponents, UiCondition, UiIssue, UiNode, UiScreen, UiStyle, UiTheme } from '../spec/types.js';
+import type { UiComponents, UiCondition, UiIssue, UiRigs, UiNode, UiScreen, UiStyle, UiTheme } from '../spec/types.js';
 import { parseColor, parseLength } from '../spec/tokens.js';
 import { resolveScreen } from '../expand/components.js';
+import { resolveLayers } from '../expand/layers.js';
 import { collectAssetRefs } from '../expand/assets.js';
 
 const KINDS = new Set(['box', 'text', 'bar', 'rule', 'list', 'grid', 'button', 'input', 'select', 'spacer']);
@@ -144,6 +145,28 @@ function walk(
       detail: `节点仍引用组件 "${node.use}"：校验前必须先 resolveScreen，或给 bakeScreen 传 components`,
     });
   }
+  if (node.layer !== undefined) {
+    out.push({
+      code: 'ui/unresolved-layer', severity: 'fail', screen: screen.id, node: id,
+      detail: `节点仍引用骨架 "${node.layer}"：校验前必须先 resolveLayers，或给 bakeScreen 传 layers`,
+    });
+  }
+  if (node.fit !== undefined) {
+    const fit = node.fit;
+    if (typeof fit.w !== 'number' || typeof fit.h !== 'number'
+      || !Number.isFinite(fit.w) || !Number.isFinite(fit.h) || fit.w <= 0 || fit.h <= 0) {
+      out.push({
+        code: 'ui/bad-fit', severity: 'fail', screen: screen.id, node: id,
+        detail: `fit 的 w/h 必须是正数，收到 ${String(fit.w)}×${String(fit.h)}`,
+      });
+    }
+    if (fit.mode !== undefined && fit.mode !== 'contain' && fit.mode !== 'cover') {
+      out.push({
+        code: 'ui/bad-fit', severity: 'fail', screen: screen.id, node: id,
+        detail: `fit.mode 只接受 contain/cover，收到 '${String(fit.mode)}'`,
+      });
+    }
+  }
   if (!KINDS.has(kind)) {
     out.push({ code: 'ui/bad-kind', severity: 'fail', screen: screen.id, node: id, detail: `未知 kind '${kind}'` });
   }
@@ -188,13 +211,6 @@ function walk(
   if (node.scroll !== undefined && node.scroll !== 'y' && node.scroll !== 'x' && node.scroll !== 'both') {
     out.push({ code: 'ui/bad-scroll', severity: 'fail', screen: screen.id, node: id, detail: `scroll 只接受 y/x/both，收到 '${String(node.scroll)}'` });
   }
-  // CSS 变换会连带转动子树，但布局按未变换矩形算子节点——容器的门禁判据因此会失真。
-  if (node.style?.transform !== undefined && (node.children?.length ?? 0) > 0) {
-    out.push({
-      code: 'ui/transform-with-children', severity: 'fail', screen: screen.id, node: id,
-      detail: '带 transform 的节点不能有子节点：子节点的位置/命中判据会与实际视觉不一致，请把变换下沉到叶子',
-    });
-  }
   if (node.interaction && !node.interaction.action && !node.interaction.actionBind) {
     out.push({ code: 'ui/missing-action', severity: 'fail', screen: screen.id, node: id, detail: 'interaction 没有 action' });
   }
@@ -234,12 +250,22 @@ function walk(
   return count;
 }
 
-export function validateScreen(screen: UiScreen, theme: UiTheme, components?: UiComponents): UiIssue[] {
+export function validateScreen(
+  screen: UiScreen,
+  theme: UiTheme,
+  components?: UiComponents,
+  layers?: UiRigs,
+): UiIssue[] {
   const out: UiIssue[] = [];
   const resolved = components ? resolveScreen(screen, components) : null;
   if (resolved) {
     out.push(...resolved.issues);
     screen = resolved.screen;
+  }
+  const expanded = layers ? resolveLayers(screen, layers) : null;
+  if (expanded) {
+    out.push(...expanded.issues);
+    screen = expanded.screen;
   }
   if (screen.schema !== 'ui-screen/v1') {
     out.push({ code: 'ui/schema', severity: 'fail', screen: screen.id ?? '?', detail: `schema 应为 ui-screen/v1，收到 '${String(screen.schema)}'` });

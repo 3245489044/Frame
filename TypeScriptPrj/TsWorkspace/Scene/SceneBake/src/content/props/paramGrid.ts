@@ -30,6 +30,7 @@ import {
   type ProfileStation,
 } from "../../bake/paramGrid.js";
 import { readNumber, readWarp } from "../../bake/kindParams.js";
+import { createTableMap, type CurveTable, type SectionSpec, type TableMapSpec } from "../../bake/mapFormulas.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 function readTriple(value: unknown, label: string, size: 2 | 3): number[] {
@@ -142,6 +143,102 @@ function readBump(raw: unknown, index: number): FieldBump {
   };
 }
 
+function readCurveTable(raw: unknown, label: string): CurveTable {
+  if (!Array.isArray(raw) || raw.length < 1) {
+    throw new Error(`paramGrid: ${label} 必须是 [[自变量, 值], ...]`);
+  }
+  return raw.map((row, index) => {
+    if (!Array.isArray(row) || row.length < 2) {
+      throw new Error(`paramGrid: ${label}[${index}] 必须是两个数`);
+    }
+    const x = row[0];
+    const y = row[1];
+    if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new Error(`paramGrid: ${label}[${index}] 分量必须是有限数`);
+    }
+    return [x, y] as const;
+  });
+}
+
+/**
+ * `map.type:"table"` 的读取：截面公式 + 三条调制曲线 + 特征带。
+ *
+ * 与 `net` 的分工：net 是「人给的点阵快照」，table 是「公式 + 参数」。
+ * 同一个形状两种写法都合法，但 table 才能随密度/风格变化重算——族里没有第二处「收口」。
+ */
+function readTableMap(row: Record<string, unknown>): TableMapSpec {
+  const rawSection = row["section"];
+  if (typeof rawSection !== "object" || rawSection === null) {
+    throw new Error("paramGrid: map.type=table 时需要 map.section");
+  }
+  const sectionRow = rawSection as Record<string, unknown>;
+  const rawProfile = sectionRow["profile"];
+  if (!Array.isArray(rawProfile) || rawProfile.length < 2) {
+    throw new Error("paramGrid: section.profile 至少 2 站");
+  }
+  const profile = rawProfile.map((item, index) => {
+    if (!Array.isArray(item) || item.length < 4) {
+      throw new Error(`paramGrid: section.profile[${index}] 必须是 [y, cz, rx, rz]`);
+    }
+    return item.slice(0, 4).map((value, column) => {
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw new Error(`paramGrid: section.profile[${index}][${column}] 不是有限数`);
+      }
+      return value;
+    });
+  });
+  const section: SectionSpec = {
+    profile,
+    profileSamples:
+      typeof sectionRow["profileSamples"] === "number" ? sectionRow["profileSamples"] : undefined,
+    power: sectionRow["power"] !== undefined ? readCurveTable(sectionRow["power"], "section.power") : undefined,
+    harmonics: Array.isArray(sectionRow["harmonics"])
+      ? (sectionRow["harmonics"] as unknown[]).map((item, index) => {
+          const harm = item as Record<string, unknown>;
+          const k = harm["k"];
+          if (typeof k !== "number" || !Number.isFinite(k)) {
+            throw new Error(`paramGrid: section.harmonics[${index}].k 不是有限数`);
+          }
+          return {
+            k,
+            phase: typeof harm["phase"] === "number" ? harm["phase"] : undefined,
+            ampX:
+              harm["ampX"] !== undefined
+                ? readCurveTable(harm["ampX"], `section.harmonics[${index}].ampX`)
+                : undefined,
+            ampZ:
+              harm["ampZ"] !== undefined
+                ? readCurveTable(harm["ampZ"], `section.harmonics[${index}].ampZ`)
+                : undefined,
+          };
+        })
+      : undefined,
+  };
+
+  if (row["mid"] === undefined || row["spread"] === undefined) {
+    throw new Error("paramGrid: map.type=table 时需要 map.mid 与 map.spread");
+  }
+  const features = Array.isArray(row["features"])
+    ? (row["features"] as unknown[]).map((item, index) => {
+        const feature = item as Record<string, unknown>;
+        const phi = feature["phi"];
+        const half = feature["half"];
+        if (typeof phi !== "number" || typeof half !== "number" || !Number.isFinite(phi) || !Number.isFinite(half)) {
+          throw new Error(`paramGrid: map.features[${index}] 需要 phi 与 half（度）`);
+        }
+        return { phi, half, profile: readCurveTable(feature["profile"], `map.features[${index}].profile`) };
+      })
+    : undefined;
+
+  return {
+    section,
+    mid: readCurveTable(row["mid"], "map.mid"),
+    spread: readCurveTable(row["spread"], "map.spread"),
+    width: row["width"] !== undefined ? readCurveTable(row["width"], "map.width") : undefined,
+    features,
+  };
+}
+
 function readField(raw: unknown): ParamFieldSpec | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw !== "object" || raw === null) throw new Error("paramGrid: field 必须是对象");
@@ -157,9 +254,9 @@ export function createParamGridProp(emit: PropEmit): PropBuilderEntry {
     params: [
       {
         name: "map",
-        type: "{type:'profile',stations:[{t,center,radii,power}]}",
+        type: "{type:'profile',stations:[{t,center,radii,power}]} | {type:'net',stations,vColumns} | {type:'table',section,mid,spread,width,features}",
         default: "必填",
-        note: "参数域 → 三维的映射。站表与 sweep 同源：center 沿母线、radii 是 [横向, 纵深] 半轴",
+        note: "参数域 → 三维的映射。profile：站表与 sweep 同源；net：控制点阵快照；table：截面公式 + 调制表（可随密度重算，脸/头这类整张皮用它）",
       },
       {
         name: "uLines",
@@ -200,16 +297,20 @@ export function createParamGridProp(emit: PropEmit): PropBuilderEntry {
       if (typeof rawMap !== "object" || rawMap === null) throw new Error("paramGrid: map 必填");
       const mapRow = rawMap as Record<string, unknown>;
       const mapType = mapRow["type"];
-      if (mapType !== "profile" && mapType !== "net") {
-        throw new Error(`paramGrid: 不支持的 map.type "${String(mapType)}"（profile 或 net）`);
+      if (mapType !== "profile" && mapType !== "net" && mapType !== "table") {
+        throw new Error(`paramGrid: 不支持的 map.type "${String(mapType)}"（profile / net / table）`);
       }
-      const rawStations = mapRow["stations"];
-      if (!Array.isArray(rawStations) || rawStations.length < 2) {
-        throw new Error("paramGrid: map.stations 至少需要 2 个站");
+      const rawStations = Array.isArray(mapRow["stations"]) ? (mapRow["stations"] as unknown[]) : undefined;
+      if (mapType !== "table") {
+        if (!rawStations || rawStations.length < 2) {
+          throw new Error("paramGrid: map.stations 至少需要 2 个站");
+        }
       }
 
       let baseMap: ParamMap;
-      if (mapType === "net") {
+      if (mapType === "table") {
+        baseMap = createTableMap(readTableMap(mapRow));
+      } else if (mapType === "net") {
         const rawColumns = mapRow["vColumns"];
         let vColumns: number[] | undefined;
         if (rawColumns !== undefined) {
@@ -221,9 +322,9 @@ export function createParamGridProp(emit: PropEmit): PropBuilderEntry {
             return item;
           });
         }
-        baseMap = createNetMap({ type: "net", stations: rawStations.map(readNetStation), vColumns });
+        baseMap = createNetMap({ type: "net", stations: rawStations!.map(readNetStation), vColumns });
       } else {
-        baseMap = createProfileMap({ type: "profile", stations: rawStations.map(readStation) });
+        baseMap = createProfileMap({ type: "profile", stations: rawStations!.map(readStation) });
       }
 
       const readLines = (key: string): number[] | undefined => {

@@ -24,6 +24,7 @@ export * from './spec/constants.js';
 export * from './spec/tokens.js';
 
 export * from './expand/components.js';
+export * from './expand/layers.js';
 export * from './expand/assets.js';
 
 export * from './layout/measure.js';

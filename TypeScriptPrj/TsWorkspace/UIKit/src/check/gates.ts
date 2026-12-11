@@ -17,7 +17,7 @@ import type { UiData, UiFrame, UiIssue, UiMeasure, UiTheme } from '../spec/types
 import { estimateMeasure } from '../layout/measure.js';
 import { composite, contrastRatio, parseColor, readPath } from '../spec/tokens.js';
 import { fontOfPaint, textWidth } from '../layout/text.js';
-import { boundsOf } from '../layout/transform.js';
+import { boundsOf, localBoundsOf } from '../layout/transform.js';
 import {
   CONTRAST_BODY,
   CONTRAST_LARGE,
@@ -139,19 +139,26 @@ export function runUiGates(input: UiGateInput): UiIssue[] {
     const inScroller = chain.some((entry) => entry.scroll !== undefined);
     const clippedByAncestor = chain.some((entry) => entry.style.clip);
 
-    if (!inScroller && (frame.rect.x < -1 || frame.rect.y < -1
-      || frame.rect.x + frame.rect.w > viewport.w + 1
-      || frame.rect.y + frame.rect.h > viewport.h + 1)) {
-      out.push({
-        code: 'ui/offscreen', severity: 'warn', screen, node: frame.node,
-        detail: `帧落在视口外：(${frame.rect.x}, ${frame.rect.y}, ${frame.rect.w}×${frame.rect.h}) > ${viewport.w}×${viewport.h}`,
-      });
+    if (!inScroller) {
+      // 视口是世界坐标系，所以用含祖先变换的世界盒子。
+      const box = boundsOf(frame);
+      if (box.x < -1 || box.y < -1
+        || box.x + box.w > viewport.w + 1
+        || box.y + box.h > viewport.h + 1) {
+        out.push({
+          code: 'ui/offscreen', severity: 'warn', screen, node: frame.node,
+          detail: `帧落在视口外：(${Math.round(box.x)}, ${Math.round(box.y)}, ${Math.round(box.w)}×${Math.round(box.h)}) > ${viewport.w}×${viewport.h}`,
+        });
+      }
     }
 
     const parent = frame.parent ? byKey.get(frame.parent) : undefined;
-    if (parent && !parent.style.clip && !parent.scroll && !inScroller && !clippedByAncestor && frame.kind !== 'bar') {
-      // 有变换时按 AABB 判：旋转后的角落可能已经压出父容器，而 `rect` 还在原位。
-      const box = boundsOf(frame);
+    // `outOfFlow`（骨架部件）：绝对落位、不贡献父尺寸，伸出父框是解剖学的必然，
+    // 不是排版溢出。它的位置约束改在装载骨架时按 design 框静态校验。
+    if (parent && !frame.outOfFlow && !parent.style.clip && !parent.scroll && !inScroller && !clippedByAncestor && frame.kind !== 'bar') {
+      // 溢出父容器按"只含自身变换"的盒子判：CSS 的 overflow:hidden 就是在父的
+      // 局部坐标系里剪的，用世界盒子会误判（父自己也转了的时候尤其明显）。
+      const box = localBoundsOf(frame);
       const overX = box.x + box.w - (parent.inner.x + parent.inner.w);
       const overY = box.y + box.h - (parent.inner.y + parent.inner.h);
       const underX = parent.inner.x - box.x;

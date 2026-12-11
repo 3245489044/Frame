@@ -4,7 +4,7 @@
     #   为什么需要：Guard/ 目录里的脚本不会自动被 launcher/build 调用；不登记 = 死脚本。
     #   两条硬规则：
     #     1) 登记必须带 ReverseVerification（伪造违规会红的证据命令 + 实测退出码），否则视为未登记；
-    #     2) Kind='PeriodicGate' 的守卫必须同时有 GateManifests 行（两条腿都要在）；
+    #     2) Kind='PeriodicGate' 仅表示「周期性守卫」，不再对应任何门禁登记册（门禁层已于 2026-12-11 废弃）；
     #        Kind='PreDeleteTool' 的守卫必须写 CallSite（谁在什么流程里调用），否则视为未接线。
     #   成本实测（2026-11-11，本机）：Rendering 边界 2.7s；跨模块符号扫描 83.5s（全量递归）。
     # ═══════════════════════════════════════════════════════════════════════════════════════
@@ -31,7 +31,7 @@
             Script = 'Frame\PowerShellScript\Guard\Assert-CrossModuleTypeReferences.ps1'
             Kind   = 'PreDeleteTool'
             # 工具本体是参数化的（-OwnerPath/-Symbols），只能按次调用；
-            # 它在调度里的「在跑」由自测门禁 CrossModuleGuardSelfTest 证明（见 GateManifests）。
+            # 它在调度里的「在跑」由自测脚本 Tests\ 下的用例证明（门禁登记册已废弃）。
             GateKey = 'CrossModuleGuardSelfTest'
             Owner  = 'WorkFlowMethod'
             Purpose = '删除/改名类型或命名空间前，扫归属模块外的引用；有命中即 exit 1 拒绝删除'

@@ -23,6 +23,8 @@ internal static class CarrierActivityClock
     private static readonly object Gate = new();
     private static readonly Dictionary<string, int> Sources = new(StringComparer.Ordinal);
     private static readonly Dictionary<long, (string Source, long Generation)> ActiveLeases = new();
+    /// <summary>名称式引用持有的租约（<see cref="Acquire(string)"/> 压入、<see cref="Release(string)"/> 弹出，后进先出）。</summary>
+    private static readonly Dictionary<string, List<Lease>> ManualLeases = new(StringComparer.Ordinal);
     private static long _leaseSequence;
     private static long _generation;
 
@@ -97,8 +99,28 @@ internal static class CarrierActivityClock
         }
     }
 
-    /// <summary>登记一个活动引用；同一 source 可重复 Acquire，每次 Release 抵消一个引用。</summary>
-    internal static void Acquire(string source) => AcquireLease(source).Dispose();
+    /// <summary>
+    /// 登记一个活动引用；同一 source 可重复 Acquire，每次 Release 抵消一个引用（**成对**）。
+    /// <para>旧实现写作 <c>AcquireLease(source).Dispose()</c> —— 取得引用后立刻释放，净效果为 0：
+    /// 拖拽期 <c>pointer-drag</c> / 飞行期 <c>card-flight</c> 的 <c>Acquire</c> 从未真正持有引用，
+    /// 16ms 时钟在这些活动期**不会启动**（而 Release 仍在扣减）。本方法现在真正持有租约，
+    /// 由 <see cref="Release(string)"/> 逐个弹出释放；引用计数仍只有一套实现（<see cref="AcquireLease"/> 的租约）。</para>
+    /// </summary>
+    internal static void Acquire(string source)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return;
+        var lease = AcquireLease(source);
+        lock (Gate)
+        {
+            if (!ManualLeases.TryGetValue(source, out var held))
+            {
+                held = new List<Lease>(1);
+                ManualLeases[source] = held;
+            }
+
+            held.Add(lease);
+        }
+    }
 
     /// <summary>
     /// 取得带唯一 token 与代次身份的活动引用。调用方持有 lease，Dispose/Release 幂等。
@@ -139,10 +161,33 @@ internal static class CarrierActivityClock
         }
     }
 
-    /// <summary>释放一个旧式名称引用；只减一次计数，不再一键移除同名源的全部引用。</summary>
+    /// <summary>
+    /// 释放一个名称引用：先弹出该源最近一次 <see cref="Acquire(string)"/> 持有的租约（一条引用），
+    /// 没有名称租约时才走旧的计数扣减（只减一次，不再一键移除同名源的全部引用）。
+    /// </summary>
     internal static void Release(string source)
     {
         if (string.IsNullOrWhiteSpace(source)) return;
+
+        Lease? popped = null;
+        lock (Gate)
+        {
+            if (ManualLeases.TryGetValue(source, out var held) && held.Count > 0)
+            {
+                var index = held.Count - 1;
+                popped = held[index];
+                held.RemoveAt(index);
+                if (held.Count == 0) ManualLeases.Remove(source);
+            }
+        }
+
+        if (popped is not null)
+        {
+            // 走租约的唯一释放路径（含代次校验与空闲停表），不在此处再扣一次计数。
+            popped.Dispose();
+            return;
+        }
+
         lock (Gate)
         {
             if (!Sources.TryGetValue(source, out var count) || count <= 0) return;
@@ -218,6 +263,8 @@ internal static class CarrierActivityClock
             if (cleared == 0 && _timer is null) return;
             Sources.Clear();
             ActiveLeases.Clear();
+            // 名称租约随之作废：其 Dispose 会因代次不匹配而空转，但条目本身不得残留（否则下次同名 Acquire 会弹出旧租约）。
+            ManualLeases.Clear();
             _generation++;
             _lastReason = reason;
             StopTimerLocked();

@@ -1,14 +1,14 @@
 # Baselines\ —— 门禁基线（纯数据）
 
-> 本目录 = 门禁的**基线/清册单源**；脚本内禁内联数值基线（守卫：`Operation\DSL\Meta\Check-GateBaselines.ps1`）。
+> 本目录 = 判据基线的**数据单源**；脚本内禁内联数值基线（原守卫 `Operation\DSL\Meta\Check-GateBaselines.ps1` 已随门禁层于 2026-12-11 删除，规约保留为人工核对口径）。
 
 ## 命名与类型
 
 | 项 | 约定 |
 |---|---|
-| 文件名 | `<Gate>.psd1`（与 `GateManifests.psd1` 的键同名；`Check-<Gate>.ps1` 用 `Import-GateBaseline -Name <Gate>` 装载） |
-| 落点 | 根层（单域/未分域）或 `<Domain>\<Gate>.psd1`（`Domain` 取自 `GateManifests.psd1`，与 `directory-map.json` 的 `gateDomains` 同源）；装载按**名字索引**解析，消费方无需知路径 |
-| 前缀 `_` | 非单件门禁基线（清册/登记表），如 `_inline-baselines.psd1` / `_generated-artifacts.psd1` / `_catalog.psd1`；**文件或任一路径段**以 `_` 开头即生效 |
+| 文件名 | `<Gate>.psd1`；`Check-<Gate>.ps1` 用 `Import-GateBaseline -Name <Gate>` 装载 |
+| 落点 | 根层（单域/未分域）或 `<Domain>\<Gate>.psd1`（`Domain` = 目录段本身）；装载按**名字索引**解析，消费方无需知路径 |
+| 前缀 `_` | 非单件基线（清册/登记表），如 `_generated-artifacts.psd1` / `_catalog.psd1`；**文件或任一路径段**以 `_` 开头即生效 |
 | 格式 | `Import-PowerShellDataFile` 可读的纯数据（仅字面量/数组/哈希表；禁表达式、禁变量） |
 | 每条基线 | **必带 `Origin`**，取值 `Derived` / `Debt` / `Verdict`（见下） |
 
@@ -19,7 +19,7 @@
 | 轴 | 取值 | 是否进目录 | 判定载体（结构事实） |
 |---|---|---|---|
 | **A1 角色** | `Data`（单件基线）/ `Register`（清册/登记表）/ `Lib`（原语代码） | ✅（扩展名 + `_` 前缀，零迁移） | 扩展名 `.psd1`/`.psm1` + 文件名/路径段 `_` 前缀 |
-| **A2 域** | `Agent` `Data` `Declarations` `Frame` `Meta` `Node` `Parsing` `Process` `Spec` `Usharp` `Build` | ✅（子目录 `<Domain>\`） | `GateManifests.psd1` 的 `Domain` 字段（单一生产者） |
+| **A2 域** | `Agent` `Data` `Declarations` `Frame` `Meta` `Node` `Parsing` `Process` `Spec` `Usharp` `Build` | ✅（子目录 `<Domain>\`） | 目录段本身（原 `GateManifests.psd1` 的 `Domain` 字段已随门禁层删除） |
 | **A3 来源** | `Derived` / `Debt` / `Verdict` | ❌ 只登记（同一文件可混含多 Origin 行） | 事实行 `Origin` / `DueWhen` |
 | **A4 形态** | `FactRow`（标量键）/ `Grid`（矩阵清单）/ `Table`（键→计数）/ `Registry`（异构登记表）/ `Flat`（未规整，债务）/ `Code` | ❌ 只登记（形态是校验策略，不是定位维度） | 文件内行键名与嵌套结构 |
 
@@ -85,17 +85,17 @@
 |---|---|
 | `Baselines\` 规范根（`<Domain>\<Gate>.psd1`；件数以文件系统为准，禁写死） | ✅ 单件基线按域落位（15 个域目录；`OrchestrationKernel` 死数据已删、`FixedSleepBaseline` 转登记册 `_fixed-sleep.psd1`）· 分类索引 `_catalog.psd1`（U12 双射，**批次 5 起随「并入 spec」计划退役**）· 装载按名字索引解析（消费方零路径耦合） |
 | **遗留子根** `Modules\Node\Baselines\` | ✅ **已并入规范根并删除**（禁第二基线根；U8「退役名再入即红」强制） |
-| 内联数值基线（`$*Baseline* = <n>` 形态） | ⚠️ **3 处 / 3 件**（2026-11-09 批次 5 实测；已登记 `_inline-baselines.psd1` 为 Debt，逐件外置后销账） |
+| 内联数值基线（`$*Baseline* = <n>` 形态） | ⚠️ 3 处 / 3 件（2026-11-09 批次 5 实测）；`_inline-baselines.psd1` 债务清册已随门禁层删除，现存处仅作人工核对 |
 | 事实行类型（`@{ Value; Origin; DueWhen }`） | ⏳ U9 已退役（批次 5）：其判的是单件基线载体，该载体由 `Gate\Spec\*.gate.psd1` 取代；存量裸值随迁移清掉 |
-| `_inline-baselines.psd1` 清册 | ⚠️ 3 件 Debt 在册（2026-11-09 批次 5；每件带 DueWhen，只减不增） |
+| `_inline-baselines.psd1` 清册 | ❌ 已删除（2026-12-11，随门禁层）；U2「在册性」不再可执行 |
 | **第二形态**：内联目标表（`<X> = <n>` 键值行） | ⏳ SR-1c：实测 **47 行 / 2 件**（`Check-SessionDuplication.ps1` 32 · `Check-ContentSingleSource.ps1` 15）+ `Check-AgentOrchestrationFlow.ps1` 的两张 `[ordered]@{}` 表（7 行）⇒ 待整体外置为 `<Gate>.psd1` |
 
-## 判据清单（守卫 = `Check-GateBaselines.ps1`）
+## 判据清单（原守卫 `Check-GateBaselines.ps1`，已随门禁层删除 ⇒ 下列为人工核对口径）
 
 | # | 判据 | 拦什么 |
 |---|---|---|
 | U1 | 内联数值基线清点 | 脚本内出现 `$*Baseline* = <十进制>` |
-| U2 | 在册性 | 内联基线未在 `_inline-baselines.psd1` 在册（拦新增；只减不增） |
+| U2 | ~~在册性~~ | **不可执行**（2026-12-11）：清册 `_inline-baselines.psd1` 已删，新增内联基线只能人工拦截 |
 | U3 | 条目类型 | `Origin` 非法（∉ Derived/Debt/Verdict）/ Debt·Verdict 缺 `DueWhen` |
 | U4 | 正对照 | 基线文件数 0 或 K1 事实 < 7（判据无标的 ⇒ 假绿） |
 | U5 | 负对照 | 合成样本未捕获 / 非赋值式样被误捕（正则被改坏） |
@@ -103,11 +103,11 @@
 | U7 | ~~接线一致性~~ | **已退役（批次 5）**：前提「消费脚本必为同名 `Check-<Gate>.ps1`」与 `_catalog.psd1` 的 `Consumer` 映射矛盾（合并门/策略文件被误判），实测 64 条全为误报；载体随 spec 迁移 |
 | U8 | 命名唯一性 | 规范函数名定义数 > 1；**退役名再入**（`Import-NodeGateBaseline` / `Get-LegacyBaselinesRoots`） |
 | U9 | ~~事实行类型强制~~ | **已退役（批次 5）**：判的是单件基线载体形态，该载体由 `Gate\Spec\*.gate.psd1` 取代 |
-| U10 | 声明面路径存在性 | 声明面（`GateManifests` / `Baselines\*.psd1` / 本 README / 门禁脚本头注）引用的 `…\Baselines\<X>.psd1` 不存在 |
+| U10 | 声明面路径存在性 | 声明面（`Baselines\*.psd1` / 本 README / 脚本头注）引用的 `…\Baselines\<X>.psd1` 不存在 |
 | U11 | ~~行形态唯一~~ | **已退役（批次 5）**：同 U9，随载体迁移 |
 | U12 | ~~分类索引双射~~ | **已退役（批次 5）**：`_catalog.psd1` 本身在合并方案 §5 第 3 批删除清单内；索引保留为说明性文档，不再由机器判红 |
 
-> 扫描面 = 「`Frame\PowerShellScript` 目录规约」 ∪ 「`GateManifests` 登记的 `Path` 所在目录」—— 后者覆盖 `Modules`/`Projects` 侧门禁（此前硬编码单根 ⇒ 覆盖漏洞）。
+> 扫描面 = `Frame\PowerShellScript` 目录规约 ∪ `Modules`/`Projects` 侧基线目录（此前硬编码单根 ⇒ 覆盖漏洞）。
 
 ## 命名唯一性（U8，SR-1f/SR-2a 实测教训）
 

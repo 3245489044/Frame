@@ -21,7 +21,7 @@
 
 .NOTES
     只用于**源文件**（ts/cs/ps1/...）；运行期数据（*.db*）、被 .gitignore 排除但仍需审计的生成物
-    必须继续使用定向 `Get-ChildItem`，并登记到 GateFileIndex.psd1 的 Allowlist。
+    必须继续使用定向 `Get-ChildItem`（此前的 `GateFileIndex.psd1` 债务清册已随门禁层于 2026-12-11 删除）。
 #>
 
 # 排除集单源：默认 -Exclude 取自 GateRuntime（不复制第二个正则常量）。

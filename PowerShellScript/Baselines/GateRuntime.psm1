@@ -1392,7 +1392,7 @@ function Get-GateUnrecognizedKind {
     return $script:GateUnrecognizedKind
 }
 
-<# 契约事实（A7）：GateFacts 的 contract-facts 包装已随死码删除（无调用点）。 #>
+<# 契约事实（A7）：GateFacts 模块与其 contract-facts 包装已于 2026-12-11 随门禁层整体删除（无调用点）。 #>
 
 
 # 兼容别名：域侧既有调用名（18 份 Add-Violation / 4 份 Get-Prop）无需改名即可接管。

@@ -197,7 +197,10 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
             return false;
 
         // 消息可能来自任一已附着的 Form/HWND，不能使用「最后 Attach 的窗口」去解释客户坐标。
-        var form = Form.FromHandle(m.HWnd) as Form;
+        // 且消息 HWND 多半是**子控件**（Panel/SplitterPanel 等不会把 MouseMove 冒泡给窗体），
+        // 因此必须由命中控件反查其宿主 Form：Form.FromHandle 只认「句柄本身就是窗体」，
+        // 对子控件句柄返回 null，会让子控件上的指针消息被整体丢弃（过滤器形同只在窗体空白处生效）。
+        var form = ResolveHostForm(m.HWnd);
         if (form is null || form.IsDisposed || !_windowStates.TryGetValue(form, out _)) return false;
 
         // 用系统光标位置而非消息坐标：鼠标消息可能落在不同子 HWND 上（客户坐标口径不一致），
@@ -223,6 +226,18 @@ public sealed class WinFormsPointerSource : ISurfacePointerSource, ISurfacePoint
 
         ApplyPointer(form, client, inside, m.Msg);
         return false;
+    }
+
+    /// <summary>
+    /// 由消息 HWND 反查宿主窗体：句柄本身是窗体 → 直接返回；句柄是子控件 → 沿 Control 链找其 Form。
+    /// 非本进程/WinForms 的句柄返回 null（不猜测）。
+    /// </summary>
+    private static Form? ResolveHostForm(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return null;
+        var control = Control.FromHandle(hwnd);
+        if (control is null) return null;
+        return control as Form ?? control.FindForm();
     }
 
     /// <summary>

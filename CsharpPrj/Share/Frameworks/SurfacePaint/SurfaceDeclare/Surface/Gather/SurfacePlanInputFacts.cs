@@ -256,25 +256,23 @@ public sealed record SurfacePlanHtmlPresentation(
             decision.Composition,
             decision.Reason);
 
+    /// <summary>
+    /// 多视图合取：**委托唯一实现** <see cref="SurfacePlanBundle.Conjoin"/>，规则不在此另写一遍。
+    /// <para>主视图未解析时页底结论由此得出：主语是「全部视图」，阻断视图只作为成分出现在原因码里
+    /// （旧实现在此复制了一份「首个 Opaque 视图原样返回」，与 <c>PageDecisionForPage</c> 构成两处同规则）。</para>
+    /// <para>空表 fail-safe 仍是「显式 Opaque + undeclared-view」，不吃窗口级上限。</para>
+    /// </summary>
     private static UiPageDecision Aggregate(
         IEnumerable<string> viewOrder,
         IReadOnlyDictionary<string, UiPageDecision> pageDecisions,
         UiPageDecision windowPageDecision)
-    {
-        UiPageDecision? firstTransparent = null;
-        foreach (var view in viewOrder)
-        {
-            if (!pageDecisions.TryGetValue(view, out var decision)) continue;
-            if (decision.HtmlBody == UiHtmlBodyKind.Opaque) return decision;
-            firstTransparent ??= decision;
-        }
-
-        // 与 SurfacePlanBundle.PageDecisionForPage 的空表/fail-safe 语义一致。
-        return firstTransparent ?? new UiPageDecision(
-            windowPageDecision.PageColorArgb,
-            UiHtmlBodyKind.Opaque,
-            UiWriteOutlet.CssBackground,
-            UiCarrierComposition.None,
-            UiReason.Format(UiPresentationPolicy.ReasonOpaqueUndeclaredView, "-"));
-    }
+        => SurfacePlanBundle.Conjoin(
+            viewOrder,
+            pageDecisions,
+            new UiPageDecision(
+                windowPageDecision.PageColorArgb,
+                UiHtmlBodyKind.Opaque,
+                UiWriteOutlet.CssBackground,
+                UiCarrierComposition.None,
+                UiReason.Format(UiPresentationPolicy.ReasonOpaqueUndeclaredView, "-")));
 }

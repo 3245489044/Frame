@@ -175,7 +175,7 @@ function Get-GateScriptLeafName {
     在 Domain 的候选目录内按叶子名发现；命中 > 1 即抛（歧义即红）。
     -AllowFallback 时，候选目录内未命中则在全 DSL\ 递归兜底。
 .PARAMETER Gate
-    门名（GateManifests.psd1 的键）。
+    门名（`Check-<门名>.ps1` 的 `<门名>`；无登记册，按叶子名发现）。
 .PARAMETER Domain
     登记 Domain（缺省 = 仅兜底 DSL\ 递归）。
 .PARAMETER AllowFallback

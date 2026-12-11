@@ -141,22 +141,69 @@ public sealed record SurfacePlanBundle(
         => view is not null && PageDecisions.ContainsKey(view);
 
     /// <summary>
-    /// 整页页底决策（**唯一聚合规则**）：单页承载全部声明视图时，逐视图结论取合取——
+    /// 整页页底决策（读面）：单页承载全部声明视图时，逐视图结论取合取——
     /// 任一视图不透明即整页不透明（禁把一个玻璃视图放大成整页透明）。
     /// <para>为什么需要聚合：宿主只有一份主题 CSS 推给所有 viewer，没有「每页一个视图」的事实
     /// （分析 11.17 E-02）；以控件名当视图键必然未命中，未命中再回落 Opaque 等于把逐视图分辨率丢掉。</para>
+    /// <para>规则本体只有一份：<see cref="Conjoin"/>。本属性与计划装配期的页场指纹都调它，
+    /// 不再各写一遍「首个 Opaque 视图原样返回」。</para>
     /// </summary>
-    public UiPageDecision PageDecisionForPage()
+    public UiPageDecision PageDecisionForPage() => Conjoin(Views.Keys, PageDecisions, PageDecisionFor(null));
+
+    /// <summary>聚合否决码（归本类所有：合取规则就写在这里，码不另设第二处声明）。</summary>
+    private const string ReasonAggregateOpaque = "page-aggregate-opaque";
+
+    /// <summary>
+    /// 逐视图页底结论的合取（**唯一实现**）：任一视图 Opaque ⇒ 整页 Opaque。
+    /// <para>页底决策的**主语是「全部视图」**：原因码自述这是聚合结论，并把首个阻断视图与其自身原因
+    /// 作为成分带出。旧写法把阻断视图的决策原样返回，上层日志于是用一张具体视图当页底主语——
+    /// 2026-12-11 14:26 run 的页级行同时出现「主视图未解析」与「view=history …不支持透明」，即此形。</para>
+    /// </summary>
+    /// <param name="viewOrder">参与合取的视图键（按计划顺序）。</param>
+    /// <param name="pageDecisions">逐视图页底决策。</param>
+    /// <param name="windowDecision">无任何视图结论时的 fail-safe 来源（窗口级/undeclared-view）。</param>
+    internal static UiPageDecision Conjoin(
+        IEnumerable<string> viewOrder,
+        IReadOnlyDictionary<string, UiPageDecision> pageDecisions,
+        UiPageDecision windowDecision)
     {
         UiPageDecision? firstTransparent = null;
-        foreach (var view in Views.Keys)
+        UiPageDecision? firstBlocker = null;
+        string? firstBlockerKey = null;
+        var blockers = 0;
+        var deciding = 0;
+        foreach (var view in viewOrder)
         {
-            if (!PageDecisions.TryGetValue(view, out var decision)) continue;
-            if (decision.HtmlBody == UiHtmlBodyKind.Opaque) return decision;
+            if (!pageDecisions.TryGetValue(view, out var decision)) continue;
+            deciding++;
+            if (decision.HtmlBody == UiHtmlBodyKind.Opaque)
+            {
+                blockers++;
+                if (firstBlocker is null)
+                {
+                    firstBlocker = decision;
+                    firstBlockerKey = view;
+                }
+
+                continue;
+            }
+
             firstTransparent ??= decision;
         }
 
-        return firstTransparent ?? PageDecisionFor(null);
+        if (firstBlocker is not null)
+        {
+            return new UiPageDecision(
+                firstBlocker.PageColorArgb,
+                UiHtmlBodyKind.Opaque,
+                firstBlocker.Outlet,
+                firstBlocker.Composition,
+                UiReason.Format(
+                    ReasonAggregateOpaque,
+                    $"blockers={blockers}/{deciding}/first={firstBlockerKey}/cause={firstBlocker.Reason}"));
+        }
+
+        return firstTransparent ?? windowDecision;
     }
 
     /// <summary>

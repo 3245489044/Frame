@@ -88,7 +88,7 @@ function Get-Role
 {
     param([Parameter(Mandatory = $true)][string]$File)
 
-    if ($File -match '(^|/)Check-[^/]*\.ps1$' -or $File -match 'GateManifests\.psd1$') { return 'Gate' }
+    if ($File -match '(^|/)Check-[^/]*\.ps1$') { return 'Gate' }
     if ($File -match '(^|/)CentralTest/') { return 'Test' }
     if ($File -match '\.(json|jsonc|ushar|psd1)$' -or $File -match '(^|/)Config/') { return 'Declaration' }
     if ($File -match '\.(cs|ts|js)$') { return 'Code' }

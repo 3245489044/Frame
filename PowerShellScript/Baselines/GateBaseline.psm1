@@ -121,7 +121,7 @@ function Get-BaselineSpecMetadata
     }
     catch
     {
-        # 索引缺失/损坏时仍允许按文件名装载事实基线；U13/GateSurfaceFresh 会单独判红。
+        # 索引缺失/损坏时仍允许按文件名装载事实基线（原 U13/GateSurfaceFresh 判红已随门禁层于 2026-12-11 删除，静默降级不再可见化）。
         $script:SpecModeByName = @{}
         $script:SpecPromotionByName = @{}
         $script:SpecBaselinePathByName = @{}

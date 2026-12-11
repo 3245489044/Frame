@@ -7,8 +7,9 @@
  */
 
 export type { BuildContext, PropBuilder, UpdateFn } from "./adapter/context.js";
-export { placeAsset, placePart, placeProp } from "./adapter/placement.js";
+export { orientedColliderAabb, placeAsset, placePart, placeProp } from "./adapter/placement.js";
 export type {
+  OrientedCollider,
   PlaceAssetOptions,
   PlacementContext,
   PlaceSpec,
@@ -51,10 +52,13 @@ export {
   applyChannelPolicy,
   channelOf,
   policyFor,
+  reportMaterialChannels,
 } from "./materialChannel.js";
 export type {
   MaterialChannel,
+  MaterialChannelEntry,
   MaterialChannelPolicy,
+  MaterialChannelReport,
 } from "./materialChannel.js";
 export {
   applyProceduralSurface,

@@ -22,7 +22,8 @@ public sealed record GatherStageResult(
     IReadOnlyList<string> Gathered,
     IReadOnlyList<string> Reused,
     long ElapsedMs,
-    int Builds = 0);
+    int Builds = 0,
+    IReadOnlyList<string>? Degraded = null);
 
 /// <summary>出口闭合违规（写未声明产物）—— 属判据失败，非可忽略异常。</summary>
 public sealed class GatherClosureViolationException : InvalidOperationException
@@ -139,6 +140,7 @@ public sealed class GatherHub
         var snapshot = Volatile.Read(ref _snapshot);
 
         var watch = Stopwatch.StartNew();
+                var degraded = new List<string>();
         foreach (var domain in stage.Needs)
         {
             if (string.IsNullOrWhiteSpace(domain))
@@ -159,7 +161,20 @@ public sealed class GatherHub
                 continue;
             }
 
-            var value = await ProduceAttributedAsync(producer, need, stage.Name, ct).ConfigureAwait(false);
+            object? value;
+            try
+            {
+                value = await ProduceWithBudgetAsync(producer, need, stage.Name, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && need.Optional)
+            {
+                // I2/I6：optional need 预算内未完成 ⇒ 一等降级（null 值 + Degraded 账），不否决阶段。
+                values[need.Domain] = null;
+                snapshot = PublishSnapshot(key, null);
+                degraded.Add(need.Domain);
+                continue;
+            }
+
             values[need.Domain] = value;
             snapshot = PublishSnapshot(key, value);
             gathered.Add(need.Domain);
@@ -190,6 +205,42 @@ public sealed class GatherHub
         }
     }
 
+    /// <summary>
+    /// need 级预算执行（L0）：BudgetMs&gt;0 时以需级令牌截止；optional 到期交上层降级，required 到期转带来源的异常。
+    /// <para>放弃等待 ≠ 停止工作（I5/P-C2）：未完成任务的异常仍被观察，避免 UnobservedTaskException。</para>
+    /// </summary>
+    private static async Task<object?> ProduceWithBudgetAsync(
+        IGatherProducer producer, GatherNeedSpec need, string stage, CancellationToken ct)
+    {
+        if (need.BudgetMs <= 0)
+        {
+            return await ProduceAttributedAsync(producer, need, stage, ct).ConfigureAwait(false);
+        }
+
+        using var budgeted = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budgeted.CancelAfter(need.BudgetMs);
+        var work = ProduceAttributedAsync(producer, need, stage, budgeted.Token);
+        try
+        {
+            return await work.WaitAsync(budgeted.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            _ = work.ContinueWith(
+                static task => _ = task.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted,
+                TaskScheduler.Default);
+
+            if (need.Optional)
+            {
+                throw;
+            }
+
+            throw new GatherStageFaultException(stage, need.Domain,
+                new TimeoutException($"need 预算到期（{need.BudgetMs}ms）"));
+        }
+    }
     /// <summary>按注册表取数（loc 反转）：域 → location → 实现，宿主不再自建 switch。</summary>
     public Task<GatherStageResult> GatherAsync(
         GatherStageSpec stage,

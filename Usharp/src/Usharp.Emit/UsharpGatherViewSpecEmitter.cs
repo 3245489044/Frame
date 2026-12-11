@@ -92,7 +92,9 @@ public static class UsharpGatherViewSpecEmitter
                     ["scope"] = UsharpRecordJson.Str(body, "scope", string.Empty),
                 };
                 if (UsharpRecordJson.Bool(body, "reusable", false)) node["reusable"] = true;
-                ((JsonArray)view["needs"]!).Add(node);
+                if (UsharpRecordJson.Bool(body, "optional", false)) node["optional"] = true;
+                var budgetMs = UsharpRecordJson.Int(body, "budgetMs", 0);
+                if (budgetMs > 0) node["budgetMs"] = budgetMs;                ((JsonArray)view["needs"]!).Add(node);
             }
             else if (id.StartsWith(ProducePrefix, StringComparison.Ordinal))
             {

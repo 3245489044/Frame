@@ -70,3 +70,48 @@ export function boreWorldDirection(geometry: WeaponGeometry, mount: WorldTransfo
   const tip = mount.localToWorld(geometry.boreAxis);
   return normalizeSafe(sub(tip, origin));
 }
+
+/** 诊断项：瞄准线、枪管轴线、枪口偏移三者的几何对照结果。 */
+export interface ShotGeometryCheck {
+  /** 瞄准方向与枪管轴线夹角（弧度）；0 = 完全平行。 */
+  readonly boreAngle: number;
+  /** 枪口相对瞄准射线起点的偏移向量（世界坐标，米）。 */
+  readonly muzzleOffset: Vec3;
+  /** 枪口到瞄准射线的最近距离（米）。 */
+  readonly muzzleOffsetLength: number;
+  /** 瞄准射线起点到枪口的直线距离（米）。 */
+  readonly muzzleDistance: number;
+}
+
+/**
+ * 几何对齐诊断：比较瞄准方向与枪管轴线夹角，并量出枪口相对瞄准射线的偏移。
+ * 纯数值计算，不做命中查询；供调试/门禁对照"弹道起点—枪口偏移"。
+ * @param aimOrigin 瞄准射线起点（相机眼位）。
+ * @param aimDirection 归一化瞄准方向。
+ * @param geometry 武器几何（枪管轴线、枪口局部坐标）。
+ * @param mount 挂点世界变换。
+ */
+export function checkShotGeometry(
+  aimOrigin: Vec3,
+  aimDirection: Vec3,
+  geometry: WeaponGeometry,
+  mount: WorldTransform,
+): ShotGeometryCheck {
+  const bore = boreWorldDirection(geometry, mount);
+  const muzzle = muzzleWorld(geometry, mount);
+  const dir = normalizeSafe(aimDirection);
+  const dot = Math.min(1, Math.max(-1, bore.x * dir.x + bore.y * dir.y + bore.z * dir.z));
+  const boreAngle = Math.acos(Math.abs(dot));
+
+  const muzzleOffset = sub(muzzle, aimOrigin);
+  const along = muzzleOffset.x * dir.x + muzzleOffset.y * dir.y + muzzleOffset.z * dir.z;
+  const perpendicular = {
+    x: muzzleOffset.x - along * dir.x,
+    y: muzzleOffset.y - along * dir.y,
+    z: muzzleOffset.z - along * dir.z,
+  };
+  const muzzleOffsetLength = Math.hypot(perpendicular.x, perpendicular.y, perpendicular.z);
+  const muzzleDistance = Math.hypot(muzzleOffset.x, muzzleOffset.y, muzzleOffset.z);
+
+  return { boreAngle, muzzleOffset, muzzleOffsetLength, muzzleDistance };
+}

@@ -42,12 +42,13 @@ export class SwayTrack implements Track {
     this.lambda = options.lambda ?? 9;
   }
 
-  update(ctx: TrackContext): FeedbackDelta {
+  update(ctx: TrackContext, target?: { x: number; y: number }): FeedbackDelta {
     const weight = clamp(ctx.swayWeight, 0, Number.POSITIVE_INFINITY);
-    const targetX = -ctx.angularVelocity.y * this.lateralGain * weight;
-    const targetY = ctx.angularVelocity.x * this.verticalGain * weight;
-    const targetRx = -ctx.angularVelocity.x * this.pitchGain * weight;
-    const targetRy = -ctx.angularVelocity.y * this.yawGain * weight;
+    // 显式目标值（项目已含重量/ADS 收敛）优先；否则由角速度反推滞后目标。
+    const targetX = target?.x ?? -ctx.angularVelocity.y * this.lateralGain * weight;
+    const targetY = target?.y ?? ctx.angularVelocity.x * this.verticalGain * weight;
+    const targetRx = target?.y ?? -ctx.angularVelocity.x * this.pitchGain * weight;
+    const targetRy = target?.x ?? -ctx.angularVelocity.y * this.yawGain * weight;
 
     this.px = damp(this.px, targetX, this.lambda, ctx.dt);
     this.py = damp(this.py, targetY, this.lambda, ctx.dt);

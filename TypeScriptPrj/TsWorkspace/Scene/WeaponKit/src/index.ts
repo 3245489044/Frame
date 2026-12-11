@@ -15,8 +15,10 @@
 export type {
   AimState,
   BallisticsConfig,
+  FireShotSpec,
   HitResolver,
   HitResult,
+  PelletPattern,
   ShotRay,
   WeaponGeometry,
 } from './ballistics/types.js';
@@ -36,12 +38,13 @@ export type { JitterOptions, RandomSource } from './ballistics/jitter.js';
 export {
   boreWorldDirection,
   buildShotRay,
+  checkShotGeometry,
   muzzleWorld,
   normalizeSafe,
   scale,
   sub,
 } from './ballistics/geometry.js';
-export type { WorldTransform } from './ballistics/geometry.js';
+export type { ShotGeometryCheck, WorldTransform } from './ballistics/geometry.js';
 
 // ─── 开火控制器 ──────────────────────────────────────────────
 

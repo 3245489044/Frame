@@ -14,6 +14,7 @@
 
 export type {
   AimMode,
+  ClipImpulse,
   FeedbackDelta,
   FeedbackState,
   Vec3Pose,
@@ -39,6 +40,8 @@ export { BobTrack } from './tracks/BobTrack.js';
 export type { BobOptions } from './tracks/BobTrack.js';
 export { ImpulseTrack } from './tracks/ImpulseTrack.js';
 export type { ImpulseOptions, ImpulseVector } from './tracks/ImpulseTrack.js';
+export { SlotTrack } from './tracks/SlotTrack.js';
+export type { SlotTrackOptions } from './tracks/SlotTrack.js';
 
 // ─── 装配合成器 ──────────────────────────────────────────────
 

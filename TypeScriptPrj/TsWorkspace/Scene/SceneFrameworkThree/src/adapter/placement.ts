@@ -28,7 +28,51 @@ export interface PlacementContext {
 
 export interface PlaceSpec {
   readonly mesh: THREE.Object3D;
-  readonly collider?: { readonly center: THREE.Vector3; readonly size: THREE.Vector3 };
+  readonly collider?: OrientedCollider;
+}
+
+/** 世界坐标碰撞盒；`yaw` 描述视觉体绕 `mesh.position` 的 Y 旋转。 */
+export interface OrientedCollider {
+  readonly center: THREE.Vector3;
+  readonly size: THREE.Vector3;
+  /**
+   * 视觉体绕 mesh 原点的 Y 旋转（弧度）。不给时跟随 `mesh.rotation.y`，
+   * `size` 视为旋转前的局部尺寸；确需世界轴向盒时显式传 `yaw: 0`。
+   */
+  readonly yaw?: number;
+}
+
+/**
+ * 把"挂在 mesh 原点下、绕 Y 旋转"的局部盒换算成世界 AABB。
+ *
+ * 只换 X/Z：Y 不受 Y 轴旋转影响。盒子中心相对 mesh 原点的偏移也会一起转，
+ * 所以货架这类原点在底面的组也能得到正确的中心，而不是只交换宽深。
+ */
+export function orientedColliderAabb(
+  pivot: THREE.Vector3,
+  collider: OrientedCollider,
+  yaw: number = collider.yaw ?? 0,
+): {
+  readonly center: THREE.Vector3;
+  readonly size: THREE.Vector3;
+} {
+  if (yaw === 0) return { center: collider.center, size: collider.size };
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const dx = collider.center.x - pivot.x;
+  const dz = collider.center.z - pivot.z;
+  return {
+    center: new THREE.Vector3(
+      pivot.x + dx * cos + dz * sin,
+      collider.center.y,
+      pivot.z - dx * sin + dz * cos,
+    ),
+    size: new THREE.Vector3(
+      Math.abs(cos) * collider.size.x + Math.abs(sin) * collider.size.z,
+      collider.size.y,
+      Math.abs(sin) * collider.size.x + Math.abs(cos) * collider.size.z,
+    ),
+  };
 }
 
 export interface PlaceAssetOptions {
@@ -50,7 +94,10 @@ export function placeProp(ctx: PlacementContext, spec: PlaceSpec): void {
     }
   });
   if (spec.collider) {
-    ctx.colliders.addCenter(spec.collider.center, spec.collider.size);
+    // 默认跟随视觉体自身的 yaw：程序化道具几乎都在 group.rotation.y 上转向，
+    // 逐个调用点补 yaw 迟早会漏；要世界轴向盒时显式传 `yaw: 0`。
+    const aabb = orientedColliderAabb(spec.mesh.position, spec.collider, spec.collider.yaw ?? spec.mesh.rotation.y);
+    ctx.colliders.addCenter(aabb.center, aabb.size);
   }
 }
 

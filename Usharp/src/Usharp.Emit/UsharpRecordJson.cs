@@ -45,6 +45,12 @@ internal static class UsharpRecordJson
         => TryBool(record, name, fallback, out var value) ? value : fallback;
 
     /// <summary>
+    /// <summary>整数读取：缺省/非法 ⇒ <paramref name="fallback"/>（调用方须自行判红，禁把非法当有效值）。</summary>
+    internal static int Int(UsharpRecord record, string name, int fallback)
+        => record.TryGet(name, out var raw)
+           && raw is UsharpScalar { Kind: not UsharpScalarKind.Bool } scalar
+           && int.TryParse(scalar.Text, out var parsed)
+            ? parsed : fallback;
     /// 严格读取布尔：缺省 ⇒ <paramref name="fallback"/> 且返回 true；
     /// 显式 null/字符串/数字或非法布尔文本 ⇒ 返回 false，由调用方诊断，禁止静默当成 false。
     /// </summary>

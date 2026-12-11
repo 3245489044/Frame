@@ -189,6 +189,14 @@ export interface WorldSpaceInjection {
   fragmentHead?: string;
   /** <map_fragment> 之后：改 diffuseColor / alpha。 */
   body?: string;
+  /**
+   * `body` 的插入锚点，默认 `#include <map_fragment>`。
+   *
+   * body 若还要写 `roughnessFactor` / `metalnessFactor`，必须改成
+   * `#include <roughnessmap_fragment>`：这两个变量在 roughnessmap 之前尚未声明，
+   * 写在 map_fragment 之后会直接编译失败。
+   */
+  bodyAnchor?: string;
   /** <normal_fragment_maps> 之后：改 normal。 */
   normalBody?: string;
   /** <opaque_fragment> 之后：改最终出射光。 */
@@ -212,7 +220,7 @@ export function injectWorldSpace(
   const varying = injection.varyingName ?? 'vWorldPos';
   const fragment: PatchChunk[] = [
     { anchor: '#include <common>', insert: `varying vec3 ${varying};\n${injection.fragmentHead ?? ''}` },
-    { anchor: '#include <map_fragment>', insert: injection.body ?? '' },
+    { anchor: injection.bodyAnchor ?? '#include <map_fragment>', insert: injection.body ?? '' },
   ];
   if (injection.normalBody) {
     fragment.push({ anchor: '#include <normal_fragment_maps>', insert: injection.normalBody });

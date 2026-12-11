@@ -310,7 +310,7 @@ export { FrameLoop } from "./runtime/loop.js";
 
 // ─── 导航（栅格 A*，纯数据、零 THREE）────────────────────────────
 
-export type { NavBox, NavPoint, NavGridOptions, NavRandom, NavBakeOptions } from "./world/navigation.js";
+export type { NavBox, NavPoint, NavGridOptions, NavRandom, NavBakeOptions, NavWorldGrid } from "./world/navigation.js";
 export { NavGrid, buildNavGrid } from "./world/navigation.js";
 
 // ─── 物理 ────────────────────────────────────────────────────

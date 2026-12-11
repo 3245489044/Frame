@@ -7,6 +7,8 @@
 
 import type { Vec3 } from 'scene-framework';
 
+export type { Vec3 };
+
 /** 瞄准状态：眼位、方向、模式与移动/空中状态，由项目侧算好传入。 */
 export interface AimState {
   /** 相机眼位（世界坐标）。 */
@@ -57,6 +59,22 @@ export interface WeaponGeometry {
   readonly muzzleLocal: Vec3;
   /** 瞄具光轴相对枪管的抬升（米）。 */
   readonly sightHeight: number;
+}
+
+/** 一次扳机的弹丸排布（扇面角度由武器 pattern 给出，框架只负责均分与扰动）。 */
+export interface PelletPattern {
+  /** 单次扳机的弹丸数（霰弹 >1，普通枪械为 1）。 */
+  readonly pelletCount: number;
+  /** 扇面总角度（弧度）；单发为 0。 */
+  readonly totalArc: number;
+}
+
+/** 一次开火批次的结算输入（词条/伤害/状态由项目侧解析，框架只给方向与扩散）。 */
+export interface FireShotSpec {
+  /** 归一化方向（世界坐标）。 */
+  readonly dir: Vec3;
+  /** 有效射程（米）。 */
+  readonly range: number;
 }
 
 /** 一发子弹的解析射线。 */

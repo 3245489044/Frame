@@ -21,7 +21,12 @@ public sealed record GatherSpecSet(string Schema, IReadOnlyDictionary<string, Ga
 /// <para><see cref="Scope"/> 参与复用键 <c>(Domain, Scope)</c>，避免跨作用域影子缓存。</para>
 /// <para>纪律：<c>cost</c> 已删除（全链路无读取点，"只登记不生效"的字段不得留在声明面）。</para>
 /// </summary>
-public sealed record GatherNeedSpec(string Domain, string Scope, bool Reusable = false);
+public sealed record GatherNeedSpec(
+    string Domain,
+    string Scope,
+    bool Reusable = false,
+    bool Optional = false,
+    int BudgetMs = 0);
 
 /// <summary>
 /// 一个聚拢阶段（四元契约的 Stage）：需要哪些 need + 依赖哪些阶段。

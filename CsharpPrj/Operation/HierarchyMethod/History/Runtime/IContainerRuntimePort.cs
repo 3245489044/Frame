@@ -1,3 +1,8 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
 namespace Operation.Container.Runtime;
 
 /// <summary>
@@ -27,4 +32,26 @@ public interface IContainerRuntimePort
 
     /// <summary>单 task 步进一轮（新消息单轮 send，或对运行中任务续跑）。</summary>
     Task<bool> StepAsync(string taskKey, string? input, CancellationToken ct = default);
-}
+    /// <summary>批量读取（缺省逐条回退；实现方宜覆写为一次批量查询，消除上层 N+1，P-A1）。</summary>
+    async Task<IReadOnlyDictionary<string, ContainerTaskRunStatus?>> GetStatusesAsync(
+        IReadOnlyCollection<string> taskKeys, CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, ContainerTaskRunStatus?>(StringComparer.OrdinalIgnoreCase);
+        if (taskKeys is null)
+        {
+            return result;
+        }
+
+        foreach (var key in taskKeys)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                continue;
+            }
+
+            result[key] = await GetStatusAsync(key, ct).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+} 

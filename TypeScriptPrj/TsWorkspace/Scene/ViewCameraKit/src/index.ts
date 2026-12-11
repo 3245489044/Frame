@@ -13,11 +13,16 @@
 
 export type {
   CameraPose,
+  ProjectionCheck,
   ProjectionParams,
   ViewCameraRigConfig,
   ViewFovPolicy,
 } from './rig/types.js';
-export { DEFAULT_VIEW_CAMERA_CONFIG, viewProjection } from './rig/types.js';
+export {
+  checkProjectionConsistency,
+  DEFAULT_VIEW_CAMERA_CONFIG,
+  viewProjection,
+} from './rig/types.js';
 
 // ─── 装配内核 ────────────────────────────────────────────────
 

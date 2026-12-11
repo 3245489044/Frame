@@ -46,7 +46,8 @@ public sealed record InitBatchResult(
 }
 
 /// <summary>
-/// 通用初始化命令执行器（框架级单一实现）：统一 <c>initCommands</c> 与 <c>lifecycle.onAfterLoad</c> 两条命令通道。
+/// <summary>内容未产出通知（P4：失败必须经唯一出口可见，不得只落日志）。</summary>
+public sealed record ContentFailureNotice(string Scope, string ReasonCode, string Stage, string Detail);/// 通用初始化命令执行器（框架级单一实现）：统一 <c>initCommands</c> 与 <c>lifecycle.onAfterLoad</c> 两条命令通道。
 /// 命令形态与「命令执行」同构 = 动词/符号 + 命名参数 + 输出目标：
 ///   - 裸函数名 → 经统一函数通道执行（旧 initCommandMode="function" 语义）；
 ///   - `exec &lt;符号&gt; [k=v...] [output=&lt;Control&gt;]` → 符号解析 + 命名参数 + 输出写回
@@ -55,6 +56,29 @@ public sealed record InitBatchResult(
 /// </summary>
 public static class InitCommandExecutor
 {
+    /// <summary>失败出口（宿主装配期挂接；缺失 ⇒ 可见化诊断，不静默）。</summary>
+    public static Action<ContentFailureNotice>? FailureOutlet { get; set; }
+
+    private static void PublishFailure(string scope, string reasonCode, string stage, string detail)
+    {
+        var outlet = FailureOutlet;
+        if (outlet is null)
+        {
+            FrontEndDrivenLog.Log("InitCommandExecutor_failure_outlet_missing",
+                new { scope, reasonCode, stage });
+            return;
+        }
+
+        try
+        {
+            outlet(new ContentFailureNotice(scope, reasonCode, stage, detail));
+        }
+        catch (Exception ex)
+        {
+            FrontEndDrivenLog.Log("InitCommandExecutor_failure_outlet_error",
+                new { scope, error = ex.Message, exceptionType = ex.GetType().FullName });
+        }
+    }
     /// <summary>
     /// 批量执行命令条目（逐条执行；单条异常不阻断后续条目）。
     /// <para>返回值 = 本次批量中**最差**结局：调用方据此决定 load 是否成功
@@ -104,6 +128,7 @@ public static class InitCommandExecutor
             catch (Exception ex)
             {
                 worst = Worse(worst, CallOutcomeKind.Failed);
+                PublishFailure(scope, "init-command-exception", "init-command", entry);
                 FrontEndDrivenLog.Log("InitCommandExecutor_error",
                     new { scope, command = entry, error = ex.Message, exceptionType = ex.GetType().FullName });
             }
@@ -166,6 +191,7 @@ public static class InitCommandExecutor
             catch (Exception ex)
             {
                 kind = CallOutcomeKind.Failed;
+                PublishFailure(scope, "init-command-exception", "init-command", entry);
                 FrontEndDrivenLog.Log("InitCommandExecutor_error",
                     new { scope, command = entry, error = ex.Message, exceptionType = ex.GetType().FullName });
             }

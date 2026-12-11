@@ -11,9 +11,11 @@
  */
 
 import {
+  checkProjectionConsistency,
   DEFAULT_VIEW_CAMERA_CONFIG,
   viewProjection,
   type CameraPose,
+  type ProjectionCheck,
   type ProjectionParams,
   type ViewCameraRigConfig,
 } from './types.js';
@@ -83,5 +85,10 @@ export class ViewCameraRig {
   /** 窗口尺寸变化时更新宽高比。 */
   resize(aspect: number): void {
     this.mainPose.aspect = aspect;
+  }
+
+  /** 主/视图相机投影一致性对照（诊断用）。 */
+  checkProjection(): ProjectionCheck {
+    return checkProjectionConsistency(this.mainProjection(), this.viewProjection());
   }
 }

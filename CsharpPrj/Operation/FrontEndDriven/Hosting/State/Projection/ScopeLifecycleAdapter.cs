@@ -264,8 +264,9 @@ public sealed class ScopeLifecycleAdapter : IScopeLifecycle
                         _ => LoadReasonCode.PostLoadFailed,
                     };
                     // D21：超时/失败行必须能回答「最后完成段是什么」——阶段轨迹来自 LoadSession（唯一会话对象）。
+                                        var workStillRunning = !afterLoadWork.IsCompleted;
                     var detail = hook.Outcome == TimeoutOutcome.Abandoned
-                        ? $"batchBudget={_afterLoadBudget.TotalMilliseconds:F0}ms; itemCap={UiTimeouts.AfterLoadCap.TotalMilliseconds:F0}ms; work-still-running=true; loadStages=[{LoadSession.DescribeStages()}]"
+                        ? $"batchBudget={_afterLoadBudget.TotalMilliseconds:F0}ms; itemCap={UiTimeouts.AfterLoadCap.TotalMilliseconds:F0}ms; work-still-running={(workStillRunning ? "true" : "false")}; loadStages=[{LoadSession.DescribeStages()}]"
                         : $"{hook.Outcome}: {hook.Error?.Message}; loadStages=[{LoadSession.DescribeStages()}]";
                     return Reject(LoadPhase.PostLoad, reason, detail,
                         result.MountedCount, result.HostActualChildCount);

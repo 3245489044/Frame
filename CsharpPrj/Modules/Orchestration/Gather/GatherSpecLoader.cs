@@ -182,6 +182,15 @@ public static class GatherSpecLoader
                 {
                     issues.Add($"[V11] 视图 '{pair.Key}' need 域名非法：'{need.Domain}'（须匹配 {GatherSchema.NamePattern}）");
                 }
+                if (need.Optional && need.BudgetMs <= 0)
+                {
+                    issues.Add($"[V18] 视图 '{pair.Key}' need '{need.Domain}' 标 optional 但缺 budgetMs（optional 必须带需级预算）");
+                }
+
+                if (need.BudgetMs < 0 || need.BudgetMs > 60000)
+                {
+                    issues.Add($"[V18] 视图 '{pair.Key}' need '{need.Domain}' 的 budgetMs={need.BudgetMs} 越界（∈ [0,60000]）");
+                }
             }
 
             var stageNames = new HashSet<string>(StringComparer.Ordinal);
@@ -483,7 +492,9 @@ public static class GatherSpecLoader
                 needs.Add(new GatherNeedSpec(
                     ReadText(needNode["domain"]) ?? string.Empty,
                     ReadText(needNode["scope"]) ?? string.Empty,
-                    ReadBool(needNode["reusable"])));
+                    ReadBool(needNode["reusable"]),
+                    ReadBool(needNode["optional"]),
+                    ReadInt(needNode["budgetMs"])));
             }
         }
 
@@ -628,4 +639,19 @@ public static class GatherSpecLoader
 
     private static bool ReadBool(JsonNode? node)
         => node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+    /// <summary>严格整数读取：非整数字面量 ⇒ 回退 0（由 V18 对 optional 缺预算判红，禁静默当有效值）。</summary>
+    private static int ReadInt(JsonNode? node)
+    {
+        if (node is not JsonValue value)
+        {
+            return 0;
+        }
+
+        if (value.TryGetValue<int>(out var direct))
+        {
+            return direct;
+        }
+
+        return value.TryGetValue<string>(out var text) && int.TryParse(text, out var parsed) ? parsed : 0;
+    }
 }

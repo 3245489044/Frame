@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,4 +24,32 @@ public interface IRunStateSource
 
     /// <summary>取单个实体的运行态；无该实体事实 → null。</summary>
     Task<LevelRunState?> GetAsync(LevelRef reference, CancellationToken ct = default);
-}
+    /// <summary>
+    /// 批量取运行态（键 = <see cref="LevelRef.Key"/>）：缺省逐条回退；
+    /// 实现方覆写为一次批量查询（消除上层 N+1，P-A1）。
+    /// </summary>
+    async Task<IReadOnlyDictionary<string, LevelRunState>> GetManyAsync(
+        IReadOnlyList<LevelRef> references, CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, LevelRunState>(StringComparer.Ordinal);
+        if (references is null)
+        {
+            return result;
+        }
+
+        foreach (var reference in references)
+        {
+            if (reference.IsEmpty)
+            {
+                continue;
+            }
+
+            var state = await GetAsync(reference, ct).ConfigureAwait(false);
+            if (state is not null)
+            {
+                result[reference.Key] = state;
+            }
+        }
+
+        return result;
+    }}

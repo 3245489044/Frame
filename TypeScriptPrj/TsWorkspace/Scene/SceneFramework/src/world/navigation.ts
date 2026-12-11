@@ -23,6 +23,18 @@ export interface NavPoint {
   readonly z: number;
 }
 
+/**
+ * 一张世界坐标格网（地形高度场、可达性图、遮罩图都符合这个形状）。
+ * `(i,j)` 对应的世界点是 `(x0 + i * cell, z0 + j * cell)`，与场采样口径一致。
+ */
+export interface NavWorldGrid {
+  readonly x0: number;
+  readonly z0: number;
+  readonly cell: number;
+  readonly nx: number;
+  readonly nz: number;
+}
+
 export interface NavGridOptions {
   readonly minX: number;
   readonly minZ: number;
@@ -207,6 +219,30 @@ export class NavGrid {
     const cell = this.cellOf(x, z);
     if (!cell) return;
     this.blocked[cell.j * this.cols + cell.i] = 1;
+  }
+
+  /**
+   * 按一张世界坐标格网批量涂黑：`(i,j)` 先用格网自身还原世界坐标，再映射到导航格。
+   *
+   * 这是给"可达性/遮罩图和导航网格步长不同"的场景用的：调用方只描述格网里哪些格该挡，
+   * 不需要知道两个网格的原点和步长。注意坐标取格点为 `x0 + i*cell`（与高度场采样一致），
+   * 不是格心；若来源是格心，调用方自行加 `cell/2`。
+   *
+   * @returns 实际涂黑的导航格数（落在导航范围外的格不计）。
+   */
+  blockWorldCells(grid: NavWorldGrid, isBlocked: (i: number, j: number) => boolean): number {
+    let blocked = 0;
+    for (let j = 0; j < grid.nz; j++) {
+      const z = grid.z0 + j * grid.cell;
+      for (let i = 0; i < grid.nx; i++) {
+        if (!isBlocked(i, j)) continue;
+        const cell = this.cellOf(grid.x0 + i * grid.cell, z);
+        if (!cell) continue;
+        this.blocked[cell.j * this.cols + cell.i] = 1;
+        blocked++;
+      }
+    }
+    return blocked;
   }
 
   /** 找最近的可走格；默认最多外扩 10 格。 */

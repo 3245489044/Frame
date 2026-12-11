@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Net;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,6 +12,26 @@ using UiBackend.Html;
 using UiBackend.Abstractions;
 
 namespace Plate.HtmlViewer;
+/// <summary>内容出口三态（P4）：未产出不得伪装成「空内容」占位。</summary>
+public enum HtmlContentKind { Content, Degraded, NotProduced }
+
+/// <summary>内容状态载荷（唯一出口）：NotProduced 必须带原因码/阶段/明细。</summary>
+public sealed record HtmlContentState(
+    HtmlContentKind Kind,
+    string? Html = null,
+    IReadOnlyList<string>? Reasons = null,
+    string? ReasonCode = null,
+    string? Stage = null,
+    string? Detail = null)
+{
+    public static HtmlContentState Content(string html) => new(HtmlContentKind.Content, html);
+
+    public static HtmlContentState Degraded(string html, IReadOnlyList<string> reasons)
+        => new(HtmlContentKind.Degraded, html, reasons);
+
+    public static HtmlContentState NotProduced(string reasonCode, string? stage = null, string? detail = null)
+        => new(HtmlContentKind.NotProduced, null, null, reasonCode, stage, detail);
+}
 
 /// <summary>
 /// WinForms 内嵌 HTML 查看器（可信富文本通道）：持有 body HTML 片段 → <see cref="HtmlDocumentRenderer"/> 包页壳 →
@@ -45,6 +67,8 @@ public sealed class HtmlViewer : WebView2, IHtmlChannel, IUiBridgeReadiness, IWe
 
     private bool _defaultShown;
     private string? _lastHtml;
+    private bool _stateWritten;
+    private HtmlContentState? _lastState;
 
     /// <summary>控件级主题（<see cref="Theme"/>）的文档记忆：同一主题实例 + 同一 CSS 串 ⇒ 不重复构造 ThemeDocument
     /// （文档是 <see cref="HtmlDocumentRenderer.EffectiveCss"/> 身份记忆的键，逐次新建会让「生效 CSS 只拼一次」失效）。</summary>
@@ -124,6 +148,8 @@ public sealed class HtmlViewer : WebView2, IHtmlChannel, IUiBridgeReadiness, IWe
     private async Task EnsureDefaultAsync()
     {
         try
+            // 默认占位只在「从未被写过」时出现；NotProduced 等一等状态必须显示原因页而非占位。
+            if (_stateWritten) return;
         {
             await _lifecycle.EnsureReadyAsync(CancellationToken.None);
         }
@@ -142,12 +168,55 @@ public sealed class HtmlViewer : WebView2, IHtmlChannel, IUiBridgeReadiness, IWe
     [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
     public async Task SetHtmlAsync(string? html, CancellationToken ct = default)
     {
+        _stateWritten = true;
         await _marshaler.RunAsync(c => new ValueTask(_lifecycle.RenderAsync(html, c)), ct).ConfigureAwait(false);
         // 整页导航会清掉运行期 inline 锚点：通知推送方清缓存并重推（否则值未变会被去重跳过）。
         HtmlViewerLiveRegistry.NotifyContentWritten(this);
     }
 
-    /// <summary>宿主内容写回协调器（D2 单写者）：由 <see cref="UiBackend.Html.HtmlBackendRuntime"/> 在装配时挂接。
+
+    /// <summary>内容状态写入口（唯一出口）：Content/Degraded/NotProduced 三态各自可见；默认占位只在从未写过时出现。</summary>
+    public async Task WriteContentStateAsync(HtmlContentState state, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        _stateWritten = true;
+        _lastState = state;
+        await WriteContentAsync(BuildContentStateBody(state), ct, UiBackend.Abstractions.UiWriteSource.Mount)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>内容状态 → body 片段（纯函数，可单测）：含 data-content-state 根标记与原因页。</summary>
+    public static string BuildContentStateBody(HtmlContentState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return state.Kind switch
+        {
+            HtmlContentKind.NotProduced => RenderNotProduced(state),
+            HtmlContentKind.Degraded => RenderDegraded(state),
+            _ => state.Html ?? string.Empty,
+        };
+    }
+
+    private static string RenderNotProduced(HtmlContentState state)
+    {
+        var code = WebUtility.HtmlEncode(state.ReasonCode ?? "unknown");
+        var stage = string.IsNullOrWhiteSpace(state.Stage)
+            ? string.Empty
+            : "，阶段 " + WebUtility.HtmlEncode(state.Stage);
+        var detail = string.IsNullOrWhiteSpace(state.Detail)
+            ? string.Empty
+            : "<pre>" + WebUtility.HtmlEncode(state.Detail) + "</pre>";
+        return "<div class=\"empty content-state\" data-content-state=\"not-produced\" data-reason=\""
+               + code + "\"><p>内容未产出（" + code + stage + "）</p>" + detail + "</div>";
+    }
+
+    private static string RenderDegraded(HtmlContentState state)
+    {
+        var reasons = state.Reasons is { Count: > 0 }
+            ? "<ul>" + string.Concat(state.Reasons.Select(static r => "<li>" + WebUtility.HtmlEncode(r) + "</li>")) + "</ul>"
+            : string.Empty;
+        return "<div class=\"content-state\" data-content-state=\"degraded\">" + reasons + (state.Html ?? string.Empty) + "</div>";
+    }    /// <summary>宿主内容写回协调器（D2 单写者）：由 <see cref="UiBackend.Html.HtmlBackendRuntime"/> 在装配时挂接。
     /// 挂接后，所有「输出 → 页面内容」的落地（值契约 / ECS 输出 / 消息桥）统一经协调器（reconcile / 去重 / 区域，保态）。</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Func<string, UiBackend.Abstractions.UiWriteSource, CancellationToken, Task>? HostContentWriter

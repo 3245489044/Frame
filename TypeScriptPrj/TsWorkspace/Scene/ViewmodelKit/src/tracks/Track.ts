@@ -28,8 +28,8 @@ export interface TrackContext {
 export interface Track {
   /** 本帧差量；轨道内部复用缓冲，不要长期持有引用。 */
   readonly delta: FeedbackDelta;
-  /** 推进轨道状态。 */
-  update(ctx: TrackContext): FeedbackDelta;
+  /** 推进轨道状态；`swayTarget` 为可选的显式摆动目标。 */
+  update(ctx: TrackContext, swayTarget?: { x: number; y: number }): FeedbackDelta;
   /** 清空状态与差量：切枪/重置时调用。 */
   reset(): void;
 }

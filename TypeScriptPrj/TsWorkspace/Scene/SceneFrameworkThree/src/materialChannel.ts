@@ -65,6 +65,64 @@ export function channelOf(material: THREE.Material): MaterialChannel {
   return "opaque";
 }
 
+/** 单个材质的通道诊断条目。 */
+export interface MaterialChannelEntry {
+  /** 材质对象标识（调试用，不暴露内部 id 语义）。 */
+  readonly name: string;
+  /** 归属通道。 */
+  readonly channel: MaterialChannel;
+  /** 深度写开关。 */
+  readonly depthWrite: boolean;
+  /** renderOrder。 */
+  readonly renderOrder: number;
+  /** alphaTest 裁剪阈值。 */
+  readonly alphaTest: number;
+}
+
+/** 视图层材质通道统计结果。 */
+export interface MaterialChannelReport {
+  /** 按通道分组的材质条目。 */
+  readonly byChannel: Record<MaterialChannel, MaterialChannelEntry[]>;
+  /** 各通道材质数量。 */
+  readonly counts: Record<MaterialChannel, number>;
+  /** 透明通道是否存在深度写（异常：透明材质一般不写深度）。 */
+  readonly transparentDepthWrite: boolean;
+}
+
+/**
+ * 材质通道诊断：遍历一组材质，按通道归类并统计深度写 / renderOrder / 裁剪。
+ * 纯 Three.js 读取，不修改材质；供调试/门禁对照"视图层材质通道分布"。
+ * @param materials 待统计的材质集合。
+ */
+export function reportMaterialChannels(
+  materials: readonly THREE.Material[],
+): MaterialChannelReport {
+  const byChannel: Record<MaterialChannel, MaterialChannelEntry[]> = {
+    opaque: [],
+    alphaTest: [],
+    transparent: [],
+  };
+  const counts: Record<MaterialChannel, number> = { opaque: 0, alphaTest: 0, transparent: 0 };
+
+  for (const material of materials) {
+    const std = material as THREE.MeshStandardMaterial;
+    const order = (material as THREE.MeshStandardMaterial & { renderOrder?: number }).renderOrder ?? 0;
+    const channel = channelOf(material);
+    const entry: MaterialChannelEntry = {
+      name: material.name,
+      channel,
+      depthWrite: material.depthWrite,
+      renderOrder: order,
+      alphaTest: std.alphaTest ?? 0,
+    };
+    byChannel[channel].push(entry);
+    counts[channel] += 1;
+  }
+
+  const transparentDepthWrite = byChannel.transparent.some((entry) => entry.depthWrite);
+  return { byChannel, counts, transparentDepthWrite };
+}
+
 /** 策略查询：按材质回推通道，返回对应策略。 */
 export function policyFor(material: THREE.Material): MaterialChannelPolicy {
   return CHANNEL_POLICIES[channelOf(material)];

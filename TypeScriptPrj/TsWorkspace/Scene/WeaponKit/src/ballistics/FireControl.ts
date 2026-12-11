@@ -14,9 +14,12 @@ import { buildShotRay, muzzleWorld, type WorldTransform } from './geometry.js';
 import type {
   AimState,
   BallisticsConfig,
+  FireShotSpec,
   HitResolver,
   HitResult,
+  PelletPattern,
   ShotRay,
+  Vec3,
   WeaponGeometry,
 } from './types.js';
 
@@ -29,6 +32,8 @@ export interface FireControlOptions {
 /** 一次开火解析出的批次。 */
 export interface ShotBatch {
   readonly rays: readonly ShotRay[];
+  /** 框架解析出的每发方向与射程；词条/伤害/状态由项目侧结算。 */
+  readonly shots: readonly FireShotSpec[];
   /** 命中查询结果（按发对应；项目侧 resolver 填充）。 */
   readonly hits: readonly HitResult[];
 }
@@ -65,30 +70,37 @@ export class FireControl {
    * @param aim 瞄准状态（眼位/方向/模式/移动/空中）。
    * @param geometry 武器几何（枪管/枪口/瞄具高度）。
    * @param mount 挂点世界变换（换算枪口坐标）。
-   * @param pelletCount 弹丸数（霰弹 >1，普通枪械为 1）。
+   * @param pattern 弹丸数与扇面排布（单发弧长 0）。
    */
-  fire(aim: AimState, geometry: WeaponGeometry, mount: WorldTransform, pelletCount = 1): ShotBatch {
+  fire(aim: AimState, geometry: WeaponGeometry, mount: WorldTransform, pattern: PelletPattern): ShotBatch {
     const config = this.config;
-    if (!config) return { rays: [], hits: [] };
+    if (!config) return { rays: [], shots: [], hits: [] };
 
     this.spread.addBloom(aim.adsBlend);
     const sample = this.spread.sample(aim);
     const muzzle = muzzleWorld(geometry, mount);
 
     const rays: ShotRay[] = [];
+    const shots: FireShotSpec[] = [];
     const hits: HitResult[] = [];
+    const count = Math.max(1, pattern.pelletCount);
 
-    for (let i = 0; i < Math.max(1, pelletCount); i++) {
-      const direction = jitterDirection(aim.direction, sample.total, this.random);
+    for (let i = 0; i < count; i++) {
+      // 扇面均分：单发偏 0；多发从 −半角 到 +半角，端点不重复。
+      const yaw = count === 1 ? 0 : pattern.totalArc * (i / (count - 1) - 0.5);
+      const fanned = yaw === 0 ? aim.direction : yawed(aim.direction, yaw);
+      // 扇面之后再叠一层圆盘抖动：扇面负责铺开，抖动负责不机械。
+      const direction = jitterDirection(fanned, sample.total, this.random);
       const ray = buildShotRay(aim.origin, direction, muzzle, config.range);
       rays.push(ray);
+      shots.push({ dir: { ...direction }, range: config.range });
 
       if (this.resolver) {
         hits.push(...this.resolver(ray.origin, ray.direction, ray.distance));
       }
     }
 
-    return { rays, hits };
+    return { rays, shots, hits };
   }
 
   /** 读取当前扩散/bloom 采样（诊断/UI 用）。 */
@@ -101,8 +113,20 @@ export class FireControl {
     return this.spread.bloomState().value;
   }
 
+  /** 采样本帧扩散（基础 + bloom），诊断/准星圈用。 */
+  sampleAim(aim: AimState) {
+    return this.spread.sample(aim);
+  }
+
   /** 清空 bloom 与状态。 */
   reset(): void {
     this.spread.reset();
   }
+}
+
+/** 绕世界 Y 轴偏转（右手系，正角把 +x 转向 +z）；霰弹扇面用它排布每一颗。 */
+function yawed(dir: Vec3, radians: number): Vec3 {
+  const c = Math.cos(radians);
+  const s = Math.sin(radians);
+  return { x: dir.x * c + dir.z * s, y: dir.y, z: -dir.x * s + dir.z * c };
 }

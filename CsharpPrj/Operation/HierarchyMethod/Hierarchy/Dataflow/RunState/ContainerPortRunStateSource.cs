@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Modules.DeclarativeDataflow.Model;
@@ -45,6 +47,30 @@ public sealed class ContainerPortRunStateSource : IRunStateSource
 
         var status = await _port.GetStatusAsync(reference.Id, ct).ConfigureAwait(false);
         return status is null ? null : FromStatus(reference, status, ActorKind);
+    }
+    /// <summary>批量取运行态（覆写）：一次 <see cref="IContainerRuntimePort.GetStatusesAsync"/>，映射仍走 <see cref="FromStatus"/> 单点。</summary>
+    public async Task<IReadOnlyDictionary<string, LevelRunState>> GetManyAsync(
+        IReadOnlyList<LevelRef> references, CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, LevelRunState>(StringComparer.Ordinal);
+        if (_port is null || references is null || references.Count == 0)
+        {
+            return result;
+        }
+
+        var live = references.Where(static r => !r.IsEmpty).ToList();
+        var statuses = await _port.GetStatusesAsync(live.Select(static r => r.Id).ToList(), ct).ConfigureAwait(false);
+        foreach (var reference in live)
+        {
+            if (!statuses.TryGetValue(reference.Id, out var status) || status is null)
+            {
+                continue;
+            }
+
+            result[reference.Key] = FromStatus(reference, status, ActorKind);
+        }
+
+        return result;
     }
 
     /// <summary>端口 DTO → 通用运行态（**唯一映射点**，禁各处重复映射）。</summary>

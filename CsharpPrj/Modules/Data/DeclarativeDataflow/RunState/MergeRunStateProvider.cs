@@ -66,14 +66,30 @@ public sealed class MergeRunStateProvider : IRunStateProvider
         IReadOnlyList<LevelRef> references, CancellationToken ct = default)
     {
         var result = new Dictionary<string, LevelRunState>(StringComparer.Ordinal);
-        if (_sources.Count == 0 || references is null || references.Count == 0) return result;
-
-        foreach (var reference in references)
+        if (_sources.Count == 0 || references is null || references.Count == 0)
         {
-            if (reference.IsEmpty) continue;
-            var state = await GetAsync(reference, ct).ConfigureAwait(false);
-            if (state is not null) result[reference.Key] = state;
+            return result;
         }
-        return result;
+
+        // 逐 source 批量（每个来源恰 1 次），再按优先级做键级字段叠加，与 GetAsync 结果逐字段相等。
+        var live = references.Where(static r => !r.IsEmpty).ToList();
+        foreach (var source in _sources)
+        {
+            var batch = await source.GetManyAsync(live, ct).ConfigureAwait(false);
+            if (batch is null)
+            {
+                continue;
+            }
+
+            foreach (var pair in batch)
+            {
+                result[pair.Key] = LevelRunState.Merge(
+                    result.TryGetValue(pair.Key, out var existing) ? existing : null, pair.Value)!;
+            }
+        }
+
+        return result
+            .Where(static pair => pair.Value is not null)
+            .ToDictionary(static pair => pair.Key, static pair => pair.Value, StringComparer.Ordinal);
     }
 }

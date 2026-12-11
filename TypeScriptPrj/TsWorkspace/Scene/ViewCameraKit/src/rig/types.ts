@@ -75,3 +75,39 @@ export function viewProjection(
     far: config.viewFar,
   };
 }
+
+/** 投影一致性对照结果（主/视图相机逐项差值）。 */
+export interface ProjectionCheck {
+  /** FOV 差值（度）；followMain 策略下应为 0。 */
+  readonly fovDelta: number;
+  /** aspect 差值；视图相机应跟随主相机。 */
+  readonly aspectDelta: number;
+  /** 近裁剪面差值（米）；视图相机近裁剪面通常更近。 */
+  readonly nearDelta: number;
+  /** 远裁剪面差值（米）；视图相机远裁剪面通常更短。 */
+  readonly farDelta: number;
+  /** 视图相机近裁剪面是否在主相机近裁剪面之内（near > 0 且不越过主相机）。 */
+  readonly nearInsideMain: boolean;
+  /** 视图相机远裁剪面是否不超出主相机远裁剪面。 */
+  readonly farInsideMain: boolean;
+}
+
+/**
+ * 投影一致性诊断：对照主/视图相机的 FOV、aspect、近远裁剪面。
+ * 纯数值比较，不接触 THREE 相机；供调试/门禁检查"主视图相机投影口径"。
+ * @param main 主相机投影。
+ * @param view 视图相机投影。
+ */
+export function checkProjectionConsistency(
+  main: ProjectionParams,
+  view: ProjectionParams,
+): ProjectionCheck {
+  return {
+    fovDelta: view.fov - main.fov,
+    aspectDelta: view.aspect - main.aspect,
+    nearDelta: view.near - main.near,
+    farDelta: view.far - main.far,
+    nearInsideMain: view.near > 0 && view.near <= main.near,
+    farInsideMain: view.far <= main.far,
+  };
+}

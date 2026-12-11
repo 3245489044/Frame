@@ -61,6 +61,11 @@ export interface ViewPoseInput {
   readonly swayWeight: number;
   /** 视角角速度（弧度/秒）：yaw 左右、pitch 俯仰。 */
   readonly angularVelocity: { yaw: number; pitch: number };
+  /**
+   * 摆动目标值（弧度/米，已含重量与 ADS 收敛）；给定时摆动轨道按目标 damp，
+   * 不再由角速度反推。未给则轨道继续消费 `angularVelocity`。
+   */
+  readonly swayTarget?: { x: number; y: number };
 }
 
 /** 反馈轨道的差量结构（位移 + 欧拉旋转）。字段可写，轨道内部复用缓冲。 */
@@ -71,6 +76,26 @@ export interface FeedbackDelta {
   rx: number;
   ry: number;
   rz: number;
+}
+
+/**
+ * 片段 cue 冲量：把换弹/拉栓/落地等动作的冲击量统一成一份结构，
+ * 由装配内核按分量路由到后坐弹簧（俯仰/横滚）与动作冲量（后推/位移）。
+ * 分量可缺省，缺省分量按 0 处理，避免项目侧按轨道名字分叉写映射。
+ */
+export interface ClipImpulse {
+  /** 后坐上抬（弧度）：进后坐俯仰弹簧。 */
+  readonly pitch?: number;
+  /** 后坐横滚（弧度）：进后坐横滚弹簧。 */
+  readonly roll?: number;
+  /** 后坐左右（弧度）：进后坐偏航弹簧。 */
+  readonly yaw?: number;
+  /** 后推（米）：进动作冲量 z 通道；其余位移分量走动作冲量。 */
+  readonly push?: number;
+  /** 侧向位移（米）：进动作冲量 x 通道。 */
+  readonly x?: number;
+  /** 垂直位移（米）：进动作冲量 y 通道。 */
+  readonly y?: number;
 }
 
 /** 反馈轨道上下文：把项目侧状态收窄成轨道需要的量。 */
@@ -96,6 +121,7 @@ export interface FeedbackState {
   readonly sway: FeedbackDelta;
   readonly bob: FeedbackDelta;
   readonly impulse: FeedbackDelta;
+  readonly slots: Readonly<Record<string, { amount: number }>>;
 }
 
 /** 零位反馈差量。 */

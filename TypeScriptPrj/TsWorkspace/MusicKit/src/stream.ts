@@ -96,6 +96,8 @@ export class TrackStream {
   private readonly reverbWet: number;
   private readonly width: { sideGainDb: number; sideHighpass: number } | null;
   private readonly tone: { shelfDb: number; shelfHz: number } | null;
+  /** 已触发的音符数（诊断用：应与音符表条数对上）。 */
+  spawned = 0;
   private cursorFrame = 0;
   private nextNote = 0;
   private active: VoiceState[] = [];
@@ -312,6 +314,7 @@ export class TrackStream {
     }
     // 与烘焙版一致：先把 one-shot 峰值归到 0.9（探针量出来的就是它），再乘力度与音色增益。
     if (peak > 1e-6) voice.amp = (voice.amp * 0.9) / peak;
+    this.spawned++;
     this.active.push(voice);
   }
 
@@ -325,6 +328,12 @@ export class TrackStream {
     const env = voice.envelope;
     const stack = voice.stack && voice.stack.length > 0 ? voice.stack : [{ detuneCents: 0, pan: 0, gain: 1 }];
     const partials = recipe?.partials ?? [];
+    // 同一层的不同音符若从同一相位起振，重叠时会同相叠加：峰值被顶高、RMS 反而低。
+    // 采样器靠"不同音高 ↔ 不同播放速率 + humanize 失谐"天然散开，这里补上同样的两件事：
+    // 一个每音符确定性的微小失谐，和一个确定性随机初相。
+    const rng = createRng(`stream:${note.seed}`);
+    const spread = voice.humanizeCents ? rng.signed() * voice.humanizeCents : 0;
+    const phase0 = rng.next();
     const freq = midiToHz(note.midi);
 
     const layers = stack.map((layer) => {
@@ -333,10 +342,10 @@ export class TrackStream {
       const gain = layer.gain ?? 1;
       const period = recipe?.kernel === "string" ? Math.max(2, Math.round(this.sampleRate / freq)) : 0;
       return {
-        detune: layer.detuneCents ?? 0,
+        detune: (layer.detuneCents ?? 0) + (voice.detune ?? 0) + spread,
         gainL: Math.cos(theta) * gain,
         gainR: Math.sin(theta) * gain,
-        phases: initPhases(partials.length, recipe?.driftHz ?? 0),
+        phases: initPhases(partials.length, recipe?.driftHz ?? 0, phase0),
         fmCarrier: 0,
         fmMod: 0,
         ks: period > 0 ? this.excite(period, recipe!) : null,
@@ -534,8 +543,9 @@ const ZERO: [number, number] = [0, 0];
  * 相位表：每个分音两个槽（主路 + 拍频路），拍频路初相 0.25——
  * 两路同时起振会在第一个周期里叠出一记"咔"，烘焙版也是这么错开的。
  */
-function initPhases(count: number, driftHz: number): Float64Array {
+function initPhases(count: number, driftHz: number, offset: number): Float64Array {
   const phases = new Float64Array(Math.max(2, count * 2));
+  for (let i = 0; i < count; i++) phases[i * 2] = offset;
   if (driftHz > 0) {
     for (let i = 0; i < count; i++) phases[i * 2 + 1] = 0.25;
   }

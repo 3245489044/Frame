@@ -140,7 +140,7 @@ public sealed class GatherHub
         var snapshot = Volatile.Read(ref _snapshot);
 
         var watch = Stopwatch.StartNew();
-                var degraded = new List<string>();
+        var degraded = new List<string>();
         foreach (var domain in stage.Needs)
         {
             if (string.IsNullOrWhiteSpace(domain))
@@ -181,7 +181,8 @@ public sealed class GatherHub
         }
 
         watch.Stop();
-        return new GatherStageResult(stage.Name, values, gathered, reused, watch.ElapsedMilliseconds, round.Builds);
+        return new GatherStageResult(stage.Name, values, gathered, reused, watch.ElapsedMilliseconds, round.Builds,
+            degraded.Count == 0 ? null : degraded);
     }
 
     /// <summary>

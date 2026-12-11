@@ -147,9 +147,9 @@ public sealed class HtmlViewer : WebView2, IHtmlChannel, IUiBridgeReadiness, IWe
 
     private async Task EnsureDefaultAsync()
     {
+        // 默认占位只在「从未被写过」时出现；NotProduced 等一等状态必须显示原因页而非占位。
+        if (_stateWritten) return;
         try
-            // 默认占位只在「从未被写过」时出现；NotProduced 等一等状态必须显示原因页而非占位。
-            if (_stateWritten) return;
         {
             await _lifecycle.EnsureReadyAsync(CancellationToken.None);
         }

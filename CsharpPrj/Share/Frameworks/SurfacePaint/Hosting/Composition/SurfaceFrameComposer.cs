@@ -60,8 +60,11 @@ public sealed partial class SurfaceFrameComposer
     /// <summary>
     /// 上一帧合成的可见化字段签名（**证据域**：<see cref="TrySkipUnchanged"/> 据它还原跳过拍的
     /// ambient/quality/engineReady；变化比较用于「字段变化必发」，节流状态本身在发射闸里）。
+    /// <para><c>GlassBackdrop</c> 是窗口级「要不要背板」三事实的渲染串，与 <c>GlassSlots</c> 同为玻璃证据：
+    /// 必须在签名里，否则「只有 needs/stripped 变、槽串没变」的帧会被判成同一帧而跳过，
+    /// 而那一变正是「为什么没有玻璃像素」的答案。</para>
     /// </summary>
-    private (string Quality, string Glass, string GlassRealized, string GlassReason, string GlassSlots, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, bool HasDegradations)?
+    private (string Quality, string Glass, string GlassRealized, string GlassReason, string GlassSlots, string GlassBackdrop, bool Blur, bool EngineReady, string Backend, bool Ambient, int Degradations, bool HasDegradations)?
         _lastComposedSignature;
 
     // ---- 可数判据（只增；测试/门禁直接读静态计数，不解析日志）----

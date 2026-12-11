@@ -40,7 +40,7 @@ try {
     $configuration = if ($env:WF_BUILD_CONFIGURATION) { $env:WF_BUILD_CONFIGURATION } else { 'Debug' }
     $hostExe = Join-Path $repoRoot ("Frame\CallCenter\BuildOutput\{0}\CallCenter.Host.exe" -f $configuration)
     if (-not (Test-Path -LiteralPath $hostExe)) {
-        throw "未找到 $hostExe。请先构建 CallCenter（Invoke-Frame.ps1 -Action invoke-verify -Changed Frame\CallCenter\）。"
+        throw "未找到 $hostExe。请先构建 CallCenter（Invoke-Frame.ps1 -Action build -Stage run -Project Frame\CallCenter）。"
     }
 
     $argList = @('--llm-gate')

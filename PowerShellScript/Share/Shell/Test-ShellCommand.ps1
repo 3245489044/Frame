@@ -38,7 +38,7 @@ $verdict = Test-CallShellCommand -Policy $policy -Command $Command -Phase $Phase
 if (-not $verdict.Allowed) {
     Write-Host ("[shell-guard] 拒绝（R:{0}）{1}" -f $verdict.ReasonCode, $verdict.Message) -ForegroundColor Red
     # 不打印正则原文（ERR-2）：该文本会进入会话转录，而 G17 用同一拒绝表扫描转录 ⇒ 必然命中自己的拒绝输出。
-    Write-Host '[shell-guard] 提示：改用 search-repo / locate-batch / invoke-verify（拒绝表见 Baselines\CallGovernance.psd1:ShellDeny）' -ForegroundColor DarkYellow
+    Write-Host '[shell-guard] 提示：改用 search-repo / locate-batch / build + invoke-regression（拒绝表见 Baselines\CallGovernance.psd1:ShellDeny）' -ForegroundColor DarkYellow
     exit 3
 }
 

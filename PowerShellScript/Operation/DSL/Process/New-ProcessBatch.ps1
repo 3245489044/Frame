@@ -152,7 +152,7 @@ if ($existing) {
         $existing.kind = $Kind
     }
     $effectiveKind = [string]$existing.kind
-    $verifyCommand = 'pwsh Frame\Invoke\Invoke-Frame.ps1 -Action invoke-verify -Changed <本批改动文件>'
+    $verifyCommand = 'pwsh Frame\Invoke\Invoke-Frame.ps1 -Action build -Stage run; pwsh Frame\Invoke\Invoke-Frame.ps1 -Action invoke-regression'
     if ($existing.PSObject.Properties['verifyCmd']) { $existing.verifyCmd = $verifyCommand }
     else { $existing | Add-Member -NotePropertyName verifyCmd -NotePropertyValue $verifyCommand }
 } else {
@@ -164,7 +164,7 @@ if ($existing) {
         note      = "生成器机械归纳（改动 $($changes.Count) 件）；allowSet 须人工复核（生成器不做授权）。"
         allowSet  = @($allowSet)
         denySet   = @()
-        verifyCmd = 'pwsh Frame\Invoke\Invoke-Frame.ps1 -Action invoke-verify -Changed <本批改动文件>'
+        verifyCmd = 'pwsh Frame\Invoke\Invoke-Frame.ps1 -Action build -Stage run; pwsh Frame\Invoke\Invoke-Frame.ps1 -Action invoke-regression'
     })
 }
 

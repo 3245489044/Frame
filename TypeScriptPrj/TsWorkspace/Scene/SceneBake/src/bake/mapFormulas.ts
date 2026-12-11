@@ -216,10 +216,10 @@ export function createTableMap(spec: TableMapSpec): ParamMap {
       return [0, y, cz];
     }
     const deg = v * 360;
-    const [bx, bz] = section.at(y, deg);
+    const [bx, bz, cz] = section.at(y, deg);
     const front = Math.max(0, Math.sin((deg * Math.PI) / 180));
     const sigma = Math.max(6, spread(y));
-    let z = bz + mid(y) * lateral(deg, sigma) * front;
+    let z = cz + bz + mid(y) * lateral(deg, sigma) * front;
     for (const feature of features) {
       z += feature.curve(y) * bumpAt(deg, feature.phi, feature.half) * front;
     }

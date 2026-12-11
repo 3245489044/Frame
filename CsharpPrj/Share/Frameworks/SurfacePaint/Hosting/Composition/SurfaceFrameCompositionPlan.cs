@@ -81,7 +81,9 @@ internal sealed class SurfaceFrameCompositionPlan
         SurfaceGlassSpec frameSpec,
         SurfaceGlassSpec? layeredSpec,
         ISurfaceRenderBackend backend,
-        string reason)
+        string reason,
+        SurfaceGlassSpec windowSpec,
+        SurfaceGlassBackdropFacts windowBackdrop)
     {
         Slots = slots;
         _specs = specs;
@@ -89,6 +91,8 @@ internal sealed class SurfaceFrameCompositionPlan
         LayeredSpec = layeredSpec;
         Backend = backend;
         Reason = reason;
+        WindowSpec = windowSpec;
+        WindowBackdrop = windowBackdrop;
     }
 
     /// <summary>逐槽声明结论（唯一解析产物的原样保留）。</summary>
@@ -102,6 +106,18 @@ internal sealed class SurfaceFrameCompositionPlan
 
     /// <summary>本帧像素后端（帧入口定稿）。</summary>
     public ISurfaceRenderBackend Backend { get; }
+
+    /// <summary>窗口级玻璃规格（逐槽规格的上游：本帧所有槽都由它派生）。</summary>
+    public SurfaceGlassSpec WindowSpec { get; }
+
+    /// <summary>
+    /// 窗口级「要不要背板」三事实（**决定性输入的唯一落盘形态**）。
+    /// <para>为什么必须随计划带走：<see cref="SurfaceGlassSpec.EmitsBackdrop"/> 是本帧玻璃能否兑现的**唯一否决点**，
+    /// 但它是三个与（是否玻璃 / 是否被材质主动关闭 / 本档是否还有背板型光学）的合取，
+    /// 单看一个布尔无法回答「卡在哪一项」。逐槽裁决只消费这个布尔，不保留来源 ⇒ 帧行只能印出下游的 alpha 码。
+    /// 本字段与 <see cref="TransparencyGate.ResolveFrameSpecs"/> 读的是同一次 <see cref="SurfaceGlassOpticsPolicy.Describe"/> 结果，不重算。</para>
+    /// </summary>
+    public SurfaceGlassBackdropFacts WindowBackdrop { get; }
 
     /// <summary>帧级原因（单一规格的原因，或 <c>mixed:g=…,f=…</c>）。</summary>
     public string Reason { get; }
@@ -133,6 +149,8 @@ internal sealed class SurfaceFrameCompositionPlan
         }
 
         var window = frameFacts.Glass.Spec;
+        // 唯一派生点：窗口级三事实在这里算一次，既作逐槽裁决的输入，也随计划带给帧行落盘。
+        var windowBackdrop = SurfaceGlassOpticsPolicy.Describe(window);
         var declarations = TransparencyGate.ResolveFrameSpecs(
             slots, gather.Plan.Transparency.Rows, new UiFrameTransparencyFacts(compute), window.EmitsBackdrop);
 
@@ -173,7 +191,8 @@ internal sealed class SurfaceFrameCompositionPlan
             reason = reason + "|slots=" + string.Join(",", fallbackSlotNames);
         }
 
-        return new SurfaceFrameCompositionPlan(declarations, specs, realized, layeredSpec, picked, reason);
+        return new SurfaceFrameCompositionPlan(
+            declarations, specs, realized, layeredSpec, picked, reason, window, windowBackdrop);
     }
 
     /// <summary>某个产面槽的已解析材质（取该槽第一张产面卡；找不到 ⇒ null）。</summary>

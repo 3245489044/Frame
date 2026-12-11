@@ -1482,7 +1482,7 @@
       ]
     },
     "surface.frame.composed": {
-      "template": "[\u8868\u9762] \u5E27\u5DF2\u5408\u6210 \u2014 window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, faceAbsence={faceAbsence}, missingFaceSignature={missingFaceSignature}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, pixels={pixels}, blur={blur}, glassSlots={glassSlots}",
+      "template": "[\u8868\u9762] \u5E27\u5DF2\u5408\u6210 \u2014 window={window}, generation={generation}, cards={cards}, frameBackend={frameBackend}, ambient={ambient}, quality={quality}, engineAvailable={engineAvailable}, degradations={degradations}, degradationKinds={degradationKinds}, degradationSubjects={degradationSubjects}, faceAbsence={faceAbsence}, missingFaceSignature={missingFaceSignature}, glass={glass}, glassReason={glassReason}, glassRealized={glassRealized}, glassFidelity={glassFidelity}, pixels={pixels}, blur={blur}, glassSlots={glassSlots}, glassBackdrop={glassBackdrop}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",

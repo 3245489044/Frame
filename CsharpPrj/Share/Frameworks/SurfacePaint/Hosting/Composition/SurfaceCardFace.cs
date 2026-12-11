@@ -66,8 +66,24 @@ public static class SurfaceSlotSpecResolver
     {
         if (slot.UsesBackdrop) return window;
 
-        return window.WithoutBackdrop(FallbackKeyOf(material, slot.Slot), slot.Reason);
+        return window.WithoutBackdrop(FallbackKeyOf(material, slot.Slot), BackdropOffReason(window, slot));
     }
+
+    /// <summary>
+    /// 槽级「不要背板」的原因（**背板轴唯一措辞点**）。
+    /// <para>为什么不能直接搬 <see cref="UiSurfaceSlotSpec.Reason"/>：那个字段由行层裁决产出，
+    /// 对玻璃槽在 <c>CompositeSlice</c> 出口下取的是 <b>alpha</b> 码（<c>alpha-preserve:outlet=…</c>），
+    /// 是「能保留 alpha」的正面结论，与「本帧不要背板像素」相反。把它当背板原因会把读者引向错误方向，
+    /// 并覆盖掉窗口级的真实降级原因（<see cref="SurfaceGlassSpec.Reason"/> 的值域）。
+    /// <para>判据只回答一件事：玻璃槽 + 窗口级不放行 ⇒ 记 <see cref="TransparencyGate.ReasonFrameGlassUnsupported"/>；
+    /// 其余（非玻璃面 / 已被钳成不透明）沿用它自己的裁决原因——那是它自己的事实，不由本方法改造。</para>
+    /// </summary>
+    /// <param name="window">窗口级玻璃规格（其 <see cref="SurfaceGlassSpec.EmitsBackdrop"/> 就是本轮否决点）。</param>
+    /// <param name="slot">槽声明结论。</param>
+    private static string BackdropOffReason(SurfaceGlassSpec window, in UiSurfaceSlotSpec slot)
+        => slot.Verdict == UiGlassVerdict.Glass && !window.EmitsBackdrop
+            ? TransparencyGate.ReasonFrameGlassUnsupported
+            : slot.Reason;
 
     /// <summary>
     /// 材质回退键（**唯一提取点**）：声明 <c>fallback</c> 优先，其次解析期 <c>FallbackUsed</c>；

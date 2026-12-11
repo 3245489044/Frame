@@ -14,6 +14,7 @@ import { measureCurvature } from "./src/curvature.mjs";
 import { measureGeometry } from "./src/geometry.mjs";
 import { measureTopology } from "./src/topology.mjs";
 import { weldVertices } from "./src/weld.mjs";
+import { rasterize, iou } from "./src/silhouette.mjs";
 
 const pack = (positions, indices) => ({
   positions: new Float64Array(positions),
@@ -123,5 +124,27 @@ console.log(
   `${geoOk ? "ok  " : "FAIL"}  立方体 几何 bbox ${g.bbox.size.map((v) => v.toFixed(3)).join("×")}  体积 ${g.volumeAbs.toFixed(4)}  对称偏差 ${g.symmetryDeviation.median.toExponential(2)}`
 );
 
-console.log(`\n${bad === 0 ? "自验通过：4 个形状 + 2 项基础量全部符合预期" : `自验失败：${bad} 项不符预期，测量器不可信`}`);
+// ── 剪影 ──
+// 球的正交投影是圆，立方体是正方形；圆内接于正方形时 IoU 恒等于 π/4。
+// 这是一个可以手算的解析值，任何偏离都说明投影、归一化或填充三者之一写错了。
+const S = 320;
+const silSphere = rasterize(weldVertices(uvSphere()), { size: S });
+const silSphere2 = rasterize(weldVertices(uvSphere()), { size: S });
+const silCube = rasterize(weldVertices(cube()), { size: S });
+const same = iou(silSphere, silSphere2);
+const diffShape = iou(silSphere, silCube);
+const THEORY = Math.PI / 4;
+
+const selfOk = Math.abs(same.iou - 1) < 1e-9;
+const shapeOk = Math.abs(diffShape.iou - THEORY) < 0.012;
+if (!selfOk) bad++;
+if (!shapeOk) bad++;
+console.log(
+  `${selfOk ? "ok  " : "FAIL"}  剪影    球 vs 球 IoU ${same.iou.toFixed(6)}（应为 1）`
+);
+console.log(
+  `${shapeOk ? "ok  " : "FAIL"}  剪影    球 vs 立方体 IoU ${diffShape.iou.toFixed(4)}（理论 π/4 = ${THEORY.toFixed(4)}，容差 0.012）`
+);
+
+console.log(`\n${bad === 0 ? "自验通过：4 个形状 + 3 项基础量 + 2 项剪影全部符合预期" : `自验失败：${bad} 项不符预期，测量器不可信`}`);
 process.exit(bad === 0 ? 0 : 1);

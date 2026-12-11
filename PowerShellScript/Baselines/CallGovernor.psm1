@@ -145,7 +145,7 @@ function Test-CallShellCommand {
             if ([regex]::IsMatch($Command, [string]$rule.Pattern)) {
                 return [pscustomobject]@{
                     Allowed = $false; ReasonCode = $codes.R10
-                    Message = ("命令串命中禁用模式（{0}）；改走 search-repo / locate-batch / invoke-verify" -f [string]$rule.Note)
+                    Message = ("命令串命中禁用模式（{0}）；改走 search-repo / locate-batch / build + invoke-regression" -f [string]$rule.Note)
                     MatchedPattern = [string]$rule.Pattern
                 }
             }
@@ -275,31 +275,12 @@ function Test-VerifyScopeGlob {
     return [regex]::IsMatch($normalizedPath, '^' + $regex.ToString() + '$', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 }
 
-function Get-VerifyGateRecords {
-    param(
-        [Parameter(Mandatory = $true)][string]$RepoRoot,
-        [Parameter(Mandatory = $true)]$Gate
-    )
-
-    $records = @()
-    foreach ($field in @('script', 'baselines', 'specPath', 'testProjects')) {
-        foreach ($path in @(Get-VerifyPathList -Object $Gate -Name $field)) {
-            $record = Get-VerifyPathRecord -RepoRoot $RepoRoot -Path $path
-            if ($null -ne $record) {
-                $records += [pscustomobject]@{ Category = $field; Rel = $record.Rel; Full = $record.Full }
-            }
-        }
-    }
-    return $records
-}
-
 function Get-VerifyScopeFingerprintInternal {
     <#
     .SYNOPSIS
-        验证作用域指纹：Action + changed/closure 内容 + 命中调度门禁的脚本、基线、spec、测试工程。
+        验证作用域指纹：Action + changed/closure 内容 + 关联工程。
     .DESCRIPTION
-        无 Changed 也不再回退到易漂移的 git HEAD/status；空匹配会保守纳入全部调度门禁。
-        IndexPath 为可选 gate _index.json；不存在的显式路径以 missing 入摘要，不静默忽略。
+        无 Changed 也不再回退到易漂移的 git HEAD/status。
     .OUTPUTS
         稳定的小写 SHA256 hex 字符串。
     #>
@@ -309,7 +290,6 @@ function Get-VerifyScopeFingerprintInternal {
         [Parameter(Mandatory = $true)][string]$Action,
         [string[]]$Changed = @(),
         [string[]]$ClosurePath = @(),
-        [string]$IndexPath = '',
         [string[]]$ScopeArgs = @(),
         [switch]$DebugPayload
     )
@@ -364,72 +344,8 @@ function Get-VerifyScopeFingerprintInternal {
         Add-VerifyPathDigest -Builder $builder -Kind 'relatedProject' -Record $record
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($IndexPath)) {
-        $indexRecord = Get-VerifyPathRecord -RepoRoot $RepoRoot -Path $IndexPath
-        $indexFull = $indexRecord.Full
-        if (-not (Test-Path -LiteralPath $indexFull -PathType Leaf)) {
-            [void]$builder.Append('index-missing|').Append($indexRecord.Rel).Append("`n")
-        } else {
-            if ([IO.Path]::GetExtension($indexFull) -ieq '.psd1') {
-                $indexDoc = Import-PowerShellDataFile -LiteralPath $indexFull
-            } else {
-                $indexDoc = Get-Content -LiteralPath $indexFull -Raw | ConvertFrom-Json
-            }
-            $gates = Get-VerifyObjectProperty -Object $indexDoc -Name 'gates'
-            $gateEntries = @()
-            if ($gates -is [System.Collections.IDictionary]) {
-                foreach ($key in @($gates.Keys)) { $gateEntries += $gates[$key] }
-            } elseif ($gates -is [System.Collections.IEnumerable] -and $gates -isnot [string]) {
-                $gateEntries = @($gates)
-            } elseif ($null -ne $gates) {
-                foreach ($property in @($gates.PSObject.Properties)) { $gateEntries += $property.Value }
-            }
-
-            $scheduledGates = @()
-            foreach ($gate in $gateEntries) {
-                if ($null -eq $gate) { continue }
-                $scheduled = Get-VerifyObjectProperty -Object $gate -Name 'scheduled'
-                if ($null -ne $scheduled) {
-                    if ($scheduled -is [bool] -and -not $scheduled) { continue }
-                    if (-not ($scheduled -is [bool]) -and [string]$scheduled -match '^(?:0|false)$') { continue }
-                }
-                $scheduledGates += $gate
-            }
-
-            $matchedGates = @()
-            $anyScopeMatch = $false
-            $hasMissingScope = $false
-            foreach ($gate in $scheduledGates) {
-                $scopePaths = @(Get-VerifyPathList -Object $gate -Name 'scopePaths')
-                $matched = $false
-                if ($scopePaths.Count -eq 0) { $hasMissingScope = $true }
-                if ($scopePaths.Count -gt 0) {
-                    foreach ($changedRecord in $changedRecords) {
-                        foreach ($scope in $scopePaths) {
-                            if (Test-VerifyScopeGlob -Path $changedRecord.Rel -Pattern $scope) { $matched = $true; break }
-                        }
-                        if ($matched) { break }
-                    }
-                    if ($matched) { $anyScopeMatch = $true }
-                }
-                if ($scopePaths.Count -eq 0 -or $matched) { $matchedGates += $gate }
-            }
-            if (-not $anyScopeMatch -or $hasMissingScope) { $matchedGates = @($scheduledGates) }
-
-            $dependencyMap = @{}
-            foreach ($gate in $matchedGates) {
-                foreach ($dependency in @(Get-VerifyGateRecords -RepoRoot $RepoRoot -Gate $gate)) {
-                    $key = $dependency.Category + '|' + $dependency.Rel
-                    $dependencyMap[$key] = $dependency
-                }
-            }
-            foreach ($dependency in @($dependencyMap.Values | Sort-Object -Property Category, Rel)) {
-                Add-VerifyPathDigest -Builder $builder -Kind ('gate.' + $dependency.Category) -Record $dependency
-            }
-        }
-    } else {
-        [void]$builder.Append("index|<empty>`n")
-    }
+    # 门禁层已废弃（2026-12-11）：不再存在 gate _index.json；保留同一常量进摘要，指纹口径不变。
+    [void]$builder.Append("index|<empty>`n")
 
     $payload = $builder.ToString()
     if ($PSCmdlet.MyInvocation.BoundParameters['DebugPayload'] -or $DebugPreference -eq 'Continue') {
@@ -450,7 +366,6 @@ function Get-VerifyScopeFingerprint {
         [Parameter(Mandatory = $true)][string]$Action,
         [string[]]$Changed = @(),
         [string[]]$ClosurePath = @(),
-        [string]$IndexPath = '',
         [string[]]$ScopeArgs = @(),
         [switch]$DebugPayload
     )
@@ -707,7 +622,6 @@ function Resolve-CallAdmissibility {
         [string]$RepoRoot = '',
         [string[]]$Changed = @(),
         [string[]]$ClosurePath = @(),
-        [string]$IndexPath = '',
         [string[]]$ScopeArgs = @(),
         [switch]$SkipVerifyClaim,
         [string]$VerifyFingerprint = ''
@@ -784,7 +698,7 @@ function Resolve-CallAdmissibility {
             $fingerprint = $VerifyFingerprint
         } else {
             $fingerprint = Get-VerifyScopeFingerprint -RepoRoot $RepoRoot -Action $Action -Changed $Changed `
-                -ClosurePath $ClosurePath -IndexPath $IndexPath -ScopeArgs $ScopeArgs
+                -ClosurePath $ClosurePath -ScopeArgs $ScopeArgs
         }
         if (-not $SkipVerifyClaim) {
             $legacyFingerprint = Get-LegacyVerifyScopeFingerprint -RepoRoot $RepoRoot -Action $Action -Changed $Changed

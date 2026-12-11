@@ -207,10 +207,14 @@ public sealed partial class SurfaceFrameComposer
     /// （混合帧取 CPU 与 Engine 的共同兑现项，缺表 ⇒ <c>unknown</c>，不冒充全兑现）。</para>
     /// <para>分母 = 真正产面的卡（renderable − missing）：无面卡既不产引擎像素也不产 CPU 像素，
     /// 把它们算进分母会把「有卡无像素」抬成 engine 兑现（ERR-03）。</para>
+    /// <para><paramref name="backdropPixelsWanted"/> 为 false 时（窗口级已判定不采背板像素）直接给
+    /// <c>optics=none</c>：此时 <see cref="SurfaceGlassDegradationLedger.WithoutBackdrop"/> 已把交付表清空，
+    /// 若照常读表只会得到 <c>unknown</c>，同一行里就出现「optics 未知」与「glassBackdrop.stripped 已列出全部摘除项」
+    /// 的自相矛盾。判据与 <see cref="FidelityOf"/> 共用同一个入参，不另设第二处推断。</para>
     /// </summary>
     private static string DescribeRealizedGlass(
         GlassTier tier, SurfaceGlassSpec? spec, SurfaceBackendKind backendKind,
-        int renderableCards, int missingFaces)
+        int renderableCards, int missingFaces, bool backdropPixelsWanted)
     {
         var compute = SurfaceGlassDeliveryView.ComputeNone;
         var pixelCards = Math.Max(0, renderableCards - missingFaces);
@@ -222,10 +226,11 @@ public sealed partial class SurfaceFrameComposer
                 : SurfaceGlassDeliveryView.ComputeEngine;
         }
 
-        var delivered = DeliveredFeaturesOf(spec, compute);
-        var optics = delivered is null
-            ? SurfaceGlassDeliveryView.OpticsUnknown
-            : SurfaceGlassDeliveryView.OpticsTextOf(delivered);
+        var optics = !backdropPixelsWanted
+            ? SurfaceGlassDeliveryView.OpticsNone
+            : DeliveredFeaturesOf(spec, compute) is { } delivered
+                ? SurfaceGlassDeliveryView.OpticsTextOf(delivered)
+                : SurfaceGlassDeliveryView.OpticsUnknown;
         return SurfaceGlassDeliveryView.FormatName(tier, compute, optics);
     }
 
@@ -297,6 +302,27 @@ public sealed partial class SurfaceFrameComposer
         var slotsText = builder.ToString();
         PublishGlassSlotAccount(slotsText, onSlots, offSlots, reasons.Length == 0 ? "-" : reasons.ToString());
         return slotsText;
+    }
+
+    /// <summary>
+    /// 窗口级「要不要背板」三事实的落盘形态（**唯一渲染点**）：
+    /// <c>glass=0|1,needs=0|1,optics=0|1,suppressed=0|1,stripped=&lt;blur+…|none&gt;</c>。
+    /// <para>为什么必须在**帧结论行**（Info，结论闸）而不只放在 <c>surface.capability</c>（Debug）：
+    /// <see cref="SurfaceGlassSpec.EmitsBackdrop"/> 是四个条件的合取
+    /// （是玻璃 ∧ 材质未主动关背板 ∧ 准入放行 ∧ 本档还有背板型光学），而逐槽结论只消费合取后的布尔。
+    /// 取证级（<c>no-trace</c>）运行时 Debug 行不落盘，帧行唯一可读的玻璃原因只剩下游 alpha 码
+    /// ⇒「为什么整窗没有玻璃」无法从日志复算（实测 2026-12-11 14:26 run：`glass=T2` + 全槽 `backdrop=off`）。
+    /// 本字段只补「合取结果与哪一项关的」，声明细节（effects/limiter/ledger）仍只在能力行，不重复。</para>
+    /// <para>三布尔与 <c>stripped</c> 同取一次 <see cref="SurfaceGlassOpticsPolicy.Describe"/> 结果，不重算。</para>
+    /// </summary>
+    /// <param name="facts">窗口级背板三事实。</param>
+    /// <param name="window">窗口级玻璃规格（只取「材质是否主动关背板」）。</param>
+    private static string DescribeWindowBackdrop(SurfaceGlassBackdropFacts facts, SurfaceGlassSpec window)
+    {
+        var stripped = SurfaceGlassDeliveryView.OpticsTextOf(facts.Stripped);
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"glass={(facts.IsGlass ? 1 : 0)},needs={(facts.NeedsBackdropPixels ? 1 : 0)},optics={(facts.HasBackdropOptics ? 1 : 0)},suppressed={(window.BackdropSuppressed ? 1 : 0)},stripped={stripped}");
     }
 
     /// <summary>逐槽玻璃结论的周期账投影（与 <see cref="DescribeGlassSlots"/> 同一份结果，不重算）。</summary>

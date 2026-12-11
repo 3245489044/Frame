@@ -26,7 +26,7 @@ function len(a) {
   return Math.hypot(a[0], a[1], a[2]);
 }
 
-function triVerts(pos, i0, i1, i2) {
+export function triVerts(pos, i0, i1, i2) {
   return [
     [pos[i0 * 3], pos[i0 * 3 + 1], pos[i0 * 3 + 2]],
     [pos[i1 * 3], pos[i1 * 3 + 1], pos[i1 * 3 + 2]],
@@ -38,7 +38,7 @@ function triVerts(pos, i0, i1, i2) {
  * 三角-三角是否相交（Möller 1997 分离轴，含共面情形）。
  * 为了速度先做 AABB 预筛，这个函数只在预筛通过后调用。
  */
-function triTriIntersect(a, b) {
+export function triTriIntersect(a, b) {
   // 只承认「真正穿透」：必须有顶点严格落在平面两侧。
   // 顶点恰好落在另一三角平面上（db 含 0）属于「接触」——立方体沿棱相接、
   // 相邻面共用一条边，全都属于这一类。把它们算成自交会让任何硬边模型都报错。
@@ -187,6 +187,17 @@ export function measureTopology(glb, opts = {}) {
   const selfPairs = [];
   const crossedPairs = [];
   const perMeshSelf = new Map();
+  // 自交热点定位：只报「哪里出问题」不够，要能报「在这一件的哪一段」。
+  // 每对相交三角形的中点按网格累积，结束后算包围盒 + 沿最长轴的 12 段直方图。
+  const perMeshMid = new Map();
+  const triCentroid = new Float64Array(triCount * 3);
+  for (let t = 0; t < triCount; t++) {
+    const [x0, y0, z0] = triAabb[t].min;
+    const [x1, y1, z1] = triAabb[t].max;
+    triCentroid[t * 3] = (x0 + x1) / 2;
+    triCentroid[t * 3 + 1] = (y0 + y1) / 2;
+    triCentroid[t * 3 + 2] = (z0 + z1) / 2;
+  }
   // 去重不靠全局 Set（186k 面时对数量会冲到 1.7e7，超出 V8 Set 上限 2^24 而直接抛错）。
   // 改用「共享首格」规则：一对三角形只在其交集 AABB 的最小格处理一次，天然唯一。
   const sharedFirstCell = (a, b) => {
@@ -222,12 +233,60 @@ export function measureTopology(glb, opts = {}) {
         selfPairs.push([a, b]);
         const mi = triMesh[a];
         perMeshSelf.set(mi, (perMeshSelf.get(mi) ?? 0) + 1);
+        let mids = perMeshMid.get(mi);
+        if (!mids) perMeshMid.set(mi, (mids = []));
+        mids.push([
+          (triCentroid[a * 3] + triCentroid[b * 3]) / 2,
+          (triCentroid[a * 3 + 1] + triCentroid[b * 3 + 1]) / 2,
+          (triCentroid[a * 3 + 2] + triCentroid[b * 3 + 2]) / 2,
+        ]);
       }
     }
   }
 
   const boundaryByMesh = new Set();
   for (const rec of edgeMap.values()) if (rec.n === 1 && rec.t !== undefined) boundaryByMesh.add(triMesh[rec.t]);
+
+  // ── 自交热点定位 ──
+  // 只说「哪一件坏了」不足以动手；要说清「坏在这一件的哪一段」。
+  // 对每个有自交的网格：算它自己的包围盒，把相交中点沿最长轴切 12 段，报出热点段。
+  const meshBox = Array.from({ length: glb.meshes.length }, () => null);
+  for (let t = 0; t < triCount; t++) {
+    const mi = triMesh[t];
+    const b = (meshBox[mi] ??= { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
+    const A = triAabb[t];
+    for (let k = 0; k < 3; k++) {
+      if (A.min[k] < b.min[k]) b.min[k] = A.min[k];
+      if (A.max[k] > b.max[k]) b.max[k] = A.max[k];
+    }
+  }
+  const localize = (mi, mids) => {
+    const box = meshBox[mi];
+    if (!box || !mids.length) return null;
+    const size = [box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]];
+    const axisIdx = size.indexOf(Math.max(...size));
+    const axis = "xyz"[axisIdx];
+    const lo = box.min[axisIdx];
+    const span = Math.max(size[axisIdx], 1e-9);
+    const NB = 12;
+    const bins = new Array(NB).fill(0);
+    let hotLo = NB, hotHi = -1;
+    for (const m of mids) {
+      const f = Math.min(NB - 1, Math.max(0, Math.floor(((m[axisIdx] - lo) / span) * NB)));
+      bins[f]++;
+      if (f < hotLo) hotLo = f;
+      if (f > hotHi) hotHi = f;
+    }
+    return {
+      axis,
+      meshSize_mm: +(size[axisIdx] * 1000).toFixed(1),
+      hotSpanPct: [Math.round((hotLo / NB) * 100), Math.round(((hotHi + 1) / NB) * 100)],
+      hotBands: bins
+        .map((n, i) => ({ n, i }))
+        .filter((b) => b.n > 0)
+        .map((b) => ({ fromPct: Math.round((b.i / NB) * 100), toPct: Math.round(((b.i + 1) / NB) * 100), count: b.n })),
+    };
+  };
 
   return {
     triangleCount: triCount,
@@ -251,6 +310,8 @@ export function measureTopology(glb, opts = {}) {
         material: glb.meshes[mi]?.material ?? null,
         triangles: glb.meshes[mi]?.triangleCount ?? null,
         pairs: n,
+        pairRatio: glb.meshes[mi]?.triangleCount ? +(n / glb.meshes[mi].triangleCount).toFixed(4) : null,
+        where: localize(mi, perMeshMid.get(mi) ?? []),
       })),
     crossMeshOverlapSample: crossedPairs,
     selfIntersectTruncated: selfPairs.length >= limit,

@@ -770,12 +770,14 @@ public sealed partial class SurfaceFrameComposer
         // 两者必须能并存而不自相矛盾（T2 + cpu + optics=blur 才是像素真相）。
         var glassRealized = DescribeRealizedGlass(
             frameGlassTier, frameGlassRealizedSpec ?? gather.Facts?.Glass.Spec,
-            backend.Kind, renderableCards, missingFaces);
+            backend.Kind, renderableCards, missingFaces, plan.WindowBackdrop.NeedsBackdropPixels);
         // 单字段兑现等级：让「声明档（glass）/ 兑现视图（glassRealized）/ 兑现等级」三者同源可判，
         // 不再需要读者从 backend/blur/降级条目自行推断本帧到底有没有玻璃像素。
+        // 第二参数之后的 backdropPixelsWanted 是**窗口级裁决结果**（不是从档位/抑制位反推）：
+        // 它为 false 时本帧按定义零玻璃像素 ⇒ 必须是 opaque，不能落到「缺交付表 ⇒ unknown」。
         var glassFidelity = FidelityOf(
             frameGlassTier, frameGlassRealizedSpec ?? gather.Facts?.Glass.Spec,
-            backend.Kind, renderableCards, missingFaces);
+            backend.Kind, renderableCards, missingFaces, plan.WindowBackdrop.NeedsBackdropPixels);
         Volatile.Write(ref _lastGlassFidelity, glassFidelity);
         Volatile.Write(ref _lastMissingFaces, missingFaces);
         Volatile.Write(ref _lastFaceAbsence, faceSources.Absence.Render());
@@ -784,12 +786,16 @@ public sealed partial class SurfaceFrameComposer
         // 逐槽结论（「走了哪条通道、开了哪几项光学」）：读本拍**实际**生效的逐槽规格
         // （声明计划 × 运行期槽覆盖），不是窗口代表规格。空/无产面槽 ⇒ "-"。
         var glassSlots = DescribeGlassSlots(plan, ordered, gather, slotOverrides, backend.Kind);
+        // 窗口级背板三事实（本帧玻璃的唯一否决点）：与逐槽结论同源（同一次 Describe），
+        // 但必须单列——逐槽只带合取后的布尔，读者无法回指是哪一项关掉了整窗玻璃。
+        var glassBackdrop = DescribeWindowBackdrop(plan.WindowBackdrop, plan.WindowSpec);
         var composedSignature = (Quality: snapshot.QualityProfile,
                                  // 与打印字段**同源**：抽样键若仍按窗口档，逐卡降档的帧会被折叠掉，读者永远看不到那一行。
                                  Glass: frameGlassTier.ToString(),
                                  GlassRealized: glassRealized,
                                  GlassReason: frameGlassReason,
                                  GlassSlots: glassSlots,
+                                 GlassBackdrop: glassBackdrop,
                                  Blur: gather.Facts?.Glass.Spec.SupportsBlur ?? false,
                                  EngineReady: snapshot.EngineReady,
                                  Backend: backend.Kind.ToString().ToLowerInvariant(),
@@ -802,7 +808,7 @@ public sealed partial class SurfaceFrameComposer
                                  HasDegradations: frameDegradations.Count > 0);
         // 形状签名 = 可见化**结构**（档 / 玻璃 / 原因 / 逐槽通道与光学 / 后端 / 环境 / 是否有降级），
         // 不含任何随卡集合或就绪状态抖动的计数（总条数、种类数）：把计数放进签名等于每帧一行。
-        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassRealized}|{composedSignature.GlassReason}|{composedSignature.GlassSlots}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{(composedSignature.HasDegradations ? "1" : "0")}");
+        var composedState = string.Create(CultureInfo.InvariantCulture, $"{composedSignature.Quality}|{composedSignature.Glass}|{composedSignature.GlassRealized}|{composedSignature.GlassReason}|{composedSignature.GlassSlots}|{composedSignature.GlassBackdrop}|{composedSignature.Blur}|{composedSignature.EngineReady}|{composedSignature.Backend}|{composedSignature.Ambient}|{(composedSignature.HasDegradations ? "1" : "0")}");
         // 结论比较全部在闸内（SurfaceLogEmission.ConclusionBudgets）：同一结论复述不落行，也无心跳。
         if (SurfaceLogEmission.ShouldEmitOnConclusion(
                 SurfaceLogEmission.FrameComposedKey,
@@ -857,6 +863,9 @@ public sealed partial class SurfaceFrameComposer
                 // 逐槽结论：`<slot>:<T档>/<通道>/backdrop=<on|off>/optics=<blur+refract+dispersion|none|unknown>`；
                 // 通道取本帧实际后端，光学项取该槽**实际生效**规格的兑现表（已含运行期槽禁用）。
                 glassSlots,
+                // 窗口级背板三事实（唯一否决点）：`needs=0` 即本帧全槽无玻璃像素的直接原因；
+                // `suppressed`/`admission`/`stripped` 指向是哪一项把它关掉的（与 glassSlots 同源、不重算）。
+                glassBackdrop,
                 // 能力轴，**与 `glass` 不同源**：窗口声明是否支持模糊（不随逐卡钳制改变，B3 判据读的是「窗口本可模糊吗」）。
                 // 因此 `glass=Unsupported, blur=true` 是合法且必须可读的组合：像素没走玻璃，但窗口本可模糊。
                 blur = gather.Facts?.Glass.Spec.SupportsBlur ?? false,

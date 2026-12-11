@@ -9,12 +9,11 @@
     只组装参数并按名转发到唯一实现；自身不含 `dotnet test`/`dotnet build`（判据 = VerifySingleShot 守卫①）。
     退出码契约：0 通过 / 1 失败 / 2 异常或依赖缺失（子脚本未显式 exit ⇒ 归一为 2）。
 
-    迁移映射（旧 -> 新；19 个旧入口名 -> -Action 值）：
+    迁移映射（旧 -> 新；旧入口名 -> -Action 值）：
         Search-Repo          -> search-repo          Test-JsonFiles     -> test-jsonfiles
-        Invoke-GateCheck     -> invoke-gatecheck     Invoke-Regression  -> invoke-regression
+        Invoke-Regression    -> invoke-regression    Invoke-BuildEffective-> invoke-buildeffective
         Locate-Test          -> locate-test          Locate-Build       -> locate-build
-        Locate-Port          -> locate-port          Invoke-Verify      -> invoke-verify
-        Invoke-BuildEffective-> invoke-buildeffective Invoke-SpecGen    -> invoke-specgen
+        Locate-Port          -> locate-port          Invoke-SpecGen     -> invoke-specgen
         Get-SpecChain        -> get-spec-chain       New-SpecChain      -> new-spec-chain
         Use-SpecChain        -> use-spec-chain       Set-SpecChain      -> set-spec-chain
         Remove-SpecChain     -> remove-spec-chain    New-SpecChains     -> new-specchains
@@ -22,8 +21,9 @@
         Get-SpecGenerated    -> get-specgenerated
     旧 `.\X.ps1 -P v` ⇔ 新 `.\Invoke-Frame.ps1 -Action x -P v`。
     注：invoke-specgen 的 `--manifest` 开关在新入口名为 `-EmitManifest`（与 `-Manifest` 路径参数区分）。
+    注：门禁层（Invoke-Verify / Invoke-GateCheck）已于 2026-12-11 随其执行体整体废弃，不再提供入口。
 .EXAMPLE
-    .\Invoke-Frame.ps1 -Action invoke-verify -Changed 'Frame\CsharpPrj\Share\X.cs'
+    .\Invoke-Frame.ps1 -Action build -Stage run -Changed 'Frame\CsharpPrj\Share\X.cs'
 .EXAMPLE
     .\Invoke-Frame.ps1 -Action locate-port -Key DecisionRecorder.AuditProbe
 .EXAMPLE
@@ -62,16 +62,15 @@ param(
     [switch]$Rebuild,
 
     [string[]]$Changed = @(),
-    # R11 验证闭包：调用方可追加未由 -Changed 表达的依赖；IndexPath 为门禁 _index.json。
+    # R11 验证闭包：调用方可追加未由 -Changed 表达的依赖。
     [string[]]$ClosurePath = @(),
     [string]$ClosurePathCsv = '',
-    [string]$IndexPath = '',
     [string]$Plan = '',
     # 构建单入口的阶段（B7）：仅 -Action build 消费；与调用治理信封的 -Phase 互不复用。
     [string]$Stage = '',
     [string]$TestSet = '',
     [string]$GrantFile = '',
-    # 验收意图（D2）：仅验收类动作消费（invoke-verify）；缺省空 = 执行体各自缺省（Run），零行为变化。
+    # 验收意图（D2）：仅验收类动作消费（invoke-regression）；缺省空 = 执行体各自缺省（Run），零行为变化。
     [ValidateSet('', 'Run', 'Accept', 'Diagnose')]
     [string]$Intent = '',
 
@@ -121,7 +120,7 @@ param(
     [string]$SymbolsCsv = '',
     # 裸 shell（call-shell）：命令原文（命中 ShellDeny/EditPhaseShellDeny ⇒ exit 3）。
     [string]$Command = '',
-    # 机读门禁结果（invoke-gatecheck 专用；机制 4 差集载体）。
+    # 机读结果落点（受控：供调用方解析结构化结论）。
     [string]$ResultJson = '',
 
     [string]$CasesRoot = '',
@@ -197,7 +196,7 @@ param(
     # 显式主动编译（仅 invoke-buildeffective 消费）：穿透「未改动工程不可编译」守卫。
     # 用途：改动已提交/工作区干净（守卫看不到改动面）时仍需重编。
     [switch]$Force,
-    # 对齐基线受控重建（D4）：仅验证类动作消费（invoke-verify / invoke-regression）。
+    # 对齐基线受控重建（D4）：仅验证类动作消费（invoke-regression / invoke-buildeffective）。
     [switch]$ResetAlignment,
     [switch]$IncludeDeprecated,
     [switch]$Untracked,
@@ -346,7 +345,7 @@ if (-not [string]::IsNullOrWhiteSpace($Plan)) {
 # ── 调用治理（CallGovernor）：相位 → 票据/区分力 → 参数契约 → 分账预算 → 零增益重复 ──
 # 判据载体 = 结构事实（参数集合/账本计数/声明表），不读执行者叙述；
 # shadow 模式只记录并可见化，enforce 模式按原因码拒绝（策略单源 = Baselines\CallGovernance.psd1）。
-$envelopeParams = @('Action', 'Batch', 'Phase', 'Ticket', 'Discriminates', 'Purpose', 'ExpectedOutcome', 'StrictCalls', 'NoLedger', 'ClosurePath', 'ClosurePathCsv', 'IndexPath')
+$envelopeParams = @('Action', 'Batch', 'Phase', 'Ticket', 'Discriminates', 'Purpose', 'ExpectedOutcome', 'StrictCalls', 'NoLedger', 'ClosurePath', 'ClosurePathCsv')
 # 参数契约单源（E1/E3）：目标脚本 param 反射派生，分发表不再手写 Map。
 # 派生失败 ⇒ 退出码 2（禁降级为空集：空集会让所有实参被当「未声明」拒绝）。
 $acceptedParams = @()
@@ -375,10 +374,10 @@ Import-Module $governorPath -Force -DisableNameChecking
 $callPolicy = Import-CallGovernance -RepoRoot $repoRoot
 if ($StrictCalls) { $callPolicy['Mode'] = 'enforce' }
 $ledger = Open-CallLedger -Policy $callPolicy -RepoRoot $repoRoot -Batch $Batch -Phase $Phase
-# 批次/相位经进程环境向子门禁传播（账实对账只读结构事实；不改变任何判定）
+# 批次/相位经进程环境向子进程传播（账实对账只读结构事实；不改变任何判定）
 [Environment]::SetEnvironmentVariable('WF_CALL_BATCH', $Batch)
 [Environment]::SetEnvironmentVariable('WF_CALL_PHASE', $Phase)
-$script:GateBoundedActions = @('invoke-verify', 'invoke-regression', 'invoke-buildeffective')
+$script:GateBoundedActions = @('invoke-regression', 'invoke-buildeffective')
 $boundedChild = ($env:WF_GATE_BOUNDED_CHILD -eq '1')
 $isVerifyAction = (Get-CallActionClass -Policy $callPolicy -Action $Action) -eq 'verify'
 # 验证闭包含产物面：重烘后 changed 内容不变，但被验证的 dll 已变 ⇒ 必须允许一次新领取。
@@ -394,13 +393,9 @@ if ($isVerifyAction) {
 $willLaunchBoundedChild = (-not $boundedChild) -and ($script:GateBoundedActions -contains [string]$Action)
 $inheritedVerifyFingerprint = if ($boundedChild -and $isVerifyAction) { [string]$env:WF_VERIFY_FINGERPRINT } else { '' }
 $skipVerifyClaim = $willLaunchBoundedChild
-if ($isVerifyAction -and [string]::IsNullOrWhiteSpace($IndexPath)) {
-    $defaultIndex = 'Environment\CentralTest\Tools\Gate\Spec\_index.json'
-    if (Test-Path -LiteralPath (Join-Path $repoRoot $defaultIndex) -PathType Leaf) { $IndexPath = $defaultIndex }
-}
 $admission = Resolve-CallAdmissibility -Policy $callPolicy -Ledger $ledger -Action $Action -Phase $Phase `
     -DroppedParams $droppedParams -Ticket $Ticket -Discriminates $Discriminates `
-    -RepoRoot $repoRoot -Changed $Changed -ClosurePath $ClosurePath -IndexPath $IndexPath -ScopeArgs $scopeArgs `
+    -RepoRoot $repoRoot -Changed $Changed -ClosurePath $ClosurePath -ScopeArgs $scopeArgs `
     -SkipVerifyClaim:$skipVerifyClaim -VerifyFingerprint $inheritedVerifyFingerprint
 if ($admission.Hard) {
     Write-Host ("[CallGovernor][{0}] {1}" -f $admission.ReasonCode, $admission.Message) -ForegroundColor Yellow
@@ -466,8 +461,7 @@ function Get-VerifyExecutionOutcome {
     param([int]$ExitCode)
 
     if ($ExitCode -eq 0) { return 'pass' }
-    # 保守归因：7 = 明确环境不成立；2 = 异常/依赖/构建或程序集前置问题。
-    # invoke-gatecheck 同样采用该保守口径；1 是门禁/测试/断言失败，不能白烧重试。
+    # 保守归因：7 = 明确环境不成立；2 = 异常/依赖/构建或程序集前置问题；1 = 用例/断言失败，不能白烧重试。
     if ($ExitCode -eq 7 -or $ExitCode -eq 2) { return 'infra-fail' }
     return 'fail'
 }

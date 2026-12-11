@@ -57,8 +57,47 @@ function quantile(sorted, p) {
   return sorted[i];
 }
 
-export function measureCurvature(glb) {
+/** 逐顶点「邻域法线最大偏角」（弧度）。热力图与定位缺陷时用。 */
+export function vertexMaxAngle(glb) {
   const pos = glb.positions;
+  const idx = glb.indices;
+  const nv = glb.vertexCount;
+  const nt = glb.triangleCount;
+  const faceN = new Float64Array(nt * 3);
+  for (let t = 0; t < nt; t++) {
+    const i0 = idx[t * 3], i1 = idx[t * 3 + 1], i2 = idx[t * 3 + 2];
+    const ax = pos[i1 * 3] - pos[i0 * 3], ay = pos[i1 * 3 + 1] - pos[i0 * 3 + 1], az = pos[i1 * 3 + 2] - pos[i0 * 3 + 2];
+    const bx = pos[i2 * 3] - pos[i0 * 3], by = pos[i2 * 3 + 1] - pos[i0 * 3 + 1], bz = pos[i2 * 3 + 2] - pos[i0 * 3 + 2];
+    faceN[t * 3] = ay * bz - az * by;
+    faceN[t * 3 + 1] = az * bx - ax * bz;
+    faceN[t * 3 + 2] = ax * by - ay * bx;
+  }
+  const vertN = new Float64Array(nv * 3);
+  const incident = Array.from({ length: nv }, () => []);
+  for (let t = 0; t < nt; t++)
+    for (let e = 0; e < 3; e++) {
+      const v = idx[t * 3 + e];
+      vertN[v * 3] += faceN[t * 3];
+      vertN[v * 3 + 1] += faceN[t * 3 + 1];
+      vertN[v * 3 + 2] += faceN[t * 3 + 2];
+      incident[v].push(t);
+    }
+  const out = new Float32Array(nv);
+  for (let v = 0; v < nv; v++) {
+    const n = normalize([vertN[v * 3], vertN[v * 3 + 1], vertN[v * 3 + 2]]);
+    let maxAng = 0;
+    for (const t of incident[v]) {
+      const u = normalize([faceN[t * 3], faceN[t * 3 + 1], faceN[t * 3 + 2]]);
+      const c = Math.min(1, Math.max(-1, u[0] * n[0] + u[1] * n[1] + u[2] * n[2]));
+      const a = Math.acos(c);
+      if (a > maxAng) maxAng = a;
+    }
+    out[v] = maxAng;
+  }
+  return out;
+}
+
+export function measureCurvature(glb) {  const pos = glb.positions;
   const idx = glb.indices;
   const nv = glb.vertexCount;
   const nt = glb.triangleCount;

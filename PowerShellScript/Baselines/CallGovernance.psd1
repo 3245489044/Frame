@@ -4,8 +4,7 @@
     #   权威公理 = .clinerules\axioms.md AX.CallAdmissibility（缺一即拒绝）
     #   裁决原语单源 = Baselines\CallGovernor.psm1（禁各消费方手写解析）
     #   消费方 = Frame\Invoke\Invoke-Frame.ps1（唯一 shell 入口）· Operation\DSL\Tooling\Locate-Failure.ps1（归属查表）
-    #   守卫 = Operation\DSL\Tooling\Check-CallGovernance.ps1
-    # 本文件非单件门禁基线（`_` 前缀族外），不进入 GateBaselines 单件判据。
+    # 本文件非单件基线（`_` 前缀族外），不进入 GateBaselines 单件判据。
     Schema = 'call-governance-v1'
 
     # shadow = 只记录+可见化（不拒绝）；enforce = 按 ReasonCodes 拒绝（fail-closed）
@@ -65,10 +64,8 @@
 
     # 动作 → 账别（未登记动作计入 shell 总账）
     ActionClass = @{
-        'invoke-verify'        = 'verify'
         'invoke-regression'    = 'verify'
         'invoke-buildeffective'= 'verify'
-        'invoke-gatecheck'     = 'verify'
         'search-repo'          = 'diagnose'
         'locate-batch'         = 'diagnose'
         # 裸 shell 唯一合规形态：经入口记账后执行（命令串拒绝表见 ShellDeny）
@@ -85,8 +82,8 @@
 
     # 相位禁止表（default-deny 的显式清单；未登记相位 = 不施加相位约束）
     PhaseDeny = @{
-        diagnose = @('invoke-verify', 'invoke-regression', 'invoke-buildeffective', 'invoke-gatecheck')
-        edit     = @('invoke-verify', 'invoke-regression', 'invoke-buildeffective', 'invoke-gatecheck', 'search-repo', 'locate-test', 'locate-build', 'locate-port', 'locate-batch', 'read-agentdb', 'test-jsonfiles')
+        diagnose = @('invoke-regression', 'invoke-buildeffective')
+        edit     = @('invoke-regression', 'invoke-buildeffective', 'search-repo', 'locate-test', 'locate-build', 'locate-port', 'locate-batch', 'read-agentdb', 'test-jsonfiles')
         verify   = @()
     }
 
@@ -98,7 +95,7 @@
 
     # 裸 shell 命令串拒绝表（R10）：判据载体 = 命令原文的正则结构事实（非执行者叙述）。
     # 覆盖 anti-pattern：ANTI-SHELL-LOCATE（手写递归枚举）/ ANTI-RAW-SHELL-BYPASS（绕开检索入口）。
-    # 例外（封闭枚举）：门禁/构建脚本内部自用 —— 只能经 Invoke-Frame 的正规动作触发，
+    # 例外（封闭枚举）：构建/测试脚本内部自用 —— 只能经 Invoke-Frame 的正规动作触发，
     #   不得作为 -Command 原文执行（本表对 call-shell 的入参一律生效）。
     # 判据边界（ERR-6）：`-Depth` 单独出现不递归（只在 -Recurse 下生效），故不作为独立条目；
     # 若需限深，写成 `-Recurse[^\r\n]*-Depth` 的组合式（与下一条合并，禁两条各写一套）。
@@ -116,7 +113,7 @@
     # 编辑相位命令串拒绝表（R6）：编辑期 0 构建/0 测试（BATCH_BOUNDARY_RULE）。
     # 判据载体 = 命令原文；与 ShellDeny 分表（原因码不同：相位越权 ≠ 检索绕道）。
     EditPhaseShellDeny = @(
-        @{ Pattern = '(?i)(^|[\s;&|])dotnet\s+(build|test|run)\b'; Note = '编辑相位禁构建/测试（验证相位唯一命令 = invoke-verify）' }
+        @{ Pattern = '(?i)(^|[\s;&|])dotnet\s+(build|test|run)\b'; Note = '编辑相位禁构建/测试（验证相位入口 = build + invoke-regression）' }
         @{ Pattern = '(?i)(^|[\s;&|])msbuild\b'; Note = '编辑相位禁直呼 msbuild' }
     )
 

@@ -66,7 +66,9 @@ public sealed partial class SurfaceFrameComposer
                     ? SurfaceGlassDeliveryView.OpticsTextOf(deliveredFeatures)
                     : SurfaceGlassDeliveryView.OpticsUnknown)
                 : SurfaceGlassDeliveryView.OpticsNone;
-            var fidelity = FidelityOf(spec.Tier, spec, backendKind, 1, delivered ? 0 : 1);
+            // 卡级兑现在这里只有 1 张卡，但「要不要背板像素」仍是**该槽规格自己的裁决结果**
+            // （与上一行 optics 的判据同一个属性），不按档位或抑制位反推。
+            var fidelity = FidelityOf(spec.Tier, spec, backendKind, 1, delivered ? 0 : 1, spec.EmitsBackdrop);
             var absence = face is null ? SurfaceFaceAbsenceStage.Delivered : face.Absence;
             var backdrop = backdrops.TryGetValue(card.Key, out var accepted)
                 ? accepted
@@ -140,13 +142,24 @@ public sealed partial class SurfaceFrameComposer
     /// 本帧玻璃兑现等级（**单一词**，供日志/健康面/断言共用）：
     /// <c>exact</c> = 声明光学全兑现；<c>emulated</c> = 只能近似（含 CPU 回退/部分光学缺项）；
     /// <c>opaque</c> = 没有玻璃像素；<c>none</c> = 本帧没有可产面卡；<c>unknown</c> = 缺交付表。
+    /// <para>判据顺序 = 「有没有面」→「窗口要不要背板像素」→「是不是玻璃」→「有没有交付表」→「兑现了多少」。
+    /// 第二档必须由**窗口级裁决结果**（<paramref name="backdropPixelsWanted"/>）直接给出，不能从
+    /// <see cref="SurfaceGlassSpec.BackdropSuppressed"/> 反推：后者只代表「材质主动关」，而
+    /// <c>EmitsBackdrop</c> 是四条件合取（是玻璃 ∧ 未主动关 ∧ 准入放行 ∧ 本档仍有背板型光学），
+    /// 其余三项任一为假同样零玻璃像素。同时<see cref="SurfaceGlassDegradationLedger.WithoutBackdrop"/>
+    /// 会清空交付视图（「本规格已不采背板，保留会让读者读到相反结论」），若照常落到
+    /// <c>view == null</c> ⇒ <c>unknown</c>，就把「已判定没有玻璃像素」与「从未合成/无证据」压成同一个词，
+    /// 唯一表示前者的 <c>opaque</c> 永不命中
+    /// （实测 2026-12-11 14:26 run：三帧全为 unknown/none/unknown，无一张有玻璃像素却无一行 opaque）。</para>
     /// </summary>
     private static string FidelityOf(
         GlassTier tier, SurfaceGlassSpec? spec, SurfaceBackendKind backendKind,
-        int renderableCards, int missingFaces)
+        int renderableCards, int missingFaces, bool backdropPixelsWanted)
     {
         var pixelCards = Math.Max(0, renderableCards - missingFaces);
         if (pixelCards <= 0) return SurfaceGlassFidelityText.None;
+        // 窗口级已判定「不采背板像素」= 结论（不是无证据）：本帧不可能有玻璃像素。
+        if (!backdropPixelsWanted) return SurfaceGlassFidelityText.Opaque;
         if (tier == GlassTier.Unsupported || spec is null) return SurfaceGlassFidelityText.Opaque;
 
         var compute = backendKind == SurfaceBackendKind.Cpu ? SurfaceGlassCompute.Cpu : SurfaceGlassCompute.Engine;

@@ -680,6 +680,9 @@ public readonly record struct SurfaceGlassTierOutcome(
 /// 选层原因（**单字段可复算**，空 = 未降级/未钳制）：光学降级码 <c>glass-optics-degraded:&lt;key&gt;=&lt;actual&gt;</c> ∨
 /// 档位钳制链 <c>tier-clamped:&lt;键=取值/上限&gt;+…-&gt;&lt;生效档&gt;</c>（每个参与 min 的键 + 各自上限 + 最终选中者）∨
 /// 预算钳制 <c>blur-clamped:&lt;声明σ&gt;-&gt;&lt;下发σ&gt;</c>；档位与模糊同时被钳时以 <c>|</c> 并列，两类事实都不丢。
+/// <para>另含「槽级摘背板」段 <c>glass-unsupported</c>（玻璃槽 + 窗口级不放行），由
+/// <see cref="WithoutBackdrop"/> **并列追加**在既有原因之后，不替换：一个字段同时保留
+/// 「为什么到不了这一档」与「这一槽为什么不要背板」，读日志时不必从两处拼。</para>
 /// </param>
 public sealed record SurfaceGlassSpec(
     GlassTier Tier,
@@ -941,9 +944,15 @@ public sealed record SurfaceGlassSpec(
         // 无背板 = 逐项摘光学，而不是把整块面降成 Opaque；染色与润边仍保留。
         var ledger = Ledger.WithoutBackdrop(key, BlurSigma, RefractStrength, Dispersion);
 
-        // Reason 只记录本次变换自己的原因：内容态证据在 BackdropContent / 变换前账本里，
-        // 不能反过来把「槽为什么被禁用」覆盖成「上一次内容态是什么」。
+        // Reason 记**两类事实并列**：变换前（选层/钳制）的原因 + 本次变换自己的原因。
+        // 旧实现只保留后者，会把 `tier-clamped:` / `blur-clamped:` / `glass-look-undeclared`
+        // 这类「为什么到不了更高档」的唯一证据整段销毁，读者只剩一句「槽不要背板」。
+        // 并列符与 `Reason` 值域声明的 `|` 一致；同段重复（槽禁用二次施加）不重复追加。
         var reasonText = string.IsNullOrEmpty(reason) ? FallbackReason + key : reason;
+        var prior = Reason ?? string.Empty;
+        var merged = string.IsNullOrWhiteSpace(prior) || prior.Contains(reasonText, StringComparison.Ordinal)
+            ? (string.IsNullOrWhiteSpace(prior) ? reasonText : prior)
+            : prior + "|" + reasonText;
 
         return this with
         {
@@ -953,7 +962,7 @@ public sealed record SurfaceGlassSpec(
             // 通用载体按登记表摘「依赖背板」的项（润边/染色保留）；新增光学项不需要追加分支。
             Layer = Layer.WithoutBackdropDependent(),
             Fallback = FallbackOf(key),
-            Reason = reasonText,
+            Reason = merged,
             BackdropSuppressed = true,
             BackdropState = SurfaceSourceState.Unavailable,
             Ledger = ledger,

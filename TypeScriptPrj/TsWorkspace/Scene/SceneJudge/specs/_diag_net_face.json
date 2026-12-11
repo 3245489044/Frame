@@ -1,0 +1,52 @@
+{
+  "schema": "scene-judge/spec/v1",
+  "id": "diag_net_face",
+  "source": "manual · 校准用：原型件（纯脸皮道具）应通过鼻部剖面规则",
+  "appliesTo": "prop_net_face · 64546 tris · 单 mesh · 无眼球",
+  "probes": [
+    {
+      "id": "nose-h",
+      "axis": "x",
+      "fixed": 79.23,
+      "from": -45,
+      "to": 45,
+      "samples": 360,
+      "only": ["m_skin"],
+      "note": "鼻尖高度横向剖面（y=79.23 mm，由纵向剖面 z 极大值定位）"
+    }
+  ],
+  "rules": [
+    {
+      "id": "nose-is-ridge-not-bun",
+      "path": "probes.nose-h.aspectRatio",
+      "op": "gte",
+      "value": 0.45,
+      "severity": "warn",
+      "note": "与 role_deepseek 同一条阈值——同一把尺子量两个资产，原型件必须通过"
+    },
+    {
+      "id": "nose-peak-sharp",
+      "path": "probes.nose-h.peakCurvature",
+      "op": "gte",
+      "value": 200,
+      "severity": "warn",
+      "note": "同上"
+    },
+    {
+      "id": "no-degenerate",
+      "path": "topology.degenerate",
+      "op": "lte",
+      "value": 0,
+      "severity": "error",
+      "note": "道具也不许有零面积面"
+    },
+    {
+      "id": "no-nonmanifold",
+      "path": "topology.nonManifold",
+      "op": "lte",
+      "value": 0,
+      "severity": "error",
+      "note": "同上"
+    }
+  ]
+}

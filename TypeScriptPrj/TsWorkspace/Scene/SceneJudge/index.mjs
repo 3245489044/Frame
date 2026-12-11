@@ -13,9 +13,14 @@ import path from "node:path";
 import { loadGlb } from "./src/glb.mjs";
 import { weldVertices } from "./src/weld.mjs";
 import { measureTopology } from "./src/topology.mjs";
-import { measureCurvature } from "./src/curvature.mjs";
+import { measureCurvature, vertexMaxAngle } from "./src/curvature.mjs";
 import { measureGeometry } from "./src/geometry.mjs";
 import { evaluateRules, formatTable } from "./src/rules.mjs";
+import { rasterize, readPngMask, iou, overlay, edges, normalizeMask } from "./src/silhouette.mjs";
+import { renderHeatmap, withLegend, bandOf } from "./src/heatmap.mjs";
+import { profileAlongX, profileAlongY, analyzeProfile } from "./src/profile.mjs";
+import { plotSeries } from "./src/plot.mjs";
+import { encodePng } from "./src/png.mjs";
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -25,7 +30,7 @@ const flag = (name, fallback = undefined) => {
   return i >= 0 ? (argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[i + 1] : true) : fallback;
 };
 
-function measureAll(glbPath) {
+function measureAll(glbPath, spec = null) {
   const t0 = Date.now();
   const raw = loadGlb(glbPath, fs);
   const t1 = Date.now();
@@ -42,6 +47,26 @@ function measureAll(glbPath) {
   // 主体 = 顶点数最多的那个材质（人形是皮肤，机械是主装甲）。这样任何模型都能
   // 直接写 subject.xxx 的规则，不必在 spec 里写死材质名。
   const subject = curvature.parts[0] ?? null;
+
+  // 剖面探针：spec 里声明的测线，跑完把签名挂到 probes.<id>，规则直接引用。
+  // 测线位置是「模型知识」，必须写在 spec 里，不能由代码猜——这是框架能通用又不硬编码的关键。
+  let probes = null;
+  if (spec?.probes?.length) {
+    probes = {};
+    for (const p of spec.probes) {
+      const opts = {
+        samples: p.samples ?? 320,
+        zFar: p.zFar ?? 2.0,
+        materials: p.only ?? undefined,
+      };
+      const prof =
+        p.axis === "y"
+          ? profileAlongY(glb, { x: p.fixed / 1000, from: p.from / 1000, to: p.to / 1000, ...opts })
+          : profileAlongX(glb, { y: p.fixed / 1000, x0: p.from / 1000, x1: p.to / 1000, ...opts });
+      const sig = analyzeProfile(prof);
+      probes[p.id] = sig.ok ? { ...sig, hitCount: prof.hitCount } : { ok: false, reason: sig.reason, hitCount: prof.hitCount };
+    }
+  }
 
   return {
     schema: "scene-judge/measure/v1",
@@ -63,6 +88,7 @@ function measureAll(glbPath) {
     topology,
     curvature,
     geometry,
+    probes,
     subject: subject
       ? {
           material: subject.material,
@@ -107,7 +133,7 @@ function cmdJudge() {
   const specPath = flag("spec");
   if (!glbPath || typeof specPath !== "string") throw new Error("judge 需要 <glb> 与 --spec <spec.json>");
   const spec = loadSpec(specPath);
-  const m = measureAll(glbPath);
+  const m = measureAll(glbPath, spec);
   const ev = evaluateRules(m, spec);
 
   console.log(`\nSceneJudge · ${m.target}`);
@@ -175,6 +201,157 @@ function flatten(obj, prefix = "", out = {}) {
   return out;
 }
 
+function cmdSilhouette() {
+  const glbPath = positional[1];
+  const vs = flag("vs");
+  if (!glbPath || typeof vs !== "string") throw new Error("silhouette 需要 <glb> 与 --vs <glb|png>");
+  const size = Number(flag("size", 512));
+  const margin = Number(flag("margin", 0.08));
+  const view = String(flag("view", "front"));
+  const cropRaw = flag("crop");
+  const crop =
+    typeof cropRaw === "string" ? cropRaw.split(",").map((v) => Number(v.trim())) : null;
+  if (crop && (crop.length !== 4 || crop.some((v) => !Number.isFinite(v)))) {
+    throw new Error("--crop 需要 4 个 0–1 的数：u0,v0,u1,v1（v 从顶部 0 开始）");
+  }
+
+  const aGlb = weldVertices(loadGlb(glbPath, fs));
+  // 裁切后内容会缩到画布一角，所以再按内容包围盒重新归一化一次，保持构图一致
+  const A = normalizeMask(rasterize(aGlb, { size, margin, view, crop }), size, margin);
+
+  const isPng = vs.toLowerCase().endsWith(".png");
+  let B, kind, extra = {};
+  if (isPng) {
+    kind = "png";
+    B = readPngMask(vs, size, margin);
+    extra = { background: B.background, usedAlpha: B.usedAlpha };
+  } else {
+    kind = "glb";
+    const bGlb = weldVertices(loadGlb(vs, fs));
+    B = normalizeMask(rasterize(bGlb, { size, margin, view, crop }), size, margin);
+  }
+
+  const r = iou(A, B);
+  const cov = (m) => {
+    let c = 0;
+    for (let i = 0; i < m.mask.length; i++) c += m.mask[i];
+    return c / m.mask.length;
+  };
+  console.log(`\nSceneJudge · silhouette  ${path.basename(glbPath)}  vs  ${path.basename(vs)}`);
+  console.log(`视图 ${view}  画布 ${size}²  对比对象 ${kind}${crop ? `  裁切 [${crop.join(", ")}]` : ""}`);
+  if (kind === "png") console.log(`背景 ${extra.background}  用 alpha ${extra.usedAlpha}`);
+  console.log("─".repeat(72));
+  console.log(`覆盖率  A ${(cov(A) * 100).toFixed(2)}%   B ${(cov(B) * 100).toFixed(2)}%`);
+  console.log(`交 ${r.intersect}  并 ${r.union}`);
+  console.log(`IoU = ${r.iou.toFixed(4)}`);
+  console.log(`只 A 有 ${(r.onlyA * 100).toFixed(1)}%   只 B 有 ${(r.onlyB * 100).toFixed(1)}%`);
+
+  const outDir = flag("out");
+  if (typeof outDir === "string") {
+    fs.mkdirSync(outDir, { recursive: true });
+    const base = `silhouette_${view}`;
+    fs.writeFileSync(path.join(outDir, `${base}_overlay.png`), encodePng(overlay(A, B)));
+    fs.writeFileSync(path.join(outDir, `${base}_edges.png`), encodePng(edges(A, B)));
+    console.log(`叠图 → ${path.join(outDir, `${base}_overlay.png`)}`);
+    console.log(`轮廓 → ${path.join(outDir, `${base}_edges.png`)}`);
+    fs.writeFileSync(
+      path.join(outDir, `${base}_iou.json`),
+      JSON.stringify({ view, size, crop, kind, a: path.basename(glbPath), b: path.basename(vs), ...r, coverageA: cov(A), coverageB: cov(B) }, null, 2),
+      "utf8"
+    );
+  }
+  return r.iou > 0 ? 0 : 1;
+}
+
+function cmdHeatmap() {
+  const glbPath = positional[1];
+  const outPath = flag("out");
+  if (!glbPath || typeof outPath !== "string") throw new Error("heatmap 需要 <glb> 与 --out <file.png>");
+  const size = Number(flag("size", 768));
+  const margin = Number(flag("margin", 0.06));
+  const view = String(flag("view", "front"));
+  const cropRaw = flag("crop");
+  const crop = typeof cropRaw === "string" ? cropRaw.split(",").map((v) => Number(v.trim())) : null;
+  if (crop && (crop.length !== 4 || crop.some((v) => !Number.isFinite(v)))) {
+    throw new Error("--crop 需要 4 个 0–1 的数：u0,v0,u1,v1");
+  }
+  const glb = weldVertices(loadGlb(glbPath, fs));
+  const angles = vertexMaxAngle(glb);
+  const img = renderHeatmap(glb, angles, { size, margin, view, crop });
+  // 统计分档占比，控制台也给一份数字，免得只靠看图
+  const bins = new Array(img.legend.length).fill(0);
+  for (let i = 0; i < angles.length; i++) bins[bandOf(angles[i])]++;
+  const total = angles.length || 1;
+  console.log(`\nSceneJudge · heatmap  ${path.basename(glbPath)}  视图 ${view}  ${size}²`);
+  console.log("─".repeat(72));
+  for (let i = 0; i < img.legend.length; i++) {
+    const l = img.legend[i];
+    const up = l.upToDeg === null || !Number.isFinite(l.upToDeg) ? "∞" : l.upToDeg;
+    console.log(`  <${String(up).padStart(3)}°  ${(bins[i] / total * 100).toFixed(2).padStart(6)}%  ${l.name}`);
+  }
+  fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+  fs.writeFileSync(outPath, encodePng(withLegend(img, img.legend)));
+  console.log(`\n热力图 → ${outPath}`);
+  return 0;
+}
+
+function cmdProfile() {
+  const glbPath = positional[1];
+  const outDir = flag("out");
+  if (!glbPath) throw new Error("profile 需要 <glb>");
+  const axis = String(flag("axis", "x"));
+  const fixed = Number(flag(axis === "x" ? "y" : "x"));
+  const from = Number(flag("from", axis === "x" ? flag("x0", -0.04) : flag("y0")));
+  const to = Number(flag("to", axis === "x" ? flag("x1", 0.04) : flag("y1")));
+  const samples = Number(flag("samples", 320));
+  const zFar = Number(flag("zfar", 2.0));
+  if (!Number.isFinite(fixed)) throw new Error(`profile 需要 --${axis === "x" ? "y" : "x"} <米>（测线固定坐标）`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error("profile 需要 --from / --to");
+
+  const glb = weldVertices(loadGlb(glbPath, fs));
+  const onlyRaw = flag("only");
+  const materials = typeof onlyRaw === "string" ? onlyRaw.split(",").map((s) => s.trim()) : undefined;
+  const prof =
+    axis === "x"
+      ? profileAlongX(glb, { y: fixed, x0: from, x1: to, samples, zFar, materials })
+      : profileAlongY(glb, { x: fixed, from, to, samples, zFar, materials });
+  const sig = analyzeProfile(prof);
+
+  const mm = (v) => (v * 1000).toFixed(2);
+  console.log(`\nSceneJudge · profile  ${path.basename(glbPath)}`);
+  console.log(
+    `测线 ${axis === "x" ? `y = ${mm(fixed)} mm，x` : `x = ${mm(fixed)} mm，y`} ∈ [${mm(from)}, ${mm(to)}] mm，${samples} 采样，命中 ${prof.hitCount}/${samples}`
+  );
+  console.log("─".repeat(72));
+  if (!sig.ok) {
+    console.log(`签名提取失败：${sig.reason}（候选三角 ${prof.candidates}）`);
+    return 1;
+  }
+  console.log(`形状判定      ${sig.shape}`);
+  console.log(`峰高          ${(sig.peakHeight * 1000).toFixed(3)} mm  @ ${axis} = ${mm(sig.peakX)} mm`);
+  console.log(`半高宽 FWHM   ${mm(sig.fwhm)} mm`);
+  console.log(`平台宽度      ${mm(sig.plateauWidth)} mm  （平台度 ${sig.plateauRatio.toFixed(3)}）`);
+  console.log(`峰顶曲率      ${sig.peakCurvature.toFixed(1)} 1/m²`);
+  console.log(`局部极大      ${sig.localMaxima} 个`);
+
+  if (typeof outDir === "string") {
+    fs.mkdirSync(outDir, { recursive: true });
+    const rel = prof.xs.map((x, i) => (Number.isFinite(prof.zs[i]) ? prof.zs[i] - sig.baseline : NaN));
+    fs.writeFileSync(
+      path.join(outDir, "profile.json"),
+      JSON.stringify({ file: path.basename(glbPath), axis, fixed, from, to, samples, hitCount: prof.hitCount, signature: sig, curve: { x: Array.from(prof.xs), h: rel } }, null, 2),
+      "utf8"
+    );
+    const img = plotSeries(960, 380, [
+      { xs: Array.from(prof.xs), ys: rel, color: [36, 74, 150], width: 2, markPeak: true },
+    ]);
+    fs.writeFileSync(path.join(outDir, "profile.png"), encodePng(img));
+    console.log(`\n曲线 → ${path.join(outDir, "profile.png")}`);
+    console.log(`数据 → ${path.join(outDir, "profile.json")}`);
+  }
+  return 0;
+}
+
 function cmdDiff() {
   const [aPath, bPath] = [positional[1], positional[2]];
   if (!aPath || !bPath) throw new Error("diff 需要 <a.json> <b.json>");
@@ -203,7 +380,14 @@ function cmdDiff() {
 }
 
 try {
-  const code = cmd === "measure" ? cmdMeasure() : cmd === "judge" ? cmdJudge() : cmd === "diff" ? cmdDiff() : (console.log("用法：node index.mjs measure|judge|diff ..."), 3);
+  const code =
+    cmd === "measure" ? cmdMeasure()
+    : cmd === "judge" ? cmdJudge()
+    : cmd === "silhouette" ? cmdSilhouette()
+    : cmd === "heatmap" ? cmdHeatmap()
+    : cmd === "profile" ? cmdProfile()
+    : cmd === "diff" ? cmdDiff()
+    : (console.log("用法：node index.mjs measure|judge|silhouette|heatmap|profile|diff ..."), 3);
   process.exit(code);
 } catch (err) {
   console.error(`SceneJudge 错误：${err.message}`);

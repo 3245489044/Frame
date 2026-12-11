@@ -4,6 +4,18 @@
   "extends": "_humanoid-generic.json",
   "source": "manual · 本角色专属预算与比例（继承通用契约）",
   "appliesTo": "role_deepseek · 1.62 m 二次元少女 · 纯程序化无贴图",
+  "probes": [
+    {
+      "id": "nose-h",
+      "axis": "x",
+      "fixed": 1534.91,
+      "from": -45,
+      "to": 45,
+      "samples": 360,
+      "only": ["m_skin"],
+      "note": "鼻尖高度的横向剖面（y=1534.91 mm，由纵向剖面 z 极大值定位）。只量皮肤材质：不限定材质时射线会先打中垂到鼻尖高度的刘海"
+    }
+  ],
   "rules": [
     {
       "id": "tri-budget-role",
@@ -36,6 +48,22 @@
       "value": 0.09,
       "severity": "warn",
       "note": "主体（皮肤）= 顶点最多的材质。缓坡占比（3°–15° 邻域偏角）不得超过 9%。原型件 5.7%，s63 7.4%，s65 13.5%——超过 9% 时五官边界开始糊成一片"
+    },
+    {
+      "id": "nose-is-ridge-not-bun",
+      "path": "probes.nose-h.aspectRatio",
+      "op": "gte",
+      "value": 0.45,
+      "severity": "warn",
+      "note": "鼻横剖面高宽比。原型件 0.668（脊），s63 0.267、s65 0.231（包）。低于 0.45 说明鼻子摊成了拱，没有脊"
+    },
+    {
+      "id": "nose-peak-sharp",
+      "path": "probes.nose-h.peakCurvature",
+      "op": "gte",
+      "value": 200,
+      "severity": "warn",
+      "note": "峰顶二阶导。原型件 561 1/m²，s63 33.5、s65 36.5——差一个数量级。低于 200 说明峰顶圆滑，读成包而不是鼻尖"
     },
     {
       "id": "material-count",

@@ -16,12 +16,11 @@
 | `locate-batch` | `PowerShellScript\Share\Search\Locate-Batch.ps1` | 批量定位（**1 次遍历**：多符号 → 文件:行 表；未命中给 tried 清单 + 检索面自证） |
 | `call-shell` | `PowerShellScript\Share\Shell\Invoke-CallShell.ps1` | 裸 shell 唯一合规形态（记账 + ShellDeny/编辑相位拒绝 + 子进程执行；拒绝 exit 3） |
 | `test-jsonfiles` | `PowerShellScript\Share\Validate\Test-JsonFiles.ps1` | JSON 批量校验 |
-| `invoke-gatecheck` | `PowerShellScript\Operation\DSL\Tooling\Invoke-GateCheck.ps1` | 门禁聚合（件数以 `GateManifests.psd1` 为准；`-ResultJson <path>` 产机读结果供新增/既有差集） |
 | `invoke-regression` | `Environment\CentralTest\Invoke-CentralTest.ps1 -Action regression` | C# 回归一键跑 |
 | `locate-test` | `Environment\CentralTest\Invoke-CentralTest.ps1 -Action locate-test` | 诊断相位 · 零运行定位（失败测试名/caseId → 唯一工程） |
-| `locate-build` | `Environment\CentralTest\Invoke-CentralTest.ps1 -Action locate-build` | 诊断相位 · 零运行定位（改动文件 → 构建/测试/门禁清单） |
+| `locate-build` | `Environment\CentralTest\Invoke-CentralTest.ps1 -Action locate-build` | 诊断相位 · 零运行定位（改动文件 → 构建/测试清单） |
 | `locate-port` | `Environment\CentralTest\Invoke-CentralTest.ps1 -Action locate-port` | 诊断相位 · 零运行定位（端口键 → 声明/实现/消费用例/工程） |
-| `invoke-verify` | `Environment\CentralTest\Invoke-CentralTest.ps1 -Action verify` | P2 唯一验证命令（bake→test→gate 一次完成） |
+| `build` | `Projects\BuildFramework\Entry\Build.ps1`（`-Stage run`） | 构建单入口（验证面第一条；生效断言另由 `invoke-buildeffective` 复算） |
 | `invoke-buildeffective` | `Projects\BuildFramework\Entry\Build-Effective.ps1` | 单一生效入口（构建→生效面上效→生效面断言；`-Assert` 复算断言） |
 | `invoke-specgen` | `SpecSourceGen\Cli`（`gen`） | 作者面 · 生成（PS 可调用、产物落生成根、可清点；`-EmitManifest` 另出 `_manifest.json`） |
 | `get-spec-chain` | `SpecSourceGen\Cli`（`chain-get`） | 作者面 · 只读（链/引用清单 + 内联载荷去重候选；**混装块按 `port` 子块签名**判定） |
@@ -91,23 +90,9 @@ pwsh Frame\Invoke\Test-BuildCoherence.ps1 -Root 'Frame\CsharpPrj\BuildOutput\Deb
 ```
 **默认排除面**（D10 修复后）：`BuildOutput|obj|bin|_deprecated|node_modules|backups|TestResults`；`-IncludeDeprecated` 时退役/归档 JSON（`_deprecated`）也纳入校验。
 
-### 门禁
-```powershell
-# 全量
-.\Invoke-GateCheck.ps1 -All
-
-# 快层：只跑清单内 Tier='fast' 的「读产物」类轻量件（秒级反馈；全量慢是结构性的：多数件扫源码 + 串行）
-.\Invoke-GateCheck.ps1 -All -Tier fast
-
-# 指定
-.\Invoke-GateCheck.ps1 -Only AgentBuildPoint,DataContracts
-```
-门禁清单与**件数**的唯一来源 = `PowerShellScript\Operation\DSL\Registry\GateManifests.psd1`（禁在文档/注释里写死件数）。
-每件可带 `Tier='fast'`（读产物类轻量件）与 `Path=`（Modules 侧守卫的仓库相对路径）；`Args` 须哈希表（见下文守卫）。
-
-**基线单源**：门禁基线/清册一律放 `Frame\PowerShellScript\Baselines\`（`<Gate>.psd1`，`_` 前缀 = 清册）。
-脚本内禁内联数值基线（守卫 `GateBaselines`）；生成物禁手改，漂移即红（守卫 `GeneratedArtifactsDrift`，登记表 `Baselines\_generated-artifacts.psd1`）。
-`Derived`/`Debt`/`Verdict` 四分与迁移台账见 `Baselines\README.md`。
+### 门禁（已废弃）
+门禁层（`Invoke-GateCheck.ps1` + `Environment\CentralTest\Tools\Gate\**` + `Operation\DSL\**` 的 `Check-*.ps1` + `GateManifests.psd1`）已于 2026-12-11 随用户指令整体移除，**不提供入口、不得复活**。
+验收结论只由 `build` + `invoke-regression` 给出；需要核对的结构约束一律走人工判据（口径见 `.clinerules\project.md`）。
 
 ### 回归
 ```powershell
@@ -135,13 +120,13 @@ pwsh Frame\Invoke\Test-BuildCoherence.ps1 -Root 'Frame\CsharpPrj\BuildOutput\Deb
 索引源（唯一真源，不试跑）：`.specs` 的 `case <caseId>` 行 + `TestTargets.psd1` 别名表 + 各测试工程源码的 `class/record` 声明。
 未命中判 `undetermined`（≠「不存在」）。禁逐工程试跑定位（R1）。
 
-### 定位（构建 / 门禁落点 · 诊断相位 · 零运行）
+### 定位（构建 / 测试落点 · 诊断相位 · 零运行）
 ```powershell
-# 改动文件 → 需构建工程 / 需跑测试工程 / 需跑门禁（0 试跑）
+# 改动文件 → 需构建工程 / 需跑测试工程（0 试跑）
 .\Invoke-Frame.ps1 -Action locate-build -Changed 'Frame\CsharpPrj\Share\X.cs','Environment\CentralTest\AgentTest\Agent.Core.Tests\A.cs'
 
-# 冻结清单 / JSON（供 Invoke-Verify 消费）
-.\Invoke-Frame.ps1 -Action locate-build -Changed 'Frame\PowerShellScript\Operation\DSL\Process\Check-VerifySingleShot.ps1' -Json
+# 冻结清单 / JSON（只读计划）
+.\Invoke-Frame.ps1 -Action locate-build -Changed 'Frame\PowerShellScript\Operation\DSL\Process\New-ProcessBatch.ps1' -Json
 ```
 分类面 = 仓库相对路径前缀（结构事实）；未命中判 `Unmapped`（fail-loud，≠「全部」，禁静默全量）。禁 `dotnet build` 全量烘 / 逐工程试探（G6）。
 
@@ -173,22 +158,24 @@ pwsh Frame\Invoke\Test-BuildCoherence.ps1 -Root 'Frame\CsharpPrj\BuildOutput\Deb
 ```
 写侧工具缺省 `-DryRun`（零写盘），`-Write` 落盘；均带「未改写 / 悬空 / 空产物」三类结构自检。
 
-### 验证（P2 唯一命令）
+### 验证（两条命令）
 ```powershell
-# bake→test→gate 一次完成（agent 面 shell 调用计 1；默认只跑局部面）
-.\Invoke-Frame.ps1 -Action invoke-verify -Changed 'Frame\CsharpPrj\Share\X.cs'
+# ① 构建单入口（默认只覆盖改动面）
+.\Invoke-Frame.ps1 -Action build -Stage run -Changed 'Frame\CsharpPrj\Share\X.cs'
 
-# 消费冻结清单
-.\Invoke-Frame.ps1 -Action invoke-verify -Plan 'Environment\CentralTest\BuildOutput\Debug\verify-plan.json'
+# ② 定向回归（对齐证据行 + 目标用例）
+.\Invoke-Frame.ps1 -Action invoke-regression -Changed 'Frame\CsharpPrj\Share\X.cs'
 
-# 全量面（测试矩阵 / 全部门禁 -All）⇒ 默认禁止，须持授权
-.\Invoke-Frame.ps1 -Action invoke-verify -Changed 'Frame\PowerShellScript\Operation\DSL\Registry\GateManifests.psd1' -GrantFile 'BuildOutput\Debug\verify-grant.json'
+# 生效断言（不占验证判定账）
+.\Invoke-Frame.ps1 -Action invoke-buildeffective -Assert
+
+# 全量面（测试矩阵）⇒ 默认禁止，须持授权
+.\Invoke-Frame.ps1 -Action invoke-regression -TestSet full -GrantFile 'BuildOutput\Debug\verify-grant.json'
 ```
-`Invoke-Frame.ps1 -Action invoke-verify` = `VERIFY_SINGLE_ENTRY`（`.clinerules\project.md` §1.10）；内部串 `Bake-CsharpPrj`→`Run-CSharpTests`/`Invoke-AgentRegression`→`Invoke-GateCheck`，不复制逻辑。
-拆分式 `build`/`test`/`gate` 多条调用、原生 `dotnet` 直呼 ⇒ 违反唯一命令纪律（`VerifySingleShot` 守卫 + `ANTI-MULTI-RUN-VERIFY`）。
-**验证面裁决（[VERIFY-SCOPE-GATE]，权威 `% VERIFY_FULL_RUN_AUTH_REQUIRED`）**：局部面（映射出的定向测试工程 / 映射门禁）免授权直跑；
-全量面（`-TestSet` 显式请求 / 计划回落全矩阵 / `GatesAll`⇒`-All`）**默认禁止**——显式请求未授权即阻断，
-计划隐式回落先**局部优先**（有局部面则抑制矩阵），无局部面则阻断；`GatesAll` 未授权降级为自检件并 `[REPORT]` 未覆盖面。
+验证面 = `build` + `invoke-regression`（`% VERIFY_FACE_ENTRIES`，`.clinerules\project.md` §1.10）；门禁阶段已于 2026-12-11 整体废弃，不存在第三条「唯一验证命令」。
+原生 `dotnet build`/`dotnet test` 直呼 ⇒ 绕开入口与账本（`ANTI-MULTI-RUN-VERIFY`）。
+**验证面裁决（权威 `% VERIFY_FULL_RUN_AUTH_REQUIRED`）**：局部面（映射出的定向测试工程）免授权直跑；
+全量面（`-TestSet` 显式请求 / 计划回落全矩阵）**默认禁止**——显式请求未授权即阻断，计划隐式回落先**局部优先**。
 
 ### 验证自证对齐（源码指纹 = 产物指纹）
 `Invoke-Frame.ps1 -Action invoke-regression` 会在验证前打印 `[ALIGN]` 证据行，并前置断言「源码内容指纹 = 产物(dll)内容指纹」：
@@ -219,21 +206,6 @@ Build-Distribution.bat plan -Changed "Projects\Plug\Agent\src\Agent.Core\X.cs" -
 
 计划零运行、零写盘，输出 `buildTargetIds / stages / plugins / unmapped`；`unmapped` 非空时退出码 1（fail-loud，禁静默全量）。
 
-## 门禁清单契约（GateManifests.psd1）
-
-纯数据文件，登记每件只读验收开关与期望退出码。扩展点 = 新增一件门禁：
-
-```powershell
-MyNewGate = @{
-    Args   = @{ Check = $true }   # 必须为哈希表（具名 splatting）；默认即校验的件用 @{}
-    Expect = 0                    # 期望退出码（通过时的值）
-    Note   = '说明'               # 可选：参数语义 / 写开关禁用提示
-}
-```
-
-- **`Args` 必须用哈希表**——数组 splatting（`@('-Check')`）会把开关名当位置参数绑到首形参（如 `$Root`），导致恒 FAIL（D1/D2 根因，`InvokeEntrypoints` 守卫强制此条）。
-- **`Expect` 语义**：聚合器以 `exit code == Expect` 判定 PASS；`-All`/`-Only` 只跑只读验收，写开关（如 `-UpdateIndex`/`-Fix`）在清单 `Note` 中禁用。
-
 ## 结构
 
 ```
@@ -249,7 +221,7 @@ Frame/PowerShellScript/   ← 主体实现
   ├─ Share/Search/        ← SR-2
   ├─ Share/Validate/      ← VE-1
   ├─ Share/Data/          ← Read-AgentDb（诊断面只读检视 agent.db / graph.db）
-  └─ Operation/DSL/       ← VE-3 + Check-*.ps1 + GateManifests.psd1
+  └─ Operation/DSL/       ← VE-3 + 过程工具（Tooling/Process/Registry；门禁检查器已移除）
 Environment/CentralTest/  ← VE-2（薄转发到 Run-CSharpTests）
   ├─ Invoke-CentralTest.ps1 ← A 层单一实现入口（-Action 分发）
   └─ Internal/            ← A 层实现件（原根目录 8 脚本）+ entries.psd1 + Import-FrameModules.ps1
@@ -264,28 +236,16 @@ Environment/CentralTest/  ← VE-2（薄转发到 Run-CSharpTests）
   | 码 | 语义 |
   |---|---|
   | 0 | 通过 |
-  | 1 | 失败（门禁任一件 FAIL / 校验未通过） |
+  | 1 | 失败（校验/断言未通过） |
   | 2 | 异常/依赖缺失（目标抛错或未显式 exit；入口统一 try/catch 归一） |
-- 零静默失败（零匹配/路径不存在均显式报错；子脚本必 `exit`；聚合器 per-gate 隔离，单件异常不中断整轮）
+- 零静默失败（零匹配/路径不存在均显式报错；子脚本必 `exit`）
 - 回归入口不出现 `dotnet test` / `dotnet build`（全部转发到 `CentralTest\Internal\Run-CSharpTests.ps1`）
 
-## 守卫
+## 守卫（门禁层已移除，以下为人工核对口径）
 
-`InvokeEntrypoints` 门禁（`Operation\DSL\Process\Check-InvokeEntrypoints.ps1`）把下列约束变成机器判据，防同类回归：
-① 入口不得出现数组 splatting 传开关；② `GateManifests.psd1` 每件 `Args` 须为哈希表；③ 每入口含 `try` + `catch` + 确定 `exit`；④ 全 DSL 目录 `Check-*.ps1` 不得含硬编码绝对路径；⑤ `entries.psd1` 中 `Kind='Ps'` 的分发目标存在（正/负对照防假绿）。
+2026-12-11 门禁层整体废弃后，`Check-InvokeEntrypoints.ps1` / `Check-VerifySingleShot.ps1` / `Check-BatchScope.ps1` / `Check-VerifyProportionality.ps1` 均不存在，下列约束改由**提交前人工核对**：
 
-`VerifySingleShot` 门禁（`Operation\DSL\Process\Check-VerifySingleShot.ps1`）把「回归/验证只经 `Frame\Invoke` 单入口」变成机器判据（G8）：
-① `Frame\Invoke\*.ps1` 禁原生 `dotnet test/build`；② `VERIFY_SINGLE_ENTRY` 接线不漂移（`axioms.md` 声明 ∧ 指向已存在入口 ∧ `project.md` §1.10 登记）；③ 正/负对照防判据空转。
-边界：本守卫只扫**文件面**，拦不住 agent 运行期直呼 `dotnet` —— 运行面由 `project.md` §1.10 相位白名单 + 回复内 `[批次声明]` 自审承担。
+① 入口不得出现数组 splatting 传开关；② 每入口含 `try` + `catch` + 确定 `exit`；③ `entries.psd1` 中 `Kind='Ps'` 的分发目标存在；④ `Frame\Invoke\*.ps1` 禁原生 `dotnet test/build`；⑤ 实际改动文件集 ⊆ 活动批 `allowSet`（授权单 `Docs\analysis\2026\10\10.5\2026-10-05-过程层缺陷结构治理.batches.json`）。
 
-### 过程层治理守卫（修复文档 G/H 批）
-
-把框架自己的「单一生产者 + 单一可判定面 + 判据载体=结构事实」公理，从**代码**扩展到**过程**（批次授权 · 影响面验证）：
-
-| 守卫 | 门禁 | 判据 |
-|---|---|---|
-| `Operation\DSL\Process\Check-BatchScope.ps1` | `BatchScope` | 实际改动文件集（`git status`，含子模块）⊆ 活动批 `allowSet` ∪ 派生 ∪ 既有；`denySet` 面禁改；正/负对照。授权单 = `Docs\analysis\2026\10\10.5\2026-10-05-过程层缺陷结构治理.batches.json`（路径单源 = `Baselines\BatchScope.psd1`）；缺件 ⇒ 灰度 warn |
-| `Operation\DSL\Process\Check-VerifyProportionality.ps1` | `VerifyProportionality` | 产品单工程改动成比例（验证/改动比 ≤ 1.5）∧ 映射落点 ∧ 不静默丢面 ∧ 未分类改动 fail-loud；消费 `Locate-Build`（`Get-VerifyPlan`）的工程影响面映射 |
-
-> 二者把 `[批次声明]` 从「自述」升级为「对结构核验」；基线单源见 `Frame\PowerShellScript\Baselines\`。
+运行面纪律（相位白名单 + `[批次声明]`）由 `project.md` §1.10 承担；`Baselines\CallGovernance.psd1` + `CallGovernor.psm1` 仍在运行期记账并按原因码拒绝，属治理而非门禁脚本。
 

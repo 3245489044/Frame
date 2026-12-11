@@ -32,6 +32,7 @@ public static class UsharpCommandEmitter
                 if (op.Projector is { } projector) entry["projector"] = projector;
                 if (op.Resolver is { } resolver) entry["resolver"] = resolver;
                 if (op.Model is { } model) entry["model"] = model;
+                if (op.GuiBinding is { } guiBinding) entry["guiBinding"] = guiBinding;
                 if (op.Ports.Count > 0) entry["ports"] = UsharpJson.Array(op.Ports.Select(UsharpJson.Tail).ToArray());
                 ops.Add(entry);
             }

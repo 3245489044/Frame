@@ -42,7 +42,15 @@ export interface AssetPrefab {
 export interface AssetSource {
   readonly id: string;
   readonly url: string;
+  /**
+   * 可选的 LOD 变体（层级 → 变体 url）。主件 `id` 仍走 `url`；
+   * 未提供某层级变体时，`prefabForLevel` 回退主件。
+   */
+  readonly lod?: Readonly<Record<string, string>>;
 }
+
+/** 框架 LOD 层级：与产品侧 detailTier 映射后的 high/medium/low 对齐。 */
+export type AssetLodLevel = 'high' | 'medium' | 'low';
 
 export interface LoadedAssetModel {
   readonly scene: THREE.Object3D;
@@ -136,6 +144,8 @@ export interface AssetInstantiateOptions {
    * 按颜色缓存克隆材质：8 种颜色最多 8 份，不随实例数增长。
    */
   readonly tint?: THREE.ColorRepresentation;
+  /** LOD 层级：缺省 high（主件）；medium/low 优先用已加载变体，缺变体回退主件。 */
+  readonly lod?: AssetLodLevel;
 }
 
 export interface AssetLoadOptions {
@@ -147,6 +157,10 @@ export class AssetLibrary {
   private readonly prefabs = new Map<string, AssetPrefab>();
   /** 已登记但未必已加载的 id → url；register 只写这张表，不发请求。 */
   private readonly sources = new Map<string, string>();
+  /** 已登记的变体：id → (层级 → 变体 url)。 */
+  private readonly lodSources = new Map<string, Readonly<Record<string, string>>>();
+  /** 已加载的变体：id → (层级 → 变体 prefab)；主件在 `prefabs`。 */
+  private readonly lodPrefabs = new Map<string, Map<AssetLodLevel, AssetPrefab>>();
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly geometries = new Set<THREE.BufferGeometry>();
   private readonly materials = new Set<THREE.Material>();
@@ -178,6 +192,9 @@ export class AssetLibrary {
   register(sources: readonly AssetSource[]): void {
     for (const source of sources) {
       if (!this.sources.has(source.id)) this.sources.set(source.id, source.url);
+      if (source.lod && Object.keys(source.lod).length > 0) {
+        this.lodSources.set(source.id, source.lod);
+      }
     }
   }
 
@@ -191,7 +208,9 @@ export class AssetLibrary {
    * 只拉 `ids` 里的件，未登记或加载失败都会指名 id 抛错。
    */
   async load(ids: readonly string[], options: AssetLoadOptions = {}): Promise<void> {
-    const queue = [...new Set(ids)].filter((id) => !this.prefabs.has(id));
+    const queue = [...new Set(ids)].filter(
+      (id) => !this.prefabs.has(id) || !this.lodPrefabs.has(id),
+    );
     const concurrency = Math.max(1, options.concurrency ?? 6);
     let cursor = 0;
     const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
@@ -203,7 +222,26 @@ export class AssetLibrary {
     await Promise.all(workers);
   }
 
-  private loadOne(id: string): Promise<void> {
+  /** 变体在飞键：`id@level`，与主件 `id` 分开去重。 */
+  private lodFlightKey(id: string, level: AssetLodLevel): string {
+    return `${id}@${level}`;
+  }
+
+  private async loadOne(id: string): Promise<void> {
+    await this.loadMain(id);
+    const lod = this.lodSources.get(id);
+    if (!lod) return;
+    const levels: AssetLodLevel[] = ['medium', 'low'];
+    await Promise.all(
+      levels.map(async (level) => {
+        const url = lod[level];
+        if (!url) return;
+        await this.loadVariant(id, level, url);
+      }),
+    );
+  }
+
+  private loadMain(id: string): Promise<void> {
     if (this.prefabs.has(id)) return Promise.resolve();
     const running = this.inFlight.get(id);
     if (running) return running;
@@ -215,7 +253,7 @@ export class AssetLibrary {
     }
     const task = this.loader(url)
       .then((loaded) => {
-        this.add(id, loaded);
+        this.prefabs.set(id, this.buildPrefab(id, loaded));
       })
       .catch((error: unknown) => {
         const detail = error instanceof Error ? error.message : String(error);
@@ -225,6 +263,34 @@ export class AssetLibrary {
         this.inFlight.delete(id);
       });
     this.inFlight.set(id, task);
+    return task;
+  }
+
+  private async loadVariant(id: string, level: AssetLodLevel, url: string): Promise<void> {
+    const existing = this.lodPrefabs.get(id)?.get(level);
+    if (existing) return;
+    const key = this.lodFlightKey(id, level);
+    const running = this.inFlight.get(key);
+    if (running) return running;
+    const task = this.loader(url)
+      .then((loaded) => {
+        const prefab = this.buildPrefab(`${id}@${level}`, loaded);
+        let map = this.lodPrefabs.get(id);
+        if (!map) {
+          map = new Map();
+          this.lodPrefabs.set(id, map);
+        }
+        map.set(level, prefab);
+      })
+      .catch((error: unknown) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        // 变体缺失/加载失败不阻断主件：记一笔并回退主件，不把整图打掉。
+        console.warn(`[AssetLibrary] LOD 变体 ${key} 不可用，回退主件：${detail}`);
+      })
+      .finally(() => {
+        this.inFlight.delete(key);
+      });
+    this.inFlight.set(key, task);
     return task;
   }
 
@@ -240,6 +306,13 @@ export class AssetLibrary {
   /** 同步登记已加载模型（测试或自建 loader 的入口）。 */
   add(id: string, loaded: LoadedAssetModel): AssetPrefab {
     if (this.prefabs.has(id)) return this.prefabs.get(id)!;
+    const prefab = this.buildPrefab(id, loaded);
+    this.prefabs.set(id, prefab);
+    return prefab;
+  }
+
+  /** 把已加载模型编译成 prefab（主件/变体共用）；几何/材质登记进本库随库释放。 */
+  private buildPrefab(id: string, loaded: LoadedAssetModel): AssetPrefab {
     loaded.scene.updateMatrixWorld(true);
 
     const rootInverse = new THREE.Matrix4().copy(loaded.scene.matrixWorld).invert();
@@ -285,9 +358,7 @@ export class AssetLibrary {
 
     if (parts.length === 0) throw new Error(`AssetLibrary: 资产不含网格 (asset=${id})`);
     const footprint = loaded.footprint ?? measureFootprint(loaded.scene);
-    const prefab: AssetPrefab = { id, parts, footprint };
-    this.prefabs.set(id, prefab);
-    return prefab;
+    return { id, parts, footprint };
   }
 
   has(id: string): boolean {
@@ -296,6 +367,18 @@ export class AssetLibrary {
 
   prefab(id: string): AssetPrefab | undefined {
     return this.prefabs.get(id);
+  }
+
+  /**
+   * 按 LOD 层级取 prefab：medium/low 已加载变体用变体，否则回退主件。
+   * high 一律取主件。未加载的主件按 `require` 口径抛错。
+   */
+  prefabForLevel(id: string, level: AssetLodLevel): AssetPrefab {
+    if (level !== 'high') {
+      const variant = this.lodPrefabs.get(id)?.get(level);
+      if (variant) return variant;
+    }
+    return this.require(id);
   }
 
   require(id: string): AssetPrefab {
@@ -319,7 +402,7 @@ export class AssetLibrary {
 
   /** 直接放置：共享几何/材质，返回一个以资产根为原点的 Group。 */
   instantiate(id: string, options: AssetInstantiateOptions = {}): THREE.Group {
-    const prefab = this.require(id);
+    const prefab = this.prefabForLevel(id, options.lod ?? 'high');
     const group = new THREE.Group();
     group.name = id;
     for (const part of prefab.parts) {
@@ -386,7 +469,9 @@ export class AssetLibrary {
     this.materials.clear();
     this.tintedMaterials.clear();
     this.prefabs.clear();
+    this.lodPrefabs.clear();
     this.sources.clear();
+    this.lodSources.clear();
     this.inFlight.clear();
   }
 }

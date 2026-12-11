@@ -133,9 +133,11 @@ export {
   SURFACE_PRESET_NAMES,
   SURFACE_PRESETS,
   SURFACE_PROFILES,
+  SURFACE_SIZE_SCALE,
   asphaltSample,
   corrugatedSample,
   surfaceProfileOf,
+  surfaceSizeFor,
 } from "./procedural/presets.js";
 export type { SurfaceProfile } from "./procedural/presets.js";
 export type { CacheParams, RecipeKey, RecipeKeyInput } from "./procedural/recipeCache.js";

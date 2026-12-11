@@ -11,6 +11,7 @@ import {
   type RenderPass,
 } from '../core/renderPass.js';
 import { DepthBlurPass } from './depthBlurPass.js';
+import type { SsaoPolicy } from '../core/renderTargetPolicy.js';
 
 /**
  * SSAO：屏空间环境光遮蔽 + 双向按深度加权的可分离模糊。
@@ -49,6 +50,13 @@ export class SsaoPass implements RenderPass {
     const uniforms = this.material.uniforms;
     (uniforms.uInvProj.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
     (uniforms.uProj.value as THREE.Matrix4).copy(camera.projectionMatrix);
+  }
+
+  /** 按画质档收敛半径/强度；未设置前保留构造默认值。 */
+  applyPolicy(policy: SsaoPolicy): void {
+    const uniforms = this.material.uniforms;
+    uniforms.uRadius.value = policy.radius;
+    uniforms.uIntensity.value = policy.intensity;
   }
 
   /** 从 ctx 取场景深度与相机，产出 `ao` 句柄。 */

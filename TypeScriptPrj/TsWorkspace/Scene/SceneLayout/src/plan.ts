@@ -73,6 +73,11 @@ export interface LayoutRoom {
   readonly level?: number;
   /** 该层楼面标高（米）；单层为 0 时不写。 */
   readonly baseY?: number;
+  /**
+   * 竖向归属层 id（框架层锚点）：由场景侧装配竖向栈时回填，标明本空间长在地表/地下/架空/屋顶哪一层。
+   * 缺省未写时由框架按 `level` / 模式回退解析；新增层形态不改变本契约形状。
+   */
+  readonly layerId?: string;
 }
 
 export interface LayoutDoor {
@@ -235,6 +240,8 @@ export interface LayoutStair {
   /** 沿哪个轴爬升；`x` 表示沿 x 方向走。 */
   readonly axis: "x" | "z";
   readonly profileKey: string;
+  /** 竖向归属层 id：经底端房间继承，缺省未写时由框架回退解析。 */
+  readonly layerId?: string;
 }
 
 /** 楼层信息：层号、楼面标高与层高。 */
@@ -331,6 +338,10 @@ export interface LayoutProp {
    * `parent` 跟随装配体基面（屋顶件、女儿墙）。装配体成员由 `assemblies` 决定，这里不重复。
    */
   readonly sit?: "ground" | "deck" | "parent";
+  /**
+   * 竖向归属层 id：经所属房间继承，缺省未写时由框架回退解析。与房间 `layerId` 口径一致。
+   */
+  readonly layerId?: string;
 }
 
 export interface LayoutAnchor {
@@ -340,6 +351,8 @@ export interface LayoutAnchor {
   readonly position: Vec3;
   readonly yaw: number;
   readonly params: Readonly<Record<string, unknown>>;
+  /** 竖向归属层 id：经所属房间继承，缺省未写时由框架回退解析。 */
+  readonly layerId?: string;
 }
 
 export interface LayoutPlan {

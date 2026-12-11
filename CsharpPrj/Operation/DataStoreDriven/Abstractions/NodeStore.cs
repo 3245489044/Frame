@@ -126,6 +126,11 @@ public static class NodeTypes
     /// 与主程序 ConversationLog（ur_tasks.__conversation）同库可跨库联查，支撑子 Cline 对话历史节点化落库。</summary>
     public const string ClineMessages = "cline_messages";
 
+    /// <summary>子 Claude Code 会话消息归档节点（并入节点库：NodeType=claude_messages，NodeKey="claude.session.{sessionId}.round.{round}.{kind}.{ordinal}"，
+    /// ThreadId=sessionId，PayloadJson=messages.json 全文）。每轮一条 NodeKey（幂等 upsert），与 cline_messages 同构，
+    /// 支撑子 Claude Code 对话历史节点化落库与跨库联查。</summary>
+    public const string ClaudeCodeMessages = "claude_messages";
+
     /// <summary>会话根节点（方案 C：会话 = LiteDB 引用关系连接的节点子图，NodeKey="session.{name}"，NodeType=session）。
     /// 承载会话状态真源（NextRound / 工作流引用），取代「ur_tasks 行 + __conversation blob」作为会话锚点；
     /// 「新建/刷新/载入历史」均退化为对引用图的操作（写根/查根/投影子图）。</summary>
@@ -145,7 +150,7 @@ public static class NodeTypes
     /// <summary>全部逻辑/记录节点类型（三库收敛后由统一节点库承载的判别集）。
     /// 本集合是**写路径白名单**（UI/MCP 校验 nodeType 合法性），新增判别值必须同步追加，否则写路径直接拒写。</summary>
     public static readonly IReadOnlyCollection<string> LogicRecordTypes =
-        new[] { Input, Output, Event, Checkpoint, Config, KeyMapping, Resource, Node, Relation, ClineMessages, Session, ConversationMessage, Process };
+        new[] { Input, Output, Event, Checkpoint, Config, KeyMapping, Resource, Node, Relation, ClineMessages, ClaudeCodeMessages, Session, ConversationMessage, Process };
 }
 
 /// <summary>

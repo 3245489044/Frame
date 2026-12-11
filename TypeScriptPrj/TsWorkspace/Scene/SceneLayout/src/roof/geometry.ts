@@ -103,6 +103,13 @@ function mid(points: readonly Vec3[]): Vec3 {
   return { x: acc.x / n, y: acc.y / n, z: acc.z / n };
 }
 
+/** 坡面角点分组：四角主坡给脊边两点 + 檐边两点；三角端坡给脊端单点 + 檐边两角。 */
+function splitCorners(slope: RoofSlope): { ridge: readonly Vec3[]; eave: readonly Vec3[]; triangle: boolean } {
+  const c = slope.corners;
+  if (c.length >= 4) return { ridge: [c[0], c[1]], eave: [c[2], c[3]], triangle: false };
+  return { ridge: [c[0]], eave: [c[1], c[2]], triangle: true };
+}
+
 /** 坡面绕轴：南北坡脊沿 x、坡跨 z → 绕 x；东西坡脊沿 z、坡跨 x → 绕 z。 */
 function rotAxisOf(side: RoofSide): "x" | "z" {
   return side === "north" || side === "south" ? "x" : "z";
@@ -116,23 +123,31 @@ function tiltSignOf(side: RoofSide): 1 | -1 {
 
 /** 由一片坡面派生面板几何。 */
 export function panelGeom(slope: RoofSlope): RoofPanelGeom {
+  const { ridge, eave, triangle } = splitCorners(slope);
+  const axis = rotAxisOf(slope.side);
+  const rise = Math.max(0, ridge[0].y - eave[0].y);
+  const halfSpan = slope.halfSpan;
+  const slopeLen = Math.hypot(halfSpan, rise);
+  // 四角主坡脊向长取脊边两点距；三角端坡脊向长取檐边两角距（端坡无脊边）。
+  const ridgeLen = triangle
+    ? Math.hypot(eave[1].x - eave[0].x, eave[1].z - eave[0].z)
+    : Math.hypot(ridge[1].x - ridge[0].x, ridge[1].z - ridge[0].z);
+  // rotAxis x：脊沿 x，板 [脊向 x, 竖向, 坡向 z]；rotAxis z：脊沿 z，板 [坡向 x, 竖向, 脊向 z]。
+  const size: readonly [number, number, number] =
+    axis === "x" ? [ridgeLen, DEFAULT_ROOF_THICKNESS, slopeLen] : [slopeLen, DEFAULT_ROOF_THICKNESS, ridgeLen];
   return {
     side: slope.side,
     corners: slope.corners,
     thickness: DEFAULT_ROOF_THICKNESS,
     pitchDeg: Math.max(0, slope.pitchDeg),
-    halfSpan: slope.halfSpan,
+    halfSpan,
+    ridgeLen,
+    slopeLen,
+    size,
     center: mid(slope.corners),
-    rotAxis: rotAxisOf(slope.side),
+    rotAxis: axis,
     tiltSign: tiltSignOf(slope.side),
   };
-}
-
-/** 坡面角点分组：四角主坡给脊边两点 + 檐边两点；三角端坡给脊端单点 + 檐边两角。 */
-function splitCorners(slope: RoofSlope): { ridge: readonly Vec3[]; eave: readonly Vec3[]; triangle: boolean } {
-  const c = slope.corners;
-  if (c.length >= 4) return { ridge: [c[0], c[1]], eave: [c[2], c[3]], triangle: false };
-  return { ridge: [c[0]], eave: [c[1], c[2]], triangle: true };
 }
 
 /**

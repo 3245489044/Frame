@@ -9,7 +9,7 @@
  */
 
 import * as THREE from "three";
-import { SURFACE_PRESETS, bakeMapPixels, surfaceProfileOf } from "scene-framework";
+import { SURFACE_PRESETS, bakeMapPixels, surfaceProfileOf, surfaceSizeFor } from "scene-framework";
 
 /** 与 SceneBake 写入 `material.extras.surface` 的字段一一对应。 */
 export interface SurfaceExtras {
@@ -31,6 +31,11 @@ export interface SurfaceExtras {
    * 掠射角下就糊成"揉皱的锡纸"。这里默认 1，只有明确想要"更夸张"时才给 >1。
    */
   readonly normalScale?: number;
+  /**
+   * 画质档（可选）：缺省时用 profile 基准边长；高档按 `SURFACE_SIZE_SCALE` 提分辨率。
+   * 仅影响烘焙边长，不新增贴图通道；显式 `size` 优先于本字段。
+   */
+  readonly quality?: string;
 }
 
 export interface SurfaceTextures {
@@ -79,7 +84,7 @@ export function buildSurfaceTextures(surface: SurfaceExtras): SurfaceTextures {
   if (!factory) throw new Error(`未知表面预设: ${surface.preset}`);
 
   const profile = surfaceProfileOf(surface.preset);
-  const size = surface.size && surface.size >= 16 ? surface.size : profile.size;
+  const size = surface.size && surface.size >= 16 ? surface.size : surfaceSizeFor(profile, surface.quality);
   const repeat = surface.repeat ?? ([1, 1] as const);
   const anisotropy = surface.anisotropy ?? profile.anisotropy;
   const pixels = bakeMapPixels(

@@ -53,7 +53,9 @@ export type { SurfaceCache, SurfaceExtras, SurfaceTextures } from "./adapter/sur
 export {
   DEFAULT_SURFACE_PROFILE,
   SURFACE_PROFILES,
+  SURFACE_SIZE_SCALE,
   surfaceProfileOf,
+  surfaceSizeFor,
 } from "scene-framework";
 export type { SurfaceProfile } from "scene-framework";
 export { buildScene } from "./adapter/instance.js";
@@ -68,6 +70,7 @@ export type {
   AssetPart,
   AssetPrefab,
   AssetSource,
+  AssetLodLevel,
   AssetSurfaceResolver,
   LoadedAssetModel,
 } from "./adapter/assets.js";

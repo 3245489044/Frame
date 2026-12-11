@@ -28,6 +28,27 @@ export function planarReflectionScale(quality: Quality): number {
   return rank >= 4 ? 0.75 : rank === 3 ? 0.5 : rank === 2 ? 0.5 : 0;
 }
 
+/** SSAO 接触暗部参数：半径（米）越大覆盖越广，强度控制暗部压深。 */
+export interface SsaoPolicy {
+  readonly radius: number;
+  readonly intensity: number;
+}
+
+/**
+ * SSAO 半径/强度按档收敛。
+ *
+ * AO 采样核越大、模糊步幅越宽，低档位用更小半径与更弱强度压住填充与暗部脏污；
+ * medium 起开启，high/ultra 略放大半径以贴合近景接缝与内角。半径单位为米，
+ * 不改深度采样、不新增贴图。test/low 不开 SSAO（见 pipeline 开关），这里给兜底值。
+ */
+export function ssaoPolicy(quality: Quality): SsaoPolicy {
+  const rank = qualityRank(quality);
+  if (rank >= 4) return { radius: 1.1, intensity: 1.7 };
+  if (rank === 3) return { radius: 1.0, intensity: 1.6 };
+  if (rank === 2) return { radius: 0.85, intensity: 1.5 };
+  return { radius: 0.7, intensity: 1.3 };
+}
+
 /** Pure size policy extracted from PostPipeline.setSize; values remain in drawing-buffer pixels. */
 export function computeRenderTargetSizes(
   width: number,

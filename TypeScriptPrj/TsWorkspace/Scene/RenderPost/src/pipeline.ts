@@ -14,7 +14,7 @@ import { ShadowRegion } from './shadowRegion.js';
 import { ShadowWindow } from './shadowWindow.js';
 import { VolumetricPass } from './passes/volumetricPass.js';
 import { createLensDirt } from './passes/lensDirt.js';
-import { msaaSamples, planarReflectionScale } from './core/renderTargetPolicy.js';
+import { msaaSamples, planarReflectionScale, ssaoPolicy } from './core/renderTargetPolicy.js';
 import { POST_HANDLES } from './core/postHandles.js';
 import type { FrameContext, RenderPass } from './core/renderPass.js';
 import { RENDER_POST_SHARED_KEYS, SharedResourceRegistry } from './core/sharedResources.js';
@@ -234,6 +234,7 @@ export class PostPipeline {
     this.quality = 'high';
     // 反射倍率默认值必须与档位策略同源，否则首次 setSize 会按策略建 RT、却按常量算镜像。
     this.planarScale = planarReflectionScale(this.quality);
+    this.ssaoPass.applyPolicy(ssaoPolicy(this.quality));
     this.setSize(1, 1);
   }
 
@@ -275,6 +276,7 @@ export class PostPipeline {
     const prevPlanar = this.planarScale;
     this.quality = quality;
     this.planarScale = planarReflectionScale(quality);
+    this.ssaoPass.applyPolicy(ssaoPolicy(quality));
     // 采样数或反射分辨率变化都必须重建 RT。
     if (msaaSamples(quality, this.webgl2) !== prevSamples || this.planarScale !== prevPlanar) {
       const w = this.width;

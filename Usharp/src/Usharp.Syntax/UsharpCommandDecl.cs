@@ -2,10 +2,11 @@ using Plate.DslMethod.Model;
 
 namespace Usharp.Syntax;
 
-/// <summary>一条命令 op：<c>op &lt;name&gt; | intent=… | handler=… | projector=… | resolver=… | ports=a,b</c>。</summary>
+/// <summary>一条命令 op：<c>op &lt;name&gt; | intent=… | handler=… | projector=… | resolver=… | ports=a,b | model=… | guiBinding=…</c>。</summary>
 public sealed record UsharpCommandOpDecl(
     string Action, string Op, string? Intent, string? Handler, string? Projector,
-    string? Resolver, IReadOnlyList<string> Ports, string? Model = null)
+    string? Resolver, IReadOnlyList<string> Ports, string? Model = null,
+    string? GuiBinding = null)
 {
     /// <summary>op 所在原始续行行号（0 = 未映射）。</summary>
     public int LineNumber { get; init; }
@@ -72,7 +73,8 @@ public sealed record UsharpCommandDecl(
                     UsharpLineReader.Get(fields, "projector"),
                     UsharpLineReader.Get(fields, "resolver"),
                     UsharpLineReader.SplitList(UsharpLineReader.Get(fields, "ports")),
-                    UsharpLineReader.NullIfEmpty(UsharpLineReader.Get(fields, "model")))
+                    UsharpLineReader.NullIfEmpty(UsharpLineReader.Get(fields, "model")),
+                    UsharpLineReader.NullIfEmpty(UsharpLineReader.Get(fields, "guiBinding")))
                 { LineNumber = lineNumber });
                 continue;
             }

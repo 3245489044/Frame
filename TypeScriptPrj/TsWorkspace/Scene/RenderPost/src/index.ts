@@ -11,7 +11,9 @@ export {
   computeRenderTargetSizes,
   msaaSamples,
   planarReflectionScale,
+  ssaoPolicy,
 } from './core/renderTargetPolicy.js';
+export type { SsaoPolicy } from './core/renderTargetPolicy.js';
 
 // 全屏绘制原语。
 export { createFullscreenMaterial } from './core/fullscreen.js';

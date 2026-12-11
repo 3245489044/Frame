@@ -711,6 +711,29 @@ export const DEFAULT_SURFACE_PROFILE: SurfaceProfile = {
   anisotropy: 8,
 };
 
+/**
+ * 按画质档的贴图边长倍率（乘在 profile 基准 `size` 上）。
+ *
+ * 低档/test 保持 256 不动；high/ultra 提到 512，只提高清档烘焙分辨率，不新增贴图通道。
+ * 512 相对 256 的显存/烘焙成本是 4 倍，所以倍率只在高档放开，中档仍压在基准。
+ * 倍率归这张表一份，产品侧不写 256/512 这种第二组常数。
+ */
+export const SURFACE_SIZE_SCALE: Readonly<Record<string, number>> = {
+  test: 1,
+  low: 1,
+  medium: 1,
+  high: 2,
+  ultra: 2,
+};
+
+/** 取某画质档下、某预设的烘焙边长（夹在 16 与 1024 之间，对齐 2 的幂）。 */
+export function surfaceSizeFor(profile: SurfaceProfile, quality?: string): number {
+  const scale = SURFACE_SIZE_SCALE[quality ?? 'medium'] ?? 1;
+  const raw = profile.size * scale;
+  const pow = Math.pow(2, Math.round(Math.log2(Math.max(16, Math.min(1024, raw)))));
+  return Math.round(pow);
+}
+
 export function surfaceProfileOf(preset: string): SurfaceProfile {
   return SURFACE_PROFILES[preset] ?? DEFAULT_SURFACE_PROFILE;
 }

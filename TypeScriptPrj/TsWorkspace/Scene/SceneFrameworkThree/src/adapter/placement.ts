@@ -36,6 +36,8 @@ export interface PlaceAssetOptions {
   readonly scale?: number;
   readonly y?: number;
   readonly tint?: THREE.ColorRepresentation;
+  /** LOD 层级：缺省 high（主件）；medium/low 优先用已加载变体，缺变体回退主件。 */
+  readonly lod?: 'high' | 'medium' | 'low';
 }
 
 /** 挂树 + 开阴影 + 可选碰撞盒。 */
@@ -71,7 +73,7 @@ export function placeAsset(
     return null;
   }
 
-  const object = ctx.assets.instantiate(id, { tint: options.tint });
+  const object = ctx.assets.instantiate(id, { tint: options.tint, lod: options.lod });
   object.position.set(x, options.y ?? 0, z);
   object.rotation.y = rot;
   if (options.scale && options.scale !== 1) object.scale.setScalar(options.scale);

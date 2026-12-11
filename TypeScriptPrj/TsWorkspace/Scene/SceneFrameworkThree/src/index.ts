@@ -20,6 +20,10 @@ export { ASSET_INSTANCE_KEY, compactAssetInstances } from "./adapter/compact.js"
 export type { CompactOptions, CompactStats } from "./adapter/compact.js";
 export { batchStaticMeshes, isStaticEligible } from "./adapter/batchMeshes.js";
 export type { MeshBatchOptions, MeshBatchStats } from "./adapter/batchMeshes.js";
+export { auditRenderables } from "./adapter/auditRenderables.js";
+export type { RenderableAudit } from "./adapter/auditRenderables.js";
+export { mergeStaticBatches } from "./adapter/mergeStatic.js";
+export type { MergeOptions, MergeStats } from "./adapter/mergeStatic.js";
 export { canonicalizeStaticMaterials, createMaterialCanonicalizer, tintFreeSignature } from "./adapter/materialCanon.js";
 export { ChunkCuller } from "./adapter/chunkCull.js";
 export type { ChunkCullOptions, ChunkCullStats } from "./adapter/chunkCull.js";

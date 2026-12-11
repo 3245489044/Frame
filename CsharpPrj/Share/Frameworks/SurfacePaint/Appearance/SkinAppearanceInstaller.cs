@@ -85,13 +85,15 @@ public static class SkinAppearanceInstaller
 
         // 能力矩阵/层规格只建一次：档级单槽查询（page/role slot）共用同一上下文。
         var context = SurfaceResolver.Prepare(program);
-        // 页底色与 body 姿态同源：只读窗口级页底决策（bundle 是唯一事实载体），
-        // 不再回读 target.SurfaceDecisions（同一装配里两个来源 ⇒ 同一次换肤两套页底色）。
-        // 未装载计划 ⇒ null（消费方显式走平台兜底并记账，禁伪造）。
+        // 页底色/body 姿态的**同一次发布**：颜色取本档令牌，姿态取窗口级页底决策。
+        // 两参同源仍成立（同一次装配、同一档位），但颜色不再走计划平铺常量（见下条注释）。
         var windowPage = bundle.WindowPageDecision;
-        var pageBackground = windowPage.PageColorArgb is { } planPageColor
-            ? Color.FromArgb(unchecked((int)planPageColor))
-            : (Color?)null;
+        // 页底色取「本档令牌」（唯一按 skin 取值的解析入口 SurfaceResolver.TokensForProfile），
+        // 不取计划里的平铺常量：平铺声明没有档位维，深档/展示档会把浅档页色当作基色，
+        // 属性面预合成、窗体底色、HTML --bg 会一起偏亮（同一页色在四个出口同时错）。
+        // 平铺值只在声明缺 page_fill 时兜底，并显式记账（缺声明 ≠ 取错档）。
+        var pageTokens = SurfaceResolver.TokensForProfile(program, profile);
+        var pageBackground = ResolvePageBackground(pageTokens, windowPage.PageColorArgb, profile);
         // 页面装饰层：唯一取值来源 = 当前档令牌（浅档主/深档备），代码端零颜色分支。
         // 壁纸 id：唯一来源 = 生效令牌表（用户覆盖已由 SurfacePlanBuilder 投影进令牌；Profile 回退已删除）。
         // 解析唯一入口 = SurfaceWallpaperSelection（禁在此再写 Profile/文件名推断的第二套选择）。
@@ -295,10 +297,9 @@ public static class SkinAppearanceInstaller
         SurfaceMaterialCatalog.Publish(publication);
         // 页色端口（进程级·唯一写者）：与目录发布同一次装配写一次，页色与 body 姿态成对给出；
         // 四个页底写点（窗体/叶子/合成基/控制器）此后只读本端口（禁各自读计划/目录）。
-        // 两参必须**同源**（D-01）：均取自同一个 UiPageDecision（窗口级页底决策），
-        // 旧实现页色取 Card 计划、body 取 Frame 计划 ⇒ 同一次换肤里两个计划各给一半，透明与页色互不配套。
+        // 页色 = 本档 page_fill 令牌（按 skin 取值）；body 姿态 = 同一窗口级页底决策。
         PageColorSource.Publish(
-            windowPage.PageColorArgb,
+            pageBackground is { } publishedPage ? unchecked((uint)publishedPage.ToArgb()) : null,
             windowPage.HtmlBody == UiHtmlBodyKind.Transparent);
         // 启用判据单源（禁各自数自己那份目录）：装配器与宿主都读同一谓词。
         var enabled = SkinMaterialCatalog.HasPublishedSurfaces;
@@ -391,6 +392,40 @@ public static class SkinAppearanceInstaller
             decorUndeclared,
         });
         return enabled;
+    }
+
+    /// <summary>
+    /// 页底色唯一解析：本档 <c>page_fill</c> 令牌（CSS <c>#RRGGBB</c>/<c>#RRGGBBAA</c>）→ 计划平铺值兜底。
+    /// <para>令牌缺声明/非法时才回落计划平铺值，并落一条带原因的日志：<b>缺声明</b>与<b>取错档</b>
+    /// 是两种缺陷，不允许在像素上同形。</para>
+    /// </summary>
+    /// <param name="tokens">本档令牌值表（<see cref="SurfaceResolver.TokensForProfile"/>）。</param>
+    /// <param name="planPageColor">计划平铺页色（无档位维，仅兜底）。</param>
+    /// <param name="profile">当前外观档（记账用）。</param>
+    private static Color? ResolvePageBackground(
+        IReadOnlyDictionary<string, string> tokens, uint? planPageColor, string profile)
+    {
+        var tokenId = TokenRoles.Pairs
+            .First(pair => string.Equals(pair.Role, TokenRoles.PageBackground, StringComparison.Ordinal))
+            .SurfaceToken;
+
+        if (tokens.TryGetValue(tokenId, out var text) && SurfaceColor.TryParseHex(text, out var argb))
+        {
+            return Color.FromArgb(argb);
+        }
+
+        if (planPageColor is { } flat)
+        {
+            SurfaceCompatLog.Log("page-color-flat-fallback", new
+            {
+                profile,
+                argb = flat.ToString("X8", System.Globalization.CultureInfo.InvariantCulture),
+                reason = string.IsNullOrWhiteSpace(text) ? "token-absent" : "token-invalid",
+            });
+            return Color.FromArgb(unchecked((int)flat));
+        }
+
+        return null;
     }
 
     /// <summary>

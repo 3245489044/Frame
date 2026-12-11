@@ -73,7 +73,11 @@ function readHole(raw: unknown, index: number): ParamHoleSpec {
   const row = raw as Record<string, unknown>;
   const id = typeof row["id"] === "string" && row["id"].length > 0 ? row["id"] : `hole${index}`;
   const uRange = readTriple(row["uRange"], `holes[${index}].uRange`, 2);
-  const vRange = readTriple(row["vRange"], `holes[${index}].vRange`, 2);
+  // 镜像孔可以不给 vRange：由 mirrorOf 指向的源孔在参数域里镜像出来（见 bake/paramGrid.ts）。
+  const mirrorOf = typeof row["mirrorOf"] === "string" && row["mirrorOf"].length > 0 ? row["mirrorOf"] : undefined;
+  const vRange = row["vRange"] !== undefined || mirrorOf === undefined
+    ? readTriple(row["vRange"], `holes[${index}].vRange`, 2)
+    : ([0, 0] as const);
   const shape = row["shape"] === "almond" ? "almond" : "ellipse";
   const innerScale = row["innerScale"] !== undefined
     ? (readTriple(row["innerScale"], `holes[${index}].innerScale`, 2) as [number, number])
@@ -90,6 +94,7 @@ function readHole(raw: unknown, index: number): ParamHoleSpec {
     id,
     uRange: [uRange[0]!, uRange[1]!],
     vRange: [vRange[0]!, vRange[1]!],
+    mirrorOf,
     shape,
     innerScale,
     taper,
@@ -274,9 +279,9 @@ export function createParamGridProp(emit: PropEmit): PropBuilderEntry {
       { name: "nv", type: "number", default: "24", note: "默认 v 向格子数" },
       {
         name: "holes",
-        type: "array<{id,uRange,vRange,shape,innerScale,taper,rings,depth}>",
+        type: "array<{id,uRange,vRange,mirrorOf,shape,innerScale,taper,rings,depth}>",
         default: "[]",
-        note: "参数域里的孔。shape=almond 时眼角收尖；depth 沿法线反向推",
+        note: "参数域里的孔。shape=almond 时眼角收尖；depth 沿法线反向推；mirrorOf=<id> 时 vRange 取源孔关于 v=0.5 的镜像（环向 x→−x）",
       },
       { name: "thickness", type: "number", default: "0", note: "背面外推厚度（米），0 = 单层皮" },
       {

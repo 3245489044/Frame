@@ -11,6 +11,7 @@ import { GRADE_STATE_KEYS, GradePass } from './passes/gradePass.js';
 import { SsaoPass } from './passes/ssaoPass.js';
 import { SunVisibilityPass } from './passes/sunVisibilityPass.js';
 import { ShadowRegion } from './shadowRegion.js';
+import { ShadowWindow } from './shadowWindow.js';
 import { VolumetricPass } from './passes/volumetricPass.js';
 import { createLensDirt } from './passes/lensDirt.js';
 import { msaaSamples, planarReflectionScale } from './core/renderTargetPolicy.js';
@@ -158,6 +159,11 @@ export class PostPipeline {
   private shadowDriver: 'auto' | 'host' = 'auto';
   private shadowRefreshPending = false;
   private readonly shadowRegion = new ShadowRegion();
+  /**
+   * 阴影窗口：把阴影相机收成观察者周围的方盒，半径 0 时完全不介入（保持整图覆盖）。
+   * 它改的是**阴影视锥的体积**，与合批改的"视锥内提交数"是两个独立维度。
+   */
+  private readonly shadowWindow = new ShadowWindow();
   /** 关掉后 `shadowRefreshRelevant()` 一律返回 true（等价于只看"有没有东西在动"）。 */
   private shadowRegionGate = true;
   private disposed = false;
@@ -305,7 +311,24 @@ export class PostPipeline {
   updateShadowRegion(): void {
     if (!this.shadowRegionGate) return;
     this.camera.updateMatrixWorld();
+    // 先摆光源再算活跃区：`ShadowRegion` 用的是光源矩阵，顺序反了就会拿上一帧的盒子判据。
+    this.shadowWindow.apply(this.camera.position, this.sun, this.sun.shadow.mapSize.x);
     this.shadowRegion.update(this.camera, this.sun, 0);
+  }
+
+  /**
+   * 设置阴影窗口半径（米）。0 = 关闭，光源姿态回到调用方设定的整图覆盖。
+   *
+   * 语义是"以主相机为中心、边长 2r 的方盒内保证有影子"，盒外不投影。半径越小，
+   * 阴影遍的提交越少、单位面积纹素越密（影子越锐），代价是远处物体失去投影。
+   */
+  setShadowWindow(radius: number): void {
+    this.shadowWindow.setRadius(radius);
+  }
+
+  /** 当前阴影窗口半径（0 表示未启用）；报告与诊断读它。 */
+  get shadowWindowRadius(): number {
+    return this.shadowWindow.windowRadius;
   }
 
   /**

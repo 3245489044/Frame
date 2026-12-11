@@ -77,3 +77,4 @@ export type { PatchChunk, ShaderPatch, WorldSpaceInjection } from './shaderPatch
 
 export { ShadowBudget } from './shadowBudget.js';
 export { ShadowRegion } from './shadowRegion.js';
+export { ShadowWindow } from './shadowWindow.js';

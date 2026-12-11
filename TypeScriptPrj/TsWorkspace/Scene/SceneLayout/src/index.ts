@@ -234,6 +234,7 @@ export { canonical, contentDigestOf, structureDigest } from "./plan.js";
 
 // ─── 地面契约（平台 / 坡道 / 高度场 / 装配体 / 验收）────────
 export type {
+  AssemblyBase,
   AssemblyDeck,
   GroundAuditOptions,
   GroundAuditResult,

@@ -369,6 +369,28 @@ export interface AssemblyDeck {
 export const MIN_DECK_THICKNESS = 0.06;
 
 /**
+ * 墙脚收口几何：基座 / 裙边 / 压边的契约数据。
+ *
+ * 过去收口几何散在各产品语法里：平地按阈值跳过基础、成品体量裸落地、勒脚退化成薄线脚，
+ * 框架只能量"基面落在哪"，无法保证"体量底面被基座或垫层盖住"。这里把收口的**尺寸与高度**
+ * 收进契约：深度、外挑、裙边高度全部由框架按 `skirt`（`baseY - range.min`）与 `footing`
+ * 派生，产品只负责把数据落成几何，不在各语法里写常数或 if/else。
+ *
+ * 几何口径（与 `SURFACE_LAYERS` 同一套阶梯）：
+ * - 基座顶面压在 `footingCap` 一档（基面以下），地面永远盖住它；
+ * - 基座比占地每边外挑 `overhang`，压住墙根、盖住墙底与地面的缝；
+ * - 坡侧裙边沿占地外沿，高度按低侧落差 `skirt` 给，替代贴墙薄线脚。
+ */
+export interface AssemblyBase {
+  /** 基座/裙座向下深度（米）。由 `seatAssemblies` 按 `footing` 派生，产品回写实际已建深度。 */
+  readonly depth: number;
+  /** 基座比占地每边外挑（米）；0 = 与墙外皮齐平。 */
+  readonly overhang: number;
+  /** 坡侧挡土裙边高度（米）；0 = 不出裙边（平地/已压平）。 */
+  readonly skirt: number;
+}
+
+/**
  * 装配体：一组必须一起升降的物件。
  *
  * 契约只有一句：`prop.position.y = baseY + part.localY`，且 `baseY` 由整个 `rect` 一次解出。
@@ -392,6 +414,11 @@ export interface LayoutAssembly {
    * `auditGround({ requireDeck: true })` 时才把"建筑没有楼面"判成缺陷。
    */
   readonly deck?: AssemblyDeck;
+  /**
+   * 墙脚收口：基座/裙边/压边的尺寸与高度。缺省 = 旧计划兼容（产品自行决定收口几何）；
+   * 声明后，深度与裙边高度由框架按 `skirt`/`footing` 派生，产品只消费。
+   */
+  readonly baseSkirt?: AssemblyBase;
   /**
    * 已建裙座/基础的深度（米，向下）。由产品按 `SeatedAssembly.footing` 建几何后回写；
    * 缺省 = 未声明，门禁不要求（旧计划兼容）。
@@ -426,6 +453,11 @@ export interface SeatedAssembly {
   readonly deckTopY: number;
   /** `range.max - baseY`：土高出基面的高度（正数 = 穿透）。 */
   readonly penetration: number;
+  /**
+   * 收口几何：基座深度/外挑/裙边高度。声明了 `base` 的装配体由框架派生；
+   * 缺省时为 null，产品自行决定收口（旧计划兼容）。
+   */
+  readonly base: AssemblyBase | null;
 }
 
 export interface SeatOptions {
@@ -456,18 +488,29 @@ export function seatAssemblies(plan: LayoutPlan, surface: GroundSurface, options
     const baseY = seatValue(range, assembly.seat);
     const site = groundSiteOf(surface, assembly.rect);
     const footing = Math.max(0, baseY - site.edge.min);
+    const skirt = baseY - range.min;
     // 楼板顶面：有楼面才抬一档（`SURFACE_LAYERS.deck`），没有就与基面齐平。
     // 产品拿这个数落板，读数与审计用的是同一个来源，不存在"板抬多少"的第二份解释。
     const deckTopY = baseY + (assembly.deck ? SURFACE_LAYERS.deck : 0);
+    // 收口几何：声明了 `baseSkirt` 才由框架派生；深度取基础埋深，裙边高度取低侧落差，
+    // 外挑取契约值。产品不在这里写常数——缺省 = 旧计划兼容（收口由产品自行决定）。
+    const base: AssemblyBase | null = assembly.baseSkirt
+      ? {
+          depth: footing,
+          overhang: assembly.baseSkirt.overhang,
+          skirt,
+        }
+      : null;
     assemblies.push({
       id: assembly.id,
       baseY,
       range,
       edge: site.edge,
-      skirt: baseY - range.min,
+      skirt,
       footing,
       deckTopY,
       penetration: range.max - baseY,
+      base,
     });
     const seen = new Set<string>();
     for (const part of assembly.parts) {
@@ -509,15 +552,18 @@ export function seatAssemblies(plan: LayoutPlan, surface: GroundSurface, options
     plan: {
       ...plan,
       props,
-      assemblies: plan.assemblies?.map((assembly) =>
-        seatedIds.has(assembly.id)
+      assemblies: plan.assemblies?.map((assembly) => {
+        const seated = assemblies.find((item) => item.id === assembly.id);
+        return seatedIds.has(assembly.id)
           ? {
               ...assembly,
-              baseY: assemblies.find((item) => item.id === assembly.id)?.baseY ?? assembly.baseY,
-              footing: assemblies.find((item) => item.id === assembly.id)?.footing ?? assembly.footing,
+              baseY: seated?.baseY ?? assembly.baseY,
+              footing: seated?.footing ?? assembly.footing,
+              // 收口契约随落位回写：基座深度/裙边高度以框架派生值为准。
+              baseSkirt: seated?.base ?? assembly.baseSkirt,
             }
-          : assembly,
-      ),
+          : assembly;
+      }),
     },
     assemblies,
     diagnostics,
@@ -533,6 +579,7 @@ export type GroundIssueCode =
   | "ground/footing"
   | "ground/no-deck"
   | "ground/deck-thickness"
+  | "ground/base-skim"
   | "ground/pad-flat"
   | "ground/pad-conflict"
   | "ground/drape"
@@ -657,6 +704,21 @@ export function auditGround(
           message:
             `装配体 ${assembly.id} 基面 ${assembly.baseY.toFixed(2)}m，外围最低 ${site.edge.min.toFixed(2)}m，` +
             `需要裙座 ${required.toFixed(2)}m，实际只有 ${assembly.footing.toFixed(2)}m`,
+          id: assembly.id,
+        });
+      }
+    }
+
+    // 收口覆盖：声明了 `baseSkirt` 的建筑，基座/裙边必须把低侧与墙根盖住。
+    // 只量契约语义，不猜几何——板是否真的铺出来由产品几何门禁管。
+    if (assembly.baseSkirt && assembly.kind === "building") {
+      const requiredSkirt = Math.max(0, assembly.baseY - range.min);
+      if (requiredSkirt > assembly.baseSkirt.skirt + penetrationTolerance) {
+        issues.push({
+          code: "ground/base-skim",
+          message:
+            `装配体 ${assembly.id} 低侧落差 ${requiredSkirt.toFixed(2)}m，` +
+            `裙边只有 ${assembly.baseSkirt.skirt.toFixed(2)}m，坡侧墙根未被盖住`,
           id: assembly.id,
         });
       }

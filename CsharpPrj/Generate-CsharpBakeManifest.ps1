@@ -283,6 +283,11 @@ $unrecordedProjects = [System.Collections.Generic.List[string]]::new()
 $externalDomainAssemblies = [System.Collections.Generic.List[string]]::new()
 $domainByAssembly = @{}
 if ([string]::IsNullOrWhiteSpace($ScopeTable)) { $ScopeTable = Join-Path $repoRoot 'Projects\BuildFramework\Graph\props\ProvenanceSets.props' }
+# 生产者面表（**单次解析，两处消费**：域归属判定 / Phase C 的副本写入面）。
+# 旧实现把同一份 ScopeTable 解析两遍（域归属一处、副本面另一处），两份清单各自演化 ⇒
+# 「写入面 ⊃ 测量面」必然发生（实测覆写 20 根 vs 观测 7 根），被改写的根是否被观测全凭运气。
+$producerScopes = [System.Collections.Generic.List[object]]::new()
+$faceSeen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 if (Test-Path -LiteralPath $ScopeTable -PathType Leaf) {
     try {
         [xml]$scopeDoc = Get-Content -LiteralPath $ScopeTable -Raw -Encoding UTF8
@@ -290,7 +295,10 @@ if (Test-Path -LiteralPath $ScopeTable -PathType Leaf) {
             if ($null -eq $node -or [string]$node.Role -ne 'Producer') { continue }
             $rootRel = ([string]$node.OutputRoot).Replace('$(Configuration)', $Configuration)
             if ([string]::IsNullOrWhiteSpace($rootRel)) { continue }
-            $rootAbs = if ([IO.Path]::IsPathRooted($rootRel)) { $rootRel } else { Join-Path $repoRoot $rootRel }
+            $rootAbs = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($rootRel)) { $rootRel } else { Join-Path $repoRoot $rootRel }))
+            if ($faceSeen.Add($rootAbs)) {
+                $producerScopes.Add([pscustomobject]@{ Include = [string]$node.Include; Root = $rootAbs })
+            }
             $recordPath = Join-Path $rootAbs 'provenance.json'
             if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { continue }
             $prev = Read-GenerationRecord -Path $recordPath -Kind generation
@@ -303,6 +311,143 @@ if (Test-Path -LiteralPath $ScopeTable -PathType Leaf) {
     }
     catch { Write-Host ("[CsharpBakeManifest] 来源域表不可解析（按无域处理）：{0}" -f $_.Exception.Message) -ForegroundColor Yellow }
 }
+
+# ---------- 3d. Phase C：共享副本字节收敛（本脚本**唯一**的产物写点）----------
+# 不变式 INV-BAKE-1：provenance.json 只描述「最终字节」。
+#   ⇒ 一切改写产物的动作必须发生在测量（逐件摘要）之前；记录落盘后，本脚本不得再写产物字节。
+#
+# 事故（2026-12-11，launch 退出码 9 / provenance-not-converged）：
+#   旧实现次序 = 逐件哈希 → §5b 写记录 → §5c 按权威副本收敛 → 其后进程写消费记录。
+#   CSG.Unified 在 §5b 被记成 73059a，§5c 随即把权威副本刷成 9504d9（Copy-Item 保留源 mtime，
+#   所以任何按时间戳的检查都看不见这次改写），消费记录（按磁盘）写 9504d9 ⇒
+#   生产者记录 ≠ 磁盘 ≠ 消费记录，64 条 Agent.* 消费行判 artifact-changed。
+#   根因不是「副本该信谁」，而是「记账早于定稿」：账与产物谁先谁后没有任何约束。
+#   处置 = 写入面整体前移成独立阶段 + 运行时断言（Assert-BakeMutationPhase）把次序固化。
+$script:bakePhase = 'converge'
+function Assert-BakeMutationPhase {
+    <#
+    .SYNOPSIS
+        阶段顺序的运行时断言（INV-BAKE-1）。
+    .DESCRIPTION
+        产物字节只允许在 converge 阶段改写。若已进入 measure/record 阶段仍要写产物，
+        说明「记账早于定稿」的次序又被破坏 ⇒ 直接抛错（禁静默产出自相矛盾的记录）。
+    #>
+    param([Parameter(Mandatory = $true)][string]$Action)
+
+    if ([string]$script:bakePhase -ne 'converge') {
+        throw ("烘焙阶段顺序违规：{0} 发生在 {1} 阶段之后（INV-BAKE-1：产物字节只允许在 converge 阶段改写，记录只能描述最终字节）" -f
+            $Action, [string]$script:bakePhase)
+    }
+}
+
+# 收敛域（程序集名）：计划层已测量则直接用（唯一测量 = closure-facts.loadGroupDrift）；
+# 未提供 ⇒ 本地按装配闭包唯一实现现算并扣除许可账（直调烘焙路径），两条入口同一判据。
+$sharedCopyNames = @($SharedCopyAssemblies | ForEach-Object { [string]$_ } |
+    Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+$sharedCopySource = 'plan-closure-facts'
+if (-not $SharedCopyScopeSupplied -and $sharedCopyNames.Count -eq 0) {
+    $sharedCopySource = 'closure-scan-minus-accepted'
+    $closureModule = Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
+    $acceptedDriftPath = Join-Path $repoRoot 'Frame\PowerShellScript\Baselines\Meta\AssemblyClosure.psd1'
+    if (Test-Path -LiteralPath $closureModule -PathType Leaf) {
+        Import-Module $closureModule -Force -DisableNameChecking
+        $acceptedNames = @()
+        if (Test-Path -LiteralPath $acceptedDriftPath -PathType Leaf) {
+            $acceptedNames = @((Import-PowerShellDataFile -LiteralPath $acceptedDriftPath).AcceptedDrift |
+                ForEach-Object { [string]$_.Assembly })
+        }
+        $sharedCopyNames = @(Get-ClosureDuplicateAssemblyDrift -RepoRoot $repoRoot -Configuration $Configuration |
+            Where-Object { $_.Drift -and ($acceptedNames -notcontains [string]$_.Assembly) } |
+            ForEach-Object { [string]$_.Assembly })
+    }
+    else {
+        Write-Host ("[CsharpBakeManifest] 共享副本刷新跳过：装配闭包实现缺失（{0}）" -f $closureModule) -ForegroundColor Yellow
+    }
+}
+Write-Host ("[CsharpBakeManifest] 共享副本收敛域：{0} 件（来源={1}）" -f $sharedCopyNames.Count, $sharedCopySource) -ForegroundColor DarkGray
+
+# 写入面 = 烘焙根（frame/平台库等权威输出）∪ 派生生产域（ScopeTable 的 Producer 面）。
+# 面表与域归属共用同一次解析结果（$producerScopes）⇒ 写入面与测量面不可能再各说一套。
+$faceDirs = @($bakeRoots | ForEach-Object { [string]$_.outDir } |
+    Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+foreach ($ps in $producerScopes) { $faceDirs += [string]$ps.Root }
+$faceDirs = @($faceDirs | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+
+# 副本面对账（可见化，不改写行为）：闭包组（被 loadGroupDrift 观测的面）vs 派生生产域（被本步覆写）。
+$closureModuleForFace = Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
+if (Test-Path -LiteralPath $closureModuleForFace -PathType Leaf) {
+    try {
+        Import-Module $closureModuleForFace -Force -DisableNameChecking
+        $faceRecon = Get-ClosureFaceReconciliation -RepoRoot $repoRoot -Configuration $Configuration -ScopeTable $ScopeTable
+        $closureFaceSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($st in @(Get-AssemblyClosureStates -RepoRoot $repoRoot -Configuration $Configuration)) {
+            if ($null -ne $st.PSObject.Properties['RootExists'] -and -not [bool]$st.RootExists) { continue }
+            if ([string]::IsNullOrWhiteSpace([string]$st.Root)) { continue }
+            [void]$closureFaceSet.Add(([IO.Path]::GetFullPath([string]$st.Root)).TrimEnd('\', '/'))
+        }
+        $bakeRootSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($br in @($bakeRoots)) {
+            if ([string]::IsNullOrWhiteSpace([string]$br.outDir)) { continue }
+            [void]$bakeRootSet.Add(([IO.Path]::GetFullPath([string]$br.outDir)).TrimEnd('\', '/'))
+        }
+        $unmeasured = @($faceDirs | Where-Object {
+                $full = ([IO.Path]::GetFullPath($_)).TrimEnd('\', '/')
+                -not ($closureFaceSet.Contains($full) -or $bakeRootSet.Contains($full))
+            })
+        if ($unmeasured.Count -gt 0) {
+            Write-Host ("[CsharpBakeManifest] 副本面不对称：覆写面 {0} 根 ⊃ 测量面 {1} 根（闭包组 ∪ 烘焙根）；{2} 根不在测量面内，其副本漂移不经 loadGroupDrift 即可被本步改写：{3}" -f `
+                    @($faceDirs).Count, ($closureFaceSet.Count), $unmeasured.Count, `
+                    ((@($unmeasured) | ForEach-Object { [IO.Path]::GetRelativePath($repoRoot, $_) } | Select-Object -First 6) -join ',')) -ForegroundColor DarkYellow
+        }
+        if ($null -ne $faceRecon -and -not $faceRecon.Reconciled) {
+            Write-Host ("[CsharpBakeManifest] 副本面清单不一致：闭包组={0} / 派生生产域={1}（交={2}）；仅生产域有 {3} 个根，其副本漂移不进计划层 loadGroupDrift" -f `
+                    $faceRecon.ClosureGroups, $faceRecon.ProducerDomains, $faceRecon.Intersect, @($faceRecon.OnlyProducer).Count) -ForegroundColor DarkYellow
+        }
+    }
+    catch {
+        Write-Host ("[CsharpBakeManifest] 副本面对齐不可得（覆写面照旧为全生产域，仅少一行可见化）：{0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
+    }
+}
+
+# 权威副本 = 现存副本中 mtime 最新的一份（同刻保留 $faceDirs 先到者，烘焙根在前）。
+# 判据只用「谁最近被写过」这一个事实：副本是编译产物的镜像，最新的一份即最近一代构建的字节。
+$convergenceWrites = [System.Collections.Generic.List[object]]::new()
+foreach ($asm in $sharedCopyNames) {
+    $authority = $null
+    $authorityUtc = [DateTime]::MinValue
+    foreach ($dir in $faceDirs) {
+        $candidate = Join-Path $dir ($asm + '.dll')
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        $stamp = (Get-Item -LiteralPath $candidate).LastWriteTimeUtc
+        if ($null -eq $authority -or $stamp -gt $authorityUtc) {
+            $authority = $candidate
+            $authorityUtc = $stamp
+        }
+    }
+    if ($null -eq $authority) { continue }
+    $authorityHash = Get-ContentHash -Path $authority
+    foreach ($dir in $faceDirs) {
+        $target = Join-Path $dir ($asm + '.dll')
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { continue }
+        if ([string]::Equals([IO.Path]::GetFullPath($target), [IO.Path]::GetFullPath($authority), [StringComparison]::OrdinalIgnoreCase)) { continue }
+        try {
+            if ((Get-ContentHash -Path $target) -eq $authorityHash) { continue }
+            Assert-BakeMutationPhase -Action ('副本收敛 {0} → {1}' -f $asm, $dir)
+            Copy-Item -LiteralPath $authority -Destination $target -Force
+            # 写入必须对「stat 指纹」可见：内容索引 / 域变指纹的契约都是「(size, mtimeTicks) 不变 ⇒ 内容不变」，
+            # 而 Copy-Item 默认保留源 mtime ⇒ 同长同刻、字节已换 ⇒ 索引与指纹双双失明（旧实现在此静默污染 5 个域记录）。
+            # 处置：收敛写完后把 mtime 拨到当前时刻，让「写过」这件事在指纹面上成立。
+            [IO.File]::SetLastWriteTimeUtc($target, [DateTime]::UtcNow)
+            $convergenceWrites.Add([pscustomobject]@{ Assembly = $asm; Face = $dir; Authority = $authority })
+            Write-Host ("[CsharpBakeManifest] 共享副本同源刷新：{0} → {1}" -f $asm, $dir) -ForegroundColor DarkGray
+        }
+        catch {
+            Write-Host ("[CsharpBakeManifest] 共享副本刷新跳过（{0} → {1}）：{2}" -f $asm, $dir, $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+}
+Write-Host ("[CsharpBakeManifest] 字节收敛完成：写入 {0} 件 / 面 {1} 个；此后只测量、不再改写产物（INV-BAKE-1）" -f
+    $convergenceWrites.Count, @($faceDirs).Count) -ForegroundColor DarkGray
 
 # 来源记录（provenance-v1）取数面：输入集 = 各工程编译输入 ∪ 构建属性/生成式属性；输出集 = 在位产物。
 $inputFiles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -331,7 +476,10 @@ $sharedInputFull = @($inputFiles)
 $domainDigests = [ordered]@{}
 $foreignAssemblies = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $presentDlls = [System.Collections.Generic.List[string]]::new()
-foreach ($f in $seen) {
+# ---- 阶段切点：此后只测量，禁再改写产物（INV-BAKE-1；违反由 Assert-BakeMutationPhase 抛出）----
+$script:bakePhase = 'measure'
+# 工程枚举序 = 排序后（HashSet 枚举序随插入路径漂移）：同名程序集「先到者定归属」必须可复现。
+foreach ($f in @($seen | Sort-Object)) {
     $asm = [IO.Path]::GetFileNameWithoutExtension($f)
     try {
         $doc = [xml](Get-Content $f -Raw)
@@ -488,6 +636,9 @@ $manifest | ConvertTo-Json -Depth 6 | Set-Content -Path $manifestPath -Encoding 
 
 # ---------- 5b. 生产者世代记录（generation-v2，唯一写者 = 本脚本）----------
 # 判定只比较本记录与消费方记录，不读 mtime、不读启动账本；buildId 供构建凭据贯通（INV-P4）。
+# 位置约束（INV-BAKE-1）：本段必须位于 Phase C（副本收敛）与全部测量之后。
+#   $entryDigests / $sourceDigest 都是「此刻磁盘字节」的函数 ⇒ 记录与产物同代，消费者不可能读到「记录旧、字节新」。
+$script:bakePhase = 'record'
 if ($entries.Count -gt 0) {
     # buildId 贯通（INV-P4）：编排经 WF_BUILD_ID 下发本次构建标识；缺失（裸构建）才自生成。
     $buildId = [string]$env:WF_BUILD_ID
@@ -534,130 +685,6 @@ if ($entries.Count -gt 0) {
     Write-Host ("[CsharpBakeManifest] generation 已记录：{0}（generation={1}, artifacts={2}）" -f $provenancePath, $generation.Substring(0, [Math]::Min(12, $generation.Length)), $artifacts.Count) -ForegroundColor DarkGray
 }
 
-# ---------- 5c. 跨组共享复制件同源刷新（A5 副本漂移止血）----------
-# 现象：同一共享件被多个消费方各自编译/复制进 Engine/Produce/Agent 等输出；各组重建时机不同
-#       ⇒ 同名程序集在不同组字节不同（AssemblyClosure A5 未在册漂移）。
-# 收敛域（声明派生，禁手写清单；两条入口同一判据）：
-#   · 传入 -SharedCopyAssemblies ⇒ 直接用（唯一测量在计划层 = closure-facts.loadGroupDrift）；
-#   · 未传 ⇒ 用装配闭包唯一扫描/指纹实现现算，并扣除许可账 AcceptedDrift
-#     （在册差异 = 第三方包图 / produce 独立构建档；本步不得覆盖在册项）。
-# 处置：取现存副本中最新的一份作权威（同刻保留先到者，frame-csharp 在前），
-#       把其余已存在的副本按权威字节刷新（内容相同不写）。只收敛字节，不改归属/不删副本。
-$sharedCopyNames = @($SharedCopyAssemblies | ForEach-Object { [string]$_ } |
-    Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
-$sharedCopySource = 'plan-closure-facts'
-if (-not $SharedCopyScopeSupplied -and $sharedCopyNames.Count -eq 0) {
-    $sharedCopySource = 'closure-scan-minus-accepted'
-    $closureModule = Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
-    $acceptedDriftPath = Join-Path $repoRoot 'Frame\PowerShellScript\Baselines\Meta\AssemblyClosure.psd1'
-    if (Test-Path -LiteralPath $closureModule -PathType Leaf) {
-        Import-Module $closureModule -Force -DisableNameChecking
-        $acceptedNames = @()
-        if (Test-Path -LiteralPath $acceptedDriftPath -PathType Leaf) {
-            $acceptedNames = @((Import-PowerShellDataFile -LiteralPath $acceptedDriftPath).AcceptedDrift |
-                ForEach-Object { [string]$_.Assembly })
-        }
-        $sharedCopyNames = @(Get-ClosureDuplicateAssemblyDrift -RepoRoot $repoRoot -Configuration $Configuration |
-            Where-Object { $_.Drift -and ($acceptedNames -notcontains [string]$_.Assembly) } |
-            ForEach-Object { [string]$_.Assembly })
-    }
-    else {
-        Write-Host ("[CsharpBakeManifest] 共享副本刷新跳过：装配闭包实现缺失（{0}）" -f $closureModule) -ForegroundColor Yellow
-    }
-}
-Write-Host ("[CsharpBakeManifest] 共享副本收敛域：{0} 件（来源={1}）" -f $sharedCopyNames.Count, $sharedCopySource) -ForegroundColor DarkGray
-$faceDirs = @($bakeRoots | ForEach-Object { $_.outDir })
-if (Test-Path -LiteralPath $ScopeTable -PathType Leaf) {
-    try {
-        [xml]$scopeFaces = Get-Content -LiteralPath $ScopeTable -Raw -Encoding UTF8
-        foreach ($node in @($scopeFaces.Project.ItemGroup.ProvenanceScope)) {
-            if ($null -eq $node -or [string]$node.Role -ne 'Producer') { continue }
-            $rel = ([string]$node.OutputRoot).Replace('$(Configuration)', $Configuration)
-            if ([string]::IsNullOrWhiteSpace($rel)) { continue }
-            $abs = if ([IO.Path]::IsPathRooted($rel)) { $rel } else { Join-Path $repoRoot $rel }
-            if (Test-Path -LiteralPath $abs -PathType Container) { $faceDirs += $abs }
-        }
-    }
-    catch { }
-}
-$faceDirs = @($faceDirs | Select-Object -Unique)
-$producerFaces = @($faceDirs)
-
-# 写入面 = 测量面（D9）：副本漂移只在「装配闭包组」面上被测（计划层 loadGroupDrift 取样于此），
-# 却一度把「派生生产域」全部 18 个根当写入面 ⇒ 刷新的对象多于测量的对象（实测 88 件被改写 vs 计划报 4 件）。
-# 现按「谁测量谁写入」收敛：写入面 = 烘焙根 ∪ 闭包组根；生产域面只用于对齐报告，不再被本步改写。
-$closureModuleForFace = Join-Path $repoRoot 'Frame\PowerShellScript\Share\AssemblyClosure\AssemblyClosure.psm1'
-$faceRecon = $null
-$faceRecon = $null
-if (Test-Path -LiteralPath $closureModuleForFace -PathType Leaf) {
-    try {
-        Import-Module $closureModuleForFace -Force -DisableNameChecking
-        $faceRecon = Get-ClosureFaceReconciliation -RepoRoot $repoRoot -Configuration $Configuration -ScopeTable $ScopeTable
-        $closureFaceSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($st in @(Get-AssemblyClosureStates -RepoRoot $repoRoot -Configuration $Configuration)) {
-            if ($null -ne $st.PSObject.Properties['RootExists'] -and -not [bool]$st.RootExists) { continue }
-            if ([string]::IsNullOrWhiteSpace([string]$st.Root)) { continue }
-            [void]$closureFaceSet.Add(([IO.Path]::GetFullPath([string]$st.Root)).TrimEnd('\', '/'))
-        }
-        $bakeRootSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($br in @($bakeRoots)) {
-            if ([string]::IsNullOrWhiteSpace([string]$br.outDir)) { continue }
-            [void]$bakeRootSet.Add(([IO.Path]::GetFullPath([string]$br.outDir)).TrimEnd('\', '/'))
-        }
-        $unmeasured = @($producerFaces | Where-Object {
-                $full = ([IO.Path]::GetFullPath($_)).TrimEnd('\', '/')
-                -not ($closureFaceSet.Contains($full) -or $bakeRootSet.Contains($full))
-            })
-        if ($unmeasured.Count -gt 0) {
-            Write-Host ("[CsharpBakeManifest] 副本面不对称：覆写面 {0} 根 ⊃ 测量面 {1} 根（闭包组 ∪ 烘焙根）；{2} 根不在测量面内，其副本漂移不经 loadGroupDrift 即可被本步改写：{3}" -f `
-                    @($producerFaces).Count, ($closureFaceSet.Count), $unmeasured.Count, `
-                    ((@($unmeasured) | ForEach-Object { [IO.Path]::GetRelativePath($repoRoot, $_) } | Select-Object -First 6) -join ',')) -ForegroundColor DarkYellow
-        }
-    }
-    catch {
-        Write-Host ("[CsharpBakeManifest] 副本面对齐不可得（覆写面照旧为全生产域，仅少一行可见化）：{0}" -f $_.Exception.Message) -ForegroundColor DarkYellow
-    }
-}
-if ($null -ne $faceRecon -and -not $faceRecon.Reconciled) {
-    Write-Host ("[CsharpBakeManifest] 副本面清单不一致：闭包组={0} / 派生生产域={1}（交={2}）；仅生产域有 {3} 个根，其副本漂移不进计划层 loadGroupDrift" -f `
-            $faceRecon.ClosureGroups, $faceRecon.ProducerDomains, $faceRecon.Intersect, @($faceRecon.OnlyProducer).Count) -ForegroundColor DarkYellow
-}
-# 覆写面暂不收缩：收缩会让 10 个非组根（Usharp/Card/Vm 等）的副本不再与权威副本对齐，
-# 而这些根是不是运行时装载面尚未裁决（是 ⇒ 应登记为闭包组，不是靠本步刷写兜住）。
-# 故此处只把「写入面 ⊃ 测量面」这一不对称说出来，面本身保持原样。
-$faceDirs = @($producerFaces | Select-Object -Unique)
-
-foreach ($asm in $sharedCopyNames) {
-    $authority = $null
-    $authorityUtc = [DateTime]::MinValue
-    foreach ($dir in $faceDirs) {
-        $candidate = Join-Path $dir ($asm + '.dll')
-        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
-        $stamp = (Get-Item -LiteralPath $candidate).LastWriteTimeUtc
-        # 同刻优先 card/frame 侧（$faceDirs 顺序即优先级：首项 = frame-csharp 权威烘焙目录）。
-        if ($null -eq $authority -or $stamp -gt $authorityUtc) {
-            $authority = $candidate
-            $authorityUtc = $stamp
-        }
-    }
-    if ($null -eq $authority) { continue }
-    $authorityHash = Get-ContentHash -Path $authority
-    foreach ($dir in $faceDirs) {
-        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
-        $target = Join-Path $dir ($asm + '.dll')
-        if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { continue }
-        if ([IO.Path]::GetFullPath($target) -eq [IO.Path]::GetFullPath($authority)) { continue }
-        try {
-            if ((Get-ContentHash -Path $target) -ne $authorityHash) {
-                Copy-Item -LiteralPath $authority -Destination $target -Force
-                Write-Host ("[CsharpBakeManifest] 共享副本同源刷新：{0} → {1}" -f $asm, $dir) -ForegroundColor DarkGray
-            }
-        }
-        catch {
-            Write-Host ("[CsharpBakeManifest] 共享副本刷新跳过（{0} → {1}）：{2}" -f $asm, $dir, $_.Exception.Message) -ForegroundColor Yellow
-        }
-    }
-}
 
 if ($unrecordedProjects.Count -gt 0) {
     Write-Host ("[CsharpBakeManifest] {0} 个工程既无烘焙根归属、也不在任何派生域记录中（来源不可判定）：其源不计入 frame-csharp 输入面，其产物不入身份面。" -f @($unrecordedProjects | Sort-Object -Unique).Count) -ForegroundColor Yellow

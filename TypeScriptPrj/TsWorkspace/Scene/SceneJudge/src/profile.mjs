@@ -177,6 +177,55 @@ export function analyzeProfile(prof) {
     curv = Math.abs(h[peakIdx - k] - 2 * h[peakIdx] + h[peakIdx + k]) / (k * dx) ** 2;
   }
 
+  // 局部突出度：峰 − 两侧**最近局部极小**连成的弦。
+  //
+  // 为什么需要它：peakHeight 的基线是「窗口两端的中位数」，窗口一旦比特征宽，
+  // 基线就被更外围的地形拖走。s73 脸型由平板改成椭球之后，鼻子本身的几何没变，
+  // peakHeight 却从 8.5 涨到 11、aspectRatio 从 0.49 涨到 0.97 —— 涨的那部分是
+  // **脸颊在 ±45 mm 处下落了 20 mm**，不是鼻子变高。判据因此失去可比性。
+  //
+  // 局部突出度只认峰两侧最近的那对谷（鼻子的鼻唇沟），与窗口两端长什么样无关，
+  // 所以同一个鼻子在平板脸和圆脸上读数一致。找不到两侧谷时退回窗口两端，
+  // 并在 prominenceBasis 里标明用的是哪一种，避免无声降级。
+  // 必须在**平滑后**的曲线上找谷：原始曲线带 0.01 mm 级的面片抖动，最近的「谷」
+  // 常常就是隔一个采样点的抖动，弦几乎贴着峰顶 —— 首测本地就因此读成 0.010 mm。
+  // 平滑窗 5 点（约 1 mm），远小于鼻唇沟 5–10 mm 的尺度，不会抹掉真正的谷。
+  const smooth = h.slice();
+  for (let pass = 0; pass < 2; pass++) {
+    const src = smooth.slice();
+    for (let i = 1; i < h.length - 1; i++) smooth[i] = (src[i - 1] + src[i] + src[i + 1]) / 3;
+  }
+  let lo = peakIdx, hi = peakIdx;
+  while (lo > 0 && smooth[lo - 1] < smooth[lo]) lo--;          // 向左走到第一个谷
+  while (hi < h.length - 1 && smooth[hi + 1] < smooth[hi]) hi++; // 向右走到第一个谷
+  const bothValleys = lo > 0 && hi < h.length - 1 && lo < peakIdx && hi > peakIdx;
+  const aIdx = bothValleys ? lo : valid[0];
+  const bIdx = bothValleys ? hi : valid[valid.length - 1];
+  const chord = smooth[aIdx] + (smooth[bIdx] - smooth[aIdx]) * ((peakIdx - aIdx) / Math.max(1, bIdx - aIdx));
+  const localProminence = peak - chord;
+  const prominenceAspect = fwhm > 0 ? localProminence / fwhm : 0;
+
+  // 回退量（reversal）：沿整体趋势反着走的**最大幅度**。
+  //
+  // 这是「凹了一块 / 鼓了一块」的直接度量，而且与窗口宽度、绝对尺度都无关：
+  // 只问「曲线在往上走的过程中，最深往回退了多少」。等价于金融里的最大回撤。
+  //
+  // 为什么必须要它：正中矢状面（x=0）看不到横向的地形。s72「鼻子下面全部凹陷」在
+  // x=0 的读数上完全正常（三段 d2 只是 ±0.5 mm 级的抖动），真正的问题在 x=+25 mm：
+  // 该处 z(y) 先升到 81.85、再退到 79.07、又升回去 —— 一条 2.78 mm 的横沟，
+  // 量在眼窝特征带的下边缘。用回退量一测就现形，且改完能复查（s74 = 0.46 mm）。
+  const trendUp = h[valid[valid.length - 1] - valid[0]] >= h[0];
+  const trend = trendUp ? "up" : "down";
+  let reversal = 0;
+  let ext = h[0];
+  let extIdx = 0;
+  for (let i = 1; i < h.length; i++) {
+    if (!Number.isFinite(h[i])) continue;
+    if (trendUp ? h[i] > ext : h[i] < ext) { ext = h[i]; extIdx = i; }
+    const back = trendUp ? ext - h[i] : h[i] - ext;
+    if (back > reversal) reversal = back;
+  }
+
   // 局部极大数（含平台整体算 1 个）
   let peaks = 0;
   let inPlateau = false;
@@ -204,6 +253,13 @@ export function analyzeProfile(prof) {
     fwhm,
     // 高宽比：最直接的「尖不尖」度量。脊 ≈0.6–0.7，包 ≈0.2–0.3
     aspectRatio: fwhm > 0 ? peak / fwhm : 0,
+    // 与窗口宽度无关的「尖不尖」度量，判据应优先用它
+    localProminence,
+    prominenceAspect,
+    prominenceBasis: bothValleys ? "valley-chord" : "window-ends",
+    // 沿整体趋势的最大回退（米）：反向地形（凹/鼓）的幅度，与窗口宽度无关
+    trend,
+    reversal,
     plateauWidth: plateau,
     plateauRatio,
     peakCurvature: curv,

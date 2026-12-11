@@ -42,7 +42,17 @@ export type ParamMap = (u: number, v: number) => ParamMapSample;
 export interface ParamHoleSpec {
   readonly id: string;
   readonly uRange: readonly [number, number];
-  readonly vRange: readonly [number, number];
+  /** 镜像孔可省略：由 `mirrorOf` 指向的源孔求出来。 */
+  readonly vRange?: readonly [number, number];
+  /**
+   * 环向镜像：`vRange` 取源孔关于 v=0.5 的镜像，即 `[0.5−v1, 0.5−v0]`。
+   *
+   * 这条是为了消掉「每个手写镜像都要自己推一遍公式」这个长期 bug 位：
+   * 环向角 φ 从 +x 起算、v=φ/360，所以 `x→−x` 的镜像是 **v → 0.5−v**，不是 `1−v`。
+   * 参数域里的镜像由烘焙器统一做，配方里只写「eyeL 是 eyeR 的镜像」。
+   * 其余字段（shape/innerScale/taper/rings/depth/uRange）照常从本孔读，可与源孔不同。
+   */
+  readonly mirrorOf?: string;
   /** 内孔形状：椭圆，或带眼角尖的杏仁。 */
   readonly shape?: "ellipse" | "almond";
   /** 内孔相对外框椭圆的缩放 `[横向, 纵向]`。默认 `[0.78, 0.55]`。 */
@@ -529,8 +539,37 @@ function indexOfLine(lines: readonly number[], value: number): number {
  * 2. **碗**：椭圆再收到内孔（椭圆或杏仁），沿线按 smoothstep 推深度，形成真凹陷。
  *    内孔内部不铺面——那是孔。
  */
+/**
+ * 展开 `mirrorOf`：把镜像孔的 vRange 解成源孔关于 v=0.5 的镜像。
+ *
+ * 在**取线之前**做，所以镜像孔和手写孔最终落到的 v 线与格子完全一致；
+ * 源孔必须排在前面（同一份配方里的阅读顺序 = 数据依赖顺序，不做事后重排）。
+ */
+function resolveMirroredHoles(
+  holes: readonly ParamHoleSpec[],
+): readonly (ParamHoleSpec & { vRange: readonly [number, number] })[] {
+  const out: (ParamHoleSpec & { vRange: readonly [number, number] })[] = [];
+  const byId = new Map<string, ParamHoleSpec & { vRange: readonly [number, number] }>();
+  for (const hole of holes) {
+    const source = hole.mirrorOf !== undefined ? byId.get(hole.mirrorOf) : undefined;
+    if (hole.mirrorOf !== undefined && !source) {
+      throw new Error(
+        `paramGrid: holes 的 ${hole.id}.mirrorOf="${hole.mirrorOf}" 必须指向**排在它前面**的孔`,
+      );
+    }
+    const vRange = source !== undefined
+      ? ([0.5 - source.vRange[1], 0.5 - source.vRange[0]] as const)
+      : hole.vRange;
+    if (!vRange) throw new Error(`paramGrid: holes 的 ${hole.id} 缺少 vRange（非镜像孔必须显式给）`);
+    const resolved = { ...hole, vRange } as ParamHoleSpec & { vRange: readonly [number, number] };
+    out.push(resolved);
+    byId.set(resolved.id, resolved);
+  }
+  return out;
+}
+
 export function buildParamGrid(spec: ParamGridSpec): ParamGridResult {
-  const holes = spec.holes ?? [];
+  const holes = resolveMirroredHoles(spec.holes ?? []);
 
   // ── 参数线：孔的边界必须成为线，否则孔边对不上格子 ──
   const uSeed: number[] = [];

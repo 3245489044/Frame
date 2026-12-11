@@ -50,10 +50,29 @@ function measureAll(glbPath, spec = null) {
 
   // 剖面探针：spec 里声明的测线，跑完把签名挂到 probes.<id>，规则直接引用。
   // 测线位置是「模型知识」，必须写在 spec 里，不能由代码猜——这是框架能通用又不硬编码的关键。
+  //
+  // 但「写死的常数」也是一种病：改一次造型就要手工重定位一次测线，忘一次量到的就是别的部位
+  // （role_deepseek 的 nose-h 曾在 1534.91 挂了六个版本，量的其实是额头穹顶）。
+  // 所以 fixed 支持声明式定位 —— "fixedFrom": "<probeId>" 表示本测线的站位取那个探针命中的
+  // 峰位（peakX）。站位因此**跟着网格走**，声明一次，之后每次改造型都自动对齐。
+  // 定位探针必须先声明：单趟顺序解析，前面的结果供后面用。
   let probes = null;
   if (spec?.probes?.length) {
     probes = {};
     for (const p of spec.probes) {
+      let fixedMm = p.fixed;
+      if (p.fixedFrom) {
+        const loc = probes[p.fixedFrom];
+        if (!loc || loc.ok === false) {
+          probes[p.id] = { ok: false, reason: `station: 定位探针 ${p.fixedFrom} 无峰位`, hitCount: 0 };
+          continue;
+        }
+        fixedMm = loc.peakX * 1000;
+      }
+      if (!Number.isFinite(fixedMm)) {
+        probes[p.id] = { ok: false, reason: "station: 既无 fixed 也无 fixedFrom", hitCount: 0 };
+        continue;
+      }
       const opts = {
         samples: p.samples ?? 320,
         zFar: p.zFar ?? 2.0,
@@ -61,10 +80,25 @@ function measureAll(glbPath, spec = null) {
       };
       const prof =
         p.axis === "y"
-          ? profileAlongY(glb, { x: p.fixed / 1000, from: p.from / 1000, to: p.to / 1000, ...opts })
-          : profileAlongX(glb, { y: p.fixed / 1000, x0: p.from / 1000, x1: p.to / 1000, ...opts });
+          ? profileAlongY(glb, { x: fixedMm / 1000, from: p.from / 1000, to: p.to / 1000, ...opts })
+          : profileAlongX(glb, { y: fixedMm / 1000, x0: p.from / 1000, x1: p.to / 1000, ...opts });
       const sig = analyzeProfile(prof);
-      probes[p.id] = sig.ok ? { ...sig, hitCount: prof.hitCount } : { ok: false, reason: sig.reason, hitCount: prof.hitCount };
+      probes[p.id] = sig.ok
+        ? {
+            ...sig,
+            hitCount: prof.hitCount,
+            station: fixedMm,
+            stationFrom: p.fixedFrom ?? "literal",
+            // 长度同时给毫米别名：spec 的 from/to/fixed 一律用毫米书写，规则里若要断言
+            // 「峰位在哪」也必须能用毫米，否则同一个 spec 里两套单位，必然写错（已踩过）。
+            // 曲率与比值保持 SI，因为阈值是按 1/m² 校准的，换单位会让历史读数失去可比性。
+            peakMm: sig.peakX * 1000,
+            fwhmMm: sig.fwhm * 1000,
+            peakHeightMm: sig.peakHeight * 1000,
+            prominenceMm: sig.localProminence * 1000,
+            reversalMm: sig.reversal * 1000,
+          }
+        : { ok: false, reason: sig.reason, hitCount: prof.hitCount, station: fixedMm };
     }
   }
 
@@ -139,6 +173,19 @@ function cmdJudge() {
   console.log(`\nSceneJudge · ${m.target}`);
   console.log(`spec: ${path.basename(specPath)}  (${spec.source ?? "unknown"} / ${spec.rules.length} 条)`);
   console.log(`三角 ${m.contract.triangleCount}  顶点 ${m.contract.vertexCount}  网格 ${m.contract.meshCount}  材质 ${m.contract.materialCount}`);
+  if (m.probes) {
+    const ps = Object.entries(m.probes);
+    console.log(
+      "测线 " +
+        ps
+          .map(([id, p]) =>
+            p.station === undefined
+              ? `${id}=未解析`
+              : `${id}@${p.station.toFixed(2)}mm${p.stationFrom !== "literal" ? `(←${p.stationFrom})` : ""}`
+          )
+          .join("  ")
+    );
+  }
   console.log("─".repeat(112));
   console.log(formatTable(ev));
   console.log("─".repeat(112));
@@ -332,6 +379,8 @@ function cmdProfile() {
   console.log(`半高宽 FWHM   ${mm(sig.fwhm)} mm`);
   console.log(`平台宽度      ${mm(sig.plateauWidth)} mm  （平台度 ${sig.plateauRatio.toFixed(3)}）`);
   console.log(`峰顶曲率      ${sig.peakCurvature.toFixed(1)} 1/m²`);
+  console.log(`局部突出度    ${(sig.localProminence * 1000).toFixed(3)} mm  （${sig.prominenceBasis}，高宽比 ${sig.prominenceAspect.toFixed(4)}）`);
+  console.log(`趋势回退量    ${(sig.reversal * 1000).toFixed(3)} mm  （趋势 ${sig.trend}）`);
   console.log(`局部极大      ${sig.localMaxima} 个`);
 
   if (typeof outDir === "string") {

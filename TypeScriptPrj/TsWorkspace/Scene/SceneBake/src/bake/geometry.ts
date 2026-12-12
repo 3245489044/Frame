@@ -454,6 +454,9 @@ function revolveProfile(
   const uvs: number[] = [];
   const rowIndex: number[] = [];
   const rowPole: boolean[] = [];
+  // 闭合车削体的首末环是同一条边；法线必须在同一组顶点上平均，否则接缝两侧各算各的方向，
+  // 侧面会裂开一条固定明暗硬边。开壳保留独立首末列，避免把侧边界误焊起来。
+  const weldSeam = !open;
 
   // 褶在生成期求值：`radiusAt(θ)` 是「该站在这个方位角上的半径」。
   // 相位仍按**角度**给（褶是等角度的竖棱，与柱身理解一致），弧长表量的就是这条含褶轮廓。
@@ -524,6 +527,12 @@ function revolveProfile(
     if (rowPole[row]) return base;
     return base + (open ? column : column % columns);
   };
+  // 闭合环接缝焊接：末列索引回指首列，使接缝两侧共享同一法线。
+  const seamIndex = (row: number, column: number): number => {
+    if (!weldSeam || rowPole[row]) return ringIndex(row, column);
+    const wrapped = column % columns;
+    return rowIndex[row]! + wrapped;
+  };
 
   const rowPairs = wrapRow ? count : count - 1;
   for (let i = 0; i < rowPairs; i++) {
@@ -534,10 +543,10 @@ function revolveProfile(
     const quads = open ? segments : segments;
     for (let j = 0; j < quads; j++) {
       const next = open ? j + 1 : (j + 1) % columns;
-      const a = ringIndex(i, j);
-      const b = ringIndex(i, next);
-      const c = ringIndex(nextRow, j);
-      const d = ringIndex(nextRow, next);
+      const a = seamIndex(i, j);
+      const b = seamIndex(i, next);
+      const c = seamIndex(nextRow, j);
+      const d = seamIndex(nextRow, next);
       if (upperPole) {
         indices.push(a, c, d);
         continue;
@@ -555,9 +564,82 @@ function revolveProfile(
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
-  geometry.computeVertexNormals();
+  smoothRevolvedNormals(geometry, profile, segments);
   ensureOutward(geometry);
   return geometry;
+}
+
+/**
+ * 旋转体解析法线：侧面按径向 + 母线方向求连续法线，极点单独扇面法线。
+ *
+ * `computeVertexNormals()` 会在母线折角、极点和环向接缝处做面平均；锥尖/盖心这类
+ * 半径近 0 的位置会把相邻扇面方向摊散，形成锯齿高光。这里优先用车削解析方向，
+ * 只有非车削坐标（例如后处理变形）才回退面平均。
+ */
+function smoothRevolvedNormals(
+  geometry: THREE.BufferGeometry,
+  profile: readonly THREE.Vector2[],
+  segments: number,
+): void {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const normals = new Float32Array(position.count * 3);
+  const rowCount = profile.length;
+  const rowBase: number[] = [];
+  let cursor = 0;
+  for (let row = 0; row < rowCount; row++) {
+    rowBase.push(cursor);
+    rowPoleIndex(profile[row]!.x) ? cursor += 1 : cursor += segments;
+  }
+
+  for (let row = 0; row < rowCount; row++) {
+    const point = profile[row]!;
+    const isPole = rowPoleIndex(point.x);
+    const prev = profile[Math.max(0, row - 1)]!;
+    const next = profile[Math.min(rowCount - 1, row + 1)]!;
+    const dr = next.x - prev.x;
+    const dy = next.y - prev.y;
+    const rowStart = rowBase[row]!;
+    // 车削法线在径向与母线方向构成的平面内：N = (dr·X, -dy·X, dr·Z)，再归一化。
+    const normalLength = Math.hypot(dr, dy, dr) || 1;
+
+    for (let column = 0; column < (isPole ? 1 : segments); column++) {
+      const index = rowStart + column;
+      const x = position.getX(index);
+      const z = position.getZ(index);
+
+      let nx: number;
+      let ny: number;
+      let nz: number;
+      if (isPole) {
+        // 极点法线沿母线走向：上锥尖朝 +Y，下盖心朝 -Y；径向分量留 0 避免扇面发散。
+        ny = dy >= 0 ? 1 : -1;
+        nx = 0;
+        nz = 0;
+      } else {
+        const radial = Math.hypot(x, z);
+        if (radial > 1e-8) {
+          nx = (dr * x) / radial;
+          nz = (dr * z) / radial;
+          ny = -dy;
+        } else {
+          nx = 0;
+          ny = 1;
+          nz = 0;
+        }
+      }
+
+      const length = Math.hypot(nx, ny, nz) || normalLength;
+      normals[index * 3] = nx / length;
+      normals[index * 3 + 1] = ny / length;
+      normals[index * 3 + 2] = nz / length;
+    }
+  }
+
+  geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+}
+
+function rowPoleIndex(radius: number): boolean {
+  return radius < 1e-6;
 }
 
 /** 任意剖面绕 +Y 旋转（Lathe）。剖面的折线即母线，法线随母线连续。 */

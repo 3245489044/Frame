@@ -17,9 +17,10 @@
     # 2026-12-03 追加 K-F（类型化车道键 + 合成提交面单点 + 门禁能力计数；F1/F2/F4）。
     # 2026-12-04：切换到「声明指纹框架化（DF-B0..B5）」实施授权单（K 批保留在其清单）。
     # 2026-12-05：切换到「UCK 审计整改（UCK-B9..B11）」实施授权单（UCK 剩余实施 B1..B8 保留在其清单）。
+    # 2026-12-12：切换到「构建判定段性能提效（B1..B5/B8）」实施授权单（UCK 清单保留在各自文档）。
     # 2026-12-07：活动批 kind=change；kind 闭集与 NoObservationOnlyBatch 判据由守卫纯函数单一实现，
     #   不在此复制词表。旧 manifest 缺 kind 时对 active 批报红；preexisting/derived 不计业务产物。
-    Manifest = @{ Value = 'Docs\analysis\2026\12\12.5\2026-12-05-UCK-审计整改.batches.json'; Origin = 'Derived'; DueWhen = '' }
+    Manifest = @{ Value = 'Docs\analysis\2026\12\12.12\2026-12-12-构建判定段-性能全量提效方案.batches.json'; Origin = 'Derived'; DueWhen = '' }
 
     # 正对照下限：活动批的允许面模式数须 ≥ 此值（防授权单被掏空 ⇒ 判据无标的假绿）。
     MinAllowPatterns = @{ Value = 3; Origin = 'Derived'; DueWhen = '' }

@@ -715,8 +715,26 @@ elseif ($null -eq $ledger) {
 }
 else {
     $expectedSchema = if ($ledgerLegacy) { 'build-gate-v2' } else { $receiptSchema }
+    $sourceDriftExpired = $false
     if ([bool]$ledger.sourceDrift) {
         # 回执自述「构建期间源漂移」（P0-1）⇒ 产物 ≠ 同代输入，不得按 fresh 放行。
+        # B8（W6）：漂移是「那次构建期间」的一次性事实，不能无限期重放（判定失败 ⇒ 回执永不更新 ⇒
+        #   每次启动都重付全额判定）。只按期限收敛、不取消判据：过期后回落到下面的账本差异比较
+        #   （真漂移会改变 head/worktreeId ⇒ 仍判 Build；N5 负对照因此成立）。
+        $driftAgeSeconds = [int64]-1
+        try {
+            $builtAt = [datetime]::Parse([string]$ledger.builtAt, [Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::RoundtripKind)
+            $driftAgeSeconds = [int64]([DateTime]::UtcNow - $builtAt.ToUniversalTime()).TotalSeconds
+        }
+        catch { $driftAgeSeconds = [int64]-1 }
+        $replayMaxAgeSeconds = 3600
+        if ($driftAgeSeconds -ge 0 -and $driftAgeSeconds -gt $replayMaxAgeSeconds) {
+            $sourceDriftExpired = $true
+            Write-Gate ("上次构建回执的源漂移已过期（age={0}s > {1}s）⇒ 不再作为本次判 Build 的理由；按账本差异判定。如需同代产物请显式 --fast。" -f $driftAgeSeconds, $replayMaxAgeSeconds) 'DarkYellow'
+        }
+    }
+    if ([bool]$ledger.sourceDrift -and -not $sourceDriftExpired) {
         $reason = New-BuildReasonText -Name SourceDrift -Detail (@($ledger.drift) -join ',')
     }
     elseif ([string]$ledger.schema -ne $expectedSchema) {

@@ -102,8 +102,22 @@ public sealed class GatherHub
     public static GatherHub For(GatherRegistry registry, Action<GatherRound>? roundBegin)
         => new(registry) { RoundBegin = roundBegin };
 
+    /// <summary>由注册表构造 Hub，装配阶段开始钩子与轨迹消费者（唯一装配工厂的重载）。</summary>
+    /// <param name="registry">已闭合的注册表。</param>
+    /// <param name="roundBegin">阶段开始钩子（可为 null ⇒ 本轮无共享）。</param>
+    /// <param name="trace">轨迹消费者（null ⇒ 零观测开销；消费方负责落日志）。</param>
+    public static GatherHub For(
+        GatherRegistry registry, Action<GatherRound>? roundBegin, Action<GatherTraceEvent>? trace)
+        => new(registry) { RoundBegin = roundBegin, Trace = trace };
+
     /// <summary>是否允许跨作用域复用（默认 false：影子缓存视为缺陷）。</summary>
     public bool CrossScope { get; init; }
+
+    /// <summary>
+    /// 轨迹消费者（可选）：每阶段/need 的开始与结束各推一条事件，**唯一生产点 = 本类**。
+    /// <para>框架保持零宿主依赖：落日志/落加载会话由消费方实现（Agent 侧绑定 LoadSession/AgentLog）。</para>
+    /// </summary>
+    public Action<GatherTraceEvent>? Trace { get; init; }
 
     /// <summary>
     /// 阶段开始钩子（可选）：注入本轮 <see cref="GatherRound"/>。
@@ -139,7 +153,9 @@ public sealed class GatherHub
         // 本阶段只认进入时的那一份快照；阶段内新取的值通过 PublishSnapshot 换引用后同步到本地变量。
         var snapshot = Volatile.Read(ref _snapshot);
 
+        var trace = Trace;
         var watch = Stopwatch.StartNew();
+        trace?.Invoke(new GatherTraceEvent(GatherTraceKind.StageBegin, stage.Name, null, 0));
         var degraded = new List<string>();
         foreach (var domain in stage.Needs)
         {
@@ -152,12 +168,19 @@ public sealed class GatherHub
                        ?? throw new InvalidOperationException(
                            $"阶段 '{stage.Name}' 引用未声明 need '{domain}'（声明与 producer 表不闭合）");
 
+            // 每 need 恰一对 begin/end（含复用与失败）：挂起时可据「只有 begin」的域定位。
+            var needClock = Stopwatch.StartNew();
+            trace?.Invoke(new GatherTraceEvent(GatherTraceKind.NeedBegin, stage.Name, need.Domain, 0));
+
             var unchanged = changed is not null && !changed.Contains(need.Scope);
             var key = CacheKey(need);
             if (need.Reusable && unchanged && snapshot is not null && snapshot.TryGetValue(key, out var cached))
             {
                 values[need.Domain] = cached;
                 reused.Add(need.Domain);
+                trace?.Invoke(new GatherTraceEvent(
+                    GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
+                    GatherOutcome.Reused));
                 continue;
             }
 
@@ -172,15 +195,31 @@ public sealed class GatherHub
                 values[need.Domain] = null;
                 snapshot = PublishSnapshot(key, null);
                 degraded.Add(need.Domain);
+                trace?.Invoke(new GatherTraceEvent(
+                    GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
+                    GatherOutcome.Degraded));
                 continue;
+            }
+            catch
+            {
+                trace?.Invoke(new GatherTraceEvent(
+                    GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
+                    GatherOutcome.Failed));
+                throw;
             }
 
             values[need.Domain] = value;
             snapshot = PublishSnapshot(key, value);
             gathered.Add(need.Domain);
+            trace?.Invoke(new GatherTraceEvent(
+                GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
+                GatherOutcome.Gathered));
         }
 
         watch.Stop();
+        trace?.Invoke(new GatherTraceEvent(
+            GatherTraceKind.StageEnd, stage.Name, null, watch.ElapsedMilliseconds,
+            GatherOutcome.None, degraded.Count == 0 ? null : degraded));
         return new GatherStageResult(stage.Name, values, gathered, reused, watch.ElapsedMilliseconds, round.Builds,
             degraded.Count == 0 ? null : degraded);
     }

@@ -21,26 +21,29 @@ public static class GatherHost
     /// <param name="viewId">视图键（须在该点 Views 内）。</param>
     /// <param name="context">宿主上下文（由点工厂解释）。</param>
     /// <param name="changedScopes">本拍变更作用域（null ⇒ 全量取数）。</param>
+    /// <param name="trace">阶段/need 轨迹消费者（null ⇒ 零观测开销）。</param>
     public static GatherSession Open(
         GatherPointCatalog catalog,
         Func<string, GatherViewSpec> viewResolver,
         string pointId,
         string viewId,
         object? context,
-        IReadOnlyCollection<string>? changedScopes = null)
+        IReadOnlyCollection<string>? changedScopes = null,
+        Action<GatherTraceEvent>? trace = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(viewResolver);
         ArgumentException.ThrowIfNullOrWhiteSpace(viewId);
 
         var assembly = catalog.Assemble(pointId, viewResolver(viewId), context);
-        return new GatherSession(assembly.View, assembly.Module, changedScopes);
+        return new GatherSession(assembly.View, assembly.Module, changedScopes, trace);
     }
 
     /// <summary>以已解析视图 + 模块打开会话（点目录已在调用方解析完毕时使用）。</summary>
     public static GatherSession Open(
         GatherViewSpec view,
         IGatherModule module,
-        IReadOnlyCollection<string>? changedScopes = null)
-        => new(view, module, changedScopes);
+        IReadOnlyCollection<string>? changedScopes = null,
+        Action<GatherTraceEvent>? trace = null)
+        => new(view, module, changedScopes, trace);
 }

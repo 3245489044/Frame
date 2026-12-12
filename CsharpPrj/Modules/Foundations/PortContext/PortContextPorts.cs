@@ -131,4 +131,40 @@ public interface IPortContextPort
             : new PortContextPage(key, memberKey, member.WindowItems,
                 null, null, false, false, 0, member.WindowItems.Count, null, member.Truncated);
     }
+
+    /// <summary>
+    /// 批量成员分页（唯一批量口）：一次调用取多成员页，消除调用点 N+1。
+    /// <para>默认实现逐成员委托 <see cref="GetPageAsync"/>，单成员失败收敛为
+    /// <see cref="PortContextEmptyCodes.WindowFailed"/>（不否决整批）；具备批量下推的存储实现可覆盖。</para>
+    /// </summary>
+    /// <param name="containerKey">容器键。</param>
+    /// <param name="requests">分页请求集合（成员键去重由调用方保证）。</param>
+    /// <param name="spec">上下文规格。</param>
+    /// <param name="ct">取消令牌。</param>
+    async Task<IReadOnlyDictionary<string, PortContextPage>> GetPagesAsync(
+        string containerKey, IReadOnlyList<PortContextPageRequest> requests, PortContextSpec spec,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        var pages = new Dictionary<string, PortContextPage>(requests.Count, StringComparer.Ordinal);
+        foreach (var request in requests)
+        {
+            if (request is null || string.IsNullOrWhiteSpace(request.MemberKey)) continue;
+            try
+            {
+                pages[request.MemberKey] = await GetPageAsync(containerKey, request, spec, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                pages[request.MemberKey] = PortContextPage.Empty(
+                    containerKey ?? string.Empty, request.MemberKey, PortContextEmptyCodes.WindowFailed);
+            }
+        }
+
+        return pages;
+    }
 }

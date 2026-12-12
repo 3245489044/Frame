@@ -21,6 +21,7 @@ public sealed class GatherSession
     private readonly GatherViewSpec _view;
     private readonly IReadOnlyCollection<string>? _changedScopes;
     private readonly IReadOnlyDictionary<string, GatherStageSpec> _stages;
+    private readonly Action<GatherTraceEvent>? _trace;
     private IGatherModule _module;
     private GatherRegistry _registry;
     private GatherHub _hub;
@@ -29,15 +30,17 @@ public sealed class GatherSession
     internal GatherSession(
         GatherViewSpec view,
         IGatherModule module,
-        IReadOnlyCollection<string>? changedScopes)
+        IReadOnlyCollection<string>? changedScopes,
+        Action<GatherTraceEvent>? trace = null)
     {
         _view = view ?? throw new ArgumentNullException(nameof(view));
         _module = module ?? throw new ArgumentNullException(nameof(module));
         _changedScopes = changedScopes;
+        _trace = trace;
 
         _stages = BuildStageIndex(view);
         _registry = Bind(view, module);
-        _hub = GatherHub.For(_registry, BeginRound);
+        _hub = GatherHub.For(_registry, BeginRound, _trace);
     }
 
     /// <summary>本次会话的 effective 视图声明。</summary>
@@ -78,7 +81,7 @@ public sealed class GatherSession
         {
             rebind(_module);
             _registry = Bind(_view, _module);
-            var rebound = GatherHub.For(_registry, BeginRound);
+            var rebound = GatherHub.For(_registry, BeginRound, _trace);
             rebound.ImportSnapshotFrom(_hub);
             _hub = rebound;
         }

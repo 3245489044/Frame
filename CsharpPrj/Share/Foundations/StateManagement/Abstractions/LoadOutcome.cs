@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Modules.Threading;
 
 namespace Share.StateManagement;
@@ -346,12 +347,31 @@ public sealed class LoadSession : IDisposable
         return session;
     }
 
-    /// <summary>记录一个**已完成**阶段的耗时（同名覆盖；不在会话内 = 无操作）。</summary>
+    /// <summary>全局最后阶段（**单一写点 = <see cref="Stage"/>**；看门狗据此判定挂起位置）。</summary>
+    public static string? LastStage => Volatile.Read(ref _lastStage);
+
+    /// <summary>最后阶段的单调时基（<see cref="NowMs"/> 口径，与 <see cref="LastStage"/> 同写点）。</summary>
+    public static long LastStageAtMs => Volatile.Read(ref _lastStageAtMs);
+
+    private static readonly long ClockStart = System.Diagnostics.Stopwatch.GetTimestamp();
+
+    /// <summary>单调毫秒时基（Stopwatch 口径；看门狗/耗时比较共用，禁墙钟）。</summary>
+    public static long NowMs
+        => (long)System.Diagnostics.Stopwatch.GetElapsedTime(ClockStart).TotalMilliseconds;
+
+    /// <summary>记录一个**已完成**阶段的耗时（同名覆盖；不在会话内 = 无操作）。
+    /// <para>同时更新全局 <see cref="LastStage"/>：交互路径无 <see cref="CurrentToken"/> 时，
+    /// 看门狗仍能读到「最后进入/完成的阶段」。</para></summary>
     public static void Stage(string name, long elapsedMs)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
+        Volatile.Write(ref _lastStage, name);
+        Volatile.Write(ref _lastStageAtMs, NowMs);
         Ambient.Value?.Record(name, elapsedMs);
     }
+
+    private static string? _lastStage;
+    private static long _lastStageAtMs;
 
     /// <summary>阶段轨迹快照（"attach=120ms|bootstrap=812ms"；空 ⇒ "-"）。</summary>
     public static string DescribeStages() => Ambient.Value?.Snapshot() ?? "-";

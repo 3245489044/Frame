@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using Modules.Parsing.Markup;
 
 namespace UiBackend.Html;
@@ -35,6 +37,47 @@ public static class HtmlRenderFaces
             title,
             readinessText,
             string.IsNullOrEmpty(capability) ? null : capabilityPrefix + capability);
+
+    /// <summary>
+    /// 渲染**区域级** deferred 占位（能力晚到时的合法区域内容）：区域根携带刷新协议与能力键，
+    /// 页面按 <see cref="HtmlRefreshProtocol"/> 回投 <c>refresh</c> 后由宿主重渲染替换。
+    /// <para>与 <see cref="NotReady"/> 的区别：本方法只替换**区域**，调用方不得用其替换整页外壳（G3）。</para>
+    /// <para><paramref name="detail"/> 是**实时投影文本**（调用方每次现读就绪矩阵），禁止缓存或写死。</para>
+    /// </summary>
+    public static string Deferred(
+        string capabilityKey,
+        string refreshSlot,
+        string title,
+        string? detail,
+        string? note = null,
+        string? regionKey = null)
+    {
+        if (string.IsNullOrWhiteSpace(capabilityKey))
+            throw new ArgumentException("能力键不得为空。", nameof(capabilityKey));
+        if (string.IsNullOrWhiteSpace(refreshSlot))
+            throw new ArgumentException("刷新槽键不得为空。", nameof(refreshSlot));
+
+        var attrs = new MarkupAttrBatch()
+            .Class("notice deferred", "deferred")
+            .Data(HtmlRefreshProtocol.FaceAttribute, "deferred")
+            .Data(HtmlRefreshProtocol.CapabilityAttribute, capabilityKey)
+            .Data("poll-cmd", HtmlRefreshProtocol.Command)
+            .Data("poll-subscribe", refreshSlot)
+            .Data("refresh-throttle", HtmlRefreshProtocol.ThrottleMs.ToString(CultureInfo.InvariantCulture))
+            .Data(HtmlRefreshProtocol.RegionAttribute, regionKey);
+
+        var body = new StringBuilder();
+        body.Append(MarkupTag.Element("div", null, UiMarkup.Trusted(MarkupTag.Text(title))));
+        if (!string.IsNullOrEmpty(detail))
+            body.Append(MarkupTag.Element(
+                "pre",
+                new MarkupAttrBatch().Class("mono", "mono"),
+                UiMarkup.Trusted(MarkupTag.Text(detail))));
+        if (!string.IsNullOrEmpty(note))
+            body.Append(MarkupTag.Element("div", null, UiMarkup.Trusted(MarkupTag.Text(note))));
+
+        return MarkupTag.Element("div", attrs, UiMarkup.Trusted(body.ToString()));
+    }
 
     /// <summary>渲染失败面（可归因文案；异常分类由调用方完成后传入；格式串可注入）。</summary>
     public static string Failed(

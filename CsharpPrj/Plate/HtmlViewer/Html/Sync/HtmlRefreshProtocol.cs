@@ -24,6 +24,15 @@ public static class HtmlRefreshProtocol
     /// <summary>回投节流窗口（ms）（权威: Strategy.Refresh.Model.RefreshContract.ThrottleMs）。</summary>
     public const int ThrottleMs = 1000;
 
+    /// <summary>渲染面形态属性（<c>data-ui-face</c>；deferred = 能力晚到时的区域占位）。</summary>
+    public const string FaceAttribute = "ui-face";
+
+    /// <summary>渲染面能力键属性（<c>data-ui-capability</c>；与 <c>capability:</c> 槽键同源）。</summary>
+    public const string CapabilityAttribute = "ui-capability";
+
+    /// <summary>渲染面区域键属性（<c>data-ui-region</c>；声明面 regions[].key）。</summary>
+    public const string RegionAttribute = "ui-region";
+
     /// <summary>
     /// 构造区域刷新协议属性串（注入模板占位）：框架常量（cmd/interval/throttle）+ 域声明（subscribe 订阅键、
     /// ctx 选择器、ctx-attrs 上下文属性名）。<paramref name="ctxSelector"/> / <paramref name="ctxAttrs"/> 空 ⇒ 省略。

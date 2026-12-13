@@ -6,6 +6,7 @@ import { clamp01, fbm2, mixN, noise2, tileFbm } from "../noise.js";
 import { sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readNum, type Params, type Rgb } from "../params.js";
 import { weavePoint } from "../features.js";
+import { composeSample } from "../sampleBuilder.js";
 import type { PresetFactory } from "./types.js";
 
 /* ─── fabric ─── */
@@ -33,15 +34,14 @@ const fabric: PresetFactory = (params: Params) => {
     const wv = noise2(u * weave * 0.6, v * weave);
     const fuzz = fbm2(u * 12, v * 12, 3);
     const shade = clamp01(0.8 + 0.2 * ((wu + wv) * 0.5));
-    return {
-      r: clamp01(sample.r * shade),
-      g: clamp01(sample.g * shade),
-      b: clamp01(sample.b * shade),
-      height: clamp01(0.45 * wu + 0.45 * wv + 0.1 * fuzz),
-      rough: clamp01(mixN(sample.rough, 0.95, fuzz)),
+    return composeSample(sample, {
+      shade,
+      roughTarget: 0.95,
+      roughMask: fuzz,
       metal: 0,
+      height: clamp01(0.45 * wu + 0.45 * wv + 0.1 * fuzz),
       ao: clamp01(0.86 + 0.1 * fuzz),
-    };
+    });
   };
 };
 

@@ -13,6 +13,7 @@ import { MATERIALS, r4, toRow } from "./archetypeRuntime.js";
 import { decodeRow, recipeAABB } from "./archetypeBounds.js";
 import type { CompactRecipe, ParamDecl, ParamValues, PartSpec, PropGroup, Vec3 } from "./archetypeRuntime.js";
 import type { DecodedRow } from "./archetypeBounds.js";
+import { uniqueSorted } from "../core/collection.js";
 
 export interface CellExpr {
   /** 参与运算的参数名 */
@@ -277,7 +278,7 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
     };
   });
   slotSigs.forEach((sig, i) => {
-    const values = [...new Set(sig.split(","))].sort();
+    const values = uniqueSorted(sig.split(","));
     params.push({
       name: i === 0 ? "palette" : `palette${i}`,
       type: "enum",

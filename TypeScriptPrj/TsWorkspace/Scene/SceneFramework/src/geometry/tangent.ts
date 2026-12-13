@@ -10,6 +10,7 @@
  * 不影响几何本身；门禁可据此另行报告。
  */
 
+import { NORMALIZE_EPS } from "../math/num.js";
 import { crossTuple, dot3, normalize3, sub3 } from "../math/vec3.js";
 
 /** 输入：逐顶点位置/法线/UV 与索引三角形表。 */
@@ -91,7 +92,7 @@ export function computeTangents(source: TangentSource): TangentResult {
     let ty = tangentY[index];
     let tz = tangentZ[index];
 
-    if (Math.hypot(tx, ty, tz) < 1e-12) {
+    if (Math.hypot(tx, ty, tz) < NORMALIZE_EPS) {
       // 未被任何三角形引用（孤立顶点）：给一个与法线垂直的兜底方向。
       const [ox, oy, oz] = normalize3(1, 0, 0, [1, 0, 0]);
       tx = ox - nx * (ox * nx + oy * ny + oz * nz);

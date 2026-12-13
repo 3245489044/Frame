@@ -17,6 +17,8 @@
 | P1-1 数值工具 | ✅ 完成 | `math/num.ts` 增 `GEOM_EPS / PHYS_EPS / uvEdgeFade`；删 `displace.ts` 本地 clamp/edgeFactor；`contour/quality/adaptive/physics` 容差改引用常量；`layers.ts` 衰减复用 `uvEdgeFade` |
 | P1-2 向量助手 | ✅ 完成 | `math/vec3.ts` 增 `cross3/crossTuple/dot3/sub3/normalize3/triArea3d/faceNormal3d`；`quality/simplify/simplifyExecute/tangent` 手写面积/法线/叉积/减法替换为助手 |
 | P1-3 注册表基类 | ✅ 完成 | 新建 `core/registry.ts`：`NameRegistry`（register/override/get/has/list/entries/delete/clear + 惰性快照）；`SamplerRegistry / InteractionRegistry / propRegistry` 依次迁入，公开签名保持兼容 |
+| P1-4 配方 builder 切换 | ✅ 完成 | `sampleBuilder.ts` 扩 `ChannelEdits`（`roughAdd/metal/height/rawColor`）+ `applyTints/rustLayer`；6 个干净样板（wood/weathered_wood/concrete/fabric/skin/hair_strand/rust）切到 `composeSample`；多段叠加闭包（corrugated/galvanized/painted_steel/wood_boards/asphalt/dirt/gravel/concrete_slab 等）保留手写 |
+| P1-5 阈值集中 | ✅ 完成 | `QUALITY_GATE` 补 `weldEpsilon/uvSeamEpsilon/quantFallback`；`num.ts` 增 `NORMALIZE_EPS(1e-12)/CROSS_ZERO_EPS(1e-20)`；`simplify/simplifyExecute/tangent/adaptive/uv` 的归一与叉积兜底字面量统一引用常量；`simplify.ts` 的 `1e-9` 取整余量、`renderScene.ts` 视锥兜底保留 |
 
 **未纳入基类（确认属不同语义，保留手写）**：
 - `runtime/worldManager.ts`：带引用计数/LRU 生命周期的世界管理器，非纯名称注册表；
@@ -24,10 +26,10 @@
 - `render/renderScene.ts`：相机视锥带专属兜底分支；
 - `simplifyExecute.ts` 的 `triangleNormal`：写 out 参数 scratch 复用，与返回元组的 `faceNormal3d` 语义不同。
 
-**仍待办（第二批）**：
-- P1-4 配方闭包切换 `composeSample` builder + 锈层片段（承接 presets 拆分遗留）；
-- P1-5 跨模块几何阈值归 `QUALITY_GATE`；
-- P2 取整/集合/记账小工具按需收敛。
+**仍待办（P2 观察项）**：
+- ✅ P2-1 取整辅助：`num.ts` 增 `roundTo/roundToStep`；`hash.ts` 与 `archetypeRuntime.r4` 改引用；`materialSignature` 的 6 位 `toFixed` 字符串口径保留。
+- ✅ P2-2 集合工具：新建 `core/collection.ts` 的 `sortedKeys/uniqueSorted`；`presets/index.ts / materialSignature.ts / archetypeInfer.ts` 三处切换；保留顺序去重（atlas overflow）与 Map 快照（registry.list）不并入。
+- ⏸ P2-3 Set 记账：评估后保留为观察项——`Set.has/add` 已是标准库原语，遍历记账带状态机语义（visiting/state 三色），抽 `seenSet` 只省包装、不消除实质重复，不造抽象层。
 - **环境备注**：本机 TypeScript 裁剪（缺 `.d.ts`、tsx/esbuild），本轮只做静态核对，需在依赖完整环境补 `tsc --noEmit` 与采样对照。
 
 ## 一、证据速览（按文件出现的重复模式）

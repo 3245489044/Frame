@@ -55,6 +55,12 @@ export const QUALITY_GATE = {
   hardEdgeDegrees: 22,
   /** UV 拉伸判定比值：面积比落在 [1/ratio, ratio] 视为可接受。 */
   uvStretchRatio: 3,
+  /** 顶点焊接位置量化步长（坐标差小于该值视为同一顶点）。 */
+  weldEpsilon: 1e-5,
+  /** UV 接缝量化步长（UV 差小于该值视为同缝）。 */
+  uvSeamEpsilon: 1e-4,
+  /** 量化回退步长：用户未给焊接容差时的兜底精度。 */
+  quantFallback: 1e-9,
 } as const;
 
 /** UV 拉伸判定阈值：面积比落在 [1/3, 3] 视为可接受。 */

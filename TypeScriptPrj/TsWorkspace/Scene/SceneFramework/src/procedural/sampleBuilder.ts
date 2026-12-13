@@ -24,12 +24,26 @@ export interface ChannelEdits {
   roughTarget?: number;
   /** 粗糙度混合权重 0..1。 */
   roughMask?: number;
+  /** 粗糙度相对增减量（叠加到打底/混合后的 roughness）。 */
+  roughAdd?: number;
   /** 金属度乘子（随覆盖 mask 下降）；如 0.85*(1-rust)。 */
   metalFactor?: number;
+  /** 金属度直接赋值；给出则覆盖 metalFactor。 */
+  metal?: number;
   /** AO 增减量（可正可负，夹到 0..1）。 */
   aoDelta?: number;
   /** 高度增量（叠加到打底高度）。 */
   heightAdd?: number;
+  /** 高度直接赋值；给出则覆盖 heightAdd。 */
+  height?: number;
+  /** 已在闭包内自行合成的最终 RGB；给出则跳过 tint/shade 叠色，直接采用。 */
+  rawColor?: Rgb;
+}
+
+/** 一段叠色：目标色按权重混入当前 RGB。 */
+export interface TintStep {
+  readonly tint: Rgb;
+  readonly mask: number;
 }
 
 /**
@@ -40,28 +54,71 @@ export function composeSample(base: SurfaceSample, edits: ChannelEdits): Surface
   const colorMask = clamp01(edits.colorMask ?? 0);
   const shade = edits.shade ?? 1;
 
-  let r = base.r;
-  let g = base.g;
-  let b = base.b;
-  if (edits.tint && colorMask > 0) {
-    r = mixN(r, edits.tint[0], colorMask);
-    g = mixN(g, edits.tint[1], colorMask);
-    b = mixN(b, edits.tint[2], colorMask);
+  let r: number;
+  let g: number;
+  let b: number;
+  if (edits.rawColor) {
+    [r, g, b] = edits.rawColor;
+  } else {
+    r = base.r;
+    g = base.g;
+    b = base.b;
+    if (edits.tint && colorMask > 0) {
+      r = mixN(r, edits.tint[0], colorMask);
+      g = mixN(g, edits.tint[1], colorMask);
+      b = mixN(b, edits.tint[2], colorMask);
+    }
+    r = clamp01(r * shade);
+    g = clamp01(g * shade);
+    b = clamp01(b * shade);
   }
-  r = clamp01(r * shade);
-  g = clamp01(g * shade);
-  b = clamp01(b * shade);
 
   let rough = base.rough;
   if (edits.roughTarget !== undefined && edits.roughMask !== undefined) {
     rough = mixN(rough, edits.roughTarget, clamp01(edits.roughMask));
   }
+  if (edits.roughAdd !== undefined) rough = clamp01(rough + edits.roughAdd);
 
-  const metal = edits.metalFactor !== undefined ? clamp01(base.metal * edits.metalFactor) : base.metal;
+  const metal =
+    edits.metal !== undefined
+      ? clamp01(edits.metal)
+      : edits.metalFactor !== undefined
+        ? clamp01(base.metal * edits.metalFactor)
+        : base.metal;
   const ao = clamp01(base.ao + (edits.aoDelta ?? 0));
-  const height = clamp01(base.height + (edits.heightAdd ?? 0));
+  const height =
+    edits.height !== undefined ? clamp01(edits.height) : clamp01(base.height + (edits.heightAdd ?? 0));
 
   return { r, g, b, height, rough, metal, ao };
+}
+
+/** 顺序叠加多段叠色（每段把目标色按 mask 混入当前 RGB），返回新的 RGB 三元组。 */
+export function applyTints(rgb: Rgb, steps: readonly TintStep[]): Rgb {
+  let [r, g, b] = rgb;
+  for (const step of steps) {
+    const mask = clamp01(step.mask);
+    if (mask <= 0) continue;
+    r = mixN(r, step.tint[0], mask);
+    g = mixN(g, step.tint[1], mask);
+    b = mixN(b, step.tint[2], mask);
+  }
+  return [r, g, b];
+}
+
+/**
+ * 锈层片段：返回锈色三段（R/G/B 各自在两档锈色间插值）与粗糙度目标值。
+ * 基准金属度由各预设的 profile 决定，片段不写死乘子。
+ */
+export interface RustLayer {
+  readonly tint: Rgb;
+  readonly rough: number;
+}
+
+export function rustLayer(grain: number): RustLayer {
+  return {
+    tint: [mixN(0.18, 0.45, grain), mixN(0.1, 0.22, grain), mixN(0.06, 0.1, grain)],
+    rough: 0.92,
+  };
 }
 
 /**

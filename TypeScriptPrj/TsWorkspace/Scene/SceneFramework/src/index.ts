@@ -113,7 +113,7 @@ export {
 } from "./math/vec3.js";
 export type { Aabb } from "./math/aabb.js";
 export { aabbEquals, aabbFromBox } from "./math/aabb.js";
-export { clamp, clampInt, damp, lerp, smoothstep, smoothstep01, GEOM_EPS, PHYS_EPS, uvEdgeFade } from "./math/num.js";
+export { clamp, clampInt, damp, lerp, smoothstep, smoothstep01, roundTo, roundToStep, GEOM_EPS, PHYS_EPS, NORMALIZE_EPS, CROSS_ZERO_EPS, uvEdgeFade } from "./math/num.js";
 export { SPRING_MAX_STEP, springStep } from "./math/spring.js";
 export type { SpringState } from "./math/spring.js";
 
@@ -150,6 +150,13 @@ export {
   sampleProfileDomain,
 } from "./procedural/profile.js";
 export type { MaterialProfile, ProfileDomain } from "./procedural/profile.js";
+export {
+  composeSample,
+  applyTints,
+  makeSample,
+  rustLayer,
+} from "./procedural/sampleBuilder.js";
+export type { ChannelEdits, TintStep, RustLayer } from "./procedural/sampleBuilder.js";
 export {
   SURFACE_PRESETS,
   SURFACE_PRESET_NAMES,
@@ -304,6 +311,7 @@ export { UvError, markSeamEdges, projectIslandToSlot } from "./geometry/uv.js";
 export { edgeHigh, edgeKey, edgeKeyNumeric, edgeLow, EDGE_STRIDE } from "./geometry/topology.js";
 export { FrameworkError, isFrameworkError } from "./errors.js";
 export { NameRegistry } from "./core/registry.js";
+export { sortedKeys, uniqueSorted } from "./core/collection.js";
 export type {
   AssetChannels,
   PreviewAssessment,

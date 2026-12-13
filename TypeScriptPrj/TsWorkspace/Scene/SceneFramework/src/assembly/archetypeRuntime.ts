@@ -15,6 +15,7 @@
 export type Vec3 = [number, number, number];
 
 import { composeWheelParts, type DetailLevel } from "./component.js";
+import { roundTo } from "../math/num.js";
 
 export interface MaterialDef {
   id: string;
@@ -144,7 +145,7 @@ export interface PropGroup {
   note?: string;
 }
 
-export const r4 = (v: number): number => Math.round(v * 10000) / 10000;
+export const r4 = (v: number): number => roundTo(v, 4);
 export const vec3 = (v: Vec3): Vec3 => [r4(v[0]), r4(v[1]), r4(v[2])];
 
 /**

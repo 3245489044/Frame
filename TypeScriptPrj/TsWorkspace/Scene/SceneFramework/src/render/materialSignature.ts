@@ -10,6 +10,8 @@
  * 再交给 `signatureOf`，两边都能单测。
  */
 
+import { sortedKeys } from "../core/collection.js";
+
 /** 材质的可比较字段；执行层负责从真实材质里取值。 */
 export interface MaterialSignatureInput {
   /** 材质类名（`MeshStandardMaterial` / `MeshPhongMaterial` …）。 */
@@ -55,7 +57,7 @@ const NUM = (value: number | undefined, fallback: number): string => {
  */
 export function signatureOf(input: MaterialSignatureInput): string {
   const textures = input.textures ?? {};
-  const slots = Object.keys(textures).sort();
+  const slots = sortedKeys(textures);
   return [
     input.type,
     input.color ?? "-",

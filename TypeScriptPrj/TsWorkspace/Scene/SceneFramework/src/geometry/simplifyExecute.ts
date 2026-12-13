@@ -20,6 +20,7 @@
  * - 不产 GLB、不碰 THREE、不读全局，同输入同输出。
  */
 
+import { CROSS_ZERO_EPS, NORMALIZE_EPS } from "../math/num.js";
 import { triArea3d } from "../math/vec3.js";
 import { QUALITY_GATE } from "./quality.js";
 import { edgeHigh, edgeKeyNumeric as edgeKey, edgeLow } from "./topology.js";
@@ -94,8 +95,8 @@ function resolveOptions(options: SimplifyMeshOptions): ResolvedExecute {
   if (!Number.isFinite(target) || target < 0) {
     throw new Error(`简化目标三角数必须是非负有限数: ${String(target)}`);
   }
-  const weldEpsilon = options.weldEpsilon ?? 1e-5;
-  const uvSeamEpsilon = options.uvSeamEpsilon ?? 1e-4;
+  const weldEpsilon = options.weldEpsilon ?? QUALITY_GATE.weldEpsilon;
+  const uvSeamEpsilon = options.uvSeamEpsilon ?? QUALITY_GATE.uvSeamEpsilon;
   const minNormalDot = options.minNormalDot ?? 0.35;
   const degenerateArea = options.degenerateArea ?? QUALITY_GATE.degenerateArea;
   const midpoint = options.midpoint ?? true;
@@ -163,7 +164,7 @@ function triangleNormal(
   const ny = uz * vx - ux * vz;
   const nz = ux * vy - uy * vx;
   const len = Math.hypot(nx, ny, nz);
-  if (len <= 1e-20) {
+  if (len <= CROSS_ZERO_EPS) {
     out[0] = 0;
     out[1] = 0;
     out[2] = 0;
@@ -314,8 +315,8 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
 
   // ── 焊接建拓扑 ────────────────────────────────────────────────
   // 键含位置 + UV：同位置但 UV 不同的顶点必须是两个节点，否则接缝会被焊死、贴图错位。
-  const posQuant = params.weldEpsilon > 0 ? params.weldEpsilon : 1e-9;
-  const uvQuant = params.uvSeamEpsilon > 0 ? params.uvSeamEpsilon : 1e-9;
+  const posQuant = params.weldEpsilon > 0 ? params.weldEpsilon : QUALITY_GATE.quantFallback;
+  const uvQuant = params.uvSeamEpsilon > 0 ? params.uvSeamEpsilon : QUALITY_GATE.quantFallback;
   const weldMap = new Map<string, number>();
   const nodeOf = new Int32Array(inputVertexCount);
   const nodeX: number[] = [];
@@ -501,7 +502,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     const ny = uz * vx - ux * vz;
     const nz = ux * vy - uy * vx;
     const length = Math.hypot(nx, ny, nz);
-    if (length < 1e-12) return [0, 0, 0];
+    if (length < NORMALIZE_EPS) return [0, 0, 0];
     return [nx / length, ny / length, nz / length];
   };
 
@@ -727,7 +728,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       sz += nz * weight;
     }
     const len = Math.hypot(sx, sy, sz);
-    if (len > 1e-20) {
+    if (len > CROSS_ZERO_EPS) {
       out[0] = sx / len;
       out[1] = sy / len;
       out[2] = sz / len;

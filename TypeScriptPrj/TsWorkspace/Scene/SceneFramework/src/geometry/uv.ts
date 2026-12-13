@@ -14,11 +14,12 @@
  */
 
 import { FrameworkError } from "../errors.js";
+import { NORMALIZE_EPS } from "../math/num.js";
 import type { AtlasSlot } from "./atlas.js";
 import { edgeKey } from "./topology.js";
 
 /** 归一化时判定包围盒退化的容差（岛 UV 长宽为 0 时按中心点处理）。 */
-const SIZE_EPS = 1e-12;
+const SIZE_EPS = NORMALIZE_EPS;
 
 /** UV 层错误：稳定 code，供上层门禁/诊断归类。 */
 export class UvError extends FrameworkError {}

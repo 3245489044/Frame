@@ -2,9 +2,10 @@
  * 角色类配方：皮肤、发丝。
  */
 
-import { clamp01, fbm2, mixN, noise2, smooth01, tileFbm } from "../noise.js";
+import { clamp01, fbm2, noise2, smooth01, tileFbm } from "../noise.js";
 import { sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readNum, type Params, type Rgb } from "../params.js";
+import { composeSample } from "../sampleBuilder.js";
 import type { PresetFactory } from "./types.js";
 
 /* ─── skin ─── */
@@ -36,16 +37,17 @@ const skin: PresetFactory = (params: Params) => {
     const fine = fbm2(u * 40, v * 40, 2);
     const warm = blush * flushAmount;
     const shade = 0.98 + (fine - 0.5) * 0.05 + (pore - 0.5) * 0.035;
-    return {
-      r: clamp01(mixN(sample.r, flush[0], warm) * shade),
-      g: clamp01(mixN(sample.g, flush[1], warm) * shade),
-      b: clamp01(mixN(sample.b, flush[2], warm) * shade),
+    return composeSample(sample, {
+      tint: flush,
+      colorMask: warm,
+      shade,
+      roughTarget: 0.58,
+      roughMask: warm * 0.5,
+      metal: 0,
       // 高度只留毛孔级：皮肤不应有肉眼可见的起伏，否则会像皮革。
       height: clamp01(0.5 + (pore - 0.5) * 0.25),
-      rough: clamp01(mixN(sample.rough, 0.58, warm * 0.5)),
-      metal: 0,
       ao: clamp01(0.97 + (pore - 0.5) * 0.03),
-    };
+    });
   };
 };
 
@@ -78,16 +80,17 @@ const hairStrand: PresetFactory = (params: Params) => {
     const along = tileFbm(u * 2, v * 12, 2, 3);
     const t = clamp01(fiber * 0.6 + clump * 0.4);
     const shade = 0.72 + 0.5 * t;
-    return {
-      r: clamp01(mixN(sample.r, tip[0], t * 0.55) * shade),
-      g: clamp01(mixN(sample.g, tip[1], t * 0.55) * shade),
-      b: clamp01(mixN(sample.b, tip[2], t * 0.55) * shade),
+    return composeSample(sample, {
+      tint: tip,
+      colorMask: t * 0.55,
+      shade,
+      roughTarget: 0.5,
+      roughMask: 1 - t,
+      metal: 0,
       // 高度做成锯齿状沟槽 → 法线贴图给出各向异性高光。
       height: clamp01(0.5 + (fiber - 0.5) * 0.9 + (along - 0.5) * 0.2),
-      rough: clamp01(mixN(sample.rough, 0.5, 1 - t)),
-      metal: 0,
       ao: clamp01(0.88 + 0.1 * fiber),
-    };
+    });
   };
 };
 

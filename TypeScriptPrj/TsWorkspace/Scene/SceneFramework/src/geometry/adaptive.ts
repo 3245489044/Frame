@@ -43,7 +43,7 @@ export interface SectionRefinementOptions extends RefinementOptions {
   readonly closed?: boolean;
 }
 
-import { GEOM_EPS } from "../math/num.js";
+import { GEOM_EPS, NORMALIZE_EPS } from "../math/num.js";
 
 /** 判定环首末点为同一位置的容差（与锚点同单位，绝对容差）。 */
 const RING_EPS = GEOM_EPS;
@@ -66,7 +66,7 @@ function turnAngle(prev: readonly number[], curr: readonly number[], next: reado
   const e2 = sub(next, curr);
   const n1 = norm(e1);
   const n2 = norm(e2);
-  if (n1 < 1e-12 || n2 < 1e-12) return 0;
+  if (n1 < NORMALIZE_EPS || n2 < NORMALIZE_EPS) return 0;
   const cos = Math.min(1, Math.max(-1, dot(e1, e2) / (n1 * n2)));
   return Math.acos(cos);
 }

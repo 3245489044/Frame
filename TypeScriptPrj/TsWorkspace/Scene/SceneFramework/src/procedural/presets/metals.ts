@@ -6,6 +6,7 @@ import { clamp01, fbm2, mixN, noise2, smooth01, tileFbm } from "../noise.js";
 import { sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readNum, type Params, type Rgb } from "../params.js";
 import { blotchMask, scratchLines } from "../features.js";
+import { composeSample, rustLayer } from "../sampleBuilder.js";
 import type { PresetFactory } from "./types.js";
 
 /* ─── brushed_metal ─── */
@@ -71,19 +72,21 @@ const rust: PresetFactory = (params: Params) => {
     const grain = tileFbm(u * 60, v * 60, 2, 3);
     const rust = smooth01(0.45, 0.85, blotch * rustAmount + grain * 0.15);
     const iron = smooth01(0.4, 0.75, tileFbm(u * 3, v * 3, 2, 3));
-    const rustR = mixN(0.18, 0.45, grain);
-    const rustG = mixN(0.1, 0.22, grain);
-    const rustB = mixN(0.06, 0.1, grain);
+    const layer = rustLayer(grain);
     const shade = clamp01(0.75 + 0.25 * iron);
-    return {
-      r: clamp01(mixN(sample.r * shade, rustR, rust)),
-      g: clamp01(mixN(sample.g * shade, rustG, rust)),
-      b: clamp01(mixN(sample.b * shade, rustB, rust)),
+    const tint: Rgb = [
+      mixN(sample.r * shade, layer.tint[0], rust),
+      mixN(sample.g * shade, layer.tint[1], rust),
+      mixN(sample.b * shade, layer.tint[2], rust),
+    ];
+    return composeSample(sample, {
+      rawColor: tint,
+      roughTarget: layer.rough,
+      roughMask: rust,
+      metal: 0.85 * (1 - rust),
       height: clamp01(0.4 * blotch + 0.6 * grain),
-      rough: clamp01(mixN(sample.rough, 0.92, rust)),
-      metal: clamp01(0.85 * (1 - rust)),
       ao: clamp01(0.7 + 0.25 * blotch),
-    };
+    });
   };
 };
 

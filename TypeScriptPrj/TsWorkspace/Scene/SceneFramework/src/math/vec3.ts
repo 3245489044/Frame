@@ -2,6 +2,8 @@
  * 纯数值向量工具。与 THREE 无关，输出结构可被适配层直接读取。
  */
 
+import { NORMALIZE_EPS } from "./num.js";
+
 export interface Vec3 {
   x: number;
   y: number;
@@ -75,7 +77,7 @@ export function vlength(a: Vec3): number {
 
 export function vnormalize(a: Vec3): Vec3 {
   const length = vlength(a);
-  if (length < 1e-12) return vec3();
+  if (length < NORMALIZE_EPS) return vec3();
   return vscale(a, 1 / length);
 }
 
@@ -105,7 +107,7 @@ export function normalize3(
   fallback: readonly [number, number, number] = [0, 0, 0],
 ): [number, number, number] {
   const length = Math.hypot(x, y, z);
-  if (length < 1e-12) return [...fallback] as [number, number, number];
+  if (length < NORMALIZE_EPS) return [...fallback] as [number, number, number];
   return [x / length, y / length, z / length];
 }
 

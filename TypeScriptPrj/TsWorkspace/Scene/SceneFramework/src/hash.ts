@@ -12,13 +12,14 @@
  */
 
 import { hashSeed } from "./procedural/rng.js";
+import { roundTo } from "./math/num.js";
 
 /** 稳定序列化：键排序、数字四舍五入到 1e-4、跳过 undefined。 */
 export function canonical(value: unknown): string {
   if (value === null) return "null";
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return "null";
-    const rounded = Math.round(value * 1e4) / 1e4;
+    const rounded = roundTo(value, 4);
     return JSON.stringify(Object.is(rounded, -0) ? 0 : rounded);
   }
   if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);

@@ -15,6 +15,7 @@
  */
 
 import { FrameworkError } from "../errors.js";
+import { NORMALIZE_EPS } from "../math/num.js";
 import { triArea3d } from "../math/vec3.js";
 import { QUALITY_GATE } from "./quality.js";
 import { edgeKey } from "./topology.js";
@@ -170,7 +171,7 @@ function measureEdge(
     const bz = normals[edge.b * 3 + 2] as number;
     const la = Math.hypot(ax, ay, az);
     const lb = Math.hypot(bx, by, bz);
-    if (la > 1e-12 && lb > 1e-12) {
+    if (la > NORMALIZE_EPS && lb > NORMALIZE_EPS) {
       const cos = Math.min(1, Math.max(-1, (ax * bx + ay * by + az * bz) / (la * lb)));
       deviation = Math.acos(cos);
     }

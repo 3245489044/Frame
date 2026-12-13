@@ -5,6 +5,7 @@
  */
 
 import type { PresetFactory, SurfaceFn } from "./types.js";
+import { sortedKeys } from "../../core/collection.js";
 import { METAL_PRESETS } from "./metals.js";
 import { WOOD_PRESETS } from "./wood.js";
 import { MASONRY_PRESETS } from "./masonry.js";
@@ -23,7 +24,7 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
 };
 
 /** 预设名排序表。 */
-export const SURFACE_PRESET_NAMES: readonly string[] = Object.keys(SURFACE_PRESETS).sort();
+export const SURFACE_PRESET_NAMES: readonly string[] = sortedKeys(SURFACE_PRESETS);
 
 /** 便捷采样器：corrugated / asphalt 预设的默认参数实例，供无参直采样 (u,v)。 */
 export const corrugatedSample: SurfaceFn = SURFACE_PRESETS.corrugated({});

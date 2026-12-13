@@ -6,6 +6,7 @@ import { clamp01, mixN, smooth01, tileFbm } from "../noise.js";
 import { sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readNum, type Params, type Rgb } from "../params.js";
 import { cellSpots, crackBand } from "../features.js";
+import { composeSample } from "../sampleBuilder.js";
 import type { PresetFactory } from "./types.js";
 
 /* ─── concrete ─── */
@@ -29,15 +30,11 @@ const concrete: PresetFactory = (params: Params) => {
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const patches = tileFbm(u * 2, v * 2, 2, 3);
-    return {
-      r: sample.r,
-      g: sample.g,
-      b: sample.b,
-      height: clamp01(0.55 * sample.height + 0.45 * patches),
-      rough: sample.rough,
+    return composeSample(sample, {
       metal: 0,
+      height: clamp01(0.55 * sample.height + 0.45 * patches),
       ao: clamp01(0.72 + 0.24 * patches),
-    };
+    });
   };
 };
 

@@ -6,6 +6,7 @@ import { clamp01, mixN, smooth01, tileFbm } from "../noise.js";
 import { sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readInt, readNum, type Params, type Rgb } from "../params.js";
 import { cellSpots, growthRings, plankSeam } from "../features.js";
+import { composeSample } from "../sampleBuilder.js";
 import type { PresetFactory } from "./types.js";
 
 /* ─── wood ─── */
@@ -33,15 +34,14 @@ const wood: PresetFactory = (params: Params) => {
     const fine = tileFbm(u * 24, v * 6, 24, 3);
     const ring = growthRings(warp, fine, rings, 0.25);
     const shade = clamp01(0.55 + 0.45 * ring) * (0.85 + 0.15 * fine);
-    return {
-      r: clamp01(sample.r * shade),
-      g: clamp01(sample.g * shade),
-      b: clamp01(sample.b * shade),
-      height: clamp01(0.6 * ring + 0.4 * fine),
-      rough: clamp01(mixN(sample.rough, 0.64, fine)),
+    return composeSample(sample, {
+      shade,
+      roughTarget: 0.64,
+      roughMask: fine,
       metal: 0,
+      height: clamp01(0.6 * ring + 0.4 * fine),
       ao: clamp01(0.85 + 0.12 * fine),
-    };
+    });
   };
 };
 
@@ -71,15 +71,14 @@ const weatheredWood: PresetFactory = (params: Params) => {
     const weather = tileFbm(u * 2, v * 2, 2, 3);
     const ring = growthRings(warp, fine, rings, 0.2);
     const shade = clamp01(0.5 + 0.5 * ring) * (0.7 + 0.3 * weather);
-    return {
-      r: clamp01(sample.r * shade),
-      g: clamp01(sample.g * shade),
-      b: clamp01(sample.b * shade),
-      height: clamp01(0.55 * ring + 0.45 * fine),
-      rough: clamp01(mixN(sample.rough, 0.85, fine)),
+    return composeSample(sample, {
+      shade,
+      roughTarget: 0.85,
+      roughMask: fine,
       metal: 0,
+      height: clamp01(0.55 * ring + 0.45 * fine),
       ao: clamp01(0.78 + 0.18 * weather),
-    };
+    });
   };
 };
 

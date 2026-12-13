@@ -31,6 +31,23 @@ export const smoothstep01 = (t: number): number => smoothstep(0, 1, t);
 /** 几何计算容差：退化长度/面积判定（共享同一出处，避免各模块各写一个 1e-9）。 */
 export const GEOM_EPS = 1e-9;
 
+/** 向量长度归一兜底：长度小于该值视为零向量（避免除零），与退化面积分档。 */
+export const NORMALIZE_EPS = 1e-12;
+
+/** 叉积近零双精度兜底：分量平方和极小才判退化，用于法线/方向向量。 */
+export const CROSS_ZERO_EPS = 1e-20;
+
+/** 取整到固定小数位（四舍五入）：digits ≥ 0，默认 4 位。 */
+export function roundTo(value: number, digits = 4): number {
+  const scale = 10 ** digits;
+  return Math.round(value * scale) / scale;
+}
+
+/** 取整到固定步长（四舍五入）：step > 0；用于几何量化键等按步长对齐的场景。 */
+export function roundToStep(value: number, step: number): number {
+  return step > 0 ? Math.round(value / step) * step : value;
+}
+
 /** 物理/数值容差：与几何容差分档，供物理世界等需要更宽阈值的模块使用。 */
 export const PHYS_EPS = 1e-4;
 

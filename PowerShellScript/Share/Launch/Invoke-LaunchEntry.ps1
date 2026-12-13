@@ -109,6 +109,44 @@ function Get-LaunchBuildReasonLines {
     return @($hits)
 }
 
+# 构建判据不可得时的安全复用判据：**源码与上次成功构建同代**（同 buildId、同 HEAD、工作区干净）。
+# 只用结构事实（receipt/intent + git HEAD），不重跑判定（判定已超预算才走到这里）。
+function Test-LaunchArtifactsMatchLastBuild {
+    param([string]$RepoRoot, [string]$Configuration)
+
+    $gateDir = Join-Path $RepoRoot 'BuildOutput\.build-gate'
+    $receiptPath = Join-Path $gateDir 'receipt.json'
+    $intentPath = Join-Path $gateDir 'intent.json'
+    if (-not (Test-Path -LiteralPath $receiptPath) -or -not (Test-Path -LiteralPath $intentPath)) { return $false }
+
+    try {
+        $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+        $lastIntent = Get-Content -LiteralPath $intentPath -Raw | ConvertFrom-Json
+    }
+    catch { return $false }
+
+    if ([string]$receipt.schema -ne 'build-receipt-v1') { return $false }
+    if ([string]$lastIntent.configuration -ne $Configuration) { return $false }
+    # 失败构建会先写 intent 再失败：receipt 与 intent 的 buildId 必须同时指向同一次成功构建。
+    if ([string]::IsNullOrWhiteSpace([string]$receipt.buildId) -or
+        [string]$receipt.buildId -ne [string]$lastIntent.buildId) { return $false }
+
+    foreach ($repo in @('.', 'Frame', 'Projects')) {
+        $recorded = $lastIntent.repos.$repo
+        if ($null -eq $recorded -or [string]::IsNullOrWhiteSpace([string]$recorded.head)) { return $false }
+
+        $repoPath = if ($repo -eq '.') { $RepoRoot } else { Join-Path $RepoRoot $repo }
+        $currentHead = (& git -C $repoPath rev-parse HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$currentHead)) { return $false }
+        if ([string]$currentHead.Trim() -ne [string]$recorded.head) { return $false }
+
+        $dirty = (& git -C $repoPath status --porcelain --untracked-files=no 2>$null)
+        if ($LASTEXITCODE -ne 0) { return $false }
+        if (-not [string]::IsNullOrWhiteSpace((@($dirty) -join ''))) { return $false }
+    }
+    return $true
+}
+
 # 入口声明先行解析（S0 需要入口级 Environment delta；S1 再做契约合格性判定）。
 # 解析失败**不得静默吞掉**：只记录原因，等 trace 就绪后走契约错误通道（exit 2 契约码）。
 # 此前 catch{} 吞掉后未赋值，S0 已产生半套环境副作用、S1 再解析一次才抛异常，
@@ -426,6 +464,8 @@ $options = @{
     Smoke             = $false
     NoPause           = $false
     Interactive       = [bool]$entryDef.Interactive
+    Collect           = $false
+    Case              = ''
     ContractPreflight = [string]$contract['ContractPreflight']['Default']
     # 意图分道（D2）：缺省取契约 Intent.Default；无该块的产品 = ''（后续归一为 Run）。
     Intent            = [string]$contract['Intent']['Default']
@@ -469,6 +509,7 @@ while ($i -lt $allArgs.Count) {
                 '--smoke'        { $options.Smoke = $true }
                 '--no-pause'     { $options.NoPause = $true }
                 '--interactive'  { $options.Interactive = $true }
+                '--collect-all'  { $options.Collect = $true }
             }
         }
         else {
@@ -494,6 +535,14 @@ while ($i -lt $allArgs.Count) {
                         $forward.Add($value)
                     }
                     '--configuration' { $options.Configuration = $value }
+                    '--launch-case' {
+                        # 交互入口的用例直通货：运行器 $ScriptName 是位置参数，故只转交值本身。
+                        if ($options.Interactive) {
+                            $options.Case = $value
+                            $forward.Add($value)
+                        }
+                        else { $unknown.Add(('--launch-case={0}(仅交互入口支持)' -f $value)) }
+                    }
                     '--intent' {
                         if (@($contract['Intent']['Allowed']) -contains $value) { $options.Intent = $value }
                         else { $unknown.Add(('{0}={1}(取值非法)' -f $name, $value)) }
@@ -526,10 +575,16 @@ if ($unknown.Count -gt 0) {
     Write-LaunchConsole '[launch] exit 2：参数不合法（禁静默透传）' 'Red'
     Exit-Launch -Code 2
 }
-Write-LaunchTrace 'STEP' ("[S2] 参数解析：ok switches=noBuild:{0},force:{1},gate-only:{2},diagnose:{3},build-only:{4},smoke:{5},interactive:{6}" -f `
+Write-LaunchTrace 'STEP' ("[S2] 参数解析：ok switches=noBuild:{0},force:{1},gate-only:{2},diagnose:{3},build-only:{4},smoke:{5},interactive:{6},collect:{7},case:{8}" -f `
             [bool]$options.NoBuild, [bool]$options.ForceBuild, [bool]$options.GateOnly, [bool]$options.Diagnose, `
-            [bool]$options.BuildOnly, [bool]$options.Smoke, [bool]$options.Interactive)
+            [bool]$options.BuildOnly, [bool]$options.Smoke, [bool]$options.Interactive, [bool]$options.Collect, [string]$options.Case)
 $script:NoPause = [bool]$options.NoPause
+
+# 验收收集模式：断言失败不熔断，一次运行入账全部失败（Accept 意图恒开；Run 意图由 --collect 显式开启）。
+if ($options.Collect -or [string]$options.Intent -eq 'Accept') {
+    $env:FILEDRIVEN_HALT_ON_FAILURE = 'off'
+    Write-LaunchTrace 'STEP' '[S2] 收集模式：FILEDRIVEN_HALT_ON_FAILURE=off（断言失败只入账，跑完整脚本）'
+}
 
 # ---- 意图分道（D2）：Accept 的强制项来自契约声明面（不接受调用方自述）----
 # Invariant INV-B：intent=Accept ⇒ FailOpen=false ∧ ContractPreflight=load（+ closure/provenance 见 S5c）。
@@ -981,12 +1036,25 @@ if ($decision -eq 'Build') {
         switch ([int]$buildRc) {
             0 { }
             2 {
-                Write-LaunchConsole '[launch] exit 7：构建判据不可得（计划层 exit 2：judge-unavailable / 判定段超预算）⇒ 拒绝启动，也不回退全量构建。' 'Red'
-                if (-not [string]::IsNullOrWhiteSpace([string]$buildReasonHead)) {
-                    Write-LaunchConsole ('  原因：' + $buildReasonHead) 'Yellow'
+                # 判据不可得 ≠ 产物不可信：源码与上次成功构建同代（同 buildId/HEAD、工作区干净）时，
+                # 复用现有产物与「判定=新鲜」等价，不把一次判定超预算变成一轮无信息往返。
+                $sameGeneration = $failOpen -and $intentMode -eq 'Run' -and
+                    (Test-LaunchArtifactsMatchLastBuild -RepoRoot $repoRoot -Configuration $options.Configuration)
+                if ($sameGeneration) {
+                    Write-LaunchTrace 'WARN' '[S4] 判据不可得：源码与上次成功构建同代 ⇒ fail-open 以现有产物继续（未重编）'
+                    Write-LaunchConsole '  [WARN] 构建判据不可得；源码与上次成功构建同代 ⇒ 以现有产物继续（未重编）。' 'Yellow'
+                    $env:FILEDRIVEN_BUILD_RESULT = 'failed'
+                    $env:FILEDRIVEN_LAUNCH_ACTION = 'continue'
+                    $env:FILEDRIVEN_LAUNCH_DECISION = ('{0} build_result=failed launch_action=continue exit=2 judge-unavailable-reuse' -f $decisionLine)
                 }
-                Write-LaunchConsole '  处置：pwsh Frame\Invoke\Invoke-Frame.ps1 -Action build -Stage run（重测事实）；成本归因见 Data\Tests\build-plan\launch\build.log 的 decision-breakdown（预算表 = PlanContracts.psd1::DecisionBudget）' 'Yellow'
-                Exit-Launch -Code 7
+                else {
+                    Write-LaunchConsole '[launch] exit 7：构建判据不可得（计划层 exit 2：judge-unavailable / 判定段超预算）⇒ 拒绝启动，也不回退全量构建。' 'Red'
+                    if (-not [string]::IsNullOrWhiteSpace([string]$buildReasonHead)) {
+                        Write-LaunchConsole ('  原因：' + $buildReasonHead) 'Yellow'
+                    }
+                    Write-LaunchConsole '  处置：pwsh Frame\Invoke\Invoke-Frame.ps1 -Action build -Stage run（重测事实）；成本归因见 Data\Tests\build-plan\launch\build.log 的 decision-breakdown（预算表 = PlanContracts.psd1::DecisionBudget）' 'Yellow'
+                    Exit-Launch -Code 7
+                }
             }
             5 {
                 Write-LaunchConsole '[launch] exit 5：共享面被占用（宿主锁定/单飞拒绝），本次未生效。' 'Red'

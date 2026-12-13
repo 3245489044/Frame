@@ -98,6 +98,12 @@
         '--smoke'              = 'flag'
         '--no-pause'           = 'flag'
         '--interactive'        = 'flag'
+        # 验收收集模式：断言失败不熔断，跑完整脚本后统一入账（FILEDRIVEN_HALT_ON_FAILURE=off）。
+        # 名字避开 Invoke-Frame 的 -Collection 前缀，否则会在分发器层被参数绑定吞掉。
+        '--collect-all'        = 'flag'
+        # 交互入口用例直通：值 = 路径式编号（1-12-2 / 2-*），转发为运行器的位置参数 $ScriptName。
+        # 名字避开 Invoke-Frame 的 -Case / -Launch 参数，否则进不了 RawArgs。
+        '--launch-case'        = 'value'
         '--contract-preflight' = 'value'
         '--intent'             = 'value'
         '--log'                = 'value'

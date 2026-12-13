@@ -42,6 +42,10 @@ export {
   type RasterScene,
   type RasterAudit,
   type RasterSource,
+  type RasterProbeBounds,
+  type RasterSurfaceCode,
+  type RasterProbeTarget,
+  type RasterProbeSample,
 } from './raster/assemble.js';
 
 // ─── 视图注册表与裁决 ─────────────────────────────────────────
@@ -58,7 +62,6 @@ export {
   resolvePanelViews,
   summarizeViewResolution,
   buildPanelViewContext,
-  type ResolvedPanelView,
   type ResolvedPanelViews,
 } from './registry/resolveViews.js';
 

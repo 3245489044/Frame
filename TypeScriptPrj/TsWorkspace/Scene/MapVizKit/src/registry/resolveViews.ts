@@ -13,21 +13,12 @@
 import type {
   PanelDescriptor,
   PanelMissingReason,
-  PanelViewKind,
 } from '../contract/descriptor.js';
 import type { PanelViewContext, PanelViewResult } from '../contract/viewContext.js';
 import { viewProducerFor, type PanelViewRegistry } from './viewRegistry.js';
 
-/** 单条视图裁决结果：绑定视图类型 + 生产者产出。 */
-export interface ResolvedPanelView {
-  /** 视图类型。 */
-  readonly kind: PanelViewKind;
-  /** 裁决结果（ready / missing / unreachable）。 */
-  readonly result: PanelViewResult;
-}
-
-/** 一条面板的全部视图裁决表：视图类型 → 裁决结果；未声明类型为 undefined。 */
-export type ResolvedPanelViews = Readonly<Partial<Record<PanelViewKind, PanelViewResult>>>;
+/** 一条面板的全部视图裁决表：视图 dataKey → 裁决结果；未声明视图为 undefined。 */
+export type ResolvedPanelViews = Readonly<Record<string, PanelViewResult>>;
 
 /**
  * 构造一条面板的视图上下文（纯数据装配）。
@@ -81,10 +72,10 @@ export function resolvePanelViews(
   contextOverrides?: Partial<Omit<PanelViewContext, 'panelId' | 'views'>>,
 ): ResolvedPanelViews {
   const context = buildPanelViewContext(descriptor, contextOverrides);
-  const resolved: { [K in PanelViewKind]?: PanelViewResult } = {};
+  const resolved: Record<string, PanelViewResult> = {};
 
   for (const view of descriptor.views ?? []) {
-    resolved[view.kind] = resolveOneView(registry, context, view);
+    resolved[view.dataKey] = resolveOneView(registry, context, view);
   }
 
   return resolved;

@@ -100,9 +100,22 @@ export interface PanelViewDescriptor {
   readonly artifactKey: string;
   /** 视图数据契约键：指向视图上下文里对应的栅格 / 快照字段。 */
   readonly dataKey: string;
+  /** 产物取自上下文哪一组；缺省按 `kind` 推断。 */
+  readonly source?: PanelViewSource;
   /** 视图缺失时的兜底文案；不给占位假图 / 假数据。 */
   readonly missingHint?: string;
 }
+
+/**
+ * 视图产物取自上下文哪一组：
+ * - `live`：实装宿主句柄（`context.live`）；
+ * - `snapshot`：静态整图快照（`context.snapshot`）；
+ * - `layout`：中立俯视 / 示意布局（`context.layout`）；
+ * - `terrain`：地形场（`context.terrain`）；
+ * - `raster`：栅格（`context.rasters[dataKey]`）；
+ * - `metrics`：纯读数，无栅格无实装，产物恒在。
+ */
+export type PanelViewSource = 'live' | 'snapshot' | 'layout' | 'terrain' | 'raster' | 'metrics';
 
 /** 不可直开条目的缺失原因。 */
 export type PanelMissingReason =

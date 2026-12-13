@@ -211,8 +211,13 @@ export class PointerInput {
   /**
    * 鼠标按压只在锁定且未被捕获时落地；未锁定（菜单 / 面板 / 失焦）与捕获态的按压
    * 一律忽略，避免残留按住抬枪或开火。触控按钮走自己的 `pointerdown` 通道，不经此门控。
+   *
+   * 右键（button 2）无论门控是否通过，按下即 `preventDefault()`：在浏览器 / 鼠标手势
+   * 扩展把按下拖拽判定为页面手势之前，先切断其默认右键拖拽路径，降低「无效手势」浮层
+   * 被触发的概率。该兜底只作用于右键，不影响左键 / 滚轮的默认行为。
    */
   private readonly onMouseDown = (e: MouseEvent): void => {
+    if (e.button === 2) e.preventDefault();
     if (!this.locked || this.captured) return;
     if (e.button === 0) this.mouseDownRaw = true;
     if (e.button === 2) this.rightDownRaw = true;
@@ -229,6 +234,10 @@ export class PointerInput {
     this.mouseDY += e.movementY;
   };
 
+  /**
+   * 拦截原生右键菜单。与按键门控解耦：即便处于捕获态 / 未锁定，只要 `suppressContextMenu`
+   * 开启，右键菜单也继续压住，避免面板失焦瞬间弹出浏览器菜单打断操作。
+   */
   private readonly onContextMenu = (e: Event): void => {
     if (this.suppressContextMenu) e.preventDefault();
   };
@@ -303,6 +312,8 @@ export class PointerInput {
     let lastX = 0;
     let lastY = 0;
     this.bindWindow('pointerdown', (e) => {
+      // 右键按下先切断默认右键拖拽路径，配合 mousedown 兜底，压低手势浮层概率。
+      if (e.pointerType === 'mouse' && e.button === 2) e.preventDefault();
       if (e.pointerType === 'mouse' || lookId !== -1) return;
       const target = e.target as HTMLElement | null;
       if (this.options.lookBlockSelectors && target?.closest(this.options.lookBlockSelectors)) return;

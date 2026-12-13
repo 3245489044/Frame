@@ -1,0 +1,121 @@
+/**
+ * 材质剖面模型：把一类材料的光学、尺度与变化幅度收进一份参数，
+ * 通道（albedo / normal / ORM）由通用算子合成，预设只负责填剖面，不再各写一遍系数。
+ *
+ * 尺度单位约定：烘焙阶段输入是 0..1 面片坐标，这里的 `*Scale` 表示“每块贴图内的周期数”；
+ * 米制尺度（grain/patch/macro 对应多少米）由表面档位在渲染层映射，见 surface profile 的 tileMeters。
+ */
+
+import { lerp } from "../math/num.js";
+import { clamp01, fbm2, tileFbm, voronoi2 } from "./noise.js";
+import type { SurfaceSample } from "./surface.js";
+import type { Rgb } from "./presets.js";
+
+/** 光学与几何变化幅度剖面。 */
+export interface MaterialProfile {
+  /** 固有色（线性空间 0..1）。 */
+  baseColor: Rgb;
+  /** 粗糙度区间 [低, 高]，由噪声插值。 */
+  roughRange: [number, number];
+  /** 基础金属度。 */
+  metalness: number;
+  /** 细颗粒周期数（毛孔/骨料/晶粒）。 */
+  grainScale: number;
+  /** 中尺度斑驳周期数（斑块/掉漆/锈团）。 */
+  patchScale: number;
+  /** 大面色差周期数。 */
+  macroScale: number;
+  /** 明暗/色差幅度（0 = 不变色）。 */
+  colorVariation: number;
+  /** 粗糙度随噪声起伏的幅度。 */
+  roughnessVar: number;
+  /** 高度起伏幅度（0..1 相对值）。 */
+  bumpAmp: number;
+  /** 磨损/掉漆强度（0..1）。 */
+  wear: number;
+  /** 风化/积灰/氧化强度（0..1）。 */
+  weathering: number;
+  /** 哈希盐值：同剖面不同 seed 出统计一致的变体，不改贴图缓存。 */
+  seed: number;
+}
+
+/** 采样域结果：三档尺度的噪声值，供各通道算子复用。 */
+export interface ProfileDomain {
+  macro: number;
+  patch: number;
+  grain: number;
+  /** 胞元最近距离（离散颗粒/锈坑用），无离散结构时为 1。 */
+  spot: number;
+}
+
+/** 按剖面采样三档尺度噪声；全部走周期噪声，保证烘焙贴图 0..1 无缝。 */
+export function sampleProfileDomain(p: MaterialProfile, u: number, v: number): ProfileDomain {
+  const macro = tileFbm(u, v, Math.max(1, p.macroScale), 4, p.seed);
+  const patch = tileFbm(u, v, Math.max(1, p.patchScale), 3, p.seed);
+  const grain = tileFbm(u, v, Math.max(2, p.grainScale), 3, p.seed);
+  const spot = voronoi2(u * p.patchScale, v * p.patchScale, 0, p.seed, 0.75).f1;
+  return { macro, patch, grain, spot };
+}
+
+/** 颜色合成：宏观色差 × 中尺度斑驳 × 细颗粒抖动，幅度由剖面派生。 */
+export function profileAlbedo(
+  p: MaterialProfile,
+  d: ProfileDomain,
+): Rgb {
+  const macroTint = (d.macro - 0.5) * 2 * p.colorVariation;
+  const patchTint = (d.patch - 0.5) * 2 * p.colorVariation * 0.7;
+  const grainShade = 1 + (d.grain - 0.5) * p.colorVariation;
+  const shade = (1 + macroTint) * (1 + patchTint) * grainShade;
+  return [
+    clamp01(p.baseColor[0] * shade),
+    clamp01(p.baseColor[1] * shade),
+    clamp01(p.baseColor[2] * shade),
+  ];
+}
+
+/** 粗糙度合成：区间噪声插值，叠加细颗粒起伏与风化增哑。 */
+export function profileRoughness(
+  p: MaterialProfile,
+  d: ProfileDomain,
+): number {
+  const mix = fbm2(u01(d.macro), u01(d.grain), 3, p.seed);
+  let rough = lerp(p.roughRange[0], p.roughRange[1], mix);
+  rough += (d.grain - 0.5) * p.roughnessVar;
+  // 风化表面更哑，磨损处略抛光。
+  rough = lerp(rough, Math.min(1, rough + 0.18), p.weathering * 0.6);
+  rough = lerp(rough, Math.max(0.1, rough - 0.12), p.wear * 0.5);
+  return clamp01(rough);
+}
+
+/** 高度合成：细颗粒为主，中尺度斑块次之，胞元凹陷给离散坑点。 */
+export function profileHeight(p: MaterialProfile, d: ProfileDomain): number {
+  const h =
+    0.5 +
+    p.bumpAmp * (0.6 * (d.grain - 0.5) + 0.3 * (d.patch - 0.5)) -
+    p.bumpAmp * 0.5 * Math.max(0, 1 - d.spot);
+  return clamp01(h);
+}
+
+/** 一次性合成完整表面采样；预设拿到剖面后直接用它填通道。 */
+export function sampleProfile(p: MaterialProfile, u: number, v: number): SurfaceSample {
+  const d = sampleProfileDomain(p, u, v);
+  const color = profileAlbedo(p, d);
+  const rough = profileRoughness(p, d);
+  const height = profileHeight(p, d);
+  // 金属度随磨损/风化下降（露底、氧化），与粗糙度方向一致。
+  const metal = clamp01(p.metalness * (1 - p.wear * 0.4 - p.weathering * 0.3));
+  const ao = clamp01(1 - Math.max(0, 1 - d.spot) * 0.25 - (1 - d.patch) * 0.08);
+  return {
+    r: color[0],
+    g: color[1],
+    b: color[2],
+    height,
+    rough,
+    metal,
+    ao,
+  };
+}
+
+function u01(value: number): number {
+  return clamp01(value);
+}

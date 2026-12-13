@@ -12,7 +12,11 @@
  */
 
 import type { PanelViewContext, PanelViewResult } from '../contract/viewContext.js';
-import type { PanelViewDescriptor, PanelViewKind } from '../contract/descriptor.js';
+import type {
+  PanelViewDescriptor,
+  PanelViewKind,
+  PanelViewSource,
+} from '../contract/descriptor.js';
 
 /**
  * 视图生产者签名：读上下文 + 视图声明，产出该视图可渲染数据。
@@ -39,22 +43,70 @@ export function viewProducerFor(
   return registry[kind];
 }
 
-/** 栅格型视图（地形 / 热力 / 三视图 / 俯视）的缺件口径：上下文无对应栅格即 missing。 */
-function rasterProducer(
+/** 缺省来源推断：按视图类型落到上下文对应一组产物。 */
+function inferSource(kind: PanelViewKind): PanelViewSource {
+  switch (kind) {
+    case 'live-preview':
+      return 'live';
+    case 'snapshot':
+      return 'snapshot';
+    case 'orthographic':
+    case 'plan-topdown':
+      return 'layout';
+    case 'terrain-map':
+      return 'terrain';
+    case 'heatmap':
+      return 'raster';
+    case 'metrics':
+      return 'metrics';
+  }
+}
+
+/** 取视图声明的来源；未标注时按类型推断。 */
+function sourceOf(view: PanelViewDescriptor): PanelViewSource {
+  return view.source ?? inferSource(view.kind);
+}
+
+/** 上下文是否具备该视图产物；缺数据时不给占位假值。 */
+function hasProduct(context: PanelViewContext, view: PanelViewDescriptor): boolean {
+  switch (sourceOf(view)) {
+    case 'live':
+      return Boolean(context.live.route);
+    case 'snapshot':
+      return Boolean(context.snapshot.image);
+    case 'layout':
+      return Boolean(context.layout);
+    case 'terrain':
+      return Boolean(context.terrain);
+    case 'raster': {
+      const raster = context.rasters[view.dataKey];
+      return Boolean(raster && raster.samples.length > 0);
+    }
+    case 'metrics':
+      return true;
+  }
+}
+
+/**
+ * 通用生产者：从上下文对应来源取产物，产物缺 → missing；
+ * 就绪结果按来源回填快照 / 栅格键 / 实装路由。
+ */
+function producePanelView(
   context: PanelViewContext,
   view: PanelViewDescriptor,
 ): PanelViewResult {
-  const raster = context.rasters[view.dataKey];
-  if (!raster || raster.samples.length === 0) {
+  if (!hasProduct(context, view)) {
     return { status: 'missing', reason: 'no-static-product', hint: view.missingHint };
   }
+
+  const source = sourceOf(view);
   return {
     status: 'ready',
     artifactKey: view.artifactKey,
     dataKey: view.dataKey,
-    image: null,
-    rasterKey: view.dataKey,
-    liveRoute: null,
+    image: source === 'snapshot' ? context.snapshot.image : null,
+    rasterKey: source === 'raster' ? view.dataKey : null,
+    liveRoute: source === 'live' ? context.live.route : null,
   };
 }
 
@@ -65,48 +117,13 @@ function rasterProducer(
  */
 export function createPanelViewRegistry(): PanelViewRegistry {
   return {
-    snapshot: (context, view) =>
-      context.snapshot.image
-        ? {
-            status: 'ready',
-            artifactKey: view.artifactKey,
-            dataKey: view.dataKey,
-            image: context.snapshot.image,
-            rasterKey: null,
-            liveRoute: null,
-          }
-        : {
-            status: 'missing',
-            reason: 'no-static-product',
-            hint: view.missingHint,
-          },
-    metrics: (_context, view) => ({
-      status: 'ready',
-      artifactKey: view.artifactKey,
-      dataKey: view.dataKey,
-      image: null,
-      rasterKey: null,
-      liveRoute: null,
-    }),
-    orthographic: rasterProducer,
-    'terrain-map': rasterProducer,
-    heatmap: rasterProducer,
-    'plan-topdown': rasterProducer,
-    'live-preview': (context, view) =>
-      context.live.route
-        ? {
-            status: 'ready',
-            artifactKey: view.artifactKey,
-            dataKey: view.dataKey,
-            image: null,
-            rasterKey: null,
-            liveRoute: context.live.route,
-          }
-        : {
-            status: 'missing',
-            reason: 'requires-dev-server',
-            hint: view.missingHint,
-          },
+    'live-preview': producePanelView,
+    snapshot: producePanelView,
+    metrics: producePanelView,
+    orthographic: producePanelView,
+    'terrain-map': producePanelView,
+    heatmap: producePanelView,
+    'plan-topdown': producePanelView,
   };
 }
 

@@ -117,17 +117,32 @@ export { createRng, hashSeed, parkMiller } from "./procedural/rng.js";
 export { canonical, digestOf } from "./hash.js";
 export {
   clamp01,
+  domainWarp,
   fbm2,
+  fbm3,
   hash21,
+  hash31,
   mixN,
   noise2,
+  noise3,
   smooth01,
   tileFbm,
   toSRGB,
+  voronoi2,
+  voronoi3,
 } from "./procedural/noise.js";
+export type { VoronoiSample } from "./procedural/noise.js";
 export type { BakedPixels, SurfaceSample } from "./procedural/surface.js";
 export { bakeMapPixels } from "./procedural/surface.js";
 export type { PresetFactory, Rgb, SurfaceFn } from "./procedural/presets.js";
+export {
+  profileAlbedo,
+  profileHeight,
+  profileRoughness,
+  sampleProfile,
+  sampleProfileDomain,
+} from "./procedural/profile.js";
+export type { MaterialProfile, ProfileDomain } from "./procedural/profile.js";
 export {
   DEFAULT_SURFACE_PROFILE,
   SURFACE_PRESET_NAMES,

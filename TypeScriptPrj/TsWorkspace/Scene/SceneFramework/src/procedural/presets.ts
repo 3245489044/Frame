@@ -7,6 +7,7 @@
  */
 
 import { clamp01, fbm2, hash21, mixN, noise2, smooth01, tileFbm } from "./noise.js";
+import { sampleProfile, type MaterialProfile } from "./profile.js";
 import type { SurfaceSample } from "./surface.js";
 
 export type Rgb = readonly [number, number, number];
@@ -32,18 +33,29 @@ function color(params: Readonly<Record<string, unknown>>, key: string, fallback:
 export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   concrete: (params) => {
     const base = color(params, "baseColor", [0.36, 0.36, 0.36]);
-    const scale = num(params, "scale", 6);
-    const contrast = num(params, "contrast", 1);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.78, 0.9],
+      metalness: 0,
+      grainScale: 8,
+      patchScale: 2,
+      macroScale: 2,
+      colorVariation: 0.18,
+      roughnessVar: 0.08,
+      bumpAmp: 0.3,
+      wear: 0,
+      weathering: 0.2,
+      seed: 3,
+    };
     return (u, v) => {
-      const grain = tileFbm(u * scale, v * scale, 8, 4);
+      const sample = sampleProfile(profile, u, v);
       const patches = tileFbm(u * 2, v * 2, 2, 3);
-      const shade = clamp01(0.78 + 0.22 * mixN(grain, patches, 0.35) * contrast);
       return {
-        r: base[0] * shade,
-        g: base[1] * shade,
-        b: base[2] * shade,
-        height: clamp01(0.55 * grain + 0.45 * patches),
-        rough: clamp01(0.84 + 0.08 * grain),
+        r: sample.r,
+        g: sample.g,
+        b: sample.b,
+        height: clamp01(0.55 * sample.height + 0.45 * patches),
+        rough: sample.rough,
         metal: 0,
         ao: clamp01(0.72 + 0.24 * patches),
       };
@@ -53,17 +65,32 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   brushed_metal: (params) => {
     const base = color(params, "baseColor", [0.62, 0.64, 0.66]);
     const stretch = num(params, "aniso", 18);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.2, 0.34],
+      metalness: 1,
+      grainScale: 18,
+      patchScale: 3,
+      macroScale: 3,
+      colorVariation: 0.1,
+      roughnessVar: 0.08,
+      bumpAmp: 0.2,
+      wear: 0,
+      weathering: 0,
+      seed: 9,
+    };
     return (u, v) => {
       // 横向拉长：u 低频、v 高频 → 拉丝。
+      const sample = sampleProfile(profile, u, v);
       const streak = tileFbm(u * 1.5, v * stretch, 4, 3);
       const macro = tileFbm(u * 3, v * 3, 3, 2);
       const shade = clamp01(0.86 + 0.14 * streak);
       return {
-        r: base[0] * shade + 0.04 * macro,
-        g: base[1] * shade + 0.04 * macro,
-        b: base[2] * shade + 0.05 * macro,
+        r: clamp01(sample.r * shade + 0.04 * macro),
+        g: clamp01(sample.g * shade + 0.04 * macro),
+        b: clamp01(sample.b * shade + 0.05 * macro),
         height: clamp01(0.7 * streak + 0.3 * macro),
-        rough: clamp01(0.26 + 0.14 * streak),
+        rough: clamp01(mixN(sample.rough, 0.4, streak)),
         metal: 1,
         ao: clamp01(0.8 + 0.15 * macro),
       };
@@ -73,17 +100,32 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   wood: (params) => {
     const base = color(params, "baseColor", [0.42, 0.28, 0.16]);
     const rings = num(params, "rings", 6);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.48, 0.62],
+      metalness: 0,
+      grainScale: 24,
+      patchScale: 4,
+      macroScale: 2,
+      colorVariation: 0.16,
+      roughnessVar: 0.08,
+      bumpAmp: 0.35,
+      wear: 0,
+      weathering: 0.15,
+      seed: 43,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const warp = tileFbm(u * 2, v * 4, 2, 3);
       const fine = tileFbm(u * 24, v * 6, 24, 3);
       const ring = 0.5 + 0.5 * Math.sin((warp * rings + fine * 0.25) * Math.PI * 2);
       const shade = clamp01(0.55 + 0.45 * ring) * (0.85 + 0.15 * fine);
       return {
-        r: base[0] * shade,
-        g: base[1] * shade,
-        b: base[2] * shade,
+        r: clamp01(sample.r * shade),
+        g: clamp01(sample.g * shade),
+        b: clamp01(sample.b * shade),
         height: clamp01(0.6 * ring + 0.4 * fine),
-        rough: clamp01(0.52 + 0.12 * fine),
+        rough: clamp01(mixN(sample.rough, 0.64, fine)),
         metal: 0,
         ao: clamp01(0.85 + 0.12 * fine),
       };
@@ -93,17 +135,32 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   fabric: (params) => {
     const base = color(params, "baseColor", [0.22, 0.24, 0.28]);
     const weave = num(params, "weave", 40);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.86, 0.95],
+      metalness: 0,
+      grainScale: 40,
+      patchScale: 12,
+      macroScale: 2,
+      colorVariation: 0.12,
+      roughnessVar: 0.05,
+      bumpAmp: 0.2,
+      wear: 0,
+      weathering: 0,
+      seed: 47,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const wu = noise2(u * weave, v * weave * 0.6);
       const wv = noise2(u * weave * 0.6, v * weave);
       const fuzz = fbm2(u * 12, v * 12, 3);
       const shade = clamp01(0.8 + 0.2 * ((wu + wv) * 0.5));
       return {
-        r: base[0] * shade,
-        g: base[1] * shade,
-        b: base[2] * shade,
+        r: clamp01(sample.r * shade),
+        g: clamp01(sample.g * shade),
+        b: clamp01(sample.b * shade),
         height: clamp01(0.45 * wu + 0.45 * wv + 0.1 * fuzz),
-        rough: clamp01(0.9 + 0.05 * fuzz),
+        rough: clamp01(mixN(sample.rough, 0.95, fuzz)),
         metal: 0,
         ao: clamp01(0.86 + 0.1 * fuzz),
       };
@@ -115,7 +172,22 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
     const base = color(params, "baseColor", [0.32, 0.2, 0.13]);
     const rustAmount = num(params, "rustAmount", 0.6);
     const scale = num(params, "scale", 5);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.35, 0.92],
+      metalness: 0.85,
+      grainScale: 60,
+      patchScale: 5,
+      macroScale: 3,
+      colorVariation: 0.15,
+      roughnessVar: 0.1,
+      bumpAmp: 0.3,
+      wear: 0.3,
+      weathering: 0.4,
+      seed: 37,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const blotch = tileFbm(u * scale, v * scale, 3, 4);
       const grain = tileFbm(u * 60, v * 60, 2, 3);
       const rust = smooth01(0.45, 0.85, blotch * rustAmount + grain * 0.15);
@@ -125,11 +197,11 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       const rustB = mixN(0.06, 0.1, grain);
       const shade = clamp01(0.75 + 0.25 * iron);
       return {
-        r: mixN(base[0] * shade, rustR, rust),
-        g: mixN(base[1] * shade, rustG, rust),
-        b: mixN(base[2] * shade, rustB, rust),
+        r: clamp01(mixN(sample.r * shade, rustR, rust)),
+        g: clamp01(mixN(sample.g * shade, rustG, rust)),
+        b: clamp01(mixN(sample.b * shade, rustB, rust)),
         height: clamp01(0.4 * blotch + 0.6 * grain),
-        rough: clamp01(mixN(0.35, 0.92, rust)),
+        rough: clamp01(mixN(sample.rough, 0.92, rust)),
         metal: clamp01(0.85 * (1 - rust)),
         ao: clamp01(0.7 + 0.25 * blotch),
       };
@@ -140,18 +212,33 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   scratch_paint: (params) => {
     const base = color(params, "baseColor", [0.3, 0.32, 0.34]);
     const scratch = num(params, "scratch", 24);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.3, 0.5],
+      metalness: 0.1,
+      grainScale: 24,
+      patchScale: 4,
+      macroScale: 2,
+      colorVariation: 0.1,
+      roughnessVar: 0.08,
+      bumpAmp: 0.15,
+      wear: 0.15,
+      weathering: 0.1,
+      seed: 41,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       // v 高频、u 低频 → 纵向细线；阈值化挑出稀疏划痕。
       const line = noise2(u * 2, v * scratch);
       const scratches = smooth01(0.82, 0.98, line);
       const undercoat = smooth01(0.5, 0.7, tileFbm(u * 4, v * 4, 2, 3));
       const shade = clamp01(0.9 + 0.1 * undercoat);
       return {
-        r: mixN(base[0] * shade, 0.5, scratches * 0.5),
-        g: mixN(base[1] * shade, 0.5, scratches * 0.5),
-        b: mixN(base[2] * shade, 0.5, scratches * 0.5),
+        r: clamp01(mixN(sample.r * shade, 0.5, scratches * 0.5)),
+        g: clamp01(mixN(sample.g * shade, 0.5, scratches * 0.5)),
+        b: clamp01(mixN(sample.b * shade, 0.5, scratches * 0.5)),
         height: clamp01(0.5 * undercoat - 0.25 * scratches),
-        rough: clamp01(mixN(0.32, 0.7, scratches)),
+        rough: clamp01(mixN(sample.rough, 0.7, scratches)),
         metal: 0.1,
         ao: clamp01(0.85 + 0.1 * undercoat),
       };
@@ -161,17 +248,29 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   /** 橡胶：粗颗粒 + 哑光，无金属感，高度起伏小。 */
   rubber: (params) => {
     const base = color(params, "baseColor", [0.07, 0.07, 0.08]);
-    const scale = num(params, "scale", 30);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.84, 0.96],
+      metalness: 0,
+      grainScale: 30,
+      patchScale: 3,
+      macroScale: 2,
+      colorVariation: 0.16,
+      roughnessVar: 0.08,
+      bumpAmp: 0.18,
+      wear: 0,
+      weathering: 0,
+      seed: 5,
+    };
     return (u, v) => {
-      const grain = tileFbm(u * scale, v * scale, 2, 3);
+      const sample = sampleProfile(profile, u, v);
       const macro = tileFbm(u * 3, v * 3, 2, 2);
-      const shade = clamp01(0.82 + 0.18 * grain);
       return {
-        r: base[0] * shade + 0.02 * macro,
-        g: base[1] * shade + 0.02 * macro,
-        b: base[2] * shade + 0.02 * macro,
-        height: clamp01(0.35 * grain + 0.2 * macro),
-        rough: clamp01(0.88 + 0.08 * grain),
+        r: clamp01(sample.r + 0.02 * macro),
+        g: clamp01(sample.g + 0.02 * macro),
+        b: clamp01(sample.b + 0.02 * macro),
+        height: clamp01(0.35 * sample.height + 0.2 * macro),
+        rough: sample.rough,
         metal: 0,
         ao: clamp01(0.8 + 0.15 * macro),
       };
@@ -182,18 +281,33 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   weathered_wood: (params) => {
     const base = color(params, "baseColor", [0.34, 0.29, 0.22]);
     const rings = num(params, "rings", 8);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.66, 0.82],
+      metalness: 0,
+      grainScale: 28,
+      patchScale: 5,
+      macroScale: 2,
+      colorVariation: 0.18,
+      roughnessVar: 0.1,
+      bumpAmp: 0.35,
+      wear: 0,
+      weathering: 0.3,
+      seed: 53,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const warp = tileFbm(u * 2, v * 5, 2, 3);
       const fine = tileFbm(u * 28, v * 8, 24, 3);
       const weather = tileFbm(u * 2, v * 2, 2, 3);
       const ring = 0.5 + 0.5 * Math.sin((warp * rings + fine * 0.2) * Math.PI * 2);
       const shade = clamp01(0.5 + 0.5 * ring) * (0.7 + 0.3 * weather);
       return {
-        r: base[0] * shade,
-        g: base[1] * shade,
-        b: base[2] * shade,
+        r: clamp01(sample.r * shade),
+        g: clamp01(sample.g * shade),
+        b: clamp01(sample.b * shade),
         height: clamp01(0.55 * ring + 0.45 * fine),
-        rough: clamp01(0.7 + 0.15 * fine),
+        rough: clamp01(mixN(sample.rough, 0.85, fine)),
         metal: 0,
         ao: clamp01(0.78 + 0.18 * weather),
       };
@@ -208,7 +322,22 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
     const base = color(params, "baseColor", [0.43, 0.47, 0.52]);
     const pitch = Math.max(2, num(params, "pitch", 10));
     const rustK = num(params, "rust", 1);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.42, 0.58],
+      metalness: 0.72,
+      grainScale: 160,
+      patchScale: 10,
+      macroScale: 2,
+      colorVariation: 0.1,
+      roughnessVar: 0.08,
+      bumpAmp: 0.15,
+      wear: 0.15,
+      weathering: 0.25,
+      seed: 59,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const TAU = Math.PI * 2;
       const w = u * pitch;
       const cz = 0.5 + 0.5 * Math.cos(w * TAU);
@@ -227,9 +356,9 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       const rust = smooth01(0.5, 0.95, lapZone * which * (0.55 + 0.9 * streak) + (rg - 0.5) * 0.22) * (0.5 + 0.5 * rg) * rustK;
 
       const tone = (0.9 + 0.2 * (big - 0.5)) * (0.95 + 0.1 * (streak2 - 0.5));
-      let r = base[0] * tone;
-      let g = base[1] * tone;
-      let b = base[2] * tone;
+      let r = sample.r * tone;
+      let g = sample.g * tone;
+      let b = sample.b * tone;
       const white = smooth01(0.6, 0.9, streak) * 0.12;
       r = mixN(r, 0.6, white);
       g = mixN(g, 0.62, white);
@@ -253,34 +382,57 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       g *= shade;
       b *= shade;
 
-      let rough = 0.5 + (streak2 - 0.5) * 0.14 + (big - 0.5) * 0.12;
+      let rough = sample.rough + (streak2 - 0.5) * 0.14 + (big - 0.5) * 0.12;
       rough = mixN(rough, 0.8, dirtV);
       rough = mixN(rough, 0.92, rust);
       const metal = 0.72 * (1 - rust * 0.9) * (1 - dirtV * 0.6);
       const ao = mixN(0.72, 1.0, smooth01(0, 0.6, cz)) * (1 - lapV * 0.4);
       const height = cz * 0.9 + (noise2(u * 160, v * 480) - 0.5) * 0.008 + fast * 0.05 - lapV * 0.03;
-      return { r, g, b, height, rough, metal, ao };
+      return {
+        r: clamp01(r),
+        g: clamp01(g),
+        b: clamp01(b),
+        height: clamp01(height),
+        rough: clamp01(rough),
+        metal: clamp01(metal),
+        ao: clamp01(ao),
+      };
     };
   },
 
   /** 沥青：0..1 无缝平铺，骨料 / 补丁 / 裂缝。darkness 为底色基准。 */
   asphalt: (params) => {
     const darkness = num(params, "darkness", 0.085);
+    const profile: MaterialProfile = {
+      baseColor: [darkness * 1.02, darkness, darkness * 0.97],
+      roughRange: [0.84, 0.94],
+      metalness: 0.02,
+      grainScale: 160,
+      patchScale: 4,
+      macroScale: 2,
+      colorVariation: 0.12,
+      roughnessVar: 0.06,
+      bumpAmp: 0.22,
+      wear: 0,
+      weathering: 0.3,
+      seed: 13,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const agg = tileFbm(u, v, 160, 3) * 0.55 + tileFbm(u, v, 420, 2) * 0.45;
       const patch = smooth01(0.48, 0.62, tileFbm(u, v, 4, 4));
       const crack = 1 - smooth01(0, 0.02, Math.abs(tileFbm(u, v, 6, 5) - 0.5));
-      let c = darkness + 0.06 * agg;
+      let c = sample.r + 0.06 * agg;
       c *= 1 - 0.28 * patch;
       c *= 1 - 0.4 * crack;
       return {
-        r: c * 1.02,
-        g: c,
-        b: c * 0.97,
-        height: agg * 0.18 + patch * 0.25 - crack * 0.35,
-        rough: 0.88 - agg * 0.08 + crack * 0.06,
+        r: clamp01(c),
+        g: clamp01(c * 0.98),
+        b: clamp01(c * 0.95),
+        height: clamp01(agg * 0.18 + patch * 0.25 - crack * 0.35),
+        rough: clamp01(0.88 - agg * 0.08 + crack * 0.06),
         metal: 0.02,
-        ao: 1 - crack * 0.4 - patch * 0.05,
+        ao: clamp01(1 - crack * 0.4 - patch * 0.05),
       };
     };
   },
@@ -289,23 +441,41 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   dirt: (params) => {
     const base = color(params, "baseColor", [0.34, 0.28, 0.19]);
     const dry = num(params, "dry", 0.5);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.9, 0.98],
+      metalness: 0.01,
+      grainScale: 90,
+      patchScale: 10,
+      macroScale: 3,
+      colorVariation: 0.18,
+      roughnessVar: 0.06,
+      bumpAmp: 0.2,
+      wear: 0,
+      weathering: 0.15,
+      seed: 17,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const macro = tileFbm(u, v, 3, 4);
       const fine = tileFbm(u, v, 90, 3);
       const clump = tileFbm(u, v, 10, 4);
       const grassTint = smooth01(0.62, 0.85, tileFbm(u * 1.6, v * 1.6, 2, 3));
       const shade = clamp01(0.72 + 0.34 * macro - 0.18 * (1 - fine));
-      const r = mixN(base[0] * shade, base[0] * 0.55, grassTint * 0.55);
-      const g = mixN(base[1] * shade, base[1] * 0.72, grassTint * 0.55);
-      const b = mixN(base[2] * shade, base[2] * 0.42, grassTint * 0.55);
+      let r = mixN(base[0] * shade, base[0] * 0.55, grassTint * 0.55);
+      let g = mixN(base[1] * shade, base[1] * 0.72, grassTint * 0.55);
+      let b = mixN(base[2] * shade, base[2] * 0.42, grassTint * 0.55);
+      r = mixN(r, r * (0.8 + 0.3 * dry), 0.4);
+      g = mixN(g, g * (0.8 + 0.3 * dry), 0.4);
+      b = mixN(b, b * (0.8 + 0.3 * dry), 0.4);
       return {
-        r: mixN(r, r * (0.8 + 0.3 * dry), 0.4),
-        g: mixN(g, g * (0.8 + 0.3 * dry), 0.4),
-        b: mixN(b, b * (0.8 + 0.3 * dry), 0.4),
-        height: fine * 0.22 + clump * 0.2 - grassTint * 0.05,
-        rough: 0.96 - fine * 0.06,
+        r: clamp01(r),
+        g: clamp01(g),
+        b: clamp01(b),
+        height: clamp01(fine * 0.22 + clump * 0.2 - grassTint * 0.05),
+        rough: clamp01(sample.rough),
         metal: 0.01,
-        ao: 1 - clump * 0.12,
+        ao: clamp01(1 - clump * 0.12),
       };
     };
   },
@@ -313,24 +483,42 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   /** 碎石/砾石：离散石粒高度差与灰褐杂色，用于车道边缘与碎屑散布区。 */
   gravel: (params) => {
     const base = color(params, "baseColor", [0.38, 0.36, 0.33]);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.82, 0.92],
+      metalness: 0.01,
+      grainScale: 120,
+      patchScale: 6,
+      macroScale: 2,
+      colorVariation: 0.15,
+      roughnessVar: 0.06,
+      bumpAmp: 0.3,
+      wear: 0,
+      weathering: 0.2,
+      seed: 21,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const stones = cellSpots(u, v, 34, 0.55, 0.5);
       const fine = tileFbm(u, v, 120, 3);
       const dirt = tileFbm(u, v, 6, 3);
       const stoneShade = mixN(0.55, 1.05, stones);
       const shade = stoneShade * (0.8 + 0.3 * fine);
-      const r = base[0] * shade;
-      const g = base[1] * shade;
-      const b = base[2] * shade;
+      let r = base[0] * shade;
+      let g = base[1] * shade;
+      let b = base[2] * shade;
       const dirtK = smooth01(0.55, 0.85, dirt) * 0.5;
+      r = mixN(r, base[0] * 0.7 * (0.6 + 0.3 * fine), dirtK);
+      g = mixN(g, base[1] * 0.62 * (0.6 + 0.3 * fine), dirtK);
+      b = mixN(b, base[2] * 0.5 * (0.6 + 0.3 * fine), dirtK);
       return {
-        r: mixN(r, base[0] * 0.7 * (0.6 + 0.3 * fine), dirtK),
-        g: mixN(g, base[1] * 0.62 * (0.6 + 0.3 * fine), dirtK),
-        b: mixN(b, base[2] * 0.5 * (0.6 + 0.3 * fine), dirtK),
-        height: stones * 0.34 + fine * 0.12,
-        rough: 0.9 - stones * 0.08,
+        r: clamp01(r),
+        g: clamp01(g),
+        b: clamp01(b),
+        height: clamp01(sample.height * 0.6 + stones * 0.34 + fine * 0.12),
+        rough: clamp01(0.9 - stones * 0.08),
         metal: 0.01,
-        ao: 1 - stones * 0.25,
+        ao: clamp01(1 - stones * 0.25),
       };
     };
   },
@@ -339,11 +527,24 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   concrete_slab: (params) => {
     const tone = num(params, "tone", 0.53);
     const jointK = num(params, "joint", 1);
+    const profile: MaterialProfile = {
+      baseColor: [tone, tone, tone * 0.96],
+      roughRange: [0.72, 0.92],
+      metalness: 0,
+      grainScale: 180,
+      patchScale: 5,
+      macroScale: 2,
+      colorVariation: 0.13,
+      roughnessVar: 0.1,
+      bumpAmp: 0.25,
+      wear: 0.1,
+      weathering: 0.35,
+      seed: 7,
+    };
     return (u, v) => {
-      const big = tileFbm(u, v, 2, 5);
+      const base = sampleProfile(profile, u, v);
       const mid = tileFbm(u, v, 12, 5);
       const fine = tileFbm(u, v, 180, 3);
-      const form = tileFbm(u, v, 2, 4);
       const pore = cellSpots(u, v, 70, 0.35, 0.3);
       const pore2 = cellSpots(u, v, 160, 0.5, 0.22);
       const crackBand = Math.abs(tileFbm(u, v, 6, 5) - 0.5);
@@ -354,27 +555,35 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       const joint = (1 - smooth01(0.0015, 0.003, jd)) * jointK;
       const jstain = smooth01(0, 0.06, jd) * (1 - smooth01(0.06, 0.09, jd));
 
-      let c = tone * (0.72 + 0.4 * big + 0.22 * (mid - 0.5) + 0.08 * (form - 0.5));
+      let c = base.r;
       c *= 1 - smooth01(0.55, 0.8, tileFbm(u, v, 4, 5)) * 0.3;
       c = mixN(c, 0.4 + 0.14 * fine, chip * 0.75);
       c *= 1 - pore * 0.5 - pore2 * 0.2 - crack * 0.6;
       c *= 1 - jstain * 0.25;
       c = mixN(c, 0.1, joint);
 
-      let rough = 0.82 + (mid - 0.5) * 0.2 - (form - 0.5) * 0.15;
+      let rough = base.rough;
       rough = mixN(rough, 0.95, chip);
       rough = mixN(rough, 0.62, smooth01(0.55, 0.8, tileFbm(u, v, 4, 5)) * 0.3);
 
       const height =
-        0.6 +
+        base.height +
         (mid - 0.5) * 0.25 +
         (fine - 0.5) * 0.12 -
         pore * 0.35 -
         pore2 * 0.08 -
         crack * 0.2 -
         joint * 0.55;
-      const ao = 1 - pore * 0.5 - crack * 0.5 - joint * 0.6 - chip * 0.15;
-      return { r: c * 1.02, g: c * 0.99, b: c * 0.95, height, rough, metal: 0, ao };
+      const ao = base.ao - pore * 0.5 - crack * 0.5 - joint * 0.6 - chip * 0.15;
+      return {
+        r: clamp01(c * 1.02),
+        g: clamp01(c * 0.99),
+        b: clamp01(c * 0.95),
+        height: clamp01(height),
+        rough: clamp01(rough),
+        metal: 0,
+        ao: clamp01(ao),
+      };
     };
   },
 
@@ -382,7 +591,22 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   galvanized: (params) => {
     const base = color(params, "baseColor", [0.56, 0.58, 0.6]);
     const rustK = num(params, "rust", 1);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.28, 0.42],
+      metalness: 1,
+      grainScale: 200,
+      patchScale: 20,
+      macroScale: 2,
+      colorVariation: 0.12,
+      roughnessVar: 0.08,
+      bumpAmp: 0.12,
+      wear: 0.1,
+      weathering: 0.2,
+      seed: 31,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const spangle = tileFbm(u, v, 22, 2);
       const fineSp = tileFbm(u, v, 50, 2);
       const big = tileFbm(u, v, 2, 4);
@@ -393,9 +617,9 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       const rust = smooth01(0.62, 0.82, tileFbm(u, v, 9, 4)) * rustK;
       const tone = (0.72 + 0.4 * sp) * (0.92 + 0.16 * big);
 
-      let r = base[0] * tone;
-      let g = base[1] * tone;
-      let b = base[2] * tone;
+      let r = sample.r * tone;
+      let g = sample.g * tone;
+      let b = sample.b * tone;
       r = mixN(r, 0.74, whiteRust * 0.4);
       g = mixN(g, 0.74, whiteRust * 0.4);
       b = mixN(b, 0.72, whiteRust * 0.4);
@@ -403,17 +627,40 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       g = mixN(g, 0.27, rust);
       b = mixN(b, 0.16, rust);
 
-      const rough = mixN(0.3 + 0.28 * sp + (mid - 0.5) * 0.15 + whiteRust * 0.3, 0.9, rust);
+      const rough = mixN(sample.rough + 0.28 * sp + (mid - 0.5) * 0.15 + whiteRust * 0.3, 0.9, rust);
       const metal = 1 - whiteRust * 0.45 - rust * 0.9;
       const height = 0.5 + (sp - 0.5) * 0.06 + (fine - 0.5) * 0.04 + whiteRust * 0.03;
-      return { r, g, b, height, rough, metal, ao: 1 - rust * 0.2 };
+      return {
+        r: clamp01(r),
+        g: clamp01(g),
+        b: clamp01(b),
+        height: clamp01(height),
+        rough: clamp01(rough),
+        metal: clamp01(metal),
+        ao: clamp01(1 - rust * 0.2),
+      };
     };
   },
 
   /** 枪金属：暗色氧化层、细划痕与油污。tone 为基体灰度。 */
   gunmetal: (params) => {
     const tone = num(params, "tone", 0.16);
+    const profile: MaterialProfile = {
+      baseColor: [tone, tone, tone * 1.04],
+      roughRange: [0.45, 0.6],
+      metalness: 0.92,
+      grainScale: 160,
+      patchScale: 12,
+      macroScale: 2,
+      colorVariation: 0.1,
+      roughnessVar: 0.08,
+      bumpAmp: 0.15,
+      wear: 0.15,
+      weathering: 0.1,
+      seed: 23,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const fine = tileFbm(u, v, 160, 3);
       const mid = tileFbm(u, v, 12, 4);
       const big = tileFbm(u, v, 2, 4);
@@ -423,20 +670,43 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       const scratches = Math.max(line(0.3, 26, 0.004), line(1.2, 57, 0.003) * 0.7);
       const oil = smooth01(0.4, 0.75, tileFbm(u, v, 3, 4));
 
-      let c = tone * (0.8 + 0.4 * big + 0.12 * (mid - 0.5));
+      let c = sample.r * (0.8 + 0.4 * big + 0.12 * (mid - 0.5));
       c *= 1 - oil * 0.35;
       c = mixN(c, 0.32, scratches * (0.3 + 0.4 * wear));
-      const rough = 0.55 + (mid - 0.5) * 0.1 - oil * 0.14 - scratches * 0.25 - wear * 0.12;
+      const rough = sample.rough + (mid - 0.5) * 0.1 - oil * 0.14 - scratches * 0.25 - wear * 0.12;
       const metal = 0.92 - wear * 0.1;
-      const height = 0.5 + (fine - 0.5) * 0.08 - scratches * 0.12;
-      return { r: c * 1.01, g: c, b: c * 1.04, height, rough, metal, ao: 1 - scratches * 0.08 };
+      const height = sample.height + (fine - 0.5) * 0.08 - scratches * 0.12;
+      return {
+        r: clamp01(c * 1.01),
+        g: clamp01(c),
+        b: clamp01(c * 1.04),
+        height: clamp01(height),
+        rough: clamp01(rough),
+        metal: clamp01(metal),
+        ao: clamp01(1 - scratches * 0.08),
+      };
     };
   },
 
   /** 旧漆钢板：漆面、掉漆、底漆与流挂。 */
   painted_steel: (params) => {
     const base = color(params, "baseColor", [0.52, 0.53, 0.52]);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.32, 0.44],
+      metalness: 0,
+      grainScale: 200,
+      patchScale: 14,
+      macroScale: 2,
+      colorVariation: 0.1,
+      roughnessVar: 0.06,
+      bumpAmp: 0.12,
+      wear: 0.2,
+      weathering: 0.15,
+      seed: 29,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const fine = tileFbm(u, v, 200, 2);
       const mid = tileFbm(u, v, 14, 4);
       const big = tileFbm(u, v, 2, 4);
@@ -446,9 +716,9 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       const streak = smooth01(0.55, 0.85, tileFbm(u, v, 8, 3)) * smooth01(0.3, 0.8, tileFbm(u, v, 2, 3));
 
       const shade = 0.86 + 0.2 * (mid - 0.5) + 0.12 * (big - 0.5);
-      let r = base[0] * shade;
-      let g = base[1] * shade;
-      let b = base[2] * shade;
+      let r = sample.r * shade;
+      let g = sample.g * shade;
+      let b = sample.b * shade;
       r = mixN(r, 0.18, grime * 0.28);
       g = mixN(g, 0.18, grime * 0.28);
       b = mixN(b, 0.17, grime * 0.28);
@@ -463,12 +733,20 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       g = mixN(g, 0.19, streak * 0.18);
       b = mixN(b, 0.17, streak * 0.18);
 
-      let rough = 0.36 + grime * 0.12 + (mid - 0.5) * 0.06;
+      let rough = sample.rough + grime * 0.12 + (mid - 0.5) * 0.06;
       rough = mixN(rough, 0.74, chip * 0.8);
       const metal = deep * chip * 0.35;
-      const height = 0.6 + (fine - 0.5) * 0.04 + (mid - 0.5) * 0.03 - chip * 0.09;
+      const height = sample.height + (fine - 0.5) * 0.04 + (mid - 0.5) * 0.03 - chip * 0.09;
       const ao = 1 - chip * 0.12 - grime * 0.06;
-      return { r, g, b, height, rough, metal, ao };
+      return {
+        r: clamp01(r),
+        g: clamp01(g),
+        b: clamp01(b),
+        height: clamp01(height),
+        rough: clamp01(rough),
+        metal: clamp01(metal),
+        ao: clamp01(ao),
+      };
     };
   },
 
@@ -476,7 +754,22 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   wood_boards: (params) => {
     const boards = Math.max(1, Math.round(num(params, "boards", 4)));
     const rings = num(params, "rings", 44);
+    const profile: MaterialProfile = {
+      baseColor: [0.58, 0.49, 0.38],
+      roughRange: [0.7, 0.9],
+      metalness: 0,
+      grainScale: 26,
+      patchScale: 3,
+      macroScale: 1,
+      colorVariation: 0.16,
+      roughnessVar: 0.15,
+      bumpAmp: 0.4,
+      wear: 0.1,
+      weathering: 0.2,
+      seed: 11,
+    };
     return (u, v) => {
+      const base = sampleProfile(profile, u, v);
       const fv = v * boards;
       const frac = fv - Math.floor(fv);
       const seamD = Math.min(frac, 1 - frac);
@@ -506,10 +799,19 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       g *= 1 - dirt * 0.35 - crack * 0.55 - seam * 0.55;
       b *= 1 - dirt * 0.35 - crack * 0.55 - seam * 0.55;
 
-      const rough = 0.82 + (fib - 0.5) * 0.15 + grey * 0.08 - knot * 0.15;
-      const height = 0.5 + (fib - 0.5) * 0.4 + (late - 0.5) * 0.2 + (fib2 - 0.5) * 0.15 - seam * 0.35;
-      const ao = 1 - seam * 0.5 - crack * 0.5 - knot * 0.25;
-      return { r, g, b, height, rough, metal: 0, ao };
+      const rough = base.rough + (fib - 0.5) * 0.15 + grey * 0.08 - knot * 0.15;
+      const height =
+        base.height + (fib - 0.5) * 0.4 + (late - 0.5) * 0.2 + (fib2 - 0.5) * 0.15 - seam * 0.35;
+      const ao = base.ao - seam * 0.5 - crack * 0.5 - knot * 0.25;
+      return {
+        r: clamp01(r),
+        g: clamp01(g),
+        b: clamp01(b),
+        height: clamp01(height),
+        rough: clamp01(rough),
+        metal: 0,
+        ao: clamp01(ao),
+      };
     };
   },
 
@@ -524,19 +826,34 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
     const scale = num(params, "scale", 3);
     const flushAmount = num(params, "flush", 0.35);
     const pores = num(params, "pores", 180);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.58, 0.66],
+      metalness: 0,
+      grainScale: 180,
+      patchScale: 3,
+      macroScale: 2,
+      colorVariation: 0.04,
+      roughnessVar: 0.03,
+      bumpAmp: 0.06,
+      wear: 0,
+      weathering: 0,
+      seed: 61,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const blush = smooth01(0.25, 0.85, tileFbm(u * scale, v * scale, 3, 3));
       const pore = noise2(u * pores, v * pores);
       const fine = fbm2(u * 40, v * 40, 2);
       const warm = blush * flushAmount;
       const shade = 0.98 + (fine - 0.5) * 0.05 + (pore - 0.5) * 0.035;
       return {
-        r: clamp01(mixN(base[0], flush[0], warm) * shade),
-        g: clamp01(mixN(base[1], flush[1], warm) * shade),
-        b: clamp01(mixN(base[2], flush[2], warm) * shade),
+        r: clamp01(mixN(sample.r, flush[0], warm) * shade),
+        g: clamp01(mixN(sample.g, flush[1], warm) * shade),
+        b: clamp01(mixN(sample.b, flush[2], warm) * shade),
         // 高度只留毛孔级：皮肤不应有肉眼可见的起伏，否则会像皮革。
         height: clamp01(0.5 + (pore - 0.5) * 0.25),
-        rough: clamp01(0.62 + (fine - 0.5) * 0.08 - warm * 0.04),
+        rough: clamp01(mixN(sample.rough, 0.58, warm * 0.5)),
         metal: 0,
         ao: clamp01(0.97 + (pore - 0.5) * 0.03),
       };
@@ -552,7 +869,22 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
     const tip = color(params, "tipColor", [0.30, 0.44, 0.72]);
     const strands = num(params, "strands", 26);
     const aniso = num(params, "aniso", 0.06);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.28, 0.46],
+      metalness: 0,
+      grainScale: 26,
+      patchScale: 4,
+      macroScale: 2,
+      colorVariation: 0.18,
+      roughnessVar: 0.08,
+      bumpAmp: 0.4,
+      wear: 0,
+      weathering: 0,
+      seed: 67,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       // 拉丝：u 方向细分多、v 方向几乎不变 → 竖向发束。
       const fiber = tileFbm(u * strands, v * strands * aniso, 8, 3);
       const clump = tileFbm(u * 4, v * 2, 4, 2);
@@ -560,12 +892,12 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       const t = clamp01(fiber * 0.6 + clump * 0.4);
       const shade = 0.72 + 0.5 * t;
       return {
-        r: clamp01(mixN(base[0], tip[0], t * 0.55) * shade),
-        g: clamp01(mixN(base[1], tip[1], t * 0.55) * shade),
-        b: clamp01(mixN(base[2], tip[2], t * 0.55) * shade),
+        r: clamp01(mixN(sample.r, tip[0], t * 0.55) * shade),
+        g: clamp01(mixN(sample.g, tip[1], t * 0.55) * shade),
+        b: clamp01(mixN(sample.b, tip[2], t * 0.55) * shade),
         // 高度做成锯齿状沟槽 → 法线贴图给出各向异性高光。
         height: clamp01(0.5 + (fiber - 0.5) * 0.9 + (along - 0.5) * 0.2),
-        rough: clamp01(0.34 + 0.18 * (1 - t)),
+        rough: clamp01(mixN(sample.rough, 0.5, 1 - t)),
         metal: 0,
         ao: clamp01(0.88 + 0.1 * fiber),
       };
@@ -580,7 +912,22 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
     const base = color(params, "baseColor", [0.20, 0.23, 0.30]);
     const weave = num(params, "weave", 96);
     const slub = num(params, "slub", 0.35);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.8, 0.9],
+      metalness: 0,
+      grainScale: 96,
+      patchScale: 8,
+      macroScale: 2,
+      colorVariation: 0.1,
+      roughnessVar: 0.06,
+      bumpAmp: 0.2,
+      wear: 0,
+      weathering: 0,
+      seed: 71,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const warp = noise2(u * weave, v * weave * 0.08);
       const weft = noise2(u * weave * 0.08, v * weave);
       const fuzz = fbm2(u * 26, v * 26, 3);
@@ -590,11 +937,11 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       const shade = clamp01(0.9 + 0.1 * (warp + weft - 1) - 0.05 * knot);
       const mottle = 1 + (yarn - 0.5) * slub;
       return {
-        r: clamp01(base[0] * shade * mottle),
-        g: clamp01(base[1] * shade * mottle),
-        b: clamp01(base[2] * shade * mottle),
+        r: clamp01(sample.r * shade * mottle),
+        g: clamp01(sample.g * shade * mottle),
+        b: clamp01(sample.b * shade * mottle),
         height: clamp01(0.35 + 0.3 * warp + 0.3 * weft - 0.2 * knot),
-        rough: clamp01(0.84 + 0.1 * fuzz),
+        rough: clamp01(mixN(sample.rough, 0.94, fuzz)),
         metal: 0,
         ao: clamp01(0.9 + 0.08 * (1 - knot)),
       };
@@ -611,7 +958,22 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
     const weave = num(params, "weave", 110);
     const ribs = num(params, "ribs", 12);
     const ribWidth = num(params, "ribWidth", 0.16);
+    const profile: MaterialProfile = {
+      baseColor: base,
+      roughRange: [0.5, 0.66],
+      metalness: 0.04,
+      grainScale: 110,
+      patchScale: 12,
+      macroScale: 2,
+      colorVariation: 0.1,
+      roughnessVar: 0.08,
+      bumpAmp: 0.22,
+      wear: 0,
+      weathering: 0,
+      seed: 73,
+    };
     return (u, v) => {
+      const sample = sampleProfile(profile, u, v);
       const warp = noise2(u * weave, v * weave * 0.08);
       const weft = noise2(u * weave * 0.08, v * weave);
       const micro = fbm2(u * 34, v * 34, 2);
@@ -621,12 +983,12 @@ export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
       const ribMask = Math.max(1 - clamp01(rv / ribWidth), 1 - clamp01(ru / ribWidth));
       const shade = clamp01(0.9 + 0.1 * (warp + weft - 1));
       return {
-        r: clamp01(mixN(base[0] * shade, rib[0], ribMask * 0.8) * (0.97 + 0.06 * micro)),
-        g: clamp01(mixN(base[1] * shade, rib[1], ribMask * 0.8) * (0.97 + 0.06 * micro)),
-        b: clamp01(mixN(base[2] * shade, rib[2], ribMask * 0.8) * (0.97 + 0.06 * micro)),
+        r: clamp01(mixN(sample.r * shade, rib[0], ribMask * 0.8) * (0.97 + 0.06 * micro)),
+        g: clamp01(mixN(sample.g * shade, rib[1], ribMask * 0.8) * (0.97 + 0.06 * micro)),
+        b: clamp01(mixN(sample.b * shade, rib[2], ribMask * 0.8) * (0.97 + 0.06 * micro)),
         height: clamp01(0.3 + 0.25 * warp + 0.25 * weft + 0.25 * ribMask),
         rough: clamp01(0.58 + 0.16 * micro - 0.18 * ribMask),
-        metal: 0.04 * ribMask,
+        metal: clamp01(0.04 * ribMask),
         ao: clamp01(0.88 + 0.1 * (1 - ribMask)),
       };
     };

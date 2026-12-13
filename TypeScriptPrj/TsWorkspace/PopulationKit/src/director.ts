@@ -74,14 +74,17 @@ export class PopulationDirector {
 
     const events: SpawnEvent[] = [];
     // 每次 tick 最多补一只：多点同时缺货时按规划顺序轮流，不叠成一波。
+    // 同一 tick 内每个区域最多尝试一次落点：spawn 失败就等下一拍，不在同拍换物种重试同一点。
+    const attemptedZones = new Set<string>();
     for (const request of requests) {
       if (live + events.length >= this.maxLive) break;
+      const zone = this.zones.find((entry) => entry.id === request.region);
+      if (!zone || attemptedZones.has(zone.id)) continue;
       const key = `${request.region}|${request.species}`;
       if (this.clocks.has(key)) continue;
-      const zone = this.zones.find((entry) => entry.id === request.region);
-      if (!zone) continue;
       const species = this.species.find((entry) => entry.id === request.species);
       if (!species) continue;
+      attemptedZones.add(zone.id);
       const point = this.pick(zone);
       if (!point) continue;
       if (!this.spawnAt(request.species, point)) continue;

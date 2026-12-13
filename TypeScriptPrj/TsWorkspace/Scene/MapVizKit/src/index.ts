@@ -76,6 +76,10 @@ export {
   type TopdownHandle,
 } from './views/topView.js';
 
+// ─── 面板生命周期 ──────────────────────────────────────────────
+
+export { ViewHandleCollector, type ViewHandle } from './panel/handleCollector.js';
+
 // ─── 三视图 / 示意 3D / 地形等高线（three peer） ─────────────
 
 export {

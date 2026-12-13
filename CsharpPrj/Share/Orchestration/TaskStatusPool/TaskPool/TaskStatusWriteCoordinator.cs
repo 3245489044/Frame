@@ -183,8 +183,17 @@ public sealed class TaskStatusWriteCoordinator<TItem>
 
         if (!string.IsNullOrWhiteSpace(key))
         {
-            if (writer is not null) await writer(key, item, ct).ConfigureAwait(false);
-            else await _persistence.UpdatePayloadAsync(key, item, ct).ConfigureAwait(false);
+            // 外部 writer 只写载荷（如会话 NodeWrite 合并策略）；状态列须先经 CAS 迁移——
+            // 载荷写原语按约定不改状态列（禁载荷驱动 envelope），若此处不迁移，终态永远停在旧值。
+            if (writer is not null)
+            {
+                await ApplyStatusBeforeSnapshotAsync(key, target, beforeStatus, ct).ConfigureAwait(false);
+                await writer(key, item, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await _persistence.UpdatePayloadAsync(key, item, ct).ConfigureAwait(false);
+            }
         }
 
         var afterProbe = string.IsNullOrWhiteSpace(key)
@@ -193,6 +202,23 @@ public sealed class TaskStatusWriteCoordinator<TItem>
         if (publish) _publish?.Invoke(item);
         return BuildReceipt(beforeProbe, afterProbe, actionInvoked: true, created: false,
             beforeStatus, afterStatus: target, target);
+    }
+
+    /// <summary>快照写前的有界状态 CAS（同 <see cref="TaskSnapshotStatusService{TItem}.ApplyAsync"/> 口径：
+    /// 以最新持久化状态为 from，冲突重读重试 ≤3 次；行不存在 / 已一致 ⇒ 无需迁移）。</summary>
+    private async Task ApplyStatusBeforeSnapshotAsync(
+        string key, TaskExecutionStatus target, TaskExecutionStatus? beforeStatus, CancellationToken ct)
+    {
+        var from = beforeStatus;
+        for (var attempt = 0; attempt < 3 && from is { } current && current != target; attempt++)
+        {
+            if (await _persistence.UpdateStatusAsync(key, current, target, ct).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            from = await _status.ReadAsync(key, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task<TaskStatusWriteReceipt> ApplyWithReceiptAsync(

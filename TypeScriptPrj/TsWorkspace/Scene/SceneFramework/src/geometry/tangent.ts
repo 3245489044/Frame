@@ -10,6 +10,8 @@
  * 不影响几何本身；门禁可据此另行报告。
  */
 
+import { crossTuple, dot3, normalize3, sub3 } from "../math/vec3.js";
+
 /** 输入：逐顶点位置/法线/UV 与索引三角形表。 */
 export interface TangentSource {
   readonly positions: ArrayLike<number>;
@@ -22,28 +24,6 @@ export interface TangentSource {
 export interface TangentResult {
   readonly tangents: Float32Array;
   readonly vertexCount: number;
-}
-
-function sub(a: ArrayLike<number>, ai: number, b: ArrayLike<number>, bi: number): [number, number, number] {
-  return [a[ai] - b[bi], a[ai + 1] - b[bi + 1], a[ai + 2] - b[bi + 2]];
-}
-
-function cross(a: readonly number[], b: readonly number[]): [number, number, number] {
-  return [
-    a[1] * b[2] - a[2] * b[1],
-    a[2] * b[0] - a[0] * b[2],
-    a[0] * b[1] - a[1] * b[0],
-  ];
-}
-
-function dot(a: readonly number[], b: readonly number[]): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function normalize3(x: number, y: number, z: number): [number, number, number] {
-  const length = Math.hypot(x, y, z);
-  if (length < 1e-12) return [1, 0, 0];
-  return [x / length, y / length, z / length];
 }
 
 /**
@@ -63,8 +43,8 @@ export function computeTangents(source: TangentSource): TangentResult {
     const i1 = indices[tri + 1];
     const i2 = indices[tri + 2];
 
-    const [dx1, dy1, dz1] = sub(source.positions, i1 * 3, source.positions, i0 * 3);
-    const [dx2, dy2, dz2] = sub(source.positions, i2 * 3, source.positions, i0 * 3);
+    const [dx1, dy1, dz1] = sub3(source.positions, i1 * 3, source.positions, i0 * 3);
+    const [dx2, dy2, dz2] = sub3(source.positions, i2 * 3, source.positions, i0 * 3);
 
     let du1 = 0;
     let dv1 = 0;
@@ -113,7 +93,7 @@ export function computeTangents(source: TangentSource): TangentResult {
 
     if (Math.hypot(tx, ty, tz) < 1e-12) {
       // 未被任何三角形引用（孤立顶点）：给一个与法线垂直的兜底方向。
-      const [ox, oy, oz] = normalize3(1, 0, 0);
+      const [ox, oy, oz] = normalize3(1, 0, 0, [1, 0, 0]);
       tx = ox - nx * (ox * nx + oy * ny + oz * nz);
       ty = oy - ny * (ox * nx + oy * ny + oz * nz);
       tz = oz - nz * (ox * nx + oy * ny + oz * nz);
@@ -127,8 +107,8 @@ export function computeTangents(source: TangentSource): TangentResult {
     const [ux, uy, uz] = normalize3(tx, ty, tz);
 
     // 副切线方向符号：B = N × T；w = +1 表示 B 与 cross(N,T) 同向。
-    const [bx, by, bz] = cross([nx, ny, nz], [ux, uy, uz]);
-    const handedness = dot([bx, by, bz], [ux, uy, uz]) >= 0 ? 1 : -1;
+    const [bx, by, bz] = crossTuple([nx, ny, nz], [ux, uy, uz]);
+    const handedness = dot3([bx, by, bz], [ux, uy, uz]) >= 0 ? 1 : -1;
 
     tangents[index * 4] = ux;
     tangents[index * 4 + 1] = uy;

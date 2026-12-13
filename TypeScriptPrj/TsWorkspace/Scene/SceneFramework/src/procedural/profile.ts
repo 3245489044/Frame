@@ -9,7 +9,7 @@
 import { lerp } from "../math/num.js";
 import { clamp01, fbm2, tileFbm, voronoi2 } from "./noise.js";
 import type { SurfaceSample } from "./surface.js";
-import type { Rgb } from "./presets.js";
+import type { Rgb } from "./params.js";
 
 /** 光学与几何变化幅度剖面。 */
 export interface MaterialProfile {

@@ -4,6 +4,32 @@
 > 相邻现状：`noise.ts`（噪声原语）、`profile.ts`（材质剖面模型）、`surface.ts`（采样与烘焙）、`layers.ts`（图层混合协议）
 > 目标：把内联在各预设闭包里的通用计算逻辑抽出为可复用框架，配方只保留剖面参数与观感常数。
 
+## 〇、落地状态（实施后）
+
+已按本方案完成分层搬迁，旧 `presets.ts` 已删除，对外 API 在 `index.ts` 保持再导出兼容：
+
+```
+src/procedural/
+├── params.ts           # L0 参数解析（readNum/readInt/readColor/readBool/Params/Rgb）
+├── features.ts         # L1 结构算子（cellSpots/ribbing/scratchLines/weavePoint/
+│                       #   growthRings/crackBand/plankSeam/blotchMask/anisotropicFbm）
+├── sampleBuilder.ts    # L2 通道合成器（composeSample/makeSample，ChannelEdits）
+├── surfaceProfile.ts   # L4 档位表与查询（SurfaceProfile/SURFACE_PROFILES/…/surfaceSizeFor）
+└── presets/            # L3 配方分组
+    ├── types.ts        # SurfaceFn/PresetFactory/Rgb/MaterialProfile 类型再导出
+    ├── metals.ts       # brushed_metal / rust / scratch_paint / corrugated / galvanized / gunmetal / painted_steel
+    ├── wood.ts         # wood / weathered_wood / wood_boards
+    ├── masonry.ts      # concrete / concrete_slab / asphalt / dirt / gravel
+    ├── fabrics.ts      # fabric / rubber / cloth_weave / tech_weave
+    ├── character.ts    # skin / hair_strand
+    └── index.ts        # 注册表聚合 + SURFACE_PRESETS / SURFACE_PRESET_NAMES / 便捷采样器
+```
+
+- 21 个预设全部迁入对应分组，键名与原文件一致；档位表 17 条与兜底档原样迁移。
+- `profile.ts` 对 `presets.js` 的 `Rgb` 反向依赖改为指向 `params.js`，解除环向引用。
+- **待办（第二批）**：L2 `composeSample` 已就位，但配方闭包尚未批量切换调用；后续可按文档第五节顺序，从混凝土/金属类起逐预设把末尾样板替换为 builder。
+- **验证限制**：本机 TypeScript 安装被裁剪（`node_modules/typescript/lib` 下无 `.d.ts`，pnpm store 缺 tsx/esbuild），无法跑 `tsc --noEmit` 与运行期冒烟；已做静态核对：导入路径无旧 `presets.js` 残留、无未用导入、注册表键名齐全。请在依赖完整的环境补一次 `npm run build` 与采样对照。
+
 ## 一、现状盘点：一个文件里混了五层
 
 通读 `presets.ts` 与相邻模块，当前文件实际叠了五种性质不同的东西：

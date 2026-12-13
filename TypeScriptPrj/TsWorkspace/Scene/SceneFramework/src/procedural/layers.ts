@@ -10,6 +10,7 @@
  */
 
 import { clamp01, mixN, smooth01 } from "./noise.js";
+import { uvEdgeFade } from "../math/num.js";
 import type { SurfaceSample } from "./surface.js";
 
 /** 图层采样：给定归一化位置 (u,v) 与该点法线，返回该层样本。 */
@@ -47,10 +48,7 @@ export function layerWeight(weight: LayerWeight | undefined, u: number, v: numbe
     w *= smooth01(threshold, Math.min(1, threshold + 0.25), dot);
   }
   if (weight.edgeFade && weight.edgeFade > 0) {
-    const du = Math.min(u, 1 - u);
-    const dv = Math.min(v, 1 - v);
-    const d = Math.min(du, dv);
-    w *= clamp01(d / weight.edgeFade);
+    w *= uvEdgeFade(u, v, weight.edgeFade);
   }
   return clamp01(w);
 }

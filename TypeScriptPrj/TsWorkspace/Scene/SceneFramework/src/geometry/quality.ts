@@ -39,7 +39,9 @@ export interface QualityReport {
   readonly vertexCount: number;
 }
 
-const EPS = 1e-9;
+import { GEOM_EPS } from "../math/num.js";
+import { faceNormal3d, triArea3d } from "../math/vec3.js";
+import { edgeKey } from "./topology.js";
 
 /**
  * 几何门禁口径（单点定义，供 quality 检查与简化 / UV 等算子共用同一阈值）。
@@ -60,22 +62,6 @@ const UV_STRETCH_RATIO = QUALITY_GATE.uvStretchRatio;
 /** 硬边法线夹角阈值（度）。 */
 const HARD_EDGE_DEG = QUALITY_GATE.hardEdgeDegrees;
 
-function triArea3d(p: ArrayLike<number>, a: number, b: number, c: number): number {
-  const ax = p[a * 3];
-  const ay = p[a * 3 + 1];
-  const az = p[a * 3 + 2];
-  const bx = p[b * 3] - ax;
-  const by = p[b * 3 + 1] - ay;
-  const bz = p[b * 3 + 2] - az;
-  const cx = p[c * 3] - ax;
-  const cy = p[c * 3 + 1] - ay;
-  const cz = p[c * 3 + 2] - az;
-  const nx = by * cz - bz * cy;
-  const ny = bz * cx - bx * cz;
-  const nz = bx * cy - by * cx;
-  return 0.5 * Math.hypot(nx, ny, nz);
-}
-
 function triArea2d(uv: ArrayLike<number>, a: number, b: number, c: number): number {
   const ax = uv[a * 2];
   const ay = uv[a * 2 + 1];
@@ -84,29 +70,6 @@ function triArea2d(uv: ArrayLike<number>, a: number, b: number, c: number): numb
   const cx = uv[c * 2] - ax;
   const cy = uv[c * 2 + 1] - ay;
   return 0.5 * Math.abs(bx * cy - by * cx);
-}
-
-function faceNormal(p: ArrayLike<number>, a: number, b: number, c: number): [number, number, number] {
-  const ax = p[a * 3];
-  const ay = p[a * 3 + 1];
-  const az = p[a * 3 + 2];
-  const bx = p[b * 3] - ax;
-  const by = p[b * 3 + 1] - ay;
-  const bz = p[b * 3 + 2] - az;
-  const cx = p[c * 3] - ax;
-  const cy = p[c * 3 + 1] - ay;
-  const cz = p[c * 3 + 2] - az;
-  const nx = by * cz - bz * cy;
-  const ny = bz * cx - bx * cz;
-  const nz = bx * cy - by * cx;
-  const length = Math.hypot(nx, ny, nz);
-  if (length < EPS) return [0, 0, 0];
-  return [nx / length, ny / length, nz / length];
-}
-
-/** 边键：两个顶点编号升序拼接，避免 (a,b)/(b,a) 被当成两条边。 */
-function edgeKey(a: number, b: number): string {
-  return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
 export function analyzeGeometry(source: QualitySource): QualityReport {
@@ -136,7 +99,7 @@ export function analyzeGeometry(source: QualitySource): QualityReport {
     referenced[c] = 1;
 
     const area3d = triArea3d(positions, a, b, c);
-    if (area3d < EPS) degenerate++;
+    if (area3d < GEOM_EPS) degenerate++;
 
     // 重复三角：顶点集合排序后作为键。
     const sorted = [a, b, c].sort((x, y) => x - y).join(",");
@@ -154,9 +117,9 @@ export function analyzeGeometry(source: QualitySource): QualityReport {
     // 米制 UV（1 单位 = 固定米数）比值在 4 量级，同一份几何会因为 UV 口径不同被判成
     // 「全件拉伸」。真正的拉伸是**同一网格内**纹素密度忽大忽小，所以判据必须是
     // 相对本网格中位密度的偏差。
-    if (source.uvs && source.uvs.length === vertexCount * 2 && area3d > EPS) {
+    if (source.uvs && source.uvs.length === vertexCount * 2 && area3d > GEOM_EPS) {
       const area2d = triArea2d(source.uvs, a, b, c);
-      if (area2d > EPS) {
+      if (area2d > GEOM_EPS) {
         stretchRatios.push(area2d / area3d);
         stretchIndex.push(stretchRatios.length - 1);
       } else {
@@ -207,8 +170,8 @@ export function analyzeGeometry(source: QualitySource): QualityReport {
   for (const list of edgeTriangles.values()) {
     if (list.length !== 2) continue;
     const [t0, t1] = list;
-    const n0 = faceNormal(positions, indices[t0 * 3], indices[t0 * 3 + 1], indices[t0 * 3 + 2]);
-    const n1 = faceNormal(positions, indices[t1 * 3], indices[t1 * 3 + 1], indices[t1 * 3 + 2]);
+    const n0 = faceNormal3d(positions, indices[t0 * 3], indices[t0 * 3 + 1], indices[t0 * 3 + 2]);
+    const n1 = faceNormal3d(positions, indices[t1 * 3], indices[t1 * 3 + 1], indices[t1 * 3 + 2]);
     const dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
     if (dot < hardEdgeCos) hardEdges++;
   }

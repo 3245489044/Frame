@@ -14,7 +14,10 @@
  * 供诊断/对账时区分「不该塌」与「塌起来贵」。
  */
 
+import { FrameworkError } from "../errors.js";
+import { triArea3d } from "../math/vec3.js";
 import { QUALITY_GATE } from "./quality.js";
+import { edgeKey } from "./topology.js";
 
 const DEG = Math.PI / 180;
 
@@ -71,15 +74,7 @@ export interface SimplifyEdgeQuality extends SimplifyOptions {
 }
 
 /** 简化层错误：稳定 code，供上层门禁/诊断归类。 */
-export class SimplifyError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
+export class SimplifyError extends FrameworkError {}
 
 interface ResolvedParams {
   readonly hardEdgeRad: number;
@@ -227,33 +222,10 @@ export function edgeCollapseError(
   return length * term;
 }
 
-/** 三角面积（与 geometry/quality.ts 同口径：0.5 × 叉积模长）。 */
-function triangleArea(
-  positions: ArrayLike<number>,
-  a: number,
-  b: number,
-  c: number,
-): number {
-  const ax = positions[a * 3] as number;
-  const ay = positions[a * 3 + 1] as number;
-  const az = positions[a * 3 + 2] as number;
-  const bx = (positions[b * 3] as number) - ax;
-  const by = (positions[b * 3 + 1] as number) - ay;
-  const bz = (positions[b * 3 + 2] as number) - az;
-  const cx = (positions[c * 3] as number) - ax;
-  const cy = (positions[c * 3 + 1] as number) - ay;
-  const cz = (positions[c * 3 + 2] as number) - az;
-  return 0.5 * Math.hypot(by * cz - bz * cy, bz * cx - bx * cz, bx * cy - by * cx);
-}
-
 interface EdgeEntry {
   readonly a: number;
   readonly b: number;
   readonly triangles: number[];
-}
-
-function edgeKey(a: number, b: number): string {
-  return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
 /**
@@ -305,7 +277,7 @@ export function planSimplification(
     assertVertexIndex(a, vertexCount, `indices[${tri * 3}]`);
     assertVertexIndex(b, vertexCount, `indices[${tri * 3 + 1}]`);
     assertVertexIndex(c, vertexCount, `indices[${tri * 3 + 2}]`);
-    areas[tri] = triangleArea(positions, a, b, c);
+    areas[tri] = triArea3d(positions, a, b, c);
 
     for (const [x, y] of [[a, b], [b, c], [c, a]] as const) {
       const key = edgeKey(x, y);

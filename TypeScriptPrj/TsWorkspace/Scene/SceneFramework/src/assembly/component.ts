@@ -11,6 +11,7 @@
  *   - 组件零件写在组件空间里，原点与 socket 原点重合时最省事；有偏移就写偏移。
  *   - 左右件靠"换宿主面 + yaw"实现，**禁止负缩放**：负行列式会翻三角绕序，法线变内向。
  */
+import { FrameworkError } from "../errors.js";
 import { quatFromEuler, quatMultiply, type Quat } from "../math/quat.js";
 import type { ParamDecl, ParamValues, PartSpec, Vec3 } from "./archetypeRuntime.js";
 
@@ -78,15 +79,7 @@ export interface RowSink {
 }
 
 /** 组件框架错误。 */
-export class ComponentError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
+export class ComponentError extends FrameworkError {}
 
 /** 挂载解算结果：局部点 p 映射到 origin + u*p.x + v*p.y + n*p.z。 */
 export interface MountTransform {

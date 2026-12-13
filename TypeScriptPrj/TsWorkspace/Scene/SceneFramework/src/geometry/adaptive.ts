@@ -43,8 +43,10 @@ export interface SectionRefinementOptions extends RefinementOptions {
   readonly closed?: boolean;
 }
 
+import { GEOM_EPS } from "../math/num.js";
+
 /** 判定环首末点为同一位置的容差（与锚点同单位，绝对容差）。 */
-const RING_EPS = 1e-9;
+const RING_EPS = GEOM_EPS;
 
 function sub(a: readonly number[], b: readonly number[]): number[] {
   return a.map((x, i) => x - (b[i] as number));

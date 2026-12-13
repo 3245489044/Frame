@@ -10,18 +10,42 @@
  *   registerRecipeGroup("mun_dumpster", [..同族配方..]);       // 或由宿主批量喂入
  *   buildProp("mun_dumpster", { span: 1.95, palette: "green" }, { seed: 2026120902 });
  */
+import { NameRegistry } from "../core/registry.js";
 import { CONTAINER_GROUPS } from "./archetypeContainer.js";
 import { inferGroup } from "./archetypeInfer.js";
 import { buildPropRecipe, paramDefaults } from "./archetypeRuntime.js";
 import type { CompactRecipe, ParamValues, PropGroup, RecipeOptions } from "./archetypeRuntime.js";
 
-export const PROP_GROUPS: Record<string, PropGroup> = { ...CONTAINER_GROUPS };
+/** 内部注册表：承载族名 → 参数模型。 */
+const groups = new NameRegistry<PropGroup>();
+for (const [group, propGroup] of Object.entries(CONTAINER_GROUPS)) {
+  groups.override(group, propGroup);
+}
+
+/**
+ * 族名 → 参数模型的只读视图（与内部注册表实时同步）。
+ * 保留原 Record 导出形态，兼容既有调用方按键读取；写入请走 `registerRecipeGroup`。
+ */
+export const PROP_GROUPS: Record<string, PropGroup> = new Proxy(groups, {
+  get(target, prop: string) {
+    return target.get(prop);
+  },
+  ownKeys(target) {
+    return target.list();
+  },
+  getOwnPropertyDescriptor() {
+    return { enumerable: true, configurable: true };
+  },
+  has(target, prop: string) {
+    return target.has(prop);
+  },
+});
 
 /** 登记/覆盖一个反推组；返回该族每个样品对应的重建参数（按传入顺序），无解返回 null */
 export function registerRecipeGroup(group: string, recipes: CompactRecipe[]): ParamValues[] | null {
   const inferred = inferGroup(group, recipes);
   if (!inferred) return null;
-  PROP_GROUPS[group] = inferred.propGroup;
+  groups.override(group, inferred.propGroup);
   return inferred.samples;
 }
 
@@ -36,22 +60,22 @@ export function registerRecipeGroups(map: Record<string, CompactRecipe[]>): Reco
 }
 
 export function hasPropGroup(group: string): boolean {
-  return Object.prototype.hasOwnProperty.call(PROP_GROUPS, group);
+  return groups.has(group);
 }
 
 export function listPropGroups(): string[] {
-  return Object.keys(PROP_GROUPS);
+  return [...groups.list()];
 }
 
 /** 该组的默认参数（不含 seed） */
 export function propDefaults(group: string): ParamValues {
-  const g = PROP_GROUPS[group];
+  const g = groups.get(group);
   if (!g) throw new Error(`archetype/unsupported-group: 未参数化 ${group}`);
   return paramDefaults(g);
 }
 
 export function buildProp(group: string, params: ParamValues, opts: RecipeOptions): CompactRecipe {
-  const g = PROP_GROUPS[group];
+  const g = groups.get(group);
   if (!g) throw new Error(`archetype/unsupported-group: 未参数化 ${group}`);
   return buildPropRecipe(group, g, params, opts);
 }

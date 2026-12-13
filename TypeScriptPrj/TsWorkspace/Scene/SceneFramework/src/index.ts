@@ -103,10 +103,17 @@ export {
   vscale,
   vsub,
   vec3,
+  cross3,
+  crossTuple,
+  dot3,
+  faceNormal3d,
+  normalize3,
+  sub3,
+  triArea3d,
 } from "./math/vec3.js";
 export type { Aabb } from "./math/aabb.js";
 export { aabbEquals, aabbFromBox } from "./math/aabb.js";
-export { clamp, clampInt, damp, lerp, smoothstep, smoothstep01 } from "./math/num.js";
+export { clamp, clampInt, damp, lerp, smoothstep, smoothstep01, GEOM_EPS, PHYS_EPS, uvEdgeFade } from "./math/num.js";
 export { SPRING_MAX_STEP, springStep } from "./math/spring.js";
 export type { SpringState } from "./math/spring.js";
 
@@ -134,7 +141,7 @@ export {
 export type { VoronoiSample } from "./procedural/noise.js";
 export type { BakedPixels, SurfaceSample } from "./procedural/surface.js";
 export { bakeMapPixels } from "./procedural/surface.js";
-export type { PresetFactory, Rgb, SurfaceFn } from "./procedural/presets.js";
+export type { PresetFactory, Rgb, SurfaceFn } from "./procedural/presets/index.js";
 export {
   profileAlbedo,
   profileHeight,
@@ -144,17 +151,19 @@ export {
 } from "./procedural/profile.js";
 export type { MaterialProfile, ProfileDomain } from "./procedural/profile.js";
 export {
-  DEFAULT_SURFACE_PROFILE,
-  SURFACE_PRESET_NAMES,
   SURFACE_PRESETS,
-  SURFACE_PROFILES,
-  SURFACE_SIZE_SCALE,
+  SURFACE_PRESET_NAMES,
   asphaltSample,
   corrugatedSample,
+} from "./procedural/presets/index.js";
+export {
+  DEFAULT_SURFACE_PROFILE,
+  SURFACE_PROFILES,
+  SURFACE_SIZE_SCALE,
   surfaceProfileOf,
   surfaceSizeFor,
-} from "./procedural/presets.js";
-export type { SurfaceProfile } from "./procedural/presets.js";
+} from "./procedural/surfaceProfile.js";
+export type { SurfaceProfile } from "./procedural/surfaceProfile.js";
 export type { CacheParams, RecipeKey, RecipeKeyInput } from "./procedural/recipeCache.js";
 export { RecipeCache, recipeKey } from "./procedural/recipeCache.js";
 
@@ -292,6 +301,9 @@ export { SimplifyError, edgeCollapseCost, edgeCollapseError, planSimplification 
 export type { SimplifyMeshOptions, SimplifyMeshResult, SimplifyMeshSource } from "./geometry/simplifyExecute.js";
 export { simplifyMesh } from "./geometry/simplifyExecute.js";
 export { UvError, markSeamEdges, projectIslandToSlot } from "./geometry/uv.js";
+export { edgeHigh, edgeKey, edgeKeyNumeric, edgeLow, EDGE_STRIDE } from "./geometry/topology.js";
+export { FrameworkError, isFrameworkError } from "./errors.js";
+export { NameRegistry } from "./core/registry.js";
 export type {
   AssetChannels,
   PreviewAssessment,

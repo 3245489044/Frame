@@ -12,6 +12,7 @@
  * - `mirror`：已在模板实例化内沿轴取负，不在本求解器重复处理。
  */
 
+import { FrameworkError } from "../errors.js";
 import { mat4TransformDirection, mat4TransformPoint, type Mat4 } from "../math/mat4.js";
 import type { Quat } from "../math/quat.js";
 import {
@@ -36,15 +37,7 @@ const AXIS_VECTORS: Readonly<Record<ConstraintAxis, Vec3>> = {
 };
 
 /** 约束层错误：稳定 code，供上层门禁/诊断归类。 */
-export class ConstraintError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
+export class ConstraintError extends FrameworkError {}
 
 export interface ConstraintRequest {
   /** 本节点世界矩阵。 */

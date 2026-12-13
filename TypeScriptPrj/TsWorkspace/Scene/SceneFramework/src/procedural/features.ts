@@ -79,7 +79,7 @@ export function growthRings(
 
 /**
  * 裂缝/缝带：距 fbm 中值线的距离阈值，返回 0..1 裂缝 mask。
- * scale 为噪声尺度；width 为缝带半宽（UV 单位）。
+ * scale 为噪声尺度；width 为缝带半宽（UV 单位）；seed 为哈希盐值。
  */
 export function crackBand(u: number, v: number, scale: number, width: number, seed = 0): number {
   const band = Math.abs(tileFbm(u, v, scale, 5, seed) - 0.5);

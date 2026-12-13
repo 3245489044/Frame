@@ -7,6 +7,8 @@
  * `computeDisplacement`。新增采样器 = 向注册表登记一个工厂，不改配方形态。
  */
 
+import { FrameworkError } from "../errors.js";
+import { NameRegistry } from "../core/registry.js";
 import type { HeightSampler } from "./displace.js";
 
 /** 采样器描述符：只携带类型名与参数，不内联函数；可 JSON 往返。 */
@@ -21,47 +23,20 @@ export interface SamplerDescriptor {
 export type SamplerFactory = (params: Record<string, unknown>) => HeightSampler;
 
 /** 采样器层错误：稳定 code，供上层门禁/诊断归类。 */
-export class SamplerError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
+export class SamplerError extends FrameworkError {}
 
 /** 采样器注册表：内置与产品扩展的采样器工厂在此统一登记。 */
-export class SamplerRegistry {
-  private readonly factories = new Map<string, SamplerFactory>();
-
+export class SamplerRegistry extends NameRegistry<SamplerFactory> {
   register(type: string, factory: SamplerFactory): void {
-    if (this.factories.has(type)) {
+    if (this.has(type)) {
       throw new SamplerError("sampler/duplicate-type", `采样器类型 "${type}" 已注册`, { type });
     }
-    this.factories.set(type, factory);
-  }
-
-  /** 覆盖已注册条目（测试替换或产品层覆写内置默认）。 */
-  override(type: string, factory: SamplerFactory): void {
-    this.factories.set(type, factory);
-  }
-
-  get(type: string): SamplerFactory | undefined {
-    return this.factories.get(type);
-  }
-
-  has(type: string): boolean {
-    return this.factories.has(type);
-  }
-
-  list(): readonly string[] {
-    return [...this.factories.keys()].sort();
+    super.register(type, factory);
   }
 
   /** 按描述符解析采样器；类型未注册返回 undefined（不静默兜底成 0）。 */
   resolve(descriptor: SamplerDescriptor): HeightSampler | undefined {
-    const factory = this.factories.get(descriptor.type);
+    const factory = this.get(descriptor.type);
     if (!factory) return undefined;
     return factory(descriptor.params ?? {});
   }

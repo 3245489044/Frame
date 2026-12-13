@@ -86,3 +86,82 @@ export function vequals(a: Vec3, b: Vec3, epsilon = 1e-6): boolean {
     Math.abs(a.z - b.z) <= epsilon
   );
 }
+
+/** 扁平数组上的叉积（分量直给，避免先拆对象再算）。 */
+export function cross3(
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+): [number, number, number] {
+  return [
+    ay * bz - az * by,
+    az * bx - ax * bz,
+    ax * by - ay * bx,
+  ];
+}
+
+/** 归一化三元组；退化（长度 ≈0）时返回兜底向量（默认零向量），避免除零。 */
+export function normalize3(
+  x: number, y: number, z: number,
+  fallback: readonly [number, number, number] = [0, 0, 0],
+): [number, number, number] {
+  const length = Math.hypot(x, y, z);
+  if (length < 1e-12) return [...fallback] as [number, number, number];
+  return [x / length, y / length, z / length];
+}
+
+/** 三元组点积。 */
+export function dot3(a: readonly number[], b: readonly number[]): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/** 三元组叉积（输入输出为定长三元组）。 */
+export function crossTuple(
+  a: readonly number[], b: readonly number[],
+): [number, number, number] {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+/** 扁平数组中两点构成的边向量。 */
+export function sub3(
+  a: ArrayLike<number>, ia: number,
+  b: ArrayLike<number>, ib: number,
+): [number, number, number] {
+  return [
+    a[ia]! - b[ib]!,
+    a[ia + 1]! - b[ib + 1]!,
+    a[ia + 2]! - b[ib + 2]!,
+  ];
+}
+
+/** 三点构成的三角形面积（叉积模长的一半），直接从扁平位置数组取。 */
+export function triArea3d(
+  p: ArrayLike<number>, a: number, b: number, c: number,
+): number {
+  const abx = p[b * 3]! - p[a * 3]!;
+  const aby = p[b * 3 + 1]! - p[a * 3 + 1]!;
+  const abz = p[b * 3 + 2]! - p[a * 3 + 2]!;
+  const acx = p[c * 3]! - p[a * 3]!;
+  const acy = p[c * 3 + 1]! - p[a * 3 + 1]!;
+  const acz = p[c * 3 + 2]! - p[a * 3 + 2]!;
+  const [nx, ny, nz] = cross3(abx, aby, abz, acx, acy, acz);
+  return 0.5 * Math.hypot(nx, ny, nz);
+}
+
+/** 三点构成的面法线（单位化），退化面返回零向量。 */
+export function faceNormal3d(
+  p: ArrayLike<number>, a: number, b: number, c: number,
+): [number, number, number] {
+  const abx = p[b * 3]! - p[a * 3]!;
+  const aby = p[b * 3 + 1]! - p[a * 3 + 1]!;
+  const abz = p[b * 3 + 2]! - p[a * 3 + 2]!;
+  const acx = p[c * 3]! - p[a * 3]!;
+  const acy = p[c * 3 + 1]! - p[a * 3 + 1]!;
+  const acz = p[c * 3 + 2]! - p[a * 3 + 2]!;
+  const [nx, ny, nz] = cross3(abx, aby, abz, acx, acy, acz);
+  return normalize3(nx, ny, nz);
+}
+

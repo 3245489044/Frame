@@ -13,6 +13,8 @@
  * 仍不含：接缝规划（见 `geometry/uv.ts` 的接缝边标记）、逐岛重投影写回顶点属性。
  */
 
+import { FrameworkError } from "../errors.js";
+
 /** 待打包矩形：宽高单位任意（相对值即可），id 唯一可追溯。 */
 export interface AtlasRect {
   readonly id: string;
@@ -51,15 +53,7 @@ export interface AtlasRotatingPackResult extends AtlasPackResult {
 }
 
 /** 图集层错误：稳定 code，供上层门禁/诊断归类。 */
-export class AtlasError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
+export class AtlasError extends FrameworkError {}
 
 /** 待打包矩形表的统一校验（packAtlas / packAtlasRotating 共用同一口径）。 */
 function assertRects(rects: readonly AtlasRect[]): void {

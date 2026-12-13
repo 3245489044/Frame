@@ -9,6 +9,8 @@
  * 纯计算层不做拓扑简化；简化算法本身属第三批重投入，验证收益后再排期。
  */
 
+import { FrameworkError } from "../errors.js";
+
 /** LOD 档位声明：密度系数相对源模型折减，可选该档三角预算上限。 */
 export interface LodTier {
   /** 档位名（high / medium / low / 自定义），同一份方案内唯一。 */
@@ -37,15 +39,7 @@ export interface LodPlanResult {
 }
 
 /** LOD 层错误：稳定 code，供上层门禁/诊断归类。 */
-export class LodError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
+export class LodError extends FrameworkError {}
 
 /** 内置三档：高精度保留全部，中折半，低留四分之一。 */
 export const DEFAULT_LOD_TIERS: readonly LodTier[] = [

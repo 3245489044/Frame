@@ -9,6 +9,7 @@
  */
 
 import type { Aabb } from "../math/aabb.js";
+import { PHYS_EPS } from "../math/num.js";
 import { type Vec3, vec3 } from "../math/vec3.js";
 
 export interface MoveResult {
@@ -23,7 +24,7 @@ export interface RayHit {
   distance: number;
 }
 
-const EPS = 1e-4;
+const EPS = PHYS_EPS;
 
 export class AabbPhysicsWorld {
   readonly boxes: Aabb[] = [];

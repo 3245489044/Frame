@@ -13,26 +13,15 @@
  * 映射是「拉伸进槽位」而非保比例缩放，拉伸比仍由 `geometry/quality.ts` 门禁在写端校验。
  */
 
+import { FrameworkError } from "../errors.js";
 import type { AtlasSlot } from "./atlas.js";
+import { edgeKey } from "./topology.js";
 
 /** 归一化时判定包围盒退化的容差（岛 UV 长宽为 0 时按中心点处理）。 */
 const SIZE_EPS = 1e-12;
 
 /** UV 层错误：稳定 code，供上层门禁/诊断归类。 */
-export class UvError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
-
-/** 边键：两个顶点编号升序拼接（与 `geometry/quality.ts` 的 edgeKey 同格式）。 */
-function edgeKey(a: number, b: number): string {
-  return a < b ? `${a}|${b}` : `${b}|${a}`;
-}
+export class UvError extends FrameworkError {}
 
 /**
  * 标记接缝边：只被一个三角引用的边即网格开口 / UV 岛边界。

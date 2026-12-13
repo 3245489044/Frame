@@ -9,6 +9,7 @@
  * 合并/开孔——通用布尔求值器属第三批重投入，验证收益后再排期。
  */
 
+import { FrameworkError } from "../errors.js";
 import type { Aabb } from "../math/aabb.js";
 import { toVec3, vlength, vnormalize, type Vec3, type Vec3Input } from "../math/vec3.js";
 
@@ -37,15 +38,7 @@ export interface FeatureInstance {
 }
 
 /** 特征层错误：稳定 code，供上层门禁/诊断归类。 */
-export class FeatureError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
+export class FeatureError extends FrameworkError {}
 
 function assertFiniteVec3(value: Vec3Input, label: string, featureId: string): Vec3 {
   const v = toVec3(value);

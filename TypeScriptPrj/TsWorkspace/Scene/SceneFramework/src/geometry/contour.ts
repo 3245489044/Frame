@@ -28,8 +28,10 @@ export interface ContourIssue {
   readonly message: string;
 }
 
+import { GEOM_EPS } from "../math/num.js";
+
 const MIN_POINTS = 3;
-const EPS = 1e-9;
+const EPS = GEOM_EPS;
 
 /** 环的有向面积（鞋带公式）。正值 = 逆时针。 */
 export function ringArea(points: readonly ContourPoint[]): number {

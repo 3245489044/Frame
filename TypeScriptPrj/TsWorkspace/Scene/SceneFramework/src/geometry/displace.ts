@@ -9,6 +9,8 @@
  * 瓦楞这类「由高度图决定起伏」的几何化细节，细节进几何而不是只靠 normalMap。
  */
 
+import { GEOM_EPS, clamp, uvEdgeFade } from "../math/num.js";
+
 /** 高度图采样器：给定归一化 (u, v)，返回 0..1 的高度。 */
 export type HeightSampler = (u: number, v: number) => number;
 
@@ -30,21 +32,6 @@ export interface DisplaceResult {
   readonly displacements: Float32Array;
   /** 采样的顶点数。 */
   readonly vertexCount: number;
-}
-
-const EPS = 1e-9;
-
-function clamp(value: number, lo: number, hi: number): number {
-  return value < lo ? lo : value > hi ? hi : value;
-}
-
-/** 单边线性衰减：距离边缘小于 fade 时按比例收至 0。 */
-function edgeFactor(u: number, v: number, fade: number): number {
-  if (fade <= EPS) return 1;
-  const du = Math.min(u, 1 - u);
-  const dv = Math.min(v, 1 - v);
-  const d = Math.min(du, dv);
-  return clamp(d / fade, 0, 1);
 }
 
 /**
@@ -85,8 +72,8 @@ export function computeDisplacement(
       maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
     }
   }
-  const spanX = Math.max(maxX - minX, EPS);
-  const spanY = Math.max(maxY - minY, EPS);
+  const spanX = Math.max(maxX - minX, GEOM_EPS);
+  const spanY = Math.max(maxY - minY, GEOM_EPS);
 
   const displacements = new Float32Array(vertexCount);
   for (let i = 0; i < vertexCount; i++) {
@@ -100,8 +87,8 @@ export function computeDisplacement(
       v = (positions[i * 3 + 1] - minY) / spanY;
     }
     const h = clamp(sampler(clamp(u, 0, 1), clamp(v, 0, 1)), 0, 1);
-    const relief = clamp(h - offset, 0, 1) / Math.max(1 - offset, EPS);
-    const edge = edgeFactor(clamp(u, 0, 1), clamp(v, 0, 1), fade);
+    const relief = clamp(h - offset, 0, 1) / Math.max(1 - offset, GEOM_EPS);
+    const edge = uvEdgeFade(clamp(u, 0, 1), clamp(v, 0, 1), fade);
     let disp = (relief - 0.5) * 2 * amplitude * edge;
     if (maxDisp !== undefined) disp = clamp(disp, -maxDisp, maxDisp);
     displacements[i] = disp;

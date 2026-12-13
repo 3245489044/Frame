@@ -15,18 +15,11 @@
  * - 纯函数：同声明同参数逐位一致，不含随机、不读全局状态。
  */
 
+import { FrameworkError } from "../errors.js";
 import { toVec3, type Vec3, type Vec3Input } from "../math/vec3.js";
 
 /** 阵列层错误：稳定 code，供上层门禁与诊断归类。 */
-export class PatternError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
+export class PatternError extends FrameworkError {}
 
 export type PatternAxis = "x" | "y" | "z";
 export type PatternPlane = "xy" | "xz" | "yz";

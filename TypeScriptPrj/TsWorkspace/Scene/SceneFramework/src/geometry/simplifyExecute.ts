@@ -20,7 +20,9 @@
  * - 不产 GLB、不碰 THREE、不读全局，同输入同输出。
  */
 
+import { triArea3d } from "../math/vec3.js";
 import { QUALITY_GATE } from "./quality.js";
+import { edgeHigh, edgeKeyNumeric as edgeKey, edgeLow } from "./topology.js";
 
 /** 待简化的原始网格（属性按顶点对齐）。 */
 export interface SimplifyMeshSource {
@@ -140,20 +142,6 @@ function vertexCountOf(positions: ArrayLike<number>): number {
   return positions.length / 3;
 }
 
-/** 三角面积（0.5 × 叉积模长，与 geometry/quality.ts 同口径）。 */
-function triangleArea(positions: ArrayLike<number>, a: number, b: number, c: number): number {
-  const ax = positions[a * 3] as number;
-  const ay = positions[a * 3 + 1] as number;
-  const az = positions[a * 3 + 2] as number;
-  const ux = (positions[b * 3] as number) - ax;
-  const uy = (positions[b * 3 + 1] as number) - ay;
-  const uz = (positions[b * 3 + 2] as number) - az;
-  const vx = (positions[c * 3] as number) - ax;
-  const vy = (positions[c * 3 + 1] as number) - ay;
-  const vz = (positions[c * 3 + 2] as number) - az;
-  return 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
-}
-
 /** 三角单位法线；退化返回 false（out 清零）。 */
 function triangleNormal(
   positions: ArrayLike<number>,
@@ -228,17 +216,6 @@ function quadricErrorAt(quadrics: Float64Array, node: number, x: number, y: numb
     2 * (quadrics[base + 8] as number) * z +
     (quadrics[base + 9] as number)
   );
-}
-
-/** 无向边键（顶点数 < 2^26 时单整数键足够，本项目单网格最多几万顶点）。 */const EDGE_STRIDE = 67108864;
-function edgeKey(a: number, b: number): number {
-  return a < b ? a * EDGE_STRIDE + b : b * EDGE_STRIDE + a;
-}
-function edgeLow(key: number): number {
-  return (key - (key % EDGE_STRIDE)) / EDGE_STRIDE;
-}
-function edgeHigh(key: number): number {
-  return key % EDGE_STRIDE;
 }
 
 /** 最小堆：按代价升序，同代价按入堆顺序（确定性）。 */
@@ -427,7 +404,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     (incident[a] as Set<number>).add(tri);
     (incident[b] as Set<number>).add(tri);
     (incident[c] as Set<number>).add(tri);
-    triArea[tri] = triangleArea(flat, a, b, c);
+    triArea[tri] = triArea3d(flat, a, b, c);
     triangleNormal(flat, a, b, c, scratch);
     const nx = scratch[0] as number;
     const ny = scratch[1] as number;
@@ -641,7 +618,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       const nb = triB[tri] === a ? b : (triB[tri] as number);
       const nc = triC[tri] === a ? b : (triC[tri] as number);
       if (na === nb || nb === nc || nc === na) continue; // 塌成一个点：按退化处理。
-      if (triangleArea(flat, na, nb, nc) < params.degenerateArea) continue;
+      if (triArea3d(flat, na, nb, nc) < params.degenerateArea) continue;
       triangleNormal(flat, na, nb, nc, scratch);
       const dot =
         (scratch[0] as number) * (triNormal[tri * 3] as number) +
@@ -690,7 +667,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       const na = triA[tri] as number;
       const nb = triB[tri] as number;
       const nc = triC[tri] as number;
-      triArea[tri] = triangleArea(flat, na, nb, nc);
+      triArea[tri] = triArea3d(flat, na, nb, nc);
       triangleNormal(flat, na, nb, nc, scratch);
       triNormal[tri * 3] = scratch[0] as number;
       triNormal[tri * 3 + 1] = scratch[1] as number;
@@ -789,7 +766,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       areaDegenerate++;
       continue;
     }
-    if (triangleArea(flat, a, b, c) < params.degenerateArea) {
+    if (triArea3d(flat, a, b, c) < params.degenerateArea) {
       areaDegenerate++;
       continue;
     }

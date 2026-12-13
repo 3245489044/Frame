@@ -12,20 +12,13 @@
  * - 对齐 / 搭接 / 贴合作为约束类型枚举登记；具体几何吸附留待装配层第二版。
  */
 
+import { FrameworkError } from "../errors.js";
 import { mat4Compose, mat4Multiply, type Mat4 } from "../math/mat4.js";
 import { quatFromEuler } from "../math/quat.js";
 import { toVec3, vec3, type Vec3Input } from "../math/vec3.js";
 
 /** 模板层错误：稳定 code，供上层门禁/诊断归类。 */
-export class TemplateError extends Error {
-  readonly code: string;
-  readonly detail: unknown;
-  constructor(code: string, message: string, detail?: unknown) {
-    super(message);
-    this.code = code;
-    this.detail = detail;
-  }
-}
+export class TemplateError extends FrameworkError {}
 
 export type ConstraintKind = "align" | "butt" | "fit" | "mirror";
 

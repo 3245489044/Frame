@@ -27,3 +27,20 @@ export const smoothstep = (edge0: number, edge1: number, value: number): number 
 
 /** 单位区间平滑，等价于 smoothstep(0, 1, t)。 */
 export const smoothstep01 = (t: number): number => smoothstep(0, 1, t);
+
+/** 几何计算容差：退化长度/面积判定（共享同一出处，避免各模块各写一个 1e-9）。 */
+export const GEOM_EPS = 1e-9;
+
+/** 物理/数值容差：与几何容差分档，供物理世界等需要更宽阈值的模块使用。 */
+export const PHYS_EPS = 1e-4;
+
+/**
+ * UV 边界一圈衰减：距离边缘小于 fade 时按比例收至 0，返回 0..1。
+ * 供几何置换与图层混合共用同一口径；fade ≤ 0 时不衰减。
+ */
+export function uvEdgeFade(u: number, v: number, fade: number): number {
+  if (fade <= 0) return 1;
+  const du = Math.min(u, 1 - u);
+  const dv = Math.min(v, 1 - v);
+  return clamp(Math.min(du, dv) / fade, 0, 1);
+}

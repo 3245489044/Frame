@@ -17,9 +17,12 @@
     <NoWarn>1701;1702;1591;CS8618;CS8625;CS8632;CS8603;CS8601;CS8604;CS8602;CS8600;CS8619;CS8714;CS8622;CS8629;CS8605;CS8765;CS8766;CS8768;CS8634;CS8620;CA1416</NoWarn>
   </PropertyGroup>
 
-  <!-- 统一输出目录 -->
+  <!-- 统一输出目录：与 CsharpPrj 权威目录一致（BuildOutput\$(Configuration)\，无 TFM 段）。
+       禁在此引用 $(TargetFramework)：Directory.Build.props 求值早于项目自身 TFM 定义，
+       会把兜底值 net10.0-windows 固化进 OutputPath ⇒ net10.0 程序集（如 CSG.Unified）落错目录，
+       消费方 ProjectReference 解析到不存在的 Debug\net10.0-windows\*.dll（CS0006）。 -->
   <PropertyGroup>
-    <OutputPath>$(MSBuildThisFileDirectory)..\BuildOutput\$(Configuration)\$(TargetFramework)\</OutputPath>
+    <OutputPath>$(MSBuildThisFileDirectory)..\BuildOutput\$(Configuration)\</OutputPath>
     <IntermediateOutputPath>$(MSBuildThisFileDirectory)..\BuildOutput\obj\$(MSBuildProjectName)\</IntermediateOutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>

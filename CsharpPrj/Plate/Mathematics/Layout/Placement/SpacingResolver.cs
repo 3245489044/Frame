@@ -9,21 +9,21 @@ namespace MathematicalAlgorithms.Layout.Placement;
 /// </summary>
 public static class SpacingResolver
 {
-    /// <summary>检查候选足印是否满足与所有已接受站点的最小间距。</summary>
+    /// <summary>检查候选足印是否满足与所有已接受站点的最小间距；格宽由布局格规格注入。</summary>
     public static bool SatisfiesSpacing(
         LayoutFootprint candidate,
         IReadOnlyList<LayoutFootprint> accepted,
         LayoutConstraints constraints,
+        LayoutGridSpec grid,
         out IReadOnlyList<string> tags)
     {
         ArgumentNullException.ThrowIfNull(accepted);
         constraints.Validate();
+        grid.Validate();
 
         var violations = new List<string>();
-        // 约束中的间距单位为 cm；格宽由足印边界口径隐含为 1 格，
-        // 这里按每格 1cm 做保守换算，避免把 cm 间距误当格数。
-        double minXCells = Math.Max(0, constraints.MinSpacingXCm);
-        double minZCells = Math.Max(0, constraints.MinSpacingZCm);
+        double minXCells = Math.Max(0, constraints.MinSpacingXCm / grid.CellCm);
+        double minZCells = Math.Max(0, constraints.MinSpacingZCm / grid.CellCm);
 
         foreach (var existing in accepted)
         {

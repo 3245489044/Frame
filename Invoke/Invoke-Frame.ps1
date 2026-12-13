@@ -240,6 +240,22 @@ $dispatchTable = Import-DispatchTable -Path (Join-Path $PSScriptRoot 'entries.ps
 $entry = Get-DispatchEntry -Table $dispatchTable -Action $Action
 $bound = $PSBoundParameters
 
+# RawForward（表声明）：目标只声明 RawArgs 时，点名项按 `--name value` 折进 RawArgs。
+# 否则本入口同名形参会按目标形参绑定 ⇒ arg-contract 判「未声明」丢弃（--intent/--configuration 即此形态）。
+if ($entry.ContainsKey('RawForward')) {
+    foreach ($name in @($entry['RawForward'])) {
+        if (-not $bound.ContainsKey($name)) { continue }
+        $value = $bound[$name]
+        $bound.Remove($name)
+        if ($null -eq $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace([string]$value))) { continue }
+        $token = '--' + ([string]$name).ToLowerInvariant()
+        $raw = [System.Collections.Generic.List[string]]::new()
+        if ($bound.ContainsKey('RawArgs')) { foreach ($a in @($bound['RawArgs'])) { $raw.Add([string]$a) } }
+        if (-not $raw.Contains($token)) { $raw.Add($token); $raw.Add([string]$value) }
+        $bound['RawArgs'] = @($raw)
+    }
+}
+
 # CSV 变体归一（P4）：覆盖同名数组形参后自身移除，避免透传到目标脚本。
 $csvMap = @(
     @{ Csv = 'OnlyCsv'; Name = 'Only' },

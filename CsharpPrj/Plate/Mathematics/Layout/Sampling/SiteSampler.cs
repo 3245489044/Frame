@@ -34,27 +34,31 @@ public sealed class SiteSampler
         for (int i = 0; i < types.Count; i++)
             weights[i] = types[i].Weight;
 
+        var fallback = types[0].Validate();
         var sites = new List<LayoutSite>(_constraints.MaxSites);
-        int produced = 0;
 
         for (int siteIndex = 0; siteIndex < _constraints.MaxSites; siteIndex++)
         {
             var siteScope = _scope.Child("site").Child(siteIndex);
             var stream = siteScope.Stream();
 
-            int typeIndex = stream.NextWeightedIndex(weights);
-            var type = types[typeIndex];
             var anchor = anchors[siteIndex % anchors.Count];
+            var type = fallback;
+            if (types.Count > 0)
+            {
+                int typeIndex = stream.NextWeightedIndex(weights);
+                type = types[typeIndex];
+            }
 
-            double jitterX = stream.NextRange(-type.JitterXCm, type.JitterXCm);
-            double jitterZ = stream.NextRange(-type.JitterZCm, type.JitterZCm);
-            double yaw = stream.NextRange(-type.MaxRotationYaw, type.MaxRotationYaw);
+            double jitterX = type.JitterXCm > 0 ? stream.NextRange(-type.JitterXCm, type.JitterXCm) : 0.0;
+            double jitterZ = type.JitterZCm > 0 ? stream.NextRange(-type.JitterZCm, type.JitterZCm) : 0.0;
+            double yaw = type.MaxRotationYaw > 0 ? stream.NextRange(-type.MaxRotationYaw, type.MaxRotationYaw) : 0.0;
 
             var site = new LayoutSite(
                 SiteId: $"site-{siteIndex}",
                 TypeId: type.TypeId,
                 CenterXCm: anchor.XCm + jitterX,
-                CenterYCm: 0,
+                CenterYCm: _grid.CenterY(_grid.MinY),
                 CenterZCm: anchor.ZCm + jitterZ,
                 FootprintXCm: type.FootprintXCm,
                 FootprintZCm: type.FootprintZCm,
@@ -64,7 +68,6 @@ public sealed class SiteSampler
                 SeedKey: (int)siteScope.Key);
 
             sites.Add(site);
-            produced++;
         }
 
         return sites;

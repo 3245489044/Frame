@@ -352,7 +352,8 @@ function Write-LaunchVerdict {
     }
     $healthy = ($v.acceptance -eq 'green') -and ($null -ne $v.build) -and ([string]$v.build.result -eq 'ok') -and (-not [bool]$v.build.faulted)
     # 环境裁决（单一计算）：healthy ∧ closure 不红 ⇒ green；否则 degraded（红的具体原因由 S5c 信封给出）。
-    $closureOk = ($null -eq $v.closure) -or ([string]$v.closure.result -eq 'ok')
+    # closure 红 = fail/unavailable（与 S5c 信封同口径）；skipped 是「没判」而非红，不得独自把环境压成 degraded。
+    $closureOk = ($null -eq $v.closure) -or (@('ok', 'skipped') -contains [string]$v.closure.result)
     $v.environment = if ($healthy -and $closureOk) { 'green' } else { 'degraded' }
     $line = '[V] 启动判定：intent={0} environment={1} decision={2} build={3} closure={4} acceptance={5}' -f $v.intent, $v.environment, $v.decision, $buildText, $closureText, $v.acceptance
     Write-LaunchTrace 'EVIDENCE' $line

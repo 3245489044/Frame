@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace MathematicalAlgorithms.Layout;
 
-/// <summary>布局拒绝原因。</summary>
+/// <summary>布局拒绝原因（中性枚举；不绑定玩法/材质）。</summary>
 public enum PlacementRejectionReason
 {
     /// <summary>未拒绝。</summary>
@@ -34,7 +34,7 @@ public enum PlacementRejectionReason
     TypeRejected = 8,
 }
 
-/// <summary>单站点布局结果：接受/拒绝、足印、落点与诊断标签。</summary>
+/// <summary>单站点布局结果：接受/拒绝、足印、落点与诊断标签。不可变。</summary>
 public sealed record LayoutPlacement
 {
     public LayoutPlacement(
@@ -86,6 +86,7 @@ public sealed record LayoutPlacement
     /// <summary>诊断标签（只读），例如冲突格、间距方向、支撑列状态。</summary>
     public IReadOnlyList<string> RejectionTags { get; }
 
+    /// <summary>构造拒绝结果（足印置空，落点沿用站点中心）。</summary>
     public static LayoutPlacement Rejected(
         LayoutSite site,
         PlacementRejectionReason reason,

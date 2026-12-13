@@ -14,6 +14,8 @@
     #             本表禁再写 Map（ANTI-DUAL-COMPOSITION：双写必漂移）。
     #   Always  : 未显式绑定也下发（取入口默认值）的形参名
     #   Fixed   : 常量目标形参（如转发到「单一入口 + -Action」形态）
+    #   RawForward : 入口形参名 → 目标 RawArgs 通道（`--name value`）。目标只声明 RawArgs 时，
+    #             同名形参若按目标形参绑定会被 arg-contract 判「未声明」并丢弃（语义静默丢失）。
     #   Options : SpecCli 选项表 @{ Param; Token; Always?; Switch?; Repeat? }
     #
     # 依赖方向（硬约束）：Frame\Invoke 只转发，不含业务逻辑；本表须为纯数据（Import-PowerShellDataFile）。
@@ -131,6 +133,8 @@
             Kind = 'Ps'
             Target = '..\PowerShellScript\Share\Launch\Invoke-LaunchEntry.ps1'
             Renames = @{ EntryId = 'Entry' }
+            # 启动契约白名单里的同名项：目标只经 RawArgs 解析，必须保持 `--name value` 形态。
+            RawForward = @('Intent', 'Configuration')
         }
         'invoke-launch-selftest' = @{
             Kind = 'Ps'

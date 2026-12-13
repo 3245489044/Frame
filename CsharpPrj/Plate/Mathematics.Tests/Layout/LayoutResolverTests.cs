@@ -100,7 +100,7 @@ public sealed class LayoutResolverTests
         var first = FootprintPlanner.Plan(MakeSite("a", centerX: 0), grid, constraints);
         var second = FootprintPlanner.Plan(MakeSite("b", centerX: 64), grid, constraints);
 
-        var satisfies = SpacingResolver.SatisfiesSpacing(second, new[] { first }, constraints, out var tags);
+        var satisfies = SpacingResolver.SatisfiesSpacing(second, new[] { first }, constraints, grid, out var tags);
 
         Assert.False(satisfies);
         Assert.NotEmpty(tags);
@@ -114,7 +114,7 @@ public sealed class LayoutResolverTests
         var first = FootprintPlanner.Plan(MakeSite("a", centerX: 0), grid, constraints);
         var second = FootprintPlanner.Plan(MakeSite("b", centerX: 128), grid, constraints);
 
-        var satisfies = SpacingResolver.SatisfiesSpacing(second, new[] { first }, constraints, out var tags);
+        var satisfies = SpacingResolver.SatisfiesSpacing(second, new[] { first }, constraints, grid, out var tags);
 
         Assert.True(satisfies);
         Assert.Empty(tags);
@@ -128,7 +128,7 @@ public sealed class LayoutResolverTests
         var footprint = FootprintPlanner.Plan(site, grid, constraints);
         var probe = new Probe { ColumnTopByColumn = static (_, _, _) => null };
 
-        var reason = LandingResolver.Resolve(footprint, probe, constraints, out _, out var tags);
+        var reason = LandingResolver.Resolve(footprint, probe, constraints, grid, out _, out var tags);
 
         Assert.Equal(PlacementRejectionReason.NoSupport, reason);
         Assert.NotEmpty(tags);
@@ -142,7 +142,7 @@ public sealed class LayoutResolverTests
         var footprint = FootprintPlanner.Plan(site, grid, constraints);
         var probe = new Probe { ColumnTopByColumn = static (_, _, fallback) => fallback + 1 };
 
-        var reason = LandingResolver.Resolve(footprint, probe, constraints, out _, out var tags);
+        var reason = LandingResolver.Resolve(footprint, probe, constraints, grid, out _, out var tags);
 
         Assert.Equal(PlacementRejectionReason.StartBlocked, reason);
         Assert.NotEmpty(tags);
@@ -156,9 +156,21 @@ public sealed class LayoutResolverTests
         var footprint = FootprintPlanner.Plan(site, grid, constraints);
         var probe = new Probe { ColumnTopByColumn = static (_, _, fallback) => fallback };
 
-        var reason = LandingResolver.Resolve(footprint, probe, constraints, out int supportTopY, out _);
+        var reason = LandingResolver.Resolve(footprint, probe, constraints, grid, out int supportTopY, out _);
 
         Assert.Equal(PlacementRejectionReason.None, reason);
         Assert.Equal(footprint.MinY, supportTopY);
+    }
+
+    [Fact]
+    public void RotatedFootprint_DropsCellsOutsideLocalRectangle()
+    {
+        var (grid, constraints) = MakeFixture();
+        var site = MakeSite("rotated", 0, 0, 32, 32, 64) with { RotationYaw = Math.PI / 4 };
+        var footprint = FootprintPlanner.Plan(site, grid, constraints);
+
+        Assert.NotEmpty(footprint.Cells);
+        foreach (var cell in footprint.Cells)
+            Assert.True(footprint.Contains(cell.X, cell.Y, cell.Z));
     }
 }

@@ -14,9 +14,9 @@ public readonly record struct LayoutConstraints(
     /// <summary>约束参数必须非负；站点预算必须为正；支撑深度必须为正。</summary>
     public LayoutConstraints Validate()
     {
-        if (MinSpacingXCm < 0 || MinSpacingZCm < 0)
-            throw new ArgumentOutOfRangeException(nameof(MinSpacingXCm), "间距不能为负");
-        if (FootprintMarginCm < 0)
+        if (double.IsNaN(MinSpacingXCm) || double.IsNaN(MinSpacingZCm) || MinSpacingXCm < 0 || MinSpacingZCm < 0)
+            throw new ArgumentOutOfRangeException(nameof(MinSpacingXCm), "间距必须为有限非负数");
+        if (double.IsNaN(FootprintMarginCm) || FootprintMarginCm < 0)
             throw new ArgumentOutOfRangeException(nameof(FootprintMarginCm), "足印余量不能为负");
         if (!(SupportDepthCm > 0) || double.IsNaN(SupportDepthCm))
             throw new ArgumentOutOfRangeException(nameof(SupportDepthCm), SupportDepthCm, "支撑扫描深度必须为正");

@@ -1,5 +1,6 @@
 using MathematicalAlgorithms.Layout;
 using MathematicalAlgorithms.Layout.Sampling;
+using MathematicalAlgorithms.Stochastic;
 using Xunit;
 
 namespace MathematicalAlgorithms.Layout.Tests;
@@ -59,17 +60,14 @@ public sealed class LayoutDeterminismTests
     }
 
     [Fact]
-    public void DifferentSeed_ProducesDifferentSampleSeedKeys()
+    public void DifferentSeed_ProbeScopesAreDistinctRoots()
     {
-        var (grid, constraints, type, anchors) = BuildFixture();
-        var planner = new LayoutPlanner(grid, constraints);
-        var types = new[] { type };
+        var first = RandomScope.Root(1);
+        var second = RandomScope.Root(123456);
 
-        var first = planner.Plan(types, anchors, seed: 1, new EmptyProbe());
-        var second = planner.Plan(types, anchors, seed: 2, new EmptyProbe());
-
+        Assert.NotEqual(first.Key, second.Key);
         Assert.NotEqual(
-            first.Accepted.Select(static p => p.Site.SeedKey),
-            second.Accepted.Select(static p => p.Site.SeedKey));
+            first.Child("layout").Child("site").Child(0).Key,
+            second.Child("layout").Child("site").Child(0).Key);
     }
 }

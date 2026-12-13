@@ -42,6 +42,8 @@
     <Compile Remove="XmlMethod\**\*.cs" />
     <!-- ★ 同族独立子项目（Mathematics/RoslynMethod）：聚合项目经 ProjectReference 引用，须排除其源码避免类型在 Plate.dll 重复编译（CS0433） -->
     <Compile Remove="Mathematics\**\*.cs" />
+    <!-- ★ 测试工程（Mathematics.Tests）：独立 xunit 工程，源码不得进伞聚合（否则 Plate 缺 xunit 引用 ⇒ CS0246，任何 Plate 重建都失败） -->
+    <Compile Remove="Mathematics.Tests\**\*.cs" />
     <!-- ★ 通用公式拟合离线框架（Mathematics.Tools）：独立 Exe，不进伞聚合；只排除源码，不引用 -->
     <Compile Remove="Mathematics.Tools\**\*.cs" />
     <Compile Remove="RoslynMethod\**\*.cs" />

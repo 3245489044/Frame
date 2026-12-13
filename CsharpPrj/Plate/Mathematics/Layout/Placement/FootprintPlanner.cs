@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace MathematicalAlgorithms.Layout.Placement;
 
@@ -37,15 +38,59 @@ public static class FootprintPlanner
         int sizeY = Math.Max(1, maxY - minY + 1);
         int sizeZ = Math.Max(1, maxZ - minZ + 1);
 
+        var cells = EnumerateRotatedCells(
+            site, grid, constraints,
+            minX, minY, minZ, sizeX, sizeY, sizeZ);
+
         var footprint = new LayoutFootprint(
             site.SiteId,
             minX, minY, minZ,
             sizeX, sizeY, sizeZ,
             site.RotationYaw,
             PriorityOf(site.TypeId),
-            Array.Empty<LayoutFootprintCell>());
+            cells);
 
         return footprint;
+    }
+
+    /// <summary>
+    /// 枚举足印覆盖格。当前先给出保守 AABB 覆盖；yaw ≠ 0 时把矩形四个角转回站点局部坐标，
+    /// 只保留落在未旋转矩形内的格，避免旋转足印把整片方形空地都算成占用。
+    /// </summary>
+    private static IReadOnlyList<LayoutFootprintCell> EnumerateRotatedCells(
+        LayoutSite site,
+        LayoutGridSpec grid,
+        LayoutConstraints constraints,
+        int minX,
+        int minY,
+        int minZ,
+        int sizeX,
+        int sizeY,
+        int sizeZ)
+    {
+        bool axisAligned = Math.Abs(site.RotationYaw) < 1e-9;
+        if (axisAligned) return Array.Empty<LayoutFootprintCell>();
+
+        double halfX = site.FootprintXCm * 0.5 + constraints.FootprintMarginCm;
+        double halfZ = site.FootprintZCm * 0.5 + constraints.FootprintMarginCm;
+        double cos = Math.Cos(-site.RotationYaw);
+        double sin = Math.Sin(-site.RotationYaw);
+        var cells = new List<LayoutFootprintCell>(sizeX * sizeY * sizeZ);
+
+        for (int z = minZ; z < minZ + sizeZ; z++)
+        for (int y = minY; y < minY + sizeY; y++)
+        for (int x = minX; x < minX + sizeX; x++)
+        {
+            double worldX = grid.CenterX(x);
+            double worldZ = grid.CenterZ(z);
+            double localX = cos * (worldX - site.CenterXCm) - sin * (worldZ - site.CenterZCm);
+            double localZ = sin * (worldX - site.CenterXCm) + cos * (worldZ - site.CenterZCm);
+
+            if (Math.Abs(localX) > halfX + 1e-9 || Math.Abs(localZ) > halfZ + 1e-9) continue;
+            cells.Add(new LayoutFootprintCell(x, y, z, LayoutPart.Unknown));
+        }
+
+        return cells;
     }
 
     /// <summary>足印是否完整落在矩阵边界内。</summary>

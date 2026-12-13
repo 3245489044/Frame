@@ -10,24 +10,26 @@ namespace MathematicalAlgorithms.Layout.Placement;
 public static class LandingResolver
 {
     /// <summary>
-    /// 检查足印支撑。返回裁决原因、支撑顶面高度（格 Y）与探针标签。
+    /// 检查足印支撑。返回裁决原因、支撑顶面高度（格 Y）与探针标签；格宽由布局格规格注入。
     /// </summary>
     public static PlacementRejectionReason Resolve(
         LayoutFootprint footprint,
         ILayoutOccupancyProbe probe,
         LayoutConstraints constraints,
+        LayoutGridSpec grid,
         out int supportTopY,
         out IReadOnlyList<string> tags)
     {
         ArgumentNullException.ThrowIfNull(probe);
         constraints.Validate();
+        grid.Validate();
 
         supportTopY = 0;
         var found = new List<string>();
         bool hasSupport = false;
 
         int startY = footprint.MinY;
-        int stopY = footprint.MinY - (int)Math.Ceiling(constraints.SupportDepthCm);
+        int stopY = footprint.MinY - (int)Math.Ceiling(constraints.SupportDepthCm / grid.CellCm);
 
         for (int z = footprint.MinZ; z <= footprint.MaxZ; z++)
         for (int x = footprint.MinX; x <= footprint.MaxX; x++)

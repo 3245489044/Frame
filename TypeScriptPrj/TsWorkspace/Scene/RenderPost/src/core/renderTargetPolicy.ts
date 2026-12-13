@@ -43,10 +43,10 @@ export interface SsaoPolicy {
  */
 export function ssaoPolicy(quality: Quality): SsaoPolicy {
   const rank = qualityRank(quality);
-  if (rank >= 4) return { radius: 1.1, intensity: 1.7 };
-  if (rank === 3) return { radius: 1.0, intensity: 1.6 };
-  if (rank === 2) return { radius: 0.85, intensity: 1.5 };
-  return { radius: 0.7, intensity: 1.3 };
+  if (rank >= 4) return { radius: 1.35, intensity: 1.9 };
+  if (rank === 3) return { radius: 1.2, intensity: 1.8 };
+  if (rank === 2) return { radius: 1.0, intensity: 1.6 };
+  return { radius: 0.8, intensity: 1.4 };
 }
 
 /** Pure size policy extracted from PostPipeline.setSize; values remain in drawing-buffer pixels. */

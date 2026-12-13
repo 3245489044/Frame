@@ -4,7 +4,9 @@
  * 口径（各项目共用，与具体画面无关）：
  * - 视角增量按帧消费（`consumeLook`），消费后归零；未锁定指针时不累计。
  * - 界面夺走输入（`captured`）时，移动/射击/摇杆一律归零，但按键集合仍然记录，
- *   面板自己还能读 Esc/Tab；捕获瞬间清掉触控脉冲，避免关面板后"隔空开一枪"。
+ *   面板自己还能读 Esc/Tab；捕获瞬间清掉鼠标按住与触控脉冲，避免关面板后"隔空开一枪"。
+ * - 鼠标左右键只在指针锁定态才记入原始态；未锁定 / 被捕获时的按压不落地，
+ *   避免失焦瞬间的残留按住污染 ADS 或开火。
  * - 触控按钮用 `data-touch` 标出动作名；摇杆由宿主的 zone/knob 两个元素给出。
  * - 触摸拖视角的落点若命中界面元素（选择器由宿主注入），一律忽略。
  */
@@ -31,6 +33,11 @@ export interface PointerInputOptions {
   readonly touchLookScale?: number;
   /** 需要吞掉默认行为的按键码（指针锁下空格会滚动、Tab 会切焦点）。 */
   readonly preventDefaultCodes?: readonly string[];
+  /**
+   * 是否拦截 `contextmenu` 右键菜单。FPS 类输入默认拦截，避免抬枪（ADS）时弹出
+   * 浏览器原生菜单打断锁定与视角；纯检视 / 轨道面板可显式关掉。
+   */
+  readonly suppressContextMenu?: boolean;
 }
 
 export class PointerInput {
@@ -53,15 +60,21 @@ export class PointerInput {
   private readonly touchHeld = new Set<string>();
   private readonly moveTouchId = new Map<number, { x: number; y: number }>();
   private readonly preventCodes: readonly string[];
+  private readonly suppressContextMenu: boolean;
+  /** 已挂载的全局 / 画布监听，dispose 时逐一摘除，避免面板重建后泄漏订阅。 */
+  private readonly detach: Array<() => void> = [];
+  private disposed = false;
 
   constructor(private readonly options: PointerInputOptions) {
     this.preventCodes = options.preventDefaultCodes ?? [];
-    window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('mousedown', this.onMouseDown);
-    window.addEventListener('mouseup', this.onMouseUp);
-    window.addEventListener('mousemove', this.onMouseMove);
-    options.canvas.addEventListener('click', this.requestLock);
+    this.suppressContextMenu = options.suppressContextMenu ?? true;
+    this.bindWindow('keydown', this.onKeyDown);
+    this.bindWindow('keyup', this.onKeyUp);
+    this.bindWindow('mousedown', this.onMouseDown);
+    this.bindWindow('mouseup', this.onMouseUp);
+    this.bindWindow('mousemove', this.onMouseMove);
+    this.bindDocument('contextmenu', this.onContextMenu);
+    this.bindElement(this.options.canvas, 'click', this.requestLock);
     this.bindTouch();
   }
 
@@ -90,7 +103,9 @@ export class PointerInput {
     if (this.captured === value) return;
     this.captured = value;
     if (!value) return;
-    // 捕获瞬间清掉卡住的触控脉冲与视角增量，避免关闭面板后"隔空开一枪"。
+    // 捕获瞬间清掉卡住的鼠标按住、触控脉冲与视角增量，避免关闭面板后"隔空开一枪"。
+    this.mouseDownRaw = false;
+    this.rightDownRaw = false;
     this.pulses.clear();
     this.touchHeld.clear();
     this.mouseDX = 0;
@@ -156,6 +171,34 @@ export class PointerInput {
     return this.captured ? false : this.touchHeld.has(name);
   }
 
+  /** 摘除全部已挂载监听；宿主卸载 / 面板重建时调用，杜绝泄漏的全局订阅。 */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const off of this.detach) off();
+    this.detach.length = 0;
+    this.resetTransient();
+  }
+
+  private bindWindow<K extends keyof WindowEventMap>(type: K, handler: (event: WindowEventMap[K]) => void): void {
+    window.addEventListener(type, handler);
+    this.detach.push(() => window.removeEventListener(type, handler));
+  }
+
+  private bindElement<K extends keyof HTMLElementEventMap>(
+    target: HTMLElement,
+    type: K,
+    handler: (event: HTMLElementEventMap[K]) => void,
+  ): void {
+    target.addEventListener(type, handler);
+    this.detach.push(() => target.removeEventListener(type, handler));
+  }
+
+  private bindDocument<K extends keyof DocumentEventMap>(type: K, handler: (event: DocumentEventMap[K]) => void): void {
+    document.addEventListener(type, handler);
+    this.detach.push(() => document.removeEventListener(type, handler));
+  }
+
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     this.keys.add(e.code);
     if (this.preventCodes.includes(e.code)) e.preventDefault();
@@ -165,7 +208,12 @@ export class PointerInput {
     this.keys.delete(e.code);
   };
 
+  /**
+   * 鼠标按压只在锁定且未被捕获时落地；未锁定（菜单 / 面板 / 失焦）与捕获态的按压
+   * 一律忽略，避免残留按住抬枪或开火。触控按钮走自己的 `pointerdown` 通道，不经此门控。
+   */
   private readonly onMouseDown = (e: MouseEvent): void => {
+    if (!this.locked || this.captured) return;
     if (e.button === 0) this.mouseDownRaw = true;
     if (e.button === 2) this.rightDownRaw = true;
   };
@@ -176,9 +224,13 @@ export class PointerInput {
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
-    if (!this.locked) return;
+    if (!this.locked || this.captured) return;
     this.mouseDX += e.movementX;
     this.mouseDY += e.movementY;
+  };
+
+  private readonly onContextMenu = (e: Event): void => {
+    if (this.suppressContextMenu) e.preventDefault();
   };
 
   private bindTouch(): void {
@@ -205,14 +257,14 @@ export class PointerInput {
       stick.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
     };
 
-    stick.zone.addEventListener('pointerdown', (e) => {
+    this.bindElement(stick.zone, 'pointerdown', (e) => {
       const r = rect(stick.zone);
       const centre = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       this.moveTouchId.set(e.pointerId, centre);
       updateStick(e.clientX, e.clientY, centre);
     });
 
-    stick.zone.addEventListener('pointermove', (e) => {
+    this.bindElement(stick.zone, 'pointermove', (e) => {
       const origin = this.moveTouchId.get(e.pointerId);
       if (origin) updateStick(e.clientX, e.clientY, origin);
     });
@@ -223,21 +275,21 @@ export class PointerInput {
       this.stickYRaw = 0;
       stick.knob.style.transform = 'translate(-50%, -50%)';
     };
-    stick.zone.addEventListener('pointerup', endStick);
-    stick.zone.addEventListener('pointercancel', endStick);
+    this.bindElement(stick.zone, 'pointerup', endStick);
+    this.bindElement(stick.zone, 'pointercancel', endStick);
   }
 
   private bindTouchButtons(selector: string): void {
     const fire = this.options.fireAction ?? 'fire';
     document.querySelectorAll<HTMLElement>(selector).forEach((btn) => {
       const name = btn.dataset.touch ?? '';
-      btn.addEventListener('pointerdown', (e) => {
+      this.bindElement(btn, 'pointerdown', (e) => {
         e.stopPropagation();
         this.pulses.add(name);
         this.touchHeld.add(name);
         if (name === fire) this.mouseDownRaw = true;
       });
-      btn.addEventListener('pointerup', () => {
+      this.bindElement(btn, 'pointerup', () => {
         this.touchHeld.delete(name);
         if (name === fire) this.mouseDownRaw = false;
       });
@@ -250,7 +302,7 @@ export class PointerInput {
     let lookId = -1;
     let lastX = 0;
     let lastY = 0;
-    window.addEventListener('pointerdown', (e) => {
+    this.bindWindow('pointerdown', (e) => {
       if (e.pointerType === 'mouse' || lookId !== -1) return;
       const target = e.target as HTMLElement | null;
       if (this.options.lookBlockSelectors && target?.closest(this.options.lookBlockSelectors)) return;
@@ -258,7 +310,7 @@ export class PointerInput {
       lastX = e.clientX;
       lastY = e.clientY;
     });
-    window.addEventListener('pointermove', (e) => {
+    this.bindWindow('pointermove', (e) => {
       if (e.pointerId !== lookId) return;
       this.mouseDX += (e.clientX - lastX) * scale;
       this.mouseDY += (e.clientY - lastY) * scale;
@@ -268,7 +320,7 @@ export class PointerInput {
     const endLook = (e: PointerEvent): void => {
       if (e.pointerId === lookId) lookId = -1;
     };
-    window.addEventListener('pointerup', endLook);
-    window.addEventListener('pointercancel', endLook);
+    this.bindWindow('pointerup', endLook);
+    this.bindWindow('pointercancel', endLook);
   }
 }

@@ -17,6 +17,8 @@ export interface LoadoutModDef {
   readonly slot: string;
   /** 适配的武器外观分类（如步枪/手枪/霰弹），按 `lookOf(weapon)` 比对。 */
   readonly fit: readonly string[];
+  /** 类别兼容（如 ar/smg/dmr…）；与 `fit` 是 OR 关系，命中其一即可。缺省只看 `fit`。 */
+  readonly fitCategories?: readonly string[];
   /** 改装预算点数。 */
   readonly points: number;
   /** 需要已装的配件 id（如战术件要导轨护木）。 */
@@ -53,6 +55,8 @@ export interface LoadoutRulesOptions {
   specOf: (weapon: string) => BuildSpec;
   /** 武器 → 外观分类；只用于 `fit` 比对。 */
   lookOf: (weapon: string) => string;
+  /** 武器 → 类别（ar/smg/dmr…）；用于 `fitCategories` 比对。缺省回落 `lookOf`。 */
+  categoryOf?: (weapon: string) => string;
 }
 
 export class LoadoutRules {
@@ -93,6 +97,7 @@ export class LoadoutRules {
   validate(weapon: string, build: WeaponBuild): BuildReason[] {
     const spec = this.options.specOf(weapon);
     const look = this.options.lookOf(weapon);
+    const category = this.options.categoryOf?.(weapon) ?? look;
     const resolved = this.resolve(weapon, build);
     const reasons: BuildReason[] = [];
     const installed = new Set<string>();
@@ -112,7 +117,8 @@ export class LoadoutRules {
       }
       installed.add(id);
       if (def.slot !== slot) reasons.push('wrong-slot');
-      if (!def.fit.includes(look)) reasons.push('incompatible');
+      const compatible = def.fit.includes(look) || def.fitCategories?.includes(category);
+      if (!compatible) reasons.push('incompatible');
     }
 
     for (const id of installed) {

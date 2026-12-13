@@ -889,7 +889,10 @@ public static partial class SurfaceThemeRuntime
                 // 同 Bind 内只读一次页色端口：与 CSS 出口共用同一快照，避免两次读取跨代。
                 PageBackground: publishedPageColor is { } pageColor
                     ? SurfaceColor.ToCssHexCompact(unchecked((int)pageColor))
-                    : string.Empty));
+                    : string.Empty,
+                // 内容摘要（D1/E5）：去重与版本判据必须认内容；字节数相同但内容不同时旧判据会漏判。
+                PayloadDigest: ContentDigest(_lastThemeCss),
+                UiCssDigest: ContentDigest(tokensCss.ToString() + partsCss.ToString())));
 
             if (!IsCurrentThemeGeneration(requestSequence)) return;
 
@@ -1021,6 +1024,24 @@ public static partial class SurfaceThemeRuntime
         }
 
         return count;
+    }
+
+    /// <summary>
+    /// 内容摘要（FNV-1a/32）：同内容 = 同摘要，异内容 = 异摘要（碰撞概率可接受，且两源取自同一内容域）。
+    /// <para>为什么不能继续用字节数：D1/E5 现场出现「字节数近似但内容不同」的绑定被误判为 duplicate/changed；
+    /// 体积是测量值，不是内容身份。空内容取固定词（不是 0，避免与 null 混淆）。</para>
+    /// </summary>
+    private static string ContentDigest(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return "empty";
+
+        var hash = 2166136261u;
+        foreach (var ch in text)
+        {
+            hash = (hash ^ ch) * 16777619u;
+        }
+
+        return hash.ToString("x8", CultureInfo.InvariantCulture);
     }
 
     /// <summary>宿主换档完成 → 校验事件档与选择源一致 → 失效载体闭合缓存 → 按新档重绑材质类 → 提交刷新。</summary>

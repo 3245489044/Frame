@@ -628,19 +628,32 @@ $runAction = {
         $bodyJson = $parsedBody | ConvertTo-Json -Depth 20 -Compress
         Write-Host "  [即时指令] 检测到 JSON 请求体，作为即时指令执行（不经脚本文件）" -ForegroundColor Cyan
         Write-Host "            请求体: $bodyJson" -ForegroundColor Gray
+        # 可选 timeoutSec（顶层或 execution.timeoutSec）→ 命令级 timeout（毫秒）。
+        # 长轮次（Cline/Claude 多分钟）不得被默认函数预算掐断。
+        $timeoutSec = 0
+        $topTimeout = $parsedBody.PSObject.Properties['timeoutSec']
+        if ($null -ne $topTimeout) { [void][int]::TryParse([string]$topTimeout.Value, [ref]$timeoutSec) }
+        if ($timeoutSec -le 0) {
+            $execProp = $parsedBody.PSObject.Properties['execution']
+            if ($null -ne $execProp -and $null -ne $execProp.Value) {
+                $nested = $execProp.Value.PSObject.Properties['timeoutSec']
+                if ($null -ne $nested) { [void][int]::TryParse([string]$nested.Value, [ref]$timeoutSec) }
+            }
+        }
+        $timeoutMs = if ($timeoutSec -gt 0) { $timeoutSec * 1000 } else { 0 }
         $synthesizedTemp = Join-Path $env:TEMP "fileDriven_instant_$([System.Guid]::NewGuid().ToString('N')).json"
-        Write-LauncherLog "[即时指令] 合成临时脚本: $synthesizedTemp"
+        Write-LauncherLog "[即时指令] 合成临时脚本: $synthesizedTemp (timeoutMs=$timeoutMs)"
+        $command = [ordered]@{
+            action = "exec"
+            target = "AgentUi_RunJson"
+            value  = "requestJson=$bodyJson"
+            output = "resultTextBox"
+        }
+        if ($timeoutMs -gt 0) { $command['timeout'] = $timeoutMs }
         $scriptObj = [ordered]@{
             description = "即时指令（Raw-Body 合成脚本）"
             script      = "instant_command"
-            commands    = @(
-                [ordered]@{
-                    action = "exec"
-                    target = "AgentUi_RunJson"
-                    value  = "requestJson=$bodyJson"
-                    output = "resultTextBox"
-                }
-            )
+            commands    = @($command)
         }
         $scriptObj | ConvertTo-Json -Depth 20 | Set-Content -Path $synthesizedTemp -Encoding UTF8
         $Arg = $synthesizedTemp
@@ -655,7 +668,13 @@ $runAction = {
     }
 
     # 运行测试脚本（即时指令时直接使用合成临时脚本绝对路径）
-    $testPath = if ($isRawBody) { $synthesizedTemp } else { Join-Path $scriptsDir $Arg }
+    $testPath = if ($isRawBody) {
+        $synthesizedTemp
+    } elseif ([System.IO.Path]::IsPathRooted($Arg)) {
+        $Arg
+    } else {
+        Join-Path $scriptsDir $Arg
+    }
 
     if (-not (Test-Path $testPath)) {
         Write-Host "[错误] 测试脚本不存在: $testPath"

@@ -59,13 +59,23 @@ public interface ISurfaceThemeObserver
 public abstract record SurfaceThemeEvent;
 
 /// <summary>绑定完成。</summary>
+/// <param name="PayloadBytes">载荷字节数（体积事实，不作内容判据）。</param>
+/// <param name="UiCssBytes">UI CSS 字节数（体积事实，不作内容判据）。</param>
+/// <param name="SurfaceViews">视图数。</param>
+/// <param name="Skin">生效皮肤。</param>
+/// <param name="MaterialSelectors">材质规则数。</param>
+/// <param name="PageBackground">页底色。</param>
+/// <param name="PayloadDigest">载荷内容摘要（同内容 = 同摘要；空 = 未提供）。</param>
+/// <param name="UiCssDigest">UI CSS 内容摘要（同内容 = 同摘要；空 = 未提供）。</param>
 public sealed record SurfaceThemeBoundEvent(
     int PayloadBytes,
     int UiCssBytes,
     int SurfaceViews,
     string Skin,
     int MaterialSelectors,
-    string PageBackground) : SurfaceThemeEvent;
+    string PageBackground,
+    string PayloadDigest = "",
+    string UiCssDigest = "") : SurfaceThemeEvent;
 
 /// <summary>绑定/推送/重采样失败（阶段 + 失败事实）。</summary>
 public sealed record SurfaceThemeFailedEvent(

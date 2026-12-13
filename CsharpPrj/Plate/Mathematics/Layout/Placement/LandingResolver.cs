@@ -34,7 +34,7 @@ public static class LandingResolver
         for (int z = footprint.MinZ; z <= footprint.MaxZ; z++)
         for (int x = footprint.MinX; x <= footprint.MaxX; x++)
         {
-            int? top = probe.ColumnTop(x, z, startY, stopY);
+            int? top = probe.ColumnSupportTop(x, z, startY, stopY) ?? probe.ColumnTop(x, z, startY, stopY);
             if (top is null)
             {
                 found.Add($"no-support@({x},{z})");

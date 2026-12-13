@@ -51,7 +51,9 @@ public sealed class LayoutPipelinePolicyTests
     private sealed class EmptyProbe : ILayoutOccupancyProbe
     {
         public bool IsSolid(int x, int y, int z) => false;
+        public bool IsObstacle(int x, int y, int z) => false;
         public int? ColumnTop(int x, int z, int startY, int stopY) => 0;
+        public int? ColumnSupportTop(int x, int z, int startY, int stopY) => 0;
         public bool IsOccupiedByLayout(int x, int y, int z, string? excludeSiteId) => false;
     }
 

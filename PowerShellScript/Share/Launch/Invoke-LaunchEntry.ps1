@@ -745,8 +745,11 @@ if ($staleGenerationCross) {
     $choice = ''
     $choiceSource = 'policy'
     if ($options.BuildOnly -or $acceptIntent) {
-        # 显式构建意图 / 验收：不询问；Refuse 仍 fail-closed，Build 照常执行。
-        $choice = if ($decision -eq 'Refuse') { 'Refuse' } else { 'Build' }
+        # 显式构建意图 / 验收：不询问。
+        # 例外：Accept 下 stale-generation 是可修复态（计划层按反向引用补齐消费者后同批重建）；
+        # 其它 Refuse（判据不可得/策略拒绝）仍 fail-closed，不得借验收意图绕过。
+        $repairableCross = ($reason -like 'stale-generation:*')
+        $choice = if ($decision -eq 'Refuse' -and -not ($acceptIntent -and $repairableCross)) { 'Refuse' } else { 'Build' }
         $choiceSource = 'intent'
     }
     elseif (-not (Test-LaunchPromptAvailable)) {

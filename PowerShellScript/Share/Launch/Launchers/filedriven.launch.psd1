@@ -35,6 +35,7 @@
         # Policy 受控词：prompt=交互询问 / skip=不编译 / refuse=拒绝启动；
         # NonInteractive=不可交互（管道/自动化）时的处置（skip|refuse；禁挂起）。
         # Accept / --build-only / --fast / --no-build 为显式意图，不询问（见执行体 S3.5）。
+        # Accept 下 stale-generation 视为可修复态：进入增量补齐构建；其它 Refuse 仍 fail-closed。
         StaleGeneration = @{
             Policy         = 'prompt'
             NonInteractive = 'skip'

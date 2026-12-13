@@ -37,11 +37,18 @@ public sealed class LayoutResolverTests
     private sealed class Probe : ILayoutOccupancyProbe
     {
         public HashSet<(int X, int Y, int Z)> SolidCells { get; } = new();
+        public HashSet<(int X, int Y, int Z)> ObstacleCells { get; } = new();
         public HashSet<(int X, int Y, int Z)> LayoutCells { get; } = new();
         public Func<int, int, int?, int?> ColumnTopByColumn { get; set; } = static (x, z, fallback) => fallback;
+        public Func<int, int, int, int, int?, int?>? ColumnSupportByColumn { get; set; }
 
         public bool IsSolid(int x, int y, int z) => SolidCells.Contains((x, y, z));
+        public bool IsObstacle(int x, int y, int z) => ObstacleCells.Contains((x, y, z));
         public int? ColumnTop(int x, int z, int startY, int stopY) => ColumnTopByColumn(x, z, startY);
+        public int? ColumnSupportTop(int x, int z, int startY, int stopY) =>
+            ColumnSupportByColumn is not null
+                ? ColumnSupportByColumn(x, z, startY, stopY, ColumnTop(x, z, startY, stopY))
+                : ColumnTop(x, z, startY, stopY);
         public bool IsOccupiedByLayout(int x, int y, int z, string? excludeSiteId) => LayoutCells.Contains((x, y, z));
     }
 
@@ -90,6 +97,53 @@ public sealed class LayoutResolverTests
 
         Assert.Equal(PlacementRejectionReason.LayoutOverlap, reason);
         Assert.NotEmpty(tags);
+    }
+
+    [Fact]
+    public void OccupancyResolver_RejectsObstacleEvenWhenSolidLookupIsEmpty()
+    {
+        var (grid, constraints) = MakeFixture();
+        var site = MakeSite("a");
+        var footprint = FootprintPlanner.Plan(site, grid, constraints);
+        var probe = new Probe();
+        probe.ObstacleCells.Add((footprint.MinX, footprint.MinY, footprint.MinZ));
+
+        var reason = OccupancyResolver.Resolve(footprint, probe, out var tags);
+
+        Assert.Equal(PlacementRejectionReason.SolidConflict, reason);
+        Assert.Contains(tags, tag => tag.StartsWith("obstacle@", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void LandingResolver_UsesSupportTopBeforeFallingBackToColumnTop()
+    {
+        var (grid, constraints) = MakeFixture();
+        var site = MakeSite("a");
+        var footprint = FootprintPlanner.Plan(site, grid, constraints);
+        var probe = new Probe
+        {
+            ColumnTopByColumn = static (_, _, fallback) => fallback + 8,
+            ColumnSupportByColumn = static (_, _, _, fallback, _) => fallback,
+        };
+
+        var reason = LandingResolver.Resolve(footprint, probe, constraints, grid, out int supportTopY, out _);
+
+        Assert.Equal(PlacementRejectionReason.None, reason);
+        Assert.Equal(footprint.MinY, supportTopY);
+    }
+
+    [Fact]
+    public void LandingResolver_FallsBackToColumnTopWhenSupportLookupIsNull()
+    {
+        var (grid, constraints) = MakeFixture();
+        var site = MakeSite("a");
+        var footprint = FootprintPlanner.Plan(site, grid, constraints);
+        var probe = new Probe { ColumnTopByColumn = static (_, _, fallback) => fallback };
+
+        var reason = LandingResolver.Resolve(footprint, probe, constraints, grid, out int supportTopY, out _);
+
+        Assert.Equal(PlacementRejectionReason.None, reason);
+        Assert.Equal(footprint.MinY, supportTopY);
     }
 
     [Fact]

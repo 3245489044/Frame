@@ -24,9 +24,9 @@ public static class OccupancyResolver
         for (int y = footprint.MinY; y <= footprint.MaxY; y++)
         for (int x = footprint.MinX; x <= footprint.MaxX; x++)
         {
-            if (!probe.IsSolid(x, y, z)) continue;
+            if (!probe.IsObstacle(x, y, z) && !probe.IsSolid(x, y, z)) continue;
             conflictCell = (x, y, z);
-            found.Add($"solid@({x},{y},{z})");
+            found.Add($"obstacle@({x},{y},{z})");
             tags = found;
             return true;
         }

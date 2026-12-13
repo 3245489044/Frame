@@ -69,6 +69,8 @@ export interface LayoutRoom {
   readonly contentKey?: string;
   /** 房间用途身份 id（来自 `purposes` 表）；未分配时缺省。不属于结构几何，不进结构摘要。 */
   readonly purposeId?: string;
+  /** 所属空间区块实体 id（`LayoutCluster.id`）；退化模式 / 非成团房间不写。 */
+  readonly clusterId?: string;
   /** 楼层层号（0 = 首层）。单层建筑不写，保证旧摘要逐位不变。 */
   readonly level?: number;
   /** 该层楼面标高（米）；单层为 0 时不写。 */
@@ -216,7 +218,42 @@ export interface LayoutGroup {
   readonly level?: number;
   /** 该层楼面标高（米）；单层不写。 */
   readonly baseY?: number;
+  /** 所属空间区块实体 id（`LayoutCluster.id`）；退化模式不写。 */
+  readonly clusterId?: string;
 }
+
+/**
+ * 空间区块一等实体：把同一槽位（envelope）下的各层组、房间、楼层、楼梯聚成一个区块。
+ *
+ * 层无关：地表楼栋、地牢区块都是本实体的特例。框架原先按"层组"产出 `LayoutGroup`，
+ * 多层建筑每层各成一组，区块身份要靠 `index / level / stairs` 反推；本实体把这些旁挂数据
+ * 在规划层成组，产品侧按一个装配单元消费，不再逐组重建身份。
+ *
+ * 口径：纯中性空间结构，不绑定任何风格包；外壳可选（地牢 / 开敞区块可不挂结构外壳）；
+ * `formHint` 为中性形制提示，取值由布局形态推断，产品据此到包目录选形制，框架不解释取值。
+ */
+export interface LayoutCluster {
+  readonly id: string;
+  /** 区块槽位包络（格坐标）；来自放置阶段的 envelope 矩形，规划阶段保留上计划。 */
+  readonly envelope: LayoutGridRect;
+  /** 本区块各层组的 `LayoutGroup.id`（首层在前，层号升序）。 */
+  readonly levelGroups: readonly string[];
+  /** 本区块房间 id 全集。 */
+  readonly roomIds: readonly string[];
+  /** 楼层清单（沿用 `LayoutFloorInfo`）。 */
+  readonly floors: readonly LayoutFloorInfo[];
+  /** 本区块层间楼梯（沿用 `LayoutStair`）。 */
+  readonly stairs: readonly LayoutStair[];
+  /** 外壳规格（沿用 `LayoutShell`，中性屋面族）；可选——地牢 / 开敞区块可不挂结构外壳。 */
+  readonly shell?: LayoutShell;
+  /**
+   * 中性形制提示（框架不绑定风格包）；缺省由产品按包内候选形制反推。
+   */
+  readonly formHint?: string;
+}
+
+/** @deprecated 兼容旧名：地表语境的"楼栋"即空间区块，等同 `LayoutCluster`。 */
+export type LayoutBuilding = LayoutCluster;
 
 /**
  * 层间楼梯：连接下层房间 a 与上层房间 b，`rect` 是两房重叠区的世界矩形（楼梯井）。
@@ -373,6 +410,10 @@ export interface LayoutPlan {
   readonly zone?: LayoutZone;
   /** 围合组；退化模式缺省（等价于单组无外壳）。 */
   readonly groups?: readonly LayoutGroup[];
+  /** 空间区块清单：同一 envelope 的各层组聚成一个区块（地表楼栋 / 地牢区块）；退化模式缺省。 */
+  readonly clusters?: readonly LayoutCluster[];
+  /** @deprecated 兼容旧名：等同 `clusters`。 */
+  readonly buildings?: readonly LayoutCluster[];
   /** 全部开口；doors 是其中“两侧都是房间”的子集。 */
   readonly openings?: readonly LayoutOpening[];
   /**

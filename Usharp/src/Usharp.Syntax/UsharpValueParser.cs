@@ -7,8 +7,10 @@ namespace Usharp.Syntax;
 /// <summary>
 /// USharp 数据层值解析器（递归下降；零依赖）。
 /// 文法：<c>&lt;value&gt; ::= scalar | list | record</c>；<c>&lt;list&gt; ::= "[" (value ("," value)*)? "]"</c>；
-/// <c>&lt;record&gt; ::= "{" (ident "=" value ("," ident "=" value)*)? "}"</c>。
-/// 记录续行块（<c>ident = &lt;value&gt;</c> 每行一条）由 <see cref="ParseRecordBlock"/> 承担。
+/// <c>&lt;record&gt; ::= "{" (field "=" value ("," field "=" value)*)? "}"</c>。
+/// 记录续行块（<c>field = &lt;value&gt;</c> 每行一条）由 <see cref="ParseRecordBlock"/> 承担。
+/// <para>字段名字符集 = 坐标标识符 + <c>.</c>：<see cref="UsharpRecord.ToCanonical"/> 对映射键（如
+/// <c>lineage.root</c>）原样渲染，解析必须能读回，否则整行文档不可读（键与值渲染不对称）。</para>
 /// </summary>
 public static class UsharpValueParser
 {
@@ -44,7 +46,7 @@ public static class UsharpValueParser
 
             var name = line[..eq].Trim();
             var valueText = line[(eq + 1)..].Trim();
-            if (!UsharpIdentifier.Matches(name)) { unparsed.Add(line); continue; }
+            if (!MatchesFieldName(name)) { unparsed.Add(line); continue; }
             if (!TryParse(valueText, out var value, out _)) { unparsed.Add(line); continue; }
 
             fields.Add(new KeyValuePair<string, UsharpValue>(name, value));
@@ -54,6 +56,34 @@ public static class UsharpValueParser
 
     /// <summary>把值对象渲染为规范形文本（单行）。</summary>
     public static string Canonical(UsharpValue value) => (value ?? UsharpScalar.Null).ToCanonical();
+
+    /// <summary>记录字段名整串判定（与 <see cref="TryReadFieldName"/> 同字符集）。</summary>
+    private static bool MatchesFieldName(string name)
+    {
+        if (string.IsNullOrEmpty(name) || !IsFieldStart(name[0])) return false;
+        for (var i = 1; i < name.Length; i++)
+            if (!IsFieldPart(name[i])) return false;
+        return true;
+    }
+
+    /// <summary>读记录字段名；字符集 = 坐标标识符 + <c>.</c>（映射键如 <c>lineage.root</c>）。</summary>
+    private static bool TryReadFieldName(string source, ref int index, out string name)
+    {
+        name = string.Empty;
+        var start = index;
+        if (start >= source.Length || !IsFieldStart(source[start])) return false;
+
+        var i = start + 1;
+        while (i < source.Length && IsFieldPart(source[i])) i++;
+
+        name = source[start..i];
+        index = i;
+        return true;
+    }
+
+    private static bool IsFieldStart(char c) => char.IsAsciiLetter(c) || c == '_';
+
+    private static bool IsFieldPart(char c) => char.IsAsciiLetterOrDigit(c) || c == '_' || c == '.';
 
     private sealed class Cursor
     {
@@ -117,7 +147,7 @@ public static class UsharpValueParser
             while (true)
             {
                 SkipWs();
-                if (!UsharpIdentifier.TryRead(_s, ref _i, out var name)) { Error = "记录字段名非法"; return false; }
+                if (!TryReadFieldName(_s, ref _i, out var name)) { Error = "记录字段名非法"; return false; }
                 SkipWs();
                 if (Eof || _s[_i] != '=') { Error = "记录字段缺 '='"; return false; }
                 _i++;

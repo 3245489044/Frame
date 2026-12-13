@@ -37,6 +37,7 @@ import {
   contentDigestOf,
   structureDigest,
   type LayoutAnchor,
+  type LayoutCluster,
   type LayoutDoor,
   type LayoutGridInfo,
   type LayoutGroup,
@@ -131,6 +132,8 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
         programs: cluster.programs,
         floors: cluster.floors,
         stairs: cluster.stairs,
+        clusters: cluster.clusters,
+        buildings: cluster.clusters,
       },
       bag,
     );
@@ -292,6 +295,10 @@ interface PlanParts {
   /** 楼层清单与层间楼梯；单层不传。 */
   readonly floors?: readonly LayoutFloorInfo[];
   readonly stairs?: readonly LayoutStair[];
+  /** 空间区块一等实体；退化路径不传。 */
+  readonly clusters?: readonly LayoutCluster[];
+  /** @deprecated 兼容旧名：等同 `clusters`。 */
+  readonly buildings?: readonly LayoutCluster[];
 }
 
 /** 内容与锚点：退化路径与簇群路径共用；parts 为空时摘要保持旧口径。 */
@@ -443,6 +450,9 @@ function finishPlan(
     anchors: anchorPlacement.anchors,
     diagnostics: bag.toArray(),
     ...(parts ? { groups: parts.groups, openings: parts.openings, zone: parts.zone } : {}),
+    ...(parts?.clusters && parts.clusters.length > 0
+      ? { clusters: parts.clusters, buildings: parts.clusters }
+      : {}),
     ...(parts?.floors && parts.floors.length > 1 ? { floors: parts.floors } : {}),
     ...(parts?.stairs && parts.stairs.length > 0 ? { stairs: parts.stairs } : {}),
     ...(programs ? { programs } : {}),

@@ -206,6 +206,8 @@ export type {
   GroupKind,
   LayoutAnchor,
   LayoutAnchorKind,
+  LayoutCluster,
+  LayoutBuilding,
   LayoutDoor,
   LayoutFloorInfo,
   LayoutGate,

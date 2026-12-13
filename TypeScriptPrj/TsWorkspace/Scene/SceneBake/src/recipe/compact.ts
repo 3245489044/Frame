@@ -312,12 +312,13 @@ function decodePart(
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   } else if (kind === "pipe") {
+    // ["t", pos, r, len, mi, seg?, fillet?, rot?]：管道；槽位 5 与柱体一致 = 端部圆角 fillet。
     baseLength = 6;
     params = {
       radius: readNumber(row[offset + 1], `${label}.radius`),
       length: readNumber(row[offset + 2], `${label}.length`),
       segments: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
-      thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
+      fillet: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   } else {
@@ -402,7 +403,7 @@ function compactPlaceSpec(
   } else if (code === "l") {
     synthetic = [code, zero, row["profile"], mat, row["seg"] ?? row["segments"], row["refine"] ?? 1, row["thickness"] ?? 0];
   } else if (code === "t") {
-    synthetic = [code, zero, row["r"] ?? row["radius"], row["len"] ?? row["length"], mat, row["seg"] ?? row["segments"], row["thickness"] ?? 0];
+    synthetic = [code, zero, row["r"] ?? row["radius"], row["len"] ?? row["length"], mat, row["seg"] ?? row["segments"], row["fil"] ?? row["fillet"] ?? 0];
   } else if (code === "e") {
     synthetic = [code, zero, row["s"] ?? row["size"], mat, row["seg"] ?? row["segments"], row["rings"] ?? 10];
   } else {

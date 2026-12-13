@@ -80,7 +80,14 @@ public static class CircuitEngine
                      && d.Exception is not null);
 
             if (fatal?.Exception is not null)
-                throw fatal.Exception;
+            {
+                // 结构化失败：内层电路已携带块身份时直接透传（EDI 保栈），
+                // 否则在本层补电路/块坐标；禁止逐层拼 message 前缀。
+                if (fatal.Exception is CircuitFailureException known)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(known).Throw();
+
+                throw new CircuitFailureException(circuit.Id, fatal.BlockName, fatal.Exception);
+            }
         }
 
         var result = new Dictionary<string, object?>();

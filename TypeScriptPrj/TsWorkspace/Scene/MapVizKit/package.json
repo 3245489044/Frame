@@ -1,0 +1,39 @@
+{
+  "name": "map-viz-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "MapVizKit — 地图调试可视框架：中立布局/地形/指标契约、栅格装配纯函数、俯视/正交示意/地形等高线/热力视图与面板壳。引擎无关，不依赖产品代码。",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch"
+  },
+  "keywords": [
+    "map",
+    "debug",
+    "viz",
+    "panel",
+    "framework"
+  ],
+  "license": "MIT",
+  "dependencies": {},
+  "peerDependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.180.0",
+    "three": "0.180.0",
+    "typescript": "5.9.3"
+  }
+}

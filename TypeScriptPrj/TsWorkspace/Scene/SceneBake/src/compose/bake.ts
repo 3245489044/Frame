@@ -21,8 +21,9 @@ import { SceneBakeError } from "../errors.js";
 import type { BakeMaterial, SurfaceMeta } from "../recipe/materials.js";
 import { type LoadedRecipe } from "../recipe/load.js";
 import type { Vec3Tuple } from "../recipe/schema.js";
-import { placementTag, resolveCompose } from "./plan.js";
+import { itemName, placementTag, resolveCompose } from "./plan.js";
 import { transformBounds } from "./part.js";
+import type { PartDescriptorRegistry } from "../content/props/shared.js";
 
 interface MaterialSeed {
   id: string;
@@ -68,8 +69,12 @@ function makeBakeMaterial(seed: MaterialSeed, textureMode: "none" | "embedded"):
   };
 }
 
-export function composeAsset(loaded: LoadedRecipe, provenance: BakedProvenance): BakedAsset {
-  const assembly = resolveCompose(loaded);
+export function composeAsset(
+  loaded: LoadedRecipe,
+  provenance: BakedProvenance,
+  descriptors?: PartDescriptorRegistry,
+): BakedAsset {
+  const assembly = resolveCompose(loaded, undefined, descriptors);
 
   const materials: BakeMaterial[] = [];
   const materialByDigest = new Map<string, BakeMaterial>();
@@ -83,7 +88,7 @@ export function composeAsset(loaded: LoadedRecipe, provenance: BakedProvenance):
   const colliders: BakedCollider[] = [];
 
   for (const item of assembly.items) {
-    const modelName = item.decl.model.replace(/\\/g, "/").split("/").pop() ?? item.decl.model;
+    const modelName = itemName(item.decl);
 
     // 本零件内部：材质 id → 归并后的材质（跨零件同名不同参时加指纹后缀）。
     const byPartMaterial = new Map<string, BakeMaterial>();
@@ -146,7 +151,7 @@ export function composeAsset(loaded: LoadedRecipe, provenance: BakedProvenance):
     for (const placement of item.placements) {
       for (const node of item.part.nodes) {
         nodes.push({
-          key: `${node.id}#${node.localIndex}::${item.decl.id ?? item.decl.model}#${placement.id}`,
+          key: `${node.id}#${node.localIndex}::${item.decl.id ?? modelName}#${placement.id}`,
           id: node.id,
           kind: `part:${item.part.name}`,
           loc: item.decl.loc ?? "static",
@@ -158,7 +163,7 @@ export function composeAsset(loaded: LoadedRecipe, provenance: BakedProvenance):
       }
       for (const anchor of item.part.anchors) {
         anchors.push({
-          key: `${anchor.name}::${item.decl.id ?? item.decl.model}#${placement.id}`,
+          key: `${anchor.name}::${item.decl.id ?? modelName}#${placement.id}`,
           id: anchor.id,
           kind: anchor.kind,
           loc: item.decl.loc ?? "static",

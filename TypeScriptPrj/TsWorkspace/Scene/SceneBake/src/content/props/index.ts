@@ -9,7 +9,13 @@
  */
 
 import { PropRegistry } from "scene-framework-three";
-import { GeometryCache, createPropEmitter, createPropEmitterGroup, type PropParamSchema } from "./shared.js";
+import {
+  GeometryCache,
+  PartDescriptorRegistry,
+  createPropEmitter,
+  createPropEmitterGroup,
+  type PropParamSchema,
+} from "./shared.js";
 import { createCrateProp } from "./crate.js";
 import { createWallProp } from "./wall.js";
 import { createFloorProp } from "./floor.js";
@@ -29,9 +35,13 @@ import { createImplicitProp } from "./implicit.js";
 import { createQuadTopologyProp } from "./quadTopology.js";
 import { createPatchLayoutProp } from "./patchLayout.js";
 import { createParamGridProp } from "./paramGrid.js";
+import { createRugProp, rugDescriptor } from "./rug.js";
+import { createLampCeilingProp, lampCeilingDescriptor } from "./lampCeiling.js";
 
 export interface BuiltinProps {
   readonly registry: PropRegistry;
+  /** compose 装配通道的程序化件描述器表（kind → 纯几何规格）。 */
+  readonly descriptors: PartDescriptorRegistry;
   readonly kinds: readonly string[];
   readonly schemas: readonly PropParamSchema[];
   dispose(): void;
@@ -80,9 +90,13 @@ export function createBuiltinProps(): BuiltinProps {
     // 参数域族：拓扑铺在平 (u,v) 域、形状交给映射函数。整张覆盖型曲面 + 域内留孔，
     // 孔边按径向投到椭圆，不产生角部帐篷。仍然排在最后，既有 kind 顺序逐位不变。
     createParamGridProp(emit),
+    // 内饰程序化件（compose 通道）：地毯 / 吸顶灯。追加在末尾，既有 kind 顺序逐位不变。
+    createRugProp(emitGroup),
+    createLampCeilingProp(emitGroup),
   ];
 
   const registry = new PropRegistry();
+  const descriptors = new PartDescriptorRegistry();
   const kinds: string[] = [];
   const schemas: PropParamSchema[] = [];
   for (const module of modules) {
@@ -90,8 +104,11 @@ export function createBuiltinProps(): BuiltinProps {
     kinds.push(module.schema.kind);
     schemas.push(module.schema);
   }
+  for (const descriptor of [rugDescriptor, lampCeilingDescriptor]) {
+    descriptors.register(descriptor);
+  }
 
-  return { registry, kinds, schemas, dispose: () => cache.dispose() };
+  return { registry, descriptors, kinds, schemas, dispose: () => cache.dispose() };
 }
 
 export { propBatchKey } from "./shared.js";

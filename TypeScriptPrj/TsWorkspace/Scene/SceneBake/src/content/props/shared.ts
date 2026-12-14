@@ -14,6 +14,7 @@ import type { BuildContext, PropBuilder } from "scene-framework-three";
 import { readMaterialId, readWarp } from "../../bake/params/readers/index.js";
 import { applyWarp } from "../../bake/post/warp.js";
 import { contentHash } from "../../hash.js";
+import type { Vec3Tuple } from "../../recipe/schema.js";
 import { applyMirrorParam } from "./mirrorGeometry.js";
 
 /**
@@ -162,4 +163,66 @@ export function createPropEmitterGroup(cache: GeometryCache): PropEmitGroup {
       ctx.batches.add(batchId, object.matrix);
     }
   };
+}
+
+// ─── 程序化件描述器（compose 装配通道直构几何用）───────────────────────────
+//
+// PropBuilder 走 BuildContext 批次发射（常规 decl 链路）；描述器是同一份几何规格的
+// 纯函数形态，compose 装配链路绕过批次，直接把产出的 BufferGeometry 桥接成 PartGlb。
+// 两者同源：描述器产出几何，builder 只把它转发射进批次，不另写几何规格。
+
+/** 描述器产出的单个网格：几何已平移到零件局部坐标（节点矩阵取单位阵）。 */
+export interface PartMeshSpec {
+  readonly geometry: THREE.BufferGeometry;
+  /** 指向配方 materials 条目的材质 id。 */
+  readonly materialId: string;
+}
+
+export interface PartColliderSpec {
+  readonly min: Vec3Tuple;
+  readonly max: Vec3Tuple;
+}
+
+export interface PartDescriptorResult {
+  readonly name: string;
+  readonly meshes: readonly PartMeshSpec[];
+  readonly collider?: PartColliderSpec;
+}
+
+/** 一个程序化件的纯几何规格：不持 ctx、不读会话，参数未知/越界显式抛错。 */
+export interface PartDescriptor {
+  readonly kind: string;
+  describe(params: Readonly<Record<string, unknown>>): PartDescriptorResult;
+}
+
+/** kind → 描述器注册表：与 PropRegistry 并存，compose 装配按 kind 取描述器。 */
+export class PartDescriptorRegistry {
+  private readonly descriptors = new Map<string, PartDescriptor>();
+
+  register(descriptor: PartDescriptor): this {
+    if (!descriptor.kind) throw new Error("PartDescriptor.kind 不能为空");
+    if (this.descriptors.has(descriptor.kind)) {
+      throw new Error(`PartDescriptor 重复注册: ${descriptor.kind}`);
+    }
+    this.descriptors.set(descriptor.kind, descriptor);
+    return this;
+  }
+
+  has(kind: string): boolean {
+    return this.descriptors.has(kind);
+  }
+
+  get(kind: string): PartDescriptor | undefined {
+    return this.descriptors.get(kind);
+  }
+
+  require(kind: string): PartDescriptor {
+    const descriptor = this.descriptors.get(kind);
+    if (!descriptor) throw new Error(`未注册的 PartDescriptor: ${kind}`);
+    return descriptor;
+  }
+
+  kinds(): string[] {
+    return [...this.descriptors.keys()].sort();
+  }
 }

@@ -25,6 +25,9 @@ import { exists } from "../io.js";
 import { type LoadedRecipe } from "../recipe/load.js";
 import type { ComposeConstraintDecl, ComposeItemDecl } from "../recipe/schema.js";
 import { type PartGlb, readPartGlb, transformBounds } from "./part.js";
+import { buildPartFromDescriptor } from "./builderPart.js";
+import type { PartDescriptorRegistry } from "../content/props/shared.js";
+import { contentHash } from "../hash.js";
 
 export interface ComposePlacement {
   readonly id: string;
@@ -64,9 +67,33 @@ export class PartStore {
     return this.cache.getOrSet(key, () => readPartGlb(path));
   }
 
+  /** Builder 型零件：按 kind + params 现场构几何并桥接成 PartGlb（同进程缓存复用）。 */
+  loadBuilder(
+    kind: string,
+    params: Readonly<Record<string, unknown>>,
+    materials: LoadedRecipe["materials"],
+    descriptors: PartDescriptorRegistry,
+  ): PartGlb {
+    const paramsKey = contentHash({ kind, params: { ...params } }).slice(0, 16);
+    const key = `builder|v${PART_KEY_VERSION}|${kind}|${paramsKey}`;
+    return this.cache.getOrSet(key, () =>
+      buildPartFromDescriptor(kind, params, materials, descriptors.require(kind)),
+    );
+  }
+
   get size(): number {
     return this.cache.size;
   }
+}
+
+/**
+ * 条目在诊断 / 别名 / 身份里的可读名：Builder 型用 kind，GLB 型用 model 文件名。
+ * 两者缺一则另一来源必然存在（装载期二选一校验已保证）。
+ */
+export function itemName(decl: ComposeItemDecl): string {
+  if (decl.kind) return decl.kind;
+  const model = decl.model ?? "";
+  return model.replace(/\\/g, "/").split("/").pop() ?? model;
 }
 
 /** 零件路径：相对配方文件解析；绝对路径与外部 URL 一律拒绝（自包含纪律）。 */
@@ -108,8 +135,8 @@ function anchorPoint(part: PartGlb, name: string | undefined, role: string, decl
   if (!anchor) {
     throw new SceneBakeError(
       "constraint/anchor-unknown",
-      `零件 ${decl.model} 没有名为 ${name} 的锚点（${role}）`,
-      { model: decl.model, anchor: name, role, available: part.anchors.map((item) => item.name) },
+      `零件 ${itemName(decl)} 没有名为 ${name} 的锚点（${role}）`,
+      { model: itemName(decl), anchor: name, role, available: part.anchors.map((item) => item.name) },
     );
   }
   const matrix = anchor.matrix;
@@ -146,8 +173,8 @@ function solvePlacements(
   if (self.length !== target.length) {
     throw new SceneBakeError(
       "constraint/placement-mismatch",
-      `条目 ${decl.model} 与本件落点份数不一致（${self.length} vs ${target.length}），约束无法配对`,
-      { model: decl.model, self: self.length, target: target.length },
+      `条目 ${itemName(decl)} 与本件落点份数不一致（${self.length} vs ${target.length}），约束无法配对`,
+      { model: itemName(decl), self: self.length, target: target.length },
     );
   }
   return self.map((placement, index) => ({
@@ -169,8 +196,8 @@ function buildAliasIndex(items: readonly ComposeResolvedItem[]): Map<string, num
   };
   items.forEach((item, position) => {
     if (item.decl.id) add(item.decl.id, position);
-    add(item.decl.model, position);
-    add(basenameOf(item.decl.model), position);
+    add(itemName(item.decl), position);
+    add(basenameOf(itemName(item.decl)), position);
   });
   return index;
 }
@@ -185,14 +212,14 @@ function resolveTargetIndex(
     throw new SceneBakeError(
       "constraint/target-unknown",
       `约束目标 ${alias} 不存在（可用条目 id 或唯一命中的 model）`,
-      { model: decl.model, target: alias },
+      { model: itemName(decl), target: alias },
     );
   }
   if (hit === "ambiguous") {
     throw new SceneBakeError(
       "constraint/target-ambiguous",
       `约束目标 ${alias} 命中多个条目，请给 compose.items 加 id 区分`,
-      { model: decl.model, target: alias },
+      { model: itemName(decl), target: alias },
     );
   }
   return hit;
@@ -216,7 +243,7 @@ function applyConstraints(items: ComposeResolvedItem[]): ComposeResolvedItem[] {
     if (status === "done") return;
     if (status === "solving") {
       throw new SceneBakeError("constraint/cycle", "约束声明成环，无法定序求解", {
-        model: solved[position]!.decl.model,
+        model: itemName(solved[position]!.decl),
       });
     }
     state.set(position, "solving");
@@ -226,7 +253,7 @@ function applyConstraints(items: ComposeResolvedItem[]): ComposeResolvedItem[] {
     for (const constraint of item.decl.constraints ?? []) {
       const targetPosition = resolveTargetIndex(index, constraint.target, item.decl);
       if (targetPosition === position) {
-        throw new SceneBakeError("constraint/target-self", "约束目标指向自己", { model: item.decl.model });
+        throw new SceneBakeError("constraint/target-self", "约束目标指向自己", { model: itemName(item.decl) });
       }
       solveItem(targetPosition);
       const target = solved[targetPosition]!;
@@ -242,7 +269,11 @@ function applyConstraints(items: ComposeResolvedItem[]): ComposeResolvedItem[] {
   return solved;
 }
 
-export function resolveCompose(loaded: LoadedRecipe, store: PartStore = new PartStore()): ComposeAssembly {
+export function resolveCompose(
+  loaded: LoadedRecipe,
+  store: PartStore = new PartStore(),
+  descriptors?: PartDescriptorRegistry,
+): ComposeAssembly {
   const compose = loaded.compose;
   if (!compose) throw new SceneBakeError("compose/missing", "配方没有 compose 段");
 
@@ -251,7 +282,15 @@ export function resolveCompose(loaded: LoadedRecipe, store: PartStore = new Part
   const diagnostics: Diagnostic[] = [];
 
   for (const decl of compose.items) {
-    const part = store.load(decl.model, resolvePartPath(loaded.path, decl.model), decl.bindings);
+    let part: PartGlb;
+    if (decl.kind) {
+      if (!descriptors) {
+        throw new SceneBakeError("compose/descriptor-missing", `程序化件 ${decl.kind} 未接入描述器表`);
+      }
+      part = store.loadBuilder(decl.kind, decl.params ?? {}, loaded.materials, descriptors);
+    } else {
+      part = store.load(decl.model!, resolvePartPath(loaded.path, decl.model!), decl.bindings);
+    }
 
     let placements: readonly ComposePlacement[];
     if (decl.loc) {
@@ -277,7 +316,10 @@ export function placementTag(decl: ComposeItemDecl, modelName: string, placement
   return decl.id ? `${decl.id}#${placementId}` : `${modelName}#${placementId}`;
 }
 
-export function planCompose(loaded: LoadedRecipe): {
+export function planCompose(
+  loaded: LoadedRecipe,
+  descriptors?: PartDescriptorRegistry,
+): {
   objects: {
     key: string;
     id: string;
@@ -308,13 +350,13 @@ export function planCompose(loaded: LoadedRecipe): {
   }[];
   diagnostics: readonly Diagnostic[];
 } {
-  const assembly = resolveCompose(loaded);
+  const assembly = resolveCompose(loaded, undefined, descriptors);
   const objects: ReturnType<typeof planCompose>["objects"] = [];
   const anchors: ReturnType<typeof planCompose>["anchors"] = [];
   const colliders: ReturnType<typeof planCompose>["colliders"] = [];
 
   for (const item of assembly.items) {
-    const modelName = item.decl.model.replace(/\\/g, "/").split("/").pop() ?? item.decl.model;
+    const modelName = itemName(item.decl);
     // 变体参数进计划身份：bindings 变化必须换 planHash（否则两个变体共享缓存产物）。
     const params: Record<string, unknown> = { model: modelName };
     if (item.decl.bindings) params["bindings"] = { ...item.decl.bindings };
@@ -324,7 +366,7 @@ export function planCompose(loaded: LoadedRecipe): {
       for (const node of item.part.nodes) {
         const matrix = matrixAt(placement.matrix, node.matrix);
         // 同件多节点可能复用同一 `id`（源 GLB 退化兜底），身份键并入局部序号，保证 (node × placement) 维度唯一。
-        const key = `${node.id}#${node.localIndex}::${item.decl.id ?? item.decl.model}#${placement.id}`;
+        const key = `${node.id}#${node.localIndex}::${item.decl.id ?? modelName}#${placement.id}`;
         objects.push({
           key,
           id: node.id,
@@ -340,7 +382,7 @@ export function planCompose(loaded: LoadedRecipe): {
       for (const anchor of item.part.anchors) {
         const matrix = matrixAt(placement.matrix, anchor.matrix);
         anchors.push({
-          key: `${anchor.name}::${item.decl.id ?? item.decl.model}#${placement.id}`,
+          key: `${anchor.name}::${item.decl.id ?? modelName}#${placement.id}`,
           id: anchor.id,
           kind: anchor.kind,
           loc: item.decl.loc ?? "static",

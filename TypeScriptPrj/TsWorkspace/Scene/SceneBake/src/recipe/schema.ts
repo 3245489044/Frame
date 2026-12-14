@@ -185,12 +185,16 @@ export interface ComposeConstraintDecl {
   targetAnchor?: string;
 }
 
-/** 装配条目：引用一件已烘好的 .glb 作为零件，按 loc 规则摆放。 */
+/** 装配条目：引用一件已烘好的 .glb（GLB 型）或注册表程序化件（Builder 型）作为零件，按 loc 规则摆放。 */
 export interface ComposeItemDecl {
   /** 条目身份：约束的 target 与诊断都按它定位；缺省按出现序号定位。 */
   id?: string;
-  /** 零件路径：相对配方文件；不能是外部 URL（自包含纪律）。 */
-  model: string;
+  /** GLB 型：零件路径（相对配方文件；不能是外部 URL）。与 kind 二选一。 */
+  model?: string;
+  /** Builder 型：注册表程序化件名（与 model 二选一）。 */
+  kind?: string;
+  /** Builder 型参数：尺寸 / 材质 id 等；材质经 `material` 指向配方 materials 条目。 */
+  params?: Record<string, unknown>;
   /** 用配方里的 locRules 摆放多份；缺省则按 offset/yaw 摆一份。 */
   loc?: string;
   /** 无 loc 时的单份位置。 */

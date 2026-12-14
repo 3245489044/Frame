@@ -115,47 +115,52 @@ export function planRecipe(loaded: LoadedRecipe): PlannedScene {
 
 /** 装配模式的计划：结构与常规同构，只是对象来自零件节点 × 落点。 */
 function planComposed(loaded: LoadedRecipe): PlannedScene {
-  const resolved = planCompose(loaded);
-  const diagnostics: Diagnostic[] = [...loaded.issues.map((issue) => ({
-    severity: "error" as const,
-    code: issue.code,
-    message: issue.message,
-    path: issue.path,
-    loc: issue.loc,
-  })), ...resolved.diagnostics];
+  const props = createBuiltinProps();
+  try {
+    const resolved = planCompose(loaded, props.descriptors);
+    const diagnostics: Diagnostic[] = [...loaded.issues.map((issue) => ({
+      severity: "error" as const,
+      code: issue.code,
+      message: issue.message,
+      path: issue.path,
+      loc: issue.loc,
+    })), ...resolved.diagnostics];
 
-  const plan: ScenePlan = {
-    sceneId: loaded.name,
-    version: 1,
-    objects: resolved.objects as ScenePlan["objects"],
-    anchors: resolved.anchors as ScenePlan["anchors"],
-    colliders: resolved.colliders as ScenePlan["colliders"],
-    diagnostics,
-  };
+    const plan: ScenePlan = {
+      sceneId: loaded.name,
+      version: 1,
+      objects: resolved.objects as ScenePlan["objects"],
+      anchors: resolved.anchors as ScenePlan["anchors"],
+      colliders: resolved.colliders as ScenePlan["colliders"],
+      diagnostics,
+    };
 
-  const errorCount = diagnostics.filter((item) => item.severity === "error").length;
-  const warningCount = diagnostics.filter((item) => item.severity === "warning").length;
+    const errorCount = diagnostics.filter((item) => item.severity === "error").length;
+    const warningCount = diagnostics.filter((item) => item.severity === "warning").length;
 
-  const meta: PlanMeta = {
-    schema: "scene-plan-meta/v1",
-    name: loaded.name,
-    recipePath: loaded.path,
-    recipeHash: loaded.recipeHash,
-    materialHash: loaded.materialHash,
-    pipelineHash: loaded.pipelineHash,
-    seed: loaded.seed,
-    profile: loaded.profile,
-    scope: loaded.scope,
-  };
+    const meta: PlanMeta = {
+      schema: "scene-plan-meta/v1",
+      name: loaded.name,
+      recipePath: loaded.path,
+      recipeHash: loaded.recipeHash,
+      materialHash: loaded.materialHash,
+      pipelineHash: loaded.pipelineHash,
+      seed: loaded.seed,
+      profile: loaded.profile,
+      scope: loaded.scope,
+    };
 
-  return {
-    plan,
-    meta,
-    planHash: contentHash({ schema: PLAN_FILE_SCHEMA, plan, meta: { ...meta, recipePath: undefined } }),
-    diagnostics,
-    errorCount,
-    warningCount,
-  };
+    return {
+      plan,
+      meta,
+      planHash: contentHash({ schema: PLAN_FILE_SCHEMA, plan, meta: { ...meta, recipePath: undefined } }),
+      diagnostics,
+      errorCount,
+      warningCount,
+    };
+  } finally {
+    props.dispose();
+  }
 }
 
 /**

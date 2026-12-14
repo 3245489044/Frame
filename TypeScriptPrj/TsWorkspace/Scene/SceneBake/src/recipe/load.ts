@@ -109,8 +109,17 @@ function normalizeCompose(value: unknown, decl: unknown, recipePath: string): Co
     throw new SceneBakeError("recipe/compose-invalid", "compose.items 必须是非空数组", { path: recipePath });
   }
   for (const item of compose.items as Record<string, unknown>[]) {
-    if (!item || typeof item.model !== "string" || item.model.length === 0) {
-      throw new SceneBakeError("recipe/compose-invalid", "compose.items[].model 必须是非空字符串", { item });
+    const hasModel = typeof item.model === "string" && item.model.length > 0;
+    const hasKind = typeof item.kind === "string" && item.kind.length > 0;
+    if (hasModel === hasKind) {
+      throw new SceneBakeError(
+        "recipe/compose-invalid",
+        "compose.items[].model 与 kind 必须二选一（GLB 型给 model，Builder 型给 kind）",
+        { item },
+      );
+    }
+    if (item.params !== undefined && (!item.params || typeof item.params !== "object" || Array.isArray(item.params))) {
+      throw new SceneBakeError("recipe/compose-invalid", "compose.items[].params 必须是对象", { item });
     }
     if (item.id !== undefined && (typeof item.id !== "string" || item.id.length === 0)) {
       throw new SceneBakeError("recipe/compose-invalid", "compose.items[].id 必须是非空字符串", { item });

@@ -82,9 +82,12 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: B
     scope: loaded.scope,
   };
 
-  // 装配模式：几何来自已有零件，不走 PropRegistry / buildScene。
+  // 装配模式：几何来自已有零件或程序化描述器；不走 PropRegistry / buildScene。
   if (loaded.compose) {
-    const composed = composeAsset(loaded, provenance);
+    // 程序化件（Builder 型）描述器表随内置 Props 一起建；只借描述器，不进批次。
+    const props = createBuiltinProps();
+    try {
+      const composed = composeAsset(loaded, provenance, props.descriptors);
     // 相位在米制重标之前定：米制是逐轴等比缩放，不影响「u=0 ↔ 世界方位 0」。
     const phased = applySeamPhase(composed, { enabled: loaded.budget.uv.seamPhase === "world" });
     const metric = applyMetricUvF(phased.asset, loaded.budget.uv.metersPerTile);
@@ -107,17 +110,20 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: B
       glbSha256,
       builtTiers: lodTiers,
     });
-    return {
-      asset: atlas.asset,
-      bytes,
-      gltf,
-      glbSha256,
-      diagnostics: [],
-      atlas: atlas.report,
-      seamPhase: phased.report,
-      lod,
-      lodTiers,
-    };
+      return {
+        asset: atlas.asset,
+        bytes,
+        gltf,
+        glbSha256,
+        diagnostics: [],
+        atlas: atlas.report,
+        seamPhase: phased.report,
+        lod,
+        lodTiers,
+      };
+    } finally {
+      props.dispose();
+    }
   }
 
   const props = createBuiltinProps();

@@ -593,13 +593,67 @@ src/
 
 **验证**：`tsc` 通过；全量回归 **174 通过 / 1 基线既有失败**（modular 4×2）；结构/内容摘要逐位一致；内核层仍零布局反向依赖。
 
-### 11.5 暂缓 / 待下一阶段（G3、G4、G5）
+### 11.5 G4：校验规则列表化（已落地）
+
+- `validateLayout` 内 9 段不变量迁为有序 `Rule<ValidateKeys>`，经内核 `ValidatorRunner` 按注册序执行；规则顺序与原诊断产出顺序逐段对应：
+  入口/撤离 → 房间越界 → 同层重叠 → 门合法 → 连通性 → 无门 warning → 物件房内 → 锚点房内 → 墙段合法；
+- `PlanEmpty` 短路语义保留在 runner 之外（空计划只发 `PlanEmpty`，不再跑后续规则）；
+- `validateSpaceStructure`（围合组 I1–I5/I8）保留独立 `DiagnosticBag` 签名，固定在规则列表之后运行，未强行改端口；
+- 诊断码、消息、`path` 全部逐字保留；诊断集合与顺序由回归守护。
+
+**验证**：`tsc` 通过；全量回归 **174 通过 / 1 基线既有失败**（modular 4×2）；诊断用例未漂移。
+
+### 11.6 暂缓 / 待下一阶段（G3、摘要钩子、G5）
 
 | 项 | 现状 | 前置门禁 |
 | --- | --- | --- |
 | 候选三链接入（G3） | `CandidatePipeline` 骨架已定型，template / sampling / autoplace 未接入 | 三链过滤/打分/避让口径对齐回归锁定后逐条迁移 |
-| 校验/摘要钩子接入（G4） | `ValidatorRunner / DigestHook` 已定型，`validateLayout` 与 `digest.ts` 未接入 | 规则逐条迁移，诊断顺序与摘要白名单逐位核对 |
+| 摘要钩子接入 | `DigestHook` 骨架定型；`structureDigest/contentDigestOf` 仍是包根公开导出、被测试直接调用，剥离/非空口径封装在纯函数内 | 出现第二个复用摘要口径的生成域后，再把字段白名单从 digest 纯函数抽进 hook；当前不强接，避免动摇公开面 |
 | 生长/簇群编排纳入管线 | `buildLayout` 生长段、`buildClusterGraph` 簇群段仍为域函数链 | 同随机流/同房间状态的步骤保留域内；跨产物边界再评估入管线 |
-| 内核独立成包（G5） | 内核位于包内 `src/engine/` | G3 / G4 接线稳定后再评估下沉为独立模块 |
+| 内核独立成包（G5） | 内核位于包内 `src/engine/` | G3 接线稳定后再评估下沉为独立模块 |
 
 > 接线原则不变：先等价搬迁、摘要守底，再谈调参与合并模型；内核层不得 import 任何布局域模块。
+
+### 11.7 G3 前置梳理：三条落位链现状（尚未接入候选骨架）
+
+#### 11.7.1 三链口径对照
+
+| 维度 | 模板链 `template.ts` | 散件链 `sampling.ts` | 自动排布 `autoplace.ts` |
+| --- | --- | --- | --- |
+| 触发条件 | 未开自动排布、房间命中模板 | 无模板房 / 补充装饰 | `autoLayout.enabled` 且有资产 |
+| 候选生成 | 模板 spec 固定归一化坐标 | `samplePoint` 随机点（12 次重试） | 槽位选件（`pool.chooseAsset`）+ 座位枚举（`buildSeats`） |
+| 候选过滤 | 尺寸/角色匹配；门洞净空 | 离墙净空、离门净空、`blockers` | 房内 / 门区 / 锚点保留区 / 已占障碍 / 通路守卫 |
+| 打分排序 | 无（固定坐标 + jitter） | 无（随机首命中） | `rankSeats` 多维权重 + 亲和策略表 |
+| 离门避让半宽 | 碰撞盒最大水平半宽；缺省 `0.3` | 固定 `0.3` | `spatial` 推导门缓冲与间隙 |
+| 离墙净空 | `spec.clearance ?? 0.35` | `spec.clearance ?? 0.7` | `asset.clearance` / `spatial.itemGap`、`decorGap` |
+| 占用状态回填 | 无互斥检查 | `blockers` 外部传入 | `placed / placedSolid / placedDecor / groups / uses / globalUses / covered` 全量回填 |
+| 随机流 | 选模板 `templates`；落点抖动 `decor` | `decor` | 传入 `rng`（`decor` 相位） |
+
+门洞判定统一走纯谓词 `blockedByDoor(door, x, z, halfWidth, clearance)`：阈值 = 门半宽 + `halfWidth` + `clearance`；`halfWidth` 由调用方策略给（`doorGuard.ts` 注释已明确两条链各自保留策略）。
+
+#### 11.7.2 与 `CandidatePipeline` 四步骨架的契合度
+
+- **autoplace**：四步雏形最完整——选件池 → 座位枚举 → 评分排序 → 落位回填；`pool / seats / score` 已分层。但主干耦合房间级占用与组状态（R3.3），接入时这些状态须经上下文注入，不能塞进候选/落位纯函数。
+- **template**：无独立打分步，坐标由模板声明；接入时 `score` 步为恒等占位，属特例。
+- **sampling**：无打分、无占用回填，随机首命中；与候选骨架差异最大。
+
+#### 11.7.3 接入前必须锁定的回归基线（现状缺口）
+
+| 口径 | 现有测试覆盖 | 缺口 |
+| --- | --- | --- |
+| 模板离墙净空 0.35 / 门洞半宽+0.35 | `template.test.ts` 已断言 | collider 缺省半宽 0.3 分支未单独覆盖 |
+| 散件离墙 0.7 / 离门半宽 0.3 | 仅数量与种类断言 | **已补** `scatter-avoidance.test.ts`：房内 0.7 净空 + 门洞半宽+0.3+0.7 断言；`blockers` 避让仍待补 |
+| autoplace 回退小件 | `autoplace.test.ts` 已覆盖 | `rankSeats` 排序结果、占用回填、组状态、覆盖率预算无逐位快照 |
+| 抽取链打分 | `programs.test.ts` 覆盖纯权重 | purposeAssign 权重×亲和×配套无确定性快照 |
+
+#### 11.7.4 接入路线（回归锁定后执行，当前不强推）
+
+1. **先接 autoplace 链**：四步已成型，把 `chooseAsset / buildSeats / rankSeats / 落位回填` 包成一条 `CandidatePipeline`；房间级状态经上下文注入。
+2. **template / sampling 作为无打分特例**：口径与避让半径对齐后再接，`score` 步恒等，不强行补打分语义。
+3. **避让半径统一是独立前置**：两套半宽（碰撞盒半宽 vs 固定 0.3）是否归一，须逐用例核对门洞净空后单独决策，不随骨架接入顺手改。
+
+#### 11.7.5 暂缓边界
+
+- 避让半宽口径、抽取打分链未锁确定性回归前，不把三链并入同一候选骨架；
+- autoplace 房间级状态模型未抽离前，不把其落位主干改造成无状态候选函数；
+- 骨架接入不得移动随机消耗顺序与候选排序口径，摘要逐位守底。

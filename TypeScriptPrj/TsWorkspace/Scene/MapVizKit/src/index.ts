@@ -100,6 +100,8 @@ export {
   OrthographicTripleView,
   mountSchematicTriple,
   mountTerrainTriple,
+  mountContentTriple,
+  boundsFromBox,
   type TripleContent,
   type TripleViewHandle,
 } from './views/tripleView.js';

@@ -26,7 +26,8 @@
  */
 
 import * as THREE from "three";
-import { accumulateRingNewell, NEWELL_EPS_SQ } from "../math/vectors.js";
+import { accumulateRingNewell } from "../math/vectors.js";
+import { NEWELL_EPS_SQ } from "../math/constants.js";
 import { pointAtArcLength } from "../math/polyline.js";
 
 export type Point3 = readonly [number, number, number];

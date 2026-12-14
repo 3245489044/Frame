@@ -5,9 +5,9 @@
  */
 
 import { SceneBakeError } from "../../../errors.js";
-import type { RippleOptions, PlateOptions } from "../../surface.js";
-import type { PanelOutline, PanelPleatsOptions, PanelSection } from "../../panel.js";
-import type { WarpOptions, WarpAxis } from "../../warp.js";
+import type { RippleOptions, PlateOptions } from "../../post/surface.js";
+import type { PanelOutline, PanelPleatsOptions, PanelSection } from "../../shape/panel.js";
+import type { WarpOptions, WarpAxis } from "../../post/warp.js";
 import type { RingSpacing } from "../../shape/types.js";
 import { readNumber } from "./shared.js";
 

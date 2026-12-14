@@ -1,6 +1,6 @@
 /** 烘焙中间结构：GLB 写入器与预览/校验共用的「单文件产品」内存形态。 */
 
-import type { BakeMaterial } from "../recipe/materials.js";
+import type { BakeMaterial } from "../../recipe/materials.js";
 
 export type Vec3 = readonly [number, number, number];
 

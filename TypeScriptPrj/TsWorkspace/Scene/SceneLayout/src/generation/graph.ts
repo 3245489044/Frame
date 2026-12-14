@@ -5,17 +5,16 @@
  * 生长是随机的，可能因为“上一间正好被围死”提前截断；此时换一条派生流重试，
  * 最多 4 次，取满足主线长度的第一次。重试只依赖 seed 与配置，因此仍然可复现。
  *
- * 分层：网格生长见 `grow.ts`，自动排布/锚点/占地禁区见 `autolayout.ts`；
- * 本文件只负责编排流程、内容/锚点装配与计划兜底。
+ * 分层：网格生长见 `grow.ts`，自动排布/锚点/占地禁区见 `autolayout.ts`，
+ * 内容/锚点收尾链见 `finishPlan.ts`；本文件只负责编排入口、生长流程与计划兜底。
  */
 
 import { DiagnosticBag, type Diagnostic } from "scene-framework";
-import { makeBaseYaw, placeAnchors, type AnchorPlacement } from "./anchors.js";
 import { buildClusterGraph } from "./clusters.js";
-import type { LayoutConfig, NormalizedContentProgram, NormalizedLayoutConfig } from "../config.js";
+import type { LayoutConfig, NormalizedLayoutConfig } from "../config.js";
 import { normalizeLayoutConfig, validateLayoutConfig } from "../config.js";
 import { LayoutDiagnosticCode } from "../diagnostics.js";
-import { collectAdjacency, doorsByRoom, neighborMapOf, selectDoors } from "../doors/relations.js";
+import { collectAdjacency, doorsByRoom, selectDoors } from "../doors/relations.js";
 import {
   configGridInfo,
   growFrom,
@@ -30,29 +29,16 @@ import {
 import {
   contentDigestOf,
   structureDigest,
-  type LayoutCluster,
   type LayoutDoor,
-  type LayoutFloorInfo,
   type LayoutGridInfo,
-  type LayoutGroup,
-  type LayoutOpening,
   type LayoutPlan,
-  type LayoutProp,
   type LayoutRoom,
-  type LayoutStair,
-  type LayoutWall,
-  type LayoutZone,
 } from "../plan.js";
-import type { SampleBox } from "./sampling.js";
-import { assignContentPrograms, programLabelsOf, type ProgramAssignment } from "../assignment/programs.js";
-import { assignPurposes, type PurposeAssignment } from "../assignment/purposeAssign.js";
-import { buildRegionIndex, selectContentRegions } from "./regions.js";
+import { runWithRetry } from "../engine/index.js";
 import { createLayoutStreams } from "../util/streams.js";
-import { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
-import { validateLayout } from "../validation/validate.js";
+import { finishPlan } from "./finishPlan.js";
 import { buildWalls } from "../doors/walls.js";
 import { growCorridor, growFromAny, roomSizeFor, type RoomSeed } from "./grow.js";
-import { gateAnchors, propFootprints, runAutoLayout } from "./autolayout.js";
 
 const MAX_ATTEMPTS = 4;
 
@@ -63,13 +49,15 @@ export function generateLayout(input: LayoutConfig): LayoutPlan {
   configBag.merge(validateLayoutConfig(config));
   if (configBag.hasErrors) return emptyPlan(config, grid, configBag.toArray());
 
-  let best: LayoutPlan | null = null;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    const plan = buildLayout(config, grid, attempt);
-    if (!best || plan.rooms.length > best.rooms.length) best = plan;
-    if (!needsRetry(plan)) return attempt === 0 ? plan : withRetryNote(plan, attempt);
-  }
-  return best as LayoutPlan;
+  return runWithRetry<LayoutPlan>({
+    produce: (attempt) => buildLayout(config, grid, attempt),
+    policy: {
+      maxAttempts: MAX_ATTEMPTS,
+      retryable: (plan) => needsRetry(plan),
+      isBetter: (current, incumbent) => current.rooms.length > incumbent.rooms.length,
+      note: (plan, attempt) => withRetryNote(plan, attempt),
+    },
+  });
 }
 
 /**
@@ -262,184 +250,6 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
   const walls = buildWalls(roomsWithDoors, doors, config.wall);
 
   return finishPlan(config, grid, streams, roomsWithDoors, doors, walls, undefined, bag);
-}
-
-interface PlanParts {
-  readonly groups: readonly LayoutGroup[];
-  readonly openings: readonly LayoutOpening[];
-  readonly zone: LayoutZone;
-  /** clusters 里已经定好的房间→program；缺省（退化路径）时在 finishPlan 里现抽。 */
-  readonly programs?: ProgramAssignment;
-  /** clusters 里已经定好的房间→purpose；缺省（退化路径）时在 finishPlan 里现抽。 */
-  readonly purposes?: PurposeAssignment;
-  /** 楼层清单与层间楼梯；单层不传。 */
-  readonly floors?: readonly LayoutFloorInfo[];
-  readonly stairs?: readonly LayoutStair[];
-  /** 空间区块一等实体；退化路径不传。 */
-  readonly clusters?: readonly LayoutCluster[];
-  /** @deprecated 兼容旧名：等同 `clusters`。 */
-  readonly buildings?: readonly LayoutCluster[];
-}
-
-/** 内容与锚点：退化路径与簇群路径共用；parts 为空时摘要保持旧口径。 */
-function finishPlan(
-  config: NormalizedLayoutConfig,
-  grid: LayoutGridInfo,
-  streams: ReturnType<typeof createLayoutStreams>,
-  rooms: readonly LayoutRoom[],
-  doors: readonly LayoutDoor[],
-  walls: readonly LayoutWall[],
-  parts: PlanParts | undefined,
-  bag: DiagnosticBag,
-): LayoutPlan {
-  // ── 内容：自动排布 / 模板 + 散件 ─────────────────────────
-  //
-  // ── 内容程序：每间房一个 program（`contentPrograms` 未配置时这一步是恒等） ──
-  //
-  // 一间房一条派生子路径（`content/program/<roomId>`），所以换 program 只影响那一间的内容
-  // 预算与密度，不挪结构、不挪别房间的点位。
-  // 簇群路径上 program 早在 clusters 里就定了（开口宽度要用），这里直接复用，
-  // 不重抽一次——重抽虽然结果相同（路径是 `content/program/<roomId>`），但会白算一遍。
-  const programAssign = parts?.programs ?? assignContentPrograms(rooms, config.contentPrograms, streams.random);
-  const workRooms: readonly LayoutRoom[] = programAssign.rooms;
-
-  // ── 用途身份：与 program 同一条派生流、同一批房间；未配 purposes 时恒等 ──
-  const purposeAssign =
-    parts?.purposes ?? assignPurposes(workRooms, config.purposes, streams.random, neighborMapOf(doors));
-  const purposeRooms: readonly LayoutRoom[] = purposeAssign.rooms;
-
-  // ── 内容区域：从"体积/方块"看场景，而不是从"房间列表"看 ─────────────
-  //
-  // 这里不再写 `level === 0`。区域索引把房间、楼梯井、层高一起铺成"每层每格是什么方块"，
-  // 内容侧只挑区域、按区域倍率放东西——单层与多层共用一条路径，
-  // 楼上要变稀疏只需要 `config.contentRegions` 里给几条规则。
-  const regionIndex = buildRegionIndex({
-    rooms: workRooms,
-    walls,
-    doors,
-    stairs: parts?.stairs,
-    floors: parts?.floors,
-    cell: grid.cell,
-  });
-  const programIdOf = (roomId: string): string | undefined =>
-    (programAssign.byRoom.get(roomId) as NormalizedContentProgram | undefined)?.id;
-  const contentSelection = selectContentRegions(regionIndex, config.contentRegions, programIdOf);
-  const contentRooms: readonly LayoutRoom[] = purposeRooms.filter((room) =>
-    contentSelection.regions.some((region) => region.roomId === room.id),
-  );
-  // 楼梯井/电梯井这类"区域内占位块"同时是内容禁区：锚点采样与自动排布都要避开，
-  // 否则会摆出"货架骑在踏步上""刷怪点卡在梯井里"。
-  const stairBoxes: SampleBox[] = contentSelection.regions.flatMap((region) => region.blockers);
-
-  // 自动排布先定锚点（内容是语义，先占位），再让物件避让锚点；
-  // 模板路径保持历史顺序（先物件，锚点再避开物件）。
-  const autoSpec = config.autoLayout?.enabled ? config.autoLayout : null;
-  const useAuto = Boolean(autoSpec && config.assets.length > 0);
-  const autoPlacement =
-    autoSpec && useAuto
-      ? runAutoLayout(
-          contentRooms,
-          doors,
-          config,
-          autoSpec,
-          streams,
-          parts?.openings ?? [],
-          programAssign.byRoom,
-          contentSelection.propScaleById,
-          contentSelection.anchorScaleById,
-          stairBoxes,
-          purposeAssign.byRoom,
-        )
-      : null;
-
-  let finalRooms: LayoutRoom[] = [...purposeRooms];
-  let props: readonly LayoutProp[] = autoPlacement?.props ?? [];
-
-  if (!useAuto) {
-    const templateByRoom = new Map<string, NonNullable<ReturnType<typeof pickTemplate>>>();
-    for (const room of contentRooms) {
-      const template = pickTemplate(config.templates, room.role, room.grid, streams.templates);
-      if (template) templateByRoom.set(room.id, template);
-    }
-    finalRooms = workRooms.map((room) => {
-      const template = templateByRoom.get(room.id);
-      return template ? { ...room, templateId: template.id } : room;
-    });
-
-    const collected: LayoutProp[] = [];
-    for (const room of contentRooms) {
-      const template = templateByRoom.get(room.id);
-      if (!template) continue;
-      const placed = placeTemplateProps(room, template, doors, streams.decor);
-      collected.push(...placed.props);
-      bag.merge(placed.diagnostics);
-    }
-    const scatter = placeScatterProps(contentRooms, config.decor, doors, streams.decor);
-    collected.push(...scatter.props);
-    bag.merge(scatter.diagnostics);
-    props = collected;
-  }
-
-  // ── 锚点 ─────────────────────────────────────────────────
-  let anchorPlacement: AnchorPlacement;
-  if (autoPlacement) {
-    anchorPlacement = { anchors: autoPlacement.anchors, diagnostics: autoPlacement.diagnostics };
-  } else {
-    anchorPlacement = placeAnchors(
-      contentRooms,
-      doors,
-      config,
-      { loot: streams.loot, spawn: streams.spawn },
-      makeBaseYaw(contentRooms, doors),
-      [...propFootprints(props), ...stairBoxes],
-      programAssign.byRoom,
-      contentSelection.anchorScaleById,
-    );
-  }
-  bag.merge(anchorPlacement.diagnostics);
-
-  // 入口/撤离落在门外场院（`zone.anchors: "gates"`）：建筑是目标，不是出生点。
-  // 两道门之间隔着整片场区与建筑，撤离距离由场地宽度决定，而不是建筑宽度。
-  if (parts && config.zone?.anchors === "gates") {
-    anchorPlacement = {
-      anchors: gateAnchors(anchorPlacement.anchors, parts.zone, finalRooms, config.zone?.siteDepth ?? 4),
-      diagnostics: anchorPlacement.diagnostics,
-    };
-  }
-
-  const digest = structureDigest(finalRooms, doors, walls, parts);
-  const contentDigest = contentDigestOf(props, anchorPlacement.anchors);
-  // 程序标签随计划一起走：`SceneDecl` 从 `plan.programs` 取语义，不必再让产品把表传第二遍。
-  const programs = programLabelsOf(config.contentPrograms, programAssign.byRoom);
-  // 用途身份表：roomId → purposeId；未分配用途时缺省，保持旧计划形状。
-  const purposeLabels: Record<string, string> | undefined =
-    purposeAssign.byRoom.size > 0
-      ? Object.fromEntries([...purposeAssign.byRoom].map(([roomId, purpose]) => [roomId, purpose.id]))
-      : undefined;
-  const provisional: LayoutPlan = {
-    seed: String(config.seed),
-    digest,
-    contentDigest,
-    config,
-    grid,
-    rooms: finalRooms,
-    doors,
-    walls,
-    props,
-    anchors: anchorPlacement.anchors,
-    diagnostics: bag.toArray(),
-    ...(parts ? { groups: parts.groups, openings: parts.openings, zone: parts.zone } : {}),
-    ...(parts?.clusters && parts.clusters.length > 0
-      ? { clusters: parts.clusters, buildings: parts.clusters }
-      : {}),
-    ...(parts?.floors && parts.floors.length > 1 ? { floors: parts.floors } : {}),
-    ...(parts?.stairs && parts.stairs.length > 0 ? { stairs: parts.stairs } : {}),
-    ...(programs ? { programs } : {}),
-    ...(purposeLabels ? { purposes: purposeLabels } : {}),
-  };
-
-  const validation = validateLayout(provisional);
-  return { ...provisional, diagnostics: [...provisional.diagnostics, ...validation] };
 }
 
 function withRetryNote(plan: LayoutPlan, attempt: number): LayoutPlan {

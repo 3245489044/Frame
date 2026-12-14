@@ -51,6 +51,8 @@ export interface PartNode {
   readonly meshIndex: number;
   readonly tags: readonly string[];
   readonly materialId: string;
+  /** 节点在源零件内的局部序号：源 GLB 同件多节点可能复用同一 `id`（退化兜底），身份键需并入序号才能区分。 */
+  readonly localIndex: number;
 }
 
 export interface PartAnchor {
@@ -180,6 +182,7 @@ export function readPartGlb(path: string): PartGlb {
       meshIndex: node.meshIndex,
       tags,
       materialId: mesh.materialId,
+      localIndex: node.meshIndex,
     });
   }
 

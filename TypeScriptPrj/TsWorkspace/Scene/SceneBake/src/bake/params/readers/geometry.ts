@@ -5,7 +5,7 @@
  */
 
 import { SceneBakeError } from "../../../errors.js";
-import { readCurveSpec, sampleCurve } from "../../curve.js";
+import { readCurveSpec, sampleCurve } from "../../formula/curve.js";
 
 /** 剖面点列 `[[半径, 高度], ...]`：≥2 点、≤64 点，半径 ≥ 0、高度有限。 */
 export function readProfile(params: Readonly<Record<string, unknown>>): [number, number][] {

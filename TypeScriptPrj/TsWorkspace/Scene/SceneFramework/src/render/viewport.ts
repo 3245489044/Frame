@@ -25,11 +25,30 @@ export interface ViewportInput {
   readonly dprCap: number;
 }
 
-/** 取挂载容器的 CSS 像素尺寸；容器尚未布局（0）时退回窗口兜底，保证尺寸有值（≥1）。 */
-export function resolveContainerSize(input: ViewportInput): { readonly width: number; readonly height: number } {
-  const width = input.containerWidth || input.windowWidth;
-  const height = input.containerHeight || input.windowHeight;
-  return { width: Math.max(1, width), height: Math.max(1, height) };
+/** 有效正尺寸判定：非有限数 / 非正数都视为未布局，返回 0。 */
+function positiveSize(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
+ * 取挂载容器的 CSS 像素尺寸；容器尚未布局（0）时退回窗口兜底。
+ * 容器与窗口都未提供有效正尺寸时 `ready=false`，宽高为 0，不再兜底到 1——
+ * 由适配层据此跳过渲染目标写入，待尺寸就绪后二次同步。
+ */
+export function resolveContainerSize(input: ViewportInput): {
+  readonly width: number;
+  readonly height: number;
+  readonly ready: boolean;
+} {
+  const containerWidth = positiveSize(input.containerWidth);
+  const containerHeight = positiveSize(input.containerHeight);
+  const windowWidth = positiveSize(input.windowWidth);
+  const windowHeight = positiveSize(input.windowHeight);
+
+  const width = containerWidth || windowWidth;
+  const height = containerHeight || windowHeight;
+  const ready = width > 0 && height > 0;
+  return { width: ready ? Math.max(1, width) : 0, height: ready ? Math.max(1, height) : 0, ready };
 }
 
 /**
@@ -39,9 +58,9 @@ export function resolveContainerSize(input: ViewportInput): { readonly width: nu
  * 高 DPI 屏上像素量随 DPR 平方增长，低档位由宿主收紧 `dprCap`，动态分辨率由 `renderScale` 收口。
  */
 export function resolveViewportSize(input: ViewportInput): ViewportSize {
-  const { width, height } = resolveContainerSize(input);
-  const aspect = width / height;
+  const { width, height, ready } = resolveContainerSize(input);
+  const aspect = ready ? width / height : 1;
   const base = Math.min(input.devicePixelRatio || 1, input.dprCap);
   const pixelRatio = Math.max(0.5, base * input.renderScale);
-  return { width, height, aspect, pixelRatio };
+  return { width, height, aspect, pixelRatio, ready };
 }

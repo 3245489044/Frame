@@ -15,8 +15,16 @@ import type { PanelMissingReason, PanelViewDescriptor } from './descriptor.js';
 import type { TopdownLayout } from './layout.js';
 import type { TerrainField } from './terrain.js';
 
-/** 栅格指标类型：高度场 / 可走性 / 密度。 */
-export type PanelRasterMetric = 'elevation' | 'walkability' | 'density';
+/**
+ * 栅格指标类型：高度场 / 可走性 / 道具密度，以及模型级指标（三角密度 / 零件占用）。
+ * 绘制层按 `elevation` 走高程色带，其余指标走热力色带；新指标由适配层注入采样函数。
+ */
+export type PanelRasterMetric =
+  | 'elevation'
+  | 'walkability'
+  | 'density'
+  | 'triangle-density'
+  | 'part-occupancy';
 
 /**
  * 单条栅格视图数据（地形高度 / 可走性 / 密度共用形状）。

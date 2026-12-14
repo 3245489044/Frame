@@ -28,7 +28,15 @@ export interface ViewportSyncOptions {
 }
 
 export class ViewportSync {
+  /** 最近一次视口解析是否就绪；未就绪时不写渲染目标，避免把画布压成 1×1。 */
+  private ready = false;
+
   constructor(private readonly options: ViewportSyncOptions) {}
+
+  /** 当前视口是否已取得有效正尺寸；供宿主 / 面板判定视口未就绪空态。 */
+  get isReady(): boolean {
+    return this.ready;
+  }
 
   /** 解析当前视口：CSS 尺寸 → 宽高比 → 像素比。 */
   readViewport(renderScale: number, dprCap: number): ViewportSize {
@@ -51,16 +59,23 @@ export class ViewportSync {
    * @param dprCap 档位收口的 DPR 上限。
    */
   syncViewport(renderScale: number, dprCap: number): void {
-    const { width, height, aspect, pixelRatio } = this.readViewport(renderScale, dprCap);
+    const viewport = this.readViewport(renderScale, dprCap);
+    this.ready = viewport.ready;
     const { renderer, camera, layered, post } = this.options;
 
-    camera.aspect = aspect;
+    camera.aspect = viewport.aspect;
     camera.updateProjectionMatrix();
-    layered?.resize(aspect);
+    layered?.resize(viewport.aspect);
     layered?.syncMainPose(camera);
 
-    renderer.setPixelRatio(pixelRatio);
-    renderer.setSize(width, height);
-    post?.applyViewport(width, height, pixelRatio);
+    // 视口未就绪（容器与窗口均无有效正尺寸）：只收口相机宽高比，不写渲染器画布 /
+    // 像素比 / 后处理目标，避免把画布压成 1×1；尺寸就绪后由观察器 / 窗口 resize 再次同步。
+    if (!this.ready) {
+      return;
+    }
+
+    renderer.setPixelRatio(viewport.pixelRatio);
+    renderer.setSize(viewport.width, viewport.height);
+    post?.applyViewport(viewport.width, viewport.height, viewport.pixelRatio);
   }
 }

@@ -208,20 +208,43 @@ export function runGates(input: GateInput): GateReport {
 
   // ② 计划一致性：文件里的对象节点数必须等于计划对象数。
   // 分桶发射（solidSet）会把一个对象拆成 N 个材质桶 → 节点数多于对象数，
-  // 因此按「对象身份」（kind|id|loc）去重计数，而不是按节点条数。
+  // 因此按「对象身份」去重计数，而不是按节点条数。
+  // 身份键 = 计划对象 `key`（GLB 节点 name 即该 key，格式 `nodeId::declId/model#placementId`）：
+  // 它在 (node × placement) 维度唯一，能区分同一零件的多个落点；kind|id|loc 只描述零件种类，
+  // 多实例复用会被压成同一身份，与 plan.objects 无法一一对应。
   const objectNodes = parsed.nodes.filter((node) => {
     const kind = node.extras["kind"];
     return kind !== "anchor" && kind !== "root";
   });
-  const objectIdentities = new Set(
-    objectNodes.map((node) => `${String(node.extras["kind"])}|${String(node.extras["id"])}|${String(node.extras["loc"])}`),
-  );
+
+  // 计划侧身份键自检：计划对象 key 必须在 (node × placement) 维度唯一，重复即装配身份退化。
+  const planKeys = plan.objects.map((object) => object.key);
+  const planKeySet = new Set(planKeys);
+  if (planKeySet.size !== planKeys.length) {
+    const duplicates = [...new Set(planKeys.filter((key, index) => planKeys.indexOf(key) !== index))];
+    issues.push({
+      code: "check/plan-key-duplicate",
+      severity: "error",
+      message: `计划对象身份键重复 ${planKeys.length - planKeySet.size} 个（同件多节点 / 多落点身份被压重）`,
+      detail: { planned: planKeys.length, unique: planKeySet.size, duplicates },
+    });
+  }
+
+  const objectIdentities = new Set(objectNodes.map((node) => node.name));
+  const missingInFile = planKeys.filter((key) => !objectIdentities.has(key));
+  const extraInFile = [...objectIdentities].filter((key) => !planKeySet.has(key));
   if (objectIdentities.size !== plan.objects.length) {
     issues.push({
       code: "check/node-count-mismatch",
       severity: "error",
       message: `GLB 对象数 ${objectIdentities.size} 与计划对象数 ${plan.objects.length} 不一致`,
-      detail: { fileNodes: objectIdentities.size, fileNodeEntries: objectNodes.length, planned: plan.objects.length },
+      detail: {
+        fileNodes: objectIdentities.size,
+        fileNodeEntries: objectNodes.length,
+        planned: plan.objects.length,
+        missingInFile: missingInFile.length,
+        extraInFile: extraInFile.length,
+      },
     });
   }
 

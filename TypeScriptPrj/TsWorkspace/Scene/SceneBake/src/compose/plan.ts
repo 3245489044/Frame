@@ -323,7 +323,8 @@ export function planCompose(loaded: LoadedRecipe): {
       const placementId = placementTag(item.decl, modelName, placement.id);
       for (const node of item.part.nodes) {
         const matrix = matrixAt(placement.matrix, node.matrix);
-        const key = `${node.id}::${item.decl.id ?? item.decl.model}#${placement.id}`;
+        // 同件多节点可能复用同一 `id`（源 GLB 退化兜底），身份键并入局部序号，保证 (node × placement) 维度唯一。
+        const key = `${node.id}#${node.localIndex}::${item.decl.id ?? item.decl.model}#${placement.id}`;
         objects.push({
           key,
           id: node.id,

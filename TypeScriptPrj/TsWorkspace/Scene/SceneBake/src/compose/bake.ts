@@ -146,7 +146,7 @@ export function composeAsset(loaded: LoadedRecipe, provenance: BakedProvenance):
     for (const placement of item.placements) {
       for (const node of item.part.nodes) {
         nodes.push({
-          key: `${node.id}::${item.decl.id ?? item.decl.model}#${placement.id}`,
+          key: `${node.id}#${node.localIndex}::${item.decl.id ?? item.decl.model}#${placement.id}`,
           id: node.id,
           kind: `part:${item.part.name}`,
           loc: item.decl.loc ?? "static",

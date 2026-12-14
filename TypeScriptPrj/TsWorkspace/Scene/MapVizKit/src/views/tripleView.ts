@@ -256,3 +256,28 @@ export function mountTerrainTriple(container: HTMLElement, field: TerrainField):
     return { group: handle.group, bounds: handle.bounds, dispose: () => handle.dispose() };
   });
 }
+
+/**
+ * 由实测 three 包围盒构造正交取景包络。
+ * 单件模型 / 装配件 / lot 子树接入三视图时，用本适配器把 `Box3` 折算成取景 bounds，
+ * 不再要求内容体来自布局示意或地形场。
+ */
+export function boundsFromBox(box: THREE.Box3): SchematicBounds {
+  const size = box.getSize(new THREE.Vector3());
+  return {
+    minX: box.min.x,
+    maxX: box.max.x,
+    minZ: box.min.z,
+    maxZ: box.max.z,
+    height: Math.max(0.1, size.y),
+    baseY: box.min.y,
+  };
+}
+
+/**
+ * 挂载通用内容三视口：内容工厂由调用方提供（任意几何根 + 包络 + 释放回调）。
+ * 与布局示意 / 地形场解耦，单件模型、装配件、建筑 lot 都可作为三视口内容。
+ */
+export function mountContentTriple(container: HTMLElement, factory: TripleContentFactory): TripleViewHandle {
+  return new OrthographicTripleView(container, factory);
+}

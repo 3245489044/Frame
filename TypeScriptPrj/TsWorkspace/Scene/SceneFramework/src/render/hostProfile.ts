@@ -105,12 +105,18 @@ export function resolveCapabilities(profile: RenderProfile): RenderCapabilities 
  * 容器是唯一视口来源；窗口尺寸只在容器尚未布局（0）时兜底。
  */
 export interface ViewportSize {
-  /** CSS 像素宽（已兜底 ≥1）。 */
+  /** CSS 像素宽；视口未就绪时为 0（不再兜底到 1）。 */
   readonly width: number;
-  /** CSS 像素高（已兜底 ≥1）。 */
+  /** CSS 像素高；视口未就绪时为 0（不再兜底到 1）。 */
   readonly height: number;
-  /** 宽 / 高。 */
+  /** 宽 / 高；未就绪时取安全值 1，避免 0 除。 */
   readonly aspect: number;
   /** 像素比（已按档位 / DPR / 分辨率倍率收口）。 */
   readonly pixelRatio: number;
+  /**
+   * 视口是否已就绪：容器与窗口都未提供有效正尺寸时为 `false`。
+   * 未就绪时适配层不应把画布压成 1×1，应跳过渲染目标写入，待尺寸就绪后由观察器 /
+   * 窗口 resize 回调二次同步。
+   */
+  readonly ready: boolean;
 }

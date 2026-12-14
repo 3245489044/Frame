@@ -42,16 +42,21 @@ export class NameRegistry<T> {
   }
 
   /** 稳定排序的名称快照；dirty 时重建，否则返回缓存。 */
-  list(): readonly string[] {
+  listNames(): readonly string[] {
     if (this.cached === null) {
       this.cached = [...this.map.keys()].sort();
     }
     return this.cached;
   }
 
-  /** 条目快照（按键排序）；与 `list()` 同序。 */
+  /** 条目快照（按键名排序）；与 `listNames()` 同序。 */
   listEntries(): readonly (readonly [string, T])[] {
-    return this.list().map((name) => [name, this.map.get(name)!] as const);
+    return this.listNames().map((name) => [name, this.map.get(name)!] as const);
+  }
+
+  /** 条目快照（按名称排序）；子类可直接继承，无需覆写返回类型。 */
+  list(): readonly T[] {
+    return this.listEntries().map(([, entry]) => entry);
   }
 
   /** 条目快照（插入顺序）。 */

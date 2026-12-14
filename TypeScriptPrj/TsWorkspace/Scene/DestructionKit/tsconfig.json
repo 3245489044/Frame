@@ -1,19 +1,12 @@
 {
+  "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "strict": true,
-    "noImplicitOverride": true,
-    "noFallthroughCasesInSwitch": true,
-    "isolatedModules": true,
-    "verbatimModuleSyntax": true,
-    "skipLibCheck": true,
-    "noEmit": true,
-    "baseUrl": ".",
+    "outDir": "./build",
+    "rootDir": "./src",
     "paths": {
-      "engine-core-ts": ["../../../engine-core-ts/src/index.ts"]
+      "engine-core-ts": ["../../../engine-core-ts/dist/index.d.ts"]
     }
   },
-  "include": ["src"]
+  "include": ["src/**/*"],
+  "exclude": ["test", "build", "node_modules"]
 }

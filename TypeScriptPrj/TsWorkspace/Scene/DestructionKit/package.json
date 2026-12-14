@@ -4,17 +4,27 @@
   "private": true,
   "type": "module",
   "description": "DestructionKit — 通用可破坏物内核：能力分档（L0 记录 / L1 开洞）、惰性局部矩阵（解析基底 + 稀疏编辑）、破坏判据与收集、支撑洪泛、碎片计划、贪心网格。不依赖 THREE/DOM。",
-  "types": "src/index.ts",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src"
+  ],
   "exports": {
     ".": {
-      "types": "./src/index.ts",
-      "import": "./src/index.ts"
+      "import": "./build/index.js",
+      "types": "./build/index.d.ts"
     }
   },
   "dependencies": {
-    "engine-core-ts": "*"
+    "engine-core-ts": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc --watch",
     "typecheck": "tsc -p tsconfig.json"
   },
   "keywords": [

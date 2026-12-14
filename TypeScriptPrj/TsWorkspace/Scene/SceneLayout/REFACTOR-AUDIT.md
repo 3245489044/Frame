@@ -379,7 +379,7 @@ src/
 ### C.3 暂缓 / 待下阶段处理
 - **分配池层（D）**：`programs.ts` 与 `purposeAssign.ts` 的候选过滤/独占/间距/加权骨架暂未合并——两者随机抽取口径不同（`rng.float(0,total)` vs `rng.next()*total`），且用途侧多了邻间亲和/配套倍率；强行统一会改变种子摘要。待补一组确定性回归后再抽 `assignment/pool.ts`。
 - **门洞避让谓词**：`template.ts`（按物件碰撞盒半宽）与 `sampling.ts`（固定 0.3 净距）是两套避让模型，暂未合并。
-- **P3 大文件拆分**：`ground / config / autoplace / graph` 已按 6.3 表分层（见 C.6–C.9）；剩余 `clusters.ts`（成组/楼层/撤离分组）、`modular/facadeDetail.ts`（分带/开窗/挂件布点）待拆；`scene.ts` 实体映射器列入后续。`roof/defaults.ts` 已集中缺省值。
+- **P3 大文件拆分**：`ground / config / autoplace / graph` 已按 6.3 表分层（见 C.6–C.9）；`clusters.ts` 已按职责下沉为 `clusters/{selection,stairs,aggregate}.ts`（见 C.10）；`modular/facadeDetail.ts` 已按职责下沉为 `facadeDetail/{types,geometry,candidates,sample}.ts`（见 C.10）；`validation/validate.ts` 已按职责下沉为 `validate/{predicates,structure}.ts`（见 C.10）；`assignment/assets.ts` 已按职责下沉为 `assets/{types,normalize,geometry,weight,pool}.ts`（见 C.10）；`plan.ts` 的 digest 纯计算已下沉 `plan/digest.ts`，桶保留类型契约（见 C.10）；`scene/assemble.ts` 实体映射器已按实体族下沉 `assemble-{types,spaces,items,structure}.ts`（见 C.10）。`roof/defaults.ts` 已集中缺省值。
 - 矩形类型（WH 网格口径：`rooms/freeRects/partition/massing`）与角点口径仍并存，未做强制归一。
 
 ### C.4 第二轮实施（P3 已落地部分）
@@ -395,7 +395,7 @@ src/
 **第二轮验证**：`tsc` 构建通过；`legacy-digest / determinism / phase-isolation` 摘要逐位一致；全量 174 通过，仅 1 个基线既有分区用例失败。
 
 **仍待下阶段（P3 剩余）**
-- `ground.ts` 拆 `pads / seating / audit / rectUtils`；`autoplace.ts` 剩余座位/朝向/分区函数成组迁出；`config.ts` 规范化与校验拆 `config/normalize.ts`、`config/validate.ts`；`graph.ts / clusters.ts` 生长与楼层逻辑分组；`scene.ts` 地坪/门/墙/物件/锚点实体映射器。
+- `ground.ts` 拆 `pads / seating / audit / rectUtils`；`autoplace.ts` 剩余座位/朝向/分区函数成组迁出；`config.ts` 规范化与校验拆 `config/normalize.ts`、`config/validate.ts`；`graph.ts / clusters.ts` 生长与楼层逻辑分组；`scene/assemble.ts` 地坪/门/墙/物件/锚点实体映射器已下沉（见 C.10）。
 - `catalog.ts` 本地窄声明（`LayoutRole / PropAffinity / PROP_CLASS`）为有意的依赖隔离，未合并；如后续要归一需先确认分层意图。
 
 ### C.5 第三轮实施（模块目录分类归置）
@@ -511,3 +511,64 @@ src/
 - `npm run build`（tsc）通过，无类型错误。
 - `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
 - 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次拆分无关。
+
+### C.10 第八轮实施（clusters 分层 + 声明式 P1–P4）
+
+按 `DECLARATIVE-REFACTOR.md` 路线图，在保持公开 API 与种子摘要逐位一致的前提下完成 P1–P4 等价抽取。
+
+| 文件 | 职责 |
+| --- | --- |
+| `generation/autoplace/constants.ts` | P1：收拢跨 seats/score/zones/autolayout 的几何阈值、半径与抽样预算为命名常量 |
+| `generation/autoplace/score.ts` | P2：亲和打分提成 `scorers` 策略映射；通用互斥/禁区过滤留在主干 |
+| `generation/autoplace/seats.ts` | P2：亲和专属枚举提成 `primaryGenerators` + 通用散点兜底 `genScatter`；净空区间与中心点序列收口 |
+| `generation/clusters/selection.ts` | P4：选边 / 选组 / 选房纯谓词；R1.2 追加 `openingAllowed` 开洞允许判定 |
+| `generation/clusters/stairs.ts` | P4：层间楼梯配对与楼梯井几何 |
+| `generation/clusters/aggregate.ts` | P4：按 envelope 聚合成楼栋一等实体 |
+| `generation/clusters/roles.ts` | R1.1：角色归属纯解析器 `resolveRoomRoles`（entry/exit/main/branch 优先级 + 上层保留） |
+| `generation/clusters.ts` | P4/R1 编排入口：保留楼层生长、房间装配、角色上下文传入与每层装配循环 |
+| `modular/facadeDetail/types.ts` | 立面类型契约与共享常量（EPS / 缺省净空） |
+| `modular/facadeDetail/geometry.ts` | 相交 / 排布间距 / 占地矩形 / 底高 / 镜像纯几何谓词 |
+| `modular/facadeDetail/candidates.ts` | 锚类型候选生成器 |
+| `modular/facadeDetail/sample.ts` | 加权不放回抽样（含对称镜像） |
+| `modular/facadeDetail.ts` | 编排入口：四段出件循环、互斥过滤、预算摘件与结果汇总 |
+| `validation/validate/predicates.ts` | 校验纯几何/网格谓词：组占地关系、整数格判定、点在房内、共享墙区间 |
+| `validation/validate/structure.ts` | 围合结构不变量 I1–I5/I8：归属/间距/墙角色/开口/组内连通/整数格 |
+| `validation/validate.ts` | 校验主入口：房间/入口撤离/越界/重叠/门/连通/无门/物件/锚点/墙段 |
+| `assignment/assets/types.ts` | 资产类型契约与共享常量（PROP_CLASS/净空/最小占地/空用法表） |
+| `assignment/assets/normalize.ts` | 规范化与校验：AssetSpec → NormalizedAssetSpec、id/kind/classes/stack 核对 |
+| `assignment/assets/geometry.ts` | 朝向/变体/占地/面积/碰撞盒/角色权重纯几何派生 |
+| `assignment/assets/weight.ts` | 加权抽取、同款衰减 × 主题分级倍率、Fenwick 权重索引 |
+| `assignment/assets/pool.ts` | 房间级候选池缓存（槽位建档/排除置零/同款衰减刷新） |
+| `assignment/assets.ts` | 桶入口：类型与函数再导出，对外路径不变 |
+| `plan/digest.ts` | 结构/内容摘要纯计算：structureDigest / contentDigestOf / canonical 再导出 |
+| `plan.ts` | 类型契约桶：保留全部布局接口与 ROOF_STYLES，digest 符号再导出 |
+| `scene/assemble-types.ts` | 桥类型契约：LayoutSceneOptions、DEFAULT_ANCHOR_KINDS、落点注册器工厂 createRegistrar |
+| `scene/assemble-spaces.ts` | 空间骨架节点映射：地板 / 表面分区 / 墙段 / 门洞 |
+| `scene/assemble-items.ts` | 物件与锚点映射：props 带碰撞节点、anchors 语义节点 |
+| `scene/assemble-structure.ts` | 建筑结构节点映射：楼组并集 / 大门槽位 / 层间楼梯（含 groupCenterWorld） |
+| `scene/assemble.ts` | 编排入口：持有 matrix/locs 落点表，按原顺序调度各实体族映射并汇总 SceneDecl |
+
+- P3：autoplace 本地 `boxesOverlap` 与 `geo/rect.ts` `rectsOverlap` 数学等价，已删除本地实现，重叠判定统一到 `rectsOverlap`；空间净距/通道/守卫参数全部由 `geo/spatial.ts` `deriveSpatialMetrics` 集中推导。
+- 随机序列、id 生成、楼梯几何与打分权重均未改动；两套避让口径（template 碰撞盒半宽 vs sampling 固定净距）按暂缓项未强合并。
+
+**第八轮验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次抽取无关。
+
+### C.11 通用框架整合：抽取器复用 / 避让谓词同源 / 公共谓词收敛（第九轮）
+
+- **阶段 1 抽取器复用**：四处内嵌加权循环统一复用 `assignment/assets/weight.ts` `weightedPick`，权重函数注入、候选构成与独占/间隔/配套/去重语义留在调用方：
+  - `assignment/programs.ts`：纯 `program.weight`（含 `minSeparation` 间隔、`exclusive` 独占）；
+  - `assignment/purposeAssign.ts`：`weight × 角色亲和 × 邻间配套倍率`，`total<=0` 均分兜底；
+  - `assignment/archetype.ts`：骨架 `weight × 主题/用途亲和`；
+  - `generation/autoplace/theme.ts`：主题 `weight × 角色亲和`。
+  - 核实框架 Rng：`float(min,max)=min+next()*(max-min)`，`float(0,total)` 与 `next()*total` 同一次 `next()`、同分布、数学等价，非两套随机分布。
+- **阶段 2 避让谓词同源**：新建 `generation/doorGuard.ts`，抽出单一 `blockedByDoor(door, x, z, halfWidth, clearance)` 与 `doorAxisDistance`；template 链仍传碰撞盒最大水平半宽（无盒兜底 `0.3`），sampling 链仍传固定 `0.3`，两条半径策略未对齐，净距数值逐位不变。
+- **阶段 3 公共谓词收敛**：sampling 占用盒点-盒判定复用 `geo/rect.ts` `rectContainsPoint`；autoplace 域房内/保留圆/重叠判定已复用 `geometry.ts`+`rect.ts`。统一 pipeline 主干暂缓——autoplace 主干深度耦合房间级状态，template/sampling 抽象度不同，待补三链对齐回归后再抽。
+- **暂缓未动**：避让半宽口径与固定占位口径是否归一；配置覆盖优先级（耦合密度/配套倍率/覆盖上限）结构性合并；`PropNoAsset`/`LayoutBuilding` 公开契约预留待外部确认；矩形 WH/角点双口径跨模块归一。
+
+**第九轮验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次抽取无关。

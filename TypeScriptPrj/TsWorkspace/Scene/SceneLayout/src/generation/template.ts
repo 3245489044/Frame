@@ -16,6 +16,7 @@ import type {
 import { LayoutDiagnosticCode } from "../diagnostics.js";
 import type { LayoutDoor, LayoutGridRect, LayoutProp, LayoutRoom } from "../plan.js";
 import { doorsOfRoom, samplePoint } from "./sampling.js";
+import { blockedByDoor } from "./doorGuard.js";
 import { clamp } from "../util/num.js";
 
 export interface PropPlacement {
@@ -169,11 +170,7 @@ function blocksDoor(
   spec: TemplatePropSpec,
   clearance: number,
 ): boolean {
-  const radius = spec.collider ? Math.max(spec.collider.size[0], spec.collider.size[2]) / 2 : 0.3;
-  return doors.some((door) => {
-    const dx = x - door.center.x;
-    const dz = z - door.center.z;
-    return Math.hypot(dx, dz) < door.width / 2 + radius + clearance;
-  });
+  const halfWidth = spec.collider ? Math.max(spec.collider.size[0], spec.collider.size[2]) / 2 : 0.3;
+  return doors.some((door) => blockedByDoor(door, x, z, halfWidth, clearance));
 }
 

@@ -9,7 +9,7 @@
  * 这一层只做几何与数据；内容（搜刮/刷怪/物件）仍走 graph 的统一分支。
  */
 
-import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
+import { DiagnosticBag, type Diagnostic } from "scene-framework";
 
 import type { NormalizedLayoutConfig } from "../config.js";
 import { LayoutDiagnosticCode } from "../diagnostics.js";
@@ -22,7 +22,6 @@ import {
   type GroupEnvelope,
 } from "./groups.js";
 import type {
-  GateSide,
   LayoutCluster,
   LayoutDoor,
   LayoutFloorInfo,
@@ -41,6 +40,17 @@ import { buildWalls } from "../doors/walls.js";
 import { buildZone } from "../ground/zone.js";
 import { assignContentPrograms, type ProgramAssignment } from "../assignment/programs.js";
 import { assignPurposes, type PurposeAssignment } from "../assignment/purposeAssign.js";
+import {
+  pickSide,
+  pickExtremeGroup,
+  nearestRoom,
+  farthestRoom,
+  roomIdOf,
+  openingAllowed,
+} from "./clusters/selection.js";
+import { bestOverlapPair, makeStair } from "./clusters/stairs.js";
+import { resolveRoomRoles } from "./clusters/roles.js";
+import { buildClusters } from "./clusters/aggregate.js";
 
 export interface ClusterGraph {
   readonly rooms: readonly LayoutRoom[];
@@ -212,13 +222,7 @@ export function buildClusterGraph(
   }
   const entryGroupId = entryGroup?.envelope.id;
   const exitGroupId = exitGroup?.envelope.id;
-  const roleRooms: LayoutRoom[] = rooms.map((room) => {
-    if (room.level !== undefined && room.level > 0) return room;
-    if (room.id === entryId) return { ...room, role: "entry", tags: ["entry"] };
-    if (room.id === exitId) return { ...room, role: "exit", tags: ["exit"] };
-    const inMain = room.groupId === entryGroupId || room.groupId === exitGroupId;
-    return { ...room, role: inMain ? "main" : "branch", tags: [inMain ? "main" : "branch"] };
-  });
+  const roleRooms: LayoutRoom[] = resolveRoomRoles(rooms, { entryId, exitId, entryGroupId, exitGroupId });
 
   // 用途分配必须早于立面开口：卸货厅的 6.4m 卷帘口、库房 3m 平门，
   // 宽度取决于这一间房是谁。分配走 `content/program/<roomId>` 子路径，与结构流互不消费。
@@ -299,9 +303,8 @@ export function buildClusterGraph(
     // `openings.levels` 限定开洞层：上层开洞是通高缺口（能直接从楼板走出建筑），
     // 在多层的退台体上通常是"窗"而不是"门洞"，由产品另建模子；这里只负责不开洞。
     const openingLevels = spec.openings.levels;
-    const openingsAllowed = !openingLevels || openingLevels.includes(plan.level);
     // 不允许开洞的层：既不出开口对象，也**不切墙**（切了就是一个没有框的通高洞）。
-    const activeFacade = openingsAllowed ? facade.openings : [];
+    const activeFacade = openingAllowed(openingLevels, plan.level) ? facade.openings : [];
     const facadeOpenings: LayoutOpening[] = activeFacade.map((opening, index) => ({
       ...opening,
       id: plan.level > 0 ? `opening.${plan.level}.${index}` : opening.id,
@@ -414,180 +417,4 @@ export function buildClusterGraph(
     buildings: clusters,
     diagnostics: bag.toArray(),
   };
-}
-
-/**
- * 按 envelope 把各层组聚成楼栋一等实体。
- *
- * 同一槽位的所有层组归一栋；包络取放置阶段的 envelope 矩形；楼梯按两端房间归属归入本栋；
- * 外壳取首层组外壳。空组（无外壳）不出楼栋实体。
- */
-function buildClusters(
-  envelopes: readonly GroupEnvelope[],
-  groups: readonly LayoutGroup[],
-  stairs: readonly LayoutStair[],
-  floors: readonly LayoutFloorInfo[],
-): LayoutCluster[] {
-  const clusters: LayoutCluster[] = [];
-  for (const envelope of envelopes) {
-    const levelGroups = groups
-      .filter((group) => group.index === envelope.index)
-      .sort((a, b) => (a.level ?? 0) - (b.level ?? 0));
-    if (levelGroups.length === 0) continue;
-    const shell = levelGroups[0].shell;
-    const roomIds = levelGroups.flatMap((group) => group.spaceIds);
-    const roomSet = new Set(roomIds);
-    clusters.push({
-      id: `building.${envelope.index}`,
-      envelope: toGridRect(envelope.rect),
-      levelGroups: levelGroups.map((group) => group.id),
-      roomIds,
-      floors,
-      stairs: stairs.filter((stair) => roomSet.has(stair.a) || roomSet.has(stair.b)),
-      ...(shell ? { shell } : {}),
-    });
-  }
-  return clusters;
-}
-
-/** 上层每间房与下层重叠的最大面积；取全组最大的一对。 */
-function bestOverlapPair(
-  upper: readonly LayoutRoom[],
-  lower: readonly LayoutRoom[],
-  rectByRoom: ReadonlyMap<string, Rect>,
-): { top: LayoutRoom; bottom: LayoutRoom; overlap: Rect } | null {
-  let best: { top: LayoutRoom; bottom: LayoutRoom; overlap: Rect } | null = null;
-  let bestArea = 0;
-  for (const top of upper) {
-    const a = rectByRoom.get(top.id);
-    if (!a) continue;
-    for (const bottom of lower) {
-      const b = rectByRoom.get(bottom.id);
-      if (!b) continue;
-      const x0 = Math.max(a.x, b.x);
-      const z0 = Math.max(a.z, b.z);
-      const x1 = Math.min(a.x + a.w, b.x + b.w);
-      const z1 = Math.min(a.z + a.d, b.z + b.d);
-      const w = x1 - x0;
-      const d = z1 - z0;
-      if (w < 2 || d < 2) continue;
-      const area = w * d;
-      if (area > bestArea) {
-        bestArea = area;
-        best = { top, bottom, overlap: { x: x0, z: z0, w, d } };
-      }
-    }
-  }
-  return best;
-}
-
-/** 楼梯井：重叠区里居中取一段，长边 = 走向，净宽不超过 1.8m。 */
-function makeStair(
-  pair: { top: LayoutRoom; bottom: LayoutRoom; overlap: Rect },
-  level: number,
-  grid: LayoutGridInfo,
-  floorHeight: number,
-  index: number,
-): LayoutStair {
-  const { overlap } = pair;
-  const cell = grid.cell;
-  const widthWorld = overlap.w * cell;
-  const depthWorld = overlap.d * cell;
-  const axis: "x" | "z" = widthWorld >= depthWorld ? "x" : "z";
-  const longWorld = Math.max(widthWorld, depthWorld);
-  const run = Math.round(Math.min(longWorld - 0.6, Math.max(3.6, floorHeight * 1.4)) * 1000) / 1000;
-  const width = Math.min(1.8, Math.max(1.2, Math.min(widthWorld, depthWorld) - 0.6));
-  const cx = (overlap.x + overlap.w / 2) * cell;
-  const cz = (overlap.z + overlap.d / 2) * cell;
-  const rect =
-    axis === "x"
-      ? { min: { x: cx - run / 2, z: cz - width / 2 }, max: { x: cx + run / 2, z: cz + width / 2 } }
-      : { min: { x: cx - width / 2, z: cz - run / 2 }, max: { x: cx + width / 2, z: cz + run / 2 } };
-  return {
-    id: `stair.${level}.${index}`,
-    index,
-    a: pair.bottom.id,
-    b: pair.top.id,
-    fromLevel: level - 1,
-    toLevel: level,
-    rect,
-    width,
-    baseY: (level - 1) * floorHeight,
-    topY: level * floorHeight,
-    axis,
-    profileKey: "stair.steel",
-  };
-}
-
-function pickSide(sides: readonly GateSide[], rng: Rng): GateSide {
-  return sides[rng.int(0, sides.length - 1)];
-}
-
-function pickExtremeGroup(
-  groups: readonly { envelope: GroupEnvelope; rects: readonly Rect[] }[],
-  side: GateSide,
-  grid: LayoutGridInfo,
-  mode: "near" | "far",
-  except?: string,
-): { envelope: GroupEnvelope; rects: readonly Rect[] } | undefined {
-  let best: { envelope: GroupEnvelope; rects: readonly Rect[] } | undefined;
-  let bestScore = mode === "near" ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
-  for (const group of groups) {
-    if (except && group.envelope.id === except) continue;
-    const score = sideDistance(group.envelope.rect, side, grid);
-    if (mode === "near" ? score < bestScore : score > bestScore) {
-      bestScore = score;
-      best = group;
-    }
-  }
-  return best;
-}
-
-function sideDistance(rect: Rect, side: GateSide, grid: LayoutGridInfo): number {
-  switch (side) {
-    case "west":
-      return rect.x - grid.margin;
-    case "east":
-      return grid.width - grid.margin - (rect.x + rect.w);
-    case "north":
-      return rect.z - grid.margin;
-    case "south":
-      return grid.depth - grid.margin - (rect.z + rect.d);
-  }
-}
-
-function nearestRoom(rects: readonly Rect[], side: GateSide, grid: LayoutGridInfo): Rect | undefined {
-  let best: Rect | undefined;
-  let bestScore = Number.POSITIVE_INFINITY;
-  for (const rect of rects) {
-    const score = sideDistance(rect, side, grid);
-    if (score < bestScore) {
-      bestScore = score;
-      best = rect;
-    }
-  }
-  return best;
-}
-
-function farthestRoom(
-  rooms: readonly LayoutRoom[],
-  entryRect: Rect,
-  rectByRoom: Map<string, Rect>,
-): Rect | undefined {
-  let best: Rect | undefined;
-  let bestDistance = -1;
-  for (const room of rooms) {
-    const rect = rectByRoom.get(room.id);
-    if (!rect || rect === entryRect) continue;
-    const distance = Math.hypot(rect.x - entryRect.x, rect.z - entryRect.z);
-    if (distance > bestDistance) {
-      bestDistance = distance;
-      best = rect;
-    }
-  }
-  return best;
-}
-
-function roomIdOf(rect: Rect, rooms: readonly LayoutRoom[]): string | undefined {
-  return rooms.find((room) => room.grid.x === rect.x && room.grid.z === rect.z && room.grid.w === rect.w && room.grid.d === rect.d)?.id;
 }

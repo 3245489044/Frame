@@ -10,6 +10,7 @@
 import type { NormalizedContentProgram } from "../config.js";
 import type { LayoutRoom, LayoutRoomProgram } from "../plan.js";
 import type { RandomScope } from "../random/sceneRandom.js";
+import { weightedPick } from "./assets/weight.js";
 
 export interface ProgramAssignment {
   readonly rooms: readonly LayoutRoom[];
@@ -44,16 +45,9 @@ export function assignContentPrograms(
     const pool = claimed.length > 0 ? claimed : candidates;
 
     const rng = random.at(`content/program/${room.id}`);
-    const total = pool.reduce((sum, program) => sum + program.weight, 0);
-    let cursor = rng.float(0, total);
-    let chosen = pool[pool.length - 1];
-    for (const program of pool) {
-      cursor -= program.weight;
-      if (cursor <= 0) {
-        chosen = program;
-        break;
-      }
-    }
+    const picked = weightedPick(pool, (program) => program.weight, rng);
+    if (!picked) return room;
+    const chosen = picked;
 
     byRoom.set(room.id, chosen);
     lastUsedAt.set(chosen.id, room.index);

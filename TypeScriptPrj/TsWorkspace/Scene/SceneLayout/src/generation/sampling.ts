@@ -8,6 +8,8 @@
 import type { Rng, Vec3 } from "scene-framework";
 
 import type { LayoutDoor, LayoutRoom } from "../plan.js";
+import { blockedByDoor } from "./doorGuard.js";
+import { rectContainsPoint } from "../geo/rect.js";
 
 /** 已被占用的平面矩形（世界坐标，米）。采样不会落进这些矩形里。 */
 export interface SampleBox {
@@ -39,13 +41,9 @@ export function samplePoint(
   for (let attempt = 0; attempt < tries; attempt++) {
     const x = rng.float(minX, maxX);
     const z = rng.float(minZ, maxZ);
-    const blocked = roomDoors.some((door) => {
-      const dx = x - door.center.x;
-      const dz = z - door.center.z;
-      return Math.hypot(dx, dz) < door.width / 2 + clearance + 0.3;
-    });
+    const blocked = roomDoors.some((door) => blockedByDoor(door, x, z, 0.3, clearance));
     if (blocked) continue;
-    if (blockers.some((box) => x > box.minX && x < box.maxX && z > box.minZ && z < box.maxZ)) continue;
+    if (blockers.some((box) => rectContainsPoint(box, x, z))) continue;
     // 地面高度跟房间走：多层时 `room.center.y` 已经是本层楼面（baseY）。
     return { x, y: room.center.y, z };
   }

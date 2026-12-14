@@ -27,7 +27,7 @@ export class SamplerError extends FrameworkError {}
 
 /** 采样器注册表：内置与产品扩展的采样器工厂在此统一登记。 */
 export class SamplerRegistry extends NameRegistry<SamplerFactory> {
-  register(type: string, factory: SamplerFactory): void {
+  override register(type: string, factory: SamplerFactory): void {
     if (this.has(type)) {
       throw new SamplerError("sampler/duplicate-type", `采样器类型 "${type}" 已注册`, { type });
     }

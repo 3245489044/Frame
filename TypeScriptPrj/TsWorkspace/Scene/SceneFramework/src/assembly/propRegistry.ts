@@ -31,7 +31,7 @@ export const PROP_GROUPS: Record<string, PropGroup> = new Proxy(groups, {
     return target.get(prop);
   },
   ownKeys(target) {
-    return target.list();
+    return target.listNames();
   },
   getOwnPropertyDescriptor() {
     return { enumerable: true, configurable: true };
@@ -39,7 +39,7 @@ export const PROP_GROUPS: Record<string, PropGroup> = new Proxy(groups, {
   has(target, prop: string) {
     return target.has(prop);
   },
-});
+}) as unknown as Record<string, PropGroup>;
 
 /** 登记/覆盖一个反推组；返回该族每个样品对应的重建参数（按传入顺序），无解返回 null */
 export function registerRecipeGroup(group: string, recipes: CompactRecipe[]): ParamValues[] | null {
@@ -64,7 +64,7 @@ export function hasPropGroup(group: string): boolean {
 }
 
 export function listPropGroups(): string[] {
-  return [...groups.list()];
+  return [...groups.listNames()];
 }
 
 /** 该组的默认参数（不含 seed） */

@@ -15,6 +15,7 @@ import type { NormalizedPurpose } from "./purpose.js";
 import type { LayoutRoom } from "../plan.js";
 import type { RandomScope } from "../random/sceneRandom.js";
 import { purposesForRole, purposeRoleAffinity } from "./purpose.js";
+import { weightedPick } from "./assets/weight.js";
 
 export interface PurposeAssignment {
   /** 带 purposeId 的房间（未命中时原样返回）。 */
@@ -58,21 +59,8 @@ export function assignPurposes(
     }));
 
     const rng = random.at(`content/purpose/${room.id}`);
-    const total = scored.reduce((sum, entry) => sum + Math.max(0, entry.score), 0);
-    let chosen: NormalizedPurpose | undefined;
-    if (total <= 0) {
-      chosen = candidates[rng.int(0, candidates.length - 1)];
-    } else {
-      let cursor = rng.next() * total;
-      for (const entry of scored) {
-        cursor -= Math.max(0, entry.score);
-        if (cursor <= 0) {
-          chosen = entry.purpose;
-          break;
-        }
-      }
-      chosen = chosen ?? scored[scored.length - 1]!.purpose;
-    }
+    const picked = weightedPick(scored, (entry) => entry.score, rng);
+    const chosen: NormalizedPurpose = picked?.purpose ?? scored[scored.length - 1]!.purpose;
 
     byRoom.set(room.id, chosen);
     lastUsedAt.set(chosen.id, room.index);

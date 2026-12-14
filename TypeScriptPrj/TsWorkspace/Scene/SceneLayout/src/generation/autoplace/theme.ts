@@ -6,7 +6,7 @@
 
 import type { Rng } from "scene-framework";
 
-import type { NormalizedAssetSpec } from "../../assignment/assets.js";
+import { weightedPick, type NormalizedAssetSpec } from "../../assignment/assets.js";
 import type { LayoutRoom } from "../../plan.js";
 import type { ThemeSpec } from "../../assignment/theme.js";
 
@@ -26,12 +26,6 @@ export function pickThemeSpec(
     spec,
     score: Math.max(0, spec.weight ?? 1) * (spec.roleAffinity?.[role] ?? 1),
   }));
-  const total = scored.reduce((sum, entry) => sum + entry.score, 0);
-  if (total <= 0) return specs[rng.int(0, specs.length - 1)];
-  let cursor = rng.next() * total;
-  for (const entry of scored) {
-    cursor -= entry.score;
-    if (cursor <= 0) return entry.spec;
-  }
-  return scored[scored.length - 1].spec;
+  const picked = weightedPick(scored, (entry) => entry.score, rng);
+  return picked?.spec ?? scored[scored.length - 1].spec;
 }

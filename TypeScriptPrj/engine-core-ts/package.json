@@ -1,5 +1,5 @@
 {
-  "name": "@engine/core-ts",
+  "name": "engine-core-ts",
   "version": "0.1.0",
   "private": true,
   "type": "module",

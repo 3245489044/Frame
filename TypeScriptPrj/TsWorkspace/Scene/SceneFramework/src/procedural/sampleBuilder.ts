@@ -32,6 +32,8 @@ export interface ChannelEdits {
   metal?: number;
   /** AO 增减量（可正可负，夹到 0..1）。 */
   aoDelta?: number;
+  /** AO 直接赋值；给出则覆盖 aoDelta。 */
+  ao?: number;
   /** 高度增量（叠加到打底高度）。 */
   heightAdd?: number;
   /** 高度直接赋值；给出则覆盖 heightAdd。 */
@@ -85,7 +87,10 @@ export function composeSample(base: SurfaceSample, edits: ChannelEdits): Surface
       : edits.metalFactor !== undefined
         ? clamp01(base.metal * edits.metalFactor)
         : base.metal;
-  const ao = clamp01(base.ao + (edits.aoDelta ?? 0));
+  const ao =
+    edits.ao !== undefined
+      ? clamp01(edits.ao)
+      : clamp01(base.ao + (edits.aoDelta ?? 0));
   const height =
     edits.height !== undefined ? clamp01(edits.height) : clamp01(base.height + (edits.heightAdd ?? 0));
 

@@ -23,164 +23,39 @@
  * 线脚最后摘（轮廓最便宜、最影响远看读法）。
  */
 
-import type { FacadeBayKind } from './facade.js';
 import { clamp } from "../util/num.js";
 
-export type FacadeSide = 's' | 'n' | 'w' | 'e';
+export type {
+  FacadeAnchorKind,
+  FacadeBand,
+  FacadeDetailOptions,
+  FacadeDetailResult,
+  FacadeOpening,
+  FacadePieceRule,
+  FacadePlacement,
+  FacadeRun,
+  FacadeSide,
+  FacadeSlot,
+} from "./facadeDetail/types.js";
 
-/** 一面墙的立面参数。`length` 是墙心线长度，`thickness` 是墙心到外皮的 2 倍。 */
-export interface FacadeRun {
-  readonly side: FacadeSide;
-  readonly length: number;
-  readonly height: number;
-  readonly thickness: number;
-  /** 开间模数，默认 3。 */
-  readonly moduleWidth?: number;
-}
-
-/** 一条横带：`y` 是**立面局部高度**（含基底），不是世界高度。 */
-export interface FacadeBand {
-  readonly id: string;
-  readonly y0: number;
-  readonly y1: number;
-}
-
-/** 洞口：立面局部坐标下的矩形。窗与门用同一结构，`y0 = 0` 即落地门。 */
-export interface FacadeOpening {
-  readonly s0: number;
-  readonly s1: number;
-  readonly y0: number;
-  readonly y1: number;
-}
-
-export type FacadeAnchorKind =
-  | 'bayCenter'
-  | 'bayEdge'
-  | 'runEnd'
-  | 'doorHead'
-  | 'windowJamb'
-  | 'roofEdge'
-  | 'parapetFace';
-
-export type FacadeSlot = 'trim' | 'opening' | 'attachment' | 'roof';
-
-export interface FacadePieceRule {
-  readonly pieceId: string;
-  readonly slot: FacadeSlot;
-  /** 允许的带 id；非线脚可给多条（同一件在不同层高上都能挂）。 */
-  readonly bands: readonly string[];
-  /** 允许的锚；线脚按 `span` 出件，忽略这一项。 */
-  readonly anchors: readonly FacadeAnchorKind[];
-  /** 占地：沿墙宽 / 高 / 出挑深（米）。 */
-  readonly width: number;
-  readonly height: number;
-  readonly depth: number;
-  /** 抽样权重（线脚不用）。 */
-  readonly weight?: number;
-  /** 三角数（预算与探针用；缺省 0）。 */
-  readonly tri?: number;
-  /** 单面墙上限。 */
-  readonly maxPerRun?: number;
-  /** 主立面按门轴成对出件（镜像失败就保留单件）。 */
-  readonly symmetry?: 'pair';
-  /** 同带最小间距（米），缺省：线脚 0、其它 0.15。 */
-  readonly minGap?: number;
-  /** 线脚专用：每跨 / 每结构线（不含转角）/ 每面一段。 */
-  readonly span?: 'bay' | 'edge' | 'run';
-  /** 线脚专用：转角归属。相邻两面都开 'both' 会在角上叠件，调用方按面分配。 */
-  readonly corners?: 'both' | 'start' | 'none';
-  /** 只在这些立面出件；缺省四面都出。 */
-  readonly sides?: readonly FacadeSide[];
-  /** 俯仰（弧度），雨棚/挑檐用；按 `BuildingPart.pitch` 口径透传。 */
-  readonly pitch?: number;
-  /** 底边相对带底的内缩（米），缺省 0.05。 */
-  readonly inset?: number;
-  /** 贴带上沿还是带底，缺省 `bottom`。 */
-  readonly alignY?: 'bottom' | 'top';
-}
-
-export interface FacadeDetailOptions {
-  readonly run: FacadeRun;
-  readonly bands: readonly FacadeBand[];
-  readonly openings: readonly FacadeOpening[];
-  readonly rules: readonly FacadePieceRule[];
-  /** 附着件密度（件 / 100 m² 立面），缺省 6。 */
-  readonly density?: number;
-  /** 本面随机件上限（洞口/附着/屋顶，不含线脚），缺省 24。 */
-  readonly maxPieces?: number;
-  /** 本面三角上限，缺省 6000。 */
-  readonly maxTri?: number;
-  /** 洞口净空，缺省 0.2。 */
-  readonly clearance?: number;
-  /** 门轴 s：给了才做对称镜像。 */
-  readonly doorS?: number | null;
-  /** 逐跨墙厚（实墙 0.33 / 窗墙 0.30 / 门墙 0.28），缺省用 `run.thickness`。 */
-  readonly thicknessAt?: (s: number) => number;
-  /** 逐跨类型（solid/window/door），与 bays 同序；给了之后居中候选只落在实墙跨。 */
-  readonly baysKinds?: readonly FacadeBayKind[];
-  readonly rng: () => number;
-}
-
-export interface FacadePlacement {
-  readonly pieceId: string;
-  readonly slot: FacadeSlot;
-  readonly band: string;
-  /** 沿墙长（墙心为 0）。 */
-  readonly s: number;
-  /** 件底高度（立面局部）。 */
-  readonly y: number;
-  /** 出挑：从墙心线到件中心的距离（含贴面偏移），恒为正。 */
-  readonly n: number;
-  readonly pitch?: number;
-  readonly mirrored?: boolean;
-}
-
-export interface FacadeDetailResult {
-  readonly placements: readonly FacadePlacement[];
-  readonly tri: number;
-  /** 被拒原因计数：`opening` / `band` / `overlap` / `budget` / `run` / `exhausted`。 */
-  readonly rejected: Readonly<Record<string, number>>;
-  /** 按模型再细分的被拒原因（调试/探针用，运行时不消费）。 */
-  readonly rejectedByModel?: Readonly<Record<string, Readonly<Record<string, number>>>>;
-  /** 按 slot 拆分的件数与三角（调试/探针用）。 */
-  readonly slotBreakdown?: Readonly<Record<FacadeSlot, { count: number; tri: number }>>;
-}
-
-const EPS = 0.01;
-const DEFAULT_CLEARANCE = 0.2;
-
-interface Rect {
-  readonly s0: number;
-  readonly s1: number;
-  readonly y0: number;
-  readonly y1: number;
-}
-
-interface Candidate {
-  readonly rule: FacadePieceRule;
-  readonly band: FacadeBand;
-  readonly s: number;
-  readonly y: number;
-  readonly weight: number;
-}
-
-interface Placed extends Candidate {
-  readonly n: number;
-  readonly mirrored?: boolean;
-}
-
-const intersects = (a: Rect, b: Rect): boolean =>
-  a.s0 < b.s1 && a.s1 > b.s0 && a.y0 < b.y1 && a.y1 > b.y0;
-
-/**
- * 排布间距检测。竖带（band）不同的件分属上下层，交接由出挑深度分层、不由排布间距解决：
- * 只校验 s 向不贴边；同带两件才保留双向（s + y）避让，避免同一层皮叠件。
- */
-const tooClose = (a: Rect, b: Rect, gap: number, sameBand: boolean): boolean => {
-  const sOverlap = a.s0 < b.s1 + gap && a.s1 > b.s0 - gap;
-  if (!sameBand) return sOverlap;
-  return sOverlap && a.y0 < b.y1 + gap * 0.5 && a.y1 > b.y0 - gap * 0.5;
-};
+import {
+  EPS,
+  DEFAULT_CLEARANCE,
+  type AnchorContext,
+  type Candidate,
+  type FacadeBand,
+  type FacadeDetailOptions,
+  type FacadeDetailResult,
+  type FacadePieceRule,
+  type FacadePlacement,
+  type FacadeSide,
+  type FacadeSlot,
+  type Placed,
+  type Rect,
+} from "./facadeDetail/types.js";
+import { intersects, mirrorCandidate, rectOf, tooClose, yOf } from "./facadeDetail/geometry.js";
+import { candidatesFor } from "./facadeDetail/candidates.js";
+import { sample } from "./facadeDetail/sample.js";
 
 /**
  * 主入口。纯函数：不改入参，只用传进来的 `rng` 决定「挂哪件」，位置由带/锚/掩膜定。
@@ -218,13 +93,6 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
   };
 
   const placed: Placed[] = [];
-
-  const rectOf = (rule: FacadePieceRule, s: number, y: number): Rect => ({
-    s0: s - rule.width / 2,
-    s1: s + rule.width / 2,
-    y0: y,
-    y1: y + rule.height,
-  });
 
   /** 件能否落在这一面：不越端、不出墙顶、不进洞口、不压已放件、不超单件上限。 */
   const accept = (candidate: Candidate, band: FacadeBand): boolean => {
@@ -278,11 +146,6 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     });
   };
 
-  const yOf = (rule: FacadePieceRule, band: FacadeBand): number => {
-    const inset = rule.inset ?? 0.05;
-    return rule.alignY === 'top' ? band.y1 - rule.height - inset : band.y0 + inset;
-  };
-
   // ── 1. 线脚：确定性，逐跨/逐结构线/逐面一段 ──────────────────────────────
   for (const rule of options.rules) {
     if (rule.slot !== 'trim') continue;
@@ -319,7 +182,8 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     for (const bandId of rule.bands) {
       const band = bandById.get(bandId);
       if (!band) continue;
-      for (const candidate of candidatesFor(rule, band, { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance, baysKinds: options.baysKinds })) {
+      const ctx: AnchorContext = { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance, baysKinds: options.baysKinds };
+      for (const candidate of candidatesFor(rule, band, ctx)) {
         if (placementsOf(rule) >= cap) break;
         if (!accept(candidate, band)) continue;
         commit(candidate);
@@ -337,7 +201,8 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     for (const bandId of rule.bands) {
       const band = bandById.get(bandId);
       if (!band) continue;
-      for (const candidate of candidatesFor(rule, band, { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance, baysKinds: options.baysKinds })) {
+      const ctx: AnchorContext = { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance, baysKinds: options.baysKinds };
+      for (const candidate of candidatesFor(rule, band, ctx)) {
         pool.push(candidate);
       }
     }
@@ -354,7 +219,8 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
     for (const bandId of rule.bands) {
       const band = bandById.get(bandId);
       if (!band) continue;
-      for (const candidate of candidatesFor(rule, band, { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance, baysKinds: options.baysKinds })) {
+      const ctx: AnchorContext = { bays, halfL, moduleWidth, openings, doorS: options.doorS, clearance, baysKinds: options.baysKinds };
+      for (const candidate of candidatesFor(rule, band, ctx)) {
         if (placementsOf(rule) >= cap) break;
         if (!accept(candidate, band)) continue;
         commit(candidate);
@@ -412,105 +278,6 @@ export function planFacadeDetail(options: FacadeDetailOptions): FacadeDetailResu
   }
 
   return { placements, tri, rejected, rejectedByModel, slotBreakdown };
-}
-
-interface AnchorContext {
-  readonly bays: number;
-  readonly halfL: number;
-  readonly moduleWidth: number;
-  readonly openings: readonly FacadeOpening[];
-  readonly doorS?: number | null;
-  readonly clearance: number;
-  readonly baysKinds?: readonly FacadeBayKind[];
-}
-
-/** 按锚类型生成候选：位置由带/开间/洞口推，宽度只影响窗侧锚的让位量。 */
-function* candidatesFor(rule: FacadePieceRule, band: FacadeBand, ctx: AnchorContext): Generator<Candidate> {
-  const y = rule.alignY === 'top' ? band.y1 - rule.height - (rule.inset ?? 0.05) : band.y0 + (rule.inset ?? 0.05);
-
-  for (const anchor of rule.anchors) {
-    if (anchor === 'bayCenter' || anchor === 'roofEdge' || anchor === 'parapetFace') {
-      for (let i = 0; i < ctx.bays; i++) {
-        const kind = ctx.baysKinds?.[i];
-        if (kind && kind !== 'solid') continue;
-        yield { rule, band, s: -ctx.halfL + (i + 0.5) * ctx.moduleWidth, y, weight: rule.weight ?? 1 };
-      }
-      continue;
-    }
-    if (anchor === 'bayEdge') {
-      for (let i = 1; i < ctx.bays; i++) {
-        yield { rule, band, s: -ctx.halfL + i * ctx.moduleWidth, y, weight: rule.weight ?? 1 };
-      }
-      continue;
-    }
-    if (anchor === 'runEnd') {
-      const endY = band.y0 + (rule.inset ?? 0.05);
-      yield { rule, band, s: -ctx.halfL, y: endY, weight: rule.weight ?? 1 };
-      yield { rule, band, s: ctx.halfL, y: endY, weight: rule.weight ?? 1 };
-      continue;
-    }
-    if (anchor === 'doorHead') {
-      const doorS = ctx.doorS;
-      if (doorS === null || doorS === undefined) continue;
-      const door = ctx.openings.find((opening) => opening.y0 <= 0.01 && doorS >= opening.s0 - 0.01 && doorS <= opening.s1 + 0.01);
-      if (!door) continue;
-      const head = door.y1 + ctx.clearance + 0.05;
-      yield { rule, band, s: doorS, y: Math.max(head, band.y0 + (rule.inset ?? 0.05)), weight: rule.weight ?? 1 };
-      continue;
-    }
-    if (anchor === 'windowJamb') {
-      const offset = rule.width / 2 + ctx.clearance + 0.02;
-      for (const opening of ctx.openings) {
-        if (opening.y0 <= 0.01) continue;
-        yield { rule, band, s: opening.s0 - offset, y, weight: rule.weight ?? 1 };
-        yield { rule, band, s: opening.s1 + offset, y, weight: rule.weight ?? 1 };
-      }
-    }
-  }
-}
-
-/** 加权不放回：抽中即删；被拒也删，避免在同一个坏锚上打转。 */
-function sample(
-  pool: Candidate[],
-  quota: number,
-  rng: () => number,
-  accept: (candidate: Candidate, band: FacadeBand) => boolean,
-  commit: (candidate: Candidate, mirrored?: boolean) => void,
-  mirror: (candidate: Candidate) => Candidate | null,
-): void {
-  const remaining = pool.slice();
-  const maxAttempts = remaining.length * 2;
-  let taken = 0;
-  for (let attempt = 0; attempt < maxAttempts && taken < quota && remaining.length > 0; attempt++) {
-    const total = remaining.reduce((sum, entry) => sum + entry.weight, 0);
-    if (total <= 0) return;
-    let roll = rng() * total;
-    let index = remaining.length - 1;
-    for (let i = 0; i < remaining.length; i++) {
-      roll -= remaining[i]!.weight;
-      if (roll <= 0) {
-        index = i;
-        break;
-      }
-    }
-    const [candidate] = remaining.splice(index, 1);
-    if (!candidate) continue;
-    if (!accept(candidate, candidate.band)) continue;
-    commit(candidate);
-    taken++;
-    // 对称件：主立面（给了 doorS）镜像一次，镜像位不合法就保留单件。
-    if (candidate.rule.symmetry === 'pair') {
-      const twin = mirror(candidate);
-      if (twin && accept(twin, twin.band)) commit(twin, true);
-    }
-  }
-}
-
-function mirrorCandidate(candidate: Candidate, doorS: number | null | undefined): Candidate | null {
-  if (doorS === null || doorS === undefined) return null;
-  const s = 2 * doorS - candidate.s;
-  if (Math.abs(s - candidate.s) < 0.01) return null;
-  return { ...candidate, s };
 }
 
 /** 面朝向：件 yaw = 墙 yaw（局部 +Z 朝外）。产品侧按这张表落 u/v 与偏移。 */

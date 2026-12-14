@@ -16,9 +16,4 @@ export class InteractionRegistry<P> extends NameRegistry<InteractionEntry<P>> {
   remove(id: string): boolean {
     return this.delete(id);
   }
-
-  /** 条目快照（按 id 排序）；保留原 `list()` 返回条目数组的行为。 */
-  list(): readonly InteractionEntry<P>[] {
-    return this.listEntries().map(([, entry]) => entry);
-  }
 }

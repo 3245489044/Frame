@@ -16,6 +16,7 @@ import { areaSlotCount } from "./density.js";
 import type { RandomEnvelope } from "./formation.js";
 import type { ThemeSpec } from "./theme.js";
 import type { CountRange } from "../types.js";
+import { weightedPick } from "./assets/weight.js";
 
 /** 槽位没写 affinity 时，退到“散落”。 */
 const PROP_AFFINITY_FALLBACK: PropAffinity = "scatter";
@@ -224,14 +225,8 @@ export function pickArchetype(
       (theme ? archetypeThemeFactor(archetype, theme) : 1) *
       archetypePurposeFactor(archetype, purpose),
   }));
-  const total = scored.reduce((sum, entry) => sum + entry.score, 0);
-  if (total <= 0) return pool[rng.int(0, pool.length - 1)];
-  let cursor = rng.next() * total;
-  for (const entry of scored) {
-    cursor -= entry.score;
-    if (cursor <= 0) return entry.archetype;
-  }
-  return scored[scored.length - 1].archetype;
+  const picked = weightedPick(scored, (entry) => entry.score, rng);
+  return picked?.archetype ?? scored[scored.length - 1].archetype;
 }
 
 export interface ResolvedSlot {

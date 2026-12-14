@@ -137,6 +137,9 @@ interface AffinityStrategy {
 
 `REFACTOR-AUDIT.md` C.6–C.9 已完成 `ground / config / autoplace / graph` 的按职责分层；本文的声明式演进是在这些分层之上的**下一阶段**：先归位魔数，再策略表化，最后约束与装配声明化。已落地拆分的公开 API 与摘要口径保持不变。
 
+> 尚未声明化的剩余步骤（装配规格、配置链、两套模型归一、待核对清理项）已展开为独立执行清单：`DECLARATIVE-REMAINING.md`，含现状位置、目标形态、前置条件、门禁与回填区。
+> 两套模型与三条落位链如何整合为一套通用框架的分层设计、统一方案与阶段路线，见 `FRAMEWORK-INTEGRATION.md`。
+
 ## 8. 实施记录
 
 ### 8.1 P1 魔数收拢（已落地）
@@ -203,7 +206,39 @@ interface AffinityStrategy {
 - `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
 - 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次规格化无关。
 
-### 8.4 下一步（P4 结构装配声明化）
+### 8.4 P4 结构装配声明化（已落地，第一阶段）
 
-- clusters 成组 / 楼层 / 撤离分组改声明式装配，外壳构造并入统一装配层；
-- 先审计 `generation/clusters.ts`（成组/楼层/撤离分组）的命令式拼装点，再按“装配规格 + 统一装配器”等价抽取。
+把 `clusters.ts`（593 行）按职责下沉为纯函数模块，编排入口只保留楼层生长、房间装配与每层装配循环；命令式顺序、随机序列、id 生成与楼梯几何逐位不变。
+
+**下沉模块（`generation/clusters/`）**
+
+| 模块 | 职责 | 下沉函数 |
+| --- | --- | --- |
+| `selection.ts` | 选边 / 选组 / 选房纯谓词 | `pickSide`、`sideDistance`、`nearestRoom`、`pickExtremeGroup`、`farthestRoom`、`roomIdOf` |
+| `stairs.ts` | 层间楼梯配对与楼梯井几何 | `bestOverlapPair`、`makeStair` |
+| `aggregate.ts` | 按 envelope 聚合成楼栋一等实体 | `buildClusters` |
+
+**保留在编排入口（`clusters.ts`）**：包络放置、多层逐层生长、房间字段装配、角色（entry/exit/main/branch）映射、每层门→墙→组→立面开口→切墙装配、楼梯与楼层清单装配。
+
+**P4 验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次装配拆分无关。
+
+**配套厚文件分层（与 P4 同批等价抽取）**
+
+`modular/facadeDetail.ts`（523 行）按职责下沉为 `facadeDetail/` 子模块：`types.ts`（类型契约与常量）、`geometry.ts`（相交/间距/占地/底高/镜像）、`candidates.ts`（锚类型候选生成器）、`sample.ts`（加权不放回抽样）；入口保留四段出件循环、互斥过滤、预算摘件与结果汇总。随机序列、抽样顺序、几何与 ID 逐位不变，摘要一致、全量 174 通过。
+
+`validation/validate.ts`（488 行）按职责下沉为 `validate/` 子模块：`predicates.ts`（组占地关系、整数格判定、点在房内、共享墙区间纯几何谓词）、`structure.ts`（围合结构不变量 I1–I5/I8）；入口保留房间/入口撤离/越界/重叠/门/连通/无门/物件/锚点/墙段校验。顺带删除 `axisGap` 对 `axisGapWithOverlap` 的薄封装；校验诊断口径、随机序列与摘要逐位不变，摘要一致、全量 174 通过。
+
+`assignment/assets.ts`（676 行）按职责下沉为 `assets/` 子模块：`types.ts`（类型契约与常量）、`normalize.ts`（规范化与校验）、`geometry.ts`（朝向/变体/占地/面积/碰撞盒/角色权重）、`weight.ts`（加权抽取 × 同款衰减 × 主题分级、Fenwick 索引）、`pool.ts`（房间级候选池缓存）；桶入口只做再导出。权重公式、抽样口径、随机消耗、ID 与摘要逐位不变，摘要一致、全量 174 通过。
+
+`plan.ts` 的 digest 纯计算下沉 `plan/digest.ts`：`structureDigest / contentDigestOf / canonical` 与 `StructureDigestParts` 类型独立成模块；`plan.ts` 桶保留全部布局接口与 `ROOF_STYLES`，摘要符号再导出。摘要口径、随机消耗与逐位结果不变，摘要一致、全量 174 通过。
+
+`scene/assemble.ts`（计划 → SceneDecl 桥）按实体族下沉：`assemble-types.ts`（桥类型契约、缺省锚点词表、落点注册器工厂）、`assemble-spaces.ts`（地板/表面分区/墙/门）、`assemble-items.ts`（物件/锚点）、`assemble-structure.ts`（楼组/大门槽位/楼梯）；桶入口只持有 matrix/locs 落点表并按原顺序调度各实体族映射。节点 ID、顺序、params、碰撞体与偏移口径逐位不变，scene 用例 5 通过、摘要一致、全量 174 通过。
+
+**尚未演进（留后续迭代，先补确定性回归再动）**
+
+- 角色判定、楼层退台规则目前仍是流程内分支，后续可提成“装配规格 + 统一装配器”；
+- 外壳构造（`buildShell`）当前在每层装配内就地构造，是否并入统一装配层，需先核对有无重复构造路径；
+- 上述两项不属等价抽取范畴，按 §4 底线约束不在本轮强改。

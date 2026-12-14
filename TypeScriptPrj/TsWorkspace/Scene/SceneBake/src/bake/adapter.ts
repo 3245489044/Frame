@@ -14,26 +14,23 @@
 
 import * as THREE from "three";
 import { GeometryFactory } from "scene-framework-three";
-import {
-  ellipsoidGeometry,
-  latheGeometry,
-  roundedBoxGeometry,
-  roundedCylinderGeometry,
-  sweepGeometry,
-} from "./geometry.js";
-import type { RingSpacing, SectionOutline, SweepWidthAxis } from "./geometry.js";
+import { ellipsoidGeometry } from "./shape/ellipsoid.js";
+import { latheGeometry } from "./shape/lathe.js";
+import { roundedBoxGeometry, roundedCylinderGeometry } from "./shape/rounded.js";
+import { sweepGeometry } from "./shape/sweep.js";
+import type { RingSpacing, SectionOutline, SweepWidthAxis } from "./shape/types.js";
 import { crestGeometry, skullCapGeometry } from "./cap.js";
 import type { CrestOptions } from "./cap.js";
-import { mergeGeometries } from "./merge.js";
+import { mergeGeometries } from "./topology/merge.js";
 import { panelGeometry } from "./panel.js";
 import type { PanelHemOptions, PanelOptions, PanelOutline, PanelPleatsOptions, PanelSection } from "./panel.js";
-import { applyShapePost } from "./post.js";
+import { applyShapePost } from "./post/post.js";
 import { openShellWindows, readOpenings } from "./shellHoles.js";
 import type { ShellWindowSpec } from "./shellHoles.js";
-import type { WarpOptions } from "./warp.js";
-import { readRelief } from "./relief.js";
-import type { ReliefBump } from "./relief.js";
-import type { PlateOptions, RippleOptions } from "./surface.js";
+import type { WarpOptions } from "./post/warp.js";
+import { readRelief } from "./post/relief.js";
+import type { ReliefBump } from "./post/relief.js";
+import type { PlateOptions, RippleOptions } from "./post/surface.js";
 import { extrudeGeometry } from "./extrude.js";
 import {
   latheOptions,
@@ -44,7 +41,7 @@ import {
   readRipple,
   readWarp,
   sweepOptions,
-} from "./kindParams.js";
+} from "./params/readers/index.js";
 
 /**
  * 扩展 kind 名：内容层 schema、几何工厂登记与配方引用共用同一组字符串。

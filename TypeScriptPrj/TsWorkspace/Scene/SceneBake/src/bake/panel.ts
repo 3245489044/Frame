@@ -18,7 +18,8 @@
 
 import * as THREE from "three";
 import { SceneBakeError } from "../errors.js";
-import { buildArcAngleLut } from "./geometry.js";
+import { buildArcAngleLut } from "./shape/ringSpacing.js";
+import { DEG } from "./math/constants.js";
 
 export interface PanelSection {
   /** 沿脊线的归一化位置（按弧长，0 = 起点，1 = 终点）。 */
@@ -93,8 +94,6 @@ export interface PanelOptions {
    */
   readonly ringSpacing?: "angle" | "arc";
 }
-
-const DEG = Math.PI / 180;
 
 /** 折线按弧长取点：t=0 取首点、t=1 取末点，中间线性插值。 */
 function pointAt(spine: readonly (readonly [number, number, number])[], t: number): THREE.Vector3 {

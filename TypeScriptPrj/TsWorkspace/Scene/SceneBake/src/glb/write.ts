@@ -12,7 +12,7 @@
  */
 
 import { stableStringify } from "../hash.js";
-import type { BakedAsset, BakedMesh } from "../bake/types.js";
+import type { BakedAsset, BakedMesh } from "../bake/assemble/types.js";
 import { ByteWriter } from "./bytes.js";
 import { encodePng } from "./png.js";
 

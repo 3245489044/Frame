@@ -14,7 +14,7 @@
  */
 
 import { planLodTiers, planSimplification, type LodTier } from "scene-framework";
-import type { BakedAsset } from "../bake/types.js";
+import type { BakedAsset } from "../bake/assemble/types.js";
 import { sha256Hex } from "../hash.js";
 import type { ResolvedLodTier } from "../recipe/budget.js";
 

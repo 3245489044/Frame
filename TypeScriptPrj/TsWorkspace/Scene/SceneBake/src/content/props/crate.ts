@@ -7,7 +7,7 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { bakeBox } from "../../bake/adapter.js";
-import { readBevel, readBulge, readSegments, readSize } from "../../bake/kindParams.js";
+import { readBevel, readBulge, readSegments, readSize } from "../../bake/params/readers/index.js";
 import { deformByParams } from "./shared.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 

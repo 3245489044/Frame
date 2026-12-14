@@ -378,7 +378,7 @@ src/
 ### C.3 暂缓 / 待下阶段处理
 - **分配池层（D）**：`programs.ts` 与 `purposeAssign.ts` 的候选过滤/独占/间距/加权骨架暂未合并——两者随机抽取口径不同（`rng.float(0,total)` vs `rng.next()*total`），且用途侧多了邻间亲和/配套倍率；强行统一会改变种子摘要。待补一组确定性回归后再抽 `assignment/pool.ts`。
 - **门洞避让谓词**：`template.ts`（按物件碰撞盒半宽）与 `sampling.ts`（固定 0.3 净距）是两套避让模型，暂未合并。
-- **P3 大文件拆分**：`ground / autoplace / config / graph / clusters / facadeDetail` 尚未按 6.3 表拆文件；`scene.ts` 实体映射器、`roof/defaults.ts` 集中缺省值列入后续。
+- **P3 大文件拆分**：`ground / config / autoplace / graph` 已按 6.3 表分层（见 C.6–C.9）；剩余 `clusters.ts`（成组/楼层/撤离分组）、`modular/facadeDetail.ts`（分带/开窗/挂件布点）待拆；`scene.ts` 实体映射器列入后续。`roof/defaults.ts` 已集中缺省值。
 - 矩形类型（WH 网格口径：`rooms/freeRects/partition/massing`）与角点口径仍并存，未做强制归一。
 
 ### C.4 第二轮实施（P3 已落地部分）
@@ -424,16 +424,89 @@ src/
 - `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**。
 - 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次归置无关。
 
-### C.6 第四轮实施（ground 纯工具层抽取）
+### C.6 第四轮实施（ground 分层拆分）
 
-- 新增 `ground/rectUtils.ts`：把 `ground.ts` 里与契约实现解耦的纯计算助手抽出——矩形并集/包含/面积、区间取标高、占地地形画像 `groundSiteOf`，以及矩形相交/包含判定、距离、坡道高度、内部收边、区间扫描、高度场/掩码/结构格采样等私有助手；只依赖契约类型与 `util/num`、`terrain/bands`，零装配、零随机。
-- `ground.ts` 保留契约类型、`resolveGround`、`seatAssemblies`、`auditGround`（含 `terrainAudit`/`padStats`）；所需纯助手改为从 `rectUtils.js` 引入，并对包根桶再暴露 `groundRectArea / groundRectContains / groundSiteOf / seatValue / unionGroundRect`，对外导出不变。
-- `ground.ts` 由 1246 行降至 1031 行。
+把原 `ground.ts`（1246 行）按职责拆为五个文件，依赖方向单向：`types.ts`（无运行时依赖）← `rectUtils.ts`（纯几何）← `seating.ts / audit.ts / ground.ts`（装配落位、验收、解析）。
+
+| 文件 | 职责 | 行数 |
+| --- | --- | ---: |
+| `ground/types.ts` | 全部地面契约接口/类型与无状态常量（平台/坡道/高度场/装配体/诊断/验收指标等） | 439 |
+| `ground/rectUtils.ts` | 矩形并集/包含/面积、区间取标高、占地地形画像，以及相交/包含/距离/坡道/收边/区间扫描/场采样等纯助手 | 264 |
+| `ground/seating.ts` | `seatAssemblies`：装配体一次定基面、散件贴地 | 109 |
+| `ground/audit.ts` | `auditGround / terrainAudit / padStats`：四条断言 + 四项指标 | 339 |
+| `ground/ground.ts` | `orderGroundPads / resolveGround`：计划 → 可采样地面；并经桶再暴露全部契约类型与公开能力 | 210 |
+
+- 类型依赖单向：`rectUtils.ts` 只从 `types.ts` 引类型，不回写 `ground.ts`，避免类型环；`seating/audit/ground` 均从 `types.ts`、`rectUtils.ts` 引入。
+- `ground.ts` 末尾 `export type * from "./types.js"` 与对 `seating/audit/rectUtils` 的再暴露保持包根桶导出名与签名不变。
+- 拆分过程清理了各文件未使用的类型导入与随段落错带的注释残留。
 
 **第四轮验证**
 - `npm run build`（tsc）通过，无类型错误。
 - `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**。
-- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次抽取无关。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次拆分无关。
 
-**ground 剩余待拆（下阶段）**
-- `seatAssemblies` 及其装配体契约类型 → `ground/seating.ts`；`auditGround / terrainAudit / padStats` 及其审计契约类型 → `ground/audit.ts`；公共契约类型 → `ground/types.ts`。拆分前先确认 `rectUtils.ts` 的类型依赖方向，避免 `ground ↔ rectUtils` 类型环回写。
+**ground 后续可选**
+- `types.ts` 439 行仍偏厚，可按平台契约 / 装配体契约 / 验收契约再分 `types/` 子文件；当前先保持单文件契约层，避免过早细化。
+
+### C.7 第五轮实施（config 规范化 / 校验分层）
+
+把原 `config.ts` 按职责拆为「类型契约 + 默认值常量 + 规范化 + 校验」四层；根 `config.ts` 只保留输入/归一化契约类型，并经桶再暴露常量、规范化与校验函数，包根公开 API 签名与导出名不变。
+
+| 文件 | 职责 | 行数 |
+| --- | --- | ---: |
+| `config.ts` | 布局配置契约：`LayoutConfig / ContentProgramSpec` 及其归一化对应类型、区间/尺寸/墙体/屋面/组/层/分区/门洞/战利品等接口；末尾桶再暴露默认值、规范化与校验 | 391 |
+| `config/constants.ts` | 六个 `DEFAULT_BRANCH / DOORS / GROUP / MARGIN / WALL / ZONE` 缺省值；只定义取值，不做合法性判断 | 40 |
+| `config/normalize.ts` | `normalizeLayoutConfig` + 私有 `normalizeContentProgram`：合并缺省值、过资产/原型/用途管线、推导空间指标与主题 | 125 |
+| `config/validate.ts` | `validateLayoutConfig` + 私有 `isPositiveInt / countRangeOk`：区间/数量/屋面/用途/资产/原型合法性校验，任一 error 阻断生成 | 330 |
+
+- 依赖单向：`constants.ts` 仅引契约类型；`normalize.ts` 依赖资产/原型/用途/空间/主题管线与 `constants`；`validate.ts` 依赖资产/原型/用途校验与 `constants`；二者只从 `../config.js` 引类型，运行时不回环（类型环编译期擦除）。
+- 所有内部消费方仍只从包根 `./config.js` 取符号，无深路径依赖；`index.ts` 桶导出未改动。
+- 拆分时补齐了根 `config.ts` 类型块所需的跨模块类型导入（`AssetSpec / NormalizedAssetSpec / RoomArchetype / NormalizedPurpose / PurposeSpec / SpatialPolicy / GateSide / ContentRegionRuleSpec / CountRange / Vec2Tuple / Vec3Tuple / ThemeCatalog`），并清理了 `normalize/validate` 中未使用的导入。
+
+**第五轮验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次拆分无关。
+
+### C.8 第六轮实施（autoplace 分层拆分）
+
+把原 `autoplace.ts`（1101 行）按职责拆为「共享类型 / 几何谓词 / 候选池选件 / 座位枚举 / 评分排序 / 禁区分区与通路守卫 / 碰撞盒适配」七层；root `autoplace.ts` 只保留公开契约与编排器，并经桶再暴露内部共享类型，包根公开 API 签名与导出名不变。
+
+| 文件 | 职责 | 行数 |
+| --- | --- | ---: |
+| `generation/autoplace.ts` | `AutoLayoutOptions / AutoLayoutResult` + `planAutoProps` 编排器：骨架槽位遍历、选件重试、座位排序、包络扰动、碰撞盒落位、成组状态维护 | 408 |
+| `autoplace/types.ts` | `AutoKeepOut / Box / PlacedBox / Seat / GroupState` 共享契约（纯类型，无运行时依赖） | 45 |
+| `autoplace/geometry.ts` | `insideRoom / boxesOverlap / circleHitsBox` 房间内包含、占地重叠、保留圆命中谓词 | 32 |
+| `autoplace/pool.ts` | `fitAssetsForRoom / capExcluded / chooseAsset`：房级尺寸预筛、配额排除、资产 + 变体抽取 | 94 |
+| `autoplace/seats.ts` | `SeatRequest / buildSeats` + `yawOptionsOfAsset / orientationAlignment / preferredYaws`：按亲和类型枚举候选座位并筛朝向 | 214 |
+| `autoplace/score.ts` | `ScoreContext / rankSeats / scoreSeat / alignedBonus / cornerDistance / nearestDistance`：座位评分、互斥/禁区约束、降序排序 | 135 |
+| `autoplace/zones.ts` | `doorPortal / buildSpineZones / buildDoorZones / PassageGuard / createPassageGuard`：门洞缓冲、主脊通道、锚点连通性 BFS 守卫 | 233 |
+| `autoplace/collider.ts` | `toPlanCollider`：资产碰撞元组 → 计划 Vec3 碰撞盒形状 | 17 |
+
+- 依赖单向：`types` 无运行时依赖；`geometry` 依赖 `types`；`pool` 依赖 `types` 与 `caps`；`seats/score/zones` 依赖 `geometry` + `types`；`collider` 独立；root 汇总各层，不反向被子模块引用。
+- 外部消费方（`index.ts`、`generation/graph.ts`）仍只从包根 `./autoplace.js` 取符号，无深路径依赖；桶导出 `AutoKeepOut / AutoLayoutOptions / AutoLayoutResult / planAutoProps` 未改动。
+- 拆分时按各文件实际引用补齐/移除类型与值导入（`globalCapOf/useCapOf` 归 `caps.js`，不来自 `assets.js`），未保留未使用导入。
+
+**第六轮验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次拆分无关。
+
+### C.9 第七轮实施（graph 分层拆分）
+
+把原 `graph.ts`（785 行）按职责拆为「网格生长 / 自动排布与锚点 / 编排入口」三层；root `graph.ts` 只保留流程编排、内容/锚点装配与计划兜底，包根公开 API 仅暴露 `generateLayout`，签名不变。
+
+| 文件 | 职责 | 行数 |
+| --- | --- | ---: |
+| `generation/graph.ts` | `generateLayout / buildLayout / finishPlan / needsRetry / withRetryNote / emptyPlan`：配置规范化与重试、主线/走廊/支线/撤离调度、门墙装配、内容程序/用途/区域/模板/锚点/digest/校验兜底 | 470 |
+| `generation/grow.ts` | `RoomSeed / roomSizeFor / growFromAny / growCorridor / allIndexes / shuffle`：任意房间生长、走廊贴墙生长、索引与洗牌纯网格几何 | 134 |
+| `generation/autolayout.ts` | `AutoPlacement / densityById / runAutoLayout / propFootprints / gateAnchors`：开口并入通路、锚点先行、楼梯井禁区、物件占地采样、大门锚点外移 | 212 |
+
+- 依赖单向：`grow.ts` 只依赖 `geo/rooms.js` 与配置/计划类型；`autolayout.ts` 依赖 `anchors.js`、`autoplace.js`、`frame.js` 与采样类型；`graph.ts` 汇总两层，不被子模块反向引用。
+- 外部消费方（`index.ts`）仍只从包根 `./generation/graph.js` 取 `generateLayout`，无深路径依赖。
+- 拆分时按各文件实际引用补齐/修正导入（`NormalizedPurpose` 归 `assignment/purpose.js`，不在 `config.js`），未保留未使用导入。
+
+**第七轮验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次拆分无关。

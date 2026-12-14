@@ -2,7 +2,7 @@
  * 空间曲线脊线（curve spine）：让 `sweep` / 曲面件的脊线写成「控制点 + 曲线类型 + 采样数」，
  * 而不是一站一坐标地手抄。
  *
- * 与 `profileFormula` 的分工：那层管**半径/厚度剖面**（1D、沿轴、单调），这层管**走向**
+ * 与剖面公式层的分工：那层管**半径/厚度剖面**（1D、沿轴、单调），这层管**走向**
  * （2D/3D、沿弧长）。两层都只做参数归一化，展开后与手写点列逐字段同构——几何工厂、缓存键、
  * 预算、门禁完全无感。
  *
@@ -27,8 +27,8 @@
 
 import type { SceneDecl } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
-import { readCurveSpec, sampleCurve, type CurveSpec } from "../bake/curve.js";
-import { analyzeJoints, checkContinuity } from "../bake/segments.js";
+import { readCurveSpec, sampleCurve, type CurveSpec } from "../bake/formula/curve.js";
+import { analyzeJoints, checkContinuity } from "../bake/formula/segments.js";
 
 export interface CurveSpineReport {
   /** 被展开成点列的节点数。 */

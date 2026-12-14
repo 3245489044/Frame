@@ -8,7 +8,7 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { bakePanel } from "../../bake/adapter.js";
-import { readNumber, readRipple, readSpine, readPleats, readPanel, readPanelOutline, readRingSpacing, ringSegments } from "../../bake/kindParams.js";
+import { readNumber, readRipple, readSpine, readPleats, readPanel, readPanelOutline, readRingSpacing, ringSegments } from "../../bake/params/readers/index.js";
 import { SceneBakeError } from "../../errors.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 

@@ -1,0 +1,193 @@
+/**
+ * 参数域 LOD：低模档不是「把烘好的网格折一遍」，而是「按低密度把配方重建一遍」。
+ *
+ * 为什么这是过程化管线的正解（而不是网格后处理）：
+ * - 网格折减丢的是**造型信息**——裙褶、护板棱这些外形骨架在 QEM 眼里几乎不涨代价，
+ *   于是先被塌掉，看上去就是「裙面变成槽、头发变成锥」。
+ * - 参数域重建丢的是**采样密度**——`sides`/`refine` 降一半，形体公式一模一样，
+ *   褶皱数、甲片分件、接缝位置全都还在，只是每个圆周更方一点。
+ * - 顺带解决三件网格折减修不了的事：UV 接缝不会因为塌点漂移、薄壳件不会互穿、
+ *   也不需要贴图接力（低模的细节全部来自同一套公式）。
+ *
+ * 代价：每档一次完整烘焙（本例三档共约十几秒），换每档拓扑干净。
+ * 外部资产（`compose` 装配件）没有公式可重建，仍走 `simplifyTiers` 的网格折减。
+ */
+
+import { sha256Hex } from "../../hash.js";
+import { bakePlan } from "../../pipeline/bake.js";
+import { planRecipe } from "../../pipeline/solve.js";
+import type { ResolvedLodTier } from "../../recipe/budget.js";
+import type { LoadedRecipe } from "../../recipe/load.js";
+import type { SceneDecl } from "scene-framework";
+import type { LodTierBuild } from "./simplifyTiers.js";
+
+/**
+ * 采样密度参数表：只有「控制同一形体被采样多细」的键才缩放，造型参数一个不动。
+ *
+ * 判断标准很简单：把它的值加大，形体形状不变、只是更顺滑 —— 这类才是密度。
+ * 半径、厚度、弧度、高度改了会改形，永远不缩放。
+ */
+const RESOLUTION_KEYS: Readonly<Record<string, { readonly min: number; readonly max: number }>> = {
+  // 下限取各 kind 校验器的公共合法下限：低于它烘焙会直接 `props/param-invalid`。
+  // `sections` 的 6 来自 `boot`（鞋底横截边数 6–40）——它是唯一吃标量 `sections` 的 kind，
+  // 早先这里写 2，低档重建把 26 缩到 5，整条 LOD 链就崩在校验上（高预算配方必触发）。
+  sides: { min: 4, max: 96 },
+  segments: { min: 6, max: 96 },
+  rings: { min: 3, max: 96 },
+  samples: { min: 4, max: 96 },
+  sections: { min: 6, max: 96 },
+  bevelSegments: { min: 1, max: 8 },
+  refine: { min: 1, max: 6 },
+  // 隐式场（`implicit`）：`resolution` 是每轴格数，三角数按格距平方走 ——
+  // 它是纯度最高的密度旋钮（改它不动任何造型参数）。漏掉它，低档就跟源档一模一样，
+  // `lod/target-missed` 必然报「目标减半、实际没动」。
+  resolution: { min: 4, max: 256 },
+};
+
+export interface ResolutionScaleReport {
+  readonly decl: SceneDecl;
+  /** 被缩放的参数个数（配方级对账用）。 */
+  readonly scaledParams: number;
+  /** 被缩放后仍保留的褶皱周期数分布（用于判断低档是否还有褶）。 */
+  readonly minRippleCycles: number | null;
+}
+
+/** 按密度重建声明：深度克隆后只缩放采样类参数。 */
+export function scaleDeclResolution(decl: SceneDecl, scale: number): ResolutionScaleReport {
+  const clone = JSON.parse(JSON.stringify(decl)) as SceneDecl;
+  const counter = { scaledParams: 0, minRippleCycles: null as number | null };
+
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    const node = value as Record<string, unknown>;
+    // 容限模式（同一个对象里带 `maxSagitta`）：这一层的「密度旋钮」是**容限**，不是站数。
+    // `samples` 在容限模式下只是站数上限，按比例压上限不加多半点好处，却会把容限生生逼爆
+    // （低档要求「0.3 mm 只能给 24 站」→ `geometry/sample-budget`）。所以：容限按密度放宽，
+    // 站数上限原样保留——低档顺理成章地变粗，而不是变不可能。
+    const sagitta = node["maxSagitta"];
+    const toleranceMode = typeof sagitta === "number" && sagitta > 0;
+    if (toleranceMode) {
+      node["maxSagitta"] = Math.max(1e-5, Math.min(0.05, sagitta / scale));
+      counter.scaledParams += 1;
+    }
+    for (const [key, raw] of Object.entries(node)) {
+      if (typeof raw === "number") {
+        const rule = RESOLUTION_KEYS[key];
+        if (!rule) continue;
+        if (key === "samples" && toleranceMode) continue;
+        node[key] = clampSample(raw, scale, rule.min, rule.max);
+        counter.scaledParams += 1;
+        continue;
+      }
+      // 表面加工层：`ripple.cycles` 是「一圈里几道褶」。圆周采样降了一半还留同样多的褶，
+      // 结果就是锯齿状暗条；按同一密度缩放，低档变成更少更宽的褶 —— 比糊成脏条真实。
+      if (key === "ripple" && raw && typeof raw === "object") {
+        const ripple = raw as Record<string, unknown>;
+        if (typeof ripple["cycles"] === "number") {
+          const cycles = clampSample(ripple["cycles"], scale, 1, 48);
+          ripple["cycles"] = cycles;
+          counter.scaledParams += 1;
+          counter.minRippleCycles =
+            counter.minRippleCycles === null ? cycles : Math.min(counter.minRippleCycles, cycles);
+        }
+        continue;
+      }
+      walk(raw);
+    }
+  };
+
+  walk(clone);
+  return { decl: clone, scaledParams: counter.scaledParams, minRippleCycles: counter.minRippleCycles };
+}
+
+function clampSample(value: number, scale: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(value * scale)));
+}
+
+export interface BuildResolutionTiersOptions {
+  /** 源档唯一三角数：档位目标是源档 × 密度。 */
+  readonly sourceTriangles: number;
+  /** 是否写切线（与源档同口径）。 */
+  readonly tangents?: boolean;
+}
+
+/**
+ * 逐档重建并出字节。密度 ≥ 1 的档跳过（它就是主产物）；超 `maxTriangles` 的档不出，
+ * 由 `describeLod` 记 `rejected-budget`（这里返回的档位会被它的预算判据自然过滤）。
+ *
+ * **密度不是尺度**。`density: 0.5` 是「三角数减到一半」，不是「采样参数乘 0.5」：
+ * `refine` 与 `sides` 是两条正交旋钮，同时乘 0.5 三角数会掉到四分之一（实测 27.9k
+ * 对目标 53.3k，白丢一半预算）。所以这里在**尺度**上做一步求解：先按 density 试，
+ * 量到真实三角数后按 `√(target/actual)` 校正再试一次（三角数约随尺度平方走）。
+ */
+export function buildResolutionTiers(
+  loaded: LoadedRecipe,
+  tiers: readonly ResolvedLodTier[],
+  options: BuildResolutionTiersOptions,
+): LodTierBuild[] {
+  const builds: LodTierBuild[] = [];
+  const bakeAt = (scale: number, density: number) => {
+    const scaled = scaleDeclResolution(loaded.decl, scale);
+    const tierLoaded: LoadedRecipe = { ...loaded, decl: scaled.decl };
+    const tierPlanned = planRecipe(tierLoaded);
+    // 递归保护：档位自身的烘焙不再产档（档里不产档）。
+    // 贴图长边按同一密度降采样：只降几何不降贴图，体积几乎不动。
+    return bakePlan(tierLoaded, tierPlanned, {
+      lodTierBuilder: () => [],
+      textureSizeCap: Math.max(64, Math.round(loaded.budget.maxTextureSize * density)),
+    });
+  };
+
+  for (const tier of tiers) {
+    if (tier.density >= 1) continue;
+    const targetTriangles = Math.max(4, Math.round(options.sourceTriangles * tier.density));
+
+    let scale = tier.density;
+    let best = bakeAt(scale, tier.density);
+    let bestError = Math.abs(best.asset.stats.uniqueTriangleCount - targetTriangles);
+    // 至多再校两次：够紧就停，避免「为了 3% 预算多烘一遍」。
+    // 三角数随尺度大致按 s^1.7 走（`refine` 管纵向、`sides` 管横向，两者同时缩），
+    // 所以按 1/1.7 次方反解比纯平方反解更不容易停在预算一半的位置。
+    for (let pass = 0; pass < 3; pass++) {
+      const actual = best.asset.stats.uniqueTriangleCount;
+      // 预算对低模是**上限**：超了是真实成本，欠了是白丢质量。落在 90%–100% 才算解决。
+      if (actual <= targetTriangles && actual >= targetTriangles * 0.9) break;
+      const ratio = targetTriangles / Math.max(1, actual);
+      const next = Math.max(0.2, Math.min(0.98, scale * Math.pow(ratio, 1 / 1.7)));
+      if (Math.abs(next - scale) < 0.02) break;
+      scale = next;
+      const attempt = bakeAt(scale, tier.density);
+      const error = Math.abs(attempt.asset.stats.uniqueTriangleCount - targetTriangles);
+      if (error < bestError) {
+        best = attempt;
+        bestError = error;
+      } else {
+        break;
+      }
+    }
+
+    const stats = best.asset.stats;
+    builds.push({
+      name: tier.name,
+      density: tier.density,
+      targetTriangles,
+      triangleCount: stats.uniqueTriangleCount,
+      vertexCount: stats.vertexCount,
+      bytes: best.bytes,
+      glbSha256: sha256Hex(best.bytes),
+      fileBytes: best.bytes.length,
+      collapsedEdges: 0,
+      rejectedCollapses: 0,
+      skippedMeshes: 0,
+      skippedMeshKeys: [],
+      reachedTarget: stats.uniqueTriangleCount <= Math.round(targetTriangles * 1.05),
+      strategy: "resolution",
+    });
+  }
+
+  return builds;
+}

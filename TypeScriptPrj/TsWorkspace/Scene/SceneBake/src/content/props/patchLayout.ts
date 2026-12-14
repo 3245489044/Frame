@@ -14,10 +14,10 @@
  */
 
 import type { PropBuilder } from "scene-framework-three";
-import { applyShapePost } from "../../bake/post.js";
+import { applyShapePost } from "../../bake/post/post.js";
 import { buildPatchLayout, type PatchLayoutSpec, type PathBandSpec } from "../../bake/patchLayout.js";
 import type { BoundaryCurve, CoonsPatchSpec, EdgeRef, Point3 } from "../../bake/coons.js";
-import { readNumber, readWarp } from "../../bake/kindParams.js";
+import { readNumber, readWarp } from "../../bake/params/readers/index.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 interface RawCurve {

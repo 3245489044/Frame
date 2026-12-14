@@ -7,8 +7,8 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { SWEEP_KIND, bakeSweep, geometryFactory } from "../../bake/adapter.js";
-import { MAX_SWEEP_SIDES } from "../../bake/geometry.js";
-import { expandSweepProfile } from "../../bake/profileFormula.js";
+import { MAX_SWEEP_SIDES } from "../../bake/shape/sweep.js";
+import { expandSweepProfile } from "../../bake/formula/profile/index.js";
 import {
   readNumber,
   readPlates,
@@ -19,8 +19,8 @@ import {
   readSweepRadii,
   readWarp,
   readWidthAxis,
-} from "../../bake/kindParams.js";
-import { readRelief } from "../../bake/relief.js";
+} from "../../bake/params/readers/index.js";
+import { readRelief } from "../../bake/post/relief.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 export function createSweepProp(emit: PropEmit): PropBuilderEntry {

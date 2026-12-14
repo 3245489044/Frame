@@ -11,8 +11,8 @@
 import type * as THREE from "three";
 import type { ScenePlanObject, SlotRule } from "scene-framework";
 import type { BuildContext, PropBuilder } from "scene-framework-three";
-import { readMaterialId, readWarp } from "../../bake/kindParams.js";
-import { applyWarp } from "../../bake/warp.js";
+import { readMaterialId, readWarp } from "../../bake/params/readers/index.js";
+import { applyWarp } from "../../bake/post/warp.js";
 import { contentHash } from "../../hash.js";
 import { applyMirrorParam } from "./mirrorGeometry.js";
 

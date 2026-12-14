@@ -21,7 +21,7 @@ import { type CatalogParams, runCatalog } from "./actions/catalog.js";
 import { type BatchParams, runBatch } from "./actions/batch.js";
 import { type KindsParams, runKinds } from "./actions/kinds.js";
 import { type BakeItemParams, runBakeItem } from "./actions/item.js";
-import { openShapeKernel, shapeKernelFailure, shapeKernelReady } from "./bake/shapeKernel.js";
+import { openShapeKernel, shapeKernelFailure, shapeKernelReady } from "./bake/formula/shapeKernel.js";
 
 const ACTIONS = ["plan", "bake", "preview", "check", "catalog", "batch", "kinds", "bake-item"] as const;
 type ActionName = (typeof ACTIONS)[number];

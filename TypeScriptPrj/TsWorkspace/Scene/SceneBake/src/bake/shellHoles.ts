@@ -77,8 +77,6 @@ interface ShellOpeningRecord {
   readonly stats: ShellWindowResult["stats"];
 }
 
-const DEG = Math.PI / 180;
-
 /** 站参数 → 连续站坐标（用于双线性插值）。 */
 function stationCoord(stationT: readonly number[], t: number): { i0: number; i1: number; f: number } {
   const n = stationT.length;

@@ -1,6 +1,6 @@
 /** 动作：kinds —— Agent 的能力发现面（可用 kind / 材质预设 / loc 规则 / 预算默认值）。 */
 
-import { createBuiltinProps } from "../bake/props.js";
+import { createBuiltinProps } from "../bake/assemble/props.js";
 import { SURFACE_PRESET_NAMES } from "../recipe/materials.js";
 import { DEFAULT_BUDGET } from "../recipe/budget.js";
 import { type ActionResult, success } from "./types.js";

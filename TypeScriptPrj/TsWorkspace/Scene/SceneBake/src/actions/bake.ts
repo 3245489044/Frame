@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { SceneBakeError } from "../errors.js";
 import { writeBytesAtomic } from "../io.js";
 import { bakePlan } from "../pipeline/bake.js";
-import { buildResolutionTiers } from "../bake/resolutionTiers.js";
+import { buildResolutionTiers } from "../bake/assemble/resolutionTiers.js";
 import { lodIssues } from "../compose/lod.js";
 import { planFileFromReport, planRecipe, type PlanFile } from "../pipeline/solve.js";
 import { loadRecipe } from "../recipe/load.js";

@@ -27,9 +27,11 @@
  */
 
 import type { ParamMap, ParamPoint } from "./paramGrid.js";
-import { evalKnotSeries, type KnotSeries } from "./coefficient.js";
-import { sampleMonotone } from "./profileFormula.js";
-import { sampleProfileSpline } from "./shapeKernel.js";
+import { evalKnotSeries, type KnotSeries } from "./math/splines.js";
+import { sampleMonotone } from "./math/interpolation.js";
+import { sampleProfileSpline } from "./formula/shapeKernel.js";
+import { cosSquaredWindow, frontLateralWindow } from "./math/windows.js";
+import { harmonicWave, superellipseRadial } from "./shape/sections.js";
 
 /** 一维曲线（点对）：`[[自变量, 值], ...]`。 */
 export type CurveTable = readonly (readonly [number, number])[];
@@ -100,24 +102,6 @@ function makeCurveSampler(table: CurveTable): (x: number) => number {
   };
 }
 
-/** 以 phi 为中心、半宽 half 的 cos² 窗；±half 处值与一阶导同时归零。 */
-function bumpAt(deg: number, phiCenter: number, phiHalf: number): number {
-  let d = Math.abs(deg - phiCenter);
-  if (d > 180) d = 360 - d;
-  if (d >= phiHalf) return 0;
-  const c = Math.cos((Math.PI / 2) * (d / phiHalf));
-  return c * c;
-}
-
-/** 以正面（90°）为中心的 cos² 衰减，半宽 sigma 随高度变化（度）。 */
-function lateral(deg: number, sigma: number): number {
-  const a = deg > 180 ? 360 - deg : deg;
-  const dphi = Math.abs(a - 90);
-  if (dphi >= sigma) return 0;
-  const c = Math.cos((Math.PI / 2) * (dphi / sigma));
-  return c * c;
-}
-
 interface SectionSampler {
   readonly y0: number;
   readonly y1: number;
@@ -178,14 +162,13 @@ export function createSectionSampler(section: SectionSpec): SectionSampler {
       const t = (y - y0) / span;
       const p = power ? evalKnotSeries(power, t) : 2;
       const phi = (deg * Math.PI) / 180;
-      const cos = Math.cos(phi);
-      const sin = Math.sin(phi);
-      const u = p !== 2 ? Math.sign(cos) * Math.abs(cos) ** (2 / p) : cos;
-      const v = p !== 2 ? Math.sign(sin) * Math.abs(sin) ** (2 / p) : sin;
+      const radial = superellipseRadial(phi, p);
+      const u = radial.u;
+      const v = radial.v;
       let widthScale = 1;
       let depthScale = 1;
       for (const harm of harmonics) {
-        const wave = Math.cos(harm.k * (phi - harm.phase));
+        const wave = harmonicWave(harm.k, phi, harm.phase);
         widthScale += evalKnotSeries(harm.ampX, t) * wave;
         depthScale += evalKnotSeries(harm.ampZ, t) * wave;
       }
@@ -219,9 +202,9 @@ export function createTableMap(spec: TableMapSpec): ParamMap {
     const [bx, bz, cz] = section.at(y, deg);
     const front = Math.max(0, Math.sin((deg * Math.PI) / 180));
     const sigma = Math.max(6, spread(y));
-    let z = cz + bz + mid(y) * lateral(deg, sigma) * front;
+    let z = cz + bz + mid(y) * frontLateralWindow(deg, sigma) * front;
     for (const feature of features) {
-      z += feature.curve(y) * bumpAt(deg, feature.phi, feature.half) * front;
+      z += feature.curve(y) * cosSquaredWindow(deg, feature.phi, feature.half) * front;
     }
     return [bx * width(y), y, z];
   };

@@ -30,7 +30,7 @@
 
 import type { SceneDecl } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
-import { sampleProfileObject } from "../bake/profileFormula.js";
+import { sampleProfileObject } from "../bake/formula/profile/index.js";
 import { MIRROR_PARAM } from "./mirror.js";
 
 export const CHAIN_PARAM = "chain";

@@ -10,10 +10,10 @@
  */
 
 import type { PropBuilder } from "scene-framework-three";
-import { applyShapePost } from "../../bake/post.js";
-import { buildTopoMesh, type LoopBandSpec, type TopoLoopSpec } from "../../bake/topology.js";
-import { readNumber } from "../../bake/kindParams.js";
-import { readWarp } from "../../bake/kindParams.js";
+import { applyShapePost } from "../../bake/post/post.js";
+import { buildTopoMesh, type LoopBandSpec, type TopoLoopSpec } from "../../bake/topology/topology.js";
+import { readNumber } from "../../bake/params/readers/index.js";
+import { readWarp } from "../../bake/params/readers/index.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 interface RawLoop {

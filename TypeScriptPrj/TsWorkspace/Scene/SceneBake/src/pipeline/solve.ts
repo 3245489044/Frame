@@ -15,8 +15,8 @@ import {
 import { SceneBakeError } from "../errors.js";
 import { contentHash } from "../hash.js";
 import { planCompose } from "../compose/plan.js";
-import { createBuiltinProps } from "../bake/props.js";
-import { auditParamNames } from "../bake/paramAudit.js";
+import { createBuiltinProps } from "../bake/assemble/props.js";
+import { auditParamNames } from "../bake/params/paramAudit.js";
 import type { PropParamSchema } from "../content/props/shared.js";
 import { readJson } from "../io.js";
 import { type LoadedRecipe } from "../recipe/load.js";

@@ -12,7 +12,7 @@
 import type { PropBuilder } from "scene-framework-three";
 import { bakeSkullCap } from "../../bake/adapter.js";
 import type { CrestOptions, SkullCapSweepPartOptions } from "../../bake/cap.js";
-import { readNumber, readRipple, readSize, readWarp } from "../../bake/kindParams.js";
+import { readNumber, readRipple, readSize, readWarp } from "../../bake/params/readers/index.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 /** `sweepPart`：一绺外扩（分缝两侧更厚）。 */

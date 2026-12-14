@@ -9,7 +9,7 @@
 
 import type { ScenePlan } from "scene-framework";
 import { analyzeGeometry } from "scene-framework";
-import { readRingSampling } from "../bake/kindParams.js";
+import { readRingSampling } from "../bake/params/readers/index.js";
 import type { ParsedGlb } from "../glb/parse.js";
 import type { ResolvedBudget } from "../recipe/budget.js";
 import type { SilhouetteTargets } from "../recipe/skeleton.js";

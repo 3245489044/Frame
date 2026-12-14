@@ -12,13 +12,13 @@
 
 import type { Diagnostic } from "scene-framework";
 import { MaterialLibrary, buildScene } from "scene-framework-three";
-import { assembleScene } from "../bake/assemble.js";
-import { createBuiltinProps } from "../bake/props.js";
-import { type LodTierBuild, buildLodTiers } from "../bake/simplifyTiers.js";
-import type { BakedAsset, BakedProvenance } from "../bake/types.js";
-import { applyAtlasUv, disabledAtlasUvReport, type AtlasUvReport } from "../bake/uvAtlas.js";
-import { applyMetricUv } from "../bake/uvMetric.js";
-import { applySeamPhase, type UvSeamPhaseReport } from "../bake/uvSeamPhase.js";
+import { assembleScene } from "../bake/assemble/assemble.js";
+import { createBuiltinProps } from "../bake/assemble/props.js";
+import { type LodTierBuild, buildLodTiers } from "../bake/assemble/simplifyTiers.js";
+import type { BakedAsset, BakedProvenance } from "../bake/assemble/types.js";
+import { applyAtlasUv, disabledAtlasUvReport, type AtlasUvReport } from "../bake/topology/uvAtlas.js";
+import { applyMetricUv } from "../bake/topology/uvMetric.js";
+import { applySeamPhase, type UvSeamPhaseReport } from "../bake/topology/uvSeamPhase.js";
 
 /** 预算里 `uv.metersPerTile` 为 null 时保持历史行为（参数域 UV，不做重标）。 */
 function applyMetricUvF<T extends Parameters<typeof applyMetricUv>[0]>(asset: T, metersPerTile: number | null): T {

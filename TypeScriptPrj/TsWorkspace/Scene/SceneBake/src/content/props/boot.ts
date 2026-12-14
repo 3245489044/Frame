@@ -7,7 +7,7 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { bootGeometry } from "../../bake/boot.js";
-import { readNumber } from "../../bake/kindParams.js";
+import { readNumber } from "../../bake/params/readers/index.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 export function createBootProp(emit: PropEmit): PropBuilderEntry {

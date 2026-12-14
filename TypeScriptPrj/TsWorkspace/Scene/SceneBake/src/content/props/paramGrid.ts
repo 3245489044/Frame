@@ -14,7 +14,7 @@
  */
 
 import type { PropBuilder } from "scene-framework-three";
-import { applyShapePost } from "../../bake/post.js";
+import { applyShapePost } from "../../bake/post/post.js";
 import {
   buildParamGrid,
   composeFieldMap,
@@ -29,7 +29,7 @@ import {
   type ParamPoint,
   type ProfileStation,
 } from "../../bake/paramGrid.js";
-import { readNumber, readWarp } from "../../bake/kindParams.js";
+import { readNumber, readWarp } from "../../bake/params/readers/index.js";
 import { createTableMap, type CurveTable, type SectionSpec, type TableMapSpec } from "../../bake/mapFormulas.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 

@@ -16,7 +16,7 @@ import type {
   BakedMesh,
   BakedNode,
   BakedProvenance,
-} from "../bake/types.js";
+} from "../bake/assemble/types.js";
 import { SceneBakeError } from "../errors.js";
 import type { BakeMaterial, SurfaceMeta } from "../recipe/materials.js";
 import { type LoadedRecipe } from "../recipe/load.js";

@@ -23,6 +23,13 @@ export interface LayeredCameraOptions {
   readonly viewFar: number;
   /** FOV 跟随策略：followMain 联动主相机 FOV，fixed 用固定值。 */
   readonly fovPolicy: 'followMain' | 'fixed';
+  /**
+   * 视图相机挂载模型：
+   * - `parent`（默认）：视图相机挂主相机子节点，世界变换随父相机；对局壳采用。
+   * - `scene`：视图相机不挂主相机下，由宿主直接挂场景；`syncMainPose` 逐帧复制主相机位姿，
+   *   规避两次 render 间父链 matrixWorld 不刷新导致视图层误剔除；面板检视采用。
+   */
+  readonly mount?: 'parent' | 'scene';
   /** 视图层专用 key light；不传则不挂。 */
   readonly viewLight?: {
     readonly color: THREE.ColorRepresentation;
@@ -34,7 +41,7 @@ export interface LayeredCameraOptions {
 
 export class LayeredCameraRig {
   readonly viewCamera: THREE.PerspectiveCamera;
-  private readonly mainCamera: THREE.PerspectiveCamera;
+  private readonly mount: 'parent' | 'scene';
   private readonly rig: ViewCameraRig;
   private viewLight: THREE.DirectionalLight | null = null;
   /** 上次同步给视图相机的主相机 FOV；每帧只在变化时重推投影。 */
@@ -43,7 +50,7 @@ export class LayeredCameraRig {
   private cachedAspect = NaN;
 
   constructor(mainCamera: THREE.PerspectiveCamera, aspect: number, options: LayeredCameraOptions) {
-    this.mainCamera = mainCamera;
+    this.mount = options.mount ?? 'parent';
     this.rig = new ViewCameraRig({
       mainLayerMask: options.mainLayerMask,
       viewLayerMask: options.viewLayerMask,
@@ -53,7 +60,7 @@ export class LayeredCameraRig {
       fovPolicy: options.fovPolicy,
     });
     this.viewCamera = new THREE.PerspectiveCamera(options.viewFixedFov, aspect, options.viewNear, options.viewFar);
-    mainCamera.add(this.viewCamera);
+    if (this.mount === 'parent') mainCamera.add(this.viewCamera);
     mainCamera.layers.set(options.mainLayerMask);
     this.viewCamera.layers.set(options.viewLayerMask);
 
@@ -61,11 +68,16 @@ export class LayeredCameraRig {
       const viewKey = new THREE.DirectionalLight(options.viewLight.color, options.viewLight.intensity);
       viewKey.position.set(...options.viewLight.position);
       viewKey.target.position.set(...options.viewLight.target);
+      viewKey.layers.set(options.viewLayerMask);
+      viewKey.target.layers.set(options.viewLayerMask);
       this.rig.attachViewLight(viewKey);
       this.rig.attachViewLight(viewKey.target);
       this.viewCamera.add(viewKey, viewKey.target);
       this.viewLight = viewKey;
     }
+
+    // scene 挂载模型：构造期先落一次主相机位姿 / 投影，避免首帧渲染前视图相机停在原点。
+    if (this.mount === 'scene') this.syncMainPose(mainCamera);
   }
 
   /** 图层掩码配置。 */
@@ -110,6 +122,11 @@ export class LayeredCameraRig {
     this.viewCamera.fov = view.fov;
     this.viewCamera.near = view.near;
     this.viewCamera.far = view.far;
+    // scene 挂载模型：视图相机住场景而非父相机子节点，必须逐帧复制主相机位姿。
+    if (this.mount === 'scene') {
+      this.viewCamera.position.copy(camera.position);
+      this.viewCamera.quaternion.copy(camera.quaternion);
+    }
     this.viewCamera.updateProjectionMatrix();
     return true;
   }
@@ -130,6 +147,6 @@ export class LayeredCameraRig {
       this.viewCamera.remove(this.viewLight, this.viewLight.target);
       this.viewLight = null;
     }
-    this.mainCamera.remove(this.viewCamera);
+    this.viewCamera.parent?.remove(this.viewCamera);
   }
 }

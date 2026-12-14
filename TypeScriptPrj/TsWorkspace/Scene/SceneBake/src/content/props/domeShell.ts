@@ -8,7 +8,7 @@
 import type { PropBuilder } from "scene-framework-three";
 import { bakeLathe } from "../../bake/adapter.js";
 import { domeShellProfile } from "../../bake/cap.js";
-import { readNumber, readPlates, readRipple } from "../../bake/kindParams.js";
+import { readNumber, readPlates, readRipple } from "../../bake/params/readers/index.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 export function createDomeShellProp(emit: PropEmit): PropBuilderEntry {

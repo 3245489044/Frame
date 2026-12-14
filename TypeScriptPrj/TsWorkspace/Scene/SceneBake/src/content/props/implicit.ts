@@ -26,7 +26,7 @@
 import * as THREE from "three";
 import type { PropBuilder } from "scene-framework-three";
 import { SceneBakeError } from "../../errors.js";
-import { buildImplicitMesh, type ImplicitBlendOp, type ImplicitPrim, type ImplicitPrimKind } from "../../bake/shapeKernel.js";
+import { buildImplicitMesh, type ImplicitBlendOp, type ImplicitPrim, type ImplicitPrimKind } from "../../bake/formula/shapeKernel.js";
 import type { PropBuilderEntry, PropEmitGroup, PropParamSchema } from "./shared.js";
 
 const PRIM_KINDS: readonly ImplicitPrimKind[] = ["sphere", "ellipsoid", "capsule", "roundedBox", "prism", "loft", "sectionLoft", "paint"];

@@ -21,7 +21,8 @@
 
 import * as THREE from "three";
 import { SceneBakeError } from "../errors.js";
-import { sweepGeometry } from "./geometry.js";
+import { sweepGeometry } from "./shape/sweep.js";
+import { DEG } from "./math/constants.js";
 
 export interface SkullCapSweepPartOptions {
   /** 分缝的方位角（度，0 指向 +Z，正值朝 +X）。 */
@@ -56,8 +57,6 @@ export interface SkullCapOptions {
   /** 一绺外扩：把「贴头皮」改成「有分缝」。 */
   readonly sweepPart?: SkullCapSweepPartOptions;
 }
-
-const DEG = Math.PI / 180;
 
 /**
  * 贴着椭球颅骨的发盖：极角上界随方位角从 `front` 渐变到 `back`，

@@ -106,7 +106,13 @@ export type { AdaptiveResolutionOptions } from "./adaptiveResolution.js";
 // ─── 宿主装配部件：壳 / 视口 / 分层相机 / 太阳阴影 / 探针 ────
 
 export { RenderHostShell } from "./host/hostShell.js";
-export type { HostCameraOptions, HostRendererOptions, HostShellOptions } from "./host/hostShell.js";
+export type {
+  HostCameraOptions,
+  HostPerspectiveCameraOptions,
+  HostOrthographicCameraOptions,
+  HostRendererOptions,
+  HostShellOptions,
+} from "./host/hostShell.js";
 
 export { LayeredCameraRig } from "./host/layeredCameraRig.js";
 export type { LayeredCameraOptions } from "./host/layeredCameraRig.js";

@@ -8,8 +8,9 @@
 import * as THREE from 'three';
 import { resolveViewportSize, type ViewportSize } from 'scene-framework';
 
-/** 世界相机构造参数。 */
-export interface HostCameraOptions {
+/** 透视世界相机构造参数。 */
+export interface HostPerspectiveCameraOptions {
+  readonly type: 'perspective';
   /** 初始视场角（度）。 */
   readonly fov: number;
   /** 近裁剪面。 */
@@ -17,6 +18,20 @@ export interface HostCameraOptions {
   /** 远裁剪面。 */
   readonly far: number;
 }
+
+/** 正交世界相机构造参数（正视阵列 / 检视台等无透视畸变场景）。 */
+export interface HostOrthographicCameraOptions {
+  readonly type: 'orthographic';
+  /** 正交垂直视高（全高，米）。 */
+  readonly viewSize: number;
+  /** 近裁剪面。 */
+  readonly near: number;
+  /** 远裁剪面。 */
+  readonly far: number;
+}
+
+/** 世界相机构造参数：默认透视；显式 `type: 'orthographic'` 才建正交相机。 */
+export type HostCameraOptions = HostPerspectiveCameraOptions | HostOrthographicCameraOptions;
 
 /** 渲染器基础开关；影调 / 清色 / 阴影等宿主级配置由外层在构造后按需设置。 */
 export interface HostRendererOptions {
@@ -30,6 +45,10 @@ export interface HostRendererOptions {
   readonly toneMappingExposure?: number;
   /** 清色（不传则沿用渲染器默认黑；面板 / 检视宿主可按背景声明传入）。 */
   readonly clearColor?: number;
+  /** 阴影贴图总开关（默认关）；`autoUpdate` / 具体类型由外层按档位设置。 */
+  readonly shadowMapEnabled?: boolean;
+  /** 阴影贴图类型（默认不覆盖 three 内置口径）。 */
+  readonly shadowMapType?: THREE.ShadowMapType;
 }
 
 /** 宿主壳装配选项。 */
@@ -48,7 +67,10 @@ export interface HostShellOptions {
 export class RenderHostShell {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene: THREE.Scene;
-  readonly camera: THREE.PerspectiveCamera;
+  /** 透视世界相机；正交分支下为 null。 */
+  readonly camera: THREE.PerspectiveCamera | null;
+  /** 正交世界相机；透视分支下为 null。 */
+  readonly orthoCamera: THREE.OrthographicCamera | null;
   readonly container: HTMLElement;
 
   private readonly resizeObserver: ResizeObserver;
@@ -72,11 +94,26 @@ export class RenderHostShell {
     if (rendererOptions.clearColor !== undefined) {
       this.renderer.setClearColor(rendererOptions.clearColor, 1);
     }
+    if (rendererOptions.shadowMapEnabled !== undefined) {
+      this.renderer.shadowMap.enabled = rendererOptions.shadowMapEnabled;
+    }
+    if (rendererOptions.shadowMapType !== undefined) {
+      this.renderer.shadowMap.type = rendererOptions.shadowMapType;
+    }
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(options.camera.fov, 1, options.camera.near, options.camera.far);
-    this.camera.rotation.order = 'YXZ';
-    this.scene.add(this.camera);
+
+    if (options.camera.type === 'orthographic') {
+      const halfH = options.camera.viewSize / 2;
+      this.orthoCamera = new THREE.OrthographicCamera(-halfH, halfH, halfH, -halfH, options.camera.near, options.camera.far);
+      this.camera = null;
+      this.scene.add(this.orthoCamera);
+    } else {
+      this.camera = new THREE.PerspectiveCamera(options.camera.fov, 1, options.camera.near, options.camera.far);
+      this.camera.rotation.order = 'YXZ';
+      this.orthoCamera = null;
+      this.scene.add(this.camera);
+    }
 
     this.handleResize = () => this.onResize?.();
     this.resizeObserver = new ResizeObserver(this.handleResize);

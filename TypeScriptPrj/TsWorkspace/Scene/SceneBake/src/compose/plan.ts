@@ -19,7 +19,7 @@ import {
   type Diagnostic,
 } from "scene-framework";
 import { isAbsolute, join, resolve } from "node:path";
-import { solvePlacement, type PlacementConstraint } from "../bake/constraint.js";
+import { solvePlacement, type PlacementConstraint } from "../bake/assemble/constraint.js";
 import { SceneBakeError } from "../errors.js";
 import { exists } from "../io.js";
 import { type LoadedRecipe } from "../recipe/load.js";

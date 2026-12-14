@@ -7,8 +7,8 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { LATHE_KIND, bakeLathe, geometryFactory } from "../../bake/adapter.js";
-import { expandLatheProfile } from "../../bake/profileFormula.js";
-import { readNumber, readPlates, readPleats, readProfile, readRipple, readRingSpacing, readWarp } from "../../bake/kindParams.js";
+import { expandLatheProfile } from "../../bake/formula/profile/index.js";
+import { readNumber, readPlates, readPleats, readProfile, readRipple, readRingSpacing, readWarp } from "../../bake/params/readers/index.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 export function createLatheProp(emit: PropEmit): PropBuilderEntry {

@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { ensureOutward, sweepGeometry } from "./geometry.js";
-import { mergeGeometries } from "./merge.js";
+import { ensureOutward } from "./shape/orientation.js";
+import { sweepGeometry } from "./shape/sweep.js";
+import { mergeGeometries } from "./topology/merge.js";
 
 /**
  * 靴子生成器（鞋楦语义，参数名沿用制鞋行业口径：heel pitch / toe spring / ball girth）。

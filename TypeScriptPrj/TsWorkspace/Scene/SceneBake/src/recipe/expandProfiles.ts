@@ -7,7 +7,7 @@
  */
 
 import type { SceneDecl } from "scene-framework";
-import { expandLatheProfile, expandSweepProfile } from "../bake/profileFormula.js";
+import { expandLatheProfile, expandSweepProfile } from "../bake/formula/profile/index.js";
 
 /** 用剖面公式覆盖参数；kind 不认识时原样返回。 */
 export function expandProfiles(decl: SceneDecl): SceneDecl {

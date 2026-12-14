@@ -10,8 +10,8 @@ import * as THREE from "three";
 import type { BuilderParams } from "scene-framework";
 import type { ContourPoint } from "scene-framework";
 import { parseContourPoints, validateContour } from "scene-framework";
-import { SceneBakeError } from "../errors.js";
-import { readNumberSoft } from "./params/validate.js";
+import { SceneBakeError } from "../../errors.js";
+import { readNumberSoft } from "../params/validate.js";
 
 /**
  * 简单多边形三角化（耳切法）。

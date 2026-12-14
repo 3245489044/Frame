@@ -24,7 +24,7 @@
  */
 
 import * as THREE from "three";
-import { newellNormal } from "./math/vectors.js";
+import { newellNormal } from "../math/vectors.js";
 import {
   sampleCoonsGrid,
   gridNormal,

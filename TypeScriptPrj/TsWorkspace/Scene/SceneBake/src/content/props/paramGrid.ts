@@ -28,9 +28,9 @@ import {
   type ParamMap,
   type ParamPoint,
   type ProfileStation,
-} from "../../bake/paramGrid.js";
+} from "../../bake/shape/paramGrid/paramGrid.js";
 import { readNumber, readWarp } from "../../bake/params/readers/index.js";
-import { createTableMap, type CurveTable, type SectionSpec, type TableMapSpec } from "../../bake/mapFormulas.js";
+import { createTableMap, type CurveTable, type SectionSpec, type TableMapSpec } from "../../bake/shape/paramGrid/mapFormulas.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 
 function readTriple(value: unknown, label: string, size: 2 | 3): number[] {

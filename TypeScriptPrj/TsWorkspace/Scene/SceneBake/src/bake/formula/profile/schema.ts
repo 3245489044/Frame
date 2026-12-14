@@ -6,7 +6,7 @@
  */
 
 import { SceneBakeError } from "../../../errors.js";
-import type { ProfileMethod } from "../../shapeKernel.js";
+import type { ProfileMethod } from "../shapeKernel.js";
 
 /** 一行控制点：`[t, r]` / `[t, rx, rz]` / `[t, c, rx, rz]`。 */
 export type ProfileRow = readonly number[];

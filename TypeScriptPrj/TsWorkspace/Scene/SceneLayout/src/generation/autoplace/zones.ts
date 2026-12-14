@@ -5,14 +5,15 @@
 import type { AutoKeepOut, Box, PlacedBox } from "./types.js";
 import type { LayoutDoor, LayoutRoom } from "../../plan.js";
 import type { SpatialMetrics } from "../../geo/spatial.js";
+import { DOOR_ZONE_EPS } from "./constants.js";
 
 /** 门内落点：从门洞往房间内退 `doorPortalDepth` 米，作为通路判定的起点。 */
 function doorPortal(room: LayoutRoom, door: LayoutDoor, spatial: SpatialMetrics): { x: number; z: number } {
   if (door.wallAxis === "z") {
-    const inward = room.min.x >= door.coord - 0.05 ? 1 : -1;
+    const inward = room.min.x >= door.coord - DOOR_ZONE_EPS ? 1 : -1;
     return { x: door.coord + inward * spatial.doorPortalDepth, z: door.center.z };
   }
-  const inward = room.min.z >= door.coord - 0.05 ? 1 : -1;
+  const inward = room.min.z >= door.coord - DOOR_ZONE_EPS ? 1 : -1;
   return { x: door.center.x, z: door.coord + inward * spatial.doorPortalDepth };
 }
 
@@ -76,7 +77,7 @@ export function buildDoorZones(
   for (const door of doors) {
     const halfWidth = door.width / 2 + spatial.doorBufferSide;
     if (door.wallAxis === "z") {
-      const towardPositive = room.min.x >= door.coord - 0.05;
+      const towardPositive = room.min.x >= door.coord - DOOR_ZONE_EPS;
       const start = towardPositive ? door.coord : door.coord - depth;
       zones.push({
         minX: Math.min(start, start + depth),
@@ -85,7 +86,7 @@ export function buildDoorZones(
         maxZ: door.span[1] + halfWidth,
       });
     } else {
-      const towardPositive = room.min.z >= door.coord - 0.05;
+      const towardPositive = room.min.z >= door.coord - DOOR_ZONE_EPS;
       const start = towardPositive ? door.coord : door.coord - depth;
       zones.push({
         minX: door.span[0] - halfWidth,

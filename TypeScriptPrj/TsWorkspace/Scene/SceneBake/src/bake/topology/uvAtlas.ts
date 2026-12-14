@@ -25,7 +25,7 @@ import {
   type AtlasRect,
   type AtlasSlot,
 } from "scene-framework";
-import type { BakedAsset, BakedMesh } from "./assemble/types.js";
+import type { BakedAsset, BakedMesh } from "../assemble/types.js";
 import { sha256Hex } from "../../hash.js";
 
 /** 装不下的岛、越界的失真都在这里留痕。 */

@@ -11,7 +11,7 @@
 
 import type { PropBuilder } from "scene-framework-three";
 import { bakeSkullCap } from "../../bake/adapter.js";
-import type { CrestOptions, SkullCapSweepPartOptions } from "../../bake/cap.js";
+import type { CrestOptions, SkullCapSweepPartOptions } from "../../bake/shape/cap.js";
 import { readNumber, readRipple, readSize, readWarp } from "../../bake/params/readers/index.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 

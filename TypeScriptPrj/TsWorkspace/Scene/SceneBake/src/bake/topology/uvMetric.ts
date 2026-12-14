@@ -30,7 +30,7 @@
  * 与 `bakeMapPixels(..., wrapNormals = true)` 的前提一致。
  */
 
-import type { BakedAsset, BakedMesh } from "./assemble/types.js";
+import type { BakedAsset, BakedMesh } from "../assemble/types.js";
 
 export interface UvMetricOptions {
   /** 一个 UV 平铺周期代表的真实长度（米）。默认 0.5：512px 贴图 ≈ 1024 texel/m。 */

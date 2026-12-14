@@ -7,10 +7,11 @@
  */
 
 import { SceneBakeError } from "../../../errors.js";
-import { readCurveSpec, sampleCurve } from "../../curve.js";
-import { sampleProfileSpline } from "../../shapeKernel.js";
+import { readCurveSpec, sampleCurve } from "../curve.js";
+import { sampleProfileSpline } from "../shapeKernel.js";
 import { selectAdaptive } from "../../math/tolerance.js";
 import { sampleMonotone } from "../../math/interpolation.js";
+
 import { readProfileFormula, type ProfileFormula, type ProfileRow } from "./schema.js";
 
 /** 采样一份剖面对象（两种写法共用，返回同一形状）：

@@ -33,7 +33,7 @@
 | 类别 | 现值 | 出现位置 |
 | --- | --- | --- |
 | 反穿插余量 | 0.12 m | `autoplace.ts` 头注释（互斥余量口径） |
-| 门带重叠容差 | 0.05 | `score.ts`、`autoplace.ts` 包络复检 |
+| 门轴朝向判定 / 门带重叠容差 | 0.05 | `zones.ts` 门内落点与缓冲判定、`score.ts`、`autoplace.ts` 包络复检 |
 | 锚点保留半径 | 入口/撤离 3.2，其余 1.5 | `autolayout.ts` `keepOut` |
 | 簇扩散半径 | 3.2（判定 1.8 / 1.6 倍） | `score.ts`、`seats.ts` |
 | 守卫栅格分辨率 | 0.4 m（玩家半径 0.38） | `zones.ts` `createPassageGuard`（经 `spatial` 度量） |
@@ -136,3 +136,74 @@ interface AffinityStrategy {
 ## 7. 与既有拆分的关系
 
 `REFACTOR-AUDIT.md` C.6–C.9 已完成 `ground / config / autoplace / graph` 的按职责分层；本文的声明式演进是在这些分层之上的**下一阶段**：先归位魔数，再策略表化，最后约束与装配声明化。已落地拆分的公开 API 与摘要口径保持不变。
+
+## 8. 实施记录
+
+### 8.1 P1 魔数收拢（已落地）
+
+新增集中常量层 `generation/autoplace/constants.ts`，把跨 `seats / score / zones / autolayout` 共享的几何阈值、半径与抽样预算归位；纯标量搬运，未改任何几何判定、随机序列与打分权重。
+
+| 常量 | 口径 | 收拢前散落位置 |
+| --- | --- | --- |
+| `DOOR_ZONE_EPS` | 门轴朝向判定 / 门带重叠容差（米） | `zones.ts` 4 处、`score.ts`、`autoplace.ts` 包络复检 |
+| `ANCHOR_RADIUS_ENTRY_EXIT / ANCHOR_RADIUS_OTHER` | 锚点保留半径（米） | `autolayout.ts` keepOut 映射 |
+| `STAIR_WELL_RADIUS_PAD` | 楼梯井禁区圆半对角外扩（米） | `autolayout.ts` stairBoxes |
+| `GATE_ANCHOR_DEFAULT_DEPTH` | 大门锚点缺省外偏进深（米） | `autolayout.ts` gateAnchors 兜底 |
+| `CLUSTER_SPREAD_DEFAULT` | 簇扩散半径缺省（米） | `seats.ts`、`score.ts` 2 处 |
+| `WALL_NEAR_THRESHOLD` | 靠墙贴近判定阈值（米） | `score.ts` alignedBonus 2 处 |
+| `NEAR_DISTANCE_CAP` | 邻近距离封顶（米） | `score.ts` corner/nearest 3 处 |
+| `SCATTER_SEATS_SOLID / SCATTER_SEATS_DECOR` | 散点抽样预算（次） | `seats.ts` forScatter |
+| `CLUSTER_SAMPLE_ATTEMPTS` | 簇内抽样次数 | `seats.ts` forCluster |
+| `SEAT_JITTER` | 座位抖动幅度（米） | `seats.ts` 沿墙/成排 4 处 |
+
+**保留未动（留 P2）**：评分权重系数（`0.35 / 1.2 / 0.05 / 0.4 / 1.8 / 0.15 / 0.5 / 0.18 / 1.1 / 0.65 / 1.6 / 0.28 / 0.25`）与亲和策略强耦合，随 P2 策略表一并迁移；`caps.ts` 同款配额表属 caps 域配置，不在本次收拢范围。
+
+**P1 验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次收拢无关。
+
+### 8.2 P2 亲和策略表化（已落地）
+
+把 `seats.ts` 的亲和枚举链与 `score.ts` 的打分 `switch` 提成策略映射表；主干流水线固定为 **生成 → 过滤 → 排序 → 落位**，新增亲和只需在两张表各加一条记录。
+
+**打分策略表（`score.ts`）**
+
+- 通用前置过滤（房内包含、实体/装饰互斥、门区、保留圆）与宿主配套成组留在主干；亲和专属加分走 `scorers: Record<PropAffinity, Scorer>`。
+- 每条 `Scorer(seat, box, ctx)` 返回亲和加分，`-Infinity` 否决座位；`scatter` 即原缺省聚集分支。
+- 评分权重系数随策略记录迁入各 scorer 闭包，不再散落在 `switch` 分支。
+
+**枚举策略表（`seats.ts`）**
+
+- `primaryGenerators: Partial<Record<PropAffinity, SeatGenerator>>` 承载 `wall / corner / center / line / cluster` 专属枚举；`scatter` 亲和无专属枚举，恒走散点兜底 `genScatter`。
+- 重复的净空区间计算抽成共享 `bounds(room, extents, clearance)`；center 归一化抽样点序列收为 `CENTER_FRACTIONS` 常量。
+- 生成器经 `GenContext { req, push }` 取共享上下文，抽样调用顺序与搬迁前逐位一致。
+
+**P2 验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次表化无关。
+
+### 8.3 P3 空间约束规格化（已落地）
+
+把重复的几何谓词与散落的空间净距收拢到共享口径；门缓冲、主脊、通路守卫复用同一套空间度量。
+
+**重复谓词收敛**
+
+- autoplace 本地 `boxesOverlap(a,b,gap)` 与 `geo/rect.ts` 的 `rectsOverlap(a,b,gap)` 数学等价（双向区间重叠），已删除本地实现，调用方统一改为 `rectsOverlap`。
+- `insideRoom`（房间净空包含 + EPS 容差）与 `circleHitsBox`（点-矩形最近距离）是 autoplace 专属语义，保留在 `autoplace/geometry.ts`。
+
+**空间约束参数集中**
+
+- 净距 / 通道 / 守卫参数全部由 `geo/spatial.ts` 的 `deriveSpatialMetrics` 从四个基础量（代理半径、舒适余量、最窄门宽、搜索预算）推导；门缓冲、主脊宽度、守卫栅格/膨胀半径/内收消费同一套 `SpatialMetrics`，不再散落魔数。
+- 两套避让口径（template 按碰撞盒半宽 vs sampling 固定净距）按 §6 暂缓项不强合并，本轮未触碰。
+
+**P3 验证**
+- `npm run build`（tsc）通过，无类型错误；全仓已无 `boxesOverlap` 残留。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**（子集 13 通过）。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次规格化无关。
+
+### 8.4 下一步（P4 结构装配声明化）
+
+- clusters 成组 / 楼层 / 撤离分组改声明式装配，外壳构造并入统一装配层；
+- 先审计 `generation/clusters.ts`（成组/楼层/撤离分组）的命令式拼装点，再按“装配规格 + 统一装配器”等价抽取。

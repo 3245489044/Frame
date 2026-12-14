@@ -20,8 +20,8 @@
  */
 
 import * as THREE from "three";
-import { newellNormal } from "./math/vectors.js";
-import { resampleByArcLength } from "./math/polyline.js";
+import { newellNormal } from "../math/vectors.js";
+import { resampleByArcLength } from "../math/polyline.js";
 
 /** 一条闭环。顶点顺序决定绕向；`closed` 为 true 时末点不与首点重复。 */
 export interface TopoLoop {

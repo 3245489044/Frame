@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import { ensureOutward } from "./shape/orientation.js";
-import { rotationMinimizingFrames } from "./topology/frames.js";
-import { mergeGeometries } from "./topology/merge.js";
+import { ensureOutward } from "./orientation.js";
+import { rotationMinimizingFrames } from "../topology/frames.js";
+import { mergeGeometries } from "../topology/merge.js";
 
 /**
  * 板条生成器（`strandAlong`）：从一点向下垂 N 条窄片。

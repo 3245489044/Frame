@@ -20,9 +20,9 @@
  */
 
 import * as THREE from "three";
-import { SceneBakeError } from "../errors.js";
-import { sweepGeometry } from "./shape/sweep.js";
-import { DEG } from "./math/constants.js";
+import { SceneBakeError } from "../../errors.js";
+import { sweepGeometry } from "./sweep.js";
+import { DEG } from "../math/constants.js";
 
 export interface SkullCapSweepPartOptions {
   /** 分缝的方位角（度，0 指向 +Z，正值朝 +X）。 */

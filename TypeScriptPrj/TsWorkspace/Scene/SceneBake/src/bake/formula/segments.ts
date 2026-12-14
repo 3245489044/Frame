@@ -20,8 +20,8 @@
  */
 
 import { SceneBakeError } from "../../errors.js";
-import { polylineLength } from "../../math/polyline.js";
-import { selectAdaptive } from "../../math/tolerance.js";
+import { polylineLength } from "../math/polyline.js";
+import { selectAdaptive } from "../math/tolerance.js";
 
 export type Vec = readonly number[];
 

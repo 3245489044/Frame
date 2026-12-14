@@ -5,7 +5,7 @@
  * - 基础原语（盒/柱/球/圆环）的几何来源由 three-render-kit 的统一 GeometryFactory
  *   登记，离线烘焙与运行时装配共用同一份实现；产品层可通过 `registerInline` 追加。
  * - 本管线特有的造型（带 bulge 的 Minkowski 圆角盒、端部圆角柱、lathe、sweep）
- *   以及表面后处理（ripple 位移、成壳、分片甲）保留在 geometry.ts / surface.ts。
+ *   在 `shape/`；表面后处理（ripple 位移、成壳、分片甲）在 `post/`。
  *
  * 接入方式：props.ts 的各 kind 先尝试统一工厂 `factory.build`，未命中再回落到
  * 本地专用实现。这样基础原语只需在 GeometryFactory 内联表登记一次，两侧同时生效；
@@ -19,19 +19,22 @@ import { latheGeometry } from "./shape/lathe.js";
 import { roundedBoxGeometry, roundedCylinderGeometry } from "./shape/rounded.js";
 import { sweepGeometry } from "./shape/sweep.js";
 import type { RingSpacing, SectionOutline, SweepWidthAxis } from "./shape/types.js";
-import { crestGeometry, skullCapGeometry } from "./cap.js";
-import type { CrestOptions } from "./cap.js";
+
+
+
+import { crestGeometry, skullCapGeometry } from "./shape/cap.js";
+import type { CrestOptions } from "./shape/cap.js";
 import { mergeGeometries } from "./topology/merge.js";
-import { panelGeometry } from "./panel.js";
-import type { PanelHemOptions, PanelOptions, PanelOutline, PanelPleatsOptions, PanelSection } from "./panel.js";
+import { panelGeometry } from "./shape/panel.js";
+import type { PanelHemOptions, PanelOptions, PanelOutline, PanelPleatsOptions, PanelSection } from "./shape/panel.js";
 import { applyShapePost } from "./post/post.js";
-import { openShellWindows, readOpenings } from "./shellHoles.js";
-import type { ShellWindowSpec } from "./shellHoles.js";
+import { openShellWindows, readOpenings } from "./shape/shellHoles.js";
+import type { ShellWindowSpec } from "./shape/shellHoles.js";
 import type { WarpOptions } from "./post/warp.js";
 import { readRelief } from "./post/relief.js";
 import type { ReliefBump } from "./post/relief.js";
 import type { PlateOptions, RippleOptions } from "./post/surface.js";
-import { extrudeGeometry } from "./extrude.js";
+import { extrudeGeometry } from "./shape/extrude.js";
 import {
   latheOptions,
   readNumber,

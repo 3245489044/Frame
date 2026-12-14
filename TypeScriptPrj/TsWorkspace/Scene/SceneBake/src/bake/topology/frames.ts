@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { normalizeOr } from "./math/vectors.js";
+import { normalizeOr } from "../math/vectors.js";
 
 /**
  * 旋转最小标架（Rotation Minimizing Frame，RMF），离散实现用 **双反射法**。

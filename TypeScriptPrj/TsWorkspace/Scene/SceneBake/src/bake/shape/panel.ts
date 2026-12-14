@@ -17,9 +17,9 @@
  */
 
 import * as THREE from "three";
-import { SceneBakeError } from "../errors.js";
-import { buildArcAngleLut } from "./shape/ringSpacing.js";
-import { DEG } from "./math/constants.js";
+import { SceneBakeError } from "../../errors.js";
+import { buildArcAngleLut } from "./ringSpacing.js";
+import { DEG } from "../math/constants.js";
 
 export interface PanelSection {
   /** 沿脊线的归一化位置（按弧长，0 = 起点，1 = 终点）。 */

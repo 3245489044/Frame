@@ -26,12 +26,12 @@
  * 2) cos² 窗在 ±half 处值与一阶导同时归零，否则窗边出现曲率峰（硬光下一圈亮环）。
  */
 
-import type { ParamMap, ParamPoint } from "./paramGrid.js";
-import { evalKnotSeries, type KnotSeries } from "./math/splines.js";
-import { sampleMonotone } from "./math/interpolation.js";
-import { sampleProfileSpline } from "./formula/shapeKernel.js";
-import { cosSquaredWindow, frontLateralWindow } from "./math/windows.js";
-import { harmonicWave, superellipseRadial } from "./shape/sections.js";
+import type { ParamMap, ParamPoint } from "./types.js";
+import { evalKnotSeries, type KnotSeries } from "../../math/splines.js";
+import { sampleMonotone } from "../../math/interpolation.js";
+import { sampleProfileSpline } from "../../formula/shapeKernel.js";
+import { cosSquaredWindow, frontLateralWindow } from "../../math/windows.js";
+import { harmonicWave, superellipseRadial } from "../sections.js";
 
 /** 一维曲线（点对）：`[[自变量, 值], ...]`。 */
 export type CurveTable = readonly (readonly [number, number])[];

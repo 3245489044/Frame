@@ -1,5 +1,6 @@
 /**
  * 座位枚举：按亲和类型在房间内生成候选座位点，并按形状对齐度筛朝向。
+ * 亲和专属枚举走生成器策略表（`primaryGenerators`），散点兜底对每种亲和都补一组；
  * 纯几何 + 受控抽样，不做评分排序（评分见 score.ts）。
  */
 import { Rng } from "scene-framework";
@@ -14,12 +15,18 @@ import type { AutoKeepOut, Box, GroupState, Seat } from "./types.js";
 import { insideRoom } from "./geometry.js";
 import type { LayoutRoom } from "../../plan.js";
 import type { SpatialMetrics } from "../../geo/spatial.js";
+import {
+  CLUSTER_SAMPLE_ATTEMPTS,
+  CLUSTER_SPREAD_DEFAULT,
+  SCATTER_SEATS_DECOR,
+  SCATTER_SEATS_SOLID,
+  SEAT_JITTER,
+} from "./constants.js";
 
 const EPS = LAYOUT_EPS;
 
-/** 散点候选席位数：实体掩体与可穿行装饰分别设抽样预算（非几何量）。 */
-const SCATTER_SEATS = 10;
-const DECOR_SCATTER_SEATS = 40;
+/** center 亲和的归一化抽样点序列（沿 x / z 双向复用）。 */
+const CENTER_FRACTIONS = [0.5, 0.32, 0.68, 0.16, 0.84];
 
 export interface SeatRequest {
   readonly room: LayoutRoom;
@@ -36,6 +43,23 @@ export interface SeatRequest {
   readonly rng: Rng;
 }
 
+interface GenContext {
+  readonly req: SeatRequest;
+  readonly push: (x: number, z: number, yaw: number) => void;
+}
+
+type SeatGenerator = (yaw: number, ctx: GenContext) => void;
+
+/** 净空边界：扣掉两侧净空后，某朝向占地盒可落位的轴向区间。 */
+function bounds(room: LayoutRoom, extents: { ex: number; ez: number }, clearance: number) {
+  return {
+    minX: room.min.x + clearance + extents.ex,
+    maxX: room.max.x - clearance - extents.ex,
+    minZ: room.min.z + clearance + extents.ez,
+    maxZ: room.max.z - clearance - extents.ez,
+  };
+}
+
 export function buildSeats(request: SeatRequest): Seat[] {
   const { room, asset, variant, affinity, rng, spatial } = request;
   const clearance = asset.clearance;
@@ -49,122 +73,121 @@ export function buildSeats(request: SeatRequest): Seat[] {
     seats.push({ x, z, yaw, ex: extents.ex, ez: extents.ez, jitter: rng.next() * spatial.seatJitter });
   };
 
-  const forWall = (yaw: number): void => {
-    const extents = extentOf(asset, yaw, variant.scale);
-    const step = Math.max(1.1, Math.min(2.6, extents.ex * 2 + 0.5));
-    const minX = room.min.x + clearance + extents.ex;
-    const maxX = room.max.x - clearance - extents.ex;
-    const minZ = room.min.z + clearance + extents.ez;
-    const maxZ = room.max.z - clearance - extents.ez;
-    if (maxX >= minX - EPS) {
-      for (let x = minX; x <= maxX + EPS; x += step) {
-        const jitter = rng.float(-0.3, 0.3);
-        const px = clamp(x + jitter, minX, maxX);
-        push(px, room.min.z + clearance + extents.ez, yaw);
-        push(px, room.max.z - clearance - extents.ez, yaw);
-      }
-    }
-    if (maxZ >= minZ - EPS) {
-      for (let z = minZ; z <= maxZ + EPS; z += step) {
-        const jitter = rng.float(-0.3, 0.3);
-        const pz = clamp(z + jitter, minZ, maxZ);
-        push(room.min.x + clearance + extents.ex, pz, yaw);
-        push(room.max.x - clearance - extents.ex, pz, yaw);
-      }
-    }
-  };
-
-  const forCorners = (yaw: number): void => {
-    const extents = extentOf(asset, yaw, variant.scale);
-    const xs = [room.min.x + clearance + extents.ex, room.max.x - clearance - extents.ex];
-    const zs = [room.min.z + clearance + extents.ez, room.max.z - clearance - extents.ez];
-    for (const x of xs) for (const z of zs) push(x, z, yaw);
-  };
-
-  const forCenter = (yaw: number): void => {
-    const extents = extentOf(asset, yaw, variant.scale);
-    const minX = room.min.x + clearance + extents.ex;
-    const maxX = room.max.x - clearance - extents.ex;
-    const minZ = room.min.z + clearance + extents.ez;
-    const maxZ = room.max.z - clearance - extents.ez;
-    if (maxX < minX - EPS || maxZ < minZ - EPS) return;
-    const spanX = maxX - minX;
-    const spanZ = maxZ - minZ;
-    for (const fx of [0.5, 0.32, 0.68, 0.16, 0.84]) {
-      for (const fz of [0.5, 0.32, 0.68, 0.16, 0.84]) {
-        push(minX + spanX * fx, minZ + spanZ * fz, yaw);
-      }
-    }
-  };
-
-  const forLine = (yaw: number): void => {
-    const extents = extentOf(asset, yaw, variant.scale);
-    const axis = request.axis === "auto" ? request.longAxis : request.axis;
-    const fallbackOffset = (axis === "x" ? request.center.z : request.center.x) + rng.float(-1.6, 1.6);
-    const offset = request.groupState?.offset ?? fallbackOffset;
-    if (axis === "x") {
-      const minX = room.min.x + clearance + extents.ex;
-      const maxX = room.max.x - clearance - extents.ex;
-      const step = Math.max(1.2, extents.ex * 2 + 0.4);
-      const z = clamp(offset, room.min.z + clearance + extents.ez, room.max.z - clearance - extents.ez);
-      for (let x = minX; x <= maxX + EPS; x += step) {
-        push(clamp(x + rng.float(-0.3, 0.3), minX, maxX), z, yaw);
-      }
-    } else {
-      const minZ = room.min.z + clearance + extents.ez;
-      const maxZ = room.max.z - clearance - extents.ez;
-      const step = Math.max(1.2, extents.ez * 2 + 0.4);
-      const x = clamp(offset, room.min.x + clearance + extents.ex, room.max.x - clearance - extents.ex);
-      for (let z = minZ; z <= maxZ + EPS; z += step) {
-        push(x, clamp(z + rng.float(-0.3, 0.3), minZ, maxZ), yaw);
-      }
-    }
-  };
-
-  const forCluster = (yaw: number): void => {
-    const extents = extentOf(asset, yaw, variant.scale);
-    const minX = room.min.x + clearance + extents.ex;
-    const maxX = room.max.x - clearance - extents.ex;
-    const minZ = room.min.z + clearance + extents.ez;
-    const maxZ = room.max.z - clearance - extents.ez;
-    if (maxX < minX - EPS || maxZ < minZ - EPS) return;
-    const anchor = request.groupState;
-    const spread = asset.cluster?.spread ?? 3.2;
-    const ax = anchor?.x ?? request.center.x;
-    const az = anchor?.z ?? request.center.z;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      push(
-        clamp(ax + rng.float(-spread, spread), minX, maxX),
-        clamp(az + rng.float(-spread, spread), minZ, maxZ),
-        yaw,
-      );
-    }
-  };
-
-  const forScatter = (yaw: number): void => {
-    const extents = extentOf(asset, yaw, variant.scale);
-    const minX = room.min.x + clearance + extents.ex;
-    const maxX = room.max.x - clearance - extents.ex;
-    const minZ = room.min.z + clearance + extents.ez;
-    const maxZ = room.max.z - clearance - extents.ez;
-    if (maxX < minX - EPS || maxZ < minZ - EPS) return;
-    const attempts = asset.solid ? SCATTER_SEATS : DECOR_SCATTER_SEATS;
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      push(rng.float(minX, maxX), rng.float(minZ, maxZ), yaw);
-    }
-  };
+  const ctx: GenContext = { req: request, push };
 
   for (const yaw of yaws) {
-    if (affinity === "wall") forWall(yaw);
-    else if (affinity === "corner") forCorners(yaw);
-    else if (affinity === "center") forCenter(yaw);
-    else if (affinity === "line") forLine(yaw);
-    else if (affinity === "cluster") forCluster(yaw);
-    // 每种 affinity 都补一组散点：房间被门洞挤窄时不至于一个合法位置都没有。
-    forScatter(yaw);
+    primaryGenerators[affinity]?.(yaw, ctx);
+    // 每种亲和都补一组散点：房间被门洞挤窄时不至于一个合法位置都没有。
+    genScatter(yaw, ctx);
   }
 
   return seats;
+}
+
+/** 亲和专属生成器：`scatter` 亲和无专属枚举，恒走散点兜底。 */
+const primaryGenerators: Partial<Record<PropAffinity, SeatGenerator>> = {
+  wall: genWall,
+  corner: genCorner,
+  center: genCenter,
+  line: genLine,
+  cluster: genCluster,
+};
+
+function genWall(yaw: number, { req, push }: GenContext): void {
+  const extents = extentOf(req.asset, yaw, req.variant.scale);
+  const clearance = req.asset.clearance;
+  const { minX, maxX, minZ, maxZ } = bounds(req.room, extents, clearance);
+  const step = Math.max(1.1, Math.min(2.6, extents.ex * 2 + 0.5));
+  if (maxX >= minX - EPS) {
+    for (let x = minX; x <= maxX + EPS; x += step) {
+      const jitter = req.rng.float(-SEAT_JITTER, SEAT_JITTER);
+      const px = clamp(x + jitter, minX, maxX);
+      push(px, req.room.min.z + clearance + extents.ez, yaw);
+      push(px, req.room.max.z - clearance - extents.ez, yaw);
+    }
+  }
+  if (maxZ >= minZ - EPS) {
+    for (let z = minZ; z <= maxZ + EPS; z += step) {
+      const jitter = req.rng.float(-SEAT_JITTER, SEAT_JITTER);
+      const pz = clamp(z + jitter, minZ, maxZ);
+      push(req.room.min.x + clearance + extents.ex, pz, yaw);
+      push(req.room.max.x - clearance - extents.ex, pz, yaw);
+    }
+  }
+}
+
+function genCorner(yaw: number, { req, push }: GenContext): void {
+  const extents = extentOf(req.asset, yaw, req.variant.scale);
+  const clearance = req.asset.clearance;
+  const xs = [req.room.min.x + clearance + extents.ex, req.room.max.x - clearance - extents.ex];
+  const zs = [req.room.min.z + clearance + extents.ez, req.room.max.z - clearance - extents.ez];
+  for (const x of xs) for (const z of zs) push(x, z, yaw);
+}
+
+function genCenter(yaw: number, { req, push }: GenContext): void {
+  const extents = extentOf(req.asset, yaw, req.variant.scale);
+  const clearance = req.asset.clearance;
+  const { minX, maxX, minZ, maxZ } = bounds(req.room, extents, clearance);
+  if (maxX < minX - EPS || maxZ < minZ - EPS) return;
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+  for (const fx of CENTER_FRACTIONS) {
+    for (const fz of CENTER_FRACTIONS) {
+      push(minX + spanX * fx, minZ + spanZ * fz, yaw);
+    }
+  }
+}
+
+function genLine(yaw: number, { req, push }: GenContext): void {
+  const extents = extentOf(req.asset, yaw, req.variant.scale);
+  const clearance = req.asset.clearance;
+  const axis = req.axis === "auto" ? req.longAxis : req.axis;
+  const fallbackOffset = (axis === "x" ? req.center.z : req.center.x) + req.rng.float(-1.6, 1.6);
+  const offset = req.groupState?.offset ?? fallbackOffset;
+  if (axis === "x") {
+    const { minX, maxX, minZ, maxZ } = bounds(req.room, extents, clearance);
+    const step = Math.max(1.2, extents.ex * 2 + 0.4);
+    const z = clamp(offset, minZ, maxZ);
+    for (let x = minX; x <= maxX + EPS; x += step) {
+      push(clamp(x + req.rng.float(-SEAT_JITTER, SEAT_JITTER), minX, maxX), z, yaw);
+    }
+  } else {
+    const { minX, maxX, minZ, maxZ } = bounds(req.room, extents, clearance);
+    const step = Math.max(1.2, extents.ez * 2 + 0.4);
+    const x = clamp(offset, minX, maxX);
+    for (let z = minZ; z <= maxZ + EPS; z += step) {
+      push(x, clamp(z + req.rng.float(-SEAT_JITTER, SEAT_JITTER), minZ, maxZ), yaw);
+    }
+  }
+}
+
+function genCluster(yaw: number, { req, push }: GenContext): void {
+  const extents = extentOf(req.asset, yaw, req.variant.scale);
+  const clearance = req.asset.clearance;
+  const { minX, maxX, minZ, maxZ } = bounds(req.room, extents, clearance);
+  if (maxX < minX - EPS || maxZ < minZ - EPS) return;
+  const anchor = req.groupState;
+  const spread = req.asset.cluster?.spread ?? CLUSTER_SPREAD_DEFAULT;
+  const ax = anchor?.x ?? req.center.x;
+  const az = anchor?.z ?? req.center.z;
+  for (let attempt = 0; attempt < CLUSTER_SAMPLE_ATTEMPTS; attempt++) {
+    push(
+      clamp(ax + req.rng.float(-spread, spread), minX, maxX),
+      clamp(az + req.rng.float(-spread, spread), minZ, maxZ),
+      yaw,
+    );
+  }
+}
+
+function genScatter(yaw: number, { req, push }: GenContext): void {
+  const extents = extentOf(req.asset, yaw, req.variant.scale);
+  const clearance = req.asset.clearance;
+  const { minX, maxX, minZ, maxZ } = bounds(req.room, extents, clearance);
+  if (maxX < minX - EPS || maxZ < minZ - EPS) return;
+  const attempts = req.asset.solid ? SCATTER_SEATS_SOLID : SCATTER_SEATS_DECOR;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    push(req.rng.float(minX, maxX), req.rng.float(minZ, maxZ), yaw);
+  }
 }
 
 function yawOptionsOfAsset(asset: NormalizedAssetSpec, variant: NormalizedVariantSpec): number[] {

@@ -21,10 +21,10 @@
  */
 
 import { SceneBakeError } from "../../errors.js";
-import { sampleMonotone } from "../../math/interpolation.js";
-import { resampleByArcLength, cumulativeLength } from "../../math/polyline.js";
+import { sampleMonotone } from "../math/interpolation.js";
+import { resampleByArcLength, cumulativeLength } from "../math/polyline.js";
 import { sampleSegmented, readSegmentedSpec, type SegmentSpec } from "./segments.js";
-import { selectAdaptive } from "./math/tolerance.js";
+import { selectAdaptive } from "../math/tolerance.js";
 
 export type CurveKind = "monotone" | "catmull" | "bspline" | "segments";
 

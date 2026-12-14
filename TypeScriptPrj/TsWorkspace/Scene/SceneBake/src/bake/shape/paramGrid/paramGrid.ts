@@ -22,7 +22,7 @@ export {
   type ProfileMapSpec,
   type NetStation,
   type NetMapSpec,
-} from "./shape/paramGrid/index.js";
-export { createNetMap, createProfileMap } from "./shape/paramGrid/index.js";
-export { composeFieldMap, type FieldBump, type ParamFieldSpec } from "./shape/paramGrid/index.js";
-export { buildParamGrid } from "./shape/paramGrid/index.js";
+} from "./index.js";
+export { createNetMap, createProfileMap } from "./index.js";
+export { composeFieldMap, type FieldBump, type ParamFieldSpec } from "./index.js";
+export { buildParamGrid } from "./index.js";

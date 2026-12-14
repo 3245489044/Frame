@@ -294,3 +294,35 @@ src/bake/
 | `resolutionTiers.ts` | G `assemble/` | 保留 |
 | `simplifyTiers.ts` | G `assemble/` | 保留 |
 | `types.ts` | G `assemble/` | 产物契约类型保留 |
+
+---
+
+## 9. 实施落地对照（M1–M6 完成后）
+
+### 9.1 实际目录归属
+
+| 层 | 目录 | 实际文件 |
+|---|---|---|
+| A 纯数值 | `math/` | `constants`、`vectors`、`splines`、`polyline`、`windows`、`interpolation`、`piecewise`、`tolerance` |
+| B 曲线/剖面 | `formula/` | `curve`、`segments`、`shapeKernel`、`profile/{schema,sampler,sweep,lathe,index}` |
+| C 形状生成 | `shape/` | `types`、`orientation`、`ringSpacing`、`resample`、`lathe`、`sweep`、`ellipsoid`、`rounded`、`sections`、`boot`、`cap`、`coons`、`extrude`、`panel`、`patchLayout`、`shellHoles`、`strand`、`paramGrid/{types,maps,field,topology,index,mapFormulas,paramGrid}` |
+| D 表面算子 | `post/` | `post`、`relief`、`warp`、`surface`、`samplers` |
+| E 参数读取 | `params/` | `validate`、`paramAudit`、`readers/{shared,geometry,section,surface,sweep,lathe,index}` |
+| F 拓扑/UV | `topology/` | `topology`、`frames`、`merge`、`uvAtlas`、`uvMetric`、`uvSeamPhase` |
+| G 装配 | `assemble/` | `assemble`、`constraint`、`props`、`resolutionTiers`、`simplifyTiers`、`slots`、`types` |
+| 接线层 | `bake/adapter.ts` | 工厂登记与后处理链接线，跨层装配，保留在 `bake/` 根 |
+
+### 9.2 已删除的兼容壳
+
+- `coefficient.ts`：样条内核直引 `math/splines.js`，壳删除。
+- `kindParams.ts`：reader 直引 `params/readers/index.js`，壳删除。
+- `polyline.ts`：折线内核直引 `math/polyline.js`，壳删除。
+- 旧 `geometry.ts`、`profileFormula.ts`：M3/M2 已拆入 `shape/`、`formula/profile/` 并删除。
+
+### 9.3 与原规划的差异 / 遗留
+
+1. **`SectionHarmonic` 类型未合并**：`shape/types.ts`（sweep 路径，标量/数组/结曲线）与 `mapFormulas.ts`（参数域映射，`KnotSeries` 结曲线）幅度系数形态不同；超椭圆径向与谐波波数求值已上收 `shape/sections.ts`，类型合并需先统一两条路径的幅度规格，未在本次改动内。
+2. **两份 `gridNormal` 未上收**：`coons.ts` 走 Newell 边界环累加，`shellHoles.ts` 走差分叉积，语义不同；强行合并会改法线方向，按"不混做行为修正"保留。
+3. **`mapFormulas.ts` 内联 cross/sub**：作用于 `ParamPoint`（三元组数组）纯数值，与 `math/vectors.ts` 的 `THREE.Vector3` 形态不同，未替换。
+4. **测试缺口**：`warp.test.ts` 引用源码中本就不存在的 `applyPleats`（既有测试缺口，非本次回归）。
+5. **环境性 0-test 套件**：依赖包 `view-camera-kit` 缺失导致 11 个套件导入失败，与本次拆分无关，补齐依赖后恢复。

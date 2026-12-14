@@ -6,7 +6,7 @@
  */
 
 import type { PropBuilder } from "scene-framework-three";
-import { extrudeGeometry } from "../../bake/extrude.js";
+import { extrudeGeometry } from "../../bake/shape/extrude.js";
 import { readNumber, readOutline } from "../../bake/params/readers/index.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 

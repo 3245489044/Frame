@@ -3,6 +3,7 @@
 > 审计范围：`D:\Project\Main\Frame\TypeScriptPrj\TsWorkspace\Scene\SceneLayout\src`（51 个 `.ts` 源文件，约 1.16 万行）。
 > 审计目标：识别**重复逻辑、冗余/死代码、错误或存疑逻辑**，并按可模块化重构的方向分类，给出目标结构与实施优先级。
 > 说明：行号基于当前工作区源码；`build/`、`node_modules/` 为产物与依赖，不纳入问题统计。
+> 配套规划：`DECLARATIVE-REFACTOR.md`（命令式硬编码 → 声明式策略表 + 统一求解器的目标形态与分阶段路线）。
 
 ---
 

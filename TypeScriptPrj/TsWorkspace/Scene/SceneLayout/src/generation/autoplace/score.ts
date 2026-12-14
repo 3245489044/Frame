@@ -1,8 +1,15 @@
 /**
- * 座位评分与排序：按亲和类型、成组锚点、互斥/禁区约束给候选座位打分并降序。
- * 纯评分逻辑，不生成坐标、不做抽样。
+ * 座位评分与排序：通用互斥/禁区过滤由主干执行，亲和专属打分走策略映射表。
+ * 纯评分逻辑，不生成坐标、不做抽样；新增亲和只需在 `scorers` 加一条记录。
  */
-import { insideRoom, boxesOverlap, circleHitsBox } from "./geometry.js";
+import { insideRoom, circleHitsBox } from "./geometry.js";
+import { rectsOverlap } from "../../geo/rect.js";
+import {
+  CLUSTER_SPREAD_DEFAULT,
+  DOOR_ZONE_EPS,
+  NEAR_DISTANCE_CAP,
+  WALL_NEAR_THRESHOLD,
+} from "./constants.js";
 import type { AutoKeepOut, Box, GroupState, PlacedBox, Seat } from "./types.js";
 import type { LayoutRoom } from "../../plan.js";
 import type { NormalizedAssetSpec, PropAffinity } from "../../assignment/assets.js";
@@ -26,6 +33,9 @@ export interface ScoreContext {
   readonly slotRole?: SlotRole;
 }
 
+/** 亲和专属打分：返回亲和加分；`-Infinity` 表示否决该座位。 */
+type Scorer = (seat: Seat, box: Box, ctx: ScoreContext) => number;
+
 export function rankSeats(seats: readonly Seat[], context: ScoreContext): Seat[] {
   const scored: Array<{ seat: Seat; score: number }> = [];
   for (const seat of seats) {
@@ -47,59 +57,21 @@ function scoreSeat(seat: Seat, context: ScoreContext): number {
   const others = decor ? context.placedDecor : context.placedSolid;
   for (const other of others) {
     const otherGap = other.solid ? context.spatial.itemGap : gap;
-    if (boxesOverlap(box, other, otherGap)) return -Infinity;
+    if (rectsOverlap(box, other, otherGap)) return -Infinity;
   }
-  if (context.doorZones.some((zone) => boxesOverlap(box, zone, 0.05))) return -Infinity;
+  if (context.doorZones.some((zone) => rectsOverlap(box, zone, DOOR_ZONE_EPS))) return -Infinity;
   if (context.keepOut.some((circle) => circleHitsBox(circle, box))) return -Infinity;
 
-  let score = seat.jitter;
-  switch (context.affinity) {
-    case "wall": {
-      const nearCorner = cornerDistance(seat, context.room) < 4 ? 0.35 : 0;
-      score += 1.0 + nearCorner + alignedBonus(seat, box, context.room);
-      break;
-    }
-    case "corner":
-      score += 1.2;
-      break;
-    case "center":
-      score += 1.0 - Math.hypot(seat.x - context.center.x, seat.z - context.center.z) * 0.05;
-      break;
-    case "line": {
-      const anchor = context.groupState;
-      if (anchor) {
-        const perp = anchor.axis === "x" ? seat.z : seat.x;
-        score += 1.2 - Math.abs(perp - anchor.offset) * 0.4;
-      } else {
-        score += 1.0;
-      }
-      break;
-    }
-    case "cluster": {
-      const anchor = context.groupState;
-      if (anchor) {
-        const distance = Math.hypot(seat.x - anchor.x, seat.z - anchor.z);
-        const spread = context.asset.cluster?.spread ?? 3.2;
-        if (distance > spread * 1.8) return -Infinity;
-        score += 1.2 - distance * 0.15;
-      } else {
-        score += 1.0;
-      }
-      break;
-    }
-    default: {
-      const nearest = nearestDistance(seat, decor ? context.placedDecor : context.placedSolid);
-      score += 0.5 + Math.min(4, nearest) * 0.18;
-      break;
-    }
-  }
+  const affinityScore = scorers[context.affinity](seat, box, context);
+  if (affinityScore === -Infinity) return -Infinity;
+  let score = seat.jitter + affinityScore;
 
   // 宿主-配套成组：配套/点缀角色挂在同 group 时，向该组首个落位的主角锚点靠拢；
   // 主角位不再二次聚集（锚点本身），无同组锚点时维持原评分。
   const anchor = context.groupState;
   if (anchor && context.slotRole !== "primary") {
     const hostDistance = Math.hypot(seat.x - anchor.x, seat.z - anchor.z);
-    const hostReach = context.asset.cluster?.spread ?? 3.2;
+    const hostReach = context.asset.cluster?.spread ?? CLUSTER_SPREAD_DEFAULT;
     if (hostDistance > hostReach * 1.6) return -Infinity;
     const pull = context.slotRole === "companion" ? 1.1 : 0.65;
     score += pull - hostDistance * 0.28;
@@ -107,10 +79,43 @@ function scoreSeat(seat: Seat, context: ScoreContext): number {
   return score;
 }
 
+/** 亲和打分策略表：键为 `PropAffinity`，`scatter` 为缺省聚集分支。 */
+const scorers: Record<PropAffinity, Scorer> = {
+  wall: (seat, box, ctx) => {
+    const nearCorner = cornerDistance(seat, ctx.room) < NEAR_DISTANCE_CAP ? 0.35 : 0;
+    return 1.0 + nearCorner + alignedBonus(seat, box, ctx.room);
+  },
+  corner: () => 1.2,
+  center: (seat, _box, ctx) =>
+    1.0 - Math.hypot(seat.x - ctx.center.x, seat.z - ctx.center.z) * 0.05,
+  line: (seat, _box, ctx) => {
+    const anchor = ctx.groupState;
+    if (anchor) {
+      const perp = anchor.axis === "x" ? seat.z : seat.x;
+      return 1.2 - Math.abs(perp - anchor.offset) * 0.4;
+    }
+    return 1.0;
+  },
+  cluster: (seat, _box, ctx) => {
+    const anchor = ctx.groupState;
+    if (anchor) {
+      const distance = Math.hypot(seat.x - anchor.x, seat.z - anchor.z);
+      const spread = ctx.asset.cluster?.spread ?? CLUSTER_SPREAD_DEFAULT;
+      if (distance > spread * 1.8) return -Infinity;
+      return 1.2 - distance * 0.15;
+    }
+    return 1.0;
+  },
+  scatter: (seat, _box, ctx) => {
+    const nearest = nearestDistance(seat, ctx.asset.solid ? ctx.placedSolid : ctx.placedDecor);
+    return 0.5 + Math.min(NEAR_DISTANCE_CAP, nearest) * 0.18;
+  },
+};
+
 /** 长边顺着墙放：视觉上像“靠墙摆”，比横着顶在墙中间自然。 */
 function alignedBonus(seat: Seat, box: Box, room: LayoutRoom): number {
-  const horizontalWall = Math.abs(box.minZ - room.min.z) < 0.6 || Math.abs(box.maxZ - room.max.z) < 0.6;
-  const verticalWall = Math.abs(box.minX - room.min.x) < 0.6 || Math.abs(box.maxX - room.max.x) < 0.6;
+  const horizontalWall = Math.abs(box.minZ - room.min.z) < WALL_NEAR_THRESHOLD || Math.abs(box.maxZ - room.max.z) < WALL_NEAR_THRESHOLD;
+  const verticalWall = Math.abs(box.minX - room.min.x) < WALL_NEAR_THRESHOLD || Math.abs(box.maxX - room.max.x) < WALL_NEAR_THRESHOLD;
   if (horizontalWall && seat.ex > seat.ez) return 0.25;
   if (verticalWall && seat.ez > seat.ex) return 0.25;
   return 0;
@@ -131,5 +136,5 @@ function nearestDistance(seat: Seat, placed: readonly PlacedBox[]): number {
     const dz = Math.max(box.minZ - seat.z, 0, seat.z - box.maxZ);
     best = Math.min(best, Math.hypot(dx, dz));
   }
-  return best === Infinity ? 4 : best;
+  return best === Infinity ? NEAR_DISTANCE_CAP : best;
 }

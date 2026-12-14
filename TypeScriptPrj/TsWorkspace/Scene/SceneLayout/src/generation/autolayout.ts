@@ -9,6 +9,12 @@ import { isQuarterTurn } from "../modular/frame.js";
 import { createLayoutStreams } from "../util/streams.js";
 import type { AutoLayoutSpec, NormalizedContentProgram, NormalizedLayoutConfig } from "../config.js";
 import type { NormalizedPurpose } from "../assignment/purpose.js";
+import {
+  ANCHOR_RADIUS_ENTRY_EXIT,
+  ANCHOR_RADIUS_OTHER,
+  GATE_ANCHOR_DEFAULT_DEPTH,
+  STAIR_WELL_RADIUS_PAD,
+} from "./autoplace/constants.js";
 import type {
   LayoutAnchor,
   LayoutDoor,
@@ -100,14 +106,14 @@ export function runAutoLayout(
   const keepOut = anchorPlacement.anchors.map((anchor) => ({
     x: anchor.position.x,
     z: anchor.position.z,
-    radius: anchor.kind === "entry" || anchor.kind === "exit" ? 3.2 : 1.5,
+    radius: anchor.kind === "entry" || anchor.kind === "exit" ? ANCHOR_RADIUS_ENTRY_EXIT : ANCHOR_RADIUS_OTHER,
   }));
   // 楼梯井：用一个圆覆盖整个井矩形（自动排布只认圆禁区），宁可稍微大一圈，
   // 也不能让货架压在踏步上——那会同时挡住上行路线。
   for (const box of stairBoxes) {
     const cx = (box.minX + box.maxX) / 2;
     const cz = (box.minZ + box.maxZ) / 2;
-    const radius = Math.hypot(box.maxX - box.minX, box.maxZ - box.minZ) / 2 + 0.5;
+    const radius = Math.hypot(box.maxX - box.minX, box.maxZ - box.minZ) / 2 + STAIR_WELL_RADIUS_PAD;
     keepOut.push({ x: cx, z: cz, radius });
   }
 
@@ -187,7 +193,7 @@ export function gateAnchors(
     const kind: LayoutAnchor["kind"] = gate.id === "gate-entry" ? "entry" : "exit";
     const room = kind === "entry" ? entry : exit;
     const position = { x: gate.center.x, y: 0, z: gate.center.z };
-    const depth = siteDepth > 0 ? siteDepth : 4;
+    const depth = siteDepth > 0 ? siteDepth : GATE_ANCHOR_DEFAULT_DEPTH;
     let yaw = 0;
     switch (gate.side) {
       case "west":

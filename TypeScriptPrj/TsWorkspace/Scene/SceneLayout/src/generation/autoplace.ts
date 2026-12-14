@@ -45,7 +45,9 @@ import { fitAssetsForRoom, capExcluded, chooseAsset } from "./autoplace/pool.js"
 import { buildSeats } from "./autoplace/seats.js";
 import { rankSeats } from "./autoplace/score.js";
 import { buildDoorZones, buildSpineZones, createPassageGuard } from "./autoplace/zones.js";
-import { insideRoom, boxesOverlap, circleHitsBox } from "./autoplace/geometry.js";
+import { insideRoom, circleHitsBox } from "./autoplace/geometry.js";
+import { rectsOverlap } from "../geo/rect.js";
+import { DOOR_ZONE_EPS } from "./autoplace/constants.js";
 import { toPlanCollider } from "./autoplace/collider.js";
 import type {
   AutoKeepOut,
@@ -316,9 +318,9 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
           const envGap = decor ? spatial.decorGap : spatial.itemGap;
           const envValid =
             insideRoom(envBox, room, asset.clearance) &&
-            !doorZones.some((zone) => boxesOverlap(envBox, zone, 0.05)) &&
+            !doorZones.some((zone) => rectsOverlap(envBox, zone, DOOR_ZONE_EPS)) &&
             !keepOut.some((circle) => circleHitsBox(circle, envBox)) &&
-            !envOthers.some((other) => boxesOverlap(envBox, other, other.solid ? spatial.itemGap : envGap));
+            !envOthers.some((other) => rectsOverlap(envBox, other, other.solid ? spatial.itemGap : envGap));
           if (envValid) {
             finalX = envSeat.x;
             finalZ = envSeat.z;

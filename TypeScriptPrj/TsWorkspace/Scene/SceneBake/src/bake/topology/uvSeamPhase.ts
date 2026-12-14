@@ -28,7 +28,7 @@
  * 图案左右镜像，而不是两边同向错位。
  */
 
-import type { BakedAsset, BakedMesh } from "./assemble/types.js";
+import type { BakedAsset, BakedMesh } from "../assemble/types.js";
 
 export interface UvSeamPhaseMeshReport {
   readonly key: string;

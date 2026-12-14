@@ -5,7 +5,7 @@
  */
 
 import type { PropBuilder } from "scene-framework-three";
-import { strandAlongGeometry } from "../../bake/strand.js";
+import { strandAlongGeometry } from "../../bake/shape/strand.js";
 import { readNumber, readPoint } from "../../bake/params/readers/index.js";
 import type { PropBuilderEntry, PropEmit } from "./shared.js";
 

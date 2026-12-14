@@ -16,6 +16,7 @@ import * as THREE from "three";
 import { planRefinement, planSectionRefinement, resampleSegments } from "scene-framework";
 import { roundedBoxGeometry as roundedBoxSolid } from "scene-framework-three";
 import { SceneBakeError } from "../errors.js";
+import { catmullRomSegment } from "./math/splines.js";
 
 const HALF_PI = Math.PI / 2;
 
@@ -110,28 +111,6 @@ export function roundedCylinderGeometry(options: RoundedCylinderOptions): THREE.
 // 不会像 Loop/Catmull-Clark 那样把解析曲面换成逐顶点平均法线。
 // 折角会被样条抹圆，这正是「每段都是直线」的积木感消失的原因。
 
-function catmullRom(
-  p0: number[],
-  p1: number[],
-  p2: number[],
-  p3: number[],
-  t: number,
-): number[] {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  const out: number[] = [];
-  for (let i = 0; i < p1.length; i++) {
-    out.push(
-      0.5 *
-        (2 * p1[i] +
-          (-p0[i] + p2[i]) * t +
-          (2 * p0[i] - 5 * p1[i] + 4 * p2[i] - p3[i]) * t2 +
-          (-p0[i] + 3 * p1[i] - 3 * p2[i] + p3[i]) * t3),
-    );
-  }
-  return out;
-}
-
 /** 把折线按 `factor` 倍重采样（factor=1 原样返回）；端点做重复外插，首尾不动。 */
 function resamplePolyline(points: readonly number[][], factor: number): number[][] {
   if (factor <= 1 || points.length < 2) return points.map((point) => [...point]);
@@ -144,7 +123,7 @@ function resamplePolyline(points: readonly number[][], factor: number): number[]
     const p2 = at(i + 1);
     const p3 = at(i + 2);
     for (let step = 0; step < factor; step++) {
-      out.push(catmullRom(p0, p1, p2, p3, step / factor));
+      out.push(catmullRomSegment(p0, p1, p2, p3, step / factor));
     }
   }
   out.push([...at(count - 1)]);
@@ -540,7 +519,7 @@ function revolveProfile(
     const upperPole = rowPole[i]!;
     const lowerPole = rowPole[nextRow]!;
     if (upperPole && lowerPole) continue;
-    const quads = open ? segments : segments;
+    const quads = segments;
     for (let j = 0; j < quads; j++) {
       const next = open ? j + 1 : (j + 1) % columns;
       const a = seamIndex(i, j);
@@ -600,7 +579,8 @@ function smoothRevolvedNormals(
     const dy = next.y - prev.y;
     const rowStart = rowBase[row]!;
     // 车削法线在径向与母线方向构成的平面内：N = (dr·X, -dy·X, dr·Z)，再归一化。
-    const normalLength = Math.hypot(dr, dy, dr) || 1;
+    // 母线方向向量由径向差 dr 与轴向差 dy 构成，兜底长度取 hypot(dr, dy)。
+    const normalLength = Math.hypot(dr, dy) || 1;
 
     for (let column = 0; column < (isPole ? 1 : segments); column++) {
       const index = rowStart + column;
@@ -1003,7 +983,7 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
         const d = knots[Math.min(knots.length - 1, segment + 2)]!;
         const span = c[0]! - b[0]! || 1;
         // 曲线比折线更接近「沿高度渐变」的直觉；系数幅度本身很小，过冲无害。
-        return catmullRom(a, b, c, d, (t - b[0]!) / span)[1]!;
+        return catmullRomSegment(a, b, c, d, (t - b[0]!) / span)[1]!;
       });
     }
     const series = values as readonly number[];

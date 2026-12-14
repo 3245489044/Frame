@@ -69,6 +69,14 @@ export interface ShellWindowResult {
   };
 }
 
+/** 汇总后的开窗记录（环索引已随紧凑化重映射）。 */
+interface ShellOpeningRecord {
+  readonly outer: number[];
+  readonly inner: number[];
+  readonly removedQuads: number;
+  readonly stats: ShellWindowResult["stats"];
+}
+
 const DEG = Math.PI / 180;
 
 /** 站参数 → 连续站坐标（用于双线性插值）。 */
@@ -532,7 +540,7 @@ export function openShellWindows(
     | undefined;
   if (!surface) throw new Error("shellWindow: 壳缺少 userData.surface，无法开窗");
   let geometry = base;
-  const loops: unknown[] = [];
+  const loops: ShellOpeningRecord[] = [];
   for (const spec of specs) {
     const result = openShellWindow(
       { geometry, sides, stations: surface.stations, stationT: surface.stationT },
@@ -563,14 +571,11 @@ export function openShellWindows(
   out.computeVertexNormals();
   out.userData["surface"] = surface;
   // 环索引跟着重映射走，否则 `openings` 里记的是压缩前的旧下标。
-  out.userData["openings"] = loops.map((entry) => {
-    const record = entry as { outer: number[]; inner: number[]; removedQuads: number; stats: unknown };
-    return {
-      ...record,
-      outer: record.outer.map((v) => compacted.remap[v]!),
-      inner: record.inner.map((v) => compacted.remap[v]!),
-    };
-  });
+  out.userData["openings"] = loops.map((entry) => ({
+    ...entry,
+    outer: entry.outer.map((v) => compacted.remap[v]!),
+    inner: entry.inner.map((v) => compacted.remap[v]!),
+  }));
   out.userData["compacted"] = { removedVertices: compacted.removed };
   return out;
 }

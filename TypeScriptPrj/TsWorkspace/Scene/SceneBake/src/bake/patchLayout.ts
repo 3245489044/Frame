@@ -24,6 +24,7 @@
  */
 
 import * as THREE from "three";
+import { newellNormal } from "./math/vectors.js";
 import {
   sampleCoonsGrid,
   gridNormal,
@@ -109,19 +110,6 @@ function bandDepthProfile(
     return (u: number) => start + (peak - start) * (u * u * (3 - 2 * u));
   }
   return depth as (u: number) => number;
-}
-
-/** 闭环的平均法线（Newell 法，对非平面环稳定）。 */function newellNormal(points: readonly Point3[]): THREE.Vector3 {
-  const n = new THREE.Vector3();
-  const count = points.length;
-  for (let i = 0; i < count; i++) {
-    const a = points[i]!;
-    const b = points[(i + 1) % count]!;
-    n.x += (a[1] - b[1]) * (a[2] + b[2]);
-    n.y += (a[2] - b[2]) * (a[0] + b[0]);
-    n.z += (a[0] - b[0]) * (a[1] + b[1]);
-  }
-  return n.lengthSq() < 1e-20 ? new THREE.Vector3(0, 0, 1) : n.normalize();
 }
 
 export function buildPatchLayout(spec: PatchLayoutSpec): PatchLayoutResult {
@@ -315,7 +303,7 @@ export function buildPatchLayout(spec: PatchLayoutSpec): PatchLayoutResult {
     const profile = bandDepthProfile(band.depth);
     const normal = band.normal
       ? new THREE.Vector3(...band.normal).normalize()
-      : newellNormal(outer.points).add(newellNormal(innerPoints)).normalize();
+      : newellNormal(outer.points, true).add(newellNormal(innerPoints, true)).normalize();
     const useNormal = normal.lengthSq() < 1e-12 ? new THREE.Vector3(0, 0, 1) : normal;
 
     const layers: number[][] = [outer.index];

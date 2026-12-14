@@ -7,6 +7,7 @@
 
 import type { LayoutDoor, LayoutRoom, LayoutWall } from "./plan.js";
 import type { WallSpec } from "./config.js";
+import { LAYOUT_EPS } from "./util/num.js";
 
 interface LineSpan {
   from: number;
@@ -20,7 +21,7 @@ interface WallLine {
   spans: LineSpan[];
 }
 
-const EPS = 1e-6;
+const EPS = LAYOUT_EPS;
 
 export interface WallOptions {
   /** 该层楼面标高（米），写进 center.y。 */

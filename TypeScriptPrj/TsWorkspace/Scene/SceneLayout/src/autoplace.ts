@@ -17,6 +17,8 @@
 import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 
 import { clamp, LAYOUT_EPS } from "./util/num.js";
+import { globalCapOf, useCapOf } from "./autoplace/caps.js";
+import { pickThemeSpec, themeOf } from "./autoplace/theme.js";
 
 import type { NormalizedAssetSpec, NormalizedVariantSpec, PropAffinity } from "./assets.js";
 import {
@@ -101,39 +103,6 @@ const SCATTER_SEATS = 10;
 const DECOR_SCATTER_SEATS = 40;
 const EPS = LAYOUT_EPS;
 
-/**
- * 单房同款上限：装饰件靠数量铺底，但不该出现「一房 30 个同样的油壶」。
- * 触顶后该件退出本房候选，抽件自然轮到同槽位的其它模型，观感与多样性同时改善。
- */
-const PER_ROOM_USE_CAPS: Readonly<Record<string, number>> = {
-  'cover.mass': 5,
-  'cover.low': 6,
-  'prop.tall': 4,
-  'prop.decor': 10,
-};
-
-function useCapOf(className: string): number {
-  return PER_ROOM_USE_CAPS[className] ?? 8;
-}
-
-/**
- * 全图同款上限：单房上限只能挡住"一间屋里堆同款"，跨房仍可累积——
- * 19 间房 × mass 上限 3 = 同一件大柜最多出现 57 次，头部集中度就是这么回来的。
- * 这里按"每间房允许该 class 出现几件"折算成全图上限，超出即排除，
- * 抽件会滑向同槽位的其它模型，而不是让一件模型霸榜整张图。
- */
-const PER_ROOM_GLOBAL_QUOTA: Readonly<Record<string, number>> = {
-  'cover.mass': 1,
-  'cover.low': 1.2,
-  'prop.tall': 1.2,
-  'prop.decor': 1.5,
-};
-
-function globalCapOf(className: string, roomCount: number): number {
-  const quota = PER_ROOM_GLOBAL_QUOTA[className] ?? 2.5;
-  // 至少留 4 件：房间很少时上限别把该 class 直接掐死，牺牲多样性换可见密度不值得。
-  return Math.max(4, Math.round(Math.max(1, roomCount) * quota));
-}
 
 interface Box {
   minX: number;
@@ -474,28 +443,6 @@ export function planAutoProps(options: AutoLayoutOptions): AutoLayoutResult {
   }
 
   return { props, diagnostics: bag.toArray() };
-}
-
-/** 主题标签取资产 tags 的第一段（domain，如 logistics / military / municipal）。 */
-function themeOf(asset: NormalizedAssetSpec): string | undefined {
-  const tag = asset.tags?.[0];
-  return tag && tag.length > 0 ? tag : undefined;
-}
-
-/** 按主题权重 × 角色亲和抽本房主主题；权重全 0 时均匀取。 */
-function pickThemeSpec(specs: readonly ThemeSpec[], role: LayoutRoom["role"], rng: Rng): ThemeSpec {
-  const scored = specs.map((spec) => ({
-    spec,
-    score: Math.max(0, spec.weight ?? 1) * (spec.roleAffinity?.[role] ?? 1),
-  }));
-  const total = scored.reduce((sum, entry) => sum + entry.score, 0);
-  if (total <= 0) return specs[rng.int(0, specs.length - 1)];
-  let cursor = rng.next() * total;
-  for (const entry of scored) {
-    cursor -= entry.score;
-    if (cursor <= 0) return entry.spec;
-  }
-  return scored[scored.length - 1].spec;
 }
 
 /**

@@ -126,6 +126,9 @@ export type { SkyDomeRigOptions, SkyProfile } from "./host/skyDomeRig.js";
 export { FogRig } from "./host/fogRig.js";
 export type { FogRigOptions } from "./host/fogRig.js";
 
+export { StudioLightRig } from "./host/studioLightRig.js";
+export type { LightSpec, StudioLightRigOptions } from "./host/studioLightRig.js";
+
 // ─── 几何适配层 ───────────────────────────────────────────────
 
 export type { GeometryFactoryFn } from "./geometry/factory.js";

@@ -13,7 +13,7 @@ import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 
 import type { NormalizedLayoutConfig } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
-import { collectAdjacency, neighborMapOf, selectDoors } from "./doors.js";
+import { collectAdjacency, doorsByRoom, neighborMapOf, selectDoors } from "./doors.js";
 import { buildShell, classifyWalls, cutWalls, selectFacadeOpenings } from "./enclosure.js";
 import {
   growGroupSpaces,
@@ -28,6 +28,7 @@ import type {
   LayoutFloorInfo,
   LayoutGridInfo,
   LayoutGroup,
+  LayoutShell,
   LayoutOpening,
   LayoutRoom,
   LayoutStair,
@@ -252,17 +253,10 @@ export function buildClusterGraph(
       });
     }
     const doors = selection.doors;
-    const doorsByRoom = new Map<string, string[]>();
-    for (const door of doors) {
-      for (const id of [door.a, door.b]) {
-        const list = doorsByRoom.get(id) ?? [];
-        list.push(door.id);
-        doorsByRoom.set(id, list);
-      }
-    }
+    const doorIdsByRoom = doorsByRoom(doors);
     const withDoors: LayoutRoom[] = levelRooms.map((room) => ({
       ...room,
-      doorIds: doorsByRoom.get(room.id) ?? [],
+      doorIds: doorIdsByRoom.get(room.id) ?? [],
     }));
     roomsByLevel.set(groupId, withDoors);
 
@@ -276,13 +270,15 @@ export function buildClusterGraph(
 
     const shellHeight = multi ? floorHeight : spec.shell.height;
     const clusterId = `building.${plan.envelope.index}`;
+    // 外壳的屋顶/坡高/女儿墙与开洞无关，只构造一次；最终回填开洞 id。
+    const shell: LayoutShell = buildShell({ ...spec.shell, height: shellHeight }, []);
     const provisional: LayoutGroup = {
       id: groupId,
       index: plan.envelope.index,
       kind: "structure",
       spaceIds: withDoors.map((room) => room.id),
       footprint: withDoors.map((room) => toGridRect(rectByRoom.get(room.id) as Rect)),
-      shell: buildShell({ ...spec.shell, height: shellHeight }, []),
+      shell,
       clusterId,
       ...(multi ? { level: plan.level, baseY: plan.baseY } : {}),
     };
@@ -327,14 +323,12 @@ export function buildClusterGraph(
 
     const walls = cutWalls(wallsWithRoles.walls, activeFacade);
 
+    const shellOpeningIds = activeFacade
+      .filter((opening) => provisional.spaceIds.includes(opening.a))
+      .map((opening) => opening.id);
     const group: LayoutGroup = {
       ...provisional,
-      shell: buildShell(
-        { ...spec.shell, height: shellHeight },
-        activeFacade
-          .filter((opening) => provisional.spaceIds.includes(opening.a))
-          .map((opening) => opening.id),
-      ),
+      shell: { ...shell, openingIds: shellOpeningIds },
     };
 
     doorsAll.push(...doors);

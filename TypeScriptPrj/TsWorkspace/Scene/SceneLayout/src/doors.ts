@@ -72,6 +72,19 @@ export function neighborMapOf(doors: readonly LayoutDoor[]): ReadonlyMap<string,
   return map;
 }
 
+/** 门 → 房间：roomId → 关联门 id 列表（按门选择顺序）。 */
+export function doorsByRoom(doors: readonly LayoutDoor[]): ReadonlyMap<string, readonly string[]> {
+  const map = new Map<string, string[]>();
+  for (const door of doors) {
+    for (const roomId of [door.a, door.b]) {
+      const list = map.get(roomId) ?? [];
+      list.push(door.id);
+      map.set(roomId, list);
+    }
+  }
+  return map;
+}
+
 export interface DoorOptions {
   /** 房间 id 表（按 rects 顺序）；缺省沿用 `room.<index>`。多楼层必须传，否则上层门会指回首层房间。 */
   readonly roomIds?: readonly string[];

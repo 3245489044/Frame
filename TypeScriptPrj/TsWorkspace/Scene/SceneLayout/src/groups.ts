@@ -11,6 +11,7 @@ import type { Rng } from "scene-framework";
 import type { NormalizedGroupSpec, NormalizedLayoutConfig } from "./config.js";
 import type { LayoutGridInfo } from "./plan.js";
 import { growFrom, pickRoomSize, type Rect } from "./rooms.js";
+import { axisGap1D } from "./geo/rect.js";
 
 export interface GroupEnvelope {
   readonly id: string;
@@ -166,9 +167,7 @@ export function rectGap(a: Rect, b: Rect): number {
 }
 
 function axisGap(a0: number, a1: number, b0: number, b1: number): number {
-  if (a1 <= b0) return b0 - a1;
-  if (b1 <= a0) return a0 - b1;
-  return 0;
+  return axisGap1D(a0, a1, b0, b1);
 }
 
 function insideEnvelope(rect: Rect, envelope: Rect): boolean {

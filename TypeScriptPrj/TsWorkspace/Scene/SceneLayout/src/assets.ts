@@ -19,6 +19,7 @@ import type { Vec2Tuple, Vec3Tuple } from "./types.js";
 import { gradeOf, themeWeightOf, type ThemeBinding, type ThemeSpec } from "./theme.js";
 import { castAgainstPurpose, purposeCastWeight, type NormalizedPurpose, type PurposeCast } from "./purpose.js";
 import type { SlotRole } from "./archetype.js";
+import { isQuarterTurn } from "./modular/frame.js";
 
 /** 物件与房间空间的关系偏好。 */
 export type PropAffinity = "wall" | "corner" | "center" | "line" | "cluster" | "scatter";
@@ -226,7 +227,7 @@ export function variantOf(asset: NormalizedAssetSpec): readonly NormalizedVarian
 export function extentOf(asset: NormalizedAssetSpec, yaw: number, scale = 1): { ex: number; ez: number } {
   const w = asset.size[0] * scale;
   const d = asset.size[1] * scale;
-  const quarterTurn = Math.abs(Math.cos(yaw)) < 0.5;
+  const quarterTurn = isQuarterTurn(yaw);
   return quarterTurn ? { ex: d / 2, ez: w / 2 } : { ex: w / 2, ez: d / 2 };
 }
 

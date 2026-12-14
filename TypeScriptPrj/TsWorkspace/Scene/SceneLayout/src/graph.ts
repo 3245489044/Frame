@@ -14,7 +14,8 @@ import { buildClusterGraph } from "./clusters.js";
 import type { AutoLayoutSpec, LayoutConfig, NormalizedContentProgram, NormalizedLayoutConfig } from "./config.js";
 import { normalizeLayoutConfig, validateLayoutConfig } from "./config.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
-import { collectAdjacency, neighborMapOf, selectDoors } from "./doors.js";
+import { collectAdjacency, doorsByRoom, neighborMapOf, selectDoors } from "./doors.js";
+import { isQuarterTurn } from "./modular/frame.js";
 import {
   candidateRect,
   configGridInfo,
@@ -267,17 +268,10 @@ function buildLayout(config: NormalizedLayoutConfig, grid: LayoutGridInfo, attem
     );
   }
   const doors: readonly LayoutDoor[] = selection.doors;
-  const doorsByRoom = new Map<string, string[]>();
-  for (const door of doors) {
-    for (const roomId of [door.a, door.b]) {
-      const list = doorsByRoom.get(roomId) ?? [];
-      list.push(door.id);
-      doorsByRoom.set(roomId, list);
-    }
-  }
+  const doorIdsByRoom = doorsByRoom(doors);
   const roomsWithDoors: LayoutRoom[] = rooms.map((room) => ({
     ...room,
-    doorIds: doorsByRoom.get(room.id) ?? [],
+    doorIds: doorIdsByRoom.get(room.id) ?? [],
   }));
   const walls = buildWalls(roomsWithDoors, doors, config.wall);
 
@@ -651,7 +645,7 @@ function propFootprints(props: readonly LayoutProp[]): SampleBox[] {
     }
     if (!prop.collider) continue;
     // 退回碰撞盒时，碰撞盒是局部轴向，需要按 yaw 换轴。
-    const quarterTurn = Math.abs(Math.cos(prop.yaw)) < 0.5;
+    const quarterTurn = isQuarterTurn(prop.yaw);
     const halfX = (quarterTurn ? prop.collider.size.z : prop.collider.size.x) / 2;
     const halfZ = (quarterTurn ? prop.collider.size.x : prop.collider.size.z) / 2;
     boxes.push({

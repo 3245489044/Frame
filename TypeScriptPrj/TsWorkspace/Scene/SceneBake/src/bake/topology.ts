@@ -20,6 +20,8 @@
  */
 
 import * as THREE from "three";
+import { newellNormal } from "./math/vectors.js";
+import { resampleByArcLength } from "./math/polyline.js";
 
 /** 一条闭环。顶点顺序决定绕向；`closed` 为 true 时末点不与首点重复。 */
 export interface TopoLoop {
@@ -157,42 +159,13 @@ export interface TopoMeshResult {
 function resampleLoop(points: readonly (readonly [number, number, number])[], count: number): [number, number, number][] {
   const n = points.length;
   if (n === count) return points.map((p) => [p[0], p[1], p[2]]);
-  // 累计弧长（闭合，最后一段回到首点）。
-  const seg: number[] = [0];
-  let total = 0;
-  for (let i = 0; i < n; i++) {
-    const a = points[i]!;
-    const b = points[(i + 1) % n]!;
-    total += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    seg.push(total);
-  }
-  const out: [number, number, number][] = [];
-  let cursor = 0;
-  for (let k = 0; k < count; k++) {
-    const target = (k / count) * total;
-    while (cursor < n - 1 && seg[cursor + 1]! < target) cursor++;
-    const a = points[cursor]!;
-    const b = points[(cursor + 1) % n]!;
-    const span = seg[cursor + 1]! - seg[cursor]! || 1;
-    const f = (target - seg[cursor]!) / span;
-    out.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]);
-  }
-  return out;
+  // 闭合环：末点接回首点，按累计弧长等分（内核统一处理开放 / 闭合）。
+  return resampleByArcLength(points, count, "loop", true) as [number, number, number][];
 }
 
 /** 闭环的平均法线（Newell 法，对非平面环稳定）。 */
 function loopNormal(points: readonly (readonly [number, number, number])[]): THREE.Vector3 {
-  const n = new THREE.Vector3();
-  const count = points.length;
-  for (let i = 0; i < count; i++) {
-    const a = points[i]!;
-    const b = points[(i + 1) % count]!;
-    n.x += (a[1] - b[1]) * (a[2] + b[2]);
-    n.y += (a[2] - b[2]) * (a[0] + b[0]);
-    n.z += (a[0] - b[0]) * (a[1] + b[1]);
-  }
-  if (n.lengthSq() < 1e-20) return new THREE.Vector3(0, 0, 1);
-  return n.normalize();
+  return newellNormal(points, true);
 }
 
 /**

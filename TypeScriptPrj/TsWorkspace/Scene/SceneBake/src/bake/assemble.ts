@@ -509,11 +509,11 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
         let merged = mergeSolids(bucket.geometries);
         for (const geometry of bucket.geometries) geometry.dispose();
         bucket.geometries.length = 0;
-        if (surface?.crease !== null && surface?.crease !== undefined) {
+        if (surface?.crease != null) {
           creaseNormals(merged, surface.crease);
         }
         ensurePlanarUv(merged);
-        if (surface?.weld !== null && surface?.weld !== undefined) merged = weldSolid(merged, surface.weld);
+        if (surface?.weld != null) merged = weldSolid(merged, surface.weld);
         prepared.push(merged);
         staged.push({ entry, bucketId, geometries: [merged], materials: [bucket.material] });
       }

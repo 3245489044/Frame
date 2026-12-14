@@ -11,15 +11,7 @@ import type { BuilderParams } from "scene-framework";
 import type { ContourPoint } from "scene-framework";
 import { parseContourPoints, validateContour } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
-
-function num(params: BuilderParams, key: string, fallback: number, min: number, max: number): number {
-  const value = params[key];
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  if (value < min || value > max) {
-    throw new SceneBakeError("props/param-invalid", `参数 ${key}=${value} 超出 [${min}, ${max}]`, { key, value });
-  }
-  return value;
-}
+import { readNumberSoft } from "./params/validate.js";
 
 /**
  * 简单多边形三角化（耳切法）。
@@ -95,8 +87,8 @@ export function extrudeGeometry(params: BuilderParams): THREE.BufferGeometry {
   if (!outline || outline.length < 3) {
     throw new SceneBakeError("props/param-invalid", "extrude.outline 必须是至少 3 个 [x,y] 的数组", { value: params["outline"] });
   }
-  const depth = num(params, "depth", 0.1, 1e-4, 400);
-  const bevel = num(params, "bevel", 0, 0, 0.2);
+  const depth = readNumberSoft(params, "depth", 0.1, 1e-4, 400);
+  const bevel = readNumberSoft(params, "bevel", 0, 0, 0.2);
 
   const contour = { outer: { points: outline }, holes: [] };
   const issues = validateContour(contour);

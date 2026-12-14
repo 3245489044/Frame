@@ -10,7 +10,7 @@
 import type { AnchorDecl, NodeDecl, SceneDecl, TransformDecl } from "scene-framework";
 
 import type { LayoutAnchorKind, LayoutGroup, LayoutPlan } from "./plan.js";
-import { shellTop } from "./shell.js";
+import { groupRectWorld, shellTop } from "./shell.js";
 
 export interface LayoutSceneOptions {
   id?: string;
@@ -324,18 +324,9 @@ export function layoutToSceneDecl(plan: LayoutPlan, options: LayoutSceneOptions 
 
 /** 组并集的外接中心（世界坐标）；用来给组/外壳节点落点，几何本身看 footprint。 */
 function groupCenterWorld(group: LayoutGroup, cell: number): { x: number; z: number } {
-  if (group.footprint.length === 0) return { x: 0, z: 0 };
-  let minX = Infinity;
-  let minZ = Infinity;
-  let maxX = -Infinity;
-  let maxZ = -Infinity;
-  for (const rect of group.footprint) {
-    minX = Math.min(minX, rect.x * cell);
-    minZ = Math.min(minZ, rect.z * cell);
-    maxX = Math.max(maxX, (rect.x + rect.w) * cell);
-    maxZ = Math.max(maxZ, (rect.z + rect.d) * cell);
-  }
-  return { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 };
+  const rect = groupRectWorld(group, cell);
+  if (!rect) return { x: 0, z: 0 };
+  return { x: (rect.min.x + rect.max.x) / 2, z: (rect.min.z + rect.max.z) / 2 };
 }
 
 /**

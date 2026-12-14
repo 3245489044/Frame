@@ -345,3 +345,54 @@ src/
 3. `PropNoAsset` 诊断码是缺失 emit 路径，还是历史遗留应删除（R1）。
 4. `plan.ts` 弃用别名（`LayoutBuilding` / `buildings`）是否仍有外部消费方（R3）。
 5. `facadeDetail.ts` 局部 `EPS = 0.01` 与全局 `1e-6` 的适用边界，是否需要分场景保留（3.1）。
+
+---
+
+## 附录 C：实施记录（2026-12-14）
+
+### C.1 已落地改动
+
+**阶段一（P0 缺陷 / 死代码）**
+- `plan.ts`：新增 `ROOF_STYLES` 共享清单；`config.ts` 屋顶校验改为引用该清单，补齐此前漏掉的 `"hip"`（E1）。
+- `diagnostics.ts`：新增计划期错误码 `WallInvalid`；`validate.ts` 空墙段 / 墙厚高非法改用该码，不再混用 `ConfigWallInvalid`（E2）。
+- `clusters.ts`：撤离组极端判定由“离入口侧最远”改为“贴撤离侧最近”，传 `exitSide`（E3，对侧布局下选择结果不变）。
+- 删除冗余：`sceneRandom.ts` 单行转发 `streamRoot` 及其桶导出；`graph.ts` 纯别名 `contentDoors`；`build/*.bak` 陈旧产物；`index.ts:266` 缺换行格式化。
+- 保留未动：诊断码 `PropNoAsset`、`plan.ts` 弃用别名 `LayoutBuilding/buildings`、`colliderOf` 未用形参 `_yaw`——均属对外契约或兼容层，需确认外部消费方后再删。
+
+**阶段二（P1 原语收敛）**
+- 新增 `src/util/num.ts`：`clamp/clampInt/clamp01` 复用框架；`roundTo` 本地按同公式补一份（当前安装框架 build 未导出 `roundTo`）；`LAYOUT_EPS = 1e-6` 为共享容差。
+- 本地 `clamp`（audit/autoplace/formation/template/facadeDetail）、`round`（config/validate）、`EPS`（walls/validate/enclosure/autoplace/formation/ground）全部改为引用共享层；`formation.ts` 内联 `clamp01` 一并移除。
+- 新增 `src/geo/rect.ts`：`Rect2D` + `axisGap1D/axisGapWithOverlap/rectsOverlap/rectContains/rectContainsPoint/rectExpanded/rectUnion/rectIntersection/rectCenter`。
+- `aabb.ts` 谓词改为委托 `geo/rect.ts`，`Aabb` 为 `Rect2D` 别名；`groups.ts`、`validate.ts` 一维间隙改为引用共享助手。
+- 换轴判定统一到 `modular/frame.ts` 的 `isQuarterTurn`：`aabb/graph/assets/formation` 本地 `cos/sin` 分支全部替换。
+
+**阶段三（P2 中间层抽取）**
+- `doors.ts` 新增 `doorsByRoom`：`graph.ts`、`clusters.ts` 两处自建“房间→门 id”索引删除。
+- `clusters.ts` 外壳只构造一次：屋顶/坡高/女儿墙与开洞无关，最终组只回填 `openingIds`，消除第二次 `buildShell` 重算。
+- `config.ts` 抽出模块级 `countRangeOk(range, minFloor)`，收敛 programs/corridors/loot/spawn/decor/groups/openings/levels 共 8 处重复的整数区间校验。
+
+### C.2 验证基线
+- `npm run build`（tsc）通过，无类型错误。
+- 外部用例：174 通过；**1 个失败为基线既有问题**（`modular.test.ts` 分区“浅进深 4×2”用例），与本次改动无关，改动前后均失败。
+
+### C.3 暂缓 / 待下阶段处理
+- **分配池层（D）**：`programs.ts` 与 `purposeAssign.ts` 的候选过滤/独占/间距/加权骨架暂未合并——两者随机抽取口径不同（`rng.float(0,total)` vs `rng.next()*total`），且用途侧多了邻间亲和/配套倍率；强行统一会改变种子摘要。待补一组确定性回归后再抽 `assignment/pool.ts`。
+- **门洞避让谓词**：`template.ts`（按物件碰撞盒半宽）与 `sampling.ts`（固定 0.3 净距）是两套避让模型，暂未合并。
+- **P3 大文件拆分**：`ground / autoplace / config / graph / clusters / facadeDetail` 尚未按 6.3 表拆文件；`scene.ts` 实体映射器、`roof/defaults.ts` 集中缺省值列入后续。
+- 矩形类型（WH 网格口径：`rooms/freeRects/partition/massing`）与角点口径仍并存，未做强制归一。
+
+### C.4 第二轮实施（P3 已落地部分）
+
+- **屋顶缺省集中**：新增 `roof/defaults.ts`，`ROOF_RISE_BY_STYLE / ROOF_PARAPET_BY_STYLE / DEFAULT_ROOF_RISE` 为唯一口径；`enclosure.ts` `buildShell` 与 `roof/planner.ts` 改为引用，删除两处硬编码坡度/女儿墙表。
+- **autoplace 子模块抽取**：
+  - `autoplace/caps.ts`：单房同款上限 `useCapOf`、全图同款上限 `globalCapOf`（纯函数，无几何无随机）。
+  - `autoplace/theme.ts`：`themeOf`、`pickThemeSpec`（主题标签与主题权重抽取）。
+  - `autoplace.ts` 主体只保留候选编排、座位枚举、分区与落位。
+- **scene 组矩形复用**：`scene.ts` `groupCenterWorld` 不再重写包络遍历，改为复用 `shell.ts` `groupRectWorld` 后取中心，消除第二份并集几何。
+- **type 中转清理**：删除 `purposeAssign.ts` 对 `PurposeSpec / LayoutRole` 的无用再导出与对应未用导入。
+
+**第二轮验证**：`tsc` 构建通过；`legacy-digest / determinism / phase-isolation` 摘要逐位一致；全量 174 通过，仅 1 个基线既有分区用例失败。
+
+**仍待下阶段（P3 剩余）**
+- `ground.ts` 拆 `pads / seating / audit / rectUtils`；`autoplace.ts` 剩余座位/朝向/分区函数成组迁出；`config.ts` 规范化与校验拆 `config/normalize.ts`、`config/validate.ts`；`graph.ts / clusters.ts` 生长与楼层逻辑分组；`scene.ts` 地坪/门/墙/物件/锚点实体映射器。
+- `catalog.ts` 本地窄声明（`LayoutRole / PropAffinity / PROP_CLASS`）为有意的依赖隔离，未合并；如后续要归一需先确认分层意图。

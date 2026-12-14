@@ -23,6 +23,7 @@ import { ROOF_STYLES, type GateSide } from "./plan.js";
 import type { ContentRegionRuleSpec } from "./regions.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
 import { resolveAssetTheme, type ThemeCatalog } from "./theme.js";
+import { roundTo } from "./util/num.js";
 
 export type LayoutRole = "entry" | "main" | "branch" | "exit" | "corridor";
 
@@ -599,7 +600,7 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
         ["spawn", program.spawn],
       ] as const) {
         if (!range) continue;
-        if (!Number.isInteger(range.min) || !Number.isInteger(range.max) || range.min < 0 || range.max < range.min) {
+        if (!countRangeOk(range, 0)) {
           bag.error(
             LayoutDiagnosticCode.ConfigProgramInvalid,
             `program ${program.id} 的 ${key} 必须是非负整数区间且 min ≤ max`,
@@ -612,20 +613,7 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
 
   if (config.corridors) {
     const { count, width, length } = config.corridors;
-    if (
-      !Number.isInteger(count.min) ||
-      !Number.isInteger(count.max) ||
-      count.min < 0 ||
-      count.max < count.min ||
-      !Number.isInteger(width.min) ||
-      !Number.isInteger(width.max) ||
-      width.min < 1 ||
-      width.max < width.min ||
-      !Number.isInteger(length.min) ||
-      !Number.isInteger(length.max) ||
-      length.min < 2 ||
-      length.max < length.min
-    ) {
+    if (!countRangeOk(count, 0) || !countRangeOk(width, 1) || !countRangeOk(length, 2)) {
       bag.error(
         LayoutDiagnosticCode.ConfigBranchInvalid,
         "corridors.count/width/length 必须是整数区间，且 width ≥ 1、length ≥ 2",
@@ -649,7 +637,7 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
     if (doors.maxWidth > narrowest - 0.4) {
       bag.error(
         LayoutDiagnosticCode.ConfigDoorInvalid,
-        `doors.maxWidth 超过最小房间可容纳的墙长：上限 ${round(narrowest - 0.4)}`,
+        `doors.maxWidth 超过最小房间可容纳的墙长：上限 ${roundTo(narrowest - 0.4, 3)}`,
         { path: "doors" },
       );
     }
@@ -677,7 +665,7 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
 
   for (const spec of [config.loot, config.spawn, config.decor]) {
     if (!spec) continue;
-    if (!Number.isInteger(spec.perRoom.min) || !Number.isInteger(spec.perRoom.max) || spec.perRoom.min < 0 || spec.perRoom.max < spec.perRoom.min) {
+    if (!countRangeOk(spec.perRoom, 0)) {
       bag.error(LayoutDiagnosticCode.ConfigContentInvalid, "perRoom 必须是非负整数区间且 min ≤ max", { path: "perRoom" });
     }
   }
@@ -689,16 +677,14 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
 
   if (config.groups) {
     const { count, spaces, gapCells, envelope, shell, openings } = config.groups;
-    const rangeOk = (range: CountRange, min: number): boolean =>
-      Number.isInteger(range.min) && Number.isInteger(range.max) && range.min >= min && range.max >= range.min;
-    if (!rangeOk(count, 1) || !rangeOk(spaces, 1) || !rangeOk(gapCells, 1)) {
+    if (!countRangeOk(count, 1) || !countRangeOk(spaces, 1) || !countRangeOk(gapCells, 1)) {
       bag.error(
         LayoutDiagnosticCode.ConfigGroupInvalid,
         "groups.count/spaces 必须是 ≥ 1 的整数区间，gapCells 必须是 ≥ 1 的整数区间",
         { path: "groups" },
       );
     }
-    if (!rangeOk(envelope.width, 1) || !rangeOk(envelope.depth, 1)) {
+    if (!countRangeOk(envelope.width, 1) || !countRangeOk(envelope.depth, 1)) {
       bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.envelope.width/depth 必须是 ≥ 1 的整数区间", {
         path: "groups.envelope",
       });
@@ -720,7 +706,7 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
         path: "groups.shell",
       });
     }
-    if (!Number.isInteger(openings.min) || !Number.isInteger(openings.max) || openings.min < 0 || openings.max < openings.min) {
+    if (!countRangeOk(openings, 0)) {
       bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.openings 必须是非负整数区间且 min ≤ max", {
         path: "groups.openings",
       });
@@ -732,7 +718,7 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
     }
     const levels = config.groups.levels;
     const floorHeight = levels?.floorHeight ?? config.wall?.height ?? 3;
-    if (levels && (!rangeOk(levels.count, 1) || !(floorHeight > 0))) {
+    if (levels && (!countRangeOk(levels.count, 1) || !(floorHeight > 0))) {
       bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.levels 的 count 必须是 ≥ 1 的整数区间、floorHeight 必须 > 0", {
         path: "groups.levels",
       });
@@ -829,6 +815,8 @@ function isPositiveInt(value: number): boolean {
   return Number.isInteger(value) && value > 0;
 }
 
-function round(value: number): number {
-  return Math.round(value * 1000) / 1000;
+/** 整数区间校验：min/max 为整数，min ≥ minFloor，且 min ≤ max。 */
+function countRangeOk(range: CountRange, minFloor: number): boolean {
+  return Number.isInteger(range.min) && Number.isInteger(range.max) && range.min >= minFloor && range.max >= range.min;
 }
+

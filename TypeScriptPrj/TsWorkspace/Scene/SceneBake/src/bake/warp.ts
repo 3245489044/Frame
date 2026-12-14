@@ -94,11 +94,15 @@ export function applyWarp(geometry: THREE.BufferGeometry, options: WarpOptions):
   if (options.tip) tips.push(options.tip);
   for (const extra of options.tips ?? []) tips.push(extra);
 
+  // 逐顶点复用同一个三元组缓冲，避免每个顶点新建一个临时数组。
+  const raw: number[] = [0, 0, 0];
   for (let index = 0; index < position.count; index++) {
     const x = position.getX(index);
     const y = position.getY(index);
     const z = position.getZ(index);
-    const raw: number[] = [x, y, z];
+    raw[0] = x;
+    raw[1] = y;
+    raw[2] = z;
     const t = Math.min(1, Math.max(0, (raw[axial]! - min) * scaleT));
 
     if (f.length > 0) {

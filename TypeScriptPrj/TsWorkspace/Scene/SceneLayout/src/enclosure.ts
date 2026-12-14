@@ -16,8 +16,10 @@ import type {
   LayoutShell,
   LayoutWall,
 } from "./plan.js";
+import { LAYOUT_EPS } from "./util/num.js";
+import { ROOF_PARAPET_BY_STYLE, ROOF_RISE_BY_STYLE } from "./roof/defaults.js";
 
-const EPS = 1e-6;
+const EPS = LAYOUT_EPS;
 const PROBE = 0.9;
 
 export interface EnclosureResult {
@@ -231,8 +233,8 @@ export function cutWalls(
 }
 
 export function buildShell(spec: GroupShellSpec, openingIds: readonly string[]): LayoutShell {
-  const rise = spec.roof === "gable" ? 1.2 : spec.roof === "shed" ? 0.9 : 0;
-  const parapet = spec.roof === "flat" ? 0.3 : 0;
+  const rise = ROOF_RISE_BY_STYLE[spec.roof];
+  const parapet = ROOF_PARAPET_BY_STYLE[spec.roof];
   return {
     height: spec.height,
     roof: { style: spec.roof, rise, parapet },

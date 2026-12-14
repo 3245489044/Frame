@@ -21,6 +21,7 @@ import { clamp01, type Diagnostic } from "scene-framework";
 
 import { SURFACE_LAYERS } from "./layers.js";
 import type { LayoutPlan } from "./plan.js";
+import { LAYOUT_EPS } from "./util/num.js";
 import { classifyBand, bandConflictScore, bandCellKindOf, type CellBandKind, type TerrainBand, type TerrainBandCriteria } from "./terrain/bands.js";
 
 /** 世界坐标矩形（米）。与 `LayoutRect` 同构，直接互换。 */
@@ -226,7 +227,7 @@ export const GROUND_STEP_UP = 0.45;
 const DEFAULT_CELL = 0.5;
 const DEFAULT_STEP_UP = GROUND_STEP_UP;
 const DEFAULT_MAX_GRADE = 0.12;
-const EPS = 1e-6;
+const EPS = LAYOUT_EPS;
 
 interface ResolvedPad {
   readonly id: string;

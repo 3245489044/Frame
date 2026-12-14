@@ -14,6 +14,7 @@
  */
 import type * as THREE from "three";
 import { SceneBakeError } from "../errors.js";
+import { cumulativeLength } from "./math/polyline.js";
 
 export interface ReliefBump {
   /** 沿脊线的归一化位置 0→1（0 = 起点，1 = 终点）。 */
@@ -145,17 +146,8 @@ export function buildReliefFrame(
   if (spine.length < 2) {
     throw new SceneBakeError("relief/spine-too-short", "relief 需要 ≥2 个脊线点");
   }
-  const segments = spine.length - 1;
-  const lengths: number[] = [];
-  const cumulative: number[] = [0];
-  for (let index = 0; index < segments; index += 1) {
-    const a = spine[index]!;
-    const b = spine[index + 1]!;
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    lengths.push(length);
-    cumulative.push(cumulative[index]! + length);
-  }
-  return { spine, lengths, cumulative, total: cumulative[segments]! || 1 };
+  const { segments, lengths, total } = cumulativeLength(spine);
+  return { spine, lengths: segments, cumulative: lengths, total: total || 1 };
 }
 
 /** 一个点在脊线框架里的定位：沿轴参数 t、环心、切向、半径、环向角（弧度）。 */

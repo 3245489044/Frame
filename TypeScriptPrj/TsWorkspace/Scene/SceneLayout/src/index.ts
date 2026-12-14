@@ -162,6 +162,17 @@ export {
   tiltedColliderSize,
 } from "./aabb.js";
 export type { TiltHalfExtent } from "./aabb.js";
+export type { Rect2D } from "./geo/rect.js";
+export {
+  axisGap1D,
+  axisGapWithOverlap,
+  rectContains,
+  rectContainsPoint,
+  rectExpanded,
+  rectIntersection,
+  rectsOverlap,
+  rectUnion,
+} from "./geo/rect.js";
 
 // ─── 空间度量（净距/通道/守卫的公式推导） ────────────────
 export type { SpatialPolicy, SpatialMetrics } from "./spatial.js";

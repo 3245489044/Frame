@@ -9,8 +9,10 @@ import { DiagnosticBag, type Diagnostic } from "scene-framework";
 
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { LayoutGroup, LayoutPlan, LayoutWall } from "./plan.js";
+import { LAYOUT_EPS, roundTo } from "./util/num.js";
+import { axisGapWithOverlap } from "./geo/rect.js";
 
-const EPS = 1e-6;
+const EPS = LAYOUT_EPS;
 
 export function validateLayout(plan: LayoutPlan): Diagnostic[] {
   const bag = new DiagnosticBag();
@@ -78,7 +80,7 @@ export function validateLayout(plan: LayoutPlan): Diagnostic[] {
     if (door.width < config.doors.minWidth - EPS) {
       bag.error(
         LayoutDiagnosticCode.DoorNarrow,
-        `门 ${door.id} 宽 ${round(door.width)}m，小于下限 ${config.doors.minWidth}m`,
+        `门 ${door.id} 宽 ${roundTo(door.width, 3)}m，小于下限 ${config.doors.minWidth}m`,
         { path: `doors.${door.id}` },
       );
     }
@@ -94,7 +96,7 @@ export function validateLayout(plan: LayoutPlan): Diagnostic[] {
     if (Math.abs(door.coord - expectedCoord) > 0.05) {
       bag.error(
         LayoutDiagnosticCode.DoorOutsideWall,
-        `门 ${door.id} 的墙线坐标 ${round(door.coord)} 与共享边 ${round(expectedCoord)} 不符`,
+        `门 ${door.id} 的墙线坐标 ${roundTo(door.coord, 3)} 与共享边 ${roundTo(expectedCoord, 3)} 不符`,
         { path: `doors.${door.id}` },
       );
     }
@@ -103,7 +105,7 @@ export function validateLayout(plan: LayoutPlan): Diagnostic[] {
     if (door.span[0] < from - 0.05 || door.span[1] > to + 0.05) {
       bag.error(
         LayoutDiagnosticCode.DoorOutsideWall,
-        `门 ${door.id} 的开口 [${round(door.span[0])}, ${round(door.span[1])}] 超出共享墙 [${round(from)}, ${round(to)}]`,
+        `门 ${door.id} 的开口 [${roundTo(door.span[0], 3)}, ${roundTo(door.span[1], 3)}] 超出共享墙 [${roundTo(from, 3)}, ${roundTo(to, 3)}]`,
         { path: `doors.${door.id}` },
       );
     }
@@ -259,7 +261,7 @@ function validateSpaceStructure(plan: LayoutPlan, bag: DiagnosticBag): void {
       } else if (relation.gap < 1 - EPS) {
         bag.error(
           LayoutDiagnosticCode.GroupGap,
-          `组 ${groups[a].id} 与 ${groups[b].id} 间距 ${round(relation.gap)} 格，小于 1`,
+          `组 ${groups[a].id} 与 ${groups[b].id} 间距 ${roundTo(relation.gap, 3)} 格，小于 1`,
           { path: `groups.${groups[a].id}` },
         );
       }
@@ -397,8 +399,8 @@ function validateSpaceStructure(plan: LayoutPlan, bag: DiagnosticBag): void {
       openings.some(
         (opening) =>
           opening.wallAxis === wall.axis &&
-          Math.abs(opening.coord - wall.coord) < 1e-6 &&
-          (Math.abs(opening.span[0] - value) < 1e-6 || Math.abs(opening.span[1] - value) < 1e-6),
+          Math.abs(opening.coord - wall.coord) < EPS &&
+          (Math.abs(opening.span[0] - value) < EPS || Math.abs(opening.span[1] - value) < EPS),
       );
     const endpointOk = (wall: LayoutWall, value: number): boolean =>
       isGridMeters(value, cell) || isOpeningEdge(wall, value);
@@ -445,13 +447,11 @@ function rectSetRelation(
 }
 
 function axisGap(a0: number, a1: number, b0: number, b1: number): { value: number; overlap: boolean } {
-  if (a1 <= b0) return { value: b0 - a1, overlap: false };
-  if (b1 <= a0) return { value: a0 - b1, overlap: false };
-  return { value: 0, overlap: true };
+  return axisGapWithOverlap(a0, a1, b0, b1);
 }
 
 function isGridValue(value: number): boolean {
-  return Math.abs(value - Math.round(value)) < 1e-6;
+  return Math.abs(value - Math.round(value)) < EPS;
 }
 
 function isGridMeters(value: number, cell: number): boolean {
@@ -486,6 +486,3 @@ function sharedOverlap(
   return to > from ? { from, to, coordCell } : null;
 }
 
-function round(value: number): number {
-  return Math.round(value * 1000) / 1000;
-}

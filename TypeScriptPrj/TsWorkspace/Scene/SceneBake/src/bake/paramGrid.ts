@@ -26,6 +26,7 @@
  */
 
 import * as THREE from "three";
+import { hermite, limitTangent } from "./math/splines.js";
 
 export type ParamPoint = readonly [number, number, number];
 
@@ -143,32 +144,10 @@ export interface NetMapSpec {
   readonly vColumns?: readonly number[];
 }
 
-/** 三次 Hermite，切线由相邻点差分给——即 Catmull-Rom 的非均匀推广。 */
-function hermite(p0: number, p1: number, m0: number, m1: number, h: number, s: number): number {
-  const s2 = s * s;
-  const s3 = s2 * s;
-  return (
-    (2 * s3 - 3 * s2 + 1) * p0 +
-    (s3 - 2 * s2 + s) * h * m0 +
-    (-2 * s3 + 3 * s2) * p1 +
-    (s3 - s2) * h * m1
-  );
-}
-
 /**
- * 切线限制（Fritsch–Butland 型）。
- *
- * 纯 Catmull-Rom 的切线取两侧差分平均，在控制行距小于特征尺度时会**过冲**：
- * 4.1 mm 行距配 7 mm 半高的剖面窗，插值会在陡变段冲出振荡，整张脸变成百叶窗（实测）。
- * 限制规则：两侧差分异号（极值点）直接归零；同号则不超过两侧较小斜率的 3 倍。
- * 归零之后极值处是平顶而不是尖峰——鼻子顶部本来就该是圆的。
+ * Hermite 插值与切线限制（Fritsch–Butland 型）来自 `math/splines.js`：
+ * 切线限制在极值点（两侧差分异号）归零，同号则不超过两侧较小斜率的 3 倍，避免过冲振荡。
  */
-function limitTangent(dPrev: number, dNext: number): number {
-  if (dPrev * dNext <= 0) return 0;
-  const avg = (dPrev + dNext) / 2;
-  const bound = 3 * Math.min(Math.abs(dPrev), Math.abs(dNext));
-  return Math.sign(avg) * Math.min(Math.abs(avg), bound);
-}
 
 export function createNetMap(spec: NetMapSpec): ParamMap {
   const stations = [...spec.stations].sort((a, b) => a.t - b.t);

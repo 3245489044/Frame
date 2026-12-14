@@ -9,6 +9,7 @@
  */
 
 import { SceneBakeError } from "../errors.js";
+import { readFiniteNumber } from "./params/validate.js";
 import { readCurveSpec, sampleCurve } from "./curve.js";
 import type { RippleOptions, PlateOptions } from "./surface.js";
 import type { LatheOptions, RingSpacing, SectionCoefficient, SectionOutline, SweepOptions, SweepWidthAxis } from "./geometry.js";
@@ -64,25 +65,8 @@ export function readRingSampling(
   };
 }
 
-/** 数字参数：缺省回落，越界/非有限直接拒绝。 */
-export function readNumber(
-  params: Readonly<Record<string, unknown>>,
-  key: string,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const value = params[key];
-  if (value === undefined) return fallback;
-  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
-    throw new SceneBakeError(
-      "props/param-invalid",
-      `参数 ${key} 必须是 ${min}..${max} 的数字，实际: ${String(value)}`,
-      { key, value },
-    );
-  }
-  return value;
-}
+/** 数字参数：缺省回落，越界/非有限直接拒绝（实现见 `params/validate.js`）。 */
+export const readNumber = readFiniteNumber;
 
 /** 尺寸：正标量或三元正数组。 */
 export function readSize(
@@ -522,14 +506,16 @@ export function readPanelOutline(params: Readonly<Record<string, unknown>>): Pan
       { value: stationBudget },
     );
   }
+  const arcStartDeg = readNumber(params, "arcStartDeg", 0, -360, 360);
+  const arcLengthDeg = readNumber(params, "arcLengthDeg", 360, 5, 360);
   return {
     profile: readProfile(params),
     segments: ringSegments("lathe", params),
     refine: Math.round(readNumber(params, "refine", 2, 1, 6)),
-    arcStartDeg: readNumber(params, "arcStartDeg", 0, -360, 360),
-    arcLengthDeg: readNumber(params, "arcLengthDeg", 360, 5, 360),
-    arcStartEndDeg: readNumber(params, "arcStartEndDeg", readNumber(params, "arcStartDeg", 0, -360, 360), -360, 360),
-    arcLengthEndDeg: readNumber(params, "arcLengthEndDeg", readNumber(params, "arcLengthDeg", 360, 5, 360), 5, 360),
+    arcStartDeg,
+    arcLengthDeg,
+    arcStartEndDeg: readNumber(params, "arcStartEndDeg", arcStartDeg, -360, 360),
+    arcLengthEndDeg: readNumber(params, "arcLengthEndDeg", arcLengthDeg, 5, 360),
     adaptive: params["adaptive"] === true,
     ...(typeof stationBudget === "number" ? { stationBudget: Math.round(stationBudget) } : {}),
     pleats: readPleats(params),

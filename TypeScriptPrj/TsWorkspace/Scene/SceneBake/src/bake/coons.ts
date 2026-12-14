@@ -26,6 +26,8 @@
  */
 
 import * as THREE from "three";
+import { accumulateRingNewell, NEWELL_EPS_SQ } from "./math/vectors.js";
+import { pointAtArcLength } from "./math/polyline.js";
 
 export type Point3 = readonly [number, number, number];
 
@@ -75,32 +77,9 @@ export interface CoonsPatchSpec {
  * 按下标插值会让 Coons 的 u 在曲率大的地方走得慢，片内网格歪向一侧。
  */
 export function samplePolylineAt(points: readonly Point3[], u: number, out = new THREE.Vector3()): THREE.Vector3 {
-  const n = points.length;
-  if (n === 0) throw new Error("coons: 边界曲线没有点");
-  if (n === 1) return out.set(points[0]![0], points[0]![1], points[0]![2]);
-  const seg: number[] = new Array(n);
-  seg[0] = 0;
-  let total = 0;
-  for (let i = 0; i < n - 1; i++) {
-    const a = points[i]!;
-    const b = points[i + 1]!;
-    total += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    seg[i + 1] = total;
-  }
-  if (total <= 1e-12) return out.set(points[0]![0], points[0]![1], points[0]![2]);
-  const target = Math.min(1, Math.max(0, u)) * total;
-  let lo = 0;
-  let hi = n - 1;
-  while (lo < hi - 1) {
-    const mid = (lo + hi) >> 1;
-    if (seg[mid]! <= target) lo = mid;
-    else hi = mid;
-  }
-  const span = seg[hi]! - seg[lo]! || 1;
-  const f = (target - seg[lo]!) / span;
-  const a = points[lo]!;
-  const b = points[hi]!;
-  return out.set(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f);
+  if (points.length === 0) throw new Error("coons: 边界曲线没有点");
+  const scalar = pointAtArcLength(points, u, false);
+  return out.set(scalar[0]!, scalar[1]!, scalar[2]!);
 }
 
 /**
@@ -194,24 +173,13 @@ export function sampleCoonsGrid(options: {
 export function gridNormal(points: readonly Point3[], nu: number, nv: number): THREE.Vector3 {
   const n = new THREE.Vector3();
   const at = (i: number, j: number): Point3 => points[j * (nu + 1) + i]!;
-  // 沿 u、v 两侧各取一条边界环的 Newell 法线再平均：比整片 Newell 稳（片可能弯曲）。
-  const accumulate = (get: (k: number, m: number) => Point3): void => {
-    for (let i = 0; i < nu; i++) {
-      const a = get(i, 0);
-      const b = get(i + 1, 0);
-      n.x += (a[1] - b[1]) * (a[2] + b[2]);
-      n.y += (a[2] - b[2]) * (a[0] + b[0]);
-      n.z += (a[0] - b[0]) * (a[1] + b[1]);
-    }
-    for (let j = 0; j < nv; j++) {
-      const a = get(0, j);
-      const b = get(0, j + 1);
-      n.x += (a[1] - b[1]) * (a[2] + b[2]);
-      n.y += (a[2] - b[2]) * (a[0] + b[0]);
-      n.z += (a[0] - b[0]) * (a[1] + b[1]);
-    }
-  };
-  accumulate(at);
-  if (n.lengthSq() < 1e-20) return new THREE.Vector3(0, 0, 1);
+  // 沿 u、v 两侧各取一条开放边界环，Newell 贡献累加：比整片 Newell 稳（片可能弯曲）。
+  const uEdge: Point3[] = [];
+  for (let i = 0; i <= nu; i++) uEdge.push(at(i, 0));
+  const vEdge: Point3[] = [];
+  for (let j = 0; j <= nv; j++) vEdge.push(at(0, j));
+  accumulateRingNewell(uEdge, false, n);
+  accumulateRingNewell(vEdge, false, n);
+  if (n.lengthSq() < NEWELL_EPS_SQ) return new THREE.Vector3(0, 0, 1);
   return n.normalize();
 }

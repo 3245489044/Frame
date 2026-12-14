@@ -11,11 +11,12 @@
 
 import type { Vec3 } from "scene-framework";
 import type { LayoutRect, LayoutRoofSpec, RoofPlan, RoofSlope } from "../plan.js";
+import { DEFAULT_ROOF_RISE } from "./defaults.js";
 
 /** 缺省四边出檐（米）。 */
 export const DEFAULT_ROOF_OVERHANG = 0.4;
-/** 缺省坡高（米），仅当规格未给 rise 时兜底。 */
-export const DEFAULT_ROOF_RISE = 1.2;
+/** 缺省坡高（米），仅当规格未给 rise 时兜底；口径见 {@link DEFAULT_ROOF_RISE}。 */
+export { DEFAULT_ROOF_RISE };
 
 /** 坡面朝向与脊向的派生关系。 */
 type SlopeSide = RoofSlope["side"];

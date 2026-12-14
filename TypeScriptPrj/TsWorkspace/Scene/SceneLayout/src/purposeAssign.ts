@@ -11,9 +11,8 @@
  * 未配置 `purposes` 时返回恒等结果（byRoom 为空），布局逐位一致。
  */
 
-import type { NormalizedPurpose, PurposeSpec } from "./purpose.js";
+import type { NormalizedPurpose } from "./purpose.js";
 import type { LayoutRoom } from "./plan.js";
-import type { LayoutRole } from "./config.js";
 import type { RandomScope } from "./random/sceneRandom.js";
 import { purposesForRole, purposeRoleAffinity } from "./purpose.js";
 
@@ -109,7 +108,3 @@ export function purposeIndex(
   for (const purpose of purposes ?? []) index.set(purpose.id, purpose);
   return index;
 }
-
-/** 供配置归一化复用：把产品侧 PurposeSpec[] 折成 NormalizedPurpose[] 的轻引用。 */
-export type { PurposeSpec };
-export type { LayoutRole };

@@ -22,7 +22,7 @@
 
 import { SceneBakeError } from "../errors.js";
 import { sampleMonotone } from "./profileFormula.js";
-import { polylineLength, resampleByArcLength } from "./polyline.js";
+import { resampleByArcLength, cumulativeLength } from "./math/polyline.js";
 import { sampleSegmented, readSegmentedSpec, type SegmentSpec } from "./segments.js";
 import { selectAdaptive } from "./tolerance.js";
 
@@ -135,25 +135,16 @@ export function readCurveSpec(value: unknown, key = "curve"): CurveSpec | null {
 
 /** 弦长参数：累计相邻控制点距离（所有通道一起算）。重复点会退化成零长段，直接报错。 */
 function chordParameters(points: readonly (readonly number[])[]): number[] {
-  const ks: number[] = [0];
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1]!;
-    const b = points[i]!;
-    let sum = 0;
-    for (let c = 0; c < a.length; c++) {
-      const d = b[c]! - a[c]!;
-      sum += d * d;
-    }
-    const length = Math.sqrt(sum);
-    if (!(length > 1e-9)) {
-      throw new SceneBakeError("curve/points-degenerate", `第 ${i - 1} 与第 ${i} 个控制点重合，弦长参数无法定义`, {
-        index: i,
-        point: points[i],
+  const { lengths, segments } = cumulativeLength(points);
+  for (let i = 0; i < segments.length; i++) {
+    if (!(segments[i]! > 1e-9)) {
+      throw new SceneBakeError("curve/points-degenerate", `第 ${i} 与第 ${i + 1} 个控制点重合，弦长参数无法定义`, {
+        index: i + 1,
+        point: points[i + 1],
       });
     }
-    ks.push(ks[i - 1]! + length);
   }
-  return ks;
+  return lengths;
 }
 
 /** 弦长参数化的 Catmull–Rom（Hermite 形式）：过点、切线连续。 */

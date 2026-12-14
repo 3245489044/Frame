@@ -24,6 +24,12 @@ export interface HostRendererOptions {
   readonly antialias?: boolean;
   /** 保留绘图缓冲（截图 / 贴图读取用，默认关）。 */
   readonly preserveDrawingBuffer?: boolean;
+  /** 影调映射（默认 `NoToneMapping`，对局壳口径；检视宿主可传 `ACESFilmicToneMapping`）。 */
+  readonly toneMapping?: THREE.ToneMapping;
+  /** 影调曝光（默认 1）。 */
+  readonly toneMappingExposure?: number;
+  /** 清色（不传则沿用渲染器默认黑；面板 / 检视宿主可按背景声明传入）。 */
+  readonly clearColor?: number;
 }
 
 /** 宿主壳装配选项。 */
@@ -60,8 +66,12 @@ export class RenderHostShell {
       preserveDrawingBuffer: rendererOptions.preserveDrawingBuffer ?? false,
       powerPreference: 'high-performance',
     });
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMapping = rendererOptions.toneMapping ?? THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = rendererOptions.toneMappingExposure ?? 1;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    if (rendererOptions.clearColor !== undefined) {
+      this.renderer.setClearColor(rendererOptions.clearColor, 1);
+    }
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(options.camera.fov, 1, options.camera.near, options.camera.far);

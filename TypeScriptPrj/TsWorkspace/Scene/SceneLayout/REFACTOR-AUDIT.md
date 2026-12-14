@@ -396,3 +396,44 @@ src/
 **仍待下阶段（P3 剩余）**
 - `ground.ts` 拆 `pads / seating / audit / rectUtils`；`autoplace.ts` 剩余座位/朝向/分区函数成组迁出；`config.ts` 规范化与校验拆 `config/normalize.ts`、`config/validate.ts`；`graph.ts / clusters.ts` 生长与楼层逻辑分组；`scene.ts` 地坪/门/墙/物件/锚点实体映射器。
 - `catalog.ts` 本地窄声明（`LayoutRole / PropAffinity / PROP_CLASS`）为有意的依赖隔离，未合并；如后续要归一需先确认分层意图。
+
+### C.5 第三轮实施（模块目录分类归置）
+
+按 6.2 目标结构，把原先平铺在 `src/` 根目录的 36 个源文件按职责归入分类目录；公共契约（`index.ts` 桶导出、类型签名、种子摘要）保持不变。根目录仅保留核心契约文件 `plan.ts / config.ts / types.ts / diagnostics.ts / index.ts`。
+
+**最终目录与归置映射**
+
+| 目录 | 职责 | 迁入文件 |
+| --- | --- | --- |
+| `geo/` | 平面几何原语与格网几何 | `aabb.ts → geo/aabb.ts`、`rooms.ts → geo/rooms.ts`、`freeRects.ts → geo/freeRects.ts`、`spatial.ts → geo/spatial.ts`（`rect.ts` 此前已在） |
+| `doors/` | 门邻接、墙段、外壳板片 | `doors.ts → doors/relations.ts`、`walls.ts → doors/walls.ts`、`enclosure.ts → doors/enclosure.ts` |
+| `assignment/` | 资产目录、原型、密度、成组、主题、用途、内容预算 | `assets / catalog / archetype / density / formation / theme / purpose / programs / purposeAssign / budget` |
+| `validation/` | 计划校验与可走性审计 | `validate.ts → validation/validate.ts`、`audit.ts → validation/audit.ts` |
+| `scene/` | 计划 → 场景节点装配与外壳框架 | `scene.ts → scene/assemble.ts`、`shell.ts → scene/shell.ts` |
+| `generation/` | 骨架生成主流程与模板/锚点/采样/自动布置 | `graph / clusters / groups / regions / template / anchors / sampling / autoplace`，其中 `autoplace/{caps,theme}.ts` 随主体迁入 `generation/autoplace/` |
+| `ground/` | 地坪、分区、表面分层 | `ground.ts → ground/ground.ts`、`zone.ts → ground/zone.ts`、`layers.ts → ground/layers.ts` |
+| `util/` | 数值原语与随机流装配 | `streams.ts → util/streams.ts`（`num.ts` 此前已在） |
+| 既有子目录 | 维持原位 | `roof/`、`modular/`、`terrain/`、`random/` |
+
+**实施要点**
+- 迁移以路径重写脚本完成：按旧绝对路径解析目标，再按新文件位置重算相对导入后缀；脚本外人工修正了 `autoplace/caps.ts`、`autoplace/theme.ts` 两处子模块的相对层级（迁入 `generation/autoplace/` 后深一层）。
+- 外部测试工程只从包根 `@scene-layout/index.js` 引入，无深路径依赖，桶导出名称未改。
+
+**第三轮验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次归置无关。
+
+### C.6 第四轮实施（ground 纯工具层抽取）
+
+- 新增 `ground/rectUtils.ts`：把 `ground.ts` 里与契约实现解耦的纯计算助手抽出——矩形并集/包含/面积、区间取标高、占地地形画像 `groundSiteOf`，以及矩形相交/包含判定、距离、坡道高度、内部收边、区间扫描、高度场/掩码/结构格采样等私有助手；只依赖契约类型与 `util/num`、`terrain/bands`，零装配、零随机。
+- `ground.ts` 保留契约类型、`resolveGround`、`seatAssemblies`、`auditGround`（含 `terrainAudit`/`padStats`）；所需纯助手改为从 `rectUtils.js` 引入，并对包根桶再暴露 `groundRectArea / groundRectContains / groundSiteOf / seatValue / unionGroundRect`，对外导出不变。
+- `ground.ts` 由 1246 行降至 1031 行。
+
+**第四轮验证**
+- `npm run build`（tsc）通过，无类型错误。
+- `legacy-digest / determinism / phase-isolation` 摘要**逐位一致**。
+- 全量回归 **174 通过**；1 个失败仍为基线既有分区用例（`modular.test.ts`“浅进深 4×2”），与本次抽取无关。
+
+**ground 剩余待拆（下阶段）**
+- `seatAssemblies` 及其装配体契约类型 → `ground/seating.ts`；`auditGround / terrainAudit / padStats` 及其审计契约类型 → `ground/audit.ts`；公共契约类型 → `ground/types.ts`。拆分前先确认 `rectUtils.ts` 的类型依赖方向，避免 `ground ↔ rectUtils` 类型环回写。

@@ -34,13 +34,16 @@ export interface LayeredCameraOptions {
 
 export class LayeredCameraRig {
   readonly viewCamera: THREE.PerspectiveCamera;
+  private readonly mainCamera: THREE.PerspectiveCamera;
   private readonly rig: ViewCameraRig;
+  private viewLight: THREE.DirectionalLight | null = null;
   /** 上次同步给视图相机的主相机 FOV；每帧只在变化时重推投影。 */
   private cachedFov = NaN;
   /** 上次同步给视图相机的主相机宽高比。 */
   private cachedAspect = NaN;
 
   constructor(mainCamera: THREE.PerspectiveCamera, aspect: number, options: LayeredCameraOptions) {
+    this.mainCamera = mainCamera;
     this.rig = new ViewCameraRig({
       mainLayerMask: options.mainLayerMask,
       viewLayerMask: options.viewLayerMask,
@@ -61,6 +64,7 @@ export class LayeredCameraRig {
       this.rig.attachViewLight(viewKey);
       this.rig.attachViewLight(viewKey.target);
       this.viewCamera.add(viewKey, viewKey.target);
+      this.viewLight = viewKey;
     }
   }
 
@@ -118,5 +122,14 @@ export class LayeredCameraRig {
   /** 注册视图层灯光；图层掩码由装配契约保证隔离。 */
   attachViewLight(light: { layers: { set(mask: number): void } }): void {
     this.rig.attachViewLight(light);
+  }
+
+  /** 摘除视图层灯光与视图相机，与主相机树解挂；相机对象不持 GPU 资源。 */
+  dispose(): void {
+    if (this.viewLight) {
+      this.viewCamera.remove(this.viewLight, this.viewLight.target);
+      this.viewLight = null;
+    }
+    this.mainCamera.remove(this.viewCamera);
   }
 }

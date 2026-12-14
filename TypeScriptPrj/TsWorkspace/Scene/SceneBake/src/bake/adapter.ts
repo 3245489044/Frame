@@ -79,18 +79,6 @@ function toFactoryParams(options: {
   };
 }
 
-/** 圆角盒（烘焙专用：segments 细分 + bulge 外凸）。 */
-export function bakeRoundedBox(options: {
-  width: number;
-  height: number;
-  depth: number;
-  radius: number;
-  segments: number;
-  bulge: number;
-}): THREE.BufferGeometry {
-  return roundedBoxGeometry(options);
-}
-
 /**
  * 盒：优先统一工厂；工厂未命中（或产品覆写缺失）回落到烘焙专用圆角盒。
  * 注意：工厂盒是 BoxGeometry 收缩简化版，不支持 bulge；需要外凸面时必须走本地实现。

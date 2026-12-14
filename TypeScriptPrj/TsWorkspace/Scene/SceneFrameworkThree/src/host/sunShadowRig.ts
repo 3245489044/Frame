@@ -149,9 +149,11 @@ export class SunShadowRig {
   readonly sun: THREE.DirectionalLight;
   readonly dir: THREE.Vector3;
   readonly windowRadius: number;
+  private readonly scene: THREE.Scene;
   private fitted: ShadowFitSize;
 
   constructor(scene: THREE.Scene, options: SunShadowRigOptions) {
+    this.scene = scene;
     this.dir = options.dir.clone();
     this.windowRadius = options.windowRadius;
     this.sun = new THREE.DirectionalLight(options.color, options.intensity);
@@ -191,6 +193,16 @@ export class SunShadowRig {
    */
   setMapSize(size: number): void {
     this.sun.shadow.mapSize.set(size, size);
+    if (this.sun.shadow.map) {
+      this.sun.shadow.map.dispose();
+      this.sun.shadow.map = null;
+    }
+  }
+
+  /** 摘除太阳灯 / 目标体并释放阴影贴图；与 StudioLightRig 同一释放口径。 */
+  dispose(): void {
+    this.scene.remove(this.sun);
+    this.scene.remove(this.sun.target);
     if (this.sun.shadow.map) {
       this.sun.shadow.map.dispose();
       this.sun.shadow.map = null;

@@ -340,8 +340,6 @@ export type { MaterialSignatureInput } from "./render/materialSignature.js";
 
 export type { Disposable } from "./runtime/disposable.js";
 export { disposeAll, isDisposable } from "./runtime/disposable.js";
-export type { FrameCallback, LoopOptions } from "./runtime/loop.js";
-export { FrameLoop } from "./runtime/loop.js";
 
 // ─── 导航（栅格 A*，纯数据、零 THREE）────────────────────────────
 

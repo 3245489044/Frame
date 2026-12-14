@@ -63,7 +63,7 @@ export type {
   NormalizedAssetSpec,
   NormalizedVariantSpec,
   PropAffinity,
-} from "./assets.js";
+} from "./assignment/assets.js";
 export {
   PROP_CLASS,
   areaOf,
@@ -82,7 +82,7 @@ export {
   variantOf,
   weightedPick,
   yawOptionsOf,
-} from "./assets.js";
+} from "./assignment/assets.js";
 
 // ─── 模型库目录 → 布局分类（规则映射，模型无关）──────────
 export type {
@@ -94,7 +94,7 @@ export type {
   ClassifiedAsset,
   GeometryFacts,
   SizeBand,
-} from "./catalog.js";
+} from "./assignment/catalog.js";
 export {
   CLEARANCE_BY_SIZE,
   DEFAULT_MAX_TRIANGLES,
@@ -106,7 +106,7 @@ export {
   geometryOf,
   selectCatalogAsset,
   toAssetSpec,
-} from "./catalog.js";
+} from "./assignment/catalog.js";
 
 // ─── 密度系数（面积/线密度先验、角色系数纯函数）────────────
 export {
@@ -119,10 +119,10 @@ export {
   lineSlotCount,
   perAreaDensity,
   themeQuotaFactor,
-} from "./density.js";
+} from "./assignment/density.js";
 
 // ─── 主题分级 ────────────────────────────────────────────
-export type { ThemeBinding, ThemeCatalog, ThemeGrade, ThemeSpec } from "./theme.js";
+export type { ThemeBinding, ThemeCatalog, ThemeGrade, ThemeSpec } from "./assignment/theme.js";
 export {
   THEME_MIN_ASSETS,
   THEME_WEIGHT,
@@ -132,10 +132,10 @@ export {
   resolveAssetTheme,
   specForSub,
   themeWeightOf,
-} from "./theme.js";
+} from "./assignment/theme.js";
 
 // ─── 房间骨架 ────────────────────────────────────────────
-export type { ArchetypeSlotSpec, ResolvedSlot, RoomArchetype, SlotRole } from "./archetype.js";
+export type { ArchetypeSlotSpec, ResolvedSlot, RoomArchetype, SlotRole } from "./assignment/archetype.js";
 export {
   DEFAULT_ARCHETYPES,
   DEFAULT_MAX_COVERAGE,
@@ -143,14 +143,14 @@ export {
   pickArchetype,
   resolveSlots,
   validateArchetypes,
-} from "./archetype.js";
+} from "./assignment/archetype.js";
 
 // ─── 自动排布 ────────────────────────────────────────────
-export type { AutoKeepOut, AutoLayoutOptions, AutoLayoutResult } from "./autoplace.js";
-export { planAutoProps } from "./autoplace.js";
+export type { AutoKeepOut, AutoLayoutOptions, AutoLayoutResult } from "./generation/autoplace.js";
+export { planAutoProps } from "./generation/autoplace.js";
 
 // ─── 平面几何 ────────────────────────────────────────────
-export type { Aabb } from "./aabb.js";
+export type { Aabb } from "./geo/aabb.js";
 export {
   aabbContains,
   aabbContainsPoint,
@@ -160,8 +160,8 @@ export {
   aabbOverlaps,
   aabbUnion,
   tiltedColliderSize,
-} from "./aabb.js";
-export type { TiltHalfExtent } from "./aabb.js";
+} from "./geo/aabb.js";
+export type { TiltHalfExtent } from "./geo/aabb.js";
 export type { Rect2D } from "./geo/rect.js";
 export {
   axisGap1D,
@@ -175,8 +175,8 @@ export {
 } from "./geo/rect.js";
 
 // ─── 空间度量（净距/通道/守卫的公式推导） ────────────────
-export type { SpatialPolicy, SpatialMetrics } from "./spatial.js";
-export { DEFAULT_AGENT_RADIUS, deriveSpatialMetrics } from "./spatial.js";
+export type { SpatialPolicy, SpatialMetrics } from "./geo/spatial.js";
+export { DEFAULT_AGENT_RADIUS, deriveSpatialMetrics } from "./geo/spatial.js";
 
 // ─── 摆位语法（声明式成组：排 / 簇 / 格）────────────────
 export type {
@@ -190,12 +190,12 @@ export type {
   FormationSeat,
   FormationSpec,
   RandomEnvelope,
-} from "./formation.js";
-export { extentAtYaw, formationCount, formationGap, formationSeats, sampleEnvelopeSeat } from "./formation.js";
+} from "./assignment/formation.js";
+export { extentAtYaw, formationCount, formationGap, formationSeats, sampleEnvelopeSeat } from "./assignment/formation.js";
 
 // ─── 随机流 ──────────────────────────────────────────────
-export type { LayoutStreamName, LayoutStreams } from "./streams.js";
-export { createLayoutStream, createLayoutStreams } from "./streams.js";
+export type { LayoutStreamName, LayoutStreams } from "./util/streams.js";
+export { createLayoutStream, createLayoutStreams } from "./util/streams.js";
 export type { RandomAlgorithm, RandomScope, SceneSeed } from "./random/sceneRandom.js";
 export {
   createSceneRandom,
@@ -273,7 +273,7 @@ export type {
   SeatOptions,
   SeatResult,
   SeatedAssembly,
-} from "./ground.js";
+} from "./ground/ground.js";
 export {
   GROUND_PRIORITY,
   GROUND_STEP_UP,
@@ -287,11 +287,11 @@ export {
   seatAssemblies,
   seatValue,
   unionGroundRect,
-} from "./ground.js";
+} from "./ground/ground.js";
 
 // ─── 表面分层（贴地面的统一阶梯） ────────────────────────
-export type { SurfaceConflict, SurfaceLayer, SurfaceLevel } from "./layers.js";
-export { SURFACE_LAYERS, SURFACE_MIN_GAP, coplanarConflicts, layerY } from "./layers.js";
+export type { SurfaceConflict, SurfaceLayer, SurfaceLevel } from "./ground/layers.js";
+export { SURFACE_LAYERS, SURFACE_MIN_GAP, coplanarConflicts, layerY } from "./ground/layers.js";
 
 // ─── 地形分区（高程 + 坡度 + 材质带一体判定）──────────────
 export type { CellBandKind, TerrainBand, TerrainBandCriteria, TerrainBandSample } from "./terrain/bands.js";
@@ -305,19 +305,19 @@ export {
 } from "./terrain/bands.js";
 
 // ─── 生成与校验 ──────────────────────────────────────────
-export { generateLayout } from "./graph.js";
-export { validateLayout } from "./validate.js";
-export { collectAdjacency, selectDoors } from "./doors.js";
-export type { DoorCandidate, DoorSelection } from "./doors.js";
-export { buildWalls } from "./walls.js";
-export type { PropPlacement } from "./template.js";
-export { pickTemplate, placeScatterProps, placeTemplateProps } from "./template.js";
-export type { AnchorPlacement } from "./anchors.js";
-export { makeBaseYaw, placeAnchors } from "./anchors.js";
-export { doorsOfRoom, samplePoint } from "./sampling.js";
+export { generateLayout } from "./generation/graph.js";
+export { validateLayout } from "./validation/validate.js";
+export { collectAdjacency, selectDoors } from "./doors/relations.js";
+export type { DoorCandidate, DoorSelection } from "./doors/relations.js";
+export { buildWalls } from "./doors/walls.js";
+export type { PropPlacement } from "./generation/template.js";
+export { pickTemplate, placeScatterProps, placeTemplateProps } from "./generation/template.js";
+export type { AnchorPlacement } from "./generation/anchors.js";
+export { makeBaseYaw, placeAnchors } from "./generation/anchors.js";
+export { doorsOfRoom, samplePoint } from "./generation/sampling.js";
 
 // ─── 几何基础 ────────────────────────────────────────────
-export type { Direction, Growth, Rect } from "./rooms.js";
+export type { Direction, Growth, Rect } from "./geo/rooms.js";
 export {
   candidateRect,
   configGridInfo,
@@ -332,11 +332,11 @@ export {
   roomWorld,
   shiftRange,
   toGridRect,
-} from "./rooms.js";
+} from "./geo/rooms.js";
 
 // ─── SceneDecl 桥 ────────────────────────────────────────
-export type { LayoutSceneOptions } from "./scene.js";
-export { layoutToSceneDecl } from "./scene.js";
+export type { LayoutSceneOptions } from "./scene/assemble.js";
+export { layoutToSceneDecl } from "./scene/assemble.js";
 
 // ─── 可编程验收 ──────────────────────────────────────────
 export type {
@@ -349,23 +349,23 @@ export type {
   WalkAuditResult,
   WalkRaster,
   WalkRasterOptions,
-} from "./audit.js";
-export { auditWalkability, walkRaster } from "./audit.js";
+} from "./validation/audit.js";
+export { auditWalkability, walkRaster } from "./validation/audit.js";
 
 // ─── 网格空地（地块规划的纯算法层）────────────────────────
-export type { GridRect } from "./freeRects.js";
-export { maximalFreeRects, markGridRect } from "./freeRects.js";
+export type { GridRect } from "./geo/freeRects.js";
+export { maximalFreeRects, markGridRect } from "./geo/freeRects.js";
 
 // ─── 碰撞预算守卫 ───────────────────────────────────────
-export type { ColliderBudgetOptions, ColliderBudgetResult } from "./budget.js";
-export { countColliders, enforceColliderBudget } from "./budget.js";
+export type { ColliderBudgetOptions, ColliderBudgetResult } from "./assignment/budget.js";
+export { countColliders, enforceColliderBudget } from "./assignment/budget.js";
 
 // ─── 内容程序 ────────────────────────────────────────────
-export type { ProgramAssignment } from "./programs.js";
-export { assignContentPrograms, programLabelsOf } from "./programs.js";
+export type { ProgramAssignment } from "./assignment/programs.js";
+export { assignContentPrograms, programLabelsOf } from "./assignment/programs.js";
 
 // ─── 房间用途（purpose）──────────────────────────────────
-export type { NormalizedPurpose, PurposeCast, PurposeSpec } from "./purpose.js";
+export type { NormalizedPurpose, PurposeCast, PurposeSpec } from "./assignment/purpose.js";
 export {
   PURPOSE_CAST_WEIGHT,
   castAgainstPurpose,
@@ -374,9 +374,9 @@ export {
   purposeCastWeight,
   purposesForRole,
   validatePurposes,
-} from "./purpose.js";
-export type { PurposeAssignment } from "./purposeAssign.js";
-export { assignPurposes, purposeIndex } from "./purposeAssign.js";
+} from "./assignment/purpose.js";
+export type { PurposeAssignment } from "./assignment/purposeAssign.js";
+export { assignPurposes, purposeIndex } from "./assignment/purposeAssign.js";
 
 // ─── 区域原语（按方块看场景，内容按区域排布）────────────────
 export type {
@@ -388,12 +388,12 @@ export type {
   RegionCellQuery,
   RegionIndexInput,
   RegionRect,
-} from "./regions.js";
-export { buildRegionIndex, selectContentRegions } from "./regions.js";
+} from "./generation/regions.js";
+export { buildRegionIndex, selectContentRegions } from "./generation/regions.js";
 
 // ─── 外壳板片（屋顶 / 女儿墙）─────────────────────────────
-export type { ShellFrame, ShellFrameOptions, ShellPanel } from "./shell.js";
-export { buildShellFrame, groupRectWorld, shellTop } from "./shell.js";
+export type { ShellFrame, ShellFrameOptions, ShellPanel } from "./scene/shell.js";
+export { buildShellFrame, groupRectWorld, shellTop } from "./scene/shell.js";
 
 // ─── 屋顶规划（脊线 / 坡面 / 檐口 + 结构审计）─────────────
 export type {

@@ -9,20 +9,20 @@
 
 import { DiagnosticBag, type Diagnostic } from "scene-framework";
 
-import { normalizeAssets, validateAssets, type AssetSpec, type NormalizedAssetSpec } from "./assets.js";
+import { normalizeAssets, validateAssets, type AssetSpec, type NormalizedAssetSpec } from "./assignment/assets.js";
 import {
   DEFAULT_ARCHETYPES,
   DEFAULT_MAX_COVERAGE,
   validateArchetypes,
   type RoomArchetype,
-} from "./archetype.js";
+} from "./assignment/archetype.js";
 import { LayoutDiagnosticCode } from "./diagnostics.js";
-import { normalizePurpose, validatePurposes, type NormalizedPurpose, type PurposeSpec } from "./purpose.js";
-import { deriveSpatialMetrics, type SpatialPolicy } from "./spatial.js";
+import { normalizePurpose, validatePurposes, type NormalizedPurpose, type PurposeSpec } from "./assignment/purpose.js";
+import { deriveSpatialMetrics, type SpatialPolicy } from "./geo/spatial.js";
 import { ROOF_STYLES, type GateSide } from "./plan.js";
-import type { ContentRegionRuleSpec } from "./regions.js";
+import type { ContentRegionRuleSpec } from "./generation/regions.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
-import { resolveAssetTheme, type ThemeCatalog } from "./theme.js";
+import { resolveAssetTheme, type ThemeCatalog } from "./assignment/theme.js";
 import { roundTo } from "./util/num.js";
 
 export type LayoutRole = "entry" | "main" | "branch" | "exit" | "corridor";

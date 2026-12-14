@@ -22,9 +22,7 @@
 import * as THREE from "three";
 import { SamplerError, computeDisplacement, type HeightSampler } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
-import { SURFACE_SAMPLERS, resolveSurfaceSampler } from "./samplers.js";
-
-export { DISPLACE_PRESETS, SURFACE_SAMPLERS, createBitmapSampler, resolveSurfaceSampler } from "./samplers.js";
+import { resolveSurfaceSampler } from "./samplers.js";
 
 export interface RippleOptions {
   /** 位移幅度（米）：峰到谷的位移是 2×amplitude。 */
@@ -549,7 +547,7 @@ export function applyDisplace(
 
 /**
  * 内置采样器表已迁到注册表（`bake/samplers.ts`），本文件只保留算子。
- * `DISPLACE_PRESETS` 仍在上方 re-export，调用面不变。
+ * 采样器符号的唯一出口是 `samplers.ts`，不再从本文件二次导出。
  */
 
 /**

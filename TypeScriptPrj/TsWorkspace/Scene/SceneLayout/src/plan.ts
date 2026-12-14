@@ -12,7 +12,7 @@ import type { Diagnostic, Vec3 } from "scene-framework";
 import { canonical, digestOf as digestOfScope } from "scene-framework";
 
 import type { NormalizedLayoutConfig, LayoutRole } from "./config.js";
-import type { GroundPlan, LayoutAssembly } from "./ground.js";
+import type { GroundPlan, LayoutAssembly } from "./ground/ground.js";
 
 export type LayoutAnchorKind = "entry" | "exit" | "loot" | "spawn";
 

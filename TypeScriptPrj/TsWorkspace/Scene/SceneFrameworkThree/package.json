@@ -30,7 +30,8 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "scene-framework": "workspace:*"
+    "scene-framework": "workspace:*",
+    "view-camera-kit": "workspace:*"
   },
   "peerDependencies": {
     "three": "^0.180.0"

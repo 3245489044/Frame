@@ -1,0 +1,347 @@
+# SceneLayout 代码审计与重构分类文档
+
+> 审计范围：`D:\Project\Main\Frame\TypeScriptPrj\TsWorkspace\Scene\SceneLayout\src`（51 个 `.ts` 源文件，约 1.16 万行）。
+> 审计目标：识别**重复逻辑、冗余/死代码、错误或存疑逻辑**，并按可模块化重构的方向分类，给出目标结构与实施优先级。
+> 说明：行号基于当前工作区源码；`build/`、`node_modules/` 为产物与依赖，不纳入问题统计。
+
+---
+
+## 1. 总体结论
+
+- 模块职责在 README 层面对齐良好（骨架 / 房门 / 墙体 / 装配 / 屋顶 / 地面 / 校验分层），但**底层原语没有收成单一事实源**：同一套数值工具、矩形几何、换轴判定、门邻接计算在 5～8 个文件里各写一份，口径存在漂移风险。
+- 存在**已确认的配置校验缺陷**（屋顶 `hip` 被白名单漏掉）、**错误码混用**、**未使用的诊断码与形参**、**被丢弃后重复构造的结果**等问题。
+- 四个巨型文件（`ground.ts` 1160 行、`autoplace.ts` 1076 行、`config.ts` 781 行、`graph.ts` 742 行）各自承担了 3～4 类职责，是后续拆分的主要对象。
+- 框架 `scene-framework` 已经提供 `clamp / clampInt / roundTo` 等数值工具，本地多份同名实现属于重复造轮子。
+
+### 问题分级约定
+
+| 级别 | 含义 | 处置建议 |
+| --- | --- | --- |
+| **P0 缺陷** | 会导致错误结果或合法配置被拒 | 优先修复 |
+| **P1 收敛** | 重复原语/类型，口径可能漂移 | 抽公共层替换 |
+| **P2 抽取** | 跨模块重复流程/判定 | 建中间层统一 |
+| **P3 拆分** | 单文件多职责、可维护性差 | 按职责拆文件 |
+
+---
+
+## 2. 模块职责与问题标签总览
+
+| 文件 | 行数 | 主要职责 | 主要问题标签 |
+| --- | ---: | --- | --- |
+| `ground.ts` | 1160 | 平台求解、装配落位、地面审计、矩形工具 | P3 四职责混杂；P1 矩形/工具重复；P1 EPS |
+| `autoplace.ts` | 1076 | 房间内散件/簇/排布置位、覆盖预算 | P3 单体过大；P1 clamp/EPS/包含；P2 门归属重复 |
+| `config.ts` | 781 | 配置类型、规范化、校验 | P1 区间校验重复；P0 屋顶白名单漏 `hip`；P2 错误码口径 |
+| `graph.ts` | 742 | 房间生长、连通、房门、节点/占地 | P2 生长/枚举循环重复；P1 换轴重复；冗余别名 |
+| `assets.ts` | 636 | 资产规格、占地、碰撞盒、选件权重 | P1 换轴重复；P2 加权抽取；未使用形参 |
+| `clusters.ts` | 561 | 成组布局、楼层、入口/撤离分配 | P2 门归属重复；P1 矩形换算重复；P0 存疑入口/撤离侧；冗余重建 |
+| `modular/facadeDetail.ts` | 481 | 立面分带、开窗/挂件布点 | P1 clamp/intersects/重复矩形；P1 EPS |
+| `validate.ts` | 459 | 布局计划连通/重叠/越界校验 | P1 区间/包含/换轴重复；P2 邻接边重复；错误码混用 |
+| `index.ts` | 458 | 桶式再导出 | 格式化缺陷；导出面过大 |
+| `plan.ts` | 454 | 布局计划核心类型 | 弃用别名层；矩形类型同构 |
+| `audit.ts` | 386 | 占地/隔离/通行审计 | P1 clamp/类型重复；适配器绕弯 |
+| `catalog.ts` | 370 | 目录分类、阈值、规格转换 | P1 类型本地重声明；`PropAffinity` 与 `assets.ts` 重复 |
+| `scene.ts` | 326 | 计划 → 场景节点组装 | P3 实体映射重复；P1 组矩形换算重复 |
+| `formation.ts` | 311 | 排/阵/簇座位生成 | P1 clamp/EPS/包含；P1 换轴（sin 口径） |
+| `archetype.ts` | 287 | 房间原型槽位与覆盖上限 | 依赖密度层，结构清晰 |
+| `enclosure.ts` | 257 | 围合判定、墙体切洞、封闭性 | P1 EPS/包含；P2 覆盖房间重复计算 |
+| `modular/massing.ts` | 231 | 体块裁剪、占地占用 | P1 重叠判定/矩形重复 |
+| `regions.ts` | 215 | 区域划分与房重叠 | P1 重叠/矩形重复 |
+| `shell.ts` | 195 | 外壳围合矩形、墙顶标高 | P1 组矩形换算重复 |
+| `roof/planner.ts` | 203 | 坡顶脊线/坡面纯数据规划 | P1 屋顶缺省坡度双份；与 `shell.ts` 缺省值需对齐 |
+| `modular/partition.ts` | 181 | 网格二分切房 | P1 本地矩形/面积工具重复 |
+| `purpose.ts` | 175 | 用途身份规格与权重 | P1 权重表与 `theme.ts` 重复 |
+| `programs.ts` | 74 | 内容预算分配 | P2 与 `purposeAssign.ts` 流程平行重复 |
+| `purposeAssign.ts` | 103 | 用途身份分配 | P2 候选过滤/独占/加权重复；类型再导出冗余 |
+| 其余（doors/walls/rooms/anchors/template/sampling/density/theme/spatial/streams/freeRects/zone/aabb/layers/modular frame/panels/facade、roof geometry/audit、terrain bands、random registry/sceneRandom、budget/diagnostics） | — | 各专用计算与契约类型 | 详见第 3～5 节 |
+
+---
+
+## 3. 重复逻辑清单（P1 / P2）
+
+### 3.1 数值原语：`clamp` / `round` / `EPS` 多处复制
+
+| 原语 | 出现位置 | 问题 |
+| --- | --- | --- |
+| `clamp(value, min, max)` | `audit.ts:408`、`autoplace.ts:1143`、`formation.ts:127`、`template.ts:179`、`modular/facadeDetail.ts:184` | 5 份同构实现；框架 `scene-framework/math/num.ts` 已导出 `clamp`、`clampInt`，应直接复用 |
+| `round`（×1000 取整） | `config.ts:832`、`validate.ts:489` | 2 份；框架已有 `roundTo(value, digits)`，口径需统一 |
+| `EPS = 1e-6` | `walls.ts:23`、`validate.ts:13`、`enclosure.ts:20`、`autoplace.ts:100`、`formation.ts:125`、`ground.ts:229` | 6 份；`facadeDetail.ts:148` 又另用 `EPS = 0.01`，容差口径不统一 |
+| `clamp01` | `formation.ts:176`（本地）；框架 `num.ts` 口径 | 本地再写一份，应复用 |
+
+**重构方向**：建 `src/util/num.ts`（或直接从框架 re-export），统一 `clamp / clampInt / clamp01 / roundTo / EPS`；删除本地副本。
+
+### 3.2 四分之一朝向换轴判定：同一规则 5 处实现
+
+判定规则：正交朝向（0 / ±π/2 / π）时局部 u 轴落在世界 z 轴上，需交换宽深。
+
+| 位置 | 写法 |
+| --- | --- |
+| `modular/frame.ts:42` `isQuarterTurn` | `Math.abs(Math.cos(yaw)) < 0.5` |
+| `aabb.ts:39` | `Math.abs(Math.cos(prop.yaw)) < 0.5` |
+| `graph.ts:655` | `Math.abs(Math.cos(prop.yaw)) < 0.5` |
+| `assets.ts:229` `extentOf` | `Math.abs(Math.cos(yaw)) < 0.5` |
+| `formation.ts:158` | 等价的 `Math.abs(Math.sin(yaw)) > 0.5` |
+
+**问题**：cos 版与 sin 版并存；`frame.ts` 注释已说明 cos 版对 `yaw = π` 更稳，但其他文件未跟进。
+**重构方向**：以 `modular/frame.ts` 的 `isQuarterTurn / axisExtent / footprintAtYaw / halfAtYaw` 为唯一实现，`aabb.ts`、`graph.ts`、`assets.ts`、`formation.ts` 改为引用，删除本地换轴分支。
+
+### 3.3 矩形几何：同构类型与包含/重叠/间隙判定分裂
+
+#### 3.3.1 矩形类型（两套口径并存，约 11 处本地定义）
+
+- **角点口径** `{ minX, minZ, maxX, maxZ }`：`audit.ts` `AuditBox/AuditRect`、`sampling.ts` `SampleBox`、`autoplace.ts` `Box/PlacedBox`、`regions.ts` 区域矩形。
+- **原点+尺寸口径** `{ x, z, w, d }`：`rooms.ts` `Rect`、`plan.ts` `LayoutGridRect`、`freeRects.ts` `GridRect`、`facadeDetail.ts` `Rect`、`partition.ts` `Rect`、`massing.ts` `MassingRect`。
+- `ground.ts:27` `GroundRect` 为 `{ min: {x,z}, max: {x,z} }` 第三套包装。
+
+**问题**：语义相同的矩形在各模块各声明一次，字段名/口径不一致，跨模块传递时反复做形状转换；`aabb.ts` 的 `Aabb` 与 `SampleBox/AuditBox` 实际同构。
+**重构方向**：定义统一 `Rect2D`（角点口径为基准，提供 `rectFromWH / rectToWH` 适配器），所有本地矩形类型改为别名或适配器，见第 6 节目标结构。
+
+#### 3.3.2 包含 / 重叠 / 间隙谓词重复
+
+| 判定 | 位置 | 重复对象 |
+| --- | --- | --- |
+| 点在矩形内 | `enclosure.ts:244` `insidePoint`、`validate.ts:461` `inside`、`formation.ts:162` `insideBounds`、`autoplace.ts:893` `insideRoom` | 同一套点包含判定，容差参数各不相同 |
+| 矩形重叠 | `rooms.ts` `intersects`、`regions.ts:166` `overlapsGrid`、`facadeDetail.ts:171` `intersects`、`massing.ts:180` `rectanglesOverlap`、`validate.ts:56` 内联 | 5 份 AABB 重叠判定 |
+| 一维区间间隙 | `groups.ts:168` `axisGap`（返回 `number`）、`validate.ts:447` `axisGap`（返回 `{ value, overlap }`） | 同函数两套返回形态 |
+| 矩形并集/中心 | `shell.ts:53` `groupRectWorld`、`scene.ts:326` `groupCenterWorld`、`ground.ts:1019` `unionGroundRect`、`aabb.ts` 并集工具 | 组矩形包络与重心计算重复 |
+
+**重构方向**：几何层提供 `rectsOverlap / rectContainsPoint / rectGap / rectUnion / rectCenter / rectIntersection`，各调用点替换。
+
+### 3.4 门归属与邻接计算：同一索引建了 4 遍
+
+| 位置 | 计算内容 |
+| --- | --- |
+| `graph.ts:270` 附近 `doorsByRoom` | 房间 id → 房门列表 |
+| `clusters.ts:254` 附近 `doorsByRoom` | 同上，第二份实现 |
+| `autoplace.ts:215` `roomDoors` | 每房过滤邻接门（内联 filter） |
+| `doors.ts` `collectAdjacency` | 相邻房对、共享边轴、重叠区间 |
+| `validate.ts:447` 附近 `sharedOverlap` | 重复计算共享边/区间，与 `doors.ts` 口径重叠 |
+
+**问题**：门邻接关系在生成端、校验端、布置端各自推导；任一边界口径调整都会漏改其他副本。
+**重构方向**：建 `src/doors/relations.ts`，统一 `doorsByRoom / neighborMapOf / sharedAdjacency`，`graph / clusters / autoplace / validate` 全部引用。
+
+### 3.5 门洞避让：三套半径公式
+
+| 位置 | 避让口径 |
+| --- | --- |
+| `template.ts:164` `blocksDoor` | `door.width/2 + radius + clearance`，`radius` 取碰撞盒半宽或缺省 0.3 |
+| `sampling.ts:42` `samplePoint` | `door.width/2 + clearance + 0.3` |
+| `autoplace.ts` 门区/主脊判定 | 按 `spatial` 度量与门宽推导缓冲纵深 |
+
+**问题**：门洞净距在模板拦截、抽样、自动布置三处各算一次，缺省半径（0.3 / 碰撞盒半宽）口径不一致。
+**重构方向**：抽 `doorClearance(door, radius, clearance)` 单一谓词与半径解析函数，三处共用。
+
+### 3.6 加权随机抽取：独立实现 3 份
+
+| 位置 | 形态 |
+| --- | --- |
+| `assets.ts:275` `weightedPick` | 总权重 + cursor 抽取，全 0 时均分兜底 |
+| `programs.ts` 内候选加权 | 同上 cursor 流程 |
+| `purposeAssign.ts` 内候选加权 | 同上 cursor 流程 |
+
+**问题**：权重截断（`Math.max(0, w)`）、全零兜底、尾项回退等边界处理在三处各写一遍，容易出现不一致。
+**重构方向**：`util/random.ts` 提供 `weightedPick<T>(items, weightOf, rng)`，programs/purposeAssign/assets 复用。
+
+### 3.7 用途 / 主题权重表重复
+
+- `purpose.ts:27` `PURPOSE_CAST_WEIGHT`：`primary 3 / companion 1.6 / accent 0.6 / forbidden 0`。
+- `theme.ts` `THEME_WEIGHT`：`primary 3 / companion 1.6 / accent 0.6`，数值与上者重复。
+
+**问题**：主题分级与用途分级共用同一套梯度数值，却分两处维护，调整梯度时需同步两份。
+**重构方向**：权重梯度收敛到一处（建议 `purpose.ts` 或独立 `weights.ts`），`theme.ts` 引用。
+
+### 3.8 房间/组世界坐标换算重复
+
+- `graph.ts:243–256`：网格矩形 → 世界 `LayoutRoom`。
+- `clusters.ts:148–171`：同上，第二份；`roomIdOf` 再逐字段比较矩形找 id。
+- `shell.ts:53` `groupRectWorld`、`scene.ts:326` `groupCenterWorld`：组矩形包络/重心各算一遍。
+
+**重构方向**：几何/换算层提供 `gridRectToRoom / groupRectWorld / groupCenterWorld`，生成端与组装端共用。
+
+---
+
+## 4. 冗余与死代码清单
+
+| # | 位置 | 问题 | 级别 | 处置 |
+| --- | --- | --- | --- | --- |
+| R1 | `diagnostics.ts:58` `PropNoAsset` | 诊断码已定义，但全仓源码无任何 emit 点（`autoplace.ts` 只发 `PropNoSeat` / `PropCoverageBudget`） | P1 死代码 | 要么补 emit 路径，要么删除该码 |
+| R2 | `random/sceneRandom.ts:150` `streamRoot` | 仅为 `registry.streamRootOf` 的单行转发，无附加逻辑 | P1 冗余层 | 删除转发，调用方直接用 registry |
+| R3 | `plan.ts` `LayoutBuilding`、`buildings` 别名 | 已标注弃用的兼容别名 | P1 兼容层 | 确认无外部依赖后移除 |
+| R4 | `clusters.ts:284` 与 `:331` | 先以空开口列表 `buildShell([])` 得到一个随后被丢弃的结果，之后又重建一次外壳 | P2 重复构造 | 合并为一次构造，开口 id 先收集再传入 |
+| R5 | `graph.ts:350` `contentDoors = doors` | 纯别名赋值，无任何转换或用途 | P1 冗余 | 直接删除别名 |
+| R6 | `audit.ts:247–253` | 为调用 `resolveBounds` 临时拼装一个 `WalkAuditOptions` 形状对象，适配器绕弯 | P2 绕路 | 给 `resolveBounds` 补一个轻量入参重载，避免拼对象 |
+| R7 | `purposeAssign.ts:114–115` | 模块内再导出 `PurposeSpec / LayoutRole` 类型，多一层类型中转 | P1 冗余 | 类型导出收口到 `index.ts` |
+| R8 | `assets.ts:246` `colliderOf` 形参 `_yaw` | 签名保留但函数体未使用 | P1 死参数 | 移除形参或注明保留原因 |
+| R9 | `config.ts` 区间校验段 | `branch / corridors / programs / loot / spawn / decor / groups / openings / levels` 重复同一套“非负整数且 min≤max”检查模式 | P2 重复流程 | 抽 `validateRange(bag, range, code, path, min)` 助手 |
+| R10 | `scene.ts` 各实体节点构造 | floor / door / wall / prop / anchor 五段重复“落位 → push → 展开 params” | P3 重复模板 | 抽按实体类型的映射器（见 6.F） |
+| R11 | `build/index.d.ts.bak`、`build/index.js.bak` | 陈旧备份产物留在构建目录 | 清理项 | 删除，不纳入版本管理 |
+| R12 | `index.ts:266` | `} from "./ground.js";export {` 缺少换行，格式化缺陷（语义有效） | 清理项 | 重新格式化桶文件 |
+
+---
+
+## 5. 错误与存疑逻辑清单
+
+### 5.1 P0 已确认缺陷
+
+#### E1 屋顶白名单漏掉 `hip`，合法四坡顶被配置校验拒绝
+- 类型定义：`plan.ts` `RoofStyle = "flat" | "gable" | "shed" | "hip" | "none"`。
+- 校验代码：`config.ts:718` 合法档为 `["flat", "gable", "shed", "none"]`，**未包含 `hip`**。
+- 规划实现：`roof/planner.ts:183` 已支持 `hip`（主坡 + 两端三角形端坡）。
+- **后果**：配置 `roof: "hip"` 会被 `ConfigGroupInvalid` 误判为非法档，而规划层本可处理。
+- **修复**：白名单补齐 `"hip"`（或直接从 `RoofStyle` 派生枚举，避免两份清单漂移）。
+
+#### E2 校验期与配置期错误码混用
+- `validate.ts:180`：空墙段报 `PlanEmpty`；`:183`：墙厚/墙高非法报 `ConfigWallInvalid`。
+- **问题**：`validate.ts` 是计划结果校验，`ConfigWallInvalid` 属配置期错误码；反过来配置校验里也混入了计划期语义。错误码分类不清会导致诊断定位错位。
+- **修复**：按“配置校验 / 计划校验”两套错误码归类，校验端只发计划期码。
+
+### 5.2 P0 需复核的存疑逻辑
+
+#### E3 撤离组选极端时入口侧/撤离侧参数可能传反
+- `clusters.ts:188–191`：
+  - 入口组：`pickExtremeGroup(groundGroups, entrySide, grid, "near")`；
+  - 撤离组：`pickExtremeGroup(groundGroups, entrySide, grid, "far", entryGroup.envelope.id)`。
+- **疑点**：撤离组的极端判定第二参仍传 `entrySide`。若 `exitSide` 与 `entrySide` 不同（非对侧布局），“离入口侧最远”并不等价于“贴撤离侧最近”。
+- **建议**：结合 `pickExtremeGroup` 的 `near/far` 语义复核；撤离组应按 `exitSide`（或入口侧的对侧）选取。此项需用种子用例回归确认，暂不作为定论。
+
+### 5.3 P1 性能与口径问题
+
+#### E4 墙段覆盖房间重复全量扫描（O(房间数 × 墙段数)）
+- `walls.ts:138` `coveredRooms`：对每条墙段重新遍历全部房间判定包含。
+- `enclosure.ts:254` `coveredRoomIds`：同样重扫全部房间。
+- **问题**：`LineSpan` 本身已携带 `roomId`，覆盖集合可由 span 直接归集，无需二次几何判定。
+- **修复**：从已合并 span 的 `roomId` 归集覆盖房间；删除房间重扫。
+
+#### E5 组包膜与网格边界存在双份判定口径
+- `config.ts:711`：包膜宽深 + 2×margin 与网格宽深比较；`groups.ts` 内部另有 envelope 边界判定。
+- **问题**：两处边界口径若不一致，会出现“配置放行、生成越界”或反之。
+- **修复**：边界比较收敛到一处，配置校验与生成共用同一判定函数。
+
+#### E6 屋顶缺省坡度/坡高双份来源
+- `roof/planner.ts:18` `DEFAULT_ROOF_RISE = 1.2`、`config.ts`/`shell.ts` 内 gable/shed 缺省坡高（1.2 / 0.9 量级）另列。
+- **问题**：屋顶风格缺省表分散在规划层与外壳层，调整风格缺省值需同步多处。
+- **修复**：屋顶缺省（出檐、坡高、坡度）集中到 `roof/defaults.ts`，`shell.ts` 与 `planner.ts` 引用。
+
+---
+
+## 6. 模块化重构分类与目标结构
+
+### 6.1 建议的分层方向
+
+| 层次 | 抽取内容 | 现状对应 | 依赖 |
+| --- | --- | --- | --- |
+| **A. 几何基础层** `geo/` | 统一 `Rect2D`；重叠/包含/间隙/并集/中心/交集；换轴与局部框架 | `aabb.ts`、`rooms.ts`、`freeRects.ts`、`audit.ts`、`sampling.ts`、`autoplace.ts` Box、`regions.ts`、`ground.ts` 矩形工具、`modular/frame.ts` | 无（纯数学） |
+| **B. 数值与随机层** `util/` | `clamp/clampInt/clamp01/roundTo/EPS`（优先复用框架）；`weightedPick`；`shuffle` | 各文件本地 clamp/round/EPS；`assets.ts` 加权抽取；`graph.ts` shuffle | 框架 |
+| **C. 门与邻接层** `doors/` | 门归属索引、邻接房对、共享边/区间、门洞避让谓词 | `doors.ts`、`graph.ts`/`clusters.ts`/`autoplace.ts` 门归属、`validate.ts` 邻接、`template.ts`/`sampling.ts` 避让 | A、B |
+| **D. 分配池层** `assignment/` | 候选过滤（角色/材质/主题/用途）、独占声明、最小间距、加权抽取骨架 | `programs.ts`、`purposeAssign.ts`、`assets.ts` 选件、`archetype.ts` 槽位 | A、B、C |
+| **E. 校验层** `validation/` | 区间校验助手、连通分量 BFS、重叠/越界/封闭性判定、错误码归类 | `validate.ts`、`config.ts` 校验段、`audit.ts`、`enclosure.ts` 封闭性 | A、B |
+| **F. 场景组装层** `scene/` | 计划 → 节点的实体映射器（地坪/门/墙/物件/锚点/组） | `scene.ts` 五段重复模板、`shell.ts` 组矩形换算 | A、C |
+| **G. 领域生成层**（保持现状，按职责拆文件） | 骨架生长、成组布局、地面求解、装配落位、屋顶规划、立面细节 | `graph.ts`、`clusters.ts`、`ground.ts`、`budget.ts`、`roof/*`、`modular/*` | A～F |
+
+### 6.2 目标目录结构（建议）
+
+```
+src/
+├── geo/
+│   ├── rect.ts            # Rect2D 统一类型 + 适配器（WH/角点/min-max）
+│   ├── rectOps.ts         # overlap / containsPoint / gap / union / center / intersection
+│   └── frame.ts           # 换轴判定、局部→世界框架（迁入现有 modular/frame.ts）
+├── util/
+│   ├── num.ts             # clamp / clampInt / clamp01 / roundTo / EPS（re-export 框架）
+│   └── random.ts          # weightedPick / shuffle
+├── doors/
+│   ├── relations.ts       # doorsByRoom / neighborMapOf / sharedAdjacency
+│   └── clearance.ts       # 门洞避让谓词与半径解析
+├── assignment/
+│   ├── pool.ts             # 候选过滤、独占、最小间距
+│   ├── programs.ts         # 内容预算分配（迁入）
+│   └── purpose.ts         # 用途身份分配（迁入，与 programs 共用池骨架）
+├── validation/
+│   ├── ranges.ts           # 区间/整数校验助手
+│   ├── connectivity.ts    # 通用 BFS 连通分量
+│   └── planAudit.ts       # 计划重叠/越界/封闭性校验
+├── scene/
+│   ├── assemble.ts         # 计划 → 场景节点主流程
+│   └── mappers.ts         # 地坪/门/墙/物件/锚点实体映射器
+├── ground/
+│   ├── pads.ts            # 平台求解（现有 ground.ts 前半）
+│   ├── seating.ts         # 装配体落位
+│   ├── audit.ts           # 地面指标审计
+│   └── rectUtils.ts       # 地面矩形工具（并入 geo/rectOps）
+├── roof/
+│   ├── defaults.ts         # 出檐/坡高/坡度缺省
+│   ├── planner.ts         # 脊线/坡面规划
+│   ├── geometry.ts        # 板片/椽/檐口几何
+│   └── audit.ts
+├── modular/                # 体块/分区/墙板/立面细节/局部框架（维持子目录）
+├── terrain/
+├── random/
+├── plan.ts                 # 核心类型（保留，清理弃用别名）
+├── config.ts               # 类型 + 规范化（校验迁入 validation/）
+└── index.ts
+```
+
+### 6.3 巨型文件拆分建议（P3）
+
+| 文件 | 现职责 | 建议拆分 |
+| --- | --- | --- |
+| `ground.ts` (1160) | 平台求解 / 装配落位 / 地面审计 / 矩形工具 | 拆 `ground/pads.ts`、`ground/seating.ts`、`ground/audit.ts`；矩形工具并入 `geo/` |
+| `autoplace.ts` (1076) | 候选池 / 座位枚举 / 簇排 / 覆盖预算 / 主题用途加权 | 拆 `assignment/pool.ts`、`autoplace/seats.ts`、`autoplace/clusters.ts`、`autoplace/budget.ts`；加权并入 `util/random.ts` |
+| `config.ts` (781) | 配置类型 / 规范化 / 校验 | 类型留 `config.ts`；规范化拆 `config/normalize.ts`；校验迁入 `validation/ranges.ts` |
+| `graph.ts` (742) | 房间生长 / 连通 / 房门 / 节点占地 | 生长拆 `layout/grow.ts`；房门并入 `doors/relations.ts`；占地判定并入 `geo/` |
+| `clusters.ts` (561) | 成组布局 / 楼层 / 入口撤离 / 外壳重建 | 拆 `layout/clusters.ts`、`layout/levels.ts`；外壳构造并入 `scene/assemble.ts` |
+| `facadeDetail.ts` (481) | 分带 / 开窗 / 挂件布点 / 候选生成 | 拆 `modular/facadeBands.ts`、`modular/facadeSlots.ts` |
+
+---
+
+## 7. 重构实施优先级
+
+### 阶段一：P0 缺陷修复（低风险、先做）
+1. 补齐 `config.ts:718` 屋顶白名单的 `"hip"`（或改为由 `RoofStyle` 派生）。
+2. 归类 `validate.ts` 错误码：移除计划校验里的 `ConfigWallInvalid` 等配置期码。
+3. 复核 `clusters.ts:190` 撤离组入口/撤离侧参数，用种子用例回归。
+4. 清理死代码：`PropNoAsset`、`streamRoot` 转发、`contentDoors` 别名、`_yaw` 死形参、`.bak` 产物、`index.ts:266` 格式化。
+
+### 阶段二：P1 原语收敛（消除漂移面）
+1. 建 `util/num.ts`，统一 `clamp/clampInt/clamp01/roundTo/EPS`，删除 5 份本地 clamp、2 份 round、6 份 EPS。
+2. 以 `geo/frame.ts` 为唯一换轴实现，替换 `aabb/graph/assets/formation` 本地换轴分支。
+3. 定义 `Rect2D`，逐步把各本地矩形类型改为别名/适配器；重叠/包含/间隙判定迁入 `geo/rectOps.ts`。
+
+### 阶段三：P2 中间层抽取
+1. 建 `doors/relations.ts` 与 `doors/clearance.ts`，统一门归属、邻接、门洞避让。
+2. 建 `assignment/pool.ts`，合并 `programs.ts` 与 `purposeAssign.ts` 的候选过滤/独占/间距/加权骨架。
+3. 抽 `validation/ranges.ts` 区间校验助手，收敛 `config.ts` 重复校验段；通用 BFS 连通分量归 `validation/connectivity.ts`。
+4. 合并 `clusters.ts` 被丢弃的外壳重建；消除 `audit.ts` 适配器绕弯。
+
+### 阶段四：P3 大文件拆分
+1. 按 6.3 表拆分 `ground / autoplace / config / graph / clusters / facadeDetail`。
+2. 组装端抽实体映射器（`scene/mappers.ts`），消除 `scene.ts` 五段重复模板。
+3. 屋顶缺省值集中到 `roof/defaults.ts`，对齐 `shell.ts` 与 `planner.ts`。
+
+### 实施约束（与项目既有纪律一致）
+- 所有抽取保持**纯函数、零 THREE、零 DOM、零随机**口径；同输入必须逐位一致。
+- 每步替换后跑现有种子/用例回归，保证缺省配置下行为与基线一致。
+- 先收敛公共层、再拆大文件；避免在重复副本上继续打补丁。
+
+---
+
+## 附录 A：关键重复项速查表
+
+| 类别 | 数量（处） | 主要文件 |
+| --- | ---: | --- |
+| `clamp` 本地实现 | 5 | audit / autoplace / formation / template / facadeDetail |
+| `round` 本地实现 | 2 | config / validate |
+| `EPS` 本地常量 | 6 | walls / validate / enclosure / autoplace / formation / ground |
+| 换轴判定 | 5 | frame / aabb / graph / assets / formation |
+| 矩形类型本地定义 | ~11 | rooms / plan / freeRects / facadeDetail / partition / massing / audit / sampling / autoplace / regions / ground |
+| 包含/重叠谓词 | 9+ | enclosure / validate / formation / autoplace / regions / facadeDetail / massing / rooms |
+| 门归属索引 | 4 | graph / clusters / autoplace / doors |
+| 加权抽取 | 3 | assets / programs / purposeAssign |
+| 权重表重复 | 2 | purpose / theme |
+
+## 附录 B：待复核条目清单
+
+1. `clusters.ts:190` 撤离组极端判定使用 `entrySide` 是否应为 `exitSide`（E3）。
+2. `config.ts:711` 与 `groups.ts` 包膜边界判定口径是否完全一致（E5）。
+3. `PropNoAsset` 诊断码是缺失 emit 路径，还是历史遗留应删除（R1）。
+4. `plan.ts` 弃用别名（`LayoutBuilding` / `buildings`）是否仍有外部消费方（R3）。
+5. `facadeDetail.ts` 局部 `EPS = 0.01` 与全局 `1e-6` 的适用边界，是否需要分场景保留（3.1）。

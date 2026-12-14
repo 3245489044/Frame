@@ -16,6 +16,7 @@ import type {
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import type { LayoutDoor, LayoutGridRect, LayoutProp, LayoutRoom } from "./plan.js";
 import { doorsOfRoom, samplePoint } from "./sampling.js";
+import { clamp } from "./util/num.js";
 
 export interface PropPlacement {
   readonly props: readonly LayoutProp[];
@@ -176,6 +177,3 @@ function blocksDoor(
   });
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}

@@ -14,6 +14,8 @@ import type { Rng } from "scene-framework";
 import type { LayoutRole } from "./config.js";
 import { lineSlotCount } from "./density.js";
 import type { SpatialMetrics } from "./spatial.js";
+import { isQuarterTurn } from "./modular/frame.js";
+import { clamp, clamp01, LAYOUT_EPS } from "./util/num.js";
 
 export type FormationKind = "row" | "cluster" | "grid";
 
@@ -122,11 +124,7 @@ export interface FormationSeat {
 }
 
 const TAU = Math.PI * 2;
-const EPS = 1e-6;
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
+const EPS = LAYOUT_EPS;
 
 /**
  * 件数公式：`n = clamp(round(floor + q_c · L · R(role) · S), n_min, n_max)`。
@@ -155,7 +153,7 @@ export function formationGap(spec: FormationSpec, itemLongEdge: number, metrics:
 
 /** 单件转到 yaw 后的半尺寸。 */
 export function extentAtYaw(item: FormationExtent, yaw: number): FormationExtent {
-  const turned = Math.abs(Math.sin(yaw)) > 0.5;
+  const turned = isQuarterTurn(yaw);
   return turned ? { ex: item.ez, ez: item.ex } : { ex: item.ex, ez: item.ez };
 }
 
@@ -171,10 +169,6 @@ function insideBounds(bounds: FormationBounds, x: number, z: number, ex: number,
 function seatJitter(ctx: FormationContext, spec: FormationSpec): number {
   const limit = spec.jitter ?? 0.03;
   return ctx.rng ? ctx.rng.float(-limit, limit) : 0;
-}
-
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value));
 }
 
 /**

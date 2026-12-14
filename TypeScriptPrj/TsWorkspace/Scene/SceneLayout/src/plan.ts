@@ -140,6 +140,9 @@ export interface LayoutSpace {
 /** 屋顶族风格。 */
 export type RoofStyle = "flat" | "gable" | "shed" | "hip" | "none";
 
+/** 合法屋顶风格清单：类型与校验共用同一份，避免白名单漏档。 */
+export const ROOF_STYLES: readonly RoofStyle[] = ["flat", "gable", "shed", "hip", "none"];
+
 /**
  * 屋顶规格：纯数据契约，几何由 {@link RoofPlanner} 按族规则展开。
  *

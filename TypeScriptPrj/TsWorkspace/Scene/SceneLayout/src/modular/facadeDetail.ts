@@ -24,6 +24,7 @@
  */
 
 import type { FacadeBayKind } from './facade.js';
+import { clamp } from "../util/num.js";
 
 export type FacadeSide = 's' | 'n' | 'w' | 'e';
 
@@ -180,8 +181,6 @@ const tooClose = (a: Rect, b: Rect, gap: number, sameBand: boolean): boolean => 
   if (!sameBand) return sOverlap;
   return sOverlap && a.y0 < b.y1 + gap * 0.5 && a.y1 > b.y0 - gap * 0.5;
 };
-
-const clamp = (value: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, value));
 
 /**
  * 主入口。纯函数：不改入参，只用传进来的 `rng` 决定「挂哪件」，位置由带/锚/掩膜定。

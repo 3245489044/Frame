@@ -193,7 +193,6 @@ export {
   joinStreamPath,
   observedStreamPaths,
   resetStreamObservation,
-  streamRoot,
   unregisteredStreamPaths,
 } from "./random/sceneRandom.js";
 export type { StreamRoot } from "./random/registry.js";
@@ -263,7 +262,8 @@ export type {
   SeatOptions,
   SeatResult,
   SeatedAssembly,
-} from "./ground.js";export {
+} from "./ground.js";
+export {
   GROUND_PRIORITY,
   GROUND_STEP_UP,
   MIN_DECK_THICKNESS,

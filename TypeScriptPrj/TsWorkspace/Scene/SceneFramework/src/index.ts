@@ -398,3 +398,25 @@ export type {
   RenderSceneStats,
 } from "./render/renderSceneContracts.js";
 export { CulledRenderScene } from "./render/renderScene.js";
+
+// ─── 宿主渲染能力档位（引擎无关契约，three 适配器按档位装配）─────────
+
+export type {
+  LightingProfile,
+  PostPipelineCapabilities,
+  RenderCapabilities,
+  RenderProfile,
+  ShadowProfile,
+  ViewportSize,
+} from "./render/hostProfile.js";
+export {
+  GAME_SHELL_CAPABILITIES,
+  PROBE_CAPABILITIES,
+  STUDIO_CAPABILITIES,
+  resolveCapabilities,
+} from "./render/hostProfile.js";
+
+// ─── 视口解析（纯函数，three 适配器读取 DOM 后传入数值）─────────────
+
+export type { ViewportInput } from "./render/viewport.js";
+export { resolveContainerSize, resolveViewportSize } from "./render/viewport.js";

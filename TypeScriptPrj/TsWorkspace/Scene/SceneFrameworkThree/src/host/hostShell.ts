@@ -1,0 +1,101 @@
+/**
+ * 宿主渲染壳（产品侧可组合单元）。
+ *
+ * 持有三条宿主路径（对局壳 / 探针 / 面板）共用的基础件：WebGLRenderer、场景、世界相机、
+ * 容器尺寸观察器与释放接线。游戏壳表现模块（后处理链 / 武器层双相机 / 天空 / 自适应 /
+ * 环境烘焙 / 阴影预算）由外层按档位插入，壳本身不分配这些子系统。
+ */
+import * as THREE from 'three';
+import { resolveViewportSize, type ViewportSize } from 'scene-framework';
+
+/** 世界相机构造参数。 */
+export interface HostCameraOptions {
+  /** 初始视场角（度）。 */
+  readonly fov: number;
+  /** 近裁剪面。 */
+  readonly near: number;
+  /** 远裁剪面。 */
+  readonly far: number;
+}
+
+/** 渲染器基础开关；影调 / 清色 / 阴影等宿主级配置由外层在构造后按需设置。 */
+export interface HostRendererOptions {
+  /** 抗锯齿（默认关）。 */
+  readonly antialias?: boolean;
+  /** 保留绘图缓冲（截图 / 贴图读取用，默认关）。 */
+  readonly preserveDrawingBuffer?: boolean;
+}
+
+/** 宿主壳装配选项。 */
+export interface HostShellOptions {
+  readonly camera: HostCameraOptions;
+  readonly renderer?: HostRendererOptions;
+}
+
+/**
+ * 宿主渲染壳：renderer / scene / 世界相机 / 观察器 / 释放接线。
+ *
+ * - 视口尺寸唯一来源是挂载容器，窗口尺寸只在容器未布局（0）时兜底；
+ * - 观察器与窗口 resize 都回注 `onResize` 回调，由宿主决定如何同步相机 / 渲染目标；
+ * - `dispose` 只回收壳持有的基础件，子系统（后处理 / 分层相机等）由外层先释放。
+ */
+export class RenderHostShell {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly container: HTMLElement;
+
+  private readonly resizeObserver: ResizeObserver;
+  private readonly handleResize: () => void;
+
+  /** 尺寸变化回调；由宿主挂接（如重推视口 / 相机投影 / 后处理 RT）。 */
+  onResize?: () => void;
+
+  constructor(container: HTMLElement, options: HostShellOptions) {
+    this.container = container;
+    const rendererOptions = options.renderer ?? {};
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: rendererOptions.antialias ?? false,
+      preserveDrawingBuffer: rendererOptions.preserveDrawingBuffer ?? false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(options.camera.fov, 1, options.camera.near, options.camera.far);
+    this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera);
+
+    this.handleResize = () => this.onResize?.();
+    this.resizeObserver = new ResizeObserver(this.handleResize);
+    this.resizeObserver.observe(container);
+    window.addEventListener('resize', this.handleResize);
+
+    container.appendChild(this.renderer.domElement);
+  }
+
+  /** 解析当前视口：容器 CSS 尺寸 → 宽高比 → 像素比（委托框架中性纯函数）。 */
+  readViewport(renderScale: number, dprCap: number): ViewportSize {
+    return resolveViewportSize({
+      containerWidth: this.container.clientWidth,
+      containerHeight: this.container.clientHeight,
+      windowWidth: window.innerWidth,
+      windowHeight: window.innerHeight,
+      devicePixelRatio: window.devicePixelRatio,
+      renderScale,
+      dprCap,
+    });
+  }
+
+  /** 释放壳持有的观察器 / 监听 / 渲染器，并摘除画布。子系统释放由外层先完成。 */
+  dispose(): void {
+    this.resizeObserver.disconnect();
+    window.removeEventListener('resize', this.handleResize);
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

@@ -10,6 +10,8 @@
  * 围墙在两道门之间的接缝断裂——只有按实际碰撞体走一遍才会暴露。
  */
 
+import { clamp, clampInt } from "./util/num.js";
+
 /** 轴对齐碰撞盒（世界平面）。 */
 export interface AuditBox {
   readonly minX: number;
@@ -405,10 +407,3 @@ function invalidResult(cell: number, radius: number, bounds: AuditRect, message:
   };
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-function clampInt(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}

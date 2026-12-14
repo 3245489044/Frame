@@ -186,8 +186,9 @@ export function buildClusterGraph(
     .filter((plan) => plan.level === 0)
     .map((plan) => ({ envelope: plan.envelope, rects: plan.rects }));
   const entryGroup = pickExtremeGroup(groundGroups, entrySide, grid, "near");
+  // 撤离组按撤离侧就近选：入口侧与撤离侧非对侧时，“离入口最远”并不等于“贴撤离侧”。
   const exitGroup = entryGroup
-    ? pickExtremeGroup(groundGroups, entrySide, grid, "far", entryGroup.envelope.id)
+    ? pickExtremeGroup(groundGroups, exitSide, grid, "near", entryGroup.envelope.id)
     : undefined;
   const entryRoom = entryGroup ? nearestRoom(entryGroup.rects, entrySide, grid) : undefined;
   // 单组（一栋主体建筑）时没有"第二组"可选，撤离要落在同一栋里最贴撤离边的那间，

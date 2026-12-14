@@ -347,7 +347,6 @@ function finishPlan(
   const contentRooms: readonly LayoutRoom[] = purposeRooms.filter((room) =>
     contentSelection.regions.some((region) => region.roomId === room.id),
   );
-  const contentDoors: readonly LayoutDoor[] = doors;
   // 楼梯井/电梯井这类"区域内占位块"同时是内容禁区：锚点采样与自动排布都要避开，
   // 否则会摆出"货架骑在踏步上""刷怪点卡在梯井里"。
   const stairBoxes: SampleBox[] = contentSelection.regions.flatMap((region) => region.blockers);
@@ -360,7 +359,7 @@ function finishPlan(
     autoSpec && useAuto
       ? runAutoLayout(
           contentRooms,
-          contentDoors,
+          doors,
           config,
           autoSpec,
           streams,
@@ -391,11 +390,11 @@ function finishPlan(
     for (const room of contentRooms) {
       const template = templateByRoom.get(room.id);
       if (!template) continue;
-      const placed = placeTemplateProps(room, template, contentDoors, streams.decor);
+      const placed = placeTemplateProps(room, template, doors, streams.decor);
       collected.push(...placed.props);
       bag.merge(placed.diagnostics);
     }
-    const scatter = placeScatterProps(contentRooms, config.decor, contentDoors, streams.decor);
+    const scatter = placeScatterProps(contentRooms, config.decor, doors, streams.decor);
     collected.push(...scatter.props);
     bag.merge(scatter.diagnostics);
     props = collected;
@@ -408,10 +407,10 @@ function finishPlan(
   } else {
     anchorPlacement = placeAnchors(
       contentRooms,
-      contentDoors,
+      doors,
       config,
       { loot: streams.loot, spawn: streams.spawn },
-      makeBaseYaw(contentRooms, contentDoors),
+      makeBaseYaw(contentRooms, doors),
       [...propFootprints(props), ...stairBoxes],
       programAssign.byRoom,
       contentSelection.anchorScaleById,

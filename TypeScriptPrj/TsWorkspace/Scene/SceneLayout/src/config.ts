@@ -19,7 +19,7 @@ import {
 import { LayoutDiagnosticCode } from "./diagnostics.js";
 import { normalizePurpose, validatePurposes, type NormalizedPurpose, type PurposeSpec } from "./purpose.js";
 import { deriveSpatialMetrics, type SpatialPolicy } from "./spatial.js";
-import type { GateSide } from "./plan.js";
+import { ROOF_STYLES, type GateSide } from "./plan.js";
 import type { ContentRegionRuleSpec } from "./regions.js";
 import type { CountRange, Vec2Tuple, Vec3Tuple } from "./types.js";
 import { resolveAssetTheme, type ThemeCatalog } from "./theme.js";
@@ -715,7 +715,7 @@ export function validateLayoutConfig(config: NormalizedLayoutConfig): Diagnostic
         { path: "groups.envelope" },
       );
     }
-    if (!(shell.height > 0) || shell.profileKey.length === 0 || !["flat", "gable", "shed", "none"].includes(shell.roof)) {
+    if (!(shell.height > 0) || shell.profileKey.length === 0 || !ROOF_STYLES.includes(shell.roof)) {
       bag.error(LayoutDiagnosticCode.ConfigGroupInvalid, "groups.shell 的 height 必须 > 0、profileKey 非空，roof 必须是合法档", {
         path: "groups.shell",
       });

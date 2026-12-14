@@ -98,6 +98,34 @@ export type { GlbPropBuilderOptions } from "./adapter/glbBuilder.js";
 export { AabbPhysicsSink, ArrayColliderSink } from "./physics/sink.js";
 export type { ColliderSink } from "./physics/sink.js";
 
+// ─── 自适应分辨率调度（纯逻辑，无 three / DOM 依赖）────────────
+
+export { AdaptiveResolutionController } from "./adaptiveResolution.js";
+export type { AdaptiveResolutionOptions } from "./adaptiveResolution.js";
+
+// ─── 宿主装配部件：壳 / 视口 / 分层相机 / 太阳阴影 / 探针 ────
+
+export { RenderHostShell } from "./host/hostShell.js";
+export type { HostCameraOptions, HostRendererOptions, HostShellOptions } from "./host/hostShell.js";
+
+export { LayeredCameraRig } from "./host/layeredCameraRig.js";
+export type { LayeredCameraOptions } from "./host/layeredCameraRig.js";
+
+export { SunShadowRig } from "./host/sunShadowRig.js";
+export type { ShadowFitSize, SunShadowRigOptions } from "./host/sunShadowRig.js";
+
+export { ViewportSync } from "./host/viewportSync.js";
+export type { PostViewportSink, ViewportSyncOptions } from "./host/viewportSync.js";
+
+export { RenderProbe } from "./host/renderProbe.js";
+export type { ProbeLogSummary, ProbePassStats, ProbeSnapshot } from "./host/renderProbe.js";
+
+export { SkyDomeRig } from "./host/skyDomeRig.js";
+export type { SkyDomeRigOptions, SkyProfile } from "./host/skyDomeRig.js";
+
+export { FogRig } from "./host/fogRig.js";
+export type { FogRigOptions } from "./host/fogRig.js";
+
 // ─── 几何适配层 ───────────────────────────────────────────────
 
 export type { GeometryFactoryFn } from "./geometry/factory.js";

@@ -19,7 +19,7 @@
 
 import { createRng, hashSeed, parkMiller, type Rng } from "scene-framework";
 
-import { isRegisteredStreamPath, streamRootOf } from "./registry.js";
+import { isRegisteredStreamPath } from "./registry.js";
 
 export type SceneSeed = string | number;
 
@@ -146,7 +146,3 @@ export function createSceneStream(seed: SceneSeed, path: string, algorithm: Rand
   return createSceneRandom(seed).at(path, algorithm);
 }
 
-/** 仅供诊断：路径是否登记。 */
-export function streamRoot(path: string): string | undefined {
-  return streamRootOf(path);
-}

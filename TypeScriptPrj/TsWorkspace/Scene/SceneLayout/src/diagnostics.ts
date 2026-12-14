@@ -46,6 +46,7 @@ export const LayoutDiagnosticCode = {
   WallOrphan: "layout/wall-orphan",
   WallRoleMissing: "layout/wall-role-missing",
   WallRoleConflict: "layout/wall-role-conflict",
+  WallInvalid: "layout/wall-invalid",
   GroupDisconnected: "layout/group-disconnected",
   GroupSealed: "layout/group-sealed",
   OpeningUnknownSpace: "layout/opening-unknown-space",

@@ -166,6 +166,11 @@ export class PostPipeline {
   private readonly shadowWindow = new ShadowWindow();
   /** 关掉后 `shadowRefreshRelevant()` 一律返回 true（等价于只看"有没有东西在动"）。 */
   private shadowRegionGate = true;
+  /**
+   * 体积光通道宿主开关。默认 `true`（跟随档位 / HDR 口径）；置 `false` 时强制关闭，
+   * 用于"要透明空气透视、不要雾中光柱"的场景档位。由 `setVolumetricEnabled` 写入。
+   */
+  private volumetricGate = true;
   private disposed = false;
 
   constructor(
@@ -351,6 +356,17 @@ export class PostPipeline {
   /** 关掉"投影体不可见就不重算阴影"的判据（排障用：想确认某帧的影子是否真的没变）。 */
   setShadowRegionGate(enabled: boolean): void {
     this.shadowRegionGate = enabled;
+  }
+
+  /**
+   * 体积光通道宿主开关。
+   *
+   * `enabled = false`：强制关闭体积光（场景要透明空气透视，不要雾中光柱）；
+   * `enabled = true`：回到管线默认口径（medium 及以上 + HDR 才启用）。
+   * 与档位判定取交集，宿主不能在低档强制打开。
+   */
+  setVolumetricEnabled(enabled: boolean): void {
+    this.volumetricGate = enabled;
   }
 
   /**
@@ -618,8 +634,8 @@ export class PostPipeline {
     this.ssaoPass.enabled = rank >= 2;
     this.runPass(this.ssaoPass);
 
-    // 3. 体积光（medium 及以上、HDR、且有阴影贴图）
-    this.volumetricPass.enabled = rank >= 2 && this.hdr;
+    // 3. 体积光（medium 及以上、HDR、宿主开关开启，且有阴影贴图）
+    this.volumetricPass.enabled = rank >= 2 && this.hdr && this.volumetricGate;
     this.runPass(this.volumetricPass);
 
     // 3.5 武器层：所有世界深度消费者完成后再清深度，避免污染 SSAO/体积光。

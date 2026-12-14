@@ -177,10 +177,10 @@ export function validateLayout(plan: LayoutPlan): Diagnostic[] {
 
   for (const wall of plan.walls) {
     if (!(wall.to > wall.from)) {
-      bag.error(LayoutDiagnosticCode.PlanEmpty, `墙段 ${wall.id} 的区间为空`, { path: `walls.${wall.id}` });
+      bag.error(LayoutDiagnosticCode.WallInvalid, `墙段 ${wall.id} 的区间为空`, { path: `walls.${wall.id}` });
     }
     if (!(wall.thickness > 0) || !(wall.height > 0)) {
-      bag.error(LayoutDiagnosticCode.ConfigWallInvalid, `墙段 ${wall.id} 的厚度/高度非法`, { path: `walls.${wall.id}` });
+      bag.error(LayoutDiagnosticCode.WallInvalid, `墙段 ${wall.id} 的厚度/高度非法`, { path: `walls.${wall.id}` });
     }
   }
 

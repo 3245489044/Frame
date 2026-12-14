@@ -16,6 +16,8 @@
 
 import { DiagnosticBag, type Diagnostic, type Rng } from "scene-framework";
 
+import { clamp, LAYOUT_EPS } from "./util/num.js";
+
 import type { NormalizedAssetSpec, NormalizedVariantSpec, PropAffinity } from "./assets.js";
 import {
   areaOf,
@@ -97,7 +99,7 @@ export interface AutoLayoutResult {
  */
 const SCATTER_SEATS = 10;
 const DECOR_SCATTER_SEATS = 40;
-const EPS = 1e-6;
+const EPS = LAYOUT_EPS;
 
 /**
  * 单房同款上限：装饰件靠数量铺底，但不该出现「一房 30 个同样的油壶」。
@@ -1138,10 +1140,6 @@ function createPassageGuard(
       return true;
     },
   };
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 /** 元组 → 计划里的 Vec3 对象形状（ScenePlan 的碰撞盒约定）。 */

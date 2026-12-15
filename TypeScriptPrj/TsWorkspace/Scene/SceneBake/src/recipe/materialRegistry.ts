@@ -12,7 +12,7 @@
  */
 
 import type { GenericMaterialDecl } from "scene-framework";
-import type { SurfaceDecl, Vec3Tuple } from "./schema.js";
+import type { MaterialProceduralTail, SurfaceDecl, Vec3Tuple } from "./schema.js";
 
 /** 集中注册的一条材质声明；字段与配方 `MaterialDecl` 对齐。 */
 export interface MaterialRegistryEntry {
@@ -32,6 +32,8 @@ export interface MaterialRegistryEntry {
   readonly doubleSided?: boolean;
   /** 程序化表面描述符；缺省为纯色 PBR 材质。 */
   readonly surface?: SurfaceDecl;
+  /** 文档 B 程序化尾段参数（纯数据留痕，不参与渲染取值）。 */
+  readonly procedural?: MaterialProceduralTail;
 }
 
 /** 注册表：id → 材质声明。 */
@@ -45,10 +47,155 @@ const NEUTRAL = {
 };
 
 /**
+ * 内置通用表面描述符：与 framework `genericSamples` 同参数。
+ * 这里只做基色 / 粗糙度微调，剖面、层信号、高度场与米制平铺完全复用样例。
+ */
+const genericConcreteSurface: GenericMaterialDecl = {
+  seed: 3,
+  tiling: { tileMeters: 2, pitchMeters: 0.12 },
+  profile: {
+    baseColor: [0.36, 0.36, 0.36],
+    roughRange: [0.78, 0.9],
+    metalness: 0,
+    grainScale: 8,
+    patchScale: 2,
+    macroScale: 2,
+    colorVariation: 0.18,
+    roughnessVar: 0.08,
+    bumpAmp: 0.3,
+    wear: 0,
+    weathering: 0.2,
+    seed: 3,
+  },
+  heightField: {
+    source: "noise",
+    noise: { scale: 2, octaves: 3, seed: 3 },
+    baseline: 0.55,
+    amplitude: 0.22,
+    features: [{ type: "cellSpots", params: { freq: 34, cover: 0.55, radius: 0.5 }, weight: 0.45 }],
+  },
+  layers: [
+    {
+      id: "grain",
+      signal: { op: "cellSpots", params: { freq: 34, cover: 0.55, radius: 0.5 }, weight: 0.6 },
+      roughness: { target: 0.9, mask: 0.3 },
+      ao: { target: 0.72 },
+    },
+  ],
+};
+
+const genericMetalSurface: GenericMaterialDecl = {
+  seed: 9,
+  tiling: { tileMeters: 1, pitchMeters: 0.05 },
+  profile: {
+    baseColor: [0.62, 0.64, 0.66],
+    roughRange: [0.2, 0.34],
+    metalness: 1,
+    grainScale: 18,
+    patchScale: 3,
+    macroScale: 3,
+    colorVariation: 0.1,
+    roughnessVar: 0.08,
+    bumpAmp: 0.2,
+    wear: 0,
+    weathering: 0,
+    seed: 9,
+  },
+  heightField: {
+    source: "feature",
+    baseline: 0.5,
+    amplitude: 0.16,
+    features: [{ type: "anisotropicFbm", params: { freqU: 1.5, freqV: 18, octaves: 3 }, weight: 0.7 }],
+  },
+  layers: [
+    {
+      id: "brush",
+      signal: { op: "anisotropicFbm", params: { freqU: 1.5, freqV: 18, octaves: 3 }, weight: 0.7 },
+      tint: { shade: 0.86 },
+      roughness: { target: 0.4, mask: 0.5 },
+      metal: { target: 1 },
+      ao: { target: 0.8 },
+    },
+  ],
+};
+
+const genericDarkMetalSurface: GenericMaterialDecl = {
+  seed: 11,
+  tiling: { tileMeters: 1, pitchMeters: 0.05 },
+  profile: {
+    baseColor: [0.32, 0.33, 0.35],
+    roughRange: [0.28, 0.42],
+    metalness: 0.9,
+    grainScale: 18,
+    patchScale: 3,
+    macroScale: 3,
+    colorVariation: 0.1,
+    roughnessVar: 0.08,
+    bumpAmp: 0.2,
+    wear: 0,
+    weathering: 0.1,
+    seed: 11,
+  },
+  heightField: {
+    source: "feature",
+    baseline: 0.5,
+    amplitude: 0.16,
+    features: [{ type: "anisotropicFbm", params: { freqU: 1.5, freqV: 18, octaves: 3 }, weight: 0.7 }],
+  },
+  layers: [
+    {
+      id: "brush",
+      signal: { op: "anisotropicFbm", params: { freqU: 1.5, freqV: 18, octaves: 3 }, weight: 0.7 },
+      tint: { shade: 0.82 },
+      roughness: { target: 0.45, mask: 0.5 },
+      metal: { target: 0.9 },
+      ao: { target: 0.78 },
+    },
+  ],
+};
+
+const genericWoodSurface: GenericMaterialDecl = {
+  seed: 43,
+  tiling: { tileMeters: 1.5, pitchMeters: 0.18 },
+  profile: {
+    baseColor: [0.42, 0.28, 0.16],
+    roughRange: [0.48, 0.62],
+    metalness: 0,
+    grainScale: 24,
+    patchScale: 4,
+    macroScale: 2,
+    colorVariation: 0.16,
+    roughnessVar: 0.08,
+    bumpAmp: 0.35,
+    wear: 0,
+    weathering: 0.15,
+    seed: 43,
+  },
+  heightField: {
+    source: "feature",
+    baseline: 0.55,
+    amplitude: 0.28,
+    features: [
+      { type: "growthRings", params: { rings: 6, fineWeight: 0.25 }, weight: 0.6 },
+      { type: "anisotropicFbm", params: { freqU: 2, freqV: 6, octaves: 3 }, weight: 0.4 },
+    ],
+  },
+  layers: [
+    {
+      id: "rings",
+      signal: { op: "growthRings", params: { rings: 6, fineWeight: 0.25 }, weight: 0.7 },
+      tint: { shade: 0.85 },
+      roughness: { target: 0.64, mask: 0.4 },
+      ao: { target: 0.85 },
+    },
+  ],
+};
+
+/**
  * 内置材质库：仓库 / 码头掩体题材的默认表面。
  *
- * 表面描述符走 framework 通用管线（mode=generic）；旧 preset 兼容期内
- * 也允许用 `preset` 名登记，迁移完成后统一到 generic 描述符。
+ * 表面描述符统一走 framework 通用管线（mode=generic）；与 `genericSamples` 同一批参数样例，
+ * 旧 preset 名仅在兼容期残留，新材质一律写 generic 描述符。
  */
 export const BUILTIN_MATERIALS: MaterialRegistry = {
   m_default: {
@@ -64,7 +211,7 @@ export const BUILTIN_MATERIALS: MaterialRegistry = {
     baseColor: [0.36, 0.36, 0.36],
     roughness: 0.92,
     metalness: 0,
-    surface: { preset: "concrete", params: { baseColor: [0.36, 0.36, 0.36] } },
+    surface: { mode: "generic", generic: genericConcreteSurface },
   },
   m_metal: {
     id: "m_metal",
@@ -72,7 +219,7 @@ export const BUILTIN_MATERIALS: MaterialRegistry = {
     baseColor: [0.62, 0.64, 0.66],
     roughness: 0.55,
     metalness: 0.7,
-    surface: { preset: "brushed_metal", params: { baseColor: [0.62, 0.64, 0.66] } },
+    surface: { mode: "generic", generic: genericMetalSurface },
   },
   m_dark_metal: {
     id: "m_dark_metal",
@@ -80,7 +227,7 @@ export const BUILTIN_MATERIALS: MaterialRegistry = {
     baseColor: [0.32, 0.33, 0.35],
     roughness: 0.62,
     metalness: 0.65,
-    surface: { preset: "brushed_metal", params: { baseColor: [0.32, 0.33, 0.35] } },
+    surface: { mode: "generic", generic: genericDarkMetalSurface },
   },
   m_wood: {
     id: "m_wood",
@@ -88,7 +235,7 @@ export const BUILTIN_MATERIALS: MaterialRegistry = {
     baseColor: [0.42, 0.28, 0.16],
     roughness: 0.8,
     metalness: 0,
-    surface: { preset: "wood", params: { baseColor: [0.42, 0.28, 0.16] } },
+    surface: { mode: "generic", generic: genericWoodSurface },
   },
 };
 

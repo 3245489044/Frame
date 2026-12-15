@@ -49,11 +49,14 @@ export interface ProfileDomain {
 }
 
 /** 按剖面采样三档尺度噪声；全部走周期噪声，保证烘焙贴图 0..1 无缝。 */
-export function sampleProfileDomain(p: MaterialProfile, u: number, v: number): ProfileDomain {
-  const macro = tileFbm(u, v, Math.max(1, p.macroScale), 4, p.seed);
-  const patch = tileFbm(u, v, Math.max(1, p.patchScale), 3, p.seed);
-  const grain = tileFbm(u, v, Math.max(2, p.grainScale), 3, p.seed);
-  const spot = voronoi2(u * p.patchScale, v * p.patchScale, 0, p.seed, 0.75).f1;
+export function sampleProfileDomain(p: MaterialProfile, u: number, v: number, scale = 1): ProfileDomain {
+  // 噪声以米制坐标为基准：scale=1/tileMeters 时，特征波长（米）与贴图物理尺寸解耦。
+  const x = u * scale;
+  const y = v * scale;
+  const macro = tileFbm(x, y, Math.max(1, p.macroScale), 4, p.seed);
+  const patch = tileFbm(x, y, Math.max(1, p.patchScale), 3, p.seed);
+  const grain = tileFbm(x, y, Math.max(2, p.grainScale), 3, p.seed);
+  const spot = voronoi2(x * p.patchScale, y * p.patchScale, 0, p.seed, 0.75).f1;
   return { macro, patch, grain, spot };
 }
 
@@ -97,8 +100,8 @@ export function profileHeight(p: MaterialProfile, d: ProfileDomain): number {
 }
 
 /** 一次性合成完整表面采样；预设拿到剖面后直接用它填通道。 */
-export function sampleProfile(p: MaterialProfile, u: number, v: number): SurfaceSample {
-  const d = sampleProfileDomain(p, u, v);
+export function sampleProfile(p: MaterialProfile, u: number, v: number, scale = 1): SurfaceSample {
+  const d = sampleProfileDomain(p, u, v, scale);
   const color = profileAlbedo(p, d);
   const rough = profileRoughness(p, d);
   const height = profileHeight(p, d);

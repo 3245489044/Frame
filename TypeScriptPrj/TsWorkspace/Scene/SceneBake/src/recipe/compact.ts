@@ -137,13 +137,26 @@ function decodeRot(value: unknown): Vec3Tuple | unknown[] | undefined {
   fail("recipe/compact-invalid", "rot 必须是旋转代号或长度 3 的数组", { value });
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function materialDecl(row: unknown, index: number): MaterialDecl {
   if (!Array.isArray(row)) fail("recipe/compact-invalid", `materials[${index}] 必须是数组`);
-  const [id, baseColor, roughness, metalness, surfaceCode, emissive] = row as unknown[];
+  const [id, baseColor, roughness, metalness, surfaceCode, fifth, sixth] = row as unknown[];
   if (typeof id !== "string" || id.length === 0) {
     fail("recipe/compact-invalid", `materials[${index}][0] 必须是材质 id`);
   }
   const colors = readVec(baseColor, `materials[${index}].baseColor`) as Vec3Tuple;
+  // 第 6 位：数组 = emissive，普通对象 = 程序化尾段（无 emissive 时尾段直接占第 6 位）。
+  let emissive: unknown;
+  let procedural: MaterialDecl["procedural"];
+  if (Array.isArray(fifth)) {
+    emissive = fifth;
+    if (isPlainObject(sixth)) procedural = sixth as MaterialDecl["procedural"];
+  } else if (isPlainObject(fifth)) {
+    procedural = fifth as MaterialDecl["procedural"];
+  }
   const surface = typeof surfaceCode === "string"
     ? surfaceCode
     : typeof surfaceCode === "number" && surfaceCode !== 0
@@ -163,6 +176,7 @@ function materialDecl(row: unknown, index: number): MaterialDecl {
     metalness: readNumber(metalness, `materials[${index}].metalness`),
     ...(emissive ? { emissive: readVec(emissive, `materials[${index}].emissive`) as Vec3Tuple } : {}),
     ...(surface ? { surface: { preset: surface, params: { baseColor: colors } } } : {}),
+    ...(procedural ? { procedural } : {}),
   };
 }
 

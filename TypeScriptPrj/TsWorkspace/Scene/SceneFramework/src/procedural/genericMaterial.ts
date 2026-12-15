@@ -121,6 +121,11 @@ export interface GenericMaterialDecl {
   triplanar?: TriplanarDecl;
   /** 随机种子；缺省 0。 */
   seed?: number;
+  /**
+   * 米制坐标归一化：信号算子在 [0, tileMeters) 米制区间内采样；
+   * 缺省 true（算子频率按 UV 0..1 口径）；置 false 时算子直接吃米制坐标。
+   */
+  normalizeMeters?: boolean;
 }
 
 /* ───────────────────────── 算子求值 ───────────────────────── */
@@ -132,20 +137,47 @@ function num(value: unknown, fallback: number, min = 0, max = 1): number {
 
 /**
  * 米制周期换算：参数写米制节距（pitchMeters），算子需要 UV 周期数。
- * frequency = tileMeters / pitchMeters；缺省口径下直接返回 UV 周期数。
+ * 信号坐标已是 UV（normalizeMeters=true）时 frequency = tileMeters / pitchMeters；
+ * 信号坐标已是米制（normalizeMeters=false）时 frequency = 1 / pitchMeters。
  */
 function resolvePitch(
   signal: SignalDecl,
   tiling: TilingDecl | undefined,
   fallback: number,
+  normalizeMeters: boolean,
 ): number {
   const p = signal.params ?? {};
   const pitchMeters = typeof p.pitchMeters === "number" ? p.pitchMeters : undefined;
-  const tileMeters = tiling?.tileMeters ?? 1;
   if (pitchMeters !== undefined && Number.isFinite(pitchMeters) && pitchMeters > 0) {
-    return num(pitchMeters <= 0 ? fallback : tileMeters / pitchMeters, fallback, 1, 512);
+    const scale = normalizeMeters ? tiling?.tileMeters ?? 1 : 1;
+    return num(scale / pitchMeters, fallback, 1, 512);
   }
   return num(p.pitch ?? fallback, fallback, 1, 128);
+}
+
+/**
+ * 米制频率换算：与 `resolvePitch` 同口径，供直接传 freq 的算子（斑点 / 各向异性 / 织点）使用。
+ * 优先 `pitchMeters`（节距 → 频率）；否则用 `freqMeters`（每米周期数）。
+ */
+function resolveFrequency(
+  signal: SignalDecl,
+  tiling: TilingDecl | undefined,
+  fallback: number,
+  normalizeMeters: boolean,
+  min = 1,
+  max = 256,
+): number {
+  const p = signal.params ?? {};
+  const scale = normalizeMeters ? tiling?.tileMeters ?? 1 : 1;
+  const pitchMeters = typeof p.pitchMeters === "number" ? p.pitchMeters : undefined;
+  if (pitchMeters !== undefined && Number.isFinite(pitchMeters) && pitchMeters > 0) {
+    return num(scale / pitchMeters, fallback, min, max);
+  }
+  const freqMeters = typeof p.freqMeters === "number" ? p.freqMeters : undefined;
+  if (freqMeters !== undefined && Number.isFinite(freqMeters) && freqMeters > 0) {
+    return num(freqMeters * scale, fallback, min, max);
+  }
+  return num(p.freq ?? fallback, fallback, min, max);
 }
 
 /** 单一算子入口：新增算子只补这里的 case，管线其余部分不动。 */
@@ -155,6 +187,7 @@ export function evaluateSignal(
   v: number,
   seed: number,
   tiling?: TilingDecl,
+  normalizeMeters = true,
 ): number {
   const p = signal.params ?? {};
   const op = signal.op;
@@ -165,7 +198,7 @@ export function evaluateSignal(
     case "voronoi":
       return sampleNoise({ ...resolveNoiseDomain(signal.domain), type: "voronoi" }, u, v);
     case "ribbing":
-      return ribbing(u, resolvePitch(signal, tiling, 8));
+      return ribbing(u, resolvePitch(signal, tiling, 8, normalizeMeters));
     case "scratchLines":
       return scratchLines(
         u,
@@ -176,7 +209,7 @@ export function evaluateSignal(
         typeof p.seed === "number" ? p.seed : seed,
       );
     case "weavePoint": {
-      const w = weavePoint(u, v, num(p.weave, 40, 1, 256), num(p.cross, 0.08, 0.01, 1));
+      const w = weavePoint(u, v, resolveFrequency(signal, tiling, 40, normalizeMeters, 1, 256), num(p.cross, 0.08, 0.01, 1));
       return clamp01((w.warp + w.weft) * 0.5);
     }
     case "growthRings":
@@ -210,19 +243,22 @@ export function evaluateSignal(
       return cellSpots(
         u,
         v,
-        num(p.freq, 34, 1, 256),
+        resolveFrequency(signal, tiling, 34, normalizeMeters),
         num(p.cover, 0.55, 0, 1),
         num(p.radius, 0.5, 0.01, 1),
       );
-    case "anisotropicFbm":
+    case "anisotropicFbm": {
+      // 横向频率可由 pitchMeters（节距）统一换算；纵向由 freqV 单独给。
+      const freqU = resolveFrequency(signal, tiling, num(p.freqU, 1.5, 0.01, 256), normalizeMeters, 0.01, 256);
       return anisotropicFbm(
         u,
         v,
-        num(p.freqU, 1.5, 0.01, 256),
+        freqU,
         num(p.freqV, 18, 0.01, 256),
         Math.round(num(p.octaves, 3, 1, 6)),
         typeof p.seed === "number" ? p.seed : seed,
       );
+    }
     default:
       return 0.5;
   }
@@ -235,10 +271,11 @@ function evaluateLayerSignal(
   v: number,
   seed: number,
   tiling?: TilingDecl,
+  normalizeMeters = true,
 ): number {
   if (!layer.signal) return 0.5;
   const weight = num(layer.signal.weight, 1);
-  return evaluateSignal(layer.signal, u, v, seed, tiling) * weight + 0.5 * (1 - weight);
+  return evaluateSignal(layer.signal, u, v, seed, tiling, normalizeMeters) * weight + 0.5 * (1 - weight);
 }
 
 /** 层通道编辑 → composeSample 声明。 */
@@ -270,8 +307,32 @@ function layerEdits(layer: MaterialLayerDecl, signal: number): ChannelEdits {
   if (layer.height) {
     if (layer.height.value !== undefined) edits.height = num(layer.height.value, 0.5);
     else if (layer.height.add !== undefined) edits.heightAdd = layer.height.add;
+  } else {
+    // 信号本身就是微表面起伏：缺省写入高度通道，供贴图法线与几何置换共用同一高度场。
+    edits.height = signal;
   }
   return edits;
+}
+
+/**
+ * 剖面三档尺度米制换算：profile 若带 `pitchMeters`（米/周期），
+ * 则周期数 = tileMeters / pitchMeters；否则保留声明的 UV 周期数。
+ * 注意：换算只改尺度声明，不改变噪声坐标口径；这是尺度档位换算，不是坐标平移。
+ */
+function profilePitch(profile: MaterialProfile, tiling: TilingDecl | undefined): MaterialProfile {
+  const p = profile as MaterialProfile & { pitchMeters?: unknown };
+  if (typeof p.pitchMeters !== "number" || !Number.isFinite(p.pitchMeters) || p.pitchMeters <= 0) {
+    return profile;
+  }
+  const tileMeters = tiling?.tileMeters ?? 1;
+  const ratio = tileMeters / p.pitchMeters;
+  const scale = (base: number) => Math.max(1, Math.round(base * ratio));
+  return {
+    ...profile,
+    grainScale: scale(profile.grainScale),
+    patchScale: scale(profile.patchScale),
+    macroScale: scale(profile.macroScale),
+  };
 }
 
 /** 中性基色剖面：未填 profile 时的确定兜底。 */
@@ -306,6 +367,10 @@ export function resolveGenericMaterial(decl: GenericMaterialDecl | undefined) {
   const layers = decl?.layers ?? [];
   const tiling = decl?.tiling;
   const projection = decl?.projection ?? "uv";
+  // 米制节距：profile 三档尺度可由 pitchMeters 换算；缺省保留声明的周期数。
+  const profileTiling = profilePitch(profile, tiling);
+  /** 米制平铺：剖面三档尺度按米制节距换算（周期数 = tileMeters / pitchMeters）。 */
+  const normalizeMeters = decl?.normalizeMeters ?? true;
   const heightSampler = decl?.heightField ? resolveHeightSampler(decl.heightField) : null;
 
   // 三平面为预留接口：当前 2D UV 链路只记录口径，不做投影加权；接入 noise3 后在此扩展。
@@ -314,7 +379,7 @@ export function resolveGenericMaterial(decl: GenericMaterialDecl | undefined) {
   }
 
   return (u: number, v: number): SurfaceSample => {
-    let result = sampleProfile(profile, u, v);
+    let result = sampleProfile(profileTiling, u, v);
     if (heightSampler) {
       result = { ...result, height: heightSampler(u, v) };
     }
@@ -322,7 +387,11 @@ export function resolveGenericMaterial(decl: GenericMaterialDecl | undefined) {
     for (const layer of layers) {
       const w = layerWeight(layer.weight, u, v);
       if (w <= 0) continue;
-      const signal = evaluateLayerSignal(layer, u, v, seed, tiling);
+      const meterU = u * (tiling?.tileMeters ?? 1);
+      const meterV = v * (tiling?.tileMeters ?? 1);
+      const lu = normalizeMeters ? u : meterU;
+      const lv = normalizeMeters ? v : meterV;
+      const signal = evaluateLayerSignal(layer, lu, lv, seed, tiling, normalizeMeters);
       const edited = composeSample(result, layerEdits(layer, signal));
       result = {
         r: mixN(result.r, edited.r, w),

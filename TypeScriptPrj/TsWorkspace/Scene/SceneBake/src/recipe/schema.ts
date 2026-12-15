@@ -118,6 +118,22 @@ export interface SurfaceDecl {
   channels?: SurfaceChannelsDecl;
 }
 
+/**
+ * 文档 B · 程序化材质尾段（数据留痕，不参与当前渲染口径）。
+ * 内核只消费既有 PBR 因子；rough 区间 / 磨损 / 同色系扰动 / 微表面先落数据，
+ * 由运行期程序化重建与审计回执读取，未支持的字段不在此渲染成假达标。
+ */
+export interface MaterialProceduralTail {
+  /** 槽位角色：primary / secondary / accent。 */
+  variant?: string;
+  roughMin?: number;
+  roughMax?: number;
+  metalTint?: number;
+  wear?: { type: string; strength: number };
+  colorJitter?: { hue: number; sat: number; lum: number };
+  surface?: { grain: string; direction: string };
+}
+
 export interface MaterialDecl {
   id: string;
   /** standard = PBR；unlit = 不受光（UI/自发光用）。 */
@@ -129,6 +145,8 @@ export interface MaterialDecl {
   emissive?: Vec3Tuple;
   doubleSided?: boolean;
   surface?: SurfaceDecl;
+  /** 程序化尾段参数（文档 B）：纯数据留痕，不改变 MeshStandardMaterial 取值。 */
+  procedural?: MaterialProceduralTail;
 }
 
 /** 集中材质库条目（与注册表 `MaterialRegistryEntry` 对齐）。 */

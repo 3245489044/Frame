@@ -21,7 +21,7 @@ import {
 import { SceneBakeError } from "../errors.js";
 import { normalizeTextureSize } from "./budget.js";
 import { BUILTIN_MATERIALS, lookupMaterial, type MaterialRegistryEntry } from "./materialRegistry.js";
-import type { MaterialDecl, SurfaceDecl, Vec3Tuple } from "./schema.js";
+import type { MaterialDecl, MaterialProceduralTail, SurfaceDecl, Vec3Tuple } from "./schema.js";
 
 export { SURFACE_PRESET_NAMES, SURFACE_PRESETS };
 
@@ -52,6 +52,8 @@ export interface BakeMaterial {
   readonly textureSize: number;
   /** 程序化表面的声明（无 surface 时为 null）；下游可据此在运行期重建图案。 */
   readonly surface: SurfaceMeta | null;
+  /** 文档 B 程序化尾段参数（纯数据留痕，不参与渲染取值）。 */
+  readonly procedural?: MaterialProceduralTail;
   /** 无 surface 声明、或 `budget.textures="none"` 时返回 null（不产贴图，省体积）。 */
   pixels(): BakedTexture | null;
 }
@@ -235,6 +237,7 @@ export function resolveMaterials(
       normalStrength: surface?.normalStrength ?? 1,
       textureSize: surface?.size ?? 0,
       surface,
+      procedural: decl.procedural ?? entry?.procedural,
       pixels,
     };
     items.push(bakeMaterial);

@@ -388,6 +388,7 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
         // 于是「预览看到的」和「引擎贴图看到的」共用一份图案定义，不会各画各的。
         extras: {
           textureSize: size,
+          ...(material.procedural ? { procedural: material.procedural } : {}),
           ...(material.surface
             ? {
                 surface: {
@@ -410,6 +411,7 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
       // 程序化模式（budget.textures = none）：不写任何 image，只留 PBR 因子 +
       // 表面声明，下游按同一预设重新生成图案 —— 同一份视觉、体积差两个数量级。
       const extras: Record<string, unknown> = {};
+      if (material.procedural) extras["procedural"] = material.procedural;
       if (material.surface) {
         extras["surface"] = {
           preset: material.surface.preset,

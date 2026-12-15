@@ -31,7 +31,7 @@ export interface BridgeRecipe {
   readonly scope: "scene";
   readonly profile: "props";
   readonly decl: SceneDecl;
-  readonly materials: import("../recipe/schema.js").MaterialDecl[];
+  readonly materialLibrary?: import("../recipe/schema.js").MaterialRegistryDecl[];
   readonly budget: import("../recipe/schema.js").SceneBudget;
 }
 
@@ -227,7 +227,7 @@ export function buildBridgeRecipe(
       nodes,
       anchors,
     },
-    materials: mapping.materials.map((m) => ({
+    materialLibrary: mapping.materials.map((m) => ({
       id: m.id,
       ...(m.baseColor ? { baseColor: [m.baseColor[0], m.baseColor[1], m.baseColor[2]] as [number, number, number] } : {}),
       ...(m.roughness !== undefined ? { roughness: m.roughness } : {}),

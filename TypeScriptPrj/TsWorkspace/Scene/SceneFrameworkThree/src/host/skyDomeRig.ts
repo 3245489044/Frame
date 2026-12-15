@@ -8,6 +8,7 @@
  * 体积光通道、太阳强度属宿主后处理 / 直射光策略，本部件不触碰。
  */
 import * as THREE from 'three';
+import { createFallbackEnvironment } from './environmentFallback.js';
 
 /**
  * 天空档位：云量 + 天顶/地平线三色 + 脚下云海权重。
@@ -310,7 +311,15 @@ export class SkyDomeRig {
       this.scene.environment = env.texture;
       this.scene.environmentIntensity = profile.envIntensity;
     } catch (err) {
-      console.error('[render] sky environment capture failed', err);
+      // PMREM 捕获失败：按天空档位基色退纯色 CubeTexture，避免场景无环境反射。
+      console.error('[render] sky environment capture failed, fallback to CubeTexture', err);
+      this.scene.environment?.dispose();
+      const fallback = createFallbackEnvironment(
+        new THREE.Color(...profile.horizon),
+        new THREE.Color(...profile.zenith),
+      );
+      this.scene.environment = fallback;
+      this.scene.environmentIntensity = profile.envIntensity;
     } finally {
       envMat.dispose();
       pmrem.dispose();

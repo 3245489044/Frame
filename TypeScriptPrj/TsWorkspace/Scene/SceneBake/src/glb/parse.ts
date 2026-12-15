@@ -42,7 +42,7 @@ interface GltfNode {
   extras?: Record<string, unknown>;
 }
 
-interface GltfMaterial {
+export interface GltfMaterial {
   name?: string;
   pbrMetallicRoughness?: {
     baseColorFactor?: number[];

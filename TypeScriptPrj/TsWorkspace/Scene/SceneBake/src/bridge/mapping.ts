@@ -18,6 +18,10 @@ const M_METAL = "m_metal";
 const M_WOOD = "m_wood";
 const M_DARK = "m_dark_metal";
 
+/**
+ * 默认材质库条目：与集中注册表 `BUILTIN_MATERIALS` 对齐。
+ * 桥接层只引用 id；PBR 因子与表面描述符在材质库一处维护。
+ */
 export const DEFAULT_BRIDGE_MATERIALS: readonly BridgeMaterial[] = [
   { id: M_CONCRETE, preset: "concrete", roughness: 0.92, metalness: 0.0 },
   { id: M_METAL, preset: "brushed_metal", roughness: 0.55, metalness: 0.7 },

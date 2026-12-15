@@ -9,9 +9,18 @@
  */
 
 import * as THREE from "three";
-import { type BakedPixels, SURFACE_PRESET_NAMES, SURFACE_PRESETS, bakeMapPixels } from "scene-framework";
+import {
+  type BakedTexture,
+  type SurfaceChannelsDecl,
+  SURFACE_PRESET_NAMES,
+  SURFACE_PRESETS,
+  bakeTexture,
+  resolveSurface,
+  validateGenericMaterial,
+} from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { normalizeTextureSize } from "./budget.js";
+import { BUILTIN_MATERIALS, lookupMaterial, type MaterialRegistryEntry } from "./materialRegistry.js";
 import type { MaterialDecl, SurfaceDecl, Vec3Tuple } from "./schema.js";
 
 export { SURFACE_PRESET_NAMES, SURFACE_PRESETS };
@@ -23,6 +32,12 @@ export interface SurfaceMeta {
   readonly size: number;
   readonly normalStrength: number;
   readonly wrapNormals: boolean;
+  readonly mode: "preset" | "layers" | "generic";
+  readonly channels: Required<SurfaceChannelsDecl>;
+  /** 图层树声明（mode=layers）；程序化模式下随 extras 写回，可往返重建。 */
+  readonly layers?: SurfaceDecl["layers"];
+  /** 通用材质描述符（mode=generic）；随 extras 写回，可往返重建。 */
+  readonly generic?: SurfaceDecl["generic"];
 }
 
 export interface BakeMaterial {
@@ -38,16 +53,36 @@ export interface BakeMaterial {
   /** 程序化表面的声明（无 surface 时为 null）；下游可据此在运行期重建图案。 */
   readonly surface: SurfaceMeta | null;
   /** 无 surface 声明、或 `budget.textures="none"` 时返回 null（不产贴图，省体积）。 */
-  pixels(): BakedPixels | null;
+  pixels(): BakedTexture | null;
 }
 
 /** 校验并解析 surface 声明；产不产像素由调用方（textureMode）决定。 */
 function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): SurfaceMeta {
-  const factory = SURFACE_PRESETS[surface.preset];
-  if (!factory) {
+  const mode = surface.mode ?? (surface.generic ? "generic" : surface.layers ? "layers" : "preset");
+
+  // 通用描述符结构门禁：层 id 缺失/重复、信号缺算子等在装载期报错，不烘成常数表面。
+  if (mode === "generic") {
+    const diagnostics = validateGenericMaterial(surface.generic);
+    if (diagnostics.length > 0) {
+      throw new SceneBakeError("recipe/surface-invalid", `通用材质声明非法：${diagnostics.join("; ")}`, {
+        diagnostics,
+      });
+    }
+  }
+
+  const resolveResult = resolveSurface({
+    mode,
+    preset: surface.preset,
+    params: surface.params,
+    layers: surface.layers,
+    generic: surface.generic,
+  });
+  if (!resolveResult.ok) {
     throw new SceneBakeError(
-      "recipe/surface-preset-unknown",
-      `未知表面预设: ${surface.preset}（可用: ${SURFACE_PRESET_NAMES.join(", ")}）`,
+      resolveResult.code === "surface/preset-unknown"
+        ? "recipe/surface-preset-unknown"
+        : "recipe/surface-invalid",
+      resolveResult.message ?? "表面解析失败",
       { preset: surface.preset },
     );
   }
@@ -62,12 +97,22 @@ function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): Surfa
       { requested, maxTextureSize },
     );
   }
+  const channels: Required<SurfaceChannelsDecl> = {
+    albedo: surface.channels?.albedo ?? true,
+    normal: surface.channels?.normal ?? true,
+    orm: surface.channels?.orm ?? true,
+    depth: surface.channels?.depth ?? false,
+  };
   return {
-    preset: surface.preset,
+    preset: surface.preset ?? "concrete",
     params: surface.params ?? {},
     size: normalizeTextureSize(requested),
     normalStrength: surface.normalStrength ?? 1,
     wrapNormals: surface.wrapNormals ?? true,
+    mode,
+    channels,
+    layers: surface.layers,
+    generic: surface.generic,
   };
 }
 
@@ -75,10 +120,28 @@ function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): Surfa
 export const DEFAULT_MATERIAL: MaterialDecl = {
   id: "m_default",
   kind: "standard",
-  baseColor: [0.72, 0.72, 0.74],
-  roughness: 0.55,
+  baseColor: BUILTIN_MATERIALS.m_default!.baseColor ?? [0.72, 0.72, 0.74],
+  roughness: BUILTIN_MATERIALS.m_default!.roughness ?? 0.55,
   metalness: 0.0,
 };
+
+/**
+ * 按 id 解析材质声明：优先配方显式声明，再查集中材质库（内置表 + 覆盖表）。
+ * 未命中显式报错，不静默造常数表面。
+ */
+export function resolveMaterialDecl(
+  id: string,
+  declared: readonly MaterialDecl[],
+  library?: readonly MaterialRegistryEntry[],
+): MaterialDecl {
+  const explicit = declared.find((item) => item.id === id);
+  if (explicit) return explicit;
+  const lookup = lookupMaterial(id, library);
+  if (!lookup.found || !lookup.entry) {
+    throw new SceneBakeError("bake/material-missing", `材质未在配方或材质库声明: ${id}`, { id });
+  }
+  return lookup.entry;
+}
 
 export interface ResolvedMaterials {
   readonly items: readonly BakeMaterial[];
@@ -90,6 +153,7 @@ export function resolveMaterials(
   decls: readonly MaterialDecl[],
   maxTextureSize: number,
   textureMode: "none" | "embedded" = "none",
+  library?: readonly MaterialRegistryEntry[],
 ): ResolvedMaterials {
   const items: BakeMaterial[] = [];
   const index = new Map<string, BakeMaterial>();
@@ -101,10 +165,14 @@ export function resolveMaterials(
     if (index.has(decl.id)) {
       throw new SceneBakeError("recipe/material-duplicate", `材质 id 重复: ${decl.id}`, { id: decl.id });
     }
-    const baseColor = decl.baseColor ?? [0.72, 0.72, 0.72];
-    const roughness = decl.roughness ?? 0.6;
-    const metalness = decl.metalness ?? 0.0;
-    const emissive = decl.emissive ?? [0, 0, 0];
+    // 集中库条目可能只给部分字段；缺省因子由内置默认值补齐。
+    const lookup = lookupMaterial(decl.id, library);
+    const entry = lookup.found ? lookup.entry : undefined;
+    const baseColor = decl.baseColor ?? entry?.baseColor ?? [0.72, 0.72, 0.72];
+    const roughness = decl.roughness ?? entry?.roughness ?? 0.6;
+    const metalness = decl.metalness ?? entry?.metalness ?? 0.0;
+    const emissive = decl.emissive ?? entry?.emissive ?? [0, 0, 0];
+    const surfaceDecl: SurfaceDecl | undefined = decl.surface ?? entry?.surface;
     if (decl.kind === "unlit") {
       // v1 只支持 standard：unlit 在 glTF 里需要 KHR_materials_unlit 扩展，
       // 静默降级会让「声明 ≠ 产品」，所以显式拒绝。
@@ -120,24 +188,36 @@ export function resolveMaterials(
       roughness,
       metalness,
       emissive: new THREE.Color(emissive[0], emissive[1], emissive[2]),
-      side: decl.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+      side: (decl.doubleSided ?? entry?.doubleSided) ? THREE.DoubleSide : THREE.FrontSide,
       // 预览只支持不透明材质；这里显式钉住，避免半透明进入产品文件。
       transparent: false,
       opacity: 1,
     });
 
-    const surface = decl.surface ? resolveSurfaceMeta(decl.surface, maxTextureSize) : null;
+    const surface = surfaceDecl ? resolveSurfaceMeta(surfaceDecl, maxTextureSize) : null;
 
-    let cached: BakedPixels | null | undefined;
-    const pixels = (): BakedPixels | null => {
+    let cached: BakedTexture | null | undefined;
+    const pixels = (): BakedTexture | null => {
       if (cached === undefined) {
         if (!surface || textureMode === "none") {
           // 程序化模式：图案留给运行期重建，这里绝不烘像素（省体积，也省 CPU）。
           cached = null;
         } else {
-          const factory = SURFACE_PRESETS[surface.preset];
-          cached = factory
-            ? bakeMapPixels(surface.size, factory(surface.params), surface.wrapNormals, surface.normalStrength)
+          const resolveResult = resolveSurface({
+            mode: surface.mode,
+            preset: surface.preset,
+            params: surface.params,
+            layers: surface.layers,
+            generic: surface.generic,
+          });
+          cached = resolveResult.ok
+            ? bakeTexture(
+                surface.size,
+                resolveResult.fn!,
+                surface.wrapNormals,
+                surface.normalStrength,
+                surface.channels,
+              )
             : null;
         }
       }

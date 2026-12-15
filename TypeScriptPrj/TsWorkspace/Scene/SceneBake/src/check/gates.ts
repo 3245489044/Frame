@@ -8,9 +8,9 @@
  */
 
 import type { ScenePlan } from "scene-framework";
-import { analyzeGeometry } from "scene-framework";
+import { analyzeGeometry, resolveSurface, validateGenericMaterial, type SurfaceChannelsDecl, type SurfaceResolveDecl } from "scene-framework";
 import { readRingSampling } from "../bake/params/readers/index.js";
-import type { ParsedGlb } from "../glb/parse.js";
+import type { GltfMaterial, ParsedGlb } from "../glb/parse.js";
 import type { ResolvedBudget } from "../recipe/budget.js";
 import type { SilhouetteTargets } from "../recipe/skeleton.js";
 import type { PreviewSnapshot } from "./diff.js";
@@ -75,6 +75,66 @@ function overlapVolume(
   const dz = Math.min(aMax[2], bMax[2]) - Math.max(aMin[2], bMin[2]);
   if (dx <= 0 || dy <= 0 || dz <= 0) return 0;
   return dx * dy * dz;
+}
+
+/** 从材质 extras 提取回写的表面声明；旧文件无 surface 段时返回 null。 */
+function surfaceOf(material: GltfMaterial): Record<string, unknown> | null {
+  const surface = material.extras?.["surface"];
+  return surface && typeof surface === "object" ? (surface as Record<string, unknown>) : null;
+}
+
+/** 贴图声明契约：回写到 GLB extras 的 surface 描述符必须结构合法且可重新解析。 */
+function checkSurfaceContract(parsed: ParsedGlb): {
+  declared: number;
+  invalid: readonly { material: string; codes: readonly string[]; resolve?: string }[];
+  channels: readonly { material: string; channels: Required<SurfaceChannelsDecl> }[];
+} {
+  const invalid: { material: string; codes: readonly string[]; resolve?: string }[] = [];
+  const channels: { material: string; channels: Required<SurfaceChannelsDecl> }[] = [];
+  let declared = 0;
+
+  for (const material of parsed.doc.materials ?? []) {
+    const surface = surfaceOf(material);
+    if (!surface) continue;
+    declared++;
+    const name = material.name ?? "material";
+    const mode = (surface["mode"] as string) ?? "preset";
+
+    if (mode === "generic") {
+      const diagnostics = validateGenericMaterial(
+        surface["generic"] as Parameters<typeof validateGenericMaterial>[0],
+      );
+      if (diagnostics.length > 0) {
+        invalid.push({ material: name, codes: diagnostics });
+        continue;
+      }
+    }
+
+    const resolveResult = resolveSurface({
+      mode: mode as SurfaceResolveDecl["mode"],
+      preset: surface["preset"] as SurfaceResolveDecl["preset"],
+      params: surface["params"] as SurfaceResolveDecl["params"],
+      layers: surface["layers"] as SurfaceResolveDecl["layers"],
+      generic: surface["generic"] as SurfaceResolveDecl["generic"],
+    });
+    if (!resolveResult.ok) {
+      invalid.push({ material: name, codes: [], resolve: resolveResult.code ?? "surface/resolve-failed" });
+      continue;
+    }
+
+    const rawChannels = surface["channels"] as Partial<SurfaceChannelsDecl> | undefined;
+    channels.push({
+      material: name,
+      channels: {
+        albedo: rawChannels?.albedo ?? true,
+        normal: rawChannels?.normal ?? true,
+        orm: rawChannels?.orm ?? true,
+        depth: rawChannels?.depth ?? false,
+      },
+    });
+  }
+
+  return { declared, invalid, channels };
 }
 
 function pointInside(min: readonly number[], max: readonly number[], p: readonly number[]): boolean {
@@ -757,6 +817,21 @@ export function runGates(input: GateInput): GateReport {
     }
   }
 
+  // 贴图声明契约：GLB extras 里带回的表面声明必须可被同一管线重新解析。
+  // 装配产物复用零件时，下游按这份描述符重建图案；描述符结构非法 / 无法解析意味着
+  // 「产品带走的图案定义」与「框架能求值的描述符」已经分叉。
+  const surfaceContract = checkSurfaceContract(parsed);
+
+  // 贴图声明契约：非法描述符阻断；深度通道仅在声明时纳入，不强行判据。
+  if (surfaceContract.invalid.length > 0) {
+    issues.push({
+      code: "check/texture-contract",
+      severity: "error",
+      message: `${surfaceContract.invalid.length} 个材质的表面声明无法被框架重新解析`,
+      detail: { invalid: surfaceContract.invalid },
+    });
+  }
+
   const errors = issues.filter((issue) => issue.severity === "error").length;
   const warnings = issues.length - errors;
 
@@ -779,6 +854,7 @@ export function runGates(input: GateInput): GateReport {
       isolatedVertices,
       uvStretchedTriangles,
       silhouette: silhouetteData,
+      texture: surfaceContract,
       errorCount: errors,
       warningCount: warnings,
     },

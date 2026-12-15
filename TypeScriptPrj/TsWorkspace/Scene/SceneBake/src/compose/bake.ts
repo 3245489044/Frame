@@ -8,7 +8,7 @@
  */
 
 import * as THREE from "three";
-import { type BakedPixels, SURFACE_PRESETS, bakeMapPixels, mat4Multiply } from "scene-framework";
+import { type BakedTexture, bakeTexture, mat4Multiply, resolveSurface } from "scene-framework";
 import type {
   BakedAnchor,
   BakedAsset,
@@ -18,7 +18,7 @@ import type {
   BakedProvenance,
 } from "../bake/assemble/types.js";
 import { SceneBakeError } from "../errors.js";
-import type { BakeMaterial, SurfaceMeta } from "../recipe/materials.js";
+import type { BakeMaterial } from "../recipe/materials.js";
 import { type LoadedRecipe } from "../recipe/load.js";
 import type { Vec3Tuple } from "../recipe/schema.js";
 import { itemName, placementTag, resolveCompose } from "./plan.js";
@@ -32,12 +32,12 @@ interface MaterialSeed {
   roughness: number;
   emissive: Vec3Tuple;
   doubleSided: boolean;
-  surface: SurfaceMeta | null;
+  surface: BakeMaterial["surface"];
 }
 
 function makeBakeMaterial(seed: MaterialSeed, textureMode: "none" | "embedded"): BakeMaterial {
   const surface = seed.surface;
-  let cached: BakedPixels | null | undefined;
+  let cached: BakedTexture | null | undefined;
   return {
     id: seed.id,
     three: new THREE.MeshStandardMaterial({
@@ -55,14 +55,29 @@ function makeBakeMaterial(seed: MaterialSeed, textureMode: "none" | "embedded"):
     normalStrength: surface?.normalStrength ?? 1,
     textureSize: surface?.size ?? 0,
     surface,
-    // 贴图去向跟着配方的 budget 走：默认不内嵌，需要时按同一份预设重烘一次。
-    pixels(): BakedPixels | null {
+    // 贴图去向跟着配方的 budget 走：默认不内嵌，需要时按同一份声明重烘一次。
+    pixels(): BakedTexture | null {
       if (cached === undefined) {
-        const factory = surface ? SURFACE_PRESETS[surface.preset] : undefined;
-        cached =
-          textureMode === "embedded" && surface && factory
-            ? bakeMapPixels(surface.size, factory(surface.params), surface.wrapNormals, surface.normalStrength)
+        if (textureMode === "embedded" && surface) {
+          const resolveResult = resolveSurface({
+            mode: surface.mode,
+            preset: surface.preset,
+            params: surface.params,
+            layers: surface.layers as never,
+            generic: surface.generic as never,
+          });
+          cached = resolveResult.ok
+            ? bakeTexture(
+                surface.size,
+                resolveResult.fn!,
+                surface.wrapNormals,
+                surface.normalStrength,
+                surface.channels as never,
+              )
             : null;
+        } else {
+          cached = null;
+        }
       }
       return cached;
     },

@@ -134,6 +134,7 @@ export type { FogRigOptions } from "./host/fogRig.js";
 
 export { StudioLightRig } from "./host/studioLightRig.js";
 export type { LightSpec, StudioLightRigOptions } from "./host/studioLightRig.js";
+export { createFallbackEnvironment } from "./host/environmentFallback.js";
 
 // ─── 几何适配层 ───────────────────────────────────────────────
 

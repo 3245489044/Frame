@@ -272,6 +272,13 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   const seed = typeof raw.seed === "number" && Number.isFinite(raw.seed) ? raw.seed : deriveSeed(raw.id);
 
   const materialDecls = Array.isArray(raw.materials) ? [...raw.materials] : [];
+  const materialLibrary = Array.isArray(raw.materialLibrary) ? [...raw.materialLibrary] : [];
+  // 集中材质库条目展开为材质声明：配方 `materials[]` 只在需要本次覆盖/追加时写。
+  for (const entry of materialLibrary) {
+    if (entry && entry.id && !materialDecls.some((item) => item && item.id === entry.id)) {
+      materialDecls.push(entry);
+    }
+  }
   if (!materialDecls.some((item) => item && item.id === DEFAULT_MATERIAL.id)) {
     materialDecls.unshift(DEFAULT_MATERIAL);
   }
@@ -279,7 +286,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   const budget = mergeBudget(raw.budget, options.budgetOverride);
   const surface = resolveSurface((raw as { surface?: SurfaceLayerDecl }).surface, options.surfaceOverride);
   const custom = options.customRules ?? {};
-  const materials = resolveMaterials(materialDecls, budget.maxTextureSize, budget.textures);
+  const materials = resolveMaterials(materialDecls, budget.maxTextureSize, budget.textures, materialLibrary);
 
   // 装配模式的 decl 是合成的空壳：类型需要它，但计划由 compose 求解。
   //

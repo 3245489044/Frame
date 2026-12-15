@@ -327,40 +327,62 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
           height: size,
           rgba: size === material.textureSize ? rgba : downsampleRgba(rgba, material.textureSize, size),
         });
-      const albedoPng = encode(rgbaBytes(pixels.albedo));
-      const normalPng = encode(rgbaBytes(pixels.normal));
-      const ormPng = encode(rgbaBytes(pixels.orm));
+      const channels = material.surface?.channels ?? { albedo: true, normal: true, orm: true, depth: false };
+      const albedoPng = channels.albedo ? encode(rgbaBytes(pixels.albedo)) : null;
+      const normalPng = channels.normal ? encode(rgbaBytes(pixels.normal)) : null;
+      const ormPng = channels.orm ? encode(rgbaBytes(pixels.orm)) : null;
+      const depthPng = channels.depth && pixels.depth ? encode(rgbaBytes(pixels.depth)) : null;
 
-      const albedoImage = images.push({
-        bufferView: addBufferView(albedoPng),
-        mimeType: "image/png",
-        name: `${material.id}_albedo`,
-      }) - 1;
-      const normalImage = images.push({
-        bufferView: addBufferView(normalPng),
-        mimeType: "image/png",
-        name: `${material.id}_normal`,
-      }) - 1;
-      const ormImage = images.push({
-        bufferView: addBufferView(ormPng),
-        mimeType: "image/png",
-        name: `${material.id}_orm`,
-      }) - 1;
+      let albedoImage = -1;
+      let normalImage = -1;
+      let ormImage = -1;
+      let depthImage = -1;
+      if (albedoPng) {
+        albedoImage = images.push({
+          bufferView: addBufferView(albedoPng),
+          mimeType: "image/png",
+          name: `${material.id}_albedo`,
+        }) - 1;
+      }
+      if (normalPng) {
+        normalImage = images.push({
+          bufferView: addBufferView(normalPng),
+          mimeType: "image/png",
+          name: `${material.id}_normal`,
+        }) - 1;
+      }
+      if (ormPng) {
+        ormImage = images.push({
+          bufferView: addBufferView(ormPng),
+          mimeType: "image/png",
+          name: `${material.id}_orm`,
+        }) - 1;
+      }
+      if (depthPng) {
+        depthImage = images.push({
+          bufferView: addBufferView(depthPng),
+          mimeType: "image/png",
+          name: `${material.id}_depth`,
+        }) - 1;
+      }
 
-      const albedoTex = textures.push({ sampler: 0, source: albedoImage }) - 1;
-      const normalTex = textures.push({ sampler: 0, source: normalImage }) - 1;
-      const ormTex = textures.push({ sampler: 0, source: ormImage }) - 1;
+      const albedoTex = albedoImage >= 0 ? textures.push({ sampler: 0, source: albedoImage }) - 1 : -1;
+      const normalTex = normalImage >= 0 ? textures.push({ sampler: 0, source: normalImage }) - 1 : -1;
+      const ormTex = ormImage >= 0 ? textures.push({ sampler: 0, source: ormImage }) - 1 : -1;
+      // 深度图不挂标准 PBR 槽位；记录在 extras 供下游按通道声明取用。
+      const depthTex = depthImage >= 0 ? textures.push({ sampler: 0, source: depthImage }) - 1 : -1;
 
-      pbr["baseColorTexture"] = { index: albedoTex };
+      if (albedoTex >= 0) pbr["baseColorTexture"] = { index: albedoTex };
       // ORM 一张贴图同时挂 metallicRoughness 与 occlusion：
       // R=AO / G=rough / B=metal 与 glTF 通道约定天然一致。
-      pbr["metallicRoughnessTexture"] = { index: ormTex };
+      if (ormTex >= 0) pbr["metallicRoughnessTexture"] = { index: ormTex };
+      if (depthTex >= 0) extra["depthTexture"] = { index: depthTex };
 
       materials.push({
         name: material.id,
         pbrMetallicRoughness: pbr,
-        normalTexture: { index: normalTex, scale: material.normalStrength },
-        occlusionTexture: { index: ormTex, strength: 1 },
+        ...(normalTex >= 0 ? { normalTexture: { index: normalTex, scale: material.normalStrength } } : {}),
+        ...(ormTex >= 0 ? { occlusionTexture: { index: ormTex, strength: 1 } } : {}),
         ...extra,
         // 内嵌模式下也保留表面声明：预览器不解析 PNG，它按同一份预设逐像素求值，
         // 于是「预览看到的」和「引擎贴图看到的」共用一份图案定义，不会各画各的。
@@ -374,6 +396,10 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
                   size: material.surface.size,
                   normalStrength: material.surface.normalStrength,
                   wrapNormals: material.surface.wrapNormals,
+                  mode: material.surface.mode,
+                  layers: material.surface.layers,
+                  generic: material.surface.generic,
+                  channels: material.surface.channels,
                   procedural: false,
                 },
               }
@@ -391,6 +417,10 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
           size: material.surface.size,
           normalStrength: material.surface.normalStrength,
           wrapNormals: material.surface.wrapNormals,
+          mode: material.surface.mode,
+          layers: material.surface.layers,
+          generic: material.surface.generic,
+          channels: material.surface.channels,
           procedural: true,
         };
       }

@@ -11,7 +11,7 @@
  * - 参数非法抛 `sampler/invalid-params`，类型未注册抛 `sampler/unknown-type`，不静默兜底。
  */
 
-import { SamplerError, SamplerRegistry, type HeightSampler } from "scene-framework";
+import { SamplerError, SamplerRegistry, resolveHeightSampler, type HeightFieldDecl, type HeightSampler } from "scene-framework";
 
 /** 采样器描述符里 `wrap` 的取值：UV 越界如何回退。 */
 export type WrapMode = "clamp" | "repeat" | "mirror";
@@ -87,31 +87,56 @@ export function createBitmapSampler(params: Record<string, unknown>): HeightSamp
 /** 内置采样器注册表：预设名即采样器类型名。 */
 export const SURFACE_SAMPLERS = new SamplerRegistry();
 
-SURFACE_SAMPLERS.register("corrugation", () => {
-  /** 瓦楞：沿 U 的余弦肋条。 */
-  return (u: number) => 0.5 + 0.5 * Math.cos(u * Math.PI * 2 * 8);
-});
+/**
+ * 通用高度场：所有几何置换采样都走 framework 的 `HeightFieldDecl` 描述符。
+ *
+ * 旧 `corrugation / grille / dimple` 不再保留平行函数，分别等价于：
+ * - corrugation → features: ribbing(pitch=8)
+ * - grille      → features: ribbing(pitch=6) + 双向叠加（由描述符层组合）
+ * - dimple      → 低频 radial 噪声/斑块
+ * 配方只换参数，不新增采样器代码路径。
+ */
+SURFACE_SAMPLERS.register("heightField", (params) =>
+  resolveHeightSampler(params as unknown as HeightFieldDecl),
+);
 
-SURFACE_SAMPLERS.register("grille", () => {
-  /** 格栅：U/V 双向窄脊，交叉处略高。 */
-  return (u: number, v: number) => {
-    const su = Math.pow(0.5 + 0.5 * Math.cos(u * Math.PI * 2 * 6), 8);
-    const sv = Math.pow(0.5 + 0.5 * Math.cos(v * Math.PI * 2 * 6), 8);
-    return Math.min(1, su + sv);
-  };
-});
-
-SURFACE_SAMPLERS.register("dimple", () => {
-  /** 压痕：低频块状起伏。 */
-  return (u: number, v: number) => {
-    const r = Math.hypot(u - 0.5, v - 0.5);
-    return 0.5 + 0.5 * Math.cos(r * Math.PI * 4);
-  };
-});
-
+/** 位图高度场：数据驱动灰度，仍由通用 heightField 消费。 */
 SURFACE_SAMPLERS.register("bitmap", (params) => createBitmapSampler(params));
 
-/** 内置预设名（不含数据驱动的 `bitmap`）。 */
+/** 兼容旧配方名：映射到通用高度场描述符，不在此保留第二份数学实现。 */
+SURFACE_SAMPLERS.register("corrugation", () =>
+  resolveHeightSampler({
+    source: "feature",
+    baseline: 0.5,
+    amplitude: 0.25,
+    features: [{ type: "ribbing", params: { pitch: 8 }, weight: 1 }],
+  }),
+);
+
+/** 兼容旧配方名：格栅双向肋条，仍由通用特征算子组合。 */
+SURFACE_SAMPLERS.register("grille", () =>
+  resolveHeightSampler({
+    source: "feature",
+    baseline: 0.5,
+    amplitude: 0.2,
+    features: [
+      { type: "ribbing", params: { pitch: 6 }, weight: 0.6 },
+      { type: "cellSpots", params: { freq: 6, cover: 0.4, radius: 0.5 }, weight: 0.4 },
+    ],
+  }),
+);
+
+/** 兼容旧配方名：低频块状压痕，由通用噪声场给出。 */
+SURFACE_SAMPLERS.register("dimple", () =>
+  resolveHeightSampler({
+    source: "noise",
+    noise: { scale: 3, octaves: 2 },
+    baseline: 0.5,
+    amplitude: 0.22,
+  }),
+);
+
+/** 内置预设名（兼容旧配方；新配方直接写 heightField 描述符）。 */
 export const BUILTIN_SURFACE_PRESETS: readonly string[] = ["corrugation", "grille", "dimple"];
 
 /**

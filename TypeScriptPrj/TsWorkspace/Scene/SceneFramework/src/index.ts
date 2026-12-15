@@ -141,6 +141,45 @@ export {
 export type { VoronoiSample } from "./procedural/noise.js";
 export type { BakedPixels, SurfaceSample } from "./procedural/surface.js";
 export { bakeMapPixels } from "./procedural/surface.js";
+export type { NoiseDomainDecl, ResolvedNoiseDomain, DomainSample } from "./procedural/noiseDomain.js";
+export { resolveNoiseDomain, sampleNoise, sampleDomain } from "./procedural/noiseDomain.js";
+export type {
+  HeightFieldDecl,
+  HeightFeatureDecl,
+  HeightMaskDecl,
+  HeightBlend,
+  HeightSource,
+  ResolvedHeightField,
+} from "./procedural/heightField.js";
+export { resolveHeightField, resolveHeightSampler, sampleHeightField } from "./procedural/heightField.js";
+export type {
+  SurfaceLayerDecl,
+  SurfaceLayersDecl,
+  SurfaceLayerKind,
+  ColorEditDecl,
+} from "./procedural/layerGraph.js";
+export { resolveLayerSurface, validateLayerTree } from "./procedural/layerGraph.js";
+export type { SurfaceResolveDecl, SurfaceResolveResult, SurfaceResolveCode } from "./procedural/surfaceResolver.js";
+export { resolveSurface, requireSurface } from "./procedural/surfaceResolver.js";
+export type {
+  GenericMaterialDecl,
+  MaterialLayerDecl,
+  SignalDecl,
+  SignalOperator,
+  ChannelTargetDecl,
+  ProjectionMode,
+  TriplanarDecl,
+  TilingDecl,
+} from "./procedural/genericMaterial.js";
+export { resolveGenericMaterial, validateGenericMaterial, evaluateSignal } from "./procedural/genericMaterial.js";
+export type { SurfaceChannelsDecl, BakedTexture, TextureQualityReport } from "./procedural/texturePipeline.js";
+export {
+  resolveChannels,
+  bakeDepthPixels,
+  measureTextureQuality,
+  bakeTexture,
+  textureQuality,
+} from "./procedural/texturePipeline.js";
 export type { PresetFactory, Rgb, SurfaceFn } from "./procedural/presets/index.js";
 export {
   profileAlbedo,
@@ -163,6 +202,14 @@ export {
   asphaltSample,
   corrugatedSample,
 } from "./procedural/presets/index.js";
+export {
+  GENERIC_SAMPLES,
+  genericConcrete,
+  genericWood,
+  genericBrushedMetal,
+  genericFabric,
+  genericRust,
+} from "./procedural/presets/genericSamples.js";
 export {
   DEFAULT_SURFACE_PROFILE,
   SURFACE_PROFILES,

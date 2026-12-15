@@ -5,7 +5,7 @@
  * 不得出现函数、闭包、类实例。
  */
 
-import type { SceneDecl } from "scene-framework";
+import type { SceneDecl, SurfaceChannelsDecl, SurfaceLayersDecl, GenericMaterialDecl } from "scene-framework";
 import type { SkeletonDecl } from "./skeleton.js";
 export type Vec3Tuple = [number, number, number];
 
@@ -101,13 +101,21 @@ export interface SceneBudget {
 }
 
 export interface SurfaceDecl {
+  /** 解析模式：`generic` 通用参数管线（默认）；`layers` 旧图层树；`preset` 旧闭包。 */
+  mode?: "preset" | "layers" | "generic";
   /** 预设名，见 materials.ts 的 SURFACE_PRESETS。 */
-  preset: string;
+  preset?: string;
   params?: Record<string, unknown>;
+  /** 声明式图层树（mode=layers）；可 JSON 往返。 */
+  layers?: SurfaceLayersDecl;
+  /** 通用材质描述符（mode=generic）：所有模型共用一份逻辑，只改参数。 */
+  generic?: GenericMaterialDecl;
   /** 贴图边长；缺省取 budget.maxTextureSize。 */
   size?: number;
   normalStrength?: number;
   wrapNormals?: boolean;
+  /** 通道开关；缺省 albedo/normal/orm 开启，depth 关闭。 */
+  channels?: SurfaceChannelsDecl;
 }
 
 export interface MaterialDecl {
@@ -122,6 +130,9 @@ export interface MaterialDecl {
   doubleSided?: boolean;
   surface?: SurfaceDecl;
 }
+
+/** 集中材质库条目（与注册表 `MaterialRegistryEntry` 对齐）。 */
+export type MaterialRegistryDecl = MaterialDecl;
 
 // ─── loc 规则声明（JSON 版过程化规则）────────────────────────
 
@@ -273,6 +284,8 @@ export interface SceneRecipe {
   skeleton?: SkeletonDecl;
   locRules?: Record<string, LocRuleDecl>;
   materials?: MaterialDecl[];
+  /** 集中材质库：id → 材质声明；与内置表合并，几何槽位只引用 id。 */
+  materialLibrary?: MaterialRegistryDecl[];
   props?: { use?: string[] };
   budget?: SceneBudget;
 }

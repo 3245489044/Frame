@@ -7,6 +7,7 @@
  */
 
 import { mat4TransformPoint } from "scene-framework";
+import type { SurfaceMeta } from "../recipe/materials.js";
 import type { Vec3Tuple } from "../recipe/schema.js";
 import { SceneBakeError } from "../errors.js";
 import { parseGlbFile } from "../glb/parse.js";
@@ -20,13 +21,7 @@ export interface PartMaterial {
   readonly roughness: number;
   readonly emissive: Vec3Tuple;
   readonly doubleSided: boolean;
-  readonly surface: {
-    readonly preset: string;
-    readonly params: Readonly<Record<string, unknown>>;
-    readonly size: number;
-    readonly normalStrength: number;
-    readonly wrapNormals: boolean;
-  } | null;
+  readonly surface: SurfaceMeta | null;
   /** 内容指纹：同一份材质声明才算同一份（同名不同参时用它区分）。 */
   readonly digest: string;
 }
@@ -102,10 +97,20 @@ export function readPartGlb(path: string): PartGlb {
       roughnessFactor?: unknown;
     };
     const extras = (material.extras ?? {}) as {
-      surface?: { preset?: unknown; params?: unknown; size?: unknown; normalStrength?: unknown; wrapNormals?: unknown };
+      surface?: {
+        preset?: unknown;
+        params?: unknown;
+        size?: unknown;
+        normalStrength?: unknown;
+        wrapNormals?: unknown;
+        mode?: unknown;
+        layers?: unknown;
+        generic?: unknown;
+        channels?: unknown;
+      };
     };
     const surfaceDecl = extras.surface;
-    const surface =
+    const surface: SurfaceMeta | null =
       surfaceDecl && typeof surfaceDecl.preset === "string"
         ? {
             preset: surfaceDecl.preset,
@@ -113,6 +118,20 @@ export function readPartGlb(path: string): PartGlb {
             size: typeof surfaceDecl.size === "number" ? surfaceDecl.size : 0,
             normalStrength: typeof surfaceDecl.normalStrength === "number" ? surfaceDecl.normalStrength : 1,
             wrapNormals: surfaceDecl.wrapNormals !== false,
+            mode:
+              surfaceDecl.mode === "layers"
+                ? ("layers" as const)
+                : surfaceDecl.mode === "generic"
+                  ? ("generic" as const)
+                  : ("preset" as const),
+            layers: surfaceDecl.layers as SurfaceMeta["layers"],
+            generic: surfaceDecl.generic as SurfaceMeta["generic"],
+            channels: {
+              albedo: true,
+              normal: true,
+              orm: true,
+              depth: (surfaceDecl.channels as { depth?: unknown } | undefined)?.depth === true,
+            },
           }
         : null;
     const entry: PartMaterial = {

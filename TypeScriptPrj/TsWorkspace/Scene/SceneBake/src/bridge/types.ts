@@ -115,10 +115,10 @@ export interface BridgeKindRule {
   readonly sizeOf?: (prop: BridgeProp) => readonly [number, number, number] | undefined;
 }
 
-/** 材质声明（与 SceneBake MaterialDecl 对齐的桥接子集）。 */
+/** 材质声明（与集中材质库条目对齐的桥接子集）。 */
 export interface BridgeMaterial {
   readonly id: string;
-  readonly preset: "concrete" | "brushed_metal" | "wood" | "fabric";
+  readonly preset: "concrete" | "brushed_metal" | "wood" | "fabric" | "rust";
   readonly baseColor?: readonly [number, number, number];
   readonly roughness?: number;
   readonly metalness?: number;

@@ -8,6 +8,7 @@
  */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createFallbackEnvironment } from './environmentFallback.js';
 
 /** 灯光声明（主光 / 轮廓 / 补光 / 半球光口径，可逐项覆盖）。 */
 export interface LightSpec {
@@ -45,6 +46,8 @@ export class StudioLightRig {
   private readonly scene: THREE.Scene;
   private readonly lights: THREE.Light[] = [];
   private environmentTexture: THREE.Texture | null = null;
+  /** 环境贴图是否来自兜底（false = PMREM 烘焙成功；true = 已降级 CubeTexture）。 */
+  private environmentFallback = false;
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, options: StudioLightRigOptions = {}) {
     this.scene = scene;
@@ -80,12 +83,25 @@ export class StudioLightRig {
       try {
         const env = pmrem.fromScene(new RoomEnvironment(), 0.04);
         this.environmentTexture = env.texture;
-        scene.environment = env.texture;
-        scene.environmentIntensity = options.environmentIntensity ?? 1;
+        this.scene.environment = env.texture;
+        this.scene.environmentIntensity = options.environmentIntensity ?? 1;
+        this.environmentFallback = false;
+      } catch (err) {
+        // PMREM 烘焙失败（上下文丢失 / 半浮点 RT 不可用）：退纯色 CubeTexture，金属件保留基础反射。
+        console.error('[render] studio PMREM bake failed, fallback to CubeTexture', err);
+        this.environmentTexture = createFallbackEnvironment(0x8fa3b8);
+        this.scene.environment = this.environmentTexture;
+        this.scene.environmentIntensity = options.environmentIntensity ?? 1;
+        this.environmentFallback = true;
       } finally {
         pmrem.dispose();
       }
     }
+  }
+
+  /** 环境贴图是否来自兜底降级（true = PMREM 未成功，已用 CubeTexture）。 */
+  get usingFallbackEnvironment(): boolean {
+    return this.environmentFallback;
   }
 
   /** 摘除灯光与环境贴图；方向光阴影贴图随灯光释放。 */

@@ -60,6 +60,10 @@ function resolveMaterial(
           size: source.surface.size,
           normalStrength: source.surface.normalStrength,
           wrapNormals: source.surface.wrapNormals,
+          mode: source.surface.mode,
+          layers: source.surface.layers,
+          generic: source.surface.generic,
+          channels: source.surface.channels,
         }
       : null,
     digest: "",

@@ -18,7 +18,7 @@ export function validateBridgeRecipe(
   const materialIds = new Set(mapping.materials.map((m) => m.id));
 
   // 材质引用必须在映射表里声明。
-  for (const mat of recipe.materials) {
+  for (const mat of recipe.materialLibrary ?? []) {
     if (!materialIds.has(mat.id)) {
       diagnostics.push({
         severity: "error",

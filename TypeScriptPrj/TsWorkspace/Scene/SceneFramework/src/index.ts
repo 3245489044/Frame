@@ -113,6 +113,8 @@ export {
 } from "./math/vec3.js";
 export type { Aabb } from "./math/aabb.js";
 export { aabbEquals, aabbFromBox } from "./math/aabb.js";
+export type { WallSpan, WallCorner, WallCornerTolerance } from "./math/wallCorners.js";
+export { findWallCorners } from "./math/wallCorners.js";
 export { clamp, clampInt, damp, lerp, smoothstep, smoothstep01, roundTo, roundToStep, GEOM_EPS, PHYS_EPS, NORMALIZE_EPS, CROSS_ZERO_EPS, uvEdgeFade } from "./math/num.js";
 export { SPRING_MAX_STEP, springStep } from "./math/spring.js";
 export type { SpringState } from "./math/spring.js";
@@ -161,6 +163,19 @@ export type {
 export { resolveLayerSurface, validateLayerTree } from "./procedural/layerGraph.js";
 export type { SurfaceResolveDecl, SurfaceResolveResult, SurfaceResolveCode } from "./procedural/surfaceResolver.js";
 export { resolveSurface, requireSurface } from "./procedural/surfaceResolver.js";
+export {
+  readNum,
+  readInt,
+  readColor,
+  readBool,
+  readString,
+  readPositive,
+  readPositiveSet,
+  axisAlongX,
+  axisYaw,
+} from "./procedural/params.js";
+export type { Params } from "./procedural/params.js";
+
 export type {
   GenericMaterialDecl,
   MaterialLayerDecl,

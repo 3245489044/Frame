@@ -39,3 +39,49 @@ export function readBool(params: Params, key: string, fallback: boolean): boolea
   const value = params[key];
   return typeof value === "boolean" ? value : fallback;
 }
+
+/** 读字符串参数：非字符串回退兜底。 */
+export function readString(params: Params, key: string, fallback: string): string {
+  const value = params[key];
+  return typeof value === "string" ? value : fallback;
+}
+
+/**
+ * 读正数参数：有限数且 `> 0` 才采纳，否则返回 null。
+ *
+ * 供布局/装配层逐节点校验尺寸段使用：任一非法尺寸直接跳过该节点，
+ * 不再在每个循环里手写 `Number.isFinite && > 0` 判空。
+ */
+export function readPositive(params: Params, key: string): number | null {
+  const value = params[key];
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** 一组正数参数：任一缺失或非正数返回 null（调用方记跳过并继续下一节点）。 */
+export function readPositiveSet<K extends string>(
+  params: Params,
+  keys: readonly K[],
+): Record<K, number> | null {
+  const result = {} as Record<K, number>;
+  for (const key of keys) {
+    const value = readPositive(params, key);
+    if (value === null) return null;
+    result[key] = value;
+  }
+  return result;
+}
+
+/**
+ * 轴向裁决：节点参数落在 X 轴（长边沿 X）返回 true，否则 Z 轴。
+ *
+ * 同一形状两种写法：`axis: 'x'` 与 `wallAxis: 'x'` 都由这里识别，
+ * 调用方不再各自写 `String(params.axis) === 'x'`。
+ */
+export function axisAlongX(params: Params, axisKey = "axis"): boolean {
+  return readString(params, axisKey, "z") === "x";
+}
+
+/** 轴向对应的绕 Y 旋转角：X 轴 0，Z 轴 π/2。 */
+export function axisYaw(axisX: boolean): number {
+  return axisX ? 0 : Math.PI / 2;
+}

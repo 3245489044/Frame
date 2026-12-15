@@ -20,7 +20,11 @@ export interface StagePlanEntry {
   readonly excludes?: readonly string[];
   /** 依赖的其它 stage，按拓扑序执行。 */
   readonly after?: readonly string[];
-  /** 估算成本（毫秒），供分帧预算切分。 */
+  /**
+   * 估算成本（毫秒），供计划期分帧预算预分组参考。
+   * 当前 BuildScheduler 的让出决策只看真实累计墙钟，此字段暂不参与调度；
+   * 仅作声明式元数据保留，后续预算切片迭代再消费（见 O-01）。
+   */
   readonly costMs?: number;
 }
 

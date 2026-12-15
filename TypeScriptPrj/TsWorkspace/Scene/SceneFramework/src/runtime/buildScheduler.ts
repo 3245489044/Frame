@@ -6,6 +6,13 @@
  * - 单帧累计耗时达到预算就让出一帧；
  * - msPerFrame <= 0 表示不分帧，一次性跑完。
  *
+ * 职责边界（O-03）：能力位筛选 + 拓扑排序只在一处做。默认 `preplanned=false`，
+ * 调度器内部调 `planStages`；调用方若已自行 `planStages` 并按批次切好清单，
+ * 传 `preplanned: true`，调度器不再二次筛选，直接按传入顺序执行。
+ *
+ * 成本口径（O-01）：`StagePlanEntry.costMs` 目前只是计划期估算元数据，**不参与**
+ * 分帧决策；让出帧只看本轮真实累计墙钟。预分组消费 costMs 留待后续预算切片迭代。
+ *
  * 上下文 C 由调用方给出，只要求它带 `capabilities` 与 `stage` 两个字段；
  * 执行前会给 stage 一份 `stage` 已改为自身 id 的浅拷贝，原 ctx 不被污染。
  */
@@ -36,6 +43,11 @@ export interface BuildSchedulerOptions {
   readonly now?: () => number;
   /** 让出主线程一次；未注入时回退到 build 预算里的 yieldToFrame。 */
   readonly yieldToFrame?: () => Promise<void>;
+  /**
+   * 输入是否已是 `planStages` 排好的计划清单。默认 false（调度器内部筛选 + 拓扑）；
+   * 调用方已自行计划并按批次切分后传 true，跳过内部 `planStages`，避免重复筛选。
+   */
+  readonly preplanned?: boolean;
 }
 
 function defaultNow(): number {
@@ -54,14 +66,16 @@ function defaultYield(): Promise<void> {
 export class BuildScheduler<C extends BuildContextLike = BuildContextLike> {
   private readonly nowFn: () => number;
   private readonly injectedYield: (() => Promise<void>) | null;
+  private readonly preplanned: boolean;
 
   constructor(options: BuildSchedulerOptions = {}) {
     this.nowFn = options.now ?? defaultNow;
     this.injectedYield = options.yieldToFrame ?? null;
+    this.preplanned = options.preplanned ?? false;
   }
 
   async run(stages: readonly SchedulableStage<C>[], ctx: C, budget: BuildBudget): Promise<void> {
-    const planned = planStages(stages, ctx.capabilities);
+    const planned = this.preplanned ? stages : planStages(stages, ctx.capabilities);
     const framed = budget.msPerFrame > 0;
     const yieldToFrame = this.injectedYield ?? budget.yieldToFrame ?? defaultYield;
     let frameStart = framed ? this.nowFn() : 0;

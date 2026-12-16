@@ -122,7 +122,17 @@ export type { SpringState } from "./math/spring.js";
 // ─── 过程化 ──────────────────────────────────────────────────
 
 export type { Rng } from "./procedural/rng.js";
-export { createRng, hashSeed, parkMiller } from "./procedural/rng.js";
+export { createRng, hashSeed, parkMiller, numericalRecipesLcg } from "./procedural/rng.js";
+export {
+  HASH_MIX_A,
+  HASH_MIX_B,
+  FNV_OFFSET,
+  FNV_PRIME,
+  imulMix,
+  sinHash01,
+  hashString31,
+  Fnv1aHasher,
+} from "./procedural/digest.js";
 export { canonical, digestOf } from "./hash.js";
 export {
   clamp01,

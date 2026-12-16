@@ -83,3 +83,17 @@ export function parkMiller(seed: number): () => number {
     return state / 2147483647;
   };
 }
+
+/**
+ * Numerical Recipes LCG（1664525 / 1013904223）。
+ *
+ * 与 `createRng`（mulberry32）、`parkMiller` 序列互不通用；这是兼容旧产品
+ * 私造步进口径的廉价线性同余源，只要求逐位可复现，不追求统计质量。
+ */
+export function numericalRecipesLcg(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}

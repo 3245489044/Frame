@@ -46,6 +46,8 @@
     <Compile Remove="Mathematics.Tests\**\*.cs" />
     <!-- ★ 通用公式拟合离线框架（Mathematics.Tools）：独立 Exe，不进伞聚合；只排除源码，不引用 -->
     <Compile Remove="Mathematics.Tools\**\*.cs" />
+    <!-- ★ RoslynMethod.Tools（离线工具子树）：独立 Exe 工程，不进伞聚合；排除源码避免聚合编译缺独立工程引用 -->
+    <Compile Remove="RoslynMethod.Tools\**\*.cs" />
     <Compile Remove="RoslynMethod\**\*.cs" />
     <!-- ★ WinFormsValueContract：物理位于 Plate 下但不可纳入聚合（依赖 ParameterResolver→Plate 导致循环），仅排除源码避免 Plate.dll 重复编译 -->
     <Compile Remove="WinFormsValueContract\**\*.cs" />

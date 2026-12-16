@@ -164,6 +164,9 @@
     <ProjectReference Include="$(Proj_Modules_Frameworks_MotionKernel)" />
     <!-- 同步协议 MVP（Modules\Frameworks\Sync）：协议 v1 契约 + 进程内三端环路；下游仅经本聚合工程消费 -->
     <ProjectReference Include="$(Proj_Sync)" />
+    <!-- 工具命令行契约内核（Modules\\Frameworks\\ToolCommandFramework，L1、BCL-only）：
+         命令行解析/参数取值规范化/动作目录绑定校验/命令注册表/日期归一；供 Agent.Tool 与 CLI 工具共用 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_ToolCommandFramework)" />
   </ItemGroup>
 
   <!-- 排除通过 ProjectReference 引用的子项目源代码，避免与 DLL 引用冲突 -->
@@ -210,6 +213,7 @@
     <Compile Remove="Frameworks\SurfaceEffectivePlan\**\*.cs" />
     <Compile Remove="Frameworks\Frame\**\*.cs" />
     <Compile Remove="Frameworks\FrameLink\**\*.cs" />
+    <Compile Remove="Frameworks\ToolCommandFramework\**\*.cs" />
     <!-- 文件系统占用分析内核（Modules\Frameworks\FileSystemAnalysis，L1、BCL + TConfig/Registry）：
          只读盘符概览 / 大文件扫描 / 目录占用，输出 HTML/Markdown 字符串；注册 Disk_* 命令，零 Agent/UI 依赖 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FileSystemAnalysis)" />

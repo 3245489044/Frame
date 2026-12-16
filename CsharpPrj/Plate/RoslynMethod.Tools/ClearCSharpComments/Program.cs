@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Modules.Frameworks.ToolCommand;
 using RoslynSpace.RoslynSyntaxUtilities.Base;
 
 namespace RoslynMethod.Tools.ClearCSharpComments;
@@ -26,31 +27,21 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        string root = ".";
-        bool whatIf = false;
-
-        for (int i = 0; i < args.Length; i++)
+        var parsed = CommandLine.Parse(args);
+        if (parsed.Help)
         {
-            switch (args[i].ToLowerInvariant())
-            {
-                case "-path":
-                case "--path":
-                    if (i + 1 < args.Length)
-                    {
-                        root = args[++i];
-                    }
-
-                    break;
-                case "-whatif":
-                case "--whatif":
-                    whatIf = true;
-                    break;
-                case "-h":
-                case "--help":
-                    PrintUsage();
-                    return 0;
-            }
+            PrintUsage();
+            return 0;
         }
+
+        string root = ".";
+        if (parsed.Options.TryGetValue("Path", out var pathOption) &&
+            pathOption.ValueKind == System.Text.Json.JsonValueKind.String)
+        {
+            root = ArgumentValues.GetString(pathOption) ?? ".";
+        }
+        var whatIf = parsed.Options.TryGetValue("Whatif", out var whatIfOption) &&
+                     ArgumentValues.GetBool(whatIfOption) == true;
 
         if (!Directory.Exists(root))
         {

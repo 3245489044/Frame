@@ -9,6 +9,8 @@
 
   <ItemGroup>
     <ProjectReference Include="$(Proj_RoslynMethod_Core)" />
+    <!-- 命令行解析/取值归一单源（Frame L1 通用内核）：与 Agent.Tool 共用同一参数语义 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_ToolCommandFramework)" />
   </ItemGroup>
 
   <ItemGroup>

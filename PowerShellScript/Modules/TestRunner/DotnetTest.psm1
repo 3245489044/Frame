@@ -119,15 +119,21 @@ function Get-TestTrxFileName {
     else { $base = [string]$Unit.ProjectName }
     if ([string]::IsNullOrWhiteSpace($base)) { $base = 'unit' }
 
-    $invalid = [IO.Path]::GetInvalidFileNameChars()
-    $sb = New-Object System.Text.StringBuilder
-    foreach ($ch in $base.ToCharArray()) {
-        if ($invalid -contains $ch) { [void]$sb.Append('_') } else { [void]$sb.Append($ch) }
+    # VSTest trx logger 的 LogFileName 不接受 & = ! 等过滤语法字符；
+    # 只保留文件系统与 logger 双安全字符，改动过则附原文哈希维持跨单元唯一。
+    $safe = [regex]::Replace($base, '[^A-Za-z0-9._-]', '_').Trim().TrimEnd('.', '_')
+    if ($safe -ne $base) {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($base))
+            $hash = (@($hashBytes | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 8)
+        }
+        finally { $sha.Dispose() }
+        $safe = $safe + '_' + $hash
     }
-    $name = $sb.ToString().Trim().TrimEnd('.', '_')
-    if ([string]::IsNullOrWhiteSpace($name)) { $name = 'unit' }
-    if ($name.Length -gt 120) { $name = $name.Substring(0, 120) }
-    return ($name + '.trx')
+    if ([string]::IsNullOrWhiteSpace($safe)) { $safe = 'unit' }
+    if ($safe.Length -gt 120) { $safe = $safe.Substring(0, 120) }
+    return ($safe + '.trx')
 }
 
 function Invoke-TestUnit {

@@ -294,17 +294,18 @@ namespace Share.TaskStatusPool.TaskPool
             // U3：唯一入队初始化点（播种/视图镜像等宿主语义）；异常即 fail-fast，不落库。
             _initializer?.Initialize(item);
 
-            var id = await _persistence.EnqueueAsync(item, ct).ConfigureAwait(false);
             _kinds[item.TaskKey] = item.Kind;
             _activeFlags[item.TaskKey] = item is IActivatableTaskPoolItem activatable ? activatable.Active : true;
             // 可重跑语义：重新入队时，仅当内存态为终态/幽灵态（Completed/Faulted/Cancelled）才重置为 NotStarted；
             // 否则 GetOrCreate 返回旧终态会导致任务不再出队（清理后重跑同 taskKey 失效）。在途（Running/Paused）由上层守卫拦截，不在此重置。
+            // 必须在持久化落行之前复位：落行后消费循环可能立即取走并完成，事后再写内存态会把 Completed 覆盖回 NotStarted。
             var state = _states.GetOrCreate(item.TaskKey);
             var cur = state.CurrentState;
             if (TaskStatusSemantics.IsTerminal(cur))
             {
                 state.TryTransitionTo(TaskExecutionStatus.NotStarted, _ => true);
             }
+            var id = await _persistence.EnqueueAsync(item, ct).ConfigureAwait(false);
             await _signal.Writer.WriteAsync(true, ct).ConfigureAwait(false);
             // 状态迁移真值：from 取复位前真实内存态（消除恒 NotStarted→NotStarted 的日志失真——取消/完成后重跑可见 Cancelled/Completed→NotStarted）。
             Emit(item.TaskKey, cur, TaskExecutionStatus.NotStarted, "enqueued");

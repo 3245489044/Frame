@@ -311,8 +311,11 @@ function Get-VerifyScopeFingerprintInternal {
             'Projects\BuildFramework\Entry\Build-Product.ps1',
             'Projects\BuildFramework\Mapping\BuildScope.psm1',
             'Projects\BuildFramework\Safety\BakeFreshness.psm1',
+            'Projects\BuildFramework\Safety\LogMessageContract.psm1',
             'Frame\PowerShellScript\Share\Build\Invoke-ChangeVerify.ps1',
+            'Frame\PowerShellScript\Modules\TestRunner\DotnetTest.psm1',
             'Environment\CentralTest\Invoke-CentralTest.ps1',
+            'Environment\CentralTest\Internal\Invoke-AgentRegression.ps1',
             'Environment\CentralTest\Internal\Run-CSharpTests.ps1')) {
         $toolFull = Join-Path $RepoRoot $toolRel
         $toolHash = if (Test-Path -LiteralPath $toolFull -PathType Leaf) { (Get-FileHash -LiteralPath $toolFull -Algorithm SHA256).Hash.ToLowerInvariant() } else { 'missing' }

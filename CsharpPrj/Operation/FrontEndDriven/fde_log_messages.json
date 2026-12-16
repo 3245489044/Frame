@@ -1424,7 +1424,7 @@
     },
     "raw.device.output": {
       "template": "[\u539F\u59CB\u8BBE\u5907\u8F93\u51FA] {line}",
-      "level": "Info",
+      "level": "Debug",
       "category": "System",
       "role": "fact.detail",
       "carried": [

@@ -152,6 +152,10 @@
         }
 
         # ---------- 生效 ----------
+        'invoke-verify-change' = @{
+            Kind = 'Ps'
+            Target = '..\PowerShellScript\Share\Build\Invoke-ChangeVerify.ps1'
+        }
         'invoke-buildeffective' = @{
             Kind = 'Ps'
             Target = '..\..\Projects\BuildFramework\Entry\Build-Effective.ps1'

@@ -168,14 +168,23 @@ public sealed class UsharpDocumentCodec : IDocumentCodec
     }
 
     /// <summary>
-    /// 解析记录头（<c>[Record] &lt;id&gt;: table=&lt;t&gt; | key=&lt;k&gt;</c>）：以**首个** <c>:</c> 分隔 id 与头字段。
+    /// 解析记录头（<c>[Record] &lt;id&gt;: table=&lt;t&gt; | key=&lt;k&gt;</c>）：
+    /// 以「<c>:</c> + 空白（或行尾）」分隔 id 与头字段；id 自身可含冒号（如 <c>history_root:history:{id}</c> / <c>task:{key}</c>）。
     /// Unparsed/DuplicateKeys 原样保留给调用方失败判定，禁止坏段或重复 table/key 被静默覆盖。
     /// </summary>
     private static (string Id, string? Table, string? Key,
         IReadOnlyList<string> Unparsed, IReadOnlyList<string> DuplicateKeys) ParseRecordHeader(string head)
     {
         var rest = head[UsharpLanguage.RecordPrefix.Length..].TrimStart();
-        var sep = rest.IndexOf(':');
+        var sep = -1;
+        for (var i = 0; i < rest.Length; i++)
+        {
+            if (rest[i] == ':' && (i + 1 == rest.Length || char.IsWhiteSpace(rest[i + 1])))
+            {
+                sep = i;
+                break;
+            }
+        }
         var id = sep >= 0 ? rest[..sep].Trim() : rest.Trim();
         string? table = null, key = null;
         IReadOnlyList<string> unparsed = Array.Empty<string>();

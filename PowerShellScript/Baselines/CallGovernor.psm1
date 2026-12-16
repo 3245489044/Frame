@@ -296,12 +296,27 @@ function Get-VerifyScopeFingerprintInternal {
 
     $changedRecords = @(Get-VerifyPathRecords -RepoRoot $RepoRoot -Paths $Changed)
     $builder = [System.Text.StringBuilder]::new()
-    [void]$builder.Append('verify-scope-v2|action|').Append($Action).Append("`n")
+    [void]$builder.Append('verify-scope-v3|action|').Append($Action).Append("`n")
     [void]$builder.Append('changed-count|').Append($changedRecords.Count).Append("`n")
     # 验证面选择参数（-Project/-Test/-Case/-Class/...）是指定闭包的结构事实：
     # 不入摘要时不同测试工程得到同一指纹（实测撞到历史 fail 条目 ⇒ 永久拒绝复验）。
     foreach ($scopeArg in @($ScopeArgs | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ } | Sort-Object)) {
         [void]$builder.Append('scope-arg|').Append($scopeArg).Append("`n")
+    }
+    # 工具脚本内容进入指纹：修复构建/测试框架脚本后即视为新闭包，允许合理复跑。
+    foreach ($toolRel in @(
+            'Frame\Invoke\Invoke-Frame.ps1',
+            'Frame\PowerShellScript\Baselines\CallGovernor.psm1',
+            'Projects\BuildFramework\Entry\Build-Effective.ps1',
+            'Projects\BuildFramework\Entry\Build-Product.ps1',
+            'Projects\BuildFramework\Mapping\BuildScope.psm1',
+            'Projects\BuildFramework\Safety\BakeFreshness.psm1',
+            'Frame\PowerShellScript\Share\Build\Invoke-ChangeVerify.ps1',
+            'Environment\CentralTest\Invoke-CentralTest.ps1',
+            'Environment\CentralTest\Internal\Run-CSharpTests.ps1')) {
+        $toolFull = Join-Path $RepoRoot $toolRel
+        $toolHash = if (Test-Path -LiteralPath $toolFull -PathType Leaf) { (Get-FileHash -LiteralPath $toolFull -Algorithm SHA256).Hash.ToLowerInvariant() } else { 'missing' }
+        [void]$builder.Append('tool|').Append($toolRel.Replace('\', '/').ToLowerInvariant()).Append('|').Append($toolHash).Append("`n")
     }
     foreach ($record in $changedRecords) { Add-VerifyPathDigest -Builder $builder -Kind 'changed' -Record $record }
     foreach ($record in @(Get-VerifyPathRecords -RepoRoot $RepoRoot -Paths $ClosurePath)) {

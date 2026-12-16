@@ -393,11 +393,11 @@ namespace Share.TaskStatusPool.TaskPool
             // 重启回填（ProcessPendingAsync）产生的是持久化 Paused 行，本进程没有处理体，不能复活成无人执行的 Running。
             if (IsInFlight(taskKey) && _pauses.TryGetValue(taskKey, out var handle) && handle.IsPaused)
             {
-                handle.Resume(); // 唤醒在途处理体
                 if (state.TryResume())
                 {
                     await _persistence.UpdateStatusAsync(taskKey, TaskExecutionStatus.Paused, TaskExecutionStatus.Running, ct).ConfigureAwait(false);
                     Emit(taskKey, TaskExecutionStatus.Paused, TaskExecutionStatus.Running, "resumed");
+                    handle.Resume(); // 状态与持久化恢复后再唤醒，避免处理体完成时仍见 Paused
                 }
             }
             else if (state.TryTransitionTo(TaskExecutionStatus.NotStarted, s => s == TaskExecutionStatus.Paused))
@@ -471,12 +471,12 @@ namespace Share.TaskStatusPool.TaskPool
 
                 if (IsInFlight(id) && _pauses.TryGetValue(id, out var handle) && handle.IsPaused)
                 {
-                    handle.Resume();
                     if (state.TryResume())
                     {
                         await _persistence.UpdateStatusAsync(id, TaskExecutionStatus.Paused, TaskExecutionStatus.Running, ct).ConfigureAwait(false);
                         Emit(id, TaskExecutionStatus.Paused, TaskExecutionStatus.Running, "resumed-all");
                         count++;
+                        handle.Resume(); // 状态与持久化恢复后再唤醒，避免处理体完成时仍见 Paused
                     }
                 }
                 else if (state.TryTransitionTo(TaskExecutionStatus.NotStarted, s => s == TaskExecutionStatus.Paused))

@@ -36,7 +36,7 @@ param(
         'search-repo', 'test-jsonfiles',
         'locate-batch', 'call-shell',
         'invoke-regression', 'locate-test', 'locate-build', 'locate-port', 'locate-failure',
-        'invoke-buildeffective', 'launch', 'invoke-launch-selftest', 'launch-smoke', 'llm-gate',
+        'invoke-buildeffective', 'invoke-verify-change', 'launch', 'invoke-launch-selftest', 'launch-smoke', 'llm-gate',
         'build',
         'invoke-specgen', 'get-spec-chain', 'new-spec-chain', 'use-spec-chain', 'set-spec-chain',
         'remove-spec-chain', 'new-specchains', 'foreach-speccase', 'test-specrefs', 'get-specgenerated',
@@ -77,6 +77,9 @@ param(
     [ValidateSet('default', 'agent', 'infra')]
     [string]$Matrix = 'default',
     [string[]]$Test = @(),
+    # 测试快慢分组：fast = 排除慢类别；slow = 仅慢类别（TestCategory 约定见 TestCategories.cs）。
+    [ValidateSet('', 'all', 'fast', 'slow')]
+    [string]$Speed = '',
     # 验证分档（空 = 历史行为；fast = 仅静态判据，零构建/零用例）
     [ValidateSet('', 'fast', 'standard', 'full')]
     [string]$Tier = '',
@@ -336,6 +339,7 @@ $scopeArgs = @(
     @($Class | ForEach-Object { 'class=' + [string]$_ })
     @($Only | ForEach-Object { 'only=' + [string]$_ })
     $(if ($TestSet) { 'testset=' + $TestSet })
+    $(if ($Speed) { 'speed=' + $Speed })
     $(if ($Tier) { 'tier=' + $Tier })
     $(if ($Domain) { 'domain=' + $Domain })
 )
@@ -403,7 +407,7 @@ $ledger = Open-CallLedger -Policy $callPolicy -RepoRoot $repoRoot -Batch $Batch 
 # 批次/相位经进程环境向子进程传播（账实对账只读结构事实；不改变任何判定）
 [Environment]::SetEnvironmentVariable('WF_CALL_BATCH', $Batch)
 [Environment]::SetEnvironmentVariable('WF_CALL_PHASE', $Phase)
-$script:GateBoundedActions = @('invoke-regression', 'invoke-buildeffective')
+$script:GateBoundedActions = @('invoke-regression', 'invoke-buildeffective', 'invoke-verify-change')
 $boundedChild = ($env:WF_GATE_BOUNDED_CHILD -eq '1')
 $isVerifyAction = (Get-CallActionClass -Policy $callPolicy -Action $Action) -eq 'verify'
 # 验证闭包含产物面：重烘后 changed 内容不变，但被验证的 dll 已变 ⇒ 必须允许一次新领取。

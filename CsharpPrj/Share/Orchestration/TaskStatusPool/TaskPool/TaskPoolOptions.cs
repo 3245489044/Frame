@@ -22,6 +22,9 @@ public sealed class TaskPoolOptions
     /// 容量门先于取件（C4）：不得先持久化 Running 再排队等容量。</summary>
     public int CapacityWaitMs { get; set; } = 5_000;
 
+    /// <summary>优雅停机时等待在途 worker 自然收尾并提交终态的预算（毫秒）。默认 5000；超时后再取消剩余 worker 并收敛为终态。</summary>
+    public int StopDrainTimeoutMs { get; set; } = 5_000;
+
     /// <summary>组策略单源（成员上限 / 完成判定 / 等待语义 / 组超时 / 探针缺失策略）。
     /// 标量属性为声明面兼容转发，真实值只存于本对象（SingleImplementation）。</summary>
     public GroupPolicy Group { get; set; } = new();

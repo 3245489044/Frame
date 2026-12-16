@@ -44,12 +44,41 @@ public static class KvUsharpTable
         "[Doc] TEXT NOT NULL",
     };
 
+    /// <summary>共享 ur_tasks 结构：三列真源 + 显式可查询列（任务池与快照共用同表）。</summary>
+    public static readonly string[] TaskTableColumns =
+    {
+        "[Id] INTEGER PRIMARY KEY AUTOINCREMENT",
+        "[NodeKey] TEXT NOT NULL UNIQUE",
+        "[Doc] TEXT NOT NULL",
+        "[ThreadId] TEXT",
+        "[Status] TEXT",
+        "[Priority] INTEGER",
+    };
+
     /// <summary>建表 SQL：<paramref name="columns"/> 缺省（null/空）⇒ 回落手写 <see cref="SchemaColumns"/>。</summary>
     public static string CreateSql(string table, IReadOnlyList<string>? columns = null)
         => PersistenceHelper.CreateTableSql(table, columns is { Count: > 0 } ? columns.ToArray() : SchemaColumns);
 
     public static void EnsureCreated(IDbCommandExecutor executor, string table, IReadOnlyList<string>? columns = null)
         => executor.ExecuteNonQuery(CreateSql(table, columns));
+
+    /// <summary>幂等补列（兼容既有三列表增量迁移显式列）：表不存在/列已存在时跳过。</summary>
+    public static void EnsureColumn(IDbCommandExecutor executor, string table, string columnName, string columnDef)
+    {
+        var cols = executor.ExecuteQuery($"PRAGMA table_info([{table}])")
+            .Select(r => (r.TryGetValue("name", out var v) ? v?.ToString() : null) ?? string.Empty)
+            .Where(n => n.Length > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (cols.Count == 0 || cols.Contains(columnName)) return;
+        executor.ExecuteNonQuery($"ALTER TABLE [{table}] ADD COLUMN {columnDef};");
+    }
+
+    /// <summary>丢弃旧表达式索引并用普通列索引替代（避免 sqlite_master 依赖应用自定义函数）。</summary>
+    public static void ReplaceIndex(IDbCommandExecutor executor, string table, string indexName, string columnsSql)
+    {
+        executor.ExecuteNonQuery($"DROP INDEX IF EXISTS [{indexName}];");
+        executor.ExecuteNonQuery($"CREATE INDEX IF NOT EXISTS [{indexName}] ON [{table}]({columnsSql});");
+    }
 
     /// <summary>
     /// 表结构收敛**单入口**：按 <see cref="TableConvergencePolicy"/> 分派（保数据迁移 / 丢弃重建）。
@@ -108,7 +137,9 @@ public static class KvUsharpTable
             .Where(n => n.Length > 0)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (cols.Count == 0) return false;                                   // 表不存在（EnsureCreated 先建）
-        if (cols.SetEquals(new[] { "Id", "NodeKey", "Doc" })) return false;  // 已是纯三列
+        // 已是 Doc 载体（含显式派生列）⇒ 不清空；旧结构（无 Doc / 含 IndexJson / Json）仍按原策略丢弃重建。
+        if (cols.Contains("Id") && cols.Contains("NodeKey") && cols.Contains("Doc")
+            && !cols.Contains("IndexJson") && !cols.Contains("Json")) return false;
         executor.ExecuteNonQuery($"DROP TABLE [{table}];");
         return true;
     }

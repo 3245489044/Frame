@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Modules.Foundations.Storage;
@@ -20,7 +21,7 @@ namespace Operation.HierarchyMethod.Nodes {
     /// 类型保真往返；数据载荷持久化、重启可恢复。检索按 ThreadId 过滤 + afterId 分页。
     /// 从 Agent.Core 下沉（SingleImplementation / TH-12）：实现 <see cref="INodeOutputStore"/> 端口，框架 LLM-free、零 Agent 依赖。
     /// </summary>
-    public sealed class NodeOutputStore : INodeOutputStore, INodeOutputMetadataWriter, INodeOutputRoundWriter
+    public sealed class NodeOutputStore : INodeOutputStore, INodeContextReader, INodeOutputMetadataWriter, INodeOutputRoundWriter
     {
         private readonly INodeStore _nodes;
         private readonly string _defaultWorkflowId;
@@ -108,6 +109,59 @@ namespace Operation.HierarchyMethod.Nodes {
             if (!BelongsTo(rec, wf)) return null;
             var ownerWf = string.IsNullOrEmpty(rec.ThreadId) ? wf : rec.ThreadId;
             return BuildOutput(ownerWf, nodeKey, Plate.DslMethod.Usharp.UsharpValueJson.ToPayloadText(rec.Payload));
+        }
+
+        /// <summary>
+        /// 上下文消费读取：标准输出端口（Outputs.Ports）优先；节点存在但无端口信封时，将原始载荷显式回退为
+        /// 单一 payload 端口（<see cref="NodeContextReadResult.IsRawFallback"/>=true）。与 <see cref="TryGetNodeOutputAsync"/>
+        /// 的“仅标准输出”语义隔离，避免原始业务节点污染枚举/工作流端口消费。
+        /// </summary>
+        public async Task<NodeContextReadResult> TryGetNodeContextAsync(
+            string workflowId, string nodeKey, CancellationToken ct = default)
+        {
+            var wf = NormalizeWf(workflowId);
+            var rec = await _nodes.GetAsync(nodeKey, ct).ConfigureAwait(false);
+            if (rec == null && NodeInstanceRef.IsInstanceStorageKey(nodeKey))
+                rec = await _nodes.GetAsync(NodeInstanceRef.StripInstance(nodeKey), ct).ConfigureAwait(false);
+            if (rec == null)
+                return NodeContextReadResult.Failed(
+                    NodeContextFailureCodes.NodeNotFound, $"节点不存在：{nodeKey}");
+
+            if (!BelongsTo(rec, wf))
+                return NodeContextReadResult.Failed(
+                    NodeContextFailureCodes.WorkflowMismatch,
+                    $"节点归属工作流 '{rec.ThreadId}'，与期望工作流 '{wf}' 不匹配",
+                    ownerWorkflowId: rec.ThreadId);
+
+            var ownerWf = string.IsNullOrEmpty(rec.ThreadId) ? wf : rec.ThreadId;
+            var payloadText = Plate.DslMethod.Usharp.UsharpValueJson.ToPayloadText(rec.Payload);
+            var output = BuildOutput(ownerWf, nodeKey, payloadText);
+            if (output is not null)
+                return NodeContextReadResult.FromOutput(output, rawFallback: false, ownerWorkflowId: ownerWf);
+
+            if (string.IsNullOrWhiteSpace(payloadText))
+                return NodeContextReadResult.Failed(
+                    NodeContextFailureCodes.NodeEmpty, $"节点存在但载荷为空：{nodeKey}", ownerWorkflowId: ownerWf);
+
+            var rawOutput = new NodeOutput
+            {
+                NodeKey = nodeKey,
+                WorkflowId = ownerWf,
+                Visibility = OutputVisibility.WorkflowLocal,
+            };
+            object? rawValue;
+            try
+            {
+                using var doc = JsonDocument.Parse(payloadText);
+                rawValue = doc.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                rawValue = payloadText;
+            }
+
+            rawOutput.OutputPorts["payload"] = rawValue;
+            return NodeContextReadResult.FromOutput(rawOutput, rawFallback: true, ownerWorkflowId: ownerWf);
         }
 
         /// <summary>按节点实例身份读取（存储键 = <see cref="NodeInstanceRef.ToStorageKey"/>；回退语义同上）。</summary>

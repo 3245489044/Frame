@@ -41,6 +41,10 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     private const string FieldRev = "__rev";
     private const string RevPath = "$.__rev";
 
+    private const string ColThreadId = "[ThreadId]";
+    private const string ColStatus = "[Status]";
+    private const string ColPriority = "[Priority]";
+
     private readonly IDocumentCodec _codec;
 
     /// <summary>注入命令执行器 + 表前缀。编解码缺省 = JSON；注入 USharp codec ⇒ 文档 USharp 化。
@@ -60,11 +64,23 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     {
         ct.ThrowIfCancellationRequested();
         KvUsharpTable.EnsureConverged(Executor, Table, TableConvergencePolicy.ResetDropData);
-        KvUsharpTable.EnsureCreated(Executor, Table);
-        KvUsharpTable.EnsureUsharpIndex(Executor, Table, "idx_tasks_status", UsharpRecordPaths.Status);
-        KvUsharpTable.EnsureUsharpIndex(Executor, Table, "idx_tasks_priority", UsharpRecordPaths.Priority);
+        KvUsharpTable.EnsureCreated(Executor, Table, KvUsharpTable.TaskTableColumns);
+        // 增量迁移：已有三列表补显式列，迁移完成后替换旧 usharp_get 表达式索引为普通列索引。
+        KvUsharpTable.EnsureColumn(Executor, Table, "ThreadId", "[ThreadId] TEXT");
+        KvUsharpTable.EnsureColumn(Executor, Table, "Status", "[Status] TEXT");
+        KvUsharpTable.EnsureColumn(Executor, Table, "Priority", "[Priority] INTEGER");
+        Exec("UPDATE [" + Table + "] SET " +
+             "[ThreadId]=COALESCE(NULLIF([ThreadId],''), usharp_get([Doc],'$.ThreadId'), ''), " +
+             "[Status]=COALESCE([Status], usharp_get([Doc],'$.Status'), ''), " +
+             "[Priority]=COALESCE([Priority], CAST(COALESCE(usharp_get([Doc],'$.Priority'),'0') AS INTEGER)) " +
+             "WHERE [ThreadId] IS NULL OR [Status] IS NULL OR [Priority] IS NULL;");
+        KvUsharpTable.ReplaceIndex(Executor, Table, "idx_tasks_status", ColStatus);
+        KvUsharpTable.ReplaceIndex(Executor, Table, "idx_tasks_priority", ColPriority);
+        KvUsharpTable.ReplaceIndex(Executor, Table, "idx_tasks_threadid", ColThreadId);
         return Task.CompletedTask;
     }
+
+    private void Exec(string sql) => Executor.ExecuteNonQuery(sql);
 
     public Task<long> EnqueueAsync(TItem item, CancellationToken ct = default)
     {
@@ -78,7 +94,12 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         var status = item is IStatusAwareTaskPoolItem sa ? sa.Status.ToString() : TaskExecutionStatus.NotStarted.ToString();
         var rev = existing.Revision > 0 ? existing.Revision + 1 : 1;
         var text = _codec.SerializeRecord(RecordId(item.TaskKey), TableId, item.TaskKey, item, Envelope(status, createdAt, now, rev));
-        var id = InsertReturningId(KvUsharpTable.UpsertSql(Table), Params(("k", item.TaskKey), ("d", text)));
+        var priority = PriorityOf(text);
+        var id = InsertReturningId(
+            $"INSERT INTO [{Table}] ({KvUsharpTable.ColNodeKey},{KvUsharpTable.ColDoc},{ColThreadId},{ColStatus},{ColPriority}) " +
+            "VALUES (@k,@d,@t,@s,@p) ON CONFLICT([NodeKey]) DO UPDATE SET " +
+            $"{KvUsharpTable.ColDoc}=excluded.{KvUsharpTable.ColDoc},{ColThreadId}=excluded.{ColThreadId},{ColStatus}=excluded.{ColStatus},{ColPriority}=excluded.{ColPriority}",
+            Params(("k", item.TaskKey), ("d", text), ("t", PoolThreadId), ("s", status), ("p", priority)));
         // 仅诊断：写后同源复读（区分 H1 跨连接隔离 / H2 NodeKey 未落；判定后删除，不改语义）。
         var after = ReadEnvelope(item.TaskKey);
         System.Diagnostics.Debug.WriteLine(
@@ -89,12 +110,11 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     public Task<IReadOnlyList<TItem>> ListAsync(TaskExecutionStatus status, int limit = 100, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        // 过滤（ThreadId/Status）、优先级排序（CAST 数字）与上限均 SQL 侧下推（usharp_get 表达式）。
-        // F4.6：limit > 0 → SQL LIMIT（避免全表载入内存后再 Take）；limit ≤ 0 → 全量（调用方表达「不限制」）。
+        // 过滤/排序/分页走显式列普通索引（外部 SQLite 工具无需 usharp_get 即可读 schema）。
         var bound = limit > 0 ? $" LIMIT {limit}" : string.Empty;
         var rows = Query(
-            $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE {Extract(UsharpRecordPaths.ThreadId)}=@t AND {Extract(UsharpRecordPaths.Status)}=@s " +
-            $"ORDER BY CAST({Extract(UsharpRecordPaths.Priority)} AS INTEGER) DESC{bound}",
+            $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE {ColThreadId}=@t AND {ColStatus}=@s " +
+            $"ORDER BY {ColPriority} DESC{bound}",
             Params(("t", PoolThreadId), ("s", status.ToString())));
         var list = new List<TItem>(rows.Count);
         foreach (var row in rows)
@@ -108,7 +128,7 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     {
         ct.ThrowIfCancellationRequested();
         var rows = Query(
-            $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t LIMIT 1",
+            $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE {KvUsharpTable.ColNodeKey}=@k AND {ColThreadId}=@t LIMIT 1",
             Params(("k", taskKey), ("t", PoolThreadId)));
         return Task.FromResult(rows.Count > 0 && TryReadItem(SqliteRows.Str(rows[0], "Doc"), out var item) ? item : default);
     }
@@ -116,8 +136,7 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     public Task<bool> UpdateStatusAsync(string taskKey, TaskExecutionStatus from, TaskExecutionStatus to, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        // 读改写：读真源 [Doc] 的对象体与头字段 → 改 Status/__updatedAt → 写回 [Doc]；
-        // CAS 原子性由 WHERE 守卫（usharp_get([Doc],'$.Status')=@from）保证（竞争下不误改，单语句原子）。
+        // 读改写真源 [Doc]；CAS 原子性由显式列 WHERE [Status]=@from 守卫（普通索引可命中）。
         var text = ReadDocText(taskKey);
         if (text is null) return Task.FromResult(false);
         if (!_codec.TryDeserializeRecord<TItem>(text, out var item) || item is null) return Task.FromResult(false);
@@ -129,9 +148,9 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         var rev = ParseRev(Str(body, FieldRev)) + 1;
         var updated = _codec.SerializeRecord(RecordId(taskKey), TableId, taskKey, item, Envelope(to.ToString(), createdAt, PersistenceHelper.NowIso(), rev));
         var affected = ExecuteNonQuery(
-            $"UPDATE [{Table}] SET {KvUsharpTable.ColDoc}=@d " +
-            $"WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t AND {Extract(UsharpRecordPaths.Status)}=@from",
-            Params(("d", updated), ("k", taskKey), ("t", PoolThreadId), ("from", from.ToString())));
+            $"UPDATE [{Table}] SET {KvUsharpTable.ColDoc}=@d,{ColStatus}=@s " +
+            $"WHERE {KvUsharpTable.ColNodeKey}=@k AND {ColThreadId}=@t AND {ColStatus}=@from",
+            Params(("d", updated), ("s", to.ToString()), ("k", taskKey), ("t", PoolThreadId), ("from", from.ToString())));
         return Task.FromResult(affected > 0);
     }
 
@@ -157,8 +176,9 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         var rev = existing.Revision > 0 ? existing.Revision + 1 : 1;
         var text = _codec.SerializeRecord(RecordId(taskKey), TableId, taskKey, item, Envelope(status, createdAt, PersistenceHelper.NowIso(), rev));
         ExecuteNonQuery(
-            $"UPDATE [{Table}] SET {KvUsharpTable.ColDoc}=@d WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t",
-            Params(("d", text), ("k", taskKey), ("t", PoolThreadId)));
+            $"UPDATE [{Table}] SET {KvUsharpTable.ColDoc}=@d,{ColStatus}=@s,{ColPriority}=@p " +
+            $"WHERE {KvUsharpTable.ColNodeKey}=@k AND {ColThreadId}=@t",
+            Params(("d", text), ("s", status), ("p", PriorityOf(text)), ("k", taskKey), ("t", PoolThreadId)));
         return Task.CompletedTask;
     }
 
@@ -172,7 +192,7 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     {
         ct.ThrowIfCancellationRequested();
         var affected = ExecuteNonQuery(
-            $"DELETE FROM [{Table}] WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t",
+            $"DELETE FROM [{Table}] WHERE {KvUsharpTable.ColNodeKey}=@k AND {ColThreadId}=@t",
             Params(("k", taskKey), ("t", PoolThreadId)));
         return Task.FromResult(affected > 0 ? DeleteEffect.Applied(revision: 0, affected) : DeleteEffect.NotFound);
     }
@@ -206,7 +226,7 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         ps["@off"] = Math.Max(0, offset);
         var rows = Query(
             $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE {where} " +
-            $"ORDER BY CAST({Extract(UsharpRecordPaths.Priority)} AS INTEGER) DESC, {KvUsharpTable.ColId} ASC LIMIT @lim OFFSET @off",
+            $"ORDER BY {ColPriority} DESC, {KvUsharpTable.ColId} ASC LIMIT @lim OFFSET @off",
             ps);
         var items = new List<TItem>(rows.Count);
         foreach (var row in rows)
@@ -224,8 +244,8 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
         var (where, ps) = BuildPoolWhere(status);
         var select =
             $"SELECT {KvUsharpTable.ColId},{KvUsharpTable.ColNodeKey},{KvUsharpTable.ColDoc}, " +
-            $"{Extract(UsharpRecordPaths.Priority)} AS [Priority], {Extract(UsharpRecordPaths.MaxRetries)} AS [MaxRetries], " +
-            $"{Extract(UsharpRecordPaths.Status)} AS [Status], {Extract(UsharpRecordPaths.EnvelopeCreatedAt)} AS [CreatedAt], " +
+            $"{ColPriority} AS [Priority], {Extract(UsharpRecordPaths.MaxRetries)} AS [MaxRetries], " +
+            $"{ColStatus} AS [Status], {Extract(UsharpRecordPaths.EnvelopeCreatedAt)} AS [CreatedAt], " +
             $"{Extract(UsharpRecordPaths.EnvelopeUpdatedAt)} AS [UpdatedAt] FROM [{Table}]";
         var total = Scalar($"SELECT COUNT(*) FROM [{Table}] WHERE {where}", ps);
         ps["@lim"] = Math.Max(0, pageSize);
@@ -281,12 +301,15 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     /// <summary>usharp_get 表达式（与表达式索引逐字一致）。</summary>
     private static string Extract(string path) => KvUsharpTable.UsharpExtract(path);
 
+    private static int PriorityOf(string docText)
+        => int.TryParse(UsharpGet.Extract(docText, UsharpRecordPaths.Priority), out var p) ? p : 0;
+
     /// <summary>任务池行过滤的公共 WHERE（固定 ThreadId 命名空间 + 可选 Status）与参数字典。</summary>
     private (string Where, Dictionary<string, object> Ps) BuildPoolWhere(TaskExecutionStatus? status)
     {
-        var where = KvQueryBuilder.Eq(UsharpRecordPaths.ThreadId, "@t");
+        var where = $"{ColThreadId}=@t";
         var ps = Params(("t", PoolThreadId));
-        if (status is not null) { where = KvQueryBuilder.And(where, KvQueryBuilder.Eq(UsharpRecordPaths.Status, "@s")); ps["@s"] = status.Value.ToString(); }
+        if (status is not null) { where = $"{where} AND {ColStatus}=@s"; ps["@s"] = status.Value.ToString(); }
         return (where, ps);
     }
 
@@ -301,7 +324,7 @@ public sealed class SqliteTaskPoolStore<TItem> : KvJsonStoreBase, ITaskPoolPersi
     private string? ReadDocText(string taskKey)
     {
         var rows = Query(
-            $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE {KvUsharpTable.ColNodeKey}=@k AND {Extract(UsharpRecordPaths.ThreadId)}=@t LIMIT 1",
+            $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE {KvUsharpTable.ColNodeKey}=@k AND {ColThreadId}=@t LIMIT 1",
             Params(("k", taskKey), ("t", PoolThreadId)));
         return rows.Count == 0 ? null : SqliteRows.Nullable(rows[0], "Doc");
     }

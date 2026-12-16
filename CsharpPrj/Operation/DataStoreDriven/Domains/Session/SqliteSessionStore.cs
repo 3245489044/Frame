@@ -35,14 +35,23 @@ public sealed class SqliteSessionStore : KvJsonStoreBase, ISessionStore
         _schemaSource = schemaSource;
     }
 
+    private const string ColOwnerKind = "[OwnerKind]";
+    private const string ColOwnerKey = "[OwnerKey]";
+
     public Task InitializeAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var declared = _schemaSource?.GetColumns(TableNames.Sessions) ?? _schemaSource?.GetColumns("sessions");
         KvUsharpTable.EnsureCreated(Executor, Table, declared);
-        // owner 查询下推索引：空实体探测/历史删除均按 (OwnerKind, OwnerKey) 过滤，避免全表解码。
-        KvUsharpTable.EnsureUsharpIndex(Executor, Table, "idx_sessions_owner_kind", UsharpRecordPaths.OwnerKind);
-        KvUsharpTable.EnsureUsharpIndex(Executor, Table, "idx_sessions_owner_key", UsharpRecordPaths.OwnerKey);
+        KvUsharpTable.EnsureColumn(Executor, Table, "OwnerKind", "[OwnerKind] TEXT");
+        KvUsharpTable.EnsureColumn(Executor, Table, "OwnerKey", "[OwnerKey] TEXT");
+        Executor.ExecuteNonQuery("UPDATE [" + Table + "] SET " +
+            "[OwnerKind]=COALESCE([OwnerKind], usharp_get([Doc],'$.OwnerKind'), ''), " +
+            "[OwnerKey]=COALESCE([OwnerKey], usharp_get([Doc],'$.OwnerKey'), '') " +
+            "WHERE [OwnerKind] IS NULL OR [OwnerKey] IS NULL;");
+        // owner 查询下推普通索引（不再依赖 usharp_get 表达式索引）。
+        KvUsharpTable.ReplaceIndex(Executor, Table, "idx_sessions_owner_kind", ColOwnerKind);
+        KvUsharpTable.ReplaceIndex(Executor, Table, "idx_sessions_owner_key", ColOwnerKey);
         return Task.CompletedTask;
     }
 
@@ -58,8 +67,7 @@ public sealed class SqliteSessionStore : KvJsonStoreBase, ISessionStore
     {
         ct.ThrowIfCancellationRequested();
         // owner 查询下推（idx_sessions_owner_kind/key）：避免全表解码；仍按 NodeKey 稳定序返回。
-        var where = $"{KvUsharpTable.UsharpExtract(UsharpRecordPaths.OwnerKind)}=@kind AND " +
-                    $"{KvUsharpTable.UsharpExtract(UsharpRecordPaths.OwnerKey)}=@owner";
+        var where = $"{ColOwnerKind}=@kind AND {ColOwnerKey}=@owner";
         var rows = Query(
             $"SELECT {KvUsharpTable.ColNodeKey}, Doc FROM [{Table}] WHERE {where} ORDER BY {KvUsharpTable.ColId}",
             Params(("kind", owner.Kind.ToString()), ("owner", owner.Key)));
@@ -88,7 +96,10 @@ public sealed class SqliteSessionStore : KvJsonStoreBase, ISessionStore
             new KeyValuePair<string, UsharpValue>(FieldCreatedAt, UsharpScalar.Str(session.CreatedAt.ToString("O"))),
         });
         var text = _codec.SerializeRecord(RecordEnvelope.RecordId("session", session.Key.Value), TableId, session.Key.Value, record);
-        ExecuteNonQuery(KvUsharpTable.UpsertSql(Table), Params(("k", session.Key.Value), ("d", text)));
+        ExecuteNonQuery(
+            $"INSERT INTO [{Table}] ({KvUsharpTable.ColNodeKey},[Doc],{ColOwnerKind},{ColOwnerKey}) VALUES (@k,@d,@kind,@owner) " +
+            $"ON CONFLICT([NodeKey]) DO UPDATE SET [Doc]=excluded.[Doc],{ColOwnerKind}=excluded.{ColOwnerKind},{ColOwnerKey}=excluded.{ColOwnerKey}",
+            Params(("k", session.Key.Value), ("d", text), ("kind", session.Owner.Kind.ToString()), ("owner", session.Owner.Key)));
         return Task.CompletedTask;
     }
 

@@ -37,8 +37,14 @@ public sealed class SqliteSnapshotStore : KvJsonStoreBase, ISnapshotStore
     public Task InitializeAsync(CancellationToken ct = default)
     {
         KvUsharpTable.EnsureConverged(Executor, Table, TableConvergencePolicy.ResetDropData);
-        KvUsharpTable.EnsureCreated(Executor, Table);
-        KvUsharpTable.EnsureUsharpIndex(Executor, Table, "idx_tasks_threadid", UsharpRecordPaths.ThreadId);
+        KvUsharpTable.EnsureCreated(Executor, Table, KvUsharpTable.TaskTableColumns);
+        KvUsharpTable.EnsureColumn(Executor, Table, "ThreadId", "[ThreadId] TEXT");
+        KvUsharpTable.EnsureColumn(Executor, Table, "Status", "[Status] TEXT");
+        KvUsharpTable.EnsureColumn(Executor, Table, "Priority", "[Priority] INTEGER");
+        Executor.ExecuteNonQuery("UPDATE [" + Table + "] SET " +
+            "[ThreadId]=COALESCE(NULLIF([ThreadId],''), usharp_get([Doc],'$.ThreadId'), '') " +
+            "WHERE [ThreadId] IS NULL;");
+        KvUsharpTable.ReplaceIndex(Executor, Table, "idx_tasks_threadid", "[ThreadId]");
         return Task.CompletedTask;
     }
 
@@ -51,12 +57,18 @@ public sealed class SqliteSnapshotStore : KvJsonStoreBase, ISnapshotStore
         // B3 空快照守卫：空/空白原样存空文本（Load 侧按空判 null），不构造文档对象。
         if (string.IsNullOrWhiteSpace(snapshotJson))
         {
-            ExecuteNonQuery(KvUsharpTable.UpsertSql(Table), Params(("k", key), ("d", "")));
+            ExecuteNonQuery(
+                $"INSERT INTO [{Table}] ({KvUsharpTable.ColNodeKey},[Doc],[ThreadId]) VALUES (@k,@d,@t) " +
+                $"ON CONFLICT([NodeKey]) DO UPDATE SET [Doc]=excluded.[Doc],[ThreadId]=excluded.[ThreadId]",
+                Params(("k", key), ("d", ""), ("t", threadId)));
             return Task.CompletedTask;
         }
         var record = BuildRecord(threadId, sessionId, snapshotJson);
         var text = _codec.SerializeRecord(RecordId(key), TableId, key, record);
-        ExecuteNonQuery(KvUsharpTable.UpsertSql(Table), Params(("k", key), ("d", text)));
+        ExecuteNonQuery(
+            $"INSERT INTO [{Table}] ({KvUsharpTable.ColNodeKey},[Doc],[ThreadId]) VALUES (@k,@d,@t) " +
+            $"ON CONFLICT([NodeKey]) DO UPDATE SET [Doc]=excluded.[Doc],[ThreadId]=excluded.[ThreadId]",
+            Params(("k", key), ("d", text), ("t", threadId)));
         return Task.CompletedTask;
     }
 
@@ -72,7 +84,7 @@ public sealed class SqliteSnapshotStore : KvJsonStoreBase, ISnapshotStore
         }
         else
         {
-            sql = $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE {KvUsharpTable.UsharpExtract(UsharpRecordPaths.ThreadId)}=@t " +
+            sql = $"SELECT {KvUsharpTable.ColDoc} FROM [{Table}] WHERE [ThreadId]=@t " +
                   $"ORDER BY {KvUsharpTable.ColId} DESC LIMIT 1";
             p = Params(("t", threadId));
         }

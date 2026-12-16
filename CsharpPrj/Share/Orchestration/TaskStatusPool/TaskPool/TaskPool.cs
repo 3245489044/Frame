@@ -37,6 +37,7 @@ namespace Share.TaskStatusPool.TaskPool
         private readonly TimeSpan _drainTimeout;
         private readonly TimeSpan _idleReconcile;
         private readonly int _capacityWaitMs;
+        private readonly int _stopDrainTimeoutMs;
         private readonly int _groupMaxMembers;
         private readonly TaskGroupCompletion _groupDefaultCompletion;
         private readonly int _groupDefaultQuorum;
@@ -66,6 +67,7 @@ namespace Share.TaskStatusPool.TaskPool
         private Task? _consumer;
         private Timer? _reconcileTimer;
         private volatile bool _started;
+        private volatile bool _stopping;
         private bool _disposed;
 
         /// <summary>任务状态变更（写即触发观测）。</summary>
@@ -102,6 +104,7 @@ namespace Share.TaskStatusPool.TaskPool
             _drainTimeout = TimeSpan.FromMilliseconds(Math.Max(0, options.DrainTimeoutMs));
             _idleReconcile = TimeSpan.FromMilliseconds(Math.Max(0, options.IdleReconcileIntervalMs));
             _capacityWaitMs = Math.Max(0, options.CapacityWaitMs);
+            _stopDrainTimeoutMs = Math.Max(0, options.StopDrainTimeoutMs);
             var groupPolicy = options.Group ?? new GroupPolicy();
             _groupMaxMembers = Math.Clamp(groupPolicy.MaxMembers, 1, 32);
             _groupDefaultCompletion = groupPolicy.DefaultCompletion;
@@ -156,6 +159,7 @@ namespace Share.TaskStatusPool.TaskPool
             {
                 if (!_started) return;
                 _started = false;
+                _stopping = true;
                 cts = _loopCts;
                 _loopCts = null;
                 consumer = _consumer;
@@ -166,26 +170,37 @@ namespace Share.TaskStatusPool.TaskPool
 
             timer?.Dispose();
             _signal.Writer.TryComplete();
-            if (cts is not null)
+
+            // 优雅停机第一步：不再派发新 worker，给在途 worker 有界自然收尾窗口（任务在此窗口内完成输出+终态提交）。
+            var budget = _capacityWaitMs > 0 ? _capacityWaitMs : 5_000;
+            var drainBudget = _stopDrainTimeoutMs > 0 ? _stopDrainTimeoutMs : budget;
+            if (consumer is not null)
             {
-                cts.Cancel();
                 try
                 {
-                    if (consumer is not null)
-                    {
-                        var budget = _capacityWaitMs > 0 ? _capacityWaitMs : 5_000;
-                        await consumer.WaitAsync(TimeSpan.FromMilliseconds(budget)).ConfigureAwait(false);
-                    }
+                    await consumer.WaitAsync(TimeSpan.FromMilliseconds(drainBudget)).ConfigureAwait(false);
+                }
+                catch (TimeoutException) { /* 进入强制取消阶段 */ }
+                catch { }
+            }
+
+            // 仍未退出：取消剩余在途 worker；worker 的取消/异常路径会写终态（终态写不依赖已取消令牌）。
+            if (consumer is not null && !consumer.IsCompleted)
+            {
+                try { cts?.Cancel(); } catch { }
+                try
+                {
+                    await consumer.WaitAsync(TimeSpan.FromMilliseconds(budget)).ConfigureAwait(false);
                 }
                 catch (TimeoutException ex)
                 {
                     // 有界停机：未在预算内退出可见化（不静默丢弃）。
                     DrainFault?.Invoke(this, new TimeoutException(
-                        $"TaskPool.StopAsync 有界等待超时（{_capacityWaitMs}ms）：仍有 worker 未退出。", ex));
+                        $"TaskPool.StopAsync 有界等待超时（{budget}ms）：仍有 worker 未退出。", ex));
                 }
                 catch { }
-                cts.Dispose();
             }
+            cts?.Dispose();
         }
 
         public async ValueTask DisposeAsync()
@@ -543,7 +558,7 @@ namespace Share.TaskStatusPool.TaskPool
                     while (_signal.Reader.TryRead(out _)) { }
 
                     workers.RemoveAll(static t => t.IsCompleted);
-                    while (!ct.IsCancellationRequested && workers.Count < _maxConcurrency)
+                    while (!_stopping && !ct.IsCancellationRequested && workers.Count < _maxConcurrency)
                     {
                         var slot = (int)((uint)Interlocked.Increment(ref _slotSeq) % (uint)_maxConcurrency);
                         workers.Add(Task.Run(() => RunWorkerAsync(slot, ct), CancellationToken.None));
@@ -645,8 +660,6 @@ namespace Share.TaskStatusPool.TaskPool
                 try
                 {
                     var result = await _handler(item, key, ct).ConfigureAwait(false);
-                    // 兜底兑现：宿主 handler 通常已提前 Complete（失败优先于副作用），此处对未提前兑现的宿主兜底。
-                    _awaiters.Complete(key, result);
                     var st = _states.Get(key);
                     var target = (_outcomePolicy ?? AlwaysCompletePolicy<TResult>.Instance).ToStatus(result);
                     if (target == TaskExecutionStatus.Completed
@@ -670,10 +683,12 @@ namespace Share.TaskStatusPool.TaskPool
                         throw new ArgumentOutOfRangeException("outcomePolicy", target,
                             "任务终态策略只允许 Completed / Faulted。");
                     }
+
+                    // 终态持久化完成后再兑现直跑等待方：调用方/查询方看到结果时任务行已是终态。
+                    _awaiters.Complete(key, result);
                 }
                 catch (OperationCanceledException ex)
                 {
-                    _awaiters.Fail(key, ex);
                     var st = _states.Get(key);
                     if (st is not null && st.TryCancel())
                     {
@@ -681,11 +696,10 @@ namespace Share.TaskStatusPool.TaskPool
                         Emit(key, TaskExecutionStatus.Running, actual,
                             actual == TaskExecutionStatus.Cancelled ? "cancelled" : "terminal_conflict");
                     }
+                    _awaiters.Fail(key, ex);
                 }
                 catch (Exception ex)
                 {
-                    // 直跑等待方先收到失败（宿主 handler 已提前 Fail 时为 no-op）。
-                    _awaiters.Fail(key, ex);
                     // 失败裁决：先看「可重试任务的上限」，用尽才落终态（AX-ZR：重试须显式上限，禁无限重派）。
                     var st = _states.Get(key);
                     var requeued = false;
@@ -717,6 +731,7 @@ namespace Share.TaskStatusPool.TaskPool
                         Emit(key, TaskExecutionStatus.Running, actual,
                             actual == TaskExecutionStatus.Faulted ? "faulted" : "terminal_conflict");
                     }
+                    _awaiters.Fail(key, ex);
                 }
                 finally
                 {
@@ -834,12 +849,15 @@ namespace Share.TaskStatusPool.TaskPool
         private async Task<TaskExecutionStatus> TerminalizeAsync(
             string taskKey, TaskExecutionStatus from, TaskExecutionStatus to, CancellationToken ct)
         {
-            var moved = await _persistence.UpdateStatusAsync(taskKey, from, to, ct).ConfigureAwait(false);
+            // 终态提交不得被 worker 取消令牌截断：停机/取消路径也必须把终态写入持久化，避免 Running 孤儿。
+            _ = ct;
+            var finalizeToken = CancellationToken.None;
+            var moved = await _persistence.UpdateStatusAsync(taskKey, from, to, finalizeToken).ConfigureAwait(false);
             var persisted = to;
             if (!moved)
             {
                 // CAS 未命中：以持久化为准，绝不谎报目标终态（典型：完成与外部取消竞争）。
-                var observed = await _persistence.GetAsync(taskKey, ct).ConfigureAwait(false);
+                var observed = await _persistence.GetAsync(taskKey, finalizeToken).ConfigureAwait(false);
                 persisted = observed is IStatusAwareTaskPoolItem observedStatus ? observedStatus.Status : from;
                 if (persisted != to)
                 {
@@ -849,7 +867,7 @@ namespace Share.TaskStatusPool.TaskPool
             }
 
             // 以持久化最新快照为准（不拿消费期旧对象覆盖并发写入的 Failure/结果字段）。
-            var latest = await _persistence.GetAsync(taskKey, ct).ConfigureAwait(false);
+            var latest = await _persistence.GetAsync(taskKey, finalizeToken).ConfigureAwait(false);
             if (latest is null)
             {
                 _activeFlags[taskKey] = false;
@@ -871,7 +889,7 @@ namespace Share.TaskStatusPool.TaskPool
                 dirty = true;
             }
 
-            if (dirty) await _persistence.UpdatePayloadAsync(taskKey, latest, ct).ConfigureAwait(false);
+            if (dirty) await _persistence.UpdatePayloadAsync(taskKey, latest, finalizeToken).ConfigureAwait(false);
 
             if (TaskStatusSemantics.IsTerminal(persisted)) _activeFlags[taskKey] = false;
             return persisted;

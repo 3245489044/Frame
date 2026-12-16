@@ -15,6 +15,9 @@ public sealed record ProcessRunSpec
 
     /// <summary>资源采样间隔（毫秒）；内部夹取到 [1, 60000]。</summary>
     public int SampleIntervalMs { get; init; } = 100;
+
+    /// <summary>子进程环境变量覆盖（空 = 完全继承当前进程环境）。</summary>
+    public System.Collections.Generic.IReadOnlyDictionary<string, string>? Environment { get; init; }
 }
 
 /// <summary>子进程执行结果（stdout/stderr 已并行读完；取消时抛出 <see cref="OperationCanceledException"/>）。</summary>

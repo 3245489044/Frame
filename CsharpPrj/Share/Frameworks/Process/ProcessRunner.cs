@@ -41,6 +41,11 @@ public static class ProcessRunner
         };
         if (!string.IsNullOrWhiteSpace(spec.WorkingDirectory))
             psi.WorkingDirectory = spec.WorkingDirectory;
+        if (spec.Environment is not null)
+        {
+            foreach (var pair in spec.Environment)
+                psi.Environment[pair.Key] = pair.Value;
+        }
 
         using var process = new System.Diagnostics.Process { StartInfo = psi };
         var wall = Stopwatch.StartNew();

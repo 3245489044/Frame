@@ -787,7 +787,8 @@ $runAction = {
             if ([int]::TryParse($env:FILEDRIVEN_IDLE_TIMEOUT_MS, [ref]$envIdle) -and $envIdle -gt 0) {
                 $idleTimeoutMs = $envIdle
             } else {
-                $idleTimeoutMs = if (Test-PipeMode) { 30000 } else { 120000 }
+                # 管道模式同样承担宿主冷启动（Agent 自装配 30–70s），默认空闲阈值不得短于启动预算。
+                $idleTimeoutMs = if (Test-PipeMode) { 120000 } else { 120000 }
             }
             $env:FILEDRIVEN_COMMAND_TIMEOUT_MS = [string][Math]::Max(1000, $idleTimeoutMs - 5000)
             if ($runMode -eq "manual") {

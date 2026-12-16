@@ -285,11 +285,21 @@ foreach ($m in $csvMap) {
 $arrayParams = @('Only', 'Project', 'Test', 'Case', 'Changed', 'ClosurePath', 'Repo', 'PathSpec', 'Pattern', 'Symbols')
 foreach ($name in $arrayParams) {
     if (-not $bound.ContainsKey($name)) { continue }
-    $bound[$name] = @($bound[$name] |
-        ForEach-Object { [string]$_ -split '[,;]' } |
-        ForEach-Object { $_.Trim().Trim('"').Trim("'") } |
-        Where-Object { $_ } |
-        Select-Object -Unique)
+    $values = [System.Collections.Generic.List[string]]::new()
+    $queue = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($rawEntry in @($bound[$name])) { $queue.Enqueue($rawEntry) }
+    while ($queue.Count -gt 0) {
+        $item = $queue.Dequeue()
+        if ($item -is [System.Collections.IEnumerable] -and $item -isnot [string]) {
+            foreach ($sub in $item) { $queue.Enqueue($sub) }
+            continue
+        }
+        foreach ($part in ([string]$item -split '[,;]')) {
+            $trimmed = $part.Trim().Trim('"').Trim("'")
+            if ($trimmed) { $values.Add($trimmed) }
+        }
+    }
+    $bound[$name] = @($values | Select-Object -Unique)
 }
 # 路径类数组展开（V1 兜底）：调用方把多路径拼成单串（空格连接）时，[string[]] 形参只看到一个元素，
 # 下游 Test-Path 得 missing ⇒ 指纹不含源码内容 ⇒ R11 误判同闭包。判据载体 = 「每一段都真实存在」：

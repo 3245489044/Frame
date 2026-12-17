@@ -30,6 +30,8 @@ public sealed record LlmCallSpan
     public string? SessionId { get; init; }
     public string? TaskKey { get; init; }
     public string? RoundId { get; init; }
+    public string? RunId { get; init; }
+    public string? IdentitySource { get; init; }
 
     // ---- 请求形态 ----
     public int MessageCount { get; init; }

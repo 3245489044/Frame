@@ -59,6 +59,12 @@ export interface ClineRunOptions {
   autoApprove?: boolean;
   /** 会话 ID（恢复历史会话） */
   sessionId?: string;
+  /** 框架任务键（归因主键；透传到 LlmGate X-Llm-Task） */
+  taskKey?: string;
+  /** 单次执行 runId（归因/日志；透传 X-Agent-Run-Id） */
+  runId?: string;
+  /** 框架轮次（归因头 X-Llm-Round） */
+  round?: number;
   /** 隔离的 Cline 数据目录 */
   dataDir?: string;
   /** 推理努力级别 */
@@ -175,6 +181,8 @@ export interface ClineRunResult {
   archivedMessages?: unknown[];
   /** 归档元信息（messageCount / source），对齐 AgentRunArtifact 约定。 */
   archiveMeta?: { messageCount?: number; source: ArchiveSource };
+  /** 预算软阈值收尾（95%/硬闸前安全中止）：结果不完整但保留已有内容。 */
+  partial?: boolean;
   /**
    * 引擎回带的真实轮次（进程内按 session 调用计数，供观测/日志参考）。
    * 归档权威轮次 = C# 侧 ur_nodes 已归档最大轮次 + 1（跨 worker 一致），本字段不用于落库键。

@@ -23,6 +23,8 @@ export interface WorkspaceToolOptions {
   denied?: ReadonlySet<string>;
   searchTimeoutMs?: number;
   maxResults?: number;
+  /** 预算软阈值守卫：85% 后限制新增大范围探索（search_codebase/read_files）。 */
+  guard?: { explorationBlocked?: boolean };
 }
 
 const EXCLUDED_DIRS = new Set([
@@ -428,6 +430,13 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       async execute(input: unknown): Promise<unknown> {
         const queries = normalizeQueries(input);
         if (queries.length === 0) return JSON.stringify([{ query: "", success: false, error: "queries 不能为空" }]);
+        if (options.guard?.explorationBlocked) {
+          return JSON.stringify(queries.map((q) => ({
+            query: q.pattern,
+            success: false,
+            error: "预算阈值已达 85%：已限制新增大范围搜索；请基于已有结果收敛并输出当前结论/未完成项。",
+          })));
+        }
         return JSON.stringify(await Promise.all(queries.map((q) => searchOne(q, workspaceRoot, maxResults, timeoutMs))));
       },
     });
@@ -462,6 +471,13 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       async execute(input: unknown): Promise<unknown> {
         const requests = normalizeReadRequests(input);
         if (requests.length === 0) return JSON.stringify([{ path: "", ok: false, error: "files 不能为空" }]);
+        if (options.guard?.explorationBlocked) {
+          return JSON.stringify(requests.map((req) => ({
+            path: req.path,
+            ok: false,
+            error: "预算阈值已达 85%：已限制新增文件读取；请基于已有上下文收敛并输出当前结论/未完成项。",
+          })));
+        }
         const results = await Promise.all(requests.map((req) => readOneFile(req, workspaceRoot)));
         return JSON.stringify(results);
       },

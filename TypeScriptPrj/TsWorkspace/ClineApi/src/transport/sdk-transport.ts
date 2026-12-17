@@ -80,6 +80,83 @@ function resolveMaxIterations(options: Pick<ClineRunOptions, "maxIterations">): 
 }
 
 /**
+ * 归因头（P0 身份贯穿）：taskKey/runId/sessionId/round → ClineApi → LlmGate。
+ * 同时发送 X-Agent-*（设计契约）与 X-Llm-*（LlmGate 既有读取面），旧 Gate 也能按任务归集。
+ */
+export function buildAttributionHeaders(
+  options: Pick<ClineRunOptions, "taskKey" | "runId" | "sessionId" | "round">
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const taskKey = typeof options.taskKey === "string" ? options.taskKey.trim() : "";
+  const runId = typeof options.runId === "string" ? options.runId.trim() : "";
+  const sessionId = typeof options.sessionId === "string" ? options.sessionId.trim() : "";
+  if (taskKey) {
+    headers["X-Agent-Task-Key"] = taskKey;
+    headers["X-Llm-Task"] = taskKey;
+  }
+  if (runId) {
+    headers["X-Agent-Run-Id"] = runId;
+    headers["X-Llm-Run"] = runId;
+  }
+  // 框架会话键（taskKey）在无 SDK session 时用于会话维度归集；有显式 session 时优先。
+  const attributionSession = sessionId || taskKey;
+  if (attributionSession) {
+    headers["X-Agent-Session-Id"] = attributionSession;
+    headers["X-Llm-Session"] = attributionSession;
+  }
+  if (typeof options.round === "number" && Number.isFinite(options.round) && options.round >= 0) {
+    headers["X-Agent-Round"] = String(options.round);
+    headers["X-Llm-Round"] = String(options.round);
+  }
+  headers["X-Agent-Caller"] = "cline-api";
+  return headers;
+}
+
+/** 预算软阈值（70/85/95）监控配置。 */
+export const BUDGET_SOFT_LIMIT_PCT = { compress: 70, restrict: 85, partial: 95 } as const;
+
+export interface BudgetQuotaSnapshot {
+  taskTokensLimit?: number | null;
+  taskTokensUsed?: number | null;
+  taskCostUsdLimit?: number | null;
+  taskCostUsdUsed?: number | null;
+}
+
+/** 计算当前预算使用比例（取 task token 与 task cost 中较大者；无上下文返回 null）。 */
+export function computeBudgetRatio(quota: BudgetQuotaSnapshot): { ratio: number; kind: string } | null {
+  const ratios: Array<{ ratio: number; kind: string }> = [];
+  if (typeof quota.taskTokensLimit === "number" && quota.taskTokensLimit > 0 && typeof quota.taskTokensUsed === "number" && quota.taskTokensUsed >= 0) {
+    ratios.push({ ratio: quota.taskTokensUsed / quota.taskTokensLimit, kind: "task_tokens" });
+  }
+  if (typeof quota.taskCostUsdLimit === "number" && quota.taskCostUsdLimit > 0 && typeof quota.taskCostUsdUsed === "number" && quota.taskCostUsdUsed >= 0) {
+    ratios.push({ ratio: quota.taskCostUsdUsed / quota.taskCostUsdLimit, kind: "task_cost" });
+  }
+  if (ratios.length === 0) return null;
+  ratios.sort((a, b) => b.ratio - a.ratio);
+  return ratios[0];
+}
+
+export function resolveBudgetLevel(ratio: number): 0 | 70 | 85 | 95 {
+  if (ratio >= BUDGET_SOFT_LIMIT_PCT.partial / 100) return 95;
+  if (ratio >= BUDGET_SOFT_LIMIT_PCT.restrict / 100) return 85;
+  if (ratio >= BUDGET_SOFT_LIMIT_PCT.compress / 100) return 70;
+  return 0;
+}
+
+function resolveGateQuotaUrl(baseUrl: string | undefined, taskKey: string): string | undefined {
+  if (!baseUrl || !taskKey) return undefined;
+  try {
+    const parsed = new URL(baseUrl);
+    const host = parsed.hostname.toLowerCase();
+    const loopback = host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+    if (!loopback) return undefined;
+    return `${parsed.origin}/api/gate/quota?taskKey=${encodeURIComponent(taskKey)}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * system 角色合成（唯一实现）：我们的 L0 底座在前，SDK 默认提示在后（保留 SDK 要求的完整默认上下文）。
  * 空我们的 → 仅默认（零回归）；空默认 → 仅我们的。
  */
@@ -352,6 +429,8 @@ interface StartSessionConfigShape {
   modelId: string;
   apiKey?: string;
   baseUrl?: string;
+  /** 归因/自定义请求头（透传到 provider HTTP 请求）。 */
+  headers?: Record<string, string>;
   /** 自定义 provider 完整配置（handler 路由 + wire_api 等），经 createConfig 构造 */
   providerConfig?: Llms.ProviderConfig;
   thinking?: boolean;
@@ -576,6 +655,7 @@ export class SdkTransport {
       cwd: cwd ?? null,
     });
 
+    const attributionHeaders = buildAttributionHeaders(options);
     // 自定义 Provider（如 OpenAI 兼容端点 base_url + wire_api）：
     // 构造完整 ProviderConfig，交给 SDK 路由到对应 handler 并应用 baseUrl。
     const providerConfig: Llms.ProviderConfig | undefined =
@@ -585,6 +665,7 @@ export class SdkTransport {
             modelId: model,
             apiKey,
             ...(baseUrl ? { baseUrl } : {}),
+            ...(Object.keys(attributionHeaders).length > 0 ? { headers: attributionHeaders } : {}),
             clientType,
           }
         : undefined;
@@ -604,7 +685,8 @@ export class SdkTransport {
     // 宿主侧工具面：search_codebase / read_files 以仓库根为覆盖范围（关闭 SDK 内置同名工具），
     // 再叠加声明驱动的 delegate_subagent；toolDeny 命中时不注入。
     const deniedTools = new Set((options.toolDeny ?? []).map((n) => n.trim().toLowerCase()));
-    const workspaceTools = createWorkspaceTools({ cwd, denied: deniedTools });
+    const budgetGuard: { explorationBlocked: boolean } = { explorationBlocked: false };
+    const workspaceTools = createWorkspaceTools({ cwd, denied: deniedTools, guard: budgetGuard });
     const agentTools = [
       ...workspaceTools,
       ...createAgentTools(this, options.agentTools ?? [], options.subAgentTags ?? []),
@@ -617,6 +699,7 @@ export class SdkTransport {
       modelId: model,
       apiKey,
       ...(baseUrl ? { baseUrl } : {}),
+      ...(Object.keys(attributionHeaders).length > 0 ? { headers: attributionHeaders } : {}),
       ...(providerConfig ? { providerConfig } : {}),
       thinking: thinkingLevel !== undefined && thinkingLevel !== "none",
       reasoningEffort: thinkingLevel !== undefined && thinkingLevel !== "none" ? thinkingLevel : undefined,
@@ -720,6 +803,49 @@ export class SdkTransport {
 
     let timedOut = false;
     let startSettled = false;
+    let budgetStopped = false;
+    let budgetLevel: 0 | 70 | 85 | 95 = 0;
+    let budgetStopReject: ((err: Error) => void) | undefined;
+    const budgetStop = new Promise<never>((_, reject) => { budgetStopReject = reject; });
+    const quotaUrl = options.taskKey ? resolveGateQuotaUrl(baseUrl, options.taskKey) : undefined;
+    let budgetTimer: ReturnType<typeof setInterval> | undefined;
+    if (quotaUrl) {
+      let polling = false;
+      const pollBudget = async (): Promise<void> => {
+        if (polling || budgetStopped) return;
+        polling = true;
+        try {
+          const response = await fetch(quotaUrl, {
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(1500),
+          });
+          if (!response.ok) return;
+          const quota = (await response.json()) as BudgetQuotaSnapshot;
+          const measured = computeBudgetRatio(quota);
+          if (!measured) return;
+          const level = resolveBudgetLevel(measured.ratio);
+          if (level > budgetLevel) {
+            budgetLevel = level;
+            this.emitStage(options.trace, `budget-soft-limit:${level}:${measured.ratio.toFixed(4)}`, {
+              level,
+              ratio: measured.ratio,
+              kind: measured.kind,
+            });
+            if (level >= BUDGET_SOFT_LIMIT_PCT.restrict) budgetGuard.explorationBlocked = true;
+            if (level >= BUDGET_SOFT_LIMIT_PCT.partial) {
+              budgetStopped = true;
+              budgetStopReject?.(new Error("budget-soft-limit-95"));
+            }
+          }
+        } catch {
+          // 预算观测失败不阻断执行链。
+        } finally {
+          polling = false;
+        }
+      };
+      budgetTimer = setInterval(() => { void pollBudget(); }, 3000);
+      void pollBudget();
+    }
 
     // 阶段 2：core.start()（API 请求 / 会话执行）——沿用原竞速定时器。
     try {
@@ -748,15 +874,26 @@ export class SdkTransport {
           }, timeoutMs);
         });
         try {
-          await Promise.race([trackedStart, timeout]);
+          await Promise.race(quotaUrl ? [trackedStart, timeout, budgetStop] : [trackedStart, timeout]);
         } finally {
           if (timer !== undefined) clearTimeout(timer);
         }
+      } else if (quotaUrl) {
+        await Promise.race([trackedStart, budgetStop]);
       } else {
         await trackedStart;
       }
       this.emitStage(options.trace, "phase2-core-start-ok");
     } catch (err) {
+      if (budgetStopped) {
+        this.emitStage(options.trace, "budget-stop", { level: budgetLevel });
+        await this.cancelTimedOutRun(
+          core,
+          options.sessionId ?? collector.sessionId,
+          () => startSettled,
+          options.trace
+        );
+      }
       if (timedOut) {
         // 真取消：上层不再等待的同时，必须让底层请求真正停下（否则服务端继续吐字节/烧 token，无人可见）。
         // sessionId 优先取调用方声明，其次取事件流已暴露的会话（SDK 仅能以 sessionId 取消）。
@@ -767,11 +904,12 @@ export class SdkTransport {
           options.trace
         );
       }
-      if (!timedOut && !collector.lastError) {
+      if (!timedOut && !budgetStopped && !collector.lastError) {
         const message = err instanceof Error ? err.message : String(err);
         collector.lastError = message;
       }
     } finally {
+      if (budgetTimer !== undefined) clearInterval(budgetTimer);
       unsub();
     }
 
@@ -780,11 +918,17 @@ export class SdkTransport {
       this.emitStage(options.trace, "recognizer-stats", recognizer.stats());
     }
 
-    const failed = collector.status === "failed" || collector.status === "aborted" || !!collector.lastError || timedOut;
+    const partial = budgetStopped;
+    const failed = !partial && (collector.status === "failed" || collector.status === "aborted" || !!collector.lastError || timedOut);
     const ok = !failed;
     // P0 结果权威源：会话快照 → 落盘回读 → 事件流聚合（旧 say/ask）。
     const authoritative = collector.getAuthoritativeResultText();
-    const resultText = authoritative.text;
+    let resultText = authoritative.text;
+    if (partial && !resultText) {
+      const lastAny = [...collector.messages].reverse().find((m) => typeof m.text === "string" && m.text.trim().length > 0);
+      resultText = lastAny?.text
+        ?? "（预算软阈值达到 95%：已安全中止，结果可能不完整；checkpoint 与已验证产物已保留。）";
+    }
 
     // 归档数据源（磁盘零残留联动）：FsSink 启用时从内存卷→backend 取全量消息，
     // 随终帧回带使 C# 归档不依赖读磁盘 messages.json（FsSink 拦截写盘 → 磁盘无文件）。
@@ -809,8 +953,8 @@ export class SdkTransport {
     let outputState: ClineOutputState | undefined;
     let emptyReason: string | undefined;
     if (ok) {
-      outputState = resultText ? "ok" : "missing";
-      if (!resultText) {
+      outputState = partial ? "partial" : resultText ? "ok" : "missing";
+      if (!resultText && !partial) {
         emptyReason =
           authoritative.source === "event-stream" || authoritative.source === "none"
             ? "no_assistant_text"
@@ -857,15 +1001,16 @@ export class SdkTransport {
       sessionId: collector.sessionId,
       error: timedOut
         ? `Cline 任务超时（${Math.round(timeoutMs / 1000)}s）`
-        : collector.lastError,
+        : partial ? undefined : collector.lastError,
       stage: timedOut ? "api" : undefined,
       outputState,
       emptyReason,
       meta,
-      stopReason: collector.stopReason,
+      stopReason: partial ? "budget_soft_limit" : collector.stopReason,
       archivedMessages,
       archiveMeta,
       round,
+      partial: partial || undefined,
     };
   }
 

@@ -116,8 +116,22 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         app.MapGet("/api/gate/stats", (HttpContext _) =>
             Results.Json(_core.SnapshotStats(), GateJson.Options));
 
-        app.MapGet("/api/gate/quota", (HttpContext _) =>
-            Results.Json(_core.SnapshotQuota(), GateJson.Options));
+        app.MapGet("/api/gate/quota", (HttpContext ctx) =>
+        {
+            var taskHeader = ReadHeader(ctx, "X-Llm-Task");
+            var agentTaskHeader = ReadHeader(ctx, "X-Agent-Task-Key");
+            var sessionHeader = ReadHeader(ctx, "X-Llm-Session") ?? ReadHeader(ctx, "X-Agent-Session-Id");
+            var taskKey = taskHeader
+                ?? agentTaskHeader
+                ?? ctx.Request.Query["taskKey"].FirstOrDefault();
+            var sessionId = sessionHeader
+                ?? ctx.Request.Query["sessionId"].FirstOrDefault();
+            var identitySource = !string.IsNullOrWhiteSpace(taskHeader) ? "taskKey"
+                : !string.IsNullOrWhiteSpace(agentTaskHeader) ? "header"
+                : !string.IsNullOrWhiteSpace(sessionId) ? "sessionId"
+                : null;
+            return Results.Json(_core.SnapshotQuota(taskKey, sessionId, identitySource), GateJson.Options);
+        });
 
         app.MapGet("/api/gate/calls", (HttpContext ctx) =>
         {
@@ -353,6 +367,18 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         var priceKnown = _core.Costing.TryGetQuote(provider, facts.Model, today, out _);
         var estimated = _core.Costing.EstimateInputCost(provider, facts.Model, facts.TotalChars);
 
+        var legacyTask = ReadHeader(ctx, "X-Llm-Task");
+        var agentTask = ReadHeader(ctx, "X-Agent-Task-Key");
+        var legacySession = ReadHeader(ctx, "X-Llm-Session");
+        var agentSession = ReadHeader(ctx, "X-Agent-Session-Id");
+        var sessionId = legacySession ?? agentSession;
+        var taskKey = legacyTask ?? agentTask;
+        var runId = ReadHeader(ctx, "X-Llm-Run") ?? ReadHeader(ctx, "X-Agent-Run-Id");
+        var caller = ReadHeader(ctx, "X-Llm-Caller") ?? ReadHeader(ctx, "X-Agent-Caller");
+        var identitySource = !string.IsNullOrWhiteSpace(legacyTask) ? "taskKey"
+            : !string.IsNullOrWhiteSpace(agentTask) ? "header"
+            : !string.IsNullOrWhiteSpace(sessionId) ? "sessionId"
+            : "clientId-fallback";
         return new CallCapture(
             CallId: callId,
             Endpoint: ctx.Request.Path.Value ?? "/",
@@ -361,10 +387,10 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             Stream: facts.Stream,
             Hop: ReadHop(ctx),
             ClientId: ReadClientId(ctx),
-            SessionId: ReadHeader(ctx, "X-Llm-Session"),
-            TaskKey: ReadHeader(ctx, "X-Llm-Task"),
-            RoundId: ReadHeader(ctx, "X-Llm-Round"),
-            Caller: ReadHeader(ctx, "X-Llm-Caller"),
+            SessionId: sessionId,
+            TaskKey: taskKey,
+            RoundId: ReadHeader(ctx, "X-Llm-Round") ?? ReadHeader(ctx, "X-Agent-Round"),
+            Caller: caller,
             MessageCount: facts.MessageCount,
             RoleHistogram: facts.RoleHistogram,
             SystemChars: facts.SystemChars,
@@ -377,7 +403,9 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             RequestBody: body,
             TotalChars: facts.TotalChars,
             EstimatedCostUsd: estimated,
-            PriceKnown: priceKnown);
+            PriceKnown: priceKnown,
+            RunId: runId,
+            IdentitySource: identitySource);
     }
 
     private int ReadHop(HttpContext ctx)
@@ -385,7 +413,7 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
 
     private static string ReadClientId(HttpContext ctx)
     {
-        var caller = ReadHeader(ctx, "X-Llm-Caller");
+        var caller = ReadHeader(ctx, "X-Llm-Caller") ?? ReadHeader(ctx, "X-Agent-Caller");
         if (!string.IsNullOrWhiteSpace(caller))
         {
             return caller!;
@@ -608,6 +636,8 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             SessionId = capture.SessionId,
             TaskKey = capture.TaskKey,
             RoundId = capture.RoundId,
+            RunId = capture.RunId,
+            IdentitySource = capture.EffectiveIdentitySource,
             MessageCount = capture.MessageCount,
             RoleHistogram = capture.RoleHistogram,
             SystemChars = capture.SystemChars,
@@ -667,6 +697,8 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             SessionId = capture.SessionId,
             TaskKey = capture.TaskKey,
             RoundId = capture.RoundId,
+            RunId = capture.RunId,
+            IdentitySource = capture.EffectiveIdentitySource,
             MessageCount = capture.MessageCount,
             RoleHistogram = capture.RoleHistogram,
             SystemChars = capture.SystemChars,

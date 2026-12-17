@@ -42,6 +42,19 @@ describe("workspace-tools", () => {
     expect(results[0].result).not.toContain("BuildOutput/bundle.js");
   });
 
+  it("guard blocks exploration tools once budget threshold reaches 85%", async () => {
+    const guard = { explorationBlocked: true };
+    const guarded = createWorkspaceTools({ cwd: path.join(root, "Frame"), guard });
+    const search = guarded.find((t) => t.name === "search_codebase");
+    const read = guarded.find((t) => t.name === "read_files");
+    const searchResult = JSON.parse(String(await search!.execute({ queries: ["panel:error"] }))) as Array<Record<string, unknown>>;
+    expect(searchResult[0].success).toBe(false);
+    expect(String(searchResult[0].error)).toContain("85%");
+    const readResult = JSON.parse(String(await read!.execute({ files: [{ path: "Product/app/app.js" }] }))) as Array<Record<string, unknown>>;
+    expect(readResult[0].ok).toBe(false);
+    expect(String(readResult[0].error)).toContain("85%");
+  });
+
   it("read_files returns per-file results and supports summary mode", async () => {
     const read = tools.find((t) => t.name === "read_files");
     expect(read).toBeTruthy();

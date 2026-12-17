@@ -392,8 +392,11 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     }
     // ================= 读面 =================
 
-    /// <summary>配额快照：当日已用/剩余 token 与成本，供客户端 preflight 在发请求前判断。</summary>
-    public GateQuotaView SnapshotQuota()
+    /// <summary>
+    /// 配额快照：当日已用/剩余 token 与成本；有 taskKey/sessionId 上下文时同时返回该任务已用量/剩余，
+    /// 无任务上下文时 taskTokensUsed 显式为 null（不伪装成全局剩余）。
+    /// </summary>
+    public GateQuotaView SnapshotQuota(string? taskKey = null, string? sessionId = null, string? identitySource = null)
     {
         var stats = SnapshotStats();
         var tokensUsed = stats.Tokens;
@@ -401,13 +404,56 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         var remainingTokens = Math.Max(0L, _options.DailyTokens - (tokensUsed ?? 0L));
         var remainingCost = Math.Max(0m, _options.DailyCostUsd - (costsUsed ?? 0m));
         var today = _time.GetLocalNow().Date;
-        var unknownCallIds = AllSpans()
+        var spans = AllSpans();
+        var unknownCallIds = spans
             .Where(s => s.StartedAt.ToLocalTime().Date == today && s.Decision == GateDecision.Allow &&
                         (!s.CostAmount.HasValue || s.CostSource == CostSource.Unknown))
             .Select(s => s.CallId)
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Take(200)
             .ToList();
+
+        long? taskTokensUsed = null;
+        decimal? taskCostUsed = null;
+        var hasTaskContext = !string.IsNullOrWhiteSpace(taskKey) || !string.IsNullOrWhiteSpace(sessionId);
+        if (hasTaskContext)
+        {
+            long tokenTotal = 0;
+            var hasTaskTokens = false;
+            decimal costTotal = 0;
+            var hasTaskCost = false;
+            foreach (var span in spans)
+            {
+                if (span.StartedAt.ToLocalTime().Date != today) continue;
+                var matched = !string.IsNullOrWhiteSpace(taskKey)
+                    ? string.Equals(span.TaskKey, taskKey, StringComparison.Ordinal)
+                    : string.Equals(span.SessionId, sessionId, StringComparison.Ordinal)
+                      || string.Equals(span.ClientId, sessionId, StringComparison.Ordinal);
+                if (!matched) continue;
+                if (span.TokenIn.HasValue && span.TokenOut.HasValue)
+                {
+                    tokenTotal += span.TokenIn.Value + span.TokenOut.Value;
+                    hasTaskTokens = true;
+                }
+                if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
+                {
+                    costTotal += span.CostAmount.Value;
+                    hasTaskCost = true;
+                }
+            }
+            taskTokensUsed = hasTaskTokens ? tokenTotal : 0L;
+            taskCostUsed = hasTaskCost ? costTotal : 0m;
+        }
+        var taskTokensRemaining = taskTokensUsed.HasValue && _options.TaskTokens > 0
+            ? Math.Max(0L, _options.TaskTokens - taskTokensUsed.Value)
+            : (long?)null;
+        var taskCostRemaining = taskCostUsed.HasValue && _options.TaskCostUsd > 0
+            ? Math.Max(0m, _options.TaskCostUsd - taskCostUsed.Value)
+            : (decimal?)null;
+        var resolvedSource = !string.IsNullOrWhiteSpace(identitySource)
+            ? identitySource
+            : !string.IsNullOrWhiteSpace(taskKey) ? "taskKey"
+            : !string.IsNullOrWhiteSpace(sessionId) ? "sessionId" : null;
         return new GateQuotaView(
             Day: stats.Day,
             Mode: Mode,
@@ -425,10 +471,15 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             Pending: stats.Pending,
             UnknownCosts: stats.UnknownCosts,
             TaskTokensLimit: _options.TaskTokens,
-            TaskTokensUsed: null,
+            TaskTokensUsed: taskTokensUsed,
             Auth: AuthState.Wire(),
             Upstream: Upstream,
-            UnknownCostCallIds: unknownCallIds);
+            UnknownCostCallIds: unknownCallIds,
+            IdentitySource: resolvedSource,
+            TaskKey: taskKey,
+            TaskTokensRemaining: taskTokensRemaining,
+            TaskCostUsdUsed: taskCostUsed,
+            TaskCostUsdRemaining: taskCostRemaining);
     }
 
     public GateStats SnapshotStats()
@@ -572,7 +623,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
                     session += amount;
                 }
 
-                var spanTask = string.IsNullOrWhiteSpace(span.TaskKey) ? span.ClientId : span.TaskKey;
+                var spanTask = CallCapture.ResolveTaskKey(span.TaskKey, span.SessionId, span.ClientId);
                 if (string.Equals(spanTask, capture.TaskKeyResolved, StringComparison.Ordinal))
                 {
                     task += amount;
@@ -588,7 +639,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
                 var spanTokens = span.TokenIn.Value + span.TokenOut.Value;
                 tokens += spanTokens;
                 hasTokens = true;
-                var spanTask = string.IsNullOrWhiteSpace(span.TaskKey) ? span.ClientId : span.TaskKey;
+                var spanTask = CallCapture.ResolveTaskKey(span.TaskKey, span.SessionId, span.ClientId);
                 if (string.Equals(spanTask, capture.TaskKeyResolved, StringComparison.Ordinal))
                 {
                     taskTokens += spanTokens;

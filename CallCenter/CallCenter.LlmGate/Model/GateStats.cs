@@ -68,4 +68,10 @@ public sealed record GateQuotaView(
     long? TaskTokensUsed = null,
     string Auth = "none",
     string Upstream = "",
-    IReadOnlyList<string>? UnknownCostCallIds = null);
+    IReadOnlyList<string>? UnknownCostCallIds = null,
+    string? IdentitySource = null,
+    string? TaskKey = null,
+    long? TaskTokensRemaining = null,
+    decimal? TaskCostUsdUsed = null,
+    decimal? TaskCostUsdRemaining = null,
+    string? RunId = null);

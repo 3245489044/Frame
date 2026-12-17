@@ -29,6 +29,7 @@ import { RecognizerEngine, type RecognizedNode } from "../recognize/recognizer-e
 import { loadRecognizerSpec, resolveRecognizerSpecPath } from "../recognize/recognizer-spec-loader.js";
 import { toRecognizerFrames } from "../recognize/event-projection.js";
 import { createAgentTools, type AgentToolCallResult } from "./agent-tools.js";
+import { createWorkspaceTools, resolveWorkspaceRoot } from "./workspace-tools.js";
 
 /** ClineCore 内部 host（类型声明为 private，运行时存在） */
 type ClineCoreWithHost = import("@cline/sdk").ClineCore & { host: RuntimeHost };
@@ -358,6 +359,8 @@ interface StartSessionConfigShape {
   enableTools: boolean;
   enableSpawnAgent: boolean;
   enableAgentTeams: boolean;
+  enableSearch?: boolean;
+  enableReadFiles?: boolean;
   cwd?: string;
   mode: "act" | "plan";
   maxIterations: number;
@@ -598,8 +601,14 @@ export class SdkTransport {
       planModeSwitchTool: false,
     });
     const systemPrompt = composeSystemPrompt(defaultSystemPrompt, options.systemPrompt);
-    // cline 工具面注入（声明驱动）：仅当 cline 面声明了 delegate_subagent 时构造。
-    const agentTools = createAgentTools(this, options.agentTools ?? [], options.subAgentTags ?? []);
+    // 宿主侧工具面：search_codebase / read_files 以仓库根为覆盖范围（关闭 SDK 内置同名工具），
+    // 再叠加声明驱动的 delegate_subagent；toolDeny 命中时不注入。
+    const deniedTools = new Set((options.toolDeny ?? []).map((n) => n.trim().toLowerCase()));
+    const workspaceTools = createWorkspaceTools({ cwd, denied: deniedTools });
+    const agentTools = [
+      ...workspaceTools,
+      ...createAgentTools(this, options.agentTools ?? [], options.subAgentTags ?? []),
+    ];
 
     // 构造会话配置
     const preserveRecentTokens = resolvePreserveRecentTokens();
@@ -614,6 +623,8 @@ export class SdkTransport {
       enableTools: true,
       enableSpawnAgent: false,
       enableAgentTeams: false,
+      enableSearch: false,
+      enableReadFiles: false,
       cwd: cwd ?? undefined,
       mode,
       maxIterations: resolveMaxIterations(options),

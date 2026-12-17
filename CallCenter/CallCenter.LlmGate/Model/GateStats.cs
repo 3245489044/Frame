@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 namespace CallCenter.LlmGate.Model;
 
 /// <summary>当日统计（读模型快照）。金额/ token 仅对已知值求和，未知单列计数，禁当 0。</summary>
@@ -66,4 +67,5 @@ public sealed record GateQuotaView(
     long TaskTokensLimit = 0,
     long? TaskTokensUsed = null,
     string Auth = "none",
-    string Upstream = "");
+    string Upstream = "",
+    IReadOnlyList<string>? UnknownCostCallIds = null);

@@ -1,0 +1,66 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { createWorkspaceTools, resolveWorkspaceRoot } from "../src/transport/workspace-tools.js";
+
+describe("workspace-tools", () => {
+  let root = "";
+  let tools: ReturnType<typeof createWorkspaceTools>;
+
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "cline-workspace-tools-"));
+    fs.mkdirSync(path.join(root, "Frame"), { recursive: true });
+    fs.mkdirSync(path.join(root, "Projects"), { recursive: true });
+    fs.mkdirSync(path.join(root, "Product", "app"), { recursive: true });
+    fs.mkdirSync(path.join(root, "BuildOutput"), { recursive: true });
+    fs.writeFileSync(path.join(root, "Product", "app", "app.js"),
+      "const x = 1;\n// panel:error handler\nwindow.addEventListener('panel:error', () => {});\n", "utf8");
+    fs.writeFileSync(path.join(root, "BuildOutput", "bundle.js"),
+      "// panel:error should be excluded from search\n", "utf8");
+    fs.writeFileSync(path.join(root, "Product", "app", "large.ts"),
+      Array.from({ length: 500 }, (_, i) => `export const value${i} = ${i};`).join("\n"), "utf8");
+    tools = createWorkspaceTools({ cwd: path.join(root, "Frame") });
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  it("resolveWorkspaceRoot walks up to repo root containing Frame and Projects", () => {
+    expect(resolveWorkspaceRoot(path.join(root, "Frame"))).toBe(root);
+  });
+
+  it("search_codebase covers workspace and excludes build artifacts", async () => {
+    const search = tools.find((t) => t.name === "search_codebase");
+    expect(search).toBeTruthy();
+    const raw = await search!.execute({ queries: ["panel:error"] });
+    const results = JSON.parse(String(raw)) as Array<{ success: boolean; result: string }>;
+    expect(results).toHaveLength(1);
+    expect(results[0].success).toBe(true);
+    expect(results[0].result).toContain("Product/app/app.js:2:");
+    expect(results[0].result).not.toContain("BuildOutput/bundle.js");
+  });
+
+  it("read_files returns per-file results and supports summary mode", async () => {
+    const read = tools.find((t) => t.name === "read_files");
+    expect(read).toBeTruthy();
+    const raw = await read!.execute({
+      files: [
+        { path: "Product/app/app.js" },
+        { path: "Product/app/missing.ts" },
+        { path: "Product/app/large.ts", summary: true },
+      ],
+    });
+    const results = JSON.parse(String(raw)) as Array<Record<string, unknown>>;
+    expect(results).toHaveLength(3);
+    expect(results[0].ok).toBe(true);
+    expect(String(results[0].digest)).toMatch(/^sha256:/);
+    expect(String(results[0].content)).toContain("panel:error");
+    expect(results[1].ok).toBe(false);
+    expect(String(results[1].error)).toContain("ENOENT");
+    expect(results[2].ok).toBe(true);
+    expect(results[2].summary).toBe(true);
+    expect(results[2].totalLines).toBe(500);
+  });
+});

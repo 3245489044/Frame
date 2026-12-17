@@ -400,6 +400,14 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         var costsUsed = stats.Costs;
         var remainingTokens = Math.Max(0L, _options.DailyTokens - (tokensUsed ?? 0L));
         var remainingCost = Math.Max(0m, _options.DailyCostUsd - (costsUsed ?? 0m));
+        var today = _time.GetLocalNow().Date;
+        var unknownCallIds = AllSpans()
+            .Where(s => s.StartedAt.ToLocalTime().Date == today && s.Decision == GateDecision.Allow &&
+                        (!s.CostAmount.HasValue || s.CostSource == CostSource.Unknown))
+            .Select(s => s.CallId)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Take(200)
+            .ToList();
         return new GateQuotaView(
             Day: stats.Day,
             Mode: Mode,
@@ -419,7 +427,8 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             TaskTokensLimit: _options.TaskTokens,
             TaskTokensUsed: null,
             Auth: AuthState.Wire(),
-            Upstream: Upstream);
+            Upstream: Upstream,
+            UnknownCostCallIds: unknownCallIds);
     }
 
     public GateStats SnapshotStats()

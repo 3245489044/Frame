@@ -144,12 +144,20 @@ export interface ClineRunResultMeta {
   sink?: { hits: number; perRoute: Record<string, number>; misses: number; dbMisses: number; bindings: string[] };
   /** 通用存储宿主观测（fs + db + policy/context + sessionBackend 消费计数）。 */
   storage?: import("agent-storage").AgentStorageObserveFrame;
-  /** 本次运行的探索工具预算观测（工具调用/读文件/去重/拦截计数与探索截止时间）。 */
+  /** 本次运行的探索/编辑工具预算观测（工具调用/读文件/去重/拦截/原语计数与探索截止时间）。 */
   toolBudget?: {
     toolCalls?: number;
     readFiles?: number;
     dedupedReads?: number;
     blockedCalls?: number;
+    duplicateReads?: number;
+    repeatedSearches?: number;
+    listDirCalls?: number;
+    globCalls?: number;
+    outlineCalls?: number;
+    editorCalls?: number;
+    bytesWritten?: number;
+    pathGuardRejects?: number;
     explorationDeadlineAt?: number;
   };
 }

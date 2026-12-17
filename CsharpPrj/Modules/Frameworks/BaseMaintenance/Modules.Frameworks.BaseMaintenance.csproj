@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.BaseMaintenance - 通用维护框架内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>通用维护/清理内核：维护运行与批次账本、集合式域插件端口、快照/锁端口、可续跑执行器（锁 → 快照 → 分批执行 → 验证 → 报告）。存储无关、LLM-free、零 IO；具体数据库/文件操作由宿主经端口实现。</ModuleRule_Description>
+    <ModuleRule_Keywords>维护;清理;维护域;批次;账本;快照;验证;可续跑;幂等</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="零 IO：不读写数据库/文件/进程；真实存储由宿主实现 IMaintenanceDomain / IMaintenanceStore / IMaintenanceSnapshotStore / IMaintenanceLock" />
+    <ModuleRule_Rule Include="零业务域词：不出现具体表名/Agent 业务领域名；清理域由宿主注册" />
+    <ModuleRule_Rule Include="失败可见：批次或验证失败必须进入账本与报告并停止后续域，禁止静默跳过" />
+    <ModuleRule_Rule Include="集合式批量：域按批次+游标执行，游标必须推进；同一运行可基于账本续跑" />
+    <ModuleRule_Rule Include="可复用原语：摘要/Blob/投影/所有权语义来自 BaseContextKernel，维护内核只编排不复制存储语义" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Modules.Frameworks.BaseMaintenance</RootNamespace>
+    <AssemblyName>Modules.Frameworks.BaseMaintenance</AssemblyName>
+    <Description>通用维护框架内核 — 维护运行/批次/验证/快照/锁/可续跑执行器（存储无关、零 IO）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(Proj_Modules_Frameworks_BaseContextKernel)" />
+  </ItemGroup>
+
+</Project>

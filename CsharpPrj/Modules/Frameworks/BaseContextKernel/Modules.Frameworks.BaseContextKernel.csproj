@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Modules.Frameworks.BaseContextKernel - 基础上下文数据内核</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>基础上下文数据内核：作用域身份（project/module/object/taskFamily）/ 运行状态与用量语义（单次累加 vs 累计快照）/ 内容寻址 Blob 与引用 / 投影内核（单投影隔离、失败可见、状态落账）/ 基础任务配方 / 基础历史条目与有效性合并 / 确定性上下文包规划 / 运行后通用-业务蒸馏编排 / 数据所有权目录。纯模型与纯逻辑，零 LLM、零 IO、零 ProjectReference。</ModuleRule_Description>
+    <ModuleRule_Keywords>基础上下文;作用域;运行状态;用量;内容寻址;投影内核;基础任务;基础历史;复用;蒸馏;数据所有权</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：零 ProjectReference；禁止引用 Share.*/Strategy.*/Operation.*/Agent.* 与任何 UI/存储驱动类型" />
+    <ModuleRule_Rule Include="零 IO：真实库/文件/进程访问经端口由宿主实现；本工程只提供纯模型、纯函数与内存测试实现" />
+    <ModuleRule_Rule Include="零业务域词：不出现 building/form/建筑等业务词；作用域键与配方内容由业务模块通过数据提供" />
+    <ModuleRule_Rule Include="状态单源：终态映射只由 RunLifecycle 判定；用量只由 RunUsageAccumulator 累加（单次字段优先，累计字段只作兼容快照）" />
+    <ModuleRule_Rule Include="投影失败可见：ProjectionKernel 单投影异常必须进入报告与状态账，禁止静默吞错；同一任务其余投影仍继续执行" />
+    <ModuleRule_Rule Include="复用可审计：上下文规划必须输出 drops（reason 非空）与确定性 digest；默认拒绝过期/不可见/未生效条目" />
+    <ModuleRule_Rule Include="内容寻址：Blob digest 计算对象是原始 payload，包装层/状态/角色不得改变 hash" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Modules.Frameworks.BaseContextKernel</RootNamespace>
+    <AssemblyName>Modules.Frameworks.BaseContextKernel</AssemblyName>
+    <Description>基础上下文数据内核 — 作用域/状态用量/Blob/投影/基础历史与任务/上下文规划（BCL-only，零 ProjectReference）</Description>
+  </PropertyGroup>
+
+</Project>

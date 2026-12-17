@@ -2,7 +2,7 @@
   "$schema": "./cline.config.schema.json",
   "provider": "deepseek",
   "model": "deepseek-v4-flash",
-  "cwd": "D:\\Project\\Main\\Frame\\TypeScriptPrj",
+  "cwd": "../../../..",
   "timeoutSec": 600,
   "autoApprove": true,
   "thinking": "medium",

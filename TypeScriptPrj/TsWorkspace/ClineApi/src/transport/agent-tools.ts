@@ -49,6 +49,8 @@ export function createAgentTools(
   if (!wanted.has("delegate_subagent")) {
     return [];
   }
+  // 协议级失败的 tag 熔断：同会话后续调用不再往返桥接，直接返回可操作错误，避免重复浪费步骤。
+  const disabledTags = new Map<string, string>();
 
   const tagHint = tags.length
     ? tags.map((t) => `${t.tag}（${t.description ?? t.tag}）`).join("；")
@@ -90,11 +92,32 @@ export function createAgentTools(
         required: ["agentTag", "goal"],
       },
       async execute(input: unknown): Promise<unknown> {
-        const result = await bridge.requestAgentTool("delegate_subagent", input ?? {}, 300_000);
+        const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+        const agentTag = typeof args.agentTag === "string" ? args.agentTag.trim() : "";
+        if (agentTag) {
+          const disabledReason = disabledTags.get(agentTag);
+          if (disabledReason) {
+            return JSON.stringify({
+              ok: false,
+              code: "subagent_disabled",
+              error: `子智能体 ${agentTag} 已因协议错误在本会话禁用（${disabledReason}）；请改用原生工具 list_dir/glob/read_outline/read_files 或直接完成目标，不要再次调用该 tag。`,
+            });
+          }
+        }
+        const result = await bridge.requestAgentTool("delegate_subagent", args, 300_000);
         if (result.ok) {
           return result.output;
         }
-        return JSON.stringify({ ok: false, error: result.error ?? "委派失败" });
+        const error = result.error ?? "委派失败";
+        if (agentTag && /protocol[-_ ]?error/i.test(error)) {
+          disabledTags.set(agentTag, error.slice(0, 120));
+          return JSON.stringify({
+            ok: false,
+            code: "subagent_protocol_error",
+            error: `子智能体 ${agentTag} 协议不可用：${error}。本会话已禁用它；请改用原生工具 list_dir/glob/read_outline/read_files 或直接完成任务，不要重复调用。`,
+          });
+        }
+        return JSON.stringify({ ok: false, error });
       },
     },
   ];

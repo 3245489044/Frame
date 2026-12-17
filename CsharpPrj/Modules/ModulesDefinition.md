@@ -2,7 +2,7 @@
 
 > 与 `Share\ShareDefinition.md` 同构：先按职责分组，再按模块落工程，模块内按架构角色切子目录。
 > 分组 = 职责分类，不是严格依赖分层；成员以磁盘目录与 `modules.json` 登记为准。
-> 共 51 个一级模块目录 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 53 个模块工程（不含 `Modules.csproj` 聚合工程）。
+> 共 52 个一级模块目录 + 2 个嵌套子模块（`Parsing\Keys`、`LogicComposition\Conversion`），合计 54 个模块工程（不含 `Modules.csproj` 聚合工程）。
 
 ## 分组总览
 
@@ -10,7 +10,7 @@
 |---|---:|---|
 | `Foundations` | 14 | 基础内核：计算、并发、契约、治理、存储、线程、诊断基础设施 |
 | `Data` | 8 | 数据与键空间：组件数据、数据流、图、键、解析、节点、分类与绑定 |
-| `Frameworks` | 20 | 通用框架：能力解析、事件、执行、帧/表面、逻辑组合、观测、同步、校验、排布、顶层功能、上下文面等 |
+| `Frameworks` | 21 | 通用框架：能力解析、事件、执行、帧/表面、逻辑组合、观测、同步、校验、排布、顶层功能、上下文面等 |
 | `Composition` | 6 | 组合与接线：元命令、参数解析、管线、注册表、端口接盒 |
 | `Orchestration` | 3 | 运行期编排：采集、维护、插件宿主 |
 
@@ -62,6 +62,8 @@
 | `FileSystemAnalysis` | `Modules\Frameworks\FileSystemAnalysis` | 文件系统占用分析内核：只读盘符概览 / 大文件扫描 / 目录占用 |
 | `Feature` | `Modules\Frameworks\Feature` | 顶层功能维护框架：功能声明/事实投影/合成/解析/差量/校验/投影/单事务写回 + 功能目录（与 Pipeline 并列，互不引用） |
 | `ContextPlane` | `Modules\Frameworks\ContextPlane` | 上下文面通用框架：六轴分区（ContextId 单 owner）/ 数据字段分类（默认 ToolRaw）/ 胶囊传递（五条准入 + 血缘 + 压缩）/ 提示词计划（固定块序 + 预算 + 哈希）；BCL-only、零 ProjectReference |
+| `BaseContextKernel` | `Modules\Frameworks\BaseContextKernel` | 基础上下文数据内核：作用域身份/运行状态与用量语义/内容寻址 Blob/投影内核/基础任务与历史/确定性上下文包规划/通用-业务蒸馏编排；BCL-only、零 ProjectReference |
+| `BaseMaintenance` | `Modules\Frameworks\BaseMaintenance` | 通用维护/清理内核：维护运行与批次账本、集合式域插件端口、快照/锁端口、可续跑执行器（锁 → 快照 → 分批执行 → 验证 → 报告）；存储无关、零 IO |
 
 ## Composition（组合与接线）
 

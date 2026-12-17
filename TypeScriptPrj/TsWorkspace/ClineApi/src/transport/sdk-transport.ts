@@ -29,7 +29,9 @@ import { RecognizerEngine, type RecognizedNode } from "../recognize/recognizer-e
 import { loadRecognizerSpec, resolveRecognizerSpecPath } from "../recognize/recognizer-spec-loader.js";
 import { toRecognizerFrames } from "../recognize/event-projection.js";
 import { createAgentTools, type AgentToolCallResult } from "./agent-tools.js";
-import { createWorkspaceTools } from "./workspace-tools.js";
+import { createWorkspaceTools, resolveWorkspaceToolBudget, type ToolBudgetStats } from "./workspace-tools.js";
+import { createDocumentTools } from "./document-tools.js";
+import { buildWorkspacePromptSection, resolveWorkspaceRoot } from "./workspace-root.js";
 
 /** ClineCore 内部 host（类型声明为 private，运行时存在） */
 type ClineCoreWithHost = import("@cline/sdk").ClineCore & { host: RuntimeHost };
@@ -112,8 +114,18 @@ export function buildAttributionHeaders(
   return headers;
 }
 
-/** 预算软阈值（70/85/95）监控配置。 */
-export const BUDGET_SOFT_LIMIT_PCT = { compress: 70, restrict: 85, partial: 95 } as const;
+function envBudgetPct(name: string, fallback: number): number {
+  const raw = process.env[name];
+  const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isFinite(parsed) && parsed > 0 && parsed < 100 ? parsed : fallback;
+}
+
+/** 预算软阈值（默认 70/85/95；C# 阶段预算协调器可通过 env 下发覆盖）。 */
+export const BUDGET_SOFT_LIMIT_PCT = {
+  compress: envBudgetPct("AGENT_TOOL_BUDGET_COMPRESS_PCT", 70),
+  restrict: envBudgetPct("AGENT_TOOL_BUDGET_RESTRICT_PCT", 85),
+  partial: envBudgetPct("AGENT_TOOL_BUDGET_STOP_PCT", 95),
+} as const;
 
 export interface BudgetQuotaSnapshot {
   taskTokensLimit?: number | null;
@@ -141,6 +153,28 @@ export function resolveBudgetLevel(ratio: number): 0 | 70 | 85 | 95 {
   if (ratio >= BUDGET_SOFT_LIMIT_PCT.restrict / 100) return 85;
   if (ratio >= BUDGET_SOFT_LIMIT_PCT.compress / 100) return 70;
   return 0;
+}
+
+export interface BudgetControlSnapshot {
+  action?: string;
+  level?: number;
+  ratio?: number;
+  phase?: string;
+  stopReason?: string;
+  message?: string;
+}
+
+/** 读取 C# 阶段预算协调器写入的软控制信号（restrict/stop/compress）。 */
+export function readBudgetControlSnapshot(filePath?: string): BudgetControlSnapshot | null {
+  const file = filePath ?? process.env["AGENT_TOOL_BUDGET_CONTROL_FILE"];
+  if (!file) return null;
+  try {
+    if (!fs.existsSync(file)) return null;
+    const raw = JSON.parse(fs.readFileSync(file, "utf-8")) as BudgetControlSnapshot;
+    return raw && typeof raw === "object" ? raw : null;
+  } catch {
+    return null;
+  }
 }
 
 function resolveGateQuotaUrl(baseUrl: string | undefined, taskKey: string): string | undefined {
@@ -440,7 +474,10 @@ interface StartSessionConfigShape {
   enableAgentTeams: boolean;
   enableSearch?: boolean;
   enableReadFiles?: boolean;
+  enableEditor?: boolean;
+  enableApplyPatch?: boolean;
   cwd?: string;
+  workspaceRoot?: string;
   mode: "act" | "plan";
   maxIterations: number;
   systemPrompt: string;
@@ -630,7 +667,9 @@ export class SdkTransport {
 
     const model = options.model ?? config.model ?? credential?.model;
     const mode: "act" | "plan" = options.mode === "plan" ? "plan" : "act";
-    const cwd = options.cwd ?? config.cwd;
+    // 工作区根唯一化：环境变量（worktree > workspaceRoot）优先于调用方/配置 cwd；
+    // 相对路径工具、SDK editor 根与 system 提示全部使用同一 workspaceRoot。
+    const cwd = resolveWorkspaceRoot(options.cwd ?? config.cwd);
     const thinkingLevel = options.thinking ?? config.thinking;
 
     if (!model) {
@@ -675,24 +714,49 @@ export class SdkTransport {
     const sdk = await loadSdk();
     this.emitStage(options.trace, "load-sdk-ok");
 
-    // system 角色：我们的 L0 + SDK 默认（拼接而非替换）。此前仅用 SDK 默认 ⇒ system=40，L0 实际在 user prompt。
-    const defaultSystemPrompt = sdk.getClineDefaultSystemPrompt({
-      rootPath: cwd ?? process.cwd(),
-      providerId: provider,
-      planModeSwitchTool: false,
-    });
-    const systemPrompt = composeSystemPrompt(defaultSystemPrompt, options.systemPrompt);
-    // 宿主侧工具面：search_codebase / read_files 以仓库根为覆盖范围（关闭 SDK 内置同名工具），
-    // 再叠加声明驱动的 delegate_subagent；toolDeny 命中时不注入。
-    const deniedTools = new Set((options.toolDeny ?? []).map((n) => n.trim().toLowerCase()));
+    // 预算竞速起点最前移：定时器必须在进入任何 await SDK 之前就绪（根因 §3.1）。
+    const timeoutMs = (options.timeoutSec ?? config.timeoutSec ?? 0) * 1000;
+    // 探索阶段墙钟预算：执行窗口前 ~65% 留给探索，剩余时间预留给编辑/验证/收尾。
+    const exploreDeadlinePct = (() => {
+      const raw = Number.parseInt(process.env.AGENT_TOOL_EXPLORE_DEADLINE_PCT ?? "", 10);
+      return Number.isFinite(raw) ? Math.min(90, Math.max(20, raw)) : 65;
+    })();
+    const toolBudget = resolveWorkspaceToolBudget();
     const budgetGuard: {
       explorationBlocked: boolean;
       explorationDeadlineAt?: number;
-      stats?: { toolCalls?: number; readFiles?: number; dedupedReads?: number; blockedCalls?: number };
-    } = { explorationBlocked: false, stats: {} };
-    const workspaceTools = createWorkspaceTools({ cwd, denied: deniedTools, guard: budgetGuard });
+      stats?: ToolBudgetStats;
+    } = {
+      explorationBlocked: false,
+      explorationDeadlineAt: timeoutMs > 0 ? Date.now() + Math.floor(timeoutMs * (exploreDeadlinePct / 100)) : undefined,
+      stats: {},
+    };
+
+    // system 角色：我们的 L0（含工作区/预算提示）+ SDK 默认（拼接而非替换）。
+    const defaultSystemPrompt = sdk.getClineDefaultSystemPrompt({
+      rootPath: cwd,
+      providerId: provider,
+      planModeSwitchTool: false,
+    });
+    const workspacePrompt = buildWorkspacePromptSection({
+      workspaceRoot: cwd,
+      maxToolCalls: toolBudget.maxToolCalls,
+      maxReadFiles: toolBudget.maxReadFiles,
+      exploreDeadlinePct,
+      timeoutSec: timeoutMs > 0 ? Math.round(timeoutMs / 1000) : null,
+    });
+    const oursPrompt = [typeof options.systemPrompt === "string" ? options.systemPrompt.trim() : "", workspacePrompt]
+      .filter((part) => part.length > 0)
+      .join("\n\n");
+    const systemPrompt = composeSystemPrompt(defaultSystemPrompt, oursPrompt);
+    // 宿主侧工具面：探索原语（search/read/list_dir/glob/read_outline）+ 文档编辑原语（editor）。
+    // 关闭 SDK 内置同名工具（search/read/editor/apply_patch），避免绕过路径守卫与预算；再叠加声明驱动的 delegate_subagent。
+    const deniedTools = new Set((options.toolDeny ?? []).map((n) => n.trim().toLowerCase()));
+    const workspaceTools = createWorkspaceTools({ workspaceRoot: cwd, denied: deniedTools, guard: budgetGuard });
+    const documentTools = createDocumentTools({ workspaceRoot: cwd, denied: deniedTools, guard: budgetGuard });
     const agentTools = [
       ...workspaceTools,
+      ...documentTools,
       ...createAgentTools(this, options.agentTools ?? [], options.subAgentTags ?? []),
     ];
 
@@ -712,7 +776,10 @@ export class SdkTransport {
       enableAgentTeams: false,
       enableSearch: false,
       enableReadFiles: false,
-      cwd: cwd ?? undefined,
+      enableEditor: false,
+      enableApplyPatch: false,
+      cwd,
+      workspaceRoot: cwd,
       mode,
       maxIterations: resolveMaxIterations(options),
       systemPrompt,
@@ -736,17 +803,6 @@ export class SdkTransport {
       strategy: "basic",
       preserveRecentTokens,
     });
-
-    // 预算竞速起点最前移：定时器必须在进入任何 await SDK 之前就绪（根因 §3.1）。
-    const timeoutMs = (options.timeoutSec ?? config.timeoutSec ?? 0) * 1000;
-    // 探索阶段墙钟预算：执行窗口前 ~65% 留给探索，剩余时间预留给编辑/验证/收尾，避免在超时边缘仍在搜索读文件。
-    const exploreDeadlinePct = (() => {
-      const raw = Number.parseInt(process.env.AGENT_TOOL_EXPLORE_DEADLINE_PCT ?? "", 10);
-      return Number.isFinite(raw) ? Math.min(90, Math.max(20, raw)) : 65;
-    })();
-    if (timeoutMs > 0) {
-      budgetGuard.explorationDeadlineAt = Date.now() + Math.floor(timeoutMs * (exploreDeadlinePct / 100));
-    }
 
     // 阶段 1：ensureCore（含硬超时）——卡在初始化时快速失败并归因，而非永久阻塞。
     this.emitStage(options.trace, "phase1-ensure-core", { timeoutMs });
@@ -817,16 +873,50 @@ export class SdkTransport {
     let startSettled = false;
     let budgetStopped = false;
     let budgetLevel: 0 | 70 | 85 | 95 = 0;
+    let budgetStopReason: string | undefined;
     let budgetStopReject: ((err: Error) => void) | undefined;
     const budgetStop = new Promise<never>((_, reject) => { budgetStopReject = reject; });
     const quotaUrl = options.taskKey ? resolveGateQuotaUrl(baseUrl, options.taskKey) : undefined;
+    const controlFile = process.env["AGENT_TOOL_BUDGET_CONTROL_FILE"];
+    const hasBudgetMonitor = Boolean(quotaUrl || controlFile);
     let budgetTimer: ReturnType<typeof setInterval> | undefined;
-    if (quotaUrl) {
+    if (hasBudgetMonitor) {
       let polling = false;
+      const applyBudgetLevel = (level: 0 | 70 | 85 | 95, ratio: number, kind: string, stopReason?: string): void => {
+        if (level <= 0) return;
+        if (level > budgetLevel) {
+          budgetLevel = level;
+          this.emitStage(options.trace, `budget-soft-limit:${level}:${ratio.toFixed(4)}`, {
+            level,
+            ratio,
+            kind,
+          });
+        }
+        if (level >= BUDGET_SOFT_LIMIT_PCT.restrict) budgetGuard.explorationBlocked = true;
+        if (level >= BUDGET_SOFT_LIMIT_PCT.partial && !budgetStopped) {
+          budgetStopped = true;
+          budgetStopReason = stopReason ?? "budget_soft_limit_stop";
+          budgetStopReject?.(new Error(budgetStopReason));
+        }
+      };
+      const applyControlSignal = (): void => {
+        const control = readBudgetControlSnapshot(controlFile);
+        if (!control || !control.action || control.action === "none") return;
+        const level: 0 | 70 | 85 | 95 = control.action === "stop" ? 95
+          : control.action === "restrict" ? 85
+            : control.action === "compress" ? 70
+              : (typeof control.level === "number" && control.level >= 95 ? 95
+                : typeof control.level === "number" && control.level >= 85 ? 85
+                  : typeof control.level === "number" && control.level >= 70 ? 70 : 0);
+        const ratio = typeof control.ratio === "number" && Number.isFinite(control.ratio) ? control.ratio : 0;
+        applyBudgetLevel(level, ratio, "csharp_control", control.stopReason);
+      };
       const pollBudget = async (): Promise<void> => {
         if (polling || budgetStopped) return;
         polling = true;
         try {
+          applyControlSignal();
+          if (!quotaUrl || budgetStopped) return;
           const response = await fetch(quotaUrl, {
             headers: { Accept: "application/json" },
             signal: AbortSignal.timeout(1500),
@@ -835,20 +925,7 @@ export class SdkTransport {
           const quota = (await response.json()) as BudgetQuotaSnapshot;
           const measured = computeBudgetRatio(quota);
           if (!measured) return;
-          const level = resolveBudgetLevel(measured.ratio);
-          if (level > budgetLevel) {
-            budgetLevel = level;
-            this.emitStage(options.trace, `budget-soft-limit:${level}:${measured.ratio.toFixed(4)}`, {
-              level,
-              ratio: measured.ratio,
-              kind: measured.kind,
-            });
-            if (level >= BUDGET_SOFT_LIMIT_PCT.restrict) budgetGuard.explorationBlocked = true;
-            if (level >= BUDGET_SOFT_LIMIT_PCT.partial) {
-              budgetStopped = true;
-              budgetStopReject?.(new Error("budget-soft-limit-95"));
-            }
-          }
+          applyBudgetLevel(resolveBudgetLevel(measured.ratio), measured.ratio, measured.kind);
         } catch {
           // 预算观测失败不阻断执行链。
         } finally {
@@ -886,11 +963,11 @@ export class SdkTransport {
           }, timeoutMs);
         });
         try {
-          await Promise.race(quotaUrl ? [trackedStart, timeout, budgetStop] : [trackedStart, timeout]);
+          await Promise.race(hasBudgetMonitor ? [trackedStart, timeout, budgetStop] : [trackedStart, timeout]);
         } finally {
           if (timer !== undefined) clearTimeout(timer);
         }
-      } else if (quotaUrl) {
+      } else if (hasBudgetMonitor) {
         await Promise.race([trackedStart, budgetStop]);
       } else {
         await trackedStart;
@@ -898,7 +975,7 @@ export class SdkTransport {
       this.emitStage(options.trace, "phase2-core-start-ok");
     } catch (err) {
       if (budgetStopped) {
-        this.emitStage(options.trace, "budget-stop", { level: budgetLevel });
+        this.emitStage(options.trace, "budget-stop", { level: budgetLevel, reason: budgetStopReason });
         await this.cancelTimedOutRun(
           core,
           options.sessionId ?? collector.sessionId,
@@ -999,6 +1076,14 @@ export class SdkTransport {
         readFiles: budgetGuard.stats?.readFiles ?? 0,
         dedupedReads: budgetGuard.stats?.dedupedReads ?? 0,
         blockedCalls: budgetGuard.stats?.blockedCalls ?? 0,
+        duplicateReads: budgetGuard.stats?.duplicateReads ?? 0,
+        repeatedSearches: budgetGuard.stats?.repeatedSearches ?? 0,
+        listDirCalls: budgetGuard.stats?.listDirCalls ?? 0,
+        globCalls: budgetGuard.stats?.globCalls ?? 0,
+        outlineCalls: budgetGuard.stats?.outlineCalls ?? 0,
+        editorCalls: budgetGuard.stats?.editorCalls ?? 0,
+        bytesWritten: budgetGuard.stats?.bytesWritten ?? 0,
+        pathGuardRejects: budgetGuard.stats?.pathGuardRejects ?? 0,
         explorationDeadlineAt: budgetGuard.explorationDeadlineAt,
       },
     };
@@ -1025,7 +1110,7 @@ export class SdkTransport {
       outputState,
       emptyReason,
       meta,
-      stopReason: partial ? "budget_soft_limit" : collector.stopReason,
+      stopReason: partial ? (budgetStopReason ?? "budget_soft_limit") : collector.stopReason,
       archivedMessages,
       archiveMeta,
       round,

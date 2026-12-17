@@ -3,16 +3,19 @@
  *
  * 配置文件：<ClineApi>/cline.config.json
  * 环境变量覆盖：
- *   CLINE_PROVIDER   覆盖默认 provider
- *   CLINE_MODEL      覆盖默认 model
- *   CLINE_CWD        覆盖默认工作目录
- *   CLINE_TIMEOUT    覆盖默认超时（秒）
+ *   CLINE_PROVIDER             覆盖默认 provider
+ *   CLINE_MODEL                覆盖默认 model
+ *   AGENT_TOOL_WORKTREE_PATH   物理隔离 worktree（最高优先级）
+ *   AGENT_TOOL_WORKSPACE_ROOT  宿主下发工作区根（次高优先级）
+ *   CLINE_CWD                  手工 CLI 工作目录
+ *   CLINE_TIMEOUT              覆盖默认超时（秒）
  */
 
 import * as fs from "fs";
 import * as path from "path";
 import type { ClineThinking } from "./types.js";
 import { resolveProjectRoot } from "./credentials.js";
+import { explicitWorkspaceRoot } from "./transport/workspace-root.js";
 
 /** 命令权限策略（映射到 CLINE_COMMAND_PERMISSIONS 环境变量） */
 export interface CommandPermissions {
@@ -27,7 +30,7 @@ export interface ClineApiConfig {
   provider?: string;
   /** 默认模型 */
   model?: string;
-  /** 默认工作目录 */
+  /** 默认工作目录（相对路径按 ClineApi 项目根解析；任务调用由环境变量覆盖） */
   cwd?: string;
   /** 默认超时（秒） */
   timeoutSec?: number;
@@ -68,9 +71,14 @@ export function loadConfigFile(): ClineApiConfig {
   }
 }
 
+function resolveConfiguredCwd(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  return path.isAbsolute(value) ? path.normalize(value) : path.resolve(resolveProjectRoot(), value);
+}
+
 /**
  * 加载配置并应用环境变量覆盖。
- * 优先级：环境变量 > cline.config.json
+ * 工作根优先级：AGENT_TOOL_WORKTREE_PATH > AGENT_TOOL_WORKSPACE_ROOT > CLINE_CWD > cline.config.json cwd。
  */
 export function loadConfig(): ClineApiConfig {
   const file = loadConfigFile();
@@ -82,8 +90,11 @@ export function loadConfig(): ClineApiConfig {
   if (process.env["CLINE_MODEL"]) {
     fromEnv.model = process.env["CLINE_MODEL"];
   }
-  if (process.env["CLINE_CWD"]) {
-    fromEnv.cwd = process.env["CLINE_CWD"];
+  const explicitRoot = explicitWorkspaceRoot();
+  if (explicitRoot) {
+    fromEnv.cwd = explicitRoot;
+  } else if (process.env["CLINE_CWD"]) {
+    fromEnv.cwd = path.resolve(process.env["CLINE_CWD"]!);
   }
   if (process.env["CLINE_TIMEOUT"]) {
     const parsed = Number(process.env["CLINE_TIMEOUT"]);
@@ -92,5 +103,7 @@ export function loadConfig(): ClineApiConfig {
     }
   }
 
-  return { ...file, ...fromEnv };
+  const merged: ClineApiConfig = { ...file, ...fromEnv };
+  merged.cwd = fromEnv.cwd ?? resolveConfiguredCwd(file.cwd);
+  return merged;
 }

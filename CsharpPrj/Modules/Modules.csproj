@@ -116,6 +116,15 @@
          提示词计划（固定块序 + 预算 + 哈希）；执行体只经端口接入，禁止各自拼上下文。 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_ContextPlane)" />
     <Compile Remove="Frameworks\ContextPlane\**\*.cs" />
+    <!-- 基础上下文数据内核（Modules\Frameworks\BaseContextKernel，L1、BCL-only、零 ProjectReference）：
+         作用域身份 / 运行状态与用量语义 / 内容寻址 Blob / 投影内核 / 基础任务与历史 / 上下文规划 / 蒸馏编排；
+         领域无词，物理存储与执行体由宿主经端口接入。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_BaseContextKernel)" />
+    <Compile Remove="Frameworks\BaseContextKernel\**\*.cs" />
+    <!-- 通用维护框架内核（Modules\Frameworks\BaseMaintenance，L1、零 IO）：
+         维护运行/批次/验证/快照/锁端口与可续跑执行器；具体存储操作由宿主经端口实现。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_BaseMaintenance)" />
+    <Compile Remove="Frameworks\BaseMaintenance\**\*.cs" />
 
     <!-- 帧链路通用内核（Modules\Frameworks\FrameLink，BCL-only）：按拍账 / 原因行 / token 配对；
          载体侧帧泵只做领域装配，禁止各自维护第二套拍账或配对判据。 -->

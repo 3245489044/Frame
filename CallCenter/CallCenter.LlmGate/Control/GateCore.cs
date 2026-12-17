@@ -389,6 +389,32 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     }
     // ================= 读面 =================
 
+    /// <summary>配额快照：当日已用/剩余 token 与成本，供客户端 preflight 在发请求前判断。</summary>
+    public GateQuotaView SnapshotQuota()
+    {
+        var stats = SnapshotStats();
+        var tokensUsed = stats.Tokens;
+        var costsUsed = stats.Costs;
+        var remainingTokens = Math.Max(0L, _options.DailyTokens - (tokensUsed ?? 0L));
+        var remainingCost = Math.Max(0m, _options.DailyCostUsd - (costsUsed ?? 0m));
+        return new GateQuotaView(
+            Day: stats.Day,
+            Mode: Mode,
+            Halted: Halted,
+            HaltReason: HaltReason,
+            CallsPerMinute: _options.CallsPerMinute,
+            DailyTokensLimit: _options.DailyTokens,
+            DailyTokensUsed: tokensUsed,
+            RemainingDailyTokens: remainingTokens,
+            DailyCostUsdLimit: _options.DailyCostUsd,
+            DailyCostUsdUsed: costsUsed,
+            RemainingDailyCostUsd: remainingCost,
+            SessionCostUsdLimit: _options.SessionCostUsd,
+            TaskCostUsdLimit: _options.TaskCostUsd,
+            Pending: stats.Pending,
+            UnknownCosts: stats.UnknownCosts);
+    }
+
     public GateStats SnapshotStats()
     {
         var today = _time.GetLocalNow().Date;

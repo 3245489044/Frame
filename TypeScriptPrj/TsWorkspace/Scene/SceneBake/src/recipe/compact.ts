@@ -301,7 +301,8 @@ function decodePart(
     params = {
       profile: row[offset + 1],
       segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 20,
-      refine: typeof row[offset + 4] === "number" ? row[offset + 4] : 1,
+      // 0 是紧凑行里的缺省回落哨兵（读取器合法区间 1–6），归一为缺省 1，不透传 0。
+      refine: row[offset + 4] === 0 ? 1 : typeof row[offset + 4] === "number" ? row[offset + 4] : 1,
       thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
@@ -321,7 +322,7 @@ function decodePart(
       spine: row[offset + 1],
       radii: row[offset + 2],
       sides: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
-      refine: typeof row[offset + 5] === "number" ? row[offset + 5] : 2,
+      refine: row[offset + 5] === 0 ? 2 : typeof row[offset + 5] === "number" ? row[offset + 5] : 2,
       thickness: typeof row[offset + 6] === "number" ? row[offset + 6] : 0,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
@@ -361,7 +362,7 @@ function decodePart(
  * 阵列字段只接受 `@var.*` 表达式：`@node.*` / `@loc.*` 属于派生层，
  * 两处都求值会让同一份配方在不同阶段解出不同的数。
  */
-function resolvePlaceValue(value: unknown, vars: Record<string, number>): unknown {
+function resolvePlaceValue(value: unknown, vars: Record<string, unknown>): unknown {
   if (typeof value === "string") {
     if (!value.includes("@")) return value;
     if (/@(?!var\.)/.test(value)) {
@@ -386,6 +387,11 @@ function resolvePlaceValue(value: unknown, vars: Record<string, number>): unknow
     return result;
   }
   return value;
+}
+/** 字面零件行的位置/尺寸/材质槽在展开前先过一遍 @var 表达式（与阵列行同一套求值）。 */
+function resolveRowValues(row: unknown[], vars: Record<string, unknown> | undefined): unknown[] {
+  if (!vars) return row;
+  return row.map((cell) => resolvePlaceValue(cell, vars));
 }
 
 interface PlaceSpec {
@@ -525,7 +531,8 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
       return;
     }
 
-    const row = asRows(value, `parts[${index}]`);
+    const rawRow = asRows(value, `parts[${index}]`);
+    const row = resolveRowValues(rawRow, raw.vars);
     const first = row[0];
     const code = typeof first === "string" && KIND_BY_CODE[first] ? first : "c";
     const offset = code === "c" ? 0 : 1;
@@ -547,7 +554,7 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
 
   if (raw.cols !== undefined) {
     for (const [index, value] of asRows(raw.cols, "cols").entries()) {
-      const row = asRows(value, `cols[${index}]`);
+      const row = resolveRowValues(asRows(value, `cols[${index}]`), raw.vars);
       const nodeId = typeof row[0] === "string" ? row[0] : "";
       const node = nodes.find((item) => item.id === nodeId);
       if (!node) fail("recipe/compact-invalid", `cols[${index}] 引用了不存在的节点: ${nodeId}`, { nodeId });
@@ -578,6 +585,9 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
     : undefined;
 
   const budget = compactBudget(raw.budget);
+  // 材质集中库条目在 compact 形态下原样透传：装载期把库条目补进材质声明，generic
+  // 表面描述符挂在库条目上，不挤紧凑行尾槽。
+  const materialLibrary = Array.isArray(raw.materialLibrary) ? [...raw.materialLibrary] : undefined;
   return {
     schema: "scene-recipe/v1",
     id: fallbackId,
@@ -588,6 +598,7 @@ export function expandCompactRecipe(raw: CompactRaw, fallbackId: string): SceneR
     decl: { id: fallbackId, version: 1, matrix, locs, nodes, anchors },
     ...(repeat ? { repeat } : {}),
     ...(materials.length > 0 ? { materials } : {}),
+    ...(materialLibrary ? { materialLibrary } : {}),
     ...(budget ? { budget } : {}),
   };
 }

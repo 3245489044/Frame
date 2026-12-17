@@ -10,6 +10,8 @@ export interface Diagnostic {
   /** 稳定错误码，供测试与工具链匹配。 */
   code: string;
   message: string;
+  /** 产生诊断的阶段 / 管线段键，便于审计定位。 */
+  stage?: string;
   /** 声明内的路径，如 `nodes[2]`、`locs.dock.gate`。 */
   path?: string;
   loc?: string;

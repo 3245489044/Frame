@@ -599,8 +599,9 @@ export interface DeriveReport {
  * 求值一个只依赖 `@var` 常量的数字表达式（repeat 的 count 用）。
  * 不依赖节点/落点，避免在展开阶段引入第二套求值语义。
  */
-export function evaluateVariableExpression(source: string, vars: Record<string, number>): number {
-  const varsLookup: Lookup = new Map<string, Record<string, unknown>>([["_table", vars]]);
+export function evaluateVariableExpression(source: string, vars: Record<string, unknown>): number {
+  const resolved = resolveVarChain(vars);
+  const varsLookup: Lookup = new Map<string, Record<string, unknown>>([["_table", resolved]]);
   const result = evaluate(source, new Map(), new Map(), undefined, varsLookup);
   if (!result.ok) {
     throw new SceneBakeError("derive/unresolved", `repeat 计数表达式无法求值: ${source}`, { source });
@@ -609,6 +610,27 @@ export function evaluateVariableExpression(source: string, vars: Record<string, 
     throw new SceneBakeError("derive/value-invalid", `repeat 计数必须是标量: ${source}`, { source });
   }
   return result.value;
+}
+/** 先把 vars 内部的 @var.* 引用链求值到不动点（与 resolveDerive 同一套迭代），再返回纯量表。 */
+function resolveVarChain(vars: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!vars) return {};
+  const table = { ...vars };
+  let changed = true;
+  let guard = 0;
+  while (changed && guard < 32) {
+    changed = false;
+    guard += 1;
+    for (const [key, value] of Object.entries(table)) {
+      const lookup: Lookup = new Map<string, Record<string, unknown>>([["_table", table]]);
+      const child = resolveValue(value, new Map(), new Map(), undefined, lookup, { count: 0, resolved: 0 });
+      if (child.pending) continue;
+      if (child.value !== table[key]) {
+        table[key] = child.value;
+        changed = true;
+      }
+    }
+  }
+  return table;
 }
 
 /**

@@ -201,7 +201,10 @@ function readRecipeSource(path: string, seen: Set<string>): Record<string, unkno
     const basePath = resolve(dirname(path), raw["base"]);
     const base = readRecipeSource(basePath, seen);
     const { base: _base, ...overlay } = raw;
-    merged = { ...base, ...overlay };
+    // vars 是派生量表：base 提供派生公式，变体提供 L/W/H 实参，两者必须合并成一张表，
+    // 不能让变体的 vars 整体顶掉 base 的派生量。
+    const vars = { ...(base.vars ?? {}), ...(overlay.vars ?? {}) };
+    merged = { ...base, ...overlay, ...(overlay.vars !== undefined ? { vars } : {}) };
   }
   return resolvePalette(merged, path);
 }

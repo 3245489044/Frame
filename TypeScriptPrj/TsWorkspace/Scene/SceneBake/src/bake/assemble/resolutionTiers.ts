@@ -19,7 +19,7 @@ import { planRecipe } from "../../pipeline/solve.js";
 import type { ResolvedLodTier } from "../../recipe/budget.js";
 import type { LoadedRecipe } from "../../recipe/load.js";
 import type { SceneDecl } from "scene-framework";
-import type { LodTierBuild } from "./simplifyTiers.js";
+import { buildLodTiers, type LodTierBuild } from "./simplifyTiers.js";
 
 /**
  * 采样密度参数表：只有「控制同一形体被采样多细」的键才缩放，造型参数一个不动。
@@ -28,21 +28,28 @@ import type { LodTierBuild } from "./simplifyTiers.js";
  * 半径、厚度、弧度、高度改了会改形，永远不缩放。
  */
 const RESOLUTION_KEYS: Readonly<Record<string, { readonly min: number; readonly max: number }>> = {
-  // 下限取各 kind 校验器的公共合法下限：低于它烘焙会直接 `props/param-invalid`。
-  // `sections` 的 6 来自 `boot`（鞋底横截边数 6–40）——它是唯一吃标量 `sections` 的 kind，
-  // 早先这里写 2，低档重建把 26 缩到 5，整条 LOD 链就崩在校验上（高预算配方必触发）。
-  sides: { min: 4, max: 96 },
-  segments: { min: 6, max: 96 },
-  rings: { min: 3, max: 96 },
-  samples: { min: 4, max: 96 },
-  sections: { min: 6, max: 96 },
+  // 下限取各 kind 校验器的最严公共下限：低于它烘焙会直接 `props/param-invalid`。
+  // 注意：`segments` 跨 kind 有三套合法下限——椭球 6–128，其余圆截面（柱/管/穹壳/车旋）3–128，
+  // 盒体倒角分段（solidSet box / bakeBox）1–8；盒体下限在下面单独覆盖，椭球走最严 6。
+  sides: { min: 3, max: 64 },
+  segments: { min: 6, max: 128 },
+  segs: { min: 4, max: 64 },
+  rings: { min: 3, max: 128 },
+  samples: { min: 4, max: 48 },
+  sections: { min: 6, max: 40 },
   bevelSegments: { min: 1, max: 8 },
+  curveSegments: { min: 1, max: 24 },
   refine: { min: 1, max: 6 },
   // 隐式场（`implicit`）：`resolution` 是每轴格数，三角数按格距平方走 ——
   // 它是纯度最高的密度旋钮（改它不动任何造型参数）。漏掉它，低档就跟源档一模一样，
   // `lod/target-missed` 必然报「目标减半、实际没动」。
   resolution: { min: 4, max: 256 },
 };
+
+/** 盒体算子（solidSet box / bakeBox）专用下限：倒角分段合法区间 1–8。 */
+const BOX_SEGMENTS_RULE = { min: 1, max: 8 } as const;
+/** 椭球算子专用下限：segments 合法区间 6–128。 */
+const ELLIPSOID_SEGMENTS_RULE = { min: 6, max: 128 } as const;
 
 export interface ResolutionScaleReport {
   readonly decl: SceneDecl;
@@ -57,13 +64,9 @@ export function scaleDeclResolution(decl: SceneDecl, scale: number): ResolutionS
   const clone = JSON.parse(JSON.stringify(decl)) as SceneDecl;
   const counter = { scaledParams: 0, minRippleCycles: null as number | null };
 
-  const walk = (value: unknown): void => {
-    if (Array.isArray(value)) {
-      for (const item of value) walk(item);
-      return;
-    }
-    if (!value || typeof value !== "object") return;
-    const node = value as Record<string, unknown>;
+  /** 缩放一个对象上的密度旋钮；返回本对象是否命中过密度键（用于对账）。 */
+  const scaleObject = (node: Record<string, unknown>): boolean => {
+    let hit = false;
     // 容限模式（同一个对象里带 `maxSagitta`）：这一层的「密度旋钮」是**容限**，不是站数。
     // `samples` 在容限模式下只是站数上限，按比例压上限不加多半点好处，却会把容限生生逼爆
     // （低档要求「0.3 mm 只能给 24 站」→ `geometry/sample-budget`）。所以：容限按密度放宽，
@@ -74,13 +77,18 @@ export function scaleDeclResolution(decl: SceneDecl, scale: number): ResolutionS
       node["maxSagitta"] = Math.max(1e-5, Math.min(0.05, sagitta / scale));
       counter.scaledParams += 1;
     }
+    const op = typeof node["op"] === "string" ? (node["op"] as string) : "";
     for (const [key, raw] of Object.entries(node)) {
       if (typeof raw === "number") {
-        const rule = RESOLUTION_KEYS[key];
+        let rule = RESOLUTION_KEYS[key];
         if (!rule) continue;
+        // 盒体 `segments` 是倒角分段（1–8）、椭球是环向分段（≥6），与通用圆截面下限不同，按 op 取专用规则。
+        if (key === "segments" && op === "box") rule = BOX_SEGMENTS_RULE;
+        else if (key === "segments" && op === "ellipsoid") rule = ELLIPSOID_SEGMENTS_RULE;
         if (key === "samples" && toleranceMode) continue;
         node[key] = clampSample(raw, scale, rule.min, rule.max);
         counter.scaledParams += 1;
+        hit = true;
         continue;
       }
       // 表面加工层：`ripple.cycles` 是「一圈里几道褶」。圆周采样降了一半还留同样多的褶，
@@ -91,9 +99,30 @@ export function scaleDeclResolution(decl: SceneDecl, scale: number): ResolutionS
           const cycles = clampSample(ripple["cycles"], scale, 1, 48);
           ripple["cycles"] = cycles;
           counter.scaledParams += 1;
+          hit = true;
           counter.minRippleCycles =
             counter.minRippleCycles === null ? cycles : Math.min(counter.minRippleCycles, cycles);
         }
+        continue;
+      }
+    }
+    return hit;
+  };
+
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    const node = value as Record<string, unknown>;
+    // 每个对象只在进入时缩放一次：parts 零件由下面的分支显式命中，不再回落到这里重复缩放。
+    scaleObject(node);
+    for (const [key, raw] of Object.entries(node)) {
+      // `solidSet` 的密度旋钮嵌在 `params.parts[]` 内层（parts 零件把自身字段当 params），
+      // 顶层遍历够不到；这里显式下钻零件数组，否则建筑/陈设类 solidSet 配方 LOD 折不动。
+      if (key === "parts" && Array.isArray(raw)) {
+        for (const part of raw) walk(part);
         continue;
       }
       walk(raw);
@@ -101,6 +130,7 @@ export function scaleDeclResolution(decl: SceneDecl, scale: number): ResolutionS
   };
 
   walk(clone);
+
   return { decl: clone, scaledParams: counter.scaledParams, minRippleCycles: counter.minRippleCycles };
 }
 
@@ -170,13 +200,12 @@ export function buildResolutionTiers(
       }
     }
 
-    const stats = best.asset.stats;
-    builds.push({
+    let built: LodTierBuild = {
       name: tier.name,
       density: tier.density,
       targetTriangles,
-      triangleCount: stats.uniqueTriangleCount,
-      vertexCount: stats.vertexCount,
+      triangleCount: best.asset.stats.uniqueTriangleCount,
+      vertexCount: best.asset.stats.vertexCount,
       bytes: best.bytes,
       glbSha256: sha256Hex(best.bytes),
       fileBytes: best.bytes.length,
@@ -184,9 +213,23 @@ export function buildResolutionTiers(
       rejectedCollapses: 0,
       skippedMeshes: 0,
       skippedMeshKeys: [],
-      reachedTarget: stats.uniqueTriangleCount <= Math.round(targetTriangles * 1.05),
+      reachedTarget: best.asset.stats.uniqueTriangleCount <= Math.round(targetTriangles * 1.05),
       strategy: "resolution",
-    });
+    };
+
+    // 参数域重建触到采样下限仍超目标（盒体/挤压件无可再压的密度旋钮）：退回网格后处理，
+    // 对重建出的低密资产再折一道兜底；网格折减若真的降了三角，整档改采 mesh 产物。
+    if (built.triangleCount > Math.round(targetTriangles * 1.05)) {
+      const meshTier = buildLodTiers(best.asset, [tier], {
+        tangents: options.tangents,
+        targetTriangles,
+      })[0];
+      if (meshTier && meshTier.triangleCount < built.triangleCount) {
+        built = meshTier;
+      }
+    }
+
+    builds.push(built);
   }
 
   return builds;

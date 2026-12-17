@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -43,7 +44,12 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         _core = core;
         _prices = prices;
         _hopGuard = new RecursionHopGuard(core.Options.MaxHop);
-        _http = HttpTransportFactory.Create();
+        // 代理需自行解压上游响应后再转发与解析：否则客户端 Accept-Encoding 触发 gzip 时，
+        // token/cost 解析会得到压缩字节（历史缺陷：账本 tokenIn/tokenOut/costAmount=null）。
+        _http = HttpTransportFactory.Create(new HttpTransportOptions
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+        });
         _log = log;
     }
 
@@ -109,6 +115,9 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
 
         app.MapGet("/api/gate/stats", (HttpContext _) =>
             Results.Json(_core.SnapshotStats(), GateJson.Options));
+
+        app.MapGet("/api/gate/quota", (HttpContext _) =>
+            Results.Json(_core.SnapshotQuota(), GateJson.Options));
 
         app.MapGet("/api/gate/calls", (HttpContext ctx) =>
         {
@@ -476,7 +485,7 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         ctx.Response.StatusCode = (int)response.StatusCode;
         foreach (var header in response.Headers)
         {
-            if (!IsHopByHop(header.Key))
+            if (!IsHopByHop(header.Key) && !string.Equals(header.Key, "Content-Encoding", StringComparison.OrdinalIgnoreCase))
             {
                 ctx.Response.Headers[header.Key] = header.Value.ToArray();
             }
@@ -484,7 +493,9 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
 
         foreach (var header in response.Content.Headers)
         {
-            if (!IsHopByHop(header.Key) && !string.Equals(header.Key, "Content-Length", StringComparison.OrdinalIgnoreCase))
+            if (!IsHopByHop(header.Key)
+                && !string.Equals(header.Key, "Content-Length", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(header.Key, "Content-Encoding", StringComparison.OrdinalIgnoreCase))
             {
                 ctx.Response.Headers[header.Key] = header.Value.ToArray();
             }
@@ -521,7 +532,8 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             if (IsHopByHop(header.Key)
                 || string.Equals(header.Key, "Host", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(header.Key, "Content-Length", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(header.Key, "Accept-Encoding", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

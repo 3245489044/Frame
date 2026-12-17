@@ -31,6 +31,8 @@ export interface SimplifyMeshSource {
   readonly indices: ArrayLike<number>;
   /** 可选 UV（每顶点 2 个）；有 UV 时接缝顶点受保护。 */
   readonly uvs?: ArrayLike<number> | null;
+  /** 可选顶点色（每顶点 3 个，线性 albedo/AO）；塌边时按存活端继承，不做重心插值。 */
+  readonly colors?: ArrayLike<number> | null;
 }
 
 /** 执行参数（全部可选，缺省取门禁口径）。 */
@@ -62,6 +64,8 @@ export interface SimplifyMeshResult {
   readonly positions: Float32Array;
   readonly normals: Float32Array;
   readonly uvs: Float32Array | null;
+  /** 可选顶点色（每顶点 3 个）；源网格未给 colors 时为 null。 */
+  readonly colors: Float32Array | null;
   readonly indices: Uint32Array;
   readonly vertexCount: number;
   readonly triangleCount: number;
@@ -295,6 +299,10 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   if (uvs && uvs.length !== inputVertexCount * 2) {
     throw new Error(`uvs 长度必须等于顶点数 × 2: ${uvs.length} vs ${inputVertexCount * 2}`);
   }
+  const colors = source.colors ?? null;
+  if (colors && colors.length !== inputVertexCount * 3) {
+    throw new Error(`colors 长度必须等于顶点数 × 3: ${colors.length} vs ${inputVertexCount * 3}`);
+  }
   if (inputTriangleCount <= params.targetTriangles) {
     // 已经达标：原样返回（不重建顶点，避免无意义的重排改变身份）。
     const normals = new Float32Array(inputVertexCount * 3);
@@ -302,6 +310,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       positions: Float32Array.from(source.positions),
       normals,
       uvs: uvs ? Float32Array.from(uvs) : null,
+      colors: colors ? Float32Array.from(colors) : null,
       indices: Uint32Array.from(indices),
       vertexCount: inputVertexCount,
       triangleCount: inputTriangleCount,
@@ -324,6 +333,10 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   const nodeZ: number[] = [];
   const nodeU: number[] = [];
   const nodeV: number[] = [];
+  // 顶点色按节点聚合：焊接到同一节点的多个顶点，颜色取首个非空值（接缝顶点本就分开）。
+  const nodeColorR: number[] = [];
+  const nodeColorG: number[] = [];
+  const nodeColorB: number[] = [];
 
   for (let vertex = 0; vertex < inputVertexCount; vertex++) {
     const x = source.positions[vertex * 3] as number;
@@ -341,6 +354,11 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       nodeZ.push(z);
       nodeU.push(u);
       nodeV.push(v);
+      if (colors) {
+        nodeColorR.push(colors[vertex * 3] as number);
+        nodeColorG.push(colors[vertex * 3 + 1] as number);
+        nodeColorB.push(colors[vertex * 3 + 2] as number);
+      }
       weldMap.set(key, node);
     }
     nodeOf[vertex] = node;
@@ -681,6 +699,17 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     for (let k = 0; k < QUAD_STRIDE; k++) {
       quadrics[b * QUAD_STRIDE + k] = (quadrics[b * QUAD_STRIDE + k] as number) + (quadrics[a * QUAD_STRIDE + k] as number);
     }
+    // 顶点色并入存活端：按 a/b 各自在塌边前的存活三角面积加权混合，塌边处 AO/基色不跳变。
+    if (colors) {
+      let areaA = 0;
+      let areaB = 0;
+      for (const tri of incident[a] as Set<number>) if (triAlive[tri] !== 0) areaA += triArea[tri] as number;
+      for (const tri of incident[b] as Set<number>) if (triAlive[tri] !== 0) areaB += triArea[tri] as number;
+      const w = areaA / Math.max(1e-9, areaA + areaB);
+      nodeColorR[b] = (nodeColorR[b] as number) * (1 - w) + (nodeColorR[a] as number) * w;
+      nodeColorG[b] = (nodeColorG[b] as number) * (1 - w) + (nodeColorG[a] as number) * w;
+      nodeColorB[b] = (nodeColorB[b] as number) * (1 - w) + (nodeColorB[a] as number) * w;
+    }
 
     for (const tri of [...(incident[b] as Set<number>)]) {
       if (triAlive[tri] === 0) continue;
@@ -703,6 +732,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   const outPositions: number[] = [];
   const outNormals: number[] = [];
   const outUvs: number[] = [];
+  const outColors: number[] = [];
   const outIndices: number[] = [];
 
   // 折痕感知法线：只在夹角小于 creaseDegrees 的相邻面之间平均。
@@ -752,6 +782,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     outPositions.push(flat[node * 3] as number, flat[node * 3 + 1] as number, flat[node * 3 + 2] as number);
     outNormals.push(nx, ny, nz);
     if (uvs) outUvs.push(nodeU[node] as number, nodeV[node] as number);
+    if (colors) outColors.push(nodeColorR[node] as number, nodeColorG[node] as number, nodeColorB[node] as number);
     emitMap.set(key, id);
     return id;
   };
@@ -779,6 +810,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     positions: Float32Array.from(outPositions),
     normals: Float32Array.from(outNormals),
     uvs: uvs ? Float32Array.from(outUvs) : null,
+    colors: colors ? Float32Array.from(outColors) : null,
     indices: Uint32Array.from(outIndices),
     vertexCount: outPositions.length / 3,
     triangleCount: outputTriangles,

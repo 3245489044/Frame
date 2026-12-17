@@ -382,10 +382,13 @@ export function paintGeometry(input: THREE.BufferGeometry, options: PaintOptions
   const source = input.getIndex() ? input.toNonIndexed() : input;
   const position = source.getAttribute("position") as THREE.BufferAttribute;
   const normal = source.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const uvSource = source.getAttribute("uv") as THREE.BufferAttribute | undefined;
+  const uvRaw = uvSource?.array as Float32Array | undefined;
   const raw = position.array as Float32Array;
 
   const positions: number[] = [];
   const normals: number[] = [];
+  const uvs: number[] = [];
   for (let i = 0; i < raw.length; i += 9) {
     const e1x = (raw[i + 3] as number) - (raw[i] as number);
     const e1y = (raw[i + 4] as number) - (raw[i + 1] as number);
@@ -398,10 +401,18 @@ export function paintGeometry(input: THREE.BufferGeometry, options: PaintOptions
     if (normal) {
       for (let k = 0; k < 9; k++) normals.push(normal.array[i + k] as number);
     }
+    // 解析 UV 随滤后三角顶点同步复制：重建几何不得丢弃输入 UV，否则柱/环面回退平面投影。
+    if (uvRaw) {
+      const uvBase = (i / 3) * 2;
+      for (let k = 0; k < 6; k++) uvs.push(uvRaw[uvBase + k] as number);
+    }
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  if (uvs.length > 0) {
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  }
   if (options.keepNormals && normals.length === positions.length) {
     geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   } else {
@@ -725,7 +736,20 @@ export function revolveZ(
 
   const positions: number[] = [];
   const normals: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
+
+  // 解析柱面 UV：u 沿剖面轴向（剖面 y → 世界 z = -y）归一，v 沿周向（0..1 回绕）。
+  // 车削件是规则回转体，直出解析 UV，不走平面投影兜底。
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const [, y] of profile) {
+    if (y < yMin) yMin = y;
+    if (y > yMax) yMax = y;
+  }
+  const axialSpan = Math.max(1e-6, yMax - yMin);
+  const axialU = (y: number): number => (y - yMin) / axialSpan;
+
   let base = 0;
   for (let i = 0; i < segments.length; i++) {
     if (!segments[i]) continue;
@@ -737,12 +761,16 @@ export function revolveZ(
     const n1 = sideNormal(i, next);
     const p = profile[i] as P2;
     const q = profile[i + 1] as P2;
+    const u0 = axialU(p[1]);
+    const u1 = axialU(q[1]);
     for (let s = 0; s <= segs; s++) {
       const t = (s / segs) * Math.PI * 2;
       const cos = Math.cos(t);
       const sin = Math.sin(t);
+      const v = s / segs;
       positions.push(ox + p[0] * cos, oy + p[0] * sin, -p[1], ox + q[0] * cos, oy + q[0] * sin, -q[1]);
       normals.push(n0[0] * cos, n0[0] * sin, -n0[1], n1[0] * cos, n1[0] * sin, -n1[1]);
+      uvs.push(u0, v, u1, v);
     }
     for (let s = 0; s < segs; s++) {
       const a = base + s * 2;
@@ -754,6 +782,7 @@ export function revolveZ(
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   return paintGeometry(geometry, { ...options.paint, crease: options.crease, keepNormals: true });
 }

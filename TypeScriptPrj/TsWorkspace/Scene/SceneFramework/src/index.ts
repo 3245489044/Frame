@@ -118,6 +118,9 @@ export { findWallCorners } from "./math/wallCorners.js";
 export { clamp, clampInt, damp, lerp, smoothstep, smoothstep01, roundTo, roundToStep, GEOM_EPS, PHYS_EPS, NORMALIZE_EPS, CROSS_ZERO_EPS, uvEdgeFade } from "./math/num.js";
 export { SPRING_MAX_STEP, springStep } from "./math/spring.js";
 export type { SpringState } from "./math/spring.js";
+export { tileCount, tile } from "./math/layout.js";
+export { isQuarterTurn, footprintAtYaw, axisExtent, halfAtYaw } from "./math/yaw.js";
+export { localAxisDirection, localToWorld, worldToLocal, fitsLocal } from "./math/frame2d.js";
 
 // ─── 过程化 ──────────────────────────────────────────────────
 
@@ -432,6 +435,8 @@ export { FrameworkError, isFrameworkError } from "./errors.js";
 export { NameRegistry } from "./core/registry.js";
 export { sortedKeys, uniqueSorted } from "./core/collection.js";
 export { mergeDeep } from "./core/merge.js";
+export { UnionFind } from "./core/unionFind.js";
+export { IssueLedger } from "./core/issueLedger.js";
 export type {
   AssetChannels,
   PreviewAssessment,

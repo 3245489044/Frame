@@ -45,3 +45,21 @@ public sealed record GateStatus(
     DateTimeOffset StartedAt,
     string? ConfigPath,
     string Version);
+
+/// <summary>配额快照（preflight 只读面）：限额与当日已用/剩余；未知成本单列，不当作 0。</summary>
+public sealed record GateQuotaView(
+    string Day,
+    string Mode,
+    bool Halted,
+    string? HaltReason,
+    int CallsPerMinute,
+    long DailyTokensLimit,
+    long? DailyTokensUsed,
+    long RemainingDailyTokens,
+    decimal DailyCostUsdLimit,
+    decimal? DailyCostUsdUsed,
+    decimal RemainingDailyCostUsd,
+    decimal SessionCostUsdLimit,
+    decimal TaskCostUsdLimit,
+    int Pending,
+    int UnknownCosts);

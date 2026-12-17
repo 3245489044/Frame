@@ -45,6 +45,8 @@ export interface LodTierBuild {
 export interface BuildLodTiersOptions {
   /** 是否写切线（与源档同口径：贴图内嵌时才需要）。 */
   readonly tangents?: boolean;
+  /** 显式覆盖目标三角数；缺省按 源档唯一三角数 × 档密度 反推。 */
+  readonly targetTriangles?: number;
 }
 
 /**
@@ -111,10 +113,10 @@ function meshArea(mesh: BakedMesh): number {
   return area;
 }
 
-/** 网格是否可折减：多材质槽 / 顶点色网格暂不折（语义会被重排破坏）。 */
+/** 网格是否可折减：多材质槽网格暂不折（三角分组语义会被重排破坏）。
+ * 顶点色网格已由 simplifyMesh 逐节点携带（塌边按面积加权继承），不再跳过。 */
 function reducible(mesh: BakedMesh): boolean {
   if (mesh.slots && mesh.slots.length > 0) return false;
-  if (mesh.colors && mesh.colors.length > 0) return false;
   return true;
 }
 
@@ -129,7 +131,7 @@ function simplifyMeshOf(
   }
 
   const simplified = simplifyMesh(
-    { positions: mesh.positions, indices: mesh.indices, uvs: mesh.uvs },
+    { positions: mesh.positions, indices: mesh.indices, uvs: mesh.uvs, colors: mesh.colors ?? null },
     { targetTriangles },
   );
   if (simplified.triangleCount === 0) {
@@ -153,7 +155,7 @@ function simplifyMeshOf(
       positions: simplified.positions,
       normals: simplified.normals,
       uvs: simplified.uvs,
-      colors: null,
+      colors: simplified.colors,
       tangents,
       indices: simplified.indices,
     },
@@ -202,7 +204,7 @@ export function buildLodTiers(
 
   for (const tier of tiers) {
     if (tier.density >= 1) continue;
-    const target = Math.max(4, Math.round(asset.stats.uniqueTriangleCount * tier.density));
+    const target = Math.max(4, options.targetTriangles ?? Math.round(asset.stats.uniqueTriangleCount * tier.density));
     if (tier.maxTriangles !== null && target > tier.maxTriangles) continue;
 
     const meshes: BakedMesh[] = [];

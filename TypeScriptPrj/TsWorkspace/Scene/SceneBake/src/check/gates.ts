@@ -290,7 +290,13 @@ export function runGates(input: GateInput): GateReport {
     });
   }
 
-  const objectIdentities = new Set(objectNodes.map((node) => node.name));
+  // 材质分桶会把同一计划对象拆成多节点：首桶沿用对象 key，额外桶追加 `#<bucketId>`
+  // （assemble.ts:447），额外桶在 extras.part 登记材质桶 id。身份归一对账时，
+  // 只把带 extras.part 的分桶节点剥掉 `#` 后缀认回原对象；落点实例节点的 `#序号`
+  // 是 plan 侧合法对象身份，原样保留，不能一并归一。
+  const normalizeIdentity = (node: (typeof objectNodes)[number]): string =>
+    node.extras["part"] != null ? (node.name.split("#")[0] as string) : node.name;
+  const objectIdentities = new Set(objectNodes.map((node) => normalizeIdentity(node)));
   const missingInFile = planKeys.filter((key) => !objectIdentities.has(key));
   const extraInFile = [...objectIdentities].filter((key) => !planKeySet.has(key));
   if (objectIdentities.size !== plan.objects.length) {

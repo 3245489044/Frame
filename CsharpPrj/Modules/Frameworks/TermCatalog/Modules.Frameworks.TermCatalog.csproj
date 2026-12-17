@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>词表目录内核（TermCatalog）</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>领域无关的词表目录内核（L1、BCL-only）：词域/词项模型、构筑期校验（域重名/域内 id 重复）、常量类反射桥（public const 字段 → 词域，唯一真源是常量类）、同值异义表达（cross-ref，禁机械合并）、字面量对账守卫（输出 文件:行 × 字面量 × 域 结构事实，不做语义判断）。无 IO、无时钟、无环境变量读取；不识别任何产品/领域词。</ModuleRule_Description>
+    <ModuleRule_Keywords>词表;词域;常量反射;同值异义;字面量对账;轻量守卫</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：仅依赖 System.*；不得引用 Share/Strategy/Operation/产品工程或任何领域模块" />
+    <ModuleRule_Rule Include="零领域词：不含产品/业务实体名、表名前缀与领域枚举；词项与域全部由消费方传入" />
+    <ModuleRule_Rule Include="唯一真源：目录由常量类反射桥生成（TermCatalogBridge），本框架及其消费方禁另抄一份词值" />
+    <ModuleRule_Rule Include="同值异义：同值词项必须登记 cross-ref（Term.CrossRefs），未登记由 FindUnexplainedDuplicates 暴露；禁机械合并两个正交事实" />
+    <ModuleRule_Rule Include="纯函数：无 IO、无时钟、无环境变量读取；扫描器产出 LiteralSite 由调用方注入（实现可替换，判据不可扩展）" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Library</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Modules.Frameworks.TermCatalog</AssemblyName>
+    <RootNamespace>Modules.Frameworks.Terms</RootNamespace>
+    <Description>词表目录内核 — 词域模型/常量类反射桥/同值异义登记/字面量对账守卫（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

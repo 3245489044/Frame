@@ -18,13 +18,55 @@ export interface WorkspaceToolLike {
   execute: (input: unknown) => Promise<unknown>;
 }
 
+export interface ToolBudgetStats {
+  toolCalls?: number;
+  readFiles?: number;
+  dedupedReads?: number;
+  blockedCalls?: number;
+}
+
+export interface WorkspaceToolBudget {
+  /** 每任务 search_codebase + read_files 调用上限（默认 40，可用 AGENT_TOOL_MAX_TOOL_CALLS 覆盖）。 */
+  maxToolCalls?: number;
+  /** 每任务 read_files 文件请求上限（默认 30，可用 AGENT_TOOL_MAX_READ_FILES 覆盖）。 */
+  maxReadFiles?: number;
+  /** 相同文件/范围/摘要模式且 digest 未变时省略重复全文（默认 true）。 */
+  dedupeReads?: boolean;
+}
+
 export interface WorkspaceToolOptions {
   cwd?: string;
   denied?: ReadonlySet<string>;
   searchTimeoutMs?: number;
   maxResults?: number;
-  /** 预算软阈值守卫：85% 后限制新增大范围探索（search_codebase/read_files）。 */
-  guard?: { explorationBlocked?: boolean };
+  /**
+   * 探索守卫（对象可被 sdk-transport 动态更新）：
+   * - explorationBlocked: 预算软阈值 85% 后限制新增大范围探索；
+   * - explorationDeadlineAt: 墙钟截止时间（毫秒），到点后为编辑/收尾预留时间；
+   * - stats: 本次运行工具预算统计（只写观测，供诊断）。
+   */
+  guard?: {
+    explorationBlocked?: boolean;
+    explorationDeadlineAt?: number;
+    stats?: ToolBudgetStats;
+  };
+  budget?: WorkspaceToolBudget;
+}
+
+const DEFAULT_MAX_TOOL_CALLS = 40;
+const DEFAULT_MAX_READ_FILES = 30;
+
+function envPositiveInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function envFlag(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  return !/^(0|false|no|off)$/i.test(raw.trim());
 }
 
 const EXCLUDED_DIRS = new Set([
@@ -405,7 +447,37 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
   const denied = new Set(Array.from(options.denied ?? []).map((n) => n.trim().toLowerCase()));
   const maxResults = options.maxResults ?? 100;
   const timeoutMs = options.searchTimeoutMs ?? 30000;
+  const maxToolCalls = options.budget?.maxToolCalls ?? envPositiveInt("AGENT_TOOL_MAX_TOOL_CALLS", DEFAULT_MAX_TOOL_CALLS);
+  const maxReadFiles = options.budget?.maxReadFiles ?? envPositiveInt("AGENT_TOOL_MAX_READ_FILES", DEFAULT_MAX_READ_FILES);
+  const dedupeReads = options.budget?.dedupeReads ?? envFlag("AGENT_TOOL_DEDUPE_READS", true);
+  const stats: ToolBudgetStats = options.guard?.stats ?? {};
+  if (options.guard) options.guard.stats = stats;
+  let toolCalls = 0;
+  let readFiles = 0;
+  let dedupedReads = 0;
+  const readCache = new Map<string, { digest: string; result: Record<string, unknown> }>();
   const tools: WorkspaceToolLike[] = [];
+
+  const budgetDeniedReason = (): string | null => {
+    if (options.guard?.explorationBlocked) {
+      return "预算阈值已达 85%：已限制新增大范围搜索/读取；请基于已有结果收敛并输出当前结论/未完成项。";
+    }
+    const deadline = options.guard?.explorationDeadlineAt;
+    if (typeof deadline === "number" && deadline > 0 && Date.now() >= deadline) {
+      return "探索阶段时间预算已用尽（后半程预留给编辑/验证）：已限制继续搜索/读取；请基于已有证据立即编辑、验证并收敛输出。";
+    }
+    if (toolCalls >= maxToolCalls) {
+      return `工具调用预算已用尽（${toolCalls}/${maxToolCalls}）：请停止继续探索，基于已有证据直接编辑/验证并输出结论。`;
+    }
+    return null;
+  };
+  const recordBlocked = (): void => {
+    stats.blockedCalls = (stats.blockedCalls ?? 0) + 1;
+  };
+  const beginToolCall = (): void => {
+    toolCalls++;
+    stats.toolCalls = toolCalls;
+  };
 
   if (!denied.has("search_codebase")) {
     tools.push({
@@ -413,7 +485,8 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       description:
         "Perform regex pattern searches across the entire repository workspace (Product/Projects/Docs/Frame). " +
         "Respects .gitignore and excludes build artifacts (BuildOutput/node_modules/dist/build). " +
-        "Returns file:line:column with surrounding context lines; supports parallel queries.",
+        "Returns file:line:column with surrounding context lines; supports parallel queries. " +
+        "Bounded by per-task tool-call and exploration-time budgets; reuse prior results before re-searching.",
       inputSchema: {
         type: "object",
         properties: {
@@ -430,13 +503,16 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       async execute(input: unknown): Promise<unknown> {
         const queries = normalizeQueries(input);
         if (queries.length === 0) return JSON.stringify([{ query: "", success: false, error: "queries 不能为空" }]);
-        if (options.guard?.explorationBlocked) {
+        const deniedReason = budgetDeniedReason();
+        if (deniedReason) {
+          recordBlocked();
           return JSON.stringify(queries.map((q) => ({
             query: q.pattern,
             success: false,
-            error: "预算阈值已达 85%：已限制新增大范围搜索；请基于已有结果收敛并输出当前结论/未完成项。",
+            error: deniedReason,
           })));
         }
+        beginToolCall();
         return JSON.stringify(await Promise.all(queries.map((q) => searchOne(q, workspaceRoot, maxResults, timeoutMs))));
       },
     });
@@ -448,7 +524,8 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       description:
         "Read text files at absolute or workspace-relative paths. Each file returns an independent result " +
         "{path, ok, error, digest, range, content|summary}. Supports start_line/end_line (1-based inclusive) " +
-        "and summary=true (head + symbol outline + line count). Large files default to summary; page with line ranges.",
+        "and summary=true (head + symbol outline + line count). Large files default to summary; page with line ranges. " +
+        "Repeated identical reads with unchanged digest are deduplicated; bounded by per-task file/tool/time budgets.",
       inputSchema: {
         type: "object",
         properties: {
@@ -471,14 +548,65 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       async execute(input: unknown): Promise<unknown> {
         const requests = normalizeReadRequests(input);
         if (requests.length === 0) return JSON.stringify([{ path: "", ok: false, error: "files 不能为空" }]);
-        if (options.guard?.explorationBlocked) {
+        const deniedReason = budgetDeniedReason();
+        if (deniedReason) {
+          recordBlocked();
           return JSON.stringify(requests.map((req) => ({
             path: req.path,
             ok: false,
-            error: "预算阈值已达 85%：已限制新增文件读取；请基于已有上下文收敛并输出当前结论/未完成项。",
+            error: deniedReason,
           })));
         }
-        const results = await Promise.all(requests.map((req) => readOneFile(req, workspaceRoot)));
+        beginToolCall();
+        const results: Record<string, unknown>[] = [];
+        for (const req of requests) {
+          const resolved = path.isAbsolute(req.path) ? path.normalize(req.path) : path.resolve(workspaceRoot, req.path);
+          const cacheKey = [
+            resolved,
+            req.start_line ?? "",
+            req.end_line ?? "",
+            req.summary === true ? "summary" : req.summary === false ? "full" : "auto",
+          ].join("|");
+          if (dedupeReads && readCache.has(cacheKey)) {
+            const cached = readCache.get(cacheKey)!;
+            try {
+              const stat = await fs.promises.stat(resolved);
+              if (stat.isFile() && stat.size <= 4_000_000 && (await fileDigest(resolved, stat)) === cached.digest) {
+                dedupedReads++;
+                stats.dedupedReads = dedupedReads;
+                results.push({
+                  path: cached.result.path,
+                  ok: true,
+                  digest: cached.digest,
+                  deduped: true,
+                  ...(cached.result.summary === true ? { summary: true, totalLines: cached.result.totalLines, bytes: cached.result.bytes } : {}),
+                  ...(cached.result.range ? { range: cached.result.range } : {}),
+                  ...(cached.result.truncated !== undefined ? { truncated: cached.result.truncated } : {}),
+                  note: `内容未变化（digest=${cached.digest}），已省略重复全文；如确需重读请调整 start_line/end_line 或 summary。`,
+                });
+                continue;
+              }
+            } catch {
+              // 文件不可访问/已不存在：回落正常读取并返回显式错误。
+            }
+          }
+          if (readFiles >= maxReadFiles) {
+            recordBlocked();
+            results.push({
+              path: req.path,
+              ok: false,
+              error: `读取文件预算已用尽（${readFiles}/${maxReadFiles}）：请复用已读 digest 内容并收敛输出，避免继续扩大读取范围。`,
+            });
+            continue;
+          }
+          readFiles++;
+          stats.readFiles = readFiles;
+          const result = await readOneFile(req, workspaceRoot);
+          if (result.ok === true && typeof result.digest === "string") {
+            readCache.set(cacheKey, { digest: result.digest, result });
+          }
+          results.push(result);
+        }
         return JSON.stringify(results);
       },
     });

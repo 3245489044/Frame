@@ -22,6 +22,7 @@ import * as readline from "readline";
 import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import * as path from "path";
 import { fileURLToPath } from "url";
+import { createLineFramer } from "./line-framer.js";
 
 const HEARTBEAT_INTERVAL_MS = 10000;
 /**
@@ -85,14 +86,21 @@ class EngineHost {
     // 执行面 stderr（--trace 阶段标记）透传至 daemon stderr，供 C# 侧捕获。
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => process.stderr.write(chunk));
+    // stdout 是字节流：chunk 边界不等于行边界（终帧/观测帧可能跨 chunk），必须按行缓冲重组后再解析。
+    const framer = createLineFramer(
+      (line) => this.handleFrameLine(line),
+      { onOverflow: (dropped) => send({ id: "", type: "trace", stage: "engine-frame-overflow", detail: { droppedChars: dropped } }) }
+    );
     child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => this.onData(chunk));
+    child.stdout.on("data", (chunk: string) => framer.push(chunk));
     child.on("error", () => {
       /* 启动失败由 exit 兜底 */
     });
     child.on("exit", () => {
       // 代际守卫：看门狗 kill 旧代后可能已 spawn 新一代；旧代迟到的 exit 不得终结新一代的挂起请求。
       if (this.child !== child) return;
+      // 退出前冲洗无换行结尾的残余帧，避免最后一个完整 JSON 帧因缺少换行被丢弃。
+      framer.flush();
       this.child = null;
       send({ id: "", type: "trace", stage: "engine-exited" });
       // 崩溃时终结所有仍挂起请求，回带最后阶段，供 C# 归因。
@@ -110,84 +118,81 @@ class EngineHost {
     return child;
   }
 
-  private onData(chunk: string): void {
-    const lines = chunk.split(/\r?\n/);
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      let frame: Record<string, unknown>;
-      try {
-        frame = JSON.parse(trimmed) as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-      const id = (frame.id as string) ?? "";
-      const type = (frame.type as string) ?? "";
+  private handleFrameLine(line: string): void {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let frame: Record<string, unknown>;
+    try {
+      frame = JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const id = (frame.id as string) ?? "";
+    const type = (frame.type as string) ?? "";
 
-      if (type === "trace") {
-        this.lastStage = (frame.stage as string) ?? this.lastStage;
-        // 阶段帧不带 id，控制面盖章为当前请求 id（trace 帧 id 恒空）。
-        send({ id, type: "trace", stage: this.lastStage, detail: frame.detail ?? undefined });
-        continue;
-      }
+    if (type === "trace") {
+      this.lastStage = (frame.stage as string) ?? this.lastStage;
+      // 阶段帧不带 id，控制面盖章为当前请求 id（trace 帧 id 恒空）。
+      send({ id, type: "trace", stage: this.lastStage, detail: frame.detail ?? undefined });
+      return;
+    }
 
-      if (type === "heartbeat") {
-        send({ id, type: "heartbeat", elapsedMs: frame.elapsedMs ?? 0 });
-        continue;
-      }
+    if (type === "heartbeat") {
+      send({ id, type: "heartbeat", elapsedMs: frame.elapsedMs ?? 0 });
+      return;
+    }
 
-      if (type === "pong") {
-        send({ id, type: "pong" });
-        continue;
-      }
+    if (type === "pong") {
+      send({ id, type: "pong" });
+      return;
+    }
 
-      if (type === "csg") {
-        // CSG 状态帧：中继到 C#（CanonicalForm 跨语言状态契约，观测默认开）。
-        send({ id, type: "csg", stage: (frame.stage as string) ?? "", form: frame.form ?? undefined });
-        continue;
-      }
+    if (type === "csg") {
+      // CSG 状态帧：中继到 C#（CanonicalForm 跨语言状态契约，观测默认开）。
+      send({ id, type: "csg", stage: (frame.stage as string) ?? "", form: frame.form ?? undefined });
+      return;
+    }
 
-      if (type === "persist") {
-        // FsSink 桥接持久化帧：engine 经 BridgeToCSharpDbBackend 推送 → 中继到 C# agent.db / ur_nodes。
-        send({ id, type: "persist", detail: frame.detail ?? undefined });
-        continue;
-      }
+    if (type === "persist") {
+      // FsSink 桥接持久化帧：engine 经 BridgeToCSharpDbBackend 推送 → 中继到 C# agent.db / ur_nodes。
+      send({ id, type: "persist", detail: frame.detail ?? undefined });
+      return;
+    }
 
-      if (type === "node") {
-        // K2 识别产物帧：中继到 C#（per-call 归属由池按「本次调用选中的 worker」绑定，不按 id 反解）。
-        // 载荷复用 detail 通道（与 persist 帧同形态：C# 侧 DaemonResponse.Detail 承载结构体）。
-        send({ id, type: "node", detail: frame.node ?? undefined });
-        continue;
-      }
+    if (type === "node") {
+      // K2 识别产物帧：中继到 C#（per-call 归属由池按「本次调用选中的 worker」绑定，不按 id 反解）。
+      // 载荷复用 detail 通道（与 persist 帧同形态：C# 侧 DaemonResponse.Detail 承载结构体）。
+      send({ id, type: "node", detail: frame.node ?? undefined });
+      return;
+    }
 
-      if (type === "tool-call") {
-        // P1 反向帧：engine 的工具调用请求 → 中继到 C#（C# 执行工具面后以 tool-result 回填）。
+    if (type === "tool-call") {
+      // P1 反向帧：engine 的工具调用请求 → 中继到 C#（C# 执行工具面后以 tool-result 回填）。
+      send({
+        id,
+        type: "tool-call",
+        toolCallId: frame.toolCallId,
+        name: frame.name,
+        arguments: frame.arguments,
+      });
+      return;
+    }
+
+    // 终帧（engine 带 ok/error）。
+    if (frame.ok !== undefined || frame.error !== undefined) {
+      const resolve = this.pending.get(id);
+      if (resolve) {
+        this.pending.delete(id);
+        resolve(frame);
+      } else {
+        // 无挂起请求可结算：仍原样回带载荷（含 stage），让 C# 侧拒收处可归因。
         send({
           id,
-          type: "tool-call",
-          toolCallId: frame.toolCallId,
-          name: frame.name,
-          arguments: frame.arguments,
+          ok: frame.ok,
+          result: frame.result,
+          error: frame.error,
+          ...(frame.stage !== undefined ? { stage: frame.stage } : {}),
         });
-        continue;
-      }
-
-      // 终帧（engine 带 ok/error）。
-      if (frame.ok !== undefined || frame.error !== undefined) {
-        const resolve = this.pending.get(id);
-        if (resolve) {
-          this.pending.delete(id);
-          resolve(frame);
-        } else {
-          // 无挂起请求可结算：仍原样回带载荷（含 stage），让 C# 侧拒收处可归因。
-          send({
-            id,
-            ok: frame.ok,
-            result: frame.result,
-            error: frame.error,
-            ...(frame.stage !== undefined ? { stage: frame.stage } : {}),
-          });
-        }
       }
     }
   }

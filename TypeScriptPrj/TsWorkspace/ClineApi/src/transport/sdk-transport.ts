@@ -685,7 +685,11 @@ export class SdkTransport {
     // 宿主侧工具面：search_codebase / read_files 以仓库根为覆盖范围（关闭 SDK 内置同名工具），
     // 再叠加声明驱动的 delegate_subagent；toolDeny 命中时不注入。
     const deniedTools = new Set((options.toolDeny ?? []).map((n) => n.trim().toLowerCase()));
-    const budgetGuard: { explorationBlocked: boolean } = { explorationBlocked: false };
+    const budgetGuard: {
+      explorationBlocked: boolean;
+      explorationDeadlineAt?: number;
+      stats?: { toolCalls?: number; readFiles?: number; dedupedReads?: number; blockedCalls?: number };
+    } = { explorationBlocked: false, stats: {} };
     const workspaceTools = createWorkspaceTools({ cwd, denied: deniedTools, guard: budgetGuard });
     const agentTools = [
       ...workspaceTools,
@@ -735,6 +739,14 @@ export class SdkTransport {
 
     // 预算竞速起点最前移：定时器必须在进入任何 await SDK 之前就绪（根因 §3.1）。
     const timeoutMs = (options.timeoutSec ?? config.timeoutSec ?? 0) * 1000;
+    // 探索阶段墙钟预算：执行窗口前 ~65% 留给探索，剩余时间预留给编辑/验证/收尾，避免在超时边缘仍在搜索读文件。
+    const exploreDeadlinePct = (() => {
+      const raw = Number.parseInt(process.env.AGENT_TOOL_EXPLORE_DEADLINE_PCT ?? "", 10);
+      return Number.isFinite(raw) ? Math.min(90, Math.max(20, raw)) : 65;
+    })();
+    if (timeoutMs > 0) {
+      budgetGuard.explorationDeadlineAt = Date.now() + Math.floor(timeoutMs * (exploreDeadlinePct / 100));
+    }
 
     // 阶段 1：ensureCore（含硬超时）——卡在初始化时快速失败并归因，而非永久阻塞。
     this.emitStage(options.trace, "phase1-ensure-core", { timeoutMs });
@@ -982,6 +994,13 @@ export class SdkTransport {
           }
         : undefined,
       storage: this.host?.observe(),
+      toolBudget: {
+        toolCalls: budgetGuard.stats?.toolCalls ?? 0,
+        readFiles: budgetGuard.stats?.readFiles ?? 0,
+        dedupedReads: budgetGuard.stats?.dedupedReads ?? 0,
+        blockedCalls: budgetGuard.stats?.blockedCalls ?? 0,
+        explorationDeadlineAt: budgetGuard.explorationDeadlineAt,
+      },
     };
 
     // 引擎回带真实轮次（进程内按 session 计数，供观测；归档权威轮次 = C# ur_nodes 已归档最大 + 1，跨 worker 一致）。

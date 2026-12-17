@@ -76,4 +76,81 @@ describe("workspace-tools", () => {
     expect(results[2].summary).toBe(true);
     expect(results[2].totalLines).toBe(500);
   });
+
+  it("enforces per-task tool call budget and reports stats", async () => {
+    const guard: { explorationBlocked: boolean; stats?: { toolCalls?: number; blockedCalls?: number } } = { explorationBlocked: false, stats: {} };
+    const budgeted = createWorkspaceTools({
+      cwd: path.join(root, "Frame"),
+      guard,
+      budget: { maxToolCalls: 2, maxReadFiles: 10, dedupeReads: false },
+    });
+    const search = budgeted.find((t) => t.name === "search_codebase")!;
+    const read = budgeted.find((t) => t.name === "read_files")!;
+    await search.execute({ queries: ["panel:error"] });
+    await read.execute({ files: [{ path: "Product/app/app.js" }] });
+    const blocked = JSON.parse(String(await read.execute({ files: [{ path: "Product/app/large.ts" }] }))) as Array<Record<string, unknown>>;
+    expect(blocked[0].ok).toBe(false);
+    expect(String(blocked[0].error)).toContain("工具调用预算已用尽");
+    expect(guard.stats?.toolCalls).toBe(2);
+    expect(guard.stats?.blockedCalls).toBe(1);
+  });
+
+  it("enforces per-task read_files count budget", async () => {
+    const budgeted = createWorkspaceTools({
+      cwd: path.join(root, "Frame"),
+      budget: { maxToolCalls: 10, maxReadFiles: 2, dedupeReads: false },
+    });
+    const read = budgeted.find((t) => t.name === "read_files")!;
+    const raw = await read.execute({
+      files: [
+        { path: "Product/app/app.js" },
+        { path: "Product/app/large.ts", start_line: 1, end_line: 5 },
+        { path: "Product/app/app.js", start_line: 1, end_line: 1 },
+      ],
+    });
+    const results = JSON.parse(String(raw)) as Array<Record<string, unknown>>;
+    expect(results[0].ok).toBe(true);
+    expect(results[1].ok).toBe(true);
+    expect(results[2].ok).toBe(false);
+    expect(String(results[2].error)).toContain("读取文件预算已用尽");
+  });
+
+  it("deduplicates repeated reads when digest is unchanged and refreshes after edit", async () => {
+    const guard: { explorationBlocked: boolean; stats?: { dedupedReads?: number } } = { explorationBlocked: false, stats: {} };
+    const budgeted = createWorkspaceTools({
+      cwd: path.join(root, "Frame"),
+      guard,
+      budget: { maxToolCalls: 10, maxReadFiles: 10, dedupeReads: true },
+    });
+    const read = budgeted.find((t) => t.name === "read_files")!;
+    const first = JSON.parse(String(await read.execute({ files: [{ path: "Product/app/app.js" }] }))) as Array<Record<string, unknown>>;
+    expect(first[0].ok).toBe(true);
+    expect(first[0].content).toContain("panel:error");
+    const second = JSON.parse(String(await read.execute({ files: [{ path: "Product/app/app.js" }] }))) as Array<Record<string, unknown>>;
+    expect(second[0].ok).toBe(true);
+    expect(second[0].deduped).toBe(true);
+    expect(second[0].content).toBeUndefined();
+    expect(second[0].digest).toBe(first[0].digest);
+    expect(guard.stats?.dedupedReads).toBe(1);
+    // 文件发生变化后同一请求必须重新返回新内容，不能返回过期缓存。
+    fs.appendFileSync(path.join(root, "Product", "app", "app.js"), "\n// changed\n", "utf8");
+    const third = JSON.parse(String(await read.execute({ files: [{ path: "Product/app/app.js" }] }))) as Array<Record<string, unknown>>;
+    expect(third[0].ok).toBe(true);
+    expect(third[0].deduped).toBeUndefined();
+    expect(String(third[0].content)).toContain("// changed");
+    expect(third[0].digest).not.toBe(first[0].digest);
+  });
+
+  it("blocks exploration after wall-clock exploration deadline", async () => {
+    const guard = { explorationBlocked: false, explorationDeadlineAt: Date.now() - 1000 };
+    const budgeted = createWorkspaceTools({ cwd: path.join(root, "Frame"), guard });
+    const search = budgeted.find((t) => t.name === "search_codebase")!;
+    const read = budgeted.find((t) => t.name === "read_files")!;
+    const searchResult = JSON.parse(String(await search.execute({ queries: ["panel:error"] }))) as Array<Record<string, unknown>>;
+    expect(searchResult[0].success).toBe(false);
+    expect(String(searchResult[0].error)).toContain("探索阶段时间预算已用尽");
+    const readResult = JSON.parse(String(await read.execute({ files: [{ path: "Product/app/app.js" }] }))) as Array<Record<string, unknown>>;
+    expect(readResult[0].ok).toBe(false);
+    expect(String(readResult[0].error)).toContain("探索阶段时间预算已用尽");
+  });
 });

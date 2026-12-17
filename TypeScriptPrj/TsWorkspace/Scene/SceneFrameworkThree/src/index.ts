@@ -167,6 +167,16 @@ export {
   triangleCount,
   weldSolid,
 } from "./geometry/solid.js";
+export { creaseNormalsByEdge } from "./geometry/creaseNormals.js";
+export type { CreaseNormalOptions } from "./geometry/creaseNormals.js";
+export { stripDegenerateTriangles } from "./geometry/degenerate.js";
+export {
+  assignBoxUv,
+  assignCylindricalUv,
+  assignSphericalUv,
+  assignUv,
+} from "./geometry/uvAssign.js";
+export type { UvKind } from "./geometry/uvAssign.js";
 export type {
   ContactAoOptions,
   ExtrudeOptions,

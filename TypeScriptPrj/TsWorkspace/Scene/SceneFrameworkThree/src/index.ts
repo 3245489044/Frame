@@ -187,6 +187,16 @@ export type {
   V3,
 } from "./geometry/solid.js";
 
+// ─── 解析曲线剖面采样 ──────────────────────────────────────────
+
+export { resolveProfilePoints } from "./geometry/profile.js";
+export type { P2 as ProfileP2, RuntimeProfileNode } from "./geometry/profile.js";
+
+// ─── 区域三角裁剪 ──────────────────────────────────────────────
+
+export { clipTriangleToRegion } from "./geometry/clip.js";
+export type { ClipPoint } from "./geometry/clip.js";
+
 // ─── 关卡三层契约 ──────────────────────────────────────────────
 
 export type {

@@ -124,6 +124,49 @@ export type { SpringState } from "./math/spring.js";
 export type { Rng } from "./procedural/rng.js";
 export { createRng, hashSeed, parkMiller, numericalRecipesLcg } from "./procedural/rng.js";
 export {
+  drawPoolFrom,
+  roulettePick,
+  pickWeighted,
+  pickWithoutReplacement,
+  pickWithQuota,
+  distinctValues,
+} from "./procedural/draw.js";
+export type {
+  WeightedEntry,
+  DrawItem,
+  DrawPool,
+  DrawRecord,
+  DrawContext,
+  DrawConstraint,
+  PickOptions,
+} from "./procedural/draw.js";
+
+// ─── 分层随机域 ───────────────────────────────────────────────
+
+export { observeStreams, streamListenerCount, emitStream } from "./procedural/observe.js";
+export type { StreamEvent } from "./procedural/observe.js";
+
+export { RandomLedger } from "./procedural/ledger.js";
+export type {
+  DrawEvent,
+  LayerUsage,
+  PoolUsage,
+  LedgerReport,
+  LedgerRegistry,
+  LedgerGateOptions,
+} from "./procedural/ledger.js";
+
+export { RandomScope, isLegalSegmentValue } from "./procedural/scope.js";
+export type {
+  ScopeHash,
+  ScopeVersion,
+  PurposePlacement,
+  ScopeSegment,
+  ScopeRegistry,
+  ScopeStreamFactories,
+  ScopeOptions,
+} from "./procedural/scope.js";
+export {
   HASH_MIX_A,
   HASH_MIX_B,
   FNV_OFFSET,

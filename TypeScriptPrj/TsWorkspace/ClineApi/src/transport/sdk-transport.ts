@@ -29,7 +29,7 @@ import { RecognizerEngine, type RecognizedNode } from "../recognize/recognizer-e
 import { loadRecognizerSpec, resolveRecognizerSpecPath } from "../recognize/recognizer-spec-loader.js";
 import { toRecognizerFrames } from "../recognize/event-projection.js";
 import { createAgentTools, type AgentToolCallResult } from "./agent-tools.js";
-import { createWorkspaceTools, resolveWorkspaceRoot } from "./workspace-tools.js";
+import { createWorkspaceTools } from "./workspace-tools.js";
 
 /** ClineCore 内部 host（类型声明为 private，运行时存在） */
 type ClineCoreWithHost = import("@cline/sdk").ClineCore & { host: RuntimeHost };

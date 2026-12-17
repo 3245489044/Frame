@@ -192,6 +192,21 @@ export type {
 export { resolveProfilePoints } from "./geometry/profile.js";
 export type { P2 as ProfileP2, RuntimeProfileNode } from "./geometry/profile.js";
 
+// ─── 站位截面中性内核（环向采样 / 站位插值）────────────────────
+
+export {
+  SECTION_RING_SIZES,
+  normalizeShape,
+  normalizeStationT,
+  sampleStation,
+  stationRing,
+} from "./geometry/stations.js";
+export type {
+  ProfileSpine,
+  ProfileStation,
+  SectionShape,
+} from "./geometry/stations.js";
+
 // ─── 区域三角裁剪 ──────────────────────────────────────────────
 
 export { clipTriangleToRegion } from "./geometry/clip.js";

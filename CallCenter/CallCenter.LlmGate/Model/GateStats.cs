@@ -62,4 +62,8 @@ public sealed record GateQuotaView(
     decimal SessionCostUsdLimit,
     decimal TaskCostUsdLimit,
     int Pending,
-    int UnknownCosts);
+    int UnknownCosts,
+    long TaskTokensLimit = 0,
+    long? TaskTokensUsed = null,
+    string Auth = "none",
+    string Upstream = "");

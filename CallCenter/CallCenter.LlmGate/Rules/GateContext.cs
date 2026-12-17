@@ -19,7 +19,8 @@ public sealed record GateContext(
     decimal? EstimatedCostUsd,
     bool PriceKnown,
     bool Halted,
-    int UnknownCostCount = 0);
+    int UnknownCostCount = 0,
+    long? TaskTokens = null);
 
 /// <summary>规则求值结果。</summary>
 public sealed record GateRuleResult(

@@ -32,6 +32,47 @@ public sealed class JsonlCallSink
         return Path.Combine(_directory, $"events-{day}.jsonl");
     }
 
+    /// <summary>读取指定本地日期的已落盘调用账本（容错跳过坏行，供 gate 启动恢复当日用量）。</summary>
+    public IReadOnlyList<LlmCallSpan> ReadCalls(DateTimeOffset at)
+    {
+        var path = CallFilePath(at);
+        var spans = new List<LlmCallSpan>();
+        if (!File.Exists(path))
+        {
+            return spans;
+        }
+
+        try
+        {
+            foreach (var line in File.ReadLines(path))
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var span = JsonSerializer.Deserialize<LlmCallSpan>(line, GateJson.Options);
+                    if (span is not null)
+                    {
+                        spans.Add(span);
+                    }
+                }
+                catch
+                {
+                    // 坏行不影响其余已落盘记录恢复。
+                }
+            }
+        }
+        catch
+        {
+            // 文件不可读时保留已读取部分。
+        }
+
+        return spans;
+    }
+
     public async ValueTask AppendCallAsync(LlmCallSpan span, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(span);

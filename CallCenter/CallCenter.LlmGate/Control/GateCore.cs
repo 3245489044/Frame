@@ -20,6 +20,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     private readonly CallRingBuffer _buffer;
     private readonly PendingRegistry _pending;
     private readonly JsonlCallSink _sink;
+    private readonly List<LlmCallSpan> _restoredSpans = new();
     private readonly GateCosting _costing;
     private readonly TimeProvider _time;
     private readonly string _traceId;
@@ -56,6 +57,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         _upstream = NormalizeUpstream(_options.Upstream);
         _upstreamProvider = string.IsNullOrWhiteSpace(_options.UpstreamProvider) ? null : _options.UpstreamProvider.Trim();
         _apiKey = string.IsNullOrWhiteSpace(_options.UpstreamApiKey) ? null : _options.UpstreamApiKey;
+        RestoreTodayFromSink();
     }
 
     public GateOptions Options => _options;
@@ -109,7 +111,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             capture.RequestFingerprint, capture.SessionKey, now, _options.LoopWindowSec);
         _windows.Add(capture.RequestFingerprint, capture.SessionKey, now);
 
-        var (sessionCost, taskCost, dailyCost, dailyTokens, unknownCosts) = CollectCosts(capture);
+        var (sessionCost, taskCost, dailyCost, dailyTokens, taskTokens, unknownCosts) = CollectCosts(capture);
         var ctx = new GateContext(
             capture.CallId,
             capture.RequestFingerprint,
@@ -126,7 +128,8 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             capture.EstimatedCostUsd,
             capture.PriceKnown,
             Halted: false,
-            unknownCosts);
+            UnknownCostCount: unknownCosts,
+            TaskTokens: taskTokens);
 
         return _rules.Evaluate(ctx);
     }
@@ -412,13 +415,17 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             SessionCostUsdLimit: _options.SessionCostUsd,
             TaskCostUsdLimit: _options.TaskCostUsd,
             Pending: stats.Pending,
-            UnknownCosts: stats.UnknownCosts);
+            UnknownCosts: stats.UnknownCosts,
+            TaskTokensLimit: _options.TaskTokens,
+            TaskTokensUsed: null,
+            Auth: AuthState.Wire(),
+            Upstream: Upstream);
     }
 
     public GateStats SnapshotStats()
     {
         var today = _time.GetLocalNow().Date;
-        var spans = _buffer.Snapshot()
+        var spans = AllSpans()
             .Where(s => s.StartedAt.ToLocalTime().Date == today)
             .ToList();
 
@@ -473,7 +480,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
 
     public IReadOnlyList<LlmCallSpan> SnapshotCalls(string? filter, int take)
     {
-        IEnumerable<LlmCallSpan> query = _buffer.Snapshot().Reverse();
+        IEnumerable<LlmCallSpan> query = AllSpans().Reverse();
         if (!string.IsNullOrWhiteSpace(filter))
         {
             var needle = filter.Trim();
@@ -486,19 +493,59 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     public IReadOnlyList<PendingView> SnapshotPending()
         => _pending.Snapshot().Select(p => p.ToView()).ToList();
 
-    public LlmCallSpan? Find(string callId) => _buffer.Find(callId);
+    public LlmCallSpan? Find(string callId)
+    {
+        var hot = _buffer.Find(callId);
+        if (hot is not null) return hot;
+        return _restoredSpans.FirstOrDefault(s => string.Equals(s.CallId, callId, StringComparison.Ordinal));
+    }
 
     // ================= 内部 =================
 
-    private (decimal? Session, decimal? Task, decimal? Day, long? Tokens, int Unknown) CollectCosts(CallCapture capture)
+    private IReadOnlyList<LlmCallSpan> AllSpans()
+    {
+        var hot = _buffer.Snapshot();
+        if (_restoredSpans.Count == 0)
+        {
+            return hot;
+        }
+
+        var all = new List<LlmCallSpan>(_restoredSpans.Count + hot.Count);
+        all.AddRange(_restoredSpans);
+        all.AddRange(hot);
+        return all;
+    }
+
+    private void RestoreTodayFromSink()
+    {
+        try
+        {
+            var now = _time.GetLocalNow();
+            var today = now.Date;
+            foreach (var span in _sink.ReadCalls(now))
+            {
+                if (span.StartedAt.ToLocalTime().Date == today)
+                {
+                    _restoredSpans.Add(span);
+                }
+            }
+        }
+        catch
+        {
+            // 恢复失败不阻断 gate 启动；冷写失败/统计仍可见。
+        }
+    }
+
+    private (decimal? Session, decimal? Task, decimal? Day, long? Tokens, long? TaskTokens, int Unknown) CollectCosts(CallCapture capture)
     {
         var today = _time.GetLocalNow().Date;
         decimal session = 0, task = 0, day = 0;
-        long tokens = 0;
+        long tokens = 0, taskTokens = 0;
         var hasTokens = false;
+        var hasTaskTokens = false;
         var unknown = 0;
 
-        foreach (var span in _buffer.Snapshot())
+        foreach (var span in AllSpans())
         {
             if (span.StartedAt.ToLocalTime().Date != today)
             {
@@ -529,12 +576,19 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
 
             if (span.TokenIn.HasValue && span.TokenOut.HasValue)
             {
-                tokens += span.TokenIn.Value + span.TokenOut.Value;
+                var spanTokens = span.TokenIn.Value + span.TokenOut.Value;
+                tokens += spanTokens;
                 hasTokens = true;
+                var spanTask = string.IsNullOrWhiteSpace(span.TaskKey) ? span.ClientId : span.TaskKey;
+                if (string.Equals(spanTask, capture.TaskKeyResolved, StringComparison.Ordinal))
+                {
+                    taskTokens += spanTokens;
+                    hasTaskTokens = true;
+                }
             }
         }
 
-        return (session, task, day, hasTokens ? tokens : null, unknown);
+        return (session, task, day, hasTokens ? tokens : null, hasTaskTokens ? taskTokens : null, unknown);
     }
 
     private static bool Matches(LlmCallSpan span, string needle)

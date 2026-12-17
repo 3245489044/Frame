@@ -17,10 +17,11 @@ public sealed record GateOptions
     public int LoopRepeat { get; init; } = 6;
     public int LoopWindowSec { get; init; } = 60;
     public int CallsPerMinute { get; init; } = 60;
-    public decimal SessionCostUsd { get; init; } = 1.00m;
-    public decimal TaskCostUsd { get; init; } = 0.50m;
+    public decimal SessionCostUsd { get; init; } = 4.00m;
+    public decimal TaskCostUsd { get; init; } = 1.00m;
     public decimal DailyCostUsd { get; init; } = 10.00m;
     public long DailyTokens { get; init; } = 5_000_000;
+    public long TaskTokens { get; init; } = 2_000_000;
     public decimal HoldCostUsd { get; init; } = 0.02m;
     public bool HoldUnknownModel { get; init; } = true;
 

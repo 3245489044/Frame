@@ -61,6 +61,15 @@ function withBoundedWait<T>(promise: Promise<T>, timeoutMs: number, label: strin
  */
 export const DEFAULT_MAX_ITERATIONS = 30;
 
+/** 自动 compaction 保留的最近上下文 token 数（basic 策略本地折叠，不额外调用 LLM）。 */
+export const DEFAULT_COMPACTION_PRESERVE_RECENT_TOKENS = 12000;
+
+function resolvePreserveRecentTokens(): number {
+  const raw = process.env["CLINE_COMPACTION_PRESERVE_RECENT_TOKENS"];
+  const value = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_COMPACTION_PRESERVE_RECENT_TOKENS;
+}
+
 /** 解析本次调用的工具循环迭代上限（非法值回落默认，避免 0/负数把 SDK 卡死）。 */
 function resolveMaxIterations(options: Pick<ClineRunOptions, "maxIterations">): number {
   const value = options.maxIterations;
@@ -356,6 +365,8 @@ interface StartSessionConfigShape {
   sessionId?: string;
   /** 工具路由规则（@cline/core CoreSessionConfig.toolRoutingRules；disableTools 为 SDK DefaultToolName[]）。 */
   toolRoutingRules?: Array<{ name?: string; disableTools?: string[] }>;
+  /** 上下文自动压缩（@cline/core CoreSessionConfig.compaction）：basic 为本地确定性折叠，不额外调用模型。 */
+  compaction?: { enabled: boolean; strategy: "basic"; preserveRecentTokens: number };
 }
 
 /**
@@ -591,6 +602,7 @@ export class SdkTransport {
     const agentTools = createAgentTools(this, options.agentTools ?? [], options.subAgentTags ?? []);
 
     // 构造会话配置
+    const preserveRecentTokens = resolvePreserveRecentTokens();
     const sessionConfig: StartSessionConfigShape = {
       providerId: provider,
       modelId: model,
@@ -606,6 +618,8 @@ export class SdkTransport {
       mode,
       maxIterations: resolveMaxIterations(options),
       systemPrompt,
+      // 上下文膨胀治理：显式启用 basic 自动压缩（无摘要 LLM 调用），保留最近尾部上下文。
+      compaction: { enabled: true, strategy: "basic", preserveRecentTokens },
       // 能力门（I3）：车道下发的禁用清单 → SDK 原生工具路由（default-deny 的具象面）。
       ...(options.toolDeny && options.toolDeny.length > 0
         ? { toolRoutingRules: [{ name: "lane-policy", disableTools: options.toolDeny }] }
@@ -618,6 +632,11 @@ export class SdkTransport {
       hasL0Subagent: systemPrompt.includes("l0-subagent"),
       deny: options.toolDeny ?? [],
       extraTools: agentTools.map((t) => t.name),
+    });
+    this.emitStage(options.trace, "compaction-config", {
+      enabled: true,
+      strategy: "basic",
+      preserveRecentTokens,
     });
 
     // 预算竞速起点最前移：定时器必须在进入任何 await SDK 之前就绪（根因 §3.1）。

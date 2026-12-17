@@ -61,6 +61,12 @@ public sealed class GateRuleTable
                 $"任务累计成本 {task:0.######} > {_options.TaskCostUsd:0.######}{unknownNote}");
         }
 
+        if (ctx.TaskTokens is { } taskTokens && _options.TaskTokens > 0 && taskTokens > _options.TaskTokens)
+        {
+            return GateRuleResult.Deny(RuleIds.TokensTask, ReasonCodes.DenyTaskTokens,
+                $"任务累计 token 总量 {taskTokens:N0} > {_options.TaskTokens:N0}");
+        }
+
         if (ctx.DailyCostUsd is { } day && day > _options.DailyCostUsd)
         {
             return GateRuleResult.Deny(RuleIds.CostDay, ReasonCodes.DenyCost,

@@ -32,10 +32,11 @@ public sealed class GateConfigFile
     public int LoopRepeat { get; set; } = 6;
     public int LoopWindowSec { get; set; } = 60;
     public int CallsPerMinute { get; set; } = 60;
-    public decimal SessionCostUsd { get; set; } = 1.00m;
-    public decimal TaskCostUsd { get; set; } = 0.50m;
+    public decimal SessionCostUsd { get; set; } = 4.00m;
+    public decimal TaskCostUsd { get; set; } = 1.00m;
     public decimal DailyCostUsd { get; set; } = 10.00m;
-    public long DailyTokens { get; set; } = 5_000_000;
+    public long DailyTokens { get; set; } = 6_000_000;
+    public long TaskTokens { get; set; } = 2_000_000;
     public decimal HoldCostUsd { get; set; } = 0.02m;
     public bool HoldUnknownModel { get; set; } = true;
 
@@ -320,6 +321,7 @@ public sealed class GateConfigFile
             TaskCostUsd = TaskCostUsd,
             DailyCostUsd = DailyCostUsd,
             DailyTokens = DailyTokens,
+            TaskTokens = TaskTokens,
             HoldCostUsd = HoldCostUsd,
             HoldUnknownModel = HoldUnknownModel,
             HoldTimeoutMs = HoldTimeoutMs,

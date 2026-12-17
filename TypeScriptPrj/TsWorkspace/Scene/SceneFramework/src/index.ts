@@ -246,6 +246,10 @@ export type { SurfaceProfile } from "./procedural/surfaceProfile.js";
 export type { CacheParams, RecipeKey, RecipeKeyInput } from "./procedural/recipeCache.js";
 export { RecipeCache, recipeKey } from "./procedural/recipeCache.js";
 
+// ─── 材质声明体系（PBR 响应 / 五族 / 做旧 / 贴花 / 天空 / Uber 通道，纯值） ───
+
+export * from "./material/index.js";
+
 // ─── 几何契约 ─────────────────────────────────────────────────
 
 export type { BuiltGeometry, BuilderParams, GeometryBuilder } from "./geometry/builder.js";
@@ -384,6 +388,7 @@ export { edgeHigh, edgeKey, edgeKeyNumeric, edgeLow, EDGE_STRIDE } from "./geome
 export { FrameworkError, isFrameworkError } from "./errors.js";
 export { NameRegistry } from "./core/registry.js";
 export { sortedKeys, uniqueSorted } from "./core/collection.js";
+export { mergeDeep } from "./core/merge.js";
 export type {
   AssetChannels,
   PreviewAssessment,

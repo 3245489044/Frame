@@ -180,6 +180,7 @@ export type { UvKind } from "./geometry/uvAssign.js";
 export type {
   ContactAoOptions,
   ExtrudeOptions,
+  MergeSolidsOptions,
   P2,
   PaintOptions,
   SolidOptions,
@@ -195,17 +196,31 @@ export type { P2 as ProfileP2, RuntimeProfileNode } from "./geometry/profile.js"
 // ─── 站位截面中性内核（环向采样 / 站位插值）────────────────────
 
 export {
-  SECTION_RING_SIZES,
+  adaptiveRingParamSeries,
   normalizeShape,
-  normalizeStationT,
+  prepareStations,
+  ringParamSeries,
+  ringVertexCount,
+  ringVertexCountFor,
   sampleStation,
   stationRing,
+  stationRingAt,
+  validateStations,
 } from "./geometry/stations.js";
 export type {
+  AdaptiveRingParamOptions,
+  PreparedStations,
   ProfileSpine,
   ProfileStation,
+  RingVertexOptions,
   SectionShape,
+  StationShapeMorph,
 } from "./geometry/stations.js";
+
+// ─── 环放样唯一算子 ────────────────────────────────────────────
+
+export { ringLoft } from "./geometry/ringLoft.js";
+export type { RingLoftResult, RingLoftRing, RingLoftSpec } from "./geometry/ringLoft.js";
 
 // ─── 区域三角裁剪 ──────────────────────────────────────────────
 

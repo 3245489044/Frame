@@ -128,16 +128,24 @@ export function creaseNormalsByEdge(
       continue;
     }
 
-    // 侧面：以首面法线为基准，仅合并夹角低于阈值的相邻面。
-    const base = faces[0]!;
-    const bx = faceNx[base]!;
-    const by = faceNy[base]!;
-    const bz = faceNz[base]!;
-    let sx = bx * (faceMag[base] ?? 1);
-    let sy = by * (faceMag[base] ?? 1);
-    let sz = bz * (faceMag[base] ?? 1);
-    for (let i = 1; i < faces.length; i += 1) {
-      const f = faces[i]!;
+    // 侧面：基准法线取「面积加权全邻域平均」再按折痕角筛选（与面顺序无关，消除首面偏置）。
+    let ax = 0;
+    let ay = 0;
+    let az = 0;
+    for (const f of faces) {
+      const m = faceMag[f] ?? 1;
+      ax += faceNx[f]! * m;
+      ay += faceNy[f]! * m;
+      az += faceNz[f]! * m;
+    }
+    const alen = Math.hypot(ax, ay, az) || 1;
+    const bx = ax / alen;
+    const by = ay / alen;
+    const bz = az / alen;
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    for (const f of faces) {
       const dot = faceNx[f]! * bx + faceNy[f]! * by + faceNz[f]! * bz;
       if (dot >= cosLimit) {
         const m = faceMag[f] ?? 1;

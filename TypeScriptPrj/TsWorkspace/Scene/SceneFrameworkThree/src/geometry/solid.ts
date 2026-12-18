@@ -375,7 +375,9 @@ export function paintGeometry(input: THREE.BufferGeometry, options: PaintOptions
   const paintColor = options.color;
   if (paintColor === undefined || paintColor === null) {
     const plain = input.getIndex() ? input.toNonIndexed() : input.clone();
-    creaseNormals(plain, options.crease ?? 50);
+    if (!(options.keepNormals && input.getAttribute("normal"))) {
+      creaseNormals(plain, options.crease ?? 50);
+    }
     ensurePlanarUv(plain, options.uvScale);
     return plain;
   }
@@ -774,7 +776,8 @@ export function revolveZ(
     }
     for (let s = 0; s < segs; s++) {
       const a = base + s * 2;
-      indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      // 剖面沿 (r, y) 上行、世界 z = -y：外法线朝外时正确绕序为 (p_s, q_s, p_{s+1}) / (q_s, q_{s+1}, p_{s+1})。
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
     }
     base += (segs + 1) * 2;
   }
@@ -813,10 +816,25 @@ export function roundedCylinderZ(
 // ─── 合并与 AO ─────────────────────────────────────────────────
 
 /** 合并成一件（只保留 position/normal/color/aSurf，参考 `Fs`）。 */
-export function mergeSolids(geometries: readonly THREE.BufferGeometry[]): THREE.BufferGeometry {
+export interface MergeSolidsOptions {
+  /**
+   * 属性合并策略：
+   * - `common`（默认）：固定输出 position / normal / color / aSurf，缺省补白（旧行为，丢弃 uv）；
+   * - `union`：属性并集——position / normal 必有，其余属性（含 uv）任一子件携带就输出；
+   *   子件缺失的标量属性按语义默认补齐（normal→(0,0,1)、color→(1,1,1)、aSurf→0、uv→(0,0)）。
+   */
+  readonly attributes?: "common" | "union";
+}
+
+/** 合并多件实体：按三角形汤拼接。`attributes: "union"` 保留 uv 等并集属性。 */
+export function mergeSolids(
+  geometries: readonly THREE.BufferGeometry[],
+  options: MergeSolidsOptions = {},
+): THREE.BufferGeometry {
   const list = geometries.filter((g) => (g.getAttribute("position")?.count ?? 0) > 0);
   if (list.length === 0) return new THREE.BufferGeometry();
   if (list.length === 1) return list[0] as THREE.BufferGeometry;
+  const union = options.attributes === "union";
 
   // 入参可能是索引几何（bakeBox / ExtrudeGeometry 都是）：这里按**三角形汤**拼，
   // 不先展开索引就会把顶点池当成三角形数组拼进去，拓扑直接错位。
@@ -830,20 +848,24 @@ export function mergeSolids(geometries: readonly THREE.BufferGeometry[]): THREE.
     }
   }
 
+  const hasUv = union && soups.some((g) => g.getAttribute("uv") !== undefined);
   const position: number[] = [];
   const normal: number[] = [];
   const color: number[] = [];
   const surface: number[] = [];
+  const uv: number[] = [];
   for (const geometry of soups) {
     const p = geometry.getAttribute("position") as THREE.BufferAttribute;
     const n = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
     const c = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
     const s = geometry.getAttribute("aSurf") as THREE.BufferAttribute | undefined;
+    const t = hasUv ? (geometry.getAttribute("uv") as THREE.BufferAttribute | undefined) : undefined;
     for (let i = 0; i < p.count; i++) {
       position.push(p.getX(i), p.getY(i), p.getZ(i));
       normal.push(n ? n.getX(i) : 0, n ? n.getY(i) : 0, n ? n.getZ(i) : 1);
       color.push(c ? c.getX(i) : 1, c ? c.getY(i) : 1, c ? c.getZ(i) : 1);
       surface.push(s ? s.getX(i) : 0, s ? s.getY(i) : 0, s ? s.getZ(i) : 0, s ? s.getW(i) : 0);
+      if (hasUv) uv.push(t ? t.getX(i) : 0, t ? t.getY(i) : 0);
     }
   }
   const merged = new THREE.BufferGeometry();
@@ -851,6 +873,7 @@ export function mergeSolids(geometries: readonly THREE.BufferGeometry[]): THREE.
   merged.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
   merged.setAttribute("color", new THREE.Float32BufferAttribute(color, 3));
   merged.setAttribute("aSurf", new THREE.Float32BufferAttribute(surface, 4));
+  if (hasUv) merged.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   merged.computeBoundingBox();
   merged.computeBoundingSphere();
   return merged;
@@ -918,16 +941,23 @@ export function bakeContactAO(geometries: readonly THREE.BufferGeometry[], optio
 
   for (const geometry of list) {
     const p = geometry.getAttribute("position") as THREE.BufferAttribute;
-    for (let t = 0; t < p.count; t += 3) {
-      const ax = p.getX(t);
-      const ay = p.getY(t);
-      const az = p.getZ(t);
-      const bx = p.getX(t + 1);
-      const by = p.getY(t + 1);
-      const bz = p.getZ(t + 1);
-      const cx = p.getX(t + 2);
-      const cy = p.getY(t + 2);
-      const cz = p.getZ(t + 2);
+    // 索引几何必须先按 index 取三角顶点：直接按 p.count 步进 3 会把顶点池当三角形汤采样。
+    const index = geometry.getIndex();
+    const triCount = index ? Math.floor(index.count / 3) : Math.floor(p.count / 3);
+    const vertexOf = (slot: number): number => (index ? index.getX(slot) : slot);
+    for (let tri = 0; tri < triCount; tri++) {
+      const ia = vertexOf(tri * 3);
+      const ib = vertexOf(tri * 3 + 1);
+      const ic = vertexOf(tri * 3 + 2);
+      const ax = p.getX(ia);
+      const ay = p.getY(ia);
+      const az = p.getZ(ia);
+      const bx = p.getX(ib);
+      const by = p.getY(ib);
+      const bz = p.getZ(ib);
+      const cx = p.getX(ic);
+      const cy = p.getY(ic);
+      const cz = p.getZ(ic);
       const e = Math.max(
         Math.hypot(bx - ax, by - ay, bz - az),
         Math.hypot(cx - bx, cy - by, cz - bz),
@@ -952,13 +982,10 @@ export function bakeContactAO(geometries: readonly THREE.BufferGeometry[], optio
     return grid[(iz * ny + iy) * nx + ix] === 1;
   };
 
-  const dirs: V3[] = [
-    [0, 1, 0],
-    [0.78, 0.62, 0],
-    [-0.78, 0.62, 0],
-    [0, 0.62, 0.78],
-    [0, 0.62, -0.78],
-  ];
+  // 法线定向半球：以顶点法线为轴构造切平面正交基 (t, b)，5 条射线 = 法线 + 绕轴 4 个方位
+  // 与法线成 ~38° 的锥面方向；底面朝下打、顶面朝上打，消除固定 +Y 半球的朝向偏置。
+  const CONE = 0.78;
+  const AXIS = 0.62;
   const step = voxel * 1.5;
   const steps = Math.max(2, Math.floor(distance / step));
 
@@ -974,19 +1001,59 @@ export function bakeContactAO(geometries: readonly THREE.BufferGeometry[], optio
       geometry.setAttribute("color", c);
     }
     for (let v = 0; v < p.count; v++) {
-      const px = p.getX(v) + n.getX(v) * voxel * 0.6;
-      const py = p.getY(v) + n.getY(v) * voxel * 0.6;
-      const pz = p.getZ(v) + n.getZ(v) * voxel * 0.6;
+      let nx = n.getX(v);
+      let ny = n.getY(v);
+      let nz = n.getZ(v);
+      const nlen = Math.hypot(nx, ny, nz);
+      if (nlen > 1e-8) {
+        nx /= nlen;
+        ny /= nlen;
+        nz /= nlen;
+      } else {
+        nx = 0;
+        ny = 1;
+        nz = 0;
+      }
+      // 切平面基：ref 与法线不近平行。
+      const rx = Math.abs(ny) > 0.9 ? 1 : 0;
+      const ry = Math.abs(ny) > 0.9 ? 0 : 1;
+      let tx = ry * nz - 0 * ny;
+      let ty = 0 * nx - rx * nz;
+      let tz = rx * ny - ry * nx;
+      const tl = Math.hypot(tx, ty, tz) || 1;
+      tx /= tl;
+      ty /= tl;
+      tz /= tl;
+      const bx = ny * tz - nz * ty;
+      const by = nz * tx - nx * tz;
+      const bz = nx * ty - ny * tx;
+      const px = p.getX(v) + nx * voxel * 0.6;
+      const py = p.getY(v) + ny * voxel * 0.6;
+      const pz = p.getZ(v) + nz * voxel * 0.6;
       let hits = 0;
-      for (const d of dirs) {
+      for (let k = 0; k < 5; k++) {
+        let dx: number;
+        let dy: number;
+        let dz: number;
+        if (k === 0) {
+          dx = nx;
+          dy = ny;
+          dz = nz;
+        } else {
+          const sx = k === 1 ? 1 : k === 2 ? -1 : 0;
+          const sy = k === 3 ? 1 : k === 4 ? -1 : 0;
+          dx = nx * AXIS + (tx * sx + bx * sy) * CONE;
+          dy = ny * AXIS + (ty * sx + by * sy) * CONE;
+          dz = nz * AXIS + (tz * sx + bz * sy) * CONE;
+        }
         for (let s = 1; s <= steps; s++) {
-          if (solid(px + d[0] * step * s, py + d[1] * step * s, pz + d[2] * step * s)) {
+          if (solid(px + dx * step * s, py + dy * step * s, pz + dz * step * s)) {
             hits++;
             break;
           }
         }
       }
-      const ao = 1 - strength * (hits / dirs.length);
+      const ao = 1 - strength * (hits / 5);
       c.setX(v, c.getX(v) * ao);
       c.setY(v, c.getY(v) * ao);
       c.setZ(v, c.getZ(v) * ao);

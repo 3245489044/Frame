@@ -23,6 +23,10 @@
     <ModuleRule_Prompt Include="当需要 JSON 路径导航时，使用 JsonPathHelper 或 JsonPathNavigator" />
     <ModuleRule_Prompt Include="当需要 JSON 预处理时，使用 JsonPreprocessor" />
     <ModuleRule_Prompt Include="当需要 JSON 错误诊断时，使用 JsonErrorDiagnostics" />
+    <ModuleRule_Prompt Include="当需要 JsonNode 值读取（大小写不敏感属性、标量、帧/字符串列表、canonical/PS 文本）时，使用 JsonValueReader" />
+    <ModuleRule_Prompt Include="当需要 ISO 日期字符串归一到 UTC 或大小写不敏感 JsonNode 属性查找时，使用 JsonDateNormalizer" />
+    <ModuleRule_Prompt Include="当需要把 JSON 对象序列化为 JSON Lines（逐行换行结尾）时，使用 JsonlText.Join" />
+    <ModuleRule_Prompt Include="当需要记录文件原子写（同目录临时文件+覆盖移动，文本/字节）时，使用 RecordFileIo" />
     <ModuleRule_Prompt Include="当需要「注释/尾随逗号容忍」的强类型读取或元素原语时，使用 JsonTolerantReader（Tolerant 选项为容错策略单源）" />
     <ModuleRule_Prompt Include="当需要扫描原文层重复键（对象层会被静默合并）时，使用 JsonDuplicateKeyScanner" />
     <ModuleRule_Prompt Include="当需要 JSON Schema 子集结构校验（type/required/properties/additionalProperties/propertyNames/items/minItems/minProperties/enum/pattern/$ref/oneOf）时，使用 JsonSchemaSubsetValidator.Validate（返回违规明细）" />

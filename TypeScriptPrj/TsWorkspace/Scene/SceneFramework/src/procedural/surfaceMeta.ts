@@ -15,6 +15,8 @@ export interface SurfacePresetMeta {
   readonly optical?: boolean;
 }
 
+import { STONE_PARAM_KEYS } from "./presets/stone.js";
+
 const PBR_OUTPUTS = ["albedo", "normal", "orm"] as const;
 
 export const SURFACE_PRESET_META: Readonly<Record<string, SurfacePresetMeta>> = {
@@ -65,4 +67,57 @@ export function surfacePresetAllowedForFamily(family: string | null | undefined,
 export function isOpticalSurfacePreset(preset: string | null | undefined): boolean {
   if (!preset) return false;
   return SURFACE_PRESET_META[preset]?.optical === true;
+}
+
+/**
+ * 预设参数白名单：每个预设**实际读取**的参数键（唯一出处）。
+ *
+ * 与 `STONE_PARAM_KEYS`（石材侧已内置 assertKnownParams 硬校验）同口径；
+ * 其余族在此登记，供 SceneBake / 质量门禁 / 运行时校验共用，避免"声明了不读"的
+ * 死参数混进配方（死参数审计 `unknownSurfaceParams` 的真源）。
+ */
+export const SURFACE_PRESET_PARAM_KEYS: Readonly<Record<string, readonly string[]>> = {
+  brushed_metal: ["baseColor", "aniso"],
+  rust: ["baseColor", "rustAmount", "scale"],
+  scratch_paint: ["baseColor", "scratch"],
+  corrugated: ["baseColor", "pitch", "rust"],
+  galvanized: ["baseColor", "rust"],
+  gunmetal: ["tone"],
+  painted_steel: ["baseColor"],
+  wood: ["baseColor", "rings"],
+  weathered_wood: ["baseColor", "rings"],
+  wood_boards: ["boards", "rings"],
+  concrete: ["baseColor"],
+  concrete_slab: ["tone", "joint"],
+  asphalt: ["darkness"],
+  dirt: ["baseColor", "dry"],
+  gravel: ["baseColor"],
+  fabric: ["baseColor", "weave"],
+  rubber: ["baseColor"],
+  cloth_weave: ["baseColor", "weave", "slub"],
+  tech_weave: ["baseColor", "ribColor", "weave", "ribs", "ribWidth"],
+  skin: ["baseColor", "flushColor", "scale", "flush", "pores"],
+  hair_strand: ["baseColor", "tipColor", "strands", "aniso"],
+  glass_smooth: ["baseColor"],
+  ...STONE_PARAM_KEYS,
+};
+
+/** 某预设声明的参数白名单；未登记返回 null（调用方按"不拦截"处理，兼容旧数据）。 */
+export function surfaceParamKeysOf(preset: string | null | undefined): readonly string[] | null {
+  if (!preset) return null;
+  return SURFACE_PRESET_PARAM_KEYS[preset] ?? null;
+}
+
+/**
+ * 死参数检测：返回 `params` 中不在该预设白名单内的键（有序、去重）。
+ * 预设未登记 / 未传 params 时返回空数组（不拦截）。
+ */
+export function unknownSurfaceParams(
+  preset: string | null | undefined,
+  params: Readonly<Record<string, unknown>> | null | undefined,
+): string[] {
+  const allowed = surfaceParamKeysOf(preset);
+  if (!allowed || !params) return [];
+  const known = new Set(allowed);
+  return Object.keys(params).filter((key) => !known.has(key)).sort();
 }

@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Modules.Frameworks.ToolCommand;
+namespace Plate.JsonMethod.Utilities;
 
 /// <summary>
 /// JSON 文本取值辅助的唯一实现：ISO 日期字符串归一到 UTC（"o" 格式）、属性大小写不敏感查找。

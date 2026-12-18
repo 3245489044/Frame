@@ -3,8 +3,8 @@
   <PropertyGroup Label="ModuleRule">
     <ModuleRule_Title>工具命令行契约内核（ToolCommandFramework）</ModuleRule_Title>
     <ModuleRule_Layer>1</ModuleRule_Layer>
-    <ModuleRule_Description>领域无关的进程命令行契约内核（L1、BCL-only）：argv 选项解析（--name value / --name=value / -name:value / 开关）、参数名归一（kebab/underscore→PascalCase）、参数取值规范化（CSV/分号/JSON 数组统一解析、空段拒绝、null 与空数组严格区分、布尔/整数读取）、动作目录声明与绑定校验、命令处理器注册表（重复命令即失败）、ISO 日期归一。无 IO、无时钟、无环境变量读取；不识别任何产品/领域词。供各命令行工具宿主共用同一参数语义。</ModuleRule_Description>
-    <ModuleRule_Keywords>CLI;命令信封;参数归一;动作目录;绑定校验;命令注册表;日期归一</ModuleRule_Keywords>
+    <ModuleRule_Description>领域无关的进程命令行契约内核（L1、BCL-only）：argv 选项解析（--name value / --name=value / -name:value / 开关）、参数名归一（kebab/underscore→PascalCase）、参数取值规范化（CSV/分号/JSON 数组统一解析、空段拒绝、null 与空数组严格区分、布尔/整数读取）、动作目录声明与绑定校验、命令处理器注册表（重复命令即失败）。无 IO、无时钟、无环境变量读取；不识别任何产品/领域词。供各命令行工具宿主共用同一参数语义。</ModuleRule_Description>
+    <ModuleRule_Keywords>CLI;命令信封;参数归一;动作目录;绑定校验;命令注册表</ModuleRule_Keywords>
   </PropertyGroup>
 
   <ItemGroup Label="ModuleRule_Rules">
@@ -23,7 +23,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>Modules.Frameworks.ToolCommandFramework</AssemblyName>
     <RootNamespace>Modules.Frameworks.ToolCommand</RootNamespace>
-    <Description>工具命令行契约内核 — 参数解析/取值规范化/动作目录/命令注册表/日期归一（BCL-only）</Description>
+    <Description>工具命令行契约内核 — 参数解析/取值规范化/动作目录/命令注册表（BCL-only）</Description>
   </PropertyGroup>
 
 </Project>

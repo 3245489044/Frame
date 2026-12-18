@@ -1,3 +1,7 @@
+using System.Collections;
+using System.Globalization;
+using System.Text.Json.Nodes;
+
 namespace Plate.JsonMethod.Utilities;
 
 /// <summary>
@@ -41,4 +45,57 @@ public static class JsonValueConverter
     /// <summary>对象 → 规范化字符串（null → null）。</summary>
     public static string? AsString(object? value)
         => value?.ToString();
+
+    /// <summary>任意 CLR 值 → JsonNode（字典/枚举归一为 JSON 对象/数组；已为 JsonNode 时深拷贝）。</summary>
+    public static JsonNode? ToNode(object? value)
+    {
+        if (value is null) return null;
+        if (value is JsonNode node) return node.DeepClone();
+        return value switch
+        {
+            string s => JsonValue.Create(s),
+            bool b => JsonValue.Create(b),
+            int i => JsonValue.Create(i),
+            long l => JsonValue.Create(l),
+            double d => JsonValue.Create(d),
+            float f => JsonValue.Create((double)f),
+            decimal m => JsonValue.Create((double)m),
+            IDictionary<string, object?> dict => DictionaryToNode(dict),
+            IDictionary legacy => LegacyDictionaryToNode(legacy),
+            IEnumerable enumerable => EnumerableToNode(enumerable),
+            _ => JsonValue.Create(Convert.ToString(value, CultureInfo.InvariantCulture)),
+        };
+    }
+
+    /// <summary>任意 CLR 值 → JsonObject（非对象/null ⇒ 空对象）。</summary>
+    public static JsonObject ToObject(object? value)
+    {
+        if (value is JsonObject obj) return obj;
+        if (value is JsonNode node) return node as JsonObject ?? new JsonObject();
+        if (value is IDictionary<string, object?> dict)
+            return ToNode(dict) as JsonObject ?? new JsonObject();
+        return new JsonObject();
+    }
+
+    private static JsonObject DictionaryToNode(IDictionary<string, object?> dict)
+    {
+        var obj = new JsonObject();
+        foreach (var pair in dict) obj[pair.Key] = ToNode(pair.Value);
+        return obj;
+    }
+
+    private static JsonObject LegacyDictionaryToNode(IDictionary dict)
+    {
+        var obj = new JsonObject();
+        foreach (DictionaryEntry entry in dict)
+            obj[Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? string.Empty] = ToNode(entry.Value);
+        return obj;
+    }
+
+    private static JsonArray EnumerableToNode(IEnumerable enumerable)
+    {
+        var array = new JsonArray();
+        foreach (var item in enumerable) array.Add(ToNode(item));
+        return array;
+    }
 }

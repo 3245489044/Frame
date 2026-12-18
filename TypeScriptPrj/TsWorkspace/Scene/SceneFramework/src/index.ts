@@ -277,8 +277,11 @@ export {
 export type { SurfacePresetMeta } from "./procedural/surfaceMeta.js";
 export {
   SURFACE_PRESET_META,
+  SURFACE_PRESET_PARAM_KEYS,
   surfaceMetaOf,
   surfacePresetAllowedForFamily,
+  surfaceParamKeysOf,
+  unknownSurfaceParams,
   isOpticalSurfacePreset,
 } from "./procedural/surfaceMeta.js";
 export type { LithologyName, LithologyProfile, LithologyTexture } from "./procedural/lithology.js";

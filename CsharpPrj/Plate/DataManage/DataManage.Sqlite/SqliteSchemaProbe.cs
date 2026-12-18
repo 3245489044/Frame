@@ -1,0 +1,54 @@
+using System;
+using System.Collections.Generic;
+using System.Data.SQLite;
+using System.Linq;
+
+namespace UniversalWorkflowFramework.StorageFramework.Sqlite;
+
+/// <summary>SQLite 表存在性探针唯一实现（参数化查询，不拼接表名）。</summary>
+public static class SqliteSchemaProbe
+{
+    public static bool TableExists(SQLiteConnection connection, string table)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (string.IsNullOrWhiteSpace(table))
+            throw new ArgumentException("表名不能为空", nameof(table));
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=@name LIMIT 1;";
+        command.Parameters.AddWithValue("@name", table);
+        return command.ExecuteScalar() is not null;
+    }
+
+    public static bool TablesExist(SQLiteConnection connection, params string[] tables)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (tables is null || tables.Length == 0) return true;
+        if (tables.Any(string.IsNullOrWhiteSpace))
+            throw new ArgumentException("表名不能为空", nameof(tables));
+        using var command = connection.CreateCommand();
+        var placeholders = new List<string>(tables.Length);
+        for (var i = 0; i < tables.Length; i++)
+        {
+            var name = "@t" + i;
+            placeholders.Add(name);
+            command.Parameters.AddWithValue(name, tables[i]);
+        }
+        command.CommandText =
+            "SELECT COUNT(DISTINCT name) FROM sqlite_master WHERE type='table' AND name IN (" +
+            string.Join(",", placeholders) + ");";
+        var count = Convert.ToInt32(command.ExecuteScalar() ?? 0);
+        return count >= tables.Distinct(StringComparer.Ordinal).Count();
+    }
+
+    public static bool TableExists(string databasePath, string table)
+    {
+        using var connection = SqliteConnectionFactory.Open(databasePath, new SqliteOpenOptions { ReadOnly = true });
+        return TableExists(connection, table);
+    }
+
+    public static bool TablesExist(string databasePath, params string[] tables)
+    {
+        using var connection = SqliteConnectionFactory.Open(databasePath, new SqliteOpenOptions { ReadOnly = true });
+        return TablesExist(connection, tables);
+    }
+}

@@ -214,6 +214,25 @@ export { creaseNormalsByEdge } from "./geometry/creaseNormals.js";
 export type { CreaseNormalOptions } from "./geometry/creaseNormals.js";
 export { stripDegenerateTriangles } from "./geometry/degenerate.js";
 export {
+  booleanSolids,
+  evaluateSolidExpression,
+  intersectSolids,
+  repairTJunctions,
+  runSolidProgram,
+  subtractSolid,
+  unionSolids,
+} from "./geometry/boolean.js";
+export type {
+  RepairTJunctionsOptions,
+  SolidBooleanOp,
+  SolidBooleanOptions,
+  SolidExpression,
+  SolidExpressionBoolean,
+  SolidExpressionLeaf,
+  SolidProgramSpec,
+  SolidProgramStep,
+} from "./geometry/boolean.js";
+export {
   assignBoxUv,
   assignCylindricalUv,
   assignSphericalUv,

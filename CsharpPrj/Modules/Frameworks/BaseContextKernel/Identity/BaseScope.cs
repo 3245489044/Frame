@@ -37,6 +37,29 @@ public sealed record BaseScopeRef
 
     public string CanonicalKey => Kind.ToString().ToLowerInvariant() + ":" + Key;
 
+    /// <summary>宿主持久化用作用域类型（global/project/module/object）。</summary>
+    public string StorageKind => Kind.ToString().ToLowerInvariant();
+
+    /// <summary>宿主持久化用作用域键（原始层级键，不含类型前缀）。</summary>
+    public string StorageKey => Key;
+
+    public static bool TryParseStorage(string? kind, string? key, out BaseScopeRef? scope)
+    {
+        scope = null;
+        if (string.IsNullOrWhiteSpace(kind) || string.IsNullOrWhiteSpace(key)) return false;
+        if (!Enum.TryParse<BaseScopeKind>(kind!.Trim(), ignoreCase: true, out var parsed)) return false;
+        try
+        {
+            scope = new BaseScopeRef(parsed, key!.Trim());
+            return true;
+        }
+        catch
+        {
+            scope = null;
+            return false;
+        }
+    }
+
     public static BaseScopeRef Global() => new(BaseScopeKind.Global, "*");
 
     public static BaseScopeRef Project(string projectKey) => new(BaseScopeKind.Project, Normalize(projectKey));
@@ -83,6 +106,14 @@ public sealed record BaseScopeKey
     public string? ObjectKey { get; }
 
     public string TaskFamily { get; }
+
+    /// <summary>选择该查询键对应的最具体作用域引用。</summary>
+    public BaseScopeRef ToScopeRef()
+    {
+        if (ObjectKey is not null && ModuleKey is not null) return BaseScopeRef.Object(ProjectKey, ModuleKey, ObjectKey);
+        if (ModuleKey is not null) return BaseScopeRef.Module(ProjectKey, ModuleKey);
+        return BaseScopeRef.Project(ProjectKey);
+    }
 
     /// <summary>按 Global → Project → Module → Object 生成继承链（始终包含 Global 与 Project）。</summary>
     public IReadOnlyList<BaseScopeRef> InheritanceChain()

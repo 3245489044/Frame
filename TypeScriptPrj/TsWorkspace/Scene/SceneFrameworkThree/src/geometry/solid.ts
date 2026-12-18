@@ -500,18 +500,219 @@ function profileExtent(profile: readonly P2[]): number {
   return Math.min(maxX - minX, maxY - minY);
 }
 
+/** 点到线段距离平方。 */
+function pointSegDist2(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const len2 = vx * vx + vy * vy;
+  const t = len2 > 1e-18 ? Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / len2)) : 0;
+  const dx = px - (ax + vx * t);
+  const dy = py - (ay + vy * t);
+  return dx * dx + dy * dy;
+}
+
+/** 两条闭合折线（外轮廓 / 孔洞）之间的最小距离：顶点到对方各边的距离取最小。 */
+function contourClearance(a: readonly P2[], b: readonly P2[]): number {
+  let best = Infinity;
+  for (const [px, py] of a) {
+    for (let i = 0; i < b.length; i += 1) {
+      const [ax, ay] = b[i] as P2;
+      const [bx, by] = b[(i + 1) % b.length] as P2;
+      const d2 = pointSegDist2(px, py, ax, ay, bx, by);
+      if (d2 < best) best = d2;
+    }
+  }
+  for (const [px, py] of b) {
+    for (let i = 0; i < a.length; i += 1) {
+      const [ax, ay] = a[i] as P2;
+      const [bx, by] = a[(i + 1) % a.length] as P2;
+      const d2 = pointSegDist2(px, py, ax, ay, bx, by);
+      if (d2 < best) best = d2;
+    }
+  }
+  return Math.sqrt(best);
+}
+
+/** 轮廓族（外轮廓 + 各孔）之间的最小间隙；无孔或退化返回 Infinity。 */
+function contoursMinClearance(profile: readonly P2[], holes: readonly (readonly P2[])[]): number {
+  const loops = [profile, ...holes].filter((loop) => loop.length >= 3);
+  let best = Infinity;
+  for (let i = 0; i < loops.length; i += 1) {
+    for (let j = i + 1; j < loops.length; j += 1) {
+      const d = contourClearance(loops[i] as readonly P2[], loops[j] as readonly P2[]);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+/** 射线法判断点是否在闭合折线内部；边界点由后续间隙检查兜底。 */
+function pointInContour(px: number, py: number, loop: readonly P2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = loop.length - 1; i < loop.length; j = i, i += 1) {
+    const [xi, yi] = loop[i] as P2;
+    const [xj, yj] = loop[j] as P2;
+    if ((yi > py) !== (yj > py)) {
+      const x = xi + ((py - yi) * (xj - xi)) / (yj - yi);
+      if (px < x) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function cross2(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+/** 两闭合折线是否存在严格交叉（端点接触由间隙检查覆盖）。 */
+function contoursCross(a: readonly P2[], b: readonly P2[]): boolean {
+  for (let i = 0; i < a.length; i += 1) {
+    const [ax, ay] = a[i] as P2;
+    const [bx, by] = a[(i + 1) % a.length] as P2;
+    for (let j = 0; j < b.length; j += 1) {
+      const [cx, cy] = b[j] as P2;
+      const [dx, dy] = b[(j + 1) % b.length] as P2;
+      const d1 = cross2(ax, ay, bx, by, cx, cy);
+      const d2 = cross2(ax, ay, bx, by, dx, dy);
+      const d3 = cross2(cx, cy, dx, dy, ax, ay);
+      const d4 = cross2(cx, cy, dx, dy, bx, by);
+      if (d1 * d2 < 0 && d3 * d4 < 0) return true;
+    }
+  }
+  return false;
+}
+
+/** 孔洞与外轮廓 / 已接纳孔之间的最小安全间隙（米）。 */
+const HOLE_SAFE_GAP = 1e-4;
+
+function holeFits(
+  outer: readonly P2[],
+  hole: readonly P2[],
+  accepted: readonly (readonly P2[])[],
+  gap: number,
+): boolean {
+  for (const [x, y] of hole) {
+    if (!pointInContour(x, y, outer)) return false;
+  }
+  if (contoursCross(outer, hole)) return false;
+  if (contourClearance(outer, hole) < gap) return false;
+  for (const other of accepted) {
+    if (contoursCross(other, hole)) return false;
+    if (contourClearance(other, hole) < gap) return false;
+  }
+  return true;
+}
+
+/** 在外轮廓内找一个与外轮廓及已接纳孔都保持间隙的锚点；优先取包围盒网格中余量最大的点。 */
+function interiorAnchor(outer: readonly P2[], accepted: readonly (readonly P2[])[]): P2 | undefined {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of outer) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const gap = (p: P2): number => {
+    if (!pointInContour(p[0], p[1], outer)) return -1;
+    let d = contourClearance(outer, [p]);
+    for (const other of accepted) d = Math.min(d, contourClearance(other, [p]));
+    return d;
+  };
+  let best: P2 | undefined;
+  let bestGap = HOLE_SAFE_GAP;
+  const samples = 16;
+  for (let i = 0; i <= samples; i += 1) {
+    for (let j = 0; j <= samples; j += 1) {
+      const p: P2 = [minX + ((maxX - minX) * i) / samples, minY + ((maxY - minY) * j) / samples];
+      const d = gap(p);
+      if (d > bestGap) {
+        bestGap = d;
+        best = p;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * 孔洞贴边 / 越界整备：声明的孔（cutout、壳壁内轮廓）落在斜切或倒角后的外轮廓附近时，
+ * 可能局部越出外轮廓；ExtrudeGeometry 会漏生成孔壁形成开放边界。这里以轮廓内余量最大的
+ * 锚点为中心等比收缩孔洞到恰好合法的最小尺寸；外轮廓内找不到锚点时才丢弃该孔。
+ */
+function fitHoleInside(
+  outer: readonly P2[],
+  hole: readonly P2[],
+  accepted: readonly (readonly P2[])[],
+): P2[] | undefined {
+  if (holeFits(outer, hole, accepted, HOLE_SAFE_GAP)) return hole.slice();
+  let cx = 0;
+  let cy = 0;
+  for (const [x, y] of hole) {
+    cx += x;
+    cy += y;
+  }
+  cx /= hole.length;
+  cy /= hole.length;
+  // 凹轮廓（折叠枪托骨架等）的孔心均值可能落在轮廓外：改用外轮廓内部锚点。
+  let anchor: P2 | undefined = pointInContour(cx, cy, outer) ? [cx, cy] : undefined;
+  if (!anchor || contourClearance(outer, [anchor]) < HOLE_SAFE_GAP) anchor = interiorAnchor(outer, accepted);
+  if (!anchor) return undefined;
+  const [ax, ay] = anchor;
+  const scaled = (s: number): P2[] => hole.map(([x, y]) => [ax + (x - ax) * s, ay + (y - ay) * s] as P2);
+  if (!holeFits(outer, scaled(0.05), accepted, HOLE_SAFE_GAP * 0.5)) return undefined;
+  let lo = 0.05;
+  let hi = 1;
+  for (let i = 0; i < 22; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (holeFits(outer, scaled(mid), accepted, HOLE_SAFE_GAP)) lo = mid;
+    else hi = mid;
+  }
+  return scaled(lo);
+}
+
 /** 带倒角与孔的轮廓挤出（参考 `SE`）。生成时从 z=0 起，跨度为 `depth`。 */
 export function extrudeSolid(options: ExtrudeOptions): THREE.BufferGeometry {
   const profile = dedupeProfile(options.profile);
   const extent = profileExtent(profile);
-  const bevel = Math.max(0, Math.min(options.bevel ?? 0, extent * 0.42, options.depth / 2 - MIN_DEPTH));
+  const holes: P2[][] = [];
+  for (const hole of options.holes ?? []) {
+    const points = dedupeProfile(hole);
+    if (points.length >= 3) holes.push(points);
+  }
+  let bevel = Math.max(0, Math.min(options.bevel ?? 0, extent * 0.42, options.depth / 2 - MIN_DEPTH));
+  const origBevel = bevel;
+  const origHoles = holes.length;
+  // 孔洞先整备：越出外轮廓或贴边过近的孔按孔心等比收缩，保证每个孔都严格内含。
+  const acceptedHoles: P2[][] = [];
+  for (const hole of holes) {
+    const fitted = fitHoleInside(profile, hole, acceptedHoles);
+    if (fitted) acceptedHoles.push(fitted);
+  }
+  holes.length = 0;
+  holes.push(...acceptedHoles);
+  let clampInfo = '';
+  // 倒角层会沿轮廓法线外扩：孔与外轮廓（或孔与孔）的间隙若不足 3.5 倍倒角量，
+  // ExtrudeGeometry 的孔壁与端盖轮廓错位，孔壁三角丢失形成开放边界。按实际间隙
+  // 收敛倒角量；收敛后过小（不足声明值 1/4）则关闭倒角，避免只为微小倒角付出成倍面数。
+  if (bevel > 0 && holes.length > 0) {
+    const clearance = contoursMinClearance(profile, holes);
+    const limit = clearance / 3.5;
+    if (bevel > limit) {
+      const next = limit >= bevel * 0.25 ? limit : 0;
+      clampInfo = ` clamp ${bevel.toFixed(4)}->${next.toFixed(4)} clear=${clearance.toFixed(4)}`;
+      bevel = next;
+    }
+  }
+  if ((globalThis as { __DBG_HOLE__?: boolean }).__DBG_HOLE__) {
+    console.log('[DBG_EXTRUDE]', 'pts', profile.length, 'extent', extent.toFixed(4), 'depth', options.depth.toFixed(4), 'bevel', origBevel, 'holes', origHoles, '->', holes.length, clampInfo);
+  }
   const inner = Math.max(MIN_DEPTH, options.depth - bevel * 2);
   const shape = new THREE.Shape(profile.map(([x, y]) => new THREE.Vector2(x, y)));
-  for (const hole of options.holes ?? []) {
-    const points = dedupeProfile(hole).map(([x, y]) => new THREE.Vector2(x, y));
-    if (points.length < 3) continue;
-    const path = new THREE.Path(points);
-    shape.holes.push(path);
+  for (const hole of holes) {
+    shape.holes.push(new THREE.Path(hole.map(([x, y]) => new THREE.Vector2(x, y))));
   }
   const geometry = new THREE.ExtrudeGeometry(shape, {
     depth: inner,

@@ -49,6 +49,30 @@ public interface IMaintenanceLock
     IDisposable? TryAcquire(string runId);
 }
 
+/// <summary>写入围栏端口：确保维护窗口内无活跃业务写入；与维护锁互斥不同。</summary>
+public interface IMaintenanceWriterFence
+{
+    IDisposable? TryAcquire(string runId);
+}
+
+/// <summary>内容寻址归档端口：归档写、摘要校验、回取与查询；写入需幂等。</summary>
+public interface IMaintenanceArchiveStore
+{
+    MaintenanceArchiveRef Write(
+        string runId,
+        string domainId,
+        int batchNumber,
+        string key,
+        byte[] payload,
+        string contentType = "application/jsonl");
+
+    bool Verify(MaintenanceArchiveRef reference);
+
+    byte[]? Read(MaintenanceArchiveRef reference);
+
+    IReadOnlyList<MaintenanceArchiveRef> List(string? runId = null, string? domainId = null);
+}
+
 public interface IMaintenanceClock
 {
     DateTimeOffset UtcNow { get; }

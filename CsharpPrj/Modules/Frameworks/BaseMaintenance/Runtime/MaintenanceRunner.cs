@@ -14,17 +14,23 @@ public sealed class MaintenanceRunner
     private readonly IMaintenanceSnapshotStore _snapshots;
     private readonly IMaintenanceLock _lock;
     private readonly IMaintenanceClock _clock;
+    private readonly IMaintenanceArchiveStore? _archiveStore;
+    private readonly IMaintenanceWriterFence? _writerFence;
 
     public MaintenanceRunner(
         IMaintenanceStore? store = null,
         IMaintenanceSnapshotStore? snapshots = null,
         IMaintenanceLock? maintenanceLock = null,
-        IMaintenanceClock? clock = null)
+        IMaintenanceClock? clock = null,
+        IMaintenanceArchiveStore? archiveStore = null,
+        IMaintenanceWriterFence? writerFence = null)
     {
         _store = store ?? new InMemoryMaintenanceStore();
         _snapshots = snapshots ?? new InMemoryMaintenanceSnapshotStore(clock);
         _lock = maintenanceLock ?? new InMemoryMaintenanceLock();
         _clock = clock ?? new SystemMaintenanceClock();
+        _archiveStore = archiveStore;
+        _writerFence = writerFence;
     }
 
     public IMaintenanceStore Store => _store;
@@ -32,6 +38,10 @@ public sealed class MaintenanceRunner
     public IMaintenanceSnapshotStore Snapshots => _snapshots;
 
     public IMaintenanceLock Lock => _lock;
+
+    public IMaintenanceArchiveStore? ArchiveStore => _archiveStore;
+
+    public IMaintenanceWriterFence? WriterFence => _writerFence;
 
     public IReadOnlyList<MaintenanceDomainDescriptor> Domains
         => _domains.Select(static d => d.Descriptor).ToArray();
@@ -60,6 +70,10 @@ public sealed class MaintenanceRunner
         options ??= new MaintenanceRunOptions();
         options.Validate();
 
+        var policy = options.Policy ?? new MaintenanceRetentionPolicy();
+        policy.Validate();
+        var policyDigest = policy.ComputeDigest();
+
         var runId = string.IsNullOrWhiteSpace(options.RunId)
             ? "maint-" + Guid.NewGuid().ToString("N")
             : options.RunId!.Trim();
@@ -73,7 +87,23 @@ public sealed class MaintenanceRunner
                 RunId = runId,
                 Status = MaintenanceRunStatus.Failed,
                 DryRun = options.DryRun,
+                PolicyDigest = policyDigest,
                 Error = "maintenance-locked",
+                StartedAtUtc = startedAt,
+                CompletedAtUtc = _clock.UtcNow,
+            });
+        }
+
+        using var fence = _writerFence?.TryAcquire(runId);
+        if (_writerFence is not null && fence is null)
+        {
+            return SaveFinal(new MaintenanceRunReport
+            {
+                RunId = runId,
+                Status = MaintenanceRunStatus.Failed,
+                DryRun = options.DryRun,
+                PolicyDigest = policyDigest,
+                Error = "maintenance-writer-busy",
                 StartedAtUtc = startedAt,
                 CompletedAtUtc = _clock.UtcNow,
             });
@@ -90,10 +120,26 @@ public sealed class MaintenanceRunner
                     RunId = runId,
                     Status = MaintenanceRunStatus.Failed,
                     DryRun = options.DryRun,
+                    PolicyDigest = policyDigest,
                     Error = "maintenance-run-not-found",
                     StartedAtUtc = startedAt,
                     CompletedAtUtc = _clock.UtcNow,
                 });
+            }
+            if (!string.IsNullOrWhiteSpace(existing.PolicyDigest)
+                && !string.Equals(existing.PolicyDigest, policyDigest, StringComparison.Ordinal))
+            {
+                // 策略不一致时不得覆盖原运行报告，保留账本以便用原策略续跑。
+                return new MaintenanceRunReport
+                {
+                    RunId = runId,
+                    Status = MaintenanceRunStatus.Failed,
+                    DryRun = options.DryRun,
+                    PolicyDigest = policyDigest,
+                    Error = "maintenance-policy-mismatch",
+                    StartedAtUtc = existing.StartedAtUtc,
+                    CompletedAtUtc = _clock.UtcNow,
+                };
             }
         }
 
@@ -119,7 +165,27 @@ public sealed class MaintenanceRunner
                 RunId = runId,
                 Status = MaintenanceRunStatus.Failed,
                 DryRun = options.DryRun,
+                PolicyDigest = policyDigest,
                 Error = "maintenance-domain-unknown:" + string.Join(",", unknown),
+                StartedAtUtc = startedAt,
+                CompletedAtUtc = _clock.UtcNow,
+            });
+        }
+
+        var archiveViolations = selected
+            .Where(d => d.Descriptor.Action is MaintenanceActionKind.Compact or MaintenanceActionKind.Retire)
+            .Where(d => !policy.AllowUnarchived && (!policy.ArchiveRequired || _archiveStore is null))
+            .Select(static d => d.Descriptor.DomainId)
+            .ToArray();
+        if (!options.DryRun && archiveViolations.Length > 0)
+        {
+            return SaveFinal(new MaintenanceRunReport
+            {
+                RunId = runId,
+                Status = MaintenanceRunStatus.Failed,
+                DryRun = options.DryRun,
+                PolicyDigest = policyDigest,
+                Error = "maintenance-archive-required:" + string.Join(",", archiveViolations),
                 StartedAtUtc = startedAt,
                 CompletedAtUtc = _clock.UtcNow,
             });
@@ -146,6 +212,7 @@ public sealed class MaintenanceRunner
                     RunId = runId,
                     Status = MaintenanceRunStatus.Canceled,
                     DryRun = options.DryRun,
+                    PolicyDigest = policyDigest,
                     Error = "canceled",
                     StartedAtUtc = startedAt,
                     CompletedAtUtc = _clock.UtcNow,
@@ -158,6 +225,7 @@ public sealed class MaintenanceRunner
                     RunId = runId,
                     Status = MaintenanceRunStatus.Failed,
                     DryRun = options.DryRun,
+                    PolicyDigest = policyDigest,
                     Error = "snapshot-failed:" + ex.GetType().Name + ":" + ex.Message,
                     StartedAtUtc = startedAt,
                     CompletedAtUtc = _clock.UtcNow,
@@ -171,6 +239,7 @@ public sealed class MaintenanceRunner
             Status = MaintenanceRunStatus.Running,
             DryRun = options.DryRun,
             SnapshotId = snapshotId,
+            PolicyDigest = policyDigest,
             StartedAtUtc = startedAt,
             CompletedAtUtc = null,
         });
@@ -198,7 +267,7 @@ public sealed class MaintenanceRunner
             var effectiveBatchSize = batchSize > 0 ? batchSize : domain.Descriptor.DefaultBatchSize;
             try
             {
-                var result = ExecuteDomain(domain, runId, options, effectiveBatchSize, cancellationToken);
+                var result = ExecuteDomain(domain, runId, options, policy, effectiveBatchSize, cancellationToken);
                 reports.Add(result.Report);
                 if (result.Failed)
                 {
@@ -253,13 +322,32 @@ public sealed class MaintenanceRunner
             ? MaintenanceRunStatus.Canceled
             : failed ? MaintenanceRunStatus.Failed : MaintenanceRunStatus.Succeeded;
 
+        var snapshotDiscarded = false;
+        string? discardError = null;
+        if (status == MaintenanceRunStatus.Succeeded
+            && options.DiscardSnapshotOnSuccess
+            && !string.IsNullOrWhiteSpace(snapshotId))
+        {
+            try
+            {
+                _snapshots.Discard(snapshotId!);
+                snapshotDiscarded = true;
+            }
+            catch (Exception ex)
+            {
+                discardError = "snapshot-discard-failed:" + ex.GetType().Name + ":" + ex.Message;
+            }
+        }
+
         var finalReport = new MaintenanceRunReport
         {
             RunId = runId,
             Status = status,
             DryRun = options.DryRun,
             SnapshotId = snapshotId,
-            Error = firstError,
+            SnapshotDiscarded = snapshotDiscarded,
+            PolicyDigest = policyDigest,
+            Error = CombineError(firstError, discardError),
             StartedAtUtc = startedAt,
             CompletedAtUtc = _clock.UtcNow,
             Domains = reports,
@@ -292,6 +380,7 @@ public sealed class MaintenanceRunner
         IMaintenanceDomain domain,
         string runId,
         MaintenanceRunOptions options,
+        MaintenanceRetentionPolicy policy,
         int batchSize,
         CancellationToken cancellationToken)
     {
@@ -326,7 +415,7 @@ public sealed class MaintenanceRunner
         try
         {
             var candidate = domain.Assess(
-                new MaintenanceAssessmentContext(runId, domainId, options.DryRun),
+                new MaintenanceAssessmentContext(runId, domainId, options.DryRun, policy),
                 cancellationToken);
             if (candidate is null) throw new InvalidOperationException("maintenance-assessment-null");
             candidate.Validate();
@@ -374,12 +463,14 @@ public sealed class MaintenanceRunner
                 try
                 {
                     result = domain.ExecuteBatch(
-                        new MaintenanceBatchContext(runId, domainId, batchNumber, batchSize, cursor, options.DryRun),
+                        new MaintenanceBatchContext(runId, domainId, batchNumber, batchSize, cursor, options.DryRun, policy),
                         cancellationToken);
                     if (result is null) throw new InvalidOperationException("maintenance-batch-result-null");
                     result.Validate();
                     if (result.HasMore && string.Equals(result.NextCursor, cursor, StringComparison.Ordinal))
                         throw new InvalidOperationException("maintenance-batch-cursor-not-advanced");
+                    if (!options.DryRun)
+                        ValidateArchives(descriptor, runId, result, policy);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -464,7 +555,7 @@ public sealed class MaintenanceRunner
         MaintenanceVerificationResult verification;
         try
         {
-            var candidate = domain.Verify(new MaintenanceVerificationContext(runId, domainId), cancellationToken);
+            var candidate = domain.Verify(new MaintenanceVerificationContext(runId, domainId, policy), cancellationToken);
             if (candidate is null) throw new InvalidOperationException("maintenance-verification-null");
             candidate.Validate();
             verification = candidate;
@@ -509,6 +600,41 @@ public sealed class MaintenanceRunner
             Batches = batches.ToArray(),
             Verification = verification,
         });
+    }
+
+    private void ValidateArchives(
+        MaintenanceDomainDescriptor descriptor,
+        string runId,
+        MaintenanceBatchResult result,
+        MaintenanceRetentionPolicy policy)
+    {
+        var archives = result.Archives;
+        if (descriptor.Action is MaintenanceActionKind.Compact or MaintenanceActionKind.Retire
+            && policy.ArchiveRequired
+            && !policy.AllowUnarchived
+            && result.Changed > 0
+            && (archives is null || archives.Count == 0))
+        {
+            throw new InvalidOperationException("maintenance-archive-missing:" + descriptor.DomainId);
+        }
+        if (archives is null || archives.Count == 0) return;
+        if (_archiveStore is null)
+            throw new InvalidOperationException("maintenance-archive-store-missing:" + descriptor.DomainId);
+        foreach (var archive in archives)
+        {
+            if (!string.Equals(archive.RunId, runId, StringComparison.Ordinal)
+                || !string.Equals(archive.DomainId, descriptor.DomainId, StringComparison.Ordinal))
+                throw new InvalidOperationException("maintenance-archive-reference-mismatch:" + archive.ArchiveId);
+            if (!_archiveStore.Verify(archive))
+                throw new InvalidOperationException("maintenance-archive-verify-failed:" + archive.ArchiveId);
+        }
+    }
+
+    private static string? CombineError(string? first, string? second)
+    {
+        if (string.IsNullOrWhiteSpace(first)) return second;
+        if (string.IsNullOrWhiteSpace(second)) return first;
+        return first + ";" + second;
     }
 
     private void SaveFailedProgress(MaintenanceDomainProgress progress, string error)

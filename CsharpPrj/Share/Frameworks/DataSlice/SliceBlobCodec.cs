@@ -9,6 +9,7 @@ public static class SliceBlobCodec
 {
     public const string Raw = "raw";
     public const string Gzip = "gzip";
+    public const string Brotli = "brotli";
 
     public static string Normalize(string? codec)
         => string.IsNullOrWhiteSpace(codec) ? Raw : codec.Trim().ToLowerInvariant();
@@ -23,6 +24,16 @@ public static class SliceBlobCodec
         return output.ToArray();
     }
 
+    public static byte[] CompressBrotli(ReadOnlySpan<byte> payload)
+    {
+        using var output = new MemoryStream();
+        using (var brotli = new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            brotli.Write(payload);
+        }
+        return output.ToArray();
+    }
+
     public static byte[] Decode(string? codec, byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
@@ -31,8 +42,18 @@ public static class SliceBlobCodec
         {
             Raw or "" => data,
             Gzip => DecompressGzip(data),
+            Brotli => DecompressBrotli(data),
             _ => throw new InvalidOperationException("slice-blob-codec-unknown:" + codec),
         };
+    }
+
+    private static byte[] DecompressBrotli(byte[] data)
+    {
+        using var input = new MemoryStream(data, writable: false);
+        using var brotli = new BrotliStream(input, CompressionMode.Decompress);
+        using var output = new MemoryStream();
+        brotli.CopyTo(output);
+        return output.ToArray();
     }
 
     private static byte[] DecompressGzip(byte[] data)

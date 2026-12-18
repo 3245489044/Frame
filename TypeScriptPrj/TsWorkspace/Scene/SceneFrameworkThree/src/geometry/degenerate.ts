@@ -35,7 +35,9 @@ export function stripDegenerateTriangles(geometry: THREE.BufferGeometry): THREE.
     ab.subVectors(b, a);
     ac.subVectors(c, a);
     cross.crossVectors(ab, ac);
-    if (cross.lengthSq() >= 1e-14) kept.push(t);
+    // 与拓扑审计 degenerateArea=1e-10 同口径（面积=|cross|/2 < 1e-10，即 |cross| < 2e-10）；
+    // 阈值放大到 1e-7 会误删倒角层的细长有效三角，在闭合面上撕出边界。
+    if (cross.lengthSq() >= 4e-20) kept.push(t);
   }
   if (kept.length === triangleCount) return geometry;
 
@@ -59,3 +61,5 @@ export function stripDegenerateTriangles(geometry: THREE.BufferGeometry): THREE.
   geometry.dispose();
   return next;
 }
+
+

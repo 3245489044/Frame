@@ -1,5 +1,9 @@
 #nullable enable
 
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Modules.Frameworks.BaseMaintenance;
 
 /// <summary>维护域的主要动作类型；存储规则由域插件实现。</summary>
@@ -12,6 +16,96 @@ public enum MaintenanceActionKind
     Vacuum = 5,
     Bootstrap = 6,
     NeedsReview = 7,
+    Compact = 8,
+    Retire = 9,
+}
+
+/// <summary>存储无关的清理保留策略：时间窗口、每键保留数、表白名单与归档要求。</summary>
+public sealed record MaintenanceRetentionPolicy
+{
+    public DateTimeOffset? BeforeUtc { get; init; }
+    public int? RetentionDays { get; init; }
+    public int? KeepLatestPerKey { get; init; }
+    public IReadOnlyList<string>? TableScopes { get; init; }
+    public bool ArchiveRequired { get; init; } = true;
+    public bool AllowUnarchived { get; init; }
+    public IReadOnlyDictionary<string, string>? Options { get; init; }
+
+    public DateTimeOffset? ResolveCutoff(DateTimeOffset now)
+    {
+        if (BeforeUtc is { } before) return before;
+        if (RetentionDays is { } days) return now.AddDays(-days);
+        return null;
+    }
+
+    public IReadOnlyList<string> ResolveTables(IReadOnlyList<string> defaults)
+    {
+        if (TableScopes is null || TableScopes.Count == 0) return defaults;
+        return TableScopes
+            .Where(static t => !string.IsNullOrWhiteSpace(t))
+            .Select(static t => t.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(static t => t, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    public string? GetOption(string key)
+        => Options is not null && Options.TryGetValue(key, out var value) ? value : null;
+
+    public void Validate()
+    {
+        if (RetentionDays is < 0) throw new ArgumentOutOfRangeException(nameof(RetentionDays), "retention days must be >= 0");
+        if (KeepLatestPerKey is <= 0) throw new ArgumentOutOfRangeException(nameof(KeepLatestPerKey), "keep latest per key must be > 0");
+        if (!ArchiveRequired && !AllowUnarchived)
+            throw new InvalidOperationException("maintenance-archive-required: set AllowUnarchived to disable archive for destructive actions");
+    }
+
+    public string ComputeDigest()
+    {
+        var builder = new StringBuilder();
+        builder.Append("before=").Append(BeforeUtc?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty).Append('\n');
+        builder.Append("days=").Append(RetentionDays?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append('\n');
+        builder.Append("keep=").Append(KeepLatestPerKey?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append('\n');
+        builder.Append("archive=").Append(ArchiveRequired ? "1" : "0").Append('\n');
+        builder.Append("allowUnarchived=").Append(AllowUnarchived ? "1" : "0").Append('\n');
+        if (TableScopes is not null)
+        {
+            foreach (var table in TableScopes.Where(static t => !string.IsNullOrWhiteSpace(t))
+                         .Select(static t => t.Trim()).Distinct(StringComparer.Ordinal).OrderBy(static t => t, StringComparer.Ordinal))
+                builder.Append("table=").Append(table).Append('\n');
+        }
+        if (Options is not null)
+        {
+            foreach (var pair in Options.OrderBy(static p => p.Key, StringComparer.Ordinal))
+                builder.Append("opt=").Append(pair.Key).Append('=').Append(pair.Value).Append('\n');
+        }
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+}
+
+/// <summary>归档引用：内容寻址归档文件及其来源批次摘要。</summary>
+public sealed record MaintenanceArchiveRef(
+    string ArchiveId,
+    string RunId,
+    string DomainId,
+    int BatchNumber,
+    string Key,
+    string Digest,
+    string RelativePath,
+    long OriginalBytes,
+    long CompressedBytes,
+    string ContentType = "application/jsonl")
+{
+    public void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(ArchiveId)) throw new InvalidOperationException("maintenance-archive-id-empty");
+        if (string.IsNullOrWhiteSpace(RunId)) throw new InvalidOperationException("maintenance-archive-run-id-empty");
+        if (string.IsNullOrWhiteSpace(DomainId)) throw new InvalidOperationException("maintenance-archive-domain-id-empty");
+        if (string.IsNullOrWhiteSpace(Digest)) throw new InvalidOperationException("maintenance-archive-digest-empty");
+        if (string.IsNullOrWhiteSpace(RelativePath)) throw new InvalidOperationException("maintenance-archive-path-empty");
+        if (OriginalBytes < 0 || CompressedBytes < 0) throw new InvalidOperationException("maintenance-archive-bytes-negative");
+    }
 }
 
 public enum MaintenanceRunStatus
@@ -53,7 +147,11 @@ public sealed record MaintenanceDomainDescriptor(
     }
 }
 
-public sealed record MaintenanceAssessment(int Candidates, long EstimatedBytes, string Summary = "")
+public sealed record MaintenanceAssessment(
+    int Candidates,
+    long EstimatedBytes,
+    string Summary = "",
+    IReadOnlyDictionary<string, string>? Metrics = null)
 {
     public static MaintenanceAssessment Empty(string summary = "") => new(0, 0, summary);
 
@@ -64,7 +162,11 @@ public sealed record MaintenanceAssessment(int Candidates, long EstimatedBytes, 
     }
 }
 
-public sealed record MaintenanceAssessmentContext(string RunId, string DomainId, bool DryRun)
+public sealed record MaintenanceAssessmentContext(
+    string RunId,
+    string DomainId,
+    bool DryRun,
+    MaintenanceRetentionPolicy? Policy = null)
 {
     public void Validate()
     {
@@ -79,7 +181,8 @@ public sealed record MaintenanceBatchContext(
     int BatchNumber,
     int BatchSize,
     string? Cursor,
-    bool DryRun)
+    bool DryRun,
+    MaintenanceRetentionPolicy? Policy = null)
 {
     public void Validate()
     {
@@ -98,6 +201,8 @@ public sealed record MaintenanceBatchResult(
     string? NextCursor = null,
     string? Note = null)
 {
+    public IReadOnlyList<MaintenanceArchiveRef>? Archives { get; init; }
+
     public static MaintenanceBatchResult Done(int processed = 0, int changed = 0, long bytesReclaimed = 0, string? note = null)
         => new(processed, changed, bytesReclaimed, false, null, note);
 
@@ -108,10 +213,21 @@ public sealed record MaintenanceBatchResult(
         if (BytesReclaimed < 0) throw new InvalidOperationException("maintenance-batch-bytes-negative");
         if (HasMore && string.IsNullOrWhiteSpace(NextCursor))
             throw new InvalidOperationException("maintenance-batch-missing-next-cursor");
+        if (Archives is not null)
+        {
+            foreach (var reference in Archives)
+            {
+                if (reference is null) throw new InvalidOperationException("maintenance-batch-archive-null");
+                reference.Validate();
+            }
+        }
     }
 }
 
-public sealed record MaintenanceVerificationContext(string RunId, string DomainId)
+public sealed record MaintenanceVerificationContext(
+    string RunId,
+    string DomainId,
+    MaintenanceRetentionPolicy? Policy = null)
 {
     public void Validate()
     {
@@ -154,6 +270,12 @@ public sealed record MaintenanceBatchOutcome(
     string? Error,
     DateTimeOffset AtUtc)
 {
+    public IReadOnlyList<MaintenanceArchiveRef> Archives { get; init; } = Array.Empty<MaintenanceArchiveRef>();
+
+    public long ArchiveBytesWritten => Archives.Sum(static a => a.CompressedBytes);
+
+    public long NetBytesReclaimed => Math.Max(0, BytesReclaimed - ArchiveBytesWritten);
+
     public static MaintenanceBatchOutcome Success(
         string runId,
         string domainId,
@@ -174,7 +296,10 @@ public sealed record MaintenanceBatchOutcome(
             result.NextCursor,
             result.Note,
             Error: null,
-            atUtc);
+            atUtc)
+        {
+            Archives = result.Archives ?? Array.Empty<MaintenanceArchiveRef>(),
+        };
 
     public static MaintenanceBatchOutcome Failure(
         string runId,
@@ -234,6 +359,8 @@ public sealed record MaintenanceDomainReport
     public int Processed => Batches.Where(static b => b.Succeeded).Sum(static b => b.Processed);
     public int Changed => Batches.Where(static b => b.Succeeded).Sum(static b => b.Changed);
     public long BytesReclaimed => Batches.Where(static b => b.Succeeded).Sum(static b => b.BytesReclaimed);
+    public long ArchiveBytesWritten => Batches.Sum(static b => b.ArchiveBytesWritten);
+    public long NetBytesReclaimed => Math.Max(0, BytesReclaimed - ArchiveBytesWritten);
 }
 
 public sealed record MaintenanceRunReport
@@ -242,6 +369,8 @@ public sealed record MaintenanceRunReport
     public MaintenanceRunStatus Status { get; init; }
     public bool DryRun { get; init; }
     public string? SnapshotId { get; init; }
+    public bool SnapshotDiscarded { get; init; }
+    public string? PolicyDigest { get; init; }
     public string? Error { get; init; }
     public DateTimeOffset StartedAtUtc { get; init; }
     public DateTimeOffset? CompletedAtUtc { get; init; }
@@ -250,6 +379,8 @@ public sealed record MaintenanceRunReport
     public int Processed => Domains.Sum(static d => d.Processed);
     public int Changed => Domains.Sum(static d => d.Changed);
     public long BytesReclaimed => Domains.Sum(static d => d.BytesReclaimed);
+    public long ArchiveBytesWritten => Domains.Sum(static d => d.ArchiveBytesWritten);
+    public long NetBytesReclaimed => Math.Max(0, BytesReclaimed - ArchiveBytesWritten);
     public bool HasFailures => Domains.Any(static d => d.Status == MaintenanceDomainStatus.Failed);
 
     public IReadOnlyList<string> Failures
@@ -269,6 +400,8 @@ public sealed record MaintenanceRunOptions
     public bool Resume { get; init; }
     public bool RestoreSnapshotOnFailure { get; init; }
     public string? SnapshotLabel { get; init; }
+    public MaintenanceRetentionPolicy? Policy { get; init; }
+    public bool DiscardSnapshotOnSuccess { get; init; }
 
     public void Validate()
     {
@@ -276,5 +409,6 @@ public sealed record MaintenanceRunOptions
         if (MaxBatchesPerDomain <= 0) throw new ArgumentOutOfRangeException(nameof(MaxBatchesPerDomain), "max batches must be > 0");
         if (Resume && string.IsNullOrWhiteSpace(RunId))
             throw new ArgumentException("maintenance-resume-requires-run-id");
+        Policy?.Validate();
     }
 }

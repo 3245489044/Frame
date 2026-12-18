@@ -1,5 +1,8 @@
 #nullable enable
 
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Modules.Frameworks.BaseMaintenance;
 
 public sealed class InMemoryMaintenanceStore : IMaintenanceStore
@@ -174,6 +177,136 @@ public sealed class InMemoryMaintenanceLock : IMaintenanceLock
         {
             var owner = Interlocked.Exchange(ref _owner, null);
             owner?.Release(_runId);
+        }
+    }
+}
+
+public sealed class InMemoryMaintenanceWriterFence : IMaintenanceWriterFence
+{
+    private readonly object _gate = new();
+    private string? _owner;
+
+    public IDisposable? TryAcquire(string runId)
+    {
+        if (string.IsNullOrWhiteSpace(runId)) throw new ArgumentException("maintenance-run-id-empty");
+        lock (_gate)
+        {
+            if (_owner is not null) return null;
+            _owner = runId;
+            return new Lease(this, runId);
+        }
+    }
+
+    public string? CurrentOwner
+    {
+        get { lock (_gate) return _owner; }
+    }
+
+    private void Release(string runId)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(_owner, runId, StringComparison.Ordinal)) _owner = null;
+        }
+    }
+
+    private sealed class Lease : IDisposable
+    {
+        private InMemoryMaintenanceWriterFence? _owner;
+        private readonly string _runId;
+
+        public Lease(InMemoryMaintenanceWriterFence owner, string runId)
+        {
+            _owner = owner;
+            _runId = runId;
+        }
+
+        public void Dispose()
+        {
+            var owner = Interlocked.Exchange(ref _owner, null);
+            owner?.Release(_runId);
+        }
+    }
+}
+
+public sealed class InMemoryMaintenanceArchiveStore : IMaintenanceArchiveStore
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, byte[]> _payloads = new(StringComparer.Ordinal);
+    private readonly List<MaintenanceArchiveRef> _refs = new();
+    private int _counter;
+
+    public IReadOnlyList<MaintenanceArchiveRef> Refs
+    {
+        get { lock (_gate) return _refs.ToArray(); }
+    }
+
+    public MaintenanceArchiveRef Write(
+        string runId,
+        string domainId,
+        int batchNumber,
+        string key,
+        byte[] payload,
+        string contentType = "application/jsonl")
+    {
+        if (string.IsNullOrWhiteSpace(runId)) throw new ArgumentException("maintenance-run-id-empty");
+        if (string.IsNullOrWhiteSpace(domainId)) throw new ArgumentException("maintenance-domain-id-empty");
+        if (payload is null) throw new ArgumentNullException(nameof(payload));
+        var bytes = payload.ToArray();
+        var digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        var relative = domainId.Trim() + "/" + digest[..2] + "/" + digest + ".jsonl.gz";
+        MaintenanceArchiveRef reference;
+        lock (_gate)
+        {
+            _payloads[digest] = bytes;
+            var id = "arc-" + (++_counter).ToString("D4");
+            reference = new MaintenanceArchiveRef(
+                id,
+                runId,
+                domainId,
+                batchNumber,
+                string.IsNullOrWhiteSpace(key) ? digest : key,
+                digest,
+                relative,
+                bytes.LongLength,
+                bytes.LongLength,
+                contentType);
+            _refs.Add(reference);
+        }
+        reference.Validate();
+        return reference;
+    }
+
+    public bool Verify(MaintenanceArchiveRef reference)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+        lock (_gate)
+        {
+            return _payloads.TryGetValue(reference.Digest, out var bytes)
+                   && string.Equals(
+                       Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
+                       reference.Digest,
+                       StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    public byte[]? Read(MaintenanceArchiveRef reference)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+        lock (_gate)
+        {
+            return _payloads.TryGetValue(reference.Digest, out var bytes) ? bytes.ToArray() : null;
+        }
+    }
+
+    public IReadOnlyList<MaintenanceArchiveRef> List(string? runId = null, string? domainId = null)
+    {
+        lock (_gate)
+        {
+            return _refs
+                .Where(r => (string.IsNullOrWhiteSpace(runId) || string.Equals(r.RunId, runId, StringComparison.Ordinal))
+                            && (string.IsNullOrWhiteSpace(domainId) || string.Equals(r.DomainId, domainId, StringComparison.Ordinal)))
+                .ToArray();
         }
     }
 }

@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 
 namespace Share.DataSlice;
@@ -7,6 +8,9 @@ namespace Share.DataSlice;
 /// </summary>
 public static class SliceIntegrity
 {
+    /// <summary>维护压缩产生的预期缺口原因：覆盖空洞但不计为材料缺口。</summary>
+    public const string PrunedGapReason = "pruned";
+
     /// <summary>seq 连续且无重复（顺序输入）。</summary>
     public static bool Continuity(IReadOnlyList<ChangeRecord> sorted)
     {
@@ -94,7 +98,7 @@ public static class SliceIntegrity
         ArgumentNullException.ThrowIfNull(gaps);
         if (sorted.Count <= 1) return true;
 
-        var gapList = MaterialGaps(sorted, gaps);
+        var gapList = ValidGaps(sorted, gaps);
         for (var i = 1; i < sorted.Count; i++)
         {
             var lo = sorted[i - 1].Seq;
@@ -133,6 +137,13 @@ public static class SliceIntegrity
     {
         ArgumentNullException.ThrowIfNull(sorted);
         ArgumentNullException.ThrowIfNull(gaps);
+        return ValidGaps(sorted, gaps)
+            .Where(static g => !IsPrunedGap(g))
+            .ToArray();
+    }
+
+    private static IReadOnlyList<GapRecord> ValidGaps(IReadOnlyList<ChangeRecord> sorted, IEnumerable<GapRecord> gaps)
+    {
         EnsureSortedUnique(sorted);
         var result = new List<GapRecord>();
         foreach (var gap in gaps)
@@ -142,6 +153,9 @@ public static class SliceIntegrity
 
         return result;
     }
+
+    public static bool IsPrunedGap(GapRecord gap)
+        => string.Equals(gap.Reason, PrunedGapReason, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 读面统一裁决（gap/hole/重复的单一入口）：三处读面（history/timeline/continuity）共用，禁各自物化。
@@ -172,16 +186,17 @@ public static class SliceIntegrity
             if (gap.SeqHi >= lo && gap.SeqLo <= hi) inRange.Add(gap);
         }
 
-        var material = MaterialGaps(distinct, inRange);
+        var valid = ValidGaps(distinct, inRange);
+        var material = valid.Where(static g => !IsPrunedGap(g)).ToArray();
         var duplicates = allChanges.Count - distinct.Count;
         var holes = 0;
         for (var i = 1; i < distinct.Count; i++)
         {
             if (distinct[i].Seq == distinct[i - 1].Seq + 1) continue;
-            if (CountGapsIntersecting(material, distinct[i - 1].Seq, distinct[i].Seq) == 0) holes++;
+            if (CountGapsIntersecting(valid, distinct[i - 1].Seq, distinct[i].Seq) == 0) holes++;
         }
 
-        return new SliceGapVerdict(material.Count, holes, duplicates);
+        return new SliceGapVerdict(material.Length, holes, duplicates);
     }
 
     /// <summary>

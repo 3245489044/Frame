@@ -74,3 +74,45 @@ export function localOffsetOf(dxWorld: number, dzWorld: number, yaw: number): Lo
     z: dxWorld * sin + dzWorld * cos,
   };
 }
+
+/** 碰撞状态判定输入：由调用方按件角色 / 是否实体 / 是否聚合 / 是否降级给出布尔事实。 */
+export interface ColliderDispositionInput {
+  readonly allowSolid: boolean;
+  readonly isDressing: boolean;
+  readonly demoted: boolean;
+  readonly hasAggregatedSolid: boolean;
+  readonly partSolid: boolean;
+  readonly covered: boolean;
+  readonly structural: boolean;
+}
+
+/** 碰撞状态判定结果：结构语义与物理盒解耦（结构件 solid 永远为真，盒注册由其余标志决定）。 */
+export interface ColliderDisposition {
+  readonly collides: boolean;
+  readonly mergedCollider: boolean;
+  readonly colliderSuppressed: boolean;
+  readonly solid: boolean;
+  readonly hadBox: boolean;
+  readonly colliderDemoted: boolean;
+}
+
+/**
+ * 碰撞状态判定真值表（通用规则）：
+ * - 装饰件 / 被预算降级的件不注册盒；
+ * - 聚合盒覆盖的件记 mergedCollider，自身不再单独注册；
+ * - 结构件 `solid` 恒为真，未注册盒时记 colliderSuppressed；
+ * - 原本应有盒但最终不碰撞的件记 colliderDemoted。
+ */
+export function resolveColliderDisposition(input: ColliderDispositionInput): ColliderDisposition {
+  const collides =
+    input.allowSolid &&
+    !input.isDressing &&
+    !input.demoted &&
+    (input.hasAggregatedSolid ? true : input.partSolid && !input.covered);
+  const mergedCollider = input.covered && !input.isDressing && !input.demoted;
+  const colliderSuppressed = input.structural && !collides && !mergedCollider;
+  const solid = input.structural ? true : collides || mergedCollider;
+  const hadBox = input.hasAggregatedSolid || (input.partSolid && !input.covered);
+  const colliderDemoted = hadBox && !collides;
+  return { collides, mergedCollider, colliderSuppressed, solid, hadBox, colliderDemoted };
+}

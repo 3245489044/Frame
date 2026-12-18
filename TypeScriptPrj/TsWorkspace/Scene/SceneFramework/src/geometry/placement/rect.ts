@@ -293,3 +293,77 @@ export function footprintContains(rects: readonly Rect2[], point: Vec2): boolean
     (r) => point.u >= r.u0 - EPS && point.u <= rectU1(r) + EPS && point.v >= r.v0 - EPS && point.v <= rectV1(r) + EPS,
   );
 }
+
+/** 平面相交面积（矩形重叠审计用；不重叠记 0）。 */
+export function rectOverlapArea(a: Rect2, b: Rect2): number {
+  const ox = Math.min(rectU1(a), rectU1(b)) - Math.max(a.u0, b.u0);
+  const oz = Math.min(rectV1(a), rectV1(b)) - Math.max(a.v0, b.v0);
+  return ox > 0 && oz > 0 ? ox * oz : 0;
+}
+
+export interface PairwiseOverlapAudit {
+  readonly pairs: number;
+  readonly overlapPairs: number;
+}
+
+/**
+ * 成对重叠计数审计：遍历所有无序对，重叠面积超过阈值即计一次。
+ * 是否同层 / 是否参与审计由调用方在传入前过滤。
+ */
+export function pairwiseOverlapAudit<T>(
+  items: readonly T[],
+  rectOf: (item: T) => Rect2,
+  options: { readonly threshold?: number } = {},
+): PairwiseOverlapAudit {
+  const threshold = options.threshold ?? 0.01;
+  let pairs = 0;
+  let overlapPairs = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    const a = rectOf(items[i]!);
+    for (let j = i + 1; j < items.length; j += 1) {
+      pairs += 1;
+      if (rectOverlapArea(a, rectOf(items[j]!)) > threshold) overlapPairs += 1;
+    }
+  }
+  return { pairs, overlapPairs };
+}
+
+/** 局部正交包围框（u0/u1/v0/v1）。 */
+export interface LocalAabb {
+  readonly u0: number;
+  readonly u1: number;
+  readonly v0: number;
+  readonly v1: number;
+}
+
+/**
+ * 定向矩形（中心 + 世界轴对齐占地 w/d）的四角经 `toLocal` 变换后的局部 AABB。
+ * 用于把世界坐标摆放的家具 / 构件转进房间局部坐标做越界与重叠检查。
+ */
+export function orientedRectToLocalAabb(
+  center: { readonly x: number; readonly z: number },
+  footprint: readonly [number, number],
+  toLocal: (point: { readonly x: number; readonly z: number }) => { readonly u: number; readonly v: number },
+): LocalAabb {
+  const halfW = footprint[0] / 2;
+  const halfD = footprint[1] / 2;
+  const corners = [
+    { x: center.x - halfW, z: center.z - halfD },
+    { x: center.x + halfW, z: center.z - halfD },
+    { x: center.x - halfW, z: center.z + halfD },
+    { x: center.x + halfW, z: center.z + halfD },
+  ].map(toLocal);
+  return {
+    u0: Math.min(...corners.map((corner) => corner.u)),
+    u1: Math.max(...corners.map((corner) => corner.u)),
+    v0: Math.min(...corners.map((corner) => corner.v)),
+    v1: Math.max(...corners.map((corner) => corner.v)),
+  };
+}
+
+/** 两个局部正交包围框的相交面积。 */
+export function localAabbOverlapArea(a: LocalAabb, b: LocalAabb): number {
+  const ou = Math.min(a.u1, b.u1) - Math.max(a.u0, b.u0);
+  const ov = Math.min(a.v1, b.v1) - Math.max(a.v0, b.v0);
+  return ou > 0 && ov > 0 ? ou * ov : 0;
+}

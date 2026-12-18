@@ -35,3 +35,47 @@ export function gateLevelOf(
   if (passed) return 'ok';
   return kind === 'readability' ? 'bad' : 'warn';
 }
+
+/** 一条门禁裁决记录。 */
+export interface GateOutcome {
+  readonly id: string;
+  readonly pass: boolean;
+  /** 不通过时的原因文本；缺省回退 id。 */
+  readonly failure?: string | null;
+  readonly level?: GateLevel;
+  readonly domain?: string;
+  readonly threshold?: string;
+}
+
+/** 门禁收集器：统一收集裁决、生成失败摘要与结构化 GateResult。 */
+export class GateCollector {
+  private readonly outcomes: GateOutcome[] = [];
+
+  add(outcome: GateOutcome): this {
+    this.outcomes.push(outcome);
+    return this;
+  }
+
+  get pass(): boolean {
+    return this.outcomes.every((outcome) => outcome.pass);
+  }
+
+  failures(): string[] {
+    return this.outcomes.filter((outcome) => !outcome.pass).map((outcome) => outcome.failure ?? outcome.id);
+  }
+
+  all(): readonly GateOutcome[] {
+    return this.outcomes;
+  }
+
+  results(): GateResult[] {
+    return this.outcomes.map((outcome) => ({
+      id: outcome.id,
+      ...(outcome.domain ? { domain: outcome.domain } : {}),
+      level: outcome.level ?? (outcome.pass ? 'ok' : 'bad'),
+      value: null,
+      threshold: outcome.threshold ?? '',
+      text: outcome.pass ? outcome.id : outcome.failure ?? outcome.id,
+    }));
+  }
+}

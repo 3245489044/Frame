@@ -8,3 +8,5 @@ export * from './coverage.js';
 export * from './ports.js';
 export * from './ledger.js';
 export * from './emit.js';
+export * from './deferredAdmission.js';
+

@@ -118,3 +118,39 @@ export function allocateQuota<TItem, TBucket extends string, TDiagnostic>(
     },
   };
 }
+
+/** 从总池中预留一部分后返回剩余可分配额度（夹到 `[0, cap]`；负数预留按 0 计）。 */
+export function reserveFromPool(cap: number, reserve: number): number {
+  const safeCap = Math.max(0, cap);
+  const held = Math.min(safeCap, Math.max(0, reserve));
+  return safeCap - held;
+}
+
+/** 权重求和：非有限或非正权重按 1 计。 */
+export function weightedTotal<T>(items: readonly T[], weightOf: (item: T) => number): number {
+  let sum = 0;
+  for (const item of items) {
+    const raw = weightOf(item);
+    sum += Number.isFinite(raw) && raw > 0 ? raw : 1;
+  }
+  return sum;
+}
+
+/**
+ * 按权重把整数总额分给各项：`max(floor, round(total * weight / sumWeight))`。
+ * 返回与输入等长、同序的额度数组；`total <= 0` 时各项取 floor。
+ */
+export function allocateWeightedCaps<T>(
+  total: number,
+  items: readonly T[],
+  weightOf: (item: T) => number,
+  floor = 1,
+): number[] {
+  const sum = weightedTotal(items, weightOf);
+  return items.map((item) => {
+    if (!(total > 0) || sum <= 0) return floor;
+    const raw = weightOf(item);
+    const weight = Number.isFinite(raw) && raw > 0 ? raw : 1;
+    return Math.max(floor, Math.round((total * weight) / sum));
+  });
+}

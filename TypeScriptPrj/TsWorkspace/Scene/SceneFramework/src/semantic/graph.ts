@@ -98,3 +98,18 @@ export function validateGraph<TNode extends GraphNodeShape, TEdge extends GraphE
   }
   return issues;
 }
+
+/**
+ * 父节点回落链：按候选顺序取第一个在现有节点集合中存在的 id；都不存在返回 fallback。
+ * 用于构件 `parentId` 缺失或指向不存在节点时按 room → level → root 逐级回落。
+ */
+export function resolveParentChain(
+  candidates: readonly (string | undefined)[],
+  existingIds: ReadonlySet<string>,
+  fallback: string,
+): string {
+  for (const candidate of candidates) {
+    if (candidate && existingIds.has(candidate)) return candidate;
+  }
+  return fallback;
+}

@@ -2,4 +2,5 @@
 export * from './distribution.js';
 export * from './scorecard.js';
 export * from './gates.js';
+export * from './layoutAggregation.js';
 

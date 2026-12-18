@@ -155,3 +155,51 @@ export function supportReport(parts: readonly SupportBox[], limits: SupportLimit
   }
   return issues;
 }
+
+/** 多组（按栋 / 按体）支撑读数汇总口径与计数器。 */
+export interface SupportSummary {
+  readonly unsupported: number;
+  readonly floating: number;
+  readonly supportGapMax: number;
+  readonly groundGapMax: number;
+  readonly overTolerance: number;
+}
+
+export interface SupportSummaryOptions {
+  /** 超容差计数门槛（米，默认 0.03）；与 `limits.epsilon` 叠加。 */
+  readonly overToleranceFloor?: number;
+}
+
+/**
+ * 汇总一组或多组件的支撑判定读数（纯函数）。
+ *
+ * 与逐组手写循环等价：未豁免且无支持者记 unsupported；未豁免问题计入最大间隙；
+ * `gap > floor + epsilon` 记 overTolerance；`floating` 计数取报告原值；地面间隙取件自身 y 与 groundY 之差。
+ */
+export function summarizeSupportReadings(
+  groups: readonly (readonly SupportBox[])[],
+  limits: SupportLimits,
+  options: SupportSummaryOptions = {},
+): SupportSummary {
+  const floor = options.overToleranceFloor ?? 0.03;
+  let unsupported = 0;
+  let floating = 0;
+  let supportGapMax = 0;
+  let groundGapMax = 0;
+  let overTolerance = 0;
+  for (const boxes of groups) {
+    const issues = supportReport(boxes, limits);
+    for (const issue of issues) {
+      if (issue.exempt === null && issue.supporters.length === 0) unsupported += 1;
+      if (issue.exempt === null) {
+        supportGapMax = Math.max(supportGapMax, issue.gap);
+        if (issue.gap > floor + limits.epsilon) overTolerance += 1;
+      }
+      if (issue.floating) floating += 1;
+    }
+    for (const box of boxes) {
+      groundGapMax = Math.max(groundGapMax, Math.max(0, box.y - (box.groundY ?? 0)));
+    }
+  }
+  return { unsupported, floating, supportGapMax, groundGapMax, overTolerance };
+}

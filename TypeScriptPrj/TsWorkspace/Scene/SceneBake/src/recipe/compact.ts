@@ -33,7 +33,7 @@
 
 import type { MaterialDecl, RepeatDecl, SceneBudget, SceneRecipe, Vec3Tuple } from "./schema.js";
 import type { PatternDecl, PatternPlacement, SceneDecl } from "scene-framework";
-import { PatternError, expandPattern } from "scene-framework";
+import { PatternError, expandPattern, surfacePresetAllowedForFamily } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { evaluateVariableExpression } from "./derive.js";
 
@@ -150,12 +150,24 @@ function materialDecl(row: unknown, index: number): MaterialDecl {
   const colors = readVec(baseColor, `materials[${index}].baseColor`) as Vec3Tuple;
   // 第 6 位：数组 = emissive，普通对象 = 程序化尾段（无 emissive 时尾段直接占第 6 位）。
   let emissive: unknown;
-  let procedural: MaterialDecl["procedural"];
+  let tail: Record<string, unknown> | undefined;
   if (Array.isArray(fifth)) {
     emissive = fifth;
-    if (isPlainObject(sixth)) procedural = sixth as MaterialDecl["procedural"];
+    if (isPlainObject(sixth)) tail = sixth;
   } else if (isPlainObject(fifth)) {
-    procedural = fifth as MaterialDecl["procedural"];
+    tail = fifth;
+  }
+  // 尾段对象可同时携带 family（族声明，用于相容校验）与 optical（光学行为声明）；
+  // 其余键仍按程序化尾段透传，旧 SceneBake 忽略未知键的行为不变。
+  const family = typeof tail?.["family"] === "string" ? (tail["family"] as string) : undefined;
+  const rawOptical = isPlainObject(tail?.["optical"]) ? (tail["optical"] as Record<string, unknown>) : undefined;
+  if (rawOptical && typeof rawOptical["class"] !== "string") {
+    fail("recipe/compact-invalid", `materials[${index}].optical.class 必须是光学类字符串`, { value: rawOptical["class"] });
+  }
+  let procedural: MaterialDecl["procedural"];
+  if (tail) {
+    const { family: _f, optical: _o, ...rest } = tail;
+    if (Object.keys(rest).length > 0) procedural = rest as MaterialDecl["procedural"];
   }
   const surface = typeof surfaceCode === "string"
     ? surfaceCode
@@ -168,6 +180,14 @@ function materialDecl(row: unknown, index: number): MaterialDecl {
   if (surfaceCode !== undefined && typeof surfaceCode !== "number" && typeof surfaceCode !== "string") {
     fail("recipe/compact-invalid", `materials[${index}].surface 必须是代号或预设名`);
   }
+  // mat.optical_surface_match：声明了族时，表面预设必须落在族白名单内（glass 只能 glass_smooth）。
+  if (family && surface && !surfacePresetAllowedForFamily(family, surface)) {
+    fail("recipe/surface-family-mismatch", `materials[${index}].${id}: 表面 ${surface} 与族 ${family} 不相容`, {
+      material: id,
+      family,
+      surface,
+    });
+  }
   return {
     id,
     kind: "standard",
@@ -177,6 +197,7 @@ function materialDecl(row: unknown, index: number): MaterialDecl {
     ...(emissive ? { emissive: readVec(emissive, `materials[${index}].emissive`) as Vec3Tuple } : {}),
     ...(surface ? { surface: { preset: surface, params: { baseColor: colors } } } : {}),
     ...(procedural ? { procedural } : {}),
+    ...(rawOptical ? { optical: rawOptical as unknown as MaterialDecl["optical"] } : {}),
   };
 }
 

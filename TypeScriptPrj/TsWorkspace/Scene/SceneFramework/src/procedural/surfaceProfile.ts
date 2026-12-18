@@ -40,6 +40,16 @@ export const SURFACE_PROFILES: Readonly<Record<string, SurfaceProfile>> = {
   scratch_paint: { normalStrength: 2, tileMeters: 1, size: 256, anisotropy: 8 },
   rubber: { normalStrength: 3, tileMeters: 1, size: 256, anisotropy: 8 },
   fabric: { normalStrength: 1, tileMeters: 0.5, size: 256, anisotropy: 8 },
+  // 石垣砌石：2m 一块覆盖 4~5 皮乱石/错缝石，512 起步保住 2~3cm 灰缝。
+  stone_masonry: { normalStrength: 4.5, tileMeters: 2, size: 512, anisotropy: 16 },
+  // 切石/细凿面：单块面在同一张 1.5m 图内，凿痕与崩边更浅。
+  stone_dressed: { normalStrength: 3, tileMeters: 1.5, size: 512, anisotropy: 16 },
+  // 天然岩体：层理与节理尺度大，3m 一块，掠射角不靠高各向异性。
+  natural_rock: { normalStrength: 5, tileMeters: 3, size: 512, anisotropy: 8 },
+  // 砾石床：1.5m 一块压住 14~20 颗角砾，边缘按各向异性保细节。
+  gravel_bed: { normalStrength: 4, tileMeters: 1.5, size: 512, anisotropy: 16 },
+  // 光学表面（玻璃）：无凹凸（normalStrength 0）；不烘 PBR 三件套，仅登记档位元数据。
+  glass_smooth: { normalStrength: 0, tileMeters: 2, size: 256, anisotropy: 8 },
 };
 
 /** 未知预设的兜底档位：宁可平一点，也不要糊成噪点。 */

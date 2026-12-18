@@ -12,7 +12,7 @@
  */
 
 import type { GenericMaterialDecl } from "scene-framework";
-import type { MaterialProceduralTail, SurfaceDecl, Vec3Tuple } from "./schema.js";
+import type { MaterialProceduralTail, OpticalDecl, SurfaceDecl, Vec3Tuple } from "./schema.js";
 
 /** 集中注册的一条材质声明；字段与配方 `MaterialDecl` 对齐。 */
 export interface MaterialRegistryEntry {
@@ -34,6 +34,8 @@ export interface MaterialRegistryEntry {
   readonly surface?: SurfaceDecl;
   /** 文档 B 程序化尾段参数（纯数据留痕，不参与渲染取值）。 */
   readonly procedural?: MaterialProceduralTail;
+  /** 光学行为声明（optical 维度）；缺省视为不透明 PBR。 */
+  readonly optical?: OpticalDecl;
 }
 
 /** 注册表：id → 材质声明。 */

@@ -309,6 +309,17 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
     if (material.emissive[0] + material.emissive[1] + material.emissive[2] > 0) {
       extra["emissiveFactor"] = [material.emissive[0], material.emissive[1], material.emissive[2]];
     }
+    // 光学行为声明：glTF 顶层写 alphaMode（半透/透射→BLEND，镂空→MASK），
+    // 完整 optical 声明写 extras.optical，运行时按类注册对应 THREE 材质。
+    const optical = material.optical;
+    if (optical) {
+      if (optical.class === "translucent" || optical.class === "transmissive") {
+        extra["alphaMode"] = "BLEND";
+      } else if (optical.class === "cutout") {
+        extra["alphaMode"] = "MASK";
+        extra["alphaCutoff"] = 0.5;
+      }
+    }
 
     if (pixels) {
       // 有贴图时把三个 PBR 因子归一到「不改变贴图」的 1：glTF 语义是
@@ -389,6 +400,7 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
         extras: {
           textureSize: size,
           ...(material.procedural ? { procedural: material.procedural } : {}),
+          ...(optical ? { optical } : {}),
           ...(material.surface
             ? {
                 surface: {
@@ -397,6 +409,7 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
                   size: material.surface.size,
                   normalStrength: material.surface.normalStrength,
                   wrapNormals: material.surface.wrapNormals,
+                  ...(material.surface.repeat ? { repeat: [...material.surface.repeat] } : {}),
                   mode: material.surface.mode,
                   layers: material.surface.layers,
                   generic: material.surface.generic,
@@ -412,6 +425,7 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
       // 表面声明，下游按同一预设重新生成图案 —— 同一份视觉、体积差两个数量级。
       const extras: Record<string, unknown> = {};
       if (material.procedural) extras["procedural"] = material.procedural;
+      if (optical) extras["optical"] = optical;
       if (material.surface) {
         extras["surface"] = {
           preset: material.surface.preset,
@@ -419,6 +433,7 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
           size: material.surface.size,
           normalStrength: material.surface.normalStrength,
           wrapNormals: material.surface.wrapNormals,
+          ...(material.surface.repeat ? { repeat: [...material.surface.repeat] } : {}),
           mode: material.surface.mode,
           layers: material.surface.layers,
           generic: material.surface.generic,

@@ -36,6 +36,13 @@ export interface SurfaceExtras {
    * 仅影响烘焙边长，不新增贴图通道；显式 `size` 优先于本字段。
    */
   readonly quality?: string;
+  /**
+   * 因子与贴图的合成方式（默认 `"map"`）：
+   * - `"map"`：贴图即最终值，着色期把 color 归白、roughness/metalness 置 1（现有行为，兼容）；
+   * - `"multiply"`：贴图作为乘子，保留材质自身的 baseColor/roughness/metalness 因子（factor × texture，glTF 语义）。
+   * 光学材质或多层合成时用 `"multiply"`，避免粗糙度被二次相乘压成近镜面。
+   */
+  readonly factorMode?: "map" | "multiply";
 }
 
 export interface SurfaceTextures {
@@ -125,6 +132,8 @@ export function applyProceduralSurface(
     normalScale: material.normalScale.clone(),
     roughnessMap: material.roughnessMap,
     metalnessMap: material.metalnessMap,
+    roughness: material.roughness,
+    metalness: material.metalness,
     aoMap: material.aoMap,
     color: material.color.clone(),
   };
@@ -138,11 +147,16 @@ export function applyProceduralSurface(
   material.roughnessMap = textures.orm;
   material.metalnessMap = textures.orm;
   material.aoMap = textures.orm;
-  // SceneBake 把基色同时写进 albedo 贴图与 glTF 的 baseColorFactor：贴图已经含基色时，
-  // 材质 color 必须回到白，否则等于 baseColor²——明度整体压暗、中间调振幅减半，
-  // 读起来像"新塑料"而不是"旧材料"。（2026-12-08 做旧体系分析的 L1）
-  if (surface.params && "baseColor" in surface.params) {
+  const multiply = surface.factorMode === "multiply";
+  if (!multiply) {
+    // 贴图已经含完整 albedo：材质 color 必须回白，否则 baseColorFactor 会再乘一遍导致
+    // 明度压暗、中间调振幅减半（读起来像"新塑料"）。
     material.color.setRGB(1, 1, 1);
+    // Three 的 roughness/metalness 是与贴图对应通道相乘的标量系数。
+    // SceneBake 把材质粗糙度/金属度写进 roughnessFactor/metalnessFactor，若这里不置 1，
+    // 0.93 × 贴图 0.9 会二次相乘，粗糙度整体偏低且动态范围被压掉。
+    material.roughness = 1;
+    material.metalness = 1;
   }
   material.needsUpdate = true;
 
@@ -152,6 +166,8 @@ export function applyProceduralSurface(
     material.normalScale.copy(previous.normalScale);
     material.roughnessMap = previous.roughnessMap;
     material.metalnessMap = previous.metalnessMap;
+    material.roughness = previous.roughness;
+    material.metalness = previous.metalness;
     material.aoMap = previous.aoMap;
     material.color.copy(previous.color);
     material.needsUpdate = true;
@@ -188,11 +204,13 @@ function surfaceKey(surface: SurfaceExtras): string {
   return JSON.stringify([
     surface.preset,
     surface.size ?? 0,
-    surface.normalStrength ?? 1,
+    surface.normalStrength ?? 0,
     surface.wrapNormals ?? true,
     surface.repeat ?? [1, 1],
-    surface.anisotropy ?? 16,
+    surface.anisotropy ?? 0,
     surface.normalScale ?? 1,
+    surface.quality ?? "",
+    surface.factorMode ?? "map",
     names.map((name) => [name, params[name]]),
   ]);
 }

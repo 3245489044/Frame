@@ -9,18 +9,23 @@ import { sortedKeys } from "../../core/collection.js";
 import { METAL_PRESETS } from "./metals.js";
 import { WOOD_PRESETS } from "./wood.js";
 import { MASONRY_PRESETS } from "./masonry.js";
+import { STONE_PRESETS, STONE_PARAM_KEYS } from "./stone.js";
 import { FABRIC_PRESETS } from "./fabrics.js";
 import { CHARACTER_PRESETS } from "./character.js";
+import { GLASS_PRESETS } from "./glass.js";
 
 export type { PresetFactory, SurfaceFn, Rgb, MaterialProfile } from "./types.js";
+export { STONE_PARAM_KEYS };
 
 /** 全部表面预设工厂表。 */
 export const SURFACE_PRESETS: Readonly<Record<string, PresetFactory>> = {
   ...METAL_PRESETS,
   ...WOOD_PRESETS,
   ...MASONRY_PRESETS,
+  ...STONE_PRESETS,
   ...FABRIC_PRESETS,
   ...CHARACTER_PRESETS,
+  ...GLASS_PRESETS,
 };
 
 /** 预设名排序表。 */

@@ -110,10 +110,13 @@ export interface SurfaceDecl {
   layers?: SurfaceLayersDecl;
   /** 通用材质描述符（mode=generic）：所有模型共用一份逻辑，只改参数。 */
   generic?: GenericMaterialDecl;
-  /** 贴图边长；缺省取 budget.maxTextureSize。 */
+  /** 贴图边长；缺省取 min(budget.maxTextureSize, SURFACE_PROFILES[preset].size)。 */
   size?: number;
+  /** 法线坡度；缺省取 SURFACE_PROFILES[preset].normalStrength。 */
   normalStrength?: number;
   wrapNormals?: boolean;
+  /** UV 平铺次数 [u,v]；缺省 [1,1]（不写进 extras）。 */
+  repeat?: [number, number];
   /** 通道开关；缺省 albedo/normal/orm 开启，depth 关闭。 */
   channels?: SurfaceChannelsDecl;
 }
@@ -147,6 +150,38 @@ export interface MaterialDecl {
   surface?: SurfaceDecl;
   /** 程序化尾段参数（文档 B）：纯数据留痕，不改变 MeshStandardMaterial 取值。 */
   procedural?: MaterialProceduralTail;
+  /** 光学行为声明（声明式材质 optical 维度）：随 GLB 写入 extras.optical。 */
+  optical?: OpticalDecl;
+}
+
+/** 材质光学行为声明（缺省 = opaque）。 */
+export interface OpticalDecl {
+  class: "opaque" | "coated" | "translucent" | "transmissive" | "emissive" | "cutout";
+  reflection?: {
+    env?: number;
+    clearcoat?: number;
+    clearcoatRoughness?: number;
+    gradient?: { axis?: "world-y" | "local-y" | "uv-v"; top?: Vec3Tuple; bottom?: Vec3Tuple };
+  };
+  transmissive?: {
+    ior?: number;
+    transmission?: number;
+    thicknessMeters?: number;
+    attenuationColor?: Vec3Tuple;
+    attenuationDistanceMeters?: number;
+  };
+  translucent?: { opacity?: number };
+  emissiveIntensity?: number;
+  render?: {
+    transparent?: boolean;
+    depthWrite?: boolean;
+    castShadow?: boolean;
+    receiveShadow?: boolean;
+    side?: "front" | "back" | "double";
+    batchable?: boolean;
+    sort?: "opaque" | "transparent" | "transmissive";
+  };
+  tiers?: { near?: string; far?: string; nearMeters?: number };
 }
 
 /** 集中材质库条目（与注册表 `MaterialRegistryEntry` 对齐）。 */

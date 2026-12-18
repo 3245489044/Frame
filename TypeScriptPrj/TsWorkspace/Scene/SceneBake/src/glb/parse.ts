@@ -51,6 +51,8 @@ export interface GltfMaterial {
   };
   emissiveFactor?: number[];
   doubleSided?: boolean;
+  alphaMode?: string;
+  alphaCutoff?: number;
   /** 本包写入的扩展信息：贴图去向 / 程序化表面声明。 */
   extras?: Record<string, unknown>;
 }

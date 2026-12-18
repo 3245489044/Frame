@@ -15,13 +15,15 @@ import {
   SURFACE_PRESET_NAMES,
   SURFACE_PRESETS,
   bakeTexture,
+  isOpticalSurfacePreset,
   resolveSurface,
+  surfaceProfileOf,
   validateGenericMaterial,
 } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { normalizeTextureSize } from "./budget.js";
 import { BUILTIN_MATERIALS, lookupMaterial, type MaterialRegistryEntry } from "./materialRegistry.js";
-import type { MaterialDecl, MaterialProceduralTail, SurfaceDecl, Vec3Tuple } from "./schema.js";
+import type { MaterialDecl, MaterialProceduralTail, OpticalDecl, SurfaceDecl, Vec3Tuple } from "./schema.js";
 
 export { SURFACE_PRESET_NAMES, SURFACE_PRESETS };
 
@@ -32,6 +34,8 @@ export interface SurfaceMeta {
   readonly size: number;
   readonly normalStrength: number;
   readonly wrapNormals: boolean;
+  /** UV 平铺次数；缺省不写字段（下游按 [1,1] 处理）。 */
+  readonly repeat?: readonly [number, number];
   readonly mode: "preset" | "layers" | "generic";
   readonly channels: Required<SurfaceChannelsDecl>;
   /** 图层树声明（mode=layers）；程序化模式下随 extras 写回，可往返重建。 */
@@ -54,6 +58,8 @@ export interface BakeMaterial {
   readonly surface: SurfaceMeta | null;
   /** 文档 B 程序化尾段参数（纯数据留痕，不参与渲染取值）。 */
   readonly procedural?: MaterialProceduralTail;
+  /** 光学行为声明（optical 维度）；缺省视为不透明 PBR。 */
+  readonly optical?: OpticalDecl;
   /** 无 surface 声明、或 `budget.textures="none"` 时返回 null（不产贴图，省体积）。 */
   pixels(): BakedTexture | null;
 }
@@ -88,9 +94,31 @@ function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): Surfa
       { preset: surface.preset },
     );
   }
-  const requested = surface.size ?? maxTextureSize;
+  // 缺省烘焙规格只认框架档位表：不同材质各自把 256/1 当默认值写进 GLB extras，
+  // 会让"高分辨率烘焙"在运行期重建时被打回 256px、法线强度被钉死在 1。
+  const presetName = surface.preset ?? "concrete";
+  const profile = surfaceProfileOf(presetName);
+  const requested = surface.size ?? Math.min(maxTextureSize, profile.size);
   if (!(Number.isInteger(requested) && requested >= 64)) {
     throw new SceneBakeError("recipe/surface-invalid", `surface.size 非法: ${String(requested)}`);
+  }
+  let repeat: readonly [number, number] | undefined;
+  if (surface.repeat !== undefined) {
+    const [ru, rv] = surface.repeat;
+    if (
+      !Array.isArray(surface.repeat) ||
+      surface.repeat.length !== 2 ||
+      !Number.isFinite(ru) ||
+      !Number.isFinite(rv) ||
+      ru <= 0 ||
+      rv <= 0
+    ) {
+      throw new SceneBakeError(
+        "recipe/surface-invalid",
+        `surface.repeat 非法: ${JSON.stringify(surface.repeat)}`,
+      );
+    }
+    repeat = [ru, rv];
   }
   if (requested > maxTextureSize) {
     throw new SceneBakeError(
@@ -99,18 +127,23 @@ function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): Surfa
       { requested, maxTextureSize },
     );
   }
-  const channels: Required<SurfaceChannelsDecl> = {
-    albedo: surface.channels?.albedo ?? true,
-    normal: surface.channels?.normal ?? true,
-    orm: surface.channels?.orm ?? true,
-    depth: surface.channels?.depth ?? false,
-  };
+  // 光学专用表面（glass_smooth 等）不产 PBR 三件套贴图：通道全关，避免烘出假白贴图。
+  const opticalSurface = isOpticalSurfacePreset(presetName);
+  const channels: Required<SurfaceChannelsDecl> = opticalSurface
+    ? { albedo: false, normal: false, orm: false, depth: false }
+    : {
+        albedo: surface.channels?.albedo ?? true,
+        normal: surface.channels?.normal ?? true,
+        orm: surface.channels?.orm ?? true,
+        depth: surface.channels?.depth ?? false,
+      };
   return {
-    preset: surface.preset ?? "concrete",
+    preset: presetName,
     params: surface.params ?? {},
     size: normalizeTextureSize(requested),
-    normalStrength: surface.normalStrength ?? 1,
+    normalStrength: surface.normalStrength ?? profile.normalStrength,
     wrapNormals: surface.wrapNormals ?? true,
+    ...(repeat ? { repeat } : {}),
     mode,
     channels,
     layers: surface.layers,
@@ -201,7 +234,7 @@ export function resolveMaterials(
     let cached: BakedTexture | null | undefined;
     const pixels = (): BakedTexture | null => {
       if (cached === undefined) {
-        if (!surface || textureMode === "none") {
+        if (!surface || textureMode === "none" || isOpticalSurfacePreset(surface.preset)) {
           // 程序化模式：图案留给运行期重建，这里绝不烘像素（省体积，也省 CPU）。
           cached = null;
         } else {
@@ -235,9 +268,10 @@ export function resolveMaterials(
       emissive,
       doubleSided: decl.doubleSided ?? false,
       normalStrength: surface?.normalStrength ?? 1,
-      textureSize: surface?.size ?? 0,
+      textureSize: surface && !isOpticalSurfacePreset(surface.preset) ? surface.size : 0,
       surface,
       procedural: decl.procedural ?? entry?.procedural,
+      ...(decl.optical ?? entry?.optical ? { optical: decl.optical ?? entry?.optical } : {}),
       pixels,
     };
     items.push(bakeMaterial);

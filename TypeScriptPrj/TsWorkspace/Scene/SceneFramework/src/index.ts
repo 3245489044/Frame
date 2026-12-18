@@ -270,9 +270,26 @@ export type { ChannelEdits, TintStep, RustLayer } from "./procedural/sampleBuild
 export {
   SURFACE_PRESETS,
   SURFACE_PRESET_NAMES,
+  STONE_PARAM_KEYS,
   asphaltSample,
   corrugatedSample,
 } from "./procedural/presets/index.js";
+export type { SurfacePresetMeta } from "./procedural/surfaceMeta.js";
+export {
+  SURFACE_PRESET_META,
+  surfaceMetaOf,
+  surfacePresetAllowedForFamily,
+  isOpticalSurfacePreset,
+} from "./procedural/surfaceMeta.js";
+export type { LithologyName, LithologyProfile, LithologyTexture } from "./procedural/lithology.js";
+export {
+  LITHOLOGIES,
+  LITHOLOGY_NAMES,
+  hexToLinear,
+  isLithologyName,
+  lithologyOf,
+  srgbToLinear,
+} from "./procedural/lithology.js";
 export {
   GENERIC_SAMPLES,
   genericConcrete,
@@ -321,6 +338,9 @@ export type { RefinementOptions, RefinementPlan, SectionRefinementOptions } from
 export { planRefinement, planSectionRefinement, resampleSegments } from "./geometry/adaptive.js";
 export type { SlotGroup, SlotRule, SlotAssignment } from "./geometry/slots.js";
 export { assignSlots } from "./geometry/slots.js";
+export * from "./geometry/placement/index.js";
+export * from "./interior/index.js";
+export * from "./assemble/index.js";
 export type { MaterialLayer, LayerSampleFn, LayerWeight } from "./procedural/layers.js";
 export { blendLayers, layerWeight } from "./procedural/layers.js";
 export type {

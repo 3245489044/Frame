@@ -20,6 +20,7 @@
 
 import * as THREE from "three";
 import { planMeshBatches, type BatchCandidate, type MeshBatchGroup } from "scene-framework";
+import { renderPolicyOf } from "./materialBuilder.js";
 
 export interface MeshBatchOptions {
   /** 空间分块边长（米）；0 不分块。分块越细剔除越准、批次数越多。 */
@@ -55,7 +56,8 @@ export function isStaticEligible(mesh: THREE.Mesh): boolean {
   if ((geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry) return false;
   if (Object.keys(geometry.morphAttributes ?? {}).length > 0) return false;
   const material = mesh.material as THREE.Material;
-  if (material.transparent) return false;
+  // 合批能力位：旧材质回落 `!transparent`，带渲染策略的材质读策略（translucent 不可合批）。
+  if (!renderPolicyOf(material).batchable) return false;
   // 挂着自定义渲染钩子的网格不能合：钩子依赖"这一个 Mesh 自己的"对象身份与矩阵。
   if (material.onBeforeRender !== THREE.Material.prototype.onBeforeRender) return false;
   if (mesh.onBeforeRender !== THREE.Mesh.prototype.onBeforeRender) return false;

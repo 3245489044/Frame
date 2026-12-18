@@ -341,6 +341,9 @@ export { assignSlots } from "./geometry/slots.js";
 export * from "./geometry/placement/index.js";
 export * from "./interior/index.js";
 export * from "./assemble/index.js";
+export * from "./planning/index.js";
+export * from "./analysis/index.js";
+export * from "./semantic/index.js";
 export type { MaterialLayer, LayerSampleFn, LayerWeight } from "./procedural/layers.js";
 export { blendLayers, layerWeight } from "./procedural/layers.js";
 export type {

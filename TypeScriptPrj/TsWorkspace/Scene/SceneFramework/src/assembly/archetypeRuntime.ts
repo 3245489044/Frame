@@ -24,6 +24,10 @@ export interface MaterialDef {
   metal: number;
   surface: number;
   emissive?: Vec3;
+  /** 显式材质族（光学/非 PBR 类声明；随行尾段透传）。 */
+  family?: string;
+  /** 光学行为声明（optical 维度；随行尾段透传，SceneBake compact 写入 GLB extras.optical）。 */
+  optical?: Record<string, unknown>;
 }
 
 export const MATERIALS: Record<string, MaterialDef> = {
@@ -47,8 +51,43 @@ export const MATERIALS: Record<string, MaterialDef> = {
   camo: { id: "m_camo", color: [0.24, 0.27, 0.19], rough: 0.95, metal: 0, surface: 7 },
   sand: { id: "m_sand", color: [0.5, 0.44, 0.3], rough: 0.95, metal: 0, surface: 7 },
   tarp: { id: "m_tarp", color: [0.14, 0.22, 0.32], rough: 0.95, metal: 0, surface: 7 },
-  glass: { id: "m_glass", color: [0.28, 0.36, 0.38], rough: 0.18, metal: 0.2, surface: 2 },
-  glassDark: { id: "m_glass_dark", color: [0.07, 0.11, 0.13], rough: 0.06, metal: 0.5, surface: 2 },
+  // 玻璃族：surface 0（不挂 PBR 程序化表面），由尾段 optical 声明反射/透明策略。
+  glass: {
+    id: "m_glass",
+    color: [0.05, 0.085, 0.095],
+    rough: 0.06,
+    metal: 0,
+    surface: 0,
+    family: "glass",
+    optical: {
+      class: "coated",
+      reflection: {
+        env: 1.4,
+        clearcoat: 1,
+        clearcoatRoughness: 0.03,
+        gradient: { axis: "world-y", top: [0.16, 0.22, 0.26], bottom: [0.03, 0.045, 0.05] },
+      },
+      render: { castShadow: false },
+    },
+  },
+  glassDark: {
+    id: "m_glass_dark",
+    color: [0.025, 0.04, 0.05],
+    rough: 0.05,
+    metal: 0,
+    surface: 0,
+    family: "glass",
+    optical: {
+      class: "coated",
+      reflection: {
+        env: 1,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.05,
+        gradient: { axis: "world-y", top: [0.08, 0.11, 0.14], bottom: [0.015, 0.02, 0.025] },
+      },
+      render: { castShadow: false },
+    },
+  },
   plasticGreen: { id: "m_plastic_green", color: [0.12, 0.3, 0.2], rough: 0.6, metal: 0.05, surface: 3 },
   plasticBlue: { id: "m_plastic_blue", color: [0.1, 0.22, 0.4], rough: 0.6, metal: 0.05, surface: 3 },
   plasticGrey: { id: "m_plastic_grey", color: [0.4, 0.42, 0.42], rough: 0.65, metal: 0.05, surface: 3 },
@@ -108,7 +147,7 @@ export interface PartSpec {
 }
 
 export type CompactRow = Array<number | string | object | null>;
-export type CompactMaterialRow = [string, Vec3, number, number, number] | [string, Vec3, number, number, number, Vec3];
+export type CompactMaterialRow = [string, Vec3, number, number, number, ...unknown[]];
 export type CompactBudget =
   | [number, number, number]
   | { maxTriangles: number; maxMeshes: number; preview: { minCoverage: number; views: string[] } };
@@ -361,6 +400,13 @@ export function buildPropRecipe(
     if (!m) throw new Error(`archetype/unknown-material: ${groupName} 引用未登记材质 ${name}`);
     const row: CompactMaterialRow = [m.id, m.color, r4(m.rough), r4(m.metal), m.surface];
     if (m.emissive) row.push(m.emissive);
+    // 声明式尾段：family / optical 随行透传（有 emissive 时占第 7 位，无时占第 6 位）。
+    if (m.family !== undefined || m.optical !== undefined) {
+      row.push({
+        ...(m.family !== undefined ? { family: m.family } : {}),
+        ...(m.optical !== undefined ? { optical: m.optical } : {}),
+      });
+    }
     return row;
   });
   const tris = parts.reduce((sum, p) => sum + triOf(p), 0);

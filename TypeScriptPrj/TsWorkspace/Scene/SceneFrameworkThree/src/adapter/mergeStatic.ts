@@ -23,6 +23,7 @@
  */
 
 import * as THREE from "three";
+import { renderPolicyOf } from "./materialBuilder.js";
 
 /** 允许烘焙的属性集；出现其它属性就跳过该件（见文件头"只处理可烘的属性"）。 */
 const BAKABLE = ["position", "normal", "uv"] as const;
@@ -205,7 +206,8 @@ export function mergeStaticBatches(root: THREE.Object3D, options: MergeOptions =
     if (batch.userData?.mergeable === false) return;
     const material = batch.material;
     if (!material || Array.isArray(material)) return;
-    if ((material as THREE.Material).transparent) return;
+    // 能力位：带策略的读 batchable，旧材质回落 `!transparent`。
+    if (!renderPolicyOf(material as THREE.Material).batchable) return;
     if (!bakeable(batch.geometry)) return;
     // 逐实例颜色烘不出来：`instanceColor` 由着色器里的 `USE_INSTANCING_COLOR` 乘进底色，
     // 合并成一个 Mesh 之后这条路径消失，实例会集体退回母材质的白底（实测：植被从绿色变纯白）。

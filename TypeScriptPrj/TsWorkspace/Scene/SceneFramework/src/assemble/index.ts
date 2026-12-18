@@ -5,3 +5,6 @@
 export * from './selection.js';
 export * from './anchors.js';
 export * from './coverage.js';
+export * from './ports.js';
+export * from './ledger.js';
+export * from './emit.js';

@@ -10,6 +10,12 @@
 
 import * as THREE from "three";
 import { SURFACE_PRESETS, bakeMapPixels, surfaceProfileOf, surfaceSizeFor } from "scene-framework";
+import {
+  installTriplanarShader,
+  resolveProjection,
+  type SurfaceProjection,
+  type TriplanarRoleMaps,
+} from "./triplanar.js";
 
 /** 与 SceneBake 写入 `material.extras.surface` 的字段一一对应。 */
 export interface SurfaceExtras {
@@ -43,12 +49,27 @@ export interface SurfaceExtras {
    * 光学材质或多层合成时用 `"multiply"`，避免粗糙度被二次相乘压成近镜面。
    */
   readonly factorMode?: "map" | "multiply";
+  /**
+   * 投影采样域（石材多切面适配）：
+   * - 缺省/`mode:"uv"`：走原 UV 路径（旧材质字节不变）；
+   * - `mode:"triplanar"`：按世界/物体位置与法线的米制投影采样，`repeat` 不再生效，
+   *   `tileMeters` 决定一张贴图覆盖的物理边长；`faceRoles` 为顶/底切面提供参数差量贴图。
+   */
+  readonly projection?: SurfaceProjection;
 }
 
-export interface SurfaceTextures {
+export interface SurfaceMaps {
   readonly albedo: THREE.DataTexture;
   readonly normal: THREE.DataTexture;
   readonly orm: THREE.DataTexture;
+}
+
+export interface SurfaceTextures extends SurfaceMaps {
+  /** 切面角色贴图（仅 projection.faceRoles 声明时生成）；由本对象的 dispose 统一释放。 */
+  readonly roles?: {
+    readonly top?: SurfaceMaps;
+    readonly bottom?: SurfaceMaps;
+  };
   dispose(): void;
 }
 
@@ -90,25 +111,51 @@ export function buildSurfaceTextures(surface: SurfaceExtras): SurfaceTextures {
   const factory = SURFACE_PRESETS[surface.preset];
   if (!factory) throw new Error(`未知表面预设: ${surface.preset}`);
 
+  const projection = resolveProjection(surface.projection);
   const profile = surfaceProfileOf(surface.preset);
   const size = surface.size && surface.size >= 16 ? surface.size : surfaceSizeFor(profile, surface.quality);
-  const repeat = surface.repeat ?? ([1, 1] as const);
+  // 投影模式下采样坐标已按 tileMeters 计算，贴图自身 repeat 固定 [1,1]；旧 UV 路径保持原 repeat。
+  const repeat = projection ? ([1, 1] as const) : (surface.repeat ?? ([1, 1] as const));
   const anisotropy = surface.anisotropy ?? profile.anisotropy;
-  const pixels = bakeMapPixels(
-    size,
-    factory(surface.params ?? {}),
-    surface.wrapNormals ?? true,
-    surface.normalStrength ?? profile.normalStrength,
-  );
+
+  const buildMaps = (params: Readonly<Record<string, unknown>>): SurfaceMaps => {
+    const pixels = bakeMapPixels(
+      size,
+      factory(params),
+      surface.wrapNormals ?? true,
+      surface.normalStrength ?? profile.normalStrength,
+    );
+    return {
+      albedo: createTexture(pixels.albedo, size, true, repeat, anisotropy),
+      normal: createTexture(pixels.normal, size, false, repeat, anisotropy),
+      orm: createTexture(pixels.orm, size, false, repeat, anisotropy),
+    };
+  };
+
+  const base = buildMaps(surface.params ?? {});
+  const baseParams = surface.params ?? {};
+  const topRole = projection?.faceRoles?.top;
+  const bottomRole = projection?.faceRoles?.bottom;
+  const top = topRole ? buildMaps({ ...baseParams, ...topRole }) : undefined;
+  const bottom = bottomRole ? buildMaps({ ...baseParams, ...bottomRole }) : undefined;
 
   return {
-    albedo: createTexture(pixels.albedo, size, true, repeat, anisotropy),
-    normal: createTexture(pixels.normal, size, false, repeat, anisotropy),
-    orm: createTexture(pixels.orm, size, false, repeat, anisotropy),
+    ...base,
+    ...(top || bottom ? { roles: { ...(top ? { top } : {}), ...(bottom ? { bottom } : {}) } } : {}),
     dispose(): void {
-      this.albedo.dispose();
-      this.normal.dispose();
-      this.orm.dispose();
+      base.albedo.dispose();
+      base.normal.dispose();
+      base.orm.dispose();
+      if (top) {
+        top.albedo.dispose();
+        top.normal.dispose();
+        top.orm.dispose();
+      }
+      if (bottom) {
+        bottom.albedo.dispose();
+        bottom.normal.dispose();
+        bottom.orm.dispose();
+      }
     },
   };
 }
@@ -158,9 +205,22 @@ export function applyProceduralSurface(
     material.roughness = 1;
     material.metalness = 1;
   }
+
+  const projection = resolveProjection(surface.projection);
+  let uninstallTriplanar: (() => void) | null = null;
+  if (projection) {
+    const toRoleMaps = (maps: SurfaceMaps | undefined): TriplanarRoleMaps | undefined =>
+      maps ? { albedo: maps.albedo, normal: maps.normal, orm: maps.orm } : undefined;
+    uninstallTriplanar = installTriplanarShader(material, {
+      projection,
+      top: toRoleMaps(textures.roles?.top),
+      bottom: toRoleMaps(textures.roles?.bottom),
+    });
+  }
   material.needsUpdate = true;
 
   return () => {
+    if (uninstallTriplanar) uninstallTriplanar();
     material.map = previous.map;
     material.normalMap = previous.normalMap;
     material.normalScale.copy(previous.normalScale);
@@ -198,6 +258,17 @@ export interface SurfaceCache {
   dispose(): void;
 }
 
+function stableValueKey(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableValueKey);
+  if (value && typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    return Object.keys(rec)
+      .sort()
+      .map((key) => [key, stableValueKey(rec[key])]);
+  }
+  return value;
+}
+
 function surfaceKey(surface: SurfaceExtras): string {
   const params = surface.params ?? {};
   const names = Object.keys(params).sort();
@@ -211,6 +282,7 @@ function surfaceKey(surface: SurfaceExtras): string {
     surface.normalScale ?? 1,
     surface.quality ?? "",
     surface.factorMode ?? "map",
+    stableValueKey(surface.projection ?? null),
     names.map((name) => [name, params[name]]),
   ]);
 }

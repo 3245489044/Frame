@@ -19,6 +19,7 @@
  */
 
 import * as THREE from "three";
+import { renderPolicyOf } from "./materialBuilder.js";
 
 export interface RenderableAudit {
   /** 可绘制对象总数（含隐藏）。 */
@@ -30,6 +31,8 @@ export interface RenderableAudit {
   readonly skinned: number;
   readonly multi: number;
   readonly transparent: number;
+  /** 透射档（transmissive，独立透射 pass 的材质）的可见网格计数（读数，不参与合批分类）。 */
+  readonly transmissive: number;
   readonly dynamic: number;
   readonly other: number;
   readonly hidden: number;
@@ -53,7 +56,15 @@ function materialCount(material: THREE.Material | THREE.Material[]): number {
 }
 
 function isTransparent(material: THREE.Material | THREE.Material[]): boolean {
-  return Array.isArray(material) ? material.some((entry) => entry.transparent) : material.transparent;
+  return Array.isArray(material)
+    ? material.some((entry) => renderPolicyOf(entry).transparent)
+    : renderPolicyOf(material).transparent;
+}
+
+function isTransmissive(material: THREE.Material | THREE.Material[]): boolean {
+  return Array.isArray(material)
+    ? material.some((entry) => renderPolicyOf(entry).sort === "transmissive")
+    : renderPolicyOf(material).sort === "transmissive";
 }
 
 export function auditRenderables(root: THREE.Object3D): RenderableAudit {
@@ -64,6 +75,7 @@ export function auditRenderables(root: THREE.Object3D): RenderableAudit {
   let skinned = 0;
   let multi = 0;
   let transparent = 0;
+  let transmissive = 0;
   let dynamic = 0;
   let other = 0;
   let hidden = 0;
@@ -84,6 +96,8 @@ export function auditRenderables(root: THREE.Object3D): RenderableAudit {
       return;
     }
     if (object.castShadow) shadowCasters += 1;
+    const anyMaterial = (object as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+    if (anyMaterial && isTransmissive(anyMaterial)) transmissive += 1;
 
     const instancedMesh = object as THREE.InstancedMesh;
     if (instancedMesh.isInstancedMesh) {
@@ -131,6 +145,7 @@ export function auditRenderables(root: THREE.Object3D): RenderableAudit {
     skinned,
     multi,
     transparent,
+    transmissive,
     dynamic,
     other,
     hidden,

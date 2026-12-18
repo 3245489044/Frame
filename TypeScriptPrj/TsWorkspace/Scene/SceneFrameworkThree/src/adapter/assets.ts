@@ -19,6 +19,14 @@ import {
   type SurfaceCache,
   type SurfaceExtras,
 } from "./surfaces.js";
+import {
+  buildOpticalMaterial,
+  opticalTierVariants,
+  readOpticalExtras,
+  renderPolicyOf,
+  type ClassPolicyOverrides,
+  type OpticalExtras,
+} from "./materialBuilder.js";
 
 /** 归一化后的资产包围盒：XZ 居中、min.y=0（SceneBake prop 契约）。 */
 export interface AssetFootprint {
@@ -100,6 +108,10 @@ export interface AssetLibraryOptions {
    * 默认 true：SceneBake 默认 textures=none，视觉等同靠这一层还原。
    */
   readonly proceduralSurfaces?: boolean;
+  /** 光学材质（coated/transmissive…）注入的环境反射贴图；缺省不注入。 */
+  readonly environment?: THREE.Texture | null;
+  /** 按光学类覆写默认渲染策略（画质档定制）；缺省用 OPTICAL_CLASS_DEFAULTS。 */
+  readonly classDefaults?: ClassPolicyOverrides;
 }
 
 interface GltfJsonWithFootprint {
@@ -174,6 +186,8 @@ export class AssetLibrary {
   private readonly resolveSurface?: AssetSurfaceResolver;
   private readonly treatMaterial?: AssetMaterialTreatment;
   private readonly proceduralSurfaces: boolean;
+  private readonly environment: THREE.Texture | null;
+  private readonly classDefaults?: ClassPolicyOverrides;
 
   constructor(options: AssetLibraryOptions = {}) {
     this.loader = options.loader ?? createGltfAssetLoader();
@@ -181,6 +195,8 @@ export class AssetLibrary {
     this.resolveSurface = options.resolveSurface;
     this.treatMaterial = options.treatMaterial;
     this.proceduralSurfaces = options.proceduralSurfaces ?? true;
+    this.environment = options.environment ?? null;
+    this.classDefaults = options.classDefaults;
   }
 
   /**
@@ -330,11 +346,20 @@ export class AssetLibrary {
       this.geometries.add(mesh.geometry);
       this.materials.add(source);
 
+      // 光学声明：缺省（null）走原路径零变化；非 opaque 类跳过程序化表面管线，
+      // 由构建器注册表按 optical.class 生成对应材质与渲染策略。
+      const optical = readOpticalExtras((source as THREE.Material).userData);
+      const opticalActive = optical !== null && optical.class !== "opaque";
+      const sourceStandard = (source as THREE.MeshStandardMaterial).isMeshStandardMaterial === true
+        ? (source as THREE.MeshStandardMaterial)
+        : null;
+
       // SceneBake 产品只带 surface 预设名；这里按同一份预设重建 albedo/normal/ORM。
       if (
         this.proceduralSurfaces &&
+        !opticalActive &&
         !this.surfaced.has(source) &&
-        (source as THREE.MeshStandardMaterial).isMeshStandardMaterial === true
+        sourceStandard
       ) {
         const surface = readSurfaceExtras((source as THREE.Material).userData);
         if (surface) {
@@ -342,14 +367,26 @@ export class AssetLibrary {
             ? this.resolveSurface(id, surface, source)
             : surface;
           this.surfaceDisposers.push(
-            applyProceduralSurface(source as THREE.MeshStandardMaterial, resolved, this.surfaces),
+            applyProceduralSurface(sourceStandard, resolved, this.surfaces),
           );
           this.surfaced.add(source);
         }
       }
 
+      let opticalMaterial: THREE.Material | null = null;
+      if (optical) {
+        const built = buildOpticalMaterial(
+          sourceStandard,
+          optical as OpticalExtras,
+          { env: this.environment, classDefaults: this.classDefaults },
+        );
+        opticalMaterial = built.material;
+        if (opticalMaterial !== source) this.materials.add(opticalMaterial);
+        for (const variant of opticalTierVariants(opticalMaterial)) this.materials.add(variant);
+      }
+
       const resolved = this.resolveMaterial?.(id, source, materialIndex++) ?? null;
-      const material = resolved ?? source;
+      const material = resolved ?? opticalMaterial ?? source;
       if (resolved) this.materials.add(resolved);
       this.treatMaterial?.(id, material);
 
@@ -413,8 +450,11 @@ export class AssetLibrary {
       const mesh = new THREE.Mesh(part.geometry, material);
       mesh.matrixAutoUpdate = false;
       mesh.matrix.fromArray(part.matrix as number[]);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      // 投影/接收/排序读取材质携带的渲染策略（旧材质回落原口径：投影+接收+order 0）。
+      const policy = renderPolicyOf(material);
+      mesh.castShadow = policy.castShadow;
+      mesh.receiveShadow = policy.receiveShadow;
+      mesh.renderOrder = policy.renderOrder;
       group.add(mesh);
     }
     return group;
@@ -433,6 +473,9 @@ export class AssetLibrary {
     const clone = source.clone();
     clone.name = `${source.name}~${color.getHexString()}`;
     clone.color.copy(color);
+    // 克隆要带上渲染策略（Material.copy 会深拷 userData，这里显式保证策略字段不丢）。
+    clone.userData.renderPolicy = source.userData.renderPolicy;
+    clone.userData.opticalClass = source.userData.opticalClass;
     this.materials.add(clone);
     this.tintedMaterials.set(key, clone);
     // 克隆不继承 onBeforeCompile：增强层必须在这里补一遍，否则 tint 件会比同款"少一层旧"。

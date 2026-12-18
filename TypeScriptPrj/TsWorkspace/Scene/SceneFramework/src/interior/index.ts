@@ -5,3 +5,6 @@
 export * from './zones.js';
 export * from './layout.js';
 export * from './group.js';
+export * from './pool.js';
+export * from './furnishPlan.js';
+export * from './layers.js';

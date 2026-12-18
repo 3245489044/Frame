@@ -18,3 +18,4 @@ export * from './envelope.js';
 export * from './support.js';
 export * from './supportGraph.js';
 export * from './disposition.js';
+export * from './collider.js';

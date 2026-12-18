@@ -23,7 +23,7 @@ import {
 import { SceneBakeError } from "../errors.js";
 import { normalizeTextureSize } from "./budget.js";
 import { BUILTIN_MATERIALS, lookupMaterial, type MaterialRegistryEntry } from "./materialRegistry.js";
-import type { MaterialDecl, MaterialProceduralTail, OpticalDecl, SurfaceDecl, Vec3Tuple } from "./schema.js";
+import type { MaterialDecl, MaterialProceduralTail, OpticalDecl, SurfaceDecl, SurfaceProjectionDecl, Vec3Tuple } from "./schema.js";
 
 export { SURFACE_PRESET_NAMES, SURFACE_PRESETS };
 
@@ -36,6 +36,8 @@ export interface SurfaceMeta {
   readonly wrapNormals: boolean;
   /** UV 平铺次数；缺省不写字段（下游按 [1,1] 处理）。 */
   readonly repeat?: readonly [number, number];
+  /** 投影采样域（triplanar）；缺省不写字段（下游走旧 UV 路径）。 */
+  readonly projection?: SurfaceProjectionDecl;
   readonly mode: "preset" | "layers" | "generic";
   readonly channels: Required<SurfaceChannelsDecl>;
   /** 图层树声明（mode=layers）；程序化模式下随 extras 写回，可往返重建。 */
@@ -62,6 +64,68 @@ export interface BakeMaterial {
   readonly optical?: OpticalDecl;
   /** 无 surface 声明、或 `budget.textures="none"` 时返回 null（不产贴图，省体积）。 */
   pixels(): BakedTexture | null;
+}
+
+/** 校验并规整投影声明；uv/缺省返回 undefined（不写 extras，保持旧产物字节）。 */
+function resolveProjectionMeta(
+  projection: SurfaceProjectionDecl | undefined,
+  profile: { readonly tileMeters: number },
+  hasRepeat: boolean,
+): SurfaceProjectionDecl | undefined {
+  if (!projection) return undefined;
+  const mode = projection.mode ?? "uv";
+  if (mode === "uv") return undefined;
+  if (mode !== "triplanar") {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.projection.mode 非法: ${String(mode)}`);
+  }
+  if (hasRepeat) {
+    throw new SceneBakeError("recipe/surface-invalid", "surface.projection.mode=triplanar 时不能再声明 repeat（投影坐标已按 tileMeters 计算）");
+  }
+  const space = projection.space ?? "world";
+  if (space !== "world" && space !== "object") {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.projection.space 非法: ${String(space)}`);
+  }
+  const tileMeters = projection.tileMeters ?? profile.tileMeters;
+  if (!Number.isFinite(tileMeters) || tileMeters <= 0.02 || tileMeters > 100) {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.projection.tileMeters 非法: ${String(tileMeters)}`);
+  }
+  const upAxis = projection.upAxis ?? "y";
+  if (upAxis !== "y") {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.projection.upAxis 目前仅支持 "y": ${String(upAxis)}`);
+  }
+  const blend = projection.blend ?? "dominant";
+  if (blend !== "dominant") {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.projection.blend 目前仅支持 "dominant": ${String(blend)}`);
+  }
+  let faceRoles: SurfaceProjectionDecl["faceRoles"];
+  if (projection.faceRoles !== undefined) {
+    const raw = projection.faceRoles as Record<string, unknown>;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new SceneBakeError("recipe/surface-invalid", "surface.projection.faceRoles 必须是对象");
+    }
+    const out: { top?: Record<string, unknown>; bottom?: Record<string, unknown> } = {};
+    for (const key of Object.keys(raw)) {
+      if (key !== "top" && key !== "bottom") {
+        throw new SceneBakeError("recipe/surface-invalid", `surface.projection.faceRoles 不支持角色 "${key}"`);
+      }
+      const role = raw[key];
+      if (role === undefined) continue;
+      if (!role || typeof role !== "object" || Array.isArray(role)) {
+        throw new SceneBakeError("recipe/surface-invalid", `surface.projection.faceRoles.${key} 必须是参数对象`);
+      }
+      if (key === "top") out.top = { ...(role as Record<string, unknown>) };
+      else out.bottom = { ...(role as Record<string, unknown>) };
+    }
+    if (Object.keys(out).length > 0) faceRoles = out;
+  }
+  return {
+    mode: "triplanar",
+    space,
+    tileMeters,
+    upAxis,
+    blend,
+    ...(faceRoles ? { faceRoles } : {}),
+  };
 }
 
 /** 校验并解析 surface 声明；产不产像素由调用方（textureMode）决定。 */
@@ -137,6 +201,7 @@ function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): Surfa
         orm: surface.channels?.orm ?? true,
         depth: surface.channels?.depth ?? false,
       };
+  const projection = resolveProjectionMeta(surface.projection, profile, repeat !== undefined);
   return {
     preset: presetName,
     params: surface.params ?? {},
@@ -144,6 +209,7 @@ function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): Surfa
     normalStrength: surface.normalStrength ?? profile.normalStrength,
     wrapNormals: surface.wrapNormals ?? true,
     ...(repeat ? { repeat } : {}),
+    ...(projection ? { projection } : {}),
     mode,
     channels,
     layers: surface.layers,

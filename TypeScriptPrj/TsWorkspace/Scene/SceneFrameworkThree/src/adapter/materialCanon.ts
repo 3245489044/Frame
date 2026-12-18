@@ -24,6 +24,7 @@
 import * as THREE from "three";
 import { signatureOf, type MaterialSignatureInput } from "scene-framework";
 import { isStaticEligible } from "./batchMeshes.js";
+import { renderPolicyOf } from "./materialBuilder.js";
 
 export interface MaterialCanonOptions {
   /** 业务侧额外资格线；返回 false 的网格不参与归一化。 */
@@ -181,8 +182,11 @@ function defaultEligible(
   if (typeof cacheKey === "function" && cacheKey !== THREE.Material.prototype.customProgramCacheKey) {
     return false;
   }
+  // 能力位：不可合批策略（translucent 等）直接退出归一化。
+  const policy = renderPolicyOf(material);
+  if (!policy.batchable) return false;
   if (!options.allowTransparent) {
-    if (material.transparent || (material.opacity ?? 1) < 1 || (material.alphaTest ?? 0) > 0) return false;
+    if (policy.transparent || (material.opacity ?? 1) < 1 || (material.alphaTest ?? 0) > 0) return false;
   }
   if (!options.allowEmissive) {
     const emissive = material.emissive;

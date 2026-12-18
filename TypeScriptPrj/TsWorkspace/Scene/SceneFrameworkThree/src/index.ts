@@ -66,7 +66,50 @@ export {
   createSurfaceCache,
   readSurfaceExtras,
 } from "./adapter/surfaces.js";
-export type { SurfaceCache, SurfaceExtras, SurfaceTextures } from "./adapter/surfaces.js";
+export type { SurfaceCache, SurfaceExtras, SurfaceMaps, SurfaceTextures } from "./adapter/surfaces.js";
+export {
+  DEFAULT_TILE_METERS,
+  installTriplanarShader,
+  perturbNormalFromFrame,
+  projectionFrame,
+  resolveProjection,
+  roleWeights,
+} from "./adapter/triplanar.js";
+export type {
+  ProjectionFrame,
+  ProjectionSpace,
+  ResolvedProjection,
+  SurfaceProjection,
+  SurfaceProjectionFaceRoles,
+  TriplanarInstallOptions,
+  TriplanarRoleMaps,
+} from "./adapter/triplanar.js";
+export {
+  MATERIAL_BUILDERS,
+  OPTICAL_CLASSES,
+  OPTICAL_CLASS_DEFAULTS,
+  applyOpticalTier,
+  buildOpticalMaterial,
+  isOpticalClass,
+  opticalTierVariants,
+  readOpticalExtras,
+  renderPolicyOf,
+  resolveRenderPolicy,
+} from "./adapter/materialBuilder.js";
+export type {
+  BuiltMaterial,
+  ClassPolicyOverrides,
+  MaterialBuildContext,
+  MaterialBuilder,
+  OpticalClass,
+  OpticalExtras,
+  OpticalGradientExtras,
+  OpticalReflectionExtras,
+  OpticalTierOptions,
+  OpticalTransmissiveExtras,
+  RenderPolicy,
+  RenderSort,
+} from "./adapter/materialBuilder.js";
 // 预设档位表（强度/平铺物理尺寸/像素边长/各向异性）由框架定义，产品只查表，不自己填数。
 export {
   DEFAULT_SURFACE_PROFILE,

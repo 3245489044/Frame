@@ -15,6 +15,7 @@
 
 import * as THREE from "three";
 import { tintFreeSignature } from "./materialCanon.js";
+import { renderPolicyOf } from "./materialBuilder.js";
 
 /**
  * 资产实例在 `userData` 上的标记键：值为资产 id。
@@ -158,6 +159,11 @@ export function compactAssetInstances(
       }
 
       const material = mesh.material as THREE.Material;
+      // 能力位：不可合批策略（translucent 等）不压实，留在原地逐件提交。
+      if (!renderPolicyOf(material).batchable) {
+        skipped++;
+        return;
+      }
       partWorld.multiplyMatrices(instanceWorld, mesh.matrix);
       // 分组格按"部件在世界里的落点"算：同一部件类型散落在不同区域时要各建一批，否则
       // 这一批的包围盒还是覆盖整张图，分块就白分了。
@@ -204,8 +210,10 @@ export function compactAssetInstances(
     }
     const instanced = new THREE.InstancedMesh(bucket.geometry, material, count);
     instanced.name = `batch:${bucket.material.name || bucket.material.type}`;
-    instanced.castShadow = true;
-    instanced.receiveShadow = true;
+    const policy = renderPolicyOf(material);
+    instanced.castShadow = policy.castShadow;
+    instanced.receiveShadow = policy.receiveShadow;
+    instanced.renderOrder = policy.renderOrder;
     instanced.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     for (let i = 0; i < count; i++) instanced.setMatrixAt(i, bucket.matrices[i]);
     instanced.instanceMatrix.needsUpdate = true;

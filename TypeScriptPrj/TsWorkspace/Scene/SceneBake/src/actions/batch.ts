@@ -304,10 +304,13 @@ function buildCatalog(outDir: string, outcomes: readonly ItemOutcome[]): { path:
     const materials = (parsed.doc.materials ?? []).map((material) => {
       const extras = (material as { extras?: Record<string, unknown> }).extras ?? {};
       const surface = extras["surface"] as { preset?: string; params?: Record<string, unknown> } | undefined;
+      // 光学行为声明（optical 维度）进目录摘要，便于按类审计/统计（旧件为 null）。
+      const optical = extras["optical"] ?? null;
       return {
         name: material.name ?? "",
         surface: surface?.preset ?? null,
         params: surface?.params ?? null,
+        ...(optical ? { optical } : {}),
         baseColor: material.pbrMetallicRoughness?.baseColorFactor ?? null,
         metallic: material.pbrMetallicRoughness?.metallicFactor ?? 1,
         roughness: material.pbrMetallicRoughness?.roughnessFactor ?? 1,

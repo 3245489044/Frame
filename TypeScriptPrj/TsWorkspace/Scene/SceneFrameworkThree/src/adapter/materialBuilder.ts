@@ -208,7 +208,7 @@ export function renderPolicyOf(material: THREE.Material): RenderPolicy {
     depthWrite: material.depthWrite !== false,
     batchable: material.transparent !== true,
     sort: material.transparent === true ? "transparent" : "opaque",
-    renderOrder: material.renderOrder ?? 0,
+    renderOrder: 0,
   };
 }
 
@@ -407,7 +407,6 @@ function annotate(material: THREE.Material, policy: RenderPolicy, extras: Optica
   material.userData.renderPolicy = policy;
   material.userData.opticalClass = policy.opticalClass;
   if (extras.tiers) material.userData.opticalTiers = extras.tiers;
-  material.renderOrder = policy.renderOrder;
 }
 
 // ─── tier 切换（near / far 预生成变体）─────────────────────────

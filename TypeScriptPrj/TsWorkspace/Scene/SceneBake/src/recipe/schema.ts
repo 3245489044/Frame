@@ -100,6 +100,24 @@ export interface SceneBudget {
   atlas?: AtlasBudget;
 }
 
+/**
+ * 表面投影声明（多切面适配）：
+ * - 缺省/`mode:"uv"`：沿用网格 TEXCOORD_0（旧材质不变）；
+ * - `mode:"triplanar"`：运行时按世界/物体位置与法线做米制主轴投影，`repeat` 不再生效；
+ *   `faceRoles` 为顶/底切面提供参数差量（合并到 `params` 上各自烘焙一张贴图）。
+ */
+export interface SurfaceProjectionDecl {
+  mode?: "uv" | "triplanar";
+  space?: "world" | "object";
+  tileMeters?: number;
+  upAxis?: "y";
+  blend?: "dominant";
+  faceRoles?: {
+    top?: Record<string, unknown>;
+    bottom?: Record<string, unknown>;
+  };
+}
+
 export interface SurfaceDecl {
   /** 解析模式：`generic` 通用参数管线（默认）；`layers` 旧图层树；`preset` 旧闭包。 */
   mode?: "preset" | "layers" | "generic";
@@ -117,6 +135,8 @@ export interface SurfaceDecl {
   wrapNormals?: boolean;
   /** UV 平铺次数 [u,v]；缺省 [1,1]（不写进 extras）。 */
   repeat?: [number, number];
+  /** 投影采样域；缺省不写进 extras（按旧 UV 路径）。 */
+  projection?: SurfaceProjectionDecl;
   /** 通道开关；缺省 albedo/normal/orm 开启，depth 关闭。 */
   channels?: SurfaceChannelsDecl;
 }

@@ -15,6 +15,7 @@ public sealed record RunDistillInput
     public IReadOnlyList<string> OpenQuestions { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
     public string? OutputSummary { get; init; }
+    public IReadOnlyList<RuntimeEvidence> Evidence { get; init; } = Array.Empty<RuntimeEvidence>();
 
     public void Validate()
     {

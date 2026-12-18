@@ -683,8 +683,6 @@ export function extrudeSolid(options: ExtrudeOptions): THREE.BufferGeometry {
     if (points.length >= 3) holes.push(points);
   }
   let bevel = Math.max(0, Math.min(options.bevel ?? 0, extent * 0.42, options.depth / 2 - MIN_DEPTH));
-  const origBevel = bevel;
-  const origHoles = holes.length;
   // 孔洞先整备：越出外轮廓或贴边过近的孔按孔心等比收缩，保证每个孔都严格内含。
   const acceptedHoles: P2[][] = [];
   for (const hole of holes) {
@@ -693,21 +691,13 @@ export function extrudeSolid(options: ExtrudeOptions): THREE.BufferGeometry {
   }
   holes.length = 0;
   holes.push(...acceptedHoles);
-  let clampInfo = '';
   // 倒角层会沿轮廓法线外扩：孔与外轮廓（或孔与孔）的间隙若不足 3.5 倍倒角量，
   // ExtrudeGeometry 的孔壁与端盖轮廓错位，孔壁三角丢失形成开放边界。按实际间隙
   // 收敛倒角量；收敛后过小（不足声明值 1/4）则关闭倒角，避免只为微小倒角付出成倍面数。
   if (bevel > 0 && holes.length > 0) {
     const clearance = contoursMinClearance(profile, holes);
     const limit = clearance / 3.5;
-    if (bevel > limit) {
-      const next = limit >= bevel * 0.25 ? limit : 0;
-      clampInfo = ` clamp ${bevel.toFixed(4)}->${next.toFixed(4)} clear=${clearance.toFixed(4)}`;
-      bevel = next;
-    }
-  }
-  if ((globalThis as { __DBG_HOLE__?: boolean }).__DBG_HOLE__) {
-    console.log('[DBG_EXTRUDE]', 'pts', profile.length, 'extent', extent.toFixed(4), 'depth', options.depth.toFixed(4), 'bevel', origBevel, 'holes', origHoles, '->', holes.length, clampInfo);
+    if (bevel > limit) bevel = limit >= bevel * 0.25 ? limit : 0;
   }
   const inner = Math.max(MIN_DEPTH, options.depth - bevel * 2);
   const shape = new THREE.Shape(profile.map(([x, y]) => new THREE.Vector2(x, y)));
@@ -1270,3 +1260,4 @@ export function triangleCount(geometry: THREE.BufferGeometry): number {
   const position = geometry.getAttribute("position");
   return Math.floor((position?.count ?? 0) / 3);
 }
+

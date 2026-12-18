@@ -21,6 +21,22 @@ public sealed record SqliteOpenOptions
 /// </summary>
 public static class SqliteConnectionFactory
 {
+    public static string BuildConnectionString(string path, bool readOnly, bool pooling = true)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("SQLite 路径为空", nameof(path));
+        return new SQLiteConnectionStringBuilder
+        {
+            DataSource = path,
+            Version = 3,
+            ReadOnly = readOnly,
+            Pooling = pooling,
+        }.ToString();
+    }
+
+    public static string BuildReadOnlyConnectionString(string path, bool pooling = true)
+        => BuildConnectionString(path, readOnly: true, pooling);
+
     public static SQLiteConnection Open(string path, SqliteOpenOptions? options = null)
     {
         if (string.IsNullOrWhiteSpace(path))

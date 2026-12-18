@@ -40,6 +40,40 @@ public static class SqliteSchemaProbe
         return count >= tables.Distinct(StringComparer.Ordinal).Count();
     }
 
+    public static IReadOnlyList<string> ListObjectNames(SQLiteConnection connection, string type, string? excludePrefix = null)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (string.IsNullOrWhiteSpace(type))
+            throw new ArgumentException("对象类型不能为空", nameof(type));
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_master WHERE type=@type AND name NOT LIKE 'sqlite_%';";
+        command.Parameters.AddWithValue("@type", type);
+        using var reader = command.ExecuteReader();
+        var names = new List<string>();
+        while (reader.Read())
+        {
+            if (reader.IsDBNull(0)) continue;
+            var name = reader.GetString(0);
+            if (!string.IsNullOrEmpty(excludePrefix) && name.StartsWith(excludePrefix!, StringComparison.Ordinal)) continue;
+            names.Add(name);
+        }
+        return names;
+    }
+
+    public static bool ColumnExists(SQLiteConnection connection, string table, string column)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (string.IsNullOrWhiteSpace(table))
+            throw new ArgumentException("表名不能为空", nameof(table));
+        if (string.IsNullOrWhiteSpace(column))
+            throw new ArgumentException("列名不能为空", nameof(column));
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM pragma_table_info(@table) WHERE name=@column LIMIT 1;";
+        command.Parameters.AddWithValue("@table", table);
+        command.Parameters.AddWithValue("@column", column);
+        return command.ExecuteScalar() is not null;
+    }
+
     public static bool TableExists(string databasePath, string table)
     {
         using var connection = SqliteConnectionFactory.Open(databasePath, new SqliteOpenOptions { ReadOnly = true });
@@ -50,5 +84,11 @@ public static class SqliteSchemaProbe
     {
         using var connection = SqliteConnectionFactory.Open(databasePath, new SqliteOpenOptions { ReadOnly = true });
         return TablesExist(connection, tables);
+    }
+
+    public static bool ColumnExists(string databasePath, string table, string column)
+    {
+        using var connection = SqliteConnectionFactory.Open(databasePath, new SqliteOpenOptions { ReadOnly = true });
+        return ColumnExists(connection, table, column);
     }
 }

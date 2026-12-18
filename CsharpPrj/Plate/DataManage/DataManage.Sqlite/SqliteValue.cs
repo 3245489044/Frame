@@ -15,6 +15,9 @@ public static class SqliteValue
     public static long Long(object? value)
         => IsNull(value) ? 0L : Convert.ToInt64(value);
 
+    public static double Double(object? value)
+        => IsNull(value) ? 0d : Convert.ToDouble(value);
+
     /// <summary>保持 Slice 既有文本口径：空值为空字符串，其余使用 <see cref="Convert.ToString(object?)"/>。</summary>
     public static string Text(object? value)
         => IsNull(value) ? string.Empty : Convert.ToString(value) ?? string.Empty;

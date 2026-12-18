@@ -17,6 +17,8 @@ public readonly struct SqliteRow
 
     public int Int32(int index) => (int)Long(index);
 
+    public double Double(int index) => SqliteValue.Double(_reader.GetValue(index));
+
     public string Text(int index) => SqliteValue.Text(_reader.GetValue(index));
 
     public string? NullableText(int index)

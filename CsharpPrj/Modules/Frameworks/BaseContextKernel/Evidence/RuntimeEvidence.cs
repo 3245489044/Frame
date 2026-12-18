@@ -298,7 +298,8 @@ public static class EvidenceJsonProbe
                     ParseNode(files);
                 }
 
-                var path = Str(single, "path") ?? Str(single, "file") ?? Str(single, "filePath") ?? Str(single, "file_path");
+                var path = Str(single, "path") ?? Str(single, "file") ?? Str(single, "filePath") ?? Str(single, "file_path")
+                    ?? TryExtractPathFromCommand(single);
                 var ok = Bool(single, "ok") ?? Bool(single, "success");
                 var digest = Str(single, "digest") ?? Str(single, "contentDigest");
                 if (!string.IsNullOrWhiteSpace(path)) Add(new FileRecord(path!, ok, digest));
@@ -332,6 +333,44 @@ public static class EvidenceJsonProbe
         }
 
         return result;
+    }
+
+    private static string? TryExtractPathFromCommand(JsonObject obj)
+    {
+        var query = Str(obj, "query");
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            var trimmed = query!.Trim();
+            var colon = trimmed.IndexOf(':');
+            if (colon > 0)
+            {
+                var verb = trimmed[..colon].Trim().ToLowerInvariant();
+                if (verb is "edit" or "write" or "create" or "save" or "delete" or "remove")
+                {
+                    var path = trimmed[(colon + 1)..].Trim().Trim('"', '\'');
+                    if (path.Length is > 0 and <= 500 && !path.Contains('\n')) return path;
+                }
+            }
+        }
+
+        var result = Str(obj, "result");
+        if (!string.IsNullOrWhiteSpace(result))
+        {
+            foreach (var prefix in new[]
+                     {
+                         "File created successfully at:", "File updated successfully at:",
+                         "File written successfully at:", "File saved successfully at:",
+                         "File deleted successfully at:",
+                     })
+            {
+                var idx = result!.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) continue;
+                var path = result[(idx + prefix.Length)..].Trim().Split('\n')[0].Trim().Trim('"', '\'');
+                if (path.Length is > 0 and <= 500) return path;
+            }
+        }
+
+        return null;
     }
 
     private static void ParseJsonText(string? text, Action<JsonNode?> consume)

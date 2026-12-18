@@ -8,7 +8,7 @@
  * - 同参数同位置逐位可复现。
  */
 
-import { clamp01, hash21, noise2, smooth01, tileFbm } from "./noise.js";
+import { clamp01, hash21, hash31, noise2, smooth01, tileFbm } from "./noise.js";
 
 /** 各向异性拉长 fbm：u/v 频率独立，用于拉丝、发丝、织物走向。 */
 export function anisotropicFbm(
@@ -140,4 +140,62 @@ export function cellSpots(u: number, v: number, freq: number, cover: number, rad
     }
   }
   return clamp01(acc);
+}
+
+/**
+ * 结构分缝网格：u/v 方向各按频率切格，格里返回 1、缝内衰减到 0 的缝线 mask。
+ * 用于砖缝 / 混凝土板缝 / 地砖缝；stagger 为奇数行错缝比例（0..1）。
+ */
+export function gridSeam(
+  u: number,
+  v: number,
+  freqU: number,
+  freqV: number,
+  halfWidthU: number,
+  halfWidthV: number,
+  stagger = 0,
+): number {
+  const fv = v * freqV;
+  const row = Math.floor(fv);
+  const vFrac = fv - row;
+  const seamV = 1 - smooth01(halfWidthV, halfWidthV * 2.75, Math.min(vFrac, 1 - vFrac));
+  const fu = u * freqU + (row & 1) * 0.5 * stagger;
+  const uFrac = fu - Math.floor(fu);
+  const seamU = 1 - smooth01(halfWidthU, halfWidthU * 2.75, Math.min(uFrac, 1 - uFrac));
+  return clamp01(Math.max(seamU, seamV));
+}
+
+/**
+ * 分块随机值：每格返回一个稳定的 0..1 随机数（砖块明度/色相抖动、板块差异）。
+ */
+export function tileJitter(u: number, v: number, freqU: number, freqV: number, seed = 0): number {
+  return clamp01(hash31(Math.floor(u * freqU), Math.floor(v * freqV), 0, seed));
+}
+
+/**
+ * 通行磨损：低频 fbm 阈值化的磨损遮罩；intensity 越高覆盖越宽。
+ * 位置相关的边缘衰减由调用方权重层负责，本算子只出噪声形状。
+ */
+export function trafficWear(u: number, v: number, freq: number, seed = 0, intensity = 0.4): number {
+  const base = tileFbm(u * freq, v * freq, 3, 4, seed);
+  const lo = 1 - clamp01(intensity) * 0.9;
+  return clamp01(smooth01(lo, lo + 0.35, base));
+}
+
+/**
+ * UV 边界积灰带：距贴图边缘越近越强；band 为带宽（UV 0..0.5），falloff 为衰减指数。
+ */
+export function edgeGrime(u: number, v: number, band: number, falloff = 1.6): number {
+  const d = Math.min(u, 1 - u, v, 1 - v);
+  const t = clamp01(1 - d / Math.max(1e-4, band));
+  return clamp01(Math.pow(t, falloff));
+}
+
+/**
+ * 潮湿斑块：fbm 阈值化出低洼积水/潮斑 mask；coverage 越高湿区面积越大。
+ */
+export function wetness(u: number, v: number, freq: number, seed = 0, coverage = 0.2): number {
+  const base = tileFbm(u * freq, v * freq, 3, 4, seed);
+  const lo = 0.5 + (0.5 - clamp01(coverage)) * 0.6;
+  return clamp01(smooth01(lo, lo + 0.08, base));
 }

@@ -34,8 +34,14 @@ export interface ChannelEdits {
   aoDelta?: number;
   /** AO 直接赋值；给出则覆盖 aoDelta。 */
   ao?: number;
-  /** 高度增量（叠加到打底高度）。 */
+  /** AO 目标值 + 遮罩（显式 mask 时按遮罩混入打底 AO）。 */
+  aoTarget?: number;
+  /** AO 目标值的混合权重 0..1；缺省 0。 */
+  aoMask?: number;
+  /** 高度增量（按 heightAddMask 缩放后叠加到打底高度）。 */
   heightAdd?: number;
+  /** 高度增量的权重 0..1（缺省 1）。 */
+  heightAddMask?: number;
   /** 高度直接赋值；给出则覆盖 heightAdd。 */
   height?: number;
   /** 已在闭包内自行合成的最终 RGB；给出则跳过 tint/shade 叠色，直接采用。 */
@@ -90,9 +96,13 @@ export function composeSample(base: SurfaceSample, edits: ChannelEdits): Surface
   const ao =
     edits.ao !== undefined
       ? clamp01(edits.ao)
-      : clamp01(base.ao + (edits.aoDelta ?? 0));
+      : edits.aoTarget !== undefined
+        ? clamp01(mixN(base.ao, edits.aoTarget, clamp01(edits.aoMask ?? 0)) + (edits.aoDelta ?? 0))
+        : clamp01(base.ao + (edits.aoDelta ?? 0));
   const height =
-    edits.height !== undefined ? clamp01(edits.height) : clamp01(base.height + (edits.heightAdd ?? 0));
+    edits.height !== undefined
+      ? clamp01(edits.height)
+      : clamp01(base.height + (edits.heightAdd ?? 0) * (edits.heightAddMask ?? 1));
 
   return { r, g, b, height, rough, metal, ao };
 }

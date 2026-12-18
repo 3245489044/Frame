@@ -21,11 +21,16 @@ import {
   blotchMask,
   cellSpots,
   crackBand,
+  edgeGrime,
+  gridSeam,
   growthRings,
   plankSeam,
   ribbing,
   scratchLines,
+  tileJitter,
+  trafficWear,
   weavePoint,
+  wetness,
 } from "./features.js";
 import { resolveHeightSampler, type HeightFieldDecl } from "./heightField.js";
 import { resolveNoiseDomain, sampleNoise, type NoiseDomainDecl } from "./noiseDomain.js";
@@ -49,7 +54,12 @@ export type SignalOperator =
   | "plankSeam"
   | "blotchMask"
   | "cellSpots"
-  | "anisotropicFbm";
+  | "anisotropicFbm"
+  | "gridSeam"
+  | "tileJitter"
+  | "trafficWear"
+  | "edgeGrime"
+  | "wetness";
 
 /** 单个信号：算子 + 参数 + 可选域描述。 */
 export interface SignalDecl {
@@ -180,6 +190,42 @@ function resolveFrequency(
   return num(p.freq ?? fallback, fallback, min, max);
 }
 
+/**
+ * 双轴米制节距换算：支持 `pitchMeters` 为 [pitchU, pitchV] 数组或单值。
+ * 返回 [freqU, freqV]（当前坐标口径下的周期数）。
+ */
+function resolvePitchPair(
+  signal: SignalDecl,
+  tiling: TilingDecl | undefined,
+  normalizeMeters: boolean,
+  fallback = 1,
+): [number, number] {
+  const p = signal.params ?? {};
+  const raw = p.pitchMeters;
+  const scale = normalizeMeters ? tiling?.tileMeters ?? 1 : 1;
+  let pu = fallback;
+  let pv = fallback;
+  if (Array.isArray(raw)) {
+    pu = num(raw[0], fallback, 1e-4, 1024);
+    pv = num(raw[1], pu, 1e-4, 1024);
+  } else if (typeof raw === "number") {
+    pu = num(raw, fallback, 1e-4, 1024);
+    pv = pu;
+  }
+  return [num(scale / pu, fallback, 1e-4, 1024), num(scale / pv, fallback, 1e-4, 1024)];
+}
+
+/** 双轴节距（米）原值，用于把宽度米数换算成格子内比例。 */
+function pitchMetersPair(signal: SignalDecl, fallback = 1): [number, number] {
+  const raw = signal.params?.pitchMeters;
+  if (Array.isArray(raw)) {
+    const pu = num(raw[0], fallback, 1e-4, 1024);
+    return [pu, num(raw[1], pu, 1e-4, 1024)];
+  }
+  const pu = num(raw, fallback, 1e-4, 1024);
+  return [pu, pu];
+}
+
 /** 单一算子入口：新增算子只补这里的 case，管线其余部分不动。 */
 export function evaluateSignal(
   signal: SignalDecl,
@@ -259,6 +305,35 @@ export function evaluateSignal(
         typeof p.seed === "number" ? p.seed : seed,
       );
     }
+    case "gridSeam": {
+      const [freqU, freqV] = resolvePitchPair(signal, tiling, normalizeMeters, 1);
+      const [pu, pv] = pitchMetersPair(signal, 1);
+      const width = num(p.widthMeters, 0.004, 1e-4, 1);
+      const halfU = num((width * 0.5) / pu, 0.002, 1e-4, 0.2);
+      const halfV = num((width * 0.5) / pv, 0.002, 1e-4, 0.2);
+      return gridSeam(u, v, freqU, freqV, halfU, halfV, num(p.stagger, 0, 0, 1));
+    }
+    case "tileJitter": {
+      const [freqU, freqV] = resolvePitchPair(signal, tiling, normalizeMeters, 1);
+      return tileJitter(u, v, freqU, freqV, typeof p.seed === "number" ? p.seed : seed);
+    }
+    case "trafficWear": {
+      const scale = normalizeMeters ? tiling?.tileMeters ?? 1 : 1;
+      const freq = num((p.noiseScale as number | undefined) ?? 2, 2, 0.01, 128) * scale;
+      return trafficWear(u, v, freq, seed, num(p.intensity, 0.4, 0, 1));
+    }
+    case "edgeGrime": {
+      const tileMeters = tiling?.tileMeters ?? 1;
+      const uvU = normalizeMeters ? u : u / tileMeters;
+      const uvV = normalizeMeters ? v : v / tileMeters;
+      const bandUv = num(p.bandMeters, tileMeters * 0.2, 1e-4, tileMeters * 0.5) / tileMeters;
+      return edgeGrime(uvU, uvV, bandUv, num(p.falloff, 1.6, 0.2, 8));
+    }
+    case "wetness": {
+      const scale = normalizeMeters ? tiling?.tileMeters ?? 1 : 1;
+      const freq = num((p.noiseScale as number | undefined) ?? 2, 2, 0.01, 128) * scale;
+      return wetness(u, v, freq, seed, num(p.coverage, 0.2, 0, 1));
+    }
     default:
       return 0.5;
   }
@@ -301,12 +376,19 @@ function layerEdits(layer: MaterialLayerDecl, signal: number): ChannelEdits {
   }
   const ao = layer.ao;
   if (ao) {
-    if (ao.target !== undefined) edits.ao = num(ao.target, 1);
-    else if (ao.add !== undefined) edits.aoDelta = ao.add;
+    if (ao.target !== undefined) {
+      // 与 roughness.target 同口径：mask 缺省由本层信号承担，AO 只压在被信号命中的区域。
+      edits.aoTarget = num(ao.target, 1);
+      edits.aoMask = num(ao.mask, signal);
+    } else if (ao.add !== undefined) edits.aoDelta = ao.add;
   }
   if (layer.height) {
     if (layer.height.value !== undefined) edits.height = num(layer.height.value, 0.5);
-    else if (layer.height.add !== undefined) edits.heightAdd = layer.height.add;
+    else if (layer.height.add !== undefined) {
+      // 高度增量按本层信号加权：缝线/凹槽只在下压命中处生效，不能整片压低。
+      edits.heightAdd = layer.height.add;
+      edits.heightAddMask = signal;
+    }
   } else {
     // 信号本身就是微表面起伏：缺省写入高度通道，供贴图法线与几何置换共用同一高度场。
     edits.height = signal;

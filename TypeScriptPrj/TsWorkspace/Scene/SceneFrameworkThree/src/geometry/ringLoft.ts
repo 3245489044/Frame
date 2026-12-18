@@ -205,14 +205,43 @@ export function ringLoft(spec: RingLoftSpec): RingLoftResult {
   geometry.setIndex(indices);
   // 法线唯一出口：边相邻折痕合并（端盖隔离）→ 涂装保留法线。
   creaseNormalsByEdge(geometry, { creaseDeg: spec.crease ?? 45, capVertices: capVertexSet });
+  let output = geometry;
+  let mappedOuter = outerTriangles;
+  let mappedCaps = capTriangles;
   if (spec.paint) {
-    paintGeometry(geometry, { ...spec.paint, crease: spec.crease ?? 45, keepNormals: true });
+    // paintGeometry 返回新的非索引几何（写入 color/aSurf 并过滤退化三角），必须接回返回值。
+    // 过滤后三角顺序保持，仅剔除面积 <1e-11 的退化三角；按同一条件换算外壁/端盖段索引。
+    const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const idxAttr = geometry.getIndex()!;
+    const oldTriCount = idxAttr.count / 3;
+    const remap = new Int32Array(oldTriCount).fill(-1);
+    let nextTri = 0;
+    for (let t = 0; t < oldTriCount; t += 1) {
+      const ia = idxAttr.getX(t * 3);
+      const ib = idxAttr.getX(t * 3 + 1);
+      const ic = idxAttr.getX(t * 3 + 2);
+      const ax = pos.getX(ia), ay = pos.getY(ia), az = pos.getZ(ia);
+      const e1x = pos.getX(ib) - ax, e1y = pos.getY(ib) - ay, e1z = pos.getZ(ib) - az;
+      const e2x = pos.getX(ic) - ax, e2y = pos.getY(ic) - ay, e2z = pos.getZ(ic) - az;
+      const area2 = Math.hypot(
+        e1y * e2z - e1z * e2y,
+        e1z * e2x - e1x * e2z,
+        e1x * e2y - e1y * e2x,
+      );
+      if (area2 < 1e-11) continue;
+      remap[t] = nextTri;
+      nextTri += 1;
+    }
+    mappedOuter = outerTriangles.map((t) => remap[t] ?? -1).filter((t) => t >= 0);
+    mappedCaps = capTriangles.map((t) => remap[t] ?? -1).filter((t) => t >= 0);
+    output = paintGeometry(geometry, { ...spec.paint, crease: spec.crease ?? 45, keepNormals: true });
+    geometry.dispose();
   }
   return {
-    geometry,
+    geometry: output,
     ringCount: ringsIn.length,
     ringSize: count,
-    outerTriangles,
-    capTriangles,
+    outerTriangles: mappedOuter,
+    capTriangles: mappedCaps,
   };
 }

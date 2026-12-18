@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>Usharp → 声明式工作流投影适配器</ModuleRule_Title>
+    <ModuleRule_Description>把 .ushar 的 [Flow]/[Node] 声明经 UsharpCompilation 校验后投影为宿主无关的 WorkflowCatalogSpec（命令/动作/流程/步骤/条件/端口/诊断）；不执行、不包含宿主业务语义。</ModuleRule_Description>
+    <ModuleRule_Keywords>Usharp;声明式工作流;投影;适配器;Flow;Node</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="只做声明投影：复用 UsharpCompilation 编译/闸A，不重写解析器" />
+    <ModuleRule_Rule Include="输出中性模型（Modules.Frameworks.DeclarativeWorkflow）；不引用 Agent.Tool 或任何产品领域类型" />
+    <ModuleRule_Rule Include="编译诊断单向透出（含文件/行号）；声明错误不得静默丢弃或降级" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Usharp.Adapters.Workflow</RootNamespace>
+    <AssemblyName>Usharp.Adapters.Workflow</AssemblyName>
+    <Description>Usharp → 声明式工作流投影适配器</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Usharp.Semantics\Usharp.Semantics.csproj" />
+  </ItemGroup>
+
+</Project>

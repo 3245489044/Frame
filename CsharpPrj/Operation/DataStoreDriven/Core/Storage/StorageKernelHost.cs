@@ -5,6 +5,7 @@ using UniversalWorkflowFramework.StorageFramework.Abstractions;
 using UniversalWorkflowFramework.StorageFramework.Configuration;
 using UniversalWorkflowFramework.StorageFramework.Core;
 using UniversalWorkflowFramework.StorageFramework.Sqlite;
+using SqliteConnectionFactory = Operation.DataStoreDriven.Sqlite.SqliteConnectionFactory;
 
 namespace Operation.DataStoreDriven.Core;
 

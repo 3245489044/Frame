@@ -7,6 +7,7 @@ using Modules.Node.Projection;
 using Operation.DataStoreDriven.Sqlite;
 using UniversalWorkflowFramework.StorageFramework.Abstractions;
 using UniversalWorkflowFramework.StorageFramework.Sqlite;
+using SqliteConnectionFactory = Operation.DataStoreDriven.Sqlite.SqliteConnectionFactory;
 
 namespace Operation.DataStoreDriven.Instances;
 

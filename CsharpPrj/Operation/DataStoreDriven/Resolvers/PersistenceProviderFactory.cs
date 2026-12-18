@@ -9,6 +9,7 @@ using Operation.DataStoreDriven.Local;
 using Operation.DataStoreDriven.ReferenceSchema;
 using Operation.DataStoreDriven.Sqlite;
 using UniversalWorkflowFramework.StorageFramework.Sqlite;
+using SqliteConnectionFactory = Operation.DataStoreDriven.Sqlite.SqliteConnectionFactory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using UniversalWorkflowFramework.Core.Interfaces;

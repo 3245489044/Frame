@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>基础通用声明式工作流运行时（DeclarativeWorkflow）</ModuleRule_Title>
+    <ModuleRule_Layer>2</ModuleRule_Layer>
+    <ModuleRule_Description>领域无关的声明式工作流运行时：编译产物索引（命令/动作/多 flow 路由）、handler 注册与启动校验、步骤上下文与命名端口、参数/结果/字段条件、超时/循环/早停/失败短路、输出映射与执行轨迹。宿主只提供原子 handler 与领域出口映射；不包含任何 Agent.Tool 业务词、表名或响应 schema。</ModuleRule_Description>
+    <ModuleRule_Keywords>声明式工作流;工作流运行时;命令动作路由;handler注册;端口;条件;运行时</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：不引用产品工程、领域模块或 UI/WinForms 框架；保持 CLI 冷启动轻量" />
+    <ModuleRule_Rule Include="只解释声明模型，不解析 .ushar 源文本（声明投影由 Usharp 适配层负责）" />
+    <ModuleRule_Rule Include="声明漂移必须显式诊断：缺 handler/缺 predicate/重复命令动作/重复步骤在装配期失败，禁静默回退" />
+    <ModuleRule_Rule Include="节点 handler 通过 WorkflowStepContext 读写端口，禁止依赖外层闭包隐式状态作为框架契约" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Modules.Frameworks.DeclarativeWorkflow</AssemblyName>
+    <RootNamespace>Modules.Frameworks.DeclarativeWorkflow</RootNamespace>
+    <Description>基础通用声明式工作流运行时</Description>
+  </PropertyGroup>
+
+</Project>

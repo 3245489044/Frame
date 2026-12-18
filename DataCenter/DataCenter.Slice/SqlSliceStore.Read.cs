@@ -15,10 +15,15 @@ internal sealed partial class SqlSliceStore
 
     public byte[]? GetBlob(ContentId id)
     {
-        using var command = _commands.CreateCommand("SELECT data FROM slice_blob WHERE hash=@h LIMIT 1;");
-        command.Add("@h", id.Hash);
-        return command.ExecuteScalar() as byte[];
+        var rows = _commands.Query(
+            "SELECT codec, data FROM slice_blob WHERE hash=@h LIMIT 1;",
+            row => new BlobRow(row.NullableText(0), row.Bytes(1)),
+            new Dictionary<string, object> { ["@h"] = id.Hash });
+        if (rows.Count == 0 || rows[0].Data is null) return null;
+        return SliceBlobCodec.Decode(rows[0].Codec, rows[0].Data);
     }
+
+    private readonly record struct BlobRow(string? Codec, byte[]? Data);
 
     private static readonly string ChangeSelectColumns = string.Join(",", SliceSchema.ChangeColumns);
 

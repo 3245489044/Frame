@@ -1,3 +1,5 @@
+using Plate.Distill;
+
 namespace Modules.Frameworks.BaseContextKernel;
 
 public enum AssetCompactionActionKind
@@ -44,18 +46,35 @@ public static class AssetCompactionPlanner
         }
 
         var alive = list.Where(c => c.IsAlive && !c.IsEmpty)
+            .OrderByDescending(c => VerificationRank(c.Verification))
+            .ThenByDescending(c => c.ReuseCount)
+            .ThenByDescending(c => c.SourceCount)
+            .ThenByDescending(c => c.UpdatedAtUtc ?? DateTimeOffset.MinValue)
+            .ThenBy(c => c.AssetId, StringComparer.Ordinal)
+            .ToList();
+        var dedupe = DistillDeduplicator.Dedupe(alive.Select(c => new DistillRecord(
+            c.AssetId, c.Kind, contentDigest: c.ContentDigest, summary: c.CanonicalKey,
+            evidenceRefs: new[] { c.AssetId })).ToList());
+        var uniqueIds = new HashSet<string>(dedupe.Unique.Select(r => r.RecordId), StringComparer.Ordinal);
+        var byId = alive.ToDictionary(c => c.AssetId, StringComparer.Ordinal);
+        foreach (var drop in dedupe.Drops)
+        {
+            if (!byId.TryGetValue(drop.ItemId, out var dropped)) continue;
+            var keeper = string.IsNullOrWhiteSpace(dropped.ContentDigest)
+                ? null
+                : alive.FirstOrDefault(c => uniqueIds.Contains(c.AssetId)
+                    && string.Equals(c.ContentDigest, dropped.ContentDigest, StringComparison.OrdinalIgnoreCase));
+            if (keeper is null) continue;
+            actions.Add(new AssetCompactionAction(dropped.AssetId, AssetCompactionActionKind.Merge,
+                keeper.AssetId, drop.Reason));
+        }
+        var uniqueAlive = alive.Where(c => uniqueIds.Contains(c.AssetId))
             .GroupBy(c => string.IsNullOrWhiteSpace(c.CanonicalKey)
                 ? (c.Kind + "|" + (c.ScopeKey ?? string.Empty) + "|" + (c.ContentDigest ?? string.Empty))
                 : c.CanonicalKey, StringComparer.OrdinalIgnoreCase);
-        foreach (var group in alive)
+        foreach (var group in uniqueAlive)
         {
-            var ordered = group
-                .OrderByDescending(c => VerificationRank(c.Verification))
-                .ThenByDescending(c => c.ReuseCount)
-                .ThenByDescending(c => c.SourceCount)
-                .ThenByDescending(c => c.UpdatedAtUtc ?? DateTimeOffset.MinValue)
-                .ThenBy(c => c.AssetId, StringComparer.Ordinal)
-                .ToList();
+            var ordered = group.ToList();
             var keeper = ordered[0];
             actions.Add(new AssetCompactionAction(keeper.AssetId, AssetCompactionActionKind.Keep, Reason: "canonical-survivor"));
             foreach (var duplicate in ordered.Skip(1))

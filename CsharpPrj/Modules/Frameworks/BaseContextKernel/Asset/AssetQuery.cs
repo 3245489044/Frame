@@ -1,3 +1,5 @@
+using Plate.Distill;
+
 namespace Modules.Frameworks.BaseContextKernel;
 
 /// <summary>资产检索计划：把作用域、路径、关键词、标签、类型与预算统一成可解释查询模型。</summary>
@@ -48,6 +50,7 @@ public sealed record AssetCandidate
     public double Confidence { get; init; } = 1.0;
     public int TokenEstimate { get; init; }
     public AssetFreshnessState Freshness { get; init; } = AssetFreshnessState.Unknown;
+    public ValueAssessment? ValueAssessment { get; init; }
 }
 
 public sealed record AssetScoreDecision(
@@ -83,16 +86,21 @@ public static class AssetQueryEvaluator
             return new AssetScoreDecision(false, 0, string.Empty, "kind-filtered");
 
         var kinds = candidate.Kind.ToLowerInvariant();
-        var score = kinds switch
+        var assessment = candidate.ValueAssessment;
+        if (assessment is { Class: ValueClass.Discarded })
         {
-            "finding" or "invariant" => 24d,
-            "verification" => 22d,
-            "artifact" or "task_pattern" => 18d,
-            "file_snapshot" => 14d,
-            "tool_result" => 6d,
-            _ => 8d,
-        };
+            return new AssetScoreDecision(false, 0, string.Empty,
+                string.IsNullOrWhiteSpace(assessment.Reason) ? "value-discarded" : assessment.Reason);
+        }
+        var score = 0d;
         var reasons = new List<string> { "kind=" + kinds };
+        if (assessment is not null)
+        {
+            score += (int)assessment.Tier * 12d;
+            score += assessment.Score * 0.5d;
+            reasons.Add("value=" + assessment.Tier + ":" +
+                assessment.Score.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        }
 
         var module = candidate.ModuleKey ?? candidate.Scope?.Key.Split('/').ElementAtOrDefault(1);
         if (!string.IsNullOrWhiteSpace(module) && !string.IsNullOrWhiteSpace(plan.Scope?.ModuleKey))
@@ -165,16 +173,6 @@ public static class AssetQueryEvaluator
             }
         }
 
-        if (candidate.Verification.StartsWith("verified", StringComparison.OrdinalIgnoreCase)
-            || candidate.Verification.Equals("recorded", StringComparison.OrdinalIgnoreCase))
-            score += 10;
-        else if (candidate.Verification.Equals("candidate", StringComparison.OrdinalIgnoreCase))
-            score += 4;
-        score += Math.Max(-5, Math.Min(10, candidate.Confidence * 10));
-        score += Math.Min(8, Math.Max(0, candidate.ReuseCount));
-        if (candidate.TokenEstimate > 0 && candidate.TokenEstimate <= 160) score += 3;
-        if (candidate.TokenEstimate > 800) score -= 10;
-        if (candidate.Freshness == AssetFreshnessState.Stale) score -= 12;
         if (visibilityName is "project" or "global") score += 6;
         else if (visibilityName == "module") score += 4;
 

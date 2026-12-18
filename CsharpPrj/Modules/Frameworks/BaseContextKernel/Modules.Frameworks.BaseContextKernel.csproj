@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup Label="ModuleRule_Rules">
-    <ModuleRule_Rule Include="BCL-only：零 ProjectReference；禁止引用 Share.*/Strategy.*/Operation.*/Agent.* 与任何 UI/存储驱动类型" />
+    <ModuleRule_Rule Include="BCL-only：仅允许引用 Plate.Distill（BCL-only 纯模型）；禁止引用 Share.*/Strategy.*/Operation.*/Agent.* 与任何 UI/存储驱动类型" />
     <ModuleRule_Rule Include="零 IO：真实库/文件/进程访问经端口由宿主实现；本工程只提供纯模型、纯函数与内存测试实现" />
     <ModuleRule_Rule Include="零业务域词：不出现 building/form/建筑等业务词；作用域键与配方内容由业务模块通过数据提供" />
     <ModuleRule_Rule Include="状态单源：终态映射只由 RunLifecycle 判定；用量只由 RunUsageAccumulator 累加（单次字段优先，累计字段只作兼容快照）" />
@@ -25,7 +25,11 @@
     <OutputType>Library</OutputType>
     <RootNamespace>Modules.Frameworks.BaseContextKernel</RootNamespace>
     <AssemblyName>Modules.Frameworks.BaseContextKernel</AssemblyName>
-    <Description>基础上下文数据内核 — 作用域/状态用量/Blob/投影/基础历史与任务/上下文规划（BCL-only，零 ProjectReference）</Description>
+    <Description>基础上下文数据内核 — 作用域/状态用量/Blob/投影/基础历史与任务/上下文规划（BCL-only + Plate.Distill）</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(Proj_Distill)" />
+  </ItemGroup>
 
 </Project>

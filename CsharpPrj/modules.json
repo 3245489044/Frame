@@ -185,6 +185,7 @@
     "DataManage.Sqlite": "Plate\\DataManage\\DataManage.Sqlite\\DataManage.Sqlite.csproj",
     "DataManage.PathManager": "Plate\\DataManage\\DataManage.PathManager\\DataManage.PathManager.csproj",
     "DslMethod": "Plate\\DslMethod\\DslMethod.csproj",
+    "Distill": "Plate\\Distill\\Plate.Distill.csproj",
     "StructuralWalk": "Plate\\StructuralWalk\\StructuralWalk.csproj",
     "HtmlViewer": "Plate\\HtmlViewer\\HtmlViewer.csproj",
     "Plate.Surface": "Plate\\Surface\\Plate.Surface.csproj",

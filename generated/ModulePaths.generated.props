@@ -1,7 +1,7 @@
 <!--
   此文件由 Generate-ModulePaths.ps1 自动生成，请勿手动编辑。
   模块目录定义请修改 Frame/CsharpPrj/modules.json，然后重新运行 Generate-ModulePaths.ps1。
-  生成时间: 2026-12-18 20:48:21
+  生成时间: 2026-12-19 02:02:32
 -->
 <Project>
 
@@ -132,6 +132,7 @@
     <Mod_DataManage_Sqlite>$(CsharpPrjDir)Plate\DataManage\DataManage.Sqlite\</Mod_DataManage_Sqlite>
     <Mod_DataManage_PathManager>$(CsharpPrjDir)Plate\DataManage\DataManage.PathManager\</Mod_DataManage_PathManager>
     <Mod_DslMethod>$(CsharpPrjDir)Plate\DslMethod\</Mod_DslMethod>
+    <Mod_Distill>$(CsharpPrjDir)Plate\Distill\</Mod_Distill>
     <Mod_StructuralWalk>$(CsharpPrjDir)Plate\StructuralWalk\</Mod_StructuralWalk>
     <Mod_HtmlViewer>$(CsharpPrjDir)Plate\HtmlViewer\</Mod_HtmlViewer>
     <Mod_Plate_Surface>$(CsharpPrjDir)Plate\Surface\</Mod_Plate_Surface>
@@ -323,6 +324,7 @@
     <Proj_DataManage_Sqlite>$(CsharpPrjDir)Plate\DataManage\DataManage.Sqlite\DataManage.Sqlite.csproj</Proj_DataManage_Sqlite>
     <Proj_DataManage_PathManager>$(CsharpPrjDir)Plate\DataManage\DataManage.PathManager\DataManage.PathManager.csproj</Proj_DataManage_PathManager>
     <Proj_DslMethod>$(CsharpPrjDir)Plate\DslMethod\DslMethod.csproj</Proj_DslMethod>
+    <Proj_Distill>$(CsharpPrjDir)Plate\Distill\Plate.Distill.csproj</Proj_Distill>
     <Proj_StructuralWalk>$(CsharpPrjDir)Plate\StructuralWalk\StructuralWalk.csproj</Proj_StructuralWalk>
     <Proj_HtmlViewer>$(CsharpPrjDir)Plate\HtmlViewer\HtmlViewer.csproj</Proj_HtmlViewer>
     <Proj_Plate_Surface>$(CsharpPrjDir)Plate\Surface\Plate.Surface.csproj</Proj_Plate_Surface>

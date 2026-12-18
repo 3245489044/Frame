@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>通用数据蒸馏与价值分层框架</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>平台级通用蒸馏提效框架（BCL-only）：提供提示词/基础方向与逻辑、调用编排（批量/缓存/预算）、输出契约与决策落账；价值/分层/聚拢/改进/取舍决策权在 LLM（宿主调用 DeepSeek API）；零 IO/零网络/零业务词。</ModuleRule_Description>
+    <ModuleRule_Keywords>蒸馏;提示词;编排;提效;决策落账;输出契约;纯函数;收敛治理</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="零 ProjectReference 为硬约束（BCL-only）：仅依赖 System.*；任何宿主可托管，禁引 SQLite/网络/第三方包" />
+    <ModuleRule_Rule Include="决策权在 LLM：价值/分层/聚拢/改进/取舍由 LLM 返回；框架只提供提示词/方向/逻辑、机械提效与契约校验，不重算/不覆盖 LLM 裁决" />
+    <ModuleRule_Rule Include="零 IO/零网络/零时钟：时间由输入记录携带；同输入 + 同策略 + 同版本 -> 同计划/同缓存键/同校验结果" />
+    <ModuleRule_Rule Include="不含领域词与运行上下文字段：Kind 与判据文本由消费方配置注入，框架只承载机制与通用受控词" />
+    <ModuleRule_Rule Include="不静默丢弃：所有丢弃/拒绝/预算截断/规则缺失必须带 Reason 或 Warning，禁隐式默认值与兜底判定" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Plate.Distill</RootNamespace>
+    <AssemblyName>Plate.Distill</AssemblyName>
+    <Description>平台级通用数据蒸馏与价值分层框架（BCL-only，零 IO/网络/业务词）</Description>
+  </PropertyGroup>
+
+</Project>

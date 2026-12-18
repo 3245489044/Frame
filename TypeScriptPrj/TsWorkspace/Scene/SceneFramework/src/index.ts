@@ -525,6 +525,9 @@ export type {
 export { BuildScheduler } from "./runtime/buildScheduler.js";
 export type { StagePlanEntry } from "./runtime/stagePlan.js";
 export { orderStages, planStages, runStagesNow, satisfiesStage } from "./runtime/stagePlan.js";
+export * from "./runtime/lruCache.js";
+export * from "./runtime/stableKey.js";
+export * from "./render/metadata.js";
 export type {
   DisposableWorld,
   WorldHandleOf,
@@ -566,3 +569,5 @@ export {
 
 export type { ViewportInput } from "./render/viewport.js";
 export { resolveContainerSize, resolveViewportSize } from "./render/viewport.js";
+
+

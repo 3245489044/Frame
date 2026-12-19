@@ -126,7 +126,7 @@ public sealed class DistillPromptBuilder : IDistillPromptBuilder
         builder.AppendLine("- Derived relations must be Derived only and must not enter the long-term fact pool.");
         builder.AppendLine("- Non-substantive/placeholder content must be Discarded or kept Raw.");
         builder.AppendLine("- Every decision must include Reason, Reasons and EvidenceRefs; missing fields must be rejected by the contract.");
-        builder.AppendLine("Output schema:");
+        builder.AppendLine("Respond with a JSON object matching this output schema:");
         builder.AppendLine(policy.OutputSchemaJson.Trim());
         return builder.ToString().TrimEnd();
     }

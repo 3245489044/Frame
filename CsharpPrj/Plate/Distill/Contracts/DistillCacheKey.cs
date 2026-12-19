@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -14,14 +15,17 @@ public sealed record DistillCacheKey(
     string PromptVersion,
     string Model,
     string ModelVersion,
-    string ParamsDigest)
+    string ParamsDigest,
+    string PromptDigest = "",
+    string ContextDigest = "")
 {
     public static DistillCacheKey Create(
         string recordDigest,
         PromptSpec spec,
         string model,
         string modelVersion,
-        string? paramsDigest = null)
+        string? paramsDigest = null,
+        DistillPromptContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         if (string.IsNullOrWhiteSpace(recordDigest)) throw new ArgumentException("distill-cache-record-digest-empty", nameof(recordDigest));
@@ -35,7 +39,34 @@ public sealed record DistillCacheKey(
             spec.PromptVersion,
             model.Trim(),
             modelVersion.Trim(),
-            string.IsNullOrWhiteSpace(paramsDigest) ? string.Empty : paramsDigest!.Trim());
+            string.IsNullOrWhiteSpace(paramsDigest) ? string.Empty : paramsDigest!.Trim(),
+            ComputePromptDigest(spec),
+            ComputeContextDigest(context));
+    }
+
+    public static string ComputePromptDigest(PromptSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        var text = string.Join("\u001f", spec.SystemPrompt ?? string.Empty, spec.UserTemplate ?? string.Empty,
+            spec.OutputSchemaJson ?? string.Empty);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+    }
+
+    public static string ComputeContextDigest(DistillPromptContext? context)
+    {
+        if (context is null) return string.Empty;
+        var extras = context.ExtraSignals is null
+            ? string.Empty
+            : string.Join(",", context.ExtraSignals.OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => p.Key + "=" + p.Value));
+        var text = string.Join("\u001f",
+            context.IsFresh ? "1" : "0",
+            context.HasSourceDigest ? "1" : "0",
+            context.ReuseCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            context.SuccessDelta.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            context.FailureDelta.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            extras);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
     }
 
     public string Compute()
@@ -44,7 +75,8 @@ public sealed record DistillCacheKey(
         if (string.IsNullOrWhiteSpace(PromptVersion)) throw new InvalidOperationException("distill-cache-prompt-version-empty");
         if (string.IsNullOrWhiteSpace(ModelVersion)) throw new InvalidOperationException("distill-cache-model-version-empty");
         var payload = string.Join("\u001f", RecordDigest, PromptId ?? string.Empty, PromptVersion,
-            Model ?? string.Empty, ModelVersion, ParamsDigest ?? string.Empty);
+            Model ?? string.Empty, ModelVersion, ParamsDigest ?? string.Empty,
+            PromptDigest ?? string.Empty, ContextDigest ?? string.Empty);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
 }

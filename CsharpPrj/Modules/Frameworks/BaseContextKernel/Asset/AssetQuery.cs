@@ -19,6 +19,12 @@ public sealed record AssetQueryPlan
     public int MaxAssets { get; init; } = 20;
     public int MaxChars { get; init; } = 6000;
     public string? WorkspaceRoot { get; init; }
+    /// <summary>candidate 资产配额（绝对上限，默认 2）与比例上限（默认 0.2）。</summary>
+    public int MaxCandidateAssets { get; init; } = 2;
+    public double MaxCandidateRatio { get; init; } = 0.2d;
+    /// <summary>candidate 状态降权系数（默认 0.7）与低置信隔离下限（默认 0.2）。</summary>
+    public double CandidateScoreFactor { get; init; } = 0.7d;
+    public double QuarantineBelowConfidence { get; init; } = 0.2d;
 
     public void Validate()
     {
@@ -51,6 +57,10 @@ public sealed record AssetCandidate
     public int TokenEstimate { get; init; }
     public AssetFreshnessState Freshness { get; init; } = AssetFreshnessState.Unknown;
     public ValueAssessment? ValueAssessment { get; init; }
+    public string Status { get; init; } = "active";
+    public string? Origin { get; init; }
+    public bool ConflictFlag { get; init; }
+    public bool EvidenceResolved { get; init; } = true;
 }
 
 public sealed record AssetScoreDecision(
@@ -84,6 +94,21 @@ public static class AssetQueryEvaluator
             return new AssetScoreDecision(false, 0, string.Empty, "not-fresh");
         if (plan.Kinds.Count > 0 && !plan.Kinds.Contains(candidate.Kind, StringComparer.OrdinalIgnoreCase))
             return new AssetScoreDecision(false, 0, string.Empty, "kind-filtered");
+
+        // 状态感知：quarantined/superseded/stale/archived 与冲突项永不进入检索。
+        var status = string.IsNullOrWhiteSpace(candidate.Status) ? "active" : candidate.Status.Trim().ToLowerInvariant();
+        if (status is "quarantined" or "superseded" or "stale" or "archived")
+            return new AssetScoreDecision(false, 0, string.Empty, "status:" + status);
+        if (candidate.ConflictFlag)
+            return new AssetScoreDecision(false, 0, string.Empty, "conflict");
+        var isCandidate = status == "candidate";
+        if (isCandidate)
+        {
+            if (!candidate.EvidenceResolved)
+                return new AssetScoreDecision(false, 0, string.Empty, "candidate-evidence-unresolved");
+            if (candidate.Confidence < plan.QuarantineBelowConfidence)
+                return new AssetScoreDecision(false, 0, string.Empty, "candidate-low-confidence");
+        }
 
         var kinds = candidate.Kind.ToLowerInvariant();
         var assessment = candidate.ValueAssessment;
@@ -175,6 +200,22 @@ public static class AssetQueryEvaluator
 
         if (visibilityName is "project" or "global") score += 6;
         else if (visibilityName == "module") score += 4;
+
+        var verification = (candidate.Verification ?? string.Empty).Trim().ToLowerInvariant();
+        if (verification is "verified" or "curated")
+        {
+            score += 6;
+            reasons.Add("verification=" + verification);
+        }
+        if (isCandidate)
+        {
+            score *= Math.Clamp(plan.CandidateScoreFactor, 0.05d, 1d);
+            reasons.Add("status=candidate");
+        }
+        else
+        {
+            reasons.Add("status=" + status);
+        }
 
         if (score < -15) return new AssetScoreDecision(false, score, string.Join(",", reasons), "low-score");
         return new AssetScoreDecision(true, score, string.Join(",", reasons));

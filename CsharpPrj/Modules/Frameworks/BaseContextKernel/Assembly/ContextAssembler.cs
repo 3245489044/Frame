@@ -21,6 +21,9 @@ public sealed record ContextAssemblyAsset(
     int TokenEstimate = 0)
 {
     public string? SourceKind { get; init; }
+    public string? Status { get; init; }
+    public string? Origin { get; init; }
+    public bool ConflictFlag { get; init; }
 }
 
 public sealed record ContextAssemblyDrop(string ItemId, string Reason);
@@ -153,8 +156,12 @@ public static class ContextAssembler
             || string.Equals(asset.Kind, "distilled_data", StringComparison.OrdinalIgnoreCase)
             ? " source=distilled"
             : string.Empty;
+        var statusSuffix = string.IsNullOrWhiteSpace(asset.Status)
+            ? string.Empty
+            : " status=" + asset.Status.Trim().ToLowerInvariant();
         return "- " + asset.Kind
             + sourceSuffix
+            + statusSuffix
             + " score=" + asset.Score.ToString("0.0", CultureInfo.InvariantCulture)
             + " verification=" + asset.Verification
             + " reuse=" + asset.ReuseCount.ToString(CultureInfo.InvariantCulture)

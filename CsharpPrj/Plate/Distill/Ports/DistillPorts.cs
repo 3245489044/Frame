@@ -13,7 +13,11 @@ public sealed record DistillCompletion(
     string ModelVersion,
     string? Content,
     string? Error,
-    string ResponseDigest)
+    string ResponseDigest,
+    int? InputTokens = null,
+    int? OutputTokens = null,
+    int? CacheReadTokens = null,
+    long ElapsedMs = 0)
 {
     public bool IsSuccess => Error is null && !string.IsNullOrWhiteSpace(Content);
 }

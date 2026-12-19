@@ -137,6 +137,9 @@ public sealed class SqliteSelectItem
     public static SqliteSelectItem Count(string? alias = null)
         => new("COUNT(*)" + Alias(alias));
 
+    public static SqliteSelectItem CountDistinct(string column, string? alias = null)
+        => new($"COUNT(DISTINCT {SqliteAtoms.Qualify(column)})" + Alias(alias));
+
     public static SqliteSelectItem Sum(string column, string? alias = null, bool coalesceZero = false)
         => Sum(SqliteExpression.Column(column), alias, coalesceZero);
 
@@ -278,6 +281,9 @@ public sealed class SqliteSelectBuilder
 
     public SqliteSelectBuilder SelectCount(string? alias = null)
         => Select(SqliteSelectItem.Count(alias));
+
+    public SqliteSelectBuilder SelectCountDistinct(string column, string? alias = null)
+        => Select(SqliteSelectItem.CountDistinct(column, alias));
 
     public SqliteSelectBuilder Where(SqlitePredicate predicate)
     {

@@ -13,6 +13,9 @@ public readonly struct SqliteRow
 
     public bool IsNull(int index) => _reader.IsDBNull(index);
 
+    /// <summary>结果集列数（供映射器校验列数与声明一致）。</summary>
+    public int FieldCount => _reader.FieldCount;
+
     public long Long(int index) => SqliteValue.Long(_reader.GetValue(index));
 
     public int Int32(int index) => (int)Long(index);

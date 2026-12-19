@@ -18,7 +18,10 @@ public sealed record ContextAssemblyAsset(
     string? CreatedByTaskKey = null,
     string? UpdatedAtUtc = null,
     string? Reason = null,
-    int TokenEstimate = 0);
+    int TokenEstimate = 0)
+{
+    public string? SourceKind { get; init; }
+}
 
 public sealed record ContextAssemblyDrop(string ItemId, string Reason);
 
@@ -146,7 +149,12 @@ public static class ContextAssembler
         ArgumentNullException.ThrowIfNull(asset);
         var target = asset.Path ?? asset.Summary ?? asset.AssetId;
         if (target.Length > 160) target = target[..160];
+        var sourceSuffix = string.Equals(asset.SourceKind, "distill", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(asset.Kind, "distilled_data", StringComparison.OrdinalIgnoreCase)
+            ? " source=distilled"
+            : string.Empty;
         return "- " + asset.Kind
+            + sourceSuffix
             + " score=" + asset.Score.ToString("0.0", CultureInfo.InvariantCulture)
             + " verification=" + asset.Verification
             + " reuse=" + asset.ReuseCount.ToString(CultureInfo.InvariantCulture)

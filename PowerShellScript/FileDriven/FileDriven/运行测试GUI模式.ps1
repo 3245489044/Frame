@@ -55,6 +55,11 @@ param(
     # 适用脚本/即时指令执行（结果经命名管道回读）；GUI 渲染/布局检查等功能不适用。
     [switch]$Headless,
 
+    # Agent 请求体显式通道（有值命名参数）：不依赖 PowerShell 位置绑定。
+    # 禁止 -Headless "<path>" 形态——无值 switch 后的路径会落到 Position=0 的 $ScriptName，被当作测试脚本执行。
+    # 与位置参数 $ScriptName 互斥（同时给出即通道歧义，显式报错）。
+    [string]$RequestFile = "",
+
     # 剩余位置参数：用于承载 `run 2` 这类被 bat 按空格拆开的指令（其余参数忽略）
     [Parameter(ValueFromRemainingArguments=$true)]
     [string[]]$RemainingArgs = @()
@@ -81,6 +86,64 @@ function Write-LauncherLog {
     } catch {
         # 日志写入失败不阻断主流程
     }
+}
+
+function Resolve-InstantRequestBody {
+    <#
+    .SYNOPSIS
+        即时指令请求体来源解析（唯一实现）：-RequestFile 显式命名参数 > 位置参数 $ScriptName > 环境变量 FILEDRIVEN_INSTANT_BODY。
+    .DESCRIPTION
+        显式通道（-RequestFile / 环境变量）不经 PowerShell 位置绑定；$ScriptName 只承载脚本名。
+        -RequestFile 与 $ScriptName 互斥（同时给出即通道歧义，显式报错）。
+        Agent 临时请求脚本（agent_tool_*）经位置参数传入 ⇒ 拒绝（禁止落回「当测试脚本执行」的旧歧义路径）。
+        返回 @{ Body; Source; Error }（Source ∈ request-file|positional|env|none）。
+    #>
+    param([string]$RequestFile = "", [string]$EnvBody = "", [string]$ScriptName = "")
+
+    if (-not [string]::IsNullOrWhiteSpace($RequestFile)) {
+        if (-not [string]::IsNullOrWhiteSpace($ScriptName)) {
+            return @{ Body = $null; Source = 'request-file'; Error = "同时给出脚本名（$ScriptName）与 -RequestFile，请求通道歧义；请二选一。" }
+        }
+        if (-not (Test-Path -LiteralPath $RequestFile)) {
+            return @{ Body = $null; Source = 'request-file'; Error = "请求文件不存在：$RequestFile" }
+        }
+        try {
+            $text = Get-Content -LiteralPath $RequestFile -Raw -Encoding UTF8
+        }
+        catch {
+            return @{ Body = $null; Source = 'request-file'; Error = "请求文件读取失败：$($_.Exception.Message)" }
+        }
+        if ([string]::IsNullOrWhiteSpace($text)) {
+            return @{ Body = $null; Source = 'request-file'; Error = "请求文件为空：$RequestFile" }
+        }
+        $parsedRequest = $null
+        try { $parsedRequest = $text | ConvertFrom-Json } catch { $parsedRequest = $null }
+        if ($null -ne $parsedRequest) {
+            $props = @($parsedRequest.PSObject.Properties.Name)
+            # FileDriven 脚本（含 commands 数组）⇒ 以绝对路径交给运行器；即时指令（含 action）⇒ 以 JSON 文本交给 Raw-Body 合成。
+            if ($props -contains 'commands') {
+                return @{ Body = (Resolve-Path -LiteralPath $RequestFile).Path; Source = 'request-file-script'; Error = $null }
+            }
+            if ($props -contains 'action') {
+                return @{ Body = $text; Source = 'request-file'; Error = $null }
+            }
+        }
+        return @{ Body = $null; Source = 'request-file'; Error = "请求文件既非 FileDriven 脚本（commands）也非即时指令（action）：$RequestFile" }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ScriptName)) {
+        $probe = $ScriptName.Trim()
+        if ([System.IO.Path]::GetFileName($probe) -like 'agent_tool_*') {
+            return @{ Body = $null; Source = 'positional'; Error = "检测到 Agent 临时请求脚本经位置参数传入（$ScriptName）；请改用 -RequestFile <path> 显式通道。" }
+        }
+        return @{ Body = $ScriptName; Source = 'positional'; Error = $null }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($EnvBody)) {
+        return @{ Body = $EnvBody; Source = 'env'; Error = $null }
+    }
+
+    return @{ Body = $null; Source = 'none'; Error = $null }
 }
 
 function Wait-InteractivePause {
@@ -1037,14 +1100,18 @@ $runAction = {
 }
 
 # ============================================
-#  即时指令支持：bat 经环境变量 FILEDRIVEN_INSTANT_BODY 传入 JSON 请求体
-#  （管道输入，规避命令行引号/空格拆分问题）。此处将其视为脚本名交给运行器，
-#  run 分支会自动识别为即时指令（Raw-Body），不经文件解析。
-#  优先级：显式命令行脚本参数优先；无命令行参数时采用管道请求体。
+#  即时指令支持：请求体可由 -RequestFile（显式有值命名参数）、环境变量 FILEDRIVEN_INSTANT_BODY
+#  或位置参数 $ScriptName（兼容形态）传入；run 分支自动识别为即时指令（Raw-Body），不经文件解析。
+#  优先级：-RequestFile > 位置参数 $ScriptName > FILEDRIVEN_INSTANT_BODY（来源解析唯一实现 = Resolve-InstantRequestBody）。
 # ============================================
 $envInstantBody = [System.Environment]::GetEnvironmentVariable("FILEDRIVEN_INSTANT_BODY")
-if (-not [string]::IsNullOrWhiteSpace($envInstantBody) -and [string]::IsNullOrWhiteSpace($ScriptName)) {
-    $ScriptName = $envInstantBody
+$instantRequestBody = Resolve-InstantRequestBody -RequestFile $RequestFile -EnvBody $envInstantBody -ScriptName $ScriptName
+if (-not [string]::IsNullOrWhiteSpace($instantRequestBody.Error)) {
+    Write-Host "[错误] $($instantRequestBody.Error)" -ForegroundColor Red
+    exit 1
+}
+if ($instantRequestBody.Source -in @('request-file', 'request-file-script', 'env')) {
+    $ScriptName = $instantRequestBody.Body
 }
 
 # ★ 兼容双横线写法（bat 文档中的 --list/--info/--dirs/--help/--show）：

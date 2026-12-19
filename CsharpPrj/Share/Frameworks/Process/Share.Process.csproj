@@ -26,6 +26,8 @@
 
   <ItemGroup>
     <ProjectReference Include="$(Proj_Threading)" />
+    <!-- 启动规格契约（LaunchSpec / LaunchSpecBuilder，L1 BCL-only）：LauncherProcess 消费调用方给出的规格，不自行拼参。 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_ToolCommandFramework)" />
   </ItemGroup>
 
 </Project>

@@ -18,6 +18,11 @@ public static class ReasonCodes
     public const string HoldManual = "LG_HOLD_MANUAL";
     public const string UpstreamTimeout = "LG_UPSTREAM_TIMEOUT";
     public const string UpstreamError = "LG_UPSTREAM_ERROR";
+    public const string RouteUnresolved = "LG_ROUTE_UNRESOLVED";
+    public const string ApiDisabled = "LG_API_DISABLED";
+    public const string ApiCircuitOpen = "LG_API_CIRCUIT_OPEN";
+    public const string ApiRateLimited = "LG_API_RATE_LIMITED";
+    public const string ApiQuotaExceeded = "LG_API_QUOTA_EXCEEDED";
 
     /// <summary>拒绝码 → HTTP 状态（Hold 码无状态，返回 0）。</summary>
     public static int HttpStatus(string? code) => code switch
@@ -34,6 +39,11 @@ public static class ReasonCodes
         DenyManual => 403,
         UpstreamTimeout => 504,
         UpstreamError => 502,
+        RouteUnresolved => 403,
+        ApiDisabled => 503,
+        ApiCircuitOpen => 503,
+        ApiRateLimited => 429,
+        ApiQuotaExceeded => 403,
         _ => 403,
     };
 }
@@ -53,4 +63,9 @@ public static class RuleIds
     public const string Manual = "R-MANUAL";
     public const string Default = "R-DEFAULT";
     public const string Bypass = "R-BYPASS";
+    public const string Route = "R-ROUTE";
+    public const string ApiDisabled = "R-API-DISABLED";
+    public const string ApiCircuit = "R-API-CIRCUIT";
+    public const string ApiRate = "R-API-RATE";
+    public const string ApiQuota = "R-API-QUOTA";
 }

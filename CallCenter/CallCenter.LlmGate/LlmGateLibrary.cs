@@ -1,6 +1,7 @@
 using CallCenter.LlmGate.Control;
 using CallCenter.LlmGate.Formatting;
 using CallCenter.LlmGate.Ledger;
+using CallCenter.LlmGate.Api;
 using CallCenter.LlmGate.Model;
 using CallCenter.LlmGate.Ports;
 using CallCenter.LlmGate.Rules;
@@ -109,6 +110,20 @@ public static class LlmGateLibrary
 
         registry.Register("LlmGate_ConfigClearKey", (Func<Task<string>>)(ConfigClearKeyAsync),
             "删除上游 key（成功返回空串 ⇒ 界面输入框一并清空；gate 未运行时写覆盖层；失败返回原因）");
+
+        registry.Register("LlmGate_Apis", (Func<Task<ListData>>)(ApisAsync),
+            "多 API 列表（apiId/state/provider/baseUrl/keyFingerprint/priority）");
+
+        registry.Register("LlmGate_ApiStats", (Func<string, Task<string>>)(ApiStatsAsync),
+            "单 API 当日统计与健康（calls/tokens/costs/latency/circuit）");
+
+        registry.Register("LlmGate_ApiSetState", (Func<string, string, Task<string>>)((apiId, state) =>
+                WithControlAsync(c => Task.FromResult(c.SetApiState(apiId, state)))),
+            "单 API 状态切换（enabled/disabled/draining）");
+
+        registry.Register("LlmGate_ApiRotateKey", (Func<string, string, Task<string>>)((apiId, apiKey) =>
+                WithControlAsync(c => Task.FromResult(c.RotateApiKey(apiId, apiKey)))),
+            "单 API 密钥轮换（仅传 key；返回 fingerprint，不回显原文）");
     }
 
     // ---- 实现 ----
@@ -427,6 +442,44 @@ public static class LlmGateLibrary
         catch (Exception ex)
         {
             return ListData.From(new[] { NotBound(ex) });
+        }
+    }
+
+    private static async Task<ListData> ApisAsync()
+    {
+        try
+        {
+            var ports = LlmGatePorts.ResolveOrRemote();
+            if (ports.Control is null) return ListData.From(new[] { ports.Message ?? NotBound() });
+            var apis = ports.Control.ListApis();
+            return apis.Count == 0
+                ? ListData.From(new[] { "（无已注册 API）" })
+                : ListData.From(apis.Select(a =>
+                    $"{a.ApiId} | {a.State} | {a.ProviderFamily}/{a.Protocol} | {a.BaseUrl} | key={a.KeyFingerprint ?? "none"} | prio={a.Priority}"));
+        }
+        catch (Exception ex)
+        {
+            return ListData.From(new[] { NotBound(ex) });
+        }
+    }
+
+    private static async Task<string> ApiStatsAsync(string apiId)
+    {
+        try
+        {
+            var ports = LlmGatePorts.ResolveOrRemote();
+            if (ports.Query is null) return ports.Message ?? NotBound();
+            var stats = ports.Query.GetApiStats(apiId);
+            if (stats is null) return $"未找到 API：{apiId}";
+            return $"{stats.ApiId} | state={stats.State} | calls={stats.Calls} success={stats.Success} failure={stats.Failure} denied={stats.Denied} "
+                + $"| tokens={stats.Tokens?.ToString() ?? "unknown"} | costs={stats.Costs?.ToString("0.######") ?? "unknown"} "
+                + $"| latency avg={stats.LatencyMsAvg?.ToString() ?? "-"}ms p50={stats.LatencyMsP50?.ToString() ?? "-"}ms p95={stats.LatencyMsP95?.ToString() ?? "-"}ms "
+                + $"| circuit={(stats.CircuitOpen ? "OPEN" : "closed")} failures={stats.ConsecutiveFailures} "
+                + $"| key={stats.KeyFingerprint ?? "none"}";
+        }
+        catch (Exception ex)
+        {
+            return NotBound(ex);
         }
     }
 

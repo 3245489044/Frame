@@ -2,9 +2,11 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CallCenter.Cost.Costing;
 using CallCenter.Cost.Pricing;
 using CallCenter.Cost.Usage;
+using CallCenter.LlmGate.Api;
 using CallCenter.LlmGate.Control;
 using CallCenter.LlmGate.Costing;
 using CallCenter.LlmGate.Ledger;
@@ -200,6 +202,82 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             return Results.Text(_core.SetConfig(update), "text/plain; charset=utf-8");
         });
 
+        // ---- 多 API 管理面 ----
+        app.MapGet("/api/gate/apis", (HttpContext _) =>
+            Results.Json(_core.ApiRegistry.ListApiViews(), GateJson.Options));
+
+        app.MapGet("/api/gate/apis/{apiId}", (HttpContext ctx) =>
+        {
+            var view = _core.ApiRegistry.GetApiView((string)ctx.Request.RouteValues["apiId"]!);
+            return view is null ? Results.NotFound() : Results.Json(view, GateJson.Options);
+        });
+
+        app.MapGet("/api/gate/apis/{apiId}/stats", (HttpContext ctx) =>
+        {
+            var apiId = (string)ctx.Request.RouteValues["apiId"]!;
+            if (_core.ApiRegistry.GetApiView(apiId) is null) return Results.NotFound();
+            return Results.Json(_core.SnapshotApiStats(apiId), GateJson.Options);
+        });
+
+        app.MapPost("/api/gate/apis", async (HttpContext ctx) =>
+        {
+            if (!IsLoopbackListen(_core.Listen))
+                return Results.Text("已拒绝：控制端点仅允许回环监听", "text/plain; charset=utf-8");
+            var cfg = await ReadJsonAsync<LlmApiConfig>(ctx).ConfigureAwait(false);
+            if (cfg is null) return Results.Text("已拒绝：请求体不是有效 API 配置", "text/plain; charset=utf-8");
+            return Results.Text(_core.ApiRegistry.UpsertApi(cfg), "text/plain; charset=utf-8");
+        });
+
+        app.MapPut("/api/gate/apis/{apiId}", async (HttpContext ctx) =>
+        {
+            if (!IsLoopbackListen(_core.Listen))
+                return Results.Text("已拒绝：控制端点仅允许回环监听", "text/plain; charset=utf-8");
+            var cfg = await ReadJsonAsync<LlmApiConfig>(ctx).ConfigureAwait(false);
+            if (cfg is null) return Results.Text("已拒绝：请求体不是有效 API 配置", "text/plain; charset=utf-8");
+            cfg.ApiId = (string)ctx.Request.RouteValues["apiId"]!;
+            return Results.Text(_core.ApiRegistry.UpsertApi(cfg), "text/plain; charset=utf-8");
+        });
+
+        app.MapPost("/api/gate/apis/{apiId}/{action}", async (HttpContext ctx) =>
+        {
+            if (!IsLoopbackListen(_core.Listen))
+                return Results.Text("已拒绝：控制端点仅允许回环监听", "text/plain; charset=utf-8");
+            var apiId = (string)ctx.Request.RouteValues["apiId"]!;
+            var action = ((string)ctx.Request.RouteValues["action"]!).ToLowerInvariant();
+            switch (action)
+            {
+                case "enable":
+                    return Results.Text(_core.ApiRegistry.SetState(apiId, "enabled"), "text/plain; charset=utf-8");
+                case "disable":
+                    return Results.Text(_core.ApiRegistry.SetState(apiId, "disabled"), "text/plain; charset=utf-8");
+                case "drain":
+                    return Results.Text(_core.ApiRegistry.SetState(apiId, "draining"), "text/plain; charset=utf-8");
+                case "rotate-key":
+                {
+                    var req = await ReadJsonAsync<RotateKeyRequest>(ctx).ConfigureAwait(false);
+                    return Results.Text(_core.ApiRegistry.RotateKey(apiId, req?.ApiKey), "text/plain; charset=utf-8");
+                }
+                case "test":
+                    return Results.Json(await TestApiAsync(apiId, ctx.RequestAborted).ConfigureAwait(false), GateJson.Options);
+                default:
+                    return Results.Text($"未知操作：{action}", "text/plain; charset=utf-8");
+            }
+        });
+
+        app.MapGet("/api/gate/routes", (HttpContext _) =>
+            Results.Json(_core.ApiRegistry.Snapshot.Routing, GateJson.Options));
+
+        app.MapPost("/api/gate/routes", async (HttpContext ctx) =>
+        {
+            if (!IsLoopbackListen(_core.Listen))
+                return Results.Text("已拒绝：控制端点仅允许回环监听", "text/plain; charset=utf-8");
+            var req = await ReadJsonAsync<RoutesUpdateRequest>(ctx).ConfigureAwait(false);
+            if (req is null) return Results.Text("已拒绝：请求体不是有效路由配置", "text/plain; charset=utf-8");
+            return Results.Text(_core.ApiRegistry.UpdateRouting(
+                req.DefaultRoute, req.Routes, req.CallKindDefaults, req.AllowExplicitApiHeader),
+                "text/plain; charset=utf-8");
+        });
+
         // OpenAI 兼容 wire（含任意路径）：低优先级 catch-all。
         app.Map("/{**path}", (HttpContext ctx) => HandleProxyAsync(ctx));
     }
@@ -278,6 +356,12 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
     public sealed record HaltRequest(string? Reason);
     public sealed record ModeRequest(string? Mode);
     public sealed record ConfigRequest(string? Upstream, string? ApiKey, bool? ClearApiKey, string? UpstreamProvider);
+    public sealed record RotateKeyRequest(string? ApiKey);
+    public sealed record RoutesUpdateRequest(
+        string? DefaultRoute,
+        Dictionary<string, List<LlmRouteCandidate>>? Routes,
+        Dictionary<string, string>? CallKindDefaults,
+        bool? AllowExplicitApiHeader);
 
     private static bool IsLoopbackListen(string listen)
     {
@@ -299,36 +383,182 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
     {
         var started = _time.GetUtcNow();
         var callId = _core.NextCallId();
-        var capture = await CaptureAsync(ctx, callId, ctx.RequestAborted).ConfigureAwait(false);
+        var initialCapture = await CaptureAsync(ctx, callId, ctx.RequestAborted).ConfigureAwait(false);
 
-        var rule = _core.Evaluate(capture);
-        if (rule.IsDeny)
+        var routeAlias = ReadHeader(ctx, "X-Llm-Route") ?? ReadHeader(ctx, "X-Agent-Route");
+        var explicitApi = ReadHeader(ctx, "X-Llm-Api") ?? ReadHeader(ctx, "X-Agent-Api");
+        var callKind = ReadHeader(ctx, "X-Agent-Call-Kind") ?? ReadHeader(ctx, "X-Llm-Call-Kind");
+        var resolution = _core.ApiRegistry.Resolve(routeAlias, callKind, explicitApi, initialCapture.Model);
+        if (!resolution.Ok)
         {
-            await WriteDeniedAsync(ctx, capture, rule, DecidedBy.Rule, started, ctx.RequestAborted).ConfigureAwait(false);
+            var denied = GateRuleResult.Deny(RuleIds.Route, ReasonCodes.RouteUnresolved,
+                resolution.ErrorMessage ?? resolution.ErrorCode ?? "route_unresolved");
+            await WriteDeniedAsync(ctx, initialCapture with
+            {
+                LogicalRoute = resolution.LogicalRoute,
+                RouteSource = resolution.RouteSource,
+            }, denied, DecidedBy.Rule, started, ctx.RequestAborted).ConfigureAwait(false);
             return;
         }
 
-        var decidedBy = string.Equals(rule.RuleId, RuleIds.Bypass, StringComparison.Ordinal)
-            ? DecidedBy.Bypass
-            : DecidedBy.Rule;
-        if (rule.IsHold)
+        var candidates = resolution.Targets;
+        for (var i = 0; i < candidates.Count; i++)
         {
-            var resolution = await _core.HoldAsync(capture, rule, ctx.RequestAborted).ConfigureAwait(false);
-            if (!resolution.IsAllow)
+            var target = candidates[i];
+            var attemptCallId = i == 0 ? callId : _core.NextCallId();
+            var capture = initialCapture with
             {
-                var denied = GateRuleResult.Deny(
-                    RuleIds.Manual,
-                    resolution.ReasonCode ?? ReasonCodes.DenyManual,
-                    resolution.Reason ?? "人工拒绝");
-                await WriteDeniedAsync(ctx, capture, denied, resolution.DecidedBy, started, ctx.RequestAborted)
-                    .ConfigureAwait(false);
+                CallId = attemptCallId,
+                ApiId = target.Api.ApiId,
+                LogicalRoute = target.LogicalRoute,
+                RouteSource = target.RouteSource,
+                Attempt = i + 1,
+                FallbackFromApiId = i > 0 ? candidates[i - 1].Api.ApiId : null,
+                KeyId = target.Api.KeyId,
+                ModelUpstream = target.UpstreamModel,
+                Model = string.IsNullOrWhiteSpace(initialCapture.Model) ? target.UpstreamModel : initialCapture.Model,
+            };
+
+            var rule = _core.Evaluate(capture);
+            if (rule.IsDeny)
+            {
+                var apiSpecific = rule.RuleId is RuleIds.ApiDisabled or RuleIds.ApiCircuit or RuleIds.ApiRate or RuleIds.ApiQuota;
+                if (apiSpecific && i < candidates.Count - 1)
+                {
+                    await RecordDeniedSpanAsync(capture, rule, DecidedBy.Rule, started, ctx.RequestAborted).ConfigureAwait(false);
+                    continue;
+                }
+
+                await WriteDeniedAsync(ctx, capture, rule, DecidedBy.Rule, started, ctx.RequestAborted).ConfigureAwait(false);
                 return;
             }
 
-            decidedBy = resolution.DecidedBy;
+            var decidedBy = string.Equals(rule.RuleId, RuleIds.Bypass, StringComparison.Ordinal)
+                ? DecidedBy.Bypass
+                : DecidedBy.Rule;
+            if (rule.IsHold)
+            {
+                var holdResolution = await _core.HoldAsync(capture, rule, ctx.RequestAborted).ConfigureAwait(false);
+                if (!holdResolution.IsAllow)
+                {
+                    var denied = GateRuleResult.Deny(
+                        RuleIds.Manual,
+                        holdResolution.ReasonCode ?? ReasonCodes.DenyManual,
+                        holdResolution.Reason ?? "人工拒绝");
+                    await WriteDeniedAsync(ctx, capture, denied, holdResolution.DecidedBy, started, ctx.RequestAborted)
+                        .ConfigureAwait(false);
+                    return;
+                }
+
+                decidedBy = holdResolution.DecidedBy;
+            }
+
+            _core.EnterApi(target.Api.ApiId);
+            AttemptOutcome outcome;
+            try
+            {
+                outcome = await TryForwardAsync(ctx, capture, target, decidedBy, started, ctx.RequestAborted)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                _core.ExitApi(target.Api.ApiId);
+            }
+
+            _core.RecordApiOutcome(target.Api.ApiId, outcome.Healthy, outcome.Error);
+
+            if (outcome.Delivered)
+            {
+                return;
+            }
+
+            if (outcome.ResponseStarted)
+            {
+                // 流式响应已开始：不重试、不切换，连接交给上层截止策略。
+                return;
+            }
+
+            if (outcome.CanFallback && i < candidates.Count - 1)
+            {
+                _log?.Invoke($"[llm-gate] fallback callId={capture.CallId} from={target.Api.ApiId} reason={outcome.Error ?? "upstream_failed"}");
+                continue;
+            }
+
+            await WriteUpstreamFailureAsync(ctx, capture, target, outcome.Exception ?? new HttpRequestException(outcome.Error ?? "upstream_failed"), started, ctx.RequestAborted)
+                .ConfigureAwait(false);
+            return;
         }
 
-        await ForwardAsync(ctx, capture, decidedBy, started, ctx.RequestAborted).ConfigureAwait(false);
+        var last = candidates[^1];
+        var finalCapture = initialCapture with
+        {
+            CallId = callId,
+            ApiId = last.Api.ApiId,
+            LogicalRoute = last.LogicalRoute,
+            RouteSource = last.RouteSource,
+            Attempt = candidates.Count,
+            KeyId = last.Api.KeyId,
+            ModelUpstream = last.UpstreamModel,
+        };
+        await WriteDeniedAsync(ctx, finalCapture,
+            GateRuleResult.Deny(RuleIds.Route, ReasonCodes.RouteUnresolved, "所有 API 候选均不可用"),
+            DecidedBy.Rule, started, ctx.RequestAborted).ConfigureAwait(false);
+    }
+
+    private sealed record AttemptOutcome(
+        bool Delivered,
+        bool Healthy,
+        bool CanFallback,
+        bool ResponseStarted,
+        string? Error,
+        Exception? Exception = null);
+
+    private async Task RecordDeniedSpanAsync(
+        CallCapture capture, GateRuleResult rule, DecidedBy decidedBy, DateTimeOffset started, CancellationToken ct)
+    {
+        var span = _core.BuildDeniedSpan(capture, rule, decidedBy, _time.GetUtcNow());
+        await _core.RecordAsync(span, ct).ConfigureAwait(false);
+    }
+
+    private async Task<object> TestApiAsync(string apiId, CancellationToken ct)
+    {
+        var api = _core.ApiRegistry.Snapshot.TryGetApi(apiId);
+        if (api is null) return new { ok = false, error = "api_not_found" };
+        var startedAt = DateTimeOffset.UtcNow;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, BuildModelListUri(api));
+            if (!string.IsNullOrWhiteSpace(api.ApiKey))
+                request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + api.ApiKey);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var sec = api.TimeoutSec > 0 ? api.TimeoutSec : Math.Max(5, _core.Options.UpstreamTimeoutSec);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, sec)));
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                .ConfigureAwait(false);
+            var latency = (long)Math.Max(0, (DateTimeOffset.UtcNow - startedAt).TotalMilliseconds);
+            return new
+            {
+                ok = response.IsSuccessStatusCode,
+                apiId,
+                statusCode = (int)response.StatusCode,
+                latencyMs = latency,
+                protocol = api.Protocol,
+                upstream = api.BaseUrl,
+                state = api.State,
+            };
+        }
+        catch (Exception ex)
+        {
+            var latency = (long)Math.Max(0, (DateTimeOffset.UtcNow - startedAt).TotalMilliseconds);
+            return new
+            {
+                ok = false,
+                apiId,
+                error = ex.GetType().Name,
+                message = ex.Message,
+                latencyMs = latency,
+            };
+        }
     }
 
     private async Task WriteDeniedAsync(
@@ -454,43 +684,82 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
     }
     // ================= 转发 =================
 
-    private async Task ForwardAsync(
-        HttpContext ctx, CallCapture capture, DecidedBy decidedBy, DateTimeOffset started, CancellationToken ct)
+    private async Task<AttemptOutcome> TryForwardAsync(
+        HttpContext ctx, CallCapture capture, LlmCallTarget target, DecidedBy decidedBy,
+        DateTimeOffset started, CancellationToken ct)
     {
-        var baseUri = new Uri(_core.Upstream.TrimEnd('/'));
-        var target = new Uri(baseUri, ctx.Request.Path.Value + ctx.Request.QueryString.Value);
-
-        using var request = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), target);
-        if (!string.IsNullOrEmpty(capture.RequestBody))
+        var api = target.Api;
+        var targetUri = BuildUpstreamUri(api, ctx.Request.Path, ctx.Request.QueryString);
+        using var request = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), targetUri);
+        var body = BuildUpstreamBody(capture.RequestBody, target.UpstreamModel);
+        if (!string.IsNullOrEmpty(body))
         {
-            request.Content = new StringContent(capture.RequestBody, Encoding.UTF8, "application/json");
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         }
 
         CopyRequestHeaders(ctx, request);
-        // 上游密钥单源：gate 持有真实 key ⇒ 覆盖客户端 Authorization（客户端占位 key 一律失效）；
-        // key 为空 ⇒ 不注入（保持客户端原值透传，零回归）。
-        var upstreamKey = _core.UpstreamApiKey;
-        if (!string.IsNullOrWhiteSpace(upstreamKey))
+        if (!string.IsNullOrWhiteSpace(api.ApiKey))
         {
             request.Headers.Remove("Authorization");
-            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + upstreamKey);
+            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + api.ApiKey);
         }
 
         request.Headers.Remove(_hopGuard.HeaderName);
         request.Headers.TryAddWithoutValidation(_hopGuard.HeaderName, _hopGuard.BuildHeaderValue(capture.Hop + 1));
 
         HttpResponseMessage? response = null;
+        var responseStarted = false;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        if (_core.Options.UpstreamTimeoutSec > 0)
+        var timeoutSec = api.TimeoutSec > 0 ? api.TimeoutSec : _core.Options.UpstreamTimeoutSec;
+        if (timeoutSec > 0)
         {
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(_core.Options.UpstreamTimeoutSec));
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
         }
 
         var sendToken = timeoutCts.Token;
         try
         {
             response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, sendToken).ConfigureAwait(false);
-            await CopyResponseAsync(ctx, response, capture, decidedBy, started, sendToken).ConfigureAwait(false);
+            var status = (int)response.StatusCode;
+            var mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
+            var isSse = capture.Stream || mediaType.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase);
+
+            // 429/5xx：若尚未向客户端写任何字节，允许读取错误体并切换下一候选 API。
+            if (ShouldFallbackStatus(status))
+            {
+                var errorBody = await response.Content.ReadAsStringAsync(sendToken).ConfigureAwait(false);
+                var facts = OpenAiWireFacts.ParseResponse(errorBody);
+                await RecordResponseSpanAsync(ctx, capture, target, response, facts, errorBody, decidedBy, started, sendToken)
+                    .ConfigureAwait(false);
+                return new AttemptOutcome(false, false, true, false,
+                    $"upstream_http_{status}", new HttpRequestException($"upstream HTTP {status}"));
+            }
+
+            ctx.Response.StatusCode = status;
+            CopyResponseHeaders(response, ctx);
+
+            OpenAiResponseFacts finalFacts;
+            string? responseBody = null;
+            if (isSse)
+            {
+                responseStarted = true;
+                var sse = new SseFacts();
+                await using var stream = await response.Content.ReadAsStreamAsync(sendToken).ConfigureAwait(false);
+                await SseTee.PumpAsync(stream, ctx.Response.Body, sse.Feed, sendToken).ConfigureAwait(false);
+                finalFacts = sse.ToFacts();
+            }
+            else
+            {
+                var bytes = await response.Content.ReadAsByteArrayAsync(sendToken).ConfigureAwait(false);
+                responseStarted = true;
+                await ctx.Response.Body.WriteAsync(bytes, sendToken).ConfigureAwait(false);
+                responseBody = Encoding.UTF8.GetString(bytes);
+                finalFacts = OpenAiWireFacts.ParseResponse(responseBody);
+            }
+
+            await RecordResponseSpanAsync(ctx, capture, target, response, finalFacts, responseBody, decidedBy, started, sendToken)
+                .ConfigureAwait(false);
+            return new AttemptOutcome(true, status < 400, false, responseStarted, status >= 400 ? $"http_{status}" : null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -498,7 +767,14 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            await WriteUpstreamFailureAsync(ctx, capture, ex, started, ct).ConfigureAwait(false);
+            var cancelledByTimeout = ex is OperationCanceledException or TaskCanceledException or TimeoutException;
+            var fallback = !responseStarted && !ctx.Response.HasStarted;
+            if (fallback)
+            {
+                await RecordUpstreamFailureSpanAsync(ctx, capture, target, ex, started, ct).ConfigureAwait(false);
+            }
+            return new AttemptOutcome(false, false, fallback, responseStarted || ctx.Response.HasStarted,
+                cancelledByTimeout ? "upstream_timeout" : ex.Message, ex);
         }
         finally
         {
@@ -506,11 +782,11 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         }
     }
 
-    private async Task CopyResponseAsync(
-        HttpContext ctx, HttpResponseMessage response, CallCapture capture,
-        DecidedBy decidedBy, DateTimeOffset started, CancellationToken ct)
+    private static bool ShouldFallbackStatus(int status)
+        => status == 429 || status >= 500;
+
+    private static void CopyResponseHeaders(HttpResponseMessage response, HttpContext ctx)
     {
-        ctx.Response.StatusCode = (int)response.StatusCode;
         foreach (var header in response.Headers)
         {
             if (!IsHopByHop(header.Key) && !string.Equals(header.Key, "Content-Encoding", StringComparison.OrdinalIgnoreCase))
@@ -528,29 +804,56 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
                 ctx.Response.Headers[header.Key] = header.Value.ToArray();
             }
         }
+    }
 
-        var mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
-        var isSse = capture.Stream || mediaType.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase);
-
-        OpenAiResponseFacts facts;
-        string? responseBody = null;
-        if (isSse)
+    private static string BuildUpstreamBody(string body, string upstreamModel)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return body;
+        try
         {
-            var sse = new SseFacts();
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            await SseTee.PumpAsync(stream, ctx.Response.Body, sse.Feed, ct).ConfigureAwait(false);
-            facts = sse.ToFacts();
+            if (JsonNode.Parse(body) is JsonObject obj)
+            {
+                if (!string.IsNullOrWhiteSpace(upstreamModel))
+                    obj["model"] = upstreamModel;
+                return obj.ToJsonString();
+            }
         }
-        else
+        catch (JsonException)
         {
-            var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-            await ctx.Response.Body.WriteAsync(bytes, ct).ConfigureAwait(false);
-            responseBody = Encoding.UTF8.GetString(bytes);
-            facts = OpenAiWireFacts.ParseResponse(responseBody);
+            // 非 JSON 请求体原样透传。
         }
+        return body;
+    }
 
-        await RecordResponseSpanAsync(ctx, capture, response, facts, responseBody, decidedBy, started, ct)
-            .ConfigureAwait(false);
+    private static Uri BuildUpstreamUri(LlmApiDescriptor api, PathString requestPath, QueryString query)
+    {
+        var baseUri = new Uri(api.BaseUrl.TrimEnd('/') + "/");
+        var incoming = requestPath.HasValue ? requestPath.Value! : "/";
+        var prefix = string.IsNullOrWhiteSpace(api.PathPrefix) ? string.Empty : "/" + api.PathPrefix!.Trim('/');
+        var basePath = baseUri.AbsolutePath.TrimEnd('/');
+        var combinedPath = string.IsNullOrEmpty(basePath)
+            ? prefix + incoming
+            : incoming.StartsWith(basePath + "/", StringComparison.OrdinalIgnoreCase)
+                ? incoming
+                : basePath + prefix + incoming;
+        if (!combinedPath.StartsWith('/')) combinedPath = "/" + combinedPath;
+        combinedPath = combinedPath.Replace("//", "/");
+        var builder = new UriBuilder(baseUri)
+        {
+            Path = combinedPath,
+            Query = query.HasValue ? query.Value!.TrimStart('?') : string.Empty,
+        };
+        return builder.Uri;
+    }
+
+    private static Uri BuildModelListUri(LlmApiDescriptor api)
+    {
+        var baseUri = new Uri(api.BaseUrl.TrimEnd('/') + "/");
+        var basePath = baseUri.AbsolutePath.TrimEnd('/');
+        var path = basePath.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)
+            ? basePath + "/models"
+            : basePath + "/v1/models";
+        return new UriBuilder(baseUri) { Path = path.Replace("//", "/"), Query = string.Empty }.Uri;
     }
 
     private static void CopyRequestHeaders(HttpContext ctx, HttpRequestMessage request)
@@ -581,10 +884,12 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
            || name.Equals("TE", StringComparison.OrdinalIgnoreCase)
            || name.Equals("Trailer", StringComparison.OrdinalIgnoreCase);
     private async Task RecordResponseSpanAsync(
-        HttpContext ctx, CallCapture capture, HttpResponseMessage response, OpenAiResponseFacts facts,
-        string? responseBody, DecidedBy decidedBy, DateTimeOffset started, CancellationToken ct)
+        HttpContext ctx, CallCapture capture, LlmCallTarget target, HttpResponseMessage response,
+        OpenAiResponseFacts facts, string? responseBody, DecidedBy decidedBy, DateTimeOffset started,
+        CancellationToken ct)
     {
-        var provider = ProviderForKey();
+        var api = target.Api;
+        var provider = api.ProviderFamily;
         var model = capture.Model ?? facts.Model;
         var today = DateOnly.FromDateTime(_time.GetLocalNow().DateTime);
         PriceQuote? quote = _core.Costing.TryGetQuote(provider, model, today, out var found) ? found : null;
@@ -593,6 +898,23 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         if (facts.Usage is not null && _core.Costing.TryNormalizeUsage(provider, facts.Usage, out var normalized))
         {
             usage = normalized;
+        }
+        else if (facts.Usage is not null)
+        {
+            // 网关统一 OpenAI 兼容入口：上游缺供应商专用缓存字段时，退回标准 prompt/completion 口径，
+            // 避免多 API 接入后配额/成本因 provider 映射不完整全部 Unknown。
+            long? prompt = null, completion = null, cacheRead = null, cacheWrite = null;
+            if (facts.Usage.TryGetValue("prompt_tokens", out var pv)) prompt = pv;
+            if (facts.Usage.TryGetValue("completion_tokens", out var cv)) completion = cv;
+            if (facts.Usage.TryGetValue("cached_tokens", out var rv)) cacheRead = rv;
+            if (facts.Usage.TryGetValue("cache_creation_input_tokens", out var wv)) cacheWrite = wv;
+            if (prompt.HasValue && completion.HasValue)
+            {
+                var cached = cacheRead ?? 0;
+                usage = LlmUsage.ProviderReported(
+                    Math.Max(0, prompt.Value - cached), cached, cacheWrite ?? 0, completion.Value,
+                    CallCenter.Cost.Usage.UsageShape.InclusiveCached);
+            }
         }
 
         var cost = _core.Costing.Price(provider, model, usage);
@@ -626,7 +948,7 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             EndedAt = ended,
             DurationMs = (long)Math.Max(0, (ended - started).TotalMilliseconds),
             Endpoint = capture.Endpoint,
-            UpstreamBaseUrl = _core.Upstream,
+            UpstreamBaseUrl = api.BaseUrl,
             Provider = provider,
             ModelRequest = capture.Model,
             ModelResponse = facts.Model,
@@ -638,6 +960,13 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             RoundId = capture.RoundId,
             RunId = capture.RunId,
             IdentitySource = capture.EffectiveIdentitySource,
+            ApiId = capture.ApiId,
+            LogicalRoute = capture.LogicalRoute,
+            RouteSource = capture.RouteSource,
+            Attempt = capture.Attempt,
+            FallbackFromApiId = capture.FallbackFromApiId,
+            KeyId = capture.KeyId,
+            ModelUpstream = target.UpstreamModel,
             MessageCount = capture.MessageCount,
             RoleHistogram = capture.RoleHistogram,
             SystemChars = capture.SystemChars,
@@ -672,15 +1001,15 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
 
         await _core.RecordAsync(span, ct).ConfigureAwait(false);
     }
-    private async Task WriteUpstreamFailureAsync(
-        HttpContext ctx, CallCapture capture, Exception ex, DateTimeOffset started, CancellationToken ct)
+
+    private async Task RecordUpstreamFailureSpanAsync(
+        HttpContext ctx, CallCapture capture, LlmCallTarget target, Exception ex, DateTimeOffset started, CancellationToken ct)
     {
-        var isTimeout = ex is TaskCanceledException or TimeoutException;
+        var isTimeout = ex is TaskCanceledException or TimeoutException or OperationCanceledException;
         var code = isTimeout ? ReasonCodes.UpstreamTimeout : ReasonCodes.UpstreamError;
         var status = isTimeout ? 504 : 502;
         var ended = _time.GetUtcNow();
-        _log?.Invoke($"[llm-gate] 上游失败 callId={capture.CallId} code={code}: {ex.Message}");
-
+        var api = target.Api;
         var span = new LlmCallSpan
         {
             CallId = capture.CallId,
@@ -689,8 +1018,10 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             EndedAt = ended,
             DurationMs = (long)Math.Max(0, (ended - started).TotalMilliseconds),
             Endpoint = capture.Endpoint,
-            UpstreamBaseUrl = _core.Upstream,
+            UpstreamBaseUrl = api.BaseUrl,
+            Provider = api.ProviderFamily,
             ModelRequest = capture.Model,
+            ModelResponse = null,
             Stream = capture.Stream,
             Hop = capture.Hop,
             ClientId = capture.ClientId,
@@ -699,6 +1030,13 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             RoundId = capture.RoundId,
             RunId = capture.RunId,
             IdentitySource = capture.EffectiveIdentitySource,
+            ApiId = capture.ApiId,
+            LogicalRoute = capture.LogicalRoute,
+            RouteSource = capture.RouteSource,
+            Attempt = capture.Attempt,
+            FallbackFromApiId = capture.FallbackFromApiId,
+            KeyId = capture.KeyId,
+            ModelUpstream = target.UpstreamModel,
             MessageCount = capture.MessageCount,
             RoleHistogram = capture.RoleHistogram,
             SystemChars = capture.SystemChars,
@@ -719,6 +1057,16 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             DecidedAt = ended,
         };
         await _core.RecordAsync(span, ct).ConfigureAwait(false);
+    }
+
+    private async Task WriteUpstreamFailureAsync(
+        HttpContext ctx, CallCapture capture, LlmCallTarget target, Exception ex, DateTimeOffset started, CancellationToken ct)
+    {
+        var isTimeout = ex is TaskCanceledException or TimeoutException or OperationCanceledException;
+        var code = isTimeout ? ReasonCodes.UpstreamTimeout : ReasonCodes.UpstreamError;
+        var status = isTimeout ? 504 : 502;
+        _log?.Invoke($"[llm-gate] 上游失败 callId={capture.CallId} api={target.Api.ApiId} code={code}: {ex.Message}");
+        await RecordUpstreamFailureSpanAsync(ctx, capture, target, ex, started, ct).ConfigureAwait(false);
 
         if (ctx.Response.HasStarted)
         {
@@ -735,6 +1083,7 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
                 code,
                 message = ex.Message,
                 call_id = capture.CallId,
+                api_id = target.Api.ApiId,
                 retry_after_ms = (int?)null,
             },
         }, GateJson.Options, ct).ConfigureAwait(false);

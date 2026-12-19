@@ -30,7 +30,14 @@ public sealed record CallCapture(
     decimal? EstimatedCostUsd,
     bool PriceKnown,
     string? RunId = null,
-    string? IdentitySource = null)
+    string? IdentitySource = null,
+    string? ApiId = null,
+    string? LogicalRoute = null,
+    string? RouteSource = null,
+    int Attempt = 1,
+    string? FallbackFromApiId = null,
+    string? KeyId = null,
+    string? ModelUpstream = null)
 {
     /// <summary>归属缺失（窗口据此标「归属缺失」）。</summary>
     public bool IsAttributionMissing

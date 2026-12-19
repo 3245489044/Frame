@@ -32,6 +32,13 @@ public sealed record LlmCallSpan
     public string? RoundId { get; init; }
     public string? RunId { get; init; }
     public string? IdentitySource { get; init; }
+    public string? ApiId { get; init; }
+    public string? LogicalRoute { get; init; }
+    public string? RouteSource { get; init; }
+    public int Attempt { get; init; } = 1;
+    public string? FallbackFromApiId { get; init; }
+    public string? KeyId { get; init; }
+    public string? ModelUpstream { get; init; }
 
     // ---- 请求形态 ----
     public int MessageCount { get; init; }

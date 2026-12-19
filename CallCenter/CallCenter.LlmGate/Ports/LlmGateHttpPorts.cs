@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using CallCenter.LlmGate.Api;
 using CallCenter.LlmGate.Ledger;
 using CallCenter.LlmGate.Model;
 
@@ -68,6 +69,36 @@ public sealed class LlmGateHttpPorts : ILlmGateControl, ILlmGateQuery, IDisposab
         return PostText("api/gate/config", ConfigPayload(update));
     }
 
+    public IReadOnlyList<LlmApiView> ListApis()
+        => GetJson<List<LlmApiView>>("api/gate/apis") ?? new List<LlmApiView>();
+
+    public string UpsertApi(LlmApiConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return PostText("api/gate/apis/" + Uri.EscapeDataString(config.ApiId), config, HttpMethod.Put);
+    }
+
+    public string SetApiState(string apiId, string state)
+    {
+        var action = (state ?? string.Empty).Trim().ToLowerInvariant();
+        return PostText("api/gate/apis/" + Uri.EscapeDataString(apiId) + "/" + Uri.EscapeDataString(action), new { });
+    }
+
+    public string RotateApiKey(string apiId, string apiKey)
+        => PostText("api/gate/apis/" + Uri.EscapeDataString(apiId) + "/rotate-key", new { apiKey });
+
+    public LlmApiStatsView? GetApiStats(string apiId)
+    {
+        try
+        {
+            return GetJson<LlmApiStatsView>("api/gate/apis/" + Uri.EscapeDataString(apiId) + "/stats");
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
     // ---- 异步面（UI 函数库走这里：真 await，不占用调用线程）----
 
     public Task<string> StatusAsync() => GetTextAsync("api/gate/status");
@@ -126,6 +157,19 @@ public sealed class LlmGateHttpPorts : ILlmGateControl, ILlmGateQuery, IDisposab
         {
             return null;
         }
+    }
+
+    private string PostText(string path, object payload, HttpMethod method)
+    {
+        using var req = new HttpRequestMessage(method, path)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
+        };
+        using var resp = _http.SendAsync(req).GetAwaiter().GetResult();
+        var text = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        if (!resp.IsSuccessStatusCode)
+            throw new HttpRequestException($"HTTP {(int)resp.StatusCode}: {text}", null, resp.StatusCode);
+        return text;
     }
 
     private static object ConfigPayload(GateConfigUpdate update)

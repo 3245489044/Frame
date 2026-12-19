@@ -1,3 +1,4 @@
+using CallCenter.LlmGate.Api;
 using CallCenter.LlmGate.Model;
 
 namespace CallCenter.LlmGate.Ports;
@@ -17,6 +18,12 @@ public interface ILlmGateControl
 
     /// <summary>保存并热应用配置（失败不改变运行时面）。</summary>
     string SetConfig(GateConfigUpdate update);
+
+    // ---- 多 API 管理面 ----
+    IReadOnlyList<LlmApiView> ListApis();
+    string UpsertApi(LlmApiConfig config);
+    string SetApiState(string apiId, string state);
+    string RotateApiKey(string apiId, string apiKey);
 
     // ---- 异步面（UI 函数库唯一入口）----
     // 默认实现 = 把同步端口包成已完成任务：同进程 GateCore 是纯内存操作，异步化无收益；
@@ -54,6 +61,9 @@ public interface ILlmGateQuery
     IReadOnlyList<LlmCallSpan> SnapshotCalls(string? filter, int take);
     IReadOnlyList<PendingView> SnapshotPending();
     LlmCallSpan? Find(string callId);
+
+    /// <summary>单 API 当日统计/健康快照；API 不存在返回 null。</summary>
+    LlmApiStatsView? GetApiStats(string apiId);
 
     // ---- 异步面（同 ILlmGateControl：进程内直返，跨进程真 await）----
 

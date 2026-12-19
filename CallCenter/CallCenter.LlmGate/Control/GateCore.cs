@@ -1,5 +1,6 @@
 using CallCenter.Cost.Costing;
 using CallCenter.Cost.Pricing;
+using CallCenter.LlmGate.Api;
 using CallCenter.LlmGate.Costing;
 using CallCenter.LlmGate.Ledger;
 using CallCenter.LlmGate.Model;
@@ -26,6 +27,9 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     private readonly string _traceId;
     private readonly string? _dataRoot;
     private readonly DateTimeOffset _startedAt;
+    private readonly LlmApiRegistry _apiRegistry;
+    private readonly object _apiStateSync = new();
+    private readonly Dictionary<string, ApiRuntime> _apiStates = new(StringComparer.OrdinalIgnoreCase);
 
     private string _mode;
     private string _upstream;
@@ -41,7 +45,8 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         IPriceTable? prices = null,
         string? dataRoot = null,
         TimeProvider? time = null,
-        JsonlCallSink? sink = null)
+        JsonlCallSink? sink = null,
+        LlmApiRegistry? apiRegistry = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _rules = new GateRuleTable(_options);
@@ -57,10 +62,17 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         _upstream = NormalizeUpstream(_options.Upstream);
         _upstreamProvider = string.IsNullOrWhiteSpace(_options.UpstreamProvider) ? null : _options.UpstreamProvider.Trim();
         _apiKey = string.IsNullOrWhiteSpace(_options.UpstreamApiKey) ? null : _options.UpstreamApiKey;
+        _apiRegistry = apiRegistry ?? new LlmApiRegistry(_options, dataRoot ?? _options.DataRoot);
         RestoreTodayFromSink();
     }
 
     public GateOptions Options => _options;
+    public LlmApiRegistry ApiRegistry => _apiRegistry;
+    public IReadOnlyList<LlmApiView> ListApis() => _apiRegistry.ListApiViews();
+    public string UpsertApi(LlmApiConfig config) => _apiRegistry.UpsertApi(config);
+    public string SetApiState(string apiId, string state) => _apiRegistry.SetState(apiId, state);
+    public string RotateApiKey(string apiId, string apiKey) => _apiRegistry.RotateKey(apiId, apiKey);
+    public LlmApiStatsView? GetApiStats(string apiId) => _apiRegistry.Snapshot.TryGetApi(apiId) is null ? null : SnapshotApiStats(apiId);
     public string Mode => Volatile.Read(ref _mode);
     public bool Halted => Volatile.Read(ref _halted);
     public string? HaltReason => _haltReason;
@@ -131,8 +143,250 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             UnknownCostCount: unknownCosts,
             TaskTokens: taskTokens);
 
-        return _rules.Evaluate(ctx);
+        var globalRule = _rules.Evaluate(ctx);
+        if (globalRule.IsDeny) return globalRule;
+        var apiRule = EvaluateApiConstraints(capture, now);
+        if (apiRule is not null) return apiRule;
+        return globalRule;
     }
+    /// <summary>API 级限额/熔断/状态裁决：只对设置了 ApiId 的已路由调用生效。</summary>
+    private GateRuleResult? EvaluateApiConstraints(CallCapture capture, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(capture.ApiId)) return null;
+        var api = _apiRegistry.Snapshot.TryGetApi(capture.ApiId);
+        if (api is null)
+            return GateRuleResult.Deny(RuleIds.Route, ReasonCodes.RouteUnresolved,
+                $"API '{capture.ApiId}' 未在注册表中找到");
+
+        if (!api.Enabled)
+            return GateRuleResult.Deny(RuleIds.ApiDisabled, ReasonCodes.ApiDisabled,
+                $"API '{api.ApiId}' 当前状态={api.State}，拒绝新请求");
+
+        ApiRuntime runtime;
+        lock (_apiStateSync)
+        {
+            if (!_apiStates.TryGetValue(api.ApiId, out runtime!))
+            {
+                runtime = new ApiRuntime();
+                _apiStates[api.ApiId] = runtime;
+            }
+        }
+
+        lock (runtime.Sync)
+        {
+            if (runtime.OpenUntil is { } openUntil)
+            {
+                if (now < openUntil)
+                {
+                    return GateRuleResult.Deny(RuleIds.ApiCircuit, ReasonCodes.ApiCircuitOpen,
+                        $"API '{api.ApiId}' 熔断中：{runtime.CircuitReason ?? "连续失败"}；恢复时间 {openUntil:O}");
+                }
+                runtime.OpenUntil = null;
+                runtime.CircuitReason = null;
+                runtime.ConsecutiveFailures = 0;
+            }
+
+            runtime.CallTimes.Enqueue(now);
+            while (runtime.CallTimes.Count > 0 && now - runtime.CallTimes.Peek() > TimeSpan.FromMinutes(1))
+                runtime.CallTimes.Dequeue();
+            if (api.Rpm > 0 && runtime.CallTimes.Count > api.Rpm)
+            {
+                return GateRuleResult.Deny(RuleIds.ApiRate, ReasonCodes.ApiRateLimited,
+                    $"API '{api.ApiId}' 每分钟调用数 {runtime.CallTimes.Count} > {api.Rpm}");
+            }
+
+            if (api.MaxConcurrency > 0 && runtime.InFlight >= api.MaxConcurrency)
+            {
+                return GateRuleResult.Deny(RuleIds.ApiRate, ReasonCodes.ApiRateLimited,
+                    $"API '{api.ApiId}' 并发上限 {api.MaxConcurrency} 已满");
+            }
+        }
+
+        var today = _time.GetLocalNow().Date;
+        long dayTokens = 0, taskTokens = 0;
+        decimal dayCost = 0m, taskCost = 0m;
+        bool hasDayTokens = false, hasTaskTokens = false, hasDayCost = false, hasTaskCost = false;
+        var minuteTokens = 0L;
+        bool hasMinuteTokens = false;
+        foreach (var span in AllSpans())
+        {
+            if (!string.Equals(span.ApiId, api.ApiId, StringComparison.OrdinalIgnoreCase)) continue;
+            if (span.Decision != GateDecision.Allow) continue;
+            var spanDate = span.StartedAt.ToLocalTime().Date;
+            if (span.TokenIn.HasValue && span.TokenOut.HasValue)
+            {
+                var tokens = span.TokenIn.Value + span.TokenOut.Value;
+                if (spanDate == today)
+                {
+                    dayTokens += tokens;
+                    hasDayTokens = true;
+                    var spanTask = CallCapture.ResolveTaskKey(span.TaskKey, span.SessionId, span.ClientId);
+                    if (string.Equals(spanTask, capture.TaskKeyResolved, StringComparison.Ordinal))
+                    {
+                        taskTokens += tokens;
+                        hasTaskTokens = true;
+                    }
+                }
+
+                if (now - span.StartedAt <= TimeSpan.FromMinutes(1))
+                {
+                    minuteTokens += tokens;
+                    hasMinuteTokens = true;
+                }
+            }
+
+            if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown && spanDate == today)
+            {
+                dayCost += span.CostAmount.Value;
+                hasDayCost = true;
+                var spanTask = CallCapture.ResolveTaskKey(span.TaskKey, span.SessionId, span.ClientId);
+                if (string.Equals(spanTask, capture.TaskKeyResolved, StringComparison.Ordinal))
+                {
+                    taskCost += span.CostAmount.Value;
+                    hasTaskCost = true;
+                }
+            }
+        }
+
+        if (api.Tpm > 0 && hasMinuteTokens && minuteTokens > api.Tpm)
+            return GateRuleResult.Deny(RuleIds.ApiRate, ReasonCodes.ApiRateLimited,
+                $"API '{api.ApiId}' 每分钟 token {minuteTokens:N0} > {api.Tpm:N0}");
+        if (api.DailyTokens > 0 && hasDayTokens && dayTokens > api.DailyTokens)
+            return GateRuleResult.Deny(RuleIds.ApiQuota, ReasonCodes.ApiQuotaExceeded,
+                $"API '{api.ApiId}' 当日 token {dayTokens:N0} > {api.DailyTokens:N0}");
+        if (api.DailyCostUsd is > 0 && hasDayCost && dayCost > api.DailyCostUsd.Value)
+            return GateRuleResult.Deny(RuleIds.ApiQuota, ReasonCodes.ApiQuotaExceeded,
+                $"API '{api.ApiId}' 当日成本 {dayCost:0.######} > {api.DailyCostUsd.Value:0.######}");
+        if (api.TaskTokens > 0 && hasTaskTokens && taskTokens > api.TaskTokens)
+            return GateRuleResult.Deny(RuleIds.ApiQuota, ReasonCodes.ApiQuotaExceeded,
+                $"API '{api.ApiId}' 任务 token {taskTokens:N0} > {api.TaskTokens:N0}");
+        if (api.TaskCostUsd is > 0 && hasTaskCost && taskCost > api.TaskCostUsd.Value)
+            return GateRuleResult.Deny(RuleIds.ApiQuota, ReasonCodes.ApiQuotaExceeded,
+                $"API '{api.ApiId}' 任务成本 {taskCost:0.######} > {api.TaskCostUsd.Value:0.000000}");
+        return null;
+    }
+
+    public void EnterApi(string? apiId)
+    {
+        if (string.IsNullOrWhiteSpace(apiId)) return;
+        lock (_apiStateSync)
+        {
+            if (!_apiStates.TryGetValue(apiId!, out var runtime))
+            {
+                runtime = new ApiRuntime();
+                _apiStates[apiId!] = runtime;
+            }
+            lock (runtime.Sync) runtime.InFlight++;
+        }
+    }
+
+    public void ExitApi(string? apiId)
+    {
+        if (string.IsNullOrWhiteSpace(apiId)) return;
+        lock (_apiStateSync)
+        {
+            if (!_apiStates.TryGetValue(apiId!, out var runtime)) return;
+            lock (runtime.Sync) runtime.InFlight = Math.Max(0, runtime.InFlight - 1);
+        }
+    }
+
+    public void RecordApiOutcome(string? apiId, bool success, string? error = null)
+    {
+        if (string.IsNullOrWhiteSpace(apiId)) return;
+        var api = _apiRegistry.Snapshot.TryGetApi(apiId);
+        if (api is null) return;
+        lock (_apiStateSync)
+        {
+            if (!_apiStates.TryGetValue(apiId!, out var runtime))
+            {
+                runtime = new ApiRuntime();
+                _apiStates[apiId!] = runtime;
+            }
+            lock (runtime.Sync)
+            {
+                if (success)
+                {
+                    runtime.ConsecutiveFailures = 0;
+                    runtime.OpenUntil = null;
+                    runtime.CircuitReason = null;
+                    runtime.LastError = null;
+                }
+                else
+                {
+                    runtime.ConsecutiveFailures++;
+                    runtime.LastError = error;
+                    if (runtime.ConsecutiveFailures >= api.FailureThreshold)
+                    {
+                        runtime.OpenUntil = _time.GetUtcNow().AddSeconds(api.CooldownSec);
+                        runtime.CircuitReason = error ?? "continuous_failures";
+                    }
+                }
+            }
+        }
+    }
+
+    public LlmApiStatsView SnapshotApiStats(string apiId)
+    {
+        var api = _apiRegistry.Snapshot.TryGetApi(apiId);
+        var today = _time.GetLocalNow().Date;
+        var spans = AllSpans()
+            .Where(s => s.StartedAt.ToLocalTime().Date == today
+                        && string.Equals(s.ApiId, apiId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var success = spans.Count(s => s.Decision == GateDecision.Allow && s.StatusCode is >= 200 and < 300);
+        var failure = spans.Count(s => s.Decision == GateDecision.Allow && s.StatusCode >= 400);
+        var denied = spans.Count(s => s.Decision == GateDecision.Deny);
+        long? tokens = null;
+        decimal? costs = null;
+        foreach (var span in spans)
+        {
+            if (span.TokenIn.HasValue && span.TokenOut.HasValue)
+                tokens = (tokens ?? 0) + span.TokenIn.Value + span.TokenOut.Value;
+            if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
+                costs = (costs ?? 0) + span.CostAmount.Value;
+        }
+        var latencies = spans.Select(s => s.DurationMs).OrderBy(x => x).ToList();
+        long? avg = latencies.Count == 0 ? null : (long)latencies.Average();
+        long? p50 = latencies.Count == 0 ? null : latencies[(int)Math.Floor((latencies.Count - 1) * 0.50)];
+        long? p95 = latencies.Count == 0 ? null : latencies[(int)Math.Floor((latencies.Count - 1) * 0.95)];
+        ApiRuntime? runtime = null;
+        lock (_apiStateSync)
+        {
+            _apiStates.TryGetValue(apiId, out runtime);
+        }
+        var circuitOpen = false;
+        var reason = (string?)null;
+        var consecutive = 0;
+        if (runtime is not null)
+        {
+            lock (runtime.Sync)
+            {
+                circuitOpen = runtime.OpenUntil.HasValue && runtime.OpenUntil.Value > _time.GetUtcNow();
+                reason = runtime.CircuitReason;
+                consecutive = runtime.ConsecutiveFailures;
+            }
+        }
+        var lastError = spans.LastOrDefault(s => !string.IsNullOrWhiteSpace(s.ErrorCode))?.ErrorCode;
+        return new LlmApiStatsView(
+            apiId,
+            api?.State ?? "unknown",
+            spans.Count,
+            success,
+            failure,
+            denied,
+            tokens,
+            costs,
+            avg,
+            p50,
+            p95,
+            circuitOpen,
+            reason,
+            consecutive,
+            GateSecrets.Fingerprint(api?.ApiKey),
+            spans.LastOrDefault()?.RouteSource,
+            lastError);
+    }
+
     /// <summary>挂起等待人工裁决（超时默认拒绝）。</summary>
     public async Task<PendingResolution> HoldAsync(CallCapture capture, GateRuleResult rule, CancellationToken ct = default)
     {
@@ -205,6 +459,15 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             SessionId = capture.SessionId,
             TaskKey = capture.TaskKey,
             RoundId = capture.RoundId,
+            RunId = capture.RunId,
+            IdentitySource = capture.EffectiveIdentitySource,
+            ApiId = capture.ApiId,
+            LogicalRoute = capture.LogicalRoute,
+            RouteSource = capture.RouteSource,
+            Attempt = capture.Attempt,
+            FallbackFromApiId = capture.FallbackFromApiId,
+            KeyId = capture.KeyId,
+            ModelUpstream = capture.ModelUpstream,
             MessageCount = capture.MessageCount,
             RoleHistogram = capture.RoleHistogram,
             SystemChars = capture.SystemChars,
@@ -274,6 +537,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     {
         ArgumentNullException.ThrowIfNull(update);
         ApplyRuntime(update.Upstream, update.UpstreamProvider, update.ApiKey, update.ClearApiKey, replaceMissing: false);
+        _apiRegistry.UpdateLegacy(Upstream, UpstreamProvider, UpstreamApiKey);
     }
 
     /// <summary>
@@ -285,6 +549,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     {
         ArgumentNullException.ThrowIfNull(file);
         ApplyRuntime(file.Upstream, file.UpstreamProvider, file.EffectiveApiKey, clearApiKey: false, replaceMissing: true);
+        _apiRegistry.UpdateLegacy(Upstream, UpstreamProvider, UpstreamApiKey);
     }
 
     private void ApplyRuntime(
@@ -676,6 +941,17 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
 
         var limit = Math.Max(16, _options.PreviewChars);
         return body.Length <= limit ? body : body[..limit];
+    }
+
+    private sealed class ApiRuntime
+    {
+        public object Sync { get; } = new();
+        public Queue<DateTimeOffset> CallTimes { get; } = new();
+        public int ConsecutiveFailures { get; set; }
+        public DateTimeOffset? OpenUntil { get; set; }
+        public string? CircuitReason { get; set; }
+        public string? LastError { get; set; }
+        public int InFlight { get; set; }
     }
 
     private async Task AppendEventSafeAsync(GateEvent evt)

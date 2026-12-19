@@ -176,6 +176,9 @@ public sealed class DistillPromptBuilder : IDistillPromptBuilder
                ";evidenceRefs=" + JsonSerializer.Serialize(record.EvidenceRefs ?? Array.Empty<string>()) +
                ";tags=" + JsonSerializer.Serialize(record.Tags ?? Array.Empty<string>()) +
                ";observedAtUtc=" + JsonSerializer.Serialize(record.ObservedAtUtc?.ToString("o", CultureInfo.InvariantCulture) ?? string.Empty) +
+               ";contentSource=" + JsonSerializer.Serialize(record.ContentSource ?? string.Empty) +
+               ";contentTruncated=" + (record.ContentTruncated ? "true" : "false") +
+               (string.IsNullOrWhiteSpace(record.Content) ? string.Empty : ";content=" + JsonSerializer.Serialize(record.Content)) +
                ";attributes={" + attributes + "}";
     }
 }

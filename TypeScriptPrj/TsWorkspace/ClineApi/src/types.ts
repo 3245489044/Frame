@@ -65,6 +65,8 @@ export interface ClineRunOptions {
   runId?: string;
   /** 框架轮次（归因头 X-Llm-Round） */
   round?: number;
+  /** Gateway 逻辑路由别名（透传 X-Agent-Route / X-Llm-Route；缺省走 Gateway 默认路由） */
+  route?: string;
   /** 隔离的 Cline 数据目录 */
   dataDir?: string;
   /** 推理努力级别 */

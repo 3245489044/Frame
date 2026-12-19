@@ -43,6 +43,13 @@ public sealed record DistillRecord(
     {
     }
 
+    /// <summary>真实内容片段（由宿主 AssetContentResolver 读取并预算裁剪）；空则仅使用 Summary。</summary>
+    public string? Content { get; init; }
+
+    public bool ContentTruncated { get; init; }
+
+    public string? ContentSource { get; init; }
+
     public void Validate()
     {
         if (string.IsNullOrWhiteSpace(RecordId)) throw new ArgumentException("distill-record-id-empty");

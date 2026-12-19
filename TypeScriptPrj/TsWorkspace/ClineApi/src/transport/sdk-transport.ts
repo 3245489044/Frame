@@ -86,7 +86,7 @@ function resolveMaxIterations(options: Pick<ClineRunOptions, "maxIterations">): 
  * 同时发送 X-Agent-*（设计契约）与 X-Llm-*（LlmGate 既有读取面），旧 Gate 也能按任务归集。
  */
 export function buildAttributionHeaders(
-  options: Pick<ClineRunOptions, "taskKey" | "runId" | "sessionId" | "round">
+  options: Pick<ClineRunOptions, "taskKey" | "runId" | "sessionId" | "round" | "route">
 ): Record<string, string> {
   const headers: Record<string, string> = {};
   const taskKey = typeof options.taskKey === "string" ? options.taskKey.trim() : "";
@@ -111,6 +111,14 @@ export function buildAttributionHeaders(
     headers["X-Llm-Round"] = String(options.round);
   }
   headers["X-Agent-Caller"] = "cline-api";
+  // 调用语义：Cline 工具循环统一归为 agent.cline，Gateway 按其 CallKindDefaults 选路由（默认 chat.default）。
+  headers["X-Agent-Call-Kind"] = "agent.cline";
+  headers["X-Llm-Call-Kind"] = "agent.cline";
+  const route = typeof options.route === "string" ? options.route.trim() : "";
+  if (route) {
+    headers["X-Agent-Route"] = route;
+    headers["X-Llm-Route"] = route;
+  }
   return headers;
 }
 

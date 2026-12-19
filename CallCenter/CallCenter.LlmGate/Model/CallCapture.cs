@@ -37,7 +37,8 @@ public sealed record CallCapture(
     int Attempt = 1,
     string? FallbackFromApiId = null,
     string? KeyId = null,
-    string? ModelUpstream = null)
+    string? ModelUpstream = null,
+    string? CallKind = null)
 {
     /// <summary>归属缺失（窗口据此标「归属缺失」）。</summary>
     public bool IsAttributionMissing

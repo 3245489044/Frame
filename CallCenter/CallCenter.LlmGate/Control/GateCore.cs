@@ -460,6 +460,8 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             TaskKey = capture.TaskKey,
             RoundId = capture.RoundId,
             RunId = capture.RunId,
+            Caller = capture.Caller,
+            CallKind = capture.CallKind,
             IdentitySource = capture.EffectiveIdentitySource,
             ApiId = capture.ApiId,
             LogicalRoute = capture.LogicalRoute,
@@ -788,6 +790,39 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             .OrderByDescending(g => g.Count())
             .FirstOrDefault();
 
+        var byCallKind = spans
+            .GroupBy(s => string.IsNullOrWhiteSpace(s.CallKind) ? "unknown" : s.CallKind!, StringComparer.Ordinal)
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    long kindTokens = 0;
+                    var hasKindTokens = false;
+                    decimal kindCost = 0;
+                    var hasKindCost = false;
+                    var kindUnknown = 0;
+                    foreach (var span in g)
+                    {
+                        if (span.TokenIn.HasValue && span.TokenOut.HasValue)
+                        {
+                            kindTokens += span.TokenIn.Value + span.TokenOut.Value;
+                            hasKindTokens = true;
+                        }
+                        if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
+                        {
+                            kindCost += span.CostAmount.Value;
+                            hasKindCost = true;
+                        }
+                        else if (span.Decision == GateDecision.Allow)
+                        {
+                            kindUnknown++;
+                        }
+                    }
+                    return new GateCallKindStat(g.Count(), hasKindTokens ? kindTokens : null,
+                        hasKindCost ? kindCost : null, kindUnknown);
+                },
+                StringComparer.Ordinal);
+
         return new GateStats(
             Day: today.ToString("yyyy-MM-dd"),
             Calls: spans.Count,
@@ -800,7 +835,10 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             UnknownCosts: unknown,
             Dropped: _buffer.Dropped,
             TopFingerprint: top is null ? null : top.Key,
-            TopFingerprintCount: top?.Count() ?? 0);
+            TopFingerprintCount: top?.Count() ?? 0)
+        {
+            ByCallKind = byCallKind,
+        };
     }
 
     public IReadOnlyList<LlmCallSpan> SnapshotCalls(string? filter, int take)
@@ -925,6 +963,8 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             || Has(span.SessionId, needle)
             || Has(span.TaskKey, needle)
             || Has(span.ClientId, needle)
+            || Has(span.Caller, needle)
+            || Has(span.CallKind, needle)
             || Has(span.ModelRequest, needle)
             || Has(span.ModelResponse, needle)
             || Has(span.RequestFingerprint, needle)

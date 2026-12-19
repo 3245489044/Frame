@@ -14,7 +14,17 @@ public sealed record GateStats(
     int UnknownCosts,
     long Dropped,
     string? TopFingerprint,
-    int TopFingerprintCount);
+    int TopFingerprintCount)
+{
+    /// <summary>按 CallKind 聚合的当日调用量/成本；未知成本单列计数，不当作 0。</summary>
+    public IReadOnlyDictionary<string, GateCallKindStat>? ByCallKind { get; init; }
+}
+
+public sealed record GateCallKindStat(
+    int Calls,
+    long? Tokens,
+    decimal? Costs,
+    int UnknownCosts);
 
 /// <summary>待审批列表项（只读快照）。</summary>
 public sealed record PendingView(

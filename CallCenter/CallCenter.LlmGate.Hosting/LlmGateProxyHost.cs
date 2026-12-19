@@ -605,6 +605,7 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         var taskKey = legacyTask ?? agentTask;
         var runId = ReadHeader(ctx, "X-Llm-Run") ?? ReadHeader(ctx, "X-Agent-Run-Id");
         var caller = ReadHeader(ctx, "X-Llm-Caller") ?? ReadHeader(ctx, "X-Agent-Caller");
+        var callKind = ReadHeader(ctx, "X-Agent-Call-Kind") ?? ReadHeader(ctx, "X-Llm-Call-Kind");
         var identitySource = !string.IsNullOrWhiteSpace(legacyTask) ? "taskKey"
             : !string.IsNullOrWhiteSpace(agentTask) ? "header"
             : !string.IsNullOrWhiteSpace(sessionId) ? "sessionId"
@@ -635,7 +636,8 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             EstimatedCostUsd: estimated,
             PriceKnown: priceKnown,
             RunId: runId,
-            IdentitySource: identitySource);
+            IdentitySource: identitySource,
+            CallKind: callKind);
     }
 
     private int ReadHop(HttpContext ctx)
@@ -959,6 +961,8 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             TaskKey = capture.TaskKey,
             RoundId = capture.RoundId,
             RunId = capture.RunId,
+            Caller = capture.Caller,
+            CallKind = capture.CallKind,
             IdentitySource = capture.EffectiveIdentitySource,
             ApiId = capture.ApiId,
             LogicalRoute = capture.LogicalRoute,
@@ -1029,6 +1033,8 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             TaskKey = capture.TaskKey,
             RoundId = capture.RoundId,
             RunId = capture.RunId,
+            Caller = capture.Caller,
+            CallKind = capture.CallKind,
             IdentitySource = capture.EffectiveIdentitySource,
             ApiId = capture.ApiId,
             LogicalRoute = capture.LogicalRoute,

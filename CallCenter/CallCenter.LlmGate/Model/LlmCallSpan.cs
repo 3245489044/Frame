@@ -31,6 +31,8 @@ public sealed record LlmCallSpan
     public string? TaskKey { get; init; }
     public string? RoundId { get; init; }
     public string? RunId { get; init; }
+    public string? Caller { get; init; }
+    public string? CallKind { get; init; }
     public string? IdentitySource { get; init; }
     public string? ApiId { get; init; }
     public string? LogicalRoute { get; init; }

@@ -1,3 +1,5 @@
+using Plate.Distill;
+
 namespace Modules.Frameworks.BaseContextKernel;
 
 /// <summary>运行后蒸馏输入（通用事实面：与具体业务领域无关）。</summary>
@@ -16,6 +18,9 @@ public sealed record RunDistillInput
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
     public string? OutputSummary { get; init; }
     public IReadOnlyList<RuntimeEvidence> Evidence { get; init; } = Array.Empty<RuntimeEvidence>();
+
+    /// <summary>可选价值评估端口：条目置信分只来自 LLM ValueAssessment（返回 null/未注入写 0 未判定）。</summary>
+    public Func<AssetValueFacts, ValueAssessment?>? ValueAssessor { get; init; }
 
     public void Validate()
     {

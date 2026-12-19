@@ -76,8 +76,10 @@ public static class JsonValueReader
         => IntFromValue(Property(obj, name));
 
     public static int? IntOrNull(JsonObject? obj, string name)
+        => IntOrNull(Property(obj, name));
+
+    public static int? IntOrNull(JsonNode? node)
     {
-        var node = Property(obj, name);
         if (node is null) return null;
         if (node is JsonValue value)
         {
@@ -92,8 +94,10 @@ public static class JsonValueReader
     }
 
     public static long? LongOrNull(JsonObject? obj, string name)
+        => LongOrNull(Property(obj, name));
+
+    public static long? LongOrNull(JsonNode? node)
     {
-        var node = Property(obj, name);
         if (node is null) return null;
         if (node is JsonValue value)
         {
@@ -108,8 +112,10 @@ public static class JsonValueReader
     }
 
     public static double? Double(JsonObject? obj, string name)
+        => Double(Property(obj, name));
+
+    public static double? Double(JsonNode? node)
     {
-        var node = Property(obj, name);
         if (node is null) return null;
         if (node is JsonValue value)
         {
@@ -130,8 +136,10 @@ public static class JsonValueReader
     }
 
     public static bool? BoolOrNull(JsonObject? obj, string name)
+        => BoolOrNull(Property(obj, name));
+
+    public static bool? BoolOrNull(JsonNode? node)
     {
-        var node = Property(obj, name);
         if (node is null) return null;
         if (node is JsonValue value)
         {
@@ -141,6 +149,19 @@ public static class JsonValueReader
             if (value.TryGetValue<int>(out var i)) return i != 0;
         }
         return null;
+    }
+
+    /// <summary>PS 兼容文本（节点级）：字符串原样、bool 为 True/False、数值为 invariant 文本；容器按需 JSON 化。</summary>
+    public static string PsString(JsonNode? node, bool serializeContainers = false)
+    {
+        if (node is null) return string.Empty;
+        if (node is JsonValue value)
+        {
+            if (value.TryGetValue<string>(out var text)) return text;
+            if (value.TryGetValue<bool>(out var flag)) return flag ? "True" : "False";
+            return Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+        }
+        return serializeContainers ? node.ToJsonString() : string.Empty;
     }
 
     public static JsonObject? Object(JsonObject? obj, string name)

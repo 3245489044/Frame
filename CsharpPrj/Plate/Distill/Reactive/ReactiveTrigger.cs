@@ -29,7 +29,8 @@ public sealed record ReactiveTriggerRule(
     IReadOnlyList<MetricCondition> Conditions,
     int Priority = 0,
     string? Preset = null,
-    bool Enabled = true);
+    bool Enabled = true,
+    IReadOnlyDictionary<string, string>? Parameters = null);
 
 public sealed record ReactivePolicy(
     string PolicyVersion,
@@ -42,7 +43,8 @@ public sealed record ReactiveTriggerDecision(
     int Priority,
     bool Triggered,
     string Reason,
-    IReadOnlyList<string> MissingMetrics);
+    IReadOnlyList<string> MissingMetrics,
+    IReadOnlyDictionary<string, string>? Parameters = null);
 
 public sealed record ReactiveTriggerPlan(
     IReadOnlyList<ReactiveTriggerDecision> Decisions,
@@ -87,7 +89,7 @@ public static class ReactiveTriggerEvaluator
             if (!rule.Enabled)
             {
                 decisions.Add(new ReactiveTriggerDecision(rule.RuleId, rule.Action, rule.Priority,
-                    false, "rule-disabled", Array.Empty<string>()));
+                    false, "rule-disabled", Array.Empty<string>(), rule.Parameters));
                 continue;
             }
             var conditions = rule.Conditions ?? Array.Empty<MetricCondition>();
@@ -95,7 +97,7 @@ public static class ReactiveTriggerEvaluator
             {
                 warnings.Add("reactive-rule-no-conditions:" + rule.RuleId);
                 decisions.Add(new ReactiveTriggerDecision(rule.RuleId, rule.Action, rule.Priority,
-                    false, "no-conditions", Array.Empty<string>()));
+                    false, "no-conditions", Array.Empty<string>(), rule.Parameters));
                 continue;
             }
 
@@ -139,7 +141,7 @@ public static class ReactiveTriggerEvaluator
                 ? "matched"
                 : failedReason ?? "missing-metric:" + string.Join(",", missing);
             decisions.Add(new ReactiveTriggerDecision(rule.RuleId, rule.Action, rule.Priority,
-                triggered, reason, missing));
+                triggered, reason, missing, rule.Parameters));
         }
 
         var triggeredDecisions = decisions.Where(d => d.Triggered)
@@ -167,8 +169,18 @@ public static class ReactiveTriggerEvaluator
         var builder = new StringBuilder();
         builder.Append(policyVersion).Append('\n');
         foreach (var item in triggered)
+        {
             builder.Append(item.RuleId).Append('|').Append(item.Action).Append('|')
-                .Append(item.Priority.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                .Append(item.Priority.ToString(CultureInfo.InvariantCulture));
+            if (item.Parameters is { Count: > 0 })
+            {
+                builder.Append('|');
+                builder.Append(string.Join(",", item.Parameters
+                    .OrderBy(p => p.Key, StringComparer.Ordinal)
+                    .Select(p => p.Key + "=" + p.Value)));
+            }
+            builder.Append('\n');
+        }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
     }
 }

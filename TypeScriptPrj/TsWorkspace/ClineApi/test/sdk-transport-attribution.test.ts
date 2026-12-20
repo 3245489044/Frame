@@ -31,11 +31,15 @@ describe("sdk-transport attribution and budget helpers", () => {
     expect(headers["X-Llm-Run"]).toBeUndefined();
   });
 
-  it("computeBudgetRatio takes the higher of task token and task cost ratios", () => {
+  it("computeBudgetRatio prefers use fields and falls back to legacy task fields", () => {
+    expect(computeBudgetRatio({ useTokensLimit: 1000, useTokensUsed: 700, useCostUsdLimit: 1, useCostUsdUsed: 0.2 }))
+      .toEqual({ ratio: 0.7, kind: "use_tokens" });
+    expect(computeBudgetRatio({ useTokensLimit: 1000, useTokensUsed: 700, taskTokensUsed: 900 }))
+      .toEqual({ ratio: 0.7, kind: "use_tokens" });
     expect(computeBudgetRatio({ taskTokensLimit: 1000, taskTokensUsed: 700, taskCostUsdLimit: 1, taskCostUsdUsed: 0.2 }))
       .toEqual({ ratio: 0.7, kind: "task_tokens" });
-    expect(computeBudgetRatio({ taskTokensLimit: 0, taskTokensUsed: 0 })).toBeNull();
-    expect(computeBudgetRatio({ taskCostUsdLimit: 2, taskCostUsdUsed: 2.3 })).toEqual({ ratio: 1.15, kind: "task_cost" });
+    expect(computeBudgetRatio({ useTokensLimit: 0, useTokensUsed: 0 })).toBeNull();
+    expect(computeBudgetRatio({ useCostUsdLimit: 2, useCostUsdUsed: 2.3 })).toEqual({ ratio: 1.15, kind: "use_cost" });
   });
 
   it("resolveBudgetLevel maps 70/85/95 thresholds", () => {

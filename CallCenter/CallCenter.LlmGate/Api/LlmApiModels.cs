@@ -22,10 +22,25 @@ public sealed class LlmApiConfig
     public int TimeoutSec { get; set; }
     public int Rpm { get; set; }
     public long Tpm { get; set; }
+
+    /// <summary>deprecated：仅解析兼容与观测，不参与拒绝。</summary>
     public long DailyTokens { get; set; }
+
+    /// <summary>deprecated：仅解析兼容与观测，不参与拒绝。</summary>
     public decimal? DailyCostUsd { get; set; }
-    public long TaskTokens { get; set; }
+
+    /// <summary>每次使用累计 token 上限；0 = 关闭。</summary>
+    public long UseTokens { get; set; }
+
+    /// <summary>每次使用累计成本上限（USD）；null = 关闭。</summary>
+    public decimal? UseCostUsd { get; set; }
+
+    /// <summary>兼容别名（仅解析旧覆盖层 JSON）。</summary>
+    public long? TaskTokens { get; set; }
+
+    /// <summary>兼容别名（仅解析旧覆盖层 JSON）。</summary>
     public decimal? TaskCostUsd { get; set; }
+
     public int MaxConcurrency { get; set; }
     public int FailureThreshold { get; set; } = 5;
     public int CooldownSec { get; set; } = 30;
@@ -55,6 +70,8 @@ public sealed class LlmApiConfig
             Tpm = Tpm,
             DailyTokens = DailyTokens,
             DailyCostUsd = DailyCostUsd,
+            UseTokens = UseTokens,
+            UseCostUsd = UseCostUsd,
             TaskTokens = TaskTokens,
             TaskCostUsd = TaskCostUsd,
             MaxConcurrency = MaxConcurrency,
@@ -86,8 +103,8 @@ public sealed record LlmApiDescriptor(
     long Tpm,
     long DailyTokens,
     decimal? DailyCostUsd,
-    long TaskTokens,
-    decimal? TaskCostUsd,
+    long UseTokens,
+    decimal? UseCostUsd,
     int MaxConcurrency,
     int FailureThreshold,
     int CooldownSec,
@@ -136,8 +153,8 @@ public sealed record LlmApiDescriptor(
         Tpm = Tpm,
         DailyTokens = DailyTokens,
         DailyCostUsd = DailyCostUsd,
-        TaskTokens = TaskTokens,
-        TaskCostUsd = TaskCostUsd,
+        UseTokens = UseTokens,
+        UseCostUsd = UseCostUsd,
         MaxConcurrency = MaxConcurrency,
         FailureThreshold = FailureThreshold,
         CooldownSec = CooldownSec,
@@ -165,8 +182,8 @@ public sealed record LlmApiView(
     long Tpm,
     long DailyTokens,
     decimal? DailyCostUsd,
-    long TaskTokens,
-    decimal? TaskCostUsd,
+    long UseTokens,
+    decimal? UseCostUsd,
     int MaxConcurrency,
     int FailureThreshold,
     int CooldownSec,
@@ -252,8 +269,8 @@ public static class LlmApiConfigViewExtensions
             api.Tpm,
             api.DailyTokens,
             api.DailyCostUsd,
-            api.TaskTokens,
-            api.TaskCostUsd,
+            api.UseTokens,
+            api.UseCostUsd,
             api.MaxConcurrency,
             api.FailureThreshold,
             api.CooldownSec,
@@ -281,8 +298,8 @@ public static class LlmApiConfigViewExtensions
             api.Tpm,
             api.DailyTokens,
             api.DailyCostUsd,
-            api.TaskTokens,
-            api.TaskCostUsd,
+            api.UseTokens > 0 ? api.UseTokens : (api.TaskTokens ?? 0),
+            api.UseCostUsd ?? api.TaskCostUsd,
             api.MaxConcurrency,
             api.FailureThreshold,
             api.CooldownSec,

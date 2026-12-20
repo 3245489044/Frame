@@ -15,8 +15,9 @@ namespace CallCenter.LlmGate.Control;
 /// </summary>
 public sealed class GateCore : ILlmGateControl, ILlmGateQuery
 {
-    private readonly GateOptions _options;
+    private const int RestoreRecentDays = 7;
     private readonly GateRuleTable _rules;
+    private GateOptions _options;
     private readonly WindowCounters _windows = new();
     private readonly CallRingBuffer _buffer;
     private readonly PendingRegistry _pending;
@@ -49,7 +50,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         LlmApiRegistry? apiRegistry = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        _rules = new GateRuleTable(_options);
+        _rules = new GateRuleTable(() => Volatile.Read(ref _options));
         _buffer = new CallRingBuffer(_options.RingSize);
         _pending = new PendingRegistry(_options.MaxPending);
         _sink = sink ?? new JsonlCallSink(dataRoot ?? _options.DataRoot);
@@ -63,10 +64,10 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         _upstreamProvider = string.IsNullOrWhiteSpace(_options.UpstreamProvider) ? null : _options.UpstreamProvider.Trim();
         _apiKey = string.IsNullOrWhiteSpace(_options.UpstreamApiKey) ? null : _options.UpstreamApiKey;
         _apiRegistry = apiRegistry ?? new LlmApiRegistry(_options, dataRoot ?? _options.DataRoot);
-        RestoreTodayFromSink();
+        RestoreRecentFromSink();
     }
 
-    public GateOptions Options => _options;
+    public GateOptions Options => Volatile.Read(ref _options);
     public LlmApiRegistry ApiRegistry => _apiRegistry;
     public IReadOnlyList<LlmApiView> ListApis() => _apiRegistry.ListApiViews();
     public string UpsertApi(LlmApiConfig config) => _apiRegistry.UpsertApi(config);
@@ -89,7 +90,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     /// <summary>鉴权状态（key 空/非空派生；出口只 configured/none）。</summary>
     public GateAuthState AuthState
         => string.IsNullOrWhiteSpace(Volatile.Read(ref _apiKey)) ? GateAuthState.None : GateAuthState.Configured;
-    public string Listen => _options.Listen;
+    public string Listen => Options.Listen;
 
     /// <summary>分配调用 ID（traceId:seq，一次物理调用唯一）。</summary>
     public string NextCallId() => $"{_traceId}:{Interlocked.Increment(ref _seq)}";
@@ -120,28 +121,27 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         }
 
         var (fingerprintCount, sessionCalls) = _windows.Snapshot(
-            capture.RequestFingerprint, capture.SessionKey, now, _options.LoopWindowSec);
+            capture.RequestFingerprint, capture.SessionKey, now, Options.LoopWindowSec);
         _windows.Add(capture.RequestFingerprint, capture.SessionKey, now);
 
-        var (sessionCost, taskCost, dailyCost, dailyTokens, taskTokens, unknownCosts) = CollectCosts(capture);
+        var (sessionCost, useCost, useTokens, unknownCosts) = CollectCosts(capture);
         var ctx = new GateContext(
             capture.CallId,
             capture.RequestFingerprint,
             capture.Hop,
             capture.SessionKey,
-            capture.TaskKeyResolved,
+            capture.UseKeyResolved,
             capture.ClientId,
             fingerprintCount,
             sessionCalls,
             sessionCost,
-            taskCost,
-            dailyCost,
-            dailyTokens,
+            useCost,
             capture.EstimatedCostUsd,
             capture.PriceKnown,
             Halted: false,
             UnknownCostCount: unknownCosts,
-            TaskTokens: taskTokens);
+            UseTokens: useTokens,
+            UseIdentityMissing: !capture.HasUseIdentity);
 
         var globalRule = _rules.Evaluate(ctx);
         if (globalRule.IsDeny) return globalRule;
@@ -202,30 +202,23 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             }
         }
 
-        var today = _time.GetLocalNow().Date;
-        long dayTokens = 0, taskTokens = 0;
-        decimal dayCost = 0m, taskCost = 0m;
-        bool hasDayTokens = false, hasTaskTokens = false, hasDayCost = false, hasTaskCost = false;
+        long taskTokens = 0;
+        decimal taskCost = 0m;
+        bool hasTaskTokens = false, hasTaskCost = false;
         var minuteTokens = 0L;
         bool hasMinuteTokens = false;
         foreach (var span in AllSpans())
         {
             if (!string.Equals(span.ApiId, api.ApiId, StringComparison.OrdinalIgnoreCase)) continue;
             if (span.Decision != GateDecision.Allow) continue;
-            var spanDate = span.StartedAt.ToLocalTime().Date;
             if (span.TokenIn.HasValue && span.TokenOut.HasValue)
             {
                 var tokens = span.TokenIn.Value + span.TokenOut.Value;
-                if (spanDate == today)
+                var spanUse = CallCapture.ResolveUseKey(span.TaskKey, span.RunId, span.SessionId, span.ClientId);
+                if (string.Equals(spanUse, capture.UseKeyResolved, StringComparison.Ordinal))
                 {
-                    dayTokens += tokens;
-                    hasDayTokens = true;
-                    var spanTask = CallCapture.ResolveTaskKey(span.TaskKey, span.SessionId, span.ClientId);
-                    if (string.Equals(spanTask, capture.TaskKeyResolved, StringComparison.Ordinal))
-                    {
-                        taskTokens += tokens;
-                        hasTaskTokens = true;
-                    }
+                    taskTokens += tokens;
+                    hasTaskTokens = true;
                 }
 
                 if (now - span.StartedAt <= TimeSpan.FromMinutes(1))
@@ -235,12 +228,10 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
                 }
             }
 
-            if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown && spanDate == today)
+            if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
             {
-                dayCost += span.CostAmount.Value;
-                hasDayCost = true;
-                var spanTask = CallCapture.ResolveTaskKey(span.TaskKey, span.SessionId, span.ClientId);
-                if (string.Equals(spanTask, capture.TaskKeyResolved, StringComparison.Ordinal))
+                var spanUse = CallCapture.ResolveUseKey(span.TaskKey, span.RunId, span.SessionId, span.ClientId);
+                if (string.Equals(spanUse, capture.UseKeyResolved, StringComparison.Ordinal))
                 {
                     taskCost += span.CostAmount.Value;
                     hasTaskCost = true;
@@ -251,18 +242,12 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         if (api.Tpm > 0 && hasMinuteTokens && minuteTokens > api.Tpm)
             return GateRuleResult.Deny(RuleIds.ApiRate, ReasonCodes.ApiRateLimited,
                 $"API '{api.ApiId}' 每分钟 token {minuteTokens:N0} > {api.Tpm:N0}");
-        if (api.DailyTokens > 0 && hasDayTokens && dayTokens > api.DailyTokens)
+        if (api.UseTokens > 0 && hasTaskTokens && taskTokens > api.UseTokens)
             return GateRuleResult.Deny(RuleIds.ApiQuota, ReasonCodes.ApiQuotaExceeded,
-                $"API '{api.ApiId}' 当日 token {dayTokens:N0} > {api.DailyTokens:N0}");
-        if (api.DailyCostUsd is > 0 && hasDayCost && dayCost > api.DailyCostUsd.Value)
+                $"API '{api.ApiId}' 本次使用 token {taskTokens:N0} > {api.UseTokens:N0}");
+        if (api.UseCostUsd is > 0 && hasTaskCost && taskCost > api.UseCostUsd.Value)
             return GateRuleResult.Deny(RuleIds.ApiQuota, ReasonCodes.ApiQuotaExceeded,
-                $"API '{api.ApiId}' 当日成本 {dayCost:0.######} > {api.DailyCostUsd.Value:0.######}");
-        if (api.TaskTokens > 0 && hasTaskTokens && taskTokens > api.TaskTokens)
-            return GateRuleResult.Deny(RuleIds.ApiQuota, ReasonCodes.ApiQuotaExceeded,
-                $"API '{api.ApiId}' 任务 token {taskTokens:N0} > {api.TaskTokens:N0}");
-        if (api.TaskCostUsd is > 0 && hasTaskCost && taskCost > api.TaskCostUsd.Value)
-            return GateRuleResult.Deny(RuleIds.ApiQuota, ReasonCodes.ApiQuotaExceeded,
-                $"API '{api.ApiId}' 任务成本 {taskCost:0.######} > {api.TaskCostUsd.Value:0.000000}");
+                $"API '{api.ApiId}' 本次使用成本 {taskCost:0.######} > {api.UseCostUsd.Value:0.000000}");
         return null;
     }
 
@@ -340,6 +325,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         decimal? costs = null;
         foreach (var span in spans)
         {
+            if (span.Decision != GateDecision.Allow) continue;
             if (span.TokenIn.HasValue && span.TokenOut.HasValue)
                 tokens = (tokens ?? 0) + span.TokenIn.Value + span.TokenOut.Value;
             if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
@@ -544,13 +530,39 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
 
     /// <summary>
     /// 整份声明重载（配置文件变更时）：文件是唯一真源 ⇒ 字段被删即清除（key/provider 移除后立刻失效）。
-    /// key 取生效条目（<see cref="GateConfigFile.EffectiveApiKey"/>），改选/删除由文件写入驱动。
-    /// 只写运行时面；listen/阈值/upstreamTimeoutSec/定价表仍是启动快照。
+    /// 额度/速率/阈值进入可替换 GateOptions 快照并即时生效；listen/upstreamTimeoutSec/ringSize/maxPending/
+    /// storeBody/previewChars/定价表仍是启动快照。
     /// </summary>
     public void ReloadConfig(GateConfigFile file)
     {
         ArgumentNullException.ThrowIfNull(file);
+        var current = Options;
+        var reloaded = file.ToOptions(
+            current.ConfigPath ?? string.Empty,
+            modeOverride: current.Mode,
+            listenOverride: current.Listen,
+            upstreamOverride: file.Upstream,
+            dataRootOverride: current.DataRoot);
+        reloaded = reloaded with
+        {
+            Listen = current.Listen,
+            UpstreamTimeoutSec = current.UpstreamTimeoutSec,
+            RingSize = current.RingSize,
+            MaxPending = current.MaxPending,
+            StoreBody = current.StoreBody,
+            PreviewChars = current.PreviewChars,
+            ConfigPath = current.ConfigPath,
+            DataRoot = current.DataRoot,
+            Mode = current.Mode,
+        };
         ApplyRuntime(file.Upstream, file.UpstreamProvider, file.EffectiveApiKey, clearApiKey: false, replaceMissing: true);
+        reloaded = reloaded with
+        {
+            Upstream = Upstream,
+            UpstreamProvider = UpstreamProvider,
+            UpstreamApiKey = UpstreamApiKey,
+        };
+        Volatile.Write(ref _options, reloaded);
         _apiRegistry.UpdateLegacy(Upstream, UpstreamProvider, UpstreamApiKey);
     }
 
@@ -660,93 +672,113 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     // ================= 读面 =================
 
     /// <summary>
-    /// 配额快照：当日已用/剩余 token 与成本；有 taskKey/sessionId 上下文时同时返回该任务已用量/剩余，
-    /// 无任务上下文时 taskTokensUsed 显式为 null（不伪装成全局剩余）。
+    /// 配额快照：每次使用（useKey）额度为唯一阻断依据；今日 token/成本仅观测展示。
+    /// 无 task/run/session 上下文时 UseTokensUsed/UseTokensRemaining 为 null（不伪装成全局可用额度）。
     /// </summary>
-    public GateQuotaView SnapshotQuota(string? taskKey = null, string? sessionId = null, string? identitySource = null)
+    public GateQuotaView SnapshotQuota(string? taskKey = null, string? sessionId = null, string? identitySource = null, string? runId = null)
     {
+        var options = Options;
         var stats = SnapshotStats();
-        var tokensUsed = stats.Tokens;
-        var costsUsed = stats.Costs;
-        var remainingTokens = Math.Max(0L, _options.DailyTokens - (tokensUsed ?? 0L));
-        var remainingCost = Math.Max(0m, _options.DailyCostUsd - (costsUsed ?? 0m));
         var today = _time.GetLocalNow().Date;
         var spans = AllSpans();
-        var unknownCallIds = spans
-            .Where(s => s.StartedAt.ToLocalTime().Date == today && s.Decision == GateDecision.Allow &&
-                        (!s.CostAmount.HasValue || s.CostSource == CostSource.Unknown))
-            .Select(s => s.CallId)
-            .Where(id => !string.IsNullOrWhiteSpace(id))
-            .Take(200)
-            .ToList();
-
-        long? taskTokensUsed = null;
-        decimal? taskCostUsed = null;
-        var hasTaskContext = !string.IsNullOrWhiteSpace(taskKey) || !string.IsNullOrWhiteSpace(sessionId);
-        if (hasTaskContext)
+        var unknownCallIds = new List<string>();
+        var hasUseContext = !string.IsNullOrWhiteSpace(taskKey)
+                            || !string.IsNullOrWhiteSpace(runId)
+                            || !string.IsNullOrWhiteSpace(sessionId);
+        var useKey = !string.IsNullOrWhiteSpace(taskKey) ? taskKey!.Trim()
+            : !string.IsNullOrWhiteSpace(runId) ? runId!.Trim()
+            : !string.IsNullOrWhiteSpace(sessionId) ? sessionId!.Trim() : null;
+        long tokenTotal = 0;
+        var hasUseTokens = false;
+        decimal costTotal = 0;
+        var hasUseCost = false;
+        foreach (var span in spans)
         {
-            long tokenTotal = 0;
-            var hasTaskTokens = false;
-            decimal costTotal = 0;
-            var hasTaskCost = false;
-            foreach (var span in spans)
+            if (span.Decision == GateDecision.Allow
+                && span.StartedAt.ToLocalTime().Date == today
+                && (!span.CostAmount.HasValue || span.CostSource == CostSource.Unknown)
+                && !string.IsNullOrWhiteSpace(span.CallId)
+                && unknownCallIds.Count < 200)
             {
-                if (span.StartedAt.ToLocalTime().Date != today) continue;
-                var matched = !string.IsNullOrWhiteSpace(taskKey)
-                    ? string.Equals(span.TaskKey, taskKey, StringComparison.Ordinal)
-                    : string.Equals(span.SessionId, sessionId, StringComparison.Ordinal)
-                      || string.Equals(span.ClientId, sessionId, StringComparison.Ordinal);
-                if (!matched) continue;
-                if (span.TokenIn.HasValue && span.TokenOut.HasValue)
-                {
-                    tokenTotal += span.TokenIn.Value + span.TokenOut.Value;
-                    hasTaskTokens = true;
-                }
-                if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
-                {
-                    costTotal += span.CostAmount.Value;
-                    hasTaskCost = true;
-                }
+                unknownCallIds.Add(span.CallId);
             }
-            taskTokensUsed = hasTaskTokens ? tokenTotal : 0L;
-            taskCostUsed = hasTaskCost ? costTotal : 0m;
+
+            if (!hasUseContext || span.Decision != GateDecision.Allow) continue;
+            var spanUse = CallCapture.ResolveUseKey(span.TaskKey, span.RunId, span.SessionId, span.ClientId);
+            if (!string.Equals(spanUse, useKey, StringComparison.Ordinal)) continue;
+            if (span.TokenIn.HasValue && span.TokenOut.HasValue)
+            {
+                tokenTotal += span.TokenIn.Value + span.TokenOut.Value;
+                hasUseTokens = true;
+            }
+
+            if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
+            {
+                costTotal += span.CostAmount.Value;
+                hasUseCost = true;
+            }
         }
-        var taskTokensRemaining = taskTokensUsed.HasValue && _options.TaskTokens > 0
-            ? Math.Max(0L, _options.TaskTokens - taskTokensUsed.Value)
+
+        long? useTokensUsed = hasUseContext ? (hasUseTokens ? tokenTotal : 0L) : null;
+        decimal? useCostUsed = hasUseContext ? (hasUseCost ? costTotal : 0m) : null;
+        var useTokensRemaining = useTokensUsed.HasValue && options.UseTokens > 0
+            ? Math.Max(0L, options.UseTokens - useTokensUsed.Value)
             : (long?)null;
-        var taskCostRemaining = taskCostUsed.HasValue && _options.TaskCostUsd > 0
-            ? Math.Max(0m, _options.TaskCostUsd - taskCostUsed.Value)
+        var useCostRemaining = useCostUsed.HasValue && options.UseCostUsd > 0
+            ? Math.Max(0m, options.UseCostUsd - useCostUsed.Value)
             : (decimal?)null;
-        var resolvedSource = !string.IsNullOrWhiteSpace(identitySource)
-            ? identitySource
-            : !string.IsNullOrWhiteSpace(taskKey) ? "taskKey"
-            : !string.IsNullOrWhiteSpace(sessionId) ? "sessionId" : null;
+        var resolvedSource = !hasUseContext
+            ? null
+            : !string.IsNullOrWhiteSpace(identitySource)
+                ? identitySource
+                : !string.IsNullOrWhiteSpace(taskKey) ? "taskKey"
+                : !string.IsNullOrWhiteSpace(runId) ? "runId"
+                : !string.IsNullOrWhiteSpace(sessionId) ? "sessionId" : null;
+
+        var todayTokensUsed = stats.Tokens;
+        var todayCostsUsed = stats.Costs;
+        var remainingDailyTokens = options.DailyTokens > 0
+            ? Math.Max(0L, options.DailyTokens - (todayTokensUsed ?? 0L))
+            : 0L;
+        var remainingDailyCost = options.DailyCostUsd > 0
+            ? Math.Max(0m, options.DailyCostUsd - (todayCostsUsed ?? 0m))
+            : 0m;
         return new GateQuotaView(
             Day: stats.Day,
             Mode: Mode,
             Halted: Halted,
             HaltReason: HaltReason,
-            CallsPerMinute: _options.CallsPerMinute,
-            DailyTokensLimit: _options.DailyTokens,
-            DailyTokensUsed: tokensUsed,
-            RemainingDailyTokens: remainingTokens,
-            DailyCostUsdLimit: _options.DailyCostUsd,
-            DailyCostUsdUsed: costsUsed,
-            RemainingDailyCostUsd: remainingCost,
-            SessionCostUsdLimit: _options.SessionCostUsd,
-            TaskCostUsdLimit: _options.TaskCostUsd,
+            CallsPerMinute: options.CallsPerMinute,
+            DailyTokensLimit: options.DailyTokens,
+            DailyTokensUsed: todayTokensUsed,
+            RemainingDailyTokens: remainingDailyTokens,
+            DailyCostUsdLimit: options.DailyCostUsd,
+            DailyCostUsdUsed: todayCostsUsed,
+            RemainingDailyCostUsd: remainingDailyCost,
+            SessionCostUsdLimit: options.SessionCostUsd,
+            TaskCostUsdLimit: options.UseCostUsd,
             Pending: stats.Pending,
             UnknownCosts: stats.UnknownCosts,
-            TaskTokensLimit: _options.TaskTokens,
-            TaskTokensUsed: taskTokensUsed,
+            TaskTokensLimit: options.UseTokens,
+            TaskTokensUsed: useTokensUsed,
             Auth: AuthState.Wire(),
             Upstream: Upstream,
             UnknownCostCallIds: unknownCallIds,
             IdentitySource: resolvedSource,
             TaskKey: taskKey,
-            TaskTokensRemaining: taskTokensRemaining,
-            TaskCostUsdUsed: taskCostUsed,
-            TaskCostUsdRemaining: taskCostRemaining);
+            TaskTokensRemaining: useTokensRemaining,
+            TaskCostUsdUsed: useCostUsed,
+            TaskCostUsdRemaining: useCostRemaining,
+            RunId: runId,
+            UseTokensLimit: options.UseTokens,
+            UseTokensUsed: useTokensUsed,
+            UseTokensRemaining: useTokensRemaining,
+            UseCostUsdLimit: options.UseCostUsd,
+            UseCostUsdUsed: useCostUsed,
+            UseCostUsdRemaining: useCostRemaining,
+            TodayTokensUsed: todayTokensUsed,
+            TodayCostUsdUsed: todayCostsUsed,
+            UseKeyRequired: options.UseKeyRequired);
     }
 
     public GateStats SnapshotStats()
@@ -767,13 +799,13 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         var unknown = 0;
         foreach (var span in spans)
         {
-            if (span.TokenIn.HasValue && span.TokenOut.HasValue)
+            if (span.Decision == GateDecision.Allow && span.TokenIn.HasValue && span.TokenOut.HasValue)
             {
                 tokenTotal += span.TokenIn.Value + span.TokenOut.Value;
                 hasTokens = true;
             }
 
-            if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
+            if (span.Decision == GateDecision.Allow && span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
             {
                 costTotal += span.CostAmount.Value;
                 hasCosts = true;
@@ -803,12 +835,12 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
                     var kindUnknown = 0;
                     foreach (var span in g)
                     {
-                        if (span.TokenIn.HasValue && span.TokenOut.HasValue)
+                        if (span.Decision == GateDecision.Allow && span.TokenIn.HasValue && span.TokenOut.HasValue)
                         {
                             kindTokens += span.TokenIn.Value + span.TokenOut.Value;
                             hasKindTokens = true;
                         }
-                        if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
+                        if (span.Decision == GateDecision.Allow && span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
                         {
                             kindCost += span.CostAmount.Value;
                             hasKindCost = true;
@@ -879,18 +911,14 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         return all;
     }
 
-    private void RestoreTodayFromSink()
+    private void RestoreRecentFromSink()
     {
         try
         {
             var now = _time.GetLocalNow();
-            var today = now.Date;
-            foreach (var span in _sink.ReadCalls(now))
+            foreach (var span in _sink.ReadRecentCalls(now, RestoreRecentDays))
             {
-                if (span.StartedAt.ToLocalTime().Date == today)
-                {
-                    _restoredSpans.Add(span);
-                }
+                _restoredSpans.Add(span);
             }
         }
         catch
@@ -899,59 +927,56 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         }
     }
 
-    private (decimal? Session, decimal? Task, decimal? Day, long? Tokens, long? TaskTokens, int Unknown) CollectCosts(CallCapture capture)
+    private (decimal? Session, decimal? UseCost, long? UseTokens, int Unknown) CollectCosts(CallCapture capture)
     {
         var today = _time.GetLocalNow().Date;
-        decimal session = 0, task = 0, day = 0;
-        long tokens = 0, taskTokens = 0;
-        var hasTokens = false;
-        var hasTaskTokens = false;
+        decimal session = 0m, useCost = 0m;
+        long useTokens = 0L;
+        var hasSession = !string.IsNullOrWhiteSpace(capture.SessionId);
+        var hasUseTokens = false;
+        var hasUseCost = false;
         var unknown = 0;
 
         foreach (var span in AllSpans())
         {
-            if (span.StartedAt.ToLocalTime().Date != today)
+            if (span.Decision != GateDecision.Allow)
             {
                 continue;
             }
 
+            var spanDate = span.StartedAt.ToLocalTime().Date;
             if (span.CostAmount.HasValue && span.CostSource != CostSource.Unknown)
             {
                 var amount = span.CostAmount.Value;
-                day += amount;
-
-                var spanSession = string.IsNullOrWhiteSpace(span.SessionId) ? span.ClientId : span.SessionId;
-                if (string.Equals(spanSession, capture.SessionKey, StringComparison.Ordinal))
+                if (hasSession && string.Equals(span.SessionId, capture.SessionId, StringComparison.Ordinal))
                 {
                     session += amount;
                 }
 
-                var spanTask = CallCapture.ResolveTaskKey(span.TaskKey, span.SessionId, span.ClientId);
-                if (string.Equals(spanTask, capture.TaskKeyResolved, StringComparison.Ordinal))
+                var spanUse = CallCapture.ResolveUseKey(span.TaskKey, span.RunId, span.SessionId, span.ClientId);
+                if (string.Equals(spanUse, capture.UseKeyResolved, StringComparison.Ordinal))
                 {
-                    task += amount;
+                    useCost += amount;
+                    hasUseCost = true;
                 }
             }
-            else if (span.Decision == GateDecision.Allow)
+            else if (spanDate == today)
             {
                 unknown++;
             }
 
             if (span.TokenIn.HasValue && span.TokenOut.HasValue)
             {
-                var spanTokens = span.TokenIn.Value + span.TokenOut.Value;
-                tokens += spanTokens;
-                hasTokens = true;
-                var spanTask = CallCapture.ResolveTaskKey(span.TaskKey, span.SessionId, span.ClientId);
-                if (string.Equals(spanTask, capture.TaskKeyResolved, StringComparison.Ordinal))
+                var spanUse = CallCapture.ResolveUseKey(span.TaskKey, span.RunId, span.SessionId, span.ClientId);
+                if (string.Equals(spanUse, capture.UseKeyResolved, StringComparison.Ordinal))
                 {
-                    taskTokens += spanTokens;
-                    hasTaskTokens = true;
+                    useTokens += span.TokenIn.Value + span.TokenOut.Value;
+                    hasUseTokens = true;
                 }
             }
         }
 
-        return (session, task, day, hasTokens ? tokens : null, hasTaskTokens ? taskTokens : null, unknown);
+        return (hasSession ? session : null, hasUseCost ? useCost : 0m, hasUseTokens ? useTokens : null, unknown);
     }
 
     private static bool Matches(LlmCallSpan span, string needle)

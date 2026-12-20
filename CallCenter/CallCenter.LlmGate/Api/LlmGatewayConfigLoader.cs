@@ -229,6 +229,8 @@ public static class LlmGatewayConfigLoader
         var caps = new HashSet<string>(cfg.Capabilities ?? new(), StringComparer.OrdinalIgnoreCase);
         var allowed = new HashSet<string>(cfg.AllowedCallKinds ?? new(), StringComparer.OrdinalIgnoreCase);
         var keyId = apiId + "#" + (GateSecrets.Fingerprint(key) ?? "none");
+        var useTokens = cfg.UseTokens > 0 ? cfg.UseTokens : (cfg.TaskTokens ?? 0);
+        var useCostUsd = cfg.UseCostUsd ?? cfg.TaskCostUsd;
         return new LlmApiDescriptor(
             apiId,
             string.IsNullOrWhiteSpace(cfg.DisplayName) ? apiId : cfg.DisplayName.Trim(),
@@ -248,8 +250,8 @@ public static class LlmGatewayConfigLoader
             Math.Max(0, cfg.Tpm),
             Math.Max(0, cfg.DailyTokens),
             cfg.DailyCostUsd,
-            Math.Max(0, cfg.TaskTokens),
-            cfg.TaskCostUsd,
+            Math.Max(0, useTokens),
+            useCostUsd,
             Math.Max(0, cfg.MaxConcurrency),
             Math.Max(1, cfg.FailureThreshold),
             Math.Max(1, cfg.CooldownSec),
@@ -354,8 +356,10 @@ public static class LlmGatewayConfigLoader
                 case "tpm": cfg.Tpm = ParseLong(value, cfg.Tpm); break;
                 case "dailytokens": cfg.DailyTokens = ParseLong(value, cfg.DailyTokens); break;
                 case "dailycostusd": cfg.DailyCostUsd = ParseDecimal(value); break;
-                case "tasktokens": cfg.TaskTokens = ParseLong(value, cfg.TaskTokens); break;
-                case "taskcostusd": cfg.TaskCostUsd = ParseDecimal(value); break;
+                case "usetokens": cfg.UseTokens = ParseLong(value, cfg.UseTokens); break;
+                case "usecostusd": cfg.UseCostUsd = ParseDecimal(value); break;
+                case "tasktokens": if (cfg.UseTokens == 0) cfg.UseTokens = ParseLong(value, 0); break;
+                case "taskcostusd": if (cfg.UseCostUsd is null) cfg.UseCostUsd = ParseDecimal(value); break;
                 case "maxconcurrency": cfg.MaxConcurrency = ParseInt(value, cfg.MaxConcurrency); break;
                 case "failurethreshold": cfg.FailureThreshold = ParseInt(value, cfg.FailureThreshold); break;
                 case "cooldownsec": cfg.CooldownSec = ParseInt(value, cfg.CooldownSec); break;

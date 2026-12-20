@@ -7,16 +7,28 @@ namespace CallCenter.LlmGate.Rules;
 /// </summary>
 public sealed class GateRuleTable
 {
-    private readonly GateOptions _options;
+    private readonly Func<GateOptions> _optionsProvider;
 
     public GateRuleTable(GateOptions options)
+        : this(CreateProvider(options))
     {
-        _options = options ?? throw new ArgumentNullException(nameof(options));
+    }
+
+    public GateRuleTable(Func<GateOptions> optionsProvider)
+    {
+        _optionsProvider = optionsProvider ?? throw new ArgumentNullException(nameof(optionsProvider));
+    }
+
+    private static Func<GateOptions> CreateProvider(GateOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return () => options;
     }
 
     public GateRuleResult Evaluate(GateContext ctx)
     {
         ArgumentNullException.ThrowIfNull(ctx);
+        var options = _optionsProvider();
 
         // 1. kill switch
         if (ctx.Halted)
@@ -26,71 +38,65 @@ public sealed class GateRuleTable
         }
 
         // 2. 递归跳数
-        if (ctx.Hop >= _options.MaxHop)
+        if (ctx.Hop >= options.MaxHop)
         {
             return GateRuleResult.Deny(RuleIds.Hop, ReasonCodes.DenyHop,
-                $"递归跳数超限：hop={ctx.Hop} ≥ {_options.MaxHop}");
+                $"递归跳数超限：hop={ctx.Hop} ≥ {options.MaxHop}");
         }
 
         // 3. 指纹循环
-        if (ctx.FingerprintCountInWindow >= _options.LoopRepeat)
+        if (ctx.FingerprintCountInWindow >= options.LoopRepeat)
         {
             var nth = ctx.FingerprintCountInWindow + 1;
             return GateRuleResult.Deny(RuleIds.Loop, ReasonCodes.DenyLoop,
-                $"同一请求指纹在 {_options.LoopWindowSec}s 内第 {nth} 次出现（阈值 {_options.LoopRepeat}）");
+                $"同一请求指纹在 {options.LoopWindowSec}s 内第 {nth} 次出现（阈值 {options.LoopRepeat}）");
         }
 
         // 4. 速率
-        if (ctx.SessionCallsLastMinute >= _options.CallsPerMinute)
+        if (ctx.SessionCallsLastMinute >= options.CallsPerMinute)
         {
             return GateRuleResult.Deny(RuleIds.Rate, ReasonCodes.DenyRate,
-                $"单会话每分钟调用数 {ctx.SessionCallsLastMinute} ≥ {_options.CallsPerMinute}");
+                $"单会话每分钟调用数 {ctx.SessionCallsLastMinute} ≥ {options.CallsPerMinute}");
         }
 
-        // 5-7. 成本预算（仅已知金额求和；未知数单列，不当 0）
+        // 5. 使用身份（严格模式禁止 clientId-fallback 合桶）
+        if (options.UseKeyRequired && ctx.UseIdentityMissing)
+        {
+            return GateRuleResult.Deny(RuleIds.UseIdentity, ReasonCodes.DenyUseIdentity,
+                "缺少 use 身份：需提供 taskKey/runId/sessionId（X-Llm-Task / X-Agent-Task-Key / X-Agent-Run-Id / X-Llm-Session）");
+        }
+
+        // 6-8. 成本与 token 预算（仅已知金额求和；未知数单列，不当 0）
         var unknownNote = ctx.UnknownCostCount > 0 ? $"（另有 {ctx.UnknownCostCount} 条未知）" : string.Empty;
-        if (ctx.SessionCostUsd is { } session && session > _options.SessionCostUsd)
+        if (options.SessionCostUsd > 0 && ctx.SessionCostUsd is { } session && session > options.SessionCostUsd)
         {
             return GateRuleResult.Deny(RuleIds.CostSession, ReasonCodes.DenyCost,
-                $"会话累计成本 {session:0.######} > {_options.SessionCostUsd:0.######}{unknownNote}");
+                $"会话累计成本 {session:0.######} > {options.SessionCostUsd:0.######}{unknownNote}");
         }
 
-        if (ctx.TaskCostUsd is { } task && task > _options.TaskCostUsd)
+        if (options.UseCostUsd > 0 && ctx.UseCostUsd is { } useCost && useCost > options.UseCostUsd)
         {
             return GateRuleResult.Deny(RuleIds.CostTask, ReasonCodes.DenyCost,
-                $"任务累计成本 {task:0.######} > {_options.TaskCostUsd:0.######}{unknownNote}");
+                $"本次使用累计成本 {useCost:0.######} > {options.UseCostUsd:0.######}{unknownNote}");
         }
 
-        if (ctx.TaskTokens is { } taskTokens && _options.TaskTokens > 0 && taskTokens > _options.TaskTokens)
+        if (options.UseTokens > 0 && ctx.UseTokens is { } useTokens && useTokens > options.UseTokens)
         {
             return GateRuleResult.Deny(RuleIds.TokensTask, ReasonCodes.DenyTaskTokens,
-                $"任务累计 token 总量 {taskTokens:N0} > {_options.TaskTokens:N0}");
-        }
-
-        if (ctx.DailyCostUsd is { } day && day > _options.DailyCostUsd)
-        {
-            return GateRuleResult.Deny(RuleIds.CostDay, ReasonCodes.DenyCost,
-                $"当日累计成本 {day:0.######} > {_options.DailyCostUsd:0.######}{unknownNote}");
-        }
-
-        // 8. token 预算
-        if (ctx.DailyTokens is { } tokens && tokens > _options.DailyTokens)
-        {
-            return GateRuleResult.Deny(RuleIds.Tokens, ReasonCodes.DenyTokens,
-                $"当日 token 总量 {tokens:N0} > {_options.DailyTokens:N0}");
+                $"本次使用累计 token 总量 {useTokens:N0} > {options.UseTokens:N0}");
         }
 
         // 9. 人工闸：预估成本达阈值 ∨ 模型无定价
-        if (!ctx.PriceKnown && _options.HoldUnknownModel)
+        if (!ctx.PriceKnown && options.HoldUnknownModel)
         {
             return GateRuleResult.Hold(RuleIds.Manual, ReasonCodes.HoldUnknownModel,
                 "模型无定价（成本未知），转人工放行");
         }
 
-        if (ctx.EstimatedCostUsd is { } estimate && estimate >= _options.HoldCostUsd)
+        if (ctx.EstimatedCostUsd is { } estimate && estimate >= options.HoldCostUsd)
         {
             return GateRuleResult.Hold(RuleIds.Manual, ReasonCodes.HoldCost,
-                $"预估成本 ≈ {estimate:0.######} ≥ {_options.HoldCostUsd:0.######}，转人工放行");
+                $"预估成本 ≈ {estimate:0.######} ≥ {options.HoldCostUsd:0.######}，转人工放行");
         }
 
         // 10. 默认放行

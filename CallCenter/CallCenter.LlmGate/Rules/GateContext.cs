@@ -8,19 +8,18 @@ public sealed record GateContext(
     string RequestFingerprint,
     int Hop,
     string? SessionKey,
-    string? TaskKey,
+    string? UseKey,
     string ClientId,
     int FingerprintCountInWindow,
     int SessionCallsLastMinute,
     decimal? SessionCostUsd,
-    decimal? TaskCostUsd,
-    decimal? DailyCostUsd,
-    long? DailyTokens,
+    decimal? UseCostUsd,
     decimal? EstimatedCostUsd,
     bool PriceKnown,
     bool Halted,
     int UnknownCostCount = 0,
-    long? TaskTokens = null);
+    long? UseTokens = null,
+    bool UseIdentityMissing = false);
 
 /// <summary>规则求值结果。</summary>
 public sealed record GateRuleResult(

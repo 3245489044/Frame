@@ -57,7 +57,7 @@ public sealed class LlmApiRegistry
                 cfg.ApiId, cfg.DisplayName, cfg.ProviderFamily, cfg.Protocol, cfg.BaseUrl.TrimEnd('/'),
                 cfg.PathPrefix, cfg.DefaultModel, cfg.Models, legacy.Capabilities, legacy.AllowedCallKinds,
                 legacy.State, legacy.Priority, legacy.Weight, legacy.TimeoutSec, legacy.Rpm, legacy.Tpm,
-                legacy.DailyTokens, legacy.DailyCostUsd, legacy.TaskTokens, legacy.TaskCostUsd,
+                legacy.DailyTokens, legacy.DailyCostUsd, legacy.UseTokens, legacy.UseCostUsd,
                 legacy.MaxConcurrency, legacy.FailureThreshold, legacy.CooldownSec, legacy.SecretRef,
                 string.IsNullOrWhiteSpace(cfg.ApiKey) ? null : cfg.ApiKey,
                 "legacy#" + (GateSecrets.Fingerprint(cfg.ApiKey) ?? "none"));
@@ -257,6 +257,8 @@ public sealed class LlmApiRegistry
             var key = !string.IsNullOrWhiteSpace(config.ApiKey)
                 ? config.ApiKey
                 : (existing?.ApiKey ?? LlmGatewayConfigLoader.ResolveSecret(config.SecretRef, _dataRoot));
+            var useTokens = config.UseTokens > 0 ? config.UseTokens : (config.TaskTokens ?? 0);
+            var useCostUsd = config.UseCostUsd ?? config.TaskCostUsd;
             var descriptor = new LlmApiDescriptor(
                 config.ApiId.Trim(),
                 string.IsNullOrWhiteSpace(config.DisplayName) ? config.ApiId.Trim() : config.DisplayName.Trim(),
@@ -276,8 +278,8 @@ public sealed class LlmApiRegistry
                 Math.Max(0, config.Tpm),
                 Math.Max(0, config.DailyTokens),
                 config.DailyCostUsd,
-                Math.Max(0, config.TaskTokens),
-                config.TaskCostUsd,
+                Math.Max(0, useTokens),
+                useCostUsd,
                 Math.Max(0, config.MaxConcurrency),
                 Math.Max(1, config.FailureThreshold),
                 Math.Max(1, config.CooldownSec),

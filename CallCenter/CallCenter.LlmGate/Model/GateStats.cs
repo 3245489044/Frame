@@ -57,7 +57,7 @@ public sealed record GateStatus(
     string? ConfigPath,
     string Version);
 
-/// <summary>配额快照（preflight 只读面）：限额与当日已用/剩余；未知成本单列，不当作 0。</summary>
+/// <summary>配额快照（preflight 只读面）：每次使用（use）额度为唯一阻断依据；今日统计仅观测。</summary>
 public sealed record GateQuotaView(
     string Day,
     string Mode,
@@ -84,4 +84,13 @@ public sealed record GateQuotaView(
     long? TaskTokensRemaining = null,
     decimal? TaskCostUsdUsed = null,
     decimal? TaskCostUsdRemaining = null,
-    string? RunId = null);
+    string? RunId = null,
+    long UseTokensLimit = 0,
+    long? UseTokensUsed = null,
+    long? UseTokensRemaining = null,
+    decimal UseCostUsdLimit = 0m,
+    decimal? UseCostUsdUsed = null,
+    decimal? UseCostUsdRemaining = null,
+    long? TodayTokensUsed = null,
+    decimal? TodayCostUsdUsed = null,
+    bool UseKeyRequired = true);

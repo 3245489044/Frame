@@ -136,20 +136,31 @@ export const BUDGET_SOFT_LIMIT_PCT = {
 } as const;
 
 export interface BudgetQuotaSnapshot {
+  useTokensLimit?: number | null;
+  useTokensUsed?: number | null;
+  useCostUsdLimit?: number | null;
+  useCostUsdUsed?: number | null;
+  // deprecated legacy aliases (fallback for old gate)
   taskTokensLimit?: number | null;
   taskTokensUsed?: number | null;
   taskCostUsdLimit?: number | null;
   taskCostUsdUsed?: number | null;
 }
 
-/** 计算当前预算使用比例（取 task token 与 task cost 中较大者；无上下文返回 null）。 */
+/** 计算当前预算使用比例（优先 use 字段，回退 task 旧字段；取 token 与 cost 较大者；无上下文返回 null）。 */
 export function computeBudgetRatio(quota: BudgetQuotaSnapshot): { ratio: number; kind: string } | null {
   const ratios: Array<{ ratio: number; kind: string }> = [];
-  if (typeof quota.taskTokensLimit === "number" && quota.taskTokensLimit > 0 && typeof quota.taskTokensUsed === "number" && quota.taskTokensUsed >= 0) {
-    ratios.push({ ratio: quota.taskTokensUsed / quota.taskTokensLimit, kind: "task_tokens" });
+  const tokenLimit = typeof quota.useTokensLimit === "number" ? quota.useTokensLimit : quota.taskTokensLimit;
+  const tokenUsed = typeof quota.useTokensUsed === "number" ? quota.useTokensUsed : quota.taskTokensUsed;
+  const tokenKind = typeof quota.useTokensLimit === "number" ? "use_tokens" : "task_tokens";
+  if (typeof tokenLimit === "number" && tokenLimit > 0 && typeof tokenUsed === "number" && tokenUsed >= 0) {
+    ratios.push({ ratio: tokenUsed / tokenLimit, kind: tokenKind });
   }
-  if (typeof quota.taskCostUsdLimit === "number" && quota.taskCostUsdLimit > 0 && typeof quota.taskCostUsdUsed === "number" && quota.taskCostUsdUsed >= 0) {
-    ratios.push({ ratio: quota.taskCostUsdUsed / quota.taskCostUsdLimit, kind: "task_cost" });
+  const costLimit = typeof quota.useCostUsdLimit === "number" ? quota.useCostUsdLimit : quota.taskCostUsdLimit;
+  const costUsed = typeof quota.useCostUsdUsed === "number" ? quota.useCostUsdUsed : quota.taskCostUsdUsed;
+  const costKind = typeof quota.useCostUsdLimit === "number" ? "use_cost" : "task_cost";
+  if (typeof costLimit === "number" && costLimit > 0 && typeof costUsed === "number" && costUsed >= 0) {
+    ratios.push({ ratio: costUsed / costLimit, kind: costKind });
   }
   if (ratios.length === 0) return null;
   ratios.sort((a, b) => b.ratio - a.ratio);

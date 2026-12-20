@@ -392,6 +392,10 @@ static async Task<int> RunLlmGateAsync(string[] args)
         var configPath = CallCenter.LlmGate.Ledger.GateDataPaths.ResolveConfigPath(
             ReadOption(args, "--config"), ReadOption(args, "--data-root"));
         var config = CallCenter.LlmGate.Rules.GateConfigFile.Load(configPath);
+        foreach (var warning in config.Warnings)
+        {
+            Console.Error.WriteLine($"[llm-gate] {warning}");
+        }
 
         var port = ReadPortArg(args);
         var listen = ReadOption(args, "--listen") ?? (port > 0 ? $"http://127.0.0.1:{port}" : null);
@@ -417,7 +421,8 @@ static async Task<int> RunLlmGateAsync(string[] args)
             .StartAsync(options, pricingPath, Console.Error.WriteLine, cts.Token)
             .ConfigureAwait(false);
 
-        Console.WriteLine($"[llm-gate] 已启动 listen={gate.ListenUrl} upstream={gate.Upstream} mode={options.Mode}");
+        Console.WriteLine($"[llm-gate] 已启动 listen={gate.ListenUrl} upstream={gate.Upstream} mode={options.Mode}"
+            + $" useTokens={options.UseTokens} useCostUsd={options.UseCostUsd:0.######} useKeyRequired={(options.UseKeyRequired ? "true" : "false")}");
         Console.WriteLine($"[llm-gate] config={configPath}");
         Console.WriteLine($"[llm-gate] dataRoot={CallCenter.LlmGate.Ledger.GateDataPaths.ResolveDataRoot(options.DataRoot)}"
             + $" auth={(string.IsNullOrWhiteSpace(options.UpstreamApiKey) ? "none" : "configured")}");

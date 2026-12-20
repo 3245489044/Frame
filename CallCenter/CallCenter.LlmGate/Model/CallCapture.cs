@@ -40,26 +40,43 @@ public sealed record CallCapture(
     string? ModelUpstream = null,
     string? CallKind = null)
 {
-    /// <summary>归属缺失（窗口据此标「归属缺失」）。</summary>
+    /// <summary>归属缺失（会话/任务/运行三者都未提供）。</summary>
     public bool IsAttributionMissing
-        => string.IsNullOrWhiteSpace(SessionId) && string.IsNullOrWhiteSpace(TaskKey);
+        => string.IsNullOrWhiteSpace(SessionId) && string.IsNullOrWhiteSpace(TaskKey) && string.IsNullOrWhiteSpace(RunId);
+
+    /// <summary>是否存在显式 use 身份（taskKey/runId/sessionId 任一）。</summary>
+    public bool HasUseIdentity
+        => !string.IsNullOrWhiteSpace(TaskKey) || !string.IsNullOrWhiteSpace(RunId) || !string.IsNullOrWhiteSpace(SessionId);
+
+    /// <summary>显式 use 身份键：taskKey &gt; runId &gt; sessionId；缺失返回 null。</summary>
+    public string? ExplicitUseKey
+        => !string.IsNullOrWhiteSpace(TaskKey) ? TaskKey!
+            : !string.IsNullOrWhiteSpace(RunId) ? RunId!
+            : !string.IsNullOrWhiteSpace(SessionId) ? SessionId! : null;
+
+    /// <summary>一次使用（use）维度键：显式身份优先，最后兜底 clientId（严格模式下由规则拒绝）。</summary>
+    public string UseKeyResolved => ExplicitUseKey ?? ClientId;
 
     /// <summary>会话维度键（缺失退化到 ClientId，不隐藏）。</summary>
     public string SessionKey => string.IsNullOrWhiteSpace(SessionId) ? ClientId : SessionId!;
 
-    /// <summary>任务维度键：taskKey &gt; sessionId &gt; clientId（回退显式可见，绝不伪装成任务）。</summary>
-    public string TaskKeyResolved => !string.IsNullOrWhiteSpace(TaskKey)
-        ? TaskKey!
-        : !string.IsNullOrWhiteSpace(SessionId) ? SessionId! : ClientId;
+    /// <summary>兼容旧调用点：等价于 <see cref="UseKeyResolved"/>。</summary>
+    public string TaskKeyResolved => UseKeyResolved;
 
-    /// <summary>身份来源：taskKey（旧 X-Llm-Task）/ header（X-Agent-*）/ sessionId / clientId-fallback。</summary>
+    /// <summary>身份来源：taskKey（旧 X-Llm-Task）/ header（X-Agent-*）/ runId / sessionId / clientId-fallback。</summary>
     public string EffectiveIdentitySource => !string.IsNullOrWhiteSpace(IdentitySource)
         ? IdentitySource!
         : !string.IsNullOrWhiteSpace(TaskKey) ? "taskKey"
+        : !string.IsNullOrWhiteSpace(RunId) ? "runId"
         : !string.IsNullOrWhiteSpace(SessionId) ? "sessionId" : "clientId-fallback";
 
-    /// <summary>与 span 侧一致的任务归因键解析（taskKey → sessionId → clientId）。</summary>
-    public static string ResolveTaskKey(string? taskKey, string? sessionId, string clientId)
+    /// <summary>按优先级解析一次使用键：taskKey → runId → sessionId → clientId。</summary>
+    public static string ResolveUseKey(string? taskKey, string? runId, string? sessionId, string clientId)
         => !string.IsNullOrWhiteSpace(taskKey) ? taskKey!
+            : !string.IsNullOrWhiteSpace(runId) ? runId!
             : !string.IsNullOrWhiteSpace(sessionId) ? sessionId! : clientId;
+
+    /// <summary>兼容旧签名：等价于 <see cref="ResolveUseKey(string?, string?, string?, string)"/>（无 runId）。</summary>
+    public static string ResolveTaskKey(string? taskKey, string? sessionId, string clientId)
+        => ResolveUseKey(taskKey, null, sessionId, clientId);
 }

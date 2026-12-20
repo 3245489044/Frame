@@ -33,10 +33,32 @@ public sealed class GateConfigFile
     public int LoopWindowSec { get; set; } = 60;
     public int CallsPerMinute { get; set; } = 60;
     public decimal SessionCostUsd { get; set; } = 4.00m;
-    public decimal TaskCostUsd { get; set; } = 1.00m;
-    public decimal DailyCostUsd { get; set; } = 10.00m;
-    public long DailyTokens { get; set; } = 6_000_000;
-    public long TaskTokens { get; set; } = 2_000_000;
+
+    /// <summary>每次使用累计 token 上限；0 = 关闭。</summary>
+    public long UseTokens { get; set; } = 2_000_000;
+
+    /// <summary>每次使用累计成本上限（USD）；0 = 关闭。</summary>
+    public decimal UseCostUsd { get; set; } = 1.00m;
+
+    /// <summary>严格模式：要求显式 taskKey/runId/sessionId。</summary>
+    public bool UseKeyRequired { get; set; } = true;
+
+    /// <summary>兼容别名（仅读入）；写盘统一 useTokens。</summary>
+    public long? TaskTokens { get; set; }
+
+    /// <summary>兼容别名（仅读入）；写盘统一 useCostUsd。</summary>
+    public decimal? TaskCostUsd { get; set; }
+
+    /// <summary>deprecated：仅解析兼容与观测输出，不参与阻断。</summary>
+    public long? DailyTokens { get; set; }
+
+    /// <summary>deprecated：仅解析兼容与观测输出，不参与阻断。</summary>
+    public decimal? DailyCostUsd { get; set; }
+
+    /// <summary>加载期告警（如 daily quota deprecated）；不序列化。</summary>
+    [JsonIgnore]
+    public List<string> Warnings { get; private set; } = new();
+
     public decimal HoldCostUsd { get; set; } = 0.02m;
     public bool HoldUnknownModel { get; set; } = true;
 
@@ -72,7 +94,63 @@ public sealed class GateConfigFile
         }
 
         var json = File.ReadAllText(path);
-        return JsonSerializer.Deserialize<GateConfigFile>(json, ReadOptions) ?? new GateConfigFile();
+        var state = JsonSerializer.Deserialize<GateConfigFile>(json, ReadOptions) ?? new GateConfigFile();
+        state.ApplyLegacyQuotas(json);
+        return state;
+    }
+
+    private void ApplyLegacyQuotas(string json)
+    {
+        Warnings.Clear();
+        HashSet<string>? keys = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true,
+            });
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var property in doc.RootElement.EnumerateObject())
+                {
+                    keys.Add(property.Name);
+                }
+            }
+        }
+        catch
+        {
+            // 非法 JSON 由反序列化抛错；此处仅缺键检测失败时按无别名处理。
+        }
+
+        bool Has(string name) => keys?.Contains(name) == true;
+        if (!Has("useTokens") && TaskTokens.HasValue)
+        {
+            UseTokens = TaskTokens.Value;
+        }
+
+        if (!Has("useCostUsd") && TaskCostUsd.HasValue)
+        {
+            UseCostUsd = TaskCostUsd.Value;
+        }
+
+        if (DailyTokens.HasValue || DailyCostUsd.HasValue)
+        {
+            Warnings.Add("daily quota deprecated and ignored for enforcement");
+        }
+
+        if (UseTokens < 0)
+        {
+            UseTokens = 0;
+            Warnings.Add("useTokens<0 normalized to 0");
+        }
+
+        if (UseCostUsd < 0)
+        {
+            UseCostUsd = 0m;
+            Warnings.Add("useCostUsd<0 normalized to 0");
+        }
     }
 
     /// <summary>遗留标量迁移为条目（唯一迁移点）：仅在列表为空且标量非空时执行，随后清空标量。</summary>
@@ -258,6 +336,13 @@ public sealed class GateConfigFile
         }
 
         node.Remove("upstreamApiKey");
+        node.Remove("dailyTokens");
+        node.Remove("dailyCostUsd");
+        node.Remove("taskTokens");
+        node.Remove("taskCostUsd");
+        node["useTokens"] = state.UseTokens;
+        node["useCostUsd"] = state.UseCostUsd;
+        node["useKeyRequired"] = state.UseKeyRequired;
 
         if (state.ApiKeys.Count == 0)
         {
@@ -318,10 +403,11 @@ public sealed class GateConfigFile
             LoopWindowSec = LoopWindowSec,
             CallsPerMinute = CallsPerMinute,
             SessionCostUsd = SessionCostUsd,
-            TaskCostUsd = TaskCostUsd,
-            DailyCostUsd = DailyCostUsd,
-            DailyTokens = DailyTokens,
-            TaskTokens = TaskTokens,
+            UseCostUsd = UseCostUsd < 0m ? 0m : UseCostUsd,
+            UseTokens = UseTokens < 0 ? 0 : UseTokens,
+            UseKeyRequired = UseKeyRequired,
+            DailyCostUsd = DailyCostUsd ?? 0m,
+            DailyTokens = DailyTokens ?? 0,
             HoldCostUsd = HoldCostUsd,
             HoldUnknownModel = HoldUnknownModel,
             HoldTimeoutMs = HoldTimeoutMs,

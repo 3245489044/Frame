@@ -84,6 +84,8 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         host.StartConfigWatch();
         log?.Invoke($"[llm-gate] listen={options.Listen} upstream={options.Upstream} mode={options.Mode}"
             + $" auth={(string.IsNullOrWhiteSpace(options.UpstreamApiKey) ? "none" : "configured")}"
+            + $" useTokens={options.UseTokens} useCostUsd={options.UseCostUsd:0.######} useKeyRequired={(options.UseKeyRequired ? "true" : "false")}"
+            + (options.DailyTokens > 0 || options.DailyCostUsd > 0 ? " daily quota deprecated and ignored for enforcement" : string.Empty)
             + $" config={options.ConfigPath ?? "(默认)"} dataRoot={options.DataRoot ?? "(默认)"}");
         return host;
     }
@@ -122,17 +124,23 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         {
             var taskHeader = ReadHeader(ctx, "X-Llm-Task");
             var agentTaskHeader = ReadHeader(ctx, "X-Agent-Task-Key");
+            var legacyRunHeader = ReadHeader(ctx, "X-Llm-Run");
+            var agentRunHeader = ReadHeader(ctx, "X-Agent-Run-Id");
             var sessionHeader = ReadHeader(ctx, "X-Llm-Session") ?? ReadHeader(ctx, "X-Agent-Session-Id");
             var taskKey = taskHeader
                 ?? agentTaskHeader
                 ?? ctx.Request.Query["taskKey"].FirstOrDefault();
+            var runId = legacyRunHeader
+                ?? agentRunHeader
+                ?? ctx.Request.Query["runId"].FirstOrDefault();
             var sessionId = sessionHeader
                 ?? ctx.Request.Query["sessionId"].FirstOrDefault();
             var identitySource = !string.IsNullOrWhiteSpace(taskHeader) ? "taskKey"
                 : !string.IsNullOrWhiteSpace(agentTaskHeader) ? "header"
+                : !string.IsNullOrWhiteSpace(runId) ? "runId"
                 : !string.IsNullOrWhiteSpace(sessionId) ? "sessionId"
                 : null;
-            return Results.Json(_core.SnapshotQuota(taskKey, sessionId, identitySource), GateJson.Options);
+            return Results.Json(_core.SnapshotQuota(taskKey, sessionId, identitySource, runId), GateJson.Options);
         });
 
         app.MapGet("/api/gate/calls", (HttpContext ctx) =>
@@ -330,8 +338,16 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         var path = GateDataPaths.ResolveWritableConfigPath(_core.Options.DataRoot);
         try
         {
-            _core.ReloadConfig(GateConfigFile.Load(path));
-            _log?.Invoke($"[llm-gate] config-reloaded upstream={_core.Upstream} auth={_core.AuthState.Wire()}");
+            var file = GateConfigFile.Load(path);
+            foreach (var warning in file.Warnings)
+            {
+                _log?.Invoke($"[llm-gate] {warning}");
+            }
+
+            _core.ReloadConfig(file);
+            var current = _core.Options;
+            _log?.Invoke($"[llm-gate] config-reloaded upstream={_core.Upstream} auth={_core.AuthState.Wire()}"
+                + $" useTokens={current.UseTokens} useCostUsd={current.UseCostUsd:0.######} useKeyRequired={(current.UseKeyRequired ? "true" : "false")}");
         }
         catch (Exception ex)
         {
@@ -608,6 +624,7 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
         var callKind = ReadHeader(ctx, "X-Agent-Call-Kind") ?? ReadHeader(ctx, "X-Llm-Call-Kind");
         var identitySource = !string.IsNullOrWhiteSpace(legacyTask) ? "taskKey"
             : !string.IsNullOrWhiteSpace(agentTask) ? "header"
+            : !string.IsNullOrWhiteSpace(runId) ? "runId"
             : !string.IsNullOrWhiteSpace(sessionId) ? "sessionId"
             : "clientId-fallback";
         return new CallCapture(

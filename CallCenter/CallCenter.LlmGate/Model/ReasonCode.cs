@@ -10,6 +10,7 @@ public static class ReasonCodes
     public const string DenyCost = "LG_DENY_COST";
     public const string DenyTokens = "LG_DENY_TOKENS";
     public const string DenyTaskTokens = "LG_DENY_TASK_TOKENS";
+    public const string DenyUseIdentity = "LG_DENY_USE_IDENTITY";
     public const string DenyPendingOverflow = "LG_DENY_PENDING_OVERFLOW";
     public const string DenyTimeout = "LG_DENY_TIMEOUT";
     public const string DenyManual = "LG_DENY_MANUAL";
@@ -34,6 +35,7 @@ public static class ReasonCodes
         DenyCost => 403,
         DenyTokens => 403,
         DenyTaskTokens => 403,
+        DenyUseIdentity => 403,
         DenyPendingOverflow => 429,
         DenyTimeout => 403,
         DenyManual => 403,
@@ -55,10 +57,9 @@ public static class RuleIds
     public const string Hop = "R-HOP";
     public const string Loop = "R-LOOP";
     public const string Rate = "R-RATE";
+    public const string UseIdentity = "R-USE-IDENTITY";
     public const string CostSession = "R-COST-SESSION";
     public const string CostTask = "R-COST-TASK";
-    public const string CostDay = "R-COST-DAY";
-    public const string Tokens = "R-TOKENS";
     public const string TokensTask = "R-TOKENS-TASK";
     public const string Manual = "R-MANUAL";
     public const string Default = "R-DEFAULT";

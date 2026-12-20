@@ -18,10 +18,22 @@ public sealed record GateOptions
     public int LoopWindowSec { get; init; } = 60;
     public int CallsPerMinute { get; init; } = 60;
     public decimal SessionCostUsd { get; init; } = 4.00m;
-    public decimal TaskCostUsd { get; init; } = 1.00m;
-    public decimal DailyCostUsd { get; init; } = 10.00m;
-    public long DailyTokens { get; init; } = 5_000_000;
-    public long TaskTokens { get; init; } = 2_000_000;
+
+    /// <summary>每次使用（useKey）累计 token 上限；0 = 关闭。</summary>
+    public long UseTokens { get; init; } = 2_000_000;
+
+    /// <summary>每次使用（useKey）累计成本上限（USD）；0 = 关闭。</summary>
+    public decimal UseCostUsd { get; init; } = 1.00m;
+
+    /// <summary>严格模式：要求显式 taskKey/runId/sessionId，拒绝 clientId-fallback 合桶。</summary>
+    public bool UseKeyRequired { get; init; } = true;
+
+    /// <summary>deprecated：仅用于旧契约观测输出，不参与阻断。</summary>
+    public decimal DailyCostUsd { get; init; }
+
+    /// <summary>deprecated：仅用于旧契约观测输出，不参与阻断。</summary>
+    public long DailyTokens { get; init; }
+
     public decimal HoldCostUsd { get; init; } = 0.02m;
     public bool HoldUnknownModel { get; init; } = true;
 

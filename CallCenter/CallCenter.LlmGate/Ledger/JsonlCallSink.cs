@@ -73,6 +73,19 @@ public sealed class JsonlCallSink
         return spans;
     }
 
+    /// <summary>读取今天及前 days-1 个本地日的已落盘调用账本（跨日/重启恢复活跃 use 用）。</summary>
+    public IReadOnlyList<LlmCallSpan> ReadRecentCalls(DateTimeOffset now, int days)
+    {
+        var count = Math.Max(1, days);
+        var spans = new List<LlmCallSpan>();
+        for (var i = 0; i < count; i++)
+        {
+            spans.AddRange(ReadCalls(now.AddDays(-i)));
+        }
+
+        return spans;
+    }
+
     public async ValueTask AppendCallAsync(LlmCallSpan span, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(span);

@@ -73,12 +73,20 @@ public static class HtmlShellProjector
                 ["history"] = secondary,
             });
 
-    /// <summary>视图根包装：根携带 <c>data-view-root</c> + 稳定键（视图键缺失 ⇒ 抛，禁止无根降级）。</summary>
-    public static string RenderViewRoot(string shellHtml, string? viewKey)
+    /// <summary>
+    /// 视图根包装：根携带 <c>data-view-root</c> + 稳定键（视图键缺失 ⇒ 抛，禁止无根降级）。
+    /// <para>C6：窄档容器查询 CSS 由声明驱动动态注入（<see cref="UiLayoutProjection.NarrowCss"/>），
+    /// 资源 CSS 内不再存在阈值字面量回落。</para>
+    /// </summary>
+    public static string RenderViewRoot(string shellHtml, string? viewKey, UiLayoutSpec? layout = null)
     {
         if (string.IsNullOrWhiteSpace(viewKey))
             throw new ArgumentException("视图根必须携带视图键（无根降级已下线）", nameof(viewKey));
-        return UiViewSkeleton.Wrap(viewKey!.Trim(), shellHtml);
+        var narrowCss = layout is null ? string.Empty : UiLayoutProjection.NarrowCss(layout);
+        var narrowStyle = narrowCss.Length == 0
+            ? string.Empty
+            : "<style data-layout-narrow=\"true\">" + narrowCss + "</style>";
+        return UiViewSkeleton.Wrap(viewKey!.Trim(), narrowStyle + shellHtml);
     }
 
 
@@ -194,7 +202,7 @@ public static class HtmlShellProjector
                 ["refreshTitle"] = refreshTitle ?? string.Empty,
             });
 
-        return RenderViewRoot(html, viewKey);
+        return RenderViewRoot(html, viewKey, plan?.Grid);
     }
 
     /// <summary>结构槽 → 语义表面槽（材质类解析键；与容器派生槽同词表，禁第二套命名）。</summary>

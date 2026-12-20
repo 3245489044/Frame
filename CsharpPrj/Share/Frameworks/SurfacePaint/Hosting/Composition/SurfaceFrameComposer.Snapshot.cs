@@ -44,7 +44,7 @@ public sealed partial class SurfaceFrameComposer
         SurfaceFrameCompositionPlan plan, IReadOnlyList<SurfaceCardGeometry> ordered,
         SurfaceGatherFrame gather, Dictionary<string, SurfaceGlassSpec> overrides,
         SurfaceBackendKind backendKind, IReadOnlyDictionary<string, SurfaceCardFace> faces,
-        IReadOnlyDictionary<string, SurfaceAcceptedBackdrop> backdrops)
+        IReadOnlyDictionary<string, SurfaceAcceptedBackdrop> backdrops, SurfaceGlassOutcome glassOutcome)
     {
         if (ordered.Count == 0) return Array.Empty<SurfaceAcceptanceSlot>();
 
@@ -66,10 +66,8 @@ public sealed partial class SurfaceFrameComposer
                     ? SurfaceGlassDeliveryView.OpticsTextOf(deliveredFeatures)
                     : SurfaceGlassDeliveryView.OpticsUnknown)
                 : SurfaceGlassDeliveryView.OpticsNone;
-            // 卡级兑现在这里只有 1 张卡，但「要不要背板像素」仍是**该槽规格自己的裁决结果**
-            // （与上一行 optics 的判据同一个属性），不按档位或抑制位反推。
-            var fidelity = SurfaceGlassOutcome.FidelityOf(
-                spec.Tier, spec, backendKind, 1, delivered ? 0 : 1, spec.EmitsBackdrop);
+            // 卡级兑现只读本帧唯一结论投影（不再第二次求值）：未交付像素 ⇒ none。
+            var fidelity = glassOutcome.FidelityForCard(entry.MaterialSlot, delivered);
             var absence = face is null ? SurfaceFaceAbsenceStage.Delivered : face.Absence;
             var backdrop = backdrops.TryGetValue(card.Key, out var accepted)
                 ? accepted

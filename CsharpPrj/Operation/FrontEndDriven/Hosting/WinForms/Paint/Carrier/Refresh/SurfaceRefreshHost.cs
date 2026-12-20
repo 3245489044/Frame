@@ -680,6 +680,10 @@ internal sealed class SurfaceRefreshHost
         // 本项只补**声明力**：缺这一条时该字段在 claimScope 中不存在，读者无法判断它是「实跑」还是「接线」（R5）。
         // counterScope=process 由字段语义固定。
         ("composeCalls", ClaimScope.Executed, () => SurfaceFrameComposer.ComposeCalls),
+        // C6 首帧布局收敛：未收敛实体数为 0 才是可判定的 ready；非 0 时启动健康快照必须显式失败。
+        ("layoutPending", ClaimScope.Executed, () => FrontEndDriven.Kernel.UiKernelEntry.LayoutPendingCount),
+        ("layoutReady", ClaimScope.Executed, () => FrontEndDriven.Kernel.UiKernelEntry.LayoutReady),
+        ("layoutPendingScopes", ClaimScope.Executed, () => FrontEndDriven.Kernel.UiKernelEntry.LayoutPendingScopes),
     };
 
     /// <summary>

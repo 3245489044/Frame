@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace Share.TaskStatusPool.TaskPool;
 
@@ -22,6 +23,7 @@ public sealed class TaskPoolStateMirror
 {
     private readonly ConcurrentDictionary<string, TaskPoolEntryState> _states = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private long _revision;
     private readonly EventHandler<TaskPoolStateChangedEventArgs> _handler;
     private ITaskPoolStateSource? _subscribedTo;
 
@@ -29,6 +31,9 @@ public sealed class TaskPoolStateMirror
         => _handler = OnStateChanged;
 
     public int Count => _states.Count;
+
+    /// <summary>镜像变更版本（单调递增；Set/Remove 推进；供跨刷新拍复用版本源）。</summary>
+    public long Revision => Interlocked.Read(ref _revision);
 
     public IReadOnlyCollection<string> TaskKeys
         => _states.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
@@ -38,11 +43,18 @@ public sealed class TaskPoolStateMirror
         TaskPoolItemKind kind = TaskPoolItemKind.Executable,
         bool active = true,
         string? leaseId = null)
-        => _states[taskKey] = new TaskPoolEntryState(
+    {
+        _states[taskKey] = new TaskPoolEntryState(
             taskKey, status, kind, active, leaseId, DateTime.UtcNow);
+        Interlocked.Increment(ref _revision);
+    }
 
     public bool Remove(string taskKey)
-        => _states.TryRemove(taskKey, out _);
+    {
+        var removed = _states.TryRemove(taskKey, out _);
+        if (removed) Interlocked.Increment(ref _revision);
+        return removed;
+    }
 
     /// <summary>读取状态串（未观测返回 null）。</summary>
     public string? TryGet(string taskKey)

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Share.Conversation.Aggregates;
 
 namespace Share.Conversation.Ports;
 
@@ -43,8 +44,8 @@ public sealed record TaskHistoryResult(
 /// </summary>
 public interface ITaskHistoryCommandPort
 {
-    /// <summary>把 task 归拢到显式历史；<paramref name="explicitHistoryId"/> 为空 ⇒ 拒绝（不猜选默认父）。</summary>
-    Task<TaskHistoryResult> AttachAsync(string taskKey, string? explicitHistoryId, CancellationToken ct = default, string? actor = null);
+    /// <summary>把 task 归拢到显式历史；<paramref name="explicitHistoryId"/> 为空 ⇒ 拒绝（不猜选默认父）。<paramref name="intent"/> 由调用方出处推导，禁硬编码。</summary>
+    Task<TaskHistoryResult> AttachAsync(string taskKey, string? explicitHistoryId, string actor, CreationIntent intent, CancellationToken ct = default);
 
     /// <summary>
     /// **创建期批量归拢**（唯一例外入口）：task 尚不存在/刚建，允许一次归拢到多个父历史（M:N）。
@@ -58,16 +59,17 @@ public interface ITaskHistoryCommandPort
     Task<TaskHistoryResult> AttachForCreationAsync(
         string taskKey,
         IReadOnlyList<string> historyIds,
-        string actor = "port",
+        string actor,
+        CreationIntent intent,
         CancellationToken ct = default);
 
-    /// <summary>解除 task 与指定历史的归拢边（先证归属，未归拢不报成功）。</summary>
-    Task<TaskHistoryResult> DetachAsync(string taskKey, string historyId, CancellationToken ct = default);
+    /// <summary>解除 task 与指定历史的归拢边（先证归属，未归拢不报成功）。<paramref name="intent"/> 由调用方出处推导。</summary>
+    Task<TaskHistoryResult> DetachAsync(string taskKey, string historyId, string actor, CreationIntent intent, CancellationToken ct = default);
 
     /// <summary>
     /// 换父（唯一带补偿的移动）：`from` 为空 = 未归属直接挂载；`from` 与现父不符 ⇒ 拒绝并回显现父；
-    /// 执行 `Detach(from)` → `Attach(to)`，`Attach` 失败尝试回挂 `from`（回执 Partial，禁「失败但已丢归属」）。
+    /// 执行 `Detach(from)` → `Attach(to)`，`Attach` 失败尝试回挂 `from`（回执 Partial，禁「失败但已丢归属」）。<paramref name="actor"/> 必填。
     /// </summary>
     Task<TaskHistoryResult> MoveAsync(
-        string taskKey, string? fromHistoryId, string toHistoryId, CancellationToken ct = default);
+        string taskKey, string? fromHistoryId, string toHistoryId, string actor, CreationIntent intent, CancellationToken ct = default);
 }

@@ -125,7 +125,7 @@ public sealed class TaskCommandHandler : ITaskCommandPort
         if (historyPort is not null && parents.Count > 0)
         {
             var result = await historyPort
-                .AttachForCreationAsync(cmd.Key.Value, parents.Select(p => p.Value).ToArray(), cmd.Actor, ct)
+                .AttachForCreationAsync(cmd.Key.Value, parents.Select(p => p.Value).ToArray(), cmd.Actor, cmd.Intent, ct)
                 .ConfigureAwait(false);
             if (!result.Ok)
             {

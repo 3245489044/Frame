@@ -143,7 +143,8 @@ public sealed class GatherHub
         IReadOnlyList<GatherNeedSpec> needs,
         IGatherProducer producer,
         IReadOnlyCollection<string>? changedScopes,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool bypassSnapshot = false)
     {
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(needs);
@@ -185,8 +186,8 @@ public sealed class GatherHub
 
             var unchanged = changed is not null && !changed.Contains(need.Scope);
             var key = CacheKey(need);
-            var sharedKey = SharedKeyOf(need);
-            if (need.Reusable && unchanged && snapshot is not null && snapshot.TryGetValue(key, out var cached))
+            var sharedKey = await SharedKeyOfAsync(need, ct).ConfigureAwait(false);
+            if (!bypassSnapshot && need.Reusable && unchanged && snapshot is not null && snapshot.TryGetValue(key, out var cached))
             {
                 values[need.Domain] = cached;
                 reused.Add(need.Domain);
@@ -313,11 +314,20 @@ public sealed class GatherHub
         IReadOnlyList<GatherNeedSpec> needs,
         IReadOnlyCollection<string>? changedScopes,
         CancellationToken ct)
+        => GatherAsync(stage, needs, changedScopes, ct, bypassSnapshot: false);
+
+    /// <summary>按注册表取数（可显式绕过本会话旧快照）。</summary>
+    public Task<GatherStageResult> GatherAsync(
+        GatherStageSpec stage,
+        IReadOnlyList<GatherNeedSpec> needs,
+        IReadOnlyCollection<string>? changedScopes,
+        CancellationToken ct,
+        bool bypassSnapshot)
     {
         var registry = _registry
                        ?? throw new GatherClosureViolationException(
                            "未装配 GatherRegistry（loc 反转要求先 Build 并注入模块）");
-        return GatherAsync(stage, needs, new RegistryProducer(registry), changedScopes, ct);
+        return GatherAsync(stage, needs, new RegistryProducer(registry), changedScopes, ct, bypassSnapshot);
     }
 
     /// <summary>按注册表执行全视图（loc 反转：域 → location → 实现；阶段序 = deps 拓扑序）。</summary>
@@ -428,20 +438,53 @@ public sealed class GatherHub
     private (string Domain, string Scope) CacheKey(GatherNeedSpec need)
         => CrossScope ? ("*", need.Domain) : (need.Domain, need.Scope);
 
-    /// <summary>跨会话复用键（分区/版本任一缺失或 unknown ⇒ null ⇒ 不命中，fail-closed）。</summary>
-    private GatherCacheKey? SharedKeyOf(GatherNeedSpec need)
+    /// <summary>跨会话复用键（会话锚/版本任一缺失或 unknown ⇒ null ⇒ 不命中，fail-closed）。</summary>
+    private async Task<GatherCacheKey?> SharedKeyOfAsync(GatherNeedSpec need, CancellationToken ct)
     {
         if (ReusePolicy is not { } policy || !need.Reusable) return null;
-        var partition = policy.PartitionOf(need);
-        var revision = policy.RevisionOf(need);
-        if (string.IsNullOrWhiteSpace(partition)) return null;
+
+        string? session;
+        try
+        {
+            session = policy.SessionAsyncOf is { } sessionAsync
+                ? await sessionAsync(need, ct).ConfigureAwait(false)
+                : policy.SessionOf(need);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(session)) return null;
+
+        string? revision;
+        try
+        {
+            revision = policy.RevisionAsyncOf is { } revisionAsync
+                ? await revisionAsync(need, ct).ConfigureAwait(false)
+                : policy.RevisionOf(need);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // 版本探针失败 = 不可复用（fail-closed），不得阻断取数主路径。
+            return null;
+        }
+
         if (string.IsNullOrWhiteSpace(revision)
             || string.Equals(revision, "unknown", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        return new GatherCacheKey(policy.View, need.Domain, need.Scope, partition!, revision!);
+        return new GatherCacheKey(policy.View, need.Domain, need.Scope, session!, revision!);
     }
 
     /// <summary>注册表 → 生产者适配（loc 反转：域 → location → 实现）。</summary>

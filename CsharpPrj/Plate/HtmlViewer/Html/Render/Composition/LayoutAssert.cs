@@ -99,6 +99,61 @@ public static class LayoutAssert
         return codes;
     }
 
+    /// <summary>
+    /// C6 grid 变量复核：主区根必须带 <c>data-layout-grid=视图键</c> 与完整变量组（display/cols/rows；
+    /// 有窄档时还必须带 cols-narrow 与 narrow-below），否则 CSS 会静默退化。
+    /// </summary>
+    /// <param name="layout">布局声明。</param>
+    /// <param name="attributes">主区根属性表。</param>
+    public static IReadOnlyList<string> GridVariables(UiLayoutSpec layout, IReadOnlyDictionary<string, string>? attributes)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        var codes = new List<string>(0);
+        if (!layout.IsDeclared) return codes;
+        if (attributes is null
+            || !attributes.TryGetValue(UiLayoutProjection.GridAttribute, out var gridKey)
+            || !string.Equals(gridKey, layout.ViewKey, StringComparison.Ordinal))
+        {
+            codes.Add("grid-attribute-missing:" + layout.ViewKey);
+        }
+
+        if (attributes is null || !attributes.TryGetValue("style", out var style))
+        {
+            codes.Add("grid-style-missing:" + layout.ViewKey);
+            return codes;
+        }
+
+        if (!style.Contains(UiLayoutProjection.VarDisplay + ":", StringComparison.Ordinal)
+            || !style.Contains(UiLayoutProjection.VarCols + ":", StringComparison.Ordinal)
+            || !style.Contains(UiLayoutProjection.VarRows + ":", StringComparison.Ordinal))
+        {
+            codes.Add("grid-style-incomplete:" + layout.ViewKey);
+        }
+
+        if (layout.HasNarrow)
+        {
+            if (!UiLayoutProjection.IsValidNarrowThreshold(layout.NarrowBelow))
+                codes.Add("grid-narrow-threshold-missing:" + layout.ViewKey);
+            if (!style.Contains(UiLayoutProjection.VarColsNarrow + ":", StringComparison.Ordinal)
+                || !style.Contains(UiLayoutProjection.VarNarrowBelow + ":", StringComparison.Ordinal))
+                codes.Add("grid-narrow-style-missing:" + layout.ViewKey);
+        }
+
+        return codes;
+    }
+
+    /// <summary>L6 + C6 合并判定：几何回执与主区根 grid 变量同一次判绿。</summary>
+    public static IReadOnlyList<string> Evaluate(
+        IReadOnlyList<Probe> probes,
+        double viewportHeight,
+        UiLayoutSpec layout,
+        IReadOnlyDictionary<string, string>? gridAttributes)
+    {
+        var codes = new List<string>(Evaluate(probes, viewportHeight));
+        codes.AddRange(GridVariables(layout, gridAttributes));
+        return codes;
+    }
+
     private static double Num(JsonElement root, string name)
         => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
             ? value.GetDouble()

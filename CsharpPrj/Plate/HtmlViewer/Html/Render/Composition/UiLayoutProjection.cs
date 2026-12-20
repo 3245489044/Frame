@@ -152,6 +152,65 @@ public static class UiLayoutProjection
     }
 
     /// <summary>
+    /// 声明驱动窄档容器查询 CSS（C6 唯一产出点）：阈值与视图键来自声明，CSS 资源侧零字面量阈值。
+    /// <para>无窄档、非声明网格、阈值缺失/非法 ⇒ 空串（同时由 <see cref="GridStyleProblems"/> 判红，fail-closed）。</para>
+    /// </summary>
+    /// <param name="layout">布局声明。</param>
+    public static string NarrowCss(UiLayoutSpec layout)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        if (!layout.IsDeclared || !layout.HasNarrow) return string.Empty;
+        var threshold = layout.NarrowBelow?.Trim() ?? string.Empty;
+        if (!IsValidNarrowThreshold(threshold)) return string.Empty;
+
+        var viewKey = EscapeCssAttributeValue(layout.ViewKey?.Trim() ?? string.Empty);
+        if (viewKey.Length == 0) return string.Empty;
+
+        return "@container (max-width: " + threshold + ") { [" + GridAttribute + "=\"" + viewKey
+               + "\"] { grid-template-columns: var(" + VarColsNarrow + ", var(" + VarCols + ", none)); } }";
+    }
+
+    /// <summary>窄档阈值合法性（只接受声明长度值，杜绝 CSS 注入/非法阈值）。</summary>
+    /// <param name="value">阈值文本（如 900px）。</param>
+    public static bool IsValidNarrowThreshold(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var text = value.Trim();
+        var index = 0;
+        var dot = false;
+        while (index < text.Length)
+        {
+            var c = text[index];
+            if (c == '.' && !dot && index > 0 && index + 1 < text.Length && char.IsDigit(text[index + 1]))
+            {
+                dot = true;
+                index++;
+                continue;
+            }
+
+            if (!char.IsDigit(c)) break;
+            index++;
+        }
+
+        if (index == 0) return false;
+        var unit = text[index..];
+        return unit is "px" or "em" or "rem" or "%" or "vw" or "vh" or "ch" or "ex";
+    }
+
+    private static string EscapeCssAttributeValue(string value)
+    {
+        var sb = new StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            if (c == '\\' || c == '"') sb.Append('\\').Append(c);
+            else if (c is '\r' or '\n') continue;
+            else sb.Append(c);
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
     /// 网格面可渲染性检查（C6）：网格属性必须真的带着非空变量组落到 DOM，
     /// 否则浏览器会静默退化为隐式列 / 块流。返回空 = 可注入；非空 = 可见原因码。
     /// </summary>
@@ -170,6 +229,23 @@ public static class UiLayoutProjection
         var style = GridStyle(plan.Grid);
         if (style.Length == 0 || !style.Contains(VarCols + ":", StringComparison.Ordinal))
             problems.Add($"grid-style-empty:{plan.Grid.ViewKey}");
+        if (plan.Grid.HasNarrow)
+        {
+            if (string.IsNullOrWhiteSpace(plan.Grid.NarrowBelow))
+            {
+                problems.Add($"grid-narrow-threshold-missing:{plan.Grid.ViewKey}");
+            }
+            else if (!IsValidNarrowThreshold(plan.Grid.NarrowBelow))
+            {
+                problems.Add($"grid-narrow-threshold-invalid:{plan.Grid.ViewKey}({plan.Grid.NarrowBelow})");
+            }
+            else if (!style.Contains(VarColsNarrow + ":", StringComparison.Ordinal)
+                     || !style.Contains(VarNarrowBelow + ":", StringComparison.Ordinal))
+            {
+                problems.Add($"grid-narrow-style-missing:{plan.Grid.ViewKey}");
+            }
+        }
+
         return problems;
     }
 

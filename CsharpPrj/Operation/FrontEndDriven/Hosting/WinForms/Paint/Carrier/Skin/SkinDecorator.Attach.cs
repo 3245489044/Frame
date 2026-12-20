@@ -145,6 +145,26 @@ public static partial class SkinDecorator
             ResolvedMaterial? propertyFaceMaterial;
             if (family is { Strategy: SurfaceStrategy.PropertyFace })
             {
+                // C4 fail-closed：属性通道控件必须先有显式面（不得静默保持系统白底孤岛）。
+                var resolvedFace = SurfaceControlFace.Resolve(
+                    family.TypeKey, family.MaterialSlot, SurfaceCarrierProfile.WinFormsProperty);
+                if (!resolvedFace.IsMaterial)
+                {
+                    if (PropertyThemeFailureLogged.TryMark(control))
+                    {
+                        FrontEndDrivenLog.Log("SkinDecorator_unsupported", new
+                        {
+                            type = control.GetType().Name,
+                            material = string.Empty,
+                            channel = WinFormsPropertyProjector.ChannelId,
+                            reason = resolvedFace.Reason,
+                        });
+                    }
+
+                    Detach(control);
+                    return;
+                }
+
                 // B 类：族级 control_face（glass_fill）优先；不再因 FallbackUsed 换 GlobalProperty(row_surface)。
                 propertyMaterial = SkinMaterialCatalog.FamilyProperty(family.MaterialSlot)
                                    ?? SelectPropertyMaterial(descriptor);

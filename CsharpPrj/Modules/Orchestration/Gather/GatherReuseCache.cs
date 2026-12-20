@@ -2,15 +2,22 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Modules.Gather;
 
 /// <summary>跨会话复用键（revision 缺失/unknown 时调用方不得命中 ⇒ fail-closed）。</summary>
+/// <param name="View">视图键（防跨视图串源）。</param>
+/// <param name="Domain">取数域。</param>
+/// <param name="Scope">变更作用域（task/history/view）。</param>
+/// <param name="Session">会话实体锚（任务键/历史键/视图键；旧名 Partition）。</param>
+/// <param name="Revision">数据真源版本（缺失/unknown 不命中）。</param>
 public readonly record struct GatherCacheKey(
     string View,
     string Domain,
     string Scope,
-    string Partition,
+    string Session,
     string Revision);
 
 /// <summary>聚拢快照共享缓存（跨刷新拍的唯一复用载体；键含 revision/partition，防跨实体串源）。</summary>
@@ -36,5 +43,15 @@ public sealed class GatherReuseCache
 public sealed record GatherReusePolicy(
     string View,
     GatherReuseCache Cache,
-    Func<GatherNeedSpec, string?> PartitionOf,
-    Func<GatherNeedSpec, string?> RevisionOf);
+    Func<GatherNeedSpec, string?> SessionOf,
+    Func<GatherNeedSpec, string?> RevisionOf)
+{
+    /// <summary>兼容别名：会话实体锚委托（旧名 PartitionOf，委托同一实现）。</summary>
+    public Func<GatherNeedSpec, string?> PartitionOf => SessionOf;
+
+    /// <summary>异步版本读取（需触存储/变更流时使用；结果 null/unknown ⇒ 不命中）。</summary>
+    public Func<GatherNeedSpec, CancellationToken, Task<string?>>? RevisionAsyncOf { get; init; }
+
+    /// <summary>异步会话锚读取（通常无需；保留与异步版本同口径）。</summary>
+    public Func<GatherNeedSpec, CancellationToken, Task<string?>>? SessionAsyncOf { get; init; }
+}

@@ -670,9 +670,13 @@ public sealed partial class SurfaceFrameComposer
         // 计划段的排除集：SurfaceDegradation 是 readonly record struct，等值比较按（码, 主体, 细节），
         // 与 SurfaceDegradationSet.From 的去重口径同一个相等性；这里只是把线性扫描换成 O(1) 查找。
         var planRecordSet = new HashSet<SurfaceDegradation>(planRecords);
-        // 验收落盘：与 glassSlots 同源（同一份计划 × 槽覆盖），不改变像素口径。
+        // C3：本帧玻璃结论的唯一对象（声明档/背板门/兑现视图/兑现等级/逐槽/原因全部一次求值）。
+        // 同帧的 glass / glassRealized / glassFidelity / glassSlots / glassBackdrop / blur 与验收槽只读它投影。
+        var glassOutcome = SurfaceGlassOutcome.Compute(
+            plan, ordered, gather, slotOverrides, backend.Kind, renderableCards, missingFaces);
+        // 验收落盘：与 glassOutcome 同源（同一份计划 × 槽覆盖），不改变像素口径。
         var acceptanceSlots = BuildAcceptanceSlots(
-            plan, ordered, gather, slotOverrides, backend.Kind, faces, acceptedBackdrops);
+            plan, ordered, gather, slotOverrides, backend.Kind, faces, acceptedBackdrops, glassOutcome);
         var snapshot = new SurfaceFrameSnapshot(
             input.WindowId,
             generation,
@@ -763,10 +767,6 @@ public sealed partial class SurfaceFrameComposer
         _recovery.ObserveFrame(new SurfaceFrameRecoveryObservation(
             layered, glassSlotDisabled, layeredGlassHoles, missingFaces, needsGlassRecovery,
             pixelFacts.StaleFaces, faceSources.MissingSignature, Environment.TickCount64));
-        // C3：本帧玻璃结论的唯一对象（声明档/背板门/兑现视图/兑现等级/逐槽/原因全部一次求值）。
-        // 同帧的 glass / glassRealized / glassFidelity / glassSlots / glassBackdrop / blur 只读它投影。
-        var glassOutcome = SurfaceGlassOutcome.Compute(
-            plan, ordered, gather, slotOverrides, backend.Kind, renderableCards, missingFaces);
         var glassRealized = glassOutcome.Realized;
         var glassFidelity = glassOutcome.Fidelity;
         Volatile.Write(ref _lastGlassFidelity, glassFidelity);

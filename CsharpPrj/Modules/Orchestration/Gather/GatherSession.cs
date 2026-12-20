@@ -89,9 +89,10 @@ public sealed class GatherSession
             _hub = rebound;
         }
 
-        // rebind 后快照可能属于旧 producer 语义 ⇒ 本段以「无作用域可复用」强制全量重取（G3）。
+        // rebind 后快照可能属于旧 producer 语义 ⇒ 绕过本会话旧快照（G3）；
+        // 但跨会话复用仍按 (Domain, Scope, Session, Revision) 键判定，上下文/版本未变时可命中。
         return await _hub
-            .GatherAsync(stage, _view.Needs, rebind is null ? _changedScopes : null, ct)
+            .GatherAsync(stage, _view.Needs, _changedScopes, ct, bypassSnapshot: rebind is not null)
             .ConfigureAwait(false);
     }
 

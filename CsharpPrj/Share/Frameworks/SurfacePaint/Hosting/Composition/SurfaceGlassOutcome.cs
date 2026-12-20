@@ -15,6 +15,7 @@ namespace Share.SurfacePaint.Hosting;
 /// <param name="Channel">本帧实际出像素的通道（<c>cpu</c> | <c>engine</c>）。</param>
 /// <param name="Backdrop">该槽是否消耗背板像素。</param>
 /// <param name="Optics">该槽在该通道上兑现的光学项文本（<c>none</c> / <c>unknown</c> / <c>blur+…</c>）。</param>
+/// <param name="Fidelity">该槽兑现等级（由本次唯一结论求值派生，下游只读投影）。</param>
 /// <param name="Reason">该槽关闭或降级原因（已令牌化；backdrop=on 时为空）。</param>
 /// <param name="Compute">该槽算路（通道文本对应的枚举）。</param>
 internal readonly record struct SurfaceGlassSlotOutcome(
@@ -23,6 +24,7 @@ internal readonly record struct SurfaceGlassSlotOutcome(
     string Channel,
     bool Backdrop,
     string Optics,
+    string Fidelity,
     string Reason,
     SurfaceGlassCompute Compute);
 
@@ -117,9 +119,9 @@ internal sealed class SurfaceGlassOutcome
     {
         var frameSpec = plan.FrameSpec;
         var needsBackdrop = plan.WindowBackdrop.NeedsBackdropPixels;
-        var realized = DescribeRealizedGlass(
+        var realized = DecideRealized(
             frameSpec.Tier, frameSpec, backendKind, renderableCards, missingFaces, needsBackdrop);
-        var fidelity = FidelityOf(
+        var fidelity = DecideFidelity(
             frameSpec.Tier, frameSpec, backendKind, renderableCards, missingFaces, needsBackdrop);
         var blur = gather.Facts?.Glass.Spec.SupportsBlur ?? false;
         var backdropText = DescribeWindowBackdrop(plan.WindowBackdrop, plan.WindowSpec);
@@ -130,8 +132,8 @@ internal sealed class SurfaceGlassOutcome
             realized, fidelity, blur, slots, slotsText, onSlots, offSlots, offReasons, backdropText);
     }
 
-    /// <summary>本帧兑现视图（<c>T2/cpu/optics=blur</c> 一类机器可读名）。</summary>
-    public static string DescribeRealizedGlass(
+    /// <summary>本帧兑现视图（<c>T2/cpu/optics=blur</c> 一类机器可读名；仅由 <see cref="Compute"/> 调用）。</summary>
+    private static string DecideRealized(
         GlassTier tier, SurfaceGlassSpec? spec, SurfaceBackendKind backendKind,
         int renderableCards, int missingFaces, bool backdropPixelsWanted)
     {
@@ -154,9 +156,9 @@ internal sealed class SurfaceGlassOutcome
 
     /// <summary>
     /// 本帧玻璃兑现等级（**单一词**）：判据顺序 = 有没有面 → 窗口要不要背板像素 → 是不是玻璃 →
-    /// 有没有交付表 → 兑现了多少。
+    /// 有没有交付表 → 兑现了多少。仅由 <see cref="Compute"/> 调用，下游只读本对象投影。
     /// </summary>
-    public static string FidelityOf(
+    private static string DecideFidelity(
         GlassTier tier, SurfaceGlassSpec? spec, SurfaceBackendKind backendKind,
         int renderableCards, int missingFaces, bool backdropPixelsWanted)
     {
@@ -176,6 +178,24 @@ internal sealed class SurfaceGlassOutcome
     public static SurfaceGlassSpec SpecForSlot(
         SurfaceFrameCompositionPlan plan, string slot, IReadOnlyDictionary<string, SurfaceGlassSpec> overrides)
         => overrides.TryGetValue(slot, out var spec) ? spec : plan.SpecFor(slot);
+
+    /// <summary>
+    /// 验收逐卡兑现等级投影（不重新求值）：读取本帧唯一结论里的槽级等级；
+    /// 该卡未交付像素 ⇒ <c>none</c>（与槽级成败分离，卡片缺面仍是显式事实）。
+    /// </summary>
+    /// <param name="slot">材质槽名。</param>
+    /// <param name="delivered">该卡是否交付了像素面。</param>
+    public string FidelityForCard(string slot, bool delivered)
+    {
+        if (!delivered) return SurfaceGlassFidelityText.None;
+        foreach (var outcome in Slots)
+        {
+            if (string.Equals(outcome.Slot, slot, StringComparison.Ordinal))
+                return outcome.Fidelity;
+        }
+
+        return SurfaceGlassFidelityText.None;
+    }
 
     /// <summary>该算路兑现的光学项（缺表/无算路 ⇒ null = 未判定）。</summary>
     public static IReadOnlyList<SurfaceGlassFeature>? DeliveredFeaturesOf(SurfaceGlassSpec? spec, string compute)
@@ -236,7 +256,8 @@ internal sealed class SurfaceGlassOutcome
                 builder.Append("/backdrop=off/optics=").Append(SurfaceGlassDeliveryView.OpticsNone)
                     .Append("/reason=").Append(reason);
                 slots.Add(new SurfaceGlassSlotOutcome(
-                    slot, spec.Tier, channel, false, SurfaceGlassDeliveryView.OpticsNone, reason, compute));
+                    slot, spec.Tier, channel, false, SurfaceGlassDeliveryView.OpticsNone,
+                    DecideFidelity(spec.Tier, spec, backend, 1, 0, false), reason, compute));
                 continue;
             }
 
@@ -247,7 +268,8 @@ internal sealed class SurfaceGlassOutcome
                 : SurfaceGlassDeliveryView.OpticsTextOf(delivered);
             builder.Append("/backdrop=on/optics=").Append(optics);
             slots.Add(new SurfaceGlassSlotOutcome(
-                slot, spec.Tier, channel, true, optics, string.Empty, compute));
+                slot, spec.Tier, channel, true, optics,
+                DecideFidelity(spec.Tier, spec, backend, 1, 0, true), string.Empty, compute));
         }
 
         var reasons = new StringBuilder();

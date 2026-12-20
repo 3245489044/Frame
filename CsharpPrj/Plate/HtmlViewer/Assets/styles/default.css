@@ -113,13 +113,11 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
 }
 
 /*
-    阈值单源 = 声明面 UiViewLayout.narrowBelow；本处 900px 是常量投影。
-    断点按所在容器宽度判断（容器查询），避免工作台嵌在子区域时被整窗宽度误判。
+    C6：断点阈值零字面量回落。阈值单源 = 声明面 UiViewLayout.narrowBelow，
+    由 UiLayoutProjection.NarrowCss 按视图键动态发射 @container 规则（含 --ui-grid-narrow-below 变量）。
+    容器查询按所在视图根宽度判断，避免嵌入子区域时被整窗宽度误判。
 */
-[data-view-root] { container-type: inline-size; }
-@container (max-width: 900px) {
-    [data-layout-grid] { grid-template-columns: var(--ui-grid-cols-narrow, var(--ui-grid-cols, none)); }
-}
+[data-view-root] { container-type: inline-size; width: 100%; min-width: 0; }
 
 /* 布局违规可见出口（D 类：降级 + 可见；禁止静默保留旧 DOM）。 */
 .layout-assert-failed {

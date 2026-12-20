@@ -24,6 +24,8 @@ internal static class UiKernelEntry
     private static readonly ConditionalWeakTable<Control, UiTransaction> Transactions = new();
     private static FrameFacts? _lastFacts;
     private static string? _lastFactsSignature;
+    private static readonly object LayoutPendingGate = new();
+    private static readonly Dictionary<string, int> LayoutRemainingByScope = new(StringComparer.Ordinal);
 
     /// <summary>本帧观测账（唯一观测载体；消费点与复位共用同一实例）。</summary>
     internal static UiObservationLedger FrameLedger { get; } = new();
@@ -31,12 +33,55 @@ internal static class UiKernelEntry
     /// <summary>事实出口（唯一日志投影点）：帧事实只经本委托落到 <c>ui_frame_facts</c>。</summary>
     private static readonly UiFactSink FactsSink = new(EmitFrameFacts, null);
 
+    /// <summary>当前未收敛布局实体总数（按 scope 最近终裁求和；供启动健康快照读取）。</summary>
+    internal static int LayoutPendingCount
+    {
+        get
+        {
+            lock (LayoutPendingGate)
+            {
+                var total = 0;
+                foreach (var value in LayoutRemainingByScope.Values) total += value;
+                return total;
+            }
+        }
+    }
+
+    /// <summary>首帧布局健康判据：无未收敛实体即 ready（供 MainForm_SurfaceFrameHealth/断言面消费）。</summary>
+    internal static bool LayoutReady => LayoutPendingCount == 0;
+
+    /// <summary>未收敛 scope 摘要（scope=remaining；空串 = 全部收敛）。</summary>
+    internal static string LayoutPendingScopes
+    {
+        get
+        {
+            lock (LayoutPendingGate)
+            {
+                if (LayoutRemainingByScope.Count == 0) return string.Empty;
+                var parts = new List<string>(LayoutRemainingByScope.Count);
+                foreach (var pair in LayoutRemainingByScope.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+                    parts.Add(pair.Key + "=" + pair.Value);
+                return string.Join(",", parts);
+            }
+        }
+    }
+
     /// <summary>投影完成回执（M1 对账面）：投影层与帧内核各自观测同一棵控件树，两个数必须可对账。</summary>
     internal static void RecordProjection(LayoutProjectionStats stats) => FrameLedger.RecordProjection(stats);
 
     /// <summary>布局结算裁决（收敛结论的唯一写入口；日志面只投影它）。</summary>
     internal static void RecordLayoutVerdict(string scope, int passes, int remaining, bool converged)
-        => FrameLedger.RecordLayoutVerdict(scope, passes, remaining, converged);
+    {
+        FrameLedger.RecordLayoutVerdict(scope, passes, remaining, converged);
+        var scopeKey = string.IsNullOrEmpty(scope) ? "(all)" : scope;
+        lock (LayoutPendingGate)
+        {
+            if (remaining <= 0 && converged)
+                LayoutRemainingByScope.Remove(scopeKey);
+            else
+                LayoutRemainingByScope[scopeKey] = Math.Max(0, remaining);
+        }
+    }
 
     /// <summary>布局结算耗时（每块一个 Stopwatch；与逐类型采样窗口无关，单调可复算）。</summary>
     internal static void RecordCompute(double elapsedMs) => FrameLedger.RecordCompute(elapsedMs);
@@ -133,6 +178,7 @@ internal static class UiKernelEntry
         _lastFacts = null;
         _lastFactsSignature = null;
         FrameLedger.Reset();
+        lock (LayoutPendingGate) LayoutRemainingByScope.Clear();
         RootProvider = null;
         MapSource.Clear();
         GeometrySource = NullGeometrySource.Instance;

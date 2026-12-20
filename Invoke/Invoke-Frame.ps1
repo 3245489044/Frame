@@ -113,6 +113,7 @@ param(
     [string]$OnlyCsv = '',
     [string]$ProjectCsv = '',
     [string]$TestCsv = '',
+    [string]$ClassCsv = '',
     [string]$CaseCsv = '',
     [string]$ChangedCsv = '',
     [string]$RepoCsv = '',
@@ -264,6 +265,7 @@ $csvMap = @(
     @{ Csv = 'OnlyCsv'; Name = 'Only' },
     @{ Csv = 'ProjectCsv'; Name = 'Project' },
     @{ Csv = 'TestCsv'; Name = 'Test' },
+    @{ Csv = 'ClassCsv'; Name = 'Class' },
     @{ Csv = 'CaseCsv'; Name = 'Case' },
     @{ Csv = 'ChangedCsv'; Name = 'Changed' },
     @{ Csv = 'ClosurePathCsv'; Name = 'ClosurePath' },
@@ -285,7 +287,7 @@ foreach ($m in $csvMap) {
 #   ① 目标脚本收到一整串（下游 -Changed 语义被压平）；
 #   ② 验证指纹对「拼接串」做 Test-Path 失败 ⇒ hash='missing' ⇒ 指纹不含任何源码内容
 #      ⇒ 源码改了指纹不变 ⇒ R11 误判「同一验证闭包」并永久拒绝复验（已实测）。
-$arrayParams = @('Only', 'Project', 'Test', 'Case', 'Changed', 'ClosurePath', 'Repo', 'PathSpec', 'Pattern', 'Symbols')
+$arrayParams = @('Only', 'Project', 'Test', 'Class', 'Case', 'Changed', 'ClosurePath', 'Repo', 'PathSpec', 'Pattern', 'Symbols')
 foreach ($name in $arrayParams) {
     if (-not $bound.ContainsKey($name)) { continue }
     $values = [System.Collections.Generic.List[string]]::new()
@@ -473,7 +475,7 @@ function ConvertTo-BoundedCliArgs {
         if ($value -is [System.Collections.IEnumerable] -and $value -isnot [string]) {
             $items = @($value)
             if ($items.Count -eq 0) { continue }
-            $csvNames = @('Only', 'Project', 'Test', 'Case', 'Changed', 'ClosurePath', 'Repo', 'PathSpec', 'Pattern', 'Symbols')
+            $csvNames = @('Only', 'Project', 'Test', 'Class', 'Case', 'Changed', 'ClosurePath', 'Repo', 'PathSpec', 'Pattern', 'Symbols')
             if ($csvNames -contains $key) {
                 $argv += ('-' + $key + 'Csv')
                 $argv += ([string]::Join(',', @($items | ForEach-Object { [string]$_ })))

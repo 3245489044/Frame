@@ -240,7 +240,7 @@ public sealed partial class SurfaceFrameComposer
     /// <summary>逐槽规格：本拍运行期覆盖（槽禁用后的回退形态）优先，其次声明计划。</summary>
     private static SurfaceGlassSpec SlotSpecFor(
         SurfaceFrameCompositionPlan plan, string slot, Dictionary<string, SurfaceGlassSpec> overrides)
-        => overrides.TryGetValue(slot, out var spec) ? spec : plan.SpecFor(slot);
+        => SurfaceGlassOutcome.SpecForSlot(plan, slot, overrides);
 
     /// <summary>逐槽规格（批量通道：请求事实里已带声明规格）。</summary>
     private static SurfaceGlassSpec SlotSpecOf(

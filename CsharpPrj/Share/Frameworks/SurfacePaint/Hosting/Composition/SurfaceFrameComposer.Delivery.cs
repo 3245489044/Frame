@@ -213,9 +213,6 @@ public sealed partial class SurfaceFrameComposer
         // 回退/短路口径均已删除（整帧原子后不存在「帧内改打 CPU」）；快照字段保留并恒 0（schema 不变）。
         var shortCircuitedCards = 0;
         // 本帧诊断：帧档 = 逐槽规格里最严的一档；原因 = 单一或 mixed:g=<背板槽>,f=<回退槽>。
-        var frameGlassTier = plan.FrameSpec.Tier;
-        var frameGlassReason = plan.Reason;
-        var frameGlassRealizedSpec = (SurfaceGlassSpec?)plan.FrameSpec;
         // 全帧默认规格仅用于诊断；产面卡一律读自己槽的规格（见卡循环 slotGlass）。
         // 逐槽运行期覆盖：某槽的下层像素在本拍兑现不了时，就地降级为该槽的 WithoutBackdrop 形态。
         // 覆盖只影响本拍像素，不改变声明表（下一拍仍按原声明重试），也不会作废其余槽的成品。
@@ -766,18 +763,12 @@ public sealed partial class SurfaceFrameComposer
         _recovery.ObserveFrame(new SurfaceFrameRecoveryObservation(
             layered, glassSlotDisabled, layeredGlassHoles, missingFaces, needsGlassRecovery,
             pixelFacts.StaleFaces, faceSources.MissingSignature, Environment.TickCount64));
-        // E1：`glass` 只回答「选层规格」，本字段回答「本帧实际兑现」。同帧有卡回退 CPU 时，
-        // 两者必须能并存而不自相矛盾（T2 + cpu + optics=blur 才是像素真相）。
-        var glassRealized = DescribeRealizedGlass(
-            frameGlassTier, frameGlassRealizedSpec ?? gather.Facts?.Glass.Spec,
-            backend.Kind, renderableCards, missingFaces, plan.WindowBackdrop.NeedsBackdropPixels);
-        // 单字段兑现等级：让「声明档（glass）/ 兑现视图（glassRealized）/ 兑现等级」三者同源可判，
-        // 不再需要读者从 backend/blur/降级条目自行推断本帧到底有没有玻璃像素。
-        // 第二参数之后的 backdropPixelsWanted 是**窗口级裁决结果**（不是从档位/抑制位反推）：
-        // 它为 false 时本帧按定义零玻璃像素 ⇒ 必须是 opaque，不能落到「缺交付表 ⇒ unknown」。
-        var glassFidelity = FidelityOf(
-            frameGlassTier, frameGlassRealizedSpec ?? gather.Facts?.Glass.Spec,
-            backend.Kind, renderableCards, missingFaces, plan.WindowBackdrop.NeedsBackdropPixels);
+        // C3：本帧玻璃结论的唯一对象（声明档/背板门/兑现视图/兑现等级/逐槽/原因全部一次求值）。
+        // 同帧的 glass / glassRealized / glassFidelity / glassSlots / glassBackdrop / blur 只读它投影。
+        var glassOutcome = SurfaceGlassOutcome.Compute(
+            plan, ordered, gather, slotOverrides, backend.Kind, renderableCards, missingFaces);
+        var glassRealized = glassOutcome.Realized;
+        var glassFidelity = glassOutcome.Fidelity;
         Volatile.Write(ref _lastGlassFidelity, glassFidelity);
         Volatile.Write(ref _lastMissingFaces, missingFaces);
         Volatile.Write(ref _lastFaceAbsence, faceSources.Absence.Render());
@@ -785,18 +776,20 @@ public sealed partial class SurfaceFrameComposer
         SurfaceFrameGenerationLedger.NoteComposed(snapshot.WindowId, snapshot.Generation);
         // 逐槽结论（「走了哪条通道、开了哪几项光学」）：读本拍**实际**生效的逐槽规格
         // （声明计划 × 运行期槽覆盖），不是窗口代表规格。空/无产面槽 ⇒ "-"。
-        var glassSlots = DescribeGlassSlots(plan, ordered, gather, slotOverrides, backend.Kind);
+        var glassSlots = glassOutcome.SlotsText;
+        PublishGlassSlotAccount(
+            glassSlots, glassOutcome.OnSlots, glassOutcome.OffSlots, glassOutcome.OffReasons);
         // 窗口级背板三事实（本帧玻璃的唯一否决点）：与逐槽结论同源（同一次 Describe），
         // 但必须单列——逐槽只带合取后的布尔，读者无法回指是哪一项关掉了整窗玻璃。
-        var glassBackdrop = DescribeWindowBackdrop(plan.WindowBackdrop, plan.WindowSpec);
+        var glassBackdrop = glassOutcome.BackdropText;
         var composedSignature = (Quality: snapshot.QualityProfile,
                                  // 与打印字段**同源**：抽样键若仍按窗口档，逐卡降档的帧会被折叠掉，读者永远看不到那一行。
-                                 Glass: frameGlassTier.ToString(),
+                                 Glass: glassOutcome.FrameTier.ToString(),
                                  GlassRealized: glassRealized,
-                                 GlassReason: frameGlassReason,
+                                 GlassReason: glassOutcome.FrameReason,
                                  GlassSlots: glassSlots,
                                  GlassBackdrop: glassBackdrop,
-                                 Blur: gather.Facts?.Glass.Spec.SupportsBlur ?? false,
+                                 Blur: glassOutcome.Blur,
                                  EngineReady: snapshot.EngineReady,
                                  Backend: backend.Kind.ToString().ToLowerInvariant(),
                                  Ambient: snapshot.AmbientEnabled,
@@ -850,8 +843,8 @@ public sealed partial class SurfaceFrameComposer
                 // 取值 = 窗口档与**参与玻璃判定的槽**的实际档取最严（卡循环累计，见 `frameGlassTier`；
                 // 显式 NonGlass 的宿主壳/叶子不进集合）；原因与档同源，因此 `glass=Unsupported` 时
                 // 能直接看到是哪张卡（哪个槽的裁决）让帧降的档。
-                glass = frameGlassTier.ToString(),
-                glassReason = frameGlassReason,
+                glass = glassOutcome.FrameTier.ToString(),
+                glassReason = glassOutcome.FrameReason,
                 // 声明档之外的**兑现视图**（`T2/cpu/optics=blur` 一类）：与 `glass` 同一行，
                 // 但来源是逐卡实际后端 + 该后端的交付表，禁止再用声明档代表像素能力。
                 glassRealized,
@@ -868,7 +861,7 @@ public sealed partial class SurfaceFrameComposer
                 glassBackdrop,
                 // 能力轴，**与 `glass` 不同源**：窗口声明是否支持模糊（不随逐卡钳制改变，B3 判据读的是「窗口本可模糊吗」）。
                 // 因此 `glass=Unsupported, blur=true` 是合法且必须可读的组合：像素没走玻璃，但窗口本可模糊。
-                blur = gather.Facts?.Glass.Spec.SupportsBlur ?? false,
+                blur = glassOutcome.Blur,
                 // 缺面归因（逐卡事实的聚合）：五类之和 == 缺面卡数；逐卡明细由 surface.face.absence 承载。
                 faceAbsence = faceSources.Absence.Render(),
                 // 缺面集合签名：恢复预算据此判定「集合是否变化」（有变化 = 有新的结算信息）。

@@ -217,6 +217,7 @@ public sealed class BackdropFrameProducer
             if (slot.At != 0
                 && geometrySame
                 && slot.ContentVersionAt == contentVersion
+                && slot.HasPageField == (pageField is not null)
                 && Policy.IntervalMs > 0
                 && now - slot.At < Policy.IntervalMs
                 && slot.Frame is not null)

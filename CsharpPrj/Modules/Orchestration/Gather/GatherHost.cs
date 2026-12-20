@@ -76,4 +76,25 @@ public static class GatherHost
         Action<GatherTraceEvent>? trace,
         IReadOnlyCollection<string>? changedScopes = null)
         => new(view, module, changedScopes, trace);
+
+    /// <summary>
+    /// 按点目录打开会话并装配轨迹消费者与跨会话复用策略（新增独立重载，不改既有参数表）。
+    /// </summary>
+    public static GatherSession OpenWithTraceAndReuse(
+        GatherPointCatalog catalog,
+        Func<string, GatherViewSpec> viewResolver,
+        string pointId,
+        string viewId,
+        object? context,
+        Action<GatherTraceEvent>? trace,
+        IReadOnlyCollection<string>? changedScopes,
+        GatherReusePolicy? reuse)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(viewResolver);
+        ArgumentException.ThrowIfNullOrWhiteSpace(viewId);
+
+        var assembly = catalog.Assemble(pointId, viewResolver(viewId), context);
+        return new GatherSession(assembly.View, assembly.Module, changedScopes, trace, reuse);
+    }
 }

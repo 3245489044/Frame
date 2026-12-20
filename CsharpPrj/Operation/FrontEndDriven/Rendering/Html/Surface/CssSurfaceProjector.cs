@@ -263,6 +263,15 @@ public static class CssSurfaceProjector
                 Pair("background-color", "transparent"),
             });
         }
+        else if (!pageFieldApplied)
+        {
+            // C4：页场无渐变（如深档关闭装饰）时，none 档载体仍必须铺与当前 skin 一致的页底色，
+            // 否则 WebView 默认白底成为白底孤岛（--bg 由 PageTokenOverrides / 声明令牌同源给出）。
+            builder.Rule("body", new List<KeyValuePair<string, string>>
+            {
+                Pair("background-color", "var(--bg)"),
+            });
+        }
 
         foreach (var (slot, material) in materials)
         {

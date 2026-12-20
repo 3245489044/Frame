@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Threading;
 using Share.Conversation.Rendering.Surface;
 using Share.SurfacePaint.FramePlan;
 using SurfacePaint.Contracts;
@@ -260,11 +261,96 @@ public sealed record SurfaceFrameSnapshot(
         };
     }
 
+    // 锁表外置：record 的合成相等性会包含新增实例字段，不能把同步对象写进快照身份。
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SurfaceFrameSnapshot, FrameGateBox>
+        FrameGates = new();
+
+    private sealed class FrameGateBox
+    {
+        internal int Leases;
+        internal bool ReleaseRequested;
+        internal bool Released;
+    }
+
+    private sealed class FrameLease : IDisposable
+    {
+        private SurfaceFrameSnapshot? _owner;
+        private readonly FrameGateBox _gate;
+
+        internal FrameLease(SurfaceFrameSnapshot owner, FrameGateBox gate)
+        {
+            _owner = owner;
+            _gate = gate;
+        }
+
+        public void Dispose()
+        {
+            var owner = Interlocked.Exchange(ref _owner, null);
+            if (owner is null) return;
+            lock (_gate)
+            {
+                _gate.Leases--;
+                if (_gate.ReleaseRequested && _gate.Leases == 0 && !_gate.Released)
+                    owner.DisposeFramesLocked(_gate);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 取得帧租约：持有期间 <see cref="ReleaseFrames"/> 只登记不释放位图，归零后才真正 Dispose。
+    /// <para>跨线程消费者（例如合成车道）用租约钉住输入快照，避免交付线程换代时释放仍在读的位图。</para>
+    /// </summary>
+    public IDisposable AcquireLease()
+    {
+        var gate = FrameGates.GetValue(this, static _ => new FrameGateBox());
+        lock (gate)
+        {
+            if (gate.Released) return EmptyLease.Instance;
+            gate.Leases++;
+            return new FrameLease(this, gate);
+        }
+    }
+
+    private sealed class EmptyLease : IDisposable
+    {
+        internal static readonly EmptyLease Instance = new();
+
+        public void Dispose()
+        {
+        }
+    }
+
+    /// <summary>
+    /// 页场私有副本（跨线程使用前在持有者线程复制；与 <see cref="ReleaseFrames"/> 共用同一把锁，
+    /// 避免帧被释放的同时仍有读者在拷贝同一 GDI+ 位图）。
+    /// </summary>
+    public Bitmap? ClonePageField()
+    {
+        var gate = FrameGates.GetValue(this, static _ => new FrameGateBox());
+        lock (gate)
+        {
+            if (gate.Released) return null;
+            return PageField is { Width: > 0, Height: > 0 } pageField ? new Bitmap(pageField) : null;
+        }
+    }
+
     /// <summary>
     /// 释放自有位图（引擎借用帧不在此释放；由帧泵 LRU 管理）。
+    /// <para>仍有租约时延迟到最后一个租约归还后释放。</para>
     /// </summary>
     public void ReleaseFrames()
     {
+        var gate = FrameGates.GetValue(this, static _ => new FrameGateBox());
+        lock (gate)
+        {
+            gate.ReleaseRequested = true;
+            if (gate.Leases == 0 && !gate.Released) DisposeFramesLocked(gate);
+        }
+    }
+
+    private void DisposeFramesLocked(FrameGateBox gate)
+    {
+        gate.Released = true;
         PageField?.Dispose();
         foreach (var card in Cards.Values) card.Release();
     }

@@ -19,6 +19,10 @@ namespace FrontEndDriven.WinForms.Paint.Carrier.Present;
 internal sealed class WinFormsBackdropSource : IBackdropContentSource
 {
     private readonly Form _form;
+    private readonly object _pageFieldGate = new();
+    private Bitmap? _pageFieldCopy;
+    private long _pageFieldGeneration = -1;
+    private Size _pageFieldSize;
 
     internal WinFormsBackdropSource(Form form) => _form = form;
 
@@ -49,8 +53,10 @@ internal sealed class WinFormsBackdropSource : IBackdropContentSource
     public Bitmap? ResolvePageField(Size size, out string state)
     {
         var lookup = SurfaceRefreshHost.LookupSnapshot(_form);
-        if (lookup.Snapshot?.PageField is not { } pageField)
+        var snapshot = lookup.Snapshot;
+        if (snapshot is null)
         {
+            ReleasePageFieldCopy();
             state = SurfaceReasonCode.PageFieldText(
                 lookup.Kind == SurfaceRefreshHost.SurfaceSnapshotKind.NoHost
                     ? SurfacePageFieldState.NoHost
@@ -58,14 +64,55 @@ internal sealed class WinFormsBackdropSource : IBackdropContentSource
             return null;
         }
 
-        if (pageField.Width != size.Width || pageField.Height != size.Height)
+        lock (_pageFieldGate)
         {
-            state = SurfaceReasonCode.PageFieldText(SurfacePageFieldState.SizeMismatch);
-            return null;
-        }
+            if (_pageFieldCopy is not null
+                && _pageFieldGeneration == snapshot.Generation
+                && _pageFieldSize == size)
+            {
+                state = SurfaceReasonCode.PageFieldText(SurfacePageFieldState.Applied);
+                return _pageFieldCopy;
+            }
 
-        state = SurfaceReasonCode.PageFieldText(SurfacePageFieldState.Applied);
-        return pageField;
+            var copy = snapshot.ClonePageField();
+            if (copy is null)
+            {
+                ReleasePageFieldCopyCore();
+                state = SurfaceReasonCode.PageFieldText(SurfacePageFieldState.Absent);
+                return null;
+            }
+
+            if (copy.Width != size.Width || copy.Height != size.Height)
+            {
+                copy.Dispose();
+                ReleasePageFieldCopyCore();
+                state = SurfaceReasonCode.PageFieldText(SurfacePageFieldState.SizeMismatch);
+                return null;
+            }
+
+            _pageFieldCopy?.Dispose();
+            _pageFieldCopy = copy;
+            _pageFieldGeneration = snapshot.Generation;
+            _pageFieldSize = size;
+            state = SurfaceReasonCode.PageFieldText(SurfacePageFieldState.Applied);
+            return _pageFieldCopy;
+        }
+    }
+
+    private void ReleasePageFieldCopy()
+    {
+        lock (_pageFieldGate)
+        {
+            ReleasePageFieldCopyCore();
+        }
+    }
+
+    private void ReleasePageFieldCopyCore()
+    {
+        _pageFieldCopy?.Dispose();
+        _pageFieldCopy = null;
+        _pageFieldGeneration = -1;
+        _pageFieldSize = default;
     }
 
     /// <summary>

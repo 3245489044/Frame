@@ -2073,6 +2073,20 @@ internal sealed class SurfaceRefreshHost
                 Backdrop = SurfaceWindowBackdropSource.Current(_host._form),
             };
 
+        public bool ReuseNeedsBackdropRefresh(SurfaceFrameInput reusable)
+        {
+            var backdrop = SurfaceWindowBackdropSource.Current(_host._form);
+            if (backdrop.Available
+                && backdrop.ContentState != UiBackend.SurfaceBackdropContent.Flat
+                && backdrop.ContentState != UiBackend.SurfaceBackdropContent.Empty)
+            {
+                return false;
+            }
+
+            // 页场已就绪但背板结论仍是「不可用/平坦」：必须回 UI 线程重采，不能沿用旧结论。
+            return SurfaceRefreshHost.LookupSnapshot(_host._form).Snapshot?.PageField is not null;
+        }
+
         public long BackdropAgeMs => SurfaceWindowBackdropSource.LastAgeMs(_host._form);
 
         public Strategy.SurfaceHosting.Present.PresentFacts? Present => SurfacePresentHost.FactsOf(_host._form);

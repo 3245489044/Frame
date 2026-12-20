@@ -110,8 +110,19 @@ public sealed class GatherHub
         GatherRegistry registry, Action<GatherRound>? roundBegin, Action<GatherTraceEvent>? trace)
         => new(registry) { RoundBegin = roundBegin, Trace = trace };
 
+    /// <summary>由注册表构造 Hub，并装配阶段开始钩子、轨迹消费者与跨会话复用策略。</summary>
+    public static GatherHub For(
+        GatherRegistry registry,
+        Action<GatherRound>? roundBegin,
+        Action<GatherTraceEvent>? trace,
+        GatherReusePolicy? reuse)
+        => new(registry) { RoundBegin = roundBegin, Trace = trace, ReusePolicy = reuse };
+
     /// <summary>是否允许跨作用域复用（默认 false：影子缓存视为缺陷）。</summary>
     public bool CrossScope { get; init; }
+
+    /// <summary>跨会话复用策略（null ⇒ 仅本会话快照复用；不跨刷新拍）。</summary>
+    public GatherReusePolicy? ReusePolicy { get; init; }
 
     /// <summary>
     /// 轨迹消费者（可选）：每阶段/need 的开始与结束各推一条事件，**唯一生产点 = 本类**。
@@ -174,9 +185,22 @@ public sealed class GatherHub
 
             var unchanged = changed is not null && !changed.Contains(need.Scope);
             var key = CacheKey(need);
+            var sharedKey = SharedKeyOf(need);
             if (need.Reusable && unchanged && snapshot is not null && snapshot.TryGetValue(key, out var cached))
             {
                 values[need.Domain] = cached;
+                reused.Add(need.Domain);
+                trace?.Invoke(new GatherTraceEvent(
+                    GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
+                    GatherOutcome.Reused));
+                continue;
+            }
+
+            if (need.Reusable && unchanged && sharedKey is { } cacheKey
+                && ReusePolicy is { } policy && policy.Cache.TryGet(cacheKey, out var shared))
+            {
+                values[need.Domain] = shared;
+                snapshot = PublishSnapshot(key, shared);
                 reused.Add(need.Domain);
                 trace?.Invoke(new GatherTraceEvent(
                     GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
@@ -210,6 +234,8 @@ public sealed class GatherHub
 
             values[need.Domain] = value;
             snapshot = PublishSnapshot(key, value);
+            if (sharedKey is { } publishKey && ReusePolicy is { } publishPolicy && value is not null)
+                publishPolicy.Cache.Set(publishKey, value);
             gathered.Add(need.Domain);
             trace?.Invoke(new GatherTraceEvent(
                 GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
@@ -401,6 +427,22 @@ public sealed class GatherHub
 
     private (string Domain, string Scope) CacheKey(GatherNeedSpec need)
         => CrossScope ? ("*", need.Domain) : (need.Domain, need.Scope);
+
+    /// <summary>跨会话复用键（分区/版本任一缺失或 unknown ⇒ null ⇒ 不命中，fail-closed）。</summary>
+    private GatherCacheKey? SharedKeyOf(GatherNeedSpec need)
+    {
+        if (ReusePolicy is not { } policy || !need.Reusable) return null;
+        var partition = policy.PartitionOf(need);
+        var revision = policy.RevisionOf(need);
+        if (string.IsNullOrWhiteSpace(partition)) return null;
+        if (string.IsNullOrWhiteSpace(revision)
+            || string.Equals(revision, "unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return new GatherCacheKey(policy.View, need.Domain, need.Scope, partition!, revision!);
+    }
 
     /// <summary>注册表 → 生产者适配（loc 反转：域 → location → 实现）。</summary>
     private sealed class RegistryProducer : IGatherProducer

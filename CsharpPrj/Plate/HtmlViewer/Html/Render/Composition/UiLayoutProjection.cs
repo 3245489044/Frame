@@ -12,9 +12,10 @@ namespace UiBackend.Html;
 /// <param name="RowCount">行轨道数（同上）。</param>
 /// <param name="NarrowColumns">窄档列轨道（容器变窄时的第二份轨道；同表同记录，禁第二个媒体查询各写一份）。</param>
 /// <param name="MinContentWidth">网格最小内容宽（低于即横向滚动，而不是把某轨压到 0）。</param>
+/// <param name="NarrowBelow">窄档断点（声明值；投影为 CSS 变量，CSS 侧不再硬编码阈值）。</param>
 public sealed record UiLayoutSpec(
     string ViewKey, string Columns, string Rows, string Gap, int ColumnCount = 0, int RowCount = 0,
-    string NarrowColumns = "", string MinContentWidth = "")
+    string NarrowColumns = "", string MinContentWidth = "", string NarrowBelow = "")
 {
     /// <summary>未声明网格（属性不产；由构建期/门禁判红，禁运行期伪造格位）。</summary>
     public static UiLayoutSpec Empty { get; } = new(string.Empty, string.Empty, string.Empty, string.Empty);
@@ -109,6 +110,8 @@ public static class UiLayoutProjection
 
     public const string VarMin = "--ui-grid-min";
 
+    public const string VarNarrowBelow = "--ui-grid-narrow-below";
+
     /// <summary>区域变量（唯一注入点 = <see cref="CellStyle"/>）。</summary>
     public const string VarCellHeight = "--ui-layout-h";
 
@@ -144,7 +147,30 @@ public static class UiLayoutProjection
         sb.Append(VarRows).Append(':').Append(layout.Rows).Append(';');
         if (!string.IsNullOrWhiteSpace(layout.Gap)) sb.Append(VarGap).Append(':').Append(layout.Gap).Append(';');
         if (!string.IsNullOrWhiteSpace(layout.MinContentWidth)) sb.Append(VarMin).Append(':').Append(layout.MinContentWidth).Append(';');
+        if (!string.IsNullOrWhiteSpace(layout.NarrowBelow)) sb.Append(VarNarrowBelow).Append(':').Append(layout.NarrowBelow).Append(';');
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// 网格面可渲染性检查（C6）：网格属性必须真的带着非空变量组落到 DOM，
+    /// 否则浏览器会静默退化为隐式列 / 块流。返回空 = 可注入；非空 = 可见原因码。
+    /// </summary>
+    public static IReadOnlyList<string> GridStyleProblems(LayoutPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var problems = new List<string>(2);
+        if (plan.Cells.Count == 0) return problems;
+        if (!plan.Grid.IsDeclared)
+        {
+            problems.Add($"grid-style-missing:{plan.Grid.ViewKey}"
+                         + $"(columns={plan.Grid.ColumnCount},rows={plan.Grid.RowCount})");
+            return problems;
+        }
+
+        var style = GridStyle(plan.Grid);
+        if (style.Length == 0 || !style.Contains(VarCols + ":", StringComparison.Ordinal))
+            problems.Add($"grid-style-empty:{plan.Grid.ViewKey}");
+        return problems;
     }
 
     /// <summary>

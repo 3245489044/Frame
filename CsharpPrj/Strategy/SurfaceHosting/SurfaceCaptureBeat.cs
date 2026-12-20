@@ -55,6 +55,12 @@ public sealed class SurfaceCaptureBeat
         /// <summary>沿用拍：只换指针与背板事实，不重算任何几何。</summary>
         SurfaceFrameInput ReuseWithLiveFacts(SurfaceFrameInput reusable);
 
+        /// <summary>
+        /// 沿用拍前复核：背板事实是否需要重采（页场从缺席/平坦变为可用时不得继续沿用旧背板结论）。
+        /// <para>由载体只读当前背板与页场状态给出；true ⇒ 本拍跳过零封送快路径，走完整采集重建背板。</para>
+        /// </summary>
+        bool ReuseNeedsBackdropRefresh(SurfaceFrameInput reusable);
+
         long BackdropAgeMs { get; }
 
         PresentFacts? Present { get; }
@@ -159,8 +165,9 @@ public sealed class SurfaceCaptureBeat
 
         _port.BeginCapturePass();
 
-        // 零封送快路径：无脏控件 + 无全量失效 + 账本里已有可用输入 ⇒ 沿用上一拍卡片。
-        if (_port.CanSkip && _port.LastUsableInput is { } reusable)
+        // 零封送快路径：无脏控件 + 无全量失效 + 账本里已有可用输入 + 背板无需复核 ⇒ 沿用上一拍卡片。
+        if (_port.CanSkip && _port.LastUsableInput is { } reusable
+            && !_port.ReuseNeedsBackdropRefresh(reusable))
         {
             Interlocked.Increment(ref _captureSkips);
             var reused = _port.ReuseWithLiveFacts(reusable);

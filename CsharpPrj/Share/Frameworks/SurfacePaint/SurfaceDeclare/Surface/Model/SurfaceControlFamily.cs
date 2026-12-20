@@ -125,8 +125,10 @@ public static class SurfaceControlFamilyRegistry
         // 造成族声明的 MaterialSlot/EdgeMode 全部失效（禁再由名单判通道，见 Card UiChannelPolicy）。
         foreach (var key in new[] { "groupbox", "label" })
         {
+            // C4：文字类叶控件必须落到属性面控件槽（control_face 族面），
+            // 不得继承结构卡槽 panel_surface（其材质面向合成面，属性通道解析得到无面/错面）。
             ByType[key] = new SurfaceControlFamilySpec(
-                key, SurfaceStrategy.PropertyFace, SurfaceSlotNames.PanelSurface, true,
+                key, SurfaceStrategy.PropertyFace, SurfaceSlotNames.ControlFace, true,
                 SurfaceEdgeMode.Material, SurfaceProbeMode.PerControl,
                 SurfaceChromePolicy.Native, SurfaceFallbackPolicy.RequireGlassFace,
                 SurfaceStyleRole.Ignore, SurfaceContentKind.Text, SurfaceFallbackStep.L2SolidFace)

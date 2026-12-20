@@ -44,7 +44,7 @@ public sealed record TaskHistoryResult(
 public interface ITaskHistoryCommandPort
 {
     /// <summary>把 task 归拢到显式历史；<paramref name="explicitHistoryId"/> 为空 ⇒ 拒绝（不猜选默认父）。</summary>
-    Task<TaskHistoryResult> AttachAsync(string taskKey, string? explicitHistoryId, CancellationToken ct = default);
+    Task<TaskHistoryResult> AttachAsync(string taskKey, string? explicitHistoryId, CancellationToken ct = default, string? actor = null);
 
     /// <summary>
     /// **创建期批量归拢**（唯一例外入口）：task 尚不存在/刚建，允许一次归拢到多个父历史（M:N）。

@@ -279,17 +279,31 @@ public static class HtmlShellProjector
             foreach (var pair in UiLayoutProjection.GridFaceAttributes(plan.Grid)) attributes.Add(pair);
         }
 
+        // C6 fail-closed：网格面变量缺失时不得静默退化为块流/隐式列；把缺因并入可见错误出口。
+        var gridProblems = new List<string>();
+        if (plan is null && regions.Count > 0) gridProblems.Add("layout-plan-missing");
+        else if (plan is not null) gridProblems.AddRange(UiLayoutProjection.GridStyleProblems(plan));
+        var effectiveError = JoinLayoutCodes(layoutError, gridProblems);
+
         var absentSummary = AbsentSummary(containers, absent);
         if (absentSummary.Length != 0) attributes.Add(new KeyValuePair<string, string>("data-absent", absentSummary));
-        if (!string.IsNullOrWhiteSpace(layoutError))
-            attributes.Add(new KeyValuePair<string, string>("data-layout-error", layoutError!));
+        if (!string.IsNullOrWhiteSpace(effectiveError))
+            attributes.Add(new KeyValuePair<string, string>("data-layout-error", effectiveError));
 
         var children = new List<UiNode>((prefixChildren?.Count ?? 0) + regions.Count + 1);
-        if (!string.IsNullOrWhiteSpace(layoutError)) children.Add(LayoutErrorNode(layoutError!));
+        if (!string.IsNullOrWhiteSpace(effectiveError)) children.Add(LayoutErrorNode(effectiveError));
         if (prefixChildren is { Count: > 0 }) children.AddRange(prefixChildren);
         children.AddRange(regions);
 
         return NodeFrom(tag, attributes, children);
+    }
+
+    /// <summary>合并布局错误码（调用方既有码 + 网格面缺失码；去重保序）。</summary>
+    private static string JoinLayoutCodes(string? existing, IReadOnlyList<string> extra)
+    {
+        if (extra.Count == 0) return existing ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(existing)) return string.Join("; ", extra);
+        return existing + "; " + string.Join("; ", extra);
     }
 
     /// <summary>缺席摘要（否定结果的显式载体，TH-23）：<c>key:reason</c> 按声明序以 <c>;</c> 连接。</summary>

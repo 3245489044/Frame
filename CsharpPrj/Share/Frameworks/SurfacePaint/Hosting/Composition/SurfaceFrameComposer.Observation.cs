@@ -201,131 +201,7 @@ public sealed partial class SurfaceFrameComposer
         }
     }
 
-    /// <summary>
-    /// 本帧**兑现视图**（E1）：`T2/cpu/optics=blur` 一类机器可读名。
-    /// <para>档位取本帧最严卡的选层档；算路取「实际出像素的卡」；光学项取该算路的交付表
-    /// （混合帧取 CPU 与 Engine 的共同兑现项，缺表 ⇒ <c>unknown</c>，不冒充全兑现）。</para>
-    /// <para>分母 = 真正产面的卡（renderable − missing）：无面卡既不产引擎像素也不产 CPU 像素，
-    /// 把它们算进分母会把「有卡无像素」抬成 engine 兑现（ERR-03）。</para>
-    /// <para><paramref name="backdropPixelsWanted"/> 为 false 时（窗口级已判定不采背板像素）直接给
-    /// <c>optics=none</c>：此时 <see cref="SurfaceGlassDegradationLedger.WithoutBackdrop"/> 已把交付表清空，
-    /// 若照常读表只会得到 <c>unknown</c>，同一行里就出现「optics 未知」与「glassBackdrop.stripped 已列出全部摘除项」
-    /// 的自相矛盾。判据与 <see cref="FidelityOf"/> 共用同一个入参，不另设第二处推断。</para>
-    /// </summary>
-    private static string DescribeRealizedGlass(
-        GlassTier tier, SurfaceGlassSpec? spec, SurfaceBackendKind backendKind,
-        int renderableCards, int missingFaces, bool backdropPixelsWanted)
-    {
-        var compute = SurfaceGlassDeliveryView.ComputeNone;
-        var pixelCards = Math.Max(0, renderableCards - missingFaces);
-        if (pixelCards > 0)
-        {
-            // CPU 回退路径已删除：非 CPU 主后端时不存在同帧混源，ComputeMixed 不可达。
-            compute = backendKind == SurfaceBackendKind.Cpu
-                ? SurfaceGlassDeliveryView.ComputeCpu
-                : SurfaceGlassDeliveryView.ComputeEngine;
-        }
-
-        var optics = !backdropPixelsWanted
-            ? SurfaceGlassDeliveryView.OpticsNone
-            : DeliveredFeaturesOf(spec, compute) is { } delivered
-                ? SurfaceGlassDeliveryView.OpticsTextOf(delivered)
-                : SurfaceGlassDeliveryView.OpticsUnknown;
-        return SurfaceGlassDeliveryView.FormatName(tier, compute, optics);
-    }
-
-    /// <summary>
-    /// 逐槽结论（「走了哪条通道、开了哪几项光学」）：每个产面槽各一段，
-    /// <c>&lt;slot&gt;:&lt;T档&gt;/&lt;通道&gt;/backdrop=&lt;on|off&gt;/optics=&lt;…&gt;</c>，以 <c>;</c> 连接；无产面槽 ⇒ <c>-</c>。
-    /// <para>读本拍**实际**生效的逐槽规格（声明计划 × 运行期槽覆盖），光学项取该通道兑现表的 <c>Delivered</c>：
-    /// 因此「槽被就地禁用」会显示 <c>backdrop=off/optics=none</c>，而不是窗口代表规格的声明值。</para>
-    /// </summary>
-    /// <param name="plan">本帧逐槽声明计划（唯一解析产物）。</param>
-    /// <param name="ordered">本帧卡片（用于取产面槽集合）。</param>
-    /// <param name="gather">聚拢事实（槽名/角色来源）。</param>
-    /// <param name="overrides">本拍运行期槽覆盖（槽禁用后的回退形态）。</param>
-    /// <param name="backend">本帧实际后端（决定通道路径与兑现表）。</param>
-    private static string DescribeGlassSlots(
-        SurfaceFrameCompositionPlan plan, IReadOnlyList<SurfaceCardGeometry> ordered, SurfaceGatherFrame gather,
-        Dictionary<string, SurfaceGlassSpec> overrides, SurfaceBackendKind backend)
-    {
-        var slots = SurfaceFrameCompositionPlan.PaintedSlotsOf(gather, ordered);
-        if (slots.Count == 0)
-        {
-            PublishGlassSlotAccount("-", 0, 0, "-");
-            return "-";
-        }
-
-        var compute = backend == SurfaceBackendKind.Cpu ? SurfaceGlassCompute.Cpu : SurfaceGlassCompute.Engine;
-        var channel = backend == SurfaceBackendKind.Cpu
-            ? SurfaceGlassDeliveryView.ComputeCpu
-            : SurfaceGlassDeliveryView.ComputeEngine;
-
-        var builder = new StringBuilder();
-        var offReasons = new Dictionary<string, int>(StringComparer.Ordinal);
-        var offReasonOrder = new List<string>();
-        var onSlots = 0;
-        var offSlots = 0;
-        foreach (var slot in slots)
-        {
-            if (builder.Length > 0) builder.Append(';');
-            var spec = SlotSpecFor(plan, slot, overrides);
-            builder.Append(slot).Append(':').Append(SurfaceGlassDeliveryView.TierToken(spec.Tier))
-                .Append('/').Append(channel);
-            if (!spec.EmitsBackdrop)
-            {
-                // F9：关闭原因必须随槽落盘，否则「为什么这槽没玻璃」只能靠外推（与 reason= 同源）。
-                var reason = SanitizeSlotReason(spec.Reason);
-                offSlots++;
-                if (!offReasons.TryGetValue(reason, out var count)) offReasonOrder.Add(reason);
-                offReasons[reason] = count + 1;
-                builder.Append("/backdrop=off/optics=").Append(SurfaceGlassDeliveryView.OpticsNone)
-                    .Append("/reason=").Append(reason);
-                continue;
-            }
-
-            onSlots++;
-            var delivered = spec.DeliveryOf(compute)?.Delivered;
-            builder.Append("/backdrop=on/optics=")
-                .Append(delivered is null
-                    ? SurfaceGlassDeliveryView.OpticsUnknown
-                    : SurfaceGlassDeliveryView.OpticsTextOf(delivered));
-        }
-
-        var reasons = new StringBuilder();
-        foreach (var reason in offReasonOrder)
-        {
-            if (reasons.Length > 0) reasons.Append(';');
-            reasons.Append(reason).Append(':').Append(offReasons[reason].ToString(CultureInfo.InvariantCulture));
-        }
-
-        var slotsText = builder.ToString();
-        PublishGlassSlotAccount(slotsText, onSlots, offSlots, reasons.Length == 0 ? "-" : reasons.ToString());
-        return slotsText;
-    }
-
-    /// <summary>
-    /// 窗口级「要不要背板」三事实的落盘形态（**唯一渲染点**）：
-    /// <c>glass=0|1,needs=0|1,optics=0|1,suppressed=0|1,stripped=&lt;blur+…|none&gt;</c>。
-    /// <para>为什么必须在**帧结论行**（Info，结论闸）而不只放在 <c>surface.capability</c>（Debug）：
-    /// <see cref="SurfaceGlassSpec.EmitsBackdrop"/> 是四个条件的合取
-    /// （是玻璃 ∧ 材质未主动关背板 ∧ 准入放行 ∧ 本档还有背板型光学），而逐槽结论只消费合取后的布尔。
-    /// 取证级（<c>no-trace</c>）运行时 Debug 行不落盘，帧行唯一可读的玻璃原因只剩下游 alpha 码
-    /// ⇒「为什么整窗没有玻璃」无法从日志复算（实测 2026-12-11 14:26 run：`glass=T2` + 全槽 `backdrop=off`）。
-    /// 本字段只补「合取结果与哪一项关的」，声明细节（effects/limiter/ledger）仍只在能力行，不重复。</para>
-    /// <para>三布尔与 <c>stripped</c> 同取一次 <see cref="SurfaceGlassOpticsPolicy.Describe"/> 结果，不重算。</para>
-    /// </summary>
-    /// <param name="facts">窗口级背板三事实。</param>
-    /// <param name="window">窗口级玻璃规格（只取「材质是否主动关背板」）。</param>
-    private static string DescribeWindowBackdrop(SurfaceGlassBackdropFacts facts, SurfaceGlassSpec window)
-    {
-        var stripped = SurfaceGlassDeliveryView.OpticsTextOf(facts.Stripped);
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"glass={(facts.IsGlass ? 1 : 0)},needs={(facts.NeedsBackdropPixels ? 1 : 0)},optics={(facts.HasBackdropOptics ? 1 : 0)},suppressed={(window.BackdropSuppressed ? 1 : 0)},stripped={stripped}");
-    }
-
-    /// <summary>逐槽玻璃结论的周期账投影（与 <see cref="DescribeGlassSlots"/> 同一份结果，不重算）。</summary>
+    /// <summary>逐槽玻璃结论的周期账投影（与 <see cref="SurfaceGlassOutcome"/> 同一份结果，不重算）。</summary>
     private static void PublishGlassSlotAccount(string slots, int onSlots, int offSlots, string offReasons)
     {
         Volatile.Write(ref _lastGlassSlots, slots);
@@ -334,15 +210,6 @@ public sealed partial class SurfaceFrameComposer
         Volatile.Write(ref _lastGlassSlotOffReasons, offReasons);
     }
 
-    /// <summary>槽原因令牌化：`glassSlots` 以 <c>;</c> 分段、<c>:</c> 分槽名与内容，原因值不得携带这些分隔符。</summary>
-    private static string SanitizeSlotReason(string reason)
-    {
-        if (string.IsNullOrEmpty(reason)) return "-";
-        var builder = new StringBuilder(reason.Length);
-        foreach (var ch in reason)
-            builder.Append(ch is ';' or ':' or '/' or ',' or '|' or ' ' ? '_' : ch);
-        return builder.ToString();
-    }
 
     /// <summary>
     /// 登记「本拍合成被中止」到这一拍的账上（**放弃唯一写点**：只有合成的取消出口调用）；

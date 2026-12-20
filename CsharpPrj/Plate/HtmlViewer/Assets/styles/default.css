@@ -106,16 +106,18 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
     grid-template-columns: var(--ui-grid-cols, none);
     grid-template-rows: var(--ui-grid-rows, auto);
     gap: var(--ui-grid-gap, 0);
-    min-width: var(--ui-grid-min, 0);
+    min-width: min(100%, var(--ui-grid-min, 0));
     align-content: start;
-    overflow-x: auto;
+    /* C6 单一滚动所有者：横向滚动归宿主（.shell-main / 显式 overflow 区域），网格自身不再叠第二层。 */
+    overflow: visible;
 }
 
 /*
-    阈值单源 = 声明面 UiViewLayout.narrowBelow；本处 900px 是常量投影，
-    由 Check-RegionLayoutCoverage R16 判「CSS 字面量 == 声明值」（禁两边各写一个魔数）。
+    阈值单源 = 声明面 UiViewLayout.narrowBelow；本处 900px 是常量投影。
+    断点按所在容器宽度判断（容器查询），避免工作台嵌在子区域时被整窗宽度误判。
 */
-@media (max-width: 900px) {
+[data-view-root] { container-type: inline-size; }
+@container (max-width: 900px) {
     [data-layout-grid] { grid-template-columns: var(--ui-grid-cols-narrow, var(--ui-grid-cols, none)); }
 }
 

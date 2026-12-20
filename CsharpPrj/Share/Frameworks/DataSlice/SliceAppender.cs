@@ -78,10 +78,22 @@ public sealed class SliceAppender : ISliceAppender
                     if (draft.Op != ChangeOp.Bulk && head is not null
                         && head.Seq < GetBulkWatermark(draft.Table)) prev = null;
 
+                    // 内容未变的 Insert/Update 跳过写侧记账（不写 blob/change/commit/seq）。
+                    if ((draft.Op == ChangeOp.Insert || draft.Op == ChangeOp.Update)
+                        && head is not null && next is not null && head.Hash == next)
+                        continue;
+
+                    // 删除不存在的键不写 change/commit（无 head 即无前值）。
+                    if (draft.Op == ChangeOp.Delete && head is null)
+                        continue;
+
                     if (next is { } id && !_store.HasBlob(id))
                     {
                         // W5：哈希按归一化内容计算，blob 保存原文（读历史仍拿到可读原文）。
-                        _store.PutBlob(id, "raw", Encoding.UTF8.GetBytes(content ?? normalized));
+                        var rawBytes = Encoding.UTF8.GetBytes(content ?? normalized);
+                        // 写时压缩：≥256B 在 raw/gzip/brotli 中取最小者，哈希仍按归一化原文计算。
+                        var (codec, data) = EncodeBlob(rawBytes);
+                        _store.PutBlob(id, codec, data);
                     }
 
                     var seq = _store.AppendChange(
@@ -108,7 +120,7 @@ public sealed class SliceAppender : ISliceAppender
                     _store.SetHead(draft.Table, draft.Key, draft.Op == ChangeOp.Delete ? null : next, seq);
                 }
 
-                if (!commit.DeferCommit)
+                if (!commit.DeferCommit && seqLo is not null)
                 {
                     AppendCommit(new CommitRecord(
                         commit.CommitId,
@@ -128,6 +140,19 @@ public sealed class SliceAppender : ISliceAppender
 
             return Task.FromResult(result);
         }
+    }
+
+    // 写时编码选择：<256B 保持 raw，否则在 raw/gzip/brotli 中取最小者。
+    private static (string Codec, byte[] Data) EncodeBlob(byte[] raw)
+    {
+        if (raw.Length < 256) return (SliceBlobCodec.Raw, raw);
+        var gzip = SliceBlobCodec.CompressGzip(raw);
+        var brotli = SliceBlobCodec.CompressBrotli(raw);
+        var codec = SliceBlobCodec.Raw;
+        var data = raw;
+        if (gzip.Length < data.Length) { codec = SliceBlobCodec.Gzip; data = gzip; }
+        if (brotli.Length < data.Length) { codec = SliceBlobCodec.Brotli; data = brotli; }
+        return (codec, data);
     }
 
     /// <summary>

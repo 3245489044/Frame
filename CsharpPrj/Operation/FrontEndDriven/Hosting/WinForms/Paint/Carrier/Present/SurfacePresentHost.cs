@@ -873,6 +873,15 @@ internal static class SurfacePresentHost
         internal int Unordered;
         internal DirtyResult Dirty;
         internal Bitmap? Target;
+
+        /// <summary>
+        /// 页场私有副本（UI 线程在投递车道前创建；归本请求所有）。跨线程合成只读它，
+        /// 不读取 <see cref="SurfaceFrameSnapshot.PageField"/>，避免与 UI 采集共享同一 GDI+ 位图。
+        /// </summary>
+        internal Bitmap? PageField;
+
+        /// <summary>输入快照租约：在飞期间阻止交付线程释放本请求仍在读取的帧位图。</summary>
+        internal IDisposable? SnapshotLease;
     }
 
     /// <summary>
@@ -905,6 +914,11 @@ internal static class SurfacePresentHost
         hook.ComposeInFlight = true;
         hook.InFlightCompose = request;
         request.Target = back;
+        request.SnapshotLease?.Dispose();
+        request.SnapshotLease = request.Snapshot.AcquireLease();
+        // 页场所有权跨线程隔离：在 UI 线程复制，车道只读本请求私有副本。
+        request.PageField?.Dispose();
+        request.PageField = request.Snapshot.ClonePageField();
         // GDI 所有权（B4）：上一张已发布图只供 UI 读，**不得**作为车道基底跨线程共享。
         // 局部合成的种子像素在 UI 线程一次性拷入目标，车道此后只触碰 target。
         if (!resized && hook.Composite is { } published && published.Size == request.Client)
@@ -972,7 +986,7 @@ internal static class SurfacePresentHost
         {
             SurfaceWindowComposition.Compose(
                 request.Snapshot, request.Cards, target, request.PageBase, request.Ink,
-                partial ? request.Dirty.Rect : null);
+                partial ? request.Dirty.Rect : null, request.PageField);
         }
     }
 
@@ -1047,6 +1061,13 @@ internal static class SurfacePresentHost
         var mounted = !form.IsDisposed
                       && Hooks.TryGetValue(form, out var current)
                       && ReferenceEquals(current, hook);
+        // 车道已结束：页场私有副本与快照租约的使命完成（失败/摘除分支由 ReleaseComposeTarget 释放）。
+        var pageFieldCopy = request.PageField;
+        request.PageField = null;
+        pageFieldCopy?.Dispose();
+        var snapshotLease = request.SnapshotLease;
+        request.SnapshotLease = null;
+        snapshotLease?.Dispose();
         var restart = mounted;
         if (!mounted || !success)
         {
@@ -1140,6 +1161,12 @@ internal static class SurfacePresentHost
         var target = request.Target;
         request.Target = null;
         target?.Dispose();
+        var pageField = request.PageField;
+        request.PageField = null;
+        pageField?.Dispose();
+        var lease = request.SnapshotLease;
+        request.SnapshotLease = null;
+        lease?.Dispose();
     }
 
     private static void ReportComposeFailedOnce(Hook hook, string reason)
@@ -1327,9 +1354,9 @@ internal static class SurfacePresentHost
             PageFieldEvalBackdrop? backdrop = null;
             try
             {
-                if (needsComposite && snapshot.PageField is { Width: > 0, Height: > 0 } pageField)
+                if (needsComposite && snapshot.ClonePageField() is { } pageFieldCopyReady)
                 {
-                    pageFieldCopy = new Bitmap(pageField);
+                    pageFieldCopy = pageFieldCopyReady;
                     backdrop = new PageFieldEvalBackdrop(pageFieldCopy, form.BackColor, scale);
                 }
 

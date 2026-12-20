@@ -332,35 +332,43 @@ public static class SurfaceWindowComposition
     /// <param name="pageBase">页面底色（载体解析的不透明值，与 legacy 窗体底色同源）。
     /// 页场是**叠加层**（后端以透明初值开始画）；未覆盖处必须由底色承接，否则透明像素经
     /// <c>DrawImage</c> 上屏时 alpha 被丢弃、RGB=0 呈现为纯黑。</param>
+    /// <param name="pageFieldOverride">
+    /// 调用方在 UI 线程持有的页场私有副本；跨线程合成必须传它，禁止在合成车道读取
+    /// <see cref="SurfaceFrameSnapshot.PageField"/>（同一 GDI+ 位图被 UI 线程采集读取会抛
+    /// <c>Object is currently in use elsewhere</c>）。
+    /// </param>
     /// <returns>实际落笔的卡数。</returns>
     public static int Compose(
         SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target,
-        Color pageBase, SurfaceStateInk ink = default, Rectangle? dirtyPx = null)
+        Color pageBase, SurfaceStateInk ink = default, Rectangle? dirtyPx = null,
+        Bitmap? pageFieldOverride = null)
     {
         if (!SurfaceFrameStageAccount.Enabled)
-            return ComposeCore(snapshot, cards, target, pageBase, ink, dirtyPx);
+            return ComposeCore(snapshot, cards, target, pageBase, ink, dirtyPx, pageFieldOverride);
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
-            return ComposeCore(snapshot, cards, target, pageBase, ink, dirtyPx);
+            return ComposeCore(snapshot, cards, target, pageBase, ink, dirtyPx, pageFieldOverride);
         }
         finally
         {
             var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d
                             / System.Diagnostics.Stopwatch.Frequency;
             SurfaceFrameStageAccount.RecordComposeWindow(
-                snapshot.WindowId, elapsedMs, EstimateComposeCopyBytes(snapshot, cards, target));
+                snapshot.WindowId, elapsedMs,
+                EstimateComposeCopyBytes(snapshot, cards, target, pageFieldOverride));
         }
     }
 
     /// <summary>合成阶段的整窗拷贝字节估算：页底 + 页场 + 各卡面（只读，不改落笔）。</summary>
     private static long EstimateComposeCopyBytes(
-        SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target)
+        SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target,
+        Bitmap? pageFieldOverride)
     {
         if (snapshot is null || cards is null || target is null) return 0;
         long bytes = 4L * target.Width * target.Height;
-        if (snapshot.PageField is { } pageField)
+        if ((pageFieldOverride ?? snapshot.PageField) is { } pageField)
             bytes += 4L * pageField.Width * pageField.Height;
         foreach (var card in cards)
         {
@@ -373,7 +381,7 @@ public static class SurfaceWindowComposition
 
     private static int ComposeCore(
         SurfaceFrameSnapshot snapshot, IReadOnlyList<SurfaceComposedCard> cards, Bitmap target,
-        Color pageBase, SurfaceStateInk ink, Rectangle? dirtyPx)
+        Color pageBase, SurfaceStateInk ink, Rectangle? dirtyPx, Bitmap? pageFieldOverride)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(cards);
@@ -399,9 +407,9 @@ public static class SurfaceWindowComposition
         // 底色是不透明事实：页场缺失/透明时露出的就是它（legacy 由窗体 BackColor 承接同一层）。
         PaintPageBase(graphics, target.Size, pageBase);
 
-        // 页场整窗一次（不再按控件数切片重贴）。
-        if (snapshot.PageField is { } pageField
-            && pageField.Width > 0 && pageField.Height > 0)
+        // 页场整窗一次（不再按控件数切片重贴）。跨线程时只读调用方私有副本，不触碰快照位图。
+        var pageField = pageFieldOverride ?? snapshot.PageField;
+        if (pageField is { Width: > 0, Height: > 0 })
         {
             graphics.DrawImageUnscaled(pageField, 0, 0);
         }

@@ -41,6 +41,8 @@ export interface ToolBudgetStats {
   bytesWritten?: number;
   pathGuardRejects?: number;
   toolReadsDuplicated?: number;
+  /** 有界证据路径（read/search/list/glob/outline），供 Finalize 轮在会话历史丢失时还原依据。 */
+  evidencePaths?: string[];
 }
 
 export interface WorkspaceToolBudget {
@@ -71,6 +73,7 @@ export interface WorkspaceToolOptions {
   guard?: {
     explorationBlocked?: boolean;
     explorationDeadlineAt?: number;
+    armExplorationDeadline?: () => void;
     finalizeRequired?: boolean;
     onFinalizeRequired?: (reason: string) => void;
     stats?: ToolBudgetStats;
@@ -807,10 +810,16 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
   const recordBlocked = (): void => {
     stats.blockedCalls = (stats.blockedCalls ?? 0) + 1;
   };
+  const recordEvidence = (entry: string): void => {
+    if (!entry) return;
+    const list = stats.evidencePaths ?? (stats.evidencePaths = []);
+    if (list.length < 32 && !list.includes(entry)) list.push(entry);
+  };
   // 所有工具入口先计数再判定：被预算拒绝的调用同样计入 toolCalls，与 journal ledger 同口径。
   const beginToolCall = (): void => {
     toolCalls++;
     stats.toolCalls = toolCalls;
+    try { options.guard?.armExplorationDeadline?.(); } catch { /* 截止布防失败不阻断工具调用 */ }
   };
 
   if (!denied.has("search_codebase")) {
@@ -877,6 +886,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
           const key = `${searchablePattern(q)}|${q.path ?? ""}|${q.glob ?? ""}`;
           if (recentQueries.has(key)) stats.repeatedSearches = (stats.repeatedSearches ?? 0) + 1;
           recentQueries.add(key);
+          recordEvidence("search:" + q.pattern + (q.path ? " @" + q.path : ""));
         }
         const results = await Promise.all(queries.map((q) => searchOne(q, workspaceRoot, maxResults, timeoutMs)));
         return JSON.stringify(results);
@@ -1034,6 +1044,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
           }
           readFiles++;
           stats.readFiles = readFiles;
+          recordEvidence("read:" + resolved.rel);
           const result = await readOneFile(req, resolved, workspaceRoot);
           if (result.ok === true && typeof result.digest === "string") {
             readCache.set(cacheKey, { digest: result.digest, result });
@@ -1091,6 +1102,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
           return JSON.stringify({ ok: false, path: rawPath, code: resolved.code, error: resolved.error, workspaceRoot });
         }
         stats.listDirCalls = (stats.listDirCalls ?? 0) + 1;
+        recordEvidence("list_dir:" + resolved.rel);
         const depth = clampInt(obj.depth, 1, 1, 4);
         const limit = clampInt(obj.max_entries, 200, 1, 500);
         const ignore = parseIgnoreList(obj.ignore);
@@ -1120,7 +1132,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
     tools.push({
       name: "glob",
       description:
-        "Find files by path glob under the workspace (supports **, *, ?, {a,b}). Example: {pattern:'src/world/buildings/**/*.ts'}. " +
+        "Find files by path glob under the workspace (supports **, *, ?, {a,b}). Example: {pattern:'src/modules/sample/**/*.ts'}. " +
         "Excludes build/generated folders. Returns workspace-relative file paths.",
       inputSchema: {
         type: "object",
@@ -1153,6 +1165,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
           return JSON.stringify({ ok: false, pattern, path: baseRaw, code: resolved.code, error: resolved.error, workspaceRoot });
         }
         stats.globCalls = (stats.globCalls ?? 0) + 1;
+        recordEvidence("glob:" + pattern + " @" + resolved.rel);
         const limit = clampInt(obj.max_results, 300, 1, 1000);
         const baseIsDir = await fs.promises.stat(resolved.abs).then((s) => s.isDirectory()).catch(() => false);
         if (!baseIsDir && !resolved.rel.toLowerCase().endsWith(".md") && pattern.includes("*")) {
@@ -1224,6 +1237,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
           return JSON.stringify({ ok: false, path: rawPath, code: resolved.code, error: resolved.error, workspaceRoot });
         }
         stats.outlineCalls = (stats.outlineCalls ?? 0) + 1;
+        recordEvidence("outline:" + resolved.rel);
         try {
           const stat = await fs.promises.stat(resolved.abs);
           if (!stat.isFile()) return JSON.stringify({ ok: false, path: resolved.rel, error: "Path is not a file" });

@@ -733,15 +733,22 @@ export class SdkTransport {
       return Number.isFinite(raw) ? Math.min(90, Math.max(20, raw)) : 65;
     })();
     const toolBudget = resolveWorkspaceToolBudget();
+    const exploreWindowMs = timeoutMs > 0 ? Math.floor(timeoutMs * (exploreDeadlinePct / 100)) : undefined;
     const budgetGuard: {
       explorationBlocked: boolean;
       explorationDeadlineAt?: number;
+      armExplorationDeadline?: () => void;
       finalizeRequired: boolean;
       onFinalizeRequired?: (reason: string) => void;
       stats?: ToolBudgetStats;
     } = {
       explorationBlocked: false,
-      explorationDeadlineAt: timeoutMs > 0 ? Date.now() + Math.floor(timeoutMs * (exploreDeadlinePct / 100)) : undefined,
+      // U-04：探索截止从首次工具调用开始计时，避免把首轮 LLM 思考/长输出时间误计入探索预算。
+      explorationDeadlineAt: undefined,
+      armExplorationDeadline: () => {
+        if (exploreWindowMs && exploreWindowMs > 0 && !budgetGuard.explorationDeadlineAt)
+          budgetGuard.explorationDeadlineAt = Date.now() + exploreWindowMs;
+      },
       finalizeRequired: false,
       stats: {},
     };
@@ -922,7 +929,7 @@ export class SdkTransport {
     budgetGuard.onFinalizeRequired = enterFinalize;
     const quotaUrl = options.taskKey ? resolveGateQuotaUrl(baseUrl, options.taskKey) : undefined;
     const controlFile = process.env["AGENT_TOOL_BUDGET_CONTROL_FILE"];
-    const hasBudgetMonitor = Boolean(quotaUrl || controlFile || budgetGuard.explorationDeadlineAt);
+    const hasBudgetMonitor = Boolean(quotaUrl || controlFile || timeoutMs > 0);
     let budgetTimer: ReturnType<typeof setInterval> | undefined;
     if (hasBudgetMonitor) {
       let polling = false;
@@ -1056,8 +1063,30 @@ export class SdkTransport {
     }
 
     // Finalize 轮：预算硬上限/控制信号要求收敛时，复用同一会话发起一次无工具最终答复轮。
+    // U-02：会话历史在被 abort 场景可能不可见，必须随 prompt 注入结构化证据包，并区分“有证据收尾”与“空转占位”。
+    const finalizeEvidencePaths = (budgetGuard.stats?.evidencePaths ?? []).slice(0, 24);
+    const finalizeToolCalls = budgetGuard.stats?.toolCalls ?? 0;
+    const finalizeHasEvidence = finalizeToolCalls > 0 || finalizeEvidencePaths.length > 0 || collector.getMessageCount() > 0;
+    const noOpFinalizeAnswer = (text: string): boolean => {
+      const normalized = (text ?? "").replace(/\s+/g, "");
+      if (normalized.length < 16) return true;
+      const patterns: RegExp[] = [
+        /没有任务上下文/,
+        /没有可用的任务上下文/,
+        /本轮没有实际/,
+        /未发起任何工具调用/,
+        /未执行任何代码修改/,
+        /没有可报告/,
+        /已完成内容[：:]无/,
+        /无已完成内容/,
+        /没有已完成的工作产出/,
+        /预算收敛.*(未执行|无任务|没有)/,
+      ];
+      return patterns.some((re) => re.test(normalized));
+    };
     let finalizeFailed = false;
     let finalizeRan = false;
+    let finalizeNoOp = false;
     if (finalizeRequired && !budgetStopped && !timedOut) {
       finalizeAttempted = true;
       const finalizeSessionId = options.sessionId ?? collector.sessionId;
@@ -1069,6 +1098,9 @@ export class SdkTransport {
         this.emitStage(options.trace, "budget-finalize-round-start", {
           sessionId: finalizeSessionId,
           reason: finalizeReason ?? "finalize",
+          toolCalls: finalizeToolCalls,
+          evidencePaths: finalizeEvidencePaths.length,
+          finalizeHasEvidence,
         });
         try {
           const elapsedMs = Math.max(0, Date.now() - runStartedAtMs);
@@ -1082,9 +1114,19 @@ export class SdkTransport {
             maxIterations: 1,
             toolRoutingRules: [{ name: "budget-finalize", disableTools: finalizeToolsDisabled }],
           };
+          const promptSnippet = (options.prompt ?? "").replace(/\s+/g, " ").trim().slice(0, 600);
+          const evidenceLines = [
+            "【预算收敛】工具调用预算已用尽或已进入收尾阶段：请不要再调用任何工具。",
+            `触发原因：${finalizeReason ?? "finalize"}；工具调用=${finalizeToolCalls}/${toolBudget.maxToolCalls}；已读文件=${budgetGuard.stats?.readFiles ?? 0}/${toolBudget.maxReadFiles}；耗时=${Math.round(elapsedMs / 1000)}s。`,
+            `证据路径（有界）：${finalizeEvidencePaths.length > 0 ? finalizeEvidencePaths.join("; ") : "（无工具证据，附件/prompt 已内联）"}`,
+            promptSnippet ? `原始请求摘要：${promptSnippet}` : "",
+            "会话历史可能不可用；请仅依据上述证据、已内联附件与原始请求输出最终结论。",
+            "若证据不足，请明确写出“证据不足”及缺失项；禁止输出“没有任务上下文/无已完成内容”这类空转占位，也禁止编造未执行的内容。",
+            "输出格式：1) 已完成内容（基于证据） 2) 未完成项/风险 3) 下一步建议。",
+          ].filter((line) => line.length > 0);
           const finalizeStart = Promise.resolve(core.start({
             config: finalizeConfig as never,
-            prompt: "【预算收敛】工具调用预算已用尽或已进入收尾阶段：请不要再调用任何工具。请立即基于当前会话已有证据输出最终结论，说明已完成内容、未完成项/风险与下一步建议。",
+            prompt: evidenceLines.join("\n"),
             source: "cline-api",
             mode,
             localRuntime: { extraTools: [] },
@@ -1130,9 +1172,12 @@ export class SdkTransport {
       const lastAny = [...collector.messages].reverse().find((m) => typeof m.text === "string" && m.text.trim().length > 0);
       resultText = lastAny?.text ?? "";
     }
-    const finalizeIncomplete = finalizeRequired && !budgetStopped && !timedOut && (!finalizeRan || finalizeFailed || !resultText);
-    const partial = budgetStopped || finalizeIncomplete;
-    const finalizeRecovered = finalizeRequired && !budgetStopped && !timedOut;
+    finalizeNoOp = finalizeRequired && !!resultText && noOpFinalizeAnswer(resultText);
+    const finalizeIncomplete = finalizeRequired && !budgetStopped && !timedOut
+      && (!finalizeRan || finalizeFailed || !resultText || finalizeNoOp);
+    // U-02：只要触发过 budget-finalize:*（工具/读取/时间耗尽），结果即不完整，必须标 partial，禁止假成功。
+    const partial = budgetStopped || finalizeRequired;
+    const finalizeRecovered = finalizeRequired && !budgetStopped && !timedOut && !finalizeIncomplete;
     const failed = !partial && !finalizeRecovered
       && (collector.status === "failed" || collector.status === "aborted" || !!collector.lastError || timedOut);
     const ok = !failed;
@@ -1214,7 +1259,10 @@ export class SdkTransport {
         maxReadFiles: toolBudget.maxReadFiles,
         finalizeRequired: finalizeRequired || Boolean(budgetGuard.finalizeRequired),
         finalizeAttempted,
+        finalizeReason: finalizeReason,
+        finalizeHasEvidence,
         toolReadsDuplicated: budgetGuard.stats?.toolReadsDuplicated ?? 0,
+        evidencePaths: finalizeEvidencePaths,
       },
     };
 

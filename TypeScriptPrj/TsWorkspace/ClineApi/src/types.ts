@@ -165,7 +165,10 @@ export interface ClineRunResultMeta {
     maxReadFiles?: number;
     finalizeRequired?: boolean;
     finalizeAttempted?: boolean;
+    finalizeReason?: string;
+    finalizeHasEvidence?: boolean;
     toolReadsDuplicated?: number;
+    evidencePaths?: string[];
   };
 }
 

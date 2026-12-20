@@ -432,6 +432,8 @@ export function createDocumentTools(options: DocumentToolOptions = {}): Workspac
         const diff = diffSummary(oldLines, newLines);
         stats.editorCalls = (stats.editorCalls ?? 0) + 1;
         stats.bytesWritten = (stats.bytesWritten ?? 0) + bytes;
+        const evidencePaths = stats.evidencePaths ?? (stats.evidencePaths = []);
+        if (evidencePaths.length < 32 && !evidencePaths.includes("edit:" + resolved.rel)) evidencePaths.push("edit:" + resolved.rel);
 
         const outline = extractOutline(resolved.rel, newLines, 80);
         const placeholders = extractPlaceholders(current);

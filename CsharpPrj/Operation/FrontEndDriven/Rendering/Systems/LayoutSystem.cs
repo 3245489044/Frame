@@ -184,6 +184,18 @@ public class LayoutSystem
     /// <summary>最近一次重算度量（诊断/取证）。</summary>
     internal LayoutWorkStats LastWorkStats { get; private set; } = LayoutWorkStats.Empty;
 
+    /// <summary>全量待结算实体数（聚合账本 "(all)" 的真值；分 scope 结算后用于回写 layoutReady）。</summary>
+    private int CountPendingAcrossCandidates()
+    {
+        var count = 0;
+        foreach (var entity in _candidates.AllCandidates)
+        {
+            if (_entityManager.HasComponent<PendingLayoutComponent>(entity)) count++;
+        }
+
+        return count;
+    }
+
     /// <summary>最近一次重算入口来源。</summary>
     internal LayoutEntrySource LastEntrySource { get; private set; } = LayoutEntrySource.Legacy;
 
@@ -207,7 +219,11 @@ public class LayoutSystem
         var candidates = _candidates.AllCandidates;
         var work = BuildPendingWorkSet(candidates, onlyExistingPending: true);
         if (work.Pending.Count == 0)
+        {
+            // 无待结算实体 = 全量已收敛：显式写回聚合入口，避免上一趟的 "(all)" 残余永久压低 layoutReady。
+            FrontEndDriven.Kernel.UiKernelEntry.RecordLayoutVerdict(string.Empty, 0, 0, converged: true);
             return;
+        }
 
         // 报告口径 = 本次工作集：不得让增量重算以「全进程实体」为分母（否则会替他 scope 的实体报违规）。
         // 本入口只重算、不投影：报告按实体自身 scope 分区登记，由各自 scope 的投影完成点触发上报。
@@ -317,6 +333,13 @@ public class LayoutSystem
         // 收敛结论只有一个生产者：写面结算即记账，日志面与只读面只投影（禁第二判据）。
         FrontEndDriven.Kernel.UiKernelEntry.RecordLayoutVerdict(
             scope, verdict.Passes, verdict.Remaining, verdict.Converged);
+        if (!string.IsNullOrEmpty(scope))
+        {
+            // 分 scope 结算也要回写聚合账本：否则 "(all)" 只停在首拍，layoutReady 永久为 false。
+            var globalRemaining = CountPendingAcrossCandidates();
+            FrontEndDriven.Kernel.UiKernelEntry.RecordLayoutVerdict(
+                string.Empty, verdict.Passes, globalRemaining, globalRemaining == 0);
+        }
 
         LastWorkStats = new LayoutWorkStats(
             candidateCount,

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Card.Contract.Plan;
 using Modules.CapabilityResolution;
@@ -196,6 +197,8 @@ public sealed class SurfaceCapabilityContract
         "glass-look-undeclared",
         "carrier-undeclared",
         "contract-backdrop-structural-exception",
+        "contract-config-html-backdrop-unreachable",
+        "contract-config-html-composition-invalid",
         "contract-declared-not-delivered",
         "contract-consumed-not-declared",
         "property-contract-missing",
@@ -459,6 +462,7 @@ public sealed class SurfaceCapabilityContract
         // 意图不再读材质 decor（槽不自己投票）；delivers 仍读层栈，属实现事实。
         // surfaces 的词义引用「声明投影出的容量」，不另存一份容量名单。
         var glassIntent = GlassIntentModeOf(program, profileName, violations);
+        AuditHtmlCarrierConfig(program, carrierId, profileName, glassIntent, violations, degradations);
         var glassExceptions = GlassExceptionsOf(program, slots, violations);
         bool AcceptsBackdrop(string slot) => ProjectedAcceptsBackdrop(slots, slot);
 
@@ -729,6 +733,95 @@ public sealed class SurfaceCapabilityContract
 
         violations.Add(new SurfaceIssue("contract-glass-intent-invalid", profileName + ":" + word));
         return UiGlassIntentMode.None;
+    }
+
+    /// <summary>
+    /// 配置一致性门（HTML 载体）：<c>glass_intent</c> / <c>carrier_html_composition</c> /
+    /// <c>carrier_html_backdrop</c> / 页底色必须能同时兑现。
+    /// <list type="bullet">
+    /// <item>composition=none 却声明页外背板源（非 page-content）⇒ 违例（声明期缺陷，装配 fail-fast）；</item>
+    /// <item>glass_intent≠none 且页底不透明 ⇒ 显式降级：该载体只能做页内玻璃/不透明底，不是全透明窗口。</item>
+    /// </list>
+    /// 非 HTML 载体不参与（设置键只约束 HTML 载体）。
+    /// </summary>
+    private static void AuditHtmlCarrierConfig(
+        SurfaceProgramDeclaration program,
+        string carrierId,
+        string profileName,
+        UiGlassIntentMode glassIntent,
+        List<SurfaceIssue> violations,
+        List<SurfaceIssue> degradations)
+    {
+        if (string.IsNullOrEmpty(carrierId)
+            || !carrierId.Contains("html", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        program.Settings.TryGetValue("carrier_html_composition", out var compositionRaw);
+        program.Settings.TryGetValue("carrier_html_backdrop", out var backdropRaw);
+        var composition = (compositionRaw ?? string.Empty).Trim().ToLowerInvariant();
+        var backdrop = (backdropRaw ?? string.Empty).Trim().ToLowerInvariant();
+
+        if (composition.Length > 0
+            && composition is not ("none" or "dwm" or "layered" or "dcomp" or "engine"))
+        {
+            violations.Add(new SurfaceIssue(
+                "contract-config-html-composition-invalid",
+                profileName + ":carrier_html_composition=" + compositionRaw));
+        }
+
+        if (string.Equals(composition, "none", StringComparison.Ordinal)
+            && backdrop.Length > 0
+            && !string.Equals(backdrop, "page-content", StringComparison.Ordinal))
+        {
+            violations.Add(new SurfaceIssue(
+                "contract-config-html-backdrop-unreachable",
+                profileName + ":carrier_html_composition=none:carrier_html_backdrop=" + backdrop));
+        }
+
+        if (glassIntent == UiGlassIntentMode.None) return;
+
+        string? pageFill = null;
+        try
+        {
+            if (SurfaceResolver.TokensForProfile(program, profileName).TryGetValue("page_fill", out var value))
+                pageFill = value;
+        }
+        catch
+        {
+            pageFill = null;
+        }
+
+        if (!IsOpaqueColor(pageFill)) return;
+        degradations.Add(new SurfaceIssue(
+            "contract-config-html-page-opaque",
+            profileName + ":glass_intent=" + glassIntent + ":carrier_html_composition="
+            + (composition.Length == 0 ? "undeclared" : composition)
+            + ":carrier_html_backdrop=" + (backdrop.Length == 0 ? "undeclared" : backdrop)
+            + ":page_fill=" + pageFill));
+    }
+
+    /// <summary>CSS 语义色值是否完全不透明（<c>#RRGGBB</c> / <c>#RRGGBBAA</c>；6/3 位恒不透明）。</summary>
+    private static bool IsOpaqueColor(string? value)
+    {
+        var hex = (value ?? string.Empty).Trim().TrimStart('#');
+        if (hex.Length == 3 || hex.Length == 4)
+        {
+            var expanded = new char[hex.Length * 2];
+            for (var i = 0; i < hex.Length; i++)
+            {
+                expanded[i * 2] = hex[i];
+                expanded[i * 2 + 1] = hex[i];
+            }
+
+            hex = new string(expanded);
+        }
+
+        if (hex.Length == 6) return true;
+        if (hex.Length != 8) return false;
+        return byte.TryParse(hex.AsSpan(6, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var alpha)
+               && alpha == 255;
     }
 
     /// <summary>

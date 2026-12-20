@@ -20,7 +20,7 @@ public readonly record struct GatherCacheKey(
     string Session,
     string Revision);
 
-/// <summary>聚拢快照共享缓存（跨刷新拍的唯一复用载体；键含 revision/partition，防跨实体串源）。</summary>
+/// <summary>聚拢快照共享缓存（跨刷新拍的唯一复用载体；键含 session/revision，防跨实体串源）。</summary>
 public sealed class GatherReuseCache
 {
     private readonly ConcurrentDictionary<GatherCacheKey, object?> _items = new();
@@ -37,7 +37,7 @@ public sealed class GatherReuseCache
 }
 
 /// <summary>
-/// 跨会话复用策略：分区（实体锚）与版本（数据真源版本）均由宿主提供；任一为空/unknown ⇒ 不命中。
+/// 跨会话复用策略：会话锚与版本（数据真源版本）均由宿主提供；任一为空/unknown ⇒ 不命中。
 /// <para>框架只认键与版本，不感知领域语义。</para>
 /// </summary>
 public sealed record GatherReusePolicy(
@@ -46,8 +46,6 @@ public sealed record GatherReusePolicy(
     Func<GatherNeedSpec, string?> SessionOf,
     Func<GatherNeedSpec, string?> RevisionOf)
 {
-    /// <summary>兼容别名：会话实体锚委托（旧名 PartitionOf，委托同一实现）。</summary>
-    public Func<GatherNeedSpec, string?> PartitionOf => SessionOf;
 
     /// <summary>异步版本读取（需触存储/变更流时使用；结果 null/unknown ⇒ 不命中）。</summary>
     public Func<GatherNeedSpec, CancellationToken, Task<string?>>? RevisionAsyncOf { get; init; }

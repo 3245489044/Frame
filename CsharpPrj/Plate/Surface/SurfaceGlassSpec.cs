@@ -50,8 +50,8 @@ public static class SurfaceGlassOpticsDependency
 /// <para>行语义（封闭枚举，逐行可判）：
 /// <list type="bullet">
 /// <item><c>Present / Unknown</c> ⇒ 不摘（Unknown = 未判定，不得据此降级）；</item>
-/// <item><c>LowFrequency</c> ⇒ 只摘折射/色散，保留 blur（背板有可卷积结构，但实测方向性细节不足）；</item>
-/// <item><c>Empty / Flat</c> ⇒ 全部摘（背板无像素可用）。</item>
+/// <item><c>Flat / LowFrequency</c> ⇒ 只摘折射/色散，保留 blur（Flat 有像素但整层同色，仍可卷积；只有方向性细节不足）；</item>
+/// <item><c>Empty</c> ⇒ 全部摘（背板无像素可用）。</item>
 /// </list></para>
 /// </summary>
 public static class SurfaceGlassOpticsPolicy
@@ -90,8 +90,8 @@ public static class SurfaceGlassOpticsPolicy
     /// <param name="content">内容层状态。</param>
     public static IReadOnlyList<SurfaceGlassFeature> Deactivates(SurfaceBackdropContent content) => content switch
     {
-        SurfaceBackdropContent.Empty or SurfaceBackdropContent.Flat => BackdropDependent,
-        SurfaceBackdropContent.LowFrequency => Directional,
+        SurfaceBackdropContent.Empty => BackdropDependent,
+        SurfaceBackdropContent.Flat or SurfaceBackdropContent.LowFrequency => Directional,
         _ => None,
     };
 

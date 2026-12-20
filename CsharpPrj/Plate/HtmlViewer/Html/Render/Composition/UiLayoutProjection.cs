@@ -13,9 +13,12 @@ namespace UiBackend.Html;
 /// <param name="NarrowColumns">窄档列轨道（容器变窄时的第二份轨道；同表同记录，禁第二个媒体查询各写一份）。</param>
 /// <param name="MinContentWidth">网格最小内容宽（低于即横向滚动，而不是把某轨压到 0）。</param>
 /// <param name="NarrowBelow">窄档断点（声明值；投影为 CSS 变量，CSS 侧不再硬编码阈值）。</param>
+/// <param name="Floors">主档列轨道下限摘要（生成物算定；运行期闭合校验只读，禁二次解析列串）。</param>
+/// <param name="NarrowFloors">窄档列轨道下限摘要（同上）。</param>
 public sealed record UiLayoutSpec(
     string ViewKey, string Columns, string Rows, string Gap, int ColumnCount = 0, int RowCount = 0,
-    string NarrowColumns = "", string MinContentWidth = "", string NarrowBelow = "")
+    string NarrowColumns = "", string MinContentWidth = "", string NarrowBelow = "",
+    IReadOnlyList<string>? Floors = null, IReadOnlyList<string>? NarrowFloors = null)
 {
     /// <summary>未声明网格（属性不产；由构建期/门禁判红，禁运行期伪造格位）。</summary>
     public static UiLayoutSpec Empty { get; } = new(string.Empty, string.Empty, string.Empty, string.Empty);
@@ -246,7 +249,78 @@ public static class UiLayoutProjection
             }
         }
 
+        problems.AddRange(WidthClosureProblems(plan.Grid));
         return problems;
+    }
+
+    /// <summary>
+    /// 网格宽度闭合（运行期复核，与声明器同判据）：minContentWidth 必须托住主档轨道下限和；
+    /// 窄档阈值必须托住窄档轨道下限和且不早于主档最小宽（否则中间宽度用普通档必溢出）。
+    /// </summary>
+    private static IEnumerable<string> WidthClosureProblems(UiLayoutSpec layout)
+    {
+        var floors = layout.Floors;
+        if (floors is not { Count: > 0 }) yield break;
+        var gapText = layout.Gap?.Trim() ?? string.Empty;
+        double gapPx = 0;
+        if (gapText.Length != 0)
+        {
+            if (PxOf(gapText) is not { } gap) yield break;
+            gapPx = gap;
+        }
+
+        var gaps = Math.Max(0, floors.Count - 1) * gapPx;
+        var floorSum = SumPx(floors);
+        var minPx = PxOf(layout.MinContentWidth);
+        if (minPx is { } min && floorSum is { } sum)
+        {
+            var required = sum + gaps;
+            if (min + 0.001d < required)
+            {
+                yield return string.Create(CultureInfo.InvariantCulture,
+                    $"grid-min-content-too-small:{layout.ViewKey}({min:0.#}<{required:0.#})");
+            }
+        }
+
+        if (!layout.HasNarrow) yield break;
+        var belowPx = PxOf(layout.NarrowBelow);
+        if (belowPx is not { } below) yield break;
+        if (layout.NarrowFloors is { Count: > 0 } narrowFloors && SumPx(narrowFloors) is { } narrowSum)
+        {
+            var required = narrowSum + gaps;
+            if (below + 0.001d < required)
+            {
+                yield return string.Create(CultureInfo.InvariantCulture,
+                    $"grid-narrow-tracks-exceed-threshold:{layout.ViewKey}({required:0.#}>{below:0.#})");
+            }
+        }
+
+        if (minPx is { } declaredMin && below + 0.001d < declaredMin)
+        {
+            yield return string.Create(CultureInfo.InvariantCulture,
+                $"grid-narrow-threshold-below-min:{layout.ViewKey}({below:0.#}<{declaredMin:0.#})");
+        }
+    }
+
+    private static double? SumPx(IReadOnlyList<string> floors)
+    {
+        var total = 0d;
+        for (var i = 0; i < floors.Count; i++)
+        {
+            if (PxOf(floors[i]) is not { } px) return null;
+            total += px;
+        }
+
+        return total;
+    }
+
+    private static double? PxOf(string? token)
+    {
+        var text = (token ?? string.Empty).Trim();
+        if (!text.EndsWith("px", StringComparison.Ordinal)) return null;
+        return double.TryParse(text[..^2], NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : null;
     }
 
     /// <summary>

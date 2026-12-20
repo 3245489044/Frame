@@ -168,10 +168,22 @@ foreach ($c in @($document.containers)) {
 [void]$sb.AppendLine('        public static readonly UiDeclarationLayoutRecord[] Layouts =')
 [void]$sb.AppendLine('        {')
 foreach ($l in @($document.layouts)) {
+    $floorsExpr = if (@($l.floors).Count -eq 0) {
+        'System.Array.Empty<string>()'
+    } else {
+        'new[] { ' + ((@($l.floors) | ForEach-Object { Cs-String $_ }) -join ', ') + ' }'
+    }
+    $narrowFloorsExpr = if (@($l.narrowFloors).Count -eq 0) {
+        'System.Array.Empty<string>()'
+    } else {
+        'new[] { ' + ((@($l.narrowFloors) | ForEach-Object { Cs-String $_ }) -join ', ') + ' }'
+    }
     [void]$sb.AppendLine('            new UiDeclarationLayoutRecord { View = ' + (Cs-String $l.view) +
         ', Columns = ' + (Cs-String $l.columns) +
         ', Rows = ' + (Cs-String $l.rows) +
         ', Gap = ' + (Cs-String $l.gap) +
+        ', Floors = ' + $floorsExpr +
+        ', NarrowFloors = ' + $narrowFloorsExpr +
         ', ColumnCount = ' + [int]$l.columnsCount +
         ', RowCount = ' + [int]$l.rowsCount +
         ', NarrowColumns = ' + (Cs-String $l.narrowColumns) +

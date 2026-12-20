@@ -282,7 +282,8 @@ public static class UsharpUiDeclarationEmitter
     /// <summary>网格记录（<c>[Record] layout_*</c> 单源）：列轨道 + 间距；<c>Rows</c>/<c>RowCount</c> 由列槽深派生。</summary>
     private sealed record LayoutDecl(
         string View, string Columns, string Rows, string Gap, int ColumnCount, int RowCount,
-        IReadOnlyList<string> Floors, string NarrowColumns, string NarrowBelow, string MinContentWidth);
+        IReadOnlyList<string> Floors, IReadOnlyList<string> NarrowFloors,
+        string NarrowColumns, string NarrowBelow, string MinContentWidth);
 
     /// <summary>列槽记录（<c>[Record] faceLayout_*</c> 单源）：面 → 每列槽序列（槽 = 区域 key）+ 堆叠声明。</summary>
     private sealed record FaceLayoutDecl(
@@ -431,6 +432,7 @@ public static class UsharpUiDeclarationEmitter
             // 窄档（R-2 防漂移）：同表同记录，轨道数必须与主档一致；下限同样按 G1 判红。
             var narrow = Str(record.Body, "narrowColumns", string.Empty);
             var narrowCount = 0;
+            IReadOnlyList<string> narrowFloors = Array.Empty<string>();
             if (narrow.Length != 0)
             {
                 narrowCount = SplitTracks(narrow).Count;
@@ -441,7 +443,7 @@ public static class UsharpUiDeclarationEmitter
                         record.SourceFile, record.LineNumber));
                 }
 
-                ValidateLayoutTracks(narrow, record.RecordId, record.SourceFile, diagnostics);
+                narrowFloors = ValidateLayoutTracks(narrow, record.RecordId, record.SourceFile, diagnostics);
             }
 
             var minContentWidth = Str(record.Body, "minContentWidth", string.Empty);
@@ -461,6 +463,13 @@ public static class UsharpUiDeclarationEmitter
                     record.SourceFile, record.LineNumber));
             }
 
+            // 宽度闭合（启动/构建期 fail-closed）：minContentWidth 必须托住列轨道最小宽和；
+            // 窄档阈值必须托住窄档轨道最小宽和且不早于主档最小宽（否则中间宽度用普通档必溢出）。
+            var gap = Str(record.Body, "gap", string.Empty);
+            ValidateLayoutWidthClosure(
+                record.RecordId, record.SourceFile, record.LineNumber,
+                floors, narrow, narrowFloors, gap, narrowBelow, minContentWidth, diagnostics);
+
             if (!seen.Add(view))
             {
                 diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
@@ -470,8 +479,8 @@ public static class UsharpUiDeclarationEmitter
             }
 
             list.Add(new LayoutDecl(
-                view, columns, string.Empty, Str(record.Body, "gap", string.Empty), columnCount, 0,
-                floors, narrow, narrowBelow, minContentWidth));
+                view, columns, string.Empty, gap, columnCount, 0,
+                floors, narrowFloors, narrow, narrowBelow, minContentWidth));
         }
 
         return list;
@@ -491,6 +500,7 @@ public static class UsharpUiDeclarationEmitter
                 ["columnsCount"] = layout.ColumnCount,
                 ["rowsCount"] = layout.RowCount,
                 ["floors"] = ToArray(layout.Floors),
+                ["narrowFloors"] = ToArray(layout.NarrowFloors),
                 ["narrowColumns"] = layout.NarrowColumns,
                 ["narrowBelow"] = layout.NarrowBelow,
                 ["minContentWidth"] = layout.MinContentWidth,
@@ -571,6 +581,77 @@ public static class UsharpUiDeclarationEmitter
         }
 
         return floors;
+    }
+
+    /// <summary>
+    /// 网格宽度闭合校验（构建期 fail-closed）：主档/窄档最小轨道和必须被各自最小宽与阈值托住。
+    /// <para>只在px口径可精确求和时校验；非 px 轨道/阈值交由声明词表与运行期门禁处理。</para>
+    /// </summary>
+    private static void ValidateLayoutWidthClosure(
+        string recordId, string file, int line,
+        IReadOnlyList<string> floors, string narrowColumns, IReadOnlyList<string> narrowFloors,
+        string gap, string narrowBelow, string minContentWidth, List<UsharpDiagnostic> diagnostics)
+    {
+        if (!string.IsNullOrWhiteSpace(gap) && PxOf(gap) is null) return;
+        var gapPx = string.IsNullOrWhiteSpace(gap) ? 0d : PxOf(gap)!.Value;
+        var gaps = Math.Max(0, floors.Count - 1) * gapPx;
+        var floorSum = SumPx(floors);
+        var minPx = PxOf(minContentWidth);
+        if (minPx is { } min && floorSum is { } sum)
+        {
+            var required = sum + gaps;
+            if (min + 0.001d < required)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {recordId}: minContentWidth='{minContentWidth}' 小于列轨道最小宽和 {required.ToString("0.#", CultureInfo.InvariantCulture)}px（floors={string.Join("+", floors)} + gap×{floors.Count - 1}）",
+                    file, line));
+            }
+        }
+
+        if (narrowColumns.Length == 0) return;
+        var narrowBelowPx = PxOf(narrowBelow);
+        if (narrowBelowPx is { } below)
+        {
+            var narrowSum = SumPx(narrowFloors);
+            if (narrowSum is { } nsum)
+            {
+                var required = nsum + gaps;
+                if (below + 0.001d < required)
+                {
+                    diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                        $"[Record] {recordId}: narrowBelow='{narrowBelow}' 小于窄档列轨道最小宽和 {required.ToString("0.#", CultureInfo.InvariantCulture)}px",
+                        file, line));
+                }
+            }
+
+            if (minPx is { } declaredMin && below + 0.001d < declaredMin)
+            {
+                diagnostics.Add(UsharpDiagnostic.Error(UsharpCodes.UiDeclarationShapeInvalid,
+                    $"[Record] {recordId}: narrowBelow='{narrowBelow}' 小于 minContentWidth='{minContentWidth}'（窄档切换前普通档必然溢出）",
+                    file, line));
+            }
+        }
+    }
+
+    private static double? SumPx(IReadOnlyList<string> floors)
+    {
+        var total = 0d;
+        foreach (var floor in floors)
+        {
+            if (PxOf(floor) is not { } px) return null;
+            total += px;
+        }
+
+        return total;
+    }
+
+    private static double? PxOf(string token)
+    {
+        var text = (token ?? string.Empty).Trim();
+        if (!text.EndsWith("px", StringComparison.Ordinal)) return null;
+        return double.TryParse(text[..^2], NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : null;
     }
 
     /// <summary>裸 <c>fr</c> 轨道（未被 minmax 包住 ⇒ 下限为 0）。</summary>

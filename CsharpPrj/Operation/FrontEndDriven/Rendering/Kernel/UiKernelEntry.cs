@@ -25,6 +25,7 @@ internal static class UiKernelEntry
     private static FrameFacts? _lastFacts;
     private static string? _lastFactsSignature;
     private static readonly object LayoutPendingGate = new();
+    private const string AllScopeKey = "(all)";
     private static readonly Dictionary<string, int> LayoutRemainingByScope = new(StringComparer.Ordinal);
 
     /// <summary>本帧观测账（唯一观测载体；消费点与复位共用同一实例）。</summary>
@@ -40,6 +41,8 @@ internal static class UiKernelEntry
         {
             lock (LayoutPendingGate)
             {
+                // 全量聚合账存在时它就是真值（含所有 scope），不得再与分 scope 条目相加（否则双重计数）。
+                if (LayoutRemainingByScope.TryGetValue(AllScopeKey, out var all)) return all;
                 var total = 0;
                 foreach (var value in LayoutRemainingByScope.Values) total += value;
                 return total;
@@ -73,13 +76,19 @@ internal static class UiKernelEntry
     internal static void RecordLayoutVerdict(string scope, int passes, int remaining, bool converged)
     {
         FrameLedger.RecordLayoutVerdict(scope, passes, remaining, converged);
-        var scopeKey = string.IsNullOrEmpty(scope) ? "(all)" : scope;
+        var scopeKey = string.IsNullOrEmpty(scope) ? AllScopeKey : scope;
         lock (LayoutPendingGate)
         {
             if (remaining <= 0 && converged)
-                LayoutRemainingByScope.Remove(scopeKey);
+            {
+                // 全量聚合归零 ⇒ 所有分 scope 账目必然同时归零，一并清掉避免旧 scope 残余。
+                if (scopeKey == AllScopeKey) LayoutRemainingByScope.Clear();
+                else LayoutRemainingByScope.Remove(scopeKey);
+            }
             else
+            {
                 LayoutRemainingByScope[scopeKey] = Math.Max(0, remaining);
+            }
         }
     }
 

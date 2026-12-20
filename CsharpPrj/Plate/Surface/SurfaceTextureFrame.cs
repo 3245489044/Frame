@@ -133,10 +133,10 @@ public static class SurfaceBackdropContentRules
         _ => "unknown",
     };
 
-    /// <summary>内容层是否为空或平坦（= 依赖背板像素的光学项必须全部摘除）。</summary>
+    /// <summary>内容层是否无像素可用（= 全部依赖背板像素的光学项被摘除；判据唯一 = 策略表）。</summary>
     /// <param name="content">内容层状态。</param>
     public static bool IsAbsent(this SurfaceBackdropContent content)
-        => content is SurfaceBackdropContent.Empty or SurfaceBackdropContent.Flat;
+        => !SurfaceGlassOpticsPolicy.NeedsBackdropPixels(content);
 }
 
 /// <summary>玻璃背后内容源的统一数据形态（跨宿主/泵/引擎/诊断，只有一个类型）。</summary>

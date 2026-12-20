@@ -164,8 +164,12 @@ internal sealed class SurfaceGlassOutcome
     {
         var pixelCards = Math.Max(0, renderableCards - missingFaces);
         if (pixelCards <= 0) return SurfaceGlassFidelityText.None;
+
+        // 设计不透明与降级分开：FlatOnly = 本材质/本档不声称玻璃（不透明是预期结果）；
+        // 其余分支才可能是「声称玻璃但本帧未交付光学」的降级。
+        if (spec is null || !spec.Identity.IsGlass()) return SurfaceGlassFidelityText.DesignOpaque;
         if (!backdropPixelsWanted) return SurfaceGlassFidelityText.Opaque;
-        if (tier == GlassTier.Unsupported || spec is null) return SurfaceGlassFidelityText.Opaque;
+        if (tier == GlassTier.Unsupported) return SurfaceGlassFidelityText.Opaque;
 
         var compute = backendKind == SurfaceBackendKind.Cpu ? SurfaceGlassCompute.Cpu : SurfaceGlassCompute.Engine;
         var view = spec.DeliveryOf(compute);

@@ -706,10 +706,13 @@ $runAction = {
         $timeoutMs = if ($timeoutSec -gt 0) { $timeoutSec * 1000 } else { 0 }
         $synthesizedTemp = Join-Path $env:TEMP "fileDriven_instant_$([System.Guid]::NewGuid().ToString('N')).json"
         Write-LauncherLog "[即时指令] 合成临时脚本: $synthesizedTemp (timeoutMs=$timeoutMs)"
+        # 结构化参数协议（F-12）：requestJson 以 UTF-8 Base64 承载，KeyValueArguments 识别 b64: 前缀解码；
+        # 与 C# FileDrivenArgumentCodec 同口径，不再依赖引号/撇号转义。
+        $bodyBase64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($bodyJson))
         $command = [ordered]@{
             action = "exec"
             target = "AgentUi_RunJson"
-            value  = "requestJson=$bodyJson"
+            value  = "requestJson=b64:$bodyBase64"
             output = "resultTextBox"
         }
         if ($timeoutMs -gt 0) { $command['timeout'] = $timeoutMs }

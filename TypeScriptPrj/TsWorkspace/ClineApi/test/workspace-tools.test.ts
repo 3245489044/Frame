@@ -78,7 +78,7 @@ describe("workspace-tools", () => {
   });
 
   it("enforces per-task tool call budget and reports stats", async () => {
-    const guard: { explorationBlocked: boolean; stats?: { toolCalls?: number; blockedCalls?: number } } = { explorationBlocked: false, stats: {} };
+    const guard: { explorationBlocked: boolean; finalizeRequired?: boolean; stats?: { toolCalls?: number; blockedCalls?: number } } = { explorationBlocked: false, finalizeRequired: false, stats: {} };
     const budgeted = createWorkspaceTools({
       cwd: path.join(root, "Frame"),
       guard,
@@ -91,6 +91,38 @@ describe("workspace-tools", () => {
     const blocked = JSON.parse(String(await read.execute({ files: [{ path: "Product/app/large.ts" }] }))) as Array<Record<string, unknown>>;
     expect(blocked[0].ok).toBe(false);
     expect(String(blocked[0].error)).toContain("工具调用预算已用尽");
+    expect(blocked[0].code).toBe("tool_budget_exhausted");
+    expect(blocked[0].finalizeRequired).toBe(true);
+    expect(guard.stats?.toolCalls).toBe(3);
+    expect(guard.stats?.blockedCalls).toBe(1);
+    expect(guard.finalizeRequired).toBe(true);
+  });
+
+  it("invokes onFinalizeRequired once when hard cap is reached", async () => {
+    const reasons: string[] = [];
+    const guard: {
+      explorationBlocked: boolean;
+      finalizeRequired?: boolean;
+      onFinalizeRequired?: (reason: string) => void;
+      stats?: { toolCalls?: number; blockedCalls?: number };
+    } = {
+      explorationBlocked: false,
+      finalizeRequired: false,
+      onFinalizeRequired: (reason) => reasons.push(reason),
+      stats: {},
+    };
+    const budgeted = createWorkspaceTools({
+      cwd: path.join(root, "Frame"),
+      guard,
+      budget: { maxToolCalls: 1, maxReadFiles: 10, dedupeReads: false },
+    });
+    const search = budgeted.find((t) => t.name === "search_codebase")!;
+    const first = JSON.parse(String(await search.execute({ queries: ["panel:error"] }))) as Array<Record<string, unknown>>;
+    expect(first[0].success).toBe(true);
+    const second = JSON.parse(String(await search.execute({ queries: ["panel:error"] }))) as Array<Record<string, unknown>>;
+    expect(second[0].success).toBe(false);
+    expect(second[0].finalizeRequired).toBe(true);
+    expect(reasons).toEqual(["tool_calls"]);
     expect(guard.stats?.toolCalls).toBe(2);
     expect(guard.stats?.blockedCalls).toBe(1);
   });
@@ -113,6 +145,8 @@ describe("workspace-tools", () => {
     expect(results[1].ok).toBe(true);
     expect(results[2].ok).toBe(false);
     expect(String(results[2].error)).toContain("读取文件预算已用尽");
+    expect(results[2].code).toBe("read_budget_exhausted");
+    expect(results[2].finalizeRequired).toBe(true);
   });
 
   it("deduplicates repeated reads when digest is unchanged and refreshes after edit", async () => {
@@ -152,5 +186,73 @@ describe("workspace-tools", () => {
     const readResult = JSON.parse(String(await read.execute({ files: [{ path: "Product/app/app.js" }] }))) as Array<Record<string, unknown>>;
     expect(readResult[0].ok).toBe(false);
     expect(String(readResult[0].error)).toContain("探索阶段时间预算已用尽");
+  });
+
+  it("keeps src/**/build source while excluding non-src build/dist directories", async () => {
+    fs.mkdirSync(path.join(root, "src", "modules", "building", "build"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src", "modules", "building", "build", "legacyAdapter.ts"),
+      "export const legacy = 'legacy-marker';\n", "utf8");
+    fs.mkdirSync(path.join(root, "Product", "app", "build"), { recursive: true });
+    fs.writeFileSync(path.join(root, "Product", "app", "build", "out.js"),
+      "const legacy = 'legacy-marker';\n", "utf8");
+
+    const search = tools.find((t) => t.name === "search_codebase")!;
+    const raw = await search.execute({ queries: ["legacy-marker"] });
+    const results = JSON.parse(String(raw)) as Array<{ success: boolean; result: string }>;
+    expect(results[0].success).toBe(true);
+    expect(results[0].result).toContain("src/modules/building/build/legacyAdapter.ts");
+    expect(results[0].result).not.toContain("Product/app/build/out.js");
+  });
+
+  it("stubs reads of prompt-injected attachments and counts duplicates", async () => {
+    const prevPaths = process.env.AGENT_TOOL_ATTACHMENT_PATHS;
+    const prevMode = process.env.AGENT_TOOL_TOOL_MODE;
+    try {
+      process.env.AGENT_TOOL_ATTACHMENT_PATHS = "Product/app/app.js";
+      delete process.env.AGENT_TOOL_TOOL_MODE;
+      const guard: { explorationBlocked: boolean; stats?: { toolReadsDuplicated?: number } } = { explorationBlocked: false, stats: {} };
+      const budgeted = createWorkspaceTools({ cwd: path.join(root, "Frame"), guard });
+      const read = budgeted.find((t) => t.name === "read_files")!;
+      const raw = await read.execute({ files: [{ path: "Product/app/app.js" }] });
+      const results = JSON.parse(String(raw)) as Array<Record<string, unknown>>;
+      expect(results[0].ok).toBe(true);
+      expect(results[0].injected).toBe(true);
+      expect(String(results[0].summary)).toContain("已随 prompt 注入全文");
+      expect(results[0].content).toBeUndefined();
+      expect(guard.stats?.toolReadsDuplicated).toBe(1);
+    } finally {
+      if (prevPaths === undefined) delete process.env.AGENT_TOOL_ATTACHMENT_PATHS;
+      else process.env.AGENT_TOOL_ATTACHMENT_PATHS = prevPaths;
+      if (prevMode === undefined) delete process.env.AGENT_TOOL_TOOL_MODE;
+      else process.env.AGENT_TOOL_TOOL_MODE = prevMode;
+    }
+  });
+
+  it("attachments-only mode blocks repo exploration but serves injected attachments", async () => {
+    const prevPaths = process.env.AGENT_TOOL_ATTACHMENT_PATHS;
+    const prevMode = process.env.AGENT_TOOL_TOOL_MODE;
+    try {
+      process.env.AGENT_TOOL_ATTACHMENT_PATHS = "Product/app/app.js";
+      process.env.AGENT_TOOL_TOOL_MODE = "attachments-only";
+      const guard: { explorationBlocked: boolean; stats?: { toolCalls?: number; blockedCalls?: number } } = { explorationBlocked: false, stats: {} };
+      const budgeted = createWorkspaceTools({ cwd: path.join(root, "Frame"), guard });
+      const search = budgeted.find((t) => t.name === "search_codebase")!;
+      const read = budgeted.find((t) => t.name === "read_files")!;
+      const searchResult = JSON.parse(String(await search.execute({ queries: ["panel:error"] }))) as Array<Record<string, unknown>>;
+      expect(searchResult[0].success).toBe(false);
+      expect(searchResult[0].code).toBe("attachments_only");
+      const injected = JSON.parse(String(await read.execute({ files: [{ path: "Product/app/app.js" }] }))) as Array<Record<string, unknown>>;
+      expect(injected[0].ok).toBe(true);
+      expect(injected[0].injected).toBe(true);
+      const blocked = JSON.parse(String(await read.execute({ files: [{ path: "Product/app/large.ts" }] }))) as Array<Record<string, unknown>>;
+      expect(blocked[0].ok).toBe(false);
+      expect(blocked[0].code).toBe("attachments_only");
+      expect(guard.stats?.blockedCalls).toBe(2);
+    } finally {
+      if (prevPaths === undefined) delete process.env.AGENT_TOOL_ATTACHMENT_PATHS;
+      else process.env.AGENT_TOOL_ATTACHMENT_PATHS = prevPaths;
+      if (prevMode === undefined) delete process.env.AGENT_TOOL_TOOL_MODE;
+      else process.env.AGENT_TOOL_TOOL_MODE = prevMode;
+    }
   });
 });

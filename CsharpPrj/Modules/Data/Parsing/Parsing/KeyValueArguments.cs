@@ -36,12 +36,34 @@ public static class KeyValueArguments
                 continue;
 
             var key = trimmed[..eq].Trim();
-            var val = trimmed[(eq + 1)..].Trim().Trim('"', '\'');
+            var val = DecodeStructured(trimmed[(eq + 1)..].Trim().Trim('"', '\''));
             if (key.Length > 0)
                 result[key] = val;
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 结构化参数协议：值以 <c>b64:</c>/<c>base64:</c> 前缀承载 UTF-8 文本的 Base64，
+    /// 允许任意引号、空格、换行与 Unicode 不经分词/引号配对直接往返；无前缀保持旧口径。
+    /// </summary>
+    private static string DecodeStructured(string value)
+    {
+        string? payload = null;
+        if (value.StartsWith("b64:", StringComparison.OrdinalIgnoreCase))
+            payload = value[4..];
+        else if (value.StartsWith("base64:", StringComparison.OrdinalIgnoreCase))
+            payload = value[7..];
+        if (payload is null) return value;
+        try
+        {
+            return Encoding.UTF8.GetString(Convert.FromBase64String(payload));
+        }
+        catch (FormatException)
+        {
+            return value;
+        }
     }
 
     public static Dictionary<string, object?> ParseObjects(string? value)

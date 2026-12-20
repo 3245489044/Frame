@@ -187,9 +187,60 @@ public static class BaseHistoryMerge
         ArgumentNullException.ThrowIfNull(inputScope);
         var warnings = new List<string>();
         var rejected = new List<BaseHistoryEntry>();
-        var accepted = new List<BaseHistoryEntry>();
         var supersededIds = new HashSet<string>(StringComparer.Ordinal);
         var existingByName = existing.ToDictionary(e => e.EntryId, StringComparer.Ordinal);
+        var accepted = FilterAndStamp(incoming, inputScope, sourceTaskKey, sourceRunId,
+            existingByName, warnings, rejected, supersededIds);
+
+        // 同摘要同作用域的新条目合并：后到的 supersedes 先到的（由调用方决定顺序）。
+        var seen = new Dictionary<string, BaseHistoryEntry>(StringComparer.Ordinal);
+        var finalAccepted = new List<BaseHistoryEntry>();
+        foreach (var entry in accepted)
+        {
+            var key = entry.Scope.CanonicalKey + "\u001f" + (int)entry.Kind + "\u001f" + entry.ContentDigest;
+            if (seen.TryGetValue(key, out var prior))
+            {
+                if (!string.Equals(prior.EntryId, entry.EntryId, StringComparison.Ordinal))
+                {
+                    supersededIds.Add(prior.EntryId);
+                }
+            }
+
+            seen[key] = entry;
+            finalAccepted.Add(entry);
+        }
+
+        return new BaseHistoryMergeResult(finalAccepted, rejected, supersededIds.ToArray(), warnings);
+    }
+
+    /// <summary>仅做作用域/字段校验与来源补全（不含合并去重）；供蒸馏管线单点校验，写库时再由 Merge 统一合并。</summary>
+    public static BaseHistoryMergeResult ValidateEntries(
+        IEnumerable<BaseHistoryEntry> incoming,
+        BaseScopeKey inputScope,
+        string? sourceTaskKey,
+        string? sourceRunId)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        ArgumentNullException.ThrowIfNull(inputScope);
+        var warnings = new List<string>();
+        var rejected = new List<BaseHistoryEntry>();
+        var supersededIds = new HashSet<string>(StringComparer.Ordinal);
+        var accepted = FilterAndStamp(incoming, inputScope, sourceTaskKey, sourceRunId,
+            new Dictionary<string, BaseHistoryEntry>(StringComparer.Ordinal), warnings, rejected, supersededIds);
+        return new BaseHistoryMergeResult(accepted, rejected, supersededIds.ToArray(), warnings);
+    }
+
+    private static List<BaseHistoryEntry> FilterAndStamp(
+        IEnumerable<BaseHistoryEntry> incoming,
+        BaseScopeKey inputScope,
+        string? sourceTaskKey,
+        string? sourceRunId,
+        IReadOnlyDictionary<string, BaseHistoryEntry> existingByName,
+        List<string> warnings,
+        List<BaseHistoryEntry> rejected,
+        HashSet<string> supersededIds)
+    {
+        var accepted = new List<BaseHistoryEntry>();
         var chain = inputScope.InheritanceChain().Select(s => s.CanonicalKey).ToHashSet(StringComparer.Ordinal);
 
         foreach (var raw in incoming)
@@ -243,24 +294,6 @@ public static class BaseHistoryMerge
             accepted.Add(entry);
         }
 
-        // 同摘要同作用域的新条目合并：后到的 supersedes 先到的（由调用方决定顺序）。
-        var seen = new Dictionary<string, BaseHistoryEntry>(StringComparer.Ordinal);
-        var finalAccepted = new List<BaseHistoryEntry>();
-        foreach (var entry in accepted)
-        {
-            var key = entry.Scope.CanonicalKey + "\u001f" + (int)entry.Kind + "\u001f" + entry.ContentDigest;
-            if (seen.TryGetValue(key, out var prior))
-            {
-                if (!string.Equals(prior.EntryId, entry.EntryId, StringComparison.Ordinal))
-                {
-                    supersededIds.Add(prior.EntryId);
-                }
-            }
-
-            seen[key] = entry;
-            finalAccepted.Add(entry);
-        }
-
-        return new BaseHistoryMergeResult(finalAccepted, rejected, supersededIds.ToArray(), warnings);
+        return accepted;
     }
 }

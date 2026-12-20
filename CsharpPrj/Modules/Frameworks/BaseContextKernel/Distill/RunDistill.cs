@@ -87,13 +87,16 @@ public sealed class RunDistillPipeline
 {
     private readonly IReadOnlyList<IBusinessContextExtractor> _extractors;
     private readonly Func<RunDistillInput, RunDistillResult>? _genericDistiller;
+    private readonly bool _validateEntries;
 
     public RunDistillPipeline(
         IEnumerable<IBusinessContextExtractor>? extractors = null,
-        Func<RunDistillInput, RunDistillResult>? genericDistiller = null)
+        Func<RunDistillInput, RunDistillResult>? genericDistiller = null,
+        bool validateEntries = true)
     {
         _extractors = extractors?.ToArray() ?? Array.Empty<IBusinessContextExtractor>();
         _genericDistiller = genericDistiller;
+        _validateEntries = validateEntries;
     }
 
     public RunDistillResult Distill(RunDistillInput input)
@@ -129,15 +132,14 @@ public sealed class RunDistillPipeline
             }
         }
 
-        // 统一校验作用域与来源；非法条目拒绝并记录 warning（禁静默）。
-        var merged = BaseHistoryMerge.Merge(
-            Array.Empty<BaseHistoryEntry>(),
-            entries,
-            input.Scope,
-            input.TaskKey,
-            input.RunId);
-        warnings.AddRange(merged.Warnings);
-        return new RunDistillResult(merged.Accepted, genericRecipe, businessRecipe, warnings);
+        // 统一校验作用域与来源；生产写库路径由 FinishRunWorkflow 对全量历史只做一次 Merge。
+        if (_validateEntries)
+        {
+            var prepared = BaseHistoryMerge.ValidateEntries(entries, input.Scope, input.TaskKey, input.RunId);
+            warnings.AddRange(prepared.Warnings);
+            return new RunDistillResult(prepared.Accepted, genericRecipe, businessRecipe, warnings);
+        }
+        return new RunDistillResult(entries, genericRecipe, businessRecipe, warnings);
     }
 
     private static void Collect(

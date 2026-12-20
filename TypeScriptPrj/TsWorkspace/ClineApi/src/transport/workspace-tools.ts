@@ -40,6 +40,7 @@ export interface ToolBudgetStats {
   editorCalls?: number;
   bytesWritten?: number;
   pathGuardRejects?: number;
+  toolReadsDuplicated?: number;
 }
 
 export interface WorkspaceToolBudget {
@@ -63,11 +64,15 @@ export interface WorkspaceToolOptions {
    * 探索守卫（对象可被 sdk-transport 动态更新）：
    * - explorationBlocked: 预算软阈值 85% 后限制新增大范围探索；
    * - explorationDeadlineAt: 墙钟截止时间（毫秒），到点后为编辑/收尾预留时间；
+   * - finalizeRequired: 进入 Finalize 阶段（硬上限/控制信号），工具面关闭，只允许最终答复；
+   * - onFinalizeRequired: 首次进入 Finalize 时回调（sdk-transport 据此发起无工具最终答复轮）；
    * - stats: 本次运行工具预算统计（只写观测，供诊断）。
    */
   guard?: {
     explorationBlocked?: boolean;
     explorationDeadlineAt?: number;
+    finalizeRequired?: boolean;
+    onFinalizeRequired?: (reason: string) => void;
     stats?: ToolBudgetStats;
   };
   budget?: WorkspaceToolBudget;
@@ -103,25 +108,82 @@ export function resolveWorkspaceToolBudget(budget: WorkspaceToolBudget = {}): {
 
 export const DEFAULT_EXCLUDED_DIRS = new Set([
   ".git", ".VSCodeCounter", ".pnpm", ".next", ".turbo", ".cache", ".venv", "venv", "__pycache__",
-  "node_modules", "vendor", "dist", "build", "BuildOutput", "bin", "obj", "coverage", "target", "out", "Data",
+  "node_modules", "vendor", "BuildOutput", "bin", "obj", "coverage", "target", "out", "Data",
 ]);
 
+/** build/dist 仅在非 src 路径下视为产物目录；src 下的 build/dist 业务源码目录保留（与 C# RepoScanPolicy 同源）。 */
+export const DEFAULT_CONDITIONAL_EXCLUDED_DIRS = new Set(["build", "dist"]);
+
 export const DEFAULT_EXCLUDED_FILE_PATTERNS = [
-  "!**/BuildOutput/**", "!**/node_modules/**", "!**/dist/**", "!**/build/**", "!**/.pnpm/**",
+  "!**/BuildOutput/**", "!**/node_modules/**", "!**/.pnpm/**",
   "!**/bin/**", "!**/obj/**", "!**/chunks/**", "!**/*.min.js", "!**/.VSCodeCounter/**", "!Data/**",
 ];
 
-function isExcludedDir(name: string, extra?: ReadonlySet<string>): boolean {
-  if (DEFAULT_EXCLUDED_DIRS.has(name)) return true;
+interface RepoScanPolicy {
+  excludedDirs: ReadonlySet<string>;
+  conditionalExcludedDirs: ReadonlySet<string>;
+  keepConditionalUnderSrc: boolean;
+}
+
+let cachedRepoScanPolicy: { key: string; policy: RepoScanPolicy } | null = null;
+
+function resolveRepoScanPolicy(): RepoScanPolicy {
+  const envPath = process.env.AGENT_TOOL_REPO_SCAN_POLICY ?? "";
+  const key = envPath;
+  if (cachedRepoScanPolicy && cachedRepoScanPolicy.key === key) return cachedRepoScanPolicy.policy;
+  let policy: RepoScanPolicy = {
+    excludedDirs: DEFAULT_EXCLUDED_DIRS,
+    conditionalExcludedDirs: DEFAULT_CONDITIONAL_EXCLUDED_DIRS,
+    keepConditionalUnderSrc: true,
+  };
+  if (envPath) {
+    try {
+      if (fs.existsSync(envPath)) {
+        const raw = JSON.parse(fs.readFileSync(envPath, "utf-8")) as Record<string, unknown>;
+        const toSet = (value: unknown): ReadonlySet<string> | null =>
+          Array.isArray(value)
+            ? new Set(value.filter((v): v is string => typeof v === "string").map((v) => v.trim()).filter(Boolean))
+            : null;
+        const excluded = toSet(raw.excludedDirectories);
+        const conditional = toSet(raw.conditionalExcludedDirectories);
+        policy = {
+          excludedDirs: excluded && excluded.size > 0 ? excluded : DEFAULT_EXCLUDED_DIRS,
+          conditionalExcludedDirs: conditional && conditional.size > 0 ? conditional : DEFAULT_CONDITIONAL_EXCLUDED_DIRS,
+          keepConditionalUnderSrc: raw.keepConditionalUnderSrc !== false,
+        };
+      }
+    } catch {
+      // 声明不可读时回退内置等价规则。
+    }
+  }
+  cachedRepoScanPolicy = { key, policy };
+  return policy;
+}
+
+function isExcludedDir(name: string, extra?: ReadonlySet<string>, relPath?: string): boolean {
+  const policy = resolveRepoScanPolicy();
+  if (policy.excludedDirs.has(name)) return true;
   if (extra?.has(name)) return true;
-  return name === ".VSCodeCounter";
+  if (name === ".VSCodeCounter") return true;
+  if (policy.conditionalExcludedDirs.has(name)) {
+    if (!policy.keepConditionalUnderSrc) return true;
+    if (!relPath) return true;
+    const segments = relPath.replace(/\\/g, "/").split("/").filter(Boolean);
+    return !segments.some((seg) => seg.toLowerCase() === "src");
+  }
+  return false;
 }
 
 function isExcludedFile(relPath: string): boolean {
   const normalized = relPath.replace(/\\/g, "/");
   if (normalized.endsWith(".min.js")) return true;
-  const segments = normalized.split("/");
-  return segments.some((seg) => DEFAULT_EXCLUDED_DIRS.has(seg));
+  const policy = resolveRepoScanPolicy();
+  const segments = normalized.split("/").filter(Boolean);
+  if (segments.some((seg) => policy.excludedDirs.has(seg))) return true;
+  const hasConditional = segments.some((seg) => policy.conditionalExcludedDirs.has(seg));
+  if (!hasConditional) return false;
+  if (!policy.keepConditionalUnderSrc) return true;
+  return !segments.some((seg) => seg.toLowerCase() === "src");
 }
 
 // ── 搜索 ────────────────────────────────────────────────────────────────────
@@ -255,6 +317,7 @@ function parseRgJson(stdout: string, workspaceRoot: string, maxResults: number):
     const rel = String(obj.data?.path?.text ?? "").replace(/\\/g, "/");
     const abs = path.isAbsolute(rel) ? rel : path.join(workspaceRoot, rel);
     const file = path.relative(workspaceRoot, abs).replace(/\\/g, "/");
+    if (isExcludedFile(file)) continue;
     const lineNo = Number(obj.data?.line_number ?? 0);
     const sub = Array.isArray(obj.data?.submatches) && obj.data.submatches.length > 0
       ? Number(obj.data.submatches[0].start ?? 0) + 1 : 1;
@@ -267,7 +330,7 @@ function parseRgJson(stdout: string, workspaceRoot: string, maxResults: number):
 async function walkFiles(
   dir: string,
   out: string[],
-  options: { maxFiles?: number; maxDepth?: number; ignore?: ReadonlySet<string> } = {},
+  options: { maxFiles?: number; maxDepth?: number; ignore?: ReadonlySet<string>; workspaceRoot?: string } = {},
   depth = 0
 ): Promise<void> {
   const maxFiles = options.maxFiles ?? 6000;
@@ -280,7 +343,8 @@ async function walkFiles(
     if (out.length >= maxFiles) return;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (isExcludedDir(entry.name, options.ignore)) continue;
+      const rel = options.workspaceRoot ? path.relative(options.workspaceRoot, full).replace(/\\/g, "/") : undefined;
+      if (isExcludedDir(entry.name, options.ignore, rel)) continue;
       await walkFiles(full, out, options, depth + 1);
     } else if (entry.isFile()) {
       if (entry.name.endsWith(".min.js")) continue;
@@ -307,7 +371,7 @@ async function fallbackSearch(
   try {
     const stat = await fs.promises.stat(baseResolved.abs);
     if (stat.isFile()) files.push(baseResolved.abs);
-    else await walkFiles(baseResolved.abs, files, { maxFiles: 4000 });
+    else await walkFiles(baseResolved.abs, files, { maxFiles: 4000, workspaceRoot });
   } catch { /* ignore missing base */ }
   const scanTruncated = files.length >= 4000;
   const matches: SearchMatch[] = [];
@@ -639,7 +703,7 @@ async function collectDir(
     const full = path.join(absDir, entry.name);
     const rel = path.relative(workspaceRoot, full).replace(/\\/g, "/");
     if (entry.isDirectory()) {
-      if (isExcludedDir(entry.name, ignore)) continue;
+      if (isExcludedDir(entry.name, ignore, rel)) continue;
       out.push({ path: rel + "/", type: "dir" });
       if (depth > 1) {
         if (await collectDir(workspaceRoot, full, depth - 1, ignore, out, limit)) truncated = true;
@@ -671,23 +735,79 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
   const fileReadState = new Map<string, FileReadState>();
   const recentQueries = new Set<string>();
   const tools: WorkspaceToolLike[] = [];
+  const normalizeAttachmentPath = (value: string): string =>
+    value.replace(/\\/g, "/").trim().replace(/^\.\//, "");
+  const attachmentPaths = new Set(
+    (process.env.AGENT_TOOL_ATTACHMENT_PATHS ?? "")
+      .split(/[;,]/)
+      .map(normalizeAttachmentPath)
+      .filter(Boolean)
+  );
+  const toolMode = (process.env.AGENT_TOOL_TOOL_MODE ?? "auto").trim().toLowerCase() || "auto";
 
-  const budgetDeniedReason = (): string | null => {
-    if (options.guard?.explorationBlocked) {
-      return "预算阈值已达 85%：已限制新增大范围搜索/读取；请基于已有结果收敛并输出当前结论/未完成项。";
-    }
+  interface BudgetDenied {
+    code: string;
+    message: string;
+    finalizeRequired?: boolean;
+  }
+
+  const enterFinalize = (reason: string): void => {
+    const guard = options.guard;
+    if (!guard || guard.finalizeRequired) return;
+    guard.finalizeRequired = true;
+    guard.explorationBlocked = true;
+    try { guard.onFinalizeRequired?.(reason); } catch { /* 观测回调不阻断工具面 */ }
+  };
+
+  const budgetDenied = (): BudgetDenied | null => {
     const deadline = options.guard?.explorationDeadlineAt;
     if (typeof deadline === "number" && deadline > 0 && Date.now() >= deadline) {
-      return "探索阶段时间预算已用尽（后半程预留给编辑/验证）：已限制继续搜索/读取；请基于已有证据立即编辑、验证并收敛输出。";
+      enterFinalize("explore_deadline");
+      return {
+        code: "explore_deadline_exhausted",
+        finalizeRequired: true,
+        message: "探索阶段时间预算已用尽（后半程预留给编辑/验证）：已限制继续搜索/读取；请基于已有证据立即编辑、验证并收敛输出。",
+      };
     }
-    if (toolCalls >= maxToolCalls) {
-      return `工具调用预算已用尽（${toolCalls}/${maxToolCalls}）：请停止继续探索，基于已有证据直接编辑/验证并输出结论。`;
+    if (options.guard?.finalizeRequired) {
+      return {
+        code: "tool_budget_exhausted",
+        finalizeRequired: true,
+        message: `工具调用预算已用尽（${toolCalls}/${maxToolCalls}）：已进入收敛阶段，请停止调用工具并直接输出最终结论/未完成项。`,
+      };
+    }
+    if (options.guard?.explorationBlocked) {
+      return {
+        code: "budget_restricted",
+        message: "预算阈值已达 85%：已限制新增大范围搜索/读取；请基于已有结果收敛并输出当前结论/未完成项。",
+      };
+    }
+    if (toolCalls > maxToolCalls) {
+      enterFinalize("tool_calls");
+      return {
+        code: "tool_budget_exhausted",
+        finalizeRequired: true,
+        message: `工具调用预算已用尽（${toolCalls}/${maxToolCalls}）：请停止继续探索，基于已有证据直接编辑/验证并输出结论。`,
+      };
     }
     return null;
   };
+  const deniedPayload = (denied: BudgetDenied): Record<string, unknown> => ({
+    code: denied.code,
+    error: denied.message,
+    ...(denied.finalizeRequired ? { finalizeRequired: true } : {}),
+  });
+  const toolModeDenied = (): BudgetDenied | null =>
+    toolMode === "attachments-only"
+      ? {
+          code: "attachments_only",
+          message: "attachments-only 模式：仓库探索工具已禁用，请直接使用已随 prompt 注入的附件。",
+        }
+      : null;
   const recordBlocked = (): void => {
     stats.blockedCalls = (stats.blockedCalls ?? 0) + 1;
   };
+  // 所有工具入口先计数再判定：被预算拒绝的调用同样计入 toolCalls，与 journal ledger 同口径。
   const beginToolCall = (): void => {
     toolCalls++;
     stats.toolCalls = toolCalls;
@@ -736,16 +856,23 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       async execute(input: unknown): Promise<unknown> {
         const queries = normalizeQueries(input);
         if (queries.length === 0) return JSON.stringify([{ query: "", success: false, error: "queries 不能为空" }]);
-        const deniedReason = budgetDeniedReason();
-        if (deniedReason) {
+        beginToolCall();
+        const modeDeny = toolModeDenied();
+        if (modeDeny) {
           recordBlocked();
+          const payload = deniedPayload(modeDeny);
+          return JSON.stringify(queries.map((q) => ({ query: q.pattern, success: false, ...payload })));
+        }
+        const budgetDeny = budgetDenied();
+        if (budgetDeny) {
+          recordBlocked();
+          const payload = deniedPayload(budgetDeny);
           return JSON.stringify(queries.map((q) => ({
             query: q.pattern,
             success: false,
-            error: deniedReason,
+            ...payload,
           })));
         }
-        beginToolCall();
         for (const q of queries) {
           const key = `${searchablePattern(q)}|${q.path ?? ""}|${q.glob ?? ""}`;
           if (recentQueries.has(key)) stats.repeatedSearches = (stats.repeatedSearches ?? 0) + 1;
@@ -787,16 +914,17 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       async execute(input: unknown): Promise<unknown> {
         const requests = normalizeReadRequests(input);
         if (requests.length === 0) return JSON.stringify([{ path: "", ok: false, error: "files 不能为空" }]);
-        const deniedReason = budgetDeniedReason();
-        if (deniedReason) {
+        beginToolCall();
+        const budgetDeny = budgetDenied();
+        if (budgetDeny) {
           recordBlocked();
+          const payload = deniedPayload(budgetDeny);
           return JSON.stringify(requests.map((req) => ({
             path: req.path,
             ok: false,
-            error: deniedReason,
+            ...payload,
           })));
         }
-        beginToolCall();
         const results: Record<string, unknown>[] = [];
         for (const req of requests) {
           const resolved = resolveWorkspacePath(req.path, workspaceRoot);
@@ -812,6 +940,32 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
             continue;
           }
           const resolvedKey = resolved.abs;
+          if (attachmentPaths.has(normalizeAttachmentPath(resolved.rel))) {
+            stats.toolReadsDuplicated = (stats.toolReadsDuplicated ?? 0) + 1;
+            let digest: string | undefined;
+            try {
+              const stat = await fs.promises.stat(resolved.abs);
+              if (stat.isFile() && stat.size <= 4_000_000) digest = await fileDigest(resolved.abs, stat);
+            } catch { /* 附件缺失时仍返回注入标记 */ }
+            results.push({
+              path: resolved.rel,
+              ok: true,
+              injected: true,
+              ...(digest ? { digest } : {}),
+              summary: "已随 prompt 注入全文",
+            });
+            continue;
+          }
+          if (toolMode === "attachments-only") {
+            recordBlocked();
+            results.push({
+              path: req.path,
+              ok: false,
+              code: "attachments_only",
+              error: "attachments-only 模式：仅允许读取已注入附件，已拒绝仓库文件读取。",
+            });
+            continue;
+          }
           const cacheKey = [
             resolvedKey,
             req.start_line ?? "",
@@ -868,9 +1022,12 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
           }
           if (readFiles >= maxReadFiles) {
             recordBlocked();
+            enterFinalize("read_files");
             results.push({
               path: req.path,
               ok: false,
+              code: "read_budget_exhausted",
+              finalizeRequired: true,
               error: `读取文件预算已用尽（${readFiles}/${maxReadFiles}）：请复用已读 digest 内容并收敛输出，避免继续扩大读取范围。`,
             });
             continue;
@@ -916,10 +1073,16 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       },
       async execute(input: unknown): Promise<unknown> {
         const obj = input && typeof input === "object" ? input as Record<string, unknown> : {};
-        const deniedReason = budgetDeniedReason();
-        if (deniedReason) {
+        beginToolCall();
+        const modeDeny = toolModeDenied();
+        if (modeDeny) {
           recordBlocked();
-          return JSON.stringify({ ok: false, error: deniedReason });
+          return JSON.stringify({ ok: false, ...deniedPayload(modeDeny) });
+        }
+        const budgetDeny = budgetDenied();
+        if (budgetDeny) {
+          recordBlocked();
+          return JSON.stringify({ ok: false, ...deniedPayload(budgetDeny) });
         }
         const rawPath = typeof obj.path === "string" && obj.path.trim() ? obj.path.trim() : ".";
         const resolved = resolveWorkspacePath(rawPath, workspaceRoot);
@@ -927,7 +1090,6 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
           stats.pathGuardRejects = (stats.pathGuardRejects ?? 0) + 1;
           return JSON.stringify({ ok: false, path: rawPath, code: resolved.code, error: resolved.error, workspaceRoot });
         }
-        beginToolCall();
         stats.listDirCalls = (stats.listDirCalls ?? 0) + 1;
         const depth = clampInt(obj.depth, 1, 1, 4);
         const limit = clampInt(obj.max_entries, 200, 1, 500);
@@ -973,10 +1135,16 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
         const obj = input && typeof input === "object" ? input as Record<string, unknown> : {};
         const pattern = typeof obj.pattern === "string" ? obj.pattern.trim() : "";
         if (!pattern) return JSON.stringify({ ok: false, error: "pattern 不能为空" });
-        const deniedReason = budgetDeniedReason();
-        if (deniedReason) {
+        beginToolCall();
+        const modeDeny = toolModeDenied();
+        if (modeDeny) {
           recordBlocked();
-          return JSON.stringify({ ok: false, error: deniedReason });
+          return JSON.stringify({ ok: false, ...deniedPayload(modeDeny) });
+        }
+        const budgetDeny = budgetDenied();
+        if (budgetDeny) {
+          recordBlocked();
+          return JSON.stringify({ ok: false, ...deniedPayload(budgetDeny) });
         }
         const baseRaw = typeof obj.path === "string" && obj.path.trim() ? obj.path.trim() : ".";
         const resolved = resolveWorkspacePath(baseRaw, workspaceRoot);
@@ -984,7 +1152,6 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
           stats.pathGuardRejects = (stats.pathGuardRejects ?? 0) + 1;
           return JSON.stringify({ ok: false, pattern, path: baseRaw, code: resolved.code, error: resolved.error, workspaceRoot });
         }
-        beginToolCall();
         stats.globCalls = (stats.globCalls ?? 0) + 1;
         const limit = clampInt(obj.max_results, 300, 1, 1000);
         const baseIsDir = await fs.promises.stat(resolved.abs).then((s) => s.isDirectory()).catch(() => false);
@@ -993,7 +1160,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
         }
         const files: string[] = [];
         if (baseIsDir) {
-          await walkFiles(resolved.abs, files, { maxFiles: 6000 });
+          await walkFiles(resolved.abs, files, { maxFiles: 6000, workspaceRoot });
         } else {
           files.push(resolved.abs);
         }
@@ -1040,17 +1207,22 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
         const obj = input && typeof input === "object" ? input as Record<string, unknown> : {};
         const rawPath = typeof obj.path === "string" ? obj.path.trim() : "";
         if (!rawPath) return JSON.stringify({ ok: false, error: "path 不能为空" });
-        const deniedReason = budgetDeniedReason();
-        if (deniedReason) {
+        beginToolCall();
+        const modeDeny = toolModeDenied();
+        if (modeDeny) {
           recordBlocked();
-          return JSON.stringify({ ok: false, path: rawPath, error: deniedReason });
+          return JSON.stringify({ ok: false, path: rawPath, ...deniedPayload(modeDeny) });
+        }
+        const budgetDeny = budgetDenied();
+        if (budgetDeny) {
+          recordBlocked();
+          return JSON.stringify({ ok: false, path: rawPath, ...deniedPayload(budgetDeny) });
         }
         const resolved = resolveWorkspacePath(rawPath, workspaceRoot);
         if (!resolved.ok) {
           stats.pathGuardRejects = (stats.pathGuardRejects ?? 0) + 1;
           return JSON.stringify({ ok: false, path: rawPath, code: resolved.code, error: resolved.error, workspaceRoot });
         }
-        beginToolCall();
         stats.outlineCalls = (stats.outlineCalls ?? 0) + 1;
         try {
           const stat = await fs.promises.stat(resolved.abs);

@@ -161,6 +161,11 @@ export interface ClineRunResultMeta {
     bytesWritten?: number;
     pathGuardRejects?: number;
     explorationDeadlineAt?: number;
+    maxToolCalls?: number;
+    maxReadFiles?: number;
+    finalizeRequired?: boolean;
+    finalizeAttempted?: boolean;
+    toolReadsDuplicated?: number;
   };
 }
 

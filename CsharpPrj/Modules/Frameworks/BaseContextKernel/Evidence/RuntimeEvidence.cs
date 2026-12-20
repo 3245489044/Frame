@@ -107,6 +107,8 @@ public sealed class EvidenceNormalizationPipeline
         var items = new List<RuntimeEvidence>();
         var warnings = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var emptyByKind = new Dictionary<string, int>(StringComparer.Ordinal);
+        var emptyCount = 0;
         foreach (var envelope in envelopes)
         {
             if (envelope is null) continue;
@@ -144,7 +146,18 @@ public sealed class EvidenceNormalizationPipeline
             }
 
             if (_normalizers.Count > 0 && produced == 0)
-                warnings.Add("evidence-empty:" + envelope.Seq + ":" + envelope.Kind);
+            {
+                emptyCount++;
+                var kind = string.IsNullOrWhiteSpace(envelope.Kind) ? "unknown" : envelope.Kind.Trim();
+                emptyByKind[kind] = emptyByKind.TryGetValue(kind, out var count) ? count + 1 : 1;
+            }
+        }
+
+        if (emptyCount > 0)
+        {
+            var kinds = string.Join(",", emptyByKind.OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => p.Key + "=" + p.Value));
+            warnings.Add("evidence-empty:count=" + emptyCount + ":" + kinds);
         }
 
         return new EvidenceNormalizationResult(items, warnings);

@@ -162,23 +162,11 @@ public static class BaseContextPlanner
     {
         ArgumentNullException.ThrowIfNull(pack);
         var sb = new StringBuilder();
-        sb.Append("[BaseContextPack] scope=").Append(pack.ScopeKey.TaskFamily)
-            .Append(" project=").Append(pack.ScopeKey.ProjectKey);
-        if (pack.ScopeKey.ModuleKey is not null) sb.Append(" module=").Append(pack.ScopeKey.ModuleKey);
-        if (pack.ScopeKey.ObjectKey is not null) sb.Append(" object=").Append(pack.ScopeKey.ObjectKey);
-        sb.Append(" entries=").Append(pack.Entries.Count)
-            .Append(" chars=").Append(pack.UsedChars)
-            .Append(" digest=").Append(pack.Digest)
-            .AppendLine();
+        sb.AppendLine(RenderHeader(pack));
 
         foreach (var entry in pack.Entries)
         {
-            sb.Append("- [").Append(entry.Kind.ToString().ToLowerInvariant()).Append("] ")
-                .Append(entry.Title).Append(": ").Append(entry.Summary)
-                .Append(" (id=").Append(entry.EntryId)
-                .Append(", digest=").Append(entry.ContentDigest);
-            if (!string.IsNullOrWhiteSpace(entry.SourceDigest)) sb.Append(", sourceDigest=").Append(entry.SourceDigest);
-            sb.AppendLine(")");
+            sb.AppendLine(RenderEntry(entry));
         }
 
         if (pack.Drops.Count > 0)
@@ -190,6 +178,36 @@ public static class BaseContextPlanner
             }
         }
 
+        return sb.ToString();
+    }
+
+    public static string RenderHeader(BaseContextPack pack)
+        => RenderHeader(pack.ScopeKey, pack.Entries.Count, pack.UsedChars, pack.Digest);
+
+    public static string RenderHeader(BaseScopeKey scopeKey, int entries, int usedChars, string digest)
+    {
+        ArgumentNullException.ThrowIfNull(scopeKey);
+        var sb = new StringBuilder();
+        sb.Append("[BaseContextPack] scope=").Append(scopeKey.TaskFamily)
+            .Append(" project=").Append(scopeKey.ProjectKey);
+        if (scopeKey.ModuleKey is not null) sb.Append(" module=").Append(scopeKey.ModuleKey);
+        if (scopeKey.ObjectKey is not null) sb.Append(" object=").Append(scopeKey.ObjectKey);
+        sb.Append(" entries=").Append(entries)
+            .Append(" chars=").Append(usedChars)
+            .Append(" digest=").Append(digest);
+        return sb.ToString();
+    }
+
+    public static string RenderEntry(BaseContextPackEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        var sb = new StringBuilder();
+        sb.Append("- [").Append(entry.Kind.ToString().ToLowerInvariant()).Append("] ")
+            .Append(entry.Title).Append(": ").Append(entry.Summary)
+            .Append(" (id=").Append(entry.EntryId)
+            .Append(", digest=").Append(entry.ContentDigest);
+        if (!string.IsNullOrWhiteSpace(entry.SourceDigest)) sb.Append(", sourceDigest=").Append(entry.SourceDigest);
+        sb.Append(')');
         return sb.ToString();
     }
 

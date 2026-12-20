@@ -170,6 +170,8 @@ export interface BudgetControlSnapshot {
   phase?: string;
   stopReason?: string;
   message?: string;
+  finalizeRequired?: boolean;
+  denyTools?: boolean;
 }
 
 /** 读取 C# 阶段预算协调器写入的软控制信号（restrict/stop/compress）。 */
@@ -724,6 +726,7 @@ export class SdkTransport {
 
     // 预算竞速起点最前移：定时器必须在进入任何 await SDK 之前就绪（根因 §3.1）。
     const timeoutMs = (options.timeoutSec ?? config.timeoutSec ?? 0) * 1000;
+    const runStartedAtMs = Date.now();
     // 探索阶段墙钟预算：执行窗口前 ~65% 留给探索，剩余时间预留给编辑/验证/收尾。
     const exploreDeadlinePct = (() => {
       const raw = Number.parseInt(process.env.AGENT_TOOL_EXPLORE_DEADLINE_PCT ?? "", 10);
@@ -733,10 +736,13 @@ export class SdkTransport {
     const budgetGuard: {
       explorationBlocked: boolean;
       explorationDeadlineAt?: number;
+      finalizeRequired: boolean;
+      onFinalizeRequired?: (reason: string) => void;
       stats?: ToolBudgetStats;
     } = {
       explorationBlocked: false,
       explorationDeadlineAt: timeoutMs > 0 ? Date.now() + Math.floor(timeoutMs * (exploreDeadlinePct / 100)) : undefined,
+      finalizeRequired: false,
       stats: {},
     };
 
@@ -884,9 +890,39 @@ export class SdkTransport {
     let budgetStopReason: string | undefined;
     let budgetStopReject: ((err: Error) => void) | undefined;
     const budgetStop = new Promise<never>((_, reject) => { budgetStopReject = reject; });
+    let finalizeRequired = false;
+    let finalizeReason: string | undefined;
+    let finalizeAttempted = false;
+    let finalizeAborted = false;
+    const enterFinalize = (reason: string): void => {
+      if (finalizeRequired || budgetStopped || timedOut) return;
+      finalizeRequired = true;
+      finalizeReason = reason;
+      budgetGuard.finalizeRequired = true;
+      budgetGuard.explorationBlocked = true;
+      this.emitStage(options.trace, `budget-finalize:${reason}`, {
+        reason,
+        toolCalls: budgetGuard.stats?.toolCalls ?? 0,
+        blockedCalls: budgetGuard.stats?.blockedCalls ?? 0,
+      });
+      if (startSettled) return;
+      const sid = options.sessionId ?? collector.sessionId;
+      if (!sid) {
+        this.emitStage(options.trace, "budget-finalize-abort-skipped", { reason: "no-session-id" });
+        return;
+      }
+      finalizeAborted = true;
+      this.emitStage(options.trace, "budget-finalize-abort", { sessionId: sid });
+      void withBoundedWait(core.abort(sid, { reason: "budget-finalize" }), ABORT_GRACE_MS, "core.abort").catch((err) => {
+        this.emitStage(options.trace, "budget-finalize-abort-failed", {
+          message: err instanceof Error ? err.message : String(err),
+        });
+      });
+    };
+    budgetGuard.onFinalizeRequired = enterFinalize;
     const quotaUrl = options.taskKey ? resolveGateQuotaUrl(baseUrl, options.taskKey) : undefined;
     const controlFile = process.env["AGENT_TOOL_BUDGET_CONTROL_FILE"];
-    const hasBudgetMonitor = Boolean(quotaUrl || controlFile);
+    const hasBudgetMonitor = Boolean(quotaUrl || controlFile || budgetGuard.explorationDeadlineAt);
     let budgetTimer: ReturnType<typeof setInterval> | undefined;
     if (hasBudgetMonitor) {
       let polling = false;
@@ -909,7 +945,14 @@ export class SdkTransport {
       };
       const applyControlSignal = (): void => {
         const control = readBudgetControlSnapshot(controlFile);
-        if (!control || !control.action || control.action === "none") return;
+        if (!control || !control.action || control.action === "none") {
+          if (control?.finalizeRequired) enterFinalize(control.stopReason ?? "control_finalize");
+          return;
+        }
+        if (control.action === "finalize" || control.finalizeRequired === true) {
+          enterFinalize(control.stopReason ?? "control_finalize");
+          return;
+        }
         const level: 0 | 70 | 85 | 95 = control.action === "stop" ? 95
           : control.action === "restrict" ? 85
             : control.action === "compress" ? 70
@@ -923,6 +966,9 @@ export class SdkTransport {
         if (polling || budgetStopped) return;
         polling = true;
         try {
+          if (budgetGuard.finalizeRequired && !finalizeRequired) enterFinalize("tool_guard");
+          const deadline = budgetGuard.explorationDeadlineAt;
+          if (typeof deadline === "number" && deadline > 0 && Date.now() >= deadline) enterFinalize("explore_deadline");
           applyControlSignal();
           if (!quotaUrl || budgetStopped) return;
           const response = await fetch(quotaUrl, {
@@ -1001,30 +1047,101 @@ export class SdkTransport {
           options.trace
         );
       }
-      if (!timedOut && !budgetStopped && !collector.lastError) {
+      if (!timedOut && !budgetStopped && !finalizeAborted && !collector.lastError) {
         const message = err instanceof Error ? err.message : String(err);
         collector.lastError = message;
       }
     } finally {
       if (budgetTimer !== undefined) clearInterval(budgetTimer);
-      unsub();
     }
+
+    // Finalize 轮：预算硬上限/控制信号要求收敛时，复用同一会话发起一次无工具最终答复轮。
+    let finalizeFailed = false;
+    let finalizeRan = false;
+    if (finalizeRequired && !budgetStopped && !timedOut) {
+      finalizeAttempted = true;
+      const finalizeSessionId = options.sessionId ?? collector.sessionId;
+      if (!finalizeSessionId) {
+        finalizeFailed = true;
+        this.emitStage(options.trace, "budget-finalize-round-skipped", { reason: "no-session-id" });
+      } else {
+        finalizeRan = true;
+        this.emitStage(options.trace, "budget-finalize-round-start", {
+          sessionId: finalizeSessionId,
+          reason: finalizeReason ?? "finalize",
+        });
+        try {
+          const elapsedMs = Math.max(0, Date.now() - runStartedAtMs);
+          const remainingMs = timeoutMs > 0 ? Math.max(1000, timeoutMs - elapsedMs) : 0;
+          const finalizeToolsDisabled = [
+            ...new Set([...(options.toolDeny ?? []), ...agentTools.map((t) => t.name)]),
+          ];
+          const finalizeConfig = {
+            ...sessionConfig,
+            sessionId: finalizeSessionId,
+            maxIterations: 1,
+            toolRoutingRules: [{ name: "budget-finalize", disableTools: finalizeToolsDisabled }],
+          };
+          const finalizeStart = Promise.resolve(core.start({
+            config: finalizeConfig as never,
+            prompt: "【预算收敛】工具调用预算已用尽或已进入收尾阶段：请不要再调用任何工具。请立即基于当前会话已有证据输出最终结论，说明已完成内容、未完成项/风险与下一步建议。",
+            source: "cline-api",
+            mode,
+            localRuntime: { extraTools: [] },
+          }));
+          if (remainingMs > 0) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const roundTimeout = new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error(`finalize round timeout (${remainingMs}ms)`)), remainingMs);
+            });
+            try {
+              await Promise.race([finalizeStart, roundTimeout]);
+            } finally {
+              if (timer !== undefined) clearTimeout(timer);
+            }
+          } else {
+            await finalizeStart;
+          }
+          this.emitStage(options.trace, "budget-finalize-round-ok");
+        } catch (err) {
+          finalizeFailed = true;
+          this.emitStage(options.trace, "budget-finalize-round-failed", {
+            message: err instanceof Error ? err.message : String(err),
+          });
+          try {
+            await withBoundedWait(core.abort(finalizeSessionId, { reason: "budget-finalize-timeout" }), ABORT_GRACE_MS, "core.abort");
+          } catch {
+            /* 取消失败由上层预算兜底 */
+          }
+        }
+      }
+    }
+    unsub();
 
     // 识别账（D-3：emitted + countedOnly + unrecognized = 到达帧总数）随阶段帧上报，供端到端对账。
     if (recognizer) {
       this.emitStage(options.trace, "recognizer-stats", recognizer.stats());
     }
 
-    const partial = budgetStopped;
-    const failed = !partial && (collector.status === "failed" || collector.status === "aborted" || !!collector.lastError || timedOut);
-    const ok = !failed;
     // P0 结果权威源：会话快照 → 落盘回读 → 事件流聚合（旧 say/ask）。
     const authoritative = collector.getAuthoritativeResultText();
     let resultText = authoritative.text;
+    if (finalizeRequired && !resultText) {
+      const lastAny = [...collector.messages].reverse().find((m) => typeof m.text === "string" && m.text.trim().length > 0);
+      resultText = lastAny?.text ?? "";
+    }
+    const finalizeIncomplete = finalizeRequired && !budgetStopped && !timedOut && (!finalizeRan || finalizeFailed || !resultText);
+    const partial = budgetStopped || finalizeIncomplete;
+    const finalizeRecovered = finalizeRequired && !budgetStopped && !timedOut;
+    const failed = !partial && !finalizeRecovered
+      && (collector.status === "failed" || collector.status === "aborted" || !!collector.lastError || timedOut);
+    const ok = !failed;
     if (partial && !resultText) {
       const lastAny = [...collector.messages].reverse().find((m) => typeof m.text === "string" && m.text.trim().length > 0);
       resultText = lastAny?.text
-        ?? "（预算软阈值达到 95%：已安全中止，结果可能不完整；checkpoint 与已验证产物已保留。）";
+        ?? (budgetStopped
+          ? "（预算软阈值达到 95%：已安全中止，结果可能不完整；checkpoint 与已验证产物已保留。）"
+          : `（已进入收敛阶段（${finalizeReason ?? "finalize"}）：未获得模型最终答复，未完成项请参考 checkpoint/证据。）`);
     }
 
     // 归档数据源（磁盘零残留联动）：FsSink 启用时从内存卷→backend 取全量消息，
@@ -1093,6 +1210,11 @@ export class SdkTransport {
         bytesWritten: budgetGuard.stats?.bytesWritten ?? 0,
         pathGuardRejects: budgetGuard.stats?.pathGuardRejects ?? 0,
         explorationDeadlineAt: budgetGuard.explorationDeadlineAt,
+        maxToolCalls: toolBudget.maxToolCalls,
+        maxReadFiles: toolBudget.maxReadFiles,
+        finalizeRequired: finalizeRequired || Boolean(budgetGuard.finalizeRequired),
+        finalizeAttempted,
+        toolReadsDuplicated: budgetGuard.stats?.toolReadsDuplicated ?? 0,
       },
     };
 
@@ -1113,12 +1235,16 @@ export class SdkTransport {
       sessionId: collector.sessionId,
       error: timedOut
         ? `Cline 任务超时（${Math.round(timeoutMs / 1000)}s）`
-        : partial ? undefined : collector.lastError,
+        : (partial || finalizeRecovered) ? undefined : collector.lastError,
       stage: timedOut ? "api" : undefined,
       outputState,
       emptyReason,
       meta,
-      stopReason: partial ? (budgetStopReason ?? "budget_soft_limit") : collector.stopReason,
+      stopReason: budgetStopped
+        ? (budgetStopReason ?? "budget_soft_limit")
+        : finalizeRequired
+          ? `finalize:${finalizeReason ?? "required"}`
+          : collector.stopReason,
       archivedMessages,
       archiveMeta,
       round,

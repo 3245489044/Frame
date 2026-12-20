@@ -15,6 +15,16 @@ public interface IGatherProducer
     Task<object?> ProduceAsync(GatherNeedSpec need, CancellationToken ct);
 }
 
+/// <summary>单 need 执行裁决（命中/重新取数/降级 + 原因 + 耗时；RefreshTrace 结构化诊断源）。</summary>
+/// <param name="Need">取数域。</param>
+/// <param name="Hit">是否命中复用（快照或共享缓存）。</param>
+/// <param name="Reason">
+/// 裁决原因：<c>snapshot-hit</c> / <c>shared-hit</c> / <c>scope-changed</c> / <c>not-reusable</c> /
+/// <c>no-policy</c> / <c>session-miss</c> / <c>revision-miss</c> / <c>degraded</c>。
+/// </param>
+/// <param name="ElapsedMs">该 need 的本拍耗时（含版本探针）。</param>
+public sealed record GatherNeedDecision(string Need, bool Hit, string Reason, long ElapsedMs);
+
 /// <summary>一个阶段的取数结果（可复算：实际取数域 / 复用域 / 耗时 / 轮内共享构建次数）。</summary>
 public sealed record GatherStageResult(
     string Stage,
@@ -23,7 +33,8 @@ public sealed record GatherStageResult(
     IReadOnlyList<string> Reused,
     long ElapsedMs,
     int Builds = 0,
-    IReadOnlyList<string>? Degraded = null);
+    IReadOnlyList<string>? Degraded = null,
+    IReadOnlyList<GatherNeedDecision>? Decisions = null);
 
 /// <summary>出口闭合违规（写未声明产物）—— 属判据失败，非可忽略异常。</summary>
 public sealed class GatherClosureViolationException : InvalidOperationException
@@ -72,10 +83,11 @@ public sealed record GatherEmitTicket(string View, GatherProduceSpec Produce, ob
 /// </summary>
 public sealed class GatherHub
 {
-    // 发布式不可变快照：写入一律 copy-on-write 后原子换引用，已发布的实例永不再被修改。
-    // 读方先取一次引用，整个阶段都读这一份 —— 并发 Compose 下各读方互不踩写。
-    private IReadOnlyDictionary<(string Domain, string Scope), object?>? _snapshot;
-    private readonly object _snapshotGate = new();
+    // 单层缓存：本会话与跨会话都走 GatherReuseCache（本会话条目用本地会话键，rebind 更换 hub ⇒ 自然失效）。
+    private const string LocalView = "(session)";
+    private const string LocalSession = "local";
+    private const string LocalRevision = "local";
+    private readonly GatherReuseCache _localCache = new();
     private readonly GatherRegistry? _registry;
 
     /// <summary>自由装配（兼容期）：生产者由调用方逐次提供。</summary>
@@ -121,7 +133,7 @@ public sealed class GatherHub
     /// <summary>是否允许跨作用域复用（默认 false：影子缓存视为缺陷）。</summary>
     public bool CrossScope { get; init; }
 
-    /// <summary>跨会话复用策略（null ⇒ 仅本会话快照复用；不跨刷新拍）。</summary>
+    /// <summary>跨会话复用策略（null ⇒ 仅本会话缓存复用；不跨刷新拍）。</summary>
     public GatherReusePolicy? ReusePolicy { get; init; }
 
     /// <summary>
@@ -137,14 +149,13 @@ public sealed class GatherHub
     /// </summary>
     public Action<GatherRound>? RoundBegin { get; init; }
 
-    /// <summary>单阶段取数（按 Need 顺序；未变更作用域且声明 Reusable 时复用上拍快照）。</summary>
+    /// <summary>单阶段取数（按 Need 顺序；未变更作用域且声明 Reusable 时命中复用缓存）。</summary>
     public async Task<GatherStageResult> GatherAsync(
         GatherStageSpec stage,
         IReadOnlyList<GatherNeedSpec> needs,
         IGatherProducer producer,
         IReadOnlyCollection<string>? changedScopes,
-        CancellationToken ct,
-        bool bypassSnapshot = false)
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(needs);
@@ -157,13 +168,11 @@ public sealed class GatherHub
         var values = new Dictionary<string, object?>(stage.Needs.Count, StringComparer.Ordinal);
         var gathered = new List<string>(stage.Needs.Count);
         var reused = new List<string>();
+        var decisions = new List<GatherNeedDecision>(stage.Needs.Count);
 
         // 本轮共享槽：边界 = 本阶段一次取数；轮内多切片共享一次构建（见 GatherRound）。
         var round = new GatherRound();
         RoundBegin?.Invoke(round);
-
-        // 本阶段只认进入时的那一份快照；阶段内新取的值通过 PublishSnapshot 换引用后同步到本地变量。
-        var snapshot = Volatile.Read(ref _snapshot);
 
         var trace = Trace;
         var watch = Stopwatch.StartNew();
@@ -185,24 +194,41 @@ public sealed class GatherHub
             trace?.Invoke(new GatherTraceEvent(GatherTraceKind.NeedBegin, stage.Name, need.Domain, 0));
 
             var unchanged = changed is not null && !changed.Contains(need.Scope);
-            var key = CacheKey(need);
-            var sharedKey = await SharedKeyOfAsync(need, ct).ConfigureAwait(false);
-            if (!bypassSnapshot && need.Reusable && unchanged && snapshot is not null && snapshot.TryGetValue(key, out var cached))
+            var localKey = LocalCacheKey(need);
+            if (need.Reusable && unchanged && _localCache.TryGet(localKey, out var cached))
             {
                 values[need.Domain] = cached;
                 reused.Add(need.Domain);
+                decisions.Add(new GatherNeedDecision(need.Domain, true, "snapshot-hit", needClock.ElapsedMilliseconds));
                 trace?.Invoke(new GatherTraceEvent(
                     GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
                     GatherOutcome.Reused));
                 continue;
             }
 
+            // 版本探针只在“可复用 ∧ 作用域未变”时求值：作用域已变或非可复用域不再白付异步探针开销。
+            GatherCacheKey? sharedKey = null;
+            string missReason;
+            if (!need.Reusable)
+            {
+                missReason = "not-reusable";
+            }
+            else if (!unchanged)
+            {
+                missReason = changed is null ? "full-refresh" : "scope-changed";
+            }
+            else
+            {
+                (sharedKey, missReason) = await ResolveSharedKeyAsync(need, ct).ConfigureAwait(false);
+            }
+
             if (need.Reusable && unchanged && sharedKey is { } cacheKey
                 && ReusePolicy is { } policy && policy.Cache.TryGet(cacheKey, out var shared))
             {
                 values[need.Domain] = shared;
-                snapshot = PublishSnapshot(key, shared);
+                _localCache.Set(localKey, shared);
                 reused.Add(need.Domain);
+                decisions.Add(new GatherNeedDecision(need.Domain, true, "shared-hit", needClock.ElapsedMilliseconds));
                 trace?.Invoke(new GatherTraceEvent(
                     GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
                     GatherOutcome.Reused));
@@ -218,8 +244,9 @@ public sealed class GatherHub
             {
                 // I2/I6：optional need 预算内未完成 ⇒ 一等降级（null 值 + Degraded 账），不否决阶段。
                 values[need.Domain] = null;
-                snapshot = PublishSnapshot(key, null);
+                _localCache.Set(localKey, null);
                 degraded.Add(need.Domain);
+                decisions.Add(new GatherNeedDecision(need.Domain, false, "degraded", needClock.ElapsedMilliseconds));
                 trace?.Invoke(new GatherTraceEvent(
                     GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
                     GatherOutcome.Degraded));
@@ -234,10 +261,11 @@ public sealed class GatherHub
             }
 
             values[need.Domain] = value;
-            snapshot = PublishSnapshot(key, value);
+            _localCache.Set(localKey, value);
             if (sharedKey is { } publishKey && ReusePolicy is { } publishPolicy && value is not null)
                 publishPolicy.Cache.Set(publishKey, value);
             gathered.Add(need.Domain);
+            decisions.Add(new GatherNeedDecision(need.Domain, false, missReason, needClock.ElapsedMilliseconds));
             trace?.Invoke(new GatherTraceEvent(
                 GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
                 GatherOutcome.Gathered));
@@ -248,7 +276,7 @@ public sealed class GatherHub
             GatherTraceKind.StageEnd, stage.Name, null, watch.ElapsedMilliseconds,
             GatherOutcome.None, degraded.Count == 0 ? null : degraded));
         return new GatherStageResult(stage.Name, values, gathered, reused, watch.ElapsedMilliseconds, round.Builds,
-            degraded.Count == 0 ? null : degraded);
+            degraded.Count == 0 ? null : degraded, decisions);
     }
 
     /// <summary>
@@ -314,20 +342,11 @@ public sealed class GatherHub
         IReadOnlyList<GatherNeedSpec> needs,
         IReadOnlyCollection<string>? changedScopes,
         CancellationToken ct)
-        => GatherAsync(stage, needs, changedScopes, ct, bypassSnapshot: false);
-
-    /// <summary>按注册表取数（可显式绕过本会话旧快照）。</summary>
-    public Task<GatherStageResult> GatherAsync(
-        GatherStageSpec stage,
-        IReadOnlyList<GatherNeedSpec> needs,
-        IReadOnlyCollection<string>? changedScopes,
-        CancellationToken ct,
-        bool bypassSnapshot)
     {
         var registry = _registry
                        ?? throw new GatherClosureViolationException(
                            "未装配 GatherRegistry（loc 反转要求先 Build 并注入模块）");
-        return GatherAsync(stage, needs, new RegistryProducer(registry), changedScopes, ct, bypassSnapshot);
+        return GatherAsync(stage, needs, new RegistryProducer(registry), changedScopes, ct);
     }
 
     /// <summary>按注册表执行全视图（loc 反转：域 → location → 实现；阶段序 = deps 拓扑序）。</summary>
@@ -382,66 +401,22 @@ public sealed class GatherHub
         return new GatherEmitTicket(view.View, produce, payload);
     }
 
-    /// <summary>丢弃上拍快照（作用域切换 / 强制刷新）。</summary>
-    public void Reset()
+    /// <summary>丢弃本会话缓存（作用域切换 / 强制刷新）。跨会话缓存仍按 key/revision 判定。</summary>
+    public void Reset() => _localCache.Clear();
+
+    private GatherCacheKey LocalCacheKey(GatherNeedSpec need)
+        => new(
+            LocalView,
+            need.Domain,
+            CrossScope ? "*" : need.Scope,
+            LocalSession,
+            LocalRevision);
+
+    /// <summary>跨会话复用键（会话锚/版本任一缺失或 unknown ⇒ null + 原因 ⇒ 不命中，fail-closed）。</summary>
+    private async Task<(GatherCacheKey? Key, string Reason)> ResolveSharedKeyAsync(
+        GatherNeedSpec need, CancellationToken ct)
     {
-        lock (_snapshotGate)
-        {
-            Volatile.Write(ref _snapshot, null);
-        }
-    }
-
-    /// <summary>
-    /// 继承上拍快照（同模块重新声明/重新装配后仍复用未变更域）。
-    /// <para>仅供 <see cref="GatherSession"/> 的 rebind 路径使用；跨视图复制快照视为缺陷。</para>
-    /// </summary>
-    internal void ImportSnapshotFrom(GatherHub source)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        var incoming = Volatile.Read(ref source._snapshot);
-        if (incoming is null) return;
-
-        lock (_snapshotGate)
-        {
-            var current = Volatile.Read(ref _snapshot);
-            var next = current is null
-                ? new Dictionary<(string Domain, string Scope), object?>(incoming.Count)
-                : new Dictionary<(string Domain, string Scope), object?>(current);
-            foreach (var pair in incoming)
-            {
-                next[pair.Key] = pair.Value;
-            }
-
-            Volatile.Write(ref _snapshot, next);
-        }
-    }
-
-    /// <summary>
-    /// 发布一个新值：在锁内 copy-on-write 后原子换引用，返回新快照供本阶段继续读。
-    /// <para>已发布实例不再被修改 ⇒ 其他读方手里的引用始终稳定。</para>
-    /// </summary>
-    private IReadOnlyDictionary<(string Domain, string Scope), object?> PublishSnapshot(
-        (string Domain, string Scope) key, object? value)
-    {
-        lock (_snapshotGate)
-        {
-            var current = Volatile.Read(ref _snapshot);
-            var next = current is null
-                ? new Dictionary<(string Domain, string Scope), object?>(1)
-                : new Dictionary<(string Domain, string Scope), object?>(current);
-            next[key] = value;
-            Volatile.Write(ref _snapshot, next);
-            return next;
-        }
-    }
-
-    private (string Domain, string Scope) CacheKey(GatherNeedSpec need)
-        => CrossScope ? ("*", need.Domain) : (need.Domain, need.Scope);
-
-    /// <summary>跨会话复用键（会话锚/版本任一缺失或 unknown ⇒ null ⇒ 不命中，fail-closed）。</summary>
-    private async Task<GatherCacheKey?> SharedKeyOfAsync(GatherNeedSpec need, CancellationToken ct)
-    {
-        if (ReusePolicy is not { } policy || !need.Reusable) return null;
+        if (ReusePolicy is not { } policy) return (null, "no-policy");
 
         string? session;
         try
@@ -456,10 +431,10 @@ public sealed class GatherHub
         }
         catch
         {
-            return null;
+            return (null, "session-miss");
         }
 
-        if (string.IsNullOrWhiteSpace(session)) return null;
+        if (string.IsNullOrWhiteSpace(session)) return (null, "session-miss");
 
         string? revision;
         try
@@ -475,16 +450,16 @@ public sealed class GatherHub
         catch
         {
             // 版本探针失败 = 不可复用（fail-closed），不得阻断取数主路径。
-            return null;
+            return (null, "revision-miss");
         }
 
         if (string.IsNullOrWhiteSpace(revision)
             || string.Equals(revision, "unknown", StringComparison.OrdinalIgnoreCase))
         {
-            return null;
+            return (null, "revision-miss");
         }
 
-        return new GatherCacheKey(policy.View, need.Domain, need.Scope, session!, revision!);
+        return (new GatherCacheKey(policy.View, need.Domain, need.Scope, session!, revision!), "shared-miss");
     }
 
     /// <summary>注册表 → 生产者适配（loc 反转：域 → location → 实现）。</summary>

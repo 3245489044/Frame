@@ -239,20 +239,25 @@ public static class SurfaceFaceVisibility
     /// 都表示「此刻不能读这张位图」，不是「面是空的」。禁在调用点各写一份 catch 列表 ——
     /// 2026-12-03 的 UI ThreadException 正是「一处补了、另一处没补」造成的穿透。</para>
     /// </summary>
-    private static bool IsGdiFailure(Exception ex)
+    public static bool IsGdiFailure(Exception ex)
         => ex is ArgumentException or ObjectDisposedException or InvalidOperationException;
 
     /// <summary>
-    /// 位图当前是否可读（**唯一探测实现**）：已释放 / 并发占用 / 参数无效 ⇒ false。
-    /// <para>调用方（面可用性判定、页场可用性判定）只读本方法，不得自行
-    /// <c>try { _ = bmp.Width }</c> —— 各自实现的 catch 集必然漂移。</para>
+    /// 读取位图尺寸（**唯一探测实现**）：已释放 / 并发占用 / 参数无效 ⇒ false。
+    /// <para>调用方（面可用性判定、页场可用性判定、WinForms 绘制回调）只读本方法，不得自行
+    /// <c>try { _ = bmp.Width }</c> —— 各自实现的 catch 集必然漂移（2026-12-21
+    /// <c>SkinDecorator.PaintShadowBands</c> 的 <c>Parameter is not valid.</c> UI 线程异常即由此穿透）。</para>
     /// </summary>
-    internal static bool IsUsable(Bitmap? bitmap)
+    public static bool TryGetSize(Bitmap? bitmap, out Size size)
     {
+        size = Size.Empty;
         if (bitmap is null) return false;
         try
         {
-            _ = bitmap.Width;
+            var width = bitmap.Width;
+            var height = bitmap.Height;
+            if (width <= 0 || height <= 0) return false;
+            size = new Size(width, height);
             return true;
         }
         catch (Exception ex) when (IsGdiFailure(ex))
@@ -260,6 +265,13 @@ public static class SurfaceFaceVisibility
             return false;
         }
     }
+
+    /// <summary>
+    /// 位图当前是否可读（**唯一探测实现**）：已释放 / 并发占用 / 参数无效 ⇒ false。
+    /// <para>调用方（面可用性判定、页场可用性判定）只读本方法，不得自行
+    /// <c>try { _ = bmp.Width }</c> —— 各自实现的 catch 集必然漂移。</para>
+    /// </summary>
+    internal static bool IsUsable(Bitmap? bitmap) => TryGetSize(bitmap, out _);
 
     /// <summary>
     /// 面像素的不可变抽样（**每 Bitmap 只产一次**）。

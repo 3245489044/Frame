@@ -175,6 +175,9 @@ internal sealed class SurfaceGlassOutcome
         var view = spec.DeliveryOf(compute);
         if (view is null) return SurfaceGlassFidelityText.Unknown;
         if (view.Delivered.Count == 0) return SurfaceGlassFidelityText.Opaque;
+        // 光学项已被内容态/算路摘除（glass-optics-degraded:*）⇒ 兑现等级必须是 emulated：
+        // 不得出现同帧 glassReason=glass-optics-degraded 与 glassFidelity=exact 的语义冲突。
+        if (spec.Ledger.OpticsDegraded) return SurfaceGlassFidelityText.Emulated;
         return view.Missing.Count == 0 ? SurfaceGlassFidelityText.Exact : SurfaceGlassFidelityText.Emulated;
     }
 

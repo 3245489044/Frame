@@ -65,8 +65,8 @@ public sealed class GatherSession
 
     /// <summary>
     /// 单阶段执行 + 重新绑定模块（同一会话内切换取数上下文，如 bootstrap → secondary）。
-    /// <para>rebind 后重新 Declare 并重建注册表；上拍快照保留（其它域仍可复用），
-    /// 但**本段 force 全量重取**——语义变更的 producer 不得命中旧快照。</para>
+    /// <para>rebind 后重新 Declare 并重建注册表，并更换执行 hub（本会话缓存从空开始，语义变更的 producer
+    /// 不得命中旧条目）；跨会话缓存仍按 key/session/revision 判定，上下文/版本未变时可命中。</para>
     /// </summary>
     public async Task<GatherStageResult> StageAsync(
         string stageName,
@@ -84,15 +84,13 @@ public sealed class GatherSession
         {
             rebind(_module);
             _registry = Bind(_view, _module);
-            var rebound = GatherHub.For(_registry, BeginRound, _trace, _reuse);
-            rebound.ImportSnapshotFrom(_hub);
-            _hub = rebound;
+            // rebind 换 producer 语义 ⇒ 换新 hub（本会话缓存为空，旧条目自然不命中）；
+            // 跨会话缓存由其 key/session/revision 决定（上下文/版本未变时可命中）。
+            _hub = GatherHub.For(_registry, BeginRound, _trace, _reuse);
         }
 
-        // rebind 后快照可能属于旧 producer 语义 ⇒ 绕过本会话旧快照（G3）；
-        // 但跨会话复用仍按 (Domain, Scope, Session, Revision) 键判定，上下文/版本未变时可命中。
         return await _hub
-            .GatherAsync(stage, _view.Needs, _changedScopes, ct, bypassSnapshot: rebind is not null)
+            .GatherAsync(stage, _view.Needs, _changedScopes, ct)
             .ConfigureAwait(false);
     }
 

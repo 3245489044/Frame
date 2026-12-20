@@ -261,6 +261,7 @@ public class LayoutSystem
         IReadOnlyDictionary<Entity, long>? knownInputHashes)
     {
         var basisBlocked = new HashSet<Entity>();
+        var basisPending = new HashSet<Entity>();
         var epoch = ++_layoutEpoch;
 
         BeginSplitterClampRun();
@@ -281,7 +282,7 @@ public class LayoutSystem
             pending,
             epoch,
             (pendingSet, generation) => ReconcileMinAllocations(parents, pendingSet, generation),
-            (entity, generation) => ComputeOne(entity, knownInputHashes, generation, basisBlocked, computeTiming),
+            (entity, generation) => ComputeOne(entity, knownInputHashes, generation, basisBlocked, basisPending, computeTiming),
             (pendingSet, resized) => RequeueChildrenWithStaleBasis(resized, pendingSet));
 
         // 按控件类型聚合的结算耗时（每种类型一行；仅每个 scope 前两次结算，量有界）。
@@ -291,15 +292,16 @@ public class LayoutSystem
         computeWatch.Stop();
         FrontEndDriven.Kernel.UiKernelEntry.RecordCompute(computeWatch.Elapsed.TotalMilliseconds);
 
-        // 「基准未就绪（声明值兜底被契约拒绝）」是排队事实，不是布局缺陷：不得计入 missing 触发违规。
-        // 首显固定顺序为 Creation 先于挂载，此时 root 尚无可解析的物理宿主——每次首显都会误报一次违规。
+        // 「基准未就绪（声明值兜底被契约拒绝 / 挂载前尚无物理宿主）」是排队事实，不是布局缺陷：
+        // 不得计入 missing 触发违规。首显固定顺序为 Creation 先于挂载，此时 root 尚无可解析的物理宿主——
+        // 旧实现只在声明兜底被拒时记 basisBlocked，挂载前返回 false 的实体落入 Unsettled 误报。
         var reportSet = reportEntities;
-        if (basisBlocked.Count > 0 && reportSet != null)
+        if ((basisBlocked.Count > 0 || basisPending.Count > 0) && reportSet != null)
         {
             var filtered = new List<Entity>(reportSet.Count);
             foreach (var entity in reportSet)
             {
-                if (!basisBlocked.Contains(entity))
+                if (!basisBlocked.Contains(entity) && !basisPending.Contains(entity))
                     filtered.Add(entity);
             }
             reportSet = filtered;
@@ -388,7 +390,7 @@ public class LayoutSystem
             var names = new List<string>(3);
             foreach (var entity in pending)
             {
-                if (basisBlocked.Contains(entity))
+                if (basisBlocked.Contains(entity) || basisPending.Contains(entity))
                     continue;
 
                 names.Add(ControlNameOf(entity));
@@ -412,8 +414,8 @@ public class LayoutSystem
 
     /// <summary>单节点结算回调：结算成功时比对外框尺寸，供内核把「父先子后」错序的间接子重新入队。</summary>
     private LayoutComputeOutcome ComputeOne(
-        Entity entity, IReadOnlyDictionary<Entity, long>? knownInputHashes, long epoch, HashSet<Entity> basisBlocked,
-        TypeTimingAccumulator? computeTiming)
+        Entity entity, IReadOnlyDictionary<Entity, long>? knownInputHashes, long epoch,
+        HashSet<Entity> basisBlocked, HashSet<Entity> basisPending, TypeTimingAccumulator? computeTiming)
     {
         var layoutType = computeTiming != null ? ResolveLayoutType(entity) : null;
         using var itemTiming = PerfTrace.Measure(layoutType, computeTiming);
@@ -421,11 +423,17 @@ public class LayoutSystem
         _entityManager.TryGetComponent<ComputedLayoutComponent>(entity, out var sizeBefore);
         long? knownHash = knownInputHashes != null && knownInputHashes.TryGetValue(entity, out var h) ? h : null;
 
-        if (!TryComputeEntityLayout(entity, knownHash, epoch, out var blockedByBasis))
+        if (!TryComputeEntityLayout(entity, knownHash, epoch, out var blockedByBasis, out var pendingBasis))
         {
             if (blockedByBasis)
             {
                 basisBlocked.Add(entity);
+                return LayoutComputeOutcome.Blocked;
+            }
+
+            if (pendingBasis)
+            {
+                basisPending.Add(entity);
                 return LayoutComputeOutcome.Blocked;
             }
 
@@ -465,13 +473,18 @@ public class LayoutSystem
         }
     }
 
-    private bool TryComputeEntityLayout(Entity entity, long? knownInputHash, long epoch, out bool blockedByBasis)
+    private bool TryComputeEntityLayout(
+        Entity entity, long? knownInputHash, long epoch, out bool blockedByBasis, out bool pendingBasis)
     {
         blockedByBasis = false;
+        pendingBasis = false;
         if (!_basis.TryGetParentContainerSize(entity,
             out var parentLeft, out var parentTop, out var parentWidth, out var parentHeight,
             out var selfBasisSource))
         {
+            // 挂载前 Creation 阶段 root 尚无物理宿主（或父尚不可解析）：属于「基准未就绪」排队事实，
+            // 不是布局缺陷。生产装配下归入 pendingBasis，不触发 Layout_Pending_Unsettled 误报。
+            pendingBasis = EnforceGeometryContracts;
             return false;
         }
 
@@ -497,7 +510,10 @@ public class LayoutSystem
         if (inputs.Constraints.IsFixedPixels)
         {
             if (parentWidth <= 0 || parentHeight <= 0)
+            {
+                pendingBasis = EnforceGeometryContracts;
                 return false;
+            }
 
             int dpi = _basis.ResolveDpi(node: entity);
             if (dpi <= 0 && !ResolveUnknownLayoutDpi(entity, ref dpi, ref blockedByBasis))

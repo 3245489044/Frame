@@ -106,7 +106,9 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
     grid-template-columns: var(--ui-grid-cols, none);
     grid-template-rows: var(--ui-grid-rows, auto);
     gap: var(--ui-grid-gap, 0);
-    min-width: min(100%, var(--ui-grid-min, 0));
+    /* 保持声明下限而非 min(100%, 下限)：容器窄于下限时由宿主（.shell-main）横向滚动，
+       不得把网格压回容器宽导致显式轨道下限失效（窄窗口列被内容压成 59px 的根因之一）。 */
+    min-width: var(--ui-grid-min, 0);
     align-content: start;
     /* C6 单一滚动所有者：横向滚动归宿主（.shell-main / 显式 overflow 区域），网格自身不再叠第二层。 */
     overflow: visible;

@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Common.Diagnostics;
@@ -216,8 +217,6 @@ namespace Common.PlaceholderFramework.Core
                     {
                         skipped++;
                         rejected.Add(new VocabularyRejection(prop.Name, reason));
-                        _onError?.Invoke(
-                            $"[LogMessageLoader] 词表条目被跳过（仅该条失效，其余继续加载）: msgId='{prop.Name}', file='{_jsonFilePath}', reason={reason}");
                         continue;
                     }
 
@@ -240,8 +239,18 @@ namespace Common.PlaceholderFramework.Core
 
                 if (skipped > 0)
                 {
+                    // 坏条目按册聚合成一条（明细封顶 8 条，逐条仍保留在 LastLoad.Rejected）：
+                    // 逐条 ERROR 在合并词表重复加载时会把启动日志淹没。
+                    const int detailLimit = 8;
+                    var details = new StringBuilder();
+                    for (var i = 0; i < rejected.Count && i < detailLimit; i++)
+                    {
+                        if (details.Length > 0) details.Append(" | ");
+                        details.Append(rejected[i].MsgId).Append(": ").Append(rejected[i].Reason);
+                    }
+                    if (rejected.Count > detailLimit) details.Append(" | …");
                     _onError?.Invoke(
-                        $"[LogMessageLoader] 词表加载完成（存在坏条目但未连坐）: file='{_jsonFilePath}', 有效={messages.Count}, 跳过={skipped}");
+                        $"[LogMessageLoader] 词表加载完成（存在坏条目但未连坐）: file='{_jsonFilePath}', 有效={messages.Count}, 跳过={skipped}, details={details}");
                 }
             }
             catch (Exception ex)

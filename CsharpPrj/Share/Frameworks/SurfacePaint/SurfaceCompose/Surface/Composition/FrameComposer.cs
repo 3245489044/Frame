@@ -264,15 +264,19 @@ public static class FrameComposer
 
             var children = new List<UiSurfaceNode>();
             var attachPlan = FrameItemPlanner.PlanGroups(entry.Attach, effective);
-            foreach (var group in attachPlan.Groups)
+            // 与 lead 段同一规则：桶序号必须进组键与行键。同类不连续段会开多个桶
+            // （如多个 category:runtime / iteration 组），只按 group.Kind 命名会撞键
+            // ⇒ reconcile 报 duplicate-key 并把整节判为未落地。
+            for (var bucket = 0; bucket < attachPlan.Groups.Count; bucket++)
             {
+                var group = attachPlan.Groups[bucket];
                 var categoryId = CategoryOfKind(group.Kind, options.Presentation);
                 var rows = new List<UiSurfaceNode>(group.Rows.Count);
                 for (var i = 0; i < group.Rows.Count; i++)
                 {
                     var row = group.Rows[i];
                     rows.Add(BuildRow(
-                        row.Source, $"{group.Kind}:{i}", options, row.ResultText, row.ResultLabel, diagnostics, categoryId));
+                        row.Source, $"{group.Kind}:{bucket}:{i}", options, row.ResultText, row.ResultLabel, diagnostics, categoryId));
                 }
 
                 if (IsStream(categoryId, options.Presentation))
@@ -283,7 +287,7 @@ public static class FrameComposer
                 }
 
                 children.Add(BuildGroupNode(
-                    $"group:{group.Kind}", group.Label, rows, group.Rows, categoryId, options.Presentation));
+                    $"group:{group.Kind}:{bucket}", group.Label, rows, group.Rows, categoryId, options.Presentation));
             }
 
             // 行数 = 组内行；合并数 = 输入帧 - 行（同一实现给出，禁差值倒推）。

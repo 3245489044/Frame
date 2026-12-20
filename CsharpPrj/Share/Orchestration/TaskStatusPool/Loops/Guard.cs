@@ -56,6 +56,11 @@ public static class Guard
         {
             return (await read().ConfigureAwait(false), null);
         }
+        catch (OperationCanceledException)
+        {
+            // 取消属于预期控制流（新命令取代/页面切换），不按读取失败告警。
+            return (null, emptyReason);
+        }
         catch (Exception ex)
         {
             onFailure?.Invoke(new ReadDiagnostic(diagnosticKey, ex.Message, context));

@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 
 using System;
 using System.Collections.Generic;
@@ -113,6 +113,8 @@ public static class UiLayoutProjection
 
     public const string VarMin = "--ui-grid-min";
 
+    public const string VarMinNarrow = "--ui-grid-min-narrow";
+
     public const string VarNarrowBelow = "--ui-grid-narrow-below";
 
     /// <summary>区域变量（唯一注入点 = <see cref="CellStyle"/>）。</summary>
@@ -147,6 +149,8 @@ public static class UiLayoutProjection
         sb.Append(VarDisplay).Append(":grid;");
         sb.Append(VarCols).Append(':').Append(layout.Columns).Append(';');
         if (layout.HasNarrow) sb.Append(VarColsNarrow).Append(':').Append(layout.NarrowColumns).Append(';');
+        if (layout.HasNarrow && NarrowMinContentWidth(layout) is { } narrowMin)
+            sb.Append(VarMinNarrow).Append(':').Append(narrowMin).Append(';');
         sb.Append(VarRows).Append(':').Append(layout.Rows).Append(';');
         if (!string.IsNullOrWhiteSpace(layout.Gap)) sb.Append(VarGap).Append(':').Append(layout.Gap).Append(';');
         if (!string.IsNullOrWhiteSpace(layout.MinContentWidth)) sb.Append(VarMin).Append(':').Append(layout.MinContentWidth).Append(';');
@@ -169,8 +173,20 @@ public static class UiLayoutProjection
         var viewKey = EscapeCssAttributeValue(layout.ViewKey?.Trim() ?? string.Empty);
         if (viewKey.Length == 0) return string.Empty;
 
-        return "@container (max-width: " + threshold + ") { [" + GridAttribute + "=\"" + viewKey
-               + "\"] { grid-template-columns: var(" + VarColsNarrow + ", var(" + VarCols + ", none)); } }";
+        var selector = "[" + GridAttribute + "=\"" + viewKey + "\"]";
+        var css = "@container (max-width: " + threshold + ") { " + selector
+                  + " { grid-template-columns: var(" + VarColsNarrow + ", var(" + VarCols + ", none));"
+                  + " min-width: var(" + VarMinNarrow + ", var(" + VarMin + ", 0)); } }";
+        // 第三档（容器窄于窄档下限）：三/多轨仍放不下 ⇒ 单列堆叠，由 DOM 序承载阅读顺序；
+        // 不设 min-width（避免横向溢出），行/列显式格位在堆叠档失效为自动放置。
+        if (NarrowMinContentWidth(layout) is { } narrowMin)
+        {
+            css += " @container (max-width: " + narrowMin + ") { " + selector
+                   + " { grid-template-columns: 1fr; min-width: 0; } " + selector + " [data-layout-col]"
+                   + " { grid-column: 1; } " + selector + " [data-layout-row] { grid-row: auto; } }";
+        }
+
+        return css;
     }
 
     /// <summary>窄档阈值合法性（只接受声明长度值，杜绝 CSS 注入/非法阈值）。</summary>
@@ -321,6 +337,25 @@ public static class UiLayoutProjection
         return double.TryParse(text[..^2], NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
             ? value
             : null;
+    }
+
+    /// <summary>
+    /// 窄档最小内容宽 = 窄档轨道下限和 + 间距（全部可 px 化时）。用于容器查询内同步覆盖 <c>min-width</c>：
+    /// 否则窄窗口已命中窄档、可用宽度介于窄档下限（如 640）与主档最小宽（如 800）之间时仍被 800 撑出横向滚动。
+    /// </summary>
+    private static string? NarrowMinContentWidth(UiLayoutSpec layout)
+    {
+        if (layout.NarrowFloors is not { Count: > 0 } floors || SumPx(floors) is not { } sum) return null;
+        var gapPx = 0d;
+        var gapText = layout.Gap?.Trim() ?? string.Empty;
+        if (gapText.Length != 0)
+        {
+            if (PxOf(gapText) is not { } gap) return null;
+            gapPx = gap;
+        }
+
+        var required = sum + Math.Max(0, floors.Count - 1) * gapPx;
+        return required.ToString("0.###", CultureInfo.InvariantCulture) + "px";
     }
 
     /// <summary>

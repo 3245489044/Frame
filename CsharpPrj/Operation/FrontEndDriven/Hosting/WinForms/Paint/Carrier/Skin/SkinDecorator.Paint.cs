@@ -90,32 +90,42 @@ public static partial class SkinDecorator
             if (!cards.TryGetValue(SurfaceAmbient.IdOf(child), out var card)) continue;
 
             var face = card.Face;
-            // 卡面缺失（快照尚未合成该卡）：跳过本卡外阴影，不抛到 WinForms 绘制回调里。
-            if (face is null || face.Width <= 0 || face.Height <= 0) continue;
-            // 卡矩形 = 卡本地客户区矩形 → **父容器客户区**（唯一换算入口；尺寸取 ClientSize 而非 Size）；
-            // 外盒与裁剪带都取自框架几何（SurfaceShadowBand 的唯一对外形态），宿主不再自算外扩。
-            var space = SpaceOf(child);
-            var cardRect = space.CardInParent(child.ClientSize);
-            // 与贴图门**同一契约**：覆盖 + 尺寸匹配才补带（面偏大/偏小同样拒画，否则整条彩环按旧面尺寸
-            // 落到父画布上）；期望面尺寸与子控件贴图门同一算法（卡面自报 DIP 几何 + 当前客户区像素）。
-            var expectedFace = SurfaceFaceGeometry.ExpectedFaceSizeOfCard(
-                card.FaceBoundsDip, card.Bounds, child.ClientSize, space.Scale);
-            var fit = SurfaceFaceGeometry.FitOfFace(cardRect, face.Size, expectedFace);
-            if (!fit.Matches) continue;
-            // 外扩**只走正算**（ComputePadPx，与 InvalidateShadowBand / 失效范围同一来源）：
-            // 旧实现从面尺寸反推（ShadowBandOfFace），奇数外扩在两侧被对半截断成不同的整数，
-            // 于是「画出来的环」与「失效的环」各有一套宽度（03 §3.1 的 1px 错位）。
-            var pad = SurfaceFaceGeometry.ComputePadPx(state?.Session?.Material, space.Scale);
-            using var band = SurfaceFaceGeometry.ShadowBand(cardRect, pad);
-            var saved = graphics.Save();
+            // 卡面缺失（快照尚未合成 / 已释放 / 并发占用）：统一经 SurfaceFaceVisibility 判可用，
+            // 跳过本卡外阴影，不把 GDI+ 异常（Parameter is not valid / Object is currently in use）
+            // 抛进 WinForms 绘制回调中断整个父容器 Paint。
+            if (!SurfaceFaceVisibility.TryGetSize(face, out var faceSize)) continue;
             try
             {
-                graphics.SetClip(band, CombineMode.Intersect);
-                graphics.DrawImageUnscaled(face, fit.OuterPx.Location);
+                // 卡矩形 = 卡本地客户区矩形 → **父容器客户区**（唯一换算入口；尺寸取 ClientSize 而非 Size）；
+                // 外盒与裁剪带都取自框架几何（SurfaceShadowBand 的唯一对外形态），宿主不再自算外扩。
+                var space = SpaceOf(child);
+                var cardRect = space.CardInParent(child.ClientSize);
+                // 与贴图门**同一契约**：覆盖 + 尺寸匹配才补带（面偏大/偏小同样拒画，否则整条彩环按旧面尺寸
+                // 落到父画布上）；期望面尺寸与子控件贴图门同一算法（卡面自报 DIP 几何 + 当前客户区像素）。
+                var expectedFace = SurfaceFaceGeometry.ExpectedFaceSizeOfCard(
+                    card.FaceBoundsDip, card.Bounds, child.ClientSize, space.Scale);
+                var fit = SurfaceFaceGeometry.FitOfFace(cardRect, faceSize, expectedFace);
+                if (!fit.Matches) continue;
+                // 外扩**只走正算**（ComputePadPx，与 InvalidateShadowBand / 失效范围同一来源）：
+                // 旧实现从面尺寸反推（ShadowBandOfFace），奇数外扩在两侧被对半截断成不同的整数，
+                // 于是「画出来的环」与「失效的环」各有一套宽度（03 §3.1 的 1px 错位）。
+                var pad = SurfaceFaceGeometry.ComputePadPx(state?.Session?.Material, space.Scale);
+                using var band = SurfaceFaceGeometry.ShadowBand(cardRect, pad);
+                var saved = graphics.Save();
+                try
+                {
+                    graphics.SetClip(band, CombineMode.Intersect);
+                    graphics.DrawImageUnscaled(face, fit.OuterPx.Location);
+                }
+                finally
+                {
+                    graphics.Restore(saved);
+                }
             }
-            finally
+            catch (Exception ex) when (SurfaceFaceVisibility.IsGdiFailure(ex))
             {
-                graphics.Restore(saved);
+                // 单卡 GDI 失败只跳过本卡：其余卡照常落笔，不级联为 ThreadException / refresh.failed。
+                continue;
             }
         }
     }

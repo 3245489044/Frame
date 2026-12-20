@@ -69,6 +69,20 @@ public readonly record struct SurfaceFrameAdvanceKey(
 
     /// <summary>槽禁用信号；作为附加维度参与 record 判等，保留已发布的七参数构造与解构签名。</summary>
     public bool SlotDisabled { get; init; }
+
+    /// <summary>
+    /// 进度核心是否相同（忽略在途数 / 滞后面数这类随回读抖动的计数）。
+    /// <para>停止态下只有核心事实变化才算新信息；仅 <see cref="PendingRenders"/> /
+    /// <see cref="StaleFaces"/> 抖动不得重开一集（否则 recovered→halted 空转、episode 反复撞 cap）。</para>
+    /// </summary>
+    public bool SameProgress(in SurfaceFrameAdvanceKey other)
+        => Signature == other.Signature
+           && MissingFaces == other.MissingFaces
+           && AbsenceTotal == other.AbsenceTotal
+           && SubmittedNotRead == other.SubmittedNotRead
+           && ReadbackRejected == other.ReadbackRejected
+           && NeedsGlassRecovery == other.NeedsGlassRecovery
+           && SlotDisabled == other.SlotDisabled;
 }
 
 /// <summary>协议中立的载体可见性；WinForms 枚举由载体适配器映射，避免 Share 反向依赖 WinForms。</summary>
@@ -209,6 +223,7 @@ public sealed class SurfaceFrameAdvanceProtocol
     private bool _startAnnounced;
     private bool _recoveryPending;
     private long _episodeId;
+    private long _episodeRepeatedHalt;
     private long _tick;
 
     private bool _hasVisibility;
@@ -363,14 +378,23 @@ public sealed class SurfaceFrameAdvanceProtocol
                 "no-progress" or "episode-cap" => haltReason.Length == 0,
                 _ => false,
             };
-            if (_hasHaltKey && key == _haltKey && sameReason)
+            if (_hasHaltKey && sameReason && key == _haltKey)
                 return Finalize(SurfaceFrameAdvanceDecision.Halt, _halt?.Reason ?? haltReason, SurfaceFrameEpisodeEvent.None, input);
+
+            // 停止态下只有进度核心变化（缺面签名/缺面数/缺面分布/恢复信号）才算新事实；
+            // 仅 PendingRenders / StaleFaces 抖动时保持停止态（只刷新键），不重开 episode。
+            if (_hasHaltKey && sameReason && _haltKey.SameProgress(key))
+            {
+                _haltKey = key;
+                return Finalize(SurfaceFrameAdvanceDecision.Halt, _halt?.Reason ?? haltReason, SurfaceFrameEpisodeEvent.None, input);
+            }
 
             _halted = false;
             _hasHaltKey = false;
             _episodeBeats = 0;
             _noProgressBeats = 0;
             _hasLastKey = false;
+            _episodeRepeatedHalt = 0;
             _recoveryPending = _hasEpisode;
         }
 
@@ -476,6 +500,7 @@ public sealed class SurfaceFrameAdvanceProtocol
                 if (_recoveryPending)
                 {
                     _episodeId++;
+                    _episodeRepeatedHalt = 0;
                     evt = SurfaceFrameEpisodeEvent.Recovered;
                     _recoveryPending = false;
                 }
@@ -491,7 +516,10 @@ public sealed class SurfaceFrameAdvanceProtocol
             case SurfaceFrameAdvanceDecision.Halt:
                 _counters = _counters with { Halt = _counters.Halt + 1 };
                 if (evt == SurfaceFrameEpisodeEvent.None)
+                {
                     _counters = _counters with { RepeatedHalt = _counters.RepeatedHalt + 1 };
+                    _episodeRepeatedHalt++;
+                }
                 break;
         }
 
@@ -501,7 +529,8 @@ public sealed class SurfaceFrameAdvanceProtocol
             _halt = halt with
             {
                 Transitions = _counters.HaltTransitions,
-                Repeated = _counters.RepeatedHalt,
+                // 按集计数：新 episode 重开时清零，避免跨缺失/跨集累计成不可读的大数。
+                Repeated = _episodeRepeatedHalt,
                 AgeMs = age,
             };
         }

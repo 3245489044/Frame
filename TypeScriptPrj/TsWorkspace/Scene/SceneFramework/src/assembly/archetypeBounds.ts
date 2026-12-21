@@ -51,8 +51,9 @@ export function decodeRow(row: Array<number | string | object | null>): DecodedR
     return d;
   }
   if (k === "t") {
+    // ["t", pos, r, len, mi, seg, fil, rot?] —— 第 6 槽是端部圆角 fil（builder pipe.fillet 消费）。
     d.pos = row[1] as Vec3; d.r = row[2] as number; d.len = row[3] as number; d.mi = row[4] as number;
-    d.seg = row[5] as number; d.thick = row[6] as number; d.rot = (row[7] as Vec3) ?? null;
+    d.seg = row[5] as number; d.fil = row[6] as number; d.rot = (row[7] as Vec3) ?? null;
     return d;
   }
   if (k === "l") {

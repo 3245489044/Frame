@@ -3,7 +3,7 @@
  */
 
 import { clamp01, fbm2, mixN, noise2, smooth01, tileFbm } from "../noise.js";
-import { sampleProfile, type MaterialProfile } from "../profile.js";
+import { applyProfileOverrides, sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readNum, type Params, type Rgb } from "../params.js";
 import { blotchMask, scratchLines } from "../features.js";
 import { composeSample, rustLayer } from "../sampleBuilder.js";
@@ -14,7 +14,7 @@ import type { PresetFactory } from "./types.js";
 const brushedMetal: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.62, 0.64, 0.66] as Rgb);
   const stretch = readNum(params, "aniso", 18);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.2, 0.34],
     metalness: 1,
@@ -27,7 +27,7 @@ const brushedMetal: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0,
     seed: 9,
-  };
+  }, params);
   return (u, v) => {
     // 横向拉长：u 低频、v 高频 → 拉丝。
     const sample = sampleProfile(profile, u, v);
@@ -52,7 +52,7 @@ const rust: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.32, 0.2, 0.13] as Rgb);
   const rustAmount = readNum(params, "rustAmount", 0.6);
   const scale = readNum(params, "scale", 5);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.35, 0.92],
     metalness: 0.85,
@@ -65,7 +65,7 @@ const rust: PresetFactory = (params: Params) => {
     wear: 0.3,
     weathering: 0.4,
     seed: 37,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const blotch = tileFbm(u * scale, v * scale, 3, 4);
@@ -95,7 +95,7 @@ const rust: PresetFactory = (params: Params) => {
 const scratchPaint: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.3, 0.32, 0.34] as Rgb);
   const scratch = readNum(params, "scratch", 24);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.3, 0.5],
     metalness: 0.1,
@@ -108,7 +108,7 @@ const scratchPaint: PresetFactory = (params: Params) => {
     wear: 0.15,
     weathering: 0.1,
     seed: 41,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     // v 高频、u 低频 → 纵向细线；阈值化挑出稀疏划痕。
@@ -133,7 +133,7 @@ const corrugated: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.43, 0.47, 0.52] as Rgb);
   const pitch = Math.max(2, readNum(params, "pitch", 10));
   const rustK = readNum(params, "rust", 1);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.42, 0.58],
     metalness: 0.72,
@@ -146,7 +146,7 @@ const corrugated: PresetFactory = (params: Params) => {
     wear: 0.15,
     weathering: 0.25,
     seed: 59,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const TAU = Math.PI * 2;
@@ -216,7 +216,7 @@ const corrugated: PresetFactory = (params: Params) => {
 const galvanized: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.56, 0.58, 0.6] as Rgb);
   const rustK = readNum(params, "rust", 1);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.28, 0.42],
     metalness: 1,
@@ -229,7 +229,7 @@ const galvanized: PresetFactory = (params: Params) => {
     wear: 0.1,
     weathering: 0.2,
     seed: 31,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const spangle = tileFbm(u, v, 22, 2);
@@ -271,7 +271,7 @@ const galvanized: PresetFactory = (params: Params) => {
 
 const gunmetal: PresetFactory = (params: Params) => {
   const tone = readNum(params, "tone", 0.16);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: [tone, tone, tone * 1.04],
     roughRange: [0.45, 0.6],
     metalness: 0.92,
@@ -284,7 +284,7 @@ const gunmetal: PresetFactory = (params: Params) => {
     wear: 0.15,
     weathering: 0.1,
     seed: 23,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const fine = tileFbm(u, v, 160, 3);
@@ -318,7 +318,7 @@ const gunmetal: PresetFactory = (params: Params) => {
 
 const paintedSteel: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.52, 0.53, 0.52] as Rgb);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.32, 0.44],
     metalness: 0,
@@ -331,7 +331,7 @@ const paintedSteel: PresetFactory = (params: Params) => {
     wear: 0.2,
     weathering: 0.15,
     seed: 29,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const fine = tileFbm(u, v, 200, 2);

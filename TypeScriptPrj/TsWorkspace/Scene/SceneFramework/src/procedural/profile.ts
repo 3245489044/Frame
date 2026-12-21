@@ -122,3 +122,44 @@ export function sampleProfile(p: MaterialProfile, u: number, v: number, scale = 
 function u01(value: number): number {
   return clamp01(value);
 }
+
+/**
+ * 剖面可覆盖键 → 允许区间。预设工厂先用 `applyProfileOverrides` 把 `surface.params`
+ * 里的剖面键覆盖到默认剖面上，再交给采样管线：配方只写想改的幅度，不复制整份剖面。
+ * `seed` 影响噪声哈希盐（整数化），其余为 0..1 幅度。
+ */
+export const PROFILE_OVERRIDE_RANGES: Readonly<Record<string, readonly [number, number]>> = Object.freeze({
+  colorVariation: [0, 1],
+  roughnessVar: [0, 1],
+  bumpAmp: [0, 1],
+  wear: [0, 1],
+  weathering: [0, 1],
+  seed: [0, 100000],
+});
+
+/** 剖面覆盖键清单（surfaceMeta 白名单与预设工厂共用同一真源）。 */
+export const PROFILE_OVERRIDE_KEYS: readonly string[] = Object.freeze(Object.keys(PROFILE_OVERRIDE_RANGES));
+
+/**
+ * 把表面参数里的剖面键叠加到预设默认剖面。
+ *
+ * 只认 `PROFILE_OVERRIDE_RANGES` 里列出的键；非有限数忽略，越界夹回区间；
+ * 未写任何剖面键时原样返回默认对象（零开销，存量输出逐位不变）。
+ */
+export function applyProfileOverrides(
+  base: MaterialProfile,
+  params: Readonly<Record<string, unknown>>,
+): MaterialProfile {
+  let out = base;
+  for (const key of PROFILE_OVERRIDE_KEYS) {
+    const raw = params[key];
+    if (typeof raw !== "number" || !Number.isFinite(raw)) continue;
+    const [min, max] = PROFILE_OVERRIDE_RANGES[key] as readonly [number, number];
+    const value = key === "seed" ? Math.round(Math.min(max, Math.max(min, raw))) : Math.min(max, Math.max(min, raw));
+    if (value !== (base as unknown as Record<string, number>)[key]) {
+      if (out === base) out = { ...base };
+      (out as unknown as Record<string, number>)[key] = value;
+    }
+  }
+  return out;
+}

@@ -3,7 +3,7 @@
  */
 
 import { clamp01, mixN, smooth01, tileFbm } from "../noise.js";
-import { sampleProfile, type MaterialProfile } from "../profile.js";
+import { applyProfileOverrides, sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readNum, type Params, type Rgb } from "../params.js";
 import { cellSpots, crackBand } from "../features.js";
 import { composeSample } from "../sampleBuilder.js";
@@ -13,7 +13,7 @@ import type { PresetFactory } from "./types.js";
 
 const concrete: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.36, 0.36, 0.36] as Rgb);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.78, 0.9],
     metalness: 0,
@@ -26,7 +26,7 @@ const concrete: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0.2,
     seed: 3,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const patches = tileFbm(u * 2, v * 2, 2, 3);
@@ -42,7 +42,7 @@ const concrete: PresetFactory = (params: Params) => {
 
 const asphalt: PresetFactory = (params: Params) => {
   const darkness = readNum(params, "darkness", 0.085);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: [darkness * 1.02, darkness, darkness * 0.97],
     roughRange: [0.84, 0.94],
     metalness: 0.02,
@@ -55,7 +55,7 @@ const asphalt: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0.3,
     seed: 13,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const agg = tileFbm(u, v, 160, 3) * 0.55 + tileFbm(u, v, 420, 2) * 0.45;
@@ -81,7 +81,7 @@ const asphalt: PresetFactory = (params: Params) => {
 const dirt: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.34, 0.28, 0.19] as Rgb);
   const dry = readNum(params, "dry", 0.5);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.9, 0.98],
     metalness: 0.01,
@@ -94,7 +94,7 @@ const dirt: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0.15,
     seed: 17,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const macro = tileFbm(u, v, 3, 4);
@@ -124,7 +124,7 @@ const dirt: PresetFactory = (params: Params) => {
 
 const gravel: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.38, 0.36, 0.33] as Rgb);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.82, 0.92],
     metalness: 0.01,
@@ -137,7 +137,7 @@ const gravel: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0.2,
     seed: 21,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const stones = cellSpots(u, v, 34, 0.55, 0.5);
@@ -169,7 +169,7 @@ const gravel: PresetFactory = (params: Params) => {
 const concreteSlab: PresetFactory = (params: Params) => {
   const tone = readNum(params, "tone", 0.53);
   const jointK = readNum(params, "joint", 1);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: [tone, tone, tone * 0.96],
     roughRange: [0.72, 0.92],
     metalness: 0,
@@ -182,7 +182,7 @@ const concreteSlab: PresetFactory = (params: Params) => {
     wear: 0.1,
     weathering: 0.35,
     seed: 7,
-  };
+  }, params);
   return (u, v) => {
     const base = sampleProfile(profile, u, v);
     const mid = tileFbm(u, v, 12, 5);

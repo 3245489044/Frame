@@ -75,7 +75,7 @@ const cellsOf = (d: DecodedRow): Record<string, number> => {
     c.sx = s[0]; c.sy = s[1]; c.sz = s[2];
   }
   if (d.k === "p") { c.r = d.r as number; c.h = d.h as number; c.fil = d.fil as number; }
-  if (d.k === "t") { c.r = d.r as number; c.len = d.len as number; c.thick = d.thick as number; }
+  if (d.k === "t") { c.r = d.r as number; c.len = d.len as number; c.fil = d.fil as number; }
   if (d.k === "l") {
     (d.profile ?? []).forEach((pt, i) => { c[`pf${i}x`] = pt[0]; c[`pf${i}y`] = pt[1]; });
     c.thick = d.thick as number;

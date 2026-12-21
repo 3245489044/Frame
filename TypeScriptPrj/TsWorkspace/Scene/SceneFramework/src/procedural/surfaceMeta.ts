@@ -16,6 +16,7 @@ export interface SurfacePresetMeta {
 }
 
 import { STONE_PARAM_KEYS } from "./presets/stone.js";
+import { PROFILE_OVERRIDE_KEYS } from "./profile.js";
 
 const PBR_OUTPUTS = ["albedo", "normal", "orm"] as const;
 
@@ -75,29 +76,33 @@ export function isOpticalSurfacePreset(preset: string | null | undefined): boole
  * 与 `STONE_PARAM_KEYS`（石材侧已内置 assertKnownParams 硬校验）同口径；
  * 其余族在此登记，供 SceneBake / 质量门禁 / 运行时校验共用，避免"声明了不读"的
  * 死参数混进配方（死参数审计 `unknownSurfaceParams` 的真源）。
+ *
+ * 剖面覆盖键（`PROFILE_OVERRIDE_KEYS`：colorVariation / roughnessVar / bumpAmp / wear /
+ * weathering / seed）由 `applyProfileOverrides` 在预设工厂入口统一消费，凡走剖面采样的
+ * 预设都可挂，故统一展开追加；石材族另走 `STONE_PARAM_KEYS` 自带剖面口径，不在其中。
  */
 export const SURFACE_PRESET_PARAM_KEYS: Readonly<Record<string, readonly string[]>> = {
-  brushed_metal: ["baseColor", "aniso"],
-  rust: ["baseColor", "rustAmount", "scale"],
-  scratch_paint: ["baseColor", "scratch"],
-  corrugated: ["baseColor", "pitch", "rust"],
-  galvanized: ["baseColor", "rust"],
-  gunmetal: ["tone"],
-  painted_steel: ["baseColor"],
-  wood: ["baseColor", "rings"],
-  weathered_wood: ["baseColor", "rings"],
-  wood_boards: ["boards", "rings"],
-  concrete: ["baseColor"],
-  concrete_slab: ["tone", "joint"],
-  asphalt: ["darkness"],
-  dirt: ["baseColor", "dry"],
-  gravel: ["baseColor"],
-  fabric: ["baseColor", "weave"],
-  rubber: ["baseColor"],
-  cloth_weave: ["baseColor", "weave", "slub"],
-  tech_weave: ["baseColor", "ribColor", "weave", "ribs", "ribWidth"],
-  skin: ["baseColor", "flushColor", "scale", "flush", "pores"],
-  hair_strand: ["baseColor", "tipColor", "strands", "aniso"],
+  brushed_metal: ["baseColor", "aniso", ...PROFILE_OVERRIDE_KEYS],
+  rust: ["baseColor", "rustAmount", "scale", ...PROFILE_OVERRIDE_KEYS],
+  scratch_paint: ["baseColor", "scratch", ...PROFILE_OVERRIDE_KEYS],
+  corrugated: ["baseColor", "pitch", "rust", ...PROFILE_OVERRIDE_KEYS],
+  galvanized: ["baseColor", "rust", ...PROFILE_OVERRIDE_KEYS],
+  gunmetal: ["tone", ...PROFILE_OVERRIDE_KEYS],
+  painted_steel: ["baseColor", ...PROFILE_OVERRIDE_KEYS],
+  wood: ["baseColor", "rings", ...PROFILE_OVERRIDE_KEYS],
+  weathered_wood: ["baseColor", "rings", ...PROFILE_OVERRIDE_KEYS],
+  wood_boards: ["boards", "rings", ...PROFILE_OVERRIDE_KEYS],
+  concrete: ["baseColor", ...PROFILE_OVERRIDE_KEYS],
+  concrete_slab: ["tone", "joint", ...PROFILE_OVERRIDE_KEYS],
+  asphalt: ["darkness", ...PROFILE_OVERRIDE_KEYS],
+  dirt: ["baseColor", "dry", ...PROFILE_OVERRIDE_KEYS],
+  gravel: ["baseColor", ...PROFILE_OVERRIDE_KEYS],
+  fabric: ["baseColor", "weave", ...PROFILE_OVERRIDE_KEYS],
+  rubber: ["baseColor", ...PROFILE_OVERRIDE_KEYS],
+  cloth_weave: ["baseColor", "weave", "slub", ...PROFILE_OVERRIDE_KEYS],
+  tech_weave: ["baseColor", "ribColor", "weave", "ribs", "ribWidth", ...PROFILE_OVERRIDE_KEYS],
+  skin: ["baseColor", "flushColor", "scale", "flush", "pores", ...PROFILE_OVERRIDE_KEYS],
+  hair_strand: ["baseColor", "tipColor", "strands", "aniso", ...PROFILE_OVERRIDE_KEYS],
   glass_smooth: ["baseColor"],
   ...STONE_PARAM_KEYS,
 };

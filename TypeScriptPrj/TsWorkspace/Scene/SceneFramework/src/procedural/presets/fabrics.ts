@@ -3,7 +3,7 @@
  */
 
 import { clamp01, fbm2, mixN, noise2, tileFbm } from "../noise.js";
-import { sampleProfile, type MaterialProfile } from "../profile.js";
+import { applyProfileOverrides, sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readNum, type Params, type Rgb } from "../params.js";
 import { weavePoint } from "../features.js";
 import { composeSample } from "../sampleBuilder.js";
@@ -14,7 +14,7 @@ import type { PresetFactory } from "./types.js";
 const fabric: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.22, 0.24, 0.28] as Rgb);
   const weave = readNum(params, "weave", 40);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.86, 0.95],
     metalness: 0,
@@ -27,7 +27,7 @@ const fabric: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0,
     seed: 47,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const wu = noise2(u * weave, v * weave * 0.6);
@@ -49,7 +49,7 @@ const fabric: PresetFactory = (params: Params) => {
 
 const rubber: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.07, 0.07, 0.08] as Rgb);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.84, 0.96],
     metalness: 0,
@@ -62,7 +62,7 @@ const rubber: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0,
     seed: 5,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const macro = tileFbm(u * 3, v * 3, 2, 2);
@@ -84,7 +84,7 @@ const clothWeave: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.20, 0.23, 0.30] as Rgb);
   const weave = readNum(params, "weave", 96);
   const slub = readNum(params, "slub", 0.35);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.8, 0.9],
     metalness: 0,
@@ -97,7 +97,7 @@ const clothWeave: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0,
     seed: 71,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const { warp, weft, knot } = weavePoint(u, v, weave, 0.08);
@@ -126,7 +126,7 @@ const techWeave: PresetFactory = (params: Params) => {
   const weave = readNum(params, "weave", 110);
   const ribs = readNum(params, "ribs", 12);
   const ribWidth = readNum(params, "ribWidth", 0.16);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.5, 0.66],
     metalness: 0.04,
@@ -139,7 +139,7 @@ const techWeave: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0,
     seed: 73,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const { warp, weft } = weavePoint(u, v, weave, 0.08);

@@ -59,6 +59,43 @@ export function dedupeProfile(points: readonly P2[], epsilon = 1e-7): P2[] {
 }
 
 /**
+ * 剔除轮廓上的共线冗余顶点（含近共线：正弦夹角 ≤ epsilon）。
+ *
+ * 为什么需要：THREE.ExtrudeGeometry 的端盖三角化（earcut）对「设计上共线、浮点噪声下不严格共线」的
+ * 顶点会切出零面积三角——阶梯剖面各级踏步外角都落在同一条斜线上，三点叉积常是 1e-17 量级，
+ * 量化进 GLB 就成了 geom-degenerate。共线点对轮廓几何没有任何贡献，去掉后形状严格不变，
+ * 端盖/侧壁还少几片碎三角。
+ */
+export function pruneCollinear(points: readonly P2[], epsilon = 1e-9): P2[] {
+  const out: P2[] = points.map(([x, y]) => [x, y] as P2);
+  let changed = true;
+  while (changed && out.length > 3) {
+    changed = false;
+    for (let i = 0; i < out.length; i += 1) {
+      const a = out[(i + out.length - 1) % out.length]!;
+      const b = out[i]!;
+      const c = out[(i + 1) % out.length]!;
+      const ux = b[0] - a[0];
+      const uy = b[1] - a[1];
+      const vx = c[0] - b[0];
+      const vy = c[1] - b[1];
+      const lu = Math.hypot(ux, uy);
+      const lv = Math.hypot(vx, vy);
+      if (lu === 0 || lv === 0) continue; // 重复点由 dedupeProfile 处理
+      const sin = Math.abs(ux * vy - uy * vx) / (lu * lv);
+      // 只删严格落在 a→c 段内的点（点积 > 0 且投影不过端点），避免误删 180° 回折的尖刺。
+      const dot = ux * vx + uy * vy;
+      if (sin <= epsilon && dot > 0) {
+        out.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * 圆角多边形：逐角半径 + 相切圆弧。
  *
  * 半径 0 或夹角接近平角时保留尖角；`segs` 决定圆角带宽段数。
@@ -673,13 +710,64 @@ function fitHoleInside(
   return scaled(lo);
 }
 
+/**
+ * 剔除零面积三角并压紧顶点（非索引/索引几何都处理）。
+ *
+ * THREE.ExtrudeGeometry 的端盖由 earcut 三角化：阶梯剖面各级踏步外角落在同一条斜线上，
+ * 三点在数学上共线、浮点噪声下叉积是 1e-17 量级，earcut 会把它当凸耳朵切出来——
+ * 量化进 GLB 就是 geom-degenerate。这里在几何出厂前统一过滤面积 < areaEps 的三角；
+ * 零面积三角不贡献任何表面，删掉不改变外观，也不会让邻边变成非流形（非流形只数 >2 面共边）。
+ */
+function dropDegenerateTriangles(geometry: THREE.BufferGeometry, areaEps = 1e-8): THREE.BufferGeometry {
+  const pos = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  if (!pos) return geometry;
+  const index = geometry.getIndex();
+  const triCount = Math.floor((index ? index.count : pos.count) / 3);
+  const keep: number[] = [];
+  for (let t = 0; t < triCount; t += 1) {
+    const ia = index ? index.getX(t * 3) : t * 3;
+    const ib = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const ic = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    const ax = pos.getX(ia), ay = pos.getY(ia), az = pos.getZ(ia);
+    const ux = pos.getX(ib) - ax, uy = pos.getY(ib) - ay, uz = pos.getZ(ib) - az;
+    const vx = pos.getX(ic) - ax, vy = pos.getY(ic) - ay, vz = pos.getZ(ic) - az;
+    const cx = uy * vz - uz * vy;
+    const cy = uz * vx - ux * vz;
+    const cz = ux * vy - uy * vx;
+    if (0.5 * Math.hypot(cx, cy, cz) > areaEps) keep.push(t);
+  }
+  if (keep.length === triCount) return geometry;
+  const out = new THREE.BufferGeometry();
+  for (const [name, rawAttr] of Object.entries(geometry.attributes)) {
+    const attr = rawAttr as THREE.BufferAttribute;
+    const itemSize = attr.itemSize;
+    const src = attr.array as Float32Array;
+    const dst = new Float32Array(keep.length * 3 * itemSize);
+    let o = 0;
+    for (const t of keep) {
+      for (let k = 0; k < 3; k += 1) {
+        const vi = index ? index.getX(t * 3 + k) : t * 3 + k;
+        for (let c = 0; c < itemSize; c += 1) dst[o++] = src[vi * itemSize + c]!;
+      }
+    }
+    out.setAttribute(name, new THREE.BufferAttribute(dst, itemSize, attr.normalized));
+  }
+  for (const group of geometry.groups) {
+    // 端盖/侧壁分组仅对多材质有用；本库挤出件单材质，整段保留为一组即可。
+    out.addGroup(0, keep.length * 3, group.materialIndex ?? 0);
+    break;
+  }
+  geometry.dispose();
+  return out;
+}
+
 /** 带倒角与孔的轮廓挤出（参考 `SE`）。生成时从 z=0 起，跨度为 `depth`。 */
 export function extrudeSolid(options: ExtrudeOptions): THREE.BufferGeometry {
-  const profile = dedupeProfile(options.profile);
+  const profile = pruneCollinear(dedupeProfile(options.profile));
   const extent = profileExtent(profile);
   const holes: P2[][] = [];
   for (const hole of options.holes ?? []) {
-    const points = dedupeProfile(hole);
+    const points = pruneCollinear(dedupeProfile(hole));
     if (points.length >= 3) holes.push(points);
   }
   let bevel = Math.max(0, Math.min(options.bevel ?? 0, extent * 0.42, options.depth / 2 - MIN_DEPTH));
@@ -704,16 +792,18 @@ export function extrudeSolid(options: ExtrudeOptions): THREE.BufferGeometry {
   for (const hole of holes) {
     shape.holes.push(new THREE.Path(hole.map(([x, y]) => new THREE.Vector2(x, y))));
   }
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: inner,
-    bevelEnabled: bevel > 0,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelOffset: -bevel,
-    bevelSegments: Math.max(1, options.bevelSegments ?? 2),
-    steps: 1,
-    curveSegments: options.curveSegments ?? 6,
-  });
+  const geometry = dropDegenerateTriangles(
+    new THREE.ExtrudeGeometry(shape, {
+      depth: inner,
+      bevelEnabled: bevel > 0,
+      bevelThickness: bevel,
+      bevelSize: bevel,
+      bevelOffset: -bevel,
+      bevelSegments: Math.max(1, options.bevelSegments ?? 2),
+      steps: 1,
+      curveSegments: options.curveSegments ?? 6,
+    }),
+  );
   // 不传 paint 就只要几何：库里的件很多不带顶点表面，这里不能强制上色。
   if (!options.paint) {
     creaseNormals(geometry, options.crease ?? 50);

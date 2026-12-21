@@ -73,24 +73,56 @@ function candidates<T>(pool: DrawPool<T>, filter?: DrawConstraint<T>): DrawItem<
 }
 
 /**
+ * 轮盘边界与退化策略（所有调用点显式选择，禁止各写一套累加循环）：
+ * - `zeroTotal`：有效权重和 ≤ 0 时的结果；`uniform` 全条目等概率（框架默认）、`first` 取首项、`null` 无结果；
+ * - `boundary`：落点恰好等于累计权重时的归属；`lt` 归下一项（框架默认），`le` 归当前项（旧玩法轮盘口径）。
+ */
+export interface RoulettePolicy {
+  readonly zeroTotal?: 'uniform' | 'first' | 'null';
+  readonly boundary?: 'lt' | 'le';
+}
+
+/** 权重合法化：只接受有限正数，其余按 0 处理；负权重不再污染总权重与命中区间。 */
+function positiveWeight(weight: number): number {
+  return Number.isFinite(weight) && weight > 0 ? weight : 0;
+}
+
+/** 落点钳到 [0, 1)；非法值按 0。 */
+function safeRoll(roll: number): number {
+  if (!Number.isFinite(roll)) return 0;
+  if (roll <= 0) return 0;
+  return Math.min(roll, 1 - Number.EPSILON);
+}
+
+/**
  * 裸表轮盘核心（无账本、无上下文）：
  * - 空表返回 `null`；
- * - 权重全为 0 / 负时按 `roll` 等概率取一件，而不是除零；
+ * - 权重先合法化（负数 / NaN 视为 0），不再出现负权重扭曲分布；
+ * - 有效权重和 ≤ 0 时按 `policy.zeroTotal`（默认等概率取一件）；
  * - 否则累加权重后按 `roll` 落点取；浮点兜底归最后一项。
  * `roll ∈ [0,1)`；上层各自负责权重预处理与随机数来源。
  */
 export function roulettePick<T>(
   entries: readonly WeightedEntry<T>[],
   roll: number,
+  policy: RoulettePolicy = {},
 ): WeightedEntry<T> | null {
   if (entries.length === 0) return null;
+  const r = safeRoll(roll);
+  const weights = entries.map((entry) => positiveWeight(entry.weight));
   let total = 0;
-  for (const entry of entries) total += entry.weight;
-  if (!(total > 0)) return entries[Math.min(entries.length - 1, Math.floor(roll * entries.length))]!;
-  let threshold = roll * total;
-  for (const entry of entries) {
-    threshold -= entry.weight;
-    if (threshold < 0) return entry;
+  for (const weight of weights) total += weight;
+  if (!(total > 0)) {
+    const zeroTotal = policy.zeroTotal ?? 'uniform';
+    if (zeroTotal === 'null') return null;
+    if (zeroTotal === 'first') return entries[0]!;
+    return entries[Math.min(entries.length - 1, Math.floor(r * entries.length))]!;
+  }
+  let threshold = r * total;
+  const hitWhenZero = policy.boundary === 'le';
+  for (let index = 0; index < entries.length; index += 1) {
+    threshold -= weights[index]!;
+    if (hitWhenZero ? threshold <= 0 : threshold < 0) return entries[index]!;
   }
   return entries[entries.length - 1]!;
 }

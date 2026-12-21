@@ -16,6 +16,7 @@ export type Vec3 = [number, number, number];
 
 import { composeWheelParts, type DetailLevel } from "./component.js";
 import { roundTo } from "../math/num.js";
+import { ROW_KIND_SCHEMA } from "./rowSchema.js";
 
 export interface MaterialDef {
   id: string;
@@ -129,7 +130,9 @@ export interface PartSpec {
   h?: number;
   len?: number;
   seg?: number;
+  /** 端部圆角：柱 p 与管 t 共用（行第 6 槽；管的口径对齐 builder pipe.fillet，不是壁厚）。 */
   fil?: number;
+  /** 壳厚：仅旋成 l 与扫掠 s 用（行第 6 / 7 槽）。 */
   thick?: number;
   /** 旋成：剖面 [半径, 轴向] */
   profile?: [number, number][];
@@ -197,7 +200,7 @@ export function resolveBevel(p: PartSpec): number {
   const size = (p.size as Vec3 | undefined) ?? [0, 0, 0];
   const minSide = Math.min(...size.map((v) => Math.abs(v)));
   const br = p.br === "auto" ? bevelRatioFor(minSide) : p.br;
-  const raw = br !== undefined ? br * minSide : (p.bevel ?? (p.k === "w" ? 0.008 : 0.012));
+  const raw = br !== undefined ? br * minSide : (p.bevel ?? (p.k === "w" ? ROW_KIND_SCHEMA.w.bevel : ROW_KIND_SCHEMA.c.bevel));
   if (!(raw > 0) || !(minSide > 0)) return 0;
   return Math.min(raw, minSide * 0.2);
 }
@@ -209,8 +212,8 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
     const bv = resolveBevel(p);
     // bevelSegments 的唯一默认来自 bevelSegmentsFor(minSide)：大块体给 4 段、中件 3 段、薄片 1–2 段。
     // 默认值 2 时不写 extra（省字节）；任何非 2 的档位都写进 extra，烘焙端读到的就是它。
-    const bs = p.bs ?? 2;
-    const extra = bs !== 2 ? { bs } : undefined;
+    const bs = p.bs ?? ROW_KIND_SCHEMA.c.bevelSegments;
+    const extra = bs !== ROW_KIND_SCHEMA.c.bevelSegments ? { bs } : undefined;
     // 尾槽字段（bl / w）必须有自己的一格：先占 rot（0 = 无旋转），再占 extra（{} = 无 bs）。
     // 否则 bs 取默认时不写 extra，尾槽会顶到 rot 那一格，烘焙端把对象当旋转读数直接报错。
     const needsTail = p.bl !== undefined || p.warp !== undefined;
@@ -229,43 +232,44 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
     return row;
   }
   if (p.k === "p") {
-    return ["p", vec3(p.pos), r4(p.r ?? 0), r4(p.h ?? 0), mi, p.seg ?? 14, r4(p.fil ?? 0), ...(rot ? [rot] : [])];
+    return ["p", vec3(p.pos), r4(p.r ?? 0), r4(p.h ?? 0), mi, p.seg ?? ROW_KIND_SCHEMA.p.segments, r4(p.fil ?? ROW_KIND_SCHEMA.p.fillet), ...(rot ? [rot] : [])];
   }
   if (p.k === "t") {
-    return ["t", vec3(p.pos), r4(p.r ?? 0), r4(p.len ?? 0), mi, p.seg ?? 14, r4(p.thick ?? 0), ...(rot ? [rot] : [])];
+    // 第 6 槽是端部圆角（builder pipe.fillet 消费），不是壁厚。
+    return ["t", vec3(p.pos), r4(p.r ?? 0), r4(p.len ?? 0), mi, p.seg ?? ROW_KIND_SCHEMA.t.segments, r4(p.fil ?? ROW_KIND_SCHEMA.t.fillet), ...(rot ? [rot] : [])];
   }
   if (p.k === "l") {
     const profile = (p.profile ?? []) as [number, number][];
     const prof = profile.map((v): [number, number] => [r4(v[0]), r4(v[1])]);
-    return ["l", vec3(p.pos), prof, mi, p.seg ?? 20, p.refine ?? 1, r4(p.thick ?? 0), ...(rot ? [rot] : [])];
+    return ["l", vec3(p.pos), prof, mi, p.seg ?? ROW_KIND_SCHEMA.l.segments, p.refine ?? ROW_KIND_SCHEMA.l.refine, r4(p.thick ?? ROW_KIND_SCHEMA.l.thickness), ...(rot ? [rot] : [])];
   }
   if (p.k === "x") {
     // 轮廓挤出：["x", pos, outline, mi, depth, bevel, rot?]
     const outline = ((p.outline ?? []) as [number, number][]).map((v): [number, number] => [r4(v[0]), r4(v[1])]);
-    return ["x", vec3(p.pos), outline, mi, r4(p.depth ?? 0.1), r4(p.bevel ?? 0), ...(rot ? [rot] : [])];
+    return ["x", vec3(p.pos), outline, mi, r4(p.depth ?? ROW_KIND_SCHEMA.x.depth), r4(p.bevel ?? ROW_KIND_SCHEMA.x.bevel), ...(rot ? [rot] : [])];
   }
   if (p.k === "s") {
     // 扫掠：["s", pos, spine, radii, mi, sides, refine, thick, rot?]
     const spine = (p.spine ?? []).map(vec3);
     const radii = Array.isArray(p.radii) ? p.radii.map(r4) : r4(p.radii ?? 0.1);
-    return ["s", vec3(p.pos), spine, radii, mi, p.sides ?? 16, p.refine ?? 2, r4(p.thick ?? 0), ...(rot ? [rot] : [])];
+    return ["s", vec3(p.pos), spine, radii, mi, p.sides ?? ROW_KIND_SCHEMA.s.sides, p.refine ?? ROW_KIND_SCHEMA.s.refine, r4(p.thick ?? ROW_KIND_SCHEMA.s.thickness), ...(rot ? [rot] : [])];
   }
-  return ["e", vec3(p.pos), vec3(p.size as Vec3), mi, p.seg ?? 14, p.rings ?? 8, ...(rot ? [rot] : [])];
+  return ["e", vec3(p.pos), vec3(p.size as Vec3), mi, p.seg ?? ROW_KIND_SCHEMA.e.segments, p.rings ?? ROW_KIND_SCHEMA.e.rings, ...(rot ? [rot] : [])];
 }
 
 export function triOf(p: PartSpec): number {
   if (p.k === "c") {
     // 圆角盒三角口径与烘焙端一致：12 + 16s + 16s²（s=1→44, s=2→108, s=3→204, s=4→332）；bevel=0 退化为 12 三角直角盒
     if (resolveBevel(p) <= 0) return 12;
-    const s = p.bs ?? 2;
+    const s = p.bs ?? ROW_KIND_SCHEMA.c.bevelSegments;
     return 12 + 16 * s + 16 * s * s;
   }
   if (p.k === "w") return resolveBevel(p) > 0 ? 96 : 12;
-  if (p.k === "p" || p.k === "t") return (p.seg ?? 14) * 4 + 8;
+  if (p.k === "p" || p.k === "t") return (p.seg ?? ROW_KIND_SCHEMA.p.segments) * 4 + 8;
   if (p.k === "l") {
     const n = (p.profile ?? []).length;
-    const seg = p.seg ?? 20;
-    const refine = p.refine ?? 1;
+    const seg = p.seg ?? ROW_KIND_SCHEMA.l.segments;
+    const refine = p.refine ?? ROW_KIND_SCHEMA.l.refine;
     return (n - 1) * seg * 2 * (refine + 1) + seg * 2;
   }
   if (p.k === "x") {
@@ -276,12 +280,12 @@ export function triOf(p: PartSpec): number {
   if (p.k === "s") {
     // 站数 = (脊线点-1)*refine+1；侧壁每段 sides*2，两端各一个 sides 三角的封口扇
     const pts = (p.spine ?? []).length;
-    const sides = p.sides ?? 16;
-    const refine = p.refine ?? 2;
+    const sides = p.sides ?? ROW_KIND_SCHEMA.s.sides;
+    const refine = p.refine ?? ROW_KIND_SCHEMA.s.refine;
     return (pts - 1) * refine * sides * 2 + 2 * sides;
   }
-  const seg = p.seg ?? 14;
-  const rings = p.rings ?? 8;
+  const seg = p.seg ?? ROW_KIND_SCHEMA.e.segments;
+  const rings = p.rings ?? ROW_KIND_SCHEMA.e.rings;
   return seg * rings * 2;
 }
 

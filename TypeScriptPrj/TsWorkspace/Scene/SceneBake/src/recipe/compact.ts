@@ -33,7 +33,7 @@
 
 import type { MaterialDecl, RepeatDecl, SceneBudget, SceneRecipe, Vec3Tuple } from "./schema.js";
 import type { PatternDecl, PatternPlacement, SceneDecl } from "scene-framework";
-import { PatternError, expandPattern, surfacePresetAllowedForFamily } from "scene-framework";
+import { PatternError, expandPattern, ROW_KIND_SCHEMA, surfacePresetAllowedForFamily } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { evaluateVariableExpression } from "./derive.js";
 
@@ -303,9 +303,10 @@ function decodePart(
 
   if (kind === "crate" || kind === "wall") {
     baseLength = 4;
+    const schema = kind === "wall" ? ROW_KIND_SCHEMA.w : ROW_KIND_SCHEMA.c;
     params = {
       size: readVec(row[offset + 1], `${label}.size`),
-      bevel: typeof row[offset + 3] === "number" ? row[offset + 3] : kind === "wall" ? 0.008 : 0.012,
+      bevel: typeof row[offset + 3] === "number" ? row[offset + 3] : schema.bevel,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   } else if (kind === "pillar") {
@@ -313,18 +314,18 @@ function decodePart(
     params = {
       radius: readNumber(row[offset + 1], `${label}.radius`),
       height: readNumber(row[offset + 2], `${label}.height`),
-      segments: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
-      fillet: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
+      segments: typeof row[offset + 4] === "number" ? row[offset + 4] : ROW_KIND_SCHEMA.p.segments,
+      fillet: typeof row[offset + 5] === "number" ? row[offset + 5] : ROW_KIND_SCHEMA.p.fillet,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   } else if (kind === "lathe") {
     baseLength = 6;
     params = {
       profile: row[offset + 1],
-      segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 20,
-      // 0 是紧凑行里的缺省回落哨兵（读取器合法区间 1–6），归一为缺省 1，不透传 0。
-      refine: row[offset + 4] === 0 ? 1 : typeof row[offset + 4] === "number" ? row[offset + 4] : 1,
-      thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
+      segments: typeof row[offset + 3] === "number" ? row[offset + 3] : ROW_KIND_SCHEMA.l.segments,
+      // 0 是紧凑行里的缺省回落哨兵（读取器合法区间 1–6），归一为缺省，不透传 0。
+      refine: row[offset + 4] === 0 ? ROW_KIND_SCHEMA.l.refine : typeof row[offset + 4] === "number" ? row[offset + 4] : ROW_KIND_SCHEMA.l.refine,
+      thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : ROW_KIND_SCHEMA.l.thickness,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   } else if (kind === "extrude") {
@@ -332,8 +333,8 @@ function decodePart(
     baseLength = 5;
     params = {
       outline: row[offset + 1],
-      depth: typeof row[offset + 3] === "number" ? row[offset + 3] : 0.1,
-      bevel: typeof row[offset + 4] === "number" ? row[offset + 4] : 0,
+      depth: typeof row[offset + 3] === "number" ? row[offset + 3] : ROW_KIND_SCHEMA.x.depth,
+      bevel: typeof row[offset + 4] === "number" ? row[offset + 4] : ROW_KIND_SCHEMA.x.bevel,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   } else if (kind === "sweep") {
@@ -342,9 +343,9 @@ function decodePart(
     params = {
       spine: row[offset + 1],
       radii: row[offset + 2],
-      sides: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
-      refine: row[offset + 5] === 0 ? 2 : typeof row[offset + 5] === "number" ? row[offset + 5] : 2,
-      thickness: typeof row[offset + 6] === "number" ? row[offset + 6] : 0,
+      sides: typeof row[offset + 4] === "number" ? row[offset + 4] : ROW_KIND_SCHEMA.s.sides,
+      refine: row[offset + 5] === 0 ? ROW_KIND_SCHEMA.s.refine : typeof row[offset + 5] === "number" ? row[offset + 5] : ROW_KIND_SCHEMA.s.refine,
+      thickness: typeof row[offset + 6] === "number" ? row[offset + 6] : ROW_KIND_SCHEMA.s.thickness,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   } else if (kind === "pipe") {
@@ -353,16 +354,16 @@ function decodePart(
     params = {
       radius: readNumber(row[offset + 1], `${label}.radius`),
       length: readNumber(row[offset + 2], `${label}.length`),
-      segments: typeof row[offset + 4] === "number" ? row[offset + 4] : 16,
-      fillet: typeof row[offset + 5] === "number" ? row[offset + 5] : 0,
+      segments: typeof row[offset + 4] === "number" ? row[offset + 4] : ROW_KIND_SCHEMA.t.segments,
+      fillet: typeof row[offset + 5] === "number" ? row[offset + 5] : ROW_KIND_SCHEMA.t.fillet,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   } else {
     baseLength = 5;
     params = {
       size: readVec(row[offset + 1], `${label}.size`),
-      segments: typeof row[offset + 3] === "number" ? row[offset + 3] : 16,
-      rings: typeof row[offset + 4] === "number" ? row[offset + 4] : 10,
+      segments: typeof row[offset + 3] === "number" ? row[offset + 3] : ROW_KIND_SCHEMA.e.segments,
+      rings: typeof row[offset + 4] === "number" ? row[offset + 4] : ROW_KIND_SCHEMA.e.rings,
       material: readMaterialId(mat, materials, `${label}.material`),
     };
   }
@@ -442,11 +443,11 @@ function compactPlaceSpec(
   if (code === "p") {
     synthetic = [code, zero, row["r"] ?? row["radius"], row["h"] ?? row["height"], mat, row["seg"] ?? row["segments"], row["fil"] ?? row["fillet"]];
   } else if (code === "l") {
-    synthetic = [code, zero, row["profile"], mat, row["seg"] ?? row["segments"], row["refine"] ?? 1, row["thickness"] ?? 0];
+    synthetic = [code, zero, row["profile"], mat, row["seg"] ?? row["segments"], row["refine"] ?? ROW_KIND_SCHEMA.l.refine, row["thickness"] ?? ROW_KIND_SCHEMA.l.thickness];
   } else if (code === "t") {
-    synthetic = [code, zero, row["r"] ?? row["radius"], row["len"] ?? row["length"], mat, row["seg"] ?? row["segments"], row["fil"] ?? row["fillet"] ?? 0];
+    synthetic = [code, zero, row["r"] ?? row["radius"], row["len"] ?? row["length"], mat, row["seg"] ?? row["segments"], row["fil"] ?? row["fillet"] ?? ROW_KIND_SCHEMA.t.fillet];
   } else if (code === "e") {
-    synthetic = [code, zero, row["s"] ?? row["size"], mat, row["seg"] ?? row["segments"], row["rings"] ?? 10];
+    synthetic = [code, zero, row["s"] ?? row["size"], mat, row["seg"] ?? row["segments"], row["rings"] ?? ROW_KIND_SCHEMA.e.rings];
   } else {
     // crate 行在 parts 里省略代号（第 0 位直接是坐标），合成行必须同构。
     synthetic = code === "c"

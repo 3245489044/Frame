@@ -3,7 +3,7 @@
  */
 
 import { clamp01, fbm2, noise2, smooth01, tileFbm } from "../noise.js";
-import { sampleProfile, type MaterialProfile } from "../profile.js";
+import { applyProfileOverrides, sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readNum, type Params, type Rgb } from "../params.js";
 import { composeSample } from "../sampleBuilder.js";
 import type { PresetFactory } from "./types.js";
@@ -16,7 +16,7 @@ const skin: PresetFactory = (params: Params) => {
   const scale = readNum(params, "scale", 3);
   const flushAmount = readNum(params, "flush", 0.35);
   const pores = readNum(params, "pores", 180);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.58, 0.66],
     metalness: 0,
@@ -29,7 +29,7 @@ const skin: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0,
     seed: 61,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const blush = smooth01(0.25, 0.85, tileFbm(u * scale, v * scale, 3, 3));
@@ -58,7 +58,7 @@ const hairStrand: PresetFactory = (params: Params) => {
   const tip = readColor(params, "tipColor", [0.30, 0.44, 0.72] as Rgb);
   const strands = readNum(params, "strands", 26);
   const aniso = readNum(params, "aniso", 0.06);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.28, 0.46],
     metalness: 0,
@@ -71,7 +71,7 @@ const hairStrand: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0,
     seed: 67,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     // 拉丝：u 方向细分多、v 方向几乎不变 → 竖向发束。

@@ -5,13 +5,13 @@
  * 本预设只保证"被引用时有合法采样器"，不产生拉丝 / 颗粒之类的微表面噪点。
  */
 
-import { sampleProfile, type MaterialProfile } from "../profile.js";
+import { applyProfileOverrides, sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, type Params, type Rgb } from "../params.js";
 import type { PresetFactory } from "./types.js";
 
 const glassSmooth: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.05, 0.085, 0.095] as Rgb);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.04, 0.1],
     metalness: 0,
@@ -24,7 +24,7 @@ const glassSmooth: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0,
     seed: 71,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     return {

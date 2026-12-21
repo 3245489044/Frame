@@ -2,18 +2,39 @@
  * 几何内核 · 屋盖平面求解（算法 C，P3 基础通用算法）。
  *
  * 先由轮廓 + 屋面类型生成**坡面拓扑**（每个坡面是檐线到脊线的平面四边形/三角面），
- * 再在坡面局部 (s 沿檐, t 沿坡) 坐标里二维铺板，最后给出覆盖率与闭合诊断。
- * 不再依赖"每跨一块板 + AABB 反推坡度"。
+ * 再在坡面局部 (s 沿檐, t 沿坡) 坐标里铺板，最后给出覆盖率与闭合诊断。
+ *
+ * 坡板落位只认件度量里的实测坡板契约（`PieceMetric.roof`）：
+ * - 分道按**水平进深 run**（道数 = ceil(坡面 run / 板 run)）；
+ * - 统一 `panelFrameOnPlane`：件檐口底边中点落到坡面 (s, runStart)，y 取坡面在檐底边处高度；
+ *   件上坡方向（slopeAxis + upDir）对齐坡面檐→脊方向；
+ * - 预倾斜件只做残差俯仰补偿（|Δpitch| ≤ ROOF_PITCH_TOL），超差报 pitch-mismatch；
+ * - 举折逐段按 `tan(mid(pitchBand))` 起坡，段端点按累计 rise 衔接。
  *
  * 纯函数、零 THREE、零随机。
  */
 
-import type { PieceMetric } from './metric.js';
+import type { PieceMetric, PieceRoofMetric } from './metric.js';
 import { rectCenter, rectU1, rectV1, type Rect2 } from './rect.js';
 import { tile2D, tileSpan, type Interval, type TileMode, type TilePolicy } from './tile.js';
 import type { PlacementFrame, Vec2 } from './frame.js';
 
 const EPS = 1e-9;
+
+/** 坡板实测坡角与坡面坡角允许的最大偏差（弧度）。 */
+export const ROOF_PITCH_TOL = 0.04;
+
+/** 坡板表面贴合判定阈值（米 / 无量纲 / 弧度）。 */
+export const ROOF_SURFACE_FIT = Object.freeze({
+  /** 檐口底边中点到坡面的竖直容差（米）。 */
+  eaveDetach: 0.02,
+  /** 板脊边（拟合坡面）越出屋脊线的容差（米）。 */
+  ridgePierce: 0.05,
+  /** 坡向点积下限。 */
+  headingDot: 0.999,
+  /** 有效坡角与坡面坡角差容差（弧度）。 */
+  pitchDelta: 0.04,
+});
 
 export type RoofKind = 'flat' | 'gable' | 'hip' | 'pyramid' | 'shed';
 
@@ -68,11 +89,14 @@ export interface RoofPanelNode extends PlacementFrame {
   readonly course: number;
   readonly scaleS: number;
   readonly scaleT: number;
+  /** 该道中心在坡面上的相对位置（0 = 檐口，1 = 脊线）。 */
   readonly tFrac: number;
+  /** 该道檐底边起点沿坡水平距离（米，从檐口起算）。 */
+  readonly runStart: number;
 }
 
 export interface RoofIssue {
-  readonly code: 'empty-panel' | 'eave-gap' | 'plane-coverage-short' | 'unsupported-kind';
+  readonly code: 'empty-panel' | 'eave-gap' | 'plane-coverage-short' | 'unsupported-kind' | 'pitch-mismatch';
   readonly message: string;
   readonly planeId?: string;
 }
@@ -80,23 +104,50 @@ export interface RoofIssue {
 export interface RoofPlanResult {
   readonly planes: readonly RoofPlane[];
   readonly panels: readonly RoofPanelNode[];
-  /** 坡面面积覆盖率（0–1，多坡面取最差）。 */
+  /** 坡面覆盖率（0–1，多坡面取最差）。 */
   readonly coverage: number;
   readonly courseMode: TileMode;
   readonly issues: readonly RoofIssue[];
 }
 
-/** 从件度量取坡板几何：宽（沿檐）与坡长。非坡板返回 undefined。 */
-export function roofPanelGeometry(panel: PieceMetric): { readonly width: number; readonly slopeLen: number } | undefined {
+/** 坡板几何摘要（全部来自实测契约，不再有半坡兜底）。 */
+export interface RoofPanelGeometry {
+  /** 沿檐宽（米）。 */
+  readonly width: number;
+  /** 全坡水平投影进深（米）。 */
+  readonly run: number;
+  /** 全坡竖直抬升（米）。 */
+  readonly rise: number;
+  /** 坡面斜长（米）。 */
+  readonly slopeLen: number;
+  /** 坡角（弧度）。 */
+  readonly pitch: number;
+}
+
+/** 从件度量取坡板几何；非坡板返回 undefined。 */
+export function roofPanelGeometry(panel: PieceMetric): RoofPanelGeometry | undefined {
   if (!panel.roof || panel.roof.flat) return undefined;
-  const width = panel.span.u;
-  const slopeLen = Math.hypot(panel.roof.run, panel.roof.rise);
-  if (width <= EPS || slopeLen <= EPS) return undefined;
-  return { width, slopeLen };
+  const roof = panel.roof;
+  if (roof.run <= EPS || roof.rise <= EPS || roof.spanU <= EPS) return undefined;
+  return {
+    width: roof.spanU,
+    run: roof.run,
+    rise: roof.rise,
+    slopeLen: Math.hypot(roof.run, roof.rise),
+    pitch: roof.pitch,
+  };
 }
 
 function dist(a: Vec2, b: Vec2): number {
   return Math.hypot(b.u - a.u, b.v - a.v);
+}
+
+function lerp(a: Vec2, b: Vec2, t: number): Vec2 {
+  return { u: a.u + (b.u - a.u) * t, v: a.v + (b.v - a.v) * t };
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
 }
 
 function makePlane(
@@ -130,13 +181,17 @@ function makePlane(
   };
 }
 
-/** 举折：把每条坡面按 curvatureSegments 的 t 边界切成若干子坡面；端点连续、末段脊口 = 原 ridgeY。 */
+/**
+ * 举折：把每条坡面按 curvatureSegments 的 t 边界切成若干子坡面。
+ * 每段坡角 = 该段 pitchBand 中点（几何真源），抬升 rise_k = run_k · tan(mid)；
+ * 段端点按累计 rise 衔接（seg[k+1].eaveY = seg[k].ridgeY），不再沿用单一斜率直线切段。
+ */
 function splitByCurvature(planes: readonly RoofPlane[], segments: readonly RoofCurvatureSegment[]): RoofPlane[] {
   const sorted = [...segments].sort((a, b) => a.t - b.t);
-  // 每段 { t, pitchBand }：t = 该段起点（首段从 0 起），末段到 1。
   const bounds: number[] = [...sorted.map((s) => s.t), 1];
   const out: RoofPlane[] = [];
   for (const plane of planes) {
+    let runningY = plane.eaveY;
     for (let k = 0; k < sorted.length; k += 1) {
       const t0 = bounds[k]!;
       const t1 = bounds[k + 1]!;
@@ -145,19 +200,18 @@ function splitByCurvature(planes: readonly RoofPlane[], segments: readonly RoofC
       const e1 = lerp(plane.eaveEnd, plane.ridgeEnd, t0);
       const r0 = lerp(plane.eaveStart, plane.ridgeStart, t1);
       const r1 = lerp(plane.eaveEnd, plane.ridgeEnd, t1);
-      const segEaveY = plane.eaveY + plane.rise * t0;
       const run = plane.run * (t1 - t0);
-      const riseRatio = plane.run <= EPS ? 0 : plane.rise / plane.run;
       const band = sorted[k]!.pitchBand;
-      const seg = makePlane(`${plane.id}#seg${k}`, plane.kind, e0, e1, r0, r1, segEaveY, run, riseRatio);
+      const segPitch = Math.max(0, (band[0] + band[1]) / 2);
+      const riseRatio = Math.tan(segPitch);
+      const seg = makePlane(`${plane.id}#seg${k}`, plane.kind, e0, e1, r0, r1, runningY, run, riseRatio);
       out.push({
         ...seg,
-        // 几何抬升保持原轮廓连续（Σrise 不变）；pitch 写段俯仰带中点，作配板目标口径。
-        pitch: (band[0] + band[1]) / 2,
         pitchBand: band,
         tRange: [t0, t1],
         segment: k,
       });
+      runningY = seg.ridgeY;
     }
   }
   return out;
@@ -251,63 +305,228 @@ export function buildRoofPlanes(rect: Rect2, spec: RoofSpec, eaveY: number, slop
   return base;
 }
 
-function lerp(a: Vec2, b: Vec2, t: number): Vec2 {
-  return { u: a.u + (b.u - a.u) * t, v: a.v + (b.v - a.v) * t };
-}
-
 /** 坡面内第 tFrac 处的水平宽度（梯形/三角面线性插值）。 */
 export function planeWidthAt(plane: RoofPlane, tFrac: number): number {
   return plane.eaveWidth + (plane.ridgeWidth - plane.eaveWidth) * tFrac;
 }
 
+/** 坡面檐→脊的水平单位向量（平面内由檐线中点指向脊线中点）。 */
+export function planeUpslopeOf(plane: RoofPlane): Vec2 {
+  const eaveMid = lerp(plane.eaveStart, plane.eaveEnd, 0.5);
+  const ridgeMid = lerp(plane.ridgeStart, plane.ridgeEnd, 0.5);
+  const du = ridgeMid.u - eaveMid.u;
+  const dv = ridgeMid.v - eaveMid.v;
+  const len = Math.hypot(du, dv);
+  if (len > EPS) return { u: du / len, v: dv / len };
+  const eaveDir = { u: plane.eaveEnd.u - plane.eaveStart.u, v: plane.eaveEnd.v - plane.eaveStart.v };
+  const eaveLen = Math.hypot(eaveDir.u, eaveDir.v);
+  if (eaveLen <= EPS) return { u: 0, v: 1 };
+  // 退化坡面：檐向逆时针 90°。
+  return { u: -eaveDir.v / eaveLen, v: eaveDir.u / eaveLen };
+}
+
+/** 件局部「上坡方向」向量（水平面内）。 */
+function pieceLocalUp(roof: PieceRoofMetric): Vec2 {
+  if (roof.slopeAxis === 'v') return { u: 0, v: roof.upDir };
+  return { u: roof.upDir, v: 0 };
+}
+
+/**
+ * 件局部偏移 vec 按 YXZ 旋转（先绕局部 X 俯仰，再绕 Y 偏航）后的世界偏移。
+ * 与组件渲染口径一致：rotation.order='YXZ'，rotation.y=yaw，rotation.x=pitch。
+ */
+function rotateLocal(vec: readonly [number, number, number], yaw: number, pitch: number): [number, number, number] {
+  const [x, y, z] = vec;
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  const y1 = y * cp - z * sp;
+  const z1 = y * sp + z * cp;
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  return [x * cy + z1 * sy, y1, -x * sy + z1 * cy];
+}
+
+export interface PanelFrameResult {
+  readonly frame: PlacementFrame;
+  /** 件实测坡角与坡面坡角之差（预倾斜件；`piece.pitch - plane.pitch`）。 */
+  readonly pitchDelta: number;
+  /** 是否满足坡角匹配容差（预倾斜件必须 ≤ ROOF_PITCH_TOL）。 */
+  readonly pitchOk: boolean;
+}
+
+/**
+ * 坡板落位核心 `panelFrameOnPlane`：锚点 / 朝向 / 坡度三件事一次算清。
+ *
+ * - 朝向：件局部上坡方向（slopeAxis + upDir）对齐坡面檐→脊水平方向；
+ * - 锚点：件契约的「檐口底边中点」落到坡面 (f 沿檐, runStart 沿坡水平) 处，
+ *   y 取坡面在该处的高度（`eaveY + rise · runStart / run`），再反推件原点位置；
+ * - 坡度：预倾斜件按 `piece.pitch` 落位，残差 `upDir · (bakedPitch − plane.pitch)` 给 frame.pitch 补偿；
+ *   非预倾斜件 bakedPitch = 0，旋转到坡面坡角。
+ *
+ * @param plane 坡面
+ * @param roof 件实测坡板契约
+ * @param f 沿檐相对位置（0 = eaveStart，1 = eaveEnd，按该道檐线宽度归一）
+ * @param runStart 该道檐底边起点沿坡水平距离（米，从檐口起算）
+ */
+export function panelFrameOnPlane(plane: RoofPlane, roof: PieceRoofMetric, f: number, runStart: number): PanelFrameResult {
+  const eavePt = lerp(plane.eaveStart, plane.eaveEnd, f);
+  const ridgePt = lerp(plane.ridgeStart, plane.ridgeEnd, f);
+  const t = clamp01(runStart / Math.max(EPS, plane.run));
+  const base = lerp(eavePt, ridgePt, t);
+  const ySurf = plane.eaveY + plane.rise * t;
+
+  const upHat = planeUpslopeOf(plane);
+  const upYaw = Math.atan2(-upHat.v, upHat.u);
+  const localUp = pieceLocalUp(roof);
+  const localUpYaw = Math.atan2(-localUp.v, localUp.u);
+  const yaw = upYaw - localUpYaw;
+
+  const pitchDelta = roof.preSlanted ? roof.pitch - plane.pitch : 0;
+  const pitchOk = !roof.preSlanted || Math.abs(pitchDelta) <= ROOF_PITCH_TOL + 1e-9;
+  const bakedPitch = roof.preSlanted ? roof.pitch : 0;
+  const residual = roof.upDir * (bakedPitch - plane.pitch);
+
+  const anchor = rotateLocal(roof.anchor.eavePoint, yaw, residual);
+  const frame: PlacementFrame = {
+    u: base.u - anchor[0],
+    v: base.v - anchor[2],
+    y: ySurf - anchor[1],
+    yaw,
+    ...(Math.abs(residual) > 1e-4 ? { pitch: residual } : {}),
+  };
+  return { frame, pitchDelta, pitchOk };
+}
+
+/** 坡面板表面贴合复核结果（纯几何反算；全部来自帧 + 件契约）。 */
+export interface RoofPanelSurfaceFit {
+  /** 板檐底边中点相对坡面的竖直偏差（米，有符号）。 */
+  readonly eaveDetach: number;
+  /** 板脊边（契约 ridgePoint）高出屋脊线的量（米，有符号）。 */
+  readonly ridgePierce: number;
+  /** 件上坡方向（水平面）与坡面檐→脊方向的点积。 */
+  readonly headingDot: number;
+  /** 件有效坡角与坡面坡角之差（弧度，非负）。 */
+  readonly pitchDelta: number;
+  /** 檐底边落在坡面上的水平进深位置（米）。 */
+  readonly runStart: number;
+  readonly ok: boolean;
+}
+
+/** 用求解输出帧 + 件契约反算表面贴合判定（P3 闭合门禁的唯一几何口径）。 */
+export function panelSurfaceFit(plane: RoofPlane, roof: PieceRoofMetric, frame: PlacementFrame): RoofPanelSurfaceFit {
+  const yaw = frame.yaw;
+  const pitch = frame.pitch ?? 0;
+  const eaveOff = rotateLocal(roof.anchor.eavePoint, yaw, pitch);
+  const ridgeOff = rotateLocal(roof.anchor.ridgePoint, yaw, pitch);
+  const eavePos = { u: frame.u + eaveOff[0], v: frame.v + eaveOff[2], y: frame.y + eaveOff[1] };
+  const ridgePos = { u: frame.u + ridgeOff[0], v: frame.v + ridgeOff[2], y: frame.y + ridgeOff[1] };
+
+  const eaveMid = lerp(plane.eaveStart, plane.eaveEnd, 0.5);
+  const upHat = planeUpslopeOf(plane);
+  const along = (eavePos.u - eaveMid.u) * upHat.u + (eavePos.v - eaveMid.v) * upHat.v;
+  const tRaw = along / Math.max(EPS, plane.run);
+  const surfaceY = plane.eaveY + plane.rise * tRaw;
+  const eaveDetach = eavePos.y - surfaceY;
+
+  const du = ridgePos.u - eavePos.u;
+  const dv = ridgePos.v - eavePos.v;
+  const horiz = Math.hypot(du, dv);
+  const headingDot = horiz > EPS ? (du * upHat.u + dv * upHat.v) / horiz : 0;
+  const effectivePitch = Math.atan2(ridgePos.y - eavePos.y, Math.max(EPS, horiz));
+  const pitchDelta = Math.abs(effectivePitch - plane.pitch);
+  // 脊边按坡面沿坡延长面复核（overhang 单道时板脊边允许越过脊线落到延长坡面上，不算浮高穿脊）。
+  const ridgeAlong = ((ridgePos.u - eaveMid.u) * upHat.u + (ridgePos.v - eaveMid.v) * upHat.v) / Math.max(EPS, plane.run);
+  const ridgeSurfaceY = plane.eaveY + plane.rise * ridgeAlong;
+  const ridgePierce = ridgePos.y - ridgeSurfaceY;
+
+  const ok = Math.abs(eaveDetach) <= ROOF_SURFACE_FIT.eaveDetach + 1e-9
+    && ridgePierce <= ROOF_SURFACE_FIT.ridgePierce + 1e-9
+    && headingDot >= ROOF_SURFACE_FIT.headingDot - 1e-9
+    && pitchDelta <= ROOF_SURFACE_FIT.pitchDelta + 1e-9;
+  return { eaveDetach, ridgePierce, headingDot, pitchDelta, runStart: tRaw * plane.run, ok };
+}
+
 export interface CoursePlan {
   readonly count: number;
-  /** 各道中心沿坡距离（从檐口起算）。 */
+  /** 各道檐底边起点沿坡水平距离（米，从檐口起算，单调不减）。 */
+  readonly starts: readonly number[];
+  /** 各道中心沿坡水平距离（米，从檐口起算）。 */
   readonly centers: readonly number[];
   readonly scales: readonly number[];
   readonly mode: TileMode;
   readonly gaps: readonly Interval[];
 }
 
-/** 沿坡分道（算法 51）：按板坡长精确铺满坡面斜长。 */
-export function partitionRoofCourses(plane: RoofPlane, panelSlopeLen: number, policy: TilePolicy = {}): CoursePlan {
-  const res = tileSpan(plane.slopeLen, panelSlopeLen, policy);
-  return { count: res.count, centers: res.centers, scales: res.scales, mode: res.mode, gaps: res.gaps };
+/**
+ * 沿坡分道（算法 51）：按**水平进深 run** 分道。
+ * 道数 = ceil(坡面 run / 板 run)；相邻道起点等距错开，末道脊边正好落到坡面脊线：
+ * `step = (plane.run − panelRun) / (count − 1)`，搭接量 `panelRun − step ∈ [0, panelRun)`。
+ */
+export function partitionRoofCourses(plane: RoofPlane, panelRun: number, _policy: TilePolicy = {}): CoursePlan {
+  if (!(plane.run > EPS) || !(panelRun > EPS)) {
+    return { count: 0, starts: [], centers: [], scales: [], mode: 'empty', gaps: [] };
+  }
+  const count = Math.max(1, Math.ceil(plane.run / panelRun - 1e-6));
+  const starts: number[] = [];
+  if (count === 1) {
+    starts.push(0);
+  } else {
+    const step = (plane.run - panelRun) / (count - 1);
+    for (let k = 0; k < count; k += 1) {
+      starts.push(Math.min(plane.run, Math.max(0, k * step)));
+    }
+  }
+  const centers = starts.map((s) => Math.min(plane.run, s + panelRun / 2));
+  const mode: TileMode = plane.run < panelRun - 1e-6
+    ? 'overhang'
+    : Math.abs(plane.run - count * panelRun) <= 1e-6
+      ? 'exact'
+      : 'overlap';
+  return { count, starts, centers, scales: new Array<number>(count).fill(1), mode, gaps: [] };
 }
 
 /**
- * 坡面铺板（算法 52）：逐道按该道实际宽度沿檐铺排，映射到坡面坐标并合成 yaw+pitch。
- * `frames.includePitch=false` 时只给檐向 yaw（预倾斜件自带坡面几何时使用）。
+ * 坡面铺板（算法 52）：逐道按该道檐线实际宽度沿檐铺排，统一经 `panelFrameOnPlane` 锚定。
+ * 预倾斜件坡角与坡面偏差超 `ROOF_PITCH_TOL` 时整面报 `pitch-mismatch`（由选件层换件）。
  */
 export function placeRoofPanels(
   plane: RoofPlane,
-  panelW: number,
-  panelSlopeLen: number,
+  panel: PieceMetric,
   policy: TilePolicy = {},
-  includePitch = true,
 ): { readonly nodes: readonly RoofPanelNode[]; readonly coverage: number; readonly issues: readonly RoofIssue[] } {
   const nodes: RoofPanelNode[] = [];
   const issues: RoofIssue[] = [];
-  if (panelW <= EPS || panelSlopeLen <= EPS) {
+  const roof = panel.roof;
+  if (!roof || roof.flat) {
+    issues.push({ code: 'empty-panel', message: `坡面 ${plane.id} 的件 ${panel.id} 无坡板契约`, planeId: plane.id });
+    return { nodes, coverage: 0, issues };
+  }
+  const geom = roofPanelGeometry(panel);
+  if (!geom) {
     issues.push({ code: 'empty-panel', message: `坡面 ${plane.id} 的板度量非正`, planeId: plane.id });
     return { nodes, coverage: 0, issues };
   }
-  const courses = partitionRoofCourses(plane, panelSlopeLen, policy);
+  if (roof.preSlanted && Math.abs(roof.pitch - plane.pitch) > ROOF_PITCH_TOL + 1e-9) {
+    issues.push({
+      code: 'pitch-mismatch',
+      message: `坡面 ${plane.id} 坡角 ${plane.pitch.toFixed(3)} rad 与坡板 ${panel.id} 实测坡角 ${roof.pitch.toFixed(3)} rad 相差 ${(roof.pitch - plane.pitch).toFixed(3)}，超过容差 ${ROOF_PITCH_TOL}`,
+      planeId: plane.id,
+    });
+    return { nodes, coverage: 0, issues };
+  }
+  const courses = partitionRoofCourses(plane, geom.run, policy);
   if (courses.count === 0) {
     issues.push({ code: 'empty-panel', message: `坡面 ${plane.id} 无法分道`, planeId: plane.id });
     return { nodes, coverage: 0, issues };
   }
-  const eaveDir = { u: plane.eaveEnd.u - plane.eaveStart.u, v: plane.eaveEnd.v - plane.eaveStart.v };
-  const eaveYaw = Math.atan2(-eaveDir.v, eaveDir.u);
   let usable = 0;
   let total = 0;
   for (let k = 0; k < courses.count; k += 1) {
-    const tDist = courses.centers[k]!;
-    const tFrac = Math.min(1, Math.max(0, tDist / Math.max(EPS, plane.slopeLen)));
-    const width = planeWidthAt(plane, tFrac);
-    const along = tileSpan(width, panelW, policy);
+    const runStart = courses.starts[k]!;
+    const width = planeWidthAt(plane, clamp01(runStart / Math.max(EPS, plane.run)));
+    const along = tileSpan(width, geom.width, policy);
     total += 1;
-    let coveredWidth = along.count * panelW * (along.scales[0] ?? 1);
+    let coveredWidth = along.count * geom.width * (along.scales[0] ?? 1);
     if (along.mode === 'gap' || along.mode === 'overhang') {
       coveredWidth = Math.min(width, coveredWidth);
       issues.push({
@@ -318,16 +537,20 @@ export function placeRoofPanels(
     } else {
       usable += 1;
     }
+    const tFrac = clamp01((runStart + geom.run / 2) / Math.max(EPS, plane.run));
     for (let i = 0; i < along.count; i += 1) {
       const sDist = along.centers[i]!;
       const f = width <= EPS ? 0 : sDist / width;
-      const eavePt = lerp(plane.eaveStart, plane.eaveEnd, f);
-      const ridgePt = lerp(plane.ridgeStart, plane.ridgeEnd, f);
-      const p = lerp(eavePt, ridgePt, tFrac);
-      const frame: PlacementFrame = includePitch
-        ? { u: p.u, v: p.v, y: plane.eaveY + plane.rise * tFrac, yaw: eaveYaw, pitch: plane.pitch }
-        : { u: p.u, v: p.v, y: plane.eaveY + plane.rise * tFrac, yaw: eaveYaw };
-      nodes.push({ ...frame, planeId: plane.id, course: k, scaleS: along.scales[i]!, scaleT: courses.scales[k]!, tFrac });
+      const placed = panelFrameOnPlane(plane, roof, f, runStart);
+      nodes.push({
+        ...placed.frame,
+        planeId: plane.id,
+        course: k,
+        scaleS: along.scales[i]!,
+        scaleT: courses.scales[k]!,
+        tFrac,
+        runStart,
+      });
     }
   }
   return { nodes, coverage: total === 0 ? 0 : usable / total, issues };
@@ -339,7 +562,7 @@ export function solveRoofOnRect(
   spec: RoofSpec,
   eaveY: number,
   panel: PieceMetric,
-  options: { readonly policy?: TilePolicy; readonly includePitch?: boolean; readonly wallTopY?: number; readonly eaveTolerance?: number } = {},
+  options: { readonly policy?: TilePolicy; readonly wallTopY?: number; readonly eaveTolerance?: number } = {},
 ): RoofPlanResult {
   const policy = options.policy ?? {};
   const issues: RoofIssue[] = [];
@@ -364,7 +587,18 @@ export function solveRoofOnRect(
     }
     return {
       planes: [],
-      panels: nodes.map((n) => ({ u: n.u, v: n.v, y: eaveY, yaw: 0, planeId: 'flat', course: 0, scaleS: n.scaleU, scaleT: n.scaleV, tFrac: 0 })),
+      panels: nodes.map((n) => ({
+        u: n.u,
+        v: n.v,
+        y: eaveY,
+        yaw: 0,
+        planeId: 'flat',
+        course: 0,
+        scaleS: n.scaleU,
+        scaleT: n.scaleV,
+        tFrac: 0,
+        runStart: 0,
+      })),
       coverage,
       courseMode: alongU.mode === alongV.mode ? alongU.mode : 'gap',
       issues,
@@ -373,19 +607,25 @@ export function solveRoofOnRect(
 
   const geom = roofPanelGeometry(panel);
   if (!geom) {
-    return { planes: [], panels: [], coverage: 0, courseMode: 'empty', issues: [{ code: 'unsupported-kind', message: '缺少可用的坡板度量（需 pitch/roofRun 标注）' }] };
+    return {
+      planes: [],
+      panels: [],
+      coverage: 0,
+      courseMode: 'empty',
+      issues: [{ code: 'unsupported-kind', message: '缺少可用的坡板实测契约（slope 未登记或非坡板）' }],
+    };
   }
-  const slopeRatio = panel.roof!.rise / Math.max(EPS, panel.roof!.run);
+  const slopeRatio = geom.rise / Math.max(EPS, geom.run);
   const planes = buildRoofPlanes(rect, spec, eaveY, slopeRatio);
   const panels: RoofPanelNode[] = [];
   let coverage = 1;
   let courseMode: TileMode = 'exact';
   for (const plane of planes) {
-    const placed = placeRoofPanels(plane, geom.width, geom.slopeLen, policy, options.includePitch ?? true);
+    const placed = placeRoofPanels(plane, panel, policy);
     panels.push(...placed.nodes);
     coverage = Math.min(coverage, placed.coverage);
     issues.push(...placed.issues);
-    const courses = partitionRoofCourses(plane, geom.slopeLen, policy);
+    const courses = partitionRoofCourses(plane, geom.run, policy);
     if (courseMode === 'exact') courseMode = courses.mode;
     const worstAlong = tileSpan(plane.eaveWidth, geom.width, policy).mode;
     if (worstAlong === 'gap' || worstAlong === 'overhang') coverage = Math.min(coverage, 0.999);

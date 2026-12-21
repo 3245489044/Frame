@@ -31,7 +31,13 @@ function earClipRing(points: readonly ContourPoint[]): number[] {
     const j = (i + 1) % n;
     area += xs[i]! * ys[j]! - xs[j]! * ys[i]!;
   }
-  const order = area >= 0 ? [...Array(n).keys()] : [...Array(n).keys()].reverse();
+  let order = area >= 0 ? [...Array(n).keys()] : [...Array(n).keys()].reverse();
+  // 容差按轮廓尺度归一：阶梯剖面等轮廓上常有「设计上共线」的顶点（各级踏步外角都在同一条斜线上），
+  // 浮点噪声下三点叉积是 1e-17 量级而非严格 0，精确判零会把它当合法耳朵切出零面积三角，
+  // 量化进 GLB 后就是退化三角（geom-degenerate 门禁直接拦）。先剔除共线冗余顶点再耳切。
+  let scale = 1e-6;
+  for (const p of points) scale = Math.max(scale, Math.abs(p[0]), Math.abs(p[1]));
+  const eps = scale * scale * 1e-9;
 
   const pointAt = (index: number): ContourPoint => points[index]!;
   const crossAt = (a: number, b: number, c: number): number => {
@@ -49,6 +55,21 @@ function earClipRing(points: readonly ContourPoint[]): number[] {
     return !(hasNeg && hasPos);
   };
 
+  let pruned = true;
+  while (pruned && order.length > 3) {
+    pruned = false;
+    for (let i = 0; i < order.length; i++) {
+      const ia = order[(i + order.length - 1) % order.length]!;
+      const ib = order[i]!;
+      const ic = order[(i + 1) % order.length]!;
+      if (Math.abs(crossAt(ia, ib, ic)) <= eps) {
+        order.splice(i, 1);
+        pruned = true;
+        break;
+      }
+    }
+  }
+
   const list = [...order];
   const out: number[] = [];
   let guard = 0;
@@ -58,7 +79,7 @@ function earClipRing(points: readonly ContourPoint[]): number[] {
       const ia = list[(i + list.length - 1) % list.length]!;
       const ib = list[i]!;
       const ic = list[(i + 1) % list.length]!;
-      if (crossAt(ia, ib, ic) <= 0) continue; // 凹角不能当耳朵
+      if (crossAt(ia, ib, ic) <= eps) continue; // 凹角或共线点不能当耳朵
       let blocked = false;
       for (const other of list) {
         if (other === ia || other === ib || other === ic) continue;
@@ -72,7 +93,7 @@ function earClipRing(points: readonly ContourPoint[]): number[] {
     }
     if (!clipped) break; // 自交轮廓：剩下的交给上层校验，不硬凑三角
   }
-  if (list.length === 3) out.push(list[0]!, list[1]!, list[2]!);
+  if (list.length === 3 && crossAt(list[0]!, list[1]!, list[2]!) > eps) out.push(list[0]!, list[1]!, list[2]!);
   return out;
 }
 

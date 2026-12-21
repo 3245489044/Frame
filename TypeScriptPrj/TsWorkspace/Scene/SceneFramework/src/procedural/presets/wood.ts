@@ -3,7 +3,7 @@
  */
 
 import { clamp01, mixN, smooth01, tileFbm } from "../noise.js";
-import { sampleProfile, type MaterialProfile } from "../profile.js";
+import { applyProfileOverrides, sampleProfile, type MaterialProfile } from "../profile.js";
 import { readColor, readInt, readNum, type Params, type Rgb } from "../params.js";
 import { cellSpots, growthRings, plankSeam } from "../features.js";
 import { composeSample } from "../sampleBuilder.js";
@@ -14,7 +14,7 @@ import type { PresetFactory } from "./types.js";
 const wood: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.42, 0.28, 0.16] as Rgb);
   const rings = readNum(params, "rings", 6);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.48, 0.62],
     metalness: 0,
@@ -27,7 +27,7 @@ const wood: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0.15,
     seed: 43,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const warp = tileFbm(u * 2, v * 4, 2, 3);
@@ -50,7 +50,7 @@ const wood: PresetFactory = (params: Params) => {
 const weatheredWood: PresetFactory = (params: Params) => {
   const base = readColor(params, "baseColor", [0.34, 0.29, 0.22] as Rgb);
   const rings = readNum(params, "rings", 8);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: base,
     roughRange: [0.66, 0.82],
     metalness: 0,
@@ -63,7 +63,7 @@ const weatheredWood: PresetFactory = (params: Params) => {
     wear: 0,
     weathering: 0.3,
     seed: 53,
-  };
+  }, params);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const warp = tileFbm(u * 2, v * 5, 2, 3);
@@ -87,7 +87,7 @@ const weatheredWood: PresetFactory = (params: Params) => {
 const woodBoards: PresetFactory = (params: Params) => {
   const boards = readInt(params, "boards", 4, 1);
   const rings = readNum(params, "rings", 44);
-  const profile: MaterialProfile = {
+  const profile: MaterialProfile = applyProfileOverrides({
     baseColor: [0.58, 0.49, 0.38],
     roughRange: [0.7, 0.9],
     metalness: 0,
@@ -100,7 +100,7 @@ const woodBoards: PresetFactory = (params: Params) => {
     wear: 0.1,
     weathering: 0.2,
     seed: 11,
-  };
+  }, params);
   return (u, v) => {
     const base = sampleProfile(profile, u, v);
     const { seam } = plankSeam(v, boards, 0.008);

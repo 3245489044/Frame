@@ -72,7 +72,7 @@ public sealed class MaintenanceRunner
 
         var policy = options.Policy ?? new MaintenanceRetentionPolicy();
         policy.Validate();
-        var policyDigest = policy.ComputeDigest();
+        var policyDigest = options.ComputePolicyDigest();
 
         var runId = string.IsNullOrWhiteSpace(options.RunId)
             ? "maint-" + Guid.NewGuid().ToString("N")
@@ -174,7 +174,12 @@ public sealed class MaintenanceRunner
 
         var archiveViolations = selected
             .Where(d => d.Descriptor.Action is MaintenanceActionKind.Compact or MaintenanceActionKind.Retire)
-            .Where(d => !policy.AllowUnarchived && (!policy.ArchiveRequired || _archiveStore is null))
+            .Where(d =>
+            {
+                var domainPolicy = options.ResolvePolicy(d.Descriptor.DomainId);
+                return !domainPolicy.AllowUnarchived
+                       && (!domainPolicy.ArchiveRequired || _archiveStore is null);
+            })
             .Select(static d => d.Descriptor.DomainId)
             .ToArray();
         if (!options.DryRun && archiveViolations.Length > 0)
@@ -267,7 +272,7 @@ public sealed class MaintenanceRunner
             var effectiveBatchSize = batchSize > 0 ? batchSize : domain.Descriptor.DefaultBatchSize;
             try
             {
-                var result = ExecuteDomain(domain, runId, options, policy, effectiveBatchSize, cancellationToken);
+                var result = ExecuteDomain(domain, runId, options, effectiveBatchSize, cancellationToken);
                 reports.Add(result.Report);
                 if (result.Failed)
                 {
@@ -347,6 +352,7 @@ public sealed class MaintenanceRunner
             SnapshotId = snapshotId,
             SnapshotDiscarded = snapshotDiscarded,
             PolicyDigest = policyDigest,
+            PolicyProfile = options.PolicyProfile,
             Error = CombineError(firstError, discardError),
             StartedAtUtc = startedAt,
             CompletedAtUtc = _clock.UtcNow,
@@ -380,12 +386,12 @@ public sealed class MaintenanceRunner
         IMaintenanceDomain domain,
         string runId,
         MaintenanceRunOptions options,
-        MaintenanceRetentionPolicy policy,
         int batchSize,
         CancellationToken cancellationToken)
     {
         var descriptor = domain.Descriptor;
         var domainId = descriptor.DomainId;
+        var policy = options.ResolvePolicy(domainId);
         var priorProgress = options.Resume ? _store.GetDomainProgress(runId, domainId) : null;
         var batches = options.Resume
             ? _store.ListBatches(runId, domainId).ToList()

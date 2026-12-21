@@ -16,7 +16,8 @@
 ```
 TryAcquire 维护锁
   → TryAcquire 写入围栏（若注入）
-  → 校验策略摘要/续跑策略一致
+  → 解析域有效策略（DomainPolicies 覆盖全局 Policy，未声明域回落全局）
+  → 校验有效策略摘要/续跑策略一致
   → 创建一致性快照（非 DryRun 且域声明 RequiresSnapshot）
   → 按 Descriptor.Order 排序执行域：
       Assess → ExecuteBatch（游标推进，直到 HasMore=false）→ Verify
@@ -37,6 +38,8 @@ TryAcquire 维护锁
 6. **归档先行**：`Compact`/`Retire` 必须 `ArchiveRequired=true`（或显式允许无归档）；批次有变更时必须附带已校验的 `ArchiveRef`，Runner 再次验证归档摘要。
 7. **快照可恢复**：非 DryRun 运行生成快照 ID；失败可调用 `RestoreSnapshot` 或开启 `RestoreSnapshotOnFailure`；成功可按 `DiscardSnapshotOnSuccess` 回收。
 8. **净回收口径**：报告同时给出热库逻辑缩减 `BytesReclaimed`、归档压缩字节 `ArchiveBytesWritten` 与 `NetBytesReclaimed`，避免只看热库变小。
+9. **按域策略**：`MaintenanceRunOptions.DomainPolicies` 可按域覆盖全局 `Policy`；`PolicyDigest` 覆盖全局与全部按域有效策略，续跑策略变化拒绝执行；`PolicyProfile` 仅作报告审计元数据。
+10. **跳过与指标**：批次结果可携带 `Skipped` 与有界 `Metrics`（跳过原因计数等），报告按域/运行汇总 `Skipped`，不得携带正文或密钥。
 
 ## 宿主接线（Agent）
 

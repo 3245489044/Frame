@@ -203,6 +203,12 @@ public sealed record MaintenanceBatchResult(
 {
     public IReadOnlyList<MaintenanceArchiveRef>? Archives { get; init; }
 
+    /// <summary>本批扫描但未处理（谓词未命中/在途/依赖失败等）的条目数。</summary>
+    public int Skipped { get; init; }
+
+    /// <summary>域自定义的上报指标（跳过原因计数等）；不得含正文/密钥。</summary>
+    public IReadOnlyDictionary<string, string>? Metrics { get; init; }
+
     public static MaintenanceBatchResult Done(int processed = 0, int changed = 0, long bytesReclaimed = 0, string? note = null)
         => new(processed, changed, bytesReclaimed, false, null, note);
 
@@ -211,6 +217,7 @@ public sealed record MaintenanceBatchResult(
         if (Processed < 0) throw new InvalidOperationException("maintenance-batch-processed-negative");
         if (Changed < 0) throw new InvalidOperationException("maintenance-batch-changed-negative");
         if (BytesReclaimed < 0) throw new InvalidOperationException("maintenance-batch-bytes-negative");
+        if (Skipped < 0) throw new InvalidOperationException("maintenance-batch-skipped-negative");
         if (HasMore && string.IsNullOrWhiteSpace(NextCursor))
             throw new InvalidOperationException("maintenance-batch-missing-next-cursor");
         if (Archives is not null)
@@ -272,6 +279,10 @@ public sealed record MaintenanceBatchOutcome(
 {
     public IReadOnlyList<MaintenanceArchiveRef> Archives { get; init; } = Array.Empty<MaintenanceArchiveRef>();
 
+    public int Skipped { get; init; }
+
+    public IReadOnlyDictionary<string, string>? Metrics { get; init; }
+
     public long ArchiveBytesWritten => Archives.Sum(static a => a.CompressedBytes);
 
     public long NetBytesReclaimed => Math.Max(0, BytesReclaimed - ArchiveBytesWritten);
@@ -299,6 +310,8 @@ public sealed record MaintenanceBatchOutcome(
             atUtc)
         {
             Archives = result.Archives ?? Array.Empty<MaintenanceArchiveRef>(),
+            Skipped = result.Skipped,
+            Metrics = result.Metrics,
         };
 
     public static MaintenanceBatchOutcome Failure(
@@ -358,6 +371,7 @@ public sealed record MaintenanceDomainReport
 
     public int Processed => Batches.Where(static b => b.Succeeded).Sum(static b => b.Processed);
     public int Changed => Batches.Where(static b => b.Succeeded).Sum(static b => b.Changed);
+    public int Skipped => Batches.Where(static b => b.Succeeded).Sum(static b => b.Skipped);
     public long BytesReclaimed => Batches.Where(static b => b.Succeeded).Sum(static b => b.BytesReclaimed);
     public long ArchiveBytesWritten => Batches.Sum(static b => b.ArchiveBytesWritten);
     public long NetBytesReclaimed => Math.Max(0, BytesReclaimed - ArchiveBytesWritten);
@@ -371,6 +385,7 @@ public sealed record MaintenanceRunReport
     public string? SnapshotId { get; init; }
     public bool SnapshotDiscarded { get; init; }
     public string? PolicyDigest { get; init; }
+    public string? PolicyProfile { get; init; }
     public string? Error { get; init; }
     public DateTimeOffset StartedAtUtc { get; init; }
     public DateTimeOffset? CompletedAtUtc { get; init; }
@@ -378,6 +393,7 @@ public sealed record MaintenanceRunReport
 
     public int Processed => Domains.Sum(static d => d.Processed);
     public int Changed => Domains.Sum(static d => d.Changed);
+    public int Skipped => Domains.Sum(static d => d.Skipped);
     public long BytesReclaimed => Domains.Sum(static d => d.BytesReclaimed);
     public long ArchiveBytesWritten => Domains.Sum(static d => d.ArchiveBytesWritten);
     public long NetBytesReclaimed => Math.Max(0, BytesReclaimed - ArchiveBytesWritten);
@@ -401,7 +417,41 @@ public sealed record MaintenanceRunOptions
     public bool RestoreSnapshotOnFailure { get; init; }
     public string? SnapshotLabel { get; init; }
     public MaintenanceRetentionPolicy? Policy { get; init; }
+
+    /// <summary>按域覆盖的保留策略；未声明的域回落到 <see cref="Policy"/>。</summary>
+    public IReadOnlyDictionary<string, MaintenanceRetentionPolicy>? DomainPolicies { get; init; }
+
+    /// <summary>策略 profile 名（可审计元数据；不参与策略判定）。</summary>
+    public string? PolicyProfile { get; init; }
+
     public bool DiscardSnapshotOnSuccess { get; init; }
+
+    public MaintenanceRetentionPolicy ResolvePolicy(string domainId)
+    {
+        var fallback = Policy ?? new MaintenanceRetentionPolicy();
+        if (DomainPolicies is null || string.IsNullOrWhiteSpace(domainId)) return fallback;
+        return DomainPolicies.TryGetValue(domainId, out var overridePolicy) && overridePolicy is not null
+            ? overridePolicy
+            : fallback;
+    }
+
+    /// <summary>全局策略与全部按域覆盖的有效摘要；续跑必须一致。</summary>
+    public string ComputePolicyDigest()
+    {
+        var global = Policy ?? new MaintenanceRetentionPolicy();
+        var globalDigest = global.ComputeDigest();
+        if (DomainPolicies is null || DomainPolicies.Count == 0) return globalDigest;
+        var builder = new StringBuilder();
+        builder.Append("global=").Append(globalDigest).Append('\n');
+        foreach (var pair in DomainPolicies
+                     .Where(static p => !string.IsNullOrWhiteSpace(p.Key) && p.Value is not null)
+                     .OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            builder.Append("domain=").Append(pair.Key.Trim()).Append('=').Append(pair.Value!.ComputeDigest()).Append('\n');
+        }
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
 
     public void Validate()
     {
@@ -410,5 +460,16 @@ public sealed record MaintenanceRunOptions
         if (Resume && string.IsNullOrWhiteSpace(RunId))
             throw new ArgumentException("maintenance-resume-requires-run-id");
         Policy?.Validate();
+        if (DomainPolicies is not null)
+        {
+            foreach (var pair in DomainPolicies)
+            {
+                if (string.IsNullOrWhiteSpace(pair.Key))
+                    throw new ArgumentException("maintenance-domain-policy-key-empty");
+                if (pair.Value is null)
+                    throw new ArgumentException("maintenance-domain-policy-null:" + pair.Key);
+                pair.Value.Validate();
+            }
+        }
     }
 }

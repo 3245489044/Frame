@@ -200,6 +200,7 @@ public static class HtmlShellProjector
                 ["overlay"] = UiMarkup.Trusted(overlayRegion),
                 ["pollAttrs"] = slots.PollAttrs ?? UiMarkup.Empty,
                 ["refreshTitle"] = refreshTitle ?? string.Empty,
+                ["hasTree"] = present.Contains(Slot("aside")),
             });
 
         return RenderViewRoot(html, viewKey, plan?.Grid);

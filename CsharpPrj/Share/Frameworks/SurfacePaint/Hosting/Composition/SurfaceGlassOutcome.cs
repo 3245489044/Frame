@@ -123,13 +123,43 @@ internal sealed class SurfaceGlassOutcome
             frameSpec.Tier, frameSpec, backendKind, renderableCards, missingFaces, needsBackdrop);
         var fidelity = DecideFidelity(
             frameSpec.Tier, frameSpec, backendKind, renderableCards, missingFaces, needsBackdrop);
-        var blur = gather.Facts?.Glass.Spec.SupportsBlur ?? false;
+        var blur = plan.WindowSpec.SupportsBlur;
         var backdropText = DescribeWindowBackdrop(plan.WindowBackdrop, plan.WindowSpec);
         var (slots, slotsText, onSlots, offSlots, offReasons) =
             BuildSlots(plan, ordered, gather, overrides, backendKind);
-        return new SurfaceGlassOutcome(
+        var outcome = new SurfaceGlassOutcome(
             frameSpec.Tier, plan.Reason, frameSpec, plan.WindowBackdrop,
             realized, fidelity, blur, slots, slotsText, onSlots, offSlots, offReasons, backdropText);
+        EnsureConsistent(outcome);
+        return outcome;
+    }
+
+    /// <summary>同帧结论一致性断言：exact 不得与光学降级/未知光学并存。</summary>
+    private static void EnsureConsistent(SurfaceGlassOutcome outcome)
+    {
+        if (string.Equals(outcome.Fidelity, SurfaceGlassFidelityText.Exact, StringComparison.Ordinal))
+        {
+            if (outcome.FrameSpec.Ledger.OpticsDegraded
+                || outcome.FrameReason.Contains(
+                    SurfaceReasonCode.Of(SurfaceReason.OpticsDegraded), StringComparison.Ordinal))
+                throw new InvalidOperationException(
+                    "surface-glass-outcome-inconsistent: fidelity=exact ∧ OpticsDegraded");
+        }
+
+        if (outcome.OnSlots + outcome.OffSlots != outcome.Slots.Count)
+            throw new InvalidOperationException(
+                "surface-glass-outcome-inconsistent: slot counts do not add up");
+
+        foreach (var slot in outcome.Slots)
+        {
+            if (!string.Equals(slot.Fidelity, SurfaceGlassFidelityText.Exact, StringComparison.Ordinal))
+                continue;
+            if (!slot.Backdrop
+                || string.Equals(slot.Optics, SurfaceGlassDeliveryView.OpticsNone, StringComparison.Ordinal)
+                || string.Equals(slot.Optics, SurfaceGlassDeliveryView.OpticsUnknown, StringComparison.Ordinal))
+                throw new InvalidOperationException(
+                    "surface-glass-outcome-inconsistent: fidelity=exact with unusable slot optics");
+        }
     }
 
     /// <summary>本帧兑现视图（<c>T2/cpu/optics=blur</c> 一类机器可读名；仅由 <see cref="Compute"/> 调用）。</summary>

@@ -175,7 +175,7 @@ public static class UiLayoutProjection
 
         var selector = "[" + GridAttribute + "=\"" + viewKey + "\"]";
         var css = "@container (max-width: " + threshold + ") { " + selector
-                  + " { grid-template-columns: var(" + VarColsNarrow + ", var(" + VarCols + ", none));"
+                  + " { grid-template-columns: var(" + VarColsNarrow + ", var(" + VarCols + ", 1fr));"
                   + " min-width: var(" + VarMinNarrow + ", var(" + VarMin + ", 0)); } }";
         // 第三档（容器窄于窄档下限）：三/多轨仍放不下 ⇒ 单列堆叠，由 DOM 序承载阅读顺序；
         // 不设 min-width（避免横向溢出），行/列显式格位在堆叠档失效为自动放置。
@@ -248,25 +248,73 @@ public static class UiLayoutProjection
         var style = GridStyle(plan.Grid);
         if (style.Length == 0 || !style.Contains(VarCols + ":", StringComparison.Ordinal))
             problems.Add($"grid-style-empty:{plan.Grid.ViewKey}");
-        if (plan.Grid.HasNarrow)
-        {
-            if (string.IsNullOrWhiteSpace(plan.Grid.NarrowBelow))
-            {
-                problems.Add($"grid-narrow-threshold-missing:{plan.Grid.ViewKey}");
-            }
-            else if (!IsValidNarrowThreshold(plan.Grid.NarrowBelow))
-            {
-                problems.Add($"grid-narrow-threshold-invalid:{plan.Grid.ViewKey}({plan.Grid.NarrowBelow})");
-            }
-            else if (!style.Contains(VarColsNarrow + ":", StringComparison.Ordinal)
-                     || !style.Contains(VarNarrowBelow + ":", StringComparison.Ordinal))
-            {
-                problems.Add($"grid-narrow-style-missing:{plan.Grid.ViewKey}");
-            }
-        }
-
+        AppendGridStyleProblems(plan.Grid, style, problems);
         problems.AddRange(WidthClosureProblems(plan.Grid));
         return problems;
+    }
+
+    /// <summary>
+    /// 网格 DOM 属性校验（C6 单源：<see cref="GridStyleProblems"/> 与 <see cref="LayoutAssert.GridVariables"/> 共用同一套 token/窄档判据）。
+    /// </summary>
+    public static IReadOnlyList<string> GridAttributeProblems(
+        UiLayoutSpec layout, IReadOnlyDictionary<string, string>? attributes)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        var codes = new List<string>(0);
+        if (!layout.IsDeclared) return codes;
+        if (attributes is null
+            || !attributes.TryGetValue(GridAttribute, out var gridKey)
+            || !string.Equals(gridKey, layout.ViewKey, StringComparison.Ordinal))
+        {
+            codes.Add("grid-attribute-missing:" + layout.ViewKey);
+        }
+
+        if (attributes is null || !attributes.TryGetValue("style", out var style))
+        {
+            codes.Add("grid-style-missing:" + layout.ViewKey);
+            return codes;
+        }
+
+        if (!style.Contains(VarDisplay + ":", StringComparison.Ordinal)
+            || !style.Contains(VarCols + ":", StringComparison.Ordinal)
+            || !style.Contains(VarRows + ":", StringComparison.Ordinal))
+        {
+            codes.Add("grid-style-incomplete:" + layout.ViewKey);
+        }
+
+        AppendNarrowProblems(layout, style, codes);
+        return codes;
+    }
+
+    /// <summary>网格 token 判据单源：display/cols/rows 完整性 + 窄档阈值/变量。</summary>
+    private static void AppendGridStyleProblems(UiLayoutSpec layout, string style, List<string> codes)
+    {
+        if (!style.Contains(VarDisplay + ":", StringComparison.Ordinal)
+            || !style.Contains(VarCols + ":", StringComparison.Ordinal)
+            || !style.Contains(VarRows + ":", StringComparison.Ordinal))
+        {
+            codes.Add("grid-style-incomplete:" + layout.ViewKey);
+        }
+
+        AppendNarrowProblems(layout, style, codes);
+    }
+
+    private static void AppendNarrowProblems(UiLayoutSpec layout, string style, List<string> codes)
+    {
+        if (!layout.HasNarrow) return;
+        if (string.IsNullOrWhiteSpace(layout.NarrowBelow))
+        {
+            codes.Add($"grid-narrow-threshold-missing:{layout.ViewKey}");
+        }
+        else if (!IsValidNarrowThreshold(layout.NarrowBelow))
+        {
+            codes.Add($"grid-narrow-threshold-invalid:{layout.ViewKey}({layout.NarrowBelow})");
+        }
+        else if (!style.Contains(VarColsNarrow + ":", StringComparison.Ordinal)
+                 || !style.Contains(VarNarrowBelow + ":", StringComparison.Ordinal))
+        {
+            codes.Add($"grid-narrow-style-missing:{layout.ViewKey}");
+        }
     }
 
     /// <summary>

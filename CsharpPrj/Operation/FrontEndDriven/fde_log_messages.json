@@ -1512,7 +1512,7 @@
       ]
     },
     "surface.frame.episode": {
-      "template": "[表面] 帧推进段 — window={window}, view={view}, event={event}, reason={reason}, episode={episode}, missing={missing}, signature={signature}, absence={absence}, unresolved={unresolved}, transitions={transitions}, repeated={repeated}, ageMs={ageMs}",
+      "template": "[表面] 帧推进段 — window={window}, view={view}, event={event}, reason={reason}, episode={episode}, generation={generation}, missing={missing}, signature={signature}, absence={absence}, unresolved={unresolved}, transitions={transitions}, repeated={repeated}, ageMs={ageMs}",
       "level": "Info",
       "category": "FrontEndDriven.Skin",
       "role": "fact.terminal",

@@ -68,15 +68,6 @@ public sealed class SurfacePaintSession : IDisposable
     /// <summary>本会话累计「面比期望**小**」拒贴次数（= 控件放大后旧面太窄，右/下会露底色）。</summary>
     public long StaleFaceSmallerCount { get; private set; }
 
-    private static long _legacyPageFieldHits;
-
-    /// <summary>
-    /// 页场降级分支（快照页场缺席时按控件切片直接向环境场景取壁纸/渐变）的命中次数。
-    /// <para>这是 D8 的**运行期**判据载体：composed 生效且页场在场后该值必须停止增长。
-    /// 启动期/legacy 呈现模型没有快照页场，此分支是玻璃卡片背景透射的唯一像素来源。</para>
-    /// </summary>
-    public static long LegacyPageFieldHitCount => System.Threading.Interlocked.Read(ref _legacyPageFieldHits);
-
     /// <summary>构造会话。</summary>
     /// <param name="hostId">宿主标识（与快照卡片键同源）。</param>
     /// <param name="host">宿主端口。</param>
@@ -403,10 +394,11 @@ public sealed class SurfacePaintSession : IDisposable
         var viewport = _host.Viewport;
         var scale = viewport.Scale > 0f ? viewport.Scale : 1f;
 
-        // 页场来源：快照页场优先；缺席时向环境场景取同一切片（legacy 仍是像素生产者）。
+        // 跨线程所有权：本拍读快照页场/卡片像素期间持租约，防止交付线程换代释放仍被读取的 GDI+ 位图。
+        using var snapshotLease = snapshot?.AcquireLease();
+        // 页场来源唯一 = 快照页场；缺席即无背板（不再回退环境场景自行出图）。
         Bitmap? pageField = snapshot?.PageField;
         if (pageField is not null && !SurfaceFaceVisibility.IsUsable(pageField)) pageField = null;
-        var ambientFallback = pageField is null && SurfaceAmbientScene.Enabled && viewport.IsValid;
         var sourceSlice = Rectangle.Empty;
         var destSlice = Rectangle.Empty;
         var backdrop = false;
@@ -421,11 +413,6 @@ public sealed class SurfacePaintSession : IDisposable
                     clipped.X - source.X, clipped.Y - source.Y, clipped.Width, clipped.Height);
                 backdrop = true;
             }
-        }
-        else if (ambientFallback)
-        {
-            backdrop = true;
-            System.Threading.Interlocked.Increment(ref _legacyPageFieldHits);
         }
 
         var boundsDip = new SurfaceDipRect(
@@ -450,10 +437,6 @@ public sealed class SurfacePaintSession : IDisposable
                 if (pageField is not null)
                 {
                     sourceGraphics.DrawImage(pageField, destSlice, sourceSlice, GraphicsUnit.Pixel);
-                }
-                else
-                {
-                    SurfaceAmbientScene.PaintHostSurface(viewport, _hostId, sourceGraphics, log: _log);
                 }
             }
 

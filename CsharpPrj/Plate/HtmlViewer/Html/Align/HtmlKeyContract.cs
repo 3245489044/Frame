@@ -26,7 +26,10 @@ public static class HtmlKeyContract
         if (string.IsNullOrEmpty(html)) return violations;
         var root = HtmlNodeParser.Parse(html);
         foreach (var conflict in KeyPathGuard.FindAll(root))
-            violations.Add($"{templateName}: 键冲突 [{conflict}] —— 身份键同父唯一 / 具名锚全局唯一");
+        {
+            var kind = conflict.StartsWith("anchor:", StringComparison.Ordinal) ? "具名锚冲突" : "同父键冲突";
+            violations.Add($"{templateName}: {kind} [{conflict}] —— 身份键同父唯一 / 具名锚全局唯一");
+        }
         return violations;
     }
 

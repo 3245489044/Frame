@@ -4119,7 +4119,6 @@
     "public static long LayerLinesEmitted",
     "public static long LayerLinesFolded",
     "public static long LegacyCropAllocationCount",
-    "public static long LegacyPageFieldHitCount",
     "public static long LightNullCpuPicks",
     "public static long OpticalCommitAllTransparentFrames",
     "public static long OpticalCommitFailFrames",

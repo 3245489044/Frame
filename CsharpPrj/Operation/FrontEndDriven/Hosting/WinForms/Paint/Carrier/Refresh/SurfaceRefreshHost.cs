@@ -178,7 +178,7 @@ internal sealed class SurfaceRefreshHost
             nowMs));
         SurfaceFrameHealth.RecordAdvance(_windowId, _frameAdvance.Snapshot());
         if (result.Event != SurfaceFrameEpisodeEvent.None)
-            EmitEpisode(tick, result, visibility);
+            EmitEpisode(tick, snapshot?.Generation ?? 0, result, visibility);
 
         if (result.Decision != SurfaceFrameAdvanceDecision.Advance) return result.Decision;
 
@@ -226,6 +226,7 @@ internal sealed class SurfaceRefreshHost
     /// </summary>
     private void EmitEpisode(
         FrameTickId tick,
+        long generation,
         SurfaceFrameAdvanceResult result,
         FrameVisibilityDecision visibility)
     {
@@ -237,6 +238,7 @@ internal sealed class SurfaceRefreshHost
             @event = result.Event.ToString().ToLowerInvariant(),
             reason = result.Reason,
             episode = result.EpisodeId,
+            generation,
             missing = halt?.MissingFaces ?? result.Facts?.MissingFaces ?? 0,
             signature = halt?.Signature ?? result.Facts?.MissingSignature ?? 0,
             absence = halt?.Absence ?? (result.Facts is { } f ? f.Absence.Render() : "absent"),
@@ -656,11 +658,7 @@ internal sealed class SurfaceRefreshHost
         ("boardWriteFrames", ClaimScope.Executed, () => SurfaceFrameComposer.BoardWriteFrames),
         ("boardWriteCells", ClaimScope.Executed, () => SurfaceFrameComposer.BoardWriteCells),
         ("boardVersion", ClaimScope.Executed, () => SurfaceFrameComposer.BoardVersion),
-        // D8 运行期判据：缺快照页场时退回环境场景的命中数（写点 = SurfacePaintSession 的 ambientFallback 分支；
-        // composed 页场生效后应停止增长）。计数必须有真实自增点，Check-SurfaceChainSingle 已守 LegacyBranchCounterWrite=1。
-        ("legacyPageFieldHits", ClaimScope.Executed, () => SurfacePaintSession.LegacyPageFieldHitCount),
-        // B4 运行期判据：合成落笔失败 ⇒ 回退自绘的次数（composed 生效后应停止增长；
-        // 与 legacyPageFieldHits 分账：前者是「合成图贴不上」，后者是「页底降级路」）。
+        // B4 运行期判据：合成落笔失败 ⇒ 回退自绘的次数（composed 生效后应停止增长）。
         ("composedPaintFallbacks", ClaimScope.Executed, () => SkinDecorator.ComposedPaintFallbackCount),
         // 合成帧「是否已产出可上屏图」的唯一进程级读数：写点 = SurfacePresentHost.EnsureComposite 的产出出口。
         // 与「刷新路径发起过 present 请求」分列：心跳/首次可见/刷新三条驱动都会走到同一个 present 段出口，

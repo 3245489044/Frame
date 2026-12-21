@@ -31,6 +31,9 @@ public enum AnswerStatus
 /// <param name="Surface">该源呈现面（如 <c>process</c>；null = 不限定）。</param>
 /// <param name="Facts">该源声明的事实字段名。</param>
 /// <param name="Role">读源角色（<c>spine</c> = 会话脊梁，首非空即用；<c>supplement</c> = 合并补位）。</param>
+/// <param name="IdentityScope">身份域（同一计划内该域只允许单一来源；编译期校验）。</param>
+/// <param name="Owner">唯一写者/来源（身份域归属声明）。</param>
+/// <param name="ConflictPolicy">同锚冲突策略（<c>single-writer</c> 单写者收敛 / <c>visible-conflict</c> 可见化保留）。</param>
 public sealed record ReadSource(
     string Domain,
     string Selector,
@@ -38,7 +41,20 @@ public sealed record ReadSource(
     bool AnchorCapable,
     string? Surface,
     IReadOnlyList<string> Facts,
-    string Role = ReadSourceRoles.Spine);
+    string Role = ReadSourceRoles.Spine,
+    string IdentityScope = "",
+    string Owner = "",
+    string ConflictPolicy = ReadSourceConflicts.Visible);
+
+/// <summary>读源同锚冲突策略受控词（声明面 <c>read-paths.paths[].conflictPolicy</c> 的唯一取值域）。</summary>
+public static class ReadSourceConflicts
+{
+    /// <summary>单写者身份：同锚只保留一份（先到/源优先级胜出，事实袋并集）。</summary>
+    public const string SingleWriter = "single-writer";
+
+    /// <summary>非单写者身份：同锚不同内容保留并显式化冲突（<see cref="ConversationOrdering.AnchorConflicts"/>）。</summary>
+    public const string Visible = "visible-conflict";
+}
 
 /// <summary>读源角色受控词（声明面 <c>read-paths.paths[].role</c> 的唯一取值域）。</summary>
 public static class ReadSourceRoles

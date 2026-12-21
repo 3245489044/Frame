@@ -303,7 +303,9 @@ public static partial class SurfaceThemeRuntime
         var presentation = SurfacePlanHtmlPresentation.Resolve(plan, Host.PrimaryViewerName);
         if (presentation.DecisionMiss)
         {
+            // 主视图不在计划（view=absent）：只记未命中，不产出/记录页底结论。
             Interlocked.Increment(ref _pageDecisionMissCount);
+            return presentation;
         }
 
         RecordPageDecision(

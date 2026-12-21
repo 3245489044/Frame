@@ -185,22 +185,10 @@ public sealed record SurfacePlanHtmlPresentation(
     {
         var pageView = UiViewKeyPolicy.Resolve(primaryViewerName, views.Keys.ToList());
         var decisionMiss = pageView.Resolved && !pageDecisions.ContainsKey(pageView.ViewKey!);
-        UiPageDecision pageDecision;
-        if (pageView.Resolved)
-        {
-            pageDecision = pageDecisions.TryGetValue(pageView.ViewKey!, out var resolved)
-                ? resolved
-                : new UiPageDecision(
-                    windowPageDecision.PageColorArgb,
-                    UiHtmlBodyKind.Opaque,
-                    UiWriteOutlet.CssBackground,
-                    UiCarrierComposition.None,
-                    UiReason.Format(UiPresentationPolicy.ReasonOpaqueUndeclaredView, pageView.ViewKey ?? "-"));
-        }
-        else
-        {
-            pageDecision = Aggregate(views.Keys, pageDecisions, windowPageDecision);
-        }
+        // 页底裁决只对 present 视图产出；缺失/缺席视图不得伪造 Opaque 结论（聚合 present 视图）。
+        var pageDecision = pageView.Resolved && pageDecisions.TryGetValue(pageView.ViewKey!, out var resolved)
+            ? resolved
+            : Aggregate(views.Keys, pageDecisions, windowPageDecision);
 
         var decisionKind = DecisionKey(pageDecision);
         var ambient = SurfaceAmbientPageFieldPolicy.HtmlCss.Resolve(tokens);

@@ -206,7 +206,8 @@ public sealed class GatherHub
                 continue;
             }
 
-            // 版本探针只在“可复用 ∧ 作用域未变”时求值：作用域已变或非可复用域不再白付异步探针开销。
+            // 版本探针只在“可复用 ∧ 作用域未变”时用于命中判定；作用域显式变更时仍求键以便重渲染后回写共享缓存
+            // （否则同数据版本/新交互态的旧条目会滞留，后续空作用域刷新会命中过期值）；非可复用域与全量刷新不探针。
             GatherCacheKey? sharedKey = null;
             string missReason;
             if (!need.Reusable)
@@ -216,6 +217,8 @@ public sealed class GatherHub
             else if (!unchanged)
             {
                 missReason = changed is null ? "full-refresh" : "scope-changed";
+                if (changed is not null)
+                    (sharedKey, _) = await ResolveSharedKeyAsync(need, ct).ConfigureAwait(false);
             }
             else
             {

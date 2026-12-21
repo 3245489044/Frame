@@ -219,6 +219,25 @@ public static class ViewCompiler
                 role = ReadSourceRoles.Spine;
             }
 
+            var identityScope = ReadString(entry, "identityScope")?.Trim() ?? string.Empty;
+            if (identityScope.Length == 0)
+            {
+                errors.Add($"[R3] read-paths 域 {domain} 缺 identityScope（身份域声明必填）");
+            }
+
+            var owner = ReadString(entry, "owner")?.Trim() ?? string.Empty;
+            if (owner.Length == 0)
+            {
+                errors.Add($"[R3] read-paths 域 {domain} 缺 owner（唯一来源声明必填）");
+            }
+
+            var conflictPolicy = ReadString(entry, "conflictPolicy")?.Trim() ?? ReadSourceConflicts.Visible;
+            if (conflictPolicy is not (ReadSourceConflicts.SingleWriter or ReadSourceConflicts.Visible))
+            {
+                errors.Add($"[R3] read-paths 域 {domain} 的 conflictPolicy '{conflictPolicy}' 不在受控词（{ReadSourceConflicts.SingleWriter}/{ReadSourceConflicts.Visible}）");
+                conflictPolicy = ReadSourceConflicts.Visible;
+            }
+
             list.Add(new ReadSource(
                 domain!,
                 ReadString(entry, "selector") ?? string.Empty,
@@ -226,7 +245,10 @@ public static class ViewCompiler
                 ReadBool(entry, "anchorCapable"),
                 ReadString(entry, "surface"),
                 facts,
-                role));
+                role,
+                identityScope,
+                owner,
+                conflictPolicy));
             index++;
         }
 
@@ -508,21 +530,37 @@ public static class ViewCompiler
             }
         }
 
+        IReadOnlyList<ReadSource> ValidateScopes(string key, IReadOnlyList<ReadSource> chosen)
+        {
+            var scopeDomains = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var source in chosen)
+            {
+                if (string.IsNullOrEmpty(source.IdentityScope)) continue;
+                if (scopeDomains.TryGetValue(source.IdentityScope, out var existing))
+                {
+                    errors.Add($"[R3] read-paths.plans.{key} 在身份域 '{source.IdentityScope}' 有多个来源：{existing},{source.Domain}（同一身份域只允许单一来源）");
+                }
+                else
+                {
+                    scopeDomains[source.IdentityScope] = source.Domain;
+                }
+            }
+
+            return chosen;
+        }
+
         var plans = new Dictionary<string, ReadPlan>(StringComparer.Ordinal);
         foreach (var view in views.Views.Keys)
         {
-            plans[view] = new ReadPlan(
-                view,
-                bindings.TryGetValue(view, out var binding) ? Select(view, binding) : All(),
-                answer,
-                string.Empty);
+            var chosen = bindings.TryGetValue(view, out var binding) ? Select(view, binding) : All();
+            plans[view] = new ReadPlan(view, ValidateScopes(view, chosen), answer, string.Empty);
         }
 
         // 视图之外的读计划（如 LLM 会话脊梁 session）同样来自声明，禁在 C# 另写源集。
         foreach (var pair in bindings)
         {
             if (plans.ContainsKey(pair.Key)) continue;
-            plans[pair.Key] = new ReadPlan(pair.Key, Select(pair.Key, pair.Value), answer, string.Empty);
+            plans[pair.Key] = new ReadPlan(pair.Key, ValidateScopes(pair.Key, Select(pair.Key, pair.Value)), answer, string.Empty);
         }
 
         return new ReadPlanTable(plans, string.Empty);
@@ -553,6 +591,8 @@ public static class ViewCompiler
                 builder.Append("\nS|").Append(source.Domain).Append('|').Append(source.Selector).Append('|')
                     .Append(source.Precedence).Append('|').Append(source.AnchorCapable ? 1 : 0).Append('|')
                     .Append(source.Surface ?? string.Empty).Append('|').Append(source.Role).Append('|')
+                    .Append(source.IdentityScope).Append('|').Append(source.Owner).Append('|')
+                    .Append(source.ConflictPolicy).Append('|')
                     .Append(string.Join(',', source.Facts));
             }
         }

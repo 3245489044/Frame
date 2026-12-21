@@ -28,6 +28,7 @@ public sealed class FrameReadAdapter : INodeReadAdapter
     private readonly FramePayloadSchema _schema;
     private readonly string? _frameSelectionId;
     private readonly Func<string, FrameRecord, string> _displayKeyOf;
+    private readonly Func<string, FrameRecord, long, string>? _displayKeyByOrdinal;
     private readonly string? _domainKey;
     private readonly Func<string, string?>? _containerOf;
     private readonly Func<IReadOnlyDictionary<string, string>, IReadOnlyDictionary<string, string>>? _classify;
@@ -45,6 +46,8 @@ public sealed class FrameReadAdapter : INodeReadAdapter
     /// 给出且请求容器为空时（<c>read-source=full</c> 全量读），逐行解析自身容器；解析失败 ⇒ 该行跳过并可见化（不猜）。</param>
     /// <param name="frameClassify">帧字段袋**分类器**（声明驱动的呈现类注入；缺省 null = 不改字段）。
     /// 分类先于选择求值 ⇒ 选择表达式可直接用 <c>presentation hasany (…)</c>，无需按 kind 集合写第二张表。</param>
+    /// <param name="displayKeyByOrdinal">轮内序显示键工厂（给出时对整批帧先经 <see cref="FrameOrdinalOrder"/>
+    /// 分配轮内 ordinal 再渲染；过滤/塑形跳过的帧仍消耗 ordinal）。</param>
     public FrameReadAdapter(
         INodeReadAdapter inner,
         FrameSelector selector,
@@ -56,7 +59,8 @@ public sealed class FrameReadAdapter : INodeReadAdapter
         Func<string, FrameRecord, string>? displayKeyOf = null,
         string? domainKey = null,
         Func<string, string?>? containerOf = null,
-        Func<IReadOnlyDictionary<string, string>, IReadOnlyDictionary<string, string>>? frameClassify = null)
+        Func<IReadOnlyDictionary<string, string>, IReadOnlyDictionary<string, string>>? frameClassify = null,
+        Func<string, FrameRecord, long, string>? displayKeyByOrdinal = null)
     {
         _domainKey = string.IsNullOrWhiteSpace(domainKey) ? null : domainKey;
         _containerOf = containerOf;
@@ -71,6 +75,7 @@ public sealed class FrameReadAdapter : INodeReadAdapter
         _frameSelectionId = frameSelectionId;
         _displayKeyOf = displayKeyOf
             ?? ((task, frame) => _renderer.Render(_familyId, task, frame.Identity));
+        _displayKeyByOrdinal = displayKeyByOrdinal;
     }
 
     /// <inheritdoc />
@@ -114,16 +119,23 @@ public sealed class FrameReadAdapter : INodeReadAdapter
                 continue;
             }
 
-            foreach (var frame in payload!.Frames)
+            var frames = payload!.Frames;
+            // 轮内序在整批（过滤/分类之前）分配：被跳过帧仍消耗 ordinal。
+            var ordinals = _displayKeyByOrdinal is null ? null : FrameOrdinalOrder.Allocate(frames);
+            for (var frameIndex = 0; frameIndex < frames.Count; frameIndex++)
             {
+                var frame = frames[frameIndex];
                 var fields = _classify is null ? frame.Fields : _classify(frame.Fields);
                 if (!predicate!.Accept(fields))
                 {
                     continue;
                 }
 
+                var key = _displayKeyByOrdinal is null
+                    ? _displayKeyOf(rowContainer, frame)
+                    : _displayKeyByOrdinal(rowContainer, frame, ordinals![frameIndex]);
                 items.Add(new NodeProjectionItem(
-                    _displayKeyOf(rowContainer, frame),
+                    key,
                     _placementId,
                     WithPartitionKey(fields, rowContainer),
                     row.Origin,

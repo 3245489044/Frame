@@ -41,13 +41,27 @@ public static partial class SkinDecorator
     /// <summary>父画布上的外阴影带：只画控件矩形之外的那圈（同一父级只挂一个钩子，避免 N 次重画）。</summary>
     private static void PaintChildShadowOverflow(Control parent, PaintEventArgs e)
     {
-        var form = parent.FindForm();
-        if (form is null) return;
-        // 四态查找（D1）：NoHost/NotProduced 都意味着「没有卡面可补」，显式返回；不再用 Empty 冒充空卡表。
-        var lookup = SurfaceRefreshHost.LookupSnapshot(form);
-        if (lookup.Snapshot is not { } snapshot) return;
+        try
+        {
+            var form = parent.FindForm();
+            if (form is null) return;
+            // 四态查找（D1）：NoHost/NotProduced 都意味着「没有卡面可补」，显式返回；不再用 Empty 冒充空卡表。
+            var lookup = SurfaceRefreshHost.LookupSnapshot(form);
+            if (lookup.Snapshot is not { } snapshot) return;
 
-        PaintShadowBands(parent, e.Graphics, snapshot.Cards, snapshot.OrderedKeys);
+            PaintShadowBands(parent, e.Graphics, snapshot.Cards, snapshot.OrderedKeys);
+        }
+        catch (Exception ex)
+        {
+            // 顶层兜底：绘制回调异常不得穿透 WinForms Paint / 触发 ThreadException。
+            FrontEndDrivenLog.Log("SkinDecorator_paint_failed", new
+            {
+                type = parent.GetType().Name,
+                control = parent.Name,
+                material = (string?)null,
+                exception = "shadow-overflow: " + ex,
+            });
+        }
     }
 
     /// <summary>
@@ -125,6 +139,18 @@ public static partial class SkinDecorator
             catch (Exception ex) when (SurfaceFaceVisibility.IsGdiFailure(ex))
             {
                 // 单卡 GDI 失败只跳过本卡：其余卡照常落笔，不级联为 ThreadException / refresh.failed。
+                continue;
+            }
+            catch (Exception ex)
+            {
+                // 非 GDI 失败同样隔离到单卡，并留下可见诊断（不得静默跳过）。
+                FrontEndDrivenLog.Log("SkinDecorator_paint_failed", new
+                {
+                    type = child.GetType().Name,
+                    control = child.Name,
+                    material = state?.Session?.Material?.MaterialId,
+                    exception = "shadow-band: " + ex,
+                });
                 continue;
             }
         }

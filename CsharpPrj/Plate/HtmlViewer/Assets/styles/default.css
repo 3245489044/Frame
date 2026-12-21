@@ -103,7 +103,7 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
    CSS 侧零轨道字面量：轨道串只在声明面 + 注入点各出现一次。 */
 [data-layout-grid] {
     display: var(--ui-grid-display, block);
-    grid-template-columns: var(--ui-grid-cols, none);
+    grid-template-columns: var(--ui-grid-cols, 1fr);
     grid-template-rows: var(--ui-grid-rows, auto);
     gap: var(--ui-grid-gap, 0);
     /* 保持声明下限而非 min(100%, 下限)：容器窄于下限时由宿主（.shell-main）横向滚动，
@@ -146,11 +146,13 @@ details.fold-layer[open] > .fold-summary::before { content: "▾ "; }
     min-height: 0;
 }
 
-/* 窄列可读形态（声明 readMode）：标签与值上下排，避免值列被压到 0 后逐字竖排。 */
-[data-layout-read='stacked'] .field { flex-direction: column; align-items: stretch; gap: 2px; }
-[data-layout-read='stacked'] .field > .field-label { min-width: 0; }
+/* 窄列可读形态（声明 readMode）：按容器/列宽自适应折行（标签+值放不下时上下排），
+   不再无条件 column 导致宽列也被拉成两行。 */
+[data-layout-read='stacked'] .field { flex-wrap: wrap; align-items: stretch; gap: 2px; }
+[data-layout-read='stacked'] .field > .field-label { flex: 0 1 auto; min-width: min(7em, 100%); }
+[data-layout-read='stacked'] .field > .field-text { flex: 1 1 10em; min-width: 0; }
 
-   交互式会话页（task 侧栏 / history 两级树 / dot / composer 等）属应用域样式，
+/* 交互式会话页（task 侧栏 / history 两级树 / dot / composer 等）属应用域样式，
    不属 plate 纯渲染基础：由应用侧经 JSON templates.theme 以「基础 + 差异」方式叠加
    （装配点 HtmlBridgeAssembly.AttachTemplatesAndTheme 会把本基础主题与应用主题合并），
    避免「框架 DefaultCss ↔ 应用 theme」两份逐字复制漂移。 */

@@ -13,8 +13,8 @@
     PortCarryField             = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }
     BoardStatsSource           = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
     BoardStatsConsumer         = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }
-    LegacyBranchCounter        = @{ Value = 2; Origin = 'Derived'; DueWhen = '' }
-    LegacyBranchCounterWrite   = @{ Value = 1; Origin = 'Derived'; DueWhen = '删写点即红：恒 0 计数器不得充当运行期证据' }
+    LegacyBranchCounter        = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }
+    LegacyBranchCounterWrite   = @{ Value = 0; Origin = 'Derived'; DueWhen = '删写点即红：恒 0 计数器不得充当运行期证据' }
     BoardIorPlaceholder        = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }
     HardcodedIncidentSin       = @{ Value = 0; Origin = 'Derived'; DueWhen = '' }
     ViewIncidenceSource        = @{ Value = 1; Origin = 'Derived'; DueWhen = '' }

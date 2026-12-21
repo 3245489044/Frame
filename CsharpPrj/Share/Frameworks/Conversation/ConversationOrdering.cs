@@ -84,6 +84,24 @@ public static class ConversationOrdering
         IEnumerable<ConversationMessage> messages, bool includeBinding = false)
         => Order(Distinct(messages, includeBinding));
 
+    /// <summary>
+    /// 单写者身份收敛（<c>conflictPolicy=single-writer</c>）：有绑定的消息按**锚点键**去重（先出现/源优先级胜出，
+    /// 同锚重复项仅合并事实袋，不允许同锚多内容并存）；无绑定消息仍按全文身份键去重。结果稳定排序。
+    /// </summary>
+    public static IReadOnlyList<ConversationMessage> MergeByAnchor(IEnumerable<ConversationMessage> messages)
+        => Order(DistinctByAnchor(messages));
+
+    /// <summary>单写者身份去重原语（键 = 锚点键；无绑定回退 <see cref="Key"/>）。</summary>
+    public static List<ConversationMessage> DistinctByAnchor(IEnumerable<ConversationMessage> messages)
+        => KeyedMerge.DistinctMerge(
+            messages,
+            message =>
+            {
+                var anchor = message.Binding?.Key.Value;
+                return string.IsNullOrEmpty(anchor) ? Key(message, includeBinding: true) : "anchor:" + anchor;
+            },
+            MergeSameKey);
+
     /// <summary>去重键（唯一键口径；禁各消费方自拼键串）。</summary>
     public static string Key(ConversationMessage message, bool includeBinding = false)
     {

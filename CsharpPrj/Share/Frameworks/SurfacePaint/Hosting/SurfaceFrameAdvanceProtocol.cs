@@ -224,6 +224,9 @@ public sealed class SurfaceFrameAdvanceProtocol
     private bool _recoveryPending;
     private long _episodeId;
     private long _episodeRepeatedHalt;
+    private long _episodeHaltTransitions;
+    private bool _hasHaltSignature;
+    private long _lastHaltSignature;
     private long _tick;
 
     private bool _hasVisibility;
@@ -381,6 +384,18 @@ public sealed class SurfaceFrameAdvanceProtocol
             if (_hasHaltKey && sameReason && key == _haltKey)
                 return Finalize(SurfaceFrameAdvanceDecision.Halt, _halt?.Reason ?? haltReason, SurfaceFrameEpisodeEvent.None, input);
 
+            // unresolved 停止按缺面签名熔断：固定缺失集合下回读计数抖动不再重开 episode，
+            // 同一 signature 只保留已发出的终态（除非目标达成 / 无玻璃 / 签名变化）。
+            if (_halt is { Unresolved: true } unresolvedHalt
+                && unresolvedHalt.Reason is "no-progress" or "episode-cap"
+                && facts.DeclaresGlass
+                && !targetMet
+                && unresolvedHalt.Signature == facts.MissingSignature)
+            {
+                _haltKey = key;
+                return Finalize(SurfaceFrameAdvanceDecision.Halt, unresolvedHalt.Reason, SurfaceFrameEpisodeEvent.None, input);
+            }
+
             // 停止态下只有进度核心变化（缺面签名/缺面数/缺面分布/恢复信号）才算新事实；
             // 仅 PendingRenders / StaleFaces 抖动时保持停止态（只刷新键），不重开 episode。
             if (_hasHaltKey && sameReason && _haltKey.SameProgress(key))
@@ -458,10 +473,19 @@ public sealed class SurfaceFrameAdvanceProtocol
         _hasHaltKey = key.HasValue;
         if (key is { } haltKey) _haltKey = haltKey;
 
+        var signature = facts?.MissingSignature ?? 0;
+        if (!_hasHaltSignature || _lastHaltSignature != signature)
+        {
+            _episodeHaltTransitions = 0;
+            _hasHaltSignature = true;
+            _lastHaltSignature = signature;
+        }
+
         if (changed)
         {
             _haltEnteredAtMs = nowMs;
             _counters = _counters with { HaltTransitions = _counters.HaltTransitions + 1 };
+            _episodeHaltTransitions++;
         }
 
         var unresolved = facts is { } f && (f.MissingFaces > 0
@@ -472,11 +496,11 @@ public sealed class SurfaceFrameAdvanceProtocol
         _halt = new SurfaceFrameHaltState(
             reason,
             facts?.MissingFaces ?? 0,
-            facts?.MissingSignature ?? 0,
+            signature,
             facts?.Absence.Render() ?? "absent",
             unresolved,
-            _counters.HaltTransitions,
-            _counters.RepeatedHalt,
+            _episodeHaltTransitions,
+            _episodeRepeatedHalt,
             0);
 
         _hasLastKey = false;
@@ -497,10 +521,15 @@ public sealed class SurfaceFrameAdvanceProtocol
         {
             case SurfaceFrameAdvanceDecision.Advance:
                 _counters = _counters with { Advance = _counters.Advance + 1 };
-                if (_recoveryPending)
+                // recovered 只在缺面清零且回读已结算时成立；target-unmet 单独推进，不冒用 recovered。
+                if (_recoveryPending && input.Facts is { } advanceFacts
+                    && advanceFacts.MissingFaces == 0 && !advanceFacts.HasUnsettledReadback)
                 {
                     _episodeId++;
                     _episodeRepeatedHalt = 0;
+                    _episodeHaltTransitions = 0;
+                    _hasHaltSignature = false;
+                    _startAnnounced = true;
                     evt = SurfaceFrameEpisodeEvent.Recovered;
                     _recoveryPending = false;
                 }
@@ -528,8 +557,8 @@ public sealed class SurfaceFrameAdvanceProtocol
             var age = _halted ? Math.Max(0, input.NowMs - _haltEnteredAtMs) : 0;
             _halt = halt with
             {
-                Transitions = _counters.HaltTransitions,
-                // 按集计数：新 episode 重开时清零，避免跨缺失/跨集累计成不可读的大数。
+                // 按缺失签名/集计数：签名变化或新 episode 重开时清零；全局 HaltTransitions 保留累计。
+                Transitions = _episodeHaltTransitions,
                 Repeated = _episodeRepeatedHalt,
                 AgeMs = age,
             };

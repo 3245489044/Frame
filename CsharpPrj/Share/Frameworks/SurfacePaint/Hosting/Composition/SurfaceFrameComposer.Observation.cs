@@ -100,7 +100,7 @@ public sealed partial class SurfaceFrameComposer
     private static string _lastFaceAbsence = SurfaceFaceAbsenceCounts.Empty.Render();
 
     // 逐槽玻璃结论（最近一次完整合成）：周期账直接读它回答「每槽为什么没进玻璃」。
-    // 与 surface.frame.composed 的 glassSlots 同源（同一次 DescribeGlassSlots 产出），不是第二套判定。
+    // 与 surface.frame.composed 的 glassSlots 同源（同一次 SurfaceGlassOutcome.Compute 产出），不是第二套判定。
     private static string _lastGlassSlots = "-";
     private static string _lastGlassSlotOffReasons = "-";
     private static int _lastGlassSlotOn;

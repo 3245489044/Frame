@@ -293,6 +293,11 @@ export interface ButtSlotOptions {
   readonly clearance?: number;
   /** 单件允许压缩量（米），缺省 `CONTACT_DEFAULTS.overlapTolMeters`；为 0 时禁用 overlap。 */
   readonly overlapTol?: number;
+  /**
+   * 单件允许压缩量（占名义宽比例，如 0.03 = 3%）：与 `overlapTol` 取大者作为有效压缩上限。
+   * 用于「模数件略大于网格单元」的铺排（台基 / 铺装）：0 或缺省 = 只用绝对上限。
+   */
+  readonly fitTolRatio?: number;
   /** 是否允许 overlap 分支产出 `scaleU`（出口声明支持缩放）。缺省 true。 */
   readonly allowScale?: boolean;
   readonly defaults?: ContactDefaults;
@@ -468,6 +473,115 @@ function dimAt(source: RingSlotsOptions['pieceDims'], edge: RingEdgeName, k: num
 }
 
 /**
+ * 沿一条边/线按**逐件实宽序列**铺排（单边版 · 生成器直接调用）：
+ * 依次取 `widths[k]` + clearance 推进，放不下即停；最后一件若只差 `overlapTol` 内且允许缩放 → 压缝（scale<1）；
+ * 收起后余量均摊进相邻缝（两端齐边）。无 scale 的差距一律显式落成 gap（交审计报 gap-excess）。
+ */
+export interface RunSlot {
+  /** 沿面绝对坐标（格心）。 */
+  readonly center: number;
+  /** 实占宽度（压缝后可能略小于名义宽）。 */
+  readonly w: number;
+  /** 名义宽 → 实占宽的缩放（exact=1；overlap<1）。 */
+  readonly scale: number;
+  /** 与前一件之间的缝（首件 0）。 */
+  readonly gapBefore: number;
+}
+
+export interface RunSlotsResult {
+  readonly slots: readonly RunSlot[];
+  readonly count: number;
+  readonly mode: ButtSlotResult['mode'];
+  /** 铺排后剩余未覆盖长度（>0 表示两端/缝里留了余量）。 */
+  readonly residual: number;
+  readonly maxGap: number;
+}
+
+export function runSlotsByWidth(
+  s0: number,
+  s1: number,
+  widths: readonly number[],
+  options: ButtSlotOptions = {},
+): RunSlotsResult {
+  const defaults = options.defaults ?? CONTACT_DEFAULTS;
+  const clearance = Math.max(0, options.clearance ?? defaults.clearanceMeters);
+  const overlapTol = Math.max(0, options.overlapTol ?? defaults.overlapTolMeters);
+  const fitRatio = Math.max(0, options.fitTolRatio ?? 0);
+  const allowScale = options.allowScale !== false;
+  const span = s1 - s0;
+  if (span <= EPS || widths.length === 0) {
+    return { slots: [], count: 0, mode: 'empty', residual: Math.max(0, span), maxGap: span };
+  }
+  const placed: { readonly w: number; readonly nominal: number }[] = [];
+  let used = 0;
+  for (const nominal of widths) {
+    if (!(nominal > EPS)) break;
+    const add = placed.length === 0 ? nominal : nominal + clearance;
+    if (used + add <= span + EPS) {
+      used += add;
+      placed.push({ w: nominal, nominal });
+      continue;
+    }
+    const over = used + add - span;
+    const tol = Math.max(overlapTol, nominal * fitRatio);
+    if (allowScale && over <= tol + EPS) placed.push({ w: nominal - over, nominal });
+    break;
+  }
+  if (placed.length === 0) {
+    return { slots: [], count: 0, mode: 'overhang', residual: span - widths[0]!, maxGap: 0 };
+  }
+  const count = placed.length;
+  const sumW = placed.reduce((sum, p) => sum + p.w, 0);
+  const slack = span - sumW;
+  const jointGap = count > 1 ? slack / (count - 1) : 0;
+  const slots: RunSlot[] = [];
+  let cursor = s0;
+  for (let i = 0; i < count; i += 1) {
+    const p = placed[i]!;
+    slots.push({
+      center: cursor + p.w / 2,
+      w: p.w,
+      scale: p.nominal > EPS ? p.w / p.nominal : 1,
+      gapBefore: i === 0 ? 0 : jointGap,
+    });
+    cursor += p.w + jointGap;
+  }
+  const shrunk = slots.some((s) => Math.abs(s.scale - 1) > 1e-9);
+  const mode: ButtSlotResult['mode'] = count === 1
+    ? (Math.abs(slack) <= EPS ? 'exact' : 'gap')
+    : (shrunk ? 'overlap' : Math.abs(jointGap - clearance) <= 1e-6 ? 'exact' : 'gap');
+  return {
+    slots,
+    count,
+    mode,
+    residual: Math.max(0, slack),
+    maxGap: count === 1 ? Math.max(0, slack) : Math.max(0, jointGap),
+  };
+}
+
+/** 从 `pieceDims` 端口按顺序收集宽度，直到累计超过 run 上限（含 overlapTol 压缝余量）。 */
+export function collectWidthsForRun(
+  span: number,
+  widthAt: (k: number) => number,
+  options: ButtSlotOptions = {},
+): number[] {
+  const defaults = options.defaults ?? CONTACT_DEFAULTS;
+  const clearance = Math.max(0, options.clearance ?? defaults.clearanceMeters);
+  const overlapTol = Math.max(0, options.overlapTol ?? defaults.overlapTolMeters);
+  const fitRatio = Math.max(0, options.fitTolRatio ?? 0);
+  const widths: number[] = [];
+  let acc = 0;
+  for (let k = 0; k < 4096; k += 1) {
+    const w = Math.max(0, widthAt(k));
+    if (w <= EPS) break;
+    acc += (widths.length === 0 ? 0 : clearance) + w;
+    widths.push(w);
+    if (acc > span + Math.max(overlapTol, w * fitRatio) + EPS) break;
+  }
+  return widths;
+}
+
+/**
  * 按件实宽环布：每边在其有效 run（角部缩进后）内按**实际取到件的宽度 + clearance** 排列，
  * 两端齐边、余量均摊进相邻缝；绝对不做"等分站位 + 拿错宽件"。
  * `per` 只在没有逐件宽度（pieceDims 为空）时作等分兜底。
@@ -509,62 +623,25 @@ export function ringSlotsByWidth(box: ContactBox, options: RingSlotsOptions): Ri
         residual: 0,
       };
     } else {
-      // 逐件实宽铺排：按顺序取宽，累计放不下即停（最后一件若只差 overlapTol 内允许压缝）。
-      const clearance = Math.max(0, options.clearance ?? defaults.clearanceMeters);
-      const overlapTol = Math.max(0, options.overlapTol ?? defaults.overlapTolMeters);
-      const allowScale = options.allowScale !== false;
+      // 逐件实宽铺排：直接走单边原语 `runSlotsByWidth`（同一份逻辑，生成器调用同源）。
+      const slotOptions: ButtSlotOptions = {
+        ...(options.clearance !== undefined ? { clearance: options.clearance } : {}),
+        ...(options.overlapTol !== undefined ? { overlapTol: options.overlapTol } : {}),
+        ...(options.allowScale !== undefined ? { allowScale: options.allowScale } : {}),
+        defaults,
+      };
       const span = run.s1 - run.s0;
-      const widths: number[] = [];
-      let used = 0;
-      while (true) {
-        const w = widthOf(widths.length);
-        if (w <= EPS) break;
-        const withClearance = widths.length === 0 ? w : w + clearance;
-        if (used + withClearance <= span + EPS) {
-          used += withClearance;
-          widths.push(w);
-          continue;
-        }
-        // 放不下：差在 overlapTol 内且允许缩放 → 收成最后一件（压缝）。
-        const over = used + withClearance - span;
-        if (allowScale && over <= overlapTol + EPS) {
-          widths.push(w - over);
-        }
-        break;
-      }
-      const count = widths.length;
-      if (count === 0) {
-        result = { centers: [], scales: [], joints: [], count: 0, mode: 'empty', maxGap: span, residual: span };
-      } else {
-        const sumW = widths.reduce((a, b) => a + b, 0);
-        const slack = span - sumW;
-        const jointGap = count > 1 ? slack / (count - 1) : 0;
-        const centers: number[] = [];
-        const scales: number[] = [];
-        const joints: number[] = [];
-        let cursor = run.s0;
-        for (let i = 0; i < count; i += 1) {
-          const w = widths[i]!;
-          const nominal = widthOf(i);
-          centers.push(cursor + w / 2);
-          scales.push(nominal > EPS ? w / nominal : 1);
-          if (i > 0) joints.push(jointGap);
-          cursor += w + jointGap;
-        }
-        const shrunk = scales.some((s) => Math.abs(s - 1) > 1e-9);
-        const mode: ButtSlotResult['mode'] = count === 1
-          ? (Math.abs(slack) <= EPS ? 'exact' : 'gap')
-          : (Math.abs(jointGap - clearance) <= 1e-6 && !shrunk ? 'exact' : shrunk ? 'overlap' : jointGap >= clearance ? 'gap' : 'overlap');
-        result = {
-          centers,
-          scales,
-          joints,
-          count,
-          mode,
-          maxGap: count === 1 ? Math.max(0, slack) : Math.max(0, jointGap),
-          residual: Math.max(0, slack),
-        };
-      }
+      const widths = collectWidthsForRun(span, widthOf, slotOptions);
+      const laid = runSlotsByWidth(run.s0, run.s1, widths, slotOptions);
+      result = {
+        centers: laid.slots.map((s) => s.center),
+        scales: laid.slots.map((s) => s.scale),
+        joints: laid.slots.filter((_, i) => i > 0).map((s) => s.gapBefore),
+        count: laid.count,
+        mode: laid.mode,
+        maxGap: laid.maxGap,
+        residual: laid.residual,
+      };
     }
     edges[edge] = result;
     for (let i = 0; i < result.count; i += 1) {
@@ -578,7 +655,7 @@ export function ringSlotsByWidth(box: ContactBox, options: RingSlotsOptions): Ri
         v: p.v,
         yaw,
         scale: result.scales[i] ?? 1,
-        w: widthOf(i),
+        w: widthOf(i) * (result.scales[i] ?? 1),
         gapBefore: i === 0 ? 0 : result.joints[i - 1] ?? 0,
       });
     }

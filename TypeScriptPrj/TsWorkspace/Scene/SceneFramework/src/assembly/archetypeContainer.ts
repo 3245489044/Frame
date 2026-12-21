@@ -117,30 +117,69 @@ function flatrackParts(p: ParamValues): PartSpec[] {
   return withBoxDefault(parts);
 }
 
+/** 圆润壳体轮廓（B3-W2）：与 tools/data/specs/lib.mjs 的 profDished / profRing 同式同序（三角系数取 6 位小数）。 */
+const tankSin = (deg: number): number => Number(Math.sin((deg * Math.PI) / 180).toFixed(6));
+const tankCos = (deg: number): number => Number(Math.cos((deg * Math.PI) / 180).toFixed(6));
+
+/** 压力容器闭合母线：半椭圆封头（dish·r）+ 直筒 + 顶封头，两端收在轴心 r = 0。 */
+function tankDishedProfile(r: number, len: number, dish = 0.4, steps = 5): [number, number][] {
+  const hy = dish * r;
+  const yTop = len - hy;
+  const pts: [number, number][] = [];
+  for (let k = 0; k <= steps; k += 1) {
+    const a = (90 * k) / steps;
+    if (k === 0) pts.push([0, 0]);
+    else if (k === steps) pts.push([r, hy]);
+    else pts.push([tankSin(a) * r, hy - tankCos(a) * hy]);
+  }
+  pts.push([r, yTop]);
+  for (let k = steps - 1; k >= 0; k -= 1) {
+    const a = (90 * k) / steps;
+    if (k === 0) pts.push([0, len]);
+    else pts.push([tankSin(a) * r, yTop + tankCos(a) * hy]);
+  }
+  return pts;
+}
+
+/** 加强箍闭合环带：首末点重合（lathe 按闭合环生成），外鼓 bulge×rOut、上下边倒圆 chamfer×(y1−y0)。 */
+function tankRingProfile(rIn: number, rOut: number, y0: number, y1: number, bulge = 0.035, chamfer = 0.35): [number, number][] {
+  const c = chamfer * (y1 - y0);
+  const oR = (1 + bulge) * rOut;
+  return [[rIn, y0], [rOut, y0], [oR, y0 + c], [oR, y1 - c], [rOut, y1], [rIn, y1], [rIn, y0]];
+}
+
 function tankParts(p: ParamValues): PartSpec[] {
   const { span: L, radius: r } = p as unknown as { span: number; radius: number };
   const y0 = r * 0.95;
   const walk = y0 + r + 0.06;
+  const legH = y0 + 0.1;
+  // B3-W2 圆润壳体：与 tools/data/specs/container.mjs · containerTankSpec 同构（一行一行对得上，参数反推丢失即报门禁）。
+  //   罐体 = 一整只 profDished 闭合旋转壳（半椭圆封头 + 直筒），两道加强箍 = profRing 闭合环箍，支腿 = x 行方管（截面 × 路径）。
+  const ops = { normals: {} };
   const parts: PartSpec[] = [];
-  parts.push({
-    k: "l",
-    pos: [L / 2, y0, 0],
-    profile: [[0.002, 0], [r * 0.7, 0.08], [r, 0.3], [r, L - 0.3], [r * 0.7, L - 0.08], [0.002, L]],
-    mat: "white",
-    seg: 26,
-    rot: RZ,
-  });
-  for (const x of [L / 2, -L / 2]) parts.push({ k: "e", pos: [x, y0, 0], size: [0.4, r * 0.9, r * 0.9], mat: "white", seg: 14, rings: 8 });
-  for (const z of [-1, 1]) {
-    parts.push({ k: "c", pos: [0, 0.1, z * (r * 0.72)], size: [L, 0.2, 0.14], mat: "dark", bevel: 0.006 });
+  parts.push({ k: "l", pos: [L / 2, y0, 0], profile: tankDishedProfile(r, L), mat: "white", seg: 28, refine: 2, rot: RZ, ops });
+  for (const x of [-L / 6, L / 6]) {
+    parts.push({ k: "l", pos: [x, y0, 0], profile: tankRingProfile(r * 0.985, r * 1.03, -0.04, 0.04), mat: "dark", seg: 28, refine: 2, rot: RZ, ops });
+  }
+  for (const z of [-r * 0.72, r * 0.72]) {
+    parts.push({ k: "c", pos: [0, 0.1, z], size: [L, 0.2, 0.14], mat: "dark", bevel: 0.006, ops });
     for (const x of [-L / 4, L / 4]) {
-      parts.push({ k: "c", pos: [x, (y0 + 0.1) / 2, z * (r * 0.72)], size: [0.16, y0 + 0.1, 0.16], mat: "dark", bevel: 0.004 });
+      parts.push({
+        k: "x",
+        pos: [x, 0, z],
+        outline: [[-0.08, -0.08], [0.08, -0.08], [0.08, 0.08], [-0.08, 0.08]],
+        depth: 0.1,
+        bevel: 0,
+        path: [[0, 0, 0], [0, legH, 0]],
+        mat: "dark",
+        ops,
+      });
     }
   }
-  parts.push({ k: "c", pos: [0, walk, 0], size: [L - 1.2, 0.06, 0.5], mat: "galv", bevel: 0.004 });
-  for (const x of [-1, 1]) parts.push({ k: "c", pos: [x * (L / 2 - 1.4), walk - 0.45, 0], size: [0.05, 0.9, 0.5], mat: "galv", bevel: 0 });
-  parts.push({ k: "p", pos: [0, walk + 0.3, 0], r: 0.16, h: 0.5, mat: "galv", seg: 12 });
-  return withBoxDefault(parts);
+  parts.push({ k: "c", pos: [0, walk, 0], size: [L - 1.2, 0.06, 0.5], mat: "galv", bevel: 0.004, ops });
+  for (const x of [-1, 1]) parts.push({ k: "c", pos: [x * (L / 2 - 1.4), walk - 0.45, 0], size: [0.05, 0.9, 0.5], mat: "galv", bevel: 0, ops });
+  parts.push({ k: "p", pos: [0, walk + 0.3, 0], r: 0.16, h: 0.5, mat: "galv", seg: 12, ops });
+  return parts;
 }
 
 export const CONTAINER_GROUPS: Record<string, PropGroup> = {

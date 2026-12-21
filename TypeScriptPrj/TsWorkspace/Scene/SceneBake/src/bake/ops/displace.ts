@@ -64,7 +64,7 @@ export function applyDisplaceOp(geometry: THREE.BufferGeometry, options: Displac
   if (ripple) {
     checkAmplitude(ripple.amplitude, "ripple");
     if (!Number.isFinite(ripple.cycles) || ripple.cycles < 1 || ripple.cycles > 48) {
-      fail("ops/param-invalid", "ops.displace.ripple.cycles 必须是 1..48 的整数", { cycles: ripple.cycles });
+      fail("ops/param-invalid", "ops.displace.ripple.cycles 必须是 1..48 的有限数", { cycles: ripple.cycles });
     }
     if (ripple.phase !== undefined && (!Number.isFinite(ripple.phase) || ripple.phase < 0 || ripple.phase > 1)) {
       fail("ops/param-invalid", "ops.displace.ripple.phase 必须是 [0, 1] 的有限数", { phase: ripple.phase });
@@ -94,8 +94,17 @@ export function applyDisplaceOp(geometry: THREE.BufferGeometry, options: Displac
       }
       throw error;
     }
-    // userData 在 clone 后保留：补一份位移统计，便于审计。
-    const maxOffset = ripple.amplitude;
+    // 统计实际最大位移（按 uv.x 求 sin；不写死 = amplitude：网格采样点可能正好落在零点上）。
+    const uvOut = result.getAttribute("uv");
+    let maxOffset = 0;
+    if (uvOut) {
+      const phase = ripple.phase ?? 0;
+      for (let i = 0; i < uvOut.count; i += 1) {
+        const u = uvOut.getX(i);
+        const value = Math.abs(Math.sin((u * ripple.cycles + phase) * Math.PI * 2) * ripple.amplitude);
+        if (value > maxOffset) maxOffset = value;
+      }
+    }
     result.userData = {
       ...result.userData,
       displaceStats: {

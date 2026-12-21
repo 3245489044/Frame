@@ -367,7 +367,12 @@ export function composeWheelParts(
     const t = resolveMount(face, socket, { at: [0, 0], yaw: 0 });
     const local: PartSpec[] = [];
     component.build(params, detail, { add: (q) => local.push(q) });
-    return local.map((q) => transformPart(q, t));
+    const mapped = local.map((q) => transformPart(q, t));
+    // 通用算子栈继承（B2-3）：轮行带 ops（族政策注入的行级算子栈）时，替换件要一并继承，
+    // 否则被组件替换出来的轮子会成为"无政策"孤岛（族门禁 recipe matches policy 逐行验 ops）；
+    // 组件自己显式声明了 ops 的以组件为准。
+    if (p.ops === undefined) return mapped;
+    return mapped.map((q) => (q.ops === undefined ? { ...q, ops: JSON.parse(JSON.stringify(p.ops)) as PartSpec["ops"] } : q));
   };
 
   const baseTris = parts.reduce((s, p) => s + partTris(p), 0);

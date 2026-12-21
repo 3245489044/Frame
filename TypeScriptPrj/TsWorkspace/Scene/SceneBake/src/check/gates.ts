@@ -8,7 +8,7 @@
  */
 
 import type { ScenePlan } from "scene-framework";
-import { analyzeGeometry, resolveSurface, validateGenericMaterial, type SurfaceChannelsDecl, type SurfaceResolveDecl } from "scene-framework";
+import { analyzeGeometry, QUALITY_GATE, resolveSurface, validateGenericMaterial, type SurfaceChannelsDecl, type SurfaceResolveDecl } from "scene-framework";
 import { readRingSampling } from "../bake/params/readers/index.js";
 import type { GltfMaterial, ParsedGlb } from "../glb/parse.js";
 import type { ResolvedBudget } from "../recipe/budget.js";
@@ -491,6 +491,9 @@ export function runGates(input: GateInput): GateReport {
   let uvStretchedTriangles = 0;
   let uvStretchSamples = 0;
   let uvStretchSum = 0;
+  let hardEdges = 0;
+  let hardEdgeUnsplit = 0;
+  let hardEdgeChecked = 0;
 
   for (const mesh of parsed.meshes) {
     const report = analyzeGeometry({
@@ -504,6 +507,11 @@ export function runGates(input: GateInput): GateReport {
     duplicateTriangles += report.duplicateTriangles;
     isolatedVertices += report.isolatedVertices;
     uvStretchedTriangles += report.uvStretchedTriangles;
+    hardEdges += report.hardEdges;
+    if (report.hardEdgeUnsplit !== null) {
+      hardEdgeChecked += 1;
+      hardEdgeUnsplit += report.hardEdgeUnsplit;
+    }
     if (report.uvStretchAverage !== null) {
       uvStretchSamples += report.triangleCount;
       uvStretchSum += (report.uvStretchAverage ?? 1) * report.triangleCount;
@@ -554,6 +562,16 @@ export function runGates(input: GateInput): GateReport {
       severity: "warning",
       message: `${uvStretchedTriangles} 个三角形 UV 拉伸超出可接受比例`,
       detail: { uvStretchedTriangles, averageStretch: uvStretchSamples > 0 ? uvStretchSum / uvStretchSamples : null },
+    });
+  }
+  if (hardEdgeUnsplit > 0) {
+    // B0-3：硬边两侧法线未拆分（光滑着色跨过硬边）。`ops.normals` / `ops.subdiv` 会按硬边切光滑组；
+    // 记 warning 进报告与 catalog 统计，件级门禁 `geo.hardedge_sanity` 在 gate_batch 里按 `hardEdgeUnsplit === 0` 判。
+    issues.push({
+      code: "check/hardedge-unsplit",
+      severity: "warning",
+      message: `${hardEdgeUnsplit} 条硬边（二面角 ≥ ${QUALITY_GATE.hardEdgeDegrees}°）两侧法线未拆分（光滑着色跨过硬边）`,
+      detail: { hardEdgeUnsplit, hardEdges },
     });
   }
 
@@ -859,6 +877,9 @@ export function runGates(input: GateInput): GateReport {
       duplicateTriangles,
       isolatedVertices,
       uvStretchedTriangles,
+      hardEdges,
+      hardEdgeUnsplit,
+      hardEdgeCheckedMeshes: hardEdgeChecked,
       silhouette: silhouetteData,
       texture: surfaceContract,
       errorCount: errors,

@@ -4,12 +4,13 @@
  * 对应 Blender 的 Modifier Stack：生成器只产出基面，所有形态修饰都注册成
  * 类型化 modifier，由 `ModifierRegistry` 按规范序统一施加：
  *
- *   relief(10) → warp(20) → ripple(30) → displace(35) → solidify(40) → plates(50) → subdiv(60) → mirror(70)
+ *   relief(10) → warp(20) → ripple(30) → subdiv(34) → bevel(36) → cut(38) → deform(40) → conform(42)
+ *   → displace(44) → solidify(46) → plates(48) → mirror(50) → normals(52)
  *
- * 这套规范序与迁移前 `applyShapePost` + `applyOps` + `applyMirrorParam` 的实际执行顺序
- * **逐条一致**；历史参数袋（`relief/warp/ripple/displace/thickness/plates/ops/mirror`）
- * 通过 `lowerShapePostModifiers` / `lowerEmitModifiers` 做 canonical lowering 展开成同一份栈，
- * 因此既有配方的字节输出不变。
+ * 其中 `ops` 算子栈（B0/B1）全部落成独立 modifier，并由 `legacy: { keys: ["ops"] }` 适配器从
+ * 历史参数袋 `ops` 取声明——语义顺序即 `OP_STAGE_ORDER`（generate(sweep) 5 在链首）。
+ * 注：B1 重排了 `MODIFIER_ORDER`（subdiv 34..normals 52），因为 B0 前 `ops` 只有 subdiv/mirror 且
+ * 全库配方 `ops`/`modifiers` 采用为 0 件；迁移前后的字节确定性由 `verify_parametric` + 契约单测兜底。
  *
  * 新方言可以直接在节点参数里写 `modifiers: [{ op: "solidify", params: { thickness } }, ...]`，
  * 不再受「哪个 kind 支持哪个修饰」限制（只要该修饰对网格拓扑成立）。
@@ -20,7 +21,13 @@ import { ModifierRegistry, type ModifierDecl } from "scene-framework";
 import { SceneBakeError } from "../../errors.js";
 import { mirrorGeometry } from "../../content/props/mirrorGeometry.js";
 import { MIRROR_PARAM, readMirrorSpec } from "../../recipe/mirror.js";
-import { readOps } from "../ops/ops.js";
+import { applySweepOp, readOps, type BevelOpDecl, type ConformOpDecl, type CutOpDecl, type DeformOpDecl, type DisplaceOpDecl, type NormalsOpDecl, type RowOpsDecl, type SweepOpDecl } from "../ops/ops.js";
+import { applyBevel } from "../ops/bevel.js";
+import { applyConform } from "../ops/conform.js";
+import { applyCut } from "../ops/cut.js";
+import { applyDeform } from "../ops/deform.js";
+import { applyDisplaceOp } from "../ops/displace.js";
+import { applyNormals } from "../ops/normals.js";
 import { applyRelief, type ReliefBump } from "../post/relief.js";
 import { applyWarp, type WarpOptions } from "../post/warp.js";
 import {
@@ -45,15 +52,35 @@ export const MODIFIERS_PARAM = "modifiers";
 
 /** 修改器的规范序位（对外导出，供审计/文档/测试引用同一份数字）。 */
 export const MODIFIER_ORDER = {
+  /** 生成式（`ops.sweep`）：取代输入几何，恒在链首（`OP_STAGE_ORDER.generate`）。 */
+  sweep: 5,
   relief: 10,
   warp: 20,
   ripple: 30,
-  displace: 35,
-  solidify: 40,
-  plates: 50,
-  subdiv: 60,
-  mirror: 70,
+  subdiv: 34,
+  bevel: 36,
+  cut: 38,
+  deform: 40,
+  conform: 42,
+  displace: 44,
+  solidify: 46,
+  plates: 48,
+  mirror: 50,
+  normals: 52,
 } as const;
+
+/**
+ * 历史参数袋 `ops` 的一次性解析（按袋对象缓存）：各 `ops.*` modifier 的 legacy 适配器共用同一份
+ * `readOps` 结果（校验一次，8 个适配器不重复解析）。键缺失返回 undefined，不触碰 readOps。
+ */
+const opsBagCache = new WeakMap<object, RowOpsDecl | undefined>();
+function opsOfBag(bag: Readonly<Record<string, unknown>>): RowOpsDecl | undefined {
+  if (bag["ops"] === undefined || bag["ops"] === null) return undefined;
+  if (opsBagCache.has(bag)) return opsBagCache.get(bag);
+  const parsed = readOps({ ops: bag["ops"] });
+  opsBagCache.set(bag, parsed);
+  return parsed;
+}
 
 function record(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
   return params as Record<string, unknown>;
@@ -134,10 +161,14 @@ geometryModifiers
       op: "displace",
       stage: "shape",
       order: MODIFIER_ORDER.displace,
-      note: "高度场位移",
+      after: ["conform"],
+      before: ["solidify", "plates", "mirror", "normals"],
+      note: "高度场位移（历史 `displace` 预设采样器）或 `ops.displace`（ripple / noise{freq,octaves,seed}，复用 fbm3 内核）",
       legacy: {
-        keys: ["displace"],
+        keys: ["displace", "ops"],
         extract: (bag) => {
+          const opDecl = opsOfBag(bag)?.displace;
+          if (opDecl) return opDecl as unknown as Record<string, unknown>;
           const options = bag["displace"] as DisplacePresetOptions | undefined;
           return options && options.amplitude > 0 ? { options } : undefined;
         },
@@ -145,9 +176,13 @@ geometryModifiers
     },
     (geometry, params) => {
       const options = record(params)["options"] as DisplacePresetOptions | undefined;
-      if (!options || !(options.amplitude > 0)) return geometry;
-      const sampler = samplerFor(options.source, options.params);
-      return applyDisplace(geometry, sampler, options);
+      if (options) {
+        if (!(options.amplitude > 0)) return geometry;
+        const sampler = samplerFor(options.source, options.params);
+        return applyDisplace(geometry, sampler, options);
+      }
+      // `ops.displace` 分支（params 即 DisplaceOpDecl：{ ripple?, noise? }）。
+      return applyDisplaceOp(geometry, params as DisplaceOpDecl);
     },
   )
   .define(
@@ -155,6 +190,8 @@ geometryModifiers
       op: "solidify",
       stage: "shape",
       order: MODIFIER_ORDER.solidify,
+      after: ["displace"],
+      before: ["plates", "mirror", "normals"],
       conflicts: ["plates"],
       note: "沿法线 ±t/2 成壳；与 plates 互斥（plates 是沿 V 切分壳）",
       legacy: {
@@ -177,6 +214,8 @@ geometryModifiers
       op: "plates",
       stage: "shape",
       order: MODIFIER_ORDER.plates,
+      after: ["solidify"],
+      before: ["mirror", "normals"],
       conflicts: ["solidify"],
       note: "沿 V 切分成 N 片独立壳（札甲/叠甲）",
       legacy: {
@@ -197,13 +236,13 @@ geometryModifiers
       op: "subdiv",
       stage: "topology",
       order: MODIFIER_ORDER.subdiv,
-      after: ["plates", "solidify", "ripple", "displace", "warp", "relief"],
+      after: ["relief", "warp", "ripple"],
+      before: ["bevel", "cut", "deform", "conform", "displace", "solidify", "plates", "mirror", "normals"],
       note: "Catmull-Clark 细分（历史 `ops.subdiv`）",
       legacy: {
         keys: ["ops"],
         extract: (bag) => {
-          const ops = readOps({ ops: bag["ops"] });
-          const subdiv = ops?.subdiv;
+          const subdiv = opsOfBag(bag)?.subdiv;
           if (!subdiv) return undefined;
           return {
             levels: subdiv.levels,
@@ -230,7 +269,8 @@ geometryModifiers
       op: "mirror",
       stage: "emit",
       order: MODIFIER_ORDER.mirror,
-      after: ["subdiv"],
+      after: ["plates", "subdiv"],
+      before: ["normals"],
       note: "几何沿声明轴反射（翻面/法线/绕序/UV 一手性）",
       legacy: {
         keys: [MIRROR_PARAM],
@@ -245,6 +285,104 @@ geometryModifiers
       const at = record(params)["at"];
       if (axis !== "x" && axis !== "y" && axis !== "z") return geometry;
       return mirrorGeometry(geometry, { axis, at: typeof at === "number" ? at : 0 });
+    },
+  )
+  // ─── `ops` 算子栈（B0-1 / B1-1..5）：全部以独立 modifier 落地，params 即已解析的 op 声明 ───
+  .define(
+    {
+      op: "sweep",
+      stage: "shape",
+      order: MODIFIER_ORDER.sweep,
+      before: ["subdiv", "bevel", "cut", "deform", "conform", "displace", "solidify", "plates", "mirror", "normals"],
+      note: "生成式扫掠（历史 `ops.sweep`）：取代输入几何，恒在链首",
+      legacy: {
+        keys: ["ops"],
+        extract: (bag) => opsOfBag(bag)?.sweep as unknown as Record<string, unknown> | undefined,
+      },
+    },
+    (geometry, params) => applySweepOp(geometry, params as unknown as SweepOpDecl),
+  )
+  .define(
+    {
+      op: "bevel",
+      stage: "shape",
+      order: MODIFIER_ORDER.bevel,
+      after: ["subdiv"],
+      before: ["cut", "deform", "conform", "displace", "solidify", "plates", "mirror", "normals"],
+      note: "角度限定倒角（`ops.bevel`，B1-1）",
+      legacy: {
+        keys: ["ops"],
+        extract: (bag) => opsOfBag(bag)?.bevel as unknown as Record<string, unknown> | undefined,
+      },
+    },
+    (geometry, params) => applyBevel(geometry, params as unknown as BevelOpDecl),
+  )
+  .define(
+    {
+      op: "cut",
+      stage: "shape",
+      order: MODIFIER_ORDER.cut,
+      after: ["bevel"],
+      before: ["deform", "conform", "displace", "solidify", "plates", "mirror", "normals"],
+      note: "平面切 + 封口（`ops.cut`，B1-2）",
+      legacy: {
+        keys: ["ops"],
+        extract: (bag) => opsOfBag(bag)?.cut as unknown as Record<string, unknown> | undefined,
+      },
+    },
+    (geometry, params) => {
+      const cut = params as unknown as CutOpDecl;
+      return applyCut(geometry, { plane: cut.plane, keep: cut.keep, cap: cut.cap });
+    },
+  )
+  .define(
+    {
+      op: "deform",
+      stage: "shape",
+      order: MODIFIER_ORDER.deform,
+      after: ["cut"],
+      before: ["conform", "displace", "solidify", "plates", "mirror", "normals"],
+      note: "弯折 / 扭转（`ops.deform`，B1-3）",
+      legacy: {
+        keys: ["ops"],
+        extract: (bag) => opsOfBag(bag)?.deform as unknown as Record<string, unknown> | undefined,
+      },
+    },
+    (geometry, params) => applyDeform(geometry, params as unknown as DeformOpDecl),
+  )
+  .define(
+    {
+      op: "conform",
+      stage: "shape",
+      order: MODIFIER_ORDER.conform,
+      after: ["deform"],
+      before: ["displace", "solidify", "plates", "mirror", "normals"],
+      note: "贴合目标面（`ops.conform`，B1-4）",
+      legacy: {
+        keys: ["ops"],
+        extract: (bag) => opsOfBag(bag)?.conform as unknown as Record<string, unknown> | undefined,
+      },
+    },
+    (geometry, params) => {
+      const conform = params as unknown as ConformOpDecl;
+      return applyConform(geometry, { target: conform.target, offset: conform.offset, mode: conform.mode });
+    },
+  )
+  .define(
+    {
+      op: "normals",
+      stage: "emit",
+      order: MODIFIER_ORDER.normals,
+      after: ["mirror", "plates", "solidify", "displace", "subdiv", "conform", "deform", "cut", "bevel"],
+      note: "Auto Smooth + Weighted Normal（`ops.normals`，B0-3）",
+      legacy: {
+        keys: ["ops"],
+        extract: (bag) => opsOfBag(bag)?.normals as unknown as Record<string, unknown> | undefined,
+      },
+    },
+    (geometry, params) => {
+      const normals = params as unknown as NormalsOpDecl;
+      return applyNormals(geometry, { autoSmooth: normals.autoSmooth, weighted: normals.weighted });
     },
   );
 

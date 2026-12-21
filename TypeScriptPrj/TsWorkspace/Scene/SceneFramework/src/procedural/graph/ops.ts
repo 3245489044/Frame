@@ -493,3 +493,5 @@ export const GRAPH_OPS: Readonly<Record<string, GraphOpDef>> = Object.freeze({
 export const GRAPH_OP_NAMES: readonly string[] = Object.freeze(Object.keys(GRAPH_OPS));
 
 export { clamp01Or };
+/** 几何算子 `ops.displace.noise` 与材质图 `noise3d` 共用同一 fbm 内核（B1-5：不写第二份噪声）。 */
+export { fbm3 as noise3dFbm };

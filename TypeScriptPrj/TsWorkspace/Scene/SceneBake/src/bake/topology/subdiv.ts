@@ -29,7 +29,22 @@
  */
 
 import * as THREE from "three";
+import {
+  SUBDIV_DEFAULT_BOUNDARY as CONTRACT_DEFAULT_BOUNDARY,
+  SUBDIV_DEFAULT_LEVELS as CONTRACT_DEFAULT_LEVELS,
+  SUBDIV_MAX_LEVELS as CONTRACT_MAX_LEVELS,
+  subdivTrianglesOf,
+} from "scene-framework";
 import { SceneBakeError } from "../../errors.js";
+import {
+  buildEdges,
+  edgeKey,
+  readSurfaceMesh,
+  type SurfaceMesh,
+  type SurfacePoly,
+  type SurfaceStats,
+  type Vec2,
+} from "./surfaceMesh.js";
 
 export type SubdivBoundary = "edge" | "corner";
 
@@ -45,23 +60,18 @@ export interface SubdivOptions {
   };
 }
 
-export const SUBDIV_MAX_LEVELS = 3;
-export const SUBDIV_DEFAULT_LEVELS = 1;
-export const SUBDIV_DEFAULT_BOUNDARY: SubdivBoundary = "edge";
+// 缺省 / 上下界的唯一真源是 Frame 算子契约 `OPS_CONTRACTS`（ir/contract/opsContracts.ts）；
+// 这里 re-export 只为兼容既有导入路径，不写第二份数字。
+export const SUBDIV_MAX_LEVELS: number = CONTRACT_MAX_LEVELS;
+export const SUBDIV_DEFAULT_LEVELS: number = CONTRACT_DEFAULT_LEVELS;
+export const SUBDIV_DEFAULT_BOUNDARY: SubdivBoundary = CONTRACT_DEFAULT_BOUNDARY;
 
-/** 三角数公式：输入 T0 个三角，L 级 CC 后 T0 × 6 × 4^(L−1)。 */
+/** 三角数公式：输入 T0 个三角，L 级 CC 后 T0 × 6 × 4^(L−1)（与契约表 `subdiv.triangleRule` 同一实现）。 */
 export function subdivTriangles(baseTriangles: number, levels: number): number {
-  if (!(levels >= 1)) return baseTriangles;
-  return baseTriangles * 6 * 4 ** (levels - 1);
+  return subdivTrianglesOf(baseTriangles, levels);
 }
 
-type Vec2 = readonly [number, number];
-
-interface Poly {
-  readonly verts: number[];
-  /** 逐角 UV（与 verts 等长）；输入无 uv 时为 null。 */
-  uvs: Vec2[] | null;
-}
+type Poly = SurfacePoly;
 
 interface State {
   positions: number[][];
@@ -69,8 +79,6 @@ interface State {
   /** 尖边集合（内部边，key = "min|max"）：折痕权重 1（锐）。 */
   sharp: Set<string>;
 }
-
-const edgeKey = (a: number, b: number): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
 function fail(code: string, message: string, detail?: unknown): never {
   throw new SceneBakeError(code, message, detail);
@@ -91,162 +99,15 @@ function newellNormal(positions: readonly number[][], verts: readonly number[]):
   return [nx, ny, nz];
 }
 
-interface TriangleCorners {
-  readonly verts: [number, number, number];
-  readonly uvs: [Vec2, Vec2, Vec2] | null;
-}
-
-/** 读入几何 → 焊接（按位置容差）→ 三角列表。 */
-function readTriangleMesh(geometry: THREE.BufferGeometry): { positions: number[][]; tris: TriangleCorners[] } {
-  const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
-  if (!position || position.count < 3) {
-    fail("ops/subdiv-topology", "ops.subdiv: 几何缺少 position 或顶点不足（至少 3 个）");
-  }
-  const index = geometry.getIndex();
-  const cornerCount = index ? index.count : position.count;
-  if (cornerCount % 3 !== 0) {
-    fail("ops/subdiv-topology", `ops.subdiv: 索引数 ${cornerCount} 不是 3 的倍数（只接受三角网格）`);
-  }
-
-  const vertexCount = position.count;
-  let minX = Infinity;
-  let minY = Infinity;
-  let minZ = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  let maxZ = -Infinity;
-  const rawPos = new Array<number[]>(vertexCount);
-  for (let i = 0; i < vertexCount; i += 1) {
-    const x = position.getX(i);
-    const y = position.getY(i);
-    const z = position.getZ(i);
-    rawPos[i] = [x, y, z];
-    minX = Math.min(minX, x);
-    maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y);
-    maxY = Math.max(maxY, y);
-    minZ = Math.min(minZ, z);
-    maxZ = Math.max(maxZ, z);
-  }
-  const extent = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1e-9);
-  const eps = extent * 1e-6;
-  const eps2 = eps * eps;
-  const buckets = new Map<string, number[]>();
-  const positions: number[][] = [];
-  const weldIds = new Int32Array(vertexCount).fill(-1);
-  const weldOf = (rawIndex: number): number => {
-    const cached = weldIds[rawIndex]!;
-    if (cached >= 0) return cached;
-    const [x, y, z] = rawPos[rawIndex]!;
-    const cx = Math.floor(x! / eps);
-    const cy = Math.floor(y! / eps);
-    const cz = Math.floor(z! / eps);
-    for (let dx = -1; dx <= 1; dx += 1) {
-      for (let dy = -1; dy <= 1; dy += 1) {
-        for (let dz = -1; dz <= 1; dz += 1) {
-          const list = buckets.get(`${cx + dx},${cy + dy},${cz + dz}`);
-          if (!list) continue;
-          for (const candidate of list) {
-            const p = positions[candidate]!;
-            const ddx = p[0]! - x!;
-            const ddy = p[1]! - y!;
-            const ddz = p[2]! - z!;
-            if (ddx * ddx + ddy * ddy + ddz * ddz <= eps2) {
-              weldIds[rawIndex] = candidate;
-              return candidate;
-            }
-          }
-        }
-      }
-    }
-    const id = positions.length;
-    positions.push([x!, y!, z!]);
-    const cell = `${cx},${cy},${cz}`;
-    const bucket = buckets.get(cell);
-    if (bucket) bucket.push(id);
-    else buckets.set(cell, [id]);
-    weldIds[rawIndex] = id;
-    return id;
-  };
-
-  const uvAttr = geometry.getAttribute("uv") as THREE.BufferAttribute | undefined;
-  const rawUv: Vec2[] | null = uvAttr && uvAttr.itemSize >= 2
-    ? Array.from({ length: uvAttr.count }, (_unused, i): Vec2 => [uvAttr.getX(i), uvAttr.getY(i)])
-    : null;
-
-  const tris: TriangleCorners[] = [];
-  const triangleCount = cornerCount / 3;
-  for (let t = 0; t < triangleCount; t += 1) {
-    const i0 = index ? index.getX(t * 3) : t * 3;
-    const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
-    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
-    const a = weldOf(i0);
-    const b = weldOf(i1);
-    const c = weldOf(i2);
-    if (a === b || b === c || a === c) {
-      fail("ops/subdiv-topology", "ops.subdiv: 输入含退化三角形（焊接后两个顶点位置重合）", { triangle: t });
-    }
-    tris.push({
-      verts: [a, b, c],
-      uvs: rawUv ? [rawUv[i0]!, rawUv[i1]!, rawUv[i2]!] : null,
-    });
-  }
-  if (tris.length === 0) fail("ops/subdiv-topology", "ops.subdiv: 输入网格没有任何三角面");
-
-  // 压实：只保留被面引用的顶点（孤立点不参与拓扑）。
-  const used = new Int32Array(positions.length).fill(-1);
-  const compact: number[][] = [];
-  const remap = (v: number): number => {
-    if (used[v]! >= 0) return used[v]!;
-    used[v] = compact.length;
-    compact.push(positions[v]!);
-    return used[v]!;
-  };
-  const remappedTris: TriangleCorners[] = tris.map((tri) => ({
-    verts: [remap(tri.verts[0]), remap(tri.verts[1]), remap(tri.verts[2])],
-    uvs: tri.uvs,
-  }));
-  return { positions: compact, tris: remappedTris };
-}
-
-interface EdgeInfo {
-  readonly a: number;
-  readonly b: number;
-  readonly faces: number[];
-}
-
-function collectEdges(polys: readonly Poly[], positions: readonly number[][]): Map<string, EdgeInfo> {
-  const edges = new Map<string, EdgeInfo>();
-  polys.forEach((poly, fi) => {
-    const n = poly.verts.length;
-    for (let i = 0; i < n; i += 1) {
-      const a = poly.verts[i]!;
-      const b = poly.verts[(i + 1) % n]!;
-      const key = edgeKey(a, b);
-      const entry = edges.get(key);
-      if (entry) entry.faces.push(fi);
-      else edges.set(key, { a, b, faces: [fi] });
-    }
-  });
-  for (const [key, entry] of edges) {
-    if (entry.faces.length > 2) {
-      fail("ops/subdiv-topology", `ops.subdiv: 非流形边（被 ${entry.faces.length} 个面共用），Catmull-Clark 只接受流形网格`, { edge: key, faces: entry.faces.length });
-    }
-  }
-  void positions;
-  return edges;
-}
-
-function initialState(positions: number[][], tris: readonly TriangleCorners[], options: SubdivOptions): { state: State; edgeTable: string[] } {
-  const polys: Poly[] = tris.map((tri) => ({ verts: [...tri.verts], uvs: tri.uvs ? [...tri.uvs] : null }));
-  const edges = collectEdges(polys, positions);
-  // 输入边表：按 (minV, maxV) 数值序编号（`crease.edges` 的下标口径，确定性）。
-  const edgeTable = [...edges.keys()].sort((x, y) => {
-    const [xa, xb] = x.split("|").map(Number) as [number, number];
-    const [ya, yb] = y.split("|").map(Number) as [number, number];
-    return xa - ya || xb - yb;
-  });
+function initialState(mesh: SurfaceMesh, options: SubdivOptions): { state: State; edgeTable: string[] } {
+  const { positions, edges, edgeTable } = mesh;
+  const polys: Poly[] = mesh.polys.map((poly) => ({ verts: [...poly.verts], uvs: poly.uvs ? [...poly.uvs] : null }));
+  // 硬边来源：① 输入边属性（`userData.surfaceMesh.crease / sharp`，由 IR 映射到焊接后的边键）；
   const sharp = new Set<string>();
+  for (const key of mesh.hardEdges) {
+    if (edges.get(key)?.faces.length === 2) sharp.add(key);
+  }
+  // ② 声明的二面角阈值（`crease.angle`）：③ `crease.edges` 输入边表下标（`edgeTable` = IR 的 (minV,maxV) 数值序）。
   const crease = options.crease;
   if (crease?.angle !== undefined) {
     const threshold = crease.angle;
@@ -278,7 +139,7 @@ function initialState(positions: number[][], tris: readonly TriangleCorners[], o
 function subdivideOnce(state: State, boundary: SubdivBoundary): State {
   const { positions, polys, sharp } = state;
   const V = positions.length;
-  const edges = collectEdges(polys, positions);
+  const edges = buildEdges(polys);
   const edgeList = [...edges.entries()].map(([key, info]) => ({ key, ...info }));
   const edgeIndex = new Map<string, number>();
   edgeList.forEach((edge, i) => edgeIndex.set(edge.key, i));
@@ -581,8 +442,11 @@ function buildOutput(state: State): THREE.BufferGeometry {
 }
 
 /**
- * Catmull-Clark 细分：输入三角网格 → 输出索引网格（position / normal / uv(可选) / index）。
+ * Catmull-Clark 细分：输入 SurfaceMesh（索引三角网格，或带 `userData.surfaceMesh.faces` 的多边形笼，
+ * 优选 quad）→ 输出索引网格（position / normal / uv(可选) / index，仍三角化输出）。
  * 参数非法抛 `ops/param-invalid`；拓扑不合格抛 `ops/subdiv-topology`。
+ * 输出 `geometry.userData.surfaceStats` 记录面型（`source / inputPolys / inputQuads / outPolys / outQuads / outTriangles`），
+ * 供验收读 quad 面数（quad 笼 L1：Q → 4Q 个 quad；三角笼：T0 → 6T0 三角 = 3T0 个 quad）。
  */
 export function subdivideGeometry(geometry: THREE.BufferGeometry, options: SubdivOptions = {}): THREE.BufferGeometry {
   const levels = options.levels ?? SUBDIV_DEFAULT_LEVELS;
@@ -593,10 +457,20 @@ export function subdivideGeometry(geometry: THREE.BufferGeometry, options: Subdi
   if (boundary !== "edge" && boundary !== "corner") {
     fail("ops/param-invalid", `ops.subdiv.boundary 只能是 "edge" / "corner"`, { boundary });
   }
-  const { positions, tris } = readTriangleMesh(geometry);
-  let state = initialState(positions, tris, { ...options, levels, boundary }).state;
+  const mesh = readSurfaceMesh(geometry, { errorCode: "ops/subdiv-topology", prefix: "ops.subdiv", requireManifold: true });
+  let state = initialState(mesh, { ...options, levels, boundary }).state;
   for (let level = 0; level < levels; level += 1) {
     state = subdivideOnce(state, boundary);
   }
-  return buildOutput(state);
+  const out = buildOutput(state);
+  const stats: SurfaceStats = {
+    source: mesh.source,
+    inputPolys: mesh.polys.length,
+    inputQuads: mesh.tags.faces.quad,
+    outPolys: state.polys.length,
+    outQuads: state.polys.reduce((n, poly) => n + (poly.verts.length === 4 ? 1 : 0), 0),
+    outTriangles: state.polys.reduce((n, poly) => n + (poly.verts.length - 2), 0),
+  };
+  out.userData = { ...out.userData, surfaceStats: stats };
+  return out;
 }

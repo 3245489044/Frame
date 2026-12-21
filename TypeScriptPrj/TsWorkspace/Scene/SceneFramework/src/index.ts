@@ -163,6 +163,29 @@ export { createDiversityState, cooledWeight, noteDiversity } from "./procedural/
 export type { DiversityState, DiversityCoolingOptions } from "./procedural/decision/index.js";
 export { decide, decideWithRetry } from "./procedural/decision/index.js";
 export { DecisionLedger, normalizedEntropyOfCounts } from "./procedural/decision/index.js";
+export {
+  currentDecisionLedger,
+  withDecisionLedger,
+  recordToCurrentLedger,
+  activeDecisionLedgerDepth,
+} from "./procedural/decision/index.js";
+export { controlBandAt, controlBiasOf } from "./procedural/decision/index.js";
+export type { ControlBandSpec, ControlFieldSpec } from "./procedural/decision/index.js";
+export {
+  metricPairHistogram,
+  coverageOfTargetRegion,
+  collapseRate,
+  metricSummary,
+} from "./procedural/decision/index.js";
+export type {
+  MetricSample,
+  MetricRange,
+  MetricHistogramBin,
+  MetricPairHistogram,
+  MetricPairHistogramOptions,
+  CollapseRateOptions,
+  MetricSummary,
+} from "./procedural/decision/index.js";
 export type {
   RuleDecisionHints,
   RuleEntry,
@@ -310,6 +333,7 @@ export type {
 export {
   GRAPH_OPS,
   GRAPH_OP_NAMES,
+  noise3dFbm,
   GRAPH_ATTR_CHANNELS,
   GRAPH_ATTR_DEFAULTS,
   compileMaterialGraph,
@@ -395,8 +419,8 @@ export type { BuiltGeometry, BuilderParams, GeometryBuilder } from "./geometry/b
 export { GeometryRegistry } from "./geometry/builder.js";
 export type { TangentResult, TangentSource } from "./geometry/tangent.js";
 export { computeTangents } from "./geometry/tangent.js";
-export type { QualityReport, QualitySource } from "./geometry/quality.js";
-export { QUALITY_GATE, analyzeGeometry } from "./geometry/quality.js";
+export type { QualityReport, QualitySource, UvDensityReport } from "./geometry/quality.js";
+export { QUALITY_GATE, analyzeGeometry, measureUvDensity } from "./geometry/quality.js";
 export type { Contour, ContourIssue, ContourPoint, ContourRing } from "./geometry/contour.js";
 export {
   contourBounds,

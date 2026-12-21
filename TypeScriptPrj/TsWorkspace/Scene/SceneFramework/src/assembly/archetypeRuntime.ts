@@ -17,6 +17,7 @@ export type Vec3 = [number, number, number];
 import { composeWheelParts, type DetailLevel } from "./component.js";
 import { roundTo } from "../math/num.js";
 import { ROW_KIND_SCHEMA, rowExtraFields } from "./rowSchema.js";
+import { opParamDefault, opsTriangleCount, SUBDIV_MAX_LEVELS } from "../ir/contract/opsContracts.js";
 
 export interface MaterialDef {
   id: string;
@@ -216,14 +217,60 @@ export interface PartSpec {
   rot?: Vec3;
 }
 
-/** 通用算子栈 `ops.subdiv`（P1-2，见 rowSchema.ts UNIVERSAL_EXTRA 与 SceneBake/bake/ops/ops.ts）。 */
+/**
+ * 通用算子栈 `ops`（契约真源见 `ir/contract/opsContracts.ts::OPS_CONTRACTS`）：
+ *   - `sweep`（生成式）：`{ path, profile, width?, height?, holes?, scale?, twist? }`
+ *   - `subdiv`（P1-2）：`{ levels, boundary, crease }`
+ *   - `normals`（B0-3）：`{ autoSmooth: 30 | (0,180] | false, weighted: boolean }`
+ * 形状由 SceneBake `bake/ops/ops.ts` 的 `RowOpsDecl` 校验；这里只保留三角数 / 反推需要的字段。
+ */
 export interface SubdivOpSpec {
   levels?: number;
   boundary?: "edge" | "corner";
   crease?: { angle?: number; edges?: number[] };
 }
+export interface NormalsOpSpec {
+  autoSmooth?: number | false;
+  weighted?: boolean;
+}
+/** ops.bevel（B1-1）：`{ width, segments, angle, clampOverlap }`。 */
+export interface BevelOpSpec {
+  width: number;
+  segments?: number;
+  angle?: number;
+  clampOverlap?: boolean;
+}
+/** ops.cut（B1-2）：`{ plane: { point, normal }, keep?, cap? }`。 */
+export interface CutOpSpec {
+  plane: { point: Vec3; normal: Vec3 };
+  keep?: "positive" | "negative" | "both";
+  cap?: boolean;
+}
+/** ops.deform（B1-3）：`{ bend?, twist? }`。 */
+export interface DeformOpSpec {
+  bend?: { angle: number; axis?: "x" | "y" | "z"; toward?: "x" | "y" | "z" };
+  twist?: { angle: number; axis?: "x" | "y" | "z" };
+}
+/** ops.conform（B1-4）：`{ target, offset?, mode? }`。 */
+export interface ConformOpSpec {
+  target: Record<string, unknown>;
+  offset?: number;
+  mode?: "project" | "outward";
+}
+/** ops.displace（B1-5）：`{ ripple?, noise? }`。 */
+export interface DisplaceOpSpec {
+  ripple?: { amplitude: number; cycles: number; phase?: number };
+  noise?: { amplitude: number; freq: number; octaves: number; seed?: number };
+}
 export interface RowOpsSpec {
+  sweep?: Record<string, unknown>;
   subdiv?: SubdivOpSpec;
+  bevel?: BevelOpSpec;
+  cut?: CutOpSpec;
+  deform?: DeformOpSpec;
+  conform?: ConformOpSpec;
+  displace?: DisplaceOpSpec;
+  normals?: NormalsOpSpec;
 }
 
 export type CompactRow = Array<number | string | object | null>;
@@ -420,24 +467,23 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
 }
 
 /**
- * ops.subdiv 级数（0 = 未开）。缺省 1；越界值不放大三角数（合法性由 SceneBake readOps 显式报 `ops/param-invalid`）。
- * 缺省值必须与 SceneBake `bake/ops/ops.ts`（SUBDIV_DEFAULT_LEVELS）一致。
+ * ops.subdiv 级数（0 = 未开）。缺省值来自算子契约 `OPS_CONTRACTS`（`ir/contract/opsContracts.ts`）；
+ * 越界值不放大三角数（合法性由 SceneBake readOps 显式报 `ops/param-invalid`）。
  */
 export function subdivLevelsOf(ops: RowOpsSpec | undefined): number {
   const subdiv = ops?.subdiv;
   if (!subdiv) return 0;
-  const levels = subdiv.levels ?? 1;
-  return Number.isInteger(levels) && levels >= 1 && levels <= 3 ? levels : 0;
+  const levels = subdiv.levels ?? (opParamDefault("subdiv", "levels") as number);
+  return Number.isInteger(levels) && levels >= 1 && levels <= SUBDIV_MAX_LEVELS ? levels : 0;
 }
 
 /**
- * 三角数（`ops` 为通用尾键：先按 kind 原口径算基础三角数 T0，再按 ops 的固定语义顺序放大）。
- * `ops.subdiv`：L 级后 T0 × 6 × 4^(L−1)（口径见 rowSchema.ts UNIVERSAL_EXTRA 头注）。
+ * 三角数（`ops` 为通用尾键：先按 kind 原口径算基础三角数 T0，再按 `OPS_CONTRACTS` 的固定语义顺序折算）。
+ * 每个算子怎么改三角数只写在 `ir/contract/opsContracts.ts` 的 `triangleRule`（`subdiv`：T0 × 6 × 4^(L−1)；
+ * `sweep`：取代输入几何，按 `2(S−1)R + 2(R+2H−2)`；`normals` 等属性类：不变），本函数不再特判任何算子。
  */
 export function triOf(p: PartSpec): number {
-  const base = baseTriOf(p);
-  const levels = subdivLevelsOf(p.ops);
-  return levels > 0 ? base * 6 * 4 ** (levels - 1) : base;
+  return opsTriangleCount(baseTriOf(p), p.ops);
 }
 
 function baseTriOf(p: PartSpec): number {

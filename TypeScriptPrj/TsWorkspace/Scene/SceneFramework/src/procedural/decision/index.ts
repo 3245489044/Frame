@@ -47,3 +47,26 @@ export { decide, decideWithRetry } from "./engine.js";
 export type { DecisionRuntime } from "./engine.js";
 export { DecisionLedger, normalizedEntropyOfCounts } from "./ledger.js";
 export type { DecisionSiteMetrics, DecisionLedgerSummary } from "./ledger.js";
+export {
+  currentDecisionLedger,
+  withDecisionLedger,
+  recordToCurrentLedger,
+  activeDecisionLedgerDepth,
+} from "./context.js";
+export { controlBandAt, controlBiasOf } from "./control.js";
+export type { ControlBandSpec, ControlFieldSpec } from "./control.js";
+export {
+  metricPairHistogram,
+  coverageOfTargetRegion,
+  collapseRate,
+  metricSummary,
+} from "./evaluate.js";
+export type {
+  MetricSample,
+  MetricRange,
+  MetricHistogramBin,
+  MetricPairHistogram,
+  MetricPairHistogramOptions,
+  CollapseRateOptions,
+  MetricSummary,
+} from "./evaluate.js";

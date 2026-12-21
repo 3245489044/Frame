@@ -5,12 +5,16 @@
  *   { "ops": { "subdiv": { "levels": 1, "boundary": "edge", "crease": { "angle": 40 } } } }
  *   { "ops": { "sweep": { "path": [[0,0,0],…], "profile": "rect", "width": 0.12, "height": 0.1 } } }
  * 为什么是「按算子 id 键控的对象」而不是数组：§4.2 的算子栈顺序是**固定语义顺序**
- * （sweep(生成) → subdiv(CC) → bevel → cut → solidify → plates → mirror → normals → uv），
- * 不由声明顺序决定；对象键控天然无顺序歧义，也天然是「族内常量」（archetypeInfer 的 restOf 比较）。
+ * （generate(sweep) → subdivide → bevel → cut → deform → conform → displace → solidify
+ *  → plates → mirror → normals → uv），不由声明顺序决定；对象键控天然没有顺序歧义，
+ * 也天然是「族内常量」（archetypeInfer 的 restOf 比较）。
  *
- * 本文件是 ops 的**唯一声明源**：缺省 / 取值范围 / 已知算子表都在这里；
- * 读入校验（readOps）同时被参数审计（paramAudit，计划期诊断）与几何层（applyOps）复用，不抄第二份。
- * Frame `archetypeRuntime.ts::subdivLevelsOf` 只读 `levels`（三角数公式用），缺省值必须与这里一致。
+ * 契约真源（B0-1）：算子清单 / 语义顺序 / 参数缺省 / 三角数规则在 Frame
+ * `ir/contract/opsContracts.ts` 的 `OPS_CONTRACTS`。本文件只做「校验 + 几何实现」：
+ *   - `OPS_IDS` 由 `OPS_CONTRACTS` 派生（不手写清单）；
+ *   - `readOps` 按契约表逐算子分发 reader（读入校验 / 参数审计 paramAudit / 几何层 applyOps 共用同一份）；
+ *   - `applyOpsDecl` 按契约表序调用实现表 `OP_IMPLS`。
+ * 新增算子 = Frame 契约表追加一项 + 本文件 `OP_IMPLS` 登记一项（read + apply），不再改 triOf / infer / decodePart。
  *
  * 两类算子：
  *   - 生成式 `sweep`（P2-0c / G3）：以声明（截面 × 路径）**取代**输入几何，固定在链首；
@@ -20,25 +24,38 @@
  */
 
 import type * as THREE from "three";
-import { parseContourPoints, validateContour, type ContourPoint } from "scene-framework";
-import { SceneBakeError } from "../../errors.js";
-import { sweepProfileAlongPath } from "../shape/extrude.js";
 import {
+  BEVEL_DEFAULT_ANGLE,
+  BEVEL_DEFAULT_CLAMP_OVERLAP,
+  BEVEL_DEFAULT_SEGMENTS,
+  BEVEL_MAX_SEGMENTS,
+  CUT_DEFAULT_CAP,
+  CUT_DEFAULT_KEEP,
+  OPS_CONTRACTS,
+  opParamDefault,
+  parseContourPoints,
+  NORMALS_DEFAULT_AUTO_SMOOTH,
   SUBDIV_DEFAULT_BOUNDARY,
   SUBDIV_DEFAULT_LEVELS,
   SUBDIV_MAX_LEVELS,
-  subdivideGeometry,
-  type SubdivBoundary,
-} from "../topology/subdiv.js";
+  validateContour,
+  type ContourPoint,
+} from "scene-framework";
+import { SceneBakeError } from "../../errors.js";
+import { sweepProfileAlongPath } from "../shape/extrude.js";
+import { subdivideGeometry, type SubdivBoundary } from "../topology/subdiv.js";
+import { applyBevel } from "./bevel.js";
+import { applyConform, type ConformAxis, type ConformMode, type ConformTarget } from "./conform.js";
+import { applyCut, type CutKeep } from "./cut.js";
+import { applyDeform, type DeformAxis } from "./deform.js";
+import { applyDisplaceOp } from "./displace.js";
+import { applyNormals } from "./normals.js";
 
 export const OPS_PARAM = "ops";
 
-/**
- * 已知算子 id（固定语义顺序）：`sweep`（生成式，链首：以声明取代输入几何）→ `subdiv`（后处理）。
- * 生成式算子固定排在链首，后处理算子按 §4.2 的语义顺序追加在 subdiv 之后（bevel / cut …）。
- */
-export const OPS_IDS = ["sweep", "subdiv"] as const;
-export type OpId = (typeof OPS_IDS)[number];
+/** 已知算子 id（固定语义顺序，由契约表 `OPS_CONTRACTS` 派生）。 */
+export const OPS_IDS: readonly string[] = OPS_CONTRACTS.map((contract) => contract.id);
+export type OpId = string;
 
 export interface SubdivOpDecl {
   levels?: number;
@@ -63,14 +80,71 @@ export interface SweepOpDecl {
   readonly twist?: readonly [number, number][];
 }
 
+/**
+ * 着色算子 `ops.normals`（B0-3）：Auto Smooth + Weighted Normal。
+ *   { autoSmooth: false | (0,180]（度，缺省 30）, weighted: boolean（缺省 true） }
+ * 三角数不变；缺省值来自契约表 `OPS_CONTRACTS` 的 `normals.params`。
+ */
+export interface NormalsOpDecl {
+  readonly autoSmooth: number | false;
+  readonly weighted: boolean;
+}
+
+/** ops.bevel（B1-1）：`{ width, segments, angle, clampOverlap }`（缺省取契约表常量）。 */
+export interface BevelOpDecl {
+  readonly width: number;
+  readonly segments: number;
+  readonly angle: number;
+  readonly clampOverlap: boolean;
+}
+
+/** ops.cut（B1-2）：`{ plane: { point, normal }, keep, cap }`；normal 读入时归一化。 */
+export interface CutOpDecl {
+  readonly plane: { readonly point: [number, number, number]; readonly normal: [number, number, number] };
+  readonly keep: CutKeep;
+  readonly cap: boolean;
+}
+
+/** ops.deform（B1-3）：`{ bend?: { angle, axis, toward? }, twist?: { angle, axis } }`。 */
+export interface DeformOpDecl {
+  readonly bend?: { readonly angle: number; readonly axis: DeformAxis; readonly toward?: DeformAxis };
+  readonly twist?: { readonly angle: number; readonly axis: DeformAxis };
+}
+
+/** ops.conform（B1-4）：`{ target, offset, mode }`。 */
+export interface ConformOpDecl {
+  readonly target: ConformTarget;
+  readonly offset: number;
+  readonly mode: ConformMode;
+}
+
+/** ops.displace（B1-5）：`{ ripple?, noise? }`；phase / seed 读入即填缺省（0）。 */
+export interface DisplaceOpDecl {
+  readonly ripple?: { readonly amplitude: number; readonly cycles: number; readonly phase: number };
+  readonly noise?: { readonly amplitude: number; readonly freq: number; readonly octaves: number; readonly seed: number };
+}
+
 export interface RowOpsDecl {
   sweep?: SweepOpDecl;
   subdiv?: SubdivOpDecl;
+  bevel?: BevelOpDecl;
+  cut?: CutOpDecl;
+  deform?: DeformOpDecl;
+  conform?: ConformOpDecl;
+  displace?: DisplaceOpDecl;
+  normals?: NormalsOpDecl;
 }
 
 const SUBDIV_KEYS: ReadonlySet<string> = new Set(["levels", "boundary", "crease"]);
 const CREASE_KEYS: ReadonlySet<string> = new Set(["angle", "edges"]);
+const NORMALS_KEYS: ReadonlySet<string> = new Set(["autoSmooth", "weighted"]);
 const SWEEP_KEYS: ReadonlySet<string> = new Set(["path", "profile", "width", "height", "holes", "scale", "twist"]);
+const BEVEL_KEYS: ReadonlySet<string> = new Set(["width", "segments", "angle", "clampOverlap"]);
+const CUT_KEYS: ReadonlySet<string> = new Set(["plane", "keep", "cap"]);
+const DEFORM_KEYS: ReadonlySet<string> = new Set(["bend", "twist"]);
+const CONFORM_KEYS: ReadonlySet<string> = new Set(["target", "offset", "mode"]);
+const DISPLACE_KEYS: ReadonlySet<string> = new Set(["ripple", "noise"]);
+const AXIS_VALUES: readonly string[] = ["x", "y", "z"];
 /** 矩形截面边长上限（米，与 extrude.depth 同量级；只拦明显的单位错，不设几何约束）。 */
 const SWEEP_MAX_SIDE = 400;
 
@@ -130,6 +204,32 @@ function readSubdiv(raw: unknown, where: string): SubdivOpDecl {
     out.crease = crease;
   }
   return out;
+}
+
+function readNormals(raw: unknown, where: string): NormalsOpDecl {
+  if (!isPlainObject(raw)) fail("ops/param-invalid", `${where} 必须是对象 { autoSmooth, weighted }`, { value: raw });
+  for (const key of Object.keys(raw)) {
+    if (!NORMALS_KEYS.has(key)) fail("ops/param-invalid", `${where}: 不认识的键 "${key}"（可用 autoSmooth / weighted）`, { key });
+  }
+  let autoSmooth: number | false = NORMALS_DEFAULT_AUTO_SMOOTH;
+  if (raw["autoSmooth"] !== undefined && raw["autoSmooth"] !== null) {
+    const value = raw["autoSmooth"];
+    if (value !== false) {
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 180) {
+        fail("ops/param-invalid", `${where}.autoSmooth 必须是 false 或 (0, 180] 的角度（度）`, { value });
+      }
+      autoSmooth = value;
+    } else {
+      autoSmooth = false;
+    }
+  }
+  let weighted = true;
+  if (raw["weighted"] !== undefined && raw["weighted"] !== null) {
+    const value = raw["weighted"];
+    if (typeof value !== "boolean") fail("ops/param-invalid", `${where}.weighted 必须是布尔`, { value });
+    weighted = value;
+  }
+  return { autoSmooth, weighted };
 }
 
 function readSweepPath(value: unknown, where: string): [number, number, number][] {
@@ -253,6 +353,331 @@ function readSweep(raw: unknown, where: string): SweepOpDecl {
   };
 }
 
+function checkKeys(raw: Record<string, unknown>, allowed: ReadonlySet<string>, where: string, hint: string): void {
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key)) fail("ops/param-invalid", `${where}: 不认识的键 "${key}"（可用 ${hint}）`, { key });
+  }
+}
+
+function readAxis(raw: unknown, where: string, fallback: DeformAxis): DeformAxis {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw !== "string" || !AXIS_VALUES.includes(raw)) {
+    fail("ops/param-invalid", `${where} 必须是 "x" | "y" | "z"`, { value: raw });
+  }
+  return raw as DeformAxis;
+}
+
+function readVec3(raw: unknown, where: string): [number, number, number] {
+  if (!Array.isArray(raw) || raw.length !== 3 || !raw.every(isFiniteNumber)) {
+    fail("ops/param-invalid", `${where} 必须是长度 3 的有限数数组`, { value: raw });
+  }
+  return [raw[0] as number, raw[1] as number, raw[2] as number];
+}
+
+function readBevel(raw: unknown, where: string): BevelOpDecl {
+  if (!isPlainObject(raw)) fail("ops/param-invalid", `${where} 必须是对象 { width, segments?, angle?, clampOverlap? }`, { value: raw });
+  checkKeys(raw, BEVEL_KEYS, where, "width / segments / angle / clampOverlap");
+  const width = raw["width"];
+  if (!isFiniteNumber(width) || !(width > 0) || width > 10) {
+    fail("ops/param-invalid", `${where}.width 必填，且是 (0, 10] 的有限数（米）`, { value: width });
+  }
+  let segments = BEVEL_DEFAULT_SEGMENTS;
+  if (raw["segments"] !== undefined && raw["segments"] !== null) {
+    const value = raw["segments"];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > BEVEL_MAX_SEGMENTS) {
+      fail("ops/param-invalid", `${where}.segments 必须是 1..${BEVEL_MAX_SEGMENTS} 的整数`, { value });
+    }
+    segments = value;
+  }
+  let angle = BEVEL_DEFAULT_ANGLE;
+  if (raw["angle"] !== undefined && raw["angle"] !== null) {
+    const value = raw["angle"];
+    if (!isFiniteNumber(value) || value <= 0 || value > 180) {
+      fail("ops/param-invalid", `${where}.angle 必须是 (0, 180] 的角度（度）`, { value });
+    }
+    angle = value;
+  }
+  let clampOverlap = BEVEL_DEFAULT_CLAMP_OVERLAP;
+  if (raw["clampOverlap"] !== undefined && raw["clampOverlap"] !== null) {
+    const value = raw["clampOverlap"];
+    if (typeof value !== "boolean") fail("ops/param-invalid", `${where}.clampOverlap 必须是布尔`, { value });
+    clampOverlap = value;
+  }
+  return { width, segments, angle, clampOverlap };
+}
+
+function readCut(raw: unknown, where: string): CutOpDecl {
+  if (!isPlainObject(raw)) fail("ops/param-invalid", `${where} 必须是对象 { plane, keep?, cap? }`, { value: raw });
+  checkKeys(raw, CUT_KEYS, where, "plane / keep / cap");
+  const planeRaw = raw["plane"];
+  if (!isPlainObject(planeRaw)) fail("ops/param-invalid", `${where}.plane 必填：{ point, normal }`, { value: planeRaw });
+  checkKeys(planeRaw, new Set(["point", "normal"]), `${where}.plane`, "point / normal");
+  const point = readVec3(planeRaw["point"], `${where}.plane.point`);
+  const normalRaw = readVec3(planeRaw["normal"], `${where}.plane.normal`);
+  const nlen = Math.hypot(normalRaw[0], normalRaw[1], normalRaw[2]);
+  if (!(nlen > 1e-12)) fail("ops/param-invalid", `${where}.plane.normal 不能为零向量`, { value: normalRaw });
+  const normal: [number, number, number] = [normalRaw[0] / nlen, normalRaw[1] / nlen, normalRaw[2] / nlen];
+  let keep: CutKeep = CUT_DEFAULT_KEEP;
+  if (raw["keep"] !== undefined && raw["keep"] !== null) {
+    const value = raw["keep"];
+    if (value !== "positive" && value !== "negative" && value !== "both") {
+      fail("ops/param-invalid", `${where}.keep 只能是 "positive" | "negative" | "both"`, { value });
+    }
+    keep = value;
+  }
+  let cap = CUT_DEFAULT_CAP;
+  if (raw["cap"] !== undefined && raw["cap"] !== null) {
+    const value = raw["cap"];
+    if (typeof value !== "boolean") fail("ops/param-invalid", `${where}.cap 必须是布尔`, { value });
+    cap = value;
+  }
+  return { plane: { point, normal }, keep, cap };
+}
+
+function readDeform(raw: unknown, where: string): DeformOpDecl {
+  if (!isPlainObject(raw)) fail("ops/param-invalid", `${where} 必须是对象 { bend?, twist? }`, { value: raw });
+  checkKeys(raw, DEFORM_KEYS, where, "bend / twist");
+  const out: { bend?: DeformOpDecl["bend"]; twist?: DeformOpDecl["twist"] } = {};
+  if (raw["bend"] !== undefined && raw["bend"] !== null) {
+    const bendRaw = raw["bend"];
+    if (!isPlainObject(bendRaw)) fail("ops/param-invalid", `${where}.bend 必须是对象 { angle, axis?, toward? }`, { value: bendRaw });
+    checkKeys(bendRaw, new Set(["angle", "axis", "toward"]), `${where}.bend`, "angle / axis / toward");
+    const angle = bendRaw["angle"];
+    if (!isFiniteNumber(angle)) fail("ops/param-invalid", `${where}.bend.angle 必填，且是有限数（度）`, { value: angle });
+    const axis = readAxis(bendRaw["axis"], `${where}.bend.axis`, "y");
+    const towardRaw = bendRaw["toward"];
+    let toward: DeformAxis | undefined;
+    if (towardRaw !== undefined && towardRaw !== null) {
+      toward = readAxis(towardRaw, `${where}.bend.toward`, "x");
+      if (toward === axis) fail("ops/param-invalid", `${where}.bend.toward 不能与 bend.axis 相同`, { axis, toward });
+    }
+    out.bend = { angle, axis, ...(toward !== undefined ? { toward } : {}) };
+  }
+  if (raw["twist"] !== undefined && raw["twist"] !== null) {
+    const twistRaw = raw["twist"];
+    if (!isPlainObject(twistRaw)) fail("ops/param-invalid", `${where}.twist 必须是对象 { angle, axis? }`, { value: twistRaw });
+    checkKeys(twistRaw, new Set(["angle", "axis"]), `${where}.twist`, "angle / axis");
+    const angle = twistRaw["angle"];
+    if (!isFiniteNumber(angle)) fail("ops/param-invalid", `${where}.twist.angle 必填，且是有限数（度）`, { value: angle });
+    const axis = readAxis(twistRaw["axis"], `${where}.twist.axis`, "y");
+    out.twist = { angle, axis };
+  }
+  if (!out.bend && !out.twist) fail("ops/param-invalid", `${where} 至少需要 bend 或 twist 之一`);
+  return out;
+}
+
+function readConform(raw: unknown, where: string): ConformOpDecl {
+  if (!isPlainObject(raw)) fail("ops/param-invalid", `${where} 必须是对象 { target, offset?, mode? }`, { value: raw });
+  checkKeys(raw, CONFORM_KEYS, where, "target / offset / mode");
+  const targetRaw = raw["target"];
+  if (!isPlainObject(targetRaw)) fail("ops/param-invalid", `${where}.target 必填（对象：type = plane | cylinder | lathe）`, { value: targetRaw });
+  const type = targetRaw["type"];
+  let target: ConformTarget;
+  if (type === "plane") {
+    checkKeys(targetRaw, new Set(["type", "point", "normal"]), `${where}.target`, "type / point / normal");
+    const point = readVec3(targetRaw["point"], `${where}.target.point`);
+    const normal = readVec3(targetRaw["normal"], `${where}.target.normal`);
+    if (!(Math.hypot(normal[0], normal[1], normal[2]) > 1e-12)) {
+      fail("ops/param-invalid", `${where}.target.normal 不能为零向量`, { value: normal });
+    }
+    target = { type: "plane", point, normal };
+  } else if (type === "cylinder") {
+    checkKeys(targetRaw, new Set(["type", "center", "axis", "radius"]), `${where}.target`, "type / center? / axis? / radius");
+    const radius = targetRaw["radius"];
+    if (!isFiniteNumber(radius) || !(radius > 0)) fail("ops/param-invalid", `${where}.target.radius 必填，且是正有限数`, { value: radius });
+    const center = targetRaw["center"] === undefined || targetRaw["center"] === null ? undefined : readVec3(targetRaw["center"], `${where}.target.center`);
+    const axis = readAxis(targetRaw["axis"], `${where}.target.axis`, "y") as ConformAxis;
+    target = { type: "cylinder", radius, axis, ...(center ? { center } : {}) };
+  } else if (type === "lathe") {
+    checkKeys(targetRaw, new Set(["type", "axis", "profile"]), `${where}.target`, "type / axis? / profile");
+    const profileRaw = targetRaw["profile"];
+    if (!Array.isArray(profileRaw) || profileRaw.length < 2) {
+      fail("ops/param-invalid", `${where}.target.profile 至少需要 2 个 [r, t] 点`, { value: profileRaw });
+    }
+    const profile: [number, number][] = [];
+    let prevT = -Infinity;
+    for (const [index, item] of profileRaw.entries()) {
+      if (!Array.isArray(item) || item.length !== 2 || !isFiniteNumber(item[0]) || !isFiniteNumber(item[1])) {
+        fail("ops/param-invalid", `${where}.target.profile[${index}] 必须是 [r, t] 有限数`, { value: item });
+      }
+      const r = item[0] as number;
+      const t = item[1] as number;
+      if (!(r >= 0)) fail("ops/param-invalid", `${where}.target.profile[${index}] 半径必须 ≥ 0`, { value: item });
+      if (!(t > prevT)) fail("ops/param-invalid", `${where}.target.profile 的 t 必须严格递增`, { index });
+      prevT = t;
+      profile.push([r, t]);
+    }
+    const axis = readAxis(targetRaw["axis"], `${where}.target.axis`, "y") as ConformAxis;
+    target = { type: "lathe", axis, profile };
+  } else {
+    fail("ops/param-invalid", `${where}.target.type 必须是 "plane" | "cylinder" | "lathe"`, { value: type });
+  }
+  let offset = 0;
+  if (raw["offset"] !== undefined && raw["offset"] !== null) {
+    const value = raw["offset"];
+    if (!isFiniteNumber(value) || value < 0 || value > 10) {
+      fail("ops/param-invalid", `${where}.offset 必须是 [0, 10] 的有限数（米）`, { value });
+    }
+    offset = value;
+  }
+  let mode: ConformMode = "project";
+  if (raw["mode"] !== undefined && raw["mode"] !== null) {
+    const value = raw["mode"];
+    if (value !== "project" && value !== "outward") fail("ops/param-invalid", `${where}.mode 只能是 "project" | "outward"`, { value });
+    mode = value;
+  }
+  return { target, offset, mode };
+}
+
+function readDisplace(raw: unknown, where: string): DisplaceOpDecl {
+  if (!isPlainObject(raw)) fail("ops/param-invalid", `${where} 必须是对象 { ripple?, noise? }`, { value: raw });
+  checkKeys(raw, DISPLACE_KEYS, where, "ripple / noise");
+  const out: { ripple?: DisplaceOpDecl["ripple"]; noise?: DisplaceOpDecl["noise"] } = {};
+  if (raw["ripple"] !== undefined && raw["ripple"] !== null) {
+    const rippleRaw = raw["ripple"];
+    if (!isPlainObject(rippleRaw)) fail("ops/param-invalid", `${where}.ripple 必须是对象 { amplitude, cycles, phase? }`, { value: rippleRaw });
+    checkKeys(rippleRaw, new Set(["amplitude", "cycles", "phase"]), `${where}.ripple`, "amplitude / cycles / phase");
+    const amplitude = rippleRaw["amplitude"];
+    if (!isFiniteNumber(amplitude) || !(amplitude > 0) || amplitude > 1) {
+      fail("ops/param-invalid", `${where}.ripple.amplitude 必填，且是 (0, 1] 的有限数（米）`, { value: amplitude });
+    }
+    const cycles = rippleRaw["cycles"];
+    if (typeof cycles !== "number" || !Number.isFinite(cycles) || cycles < 1 || cycles > 48) {
+      fail("ops/param-invalid", `${where}.ripple.cycles 必填，且是 1..48 的数`, { value: cycles });
+    }
+    let phase = 0;
+    if (rippleRaw["phase"] !== undefined && rippleRaw["phase"] !== null) {
+      const value = rippleRaw["phase"];
+      if (!isFiniteNumber(value) || value < 0 || value > 1) {
+        fail("ops/param-invalid", `${where}.ripple.phase 必须是 [0, 1] 的有限数`, { value });
+      }
+      phase = value;
+    }
+    out.ripple = { amplitude, cycles, phase };
+  }
+  if (raw["noise"] !== undefined && raw["noise"] !== null) {
+    const noiseRaw = raw["noise"];
+    if (!isPlainObject(noiseRaw)) fail("ops/param-invalid", `${where}.noise 必须是对象 { amplitude, freq, octaves, seed? }`, { value: noiseRaw });
+    checkKeys(noiseRaw, new Set(["amplitude", "freq", "octaves", "seed"]), `${where}.noise`, "amplitude / freq / octaves / seed");
+    const amplitude = noiseRaw["amplitude"];
+    if (!isFiniteNumber(amplitude) || !(amplitude > 0) || amplitude > 1) {
+      fail("ops/param-invalid", `${where}.noise.amplitude 必填，且是 (0, 1] 的有限数（米）`, { value: amplitude });
+    }
+    const freq = noiseRaw["freq"];
+    if (!isFiniteNumber(freq) || !(freq > 0) || freq > 64) {
+      fail("ops/param-invalid", `${where}.noise.freq 必填，且是 (0, 64] 的有限数（周期/米）`, { value: freq });
+    }
+    const octaves = noiseRaw["octaves"];
+    if (typeof octaves !== "number" || !Number.isInteger(octaves) || octaves < 1 || octaves > 3) {
+      fail("ops/param-invalid", `${where}.noise.octaves 必填，且是 1..3 的整数`, { value: octaves });
+    }
+    let seed = 0;
+    if (noiseRaw["seed"] !== undefined && noiseRaw["seed"] !== null) {
+      const value = noiseRaw["seed"];
+      if (typeof value !== "number" || !Number.isInteger(value) || Math.abs(value) > 2147483647) {
+        fail("ops/param-invalid", `${where}.noise.seed 必须是 int32 整数`, { value });
+      }
+      seed = value;
+    }
+    out.noise = { amplitude, freq, octaves, seed };
+  }
+  if (!out.ripple && !out.noise) fail("ops/param-invalid", `${where} 至少需要 ripple 或 noise 之一`);
+  return out;
+}
+
+/**
+ * 算子实现表（契约表 `OPS_CONTRACTS` 的几何侧配对）：每个算子登记 `read`（校验 + 归一）与 `apply`（几何）。
+ * `readOps` / `applyOpsDecl` 只按契约表遍历，不在这里写算子名单——新增算子 = 契约追加 + 本表登记。
+ */
+interface OpImpl {
+  read(raw: unknown, where: string): unknown;
+  apply(geometry: THREE.BufferGeometry, decl: unknown): THREE.BufferGeometry;
+}
+
+/** 生成式扫掠：以声明（截面 × 路径）取代输入几何（`ops.sweep`，与 `x.path` 同一 RMF 内核）。 */
+export function applySweepOp(geometry: THREE.BufferGeometry, sweep: SweepOpDecl): THREE.BufferGeometry {
+  void geometry;
+  return sweepProfileAlongPath({
+    outline: sweepOutlineOf(sweep),
+    holes: sweep.holes,
+    path: sweep.path,
+    scale: sweep.scale,
+    twist: sweep.twist,
+    label: "ops.sweep",
+  });
+}
+
+const OP_IMPLS: Readonly<Record<string, OpImpl>> = {
+  sweep: {
+    read: readSweep,
+    apply: (geometry, decl) => applySweepOp(geometry, decl as SweepOpDecl),
+  },
+  subdiv: {
+    read: readSubdiv,
+    apply: (geometry, decl) => {
+      const subdiv = decl as SubdivOpDecl;
+      return subdivideGeometry(geometry, {
+        levels: subdiv.levels,
+        boundary: subdiv.boundary,
+        ...(subdiv.crease ? { crease: subdiv.crease } : {}),
+      });
+    },
+  },
+  bevel: {
+    read: readBevel,
+    apply: (geometry, decl) => {
+      const bevel = decl as BevelOpDecl;
+      return applyBevel(geometry, {
+        width: bevel.width,
+        segments: bevel.segments,
+        angle: bevel.angle,
+        clampOverlap: bevel.clampOverlap,
+      });
+    },
+  },
+  cut: {
+    read: readCut,
+    apply: (geometry, decl) => {
+      const cut = decl as CutOpDecl;
+      return applyCut(geometry, { plane: cut.plane, keep: cut.keep, cap: cut.cap });
+    },
+  },
+  deform: {
+    read: readDeform,
+    apply: (geometry, decl) => {
+      const deform = decl as DeformOpDecl;
+      return applyDeform(geometry, {
+        ...(deform.bend ? { bend: deform.bend } : {}),
+        ...(deform.twist ? { twist: deform.twist } : {}),
+      });
+    },
+  },
+  conform: {
+    read: readConform,
+    apply: (geometry, decl) => {
+      const conform = decl as ConformOpDecl;
+      return applyConform(geometry, { target: conform.target, offset: conform.offset, mode: conform.mode });
+    },
+  },
+  displace: {
+    read: readDisplace,
+    apply: (geometry, decl) => {
+      const displace = decl as DisplaceOpDecl;
+      return applyDisplaceOp(geometry, {
+        ...(displace.ripple ? { ripple: displace.ripple } : {}),
+        ...(displace.noise ? { noise: displace.noise } : {}),
+      });
+    },
+  },
+  normals: {
+    read: readNormals,
+    apply: (geometry, decl) => {
+      const normals = decl as NormalsOpDecl;
+      return applyNormals(geometry, { autoSmooth: normals.autoSmooth, weighted: normals.weighted });
+    },
+  },
+};
+
 /** 解析并校验 `params.ops`；未声明返回 undefined。非法一律显式抛 `ops/*` 错误码。 */
 export function readOps(params: Readonly<Record<string, unknown>>, where = `params.${OPS_PARAM}`): RowOpsDecl | undefined {
   const raw = params[OPS_PARAM];
@@ -261,24 +686,32 @@ export function readOps(params: Readonly<Record<string, unknown>>, where = `para
     fail("ops/param-invalid", `${where} 必须是对象 { sweep?: { path, profile, … }, subdiv?: { levels, boundary, crease } }`, { value: raw });
   }
   for (const key of Object.keys(raw)) {
-    if (!(OPS_IDS as readonly string[]).includes(key)) {
+    if (!OPS_IDS.includes(key)) {
       fail("ops/unknown-op", `${where}: 不认识的算子 "${key}"；可用 ${OPS_IDS.join(" / ")}`, { op: key });
     }
   }
-  const ops: RowOpsDecl = {};
-  if (raw["sweep"] !== undefined && raw["sweep"] !== null) ops.sweep = readSweep(raw["sweep"], `${where}.sweep`);
-  if (raw["subdiv"] !== undefined && raw["subdiv"] !== null) ops.subdiv = readSubdiv(raw["subdiv"], `${where}.subdiv`);
-  return Object.keys(ops).length > 0 ? ops : undefined;
+  const ops: Record<string, unknown> = {};
+  for (const contract of OPS_CONTRACTS) {
+    const value = raw[contract.id];
+    if (value === undefined || value === null) continue;
+    const impl = OP_IMPLS[contract.id];
+    if (!impl) {
+      fail("ops/unknown-op", `${where}: 算子 "${contract.id}" 已在契约表登记但缺少实现（OP_IMPLS）`, { op: contract.id });
+    }
+    ops[contract.id] = impl.read(value, `${where}.${contract.id}`);
+  }
+  return Object.keys(ops).length > 0 ? (ops as RowOpsDecl) : undefined;
 }
 
-/** 已声明的 subdiv 级数（0 = 未开）。Frame triOf 的同名口径以本函数为准。 */
+/** 已声明的 subdiv 级数（0 = 未开）。缺省取契约表 `subdiv.params[levels].default`。 */
 export function subdivLevelsOf(ops: RowOpsDecl | undefined): number {
-  return ops?.subdiv ? (ops.subdiv.levels ?? SUBDIV_DEFAULT_LEVELS) : 0;
+  const fallback = opParamDefault("subdiv", "levels") as number;
+  return ops?.subdiv ? (ops.subdiv.levels ?? fallback) : 0;
 }
 
 /**
- * 对**已解析**的 ops 声明施加固定后处理链（readOps 的结果直接复用，不重复校验）。
- * solidSet 零件级 ops 走这里：读一次、applyOpsDecl 一次，与节点级同一真源。
+ * 对**已解析**的 ops 声明施加固定语义顺序的算子链（readOps 的结果直接复用，不重复校验）。
+ * 顺序由契约表 `OPS_CONTRACTS` 的数组序决定；solidSet 零件级 ops 走这里，与节点级同一真源。
  */
 export function applyOpsDecl(
   geometry: THREE.BufferGeometry,
@@ -286,23 +719,12 @@ export function applyOpsDecl(
 ): THREE.BufferGeometry {
   if (!ops) return geometry;
   let out = geometry;
-  // 固定语义顺序：sweep（生成式：以声明取代输入几何）→ subdiv（后处理）→（bevel / cut 等追加在后）。
-  if (ops.sweep) {
-    out = sweepProfileAlongPath({
-      outline: sweepOutlineOf(ops.sweep),
-      holes: ops.sweep.holes,
-      path: ops.sweep.path,
-      scale: ops.sweep.scale,
-      twist: ops.sweep.twist,
-      label: "ops.sweep",
-    });
-  }
-  if (ops.subdiv) {
-    out = subdivideGeometry(out, {
-      levels: ops.subdiv.levels,
-      boundary: ops.subdiv.boundary,
-      ...(ops.subdiv.crease ? { crease: ops.subdiv.crease } : {}),
-    });
+  const decls = ops as Readonly<Record<string, unknown>>;
+  for (const contract of OPS_CONTRACTS) {
+    const decl = decls[contract.id];
+    if (decl === undefined || decl === null) continue;
+    const impl = OP_IMPLS[contract.id];
+    if (impl) out = impl.apply(out, decl);
   }
   return out;
 }

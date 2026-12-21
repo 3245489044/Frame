@@ -19,6 +19,12 @@ export interface DecisionSiteMetrics {
   readonly count: number;
   /** 未命中（`picked === null`）次数。 */
   readonly nullPicks: number;
+  /** 回退决策条数（`fallback !== 'none'`）。 */
+  readonly fallbacks: number;
+  /** 候选总数（含被守卫拦截的候选）。 */
+  readonly candidates: number;
+  /** 被守卫拦截的候选数。 */
+  readonly guardRejected: number;
   /** 归一化命中熵：0 = 完全塌缩到单一取值，1 = 各命中均匀。 */
   readonly entropy: number;
   /** 最高频命中占比。 */
@@ -153,6 +159,9 @@ export class DecisionLedger {
         kind,
         count: acc.count,
         nullPicks: acc.nullPicks,
+        fallbacks: acc.fallback,
+        candidates: acc.candidates,
+        guardRejected: acc.guardRejected,
         entropy,
         top1Share: hits > 0 ? top1 / hits : 0,
         fallbackRate: acc.count > 0 ? acc.fallback / acc.count : 0,

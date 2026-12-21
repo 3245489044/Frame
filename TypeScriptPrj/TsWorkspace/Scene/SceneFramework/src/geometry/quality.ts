@@ -35,6 +35,12 @@ export interface QualityReport {
   readonly uvStretchedTriangles: number;
   /** 硬边数（相邻面法线夹角 > 阈值）。 */
   readonly hardEdges: number;
+  /**
+   * 硬边未拆分计数：几何上是硬边（二面角 ≥ `hardEdgeDegrees`），但两侧三角在该边两端的光滑法线仍相同
+   * （着色跨过硬边 → 读起来像「圆角被抹平 / 破面」）。`null` = 输入无 normals，无法判定。
+   * 判据：`hardEdgeUnsplit === 0` 即 `geo.hardedge_sanity` 通过（B0-3）。
+   */
+  readonly hardEdgeUnsplit: number | null;
   readonly triangleCount: number;
   readonly vertexCount: number;
 }
@@ -161,15 +167,21 @@ export function analyzeGeometry(source: QualitySource): QualityReport {
     if (referenced[vertex] === 0) isolated++;
   }
 
-  // 硬边：遍历每条边，取共享它的两个三角形的面法线夹角。
+  // 硬边：遍历每条边，取共享它的两个三角形的面法线夹角；同时检查硬边两侧的「光滑法线」是否已拆分
+  // （硬边两侧若仍共享同一个顶点法线，着色会在硬边上被抹平——`hardEdgeUnsplit`）。
   let hardEdges = 0;
+  let hardEdgeUnsplit = 0;
+  const normals = source.normals && source.normals.length === vertexCount * 3 ? source.normals : null;
   const edgeTriangles = new Map<string, number[]>();
   for (let tri = 0; tri < triangleCount; tri++) {
     const a = indices[tri * 3];
     const b = indices[tri * 3 + 1];
     const c = indices[tri * 3 + 2];
     for (const [x, y] of [[a, b], [b, c], [c, a]] as const) {
-      edgeTriangles.set(edgeKey(x, y), [...(edgeTriangles.get(edgeKey(x, y)) ?? []), tri]);
+      const key = edgeKey(x, y);
+      const bucket = edgeTriangles.get(key);
+      if (bucket) bucket.push(tri);
+      else edgeTriangles.set(key, [tri]);
     }
   }
   const hardEdgeCos = Math.cos((HARD_EDGE_DEG * Math.PI) / 180);
@@ -179,7 +191,24 @@ export function analyzeGeometry(source: QualitySource): QualityReport {
     const n0 = faceNormal3d(positions, indices[t0 * 3], indices[t0 * 3 + 1], indices[t0 * 3 + 2]);
     const n1 = faceNormal3d(positions, indices[t1 * 3], indices[t1 * 3 + 1], indices[t1 * 3 + 2]);
     const dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
-    if (dot < hardEdgeCos) hardEdges++;
+    if (dot < hardEdgeCos) {
+      hardEdges++;
+      if (normals) {
+        let split = false;
+        for (let c = 0; c < 3 && !split; c += 1) {
+          const v = indices[t0 * 3 + c]!;
+          // 该顶点同时属于 t1 时才有可比的角法线（同一顶点索引 = 硬边两端之一）。
+          for (let d = 0; d < 3; d += 1) {
+            if (indices[t1 * 3 + d] !== v) continue;
+            const a = (t0 * 3 + c) * 3;
+            const b = (t1 * 3 + d) * 3;
+            const dn = normals[a]! * normals[b]! + normals[a + 1]! * normals[b + 1]! + normals[a + 2]! * normals[b + 2]!;
+            if (dn < 0.999) split = true;
+          }
+        }
+        if (!split) hardEdgeUnsplit++;
+      }
+    }
   }
 
   return {
@@ -190,7 +219,76 @@ export function analyzeGeometry(source: QualitySource): QualityReport {
     uvStretchAverage: stretchSamples > 0 ? stretchSum / stretchSamples : null,
     uvStretchedTriangles: stretched,
     hardEdges,
+    hardEdgeUnsplit: normals ? hardEdgeUnsplit : null,
     triangleCount,
     vertexCount,
+  };
+}
+
+/** 纹素密度度量（B0-4）：与 `analyzeGeometry` 同源同输入，单列纯函数，不增加主审计循环负担。 */
+export interface UvDensityReport {
+  /**
+   * 每米几何对应的 UV 单位（面积加权均值：Σ√(a2d/a3d)·a3d / Σa3d）。
+   * 乘参考贴图边长即得 px/m；无 UV 或无可统计三角 → `null`。
+   */
+  readonly uvPerMeter: number | null;
+  /** 每米 UV 单位、按面积加权的中位（抗离群薄片）；无 → `null`。 */
+  readonly medianUvPerMeter: number | null;
+  /** 参与统计的三角数（a3d > EPS 且 a2d > EPS）。 */
+  readonly sampledTriangles: number;
+  /** 参与统计三角的 3D 面积和（㎡），供多网格汇总按面积加权。 */
+  readonly sampledArea: number;
+}
+
+const EMPTY_UV_DENSITY: UvDensityReport = {
+  uvPerMeter: null,
+  medianUvPerMeter: null,
+  sampledTriangles: 0,
+  sampledArea: 0,
+};
+
+/**
+ * 纹素密度（UV 单位 / 米）：面积加权均值 + 面积加权中位。
+ *
+ * 口径：逐三角取密度 √(UV 面积 / 3D 面积)（√ 使 u/v 两轴缩放一致时线性），
+ * `uvPerMeter × 贴图边长(px)` 即 px/m；与 `uvStretchAverage`（相对本网格中位的比值）不同，
+ * 这是绝对尺度度量，可跨件比档位。
+ */
+export function measureUvDensity(source: QualitySource): UvDensityReport {
+  const uvs = source.uvs;
+  const positions = source.positions;
+  const indices = source.indices;
+  const vertexCount = positions.length / 3;
+  if (!uvs || uvs.length !== vertexCount * 2) return EMPTY_UV_DENSITY;
+  const triangleCount = Math.floor(indices.length / 3);
+  const samples: { density: number; area: number }[] = [];
+  let areaSum = 0;
+  let densityAreaSum = 0;
+  for (let tri = 0; tri < triangleCount; tri++) {
+    const a = indices[tri * 3];
+    const b = indices[tri * 3 + 1];
+    const c = indices[tri * 3 + 2];
+    const area3d = triArea3d(positions, a, b, c);
+    if (!(area3d > GEOM_EPS)) continue;
+    const area2d = triArea2d(uvs, a, b, c);
+    if (!(area2d > GEOM_EPS)) continue;
+    const density = Math.sqrt(area2d / area3d);
+    samples.push({ density, area: area3d });
+    areaSum += area3d;
+    densityAreaSum += density * area3d;
+  }
+  if (samples.length === 0 || !(areaSum > 0)) return EMPTY_UV_DENSITY;
+  samples.sort((x, y) => x.density - y.density);
+  let median = samples[samples.length - 1].density;
+  let acc = 0;
+  for (const s of samples) {
+    acc += s.area;
+    if (acc >= areaSum / 2) { median = s.density; break; }
+  }
+  return {
+    uvPerMeter: densityAreaSum / areaSum,
+    medianUvPerMeter: median,
+    sampledTriangles: samples.length,
+    sampledArea: areaSum,
   };
 }

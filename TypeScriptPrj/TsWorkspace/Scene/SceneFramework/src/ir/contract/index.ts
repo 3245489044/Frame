@@ -20,6 +20,7 @@ import {
 } from "./rowContracts.js";
 
 export * from "./rowContracts.js";
+export * from "./opsContracts.js";
 
 /** 按行码取契约；未知行码返回 undefined。 */
 export function rowContractOf(code: string): RowContract | undefined {

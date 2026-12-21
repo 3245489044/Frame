@@ -12,3 +12,4 @@ export * from "./expr.js";
 export * from "./graph.js";
 export * from "./modifiers.js";
 export * from "./assets.js";
+export * from "./contract/index.js";

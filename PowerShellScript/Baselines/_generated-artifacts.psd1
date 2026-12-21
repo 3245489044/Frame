@@ -191,7 +191,7 @@
         }
         @{
             Name               = 'UiDeclarationCs'
-            Artifact           = 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration\GeneratedUiDeclaration.g.cs'
+            Artifact           = 'Projects\Plug\Agent\src\Agent.Ui.Declaration\Ui\Views\Declaration\GeneratedUiDeclaration.g.cs'
             Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclarationCs.ps1'
             GeneratorArgs      = @{ OutFile = '{TEMP}' }
             Kind               = 'Text'

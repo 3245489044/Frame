@@ -198,8 +198,8 @@ export {
   voronoi3,
 } from "./procedural/noise.js";
 export type { VoronoiSample } from "./procedural/noise.js";
-export type { BakedPixels, SurfaceSample } from "./procedural/surface.js";
-export { bakeMapPixels } from "./procedural/surface.js";
+export type { BakedPixels, MetricBumpDecl, SurfaceSample } from "./procedural/surface.js";
+export { bakeMapPixels, bumpSlopeScale } from "./procedural/surface.js";
 export type { NoiseDomainDecl, ResolvedNoiseDomain, DomainSample } from "./procedural/noiseDomain.js";
 export { resolveNoiseDomain, sampleNoise, sampleDomain } from "./procedural/noiseDomain.js";
 export type {
@@ -244,6 +244,27 @@ export type {
   TilingDecl,
 } from "./procedural/genericMaterial.js";
 export { resolveGenericMaterial, validateGenericMaterial, evaluateSignal } from "./procedural/genericMaterial.js";
+export type {
+  GraphValue,
+  GraphEvalCtx,
+  GraphInputValue,
+  GraphNodeDecl,
+  MaterialGraphOutputs,
+  MaterialGraphDecl,
+  GraphOpDef,
+  CompiledStep,
+  CompiledGraph,
+  GraphOutputChannel,
+  GraphCompileResult,
+  MaterialGraphResolveResult,
+} from "./procedural/graph/index.js";
+export {
+  GRAPH_OPS,
+  GRAPH_OP_NAMES,
+  compileMaterialGraph,
+  parseGraphRef,
+  resolveMaterialGraph,
+} from "./procedural/graph/index.js";
 export type { SurfaceChannelsDecl, BakedTexture, TextureQualityReport } from "./procedural/texturePipeline.js";
 export {
   resolveChannels,

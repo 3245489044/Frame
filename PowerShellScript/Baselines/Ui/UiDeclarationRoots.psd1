@@ -19,7 +19,7 @@
             ConfigRoot    = 'Projects\Plug\Agent\Config'
             SourceRoot    = 'Projects\Plug\Agent\Config\ui'
             ArtifactRoot  = 'Projects\Plug\Agent\Config\ui'
-            CsRoot        = 'Projects\Plug\Agent\src\Agent.Launcher\AgentUi'
+            CsRoot        = 'Projects\Plug\Agent\src\Agent.Ui.Declaration'
             GeneratedJson = 'ui-declaration.generated.json'
             GeneratedCs   = 'Ui\Views\Declaration\GeneratedUiDeclaration.g.cs'
         }
@@ -29,7 +29,7 @@
             ConfigRoot    = 'Projects\Card\config'
             SourceRoot    = 'Projects\Card\config\ui'
             ArtifactRoot  = 'Projects\Card\config\ui'
-            CsRoot        = 'Projects\Plug\Agent\src\Agent.Launcher\AgentUi'
+            CsRoot        = 'Projects\Plug\Agent\src\Agent.Ui.Declaration'
             GeneratedJson = 'ui-declaration.generated.json'
             GeneratedCs   = 'Ui\Views\Declaration\GeneratedUiDeclaration.g.cs'
         }

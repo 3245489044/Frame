@@ -11,16 +11,19 @@
 import { SURFACE_PRESETS } from "./presets/index.js";
 import { resolveLayerSurface, type SurfaceLayersDecl } from "./layerGraph.js";
 import { resolveGenericMaterial, type GenericMaterialDecl } from "./genericMaterial.js";
+import { resolveMaterialGraph, type MaterialGraphDecl } from "./graph/index.js";
 import type { SurfaceFn } from "./presets/types.js";
 
 /** 表面解析声明：与配方 `SurfaceDecl` 对齐。 */
 export interface SurfaceResolveDecl {
-  readonly mode?: "preset" | "layers" | "generic";
+  readonly mode?: "preset" | "layers" | "generic" | "graph";
   readonly preset?: string;
   readonly params?: Readonly<Record<string, unknown>>;
   readonly layers?: SurfaceLayersDecl;
   /** 通用材质描述符：所有模型共用一份求值逻辑，差异只改参数。 */
   readonly generic?: GenericMaterialDecl;
+  /** 材质图（material-graph/v1 扁平图）：P1 起的统一求值形态。 */
+  readonly graph?: MaterialGraphDecl;
 }
 
 /** 解析错误码（门禁层按 code 归类）。 */
@@ -28,6 +31,8 @@ export type SurfaceResolveCode =
   | "surface/preset-unknown"
   | "surface/layers-empty"
   | "surface/generic-empty"
+  | "surface/graph-empty"
+  | "surface/graph-invalid"
   | "surface/decl-missing";
 
 /** 解析结果：成功给 `fn`，失败给稳定错误码。 */
@@ -42,7 +47,18 @@ export interface SurfaceResolveResult {
 export function resolveSurface(decl: SurfaceResolveDecl | undefined): SurfaceResolveResult {
   if (!decl) return { ok: false, code: "surface/decl-missing", message: "表面声明为空" };
 
-  const mode = decl.mode ?? (decl.generic ? "generic" : decl.layers ? "layers" : "preset");
+  const mode = decl.mode ?? (decl.generic ? "generic" : decl.graph ? "graph" : decl.layers ? "layers" : "preset");
+
+  if (mode === "graph") {
+    if (!decl.graph) {
+      return { ok: false, code: "surface/graph-empty", message: "材质图声明为空" };
+    }
+    const resolved = resolveMaterialGraph(decl.graph);
+    if (!resolved.ok || !resolved.fn) {
+      return { ok: false, code: "surface/graph-invalid", message: resolved.issues.join("; ") };
+    }
+    return { ok: true, fn: resolved.fn };
+  }
 
   if (mode === "generic") {
     if (!decl.generic) {

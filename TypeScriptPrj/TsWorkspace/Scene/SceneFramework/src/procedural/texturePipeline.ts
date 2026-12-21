@@ -9,7 +9,7 @@
  */
 
 import { clamp01, toSRGB } from "./noise.js";
-import { bakeMapPixels, type SurfaceSample } from "./surface.js";
+import { bakeMapPixels, bumpSlopeScale, type MetricBumpDecl, type SurfaceSample } from "./surface.js";
 
 /** 通道开关：与配方 `channels` 声明对齐。 */
 export interface SurfaceChannelsDecl {
@@ -197,14 +197,15 @@ export function bakeTexture(
   wrapNormals = false,
   normalStrength = 1,
   channels?: SurfaceChannelsDecl,
+  bump?: MetricBumpDecl,
 ): BakedTexture {
   const active = resolveChannels(channels);
-  const baked = bakeMapPixels(size, sample, wrapNormals, normalStrength);
+  const baked = bakeMapPixels(size, sample, wrapNormals, normalStrength, bump);
   const { height, rough, metal, ao } = sampleHeightBuffer(size, sample);
 
   let depth: Uint8ClampedArray | null = null;
   if (active.depth) {
-    const slopeScale = (normalStrength * size) / 256;
+    const slopeScale = bumpSlopeScale(size, normalStrength, bump);
     depth = bakeDepthPixels(size, height, ao, slopeScale);
   }
 

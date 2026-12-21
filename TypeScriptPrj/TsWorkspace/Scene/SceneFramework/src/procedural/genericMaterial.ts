@@ -401,7 +401,7 @@ function layerEdits(layer: MaterialLayerDecl, signal: number): ChannelEdits {
  * 则周期数 = tileMeters / pitchMeters；否则保留声明的 UV 周期数。
  * 注意：换算只改尺度声明，不改变噪声坐标口径；这是尺度档位换算，不是坐标平移。
  */
-function profilePitch(profile: MaterialProfile, tiling: TilingDecl | undefined): MaterialProfile {
+export function profilePitch(profile: MaterialProfile, tiling: TilingDecl | undefined): MaterialProfile {
   const p = profile as MaterialProfile & { pitchMeters?: unknown };
   if (typeof p.pitchMeters !== "number" || !Number.isFinite(p.pitchMeters) || p.pitchMeters <= 0) {
     return profile;
@@ -418,7 +418,7 @@ function profilePitch(profile: MaterialProfile, tiling: TilingDecl | undefined):
 }
 
 /** 中性基色剖面：未填 profile 时的确定兜底。 */
-const FALLBACK_PROFILE: MaterialProfile = {
+export const FALLBACK_PROFILE: MaterialProfile = {
   baseColor: [0.5, 0.5, 0.5],
   roughRange: [0.5, 0.7],
   metalness: 0,

@@ -12,6 +12,7 @@ import type { MixGraph } from "./mix.js";
 import type { MusicPlayer } from "./music.js";
 import type { MusicStateMachine } from "./musicState.js";
 import type { SpatialSource } from "./spatial.js";
+import type { VoiceBudget, VoiceBudgetOptions } from "./voiceBudget.js";
 
 export type NoiseFilter = 'lowpass' | 'highpass' | 'bandpass';
 
@@ -72,6 +73,11 @@ export interface VoiceSpec {
    * 两个条件都缺省即不限流（保持旧行为）。
    */
   limit?: { maxConcurrent?: number; minIntervalSeconds?: number };
+  /**
+   * 声部预算声明（voice limiting）：分组与优先级，缺省 group='default'、priority 取预算的 defaultPriority。
+   * 优先级越大越重要；槽位吃紧时高优先级请求可以抢占优先级严格更低的在播声部。
+   */
+  budget?: { group?: string; priority?: number };
 }
 
 export interface ReverbOptions {
@@ -157,6 +163,8 @@ export interface KitOptions {
   spatial?: SpatialOptions;
   /** 音乐轨默认交叉淡化、状态机滞后与音乐总线增益。 */
   music?: MusicOptions;
+  /** 声部预算（voice limiting）：全局 / 分组上限、默认优先级、虚拟语音开关；缺省不限（保持旧行为）。 */
+  voiceBudget?: VoiceBudgetOptions;
 }
 
 export interface PlayOptions {
@@ -165,6 +173,8 @@ export interface PlayOptions {
   pan?: number;
   /** 只走干声，用于 UI 之类不该被混响拖尾的提示音。 */
   dryOnly?: boolean;
+  /** 本次播放的预算优先级（覆盖 VoiceSpec.budget.priority）；运行时 spawn 的音源用动态优先级时传。 */
+  priority?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -249,6 +259,11 @@ export interface AudioKit {
   readonly ready: Promise<void>;
   has(id: string): boolean;
   play(id: string, options?: PlayOptions): void;
+  /**
+   * 运行时登记新音色（如运行时新增载具 / 设备音源）：立即预烘并加入与静态音色同一张声部预算表。
+   * 重复 id 幂等返回；spec 不合法时 reject。
+   */
+  registerVoice(spec: VoiceSpec): Promise<void>;
   /** 切换环境循环音；传 null 淡出。 */
   ambience(id: string | null): void;
   setVolume(value: number): void;
@@ -265,4 +280,6 @@ export interface AudioKit {
   readonly mix: MixGraph;
   /** 事件驱动音乐压低；只在配置了 `music.ducking` 时真实动作。 */
   readonly ducker: MusicDucker;
+  /** 声部预算与虚拟语音（voice limiting）：诊断读数与测试直接读它。 */
+  readonly voiceBudget: VoiceBudget;
 }

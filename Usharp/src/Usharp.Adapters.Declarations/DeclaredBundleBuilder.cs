@@ -365,6 +365,20 @@ public static class DeclaredBundleBuilder
     }
 
     /// <summary>
+    /// 由 <c>Config\ui</c> 专用闭包构建数据面声明（<c>data-surfaces-v1</c>）。
+    /// </summary>
+    public static (string? Json, string Fingerprint, int Errors, IReadOnlyList<UsharpDiagnostic> Diagnostics)
+        BuildDataSurfaces(string configRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(configRoot);
+        var closure = DeclarationClosures.Resolve(DeclarationLayout.FromRoot(configRoot).Spec("ui", configRoot));
+        var compilation = UsharpCompilationHost.Shared.Resolve(closure);
+        var emitted = Usharp.Emit.UsharpDataSurfaceEmitter.Emit(compilation);
+        var errors = compilation.Errors.Count + emitted.Diagnostics.Count(d => d.Severity == UsharpSeverity.Error);
+        return (errors > 0 ? null : emitted.Json, emitted.Fingerprint ?? string.Empty, errors, emitted.Diagnostics);
+    }
+
+    /// <summary>
     /// 由 <c>Config\ui</c> 专用闭包构建编辑面声明（<c>edit-surface-v1</c>）。
     /// <para>错误 &gt; 0 ⇒ <c>Json = null</c>（不产出半成品；失败姿态由调用方/门禁裁决）。</para>
     /// </summary>

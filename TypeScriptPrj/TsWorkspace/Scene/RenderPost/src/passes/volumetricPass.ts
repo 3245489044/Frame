@@ -107,7 +107,8 @@ export class VolumetricPass implements RenderPass {
     (vol.uAmbient.value as THREE.Color).setRGB(0.42 * 0.2, 0.47 * 0.2, 0.52 * 0.2);
     vol.uHasShadow.value = 1;
     vol.tShadow.value = shadowMap.texture;
-    (vol.uRes.value as THREE.Vector2).set(targets.vol.width, targets.vol.height);
+    const volTmp = targets.volTmp!;
+    (vol.uRes.value as THREE.Vector2).set(targets.vol!.width, targets.vol!.height);
     vol.uNear.value = camera.near;
     vol.uFar.value = camera.far;
     vol.uSigma.value = 0.0034;
@@ -115,24 +116,24 @@ export class VolumetricPass implements RenderPass {
     vol.uStrength.value = 0.85;
     vol.uFarZ.value = camera.far;
     vol.uFarHaze.value = 0.42;
-    this.draw(this.material, targets.volTmp);
+    this.draw(this.material, volTmp);
 
     blur.render(
-      targets.volTmp.texture,
-      targets.vol,
+      volTmp.texture,
+      targets.vol!,
       depth,
-      1 / targets.volTmp.width,
+      1 / volTmp.width,
       0,
       0.3,
     );
     blur.render(
-      targets.vol.texture,
-      targets.volTmp,
+      targets.vol!.texture,
+      volTmp,
       depth,
       0,
-      1 / targets.volTmp.height,
+      1 / volTmp.height,
       0.3,
     );
-    return targets.volTmp.texture;
+    return volTmp.texture;
   }
 }

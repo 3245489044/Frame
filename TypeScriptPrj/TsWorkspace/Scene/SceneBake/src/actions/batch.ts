@@ -12,11 +12,12 @@ import { sha256Hex } from "../hash.js";
 import { parseGlbFile } from "../glb/parse.js";
 import { fileSize } from "../io.js";
 import { type ActionResult, type ActionIssue, success } from "./types.js";
-import { type BakeItemParams, itemDigest, runBakeItem } from "./item.js";
+import { type BakeItemParams, itemDigest, recipeDigest, runBakeItem } from "./item.js";
 import type { SurfaceLayerDecl } from "../recipe/budget.js";
-import { readReport, type ItemReport } from "./report.js";
+import { readReport, writeReport, type ItemReport } from "./report.js";
 import { assetClassOf, itemWorkDir } from "./layout.js";
 import { assertOutputPath } from "./boundary.js";
+import { ContentAddressedStore, type DdcStats } from "../cache/ddc.js";
 
 interface BatchItemDecl {
   name?: string;
@@ -48,15 +49,20 @@ export interface BatchParams {
   readonly modelsDir?: string;
   /** 参数级表面层口径：同一条目列表可跑多套口径，覆盖清单里的 surface。 */
   readonly surface?: SurfaceLayerDecl;
+  /** 内容寻址产物缓存（DDC）根目录；缺省 `<outDir>/.ddc`。 */
+  readonly cacheDir?: string;
 }
 
 interface ItemOutcome {
   name: string;
+  /** built = 本次真跑了烘焙（含 DDC 还原命中，此时 cacheHit = true）；unchanged = 配方摘要未变直接复用。 */
   status: "built" | "unchanged" | "failed";
   verdict?: string;
   glbSha256?: string;
   triangleCount?: number;
   fileBytes?: number;
+  /** true = 本次没有重跑烘焙，产物由 DDC 还原（增量命中）。 */
+  cacheHit?: boolean;
   durationMs: number;
   errors: ActionIssue[];
   warnings: ActionIssue[];
@@ -195,8 +201,15 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
   // 表面层口径：参数级优先（同一份条目列表可跑 plain / 折痕 / AO 多套口径），清单级保留兼容。
   const surface = params.surface ?? manifest.surface;
 
+  // 内容寻址产物缓存：键 = f(配方源摘要, 表面层参数, builderVersion)，与运行时 LOD 链同算法同版本表。
+  const cacheDir = resolve(params.cacheDir ?? join(outDir, ".ddc"));
+  assertOutputPath(cacheDir, "cacheDir");
+  const ddc = new ContentAddressedStore({ root: cacheDir, kind: "bake" });
+  const ddcParams = { surface: surface ?? null };
+
   const outcomes: ItemOutcome[] = [];
-  const pending: typeof declarations = [];
+  type PendingDecl = (typeof declarations)[number] & { ddcKey?: string };
+  const pending: PendingDecl[] = [];
 
   // 先排缓存命中（只读、成本极低）。
   for (const decl of declarations) {
@@ -223,10 +236,35 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
       });
       continue;
     }
-    pending.push(decl);
+
+    // 二级缓存：内容寻址（DDC）。工作目录被清 / 换输出目录 / 清批次产物时，键一致即可还原、不重烘。
+    const ddcKey = ddc.keyFor(recipeDigest(decl.recipePath), ddcParams);
+    const record = ddc.lookup(ddcKey.key);
+    if (record && ddc.restore(ddcKey.key, workDir, { "__model__.glb": join(modelsDir, `${decl.name}.glb`) })) {
+      const restored = readItemManifest(workDir);
+      if (restored && restored.ok !== false && restored.glbPath && restored.glbSha256) {
+        const modelPath = join(modelsDir, `${decl.name}.glb`);
+        if (restored.glbPath !== modelPath) writeReport(workDir, { ...restored, glbPath: modelPath });
+        outcomes.push({
+          name: decl.name,
+          status: "built",
+          cacheHit: true,
+          verdict: restored.verdict,
+          glbSha256: restored.glbSha256,
+          triangleCount: restored.stats?.["triangleCount"],
+          fileBytes: restored.stats?.["fileBytes"],
+          durationMs: Date.now() - started,
+          errors: [],
+          warnings: restored.warnings ?? [],
+          workDir,
+        });
+        continue;
+      }
+    }
+    pending.push({ ...decl, ddcKey: ddcKey.key });
   }
 
-  const runItem = async (decl: (typeof declarations)[number]): Promise<ItemOutcome> => {
+  const runItem = async (decl: PendingDecl): Promise<ItemOutcome> => {
     const started = Date.now();
     const workDir = itemWorkDir(outDir, decl.name);
     const modelPath = join(modelsDir, `${decl.name}.glb`);
@@ -265,9 +303,30 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
       };
     }
 
+    // 成功件写入 DDC（供后续换目录 / 清产物后的增量还原）；写缓存失败不影响本次烘焙结论。
+    if (result.status === "success" && decl.ddcKey) {
+      try {
+        const glbSha256 = typeof result.data["glbSha256"] === "string" ? result.data["glbSha256"] : undefined;
+        ddc.storeDirectory(
+          decl.ddcKey,
+          workDir,
+          {
+            inputHash: recipeDigest(decl.recipePath),
+            paramsHash: ddc.keyFor(recipeDigest(decl.recipePath), ddcParams).paramsHash,
+            name: decl.name,
+            glbSha256: glbSha256 ?? null,
+          },
+          exists(modelPath) ? [{ archivePath: "__model__.glb", sourcePath: modelPath }] : [],
+        );
+      } catch {
+        // 缓存写失败降级为「下次重烘」，不把成功件改判失败
+      }
+    }
+
     return {
       name: decl.name,
       status: result.status === "success" ? "built" : "failed",
+      cacheHit: false,
       verdict: typeof result.data["verdict"] === "string" ? result.data["verdict"] : undefined,
       glbSha256: typeof result.data["glbSha256"] === "string" ? result.data["glbSha256"] : undefined,
       triangleCount: typeof result.data["triCount"] === "number" ? result.data["triCount"] : undefined,
@@ -288,7 +347,7 @@ export async function runBatch(params: BatchParams): Promise<ActionResult> {
     workDir: itemWorkDir(outDir, decl.name),
   }));
 
-  return finishBatch(outDir, modelsDir, outcomes.concat(results), declarations.length);
+  return finishBatch(outDir, modelsDir, outcomes.concat(results), declarations.length, ddc.stats());
 }
 
 /** 资产目录：把「哪个 GLB 能用、多大、什么 footprint/材质」写进一个运行时文件。 */
@@ -351,10 +410,19 @@ function finishBatch(
   modelsDir: string,
   outcomes: readonly ItemOutcome[],
   declared: number,
+  ddcStats: DdcStats,
 ): ActionResult {
   const built = outcomes.filter((item) => item.status === "built").length;
   const unchanged = outcomes.filter((item) => item.status === "unchanged").length;
   const failed = outcomes.filter((item) => item.status === "failed").length;
+  const attempts = ddcStats.hits + ddcStats.misses;
+  const cache = {
+    hits: ddcStats.hits,
+    misses: ddcStats.misses,
+    stores: ddcStats.stores,
+    entries: ddcStats.entries,
+    hitRate: attempts === 0 ? 0 : ddcStats.hits / attempts,
+  };
 
   const catalog = buildCatalog(outDir, outcomes);
 
@@ -365,6 +433,7 @@ function finishBatch(
     built,
     unchanged,
     failed,
+    cache,
     modelsDir,
     catalogPath: catalog.path,
     catalogHash: catalog.hash,
@@ -372,6 +441,7 @@ function finishBatch(
     items: outcomes.map((item) => ({
       name: item.name,
       status: item.status,
+      ...(item.cacheHit !== undefined ? { cacheHit: item.cacheHit } : {}),
       verdict: item.verdict ?? null,
       glbSha256: item.glbSha256 ?? null,
       triangleCount: item.triangleCount ?? null,
@@ -391,6 +461,7 @@ function finishBatch(
     built,
     unchanged,
     failed,
+    cache,
     modelsDir,
   };
 

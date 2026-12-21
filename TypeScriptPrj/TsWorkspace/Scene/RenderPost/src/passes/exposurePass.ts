@@ -39,8 +39,8 @@ export class ExposurePass implements RenderPass {
     const luminance = requireInput(ctx, POST_HANDLES.luminance);
     const sunVisibility = requireInput(ctx, POST_HANDLES.sunVisibility);
     const targets = ctx.targets;
-    const previous = this.index === 0 ? targets.adaptA : targets.adaptB;
-    const next = this.index === 0 ? targets.adaptB : targets.adaptA;
+    const previous = this.index === 0 ? targets.adaptA! : targets.adaptB!;
+    const next = this.index === 0 ? targets.adaptB! : targets.adaptA!;
 
     this.shade(ctx.dt, previous, next, luminance, sunVisibility);
     writeOutput(ctx, POST_HANDLES.adaptation, previous.texture);

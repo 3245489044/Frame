@@ -106,8 +106,10 @@ export class BloomPass implements RenderPass {
       };
     }
 
-    const rtDown = targets.down;
-    const rtUp = targets.up;
+    const rtDown = targets.down!;
+    const rtUp = targets.up!;
+    const streakA = targets.streakA!;
+    const streakB = targets.streakB!;
     let src: THREE.Texture = compositeTexture;
     for (let i = 0; i < rtDown.length; i++) {
       this.downMaterial.uniforms.tSrc.value = src;
@@ -132,19 +134,19 @@ export class BloomPass implements RenderPass {
     }
 
     // Streak
-    const sw = targets.streakA.width;
+    const sw = streakA.width;
     this.streakMaterial.uniforms.tSrc.value = rtDown[2].texture;
     (this.streakMaterial.uniforms.uTexel.value as THREE.Vector2).set(1.5 / sw, 0);
     this.streakMaterial.uniforms.uThreshold.value = 2.2;
-    this.draw(this.streakMaterial, targets.streakA);
-    this.streakMaterial.uniforms.tSrc.value = targets.streakA.texture;
+    this.draw(this.streakMaterial, streakA);
+    this.streakMaterial.uniforms.tSrc.value = streakA.texture;
     (this.streakMaterial.uniforms.uTexel.value as THREE.Vector2).set(5 / sw, 0);
     this.streakMaterial.uniforms.uThreshold.value = 0;
-    this.draw(this.streakMaterial, targets.streakB);
+    this.draw(this.streakMaterial, streakB);
 
     return {
       bloom: rtUp[rtUp.length - 1].texture,
-      streak: targets.streakB.texture,
+      streak: streakB.texture,
       luminance: rtDown[rtDown.length - 1].texture,
       strength: BLOOM_STRENGTH,
       streakStrength: STREAK_STRENGTH,

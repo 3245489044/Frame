@@ -37,6 +37,7 @@ import {
 } from "scene-framework-three";
 import { SceneBakeError } from "../../errors.js";
 import { bakeBox } from "../../bake/adapter.js";
+import { applyOpsDecl, readOps, type RowOpsDecl } from "../../bake/ops/ops.js";
 import { resolveProfile } from "../solid/profiles.js";
 import type { PropBuilderEntry, PropEmitGroup, PropParamSchema } from "./shared.js";
 
@@ -57,6 +58,12 @@ interface PartSpec {
   readonly rot: readonly [number, number, number];
   /** 沿单一轴向的等距阵列：横梁、栏杆、螺栓一排都是它。 */
   readonly repeat: { readonly axis: 0 | 1 | 2; readonly count: number; readonly step: number } | null;
+  /**
+   * 零件级通用算子栈（P2-0b，`parts[i].ops`）：几何建成并定位之后、AO / 按桶合并之前按件施加。
+   * 与节点级 `params.ops` 同一真源（`readOps`）与同一后处理链（`applyOpsDecl`）；
+   * 顺序固定为「先零件级、后节点级」。只作用于本零件（repeat 的每一份拷贝各自一份）。
+   */
+  readonly ops: RowOpsDecl | null;
 }
 
 interface SolidSetSpec {
@@ -196,6 +203,7 @@ function parseSpec(params: Readonly<Record<string, unknown>>): SolidSetSpec {
       pos: readTriple(part, "pos", [0, 0, 0]),
       rot: readTriple(part, "rot", [0, 0, 0]),
       repeat: readRepeat(part["repeat"], `parts[${index}].repeat`),
+      ops: readOps(part, `parts[${index}].ops`) ?? null,
     });
   }
 
@@ -217,12 +225,32 @@ function buildPartGeometry(
   paint: SurfacePaint | null,
   crease: number,
   copyIndex = 0,
+  nodeOps: RowOpsDecl | undefined = undefined,
 ): THREE.BufferGeometry {
   const p = part.params;
-  let geometry: THREE.BufferGeometry;
-  const painted = paint ?? undefined;
+  // 零件级 + 节点级 ops（P2-0b）：solidSet 的节点级 ops 也**逐零件**施加（顺序：parts[i].ops → params.ops），
+  // 在 AO 与按桶合并之前。原因：节点级若等到桶合并之后再做，贴合叠放的多壳会被位置焊成非流形
+  // （299 件建筑实测 42 件被拒）；壳的边界由构造（零件）给出，不由细分内核猜。
+  // 算子作用于**未涂装**几何，涂装放到算子之后——subdiv 输出只带 position/normal/uv，先涂装会丢 color / aSurf。
+  const partOps = part.ops ?? undefined;
+  // 生成式算子 sweep（P2-0c / G3）：以「截面 × 路径」取代本零件几何。
+  // 节点级 sweep 会把每个零件都替换成同一条扫掠体（逐零件施加）→ 只允许写在 parts[i].ops，读入期显式拒绝。
+  if (nodeOps?.sweep) {
+    throw new SceneBakeError(
+      "ops/param-invalid",
+      "solidSet: ops.sweep 是生成式算子，只能写在 parts[i].ops（零件级）；节点级 sweep 会把每个零件替换成同一扫掠体",
+      {},
+    );
+  }
+  const hasOps = partOps !== undefined || nodeOps !== undefined;
+  const painted = hasOps ? undefined : paint ?? undefined;
 
-  switch (part.op) {
+  let geometry: THREE.BufferGeometry;
+  if (partOps?.sweep) {
+    // sweep 生成式：不再构建 op 对应基面（op / 尺寸槽位仅占位），先扫掠出几何，定位后照常走剩余算子（subdiv / 涂装）。
+    geometry = applyOpsDecl(new THREE.BufferGeometry(), { sweep: partOps.sweep });
+  } else {
+    switch (part.op) {
     case "extrude": {
       const resolved = resolveProfile(p["profile"], "parts.profile");
       const rawHoles = p["holes"];
@@ -294,6 +322,7 @@ function buildPartGeometry(
     default:
       invalid("parts.op", `未实现的算子: ${part.op}`);
   }
+  }
 
   if (part.rot[0] !== 0 || part.rot[1] !== 0 || part.rot[2] !== 0) {
     if (part.rot[0] !== 0) geometry.rotateX(part.rot[0]);
@@ -307,6 +336,16 @@ function buildPartGeometry(
     const z = part.pos[2] + (part.repeat?.axis === 2 ? shift : 0);
     geometry.translate(x, y, z);
   }
+  if (hasOps) {
+    // sweep 是生成式算子，已在建面时施加（取代基底几何）；这里只补 partOps 剩下的后处理算子（subdiv），
+    // 位置与基面零件一致：rot / translate 之后再施加。
+    const remaining = partOps?.sweep
+      ? (partOps.subdiv ? { subdiv: partOps.subdiv } : undefined)
+      : partOps;
+    geometry = applyOpsDecl(geometry, remaining);
+    geometry = applyOpsDecl(geometry, nodeOps);
+    if (paint) geometry = paintGeometry(geometry, { ...paint, crease });
+  }
   return geometry;
 }
 
@@ -315,7 +354,7 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
     kind: "solidSet",
     params: [
       { name: "buckets", type: "object[]", default: "必填", note: "材质桶：{id, material, color, wear, bare, zone, ao}" },
-      { name: "parts", type: "object[]", default: "必填", note: "实体：{bucket, op, profile/sections, z, pos, rot}" },
+      { name: "parts", type: "object[]", default: "必填", note: "实体：{bucket, op, profile/sections, z, pos, rot, ops}；parts[i].ops 可含 sweep（{path, profile:\"rect\"|点列, width?, height?, holes?, scale?, twist?}，生成式取代基面）与 subdiv" },
       { name: "crease", type: "number", default: "50", note: "折痕角（度）" },
       { name: "ao", type: "object", default: "{strength:0.45}", note: "接触 AO：{voxel, distance, strength}" },
     ],
@@ -325,6 +364,8 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
     kind: schema.kind,
     build(ctx, params, object) {
       const spec = parseSpec(params);
+      // 节点级 ops：已由 plan 期 paramAudit 校验过；这里读一次，逐零件施加（见 buildPartGeometry）。
+      const nodeOps = readOps(params);
 
       // 惰性 + 记忆：同一份参数在一批里被多次引用时只建一次几何。
       let built: Map<string, THREE.BufferGeometry> | null = null;
@@ -337,7 +378,7 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
           const paint = spec.buckets.find((bucket) => bucket.id === part.bucket)!.paint;
           const copies = part.repeat?.count ?? 1;
           for (let copy = 0; copy < copies; copy++) {
-            const geometry = buildPartGeometry(part, paint, spec.crease, copy);
+            const geometry = buildPartGeometry(part, paint, spec.crease, copy, nodeOps);
             every.push(geometry);
             const list = byBucket.get(part.bucket) ?? [];
             list.push(geometry);
@@ -380,6 +421,7 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
       emitGroup(ctx, "solidSet", params, object, {
         buckets: active.map((bucket) => ({ id: bucket.id, material: bucket.material })),
         geometries,
+        opsApplied: true,
       });
     },
   };

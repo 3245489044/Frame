@@ -95,30 +95,33 @@ export class SsaoPass implements RenderPass {
   ): THREE.Texture {
     this.updateProjection(camera);
     const uniforms = this.material.uniforms;
+    // 帧图保证本 pass 活动时 ao/aoTmp 已按需分配。
+    const aoTarget = targets.ao!;
+    const aoTmp = targets.aoTmp!;
     uniforms.tDepth.value = depth;
-    (uniforms.uRes.value as THREE.Vector2).set(targets.ao.width, targets.ao.height);
+    (uniforms.uRes.value as THREE.Vector2).set(aoTarget.width, aoTarget.height);
     uniforms.uNear.value = camera.near;
     uniforms.uFar.value = camera.far;
-    this.draw(this.material, targets.aoTmp);
+    this.draw(this.material, aoTmp);
 
     blur.render(
-      targets.aoTmp.texture,
-      targets.ao,
+      aoTmp.texture,
+      aoTarget,
       depth,
-      1 / targets.aoTmp.width,
+      1 / aoTmp.width,
       0,
       0.04,
       camera.near,
       camera.far,
     );
     blur.render(
-      targets.ao.texture,
-      targets.aoTmp,
+      aoTarget.texture,
+      aoTmp,
       depth,
       0,
-      1 / targets.aoTmp.height,
+      1 / aoTmp.height,
       0.04,
     );
-    return targets.aoTmp.texture;
+    return aoTmp.texture;
   }
 }

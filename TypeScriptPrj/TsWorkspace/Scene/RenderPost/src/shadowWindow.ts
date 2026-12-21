@@ -112,4 +112,24 @@ export class ShadowWindow {
   get sunDirection(): THREE.Vector3 {
     return this.direction.clone();
   }
+
+  /**
+   * 当前窗口状态快照：宿主（阴影候选预筛）按同一组光空间基把投影体排除到窗口外。
+   * 未 `apply` 过时基向量为 0，`active` 仍按半径 > 0 报告；消费方应回退世界轴判据。
+   */
+  state(): {
+    readonly active: boolean;
+    readonly radius: number;
+    readonly center: { readonly x: number; readonly y: number; readonly z: number };
+    readonly right: { readonly x: number; readonly y: number; readonly z: number };
+    readonly up: { readonly x: number; readonly y: number; readonly z: number };
+  } {
+    return {
+      active: this.radius > 0,
+      radius: this.radius,
+      center: { x: this.center.x, y: this.center.y, z: this.center.z },
+      right: { x: this.right.x, y: this.right.y, z: this.right.z },
+      up: { x: this.up.x, y: this.up.y, z: this.up.z },
+    };
+  }
 }

@@ -19,6 +19,7 @@
  */
 
 import * as THREE from "three";
+import { freezeStatic } from "./staticFreeze.js";
 import { planMeshBatches, type BatchCandidate, type MeshBatchGroup } from "scene-framework";
 import { renderPolicyOf } from "./materialBuilder.js";
 
@@ -149,6 +150,7 @@ export function batchStaticMeshes(
     instanced.instanceMatrix.needsUpdate = true;
     instanced.computeBoundingSphere();
     root.add(instanced);
+    freezeStatic(instanced);
     batches++;
 
     for (const id of group.ids) {

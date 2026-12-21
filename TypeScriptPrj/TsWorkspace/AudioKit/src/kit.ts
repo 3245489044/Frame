@@ -16,6 +16,8 @@ import { bedLayer, noiseLayer, toneLayer } from "./render.js";
 import { createSpatialSource } from "./spatial.js";
 import type { AudioKit, KitOptions, PlayOptions, VoiceSpec } from "./types.js";
 import type { SpatialSource } from "./spatial.js";
+import { VoiceBudget } from "./voiceBudget.js";
+import type { VoiceSlot } from "./voiceBudget.js";
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
 
@@ -75,6 +77,15 @@ export function assertVoices(voices: readonly VoiceSpec[]): void {
         throw new Error(`voice ${voice.id} 的 minIntervalSeconds 不能为负`);
       }
     }
+    if (voice.budget) {
+      const { group, priority } = voice.budget;
+      if (group !== undefined && !(typeof group === "string" && group.length > 0)) {
+        throw new Error(`voice ${voice.id} 的 budget.group 必须是非空字符串`);
+      }
+      if (priority !== undefined && !Number.isFinite(priority)) {
+        throw new Error(`voice ${voice.id} 的 budget.priority 必须是有限数`);
+      }
+    }
   }
 }
 
@@ -83,6 +94,8 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
 
   const voices = new Map(options.voices.map((voice) => [voice.id, voice]));
   const timers = new Set<ReturnType<typeof setTimeout>>();
+  // 声部预算与虚拟语音：所有 play()（静态音色与运行时 registerVoice 的新音色）都走这一张优先级表。
+  const voiceBudget = new VoiceBudget(options.voiceBudget);
 
   const later = (fn: () => void, ms: number): void => {
     if (typeof setTimeout !== "function") return;
@@ -167,7 +180,7 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
     return true;
   };
 
-  const track = (id: string, node: AudioScheduledSourceNode): void => {
+  const track = (id: string, node: AudioScheduledSourceNode, onEnded?: () => void): void => {
     let set = active.get(id);
     if (!set) {
       set = new Set();
@@ -176,6 +189,7 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
     set.add(node);
     node.onended = () => {
       set?.delete(node);
+      onEnded?.();
     };
   };
 
@@ -186,23 +200,7 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
     return clamp01(peak);
   };
 
-  /** 缓冲未就绪时的实时兜底；未声明 fallback 就**安静地不发声**，不臆造蜂鸣。 */
-  const fallback = (spec: VoiceSpec, gain: number): void => {
-    const shape = spec.fallback;
-    if (!shape) return;
-    const start = ctx.currentTime;
-    const duration = shape.dur ?? FALLBACK_DEFAULTS.dur;
-    const node = ctx.createGain();
-    node.gain.setValueAtTime((shape.peak ?? FALLBACK_DEFAULTS.peak) * gain, start);
-    node.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    const osc = ctx.createOscillator();
-    osc.type = shape.wave ?? FALLBACK_DEFAULTS.wave;
-    osc.frequency.value = shape.freq;
-    osc.connect(node);
-    node.connect(mix.dry);
-    osc.start(start);
-    osc.stop(start + duration + 0.02);
-  };
+  /** 缓冲未就绪时的实时兜底模板由 `startVoice` 里的兜底分支消费；未声明 fallback 就安静地不发声，不臆造蜂鸣。 */
 
   // ---- 环境循环音：单槽，切 id 时淡出旧源 ------------------------------------
   let ambienceId: string | null = null;
@@ -270,6 +268,90 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
     }
   };
 
+  // ---- 声部预算接线：实体声部 / 虚拟语音的起播、抢占与续播 ---------------------------
+  interface PlaybackParams {
+    readonly gain: number;
+    readonly pan: number;
+    readonly dryOnly: boolean;
+    readonly rate: number;
+  }
+  interface LiveVoice {
+    readonly voiceId: string;
+    readonly params: PlaybackParams;
+    readonly source: AudioScheduledSourceNode;
+  }
+  /** 实体声部：预算槽位 token → 正在发声的源节点与重放参数（被抢占 / 续播都要用它）。 */
+  const live = new Map<number, LiveVoice>();
+  /** 虚拟语音 token → 重放参数：请求被拒或被抢占时记下，腾槽续播时按原参数（gain / pan / dryOnly）起播。 */
+  const waiting = new Map<number, PlaybackParams>();
+
+  const DEFAULT_PLAYBACK: PlaybackParams = { gain: 1, pan: 0, dryOnly: false, rate: 1 };
+
+  /** 释放槽位并把腾出的容量按优先级续播给虚拟语音（预算内部已完成排序与登记，这里只负责重新起播）。 */
+  const settle = (token: number, now: number): void => {
+    for (const item of voiceBudget.release(token, now)) {
+      const params = waiting.get(item.voice.token) ?? DEFAULT_PLAYBACK;
+      waiting.delete(item.voice.token);
+      startVoice(item.slot, params);
+    }
+  };
+
+  /** 实体声部自然结束（或兜底振荡器播完）：归还槽位并尝试续播虚拟语音；被抢占的声部已从 live 删除，不会重复归还。 */
+  const onVoiceEnded = (token: number): void => {
+    if (!live.has(token)) return;
+    live.delete(token);
+    settle(token, ctx.currentTime);
+  };
+
+  /** 按预算槽位起播实体声部：`slot.offset > 0` 表示续播（从已播位置接入）。 */
+  const startVoice = (slot: VoiceSlot, params: PlaybackParams): void => {
+    const spec = voices.get(slot.voiceId);
+    if (!spec) {
+      settle(slot.token, ctx.currentTime);
+      return;
+    }
+    const buffer = buffers.get(slot.voiceId);
+    if (!buffer) {
+      // 缓冲未就绪：走实时兜底；未声明 fallback 就安静地不发声，并立即归还槽位避免预算被空占。
+      const shape = spec.fallback;
+      if (!shape) {
+        settle(slot.token, ctx.currentTime);
+        return;
+      }
+      const start = ctx.currentTime;
+      const duration = shape.dur ?? FALLBACK_DEFAULTS.dur;
+      const node = ctx.createGain();
+      node.gain.setValueAtTime((shape.peak ?? FALLBACK_DEFAULTS.peak) * params.gain, start);
+      node.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      const osc = ctx.createOscillator();
+      osc.type = shape.wave ?? FALLBACK_DEFAULTS.wave;
+      osc.frequency.value = shape.freq;
+      osc.connect(node);
+      node.connect(mix.dry);
+      live.set(slot.token, { voiceId: slot.voiceId, params, source: osc });
+      osc.onended = () => onVoiceEnded(slot.token);
+      osc.start(start);
+      osc.stop(start + duration + 0.02);
+      return;
+    }
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = params.rate * (0.94 + Math.random() * 0.12);
+    const node = ctx.createGain();
+    node.gain.value = params.gain;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = Math.max(-1, Math.min(1, params.pan));
+    source.connect(node);
+    node.connect(pan);
+    pan.connect(mix.dry);
+    if (mix.reverbSend && !params.dryOnly) pan.connect(mix.reverbSend);
+    live.set(slot.token, { voiceId: slot.voiceId, params, source });
+    track(slot.voiceId, source, () => onVoiceEnded(slot.token));
+    if (slot.offset > 0.001) source.start(0, slot.offset);
+    else source.start();
+  };
+
   // ---- 播放 ------------------------------------------------------------------
   const play = (id: string, playOptions: PlayOptions = {}): void => {
     const spec = voices.get(id);
@@ -277,28 +359,55 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
     if (!admit(spec)) return;
 
     const gain = playOptions.gain ?? 1;
-    const buffer = buffers.get(id);
+    const params: PlaybackParams = {
+      gain,
+      pan: playOptions.pan ?? 0,
+      dryOnly: playOptions.dryOnly ?? false,
+      rate: playOptions.rate ?? 1,
+    };
+    const now = ctx.currentTime;
+    const decision = voiceBudget.request({
+      voiceId: id,
+      group: spec.budget?.group,
+      priority: playOptions.priority ?? spec.budget?.priority,
+      duration: spec.duration,
+      now,
+    });
 
-    if (!buffer) {
-      fallback(spec, gain);
-    } else {
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.playbackRate.value = (playOptions.rate ?? 1) * (0.94 + Math.random() * 0.12);
-      const node = ctx.createGain();
-      node.gain.value = gain;
-      const pan = ctx.createStereoPanner();
-      pan.pan.value = Math.max(-1, Math.min(1, playOptions.pan ?? 0));
-      source.connect(node);
-      node.connect(pan);
-      pan.connect(mix.dry);
-      if (mix.reverbSend && !playOptions.dryOnly) pan.connect(mix.reverbSend);
-      track(id, source);
-      source.start();
+    if (!decision.granted) {
+      // 预算不足：不发声，但把重放参数记到虚拟语音名下（位置由预算表按时间推进）。
+      if (decision.virtual) waiting.set(decision.virtual.token, params);
+      return;
     }
+
+    // 抢占：停掉被顶替的实体声部，重放参数转记到它的虚拟语音名下（腾槽后按优先级从已播位置续播）。
+    for (const lost of decision.preempted) {
+      const record = live.get(lost.token);
+      if (record) {
+        live.delete(lost.token);
+        try {
+          record.source.stop();
+        } catch {
+          /* 已停止 */
+        }
+        if (lost.virtual) waiting.set(lost.virtual.token, record.params);
+      } else if (lost.virtual) {
+        waiting.set(lost.virtual.token, params);
+      }
+    }
+
+    startVoice(decision.slot, params);
 
     // 只有瞬态音效参与压低：循环床（雨声）自己不该把音乐按下去。
     if (!spec.loop) ducker.trigger(voicePeak(spec) * gain);
+  };
+
+  /** 运行时登记新音色：与静态音色同一张 voices 表、同一张声部预算表，预烘完即可 play。 */
+  const registerVoice = async (spec: VoiceSpec): Promise<void> => {
+    if (voices.has(spec.id)) return;
+    assertVoices([spec]);
+    voices.set(spec.id, spec);
+    await bake(spec);
   };
 
   let spatialSource: SpatialSource | undefined;
@@ -322,6 +431,7 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
     ready,
     has: (id) => voices.has(id),
     play,
+    registerVoice,
     ambience,
     setVolume(value) {
       mix.setVolume(clamp01(value));
@@ -330,6 +440,16 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
       stopAmbience();
       for (const id of timers) clearTimeout(id);
       timers.clear();
+      for (const voice of live.values()) {
+        try {
+          voice.source.stop();
+        } catch {
+          /* 已停止 */
+        }
+      }
+      live.clear();
+      waiting.clear();
+      voiceBudget.clear();
       music.dispose();
       clips.dispose();
       spatialSource?.disconnect();
@@ -344,6 +464,7 @@ export function createAudioKit(ctx: BaseAudioContext, options: KitOptions): Audi
     musicState,
     mix,
     ducker,
+    voiceBudget,
     get spatial() {
       return spatial();
     },

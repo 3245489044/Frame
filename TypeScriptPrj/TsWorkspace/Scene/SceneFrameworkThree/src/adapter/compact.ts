@@ -16,6 +16,7 @@
 import * as THREE from "three";
 import { tintFreeSignature } from "./materialCanon.js";
 import { renderPolicyOf } from "./materialBuilder.js";
+import { freezeStatic } from "./staticFreeze.js";
 
 /**
  * 资产实例在 `userData` 上的标记键：值为资产 id。
@@ -65,6 +66,8 @@ interface Bucket {
   matrices: THREE.Matrix4[];
   /** `splitTint` 打开时逐实例记的色调（母材质须置白）。 */
   colors?: THREE.Color[];
+  /** 空间分块标签（`c<格X>,<格Z>`）；不分块时为空串。写入 `userData.chunkKey` 供可见性差分用。 */
+  cell: string;
 }
 
 /**
@@ -75,7 +78,8 @@ interface Bucket {
  * 节点矩阵里带着反量化缩放，几何包围球是"量化单位"里的 3 万级数值，直接拿来当米用会
  * 把所有批次都判成跨全图（实测 2,495 批全部豁免，裁撤等于没开）。
  */
-function tagChunkExtent(instanced: THREE.InstancedMesh): void {
+export function tagChunkExtent(instanced: THREE.InstancedMesh, chunkKey: string): void {
+  instanced.userData.chunkKey = chunkKey;
   const sphere = instanced.boundingSphere;
   if (!sphere) {
     instanced.userData.chunkCenter = { x: 0, y: 0, z: 0 };
@@ -170,14 +174,16 @@ export function compactAssetInstances(
       // splitTint 打开时键里用「去掉色调的签名」：只有 color 不同的材质落进同一桶。
       const materialKey = splitTint ? tintFreeSignature(material) : material.uuid;
       let key = `${mesh.geometry.uuid}|${materialKey}`;
+      let cell = "";
       if (chunkSize > 0) {
         const cellX = Math.floor(partWorld.elements[12] / chunkSize);
         const cellZ = Math.floor(partWorld.elements[14] / chunkSize);
-        key += `|c${cellX},${cellZ}`;
+        cell = `c${cellX},${cellZ}`;
+        key += `|${cell}`;
       }
       let bucket = buckets.get(key);
       if (!bucket) {
-        bucket = { geometry: mesh.geometry, material, matrices: [], colors: splitTint ? [] : undefined };
+        bucket = { geometry: mesh.geometry, material, matrices: [], colors: splitTint ? [] : undefined, cell };
         buckets.set(key, bucket);
       }
       if (splitTint) {
@@ -224,8 +230,13 @@ export function compactAssetInstances(
     instanced.computeBoundingSphere();
     // 记下这一批的落点范围：远景裁撤（`ChunkCuller`）靠它判断"这一批离相机多远"，
     // 不必每帧重算 19k 个实例矩阵。
-    tagChunkExtent(instanced);
+    // `chunkKey` 是批次在目标集差分里的稳定身份：材质（或克隆前的母材质）名 + 分块格（不分块时带序号），
+    // 跨帧不变，才能把 removedChunks / activatedLods 对回具体哪一批。
+    const label = bucket.material.name || bucket.material.type;
+    tagChunkExtent(instanced, `batch:${label}:${bucket.cell || `#${draws}`}`);
     root.add(instanced);
+    // 静态实例桶挂树即冻结：世界矩阵只算这一次，增量改桶前必须 thawStatic。
+    freezeStatic(instanced);
     draws++;
   }
 

@@ -5,7 +5,14 @@
  */
 
 import type { Diagnostic, LocContext, ProceduralLocRule, SceneDecl } from "scene-framework";
-import { validateSceneDecl } from "scene-framework";
+import { IrGraph, evaluateGraph, validateSceneDecl } from "scene-framework";
+import type { DependencyRef } from "scene-framework";
+import {
+  recipeDependencyIndex,
+  recipeGraphCache,
+  summarizeRecipeGraph,
+  type RecipeGraphSummary,
+} from "../ir/recipeGraph.js";
 import { SceneBakeError } from "../errors.js";
 import { contentHash, sha256Hex } from "../hash.js";
 import { readJson } from "../io.js";
@@ -64,7 +71,12 @@ export interface LoadedRecipe {
   readonly issues: readonly LocRuleIssue[];
   readonly declDiagnostics: readonly Diagnostic[];
   readonly context: LocContext;
+  /** 装载期显式依赖图摘要（节点 / 边 / 命中 / 依赖）：顺序由拓扑排序导出，不再靠 pass 注释。 */
+  readonly graph: RecipeGraphSummary;
 }
+
+/** 装载图的节点实现修订：pass 的语义/算法变更时递增（进 cacheKey，不进 assetHash/planHash）。 */
+const LOAD_IMPL_REVISION = "1";
 
 function deriveSeed(name: string): number {
   const hex = sha256Hex(name).slice(0, 8);
@@ -184,11 +196,12 @@ function normalizeCompose(value: unknown, decl: unknown, recipePath: string): Co
  * `base` 只做顶层浅合并：模板提供 parts / repeat / materials / budget，
  * 单件文件只需覆盖 seed / vars。依赖仍留在同一目录，不跨产品边界。
  */
-function readRecipeSource(path: string, seen: Set<string>): Record<string, unknown> {
+function readRecipeSource(path: string, seen: Set<string>, deps: Set<string>, isRoot = true): Record<string, unknown> {
   if (seen.has(path)) {
     throw new SceneBakeError("recipe/base-cycle", `配方 base 出现循环引用: ${path}`, { path });
   }
   seen.add(path);
+  if (isRoot) deps.add(path);
   const raw = readJson<Record<string, unknown>>(path);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new SceneBakeError("recipe/invalid", `配方不是对象: ${path}`, { path });
@@ -199,24 +212,27 @@ function readRecipeSource(path: string, seen: Set<string>): Record<string, unkno
       throw new SceneBakeError("recipe/base-invalid", "base 必须是非空文件路径", { path });
     }
     const basePath = resolve(dirname(path), raw["base"]);
-    const base = readRecipeSource(basePath, seen);
+    deps.add(basePath);
+    const base = readRecipeSource(basePath, seen, deps, false);
     const { base: _base, ...overlay } = raw;
     // vars 是派生量表：base 提供派生公式，变体提供 L/W/H 实参，两者必须合并成一张表，
     // 不能让变体的 vars 整体顶掉 base 的派生量。
     const vars = { ...(base.vars ?? {}), ...(overlay.vars ?? {}) };
     merged = { ...base, ...overlay, ...(overlay.vars !== undefined ? { vars } : {}) };
   }
-  return resolvePalette(merged, path);
+  return resolvePalette(merged, path, deps);
 }
 
 /** `pal` 指向同目录的材质表；materials 里的字符串按 id 换成完整行。 */
-function resolvePalette(raw: Record<string, unknown>, path: string): Record<string, unknown> {
+function resolvePalette(raw: Record<string, unknown>, path: string, deps: Set<string>): Record<string, unknown> {
   const pal = raw["pal"];
   if (pal === undefined) return raw;
   if (typeof pal !== "string" || pal.length === 0) {
     throw new SceneBakeError("recipe/palette-invalid", "pal 必须是非空文件路径", { path });
   }
-  const palette = readJson<Record<string, unknown>>(resolve(dirname(path), pal));
+  const palettePath = resolve(dirname(path), pal);
+  deps.add(palettePath);
+  const palette = readJson<Record<string, unknown>>(palettePath);
   const materials = raw["materials"];
   if (!Array.isArray(materials)) return raw;
   return {
@@ -234,12 +250,14 @@ function resolvePalette(raw: Record<string, unknown>, path: string): Record<stri
 
 export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}): LoadedRecipe {
   const absolute = resolve(recipePath);
-  const rawValue = readRecipeSource(absolute, new Set());
+  const visitedFiles = new Set<string>();
+  const rawValue = readRecipeSource(absolute, new Set(), visitedFiles);
 
   if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
     throw new SceneBakeError("recipe/invalid", `配方不是对象: ${absolute}`, { path: absolute });
   }
   // 紧凑配方可以省略 id：文件名就是产品名。标准配方仍可显式写 id，两者都接受。
+  // （前端 codec：紧凑行/对象两种来源在进入装载图之前归一到同一份 SceneRecipe。）
   const fallbackId = basename(absolute, ".json");
   const compact = isCompactRecipe(rawValue) ? rawValue : null;
   const raw = compact ? expandCompactRecipe(compact, fallbackId) : (rawValue as unknown as SceneRecipe);
@@ -291,50 +309,226 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   const custom = options.customRules ?? {};
   const materials = resolveMaterials(materialDecls, budget.maxTextureSize, budget.textures, materialLibrary);
 
-  // 装配模式的 decl 是合成的空壳：类型需要它，但计划由 compose 求解。
+  // ─── 装载图（显式依赖 + 拓扑求值 + 节点级内容寻址缓存）─────────────────────
   //
-  // 派生层在装载阶段调用，而不是在 props 里调用：`@head.size.0 * 1.06` 必须在
-  // 计划之前就变成数字，否则同一个节点会在不同批里解出不同形状（批次缓存按键分桶）。
-  // 落点规则一起解：`@loc.headAt.origin.1` 让「头发垂到哪」锚在骨架上。
-  // 骨架先展开：`@bone.ankleL.1` 要在同一次派生里就能引用，否则「先解派生、再解骨架」
-  // 会让引用它的分量为未解，整份配方落到 derive/unresolved。
-  const bones = !compose && raw.skeleton ? expandSkeleton(raw.skeleton) : undefined;
-  const silhouette = !compose && raw.skeleton ? expandSilhouette(raw.skeleton.silhouette) : undefined;
-  const expandedRaw = compose
-    ? null
-    : expandRepeats(raw.decl as SceneDecl, raw.repeat, raw.vars ?? {});
-  // 剖面公式必须在计划之前展开：批次的几何缓存键按参数分桶，计划与烘焙若看到
-  // 不同形态（公式 vs 站表），同一节点会算出两个 key（bake/batch-unknown）。
-  const expanded = expandedRaw && { ...expandedRaw, decl: expandProfiles(expandedRaw.decl) };
-  // 单位校验必须发生在派生之前：`@x.size.0` 解成数字之后，「这是直径还是半径」就无从判断了。
-  const unitIssues = expanded ? checkParamUnits(expanded.decl) : [];
-  const derived = compose
-    ? null
-    : resolveDerive(expanded!.decl, raw.locRules, {
-        bones: bones as unknown as Record<string, unknown> | undefined,
-        vars: raw.vars,
+  // 依赖边就是语义：skeleton → repeat → profiles → derive → curveSpines → boneSpines
+  // → chains → mirrors。求值顺序由 `IrGraph.topoOrder()` 导出（缺依赖/成环直接报错），
+  // 不再靠「这一趟写在上一趟下面」的注释。每个节点带语义指纹，`implRevision` 进缓存键。
+  interface SourceOut {
+    readonly raw: SceneRecipe;
+  }
+  interface SkeletonOut {
+    readonly bones: ReturnType<typeof expandSkeleton> | undefined;
+    readonly silhouette: SilhouetteTargets | undefined;
+  }
+  interface RepeatOut {
+    readonly decl: SceneDecl;
+    readonly count: number;
+  }
+  interface ProfilesOut {
+    readonly decl: SceneDecl;
+  }
+  interface DeriveOut {
+    readonly decl: SceneDecl;
+    readonly locRules: Record<string, unknown> | undefined;
+    readonly expressionCount: number;
+  }
+  interface CurveOut {
+    readonly decl: SceneDecl;
+    readonly report: CurveSpineReport;
+  }
+  interface BoneSpineOut {
+    readonly decl: SceneDecl;
+    readonly spineCount: number;
+  }
+  interface DeclOut {
+    readonly decl: SceneDecl;
+  }
+
+  const graph = new IrGraph();
+  const rev = LOAD_IMPL_REVISION;
+  const composeMode = compose !== null;
+
+  graph.add<SourceOut>({
+    id: "lower.source",
+    op: "lower.source",
+    deps: [],
+    implRevision: rev,
+    fingerprint: contentHash({ rawValue, fallbackId }),
+    compute: () => ({ raw }),
+  });
+
+  graph.add<SkeletonOut>({
+    id: "lower.skeleton",
+    op: "lower.skeleton",
+    deps: ["lower.source"],
+    implRevision: rev,
+    fingerprint: contentHash({ skeleton: raw.skeleton ?? null, compose: composeMode }),
+    compute: (inputs) => {
+      const source = inputs.get("lower.source") as SourceOut;
+      if (composeMode || !source.raw.skeleton) return { bones: undefined, silhouette: undefined };
+      return {
+        bones: expandSkeleton(source.raw.skeleton),
+        silhouette: expandSilhouette(source.raw.skeleton.silhouette),
+      };
+    },
+  });
+
+  graph.add<RepeatOut | null>({
+    id: "lower.repeat",
+    op: "lower.repeat",
+    deps: ["lower.source"],
+    implRevision: rev,
+    fingerprint: contentHash({
+      id: raw.id,
+      version: raw.version ?? 1,
+      decl: raw.decl ?? null,
+      repeat: raw.repeat ?? null,
+      vars: raw.vars ?? null,
+      compose: composeMode,
+    }),
+    compute: (inputs) => {
+      const source = inputs.get("lower.source") as SourceOut;
+      if (composeMode) return null;
+      const expanded = expandRepeats(source.raw.decl as SceneDecl, source.raw.repeat, source.raw.vars ?? {});
+      return { decl: expanded.decl, count: expanded.count };
+    },
+  });
+
+  graph.add<ProfilesOut | null>({
+    id: "lower.profiles",
+    op: "lower.profiles",
+    deps: ["lower.repeat"],
+    implRevision: rev,
+    fingerprint: "",
+    compute: (inputs) => {
+      const repeated = inputs.get("lower.repeat") as RepeatOut | null;
+      if (!repeated) return null;
+      // 剖面公式必须在计划之前展开：批次的几何缓存键按参数分桶，计划与烘焙若看到
+      // 不同形态（公式 vs 站表），同一节点会算出两个 key（bake/batch-unknown）。
+      return { decl: expandProfiles(repeated.decl) };
+    },
+  });
+
+  graph.add<DeriveOut | null>({
+    id: "lower.derive",
+    op: "lower.derive",
+    deps: ["lower.profiles", "lower.skeleton", "lower.source"],
+    implRevision: rev,
+    fingerprint: contentHash({
+      locRules: raw.locRules ?? null,
+      vars: raw.vars ?? null,
+      skeleton: raw.skeleton ?? null,
+      compose: composeMode,
+    }),
+    compute: (inputs) => {
+      const profiles = inputs.get("lower.profiles") as ProfilesOut | null;
+      if (!profiles) return null;
+      const source = inputs.get("lower.source") as SourceOut;
+      const skeleton = inputs.get("lower.skeleton") as SkeletonOut;
+      // 派生层在装载阶段调用，而不是在 props 里调用：`@head.size.0 * 1.06` 必须在
+      // 计划之前就变成数字，否则同一个节点会在不同批里解出不同形状（批次缓存按键分桶）。
+      // 落点规则一起解：`@loc.headAt.origin.1` 让「头发垂到哪」锚在骨架上。
+      // 骨架先展开：`@bone.ankleL.1` 要在同一次派生里就能引用。
+      const derived = resolveDerive(profiles.decl, source.raw.locRules, {
+        bones: skeleton.bones as unknown as Record<string, unknown> | undefined,
+        vars: source.raw.vars,
       });
-  const derivedDecl: SceneDecl = derived
-    ? derived.decl
-    : { id: raw.id, version: raw.version ?? 1, matrix: {}, locs: {}, placements: [], nodes: [] };
-  // 曲线脊线必须排在派生之后：控制点常写成 `@bone.hip.0`，派生没解完就采不出数字。
-  // 也要排在骨段取样之前：`spineBone` 是「沿骨段现取」，曲线是「按控制点采」，两者互斥；
-  // 同存的节点由 spineBone 覆盖（那是更具体的意图），所以曲线先跑。
-  const curveSpines = expandCurveSpines(derivedDecl);
-  // 骨段取样必须排在派生之后：from/to 指的就是骨点表，骨架没展开时无从取值。
-  const boneSpines = bones
-    ? expandBoneSpines(curveSpines.decl, bones as unknown as Record<string, number | readonly number[]>)
-    : null;
-  // 骨链（chain）也排在派生之后：它要算「一条腿/一条胳膊」每段的站点与越界，
-  // 需要骨点数字；展开后是显式 spine + radii，与手写版同构。
-  const chained =
-    bones && boneSpines
-      ? expandChains(boneSpines.decl, bones as unknown as Record<string, number | readonly number[]>)
-      : boneSpines?.decl ?? curveSpines.decl;
-  // 镜像必须在派生之后：落点坐标要已经是数字，才能把 pos.x 取负。
-  // 展开后节点数会变多（一件对称件 = 原件 + 镜像件），计划与门禁看到的是同一份展开结果。
-  const decl: SceneDecl = expandMirrors(chained);
-  const locRuleDecls = (derived?.locRules ?? raw.locRules) as unknown as Parameters<typeof bindLocRules>[0];
+      return {
+        decl: derived.decl,
+        locRules: derived.locRules as unknown as Record<string, unknown> | undefined,
+        expressionCount: derived.expressionCount,
+      };
+    },
+  });
+
+  graph.add<CurveOut>({
+    id: "lower.curves",
+    op: "lower.curves",
+    deps: ["lower.derive"],
+    implRevision: rev,
+    fingerprint: "",
+    compute: (inputs) => {
+      const derived = inputs.get("lower.derive") as DeriveOut | null;
+      const derivedDecl: SceneDecl = derived
+        ? derived.decl
+        : { id: raw.id, version: raw.version ?? 1, matrix: {}, locs: {}, placements: [], nodes: [] };
+      // 曲线脊线必须排在派生之后：控制点常写成 `@bone.hip.0`，派生没解完就采不出数字。
+      // 也要排在骨段取样之前：`spineBone` 是「沿骨段现取」，曲线是「按控制点采」，两者互斥。
+      const result = expandCurveSpines(derivedDecl);
+      return { decl: result.decl, report: result.report };
+    },
+  });
+
+  graph.add<BoneSpineOut | null>({
+    id: "lower.boneSpines",
+    op: "lower.boneSpines",
+    deps: ["lower.curves", "lower.skeleton"],
+    implRevision: rev,
+    fingerprint: "",
+    compute: (inputs) => {
+      const curves = inputs.get("lower.curves") as CurveOut;
+      const skeleton = inputs.get("lower.skeleton") as SkeletonOut;
+      if (!skeleton.bones) return null;
+      // 骨段取样必须排在派生之后：from/to 指的就是骨点表，骨架没展开时无从取值。
+      const result = expandBoneSpines(
+        curves.decl,
+        skeleton.bones as unknown as Record<string, number | readonly number[]>,
+      );
+      return { decl: result.decl, spineCount: result.spineCount };
+    },
+  });
+
+  graph.add<DeclOut>({
+    id: "lower.chains",
+    op: "lower.chains",
+    deps: ["lower.boneSpines", "lower.curves", "lower.skeleton"],
+    implRevision: rev,
+    fingerprint: "",
+    compute: (inputs) => {
+      const curves = inputs.get("lower.curves") as CurveOut;
+      const boneSpines = inputs.get("lower.boneSpines") as BoneSpineOut | null;
+      const skeleton = inputs.get("lower.skeleton") as SkeletonOut;
+      const base = boneSpines?.decl ?? curves.decl;
+      if (!skeleton.bones || !boneSpines) return { decl: base };
+      // 骨链（chain）也排在派生之后：它要算「一条腿/一条胳膊」每段的站点与越界，
+      // 需要骨点数字；展开后是显式 spine + radii，与手写版同构。
+      return {
+        decl: expandChains(
+          boneSpines.decl,
+          skeleton.bones as unknown as Record<string, number | readonly number[]>,
+        ),
+      };
+    },
+  });
+
+  graph.add<DeclOut>({
+    id: "lower.mirrors",
+    op: "lower.mirrors",
+    deps: ["lower.chains"],
+    implRevision: rev,
+    fingerprint: "",
+    compute: (inputs) => {
+      const chained = inputs.get("lower.chains") as DeclOut;
+      // 镜像必须在派生之后：落点坐标要已经是数字，才能把 pos.x 取负。
+      return { decl: expandMirrors(chained.decl) };
+    },
+  });
+
+  const evaluated = evaluateGraph(graph, { cache: recipeGraphCache });
+  const outputs = evaluated.outputs;
+  const sourceOut = outputs.get("lower.source") as SourceOut;
+  const skeletonOut = outputs.get("lower.skeleton") as SkeletonOut;
+  const repeatOut = outputs.get("lower.repeat") as RepeatOut | null;
+  const profilesOut = outputs.get("lower.profiles") as ProfilesOut | null;
+  const deriveOut = outputs.get("lower.derive") as DeriveOut | null;
+  const curveOut = outputs.get("lower.curves") as CurveOut;
+  const boneSpineOut = outputs.get("lower.boneSpines") as BoneSpineOut | null;
+  const decl = (outputs.get("lower.mirrors") as DeclOut).decl;
+
+  // 单位校验必须发生在派生之前：`@x.size.0` 解成数字之后，「这是直径还是半径」就无从判断了。
+  const unitIssues = profilesOut ? checkParamUnits(profilesOut.decl) : [];
+  const locRuleDecls = (deriveOut?.locRules ?? raw.locRules) as unknown as Parameters<typeof bindLocRules>[0];
   const rules = bindLocRules(locRuleDecls, custom);
   const issues = validateLocRules(locRuleDecls, custom);
   const deadIssues = checkLocRuleUsage(decl, locRuleDecls);
@@ -350,6 +544,24 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     materialHash,
   });
 
+  // ─── 跨配方依赖登记（反向索引：改模板/调色板/材质/零件时查受影响配方）───
+  const dependencies: DependencyRef[] = [];
+  for (const file of [...visitedFiles].sort()) dependencies.push({ kind: "recipe", key: file });
+  for (const entry of materialDecls) {
+    if (entry && typeof entry.id === "string" && entry.id.length > 0) {
+      dependencies.push({ kind: "material", key: entry.id });
+    }
+  }
+  if (compose) {
+    for (const item of compose.items as readonly { readonly model?: unknown }[]) {
+      if (typeof item.model === "string" && item.model.length > 0) {
+        dependencies.push({ kind: "asset", key: resolve(dirname(absolute), item.model) });
+      }
+    }
+  }
+  recipeDependencyIndex.record(absolute, dependencies);
+  const graphSummary = summarizeRecipeGraph(graph, evaluated, dependencies);
+
   return {
     path: absolute,
     normalized,
@@ -357,16 +569,16 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     materialHash,
     pipelineHash,
     seed,
-    name: raw.id,
+    name: sourceOut.raw.id,
     profile,
     scope,
     decl,
-    deriveCount: derived?.expressionCount ?? 0,
-    repeatCount: expanded?.count ?? 0,
-    boneCount: bones ? Object.keys(bones).length : 0,
-    boneSpineCount: boneSpines?.spineCount ?? 0,
-    curveSpine: curveSpines.report,
-    silhouette,
+    deriveCount: deriveOut?.expressionCount ?? 0,
+    repeatCount: repeatOut?.count ?? 0,
+    boneCount: skeletonOut.bones ? Object.keys(skeletonOut.bones).length : 0,
+    boneSpineCount: boneSpineOut?.spineCount ?? 0,
+    curveSpine: curveOut.report,
+    silhouette: skeletonOut.silhouette,
     compose,
     rules,
     materials,
@@ -376,5 +588,6 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     declDiagnostics: compose ? [] : [...validateSceneDecl(decl), ...unitIssues, ...deadIssues],
     // 派生失败时 validation 之前就抛错了，因此这里只需报告「派生用了几条表达式」。
     context: { seed },
+    graph: graphSummary,
   };
 }

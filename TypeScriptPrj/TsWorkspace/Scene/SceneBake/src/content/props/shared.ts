@@ -12,10 +12,10 @@ import type * as THREE from "three";
 import type { ScenePlanObject, SlotRule } from "scene-framework";
 import type { BuildContext, PropBuilder } from "scene-framework-three";
 import { readMaterialId, readWarp } from "../../bake/params/readers/index.js";
+import { applyModifierDecls, lowerEmitModifiers } from "../../bake/modifiers/stack.js";
 import { applyWarp } from "../../bake/post/warp.js";
 import { contentHash } from "../../hash.js";
 import type { Vec3Tuple } from "../../recipe/schema.js";
-import { applyMirrorParam } from "./mirrorGeometry.js";
 
 /**
  * 曲面修饰的唯一入口：几何定型（圆角/倒角/挤出）之后按参数里的 `warp` 沿轴变形。
@@ -114,7 +114,8 @@ export function createPropEmitter(cache: GeometryCache): PropEmit {
     const material = ctx.materials.require(key.materialId);
     // 镜像标记参与批次键（它不是 material），所以翻面版与原件是两个几何，各自缓存。
     const geometry = cache.get(`${kind}|${key.paramsKey}`, () =>
-      applyMirrorParam(params, geometryFor(key.paramsKey)),
+      // 统一修改器栈（P0-2）：生成器产出基面后，显式 modifiers → ops.subdiv → mirror 走同一注册表。
+      applyModifierDecls(geometryFor(key.paramsKey), lowerEmitModifiers(params), { kind }),
     );
     ctx.batches.ensure(key.batchId, { geometry, material, castShadow: true, receiveShadow: true });
     ctx.batches.add(key.batchId, object.matrix);
@@ -138,6 +139,11 @@ export interface EmitGroup {
   readonly buckets: readonly EmitBucket[];
   /** 惰性构桶：只有缓存未命中时才真正建几何，全命中时一次都不调。 */
   geometries(): ReadonlyMap<string, THREE.BufferGeometry>;
+  /**
+   * `ops` 是否已在几何构造期**逐零件**施加完（solidSet，P2-0b）：是则发射器不再对合并后的桶几何
+   * 二次施加 `applyOps`（否则节点级 subdiv 会在贴合叠放的多壳合并网格上炸非流形）。
+   */
+  readonly opsApplied?: boolean;
 }
 
 export type PropEmitGroup = (
@@ -156,7 +162,13 @@ export function createPropEmitterGroup(cache: GeometryCache): PropEmitGroup {
       const geometry = cache.get(`${kind}|${key.paramsKey}|${bucket.id}`, () => {
         const built = group.geometries().get(bucket.id);
         if (!built) throw new Error(`solidSet 桶 ${bucket.id} 没有几何`);
-        return applyMirrorParam(params, built);
+        // solidSet 在零件级已施加过 ops（`opsApplied`），这里不能再对合并几何施加一次；
+        // 显式 modifiers / mirror 仍由同一修改器栈按规范序施加。
+        return applyModifierDecls(
+          built,
+          lowerEmitModifiers(params, { opsApplied: group.opsApplied === true }),
+          { kind },
+        );
       });
       const batchId = `${kind}|${key.paramsKey}|${bucket.id}|${bucket.material}`;
       ctx.batches.ensure(batchId, { geometry, material, castShadow: true, receiveShadow: true });

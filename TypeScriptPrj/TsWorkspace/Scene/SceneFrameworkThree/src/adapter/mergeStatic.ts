@@ -24,6 +24,7 @@
 
 import * as THREE from "three";
 import { renderPolicyOf } from "./materialBuilder.js";
+import { freezeStatic } from "./staticFreeze.js";
 
 /** 允许烘焙的属性集；出现其它属性就跳过该件（见文件头"只处理可烘的属性"）。 */
 const BAKABLE = ["position", "normal", "uv"] as const;
@@ -281,6 +282,7 @@ export function mergeStaticBatches(root: THREE.Object3D, options: MergeOptions =
     const name = `merge:${group.material.name || group.material.type}:${group.chunkKey}`;
     const mesh = bakeGroup(group, name);
     root.add(mesh);
+    freezeStatic(mesh);
     for (const entry of group.entries) {
       let set = consumed.get(entry.batch);
       if (!set) {

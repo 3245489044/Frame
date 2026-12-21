@@ -330,6 +330,25 @@ export function rowAABB(d: DecodedRow): RowBox | null {
   if (d.k === "x") {
     const outline = d.outline ?? [];
     if (!outline.length) return null;
+    // P1-1 profileSweep：带 path 时几何沿路径铺开，包围盒取 path 点集外扩「截面半宽 × 最大缩放」。
+    const extra = (d.extra ?? null) as { path?: unknown; scale?: unknown } | null;
+    const path = Array.isArray(extra?.path) ? (extra!.path as Vec3[]) : null;
+    if (path && path.length >= 2) {
+      const half = Math.max(...outline.map((p) => Math.max(Math.abs(p[0]), Math.abs(p[1]))));
+      const scales = Array.isArray(extra?.scale) ? (extra!.scale as [number, number][]).map((e) => Math.abs(Number(e?.[1]) || 0)) : [];
+      const r = half * Math.max(1, ...scales);
+      const lo: Vec3 = [
+        Math.min(...path.map((p) => p[0])) - r,
+        Math.min(...path.map((p) => p[1])) - r,
+        Math.min(...path.map((p) => p[2])) - r,
+      ];
+      const hi: Vec3 = [
+        Math.max(...path.map((p) => p[0])) + r,
+        Math.max(...path.map((p) => p[1])) + r,
+        Math.max(...path.map((p) => p[2])) + r,
+      ];
+      return boxToWorld(lo, hi, d.pos, d.rot);
+    }
     const lo: Vec3 = [
       Math.min(...outline.map((p) => p[0])),
       Math.min(...outline.map((p) => p[1])),

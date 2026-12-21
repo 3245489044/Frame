@@ -7,28 +7,33 @@
  * **几何看着不对**，归因方向天然跑偏（去调形状、调半径、调站数），是配方里最贵的一类坑。
  *
  * 判据来自**唯一真源**：每个 kind 的参数表就在 `content/props/<kind>.ts` 的 `schema.params`
- * 里，本模块只做两件事：
+ * 里；类型解析与匹配已统一到 `scene-framework` 的 `ir/schema`（`parseFieldType` / `matchesFieldType`），
+ * 本模块只做三件事：
  *   1. 键名差集（`recipe/param-unknown`）；
- *   2. 类型粗检（`recipe/param-type`）——把 `type` 字段里的联合写法解析成可判的形态。
- * 不复制任何参数名、也不另立一份类型表：新增参数时不需要到这里再登记，那正是这类检查最
- * 容易腐化的地方。
+ *   2. 类型粗检（`recipe/param-type`）——按结构化 `FieldType` 判定；
+ *   3. 声明层通用栈的校验：`ops`（唯一声明源 `readOps`）、`parts[i].ops`、
+ *      `modifiers`（唯一声明源 `readExplicitModifiers`）。
  *
  * 边界（宁可漏报也不误报）：
- * - 只看节点 `params` 的**顶层键**。嵌套对象（`profile` / `section` / `pleats`）是某个键的
- *   取值，不参与匹配；`solidSet.parts[]` 这类「参数里的节点数组」同理不看。
+ * - 节点 `params` 顶层键按 schema 查；`parts[]` 这类「参数里的节点数组」单独按 `ops` 真源审计，
+ *   其余嵌套对象（`profile` / `section` / `pleats`）不参与匹配。
  * - 值为 `null` / `undefined` 一律视为「没写」，不报类型问题（显式关掉是常见写法）。
- * - 声明层的通用键（`mirror`）对所有 kind 合法，单独放行。
+ * - 声明层的通用键（`mirror` / `ops` / `modifiers`）对所有 kind 合法，单独放行。
  * - 点列类参数（`profile` / `spine` / `outline`）允许写成**描述对象**（曲线/段/公式），
  *   判据是「对象的键全在 `SPEC_KEYS` 里」——这样 `profile` 既能是 `[[r,y]]` 也能是
  *   `{kind:"segments"}`，不必为每个键维护白名单。
  * - 解析不出来的类型写法（`必填` / `同 arcStartDeg` / `不` 这类中文说明）不求值，直接跳过。
  */
 
-import type { Diagnostic } from "scene-framework";
+import type { Diagnostic, FieldType } from "scene-framework";
+import { describeFieldValue, matchesFieldType, parseFieldType } from "scene-framework";
 import type { PropParamSchema } from "../../content/props/shared.js";
+import { isSceneBakeError } from "../../errors.js";
+import { readOps } from "../ops/ops.js";
+import { MODIFIERS_PARAM, readExplicitModifiers } from "../modifiers/stack.js";
 
-/** 不属于任何单个 kind、但写在 `params` 里合法的声明层键。 */
-const DECL_LAYER_KEYS: ReadonlySet<string> = new Set(["mirror"]);
+/** 不属于任何单个 kind、但写在 `params` 里合法的声明层键（`ops` = 通用算子栈，`modifiers` = 修改器栈）。 */
+const DECL_LAYER_KEYS: ReadonlySet<string> = new Set(["mirror", "ops", MODIFIERS_PARAM]);
 
 /** 「曲线 / 段 / 公式」描述对象允许出现的键（用于放行点列参数的另一种写法）。 */
 const SPEC_KEYS: ReadonlySet<string> = new Set([
@@ -57,73 +62,6 @@ export interface ParamAuditNode {
   readonly params?: unknown;
 }
 
-type Alt =
-  | { readonly kind: "number" }
-  | { readonly kind: "string" }
-  | { readonly kind: "boolean" }
-  | { readonly kind: "object" }
-  | { readonly kind: "array"; readonly item: Alt | { readonly kind: "any" } | null }
-  | { readonly kind: "tuple" }
-  | { readonly kind: "literal"; readonly value: string };
-
-/** 把 schema 的 `type` 字段解析成若干可判形态；不认识的写法退化成 `null`（= 不检查）。 */
-function parseAlternatives(type: string): Alt[] | null {
-  const parts = type.split("|").map((item) => item.trim()).filter((item) => item.length > 0);
-  const alternatives: Alt[] = [];
-  for (const part of parts) {
-    const parsed = parseOne(part);
-    if (parsed === null) return null; // 有一支看不懂就整个参数不查，避免误报
-    alternatives.push(parsed);
-  }
-  return alternatives.length === 0 ? null : alternatives;
-}
-
-function parseOne(part: string): Alt | null {
-  const literal = /^"([^"]*)"$/.exec(part);
-  if (literal) return { kind: "literal", value: literal[1]! };
-  if (/^[A-Za-z]{2,}$/.test(part)) {
-    if (part === "number") return { kind: "number" };
-    if (part === "string") return { kind: "string" };
-    if (part === "boolean") return { kind: "boolean" };
-    if (part === "object") return { kind: "object" };
-    return null;
-  }
-  if (part.endsWith("[]")) {
-    const base = part.slice(0, -2).trim();
-    if (base === "number") return { kind: "array", item: { kind: "number" } };
-    if (base === "object") return { kind: "array", item: { kind: "object" } };
-    if (base.startsWith("[") && base.endsWith("]")) return { kind: "array", item: { kind: "tuple" } };
-    if (base.startsWith("{") && base.endsWith("}")) return { kind: "array", item: { kind: "object" } };
-    return { kind: "array", item: null };
-  }
-  if (part.startsWith("[") && part.endsWith("]")) return { kind: "tuple" };
-  if (part.startsWith("{") && part.endsWith("}")) return { kind: "object" };
-  return null;
-}
-
-function matches(value: unknown, alt: Alt): boolean {
-  switch (alt.kind) {
-    case "number":
-      return typeof value === "number" && Number.isFinite(value);
-    case "string":
-      return typeof value === "string";
-    case "boolean":
-      return typeof value === "boolean";
-    case "object":
-      return typeof value === "object" && value !== null && !Array.isArray(value);
-    case "literal":
-      return value === alt.value;
-    case "tuple":
-      // 定点元组：`[x,y,z]` 这类，只要求「是个全数字数组」，长度交给读取器判（各 kind 下限不同）。
-      return Array.isArray(value) && value.every((item) => typeof item === "number" && Number.isFinite(item));
-    case "array": {
-      if (!Array.isArray(value)) return false;
-      if (alt.item === null || alt.item.kind === "any") return true;
-      return value.every((item) => matches(item, alt.item as Alt));
-    }
-  }
-}
-
 /** 值是否是「曲线 / 段 / 公式」描述对象（点列参数的另一种写法）。 */
 function isSpecObject(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -132,14 +70,15 @@ function isSpecObject(value: unknown): boolean {
   return keys.every((key) => SPEC_KEYS.has(key));
 }
 
-function describe(value: unknown): string {
-  if (value === null) return "null";
-  if (Array.isArray(value)) return `数组(${value.length})`;
-  if (typeof value === "string") return `字符串 "${value}"`;
-  if (typeof value === "number") return `数字 ${value}`;
-  if (typeof value === "boolean") return `布尔 ${String(value)}`;
-  if (typeof value === "object") return "对象";
-  return typeof value;
+function acceptsSpecObject(type: FieldType): boolean {
+  if (type.kind === "array" || type.kind === "tuple") return true;
+  if (type.kind === "union") return type.options.some((option) => acceptsSpecObject(option));
+  return false;
+}
+
+interface SchemaField {
+  readonly type: FieldType | null;
+  readonly typeText: string;
 }
 
 /**
@@ -151,13 +90,15 @@ export function auditParamNames(
   nodes: readonly ParamAuditNode[],
   schemas: readonly PropParamSchema[],
 ): Diagnostic[] {
-  const known = new Map<string, Map<string, string>>();
+  const known = new Map<string, Map<string, SchemaField>>();
   for (const schema of schemas) {
-    const table = new Map<string, string>();
+    const table = new Map<string, SchemaField>();
     for (const item of schema.params) {
       // schema 里偶尔把两个参数写在一行（`capStart/capEnd`）：两半都认，免得把合法写法判成未知。
       for (const name of item.name.split("/").map((piece) => piece.trim())) {
-        if (name.length > 0) table.set(name, item.type);
+        if (name.length > 0) {
+          table.set(name, { type: parseFieldType(item.type), typeText: item.type });
+        }
       }
     }
     known.set(schema.kind, table);
@@ -191,19 +132,90 @@ export function auditParamNames(
     }
 
     for (const [key, value] of Object.entries(record)) {
-      const type = table.get(key);
-      if (type === undefined) continue;
+      const field = table.get(key);
+      if (field === undefined || field.type === null) continue;
       if (value === null || value === undefined) continue;
-      const alternatives = parseAlternatives(type);
-      if (alternatives === null) continue;
-      if (alternatives.some((alt) => matches(value, alt))) continue;
+      if (matchesFieldType(value, field.type)) continue;
       // 点列参数的另一种写法（曲线/段/公式对象）放行。
-      if (isSpecObject(value) && alternatives.some((alt) => alt.kind === "array" || alt.kind === "tuple")) continue;
+      if (isSpecObject(value) && acceptsSpecObject(field.type)) continue;
       diagnostics.push({
         severity: "error",
         code: "recipe/param-type",
-        message: `node.${name}.${kind}: 参数 ${key} 应为 ${type}，实际 ${describe(value)}`,
+        message: `node.${name}.${kind}: 参数 ${key} 应为 ${field.typeText}，实际 ${describeFieldValue(value)}`,
         path: `node.${name}.params.${key}`,
+      });
+    }
+
+    // 通用算子栈 `ops`：对所有 kind 合法（DECL_LAYER_KEYS），但内容按唯一声明源 readOps 校验
+    // （未知算子 / 越界 levels / 拼错键都在计划期就报，不让它拖到几何首次成型时）。
+    if (record["ops"] !== undefined && record["ops"] !== null) {
+      try {
+        const nodeOps = readOps(record, `node.${name}.ops`);
+        // 生成式 sweep（P2-0c）：带 parts 的 kind（solidSet）节点级 ops 逐零件施加，
+        // 节点级 sweep 会把每个零件替换成同一条扫掠体 → 计划期拒绝（只允许 parts[i].ops.sweep）。
+        if (nodeOps?.sweep && Array.isArray(record["parts"])) {
+          diagnostics.push({
+            severity: "error",
+            code: "recipe/param-type",
+            message: `node.${name}.${kind}: ops.sweep 是生成式算子，只能写在 parts[i].ops（零件级）；节点级 sweep 会把每个零件替换成同一扫掠体`,
+            path: `node.${name}.params.ops`,
+          });
+        }
+      } catch (error) {
+        if (isSceneBakeError(error)) {
+          diagnostics.push({
+            severity: "error",
+            code: "recipe/param-type",
+            message: `node.${name}.${kind}: ${error.message}`,
+            path: `node.${name}.params.ops`,
+          });
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    // 修改器栈 `modifiers`：与 kind 正交的通用键，按唯一声明源 readExplicitModifiers 校验。
+    if (record[MODIFIERS_PARAM] !== undefined && record[MODIFIERS_PARAM] !== null) {
+      try {
+        readExplicitModifiers(record, `node.${name}.modifiers`);
+      } catch (error) {
+        if (isSceneBakeError(error)) {
+          diagnostics.push({
+            severity: "error",
+            code: "recipe/param-type",
+            message: `node.${name}.${kind}: ${error.message}`,
+            path: `node.${name}.params.${MODIFIERS_PARAM}`,
+          });
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    // 零件级算子栈（P2-0b）：`parts[i].ops`（solidSet 是当前唯一带 `parts` 数组的 kind，其零件发射器
+    // 读它；「对象数组的 items 键名」统一叫 `parts`，与 `parts` 参数同名）。同一真源 readOps，
+    // 未知算子 / 越界 levels / 拼错键同样在计划期就报。
+    const parts = record["parts"];
+    if (Array.isArray(parts)) {
+      parts.forEach((item, partIndex) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return;
+        const part = item as Record<string, unknown>;
+        if (part["ops"] === undefined || part["ops"] === null) return;
+        try {
+          readOps(part, `node.${name}.parts[${partIndex}].ops`);
+        } catch (error) {
+          if (isSceneBakeError(error)) {
+            diagnostics.push({
+              severity: "error",
+              code: "recipe/param-type",
+              message: `node.${name}.${kind}: ${error.message}`,
+              path: `node.${name}.params.parts[${partIndex}].ops`,
+            });
+          } else {
+            throw error;
+          }
+        }
       });
     }
   }

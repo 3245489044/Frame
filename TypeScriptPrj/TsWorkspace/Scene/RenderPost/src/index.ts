@@ -35,6 +35,17 @@ export {
 export { POST_HANDLES, isPostHandle } from './core/postHandles.js';
 export type { PostHandle } from './core/postHandles.js';
 
+// FrameGraph：声明式 pass 依赖、死 pass 裁剪、按需目标申请。
+export { FrameGraph } from './core/frameGraph.js';
+export type {
+  CompiledFrameGraph,
+  CompiledFrameGraphNode,
+  FrameGraphCompileOptions,
+  FrameGraphInput,
+  FrameGraphNode,
+  FrameGraphReads,
+} from './core/frameGraph.js';
+
 // 稳定错误码。
 export { RenderPostError } from './core/errors.js';
 export {

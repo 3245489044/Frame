@@ -269,7 +269,12 @@ function stableValueKey(value: unknown): unknown {
   return value;
 }
 
-function surfaceKey(surface: SurfaceExtras): string {
+/**
+ * 表面声明的规范化缓存键（preset + 参数 + 尺寸 + 平铺 + 投影…）。
+ * 导出给上层缓存（产品侧 `render/textureCache` 的字节预算 LRU）复用同一套键口径，
+ * 避免外面再写一份键函数导致「同声明不同键」。
+ */
+export function surfaceKey(surface: SurfaceExtras): string {
   const params = surface.params ?? {};
   const names = Object.keys(params).sort();
   return JSON.stringify([

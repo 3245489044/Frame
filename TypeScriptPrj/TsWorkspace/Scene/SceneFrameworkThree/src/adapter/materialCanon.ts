@@ -25,6 +25,7 @@ import * as THREE from "three";
 import { signatureOf, type MaterialSignatureInput } from "scene-framework";
 import { isStaticEligible } from "./batchMeshes.js";
 import { renderPolicyOf } from "./materialBuilder.js";
+import { recordShaderVariantUse } from "./shaderVariants.js";
 
 export interface MaterialCanonOptions {
   /** 业务侧额外资格线；返回 false 的网格不参与归一化。 */
@@ -241,6 +242,8 @@ function canonWithPool(
 
   for (const mesh of meshes) {
     const material = mesh.material as AnyMaterial;
+    // 变体治理旁路：归一化路径见到的材质同样记入用量账（按实例去重）。
+    recordShaderVariantUse(material);
     const signature = signatureOf(signatureInput(material));
     const canonical = pool.get(signature);
     if (!canonical) {

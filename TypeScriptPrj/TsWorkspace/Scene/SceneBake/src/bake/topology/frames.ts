@@ -41,10 +41,21 @@ function stationTangents(points: readonly THREE.Vector3[]): THREE.Vector3[] {
   return tangents;
 }
 
-export function rotationMinimizingFrames(points: readonly THREE.Vector3[]): RotationFrame[] {
+/**
+ * @param seedAxis 可选：首站法向的偏好方向（会先投影到切向的垂直面）。
+ *   不给 = 历史口径（世界 X，脊线近 X 时退 Z；sweep 用）；
+ *   profileSweep 传 X / Y 以复现「轮廓 u→X、v→Y 沿 +Z 拉伸」的老 extrude 方位。
+ */
+export function rotationMinimizingFrames(points: readonly THREE.Vector3[], seedAxis?: THREE.Vector3): RotationFrame[] {
   if (points.length < 2) throw new Error("rotationMinimizingFrames 至少需要 2 个点");
   const tangents = stationTangents(points);
-  const normal0 = seedNormal(tangents[0]!);
+  const seed = seedAxis
+    ? normalizeOr(
+        new THREE.Vector3().copy(seedAxis).sub(tangents[0]!.clone().multiplyScalar(seedAxis.dot(tangents[0]!))),
+        seedNormal(tangents[0]!),
+      )
+    : seedNormal(tangents[0]!);
+  const normal0 = seed;
   const frames: RotationFrame[] = [
     {
       tangent: tangents[0]!.clone(),

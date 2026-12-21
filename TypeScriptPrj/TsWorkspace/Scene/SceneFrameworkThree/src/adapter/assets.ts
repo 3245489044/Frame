@@ -108,6 +108,11 @@ export interface AssetLibraryOptions {
    * 默认 true：SceneBake 默认 textures=none，视觉等同靠这一层还原。
    */
   readonly proceduralSurfaces?: boolean;
+  /**
+   * 共享表面贴图缓存（如产品侧的字节预算 LRU 单例）。传入后本库只借用、不释放；
+   * 缺省自建 `createSurfaceCache()` 并由 `dispose()` 统一释放。
+   */
+  readonly surfaces?: SurfaceCache;
   /** 光学材质（coated/transmissive…）注入的环境反射贴图；缺省不注入。 */
   readonly environment?: THREE.Texture | null;
   /** 按光学类覆写默认渲染策略（画质档定制）；缺省用 OPTICAL_CLASS_DEFAULTS。 */
@@ -180,7 +185,9 @@ export class AssetLibrary {
   private readonly surfaceDisposers: (() => void)[] = [];
   private readonly surfaced = new WeakSet<THREE.Material>();
   /** 程序化贴图按 (preset+参数+尺寸+平铺) 共享：1575 个材质只用 7 种预设，不共享就重复烘几百次。 */
-  private readonly surfaces: SurfaceCache = createSurfaceCache();
+  private readonly surfaces: SurfaceCache;
+  /** 仅自建缓存归本库释放；注入的共享缓存由注入方持有（不能在 dispose 里顺手清掉）。 */
+  private readonly ownsSurfaces: boolean;
   private readonly loader: AssetLoader;
   private readonly resolveMaterial?: AssetMaterialResolver;
   private readonly resolveSurface?: AssetSurfaceResolver;
@@ -191,6 +198,8 @@ export class AssetLibrary {
 
   constructor(options: AssetLibraryOptions = {}) {
     this.loader = options.loader ?? createGltfAssetLoader();
+    this.surfaces = options.surfaces ?? createSurfaceCache();
+    this.ownsSurfaces = options.surfaces === undefined;
     this.resolveMaterial = options.resolveMaterial;
     this.resolveSurface = options.resolveSurface;
     this.treatMaterial = options.treatMaterial;
@@ -505,7 +514,7 @@ export class AssetLibrary {
     // 先拆程序化贴图（共享缓存统一释放），再释放材质本身。
     for (const dispose of this.surfaceDisposers) dispose();
     this.surfaceDisposers.length = 0;
-    this.surfaces.dispose();
+    if (this.ownsSurfaces) this.surfaces.dispose();
     for (const geometry of this.geometries) geometry.dispose();
     for (const material of this.materials) material.dispose();
     this.geometries.clear();

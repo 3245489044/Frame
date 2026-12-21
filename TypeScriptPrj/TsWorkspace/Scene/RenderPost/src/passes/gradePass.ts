@@ -3,6 +3,7 @@ import { GRADE_FRAG } from '../shaders/index.js';
 import { createFullscreenMaterial, type FullscreenDraw } from '../core/fullscreen.js';
 import { POST_HANDLES } from '../core/postHandles.js';
 import {
+  optionalInput,
   readState,
   requireInput,
   writeOutput,
@@ -28,8 +29,10 @@ export interface GradeFrame {
   streak: THREE.Texture;
   bloomStrength: number;
   streakStrength: number;
-  adaptation: THREE.Texture;
-  sunVisibility: THREE.Texture;
+  /** 自适应曝光上一帧结果；为 null 时关闭自动曝光（uAuto=0），只用手动曝光。 */
+  adaptation: THREE.Texture | null;
+  /** 太阳可见度；为 null 时按 0 处理（无光晕/眩光）。 */
+  sunVisibility: THREE.Texture | null;
   time: number;
   aspect: number;
   exposure: number;
@@ -110,8 +113,8 @@ export class GradePass implements RenderPass {
         streak: requireInput(ctx, POST_HANDLES.streak),
         bloomStrength: ctx.bloomStrength,
         streakStrength: ctx.streakStrength,
-        adaptation: requireInput(ctx, POST_HANDLES.adaptation),
-        sunVisibility: requireInput(ctx, POST_HANDLES.sunVisibility),
+        adaptation: optionalInput(ctx, POST_HANDLES.adaptation),
+        sunVisibility: optionalInput(ctx, POST_HANDLES.sunVisibility),
         time: ctx.time,
         aspect: ctx.camera.aspect,
         exposure: ctx.exposure,
@@ -123,9 +126,9 @@ export class GradePass implements RenderPass {
         sunStrength: ctx.sunStrength,
         motion: ctx.motion,
       },
-      ctx.targets.ldr,
+      ctx.targets.ldr!,
     );
-    writeOutput(ctx, POST_HANDLES.ldr, ctx.targets.ldr.texture);
+    writeOutput(ctx, POST_HANDLES.ldr, ctx.targets.ldr!.texture);
   }
 
   /** @deprecated 走 execute(ctx)；此签名保留给旧接线。 */
@@ -158,10 +161,12 @@ export class GradePass implements RenderPass {
     grade.uAds.value = frame.ads ?? 0;
     grade.uSaturation.value = 1.0;
     grade.tAdapt.value = frame.adaptation;
+    // 曝光通道被帧图裁掉时没有亮度源：关掉自动曝光，只用手动曝光值。
+    grade.uAuto.value = frame.adaptation ? 1 : 0;
     grade.tDirt.value = this.dirtTex;
     grade.tSunVis.value = frame.sunVisibility;
     (grade.uSunScreen.value as THREE.Vector2).copy(frame.sunScreen);
-    grade.uSunVis.value = frame.sunStrength;
+    grade.uSunVis.value = frame.sunVisibility ? frame.sunStrength : 0;
     (grade.uSunColor.value as THREE.Color).copy(frame.sunColor);
     (grade.uMotion.value as THREE.Vector2).copy(frame.motion);
     this.draw(this.material, target);

@@ -20,12 +20,11 @@
  */
 
 import * as THREE from "three";
-import { applyRelief, buildReliefFrame, probeRelief, reliefShiftAt } from "./relief.js";
+import { buildReliefFrame, probeRelief, reliefShiftAt } from "./relief.js";
 import type { ReliefBump } from "./relief.js";
-import { applyWarp } from "./warp.js";
 import type { WarpOptions } from "./warp.js";
-import { applySurface } from "./surface.js";
 import type { DisplacePresetOptions, PlateOptions, RippleOptions } from "./surface.js";
+import { applyModifierDecls, lowerShapePostModifiers } from "../modifiers/stack.js";
 
 /** 形态后处理的全部输入。缺省项一律表示"这一步不发生"，与迁移前的三元短路同义。 */
 export interface ShapePostOptions {
@@ -51,18 +50,9 @@ export function applyShapePost(
   base: THREE.BufferGeometry,
   options: ShapePostOptions,
 ): THREE.BufferGeometry {
-  const bumps = options.relief ?? [];
-  const relieved =
-    bumps.length > 0 && options.reliefSpine !== undefined
-      ? applyRelief(base, options.reliefSpine, bumps)
-      : base;
-  const warped = options.warp ? applyWarp(relieved, options.warp) : relieved;
-  const out = applySurface(warped, {
-    ripple: options.ripple,
-    displace: options.displace,
-    thickness: options.thickness,
-    plates: options.plates,
-  });
+  // 统一走修改器栈：历史参数袋先做 canonical lowering（顺序与迁移前逐条一致），
+  // 再由 `ModifierRegistry` 按规范序施加。`post.ts` 不再自己写「三步函数调用」。
+  const out = applyModifierDecls(base, lowerShapePostModifiers(options));
   attachSurfaceMeta(out, base, options);
   return out;
 }

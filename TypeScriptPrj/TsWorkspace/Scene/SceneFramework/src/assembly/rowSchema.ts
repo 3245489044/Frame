@@ -139,7 +139,43 @@ const PARAM_GRID_EXTRA: readonly RowExtraField[] = Object.freeze([
 
 const NONE_EXTRA: readonly RowExtraField[] = Object.freeze([]);
 
-/** 行码 → 尾槽 extra 字典（顺序即写入端键序；空数组 = 该行码无尾槽字典）。 */
+/**
+ * 轮廓挤出 x 的尾槽（P1-1 profileSweep）：带 `path` 时 `x` 从「沿 +Z 拉伸」升级为「任意 2D 截面（可带孔）
+ * 沿任意路径扫掠」——depth / bevel 槽位保留不动，老行（无 path）语义与字节完全不变。
+ *
+ * 三角口径（`archetypeRuntime.triOf` 与 `SceneBake/bake/shape/extrude.ts` 同式，R4 量化前）：
+ *   R = 外环点数 + Σ 各孔环点数；H = 孔环数；S = path 站数（path.length，不重采样）
+ *   sides = 2·(S−1)·R（每条环边 × 每段站间 × 2 三角）
+ *   caps  = 2·(R + 2H − 2)（带孔多边形三角化：V + 2H − 2 个三角，前后各一份）
+ *   total = 2·(S−1)·R + 2·(R + 2H − 2)
+ * 无 path 时的旧式 `2(n−2) + 2n` 即上式 S=2、H=0 的特例。S=1 非法（path 至少 2 站）。
+ */
+const EXTRUDE_EXTRA: readonly RowExtraField[] = Object.freeze([
+  { key: "path", field: "path", param: "path" },
+  { key: "scale", field: "scale", param: "scale" },
+  { key: "twist", field: "twist", param: "twist" },
+  { key: "holes", field: "holes", param: "holes" },
+]);
+
+/**
+ * 与行码无关的通用尾槽（P1-2 通用算子栈 `ops`）：**所有**行码都接受，顺序排在行码专属键之后。
+ * 不进 `ROW_EXTRA_SCHEMA[行码]` 表（那张表是「行码专属键」），由 `rowExtraFields(行码)` 合并返回；
+ * 写入端 toRow / 反推端 archetypeInfer / 烘焙端 compact.decodePart 都走 rowExtraFields，故一处登记三端生效。
+ *
+ * 形态：`ops = { subdiv?: { levels?: 1..3, boundary?: "edge"|"corner", crease?: { angle?, edges? } } }`
+ * （算子按 id 键控的对象，语义顺序固定，见 SceneBake/bake/ops/ops.ts）。
+ *
+ * 三角口径（ops.subdiv，与 `SceneBake/bake/topology/subdiv.ts::subdivTriangles`、
+ * `archetypeRuntime.triOf` 同式）：输入三角化网格的基础三角数 T0；每级 Catmull-Clark
+ * 把每个三角面切成 3 个四边形（= 6 个三角），此后每个四边形切成 4 个四边形（面数 ×4）：
+ *   L 级后三角数 = T0 × 6 × 4^(L−1)   （L=1 → 6·T0；L=2 → 24·T0；L=3 → 96·T0）
+ * 缺省 levels = 1、boundary = "edge"；不写 ops 时老行字节与几何完全不变。
+ */
+export const UNIVERSAL_EXTRA: readonly RowExtraField[] = Object.freeze([
+  { key: "ops", field: "ops", param: "ops" },
+]);
+
+/** 行码 → 尾槽 extra 字典（顺序即写入端键序；空数组 = 该行码无专属尾槽字典，仍接受 UNIVERSAL_EXTRA）。 */
 export const ROW_EXTRA_SCHEMA = Object.freeze({
   c: BEVEL_EXTRA,
   w: BEVEL_EXTRA,
@@ -147,7 +183,7 @@ export const ROW_EXTRA_SCHEMA = Object.freeze({
   t: NONE_EXTRA,
   l: LATHE_EXTRA,
   e: ELLIPSOID_EXTRA,
-  x: NONE_EXTRA,
+  x: EXTRUDE_EXTRA,
   s: SWEEP_EXTRA,
   f: BEVEL_EXTRA,
   n: PANEL_EXTRA,
@@ -158,14 +194,15 @@ export const ROW_EXTRA_SCHEMA = Object.freeze({
   z: NONE_EXTRA,
 } satisfies Record<RowKind, readonly RowExtraField[]>);
 
-/** 全行码尾槽 extra 键并集（去重保序；向后兼容旧导出）。 */
+/** 全行码尾槽 extra 键并集（去重保序；含通用键；向后兼容旧导出）。 */
 export const ROW_EXTRA_KEYS: readonly string[] = Object.freeze(
-  [...new Set(Object.values(ROW_EXTRA_SCHEMA).flatMap((fields) => fields.map((field) => field.key)))],
+  [...new Set([...Object.values(ROW_EXTRA_SCHEMA).flatMap((fields) => fields.map((field) => field.key)), ...UNIVERSAL_EXTRA.map((field) => field.key)])],
 );
 
-/** 取某行码的 extra 字典表；未知行码返回空表。 */
+/** 取某行码的 extra 字典表（行码专属键在前 + 通用键在后）；未知行码仍返回通用键表。 */
 export function rowExtraFields(kind: string): readonly RowExtraField[] {
-  return (ROW_EXTRA_SCHEMA as Record<string, readonly RowExtraField[] | undefined>)[kind] ?? [];
+  const own = (ROW_EXTRA_SCHEMA as Record<string, readonly RowExtraField[] | undefined>)[kind] ?? [];
+  return own.length > 0 ? [...own, ...UNIVERSAL_EXTRA] : UNIVERSAL_EXTRA;
 }
 
 /** 取某行码某 extra 键的声明；未登记返回 undefined。 */

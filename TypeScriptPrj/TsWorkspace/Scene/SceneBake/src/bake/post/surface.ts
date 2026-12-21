@@ -554,7 +554,7 @@ export function applyDisplace(
  * 按描述符取采样器：注册表错误统一收敛成 `SceneBakeError`（code 原样保留），
  * 这样调用方只需认一种异常类型，又能按 `sampler/*` 归类。
  */
-function samplerFor(source: string, params?: Record<string, unknown>): HeightSampler {
+export function samplerFor(source: string, params?: Record<string, unknown>): HeightSampler {
   try {
     return resolveSurfaceSampler(source, params);
   } catch (error) {

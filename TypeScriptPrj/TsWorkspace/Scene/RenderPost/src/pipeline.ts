@@ -16,6 +16,7 @@ import { VolumetricPass } from './passes/volumetricPass.js';
 import { createLensDirt } from './passes/lensDirt.js';
 import { msaaSamples, planarReflectionScale, ssaoPolicy } from './core/renderTargetPolicy.js';
 import { POST_HANDLES } from './core/postHandles.js';
+import { FrameGraph, type CompiledFrameGraph, type CompiledFrameGraphNode } from './core/frameGraph.js';
 import type { FrameContext, RenderPass } from './core/renderPass.js';
 import { RENDER_POST_SHARED_KEYS, SharedResourceRegistry } from './core/sharedResources.js';
 
@@ -65,12 +66,12 @@ export class PostPipeline {
   private readonly rtPool: RenderTargetPool;
   private readonly shared: SharedResourceRegistry;
 
-  private get rtScene(): THREE.WebGLRenderTarget { return this.resources.scene; }
-  /** @internal */ get rtDown(): THREE.WebGLRenderTarget[] { return this.resources.down; }
-  /** @internal */ get rtUp(): THREE.WebGLRenderTarget[] { return this.resources.up; }
-  /** @internal */ get rtStreakA(): THREE.WebGLRenderTarget { return this.resources.streakA; }
-  /** @internal */ get rtStreakB(): THREE.WebGLRenderTarget { return this.resources.streakB; }
-  private get rtReflect(): THREE.WebGLRenderTarget { return this.resources.reflect; }
+  private get rtScene(): THREE.WebGLRenderTarget { return this.resources.scene!; }
+  /** @internal */ get rtDown(): THREE.WebGLRenderTarget[] { return this.resources.down!; }
+  /** @internal */ get rtUp(): THREE.WebGLRenderTarget[] { return this.resources.up!; }
+  /** @internal */ get rtStreakA(): THREE.WebGLRenderTarget { return this.resources.streakA!; }
+  /** @internal */ get rtStreakB(): THREE.WebGLRenderTarget { return this.resources.streakB!; }
+  private get rtReflect(): THREE.WebGLRenderTarget { return this.resources.reflect!; }
   /** @internal */ get matSsao(): THREE.ShaderMaterial { return this.ssaoPass.material; }
   /** @internal */ get matBlur(): THREE.ShaderMaterial { return this.blurPass.material; }
   /** @internal */ get matVol(): THREE.ShaderMaterial { return this.volumetricPass.material; }
@@ -100,6 +101,13 @@ export class PostPipeline {
   private readonly finalPass: FinalPass;
   /** 注册顺序即调度顺序；resize/dispose 也按此顺序。 */
   private readonly passes: RenderPass[];
+  /** 声明式帧图：节点只声明读写与开关，编译期裁剪死 pass 并按需申请 RT。 */
+  private readonly graph = new FrameGraph<RenderPass>();
+  private compiledGraph: CompiledFrameGraph<RenderPass> | null = null;
+  private graphSignature = '';
+  /** 上一帧各活动 pass 的 execute 耗时（ms）；未执行的 pass 不出现。 */
+  private lastPassTimings: Record<string, number> = {};
+  private readonly framePassTimings: Record<string, number> = {};
 
   /** 本帧命名纹理句柄：Pass 产出一项，管线就并给后续 Pass。帧末清空。 */
   private readonly handles: Record<string, THREE.Texture | null> = {};
@@ -235,12 +243,145 @@ export class PostPipeline {
       this.gradePass,
       this.finalPass,
     ];
+    this.registerGraphNodes();
 
     this.quality = 'high';
     // 反射倍率默认值必须与档位策略同源，否则首次 setSize 会按策略建 RT、却按常量算镜像。
     this.planarScale = planarReflectionScale(this.quality);
     this.ssaoPass.applyPolicy(ssaoPolicy(this.quality));
+    // 构造末尾必须真正建一次目标：width/height 先归零，避免 setSize(1,1) 的等值短路。
+    this.width = 0;
+    this.height = 0;
     this.setSize(1, 1);
+  }
+
+  /** 各 pass 的资源声明；开关读实时状态，不在这里缓存。 */
+  private registerGraphNodes(): void {
+    const H = POST_HANDLES;
+    this.graph
+      .addNode({
+        name: this.ssaoPass.name,
+        writes: [H.ao],
+        reads: { [H.sceneDepth]: { from: H.sceneDepth } },
+        enabled: () => this.ssaoEnabled(),
+        payload: this.ssaoPass,
+      })
+      .addNode({
+        name: this.volumetricPass.name,
+        writes: [H.volumetric],
+        reads: { [H.sceneDepth]: { from: H.sceneDepth } },
+        enabled: () => this.volumetricEnabled(),
+        payload: this.volumetricPass,
+      })
+      .addNode({
+        name: this.compositePass.name,
+        writes: [H.composite],
+        reads: {
+          [H.sceneColor]: { from: H.sceneColor },
+          [H.ao]: { from: H.ao, optional: true },
+          [H.volumetric]: { from: H.volumetric, optional: true },
+        },
+        payload: this.compositePass,
+      })
+      .addNode({
+        name: this.bloomPass.name,
+        writes: [H.bloom, H.streak, H.luminance],
+        reads: { [H.composite]: { from: H.composite } },
+        enabled: () => this.bloomEnabled(),
+        payload: this.bloomPass,
+      })
+      .addNode({
+        name: this.sunVisibilityPass.name,
+        writes: [H.sunVisibility],
+        payload: this.sunVisibilityPass,
+      })
+      .addNode({
+        name: this.exposurePass.name,
+        writes: [H.adaptation],
+        reads: {
+          [H.luminance]: { from: H.luminance },
+          [H.sunVisibility]: { from: H.sunVisibility },
+        },
+        payload: this.exposurePass,
+      })
+      .addNode({
+        name: this.gradePass.name,
+        writes: [H.ldr],
+        reads: {
+          [H.composite]: { from: H.composite },
+          // Bloom 被裁时按「关闭」处理：直接采样合成结果，强度由管线写 0。
+          [H.bloom]: { from: H.bloom, fallback: H.composite },
+          [H.streak]: { from: H.streak, fallback: H.composite },
+          // 曝光被裁（低档关闭 Bloom → 无亮度源）时缺省：调色关掉自动曝光。
+          [H.adaptation]: { from: H.adaptation, optional: true },
+          [H.sunVisibility]: { from: H.sunVisibility, optional: true },
+        },
+        payload: this.gradePass,
+      })
+      .addNode({
+        name: this.finalPass.name,
+        terminal: true,
+        reads: { [H.ldr]: { from: H.ldr } },
+        payload: this.finalPass,
+      });
+  }
+
+  private ssaoEnabled(): boolean {
+    return qualityRank(this.quality) >= 2;
+  }
+
+  private volumetricEnabled(): boolean {
+    return qualityRank(this.quality) >= 2 && this.hdr && this.volumetricGate;
+  }
+
+  private bloomEnabled(): boolean {
+    return qualityRank(this.quality) >= 2;
+  }
+
+  /** 资源 → 目标池字段映射；未列出的资源不占 RT（如 sceneDepth 与 sceneColor 共用 scene）。 */
+  private graphResourceTargets(): Readonly<Record<string, readonly string[]>> {
+    const H = POST_HANDLES;
+    return {
+      [H.sceneColor]: ['scene'],
+      [H.sceneDepth]: ['scene'],
+      [H.ao]: ['aoTmp', 'ao'],
+      [H.volumetric]: ['volTmp', 'vol'],
+      [H.composite]: ['composite'],
+      [H.bloom]: ['down', 'up'],
+      [H.streak]: ['streakA', 'streakB'],
+      [H.luminance]: ['down', 'up'],
+      [H.adaptation]: ['adaptA', 'adaptB'],
+      [H.sunVisibility]: ['sunVis'],
+      [H.ldr]: ['ldr'],
+    };
+  }
+
+  /**
+   * 按当前档位/开关重编译帧图。
+   *
+   * 图签名变化（如体积光开关）时重建目标；`force` 用于尺寸/采样变化（图签名不变也要重建）。
+   */
+  private recompileGraph(force: boolean): void {
+    const extraTargets: string[] = [];
+    // high/medium/ultra 默认持有一张半分辨率反射目标（real reflection sink 可为 null，
+    // 但目标分配口径保持旧管线一致）；low/test 的 planarScale=0 不分配。
+    if (this.planarScale > 0 && this.hdr) extraTargets.push('reflect');
+    const compiled = this.graph.compile({
+      resourceTargets: this.graphResourceTargets(),
+      externalResources: [POST_HANDLES.sceneColor, POST_HANDLES.sceneDepth],
+      extraTargets,
+    });
+    const changed = compiled.signature !== this.graphSignature;
+    if (!changed && !force) return;
+    this.graphSignature = compiled.signature;
+    this.compiledGraph = compiled;
+    this.resources = this.rtPool.rebuild(
+      this.width,
+      this.height,
+      this.quality,
+      new Set(compiled.requiredTargets),
+    );
+    for (const pass of this.passes) pass.resize(this.width, this.height);
   }
 
   private makeQuadGeometry(): THREE.BufferGeometry {
@@ -270,9 +411,7 @@ export class PostPipeline {
     if (w === this.width && h === this.height) return;
     this.width = w;
     this.height = h;
-
-    this.resources = this.rtPool.rebuild(w, h, this.quality);
-    for (const pass of this.passes) pass.resize(w, h);
+    this.recompileGraph(true);
   }
 
   setQuality(quality: Quality): void {
@@ -282,13 +421,15 @@ export class PostPipeline {
     this.quality = quality;
     this.planarScale = planarReflectionScale(quality);
     this.ssaoPass.applyPolicy(ssaoPolicy(quality));
-    // 采样数或反射分辨率变化都必须重建 RT。
+    // 采样数或反射分辨率变化都必须重建 RT；图结构变化（开关/裁剪）也要重编译。
     if (msaaSamples(quality, this.webgl2) !== prevSamples || this.planarScale !== prevPlanar) {
       const w = this.width;
       const h = this.height;
       this.width = 0;
       this.height = 0;
       this.setSize(w, h);
+    } else {
+      this.recompileGraph(false);
     }
   }
 
@@ -366,7 +507,10 @@ export class PostPipeline {
    * 与档位判定取交集，宿主不能在低档强制打开。
    */
   setVolumetricEnabled(enabled: boolean): void {
+    if (this.volumetricGate === enabled) return;
     this.volumetricGate = enabled;
+    // 体积光开关改变图节点与 RT 分配：重编译（签名不变不会重建）。
+    if (this.resources) this.recompileGraph(false);
   }
 
   /**
@@ -439,7 +583,7 @@ export class PostPipeline {
    * 调度一个流水级：建一帧只读 ctx（inputs 是本帧已产出的句柄，outputs 为空收集器），
    * execute 完把 outputs 并回句柄表，供下一级按名消费。
    */
-  private runPass(pass: RenderPass): void {
+  private runPass(pass: RenderPass, inputs: Readonly<Record<string, THREE.Texture | null>>): void {
     const outputs: Record<string, THREE.Texture | null> = {};
     const ctx: FrameContext = {
       renderer: this.renderer,
@@ -450,9 +594,9 @@ export class PostPipeline {
       time: this.frameTime,
       width: this.width,
       height: this.height,
-      targets: this.resources,
+      targets: this.resources!,
       state: this.frameState,
-      inputs: this.handles,
+      inputs,
       outputs,
       exposure: this.exposure,
       bloomStrength: this.bloomPass.strength,
@@ -461,8 +605,20 @@ export class PostPipeline {
       sunStrength: this.sunStrength,
       motion: this.motion,
     };
+    const startedAt = nowMs();
     this.measure(pass.name, () => pass.execute(ctx));
-    for (const name of Object.keys(outputs)) this.handles[name] = outputs[name];  }
+    this.framePassTimings[pass.name] = Math.max(0, nowMs() - startedAt);
+    for (const name of Object.keys(outputs)) this.handles[name] = outputs[name];
+  }
+
+  /** 把编译后的槽位解析翻译成此刻可用的纹理；缺失（optional/被裁）一律显式 null。 */
+  private resolvePassInputs(node: CompiledFrameGraphNode<RenderPass>): Record<string, THREE.Texture | null> {
+    const inputs: Record<string, THREE.Texture | null> = {};
+    for (const [slot, resource] of Object.entries(node.inputs)) {
+      inputs[slot] = resource === null ? null : (this.handles[resource] ?? null);
+    }
+    return inputs;
+  }
 
   /** 帧初：句柄表只留场景输入；帧末清空，Pass 无法跨帧缓存纹理引用。 */
   private beginFrame(): void {
@@ -600,9 +756,12 @@ export class PostPipeline {
     this.collectState(state);
     for (const key of Object.keys(this.framePassCalls)) delete this.framePassCalls[key];
     for (const key of Object.keys(this.framePassTriangles)) delete this.framePassTriangles[key];
+    for (const key of Object.keys(this.framePassTimings)) delete this.framePassTimings[key];
 
     const cam = this.camera;
     const rank = qualityRank(this.quality);
+    const compiled = this.compiledGraph;
+    if (!compiled) throw new Error('PostPipeline: 帧图尚未编译（先 setSize）');
 
     // 0. 平面反射（阴影贴图通常也在这里更新，主渲染复用）
     this.frame++;
@@ -630,39 +789,28 @@ export class PostPipeline {
     });
     this.beginFrame();
 
-    // 2. SSAO（medium 及以上）
-    this.ssaoPass.enabled = rank >= 2;
-    this.runPass(this.ssaoPass);
+    // 图裁剪与 Pass 自身开关保持同一口径：被裁的 pass 不出现在编译结果里，也不会被调用。
+    this.ssaoPass.enabled = this.ssaoEnabled();
+    this.volumetricPass.enabled = this.volumetricEnabled();
+    this.bloomPass.enabled = this.bloomEnabled();
+    // Bloom 被裁时清掉上一帧残留强度：调色按「关闭」采样。
+    if (!compiled.names.includes(this.bloomPass.name)) {
+      this.bloomPass.strength = 0;
+      this.bloomPass.streakStrength = 0;
+    }
 
-    // 3. 体积光（medium 及以上、HDR、宿主开关开启，且有阴影贴图）
-    this.volumetricPass.enabled = rank >= 2 && this.hdr && this.volumetricGate;
-    this.runPass(this.volumetricPass);
-
-    // 3.5 武器层：所有世界深度消费者完成后再清深度，避免污染 SSAO/体积光。
-    this.measure('view', () => this.drawViewLayer());
-
-    // 4. 合成
-    this.runPass(this.compositePass);
-
-    // 5. Bloom（关闭时 Pass 自己写回退句柄）
-    this.bloomPass.enabled = rank >= 2;
-    this.runPass(this.bloomPass);
-
-    // 5.4 太阳可见度通道（阴影贴图沿太阳方向步进）
-    this.runPass(this.sunVisibilityPass);
-
-    // 5.5 自适应曝光：从最深层 mip 读平均亮度，按 tau=1.5s 收敛
-    this.runPass(this.exposurePass);
-
-    // 6. 调色
-    this.updateFrameScalars(cam);
-    this.runPass(this.gradePass);
-
-    // 7. FXAA / 颗粒 → 画布
-    this.runPass(this.finalPass);
+    for (const node of compiled.nodes) {
+      // 武器层：所有世界深度消费者（SSAO/体积光）跑完后、合成前再补渲并清深度。
+      if (node.name === this.compositePass.name) {
+        this.measure('view', () => this.drawViewLayer());
+      }
+      if (node.name === this.gradePass.name) this.updateFrameScalars(cam);
+      this.runPass(node.payload, this.resolvePassInputs(node));
+    }
 
     this.lastPassCalls = { ...this.framePassCalls };
     this.lastPassTriangles = { ...this.framePassTriangles };
+    this.lastPassTimings = { ...this.framePassTimings };
     this.endFrame();
   }
 
@@ -682,6 +830,40 @@ export class PostPipeline {
    */
   passTriangleStats(): Record<string, number> {
     return { ...this.lastPassTriangles };
+  }
+
+  /** 上一帧各活动后处理 pass 的 execute 耗时（毫秒）。被图裁掉的 pass 不出现。 */
+  passTimings(): Record<string, number> {
+    return { ...this.lastPassTimings };
+  }
+
+  /** 当前帧图快照（诊断/测试）：活动节点、被裁节点、按需分配的目标与签名。 */
+  frameGraphState(): {
+    readonly names: readonly string[];
+    readonly culled: readonly string[];
+    readonly requiredTargets: readonly string[];
+    readonly builtTargets: readonly string[];
+    readonly signature: string;
+  } {
+    const compiled = this.compiledGraph;
+    return {
+      names: compiled?.names ?? [],
+      culled: compiled?.culled ?? [],
+      requiredTargets: compiled?.requiredTargets ?? [],
+      builtTargets: [...this.rtPool.builtTargets],
+      signature: this.graphSignature,
+    };
+  }
+
+  /** 阴影窗口当前状态（中心 + 光空间基）；未启用时 `active=false`。宿主据此预筛投影候选。 */
+  shadowWindowState(): {
+    readonly active: boolean;
+    readonly radius: number;
+    readonly center: { readonly x: number; readonly y: number; readonly z: number };
+    readonly right: { readonly x: number; readonly y: number; readonly z: number };
+    readonly up: { readonly x: number; readonly y: number; readonly z: number };
+  } {
+    return this.shadowWindow.state();
   }
 
   /**
@@ -713,4 +895,11 @@ export class PostPipeline {
 function clampUnit(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
+}
+
+/** 高精度时钟兜底：测试替身/极老环境没有 performance 时退化为 0。 */
+function nowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : 0;
 }

@@ -7,9 +7,10 @@
 
 import { resolve, dirname, join } from "node:path";
 import { readdirSync, statSync } from "node:fs";
-import { readText } from "../io.js";
+import { readText, writeJsonAtomic } from "../io.js";
 import { sha256Hex } from "../hash.js";
 import { attachLodPreview, type LodDescriptor } from "../compose/lod.js";
+import { buildLodChainArtifact } from "../compose/lodChainArtifact.js";
 import { loadRecipe } from "../recipe/load.js";
 import { runBake, type BuildSlice } from "./bake.js";
 import { runCheck } from "./check.js";
@@ -310,6 +311,27 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
   accum.checkSlice = pick(check.data, "checkSlice");
   accum.errors = check.errors;
   accum.warnings = [...accum.warnings, ...check.warnings];
+
+  // 预烘 LOD 链产物（LodChain/v1 口径，运行时 RuntimeModelSpec.lods[] 直接消费）：
+  // 与预览一样是派生物；只在烘焙 + 预览都成功后落盘，失败时不留半截清单。
+  let lodChainPath: string | undefined;
+  if (bakedLod && accum.glbSha256 && accum.stats) {
+    try {
+      const lodFiles = pick(bake.data, "lodFiles") as Record<string, string> | undefined;
+      const artifact = buildLodChainArtifact({
+        asset: accum.name ?? "asset",
+        sourceSha256: accum.glbSha256,
+        sourceTriangles: Number(accum.stats["triangleCount"] ?? 0),
+        lod: bakedLod,
+        ...(lodFiles ? { lodFiles } : {}),
+      });
+      lodChainPath = join(workDir, "lod-chain.json");
+      writeJsonAtomic(lodChainPath, artifact);
+    } catch {
+      lodChainPath = undefined;
+    }
+  }
+
   flushReport(workDir, accum, "done", check.status === "success");
 
   return {
@@ -322,6 +344,7 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
       digest,
       workDir,
       reportPath: reportPath(workDir),
+      ...(lodChainPath ? { lodChainPath } : {}),
     },
     errors: check.errors,
     warnings: accum.warnings,

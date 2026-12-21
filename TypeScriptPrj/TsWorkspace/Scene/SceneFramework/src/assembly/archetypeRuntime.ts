@@ -139,6 +139,15 @@ export interface PartSpec {
   /** 挤出：XY 平面轮廓 [x, y]（相对零件中心），沿 +Z 挤出 depth */
   outline?: [number, number][];
   depth?: number;
+  /**
+   * 挤出 + 路径扫掠（P1-1 profileSweep，行尾 extra `path / scale / twist / holes`）：
+   * 带 `path` 时轮廓改为沿 path 逐站扫掠（不再沿 +Z 拉伸，depth 槽保留但不参与几何）；
+   * `scale` = [[t, s]] 沿归一化弧长的缩放表，`twist` = [[t, 度]] 绕切向扭转表，`holes` = 孔环点列表。
+   * 无 `path` 时以上字段一律不生效，老 `x` 行语义不变。
+   */
+  path?: Vec3[];
+  scale?: [number, number][];
+  twist?: [number, number][];
   refine?: number;
   rings?: number;
   /** 扫掠：脊线控制点（世界/局部坐标，行内自带中心）与截面半径 */
@@ -201,8 +210,20 @@ export interface PartSpec {
   parts?: unknown;
   crease?: number;
   ao?: unknown;
+  /** 通用算子栈尾槽（P1-2）：`{ subdiv?: { levels, boundary, crease } }`，字段名同 UNIVERSAL_EXTRA.field。 */
+  ops?: RowOpsSpec;
   /** 弧度 */
   rot?: Vec3;
+}
+
+/** 通用算子栈 `ops.subdiv`（P1-2，见 rowSchema.ts UNIVERSAL_EXTRA 与 SceneBake/bake/ops/ops.ts）。 */
+export interface SubdivOpSpec {
+  levels?: number;
+  boundary?: "edge" | "corner";
+  crease?: { angle?: number; edges?: number[] };
+}
+export interface RowOpsSpec {
+  subdiv?: SubdivOpSpec;
 }
 
 export type CompactRow = Array<number | string | object | null>;
@@ -398,7 +419,28 @@ export function toRow(p: PartSpec, mi: number): CompactRow {
   return ["e", vec3(p.pos), vec3(p.size as Vec3), mi, p.seg ?? ROW_KIND_SCHEMA.e.segments, p.rings ?? ROW_KIND_SCHEMA.e.rings, ...tailOf(rot, extra)];
 }
 
+/**
+ * ops.subdiv 级数（0 = 未开）。缺省 1；越界值不放大三角数（合法性由 SceneBake readOps 显式报 `ops/param-invalid`）。
+ * 缺省值必须与 SceneBake `bake/ops/ops.ts`（SUBDIV_DEFAULT_LEVELS）一致。
+ */
+export function subdivLevelsOf(ops: RowOpsSpec | undefined): number {
+  const subdiv = ops?.subdiv;
+  if (!subdiv) return 0;
+  const levels = subdiv.levels ?? 1;
+  return Number.isInteger(levels) && levels >= 1 && levels <= 3 ? levels : 0;
+}
+
+/**
+ * 三角数（`ops` 为通用尾键：先按 kind 原口径算基础三角数 T0，再按 ops 的固定语义顺序放大）。
+ * `ops.subdiv`：L 级后 T0 × 6 × 4^(L−1)（口径见 rowSchema.ts UNIVERSAL_EXTRA 头注）。
+ */
 export function triOf(p: PartSpec): number {
+  const base = baseTriOf(p);
+  const levels = subdivLevelsOf(p.ops);
+  return levels > 0 ? base * 6 * 4 ** (levels - 1) : base;
+}
+
+function baseTriOf(p: PartSpec): number {
   if (p.k === "c") {
     // 圆角盒三角口径与烘焙端一致：12 + 16s + 16s²（s=1→44, s=2→108, s=3→204, s=4→332）；bevel=0 退化为 12 三角直角盒
     if (resolveBevel(p) <= 0) return 12;
@@ -419,9 +461,17 @@ export function triOf(p: PartSpec): number {
     return (n - 1) * seg * 2 * (refine + 1) + seg * 2;
   }
   if (p.k === "x") {
-    // 盖面 2*(n-2) + 侧壁 2n；与烘焙端 ear-clip 之后的三角数一致
+    // 无 path：盖面 2*(n-2) + 侧壁 2n；与烘焙端 ear-clip 之后的三角数一致（老 x 行口径不变）。
+    // 有 path（P1-1 profileSweep）：2*(S-1)*R + 2*(R + 2H - 2)，见 rowSchema.ts EXTRUDE_EXTRA 头注。
     const n = (p.outline ?? []).length;
-    return Math.max(0, 2 * (n - 2)) + 2 * n;
+    const path = Array.isArray(p.path) ? p.path : null;
+    if (!path) return Math.max(0, 2 * (n - 2)) + 2 * n;
+    const holes = Array.isArray(p.holes) ? (p.holes as unknown[]) : [];
+    const holePts = holes.reduce<number>((sum, ring) => sum + (Array.isArray(ring) ? ring.length : 0), 0);
+    const R = n + holePts;
+    const S = path.length;
+    if (S < 2 || R < 3) return 0;
+    return 2 * (S - 1) * R + 2 * (R + 2 * holes.length - 2);
   }
   if (p.k === "s") {
     // 站数 = (脊线点-1)*refine+1；侧壁每段 sides*2，两端各一个 sides 三角的封口扇

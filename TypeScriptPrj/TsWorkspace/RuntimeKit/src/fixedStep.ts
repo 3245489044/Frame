@@ -5,13 +5,18 @@
  * 一次长卡顿后丢弃积压，避免"越补越慢"的死亡螺旋。
  */
 
-import type { SimClock, SimSystem, SimulationHost } from "./sim.js";
+import type { SimClock, SimContext, SimSystem, SimulationHost } from "./sim.js";
 
-export interface FixedStepOptions {
+export interface FixedStepOptions<S extends object = object> {
   /** 固定步长（秒），默认 1/60。 */
   readonly fixedDt?: number;
   /** 单帧最多补几步，默认 8。 */
   readonly maxStepsPerFrame?: number;
+  /**
+   * 每个固定步末回调（系统全部跑完之后、下一步开始之前）：
+   * 挂接"物理步末"阶段的事件 flush（`events.flush('physics-end')`）等步末收尾。
+   */
+  readonly onStepEnd?: (ctx: SimContext<S>) => void;
 }
 
 /** 时钟在内部可变，对外只暴露 SimClock 的只读形状。 */
@@ -20,6 +25,7 @@ type MutableClock = { -readonly [K in keyof SimClock]: SimClock[K] };
 export class FixedStepSimulationHost<S extends object> implements SimulationHost<S> {
   readonly fixedDt: number;
   private readonly maxStepsPerFrame: number;
+  private readonly onStepEnd?: (ctx: SimContext<S>) => void;
   private readonly systems = new Map<string, SimSystem<S>>();
   private readonly ordered: SimSystem<S>[] = [];
   private ctx: (MutableClock & S) | null = null;
@@ -28,10 +34,11 @@ export class FixedStepSimulationHost<S extends object> implements SimulationHost
   private currentTick = 0;
   private started = false;
 
-  constructor(options: FixedStepOptions = {}) {
+  constructor(options: FixedStepOptions<S> = {}) {
     this.fixedDt = options.fixedDt ?? 1 / 60;
     if (!(this.fixedDt > 0)) throw new Error(`fixedDt 必须为正: ${this.fixedDt}`);
     this.maxStepsPerFrame = Math.max(1, Math.floor(options.maxStepsPerFrame ?? 8));
+    this.onStepEnd = options.onStepEnd;
   }
 
   get time(): number {
@@ -103,6 +110,7 @@ export class FixedStepSimulationHost<S extends object> implements SimulationHost
     ctx.tickIndex = this.currentTick;
     ctx.dt = this.fixedDt;
     for (const system of this.ordered) system.update(ctx, this.fixedDt);
+    this.onStepEnd?.(ctx);
   }
 }
 

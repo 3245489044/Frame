@@ -41,5 +41,6 @@
         texts   = 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\workspace-texts.generated.json'
         feature = 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\feature.generated.json'
         axis    = 'Projects\Plug\Agent\src\Agent.Contract\Workspace\ui-axis.generated.json'
+        dataSurfaces = 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\data-surfaces.generated.json'
     }
 }

@@ -42,8 +42,9 @@ export class SunVisibilityPass implements RenderPass {
     (uniforms.uCamPos.value as THREE.Vector3).setFromMatrixPosition(ctx.camera.matrixWorld);
     (uniforms.uSunDir.value as THREE.Vector3).copy(sun.position).normalize();
     uniforms.uHasShadow.value = shadowMap ? 1 : 0;
-    this.draw(this.material, ctx.targets.sunVis);
-    writeOutput(ctx, POST_HANDLES.sunVisibility, ctx.targets.sunVis.texture);
+    const target = ctx.targets.sunVis!;
+    this.draw(this.material, target);
+    writeOutput(ctx, POST_HANDLES.sunVisibility, target.texture);
   }
 
   /** 无自有资源可重建；16×9 目标由目标池统一重建。 */

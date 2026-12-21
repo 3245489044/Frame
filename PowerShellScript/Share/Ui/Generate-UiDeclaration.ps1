@@ -24,7 +24,7 @@
 param(
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     [Parameter(ParameterSetName = 'Apply')][switch]$Apply,
-    [ValidateSet('all', 'declaration', 'parts', 'texts', 'feature', 'axis')][string]$Target = 'all',
+    [ValidateSet('all', 'declaration', 'parts', 'texts', 'feature', 'axis', 'dataSurfaces')][string]$Target = 'all',
     [string]$OutFile = '',
     # 声明根（缺省 = Baselines\Ui\UiDeclarationRoots.psd1 的 Active 配置；不传即现行为）
     [string]$ConfigRoot = '',
@@ -70,6 +70,7 @@ $partsPath = & $resolveOut $uiRoots.Products['parts'] 'workspace-parts.generated
 $textsPath = & $resolveOut $uiRoots.Products['texts'] 'workspace-texts.generated.json'
 $featurePath = & $resolveOut $uiRoots.Products['feature'] 'feature.generated.json'
 $axisPath = & $resolveOut $uiRoots.Products['axis'] 'ui-axis.generated.json'
+$dataSurfacesPath = & $resolveOut $uiRoots.Products['dataSurfaces'] 'data-surfaces.generated.json'
 
 # 工具定位单源 = Baselines\Ui\GeneratorFace.psd1（禁在本脚本手写 Bundle 路径）。
 Import-Module (Join-Path $root 'Frame\PowerShellScript\Baselines\Ui\GeneratorFace.psm1') -Force -DisableNameChecking
@@ -108,6 +109,10 @@ if ($Target -in @('all', 'axis')) {
     $axisDecl = Join-Path $uiDir 'ui-axis.ushar'
     if (-not (Test-Path -LiteralPath $axisDecl)) { Write-Error "声明缺失：$axisDecl"; exit 2 }
 }
+if ($Target -in @('all', 'dataSurfaces')) {
+    $dataSurfacesDecl = Join-Path $uiDir 'data-surfaces.ushar'
+    if (-not (Test-Path -LiteralPath $dataSurfacesDecl)) { Write-Error "声明缺失：$dataSurfacesDecl"; exit 2 }
+}
 
 $effectiveTarget = $Target
 # 兼容既有漂移门（仅传 -OutFile）：缺省视为 declaration（单产物复算）。
@@ -118,6 +123,7 @@ if ($effectiveTarget -in @('all', 'declaration')) { $targets += 'declaration' }
 if ($effectiveTarget -in @('all', 'parts')) { $targets += 'parts' }
 if ($effectiveTarget -in @('all', 'texts')) { $targets += 'texts' }
 if ($effectiveTarget -in @('all', 'axis')) { $targets += 'axis' }
+if ($effectiveTarget -in @('all', 'dataSurfaces')) { $targets += 'dataSurfaces' }
 # feature 只在显式指定时产出（避免 Frame 自查依赖产品声明存在；决策 D5）。
 if ($effectiveTarget -eq 'feature') { $targets += 'feature' }
 if ($OutFile -and $targets.Count -gt 1) {
@@ -132,8 +138,8 @@ function ConvertTo-NormalizedJson([string]$text) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $results = @()
 foreach ($target in $targets) {
-    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } elseif ($target -eq 'texts') { 'uitexts' } elseif ($target -eq 'feature') { 'editsurface' } else { 'uiaxis' }
-    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } elseif ($target -eq 'texts') { $textsPath } elseif ($target -eq 'feature') { $featurePath } else { $axisPath }
+    $emitKind = if ($target -eq 'declaration') { 'ui' } elseif ($target -eq 'parts') { 'uiparts' } elseif ($target -eq 'texts') { 'uitexts' } elseif ($target -eq 'feature') { 'editsurface' } elseif ($target -eq 'dataSurfaces') { 'uidatasurfaces' } else { 'uiaxis' }
+    $destination = if ($OutFile) { $OutFile } elseif ($target -eq 'declaration') { $productPath } elseif ($target -eq 'parts') { $partsPath } elseif ($target -eq 'texts') { $textsPath } elseif ($target -eq 'feature') { $featurePath } elseif ($target -eq 'dataSurfaces') { $dataSurfacesPath } else { $axisPath }
 
     $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ('ui-decl-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {
@@ -161,7 +167,7 @@ if ($Apply -or $OutFile) {
         Write-Host ("[OK] 已生成 {0}：{1}" -f $result.Target, $result.Path) -ForegroundColor Green
 
         # parts/texts 产物额外写 gzip 嵌入副本（资源按魔数解压，与原文件等价）；漂移复算（-OutFile）不写。
-        if ($result.Target -in @('parts', 'texts') -and -not $OutFile) {
+        if ($result.Target -in @('parts', 'texts', 'dataSurfaces') -and -not $OutFile) {
             $gzPath = $result.Path + '.gz'
             $bytes = [System.Text.Encoding]::UTF8.GetBytes($result.Text)
             $fs = [System.IO.File]::Create($gzPath)

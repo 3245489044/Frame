@@ -38,8 +38,9 @@ export class CompositePass implements RenderPass {
     const color = requireInput(ctx, POST_HANDLES.sceneColor);
     const ao = optionalInput(ctx, POST_HANDLES.ao);
     const vol = optionalInput(ctx, POST_HANDLES.volumetric);
-    this.shade(color, ao, ao !== null, vol, vol !== null, ctx.targets.composite);
-    writeOutput(ctx, POST_HANDLES.composite, ctx.targets.composite.texture);
+    const target = ctx.targets.composite!;
+    this.shade(color, ao, ao !== null, vol, vol !== null, target);
+    writeOutput(ctx, POST_HANDLES.composite, target.texture);
   }
 
   /** @deprecated 走 execute(ctx)；此签名保留给旧接线。 */

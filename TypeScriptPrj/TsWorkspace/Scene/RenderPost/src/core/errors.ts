@@ -18,6 +18,8 @@ export class RenderPostError extends Error {
 export const E_INPUT_MISSING = 'render-post/input-missing';
 /** 句柄名未在登记表内。 */
 export const E_UNKNOWN_HANDLE = 'render-post/unknown-handle';
+/** 目标池未分配调用方请求的目标（FrameGraph 未申请）。 */
+export const E_TARGET_MISSING = 'render-post/target-missing';
 /** 释放未 acquire 过的共享资源，或引用计数已归零仍释放。 */
 export const E_SHARED_UNKNOWN = 'render-post/shared-unknown';
 export const E_SHARED_OVER_RELEASE = 'render-post/shared-over-release';

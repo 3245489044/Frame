@@ -178,6 +178,18 @@
             DueWhen            = ''
         }
         @{
+            Name               = 'DataSurfaces'
+            Artifact           = 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\data-surfaces.generated.json'
+            Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1'
+            GeneratorArgs      = @{ OutFile = '{TEMP}'; Target = 'dataSurfaces' }
+            Kind               = 'Json'
+            IgnoreJsonFields   = @()
+            SentinelPattern    = 'data-surfaces-v1'
+            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Ui\Generate-UiDeclaration.ps1 -Target dataSurfaces -Apply'
+            Origin             = 'Derived'
+            DueWhen            = ''
+        }
+        @{
             Name               = 'UiDeclarationCs'
             Artifact           = 'Projects\Plug\Agent\src\Agent.Ui\Ui\Views\Declaration\GeneratedUiDeclaration.g.cs'
             Generator          = 'Frame\PowerShellScript\Share\Ui\Generate-UiDeclarationCs.ps1'

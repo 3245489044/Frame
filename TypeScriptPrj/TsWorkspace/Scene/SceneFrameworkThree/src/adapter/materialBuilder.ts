@@ -9,6 +9,7 @@
  */
 
 import * as THREE from "three";
+import { recordShaderVariantUse } from "./shaderVariants.js";
 
 export type OpticalClass = "opaque" | "coated" | "translucent" | "transmissive" | "emissive" | "cutout";
 export type RenderSort = "opaque" | "transparent" | "transmissive";
@@ -437,6 +438,8 @@ function pickTier(state: OpticalTierState, options: OpticalTierOptions): BuiltMa
 function buildOne(cls: OpticalClass, source: THREE.MeshStandardMaterial | null, extras: OpticalExtras, ctx: MaterialBuildContext): BuiltMaterial {
   const built = builders[cls](source, { ...extras, class: cls }, ctx);
   annotate(built.material, built.policy, extras);
+  // 变体治理旁路：记录「构建期用到的 define 组合」，供预热清单扫描对照（不改变材质行为）。
+  recordShaderVariantUse(built.material);
   return built;
 }
 
@@ -456,6 +459,7 @@ export function buildOpticalMaterial(
     if (cls === "opaque" && source) {
       const policy = resolveRenderPolicy({ ...extras, class: "opaque" }, ctx.classDefaults);
       annotate(source, policy, extras);
+      recordShaderVariantUse(source);
       return { material: source, policy };
     }
     const built = buildOne(cls, source, extras, ctx);

@@ -396,9 +396,9 @@ export type {
   PropGroup,
   RecipeOptions,
 } from "./assembly/archetypeRuntime.js";
-export { MATERIALS, SOFT_TRI_LIMIT, WHEEL_DETAIL, BULGE_RATIO_CAP, bevelSegmentsFor, defaultBevelSegments, resolveBevel, bevelRatioFor, resolveBulge, bulgeTriangleDelta, assertParams, budgetOf, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
+export { MATERIALS, SOFT_TRI_LIMIT, WHEEL_DETAIL, BULGE_RATIO_CAP, bevelSegmentsFor, defaultBevelSegments, resolveBevel, bevelRatioFor, resolveBulge, bulgeTriangleDelta, assertParams, budgetOf, buildPropRecipe, paramDefaults, r4, subdivLevelsOf, toRow, triOf } from "./assembly/archetypeRuntime.js";
 export type { RowKind, RowExtraField } from "./assembly/rowSchema.js";
-export { ROW_KIND_SCHEMA, ROW_EXTRA_KEYS, ROW_EXTRA_SCHEMA, rowExtraFields, rowExtraField } from "./assembly/rowSchema.js";
+export { ROW_KIND_SCHEMA, ROW_EXTRA_KEYS, ROW_EXTRA_SCHEMA, UNIVERSAL_EXTRA, rowExtraFields, rowExtraField } from "./assembly/rowSchema.js";
 export { CONTAINER_GROUPS } from "./assembly/archetypeContainer.js";
 export type { DecodedRow, RowBox, RecipeAABB } from "./assembly/archetypeBounds.js";
 export { decodeRow, isClampedBevel, recipeAABB, rowAABB, rotSigned } from "./assembly/archetypeBounds.js";
@@ -576,6 +576,42 @@ export {
 
 export type { ViewportInput } from "./render/viewport.js";
 export { resolveContainerSize, resolveViewportSize } from "./render/viewport.js";
+
+// ─── 内容寻址键（构建期 / 运行期同一实现）────────────────────────
+
+export {
+  CONTENT_BUILDERS,
+  canonicalJson,
+  contentAddressKey,
+  contentAddressOf,
+  contentDigestOfBytes,
+  sha256Hex,
+  utf8Bytes,
+} from "./cache/contentAddress.js";
+export type { ContentAddressKey, ContentAddressParts, ContentBuilderKind } from "./cache/contentAddress.js";
+
+// ─── LOD 链（LodChain/v1，构建期预烘与运行时生成共用）────────────
+
+export {
+  DEFAULT_LOD_CHAIN_TIERS,
+  LOD_CHAIN_SCHEMA,
+  buildLodChain,
+  lodChainContentKey,
+  lodChainSourceHash,
+  lodLevelAtDistance,
+  validateLodChainTiers,
+} from "./geometry/lodChain.js";
+export type {
+  BuildLodChainOptions,
+  LodChain,
+  LodChainLevel,
+  LodChainSource,
+  LodChainTierDecl,
+} from "./geometry/lodChain.js";
+
+// ─── IR 内核（统一属性契约 / 表达式内核 / 依赖图 / 修改器栈 / 资产覆盖）──
+
+export * from "./ir/index.js";
 
 
 

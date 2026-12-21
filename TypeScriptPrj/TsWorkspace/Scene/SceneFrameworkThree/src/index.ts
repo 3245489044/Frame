@@ -27,7 +27,43 @@ export { mergeStaticBatches } from "./adapter/mergeStatic.js";
 export type { MergeOptions, MergeStats } from "./adapter/mergeStatic.js";
 export { canonicalizeStaticMaterials, createMaterialCanonicalizer, tintFreeSignature } from "./adapter/materialCanon.js";
 export { ChunkCuller } from "./adapter/chunkCull.js";
-export type { ChunkCullOptions, ChunkCullStats } from "./adapter/chunkCull.js";
+// 引擎借鉴 04：静态冻结 / 运行时增量合批原语
+export {
+  STATIC_FROZEN_KEY,
+  freezeStatic,
+  freezeStaticTree,
+  isStaticFrozen,
+  thawStatic,
+  thawStaticTree,
+} from "./adapter/staticFreeze.js";
+export { IncrementalAssetBatcher } from "./adapter/incrementalBatches.js";
+export type {
+  IncrementalAddResult,
+  IncrementalBatchOptions,
+  IncrementalBatchStats,
+  IncrementalRemoveResult,
+  IncrementalSlotRef,
+} from "./adapter/incrementalBatches.js";
+export { auditBatchedMeshAdoption } from "./adapter/batchedMeshAudit.js";
+export type {
+  BatchedMeshAudit,
+  BatchedMeshAuditOptions,
+  BatchedMeshMaterialBreakdown,
+} from "./adapter/batchedMeshAudit.js";
+export { SHADOW_CASTER_LAYER, ShadowCasterSet } from "./adapter/shadowCasters.js";
+export type {
+  ShadowCasterSetOptions,
+  ShadowCasterSetStats,
+  ShadowCasterSyncResult,
+  ShadowCasterWindow,
+} from "./adapter/shadowCasters.js";
+export type {
+  ChunkCullOptions,
+  ChunkCullStats,
+  ChunkCullUpdate,
+  ChunkLodLevel,
+  ChunkVisibilityDiff,
+} from "./adapter/chunkCull.js";
 export type { MaterialCanonicalizer, MaterialCanonOptions, MaterialCanonStats } from "./adapter/materialCanon.js";
 export { declareSceneDeps } from "./adapter/deps.js";
 export type { DeclareSceneDepsOptions, PropDependencySource } from "./adapter/deps.js";
@@ -65,6 +101,7 @@ export {
   buildSurfaceTextures,
   createSurfaceCache,
   readSurfaceExtras,
+  surfaceKey,
 } from "./adapter/surfaces.js";
 export type { SurfaceCache, SurfaceExtras, SurfaceMaps, SurfaceTextures } from "./adapter/surfaces.js";
 export {
@@ -166,8 +203,26 @@ export type { ShadowFitSize, SunShadowRigOptions } from "./host/sunShadowRig.js"
 export { ViewportSync } from "./host/viewportSync.js";
 export type { PostViewportSink, ViewportSyncOptions } from "./host/viewportSync.js";
 
-export { RenderProbe } from "./host/renderProbe.js";
+export { RenderProbe, MaterialSwitchCounter } from "./host/renderProbe.js";
 export type { ProbeLogSummary, ProbePassStats, ProbeSnapshot } from "./host/renderProbe.js";
+
+// ─── Shader 变体治理（预热清单 / 运行时未登记兜底）────────────
+export {
+  ShaderVariantTracker,
+  describeShaderVariant,
+  recordShaderVariantUse,
+  shaderVariantKeyOf,
+  shaderVariantUsage,
+} from "./adapter/shaderVariants.js";
+export type {
+  NormalizedShaderVariantContext,
+  RuntimeVariantRecord,
+  ShaderVariantContext,
+  ShaderVariantDescriptor,
+  ShaderVariantParts,
+  ShaderVariantTrigger,
+  VariantObservation,
+} from "./adapter/shaderVariants.js";
 
 export { SkyDomeRig } from "./host/skyDomeRig.js";
 export type { SkyDomeRigOptions, SkyProfile } from "./host/skyDomeRig.js";

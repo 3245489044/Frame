@@ -213,6 +213,7 @@ public static class UsharpWorkspacePartEmitter
         // focus/projection 为领域扩展列（声明驱动）：缺失 ⇒ 空串，运行期按迁移规则推导并落诊断。
         ["focus"] = UsharpRecordJson.Str(body, "focus", string.Empty),
         ["projection"] = UsharpRecordJson.Str(body, "projection", string.Empty),
+        ["surface"] = UsharpRecordJson.Str(body, "surface", string.Empty),
     };
 
 }

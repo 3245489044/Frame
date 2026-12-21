@@ -21,3 +21,5 @@ export * from './disposition.js';
 export * from './collider.js';
 export * from './contact.js';
 export * from './contactAudit.js';
+export * from './contactBatch.js';
+export * from './contactResolve.js';

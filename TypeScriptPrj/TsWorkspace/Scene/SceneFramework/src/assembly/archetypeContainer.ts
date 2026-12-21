@@ -78,7 +78,22 @@ function reeferParts(p: ParamValues): PartSpec[] {
 function openTopParts(p: ParamValues): PartSpec[] {
   const { span: L, height: H, width: W } = p as unknown as ShellParams;
   const parts = shellParts(p, false);
-  parts.push({ k: "c", pos: [0, H + 0.02, 0], size: [L - 0.24, 0.08, W - 0.12], mat: "tarp", bevel: 0.02 });
+  const hx = L / 2 - 0.12;
+  const hz = W / 2 - 0.06;
+  parts.push({
+    k: "h",
+    pos: [0, H + 0.02, 0],
+    mat: "tarp",
+    thick: 0.08,
+    curves: [
+      { id: "c0", points: [[-hx, 0, -hz], [0, 0, -hz], [hx, 0, -hz]] },
+      { id: "c1", points: [[-hx, 0, hz], [0, 0, hz], [hx, 0, hz]] },
+      { id: "d0", points: [[-hx, 0, -hz], [-hx, 0, 0], [-hx, 0, hz]] },
+      { id: "d1", points: [[hx, 0, -hz], [hx, 0, 0], [hx, 0, hz]] },
+    ],
+    patches: [{ id: "sheet", c0: "c0", c1: "c1", d0: "d0", d1: "d1" }],
+    bands: [],
+  });
   const n = Math.max(3, Math.round((L - 0.8) / 1.2));
   for (let i = 0; i < n; i += 1) {
     parts.push({ k: "c", pos: [-L / 2 + 0.4 + i * ((L - 0.8) / (n - 1)), H + 0.08, 0], size: [0.09, 0.1, W], mat: "dark", bevel: 0.003 });

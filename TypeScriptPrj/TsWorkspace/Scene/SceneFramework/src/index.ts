@@ -147,7 +147,7 @@ export type {
 
 // ─── 分层随机域 ───────────────────────────────────────────────
 
-export { observeStreams, streamListenerCount, emitStream } from "./procedural/observe.js";
+export { observeStreams, withObservedStreams, streamListenerCount, hasStreamListeners, emitStream } from "./procedural/observe.js";
 export type { StreamEvent } from "./procedural/observe.js";
 
 export { RandomLedger } from "./procedural/ledger.js";
@@ -396,7 +396,7 @@ export type {
   PropGroup,
   RecipeOptions,
 } from "./assembly/archetypeRuntime.js";
-export { MATERIALS, SOFT_TRI_LIMIT, WHEEL_DETAIL, bevelSegmentsFor, defaultBevelSegments, resolveBevel, bevelRatioFor, assertParams, budgetOf, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
+export { MATERIALS, SOFT_TRI_LIMIT, WHEEL_DETAIL, BULGE_RATIO_CAP, bevelSegmentsFor, defaultBevelSegments, resolveBevel, bevelRatioFor, resolveBulge, bulgeTriangleDelta, assertParams, budgetOf, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
 export type { RowKind, RowExtraField } from "./assembly/rowSchema.js";
 export { ROW_KIND_SCHEMA, ROW_EXTRA_KEYS, ROW_EXTRA_SCHEMA, rowExtraFields, rowExtraField } from "./assembly/rowSchema.js";
 export { CONTAINER_GROUPS } from "./assembly/archetypeContainer.js";

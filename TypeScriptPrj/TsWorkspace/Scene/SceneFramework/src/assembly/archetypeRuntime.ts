@@ -277,6 +277,31 @@ export function resolveBevel(p: PartSpec): number {
   return Math.min(raw, minSide * 0.2);
 }
 
+/** 鼓腹比例上限：与烘焙端 Minkowski 圆角盒同一钳制（scene-framework-three roundedBox.js）。 */
+export const BULGE_RATIO_CAP = 0.08;
+
+/**
+ * 有效鼓腹量（米）：`min(bl, 最小边 × BULGE_RATIO_CAP)`。
+ * 烘焙端在半径 ≤ 0 时走直角盒分支、不消费 bulge，因此调用方须与 resolveBevel 一起判断。
+ */
+export function resolveBulge(p: PartSpec): number {
+  const size = (p.size as Vec3 | undefined) ?? [0, 0, 0];
+  const minSide = Math.min(...size.map((v) => Math.abs(v)));
+  const raw = p.bl ?? 0;
+  return raw > 0 && minSide > 0 ? Math.min(raw, minSide * BULGE_RATIO_CAP) : 0;
+}
+
+/**
+ * 鼓腹增面：烘焙端在 bulge > 0 时把 6 个主面各切成 n×n 格（n = max(2, min(segments, 4))），
+ * 平盒时每面 1 格。实测增量（scene-framework-three roundedBoxGeometry）：
+ * s=1 → 44→80（+36）、s=2 → 108→144（+36）、s=3 → 204→300（+96）、s=4 → 332→512（+180）。
+ * triOf 必须计入，否则预算（budgetOf）与预算门禁会低估鼓腹件。
+ */
+export function bulgeTriangleDelta(segments: number): number {
+  const n = Math.max(2, Math.min(Math.round(segments), 4));
+  return 6 * (n * n - 1) * 2;
+}
+
 /** 行尾 extra 字典的唯一写口：按 `ROW_EXTRA_SCHEMA[行码]` 从 PartSpec 取 encodable 字段。 */
 function extraOfRow(p: PartSpec): Record<string, unknown> | undefined {
   const fields = rowExtraFields(p.k);
@@ -378,9 +403,14 @@ export function triOf(p: PartSpec): number {
     // 圆角盒三角口径与烘焙端一致：12 + 16s + 16s²（s=1→44, s=2→108, s=3→204, s=4→332）；bevel=0 退化为 12 三角直角盒
     if (resolveBevel(p) <= 0) return 12;
     const s = p.bs ?? ROW_KIND_SCHEMA.c.bevelSegments;
-    return 12 + 16 * s + 16 * s * s;
+    const base = 12 + 16 * s + 16 * s * s;
+    return resolveBulge(p) > 0 ? base + bulgeTriangleDelta(s) : base;
   }
-  if (p.k === "w") return resolveBevel(p) > 0 ? 96 : 12;
+  if (p.k === "w") {
+    if (resolveBevel(p) <= 0) return 12;
+    if (resolveBulge(p) > 0) return 96 + bulgeTriangleDelta(p.bs ?? ROW_KIND_SCHEMA.w.bevelSegments);
+    return 96;
+  }
   if (p.k === "p" || p.k === "t") return (p.seg ?? ROW_KIND_SCHEMA.p.segments) * 4 + 8;
   if (p.k === "l") {
     const n = (p.profile ?? []).length;
@@ -400,7 +430,13 @@ export function triOf(p: PartSpec): number {
     const refine = p.refine ?? ROW_KIND_SCHEMA.s.refine;
     return (pts - 1) * refine * sides * 2 + 2 * sides;
   }
-  if (p.k === "f") return resolveBevel(p) > 0 ? 96 : 12;
+  if (p.k === "f") {
+    // floor 与 box 共用圆角盒烘焙器，三角口径与 c 一致（含鼓腹增面）。
+    if (resolveBevel(p) <= 0) return 12;
+    const s = p.bs ?? ROW_KIND_SCHEMA.f.bevelSegments;
+    const base = 12 + 16 * s + 16 * s * s;
+    return resolveBulge(p) > 0 ? base + bulgeTriangleDelta(s) : base;
+  }
   if (p.k === "n") {
     const sections = Array.isArray(p.sections) ? p.sections.length : 2;
     const sides = p.sides ?? ROW_KIND_SCHEMA.n.sides;
@@ -416,7 +452,28 @@ export function triOf(p: PartSpec): number {
     const nv = p.nv ?? ROW_KIND_SCHEMA.g.nv;
     return nu * nv * 2 * ((p.thick ?? 0) > 0 ? 2 : 1);
   }
-  if (p.k === "z") return Math.max(1, Array.isArray(p.parts) ? p.parts.length : 1) * 24;
+  if (p.k === "z") {
+    // 多实体装配：按每个 part 的 op 估算，repeat 按 count 乘开（预算不能只看模板条数）。
+    const partsArr = Array.isArray(p.parts) ? (p.parts as Record<string, unknown>[]) : [];
+    let total = 0;
+    for (const part of partsArr) {
+      const rep = part.repeat as { count?: unknown } | undefined;
+      const mult = rep ? Math.max(1, Math.round(Number(rep.count) || 1)) : 1;
+      const op = String(part.op ?? "box");
+      let one = 12;
+      if (op === "box" && Number(part.radius ?? 0) > 0) {
+        const s = Math.max(1, Math.round(Number(part.segments ?? 2)));
+        one = 12 + 16 * s + 16 * s * s;
+        if (Number(part.bulge ?? 0) > 0) one += bulgeTriangleDelta(s);
+      } else if (op === "cyl") {
+        one = 4 * Math.max(3, Math.round(Number(part.segments ?? 12))) + 8;
+      } else if (op === "loft" || op === "extrude" || op === "revolve") {
+        one = 64;
+      }
+      total += one * mult;
+    }
+    return Math.max(12, total);
+  }
   const seg = p.seg ?? ROW_KIND_SCHEMA.e.segments;
   const rings = p.rings ?? ROW_KIND_SCHEMA.e.rings;
   return seg * rings * 2;

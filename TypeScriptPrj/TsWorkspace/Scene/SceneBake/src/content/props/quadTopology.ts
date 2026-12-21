@@ -101,6 +101,7 @@ export function createQuadTopologyProp(emit: PropEmit): PropBuilderEntry {
         default: "[]",
         note: "环带表。depth=[起点,峰值] 沿环带法线做半正弦剖面（眼窝取负值）",
       },
+      { name: "thickness", type: "number", default: "0", note: "壳厚（米）0–0.2；0 = 单层" },
       { name: "warp", type: "{axis,f,tip}", default: "关", note: "通用变形（定型后施加）" },
       { name: "material", type: "string", default: "m_default", note: "材质 id" },
     ],

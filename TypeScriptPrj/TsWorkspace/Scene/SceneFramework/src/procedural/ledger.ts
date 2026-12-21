@@ -11,7 +11,7 @@
  * 层级词表与目的声明由适配层注册表注入；未提供注册表时，依赖注册表的判据自动跳过。
  */
 
-import { observeStreams, type StreamEvent } from "./observe.js";
+import { observeStreams, withObservedStreams, type StreamEvent } from "./observe.js";
 
 /** 抽取事件。 */
 export interface DrawEvent {
@@ -90,6 +90,11 @@ export class RandomLedger {
   /** 挂全局观测口，开始收派生流；返回摘除函数。 */
   attach(): () => void {
     return observeStreams((event) => this.recordStream(event));
+  }
+
+  /** 显式作用域采集：仅在 `fn` 执行期间收流，不污染全局观测栈。 */
+  capture<T>(fn: () => T): T {
+    return withObservedStreams((event) => this.recordStream(event), fn);
   }
 
   recordStream(event: StreamEvent): void {

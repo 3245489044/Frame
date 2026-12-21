@@ -13,7 +13,7 @@
  * 会让两条不同路径撞成同一个键。
  */
 
-import { emitStream, type StreamEvent } from "./observe.js";
+import { emitStream, streamListenerCount, type StreamEvent } from "./observe.js";
 
 export type ScopeHash = 'fnv' | 'pair';
 export type ScopeVersion = 'v0' | 'v1';
@@ -178,18 +178,25 @@ export class RandomScope<TStream> {
     return this.leafLayer;
   }
 
+  /** 是否需要派发事件：自定义回调总派发；默认全局口需有活跃监听（零分配短路）。 */
+  private shouldEmit(): boolean {
+    return this.onStream !== emitStream || streamListenerCount() > 0;
+  }
+
   /** 取一条流。`pair` 口径只支持"两段、无目的"。 */
   stream(purpose = ''): TStream {
     const key = this.key(purpose);
-    this.onStream({
-      key,
-      path: this.describe(),
-      segments: this.segments,
-      layer: this.purposeLayer(purpose),
-      purpose,
-      hash: this.hash,
-      profile: this.profileId(),
-    });
+    if (this.shouldEmit()) {
+      this.onStream({
+        key,
+        path: this.describe(),
+        segments: this.segments,
+        layer: this.purposeLayer(purpose),
+        purpose,
+        hash: this.hash,
+        profile: this.profileId(),
+      });
+    }
     if (this.hash === 'pair') {
       if (purpose.length > 0 || this.segments.length !== 2) {
         throw new Error(
@@ -204,15 +211,17 @@ export class RandomScope<TStream> {
   /** 根种子加盐流。盐值变化不影响其他层。 */
   salted(salt: number): TStream {
     const seed = this.raidSeed;
-    this.onStream({
-      key: `salted:${seed}:${salt}`,
-      path: this.describe(),
-      segments: this.segments,
-      layer: this.segments[0]?.layer ?? '',
-      purpose: `salted:${salt}`,
-      hash: 'fnv',
-      profile: this.profileId(),
-    });
+    if (this.shouldEmit()) {
+      this.onStream({
+        key: `salted:${seed}:${salt}`,
+        path: this.describe(),
+        segments: this.segments,
+        layer: this.segments[0]?.layer ?? '',
+        purpose: `salted:${salt}`,
+        hash: 'fnv',
+        profile: this.profileId(),
+      });
+    }
     return this.factories.salted(seed, salt);
   }
 }

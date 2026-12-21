@@ -33,6 +33,19 @@ public sealed class GatherReuseCache
 
     public void Remove(GatherCacheKey key) => _items.TryRemove(key, out _);
 
+    /// <summary>按条件失效（能力/装配跃迁后可定向清理旧快照）。返回移除条数。</summary>
+    public int RemoveWhere(Func<GatherCacheKey, bool> predicate)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        var removed = 0;
+        foreach (var pair in _items.Keys)
+        {
+            if (!predicate(pair)) continue;
+            if (_items.TryRemove(pair, out _)) removed++;
+        }
+        return removed;
+    }
+
     public void Clear() => _items.Clear();
 }
 
@@ -52,4 +65,7 @@ public sealed record GatherReusePolicy(
 
     /// <summary>异步会话锚读取（通常无需；保留与异步版本同口径）。</summary>
     public Func<GatherNeedSpec, CancellationToken, Task<string?>>? SessionAsyncOf { get; init; }
+
+    /// <summary>源就绪门：返回 false 时不命中缓存、不调用生产者、不发布共享缓存（缺省视为就绪）。</summary>
+    public Func<GatherNeedSpec, bool>? ReadyOf { get; init; }
 }

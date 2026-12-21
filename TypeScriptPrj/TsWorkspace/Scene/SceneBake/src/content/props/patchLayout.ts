@@ -164,6 +164,7 @@ export function createPatchLayoutProp(emit: PropEmit): PropBuilderEntry {
         default: "[]",
         note: "环带片：两条等长闭环之间铺同心环，内环即孔。外环曲线可同时被相邻片引用 → 零缝",
       },
+      { name: "thickness", type: "number", default: "0", note: "壳厚（米）0–0.2；0 = 单层" },
       { name: "warp", type: "{axis,f,tip}", default: "关", note: "通用变形（定型后施加）" },
       { name: "material", type: "string", default: "m_default", note: "材质 id" },
     ],

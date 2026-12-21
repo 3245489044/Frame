@@ -64,24 +64,28 @@ geometryFactory.registerExtrude((params) => extrudeGeometry(params));
 geometryFactory.registerLathe((params) => bakeLatheFromParams(params));
 geometryFactory.registerSweep((params) => bakeSweepFromParams(params));
 
-/** 从烘焙参数抽取统一工厂可识别的字段（尺寸/圆角/分段）。 */
+/** 从烘焙参数抽取统一工厂可识别的字段（尺寸/圆角/分段/鼓腹）。 */
 function toFactoryParams(options: {
   width: number;
   height: number;
   depth: number;
   radius?: number;
   segments?: number;
+  bulge?: number;
 }): Record<string, unknown> {
   return {
     size: [options.width, options.height, options.depth],
     bevel: options.radius ?? 0,
     segments: options.segments,
+    // 鼓腹必须透传：工厂盒的顶层路由 box/crate/wall/floor 就是 roundedBoxGeometry，支持 bulge；
+    // 漏这一项会让"行里有 bl、烘焙不出鼓包"，且三角数与 triOf（计 bulge 增面）对不上。
+    bulge: options.bulge ?? 0,
   };
 }
 
 /**
- * 盒：优先统一工厂；工厂未命中（或产品覆写缺失）回落到烘焙专用圆角盒。
- * 注意：工厂盒是 BoxGeometry 收缩简化版，不支持 bulge；需要外凸面时必须走本地实现。
+ * 盒：优先统一工厂（其 box/crate/wall/floor 路由即 roundedBoxGeometry，支持 bulge）；
+ * 工厂未命中时回落到烘焙专用圆角盒。
  */
 export function bakeBox(kind: string, options: {
   width: number;

@@ -37,6 +37,7 @@ const RESOLUTION_KEYS: Readonly<Record<string, { readonly min: number; readonly 
   rings: { min: 3, max: 128 },
   samples: { min: 4, max: 48 },
   sections: { min: 6, max: 40 },
+  stations: { min: 3, max: 24 },
   bevelSegments: { min: 1, max: 8 },
   curveSegments: { min: 1, max: 24 },
   refine: { min: 1, max: 6 },
@@ -50,6 +51,8 @@ const RESOLUTION_KEYS: Readonly<Record<string, { readonly min: number; readonly 
 const BOX_SEGMENTS_RULE = { min: 1, max: 8 } as const;
 /** 椭球算子专用下限：segments 合法区间 6–128。 */
 const ELLIPSOID_SEGMENTS_RULE = { min: 6, max: 128 } as const;
+/** strandAlong 的 sides 下限是 4（不是通用圆截面的 3）：LOD 降低密度时不能跌破校验。 */
+const STRAND_SIDES_RULE = { min: 4, max: 16 } as const;
 
 export interface ResolutionScaleReport {
   readonly decl: SceneDecl;
@@ -65,8 +68,9 @@ export function scaleDeclResolution(decl: SceneDecl, scale: number): ResolutionS
   const counter = { scaledParams: 0, minRippleCycles: null as number | null };
 
   /** 缩放一个对象上的密度旋钮；返回本对象是否命中过密度键（用于对账）。 */
-  const scaleObject = (node: Record<string, unknown>): boolean => {
+  const scaleObject = (node: Record<string, unknown>, kindHint: string): boolean => {
     let hit = false;
+    const kind = typeof node["kind"] === "string" ? (node["kind"] as string) : kindHint;
     // 容限模式（同一个对象里带 `maxSagitta`）：这一层的「密度旋钮」是**容限**，不是站数。
     // `samples` 在容限模式下只是站数上限，按比例压上限不加多半点好处，却会把容限生生逼爆
     // （低档要求「0.3 mm 只能给 24 站」→ `geometry/sample-budget`）。所以：容限按密度放宽，
@@ -85,6 +89,7 @@ export function scaleDeclResolution(decl: SceneDecl, scale: number): ResolutionS
         // 盒体 `segments` 是倒角分段（1–8）、椭球是环向分段（≥6），与通用圆截面下限不同，按 op 取专用规则。
         if (key === "segments" && op === "box") rule = BOX_SEGMENTS_RULE;
         else if (key === "segments" && op === "ellipsoid") rule = ELLIPSOID_SEGMENTS_RULE;
+        else if (key === "sides" && kind === "strandAlong") rule = STRAND_SIDES_RULE;
         if (key === "samples" && toleranceMode) continue;
         node[key] = clampSample(raw, scale, rule.min, rule.max);
         counter.scaledParams += 1;
@@ -109,27 +114,28 @@ export function scaleDeclResolution(decl: SceneDecl, scale: number): ResolutionS
     return hit;
   };
 
-  const walk = (value: unknown): void => {
+  const walk = (value: unknown, kindHint: string): void => {
     if (Array.isArray(value)) {
-      for (const item of value) walk(item);
+      for (const item of value) walk(item, kindHint);
       return;
     }
     if (!value || typeof value !== "object") return;
     const node = value as Record<string, unknown>;
+    const kind = typeof node["kind"] === "string" ? (node["kind"] as string) : kindHint;
     // 每个对象只在进入时缩放一次：parts 零件由下面的分支显式命中，不再回落到这里重复缩放。
-    scaleObject(node);
+    scaleObject(node, kind);
     for (const [key, raw] of Object.entries(node)) {
       // `solidSet` 的密度旋钮嵌在 `params.parts[]` 内层（parts 零件把自身字段当 params），
       // 顶层遍历够不到；这里显式下钻零件数组，否则建筑/陈设类 solidSet 配方 LOD 折不动。
       if (key === "parts" && Array.isArray(raw)) {
-        for (const part of raw) walk(part);
+        for (const part of raw) walk(part, kind);
         continue;
       }
-      walk(raw);
+      walk(raw, kind);
     }
   };
 
-  walk(clone);
+  walk(clone, "");
 
   return { decl: clone, scaledParams: counter.scaledParams, minRippleCycles: counter.minRippleCycles };
 }

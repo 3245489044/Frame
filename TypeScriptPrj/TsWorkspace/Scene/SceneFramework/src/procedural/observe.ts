@@ -27,7 +27,10 @@ export interface StreamEvent {
 
 type StreamSink = (event: StreamEvent) => void;
 
+/** 全局监听：跨调用生命周期挂载（兼容旧 attach 用法）。 */
 const sinks: StreamSink[] = [];
+/** 显式作用域监听：`withObservedStreams` 期间优先于全局监听，避免并发/嵌套串账。 */
+const scopedSinks: StreamSink[] = [];
 
 /** 挂一个监听，返回摘除函数（重复调用安全）。 */
 export function observeStreams(sink: StreamSink): () => void {
@@ -41,13 +44,46 @@ export function observeStreams(sink: StreamSink): () => void {
   };
 }
 
-/** 当前监听数；测试里用来断言"没有监听泄漏"。 */
-export function streamListenerCount(): number {
-  return sinks.length;
+/**
+ * 显式观测作用域：仅在 `fn` 同步执行期间接收事件，结束自动摘除。
+ * 作用域存在时优先派发给作用域监听，不向全局监听泄漏，避免并发生成串账。
+ */
+export function withObservedStreams<T>(sink: StreamSink, fn: () => T): T {
+  scopedSinks.push(sink);
+  try {
+    return fn();
+  } finally {
+    const index = scopedSinks.lastIndexOf(sink);
+    if (index >= 0) scopedSinks.splice(index, 1);
+  }
 }
 
-/** 广播一次派生。无监听时零分配。 */
+/** 当前有效监听数（全局 + 作用域）；测试里用来断言"没有监听泄漏"。 */
+export function streamListenerCount(): number {
+  return sinks.length + scopedSinks.length;
+}
+
+/** 是否有任意活跃监听；供调用方在构造事件对象前做零分配短路。 */
+export function hasStreamListeners(): boolean {
+  return sinks.length > 0 || scopedSinks.length > 0;
+}
+
+function dispatch(targets: readonly StreamSink[], event: StreamEvent): void {
+  for (let i = 0; i < targets.length; i += 1) {
+    try {
+      targets[i]!(event);
+    } catch {
+      // 观测是旁路：单个 sink 异常不能打断生成链路。
+    }
+  }
+}
+
+/** 广播一次派生。无监听时零分配；有作用域监听时优先派发给作用域。 */
 export function emitStream(event: StreamEvent): void {
+  if (scopedSinks.length > 0) {
+    dispatch(scopedSinks, event);
+    return;
+  }
   if (sinks.length === 0) return;
-  for (const sink of sinks) sink(event);
+  dispatch(sinks, event);
 }

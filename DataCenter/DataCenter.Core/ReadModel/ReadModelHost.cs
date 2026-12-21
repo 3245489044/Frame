@@ -68,8 +68,11 @@ public sealed class ReadModelHost
     {
         ArgumentNullException.ThrowIfNull(owner);
 
-        if (!_registry.TryGet(modelId, out var spec, out var projector, out var probe))
+        if (!_registry.TryGet(modelId, out var spec, out var projector, out var probe, out var readinessProbe))
             return ReadOutcome<T>.NotAttached("readmodel.not-registered:" + (modelId ?? string.Empty));
+
+        if (!IsReady(readinessProbe, owner))
+            return ReadOutcome<T>.NotAttached("readmodel.source-not-ready:" + spec.ModelId);
 
         var version = ReadModelVersionProbe.Resolve(spec, probe, owner);
         var cacheEnabled = CacheEnabled(spec);
@@ -122,9 +125,34 @@ public sealed class ReadModelHost
         var after = ReadModelVersionProbe.Resolve(spec, probe, owner);
         if (after != version)
             return ReadOutcome<T>.Stale(value, "readmodel.version-changed:" + spec.ModelId);
+        if (!IsReady(readinessProbe, owner))
+            return ReadOutcome<T>.Stale(value, "readmodel.source-not-ready:" + spec.ModelId);
 
         cache?.Put(owner, cacheKey, version, value);
         return ReadOutcome<T>.Ok(value);
+    }
+
+    /// <summary>失效指定模型缓存（能力/装配跃迁后可定向清理；下一读重新投影）。</summary>
+    public void Invalidate(string modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)) return;
+        _caches.TryRemove(modelId.Trim(), out _);
+    }
+
+    /// <summary>失效全部读模型缓存。</summary>
+    public void InvalidateAll() => _caches.Clear();
+
+    private static bool IsReady(Func<object, bool>? readinessProbe, object owner)
+    {
+        if (readinessProbe is null) return true;
+        try
+        {
+            return readinessProbe(owner);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>指定 owner 最近一次读是否命中缓存（遥测/诊断口径；无 owner 级汇总）。</summary>

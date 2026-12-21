@@ -193,6 +193,26 @@ public sealed class GatherHub
             var needClock = Stopwatch.StartNew();
             trace?.Invoke(new GatherTraceEvent(GatherTraceKind.NeedBegin, stage.Name, need.Domain, 0));
 
+            if (!IsReady(ReusePolicy, need))
+            {
+                if (need.Optional)
+                {
+                    values[need.Domain] = null;
+                    degraded.Add(need.Domain);
+                    decisions.Add(new GatherNeedDecision(need.Domain, false, "not-ready", needClock.ElapsedMilliseconds));
+                    trace?.Invoke(new GatherTraceEvent(
+                        GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
+                        GatherOutcome.Degraded));
+                    continue;
+                }
+
+                trace?.Invoke(new GatherTraceEvent(
+                    GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
+                    GatherOutcome.Failed));
+                throw new GatherStageFaultException(stage.Name, need.Domain,
+                    new InvalidOperationException("gather-source-not-ready:" + need.Domain));
+            }
+
             var unchanged = changed is not null && !changed.Contains(need.Scope);
             var localKey = LocalCacheKey(need);
             if (need.Reusable && unchanged && _localCache.TryGet(localKey, out var cached))
@@ -238,16 +258,15 @@ public sealed class GatherHub
                 continue;
             }
 
-            object? value;
+            object? raw;
             try
             {
-                value = await ProduceWithBudgetAsync(producer, need, stage.Name, ct).ConfigureAwait(false);
+                raw = await ProduceWithBudgetAsync(producer, need, stage.Name, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && need.Optional)
             {
                 // I2/I6：optional need 预算内未完成 ⇒ 一等降级（null 值 + Degraded 账），不否决阶段。
                 values[need.Domain] = null;
-                _localCache.Set(localKey, null);
                 degraded.Add(need.Domain);
                 decisions.Add(new GatherNeedDecision(need.Domain, false, "degraded", needClock.ElapsedMilliseconds));
                 trace?.Invoke(new GatherTraceEvent(
@@ -263,12 +282,57 @@ public sealed class GatherHub
                 throw;
             }
 
+            var produced = NormalizeProduced(raw);
+            if (produced.State == GatherValueState.Unavailable)
+            {
+                if (need.Optional)
+                {
+                    values[need.Domain] = null;
+                    degraded.Add(need.Domain);
+                    decisions.Add(new GatherNeedDecision(need.Domain, false, "unavailable", needClock.ElapsedMilliseconds));
+                    trace?.Invoke(new GatherTraceEvent(
+                        GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
+                        GatherOutcome.Degraded));
+                    continue;
+                }
+
+                trace?.Invoke(new GatherTraceEvent(
+                    GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
+                    GatherOutcome.Failed));
+                throw new GatherStageFaultException(stage.Name, need.Domain,
+                    new InvalidOperationException("gather-source-unavailable:" + (produced.Diagnostic ?? need.Domain)));
+            }
+
+            var value = produced.Value;
+            var afterReady = IsReady(ReusePolicy, need);
+            var cacheable = produced.Authoritative && afterReady && value is not null;
+            var decisionReason = missReason;
+            if (!produced.Authoritative)
+                decisionReason = "stale";
+            else if (!afterReady)
+                decisionReason = "not-ready";
+
+            if (cacheable && sharedKey is { } publishKey && ReusePolicy is { } publishPolicy)
+            {
+                var (afterKey, afterReason) = await ResolveSharedKeyAsync(need, ct).ConfigureAwait(false);
+                if (afterKey is { } currentKey && currentKey == publishKey)
+                {
+                    publishPolicy.Cache.Set(publishKey, value);
+                }
+                else
+                {
+                    cacheable = false;
+                    decisionReason = afterKey is null && !string.IsNullOrWhiteSpace(afterReason)
+                        ? afterReason!
+                        : "revision-changed";
+                }
+            }
+
             values[need.Domain] = value;
-            _localCache.Set(localKey, value);
-            if (sharedKey is { } publishKey && ReusePolicy is { } publishPolicy && value is not null)
-                publishPolicy.Cache.Set(publishKey, value);
+            if (cacheable)
+                _localCache.Set(localKey, value);
             gathered.Add(need.Domain);
-            decisions.Add(new GatherNeedDecision(need.Domain, false, missReason, needClock.ElapsedMilliseconds));
+            decisions.Add(new GatherNeedDecision(need.Domain, false, decisionReason, needClock.ElapsedMilliseconds));
             trace?.Invoke(new GatherTraceEvent(
                 GatherTraceKind.NeedEnd, stage.Name, need.Domain, needClock.ElapsedMilliseconds,
                 GatherOutcome.Gathered));
@@ -463,6 +527,22 @@ public sealed class GatherHub
         }
 
         return (new GatherCacheKey(policy.View, need.Domain, need.Scope, session!, revision!), "shared-miss");
+    }
+
+    private static GatherProduced NormalizeProduced(object? raw)
+        => raw is GatherProduced produced ? produced : GatherProduced.Ok(raw);
+
+    private static bool IsReady(GatherReusePolicy? policy, GatherNeedSpec need)
+    {
+        if (policy?.ReadyOf is null) return true;
+        try
+        {
+            return policy.ReadyOf(need);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>注册表 → 生产者适配（loc 反转：域 → location → 实现）。</summary>

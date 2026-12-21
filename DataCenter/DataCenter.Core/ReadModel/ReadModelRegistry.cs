@@ -12,7 +12,11 @@ namespace DataCenter.Core.ReadModel;
 /// </summary>
 public sealed class ReadModelRegistry
 {
-    private sealed record Entry(ReadModelSpec Spec, IReadModelProjector Projector, Func<object, long>? VersionProbe);
+    private sealed record Entry(
+        ReadModelSpec Spec,
+        IReadModelProjector Projector,
+        Func<object, long>? VersionProbe,
+        Func<object, bool>? ReadinessProbe);
 
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
@@ -21,7 +25,11 @@ public sealed class ReadModelRegistry
     /// <param name="spec">声明。</param>
     /// <param name="projector">投影实现（每模型恰一个）。</param>
     /// <param name="versionProbe">版本探针（<see cref="ReadModelVersionMode.Event"/> / <see cref="ReadModelVersionMode.GraphMembership"/> 必填）。</param>
-    public void Register(ReadModelSpec spec, IReadModelProjector projector, Func<object, long>? versionProbe = null)
+    public void Register(
+        ReadModelSpec spec,
+        IReadModelProjector projector,
+        Func<object, long>? versionProbe = null,
+        Func<object, bool>? readinessProbe = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(projector);
@@ -42,7 +50,7 @@ public sealed class ReadModelRegistry
         {
             if (_entries.ContainsKey(spec.ModelId))
                 throw new InvalidOperationException($"读模型 '{spec.ModelId}' 重复注册（每模型恰一个投影器）。");
-            _entries[spec.ModelId] = new Entry(spec, projector, versionProbe);
+            _entries[spec.ModelId] = new Entry(spec, projector, versionProbe, readinessProbe);
         }
     }
 
@@ -56,10 +64,20 @@ public sealed class ReadModelRegistry
         out ReadModelSpec spec,
         out IReadModelProjector projector,
         out Func<object, long>? versionProbe)
+        => TryGet(modelId, out spec, out projector, out versionProbe, out _);
+
+    /// <summary>按模型 id 查声明、投影器、版本探针与就绪探针（未注册 ⇒ false）。</summary>
+    public bool TryGet(
+        string modelId,
+        out ReadModelSpec spec,
+        out IReadModelProjector projector,
+        out Func<object, long>? versionProbe,
+        out Func<object, bool>? readinessProbe)
     {
         spec = null!;
         projector = null!;
         versionProbe = null;
+        readinessProbe = null;
         if (string.IsNullOrWhiteSpace(modelId)) return false;
 
         lock (_gate)
@@ -68,6 +86,7 @@ public sealed class ReadModelRegistry
             spec = entry.Spec;
             projector = entry.Projector;
             versionProbe = entry.VersionProbe;
+            readinessProbe = entry.ReadinessProbe;
             return true;
         }
     }

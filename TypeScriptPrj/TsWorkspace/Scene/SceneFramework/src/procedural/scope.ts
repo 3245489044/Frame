@@ -79,7 +79,13 @@ export class RandomScope<TStream> {
     this.onStream = options.onStream ?? emitStream;
   }
 
-  /** 根种子（`salted()` 用）；路径里必须有根层段。 */
+  /** 当前 scope 的派生 profile 标识（写进旁路事件，供账本做 profile 门禁）。 */
+  private profileId(): string {
+    if (this.hash === 'pair') return 'pair-v0';
+    return this.version === 'v1' ? 'layered-v1' : 'layered-v0';
+  }
+
+  /** 取根种子（`salted()` 用）；路径里必须有根层段。 */
   get raidSeed(): string {
     const root = this.segments[0];
     if (!root) throw new Error(`[scope] 空路径，无法取根种子：${this.describe()}`);
@@ -182,6 +188,7 @@ export class RandomScope<TStream> {
       layer: this.purposeLayer(purpose),
       purpose,
       hash: this.hash,
+      profile: this.profileId(),
     });
     if (this.hash === 'pair') {
       if (purpose.length > 0 || this.segments.length !== 2) {
@@ -204,6 +211,7 @@ export class RandomScope<TStream> {
       layer: this.segments[0]?.layer ?? '',
       purpose: `salted:${salt}`,
       hash: 'fnv',
+      profile: this.profileId(),
     });
     return this.factories.salted(seed, salt);
   }

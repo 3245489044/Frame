@@ -33,7 +33,7 @@
 
 import type { MaterialDecl, RepeatDecl, SceneBudget, SceneRecipe, Vec3Tuple } from "./schema.js";
 import type { PatternDecl, PatternPlacement, SceneDecl } from "scene-framework";
-import { PatternError, expandPattern, ROW_KIND_SCHEMA, surfacePresetAllowedForFamily } from "scene-framework";
+import { PatternError, expandPattern, ROW_KIND_SCHEMA, rowExtraFields, surfacePresetAllowedForFamily } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { evaluateVariableExpression } from "./derive.js";
 
@@ -69,6 +69,13 @@ const KIND_BY_CODE: Readonly<Record<string, string>> = {
   e: "ellipsoid",
   x: "extrude",
   s: "sweep",
+  f: "floor",
+  n: "panel",
+  r: "strandAlong",
+  q: "quadTopology",
+  h: "patchLayout",
+  g: "paramGrid",
+  z: "solidSet",
 };
 
 interface CompactRaw {
@@ -296,18 +303,96 @@ function decodePart(
   materials: readonly MaterialDecl[],
 ): PartSpec {
   const kind = KIND_BY_CODE[code] ?? code;
-  const matAt = kind === "crate" ? 2 : kind === "extrude" ? 2 : kind === "sweep" ? 3 : kind === "pillar" || kind === "pipe" ? 3 : 2;
-  const mat = row[offset + matAt];
+  // 材质下标相对 offset 的位置：solidSet 无单材质（0 占位，不读取）。
+  const MAT_AT: Readonly<Record<string, number>> = {
+    crate: 2, wall: 2, floor: 2, pillar: 3, pipe: 3, lathe: 2, extrude: 2, sweep: 3, ellipsoid: 2,
+    panel: 3, strandAlong: 2, quadTopology: 3, patchLayout: 4, paramGrid: 5, solidSet: 0,
+  };
+  const matAt = MAT_AT[kind] ?? 2;
+  const mat = kind === "solidSet" ? null : row[offset + matAt];
   let params: Record<string, unknown>;
   let baseLength: number;
 
-  if (kind === "crate" || kind === "wall") {
+  if (kind === "crate" || kind === "wall" || kind === "floor") {
     baseLength = 4;
-    const schema = kind === "wall" ? ROW_KIND_SCHEMA.w : ROW_KIND_SCHEMA.c;
+    const schema = kind === "wall" ? ROW_KIND_SCHEMA.w : kind === "floor" ? ROW_KIND_SCHEMA.f : ROW_KIND_SCHEMA.c;
     params = {
       size: readVec(row[offset + 1], `${label}.size`),
       bevel: typeof row[offset + 3] === "number" ? row[offset + 3] : schema.bevel,
       material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "panel") {
+    // ["n", pos, spine, sections, mi, sides, thickness, rot?, extra?]
+    baseLength = 6;
+    params = {
+      spine: row[offset + 1],
+      sections: row[offset + 2],
+      sides: typeof row[offset + 4] === "number" ? row[offset + 4] : ROW_KIND_SCHEMA.n.sides,
+      thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : ROW_KIND_SCHEMA.n.thickness,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "strandAlong") {
+    // ["r", pos, from, mi, count, length, spread, depth, width, widthEnd, thickness, bend, waveCycles, waveAmplitude, sides, stations, rot?, extra?]
+    baseLength = 15;
+    const d = ROW_KIND_SCHEMA.r;
+    const num = (at: number, fallback: number): number => (typeof row[offset + at] === "number" ? row[offset + at] as number : fallback);
+    params = {
+      from: row[offset + 1],
+      count: num(3, d.count),
+      length: num(4, d.length),
+      spread: num(5, d.spread),
+      depth: num(6, d.depth),
+      width: num(7, d.width),
+      widthEnd: num(8, d.widthEnd),
+      thickness: num(9, d.thickness),
+      bend: num(10, d.bend),
+      waveCycles: num(11, d.waveCycles),
+      waveAmplitude: num(12, d.waveAmplitude),
+      sides: num(13, d.sides),
+      stations: num(14, d.stations),
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "quadTopology") {
+    // ["q", pos, loops, bands, mi, thickness, rot?, extra?]
+    baseLength = 5;
+    params = {
+      loops: row[offset + 1],
+      bands: row[offset + 2],
+      thickness: typeof row[offset + 4] === "number" ? row[offset + 4] : ROW_KIND_SCHEMA.q.thickness,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "patchLayout") {
+    // ["h", pos, curves, patches, bands, mi, thickness, rot?, extra?]
+    baseLength = 6;
+    params = {
+      curves: row[offset + 1],
+      patches: row[offset + 2],
+      bands: row[offset + 3],
+      thickness: typeof row[offset + 5] === "number" ? row[offset + 5] : ROW_KIND_SCHEMA.h.thickness,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "paramGrid") {
+    // ["g", pos, map, holes, uLines, vLines, mi, nu, nv, thickness, rot?, extra?]
+    baseLength = 9;
+    params = {
+      map: row[offset + 1],
+      holes: row[offset + 2],
+      // 紧凑行用 [] 表示「未显式给线」；builder 口径是 undefined 才按 nu/nv 等分，空数组会切出零柱网格。
+      uLines: (Array.isArray(row[offset + 3]) && (row[offset + 3] as unknown[]).length > 0 ? row[offset + 3] : undefined),
+      vLines: (Array.isArray(row[offset + 4]) && (row[offset + 4] as unknown[]).length > 0 ? row[offset + 4] : undefined),
+      nu: typeof row[offset + 6] === "number" ? row[offset + 6] : ROW_KIND_SCHEMA.g.nu,
+      nv: typeof row[offset + 7] === "number" ? row[offset + 7] : ROW_KIND_SCHEMA.g.nv,
+      thickness: typeof row[offset + 8] === "number" ? row[offset + 8] : ROW_KIND_SCHEMA.g.thickness,
+      material: readMaterialId(mat, materials, `${label}.material`),
+    };
+  } else if (kind === "solidSet") {
+    // ["z", pos, buckets, parts, crease, ao, rot?, extra?]：材质桶自带材质，无单材质槽。
+    baseLength = 5;
+    params = {
+      buckets: row[offset + 1],
+      parts: row[offset + 2],
+      crease: typeof row[offset + 3] === "number" ? row[offset + 3] : ROW_KIND_SCHEMA.z.crease,
+      ao: row[offset + 4] ?? ROW_KIND_SCHEMA.z.ao,
     };
   } else if (kind === "pillar") {
     baseLength = 6;
@@ -368,13 +453,15 @@ function decodePart(
     };
   }
 
+  // 行尾 extra 字典：键 → builder 参数名由 scene-framework 的 ROW_EXTRA_SCHEMA 驱动
+  // （bs→bevelSegments、bl→bulge、w→warp；其余 l/s/e 的 encodable 键同名透传）。
+  // `{}` 占位保持：空对象不写任何参数。未登记键保持旧行为（忽略）。
   const extra = row[offset + baseLength + 1];
   if (extra && typeof extra === "object" && !Array.isArray(extra)) {
     const detail = extra as Record<string, unknown>;
-    if (typeof detail["bs"] === "number") params["bevelSegments"] = detail["bs"];
-    if (typeof detail["bl"] === "number") params["bulge"] = detail["bl"];
-    // 曲面修饰：尾槽 w = 沿轴半径函数（{axis, f:[[t,k]…], tip?}），由 crate/wall 等盒类图元消费
-    if (detail["w"] && typeof detail["w"] === "object") params["warp"] = detail["w"];
+    for (const field of rowExtraFields(code)) {
+      if (detail[field.key] !== undefined) params[field.param] = detail[field.key];
+    }
   }
 
   return { kind, params, baseLength };
@@ -435,7 +522,7 @@ function compactPlaceSpec(
   const rawCode = row["k"] ?? row["kind"];
   const code = typeof rawCode === "string" ? rawCode : "c";
   if (!KIND_BY_CODE[code]) {
-    fail("recipe/place-invalid", `parts[${index}].k 未知: ${code}（可用 c / w / p / l / t / e）`, { code });
+    fail("recipe/place-invalid", `parts[${index}].k 未知: ${code}（可用 ${Object.keys(KIND_BY_CODE).join(" / ")}）`, { code });
   }
   const mat = row["m"] ?? row["material"] ?? 0;
   const zero = [0, 0, 0];
@@ -448,6 +535,29 @@ function compactPlaceSpec(
     synthetic = [code, zero, row["r"] ?? row["radius"], row["len"] ?? row["length"], mat, row["seg"] ?? row["segments"], row["fil"] ?? row["fillet"] ?? ROW_KIND_SCHEMA.t.fillet];
   } else if (code === "e") {
     synthetic = [code, zero, row["s"] ?? row["size"], mat, row["seg"] ?? row["segments"], row["rings"] ?? ROW_KIND_SCHEMA.e.rings];
+  } else if (code === "f") {
+    synthetic = [code, zero, row["s"] ?? row["size"], mat, row["b"] ?? row["bevel"] ?? ROW_KIND_SCHEMA.f.bevel];
+  } else if (code === "n") {
+    synthetic = [code, zero, row["spine"], row["sections"], mat, row["sides"] ?? ROW_KIND_SCHEMA.n.sides, row["thickness"] ?? ROW_KIND_SCHEMA.n.thickness];
+  } else if (code === "r") {
+    const d = ROW_KIND_SCHEMA.r;
+    synthetic = [
+      code, zero, row["from"] ?? zero, mat,
+      row["count"] ?? d.count, row["length"] ?? d.length, row["spread"] ?? d.spread, row["depth"] ?? d.depth,
+      row["width"] ?? d.width, row["widthEnd"] ?? d.widthEnd, row["thickness"] ?? d.thickness, row["bend"] ?? d.bend,
+      row["waveCycles"] ?? d.waveCycles, row["waveAmplitude"] ?? d.waveAmplitude,
+      row["sides"] ?? d.sides, row["stations"] ?? d.stations,
+    ];
+  } else if (code === "q") {
+    synthetic = [code, zero, row["loops"] ?? [], row["bands"] ?? [], mat, row["thickness"] ?? ROW_KIND_SCHEMA.q.thickness];
+  } else if (code === "h") {
+    synthetic = [code, zero, row["curves"] ?? [], row["patches"] ?? [], row["bands"] ?? [], mat, row["thickness"] ?? ROW_KIND_SCHEMA.h.thickness];
+  } else if (code === "g") {
+    const d = ROW_KIND_SCHEMA.g;
+    synthetic = [code, zero, row["map"] ?? {}, row["holes"] ?? [], row["uLines"] ?? [], row["vLines"] ?? [], mat, row["nu"] ?? d.nu, row["nv"] ?? d.nv, row["thickness"] ?? d.thickness];
+  } else if (code === "z") {
+    const d = ROW_KIND_SCHEMA.z;
+    synthetic = [code, zero, row["buckets"] ?? [], row["parts"] ?? [], row["crease"] ?? d.crease, row["ao"] ?? d.ao];
   } else {
     // crate 行在 parts 里省略代号（第 0 位直接是坐标），合成行必须同构。
     synthetic = code === "c"
@@ -456,9 +566,10 @@ function compactPlaceSpec(
   }
   const offset = code === "c" ? 0 : 1;
   const part = decodePart(code, synthetic, offset, `parts[${index}]`, materials);
-  if (typeof row["bs"] === "number") part.params["bevelSegments"] = row["bs"];
-  if (typeof row["bl"] === "number") part.params["bulge"] = row["bl"];
-  if (row["w"] && typeof row["w"] === "object") part.params["warp"] = row["w"];
+  // 阵列行平铺键里的 extra 字典字段（与行尾对象同一张表，避免两份白名单）。
+  for (const field of rowExtraFields(code)) {
+    if (row[field.key] !== undefined) part.params[field.param] = row[field.key];
+  }
 
   const raw = row["pat"] ?? row["pattern"];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {

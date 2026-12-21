@@ -29,6 +29,48 @@ export interface DecodedRow {
   sides?: number;
   refine?: number;
   rings?: number;
+  /** 地坪 f 复用 size/bevel；参数板 n 复用 spine/sides/thick。 */
+  sections?: unknown;
+  /** 垂条 r */
+  from?: Vec3;
+  count?: number;
+  length?: number;
+  spread?: number;
+  width?: number;
+  widthEnd?: number;
+  bend?: number;
+  waveCycles?: number;
+  waveAmplitude?: number;
+  stations?: number;
+  /** 结构型 kind 槽（q/h/g/z） */
+  loops?: unknown;
+  bands?: unknown;
+  curves?: unknown;
+  patches?: unknown;
+  map?: unknown;
+  holes?: unknown;
+  uLines?: unknown;
+  vLines?: unknown;
+  nu?: number;
+  nv?: number;
+  buckets?: unknown;
+  parts?: unknown;
+  crease?: number;
+  ao?: unknown;
+}
+
+/** 行尾统一布局 `[rot?, extra?]`：按类型扫描，数字占位（0）忽略。 */
+function readTail(items: readonly unknown[]): { rot: Vec3 | null; extra: Record<string, unknown> | null } {
+  let rot: Vec3 | null = null;
+  let extra: Record<string, unknown> | null = null;
+  for (const item of items) {
+    if (Array.isArray(item) && item.length === 3 && item.every((v) => typeof v === "number")) {
+      rot = [item[0], item[1], item[2]] as Vec3;
+    } else if (item && typeof item === "object" && !Array.isArray(item)) {
+      extra = item as Record<string, unknown>;
+    }
+  }
+  return { rot, extra };
 }
 
 export function decodeRow(row: Array<number | string | object | null>): DecodedRow {
@@ -40,43 +82,92 @@ export function decodeRow(row: Array<number | string | object | null>): DecodedR
     d.size = row[o + 1] as Vec3;
     d.mi = row[o + 2] as number;
     d.bevel = row[o + 3] as number;
-    const rest = row.slice(o + 4);
-    d.rot = (rest.find((x) => Array.isArray(x) && (x as unknown[]).length === 3) as Vec3) ?? null;
-    d.extra = (rest.find((x) => x && typeof x === "object" && !Array.isArray(x)) as Record<string, unknown>) ?? null;
+    const tail = readTail(row.slice(o + 4));
+    d.rot = tail.rot;
+    d.extra = tail.extra;
     return d;
   }
   if (k === "p") {
     d.pos = row[1] as Vec3; d.r = row[2] as number; d.h = row[3] as number; d.mi = row[4] as number;
-    d.seg = row[5] as number; d.fil = row[6] as number; d.rot = (row[7] as Vec3) ?? null;
+    d.seg = row[5] as number; d.fil = row[6] as number;
+    const tail = readTail(row.slice(7)); d.rot = tail.rot; d.extra = tail.extra;
     return d;
   }
   if (k === "t") {
-    // ["t", pos, r, len, mi, seg, fil, rot?] —— 第 6 槽是端部圆角 fil（builder pipe.fillet 消费）。
+    // ["t", pos, r, len, mi, seg, fil, rot?, extra?] —— 第 6 槽是端部圆角 fil（builder pipe.fillet 消费）。
     d.pos = row[1] as Vec3; d.r = row[2] as number; d.len = row[3] as number; d.mi = row[4] as number;
-    d.seg = row[5] as number; d.fil = row[6] as number; d.rot = (row[7] as Vec3) ?? null;
+    d.seg = row[5] as number; d.fil = row[6] as number;
+    const tail = readTail(row.slice(7)); d.rot = tail.rot; d.extra = tail.extra;
     return d;
   }
   if (k === "l") {
     d.pos = row[1] as Vec3; d.profile = row[2] as [number, number][]; d.mi = row[3] as number;
-    d.seg = row[4] as number; d.refine = row[5] as number; d.thick = row[6] as number; d.rot = (row[7] as Vec3) ?? null;
+    d.seg = row[4] as number; d.refine = row[5] as number; d.thick = row[6] as number;
+    const tail = readTail(row.slice(7)); d.rot = tail.rot; d.extra = tail.extra;
     return d;
   }
   if (k === "x") {
-    // ["x", pos, outline, mi, depth, bevel, rot?]
+    // ["x", pos, outline, mi, depth, bevel, rot?, extra?]
     d.pos = row[1] as Vec3; d.outline = row[2] as [number, number][]; d.mi = row[3] as number;
-    d.depth = row[4] as number; d.bevel = row[5] as number; d.rot = (row[6] as Vec3) ?? null;
+    d.depth = row[4] as number; d.bevel = row[5] as number;
+    const tail = readTail(row.slice(6)); d.rot = tail.rot; d.extra = tail.extra;
     return d;
   }
   if (k === "s") {
-    // ["s", pos, spine, radii, mi, sides, refine, thick, rot?]
+    // ["s", pos, spine, radii, mi, sides, refine, thick, rot?, extra?]
     d.pos = (row[1] as Vec3) ?? [0, 0, 0]; d.spine = row[2] as Vec3[]; d.radii = row[3] as number | number[];
     d.mi = row[4] as number; d.sides = row[5] as number; d.refine = row[6] as number;
-    d.thick = row[7] as number; d.rot = (row[8] as Vec3) ?? null;
+    d.thick = row[7] as number;
+    const tail = readTail(row.slice(8)); d.rot = tail.rot; d.extra = tail.extra;
     return d;
   }
   if (k === "e") {
     d.pos = row[1] as Vec3; d.size = row[2] as Vec3; d.mi = row[3] as number;
-    d.seg = row[4] as number; d.rings = row[5] as number; d.rot = (row[6] as Vec3) ?? null;
+    d.seg = row[4] as number; d.rings = row[5] as number;
+    const tail = readTail(row.slice(6)); d.rot = tail.rot; d.extra = tail.extra;
+    return d;
+  }
+  if (k === "f") {
+    // ["f", pos, size, mi, bevel, rot?, extra?]
+    d.pos = row[1] as Vec3; d.size = row[2] as Vec3; d.mi = row[3] as number; d.bevel = row[4] as number;
+    const tail = readTail(row.slice(5)); d.rot = tail.rot; d.extra = tail.extra;
+    return d;
+  }
+  if (k === "n") {
+    // ["n", pos, spine, sections, mi, sides, thickness, rot?, extra?]
+    d.pos = row[1] as Vec3; d.spine = row[2] as Vec3[]; d.sections = row[3]; d.mi = row[4] as number;
+    d.sides = row[5] as number; d.thick = row[6] as number;
+    const tail = readTail(row.slice(7)); d.rot = tail.rot; d.extra = tail.extra;
+    return d;
+  }
+  if (k === "r") {
+    // ["r", pos, from, mi, count, length, spread, depth, width, widthEnd, thickness, bend, waveCycles, waveAmplitude, sides, stations, rot?, extra?]
+    d.pos = row[1] as Vec3; d.from = row[2] as Vec3; d.mi = row[3] as number;
+    d.count = row[4] as number; d.length = row[5] as number; d.spread = row[6] as number; d.depth = row[7] as number;
+    d.width = row[8] as number; d.widthEnd = row[9] as number; d.thick = row[10] as number; d.bend = row[11] as number;
+    d.waveCycles = row[12] as number; d.waveAmplitude = row[13] as number; d.sides = row[14] as number; d.stations = row[15] as number;
+    const tail = readTail(row.slice(16)); d.rot = tail.rot; d.extra = tail.extra;
+    return d;
+  }
+  if (k === "q") {
+    d.pos = row[1] as Vec3; d.loops = row[2]; d.bands = row[3]; d.mi = row[4] as number; d.thick = row[5] as number;
+    const tail = readTail(row.slice(6)); d.rot = tail.rot; d.extra = tail.extra;
+    return d;
+  }
+  if (k === "h") {
+    d.pos = row[1] as Vec3; d.curves = row[2]; d.patches = row[3]; d.bands = row[4]; d.mi = row[5] as number; d.thick = row[6] as number;
+    const tail = readTail(row.slice(7)); d.rot = tail.rot; d.extra = tail.extra;
+    return d;
+  }
+  if (k === "g") {
+    d.pos = row[1] as Vec3; d.map = row[2]; d.holes = row[3]; d.uLines = row[4]; d.vLines = row[5]; d.mi = row[6] as number;
+    d.nu = row[7] as number; d.nv = row[8] as number; d.thick = row[9] as number;
+    const tail = readTail(row.slice(10)); d.rot = tail.rot; d.extra = tail.extra;
+    return d;
+  }
+  if (k === "z") {
+    d.pos = row[1] as Vec3; d.buckets = row[2]; d.parts = row[3]; d.crease = row[4] as number; d.ao = row[5];
+    const tail = readTail(row.slice(6)); d.rot = tail.rot; d.extra = tail.extra;
     return d;
   }
   throw new Error(`archetype/unknown-row: 未知行类型 ${k}`);
@@ -99,7 +190,7 @@ export function rotSigned(rot?: Vec3 | null): number[][] {
 const rotAbs = (rot?: Vec3 | null): number[][] => rotSigned(rot).map((r) => r.map(Math.abs));
 
 function localAABB(d: DecodedRow): [Vec3, Vec3] | null {
-  if (d.k === "c" || d.k === "w" || d.k === "e") {
+  if (d.k === "c" || d.k === "w" || d.k === "e" || d.k === "f") {
     const s = d.size as Vec3;
     const h: Vec3 = [Math.abs(s[0]) / 2, Math.abs(s[1]) / 2, Math.abs(s[2]) / 2];
     return [[-h[0], -h[1], -h[2]], h];
@@ -125,8 +216,117 @@ function radiiOf(value: unknown): number[] {
   });
 }
 
+/** 局部盒 → 世界盒（8 角旋转 + 平移）；结构型 kind 共用。 */
+function boxToWorld(lo: Vec3, hi: Vec3, pos: Vec3, rot?: Vec3 | null): RowBox {
+  const R = rotSigned(rot);
+  const outLo: Vec3 = [Infinity, Infinity, Infinity];
+  const outHi: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
+    const w = [0, 1, 2].map((a) => pos[a] + R[a][0] * x + R[a][1] * y + R[a][2] * z);
+    for (let a = 0; a < 3; a += 1) { outLo[a] = Math.min(outLo[a], w[a]); outHi[a] = Math.max(outHi[a], w[a]); }
+  }
+  return { lo: outLo, hi: outHi };
+}
+
+function asVec3(value: unknown): Vec3 | null {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const [a, b, c] = value as unknown[];
+  return typeof a === "number" && typeof b === "number" && typeof c === "number" ? [a, b, c] : null;
+}
+
+/** 递归收集结构里的数字（solidSet 包围盒近似用）。 */
+function collectNumbers(value: unknown, out: number[], depth = 0): void {
+  if (depth > 8) return;
+  if (typeof value === "number" && Number.isFinite(value)) { out.push(value); return; }
+  if (Array.isArray(value)) { for (const item of value) collectNumbers(item, out, depth + 1); return; }
+  if (value && typeof value === "object") {
+    for (const key of ["pos", "size", "z", "radius", "length", "profile", "sections", "points", "center", "radii", "rot"]) {
+      const item = (value as Record<string, unknown>)[key];
+      if (item !== undefined) collectNumbers(item, out, depth + 1);
+    }
+  }
+}
+
 /** 单行包围盒；旋成体用剖面点求局部盒再转 8 个角，其余用 |R|·半尺寸 */
 export function rowAABB(d: DecodedRow): RowBox | null {
+  if (d.k === "n") {
+    const spine = d.spine ?? [];
+    if (spine.length < 2) return null;
+    const sections = Array.isArray(d.sections) ? (d.sections as Array<Record<string, unknown>>) : [];
+    const rmax = Math.max(0, ...sections.map((s) => (typeof s?.r === "number" ? Math.abs(s.r) : 0)));
+    const lo: Vec3 = [Math.min(...spine.map((p) => p[0])) - rmax, Math.min(...spine.map((p) => p[1])) - rmax, Math.min(...spine.map((p) => p[2])) - rmax];
+    const hi: Vec3 = [Math.max(...spine.map((p) => p[0])) + rmax, Math.max(...spine.map((p) => p[1])) + rmax, Math.max(...spine.map((p) => p[2])) + rmax];
+    return boxToWorld(lo, hi, d.pos, d.rot);
+  }
+  if (d.k === "r") {
+    const f = d.from ?? [0, 0, 0];
+    const hx = Math.abs(d.spread ?? 0) / 2 + Math.abs(d.width ?? 0) / 2;
+    const hz = Math.abs(d.width ?? 0) / 2 + Math.abs(d.depth ?? 0) + Math.abs(d.bend ?? 0) + Math.abs(d.thick ?? 0);
+    const lo: Vec3 = [f[0] - hx, f[1] - Math.abs(d.length ?? 0), f[2] - hz];
+    const hi: Vec3 = [f[0] + hx, f[1], f[2] + hz];
+    return boxToWorld(lo, hi, d.pos, d.rot);
+  }
+  if (d.k === "q") {
+    const loops = Array.isArray(d.loops) ? (d.loops as Array<Record<string, unknown>>) : [];
+    if (!loops.length) return null;
+    const lo: Vec3 = [Infinity, Infinity, Infinity];
+    const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (const loop of loops) {
+      const c = asVec3(loop?.center) ?? [0, 0, 0];
+      const radii = Array.isArray(loop?.radii) ? (loop.radii as number[]) : [0];
+      const r = Math.max(0, ...radii.map((v) => Math.abs(Number(v) || 0)));
+      for (let a = 0; a < 3; a += 1) { lo[a] = Math.min(lo[a], c[a] - r); hi[a] = Math.max(hi[a], c[a] + r); }
+    }
+    return boxToWorld(lo, hi, d.pos, d.rot);
+  }
+  if (d.k === "h") {
+    const curves = Array.isArray(d.curves) ? (d.curves as Array<Record<string, unknown>>) : [];
+    const lo: Vec3 = [Infinity, Infinity, Infinity];
+    const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (const curve of curves) {
+      const points = Array.isArray(curve?.points) ? (curve.points as unknown[]) : [];
+      for (const raw of points) {
+        const p = asVec3(raw);
+        if (!p) continue;
+        for (let a = 0; a < 3; a += 1) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); }
+      }
+    }
+    if (!Number.isFinite(lo[0])) return null;
+    return boxToWorld(lo, hi, d.pos, d.rot);
+  }
+  if (d.k === "g") {
+    const map = d.map && typeof d.map === "object" ? (d.map as Record<string, unknown>) : {};
+    const stations = Array.isArray(map.stations) ? (map.stations as Array<Record<string, unknown>>) : [];
+    const lo: Vec3 = [Infinity, Infinity, Infinity];
+    const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (const st of stations) {
+      const points = Array.isArray(st?.points) ? (st.points as unknown[]) : null;
+      if (points) {
+        for (const raw of points) {
+          const p = asVec3(raw); if (!p) continue;
+          for (let a = 0; a < 3; a += 1) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); }
+        }
+        continue;
+      }
+      const c = asVec3(st?.center) ?? [0, 0, 0];
+      const radii = Array.isArray(st?.radii) ? (st.radii as number[]) : [0, 0];
+      const rx = Math.abs(Number(radii[0]) || 0); const rz = Math.abs(Number(radii[1]) || 0);
+      lo[0] = Math.min(lo[0], c[0] - rx); hi[0] = Math.max(hi[0], c[0] + rx);
+      lo[1] = Math.min(lo[1], c[1]); hi[1] = Math.max(hi[1], c[1]);
+      lo[2] = Math.min(lo[2], c[2] - rz); hi[2] = Math.max(hi[2], c[2] + rz);
+    }
+    if (!Number.isFinite(lo[0])) return null;
+    return boxToWorld(lo, hi, d.pos, d.rot);
+  }
+  if (d.k === "z") {
+    const raw: number[] = [];
+    collectNumbers(d.parts, raw);
+    collectNumbers(d.buckets, raw);
+    if (!raw.length) return null;
+    const lo: Vec3 = [Math.min(...raw), Math.min(...raw), Math.min(...raw)];
+    const hi: Vec3 = [Math.max(...raw), Math.max(...raw), Math.max(...raw)];
+    return boxToWorld(lo, hi, d.pos, d.rot);
+  }
   if (d.k === "x") {
     const outline = d.outline ?? [];
     if (!outline.length) return null;
@@ -222,11 +422,11 @@ export function recipeAABB(parts: Array<Array<number | string | object | null>>)
 
 /** 圆角是否被 toRow 夹到 min(size)·0.2 */
 export function isClampedBevel(d: DecodedRow): boolean {
-  if (d.k !== "c" && d.k !== "w") return false;
+  if (d.k !== "c" && d.k !== "w" && d.k !== "f") return false;
   if (d.bevel === undefined || !d.size) return false;
   const minSide = Math.min(...d.size.map(Math.abs));
   const cap = Math.round(minSide * 0.2 * 10000) / 10000;
-  const nominal = d.k === "w" ? 0.008 : 0.012;
+  const nominal = d.k === "w" ? 0.008 : d.k === "f" ? 0.02 : 0.012;
   return Math.abs(d.bevel - cap) <= 1e-9 && Math.abs(d.bevel - nominal) > 1e-9;
 }
 

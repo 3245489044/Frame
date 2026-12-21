@@ -397,8 +397,8 @@ export type {
   RecipeOptions,
 } from "./assembly/archetypeRuntime.js";
 export { MATERIALS, SOFT_TRI_LIMIT, WHEEL_DETAIL, bevelSegmentsFor, defaultBevelSegments, resolveBevel, bevelRatioFor, assertParams, budgetOf, buildPropRecipe, paramDefaults, r4, toRow, triOf } from "./assembly/archetypeRuntime.js";
-export type { RowKind } from "./assembly/rowSchema.js";
-export { ROW_KIND_SCHEMA, ROW_EXTRA_KEYS } from "./assembly/rowSchema.js";
+export type { RowKind, RowExtraField } from "./assembly/rowSchema.js";
+export { ROW_KIND_SCHEMA, ROW_EXTRA_KEYS, ROW_EXTRA_SCHEMA, rowExtraFields, rowExtraField } from "./assembly/rowSchema.js";
 export { CONTAINER_GROUPS } from "./assembly/archetypeContainer.js";
 export type { DecodedRow, RowBox, RecipeAABB } from "./assembly/archetypeBounds.js";
 export { decodeRow, isClampedBevel, recipeAABB, rowAABB, rotSigned } from "./assembly/archetypeBounds.js";

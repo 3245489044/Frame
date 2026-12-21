@@ -67,6 +67,10 @@ export interface LedgerGateOptions {
   readonly allowedPathPrefixes?: readonly string[];
   /** 必须被实际派生（流或抽取）的实体：id + 路径前缀；没出现判 `missing-entity`。 */
   readonly requiredEntities?: readonly { readonly id: string; readonly pathPrefix: string }[];
+  /** 要求每条流事件都带 profile（缺省判 `profile-undeclared`）。 */
+  readonly requireProfile?: boolean;
+  /** 允许的 profile 白名单；出现白名单外的 profile 判 `profile-unexpected`。 */
+  readonly allowedProfiles?: readonly string[];
 }
 
 export class RandomLedger {
@@ -74,6 +78,9 @@ export class RandomLedger {
   private readonly streams: StreamEvent[] = [];
   private readonly streamByLayer = new Map<string, number>();
   private readonly streamByPurpose = new Map<string, number>();
+  /** 同一派生键只能对应一个身份（层 + 路径 + 目的）；不同身份共用同键即撞键。 */
+  private readonly streamOwners = new Map<string, { readonly layer: string; readonly path: string; readonly purpose: string }>();
+  private readonly collisions: string[] = [];
   private readonly registry?: LedgerRegistry;
 
   constructor(registry?: LedgerRegistry) {
@@ -90,6 +97,20 @@ export class RandomLedger {
     this.streamByLayer.set(event.layer, (this.streamByLayer.get(event.layer) ?? 0) + 1);
     const purpose = event.purpose.length > 0 ? event.purpose : '(无目的)';
     this.streamByPurpose.set(purpose, (this.streamByPurpose.get(purpose) ?? 0) + 1);
+    const owner = this.streamOwners.get(event.key);
+    if (!owner) {
+      this.streamOwners.set(event.key, { layer: event.layer, path: event.path, purpose: event.purpose });
+    } else if (owner.layer !== event.layer || owner.path !== event.path || owner.purpose !== event.purpose) {
+      const identity = `${event.layer}|${event.path}|${event.purpose || '(无目的)'}`;
+      this.collisions.push(
+        `key-collision: 键 "${event.key}" 同时对应 ${owner.layer}|${owner.path}|${owner.purpose || '(无目的)'} 与 ${identity}`,
+      );
+    }
+  }
+
+  /** 本次生成中检测到的撞键（同键不同身份）。 */
+  keyCollisions(): readonly string[] {
+    return this.collisions;
   }
 
   record(event: DrawEvent): void {
@@ -169,7 +190,15 @@ export class RandomLedger {
         if (!allow.has(layer)) push(`layer-unused: ${layer} 声明了但本次一次没派生`);
       }
     }
+    for (const collision of this.collisions) push(collision);
+    const allowedProfiles = options.allowedProfiles ? new Set(options.allowedProfiles) : null;
     for (const event of this.streams) {
+      if (options.requireProfile && !event.profile) {
+        push(`profile-undeclared: ${event.path} 的流 "${event.key}" 未标派生 profile`);
+      }
+      if (allowedProfiles && event.profile && !allowedProfiles.has(event.profile)) {
+        push(`profile-unexpected: ${event.path} 的流 "${event.key}" 使用未允许 profile "${event.profile}"`);
+      }
       if (this.registry?.validatePath) {
         if (event.segments) {
           const pathIssues = this.registry.validatePath(event.segments);

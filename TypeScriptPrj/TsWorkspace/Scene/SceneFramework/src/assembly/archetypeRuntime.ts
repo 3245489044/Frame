@@ -16,7 +16,7 @@ export type Vec3 = [number, number, number];
 
 import { composeWheelParts, type DetailLevel } from "./component.js";
 import { roundTo } from "../math/num.js";
-import { ROW_KIND_SCHEMA } from "./rowSchema.js";
+import { ROW_KIND_SCHEMA, rowExtraFields } from "./rowSchema.js";
 
 export interface MaterialDef {
   id: string;
@@ -98,8 +98,8 @@ export const MATERIALS: Record<string, MaterialDef> = {
   water: { id: "m_water", color: [0.1, 0.18, 0.21], rough: 0.12, metal: 0.15, surface: 2 },
 };
 
-/** 零件类型：c 盒 / w 墙板 / p 柱 / t 管 / l 旋成 / e 椭球 / x 挤出 / s 扫掠 */
-export type PartKind = "c" | "w" | "p" | "t" | "l" | "e" | "x" | "s";
+/** 零件类型：c 盒 / w 墙板 / p 柱 / t 管 / l 旋成 / e 椭球 / x 挤出 / s 扫掠 / f 地坪 / n 参数板 / r 垂条 / q 环带 / h 面片 / g 参数域网格 / z 多实体 */
+export type PartKind = "c" | "w" | "p" | "t" | "l" | "e" | "x" | "s" | "f" | "n" | "r" | "q" | "h" | "g" | "z";
 
 export interface PartSpec {
   k: PartKind;
@@ -145,6 +145,62 @@ export interface PartSpec {
   spine?: Vec3[];
   radii?: number | number[];
   sides?: number;
+  /**
+   * 尾槽 extra 字典字段（P1-1）：字段名与 `ROW_EXTRA_SCHEMA` 的 `field` 一一对应，
+   * 只有登记在该行码 encodable 表里的字段才会写进行尾字典（见 rowSchema.ts）。
+   */
+  adaptive?: boolean;
+  stationBudget?: number;
+  arcStartDeg?: number;
+  arcLengthDeg?: number;
+  arcStartEndDeg?: number;
+  arcLengthEndDeg?: number;
+  pleats?: unknown;
+  ringSpacing?: string;
+  ripple?: unknown;
+  plates?: unknown;
+  widthAxis?: string;
+  section?: unknown;
+  clampToSpine?: boolean;
+  capStart?: boolean;
+  capEnd?: boolean;
+  relief?: unknown;
+  openings?: unknown;
+  /** 参数板 n：截面站表 [{t,r,arc?}]、下摆 hem、自由轮廓 panelOutline、皱褶 wrinkle。 */
+  sections?: unknown;
+  hem?: unknown;
+  panelOutline?: unknown;
+  wrinkle?: unknown;
+  /** 垂条 r：起点 / 条数 / 长度 / 跨距 / 推进 / 起止宽 / 弯曲 / 波数 / 振幅 / 站数。 */
+  from?: Vec3;
+  count?: number;
+  length?: number;
+  spread?: number;
+  width?: number;
+  widthEnd?: number;
+  bend?: number;
+  waveCycles?: number;
+  waveAmplitude?: number;
+  stations?: number;
+  /** 环带 q：闭环表 / 环带表。 */
+  loops?: unknown;
+  bands?: unknown;
+  /** 面片布局 h：命名曲线 / Coons 片 / 环带片。 */
+  curves?: unknown;
+  patches?: unknown;
+  /** 参数域网格 g：映射 / 孔表 / 归一化线 / 格数 / 域内形变。 */
+  map?: unknown;
+  holes?: unknown;
+  uLines?: unknown;
+  vLines?: unknown;
+  nu?: number;
+  nv?: number;
+  gridField?: unknown;
+  /** 多实体 z：材质桶 / 实体表 / 折痕角 / 接触 AO。 */
+  buckets?: unknown;
+  parts?: unknown;
+  crease?: number;
+  ao?: unknown;
   /** 弧度 */
   rot?: Vec3;
 }
@@ -187,7 +243,21 @@ export interface PropGroup {
   note?: string;
 }
 
-export const r4 = (v: number): number => roundTo(v, 4);
+export const r4 = (v: number): number => {
+  const out = roundTo(v, 4);
+  return out === 0 ? 0 : out; // 归一 -0，保证逐字节比较与 JSON 往返稳定
+};
+/** 结构槽数值叶统一 r4：编译期求值/反推重建产生的浮点尾差不得进入行字节。 */
+function roundLeaves<T>(value: T): T {
+  if (typeof value === "number") return r4(value as number) as unknown as T;
+  if (Array.isArray(value)) return value.map((item) => roundLeaves(item)) as unknown as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = roundLeaves(v);
+    return out as T;
+  }
+  return value;
+}
 export const vec3 = (v: Vec3): Vec3 => [r4(v[0]), r4(v[1]), r4(v[2])];
 
 /**
@@ -200,61 +270,107 @@ export function resolveBevel(p: PartSpec): number {
   const size = (p.size as Vec3 | undefined) ?? [0, 0, 0];
   const minSide = Math.min(...size.map((v) => Math.abs(v)));
   const br = p.br === "auto" ? bevelRatioFor(minSide) : p.br;
-  const raw = br !== undefined ? br * minSide : (p.bevel ?? (p.k === "w" ? ROW_KIND_SCHEMA.w.bevel : ROW_KIND_SCHEMA.c.bevel));
+  const raw = br !== undefined
+    ? br * minSide
+    : (p.bevel ?? (p.k === "w" ? ROW_KIND_SCHEMA.w.bevel : p.k === "f" ? ROW_KIND_SCHEMA.f.bevel : ROW_KIND_SCHEMA.c.bevel));
   if (!(raw > 0) || !(minSide > 0)) return 0;
   return Math.min(raw, minSide * 0.2);
 }
 
+/** 行尾 extra 字典的唯一写口：按 `ROW_EXTRA_SCHEMA[行码]` 从 PartSpec 取 encodable 字段。 */
+function extraOfRow(p: PartSpec): Record<string, unknown> | undefined {
+  const fields = rowExtraFields(p.k);
+  if (!fields.length) return undefined;
+  const spec = p as unknown as Record<string, unknown>;
+  const extra: Record<string, unknown> = {};
+  for (const field of fields) {
+    const raw = spec[field.field];
+    if (raw === undefined) continue;
+    // 盒类保留历史省字节口径：bevelSegments 等于缺省 2 时不写进字典（行字节与旧库一致）。
+    if ((p.k === "c" || p.k === "w" || p.k === "f") && field.field === "bs" && raw === ROW_KIND_SCHEMA.c.bevelSegments) continue;
+    extra[field.key] = field.numeric && typeof raw === "number" ? r4(raw) : raw;
+  }
+  return Object.keys(extra).length > 0 ? extra : undefined;
+}
+
+/** 行尾布局统一为 `[rot?, extra?]`：有字典而没旋转时写 `0` 占位，字典永远落在最后一格。 */
+function tailOf(rot: Vec3 | undefined, extra: Record<string, unknown> | undefined): CompactRow {
+  if (rot || extra) return [rot ?? 0, ...(extra ? [extra] : [])];
+  return [];
+}
+
 export function toRow(p: PartSpec, mi: number): CompactRow {
   const rot = p.rot ? vec3(p.rot) : undefined;
+  const extra = extraOfRow(p);
   if (p.k === "c" || p.k === "w") {
     const size = p.size as Vec3;
     const bv = resolveBevel(p);
-    // bevelSegments 的唯一默认来自 bevelSegmentsFor(minSide)：大块体给 4 段、中件 3 段、薄片 1–2 段。
-    // 默认值 2 时不写 extra（省字节）；任何非 2 的档位都写进 extra，烘焙端读到的就是它。
-    const bs = p.bs ?? ROW_KIND_SCHEMA.c.bevelSegments;
-    const extra = bs !== ROW_KIND_SCHEMA.c.bevelSegments ? { bs } : undefined;
-    // 尾槽字段（bl / w）必须有自己的一格：先占 rot（0 = 无旋转），再占 extra（{} = 无 bs）。
-    // 否则 bs 取默认时不写 extra，尾槽会顶到 rot 那一格，烘焙端把对象当旋转读数直接报错。
-    const needsTail = p.bl !== undefined || p.warp !== undefined;
     const row: CompactRow =
       p.k === "c" ? [vec3(p.pos), vec3(size), mi, r4(bv)] : ["w", vec3(p.pos), vec3(size), mi, r4(bv)];
-    if (rot || extra || needsTail) row.push(rot ?? 0);
-    if (extra || needsTail) row.push(extra ?? {});
-    if (p.bl !== undefined) {
-      const tail = row[row.length - 1];
-      row[row.length - 1] = { ...(tail && typeof tail === "object" && !Array.isArray(tail) ? tail : {}), bl: r4(p.bl) };
-    }
-    if (p.warp !== undefined) {
-      const tail = row[row.length - 1];
-      row[row.length - 1] = { ...(tail && typeof tail === "object" && !Array.isArray(tail) ? tail : {}), w: p.warp };
-    }
+    row.push(...tailOf(rot, extra));
     return row;
   }
   if (p.k === "p") {
-    return ["p", vec3(p.pos), r4(p.r ?? 0), r4(p.h ?? 0), mi, p.seg ?? ROW_KIND_SCHEMA.p.segments, r4(p.fil ?? ROW_KIND_SCHEMA.p.fillet), ...(rot ? [rot] : [])];
+    return ["p", vec3(p.pos), r4(p.r ?? 0), r4(p.h ?? 0), mi, p.seg ?? ROW_KIND_SCHEMA.p.segments, r4(p.fil ?? ROW_KIND_SCHEMA.p.fillet), ...tailOf(rot, extra)];
   }
   if (p.k === "t") {
     // 第 6 槽是端部圆角（builder pipe.fillet 消费），不是壁厚。
-    return ["t", vec3(p.pos), r4(p.r ?? 0), r4(p.len ?? 0), mi, p.seg ?? ROW_KIND_SCHEMA.t.segments, r4(p.fil ?? ROW_KIND_SCHEMA.t.fillet), ...(rot ? [rot] : [])];
+    return ["t", vec3(p.pos), r4(p.r ?? 0), r4(p.len ?? 0), mi, p.seg ?? ROW_KIND_SCHEMA.t.segments, r4(p.fil ?? ROW_KIND_SCHEMA.t.fillet), ...tailOf(rot, extra)];
   }
   if (p.k === "l") {
     const profile = (p.profile ?? []) as [number, number][];
     const prof = profile.map((v): [number, number] => [r4(v[0]), r4(v[1])]);
-    return ["l", vec3(p.pos), prof, mi, p.seg ?? ROW_KIND_SCHEMA.l.segments, p.refine ?? ROW_KIND_SCHEMA.l.refine, r4(p.thick ?? ROW_KIND_SCHEMA.l.thickness), ...(rot ? [rot] : [])];
+    return ["l", vec3(p.pos), prof, mi, p.seg ?? ROW_KIND_SCHEMA.l.segments, p.refine ?? ROW_KIND_SCHEMA.l.refine, r4(p.thick ?? ROW_KIND_SCHEMA.l.thickness), ...tailOf(rot, extra)];
   }
   if (p.k === "x") {
-    // 轮廓挤出：["x", pos, outline, mi, depth, bevel, rot?]
+    // 轮廓挤出：["x", pos, outline, mi, depth, bevel, rot?, extra?]
     const outline = ((p.outline ?? []) as [number, number][]).map((v): [number, number] => [r4(v[0]), r4(v[1])]);
-    return ["x", vec3(p.pos), outline, mi, r4(p.depth ?? ROW_KIND_SCHEMA.x.depth), r4(p.bevel ?? ROW_KIND_SCHEMA.x.bevel), ...(rot ? [rot] : [])];
+    return ["x", vec3(p.pos), outline, mi, r4(p.depth ?? ROW_KIND_SCHEMA.x.depth), r4(p.bevel ?? ROW_KIND_SCHEMA.x.bevel), ...tailOf(rot, extra)];
   }
   if (p.k === "s") {
-    // 扫掠：["s", pos, spine, radii, mi, sides, refine, thick, rot?]
+    // 扫掠：["s", pos, spine, radii, mi, sides, refine, thick, rot?, extra?]
     const spine = (p.spine ?? []).map(vec3);
     const radii = Array.isArray(p.radii) ? p.radii.map(r4) : r4(p.radii ?? 0.1);
-    return ["s", vec3(p.pos), spine, radii, mi, p.sides ?? ROW_KIND_SCHEMA.s.sides, p.refine ?? ROW_KIND_SCHEMA.s.refine, r4(p.thick ?? ROW_KIND_SCHEMA.s.thickness), ...(rot ? [rot] : [])];
+    return ["s", vec3(p.pos), spine, radii, mi, p.sides ?? ROW_KIND_SCHEMA.s.sides, p.refine ?? ROW_KIND_SCHEMA.s.refine, r4(p.thick ?? ROW_KIND_SCHEMA.s.thickness), ...tailOf(rot, extra)];
   }
-  return ["e", vec3(p.pos), vec3(p.size as Vec3), mi, p.seg ?? ROW_KIND_SCHEMA.e.segments, p.rings ?? ROW_KIND_SCHEMA.e.rings, ...(rot ? [rot] : [])];
+  if (p.k === "f") {
+    // 地坪：["f", pos, size, mi, bevel, rot?, extra?]（槽位同墙 w，bevel 缺省 0.02）。
+    const size = p.size as Vec3;
+    return ["f", vec3(p.pos), vec3(size), mi, r4(resolveBevel(p)), ...tailOf(rot, extra)];
+  }
+  if (p.k === "n") {
+    // 参数板：["n", pos, spine, sections, mi, sides, thickness, rot?, extra?]
+    // sections 的数值叶按 r4 落行（编译期 {mul} 求值可能带浮点尾差，行字节必须稳定）。
+    const spine = ((p.spine ?? []) as Vec3[]).map(vec3);
+    const sections = roundLeaves(Array.isArray(p.sections) ? p.sections : []);
+    return ["n", vec3(p.pos), spine, sections, mi, p.sides ?? ROW_KIND_SCHEMA.n.sides, r4(p.thick ?? ROW_KIND_SCHEMA.n.thickness), ...tailOf(rot, extra)];
+  }
+  if (p.k === "r") {
+    // 垂条：["r", pos, from, mi, count, length, spread, depth, width, widthEnd, thickness, bend, waveCycles, waveAmplitude, sides, stations, rot?, extra?]
+    const d = ROW_KIND_SCHEMA.r;
+    return [
+      "r", vec3(p.pos), vec3(p.from ?? [0, 0, 0]), mi,
+      p.count ?? d.count, r4(p.length ?? d.length), r4(p.spread ?? d.spread), r4(p.depth ?? d.depth),
+      r4(p.width ?? d.width), r4(p.widthEnd ?? d.widthEnd), r4(p.thick ?? d.thickness), r4(p.bend ?? d.bend),
+      r4(p.waveCycles ?? d.waveCycles), r4(p.waveAmplitude ?? d.waveAmplitude),
+      p.sides ?? d.sides, p.stations ?? d.stations,
+      ...tailOf(rot, extra),
+    ];
+  }
+  if (p.k === "q") {
+    return ["q", vec3(p.pos), roundLeaves(p.loops ?? []), roundLeaves(p.bands ?? []), mi, r4(p.thick ?? ROW_KIND_SCHEMA.q.thickness), ...tailOf(rot, extra)];
+  }
+  if (p.k === "h") {
+    return ["h", vec3(p.pos), roundLeaves(p.curves ?? []), roundLeaves(p.patches ?? []), roundLeaves(p.bands ?? []), mi, r4(p.thick ?? ROW_KIND_SCHEMA.h.thickness), ...tailOf(rot, extra)];
+  }
+  if (p.k === "g") {
+    return ["g", vec3(p.pos), roundLeaves(p.map ?? {}), roundLeaves(p.holes ?? []), roundLeaves(p.uLines ?? []), roundLeaves(p.vLines ?? []), mi, p.nu ?? ROW_KIND_SCHEMA.g.nu, p.nv ?? ROW_KIND_SCHEMA.g.nv, r4(p.thick ?? ROW_KIND_SCHEMA.g.thickness), ...tailOf(rot, extra)];
+  }
+  if (p.k === "z") {
+    const d = ROW_KIND_SCHEMA.z;
+    return ["z", vec3(p.pos), roundLeaves(p.buckets ?? []), roundLeaves(p.parts ?? []), r4(p.crease ?? d.crease), roundLeaves(p.ao ?? d.ao), ...tailOf(rot, extra)];
+  }
+  return ["e", vec3(p.pos), vec3(p.size as Vec3), mi, p.seg ?? ROW_KIND_SCHEMA.e.segments, p.rings ?? ROW_KIND_SCHEMA.e.rings, ...tailOf(rot, extra)];
 }
 
 export function triOf(p: PartSpec): number {
@@ -284,6 +400,23 @@ export function triOf(p: PartSpec): number {
     const refine = p.refine ?? ROW_KIND_SCHEMA.s.refine;
     return (pts - 1) * refine * sides * 2 + 2 * sides;
   }
+  if (p.k === "f") return resolveBevel(p) > 0 ? 96 : 12;
+  if (p.k === "n") {
+    const sections = Array.isArray(p.sections) ? p.sections.length : 2;
+    const sides = p.sides ?? ROW_KIND_SCHEMA.n.sides;
+    return Math.max(24, (sections - 1) * sides * 2);
+  }
+  if (p.k === "r") {
+    const d = ROW_KIND_SCHEMA.r;
+    return Math.max(24, (p.count ?? d.count) * (p.stations ?? d.stations) * (p.sides ?? d.sides) * 4);
+  }
+  if (p.k === "q" || p.k === "h") return 256;
+  if (p.k === "g") {
+    const nu = p.nu ?? ROW_KIND_SCHEMA.g.nu;
+    const nv = p.nv ?? ROW_KIND_SCHEMA.g.nv;
+    return nu * nv * 2 * ((p.thick ?? 0) > 0 ? 2 : 1);
+  }
+  if (p.k === "z") return Math.max(1, Array.isArray(p.parts) ? p.parts.length : 1) * 24;
   const seg = p.seg ?? ROW_KIND_SCHEMA.e.segments;
   const rings = p.rings ?? ROW_KIND_SCHEMA.e.rings;
   return seg * rings * 2;

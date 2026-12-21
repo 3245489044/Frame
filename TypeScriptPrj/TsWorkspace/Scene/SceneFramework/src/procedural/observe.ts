@@ -21,6 +21,8 @@ export interface StreamEvent {
   readonly purpose: string;
   /** 派生口径标识（如 `fnv` / `pair`）。 */
   readonly hash: string;
+  /** 版本化派生 profile（如 `scene-v1` / `legacy-v0` / `layered-v0` / `pair-v0`）。 */
+  readonly profile?: string;
 }
 
 type StreamSink = (event: StreamEvent) => void;

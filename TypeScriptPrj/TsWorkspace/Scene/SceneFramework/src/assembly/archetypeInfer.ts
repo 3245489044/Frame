@@ -11,6 +11,7 @@
  */
 import { MATERIALS, r4, toRow } from "./archetypeRuntime.js";
 import { decodeRow, recipeAABB } from "./archetypeBounds.js";
+import { rowExtraFields } from "./rowSchema.js";
 import type { CompactRecipe, ParamDecl, ParamValues, PartSpec, PropGroup, Vec3 } from "./archetypeRuntime.js";
 import type { DecodedRow } from "./archetypeBounds.js";
 import { uniqueSorted } from "../core/collection.js";
@@ -36,6 +37,7 @@ const KEY_BY_ID = new Map<string, string>(
 );
 
 const NOMINAL_BEVEL = [0.02, 0.015, 0.012, 0.01, 0.008, 0.006, 0.005, 0.004, 0.003, 0.002, 0.001];
+
 
 function solve(A: number[][], ys: number[]): number[] | null {
   const n = A[0].length;
@@ -65,14 +67,67 @@ function solve(A: number[][], ys: number[]): number[] | null {
 const evalCell = (cell: CellExpr, params: ParamValues): number => {
   let sum = cell.k;
   for (let i = 0; i < cell.c.length; i += 1) sum += cell.c[i] * (params[cell.v[i]] as number);
-  return sum;
+  return sum === 0 ? 0 : sum;
 };
+
+/** 结构型 kind：解码槽 → PartSpec 字段名（模板内的数值叶展平成 `st.<field>...` 单元）。 */
+const STRUCT_FIELDS: Record<string, readonly string[]> = {
+  n: ["sections"],
+  q: ["loops", "bands"],
+  h: ["curves", "patches", "bands"],
+  g: ["map", "holes", "uLines", "vLines"],
+  z: ["buckets", "parts", "ao"],
+};
+
+/** 把结构模板里的有限数叶展平成 cell 路径（数组/对象逐层下钻，非数叶不进 cell 由模板保底）。 */
+function flattenNumbers(path: string, value: unknown, out: Record<string, number>): void {
+  if (typeof value === "number") { if (Number.isFinite(value)) out[path] = value; return; }
+  if (Array.isArray(value)) { value.forEach((item, i) => flattenNumbers(`${path}[${i}]`, item, out)); return; }
+  if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) flattenNumbers(`${path}.${key}`, item, out);
+  }
+}
+
+/** 反解：按模板骨架逐叶求值，还原结构对象（字符串/布尔等非数叶原样保留）。 */
+function unflattenNumbers(path: string, template: unknown, cells: Record<string, CellExpr>, p: ParamValues): unknown {
+  if (typeof template === "number") {
+    const cell = cells[path];
+    return cell ? evalCell(cell, p) : template;
+  }
+  if (Array.isArray(template)) return template.map((item, i) => unflattenNumbers(`${path}[${i}]`, item, cells, p));
+  if (template && typeof template === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(template as Record<string, unknown>)) {
+      out[key] = unflattenNumbers(`${path}.${key}`, item, cells, p);
+    }
+    return out;
+  }
+  return template;
+}
 
 const cellsOf = (d: DecodedRow): Record<string, number> => {
   const c: Record<string, number> = { px: d.pos[0], py: d.pos[1], pz: d.pos[2] };
-  if (d.k === "c" || d.k === "w" || d.k === "e") {
+  if (d.k === "c" || d.k === "w" || d.k === "e" || d.k === "f") {
     const s = d.size as Vec3;
     c.sx = s[0]; c.sy = s[1]; c.sz = s[2];
+  }
+  if (d.k === "n") c.thick = d.thick as number;
+  if (d.k === "q" || d.k === "h") c.thick = d.thick as number;
+  if (d.k === "g") { c.thick = d.thick as number; c.nu = d.nu as number; c.nv = d.nv as number; }
+  if (d.k === "z") c.crease = d.crease as number;
+  if (d.k === "r") {
+    const f = d.from ?? [0, 0, 0];
+    c.fx = f[0]; c.fy = f[1]; c.fz = f[2];
+    c.count = d.count as number; c.length = d.length as number; c.spread = d.spread as number;
+    c.depth = d.depth as number; c.width = d.width as number; c.widthEnd = d.widthEnd as number;
+    c.thick = d.thick as number; c.bend = d.bend as number;
+    c.waveCycles = d.waveCycles as number; c.waveAmplitude = d.waveAmplitude as number;
+    c.stations = d.stations as number;
+  }
+  const structFields = STRUCT_FIELDS[d.k];
+  if (structFields) {
+    const raw = d as unknown as Record<string, unknown>;
+    for (const field of structFields) flattenNumbers(`st.${field}`, raw[field], c);
   }
   if (d.k === "p") { c.r = d.r as number; c.h = d.h as number; c.fil = d.fil as number; }
   if (d.k === "t") { c.r = d.r as number; c.len = d.len as number; c.fil = d.fil as number; }
@@ -85,8 +140,10 @@ const cellsOf = (d: DecodedRow): Record<string, number> => {
     c.dp = d.depth as number;
     c.bv = d.bevel as number;
   }
-  if (d.k === "s") {
+  if (d.k === "s" || d.k === "n") {
     (d.spine ?? []).forEach((pt, i) => { c[`spx${i}`] = pt[0]; c[`spy${i}`] = pt[1]; c[`spz${i}`] = pt[2]; });
+  }
+  if (d.k === "s") {
     const rd = d.radii;
     if (Array.isArray(rd)) {
       if (Array.isArray(rd[0])) (rd as unknown as [number, number][]).forEach((pair, i) => { c[`rd${i}a`] = pair[0]; c[`rd${i}b`] = pair[1]; });
@@ -110,8 +167,10 @@ interface RowPlan {
   bevel?: number;
   /** 比例圆角（与 bevel 互斥）：重建时按尺寸还原半径 */
   ratio?: number;
-  /** 逐行尾槽里与几何无关的常量（`bl`/`w` 之类）：各样品必须完全一致才带得动 */
+  /** 逐行尾槽里与几何无关的常量（RowPlan.extra 字典）：键集由 ROW_EXTRA_SCHEMA 定义，各样品逐键一致才带得动 */
   extra?: Record<string, unknown>;
+  /** 结构型 kind 的结构模板（PartSpec 字段名 → 解码槽样本），数值叶由 `st.<field>...` cell 还原 */
+  struct?: Record<string, unknown>;
 }
 
 function materialKeys(recipe: CompactRecipe): string[] | null {
@@ -152,6 +211,7 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
   const slotOf = new Array<number>(nRows).fill(-1);
   const slotSigs: string[] = [];
   for (let ri = 0; ri < nRows; ri += 1) {
+    if (rowMats[ri][0] === undefined) { slotOf[ri] = -1; continue; } // solidSet 无行级材质槽，材质在 buckets 里
     const sig = rowMats[ri].join(",");
     if (rowMats[ri].every((x) => x === rowMats[ri][0])) continue;
     let slot = slotSigs.indexOf(sig);
@@ -167,7 +227,7 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
   const ratioPlan = new Array<number | undefined>(nRows).fill(undefined);
   for (let ri = 0; ri < nRows; ri += 1) {
     const d0 = decs[0][ri];
-    if (d0.k !== "c" && d0.k !== "w") continue;
+    if (d0.k !== "c" && d0.k !== "w" && d0.k !== "f") continue;
     const ds = decs.map((rows) => rows[ri]);
     const minOf = (d: DecodedRow): number => Math.min(...(d.size as Vec3).map(Math.abs));
     const ratios = ds.map((d) => (d.bevel as number) / minOf(d));
@@ -246,10 +306,18 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
 
     const kind = d0.k;
     const slot = slotOf[ri];
+    const structFields = STRUCT_FIELDS[kind];
+    let struct: Record<string, unknown> | undefined;
+    if (structFields) {
+      const raw0 = d0 as unknown as Record<string, unknown>;
+      const tpl: Record<string, unknown> = {};
+      for (const field of structFields) if (raw0[field] !== undefined) tpl[field] = raw0[field];
+      if (Object.keys(tpl).length > 0) struct = tpl;
+    }
     plans.push({
       kind,
       cells: out,
-      mat: slot >= 0 ? `$${slot === 0 ? "palette" : `palette${slot}`}` : rowMats[ri][0],
+      mat: slot >= 0 ? `$${slot === 0 ? "palette" : `palette${slot}`}` : (rowMats[ri][0] ?? ""),
       seg: d0.seg,
       rings: d0.rings,
       refine: d0.refine,
@@ -258,6 +326,7 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
       bevel: bevelPlan[ri],
       ratio: ratioPlan[ri],
       ...(Object.keys(rest0).length > 0 ? { extra: rest0 } : {}),
+      ...(struct ? { struct } : {}),
     });
   }
 
@@ -296,7 +365,7 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
     const spec: PartSpec = {
       k: row.kind as PartSpec["k"],
       pos: [evalCell(row.cells.px, p), evalCell(row.cells.py, p), evalCell(row.cells.pz, p)],
-      mat: row.mat.startsWith("$") ? String(p[row.mat.slice(1)]) : row.mat,
+      mat: row.mat ? (row.mat.startsWith("$") ? String(p[row.mat.slice(1)]) : row.mat) : "",
     };
     if (row.cells.sx) spec.size = [evalCell(row.cells.sx, p), evalCell(row.cells.sy, p), evalCell(row.cells.sz, p)];
     if (row.ratio !== undefined) spec.br = row.ratio;
@@ -307,13 +376,34 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
     if (row.cells.thick) spec.thick = evalCell(row.cells.thick, p);
     if (row.cells.fil) spec.fil = evalCell(row.cells.fil, p);
     if (row.cells.bl) spec.bl = evalCell(row.cells.bl, p);
+    if (row.cells.nu) spec.nu = evalCell(row.cells.nu, p);
+    if (row.cells.nv) spec.nv = evalCell(row.cells.nv, p);
+    if (row.cells.crease) spec.crease = evalCell(row.cells.crease, p);
+    if (row.kind === "r") {
+      spec.from = [evalCell(row.cells.fx, p), evalCell(row.cells.fy, p), evalCell(row.cells.fz, p)];
+      spec.count = evalCell(row.cells.count, p);
+      spec.length = evalCell(row.cells.length, p);
+      spec.spread = evalCell(row.cells.spread, p);
+      spec.depth = evalCell(row.cells.depth, p);
+      spec.width = evalCell(row.cells.width, p);
+      spec.widthEnd = evalCell(row.cells.widthEnd, p);
+      spec.bend = evalCell(row.cells.bend, p);
+      spec.waveCycles = evalCell(row.cells.waveCycles, p);
+      spec.waveAmplitude = evalCell(row.cells.waveAmplitude, p);
+      spec.stations = evalCell(row.cells.stations, p);
+    }
+    if (row.sides !== undefined && spec.sides === undefined) spec.sides = row.sides;
     if (row.seg !== undefined) spec.seg = row.seg;
     if (row.rings !== undefined) spec.rings = row.rings;
     if (row.refine !== undefined) spec.refine = row.refine;
     if (row.bs !== undefined) spec.bs = row.bs;
     if (row.extra) {
-      if (typeof row.extra.bl === "number") spec.bl = row.extra.bl;
-      if (row.extra.w !== undefined) spec.warp = row.extra.w;
+      // 行尾 extra 字典 → PartSpec 字段：键名/字段名/参数名唯一真源是 ROW_EXTRA_SCHEMA（bs 已由 row.bs 单独承接）。
+      const specAny = spec as unknown as Record<string, unknown>;
+      for (const field of rowExtraFields(row.kind)) {
+        if (field.field === "bs") continue;
+        if (row.extra[field.key] !== undefined) specAny[field.field] = row.extra[field.key];
+      }
     }
     if (row.cells.rot0) spec.rot = [evalCell(row.cells.rot0, p), evalCell(row.cells.rot1, p), evalCell(row.cells.rot2, p)];
     if (row.cells.pf0x) {
@@ -344,7 +434,12 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
         for (let i = 0; row.cells[`rd${i}a`] !== undefined; i += 1) pairs.push([evalCell(row.cells[`rd${i}a`], p), evalCell(row.cells[`rd${i}b`], p)]);
         spec.radii = pairs as unknown as number[];
       }
-      if (row.sides !== undefined) spec.sides = row.sides;
+    }
+    if (row.struct) {
+      const specAny = spec as unknown as Record<string, unknown>;
+      for (const [field, template] of Object.entries(row.struct)) {
+        specAny[field] = unflattenNumbers(`st.${field}`, template, row.cells, p);
+      }
     }
     return spec;
   });
@@ -375,4 +470,6 @@ export function inferGroup(group: string, samples: CompactRecipe[]): InferredGro
     samples: samplesParams,
   };
 }
+
+
 

@@ -79,9 +79,15 @@ function parseAlternative(part: string): FieldType | null {
     const base = part.slice(0, -2).trim();
     if (base === "number") return { kind: "array", item: { kind: "number" } };
     if (base === "object") return { kind: "array", item: { kind: "object" } };
+    // 嵌套数组先递归（`[x,y][][]` = tuple[][]，不能落进下面的单层元组分支：
+    // `"[x,y][]".slice(1,-1)` = `x,y][` 里含逗号，会被误判成 array<tuple> 把二维环列表判错）。
+    if (base.endsWith("[]")) {
+      const nestedDeep = parseAlternative(base);
+      if (nestedDeep !== null) return { kind: "array", item: nestedDeep };
+    }
     if (base.startsWith("[") && base.endsWith("]")) {
       const inner = base.slice(1, -1).trim();
-      // `[x,y][]` 是「数字元组数组」；嵌套如 `[x,y][][]` 走下面的递归。
+      // `[x,y][]` 是「数字元组数组」；嵌套如 `[x,y][][]` 走上面的递归。
       const tupleItem: FieldType = inner.length === 0 || inner.includes(",")
         ? { kind: "tuple" }
         : (parseAlternative(inner) ?? { kind: "number" });

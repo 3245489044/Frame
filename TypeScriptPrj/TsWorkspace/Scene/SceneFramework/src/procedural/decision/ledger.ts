@@ -61,7 +61,7 @@ export class DecisionLedger {
   private readonly maxPerKind: number;
   private readonly accumulators = new Map<string, KindAccumulator>();
   private readonly byKind = new Map<string, DecisionRecord[]>();
-  private readonly hasher = new Fnv1aHasher();
+  private hasher = new Fnv1aHasher();
   private total = 0;
 
   constructor(maxPerKind = 64) {
@@ -173,10 +173,11 @@ export class DecisionLedger {
     return { total: this.total, byKind: out };
   }
 
-  /** 清空（只在测试 / 显式重开一次生成时调用）。 */
+  /** 清空（只在测试 / 显式重开一次生成时调用）；摘要哈希同步重建（F-01：清账后与新账本逐位一致）。 */
   clear(): void {
     this.accumulators.clear();
     this.byKind.clear();
+    this.hasher = new Fnv1aHasher();
     this.total = 0;
   }
 }

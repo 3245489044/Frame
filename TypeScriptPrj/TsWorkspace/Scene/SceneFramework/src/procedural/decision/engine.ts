@@ -31,9 +31,6 @@ export interface DecisionRuntime<Ctx = unknown> {
   readonly policies: PolicyRegistry;
 }
 
-/** 不消耗随机数的策略 id（调用方须保证与 `PolicyRegistry` 一致）。 */
-const ROLL_FREE_POLICIES: ReadonlySet<string> = new Set(['withoutReplacement']);
-
 function digestRecord(
   request: DecisionRequest,
   policy: string,
@@ -108,17 +105,11 @@ export function decide<Ctx>(
   let roll: number | null = null;
   let fallback: FallbackKind = 'none';
 
-  if (policyCandidates.length > 0 && !ROLL_FREE_POLICIES.has(policyId)) {
-    roll = rollFor();
-    const result = policy.run({ candidates: policyCandidates, roll });
-    fallback = result.fallback;
-    if (result.key !== null) {
-      picked = request.entries.find((entry) => entry.id === result.key) ?? null;
-      pickedBreakdown = breakdownByKey.get(result.key);
-    }
-  } else if (policyCandidates.length > 0) {
-    // 无随机策略（如 withoutReplacement）：不取流，roll 记 null
-    const result = policy.run({ candidates: policyCandidates, roll: 0 });
+  // 是否取流由策略契约 `rollFree` 决定（不再按 id 名单猜，F-02 单一真源）；
+  // 空池 / 全被守卫拦截不调用 rollFor（roll 记 null）。
+  if (policyCandidates.length > 0) {
+    if (policy.rollFree !== true) roll = rollFor();
+    const result = policy.run({ candidates: policyCandidates, roll: roll ?? 0 });
     fallback = result.fallback;
     if (result.key !== null) {
       picked = request.entries.find((entry) => entry.id === result.key) ?? null;

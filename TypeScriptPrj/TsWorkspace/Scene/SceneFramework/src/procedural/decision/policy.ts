@@ -80,16 +80,34 @@ export const priorityFirstPolicy: DrawPolicy = {
   },
 };
 
-/** 最小代价贪心（不取随机数）：代价升序 → 权重降序 → 原序。 */
+/**
+ * 最小代价贪心（确定性，`rollFree`：不取随机数）：代价升序 → 权重降序 → 原序。
+ *
+ * 候选合法性（F-03 兜底）：
+ * - `cost` 必须显式给出且为有限数或 `+Infinity`；缺省 / NaN / −Infinity 直接抛错（调用方声明错误）；
+ * - `cost === +Infinity` 表示明确不可选（如有效权重被清零的条目），不参与比较；
+ * - 有效权重 ≤ 0 的候选不可选（与轮盘「零权重不出池」口径一致）；
+ * - 过滤后为空返回 `{ key: null, fallback: 'none' }`，不硬选无效候选。
+ */
 export const withoutReplacementPolicy: DrawPolicy = {
   id: 'withoutReplacement',
+  rollFree: true,
   run(input: PolicyInput): PolicyResult {
     const { candidates } = input;
     if (candidates.length === 0) return { key: null, fallback: 'none' };
-    let best = candidates[0]!;
-    for (let index = 1; index < candidates.length; index += 1) {
-      const candidate = candidates[index]!;
-      const costDelta = (candidate.cost ?? 0) - (best.cost ?? 0);
+    let best: PolicyCandidate | undefined;
+    for (const candidate of candidates) {
+      const cost = candidate.cost;
+      if (cost === undefined || Number.isNaN(cost) || cost === Number.NEGATIVE_INFINITY) {
+        throw new Error(`withoutReplacement 候选 cost 非法：${candidate.key}=${String(cost)}`);
+      }
+      if (cost === Number.POSITIVE_INFINITY) continue;
+      if (!(positiveWeight(candidate.weight) > 0)) continue;
+      if (!best) {
+        best = candidate;
+        continue;
+      }
+      const costDelta = cost - best.cost!;
       if (costDelta < 0) {
         best = candidate;
       } else if (costDelta === 0) {
@@ -97,6 +115,7 @@ export const withoutReplacementPolicy: DrawPolicy = {
         if (weightDelta > 0) best = candidate;
       }
     }
+    if (!best) return { key: null, fallback: 'none' };
     return { key: best.key, fallback: 'none' };
   },
 };

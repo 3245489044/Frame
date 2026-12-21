@@ -18,6 +18,7 @@ import type { PieceMetric, PieceRoofMetric } from './metric.js';
 import { rectCenter, rectU1, rectV1, type Rect2 } from './rect.js';
 import { tile2D, tileSpan, type Interval, type TileMode, type TilePolicy } from './tile.js';
 import type { PlacementFrame, Vec2 } from './frame.js';
+import { CONTACT_DEFAULTS, lapRise } from './contact.js';
 
 const EPS = 1e-9;
 
@@ -93,6 +94,8 @@ export interface RoofPanelNode extends PlacementFrame {
   readonly tFrac: number;
   /** 该道檐底边起点沿坡水平距离（米，从檐口起算）。 */
   readonly runStart: number;
+  /** 该道沿坡面法向的抬升量（米，= 道号 × lapLift；已换算进 `y`；缺省 0）。 */
+  readonly lift?: number;
 }
 
 export interface RoofIssue {
@@ -455,6 +458,10 @@ export interface CoursePlan {
   readonly scales: readonly number[];
   readonly mode: TileMode;
   readonly gaps: readonly Interval[];
+  /** 各道沿坡面法线的抬升量（米）：`lifts[k] = k · lapLift`，第 0 道不抬。 */
+  readonly lifts: readonly number[];
+  /** `scales` 是否存在非 1 值（出口需消费缩放）；当前分道恒为 1 → false。 */
+  readonly requiresFit: boolean;
 }
 
 /**
@@ -462,10 +469,11 @@ export interface CoursePlan {
  * 道数 = ceil(坡面 run / 板 run)；相邻道起点等距错开，末道脊边正好落到坡面脊线：
  * `step = (plane.run − panelRun) / (count − 1)`，搭接量 `panelRun − step ∈ [0, panelRun)`。
  */
-export function partitionRoofCourses(plane: RoofPlane, panelRun: number, _policy: TilePolicy = {}): CoursePlan {
+export function partitionRoofCourses(plane: RoofPlane, panelRun: number, policy: TilePolicy = {}): CoursePlan {
   if (!(plane.run > EPS) || !(panelRun > EPS)) {
-    return { count: 0, starts: [], centers: [], scales: [], mode: 'empty', gaps: [] };
+    return { count: 0, starts: [], centers: [], scales: [], mode: 'empty', gaps: [], lifts: [], requiresFit: false };
   }
+  const lapLift = Math.max(0, policy.lapLiftMeters ?? CONTACT_DEFAULTS.lapLiftMeters);
   const count = Math.max(1, Math.ceil(plane.run / panelRun - 1e-6));
   const starts: number[] = [];
   if (count === 1) {
@@ -482,7 +490,9 @@ export function partitionRoofCourses(plane: RoofPlane, panelRun: number, _policy
     : Math.abs(plane.run - count * panelRun) <= 1e-6
       ? 'exact'
       : 'overlap';
-  return { count, starts, centers, scales: new Array<number>(count).fill(1), mode, gaps: [] };
+  // 搭接道（k ≥ 1）沿坡面法线逐道抬升：搭接带立体错层，板面不再共面（Z3）。
+  const lifts = starts.map((_, k) => (k === 0 ? 0 : k * lapLift));
+  return { count, starts, centers, scales: new Array<number>(count).fill(1), mode, gaps: [], lifts, requiresFit: false };
 }
 
 /**
@@ -538,18 +548,23 @@ export function placeRoofPanels(
       usable += 1;
     }
     const tFrac = clamp01((runStart + geom.run / 2) / Math.max(EPS, plane.run));
+    // 搭接道沿坡面法向抬升：竖直分量 = lift / cos(pitch)，只改 y，不改 yaw/坡角。
+    const lift = courses.lifts[k] ?? 0;
+    const liftY = lift > 0 ? lapRise(lift, plane.pitch) : 0;
     for (let i = 0; i < along.count; i += 1) {
       const sDist = along.centers[i]!;
       const f = width <= EPS ? 0 : sDist / width;
       const placed = panelFrameOnPlane(plane, roof, f, runStart);
       nodes.push({
         ...placed.frame,
+        y: placed.frame.y + liftY,
         planeId: plane.id,
         course: k,
         scaleS: along.scales[i]!,
         scaleT: courses.scales[k]!,
         tFrac,
         runStart,
+        ...(lift > 0 ? { lift } : {}),
       });
     }
   }

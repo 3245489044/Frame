@@ -122,6 +122,11 @@ export interface PolicyResult {
 /** 抽取策略。 */
 export interface DrawPolicy {
   readonly id: string;
+  /**
+   * 是否不消耗随机数（确定性策略，如 `withoutReplacement`）：引擎据此跳过 `rollFor`（`roll` 记 `null`）。
+   * 缺省 false。是否取流是策略自身契约，引擎不再按 id 名单猜（F-02 单一真源）。
+   */
+  readonly rollFree?: boolean;
   run(input: PolicyInput): PolicyResult;
 }
 

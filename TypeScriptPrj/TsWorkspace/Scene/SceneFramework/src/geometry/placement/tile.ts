@@ -23,6 +23,8 @@ export interface TilePolicy {
   readonly stretchTol?: number;
   /** 留缝模式下的对齐方式，默认 'center'（对称分摊到两端）；'spread' 把缝均摊到相邻件之间（两端齐边）。 */
   readonly align?: 'start' | 'center' | 'end' | 'spread';
+  /** 屋面分道搭接时每道沿坡面法线的抬升（米），缺省 0.02（与 `CONTACT_DEFAULTS.lapLiftMeters` 同口径）。 */
+  readonly lapLiftMeters?: number;
 }
 
 export type TileMode = 'empty' | 'exact' | 'overlap' | 'stretch' | 'gap' | 'overhang';
@@ -85,12 +87,18 @@ export interface TileSpanResult {
   readonly mode: TileMode;
   /** 未覆盖的区间（相对 0 的局部坐标；exact/overlap/stretch 为空）。 */
   readonly gaps: readonly Interval[];
+  /**
+   * 出口必须消费缩放（mode 为 overlap / stretch）才允许落件（I-C1 No Silent Outlet）。
+   * 出口不支持缩放时不得静默丢弃 scales，应改走 gap 分支并交给 `contactAudit` 报 gap-excess。
+   */
+  readonly requiresFit: boolean;
 }
 
 /** 区间 [0, span] 内按件宽精确铺排。 */
 export function tileSpan(span: number, piece: number, policy: TilePolicy = {}): TileSpanResult {
   const decision = resolveResidual(span, piece, policy);
-  if (decision.mode === 'empty') return { centers: [], scales: [], count: 0, mode: 'empty', gaps: [] };
+  if (decision.mode === 'empty') return { centers: [], scales: [], count: 0, mode: 'empty', gaps: [], requiresFit: false };
+  const needsFit = decision.mode === 'overlap' || decision.mode === 'stretch';
   const { count, scale } = decision;
   const centers: number[] = [];
   if (decision.mode === 'gap' || decision.mode === 'overhang') {
@@ -108,7 +116,7 @@ export function tileSpan(span: number, piece: number, policy: TilePolicy = {}): 
           gaps.push({ s0: joint - jointGap / 2, s1: joint + jointGap / 2 });
         }
       }
-      return { centers, scales: Array.from({ length: count }, () => scale), count, mode: decision.mode, gaps };
+      return { centers, scales: Array.from({ length: count }, () => scale), count, mode: decision.mode, gaps, requiresFit: needsFit };
     }
     const slack = span - occupied;
     const offset = align === 'start' ? 0 : align === 'end' ? slack : align === 'spread' ? slack / 2 : slack / 2;
@@ -125,11 +133,12 @@ export function tileSpan(span: number, piece: number, policy: TilePolicy = {}): 
       count,
       mode: decision.mode,
       gaps,
+      requiresFit: needsFit,
     };
   }
   const cell = span / count;
   for (let i = 0; i < count; i += 1) centers.push((i + 0.5) * cell);
-  return { centers, scales: Array.from({ length: count }, () => scale), count, mode: decision.mode, gaps: [] };
+  return { centers, scales: Array.from({ length: count }, () => scale), count, mode: decision.mode, gaps: [], requiresFit: needsFit };
 }
 
 /** 区间代数：从 [s0,s1] 中扣除 blocked，返回升序可用段。 */
@@ -169,6 +178,8 @@ export interface TileBlockedResult {
   readonly gaps: readonly Interval[];
   readonly covered: readonly Interval[];
   readonly coverage: number;
+  /** 任一可用段需要缩放出口（见 `TileSpanResult.requiresFit`）。 */
+  readonly requiresFit: boolean;
 }
 
 /** 带禁区（洞口 / 角柱）的区间铺排：先扣禁区，再对每段可用区间独立 `tileSpan`。 */
@@ -183,9 +194,11 @@ export function tileSpanBlocked(
   const scales: number[] = [];
   const gaps: Interval[] = [];
   const covered: Interval[] = [];
+  let requiresFit = false;
   for (const seg of free) {
     const len = seg.s1 - seg.s0;
     const res = tileSpan(len, piece, policy);
+    if (res.requiresFit) requiresFit = true;
     for (let i = 0; i < res.count; i += 1) {
       centers.push(seg.s0 + res.centers[i]!);
       scales.push(res.scales[i]!);
@@ -205,6 +218,7 @@ export function tileSpanBlocked(
     gaps,
     covered: mergeIntervals(covered),
     coverage: effective <= EPS ? 1 : Math.min(1, coveredLen / effective),
+    requiresFit,
   };
 }
 
@@ -230,6 +244,9 @@ export interface Tile2DNode {
   readonly scaleV: number;
   readonly i: number;
   readonly j: number;
+  /** 该行/列是否需要缩放出口（消费 `scaleU` / `scaleV`）。 */
+  readonly requiresFitU: boolean;
+  readonly requiresFitV: boolean;
 }
 
 /** 矩形面内二维铺排（算法 19）：两轴分别走 `tileSpan`，行列交叉产出节点。 */
@@ -252,6 +269,8 @@ export function tile2D(
         scaleV: alongV.scales[j]!,
         i,
         j,
+        requiresFitU: alongU.requiresFit,
+        requiresFitV: alongV.requiresFit,
       });
     }
   }

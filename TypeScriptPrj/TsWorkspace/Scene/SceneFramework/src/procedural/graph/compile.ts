@@ -104,8 +104,8 @@ export function compileMaterialGraph(graph: MaterialGraphDecl | undefined): Grap
     }
     if (node.op === "coord") {
       const space = node.params?.space;
-      if (space !== undefined && space !== "uv") {
-        issues.push(`graph/unsupported-space: 节点 ${node.id} coord.space=${String(space)}（P1 仅支持 uv）`);
+      if (space !== undefined && space !== "uv" && space !== "object" && space !== "world") {
+        issues.push(`graph/unsupported-space: 节点 ${node.id} coord.space=${String(space)}（支持 uv / object / world）`);
       }
     }
     nodeById.set(node.id, node);

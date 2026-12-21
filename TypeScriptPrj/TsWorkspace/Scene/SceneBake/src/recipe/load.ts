@@ -21,7 +21,7 @@ import { type ResolvedBudget, type ResolvedSurface, type SurfaceLayerDecl, merge
 import { type CustomLocRegistry, type LocRuleIssue, bindLocRules, validateLocRules } from "./locRules.js";
 import { DEFAULT_MATERIAL, type ResolvedMaterials, resolveMaterials } from "./materials.js";
 import type { SceneRecipe, SceneBudget, ComposeDecl } from "./schema.js";
-import { expandCompactRecipe, isCompactRecipe } from "./compact.js";
+import { recipeDialects } from "./dialects.js";
 import { resolveDerive } from "./derive.js";
 import { expandSkeleton, expandSilhouette, type SilhouetteTargets } from "./skeleton.js";
 import { expandBoneSpines } from "./boneSpine.js";
@@ -72,6 +72,8 @@ export interface LoadedRecipe {
   readonly declDiagnostics: readonly Diagnostic[];
   readonly context: LocContext;
   /** 装载期显式依赖图摘要（节点 / 边 / 命中 / 依赖）：顺序由拓扑排序导出，不再靠 pass 注释。 */
+  /** 配方方言 id（`compact` 紧凑行 / `v1` 对象声明），由 `DialectRegistry` 检测得到。 */
+  readonly dialect: string;
   readonly graph: RecipeGraphSummary;
 }
 
@@ -257,10 +259,18 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     throw new SceneBakeError("recipe/invalid", `配方不是对象: ${absolute}`, { path: absolute });
   }
   // 紧凑配方可以省略 id：文件名就是产品名。标准配方仍可显式写 id，两者都接受。
-  // （前端 codec：紧凑行/对象两种来源在进入装载图之前归一到同一份 SceneRecipe。）
+  // 方言检测与降级统一收口在 DialectRegistry（compact / v1）：本函数不再做 `isCompactRecipe` 分支。
   const fallbackId = basename(absolute, ".json");
-  const compact = isCompactRecipe(rawValue) ? rawValue : null;
-  const raw = compact ? expandCompactRecipe(compact, fallbackId) : (rawValue as unknown as SceneRecipe);
+  const detected = recipeDialects.resolve(rawValue);
+  if (!detected) {
+    throw new SceneBakeError(
+      "recipe/invalid",
+      `无法识别配方方言（需为紧凑行 parts 数组或 scene-recipe/v1 对象）: ${absolute}`,
+      { path: absolute },
+    );
+  }
+  const dialect = detected.id;
+  const raw = detected.lower({ raw: rawValue, fallbackId });
   if (typeof raw.id !== "string" || raw.id.length === 0) raw.id = fallbackId;
 
   if (raw.schema !== undefined && raw.schema !== "scene-recipe/v1") {
@@ -354,7 +364,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     op: "lower.source",
     deps: [],
     implRevision: rev,
-    fingerprint: contentHash({ rawValue, fallbackId }),
+    fingerprint: contentHash({ dialect, rawValue, fallbackId }),
     compute: () => ({ raw }),
   });
 
@@ -560,7 +570,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     }
   }
   recipeDependencyIndex.record(absolute, dependencies);
-  const graphSummary = summarizeRecipeGraph(graph, evaluated, dependencies);
+  const graphSummary = summarizeRecipeGraph(graph, evaluated, dependencies, dialect);
 
   return {
     path: absolute,
@@ -588,6 +598,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     declDiagnostics: compose ? [] : [...validateSceneDecl(decl), ...unitIssues, ...deadIssues],
     // 派生失败时 validation 之前就抛错了，因此这里只需报告「派生用了几条表达式」。
     context: { seed },
+    dialect,
     graph: graphSummary,
   };
 }

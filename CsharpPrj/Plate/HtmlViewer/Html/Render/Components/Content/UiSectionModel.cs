@@ -107,4 +107,5 @@ public sealed record UiSectionModel(
     IReadOnlyList<UiSectionRowModel> Rows,
     string? EmptyReason = null,
     string? EmptyText = null,
-    string? Summary = null);
+    string? Summary = null,
+    UiMarkup? Controls = null);

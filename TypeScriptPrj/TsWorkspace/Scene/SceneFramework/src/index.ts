@@ -145,6 +145,53 @@ export type {
   RoulettePolicy,
 } from "./procedural/draw.js";
 
+// ─── 声明式随机生成框架（DGF） ────────────────────────────────
+
+export { WeightFactorRegistry, composeWeights, composeEntry, positiveWeight } from "./procedural/decision/index.js";
+export { ConstraintBook, evaluateGuards } from "./procedural/decision/index.js";
+export {
+  PolicyRegistry,
+  createDefaultPolicies,
+  weightedPolicy,
+  legacyWeightedPolicy,
+  priorityFirstPolicy,
+  withoutReplacementPolicy,
+  constrainedRetryPolicy,
+  legacyIndexPolicy,
+} from "./procedural/decision/index.js";
+export { createDiversityState, cooledWeight, noteDiversity } from "./procedural/decision/index.js";
+export type { DiversityState, DiversityCoolingOptions } from "./procedural/decision/index.js";
+export { decide, decideWithRetry } from "./procedural/decision/index.js";
+export { DecisionLedger, normalizedEntropyOfCounts } from "./procedural/decision/index.js";
+export type {
+  RuleDecisionHints,
+  RuleEntry,
+  DecisionSite,
+  FactorOutcome,
+  WeightFactor,
+  ConstraintVerdict,
+  ConstraintScope,
+  ConstraintSeverity,
+  ConstraintMode,
+  Constraint,
+  WeightBreakdown,
+  PolicyCandidate,
+  PolicyInput,
+  FallbackKind,
+  PolicyResult,
+  DrawPolicy,
+  DecisionRecord,
+  DecisionRequest,
+  DecisionResult,
+  RetryVerdict,
+  RetryOptions,
+  RetryResult,
+  GuardOutcome,
+  DecisionRuntime,
+  DecisionSiteMetrics,
+  DecisionLedgerSummary,
+} from "./procedural/decision/index.js";
+
 // ─── 分层随机域 ───────────────────────────────────────────────
 
 export { observeStreams, withObservedStreams, streamListenerCount, hasStreamListeners, emitStream } from "./procedural/observe.js";
@@ -257,10 +304,14 @@ export type {
   GraphOutputChannel,
   GraphCompileResult,
   MaterialGraphResolveResult,
+  GraphSampleCtx,
+  GraphSurfaceFn,
 } from "./procedural/graph/index.js";
 export {
   GRAPH_OPS,
   GRAPH_OP_NAMES,
+  GRAPH_ATTR_CHANNELS,
+  GRAPH_ATTR_DEFAULTS,
   compileMaterialGraph,
   parseGraphRef,
   resolveMaterialGraph,

@@ -67,7 +67,21 @@ export const geometryModifiers = new ModifierRegistry<THREE.BufferGeometry, Modi
 
 geometryModifiers
   .define(
-    { op: "relief", stage: "shape", order: MODIFIER_ORDER.relief, note: "径向浮雕（皮上起伏），必须在 warp 之前" },
+    {
+      op: "relief",
+      stage: "shape",
+      order: MODIFIER_ORDER.relief,
+      note: "径向浮雕（皮上起伏），必须在 warp 之前",
+      legacy: {
+        keys: ["relief", "reliefSpine"],
+        extract: (bag) => {
+          const bumps = bag["relief"] as readonly ReliefBump[] | undefined;
+          const spine = bag["reliefSpine"] as readonly (readonly [number, number, number])[] | undefined;
+          if (!bumps || bumps.length === 0 || spine === undefined) return undefined;
+          return { bumps, spine };
+        },
+      },
+    },
     (geometry, params) => {
       const bumps = record(params)["bumps"] as readonly ReliefBump[] | undefined;
       const spine = record(params)["spine"] as readonly (readonly [number, number, number])[] | undefined;
@@ -76,14 +90,39 @@ geometryModifiers
     },
   )
   .define(
-    { op: "warp", stage: "shape", order: MODIFIER_ORDER.warp, after: ["relief"], note: "剖面/轴向变形" },
+    {
+      op: "warp",
+      stage: "shape",
+      order: MODIFIER_ORDER.warp,
+      after: ["relief"],
+      note: "剖面/轴向变形",
+      legacy: {
+        keys: ["warp"],
+        extract: (bag) => {
+          const options = bag["warp"] as WarpOptions | undefined;
+          return options ? { options } : undefined;
+        },
+      },
+    },
     (geometry, params) => {
       const options = record(params)["options"] as WarpOptions | undefined;
       return options ? applyWarp(geometry, options) : geometry;
     },
   )
   .define(
-    { op: "ripple", stage: "shape", order: MODIFIER_ORDER.ripple, note: "沿法线的正弦位移（布褶/发绺）" },
+    {
+      op: "ripple",
+      stage: "shape",
+      order: MODIFIER_ORDER.ripple,
+      note: "沿法线的正弦位移（布褶/发绺）",
+      legacy: {
+        keys: ["ripple"],
+        extract: (bag) => {
+          const options = bag["ripple"] as RippleOptions | undefined;
+          return options && options.amplitude > 0 ? { options } : undefined;
+        },
+      },
+    },
     (geometry, params) => {
       const options = record(params)["options"] as RippleOptions | undefined;
       if (!options || !(options.amplitude > 0)) return geometry;
@@ -91,7 +130,19 @@ geometryModifiers
     },
   )
   .define(
-    { op: "displace", stage: "shape", order: MODIFIER_ORDER.displace, note: "高度场位移" },
+    {
+      op: "displace",
+      stage: "shape",
+      order: MODIFIER_ORDER.displace,
+      note: "高度场位移",
+      legacy: {
+        keys: ["displace"],
+        extract: (bag) => {
+          const options = bag["displace"] as DisplacePresetOptions | undefined;
+          return options && options.amplitude > 0 ? { options } : undefined;
+        },
+      },
+    },
     (geometry, params) => {
       const options = record(params)["options"] as DisplacePresetOptions | undefined;
       if (!options || !(options.amplitude > 0)) return geometry;
@@ -106,6 +157,14 @@ geometryModifiers
       order: MODIFIER_ORDER.solidify,
       conflicts: ["plates"],
       note: "沿法线 ±t/2 成壳；与 plates 互斥（plates 是沿 V 切分壳）",
+      legacy: {
+        keys: ["thickness"],
+        extract: (bag) => {
+          if (bag["plates"]) return undefined;
+          const thickness = bag["thickness"];
+          return typeof thickness === "number" && thickness > 0 ? { thickness } : undefined;
+        },
+      },
     },
     (geometry, params) => {
       const thickness = record(params)["thickness"];
@@ -120,6 +179,13 @@ geometryModifiers
       order: MODIFIER_ORDER.plates,
       conflicts: ["solidify"],
       note: "沿 V 切分成 N 片独立壳（札甲/叠甲）",
+      legacy: {
+        keys: ["plates"],
+        extract: (bag) => {
+          const options = bag["plates"] as PlateOptions | undefined;
+          return options ? { options } : undefined;
+        },
+      },
     },
     (geometry, params) => {
       const options = record(params)["options"] as PlateOptions | undefined;
@@ -133,6 +199,19 @@ geometryModifiers
       order: MODIFIER_ORDER.subdiv,
       after: ["plates", "solidify", "ripple", "displace", "warp", "relief"],
       note: "Catmull-Clark 细分（历史 `ops.subdiv`）",
+      legacy: {
+        keys: ["ops"],
+        extract: (bag) => {
+          const ops = readOps({ ops: bag["ops"] });
+          const subdiv = ops?.subdiv;
+          if (!subdiv) return undefined;
+          return {
+            levels: subdiv.levels,
+            ...(subdiv.boundary === undefined ? {} : { boundary: subdiv.boundary }),
+            ...(subdiv.crease === undefined ? {} : { crease: subdiv.crease }),
+          };
+        },
+      },
     },
     (geometry, params) => {
       const levels = record(params)["levels"] as number | undefined;
@@ -147,7 +226,20 @@ geometryModifiers
     },
   )
   .define(
-    { op: "mirror", stage: "emit", order: MODIFIER_ORDER.mirror, after: ["subdiv"], note: "几何沿声明轴反射（翻面/法线/绕序/UV 一手性）" },
+    {
+      op: "mirror",
+      stage: "emit",
+      order: MODIFIER_ORDER.mirror,
+      after: ["subdiv"],
+      note: "几何沿声明轴反射（翻面/法线/绕序/UV 一手性）",
+      legacy: {
+        keys: [MIRROR_PARAM],
+        extract: (bag) => {
+          const mirror = readMirrorSpec(bag[MIRROR_PARAM], "params.mirror");
+          return mirror ? { axis: mirror.axis, at: mirror.at } : undefined;
+        },
+      },
+    },
     (geometry, params) => {
       const axis = record(params)["axis"];
       const at = record(params)["at"];
@@ -158,27 +250,11 @@ geometryModifiers
 
 /**
  * 历史 `ShapePostOptions` → 规范修改器栈（canonical lowering）。
- * 只按迁移前 `applyShapePost`/`applySurface` 的短路条件展开，保证字节一致。
+ * 展开规则不再写在这里：每个 modifier 在自己的注册项上声明 `legacy` 适配器，
+ * 由 `geometryModifiers.lowerLegacy()` 按规范序遍历收集并按同一套 normalize 排序。
  */
 export function lowerShapePostModifiers(options: ShapePostOptions): ModifierDecl[] {
-  const decls: ModifierDecl[] = [];
-  const bumps = options.relief ?? [];
-  if (bumps.length > 0 && options.reliefSpine !== undefined) {
-    decls.push({ op: "relief", params: { bumps, spine: options.reliefSpine } });
-  }
-  if (options.warp) decls.push({ op: "warp", params: { options: options.warp } });
-  if (options.ripple && options.ripple.amplitude > 0) {
-    decls.push({ op: "ripple", params: { options: options.ripple } });
-  }
-  if (options.displace && options.displace.amplitude > 0) {
-    decls.push({ op: "displace", params: { options: options.displace } });
-  }
-  if (options.plates) {
-    decls.push({ op: "plates", params: { options: options.plates } });
-  } else if (options.thickness && options.thickness > 0) {
-    decls.push({ op: "solidify", params: { thickness: options.thickness } });
-  }
-  return decls;
+  return geometryModifiers.lowerLegacy(options as unknown as Readonly<Record<string, unknown>>);
 }
 
 /** 施加一份修改器栈（按规范序）。空栈直接返回原几何。 */
@@ -266,20 +342,9 @@ export function lowerEmitModifiers(
   options: { readonly opsApplied?: boolean } = {},
 ): ModifierDecl[] {
   const decls: ModifierDecl[] = [...readExplicitModifiers(params)];
-  if (options.opsApplied !== true) {
-    const ops = readOps(params);
-    if (ops?.subdiv) {
-      decls.push({
-        op: "subdiv",
-        params: {
-          levels: ops.subdiv.levels,
-          ...(ops.subdiv.boundary === undefined ? {} : { boundary: ops.subdiv.boundary }),
-          ...(ops.subdiv.crease === undefined ? {} : { crease: ops.subdiv.crease }),
-        },
-      });
-    }
-  }
-  const mirror = readMirrorSpec(params[MIRROR_PARAM], "params.mirror");
-  if (mirror) decls.push({ op: "mirror", params: { axis: mirror.axis, at: mirror.at } });
+  // 旧方言袋：`ops`（solidSet 零件级已施加时不重复）+ `mirror`；由各 modifier 的 legacy 适配器提取。
+  const legacyBag: Record<string, unknown> = { [MIRROR_PARAM]: params[MIRROR_PARAM] };
+  if (options.opsApplied !== true) legacyBag["ops"] = params["ops"];
+  decls.push(...geometryModifiers.lowerLegacy(legacyBag));
   return decls;
 }

@@ -23,6 +23,17 @@ export interface ModifierDecl {
   readonly enabled?: boolean;
 }
 
+/**
+ * 历史参数袋适配器：声明本 modifier 在旧方言里由哪些参数键触发，以及如何把旧参数
+ * 提取成 modifier 的 params。`extract` 返回 `undefined` 表示「本次未触发」。
+ * 有了它，canonical lowering 由注册表统一遍历，不再在调用方手写 if 链。
+ */
+export interface ModifierLegacyAdapter {
+  /** 旧参数袋里触发本 modifier 的键（诊断/文档用；extract 仍以实际判定为准）。 */
+  readonly keys: readonly string[];
+  extract(bag: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | undefined;
+}
+
 export interface ModifierSchema {
   readonly op: string;
   readonly stage: ModifierStage;
@@ -34,6 +45,8 @@ export interface ModifierSchema {
   readonly before?: readonly string[];
   /** 与哪些算子互斥。 */
   readonly conflicts?: readonly string[];
+  /** 旧方言参数袋 → 本 modifier 的 canonical lowering 适配器（缺省表示旧方言不触发本算子）。 */
+  readonly legacy?: ModifierLegacyAdapter;
   readonly note?: string;
 }
 
@@ -150,5 +163,20 @@ export class ModifierRegistry<TValue, TContext = unknown> {
       current = entry.apply(current, decl.params ?? {}, context);
     }
     return current;
+  }
+
+  /**
+   * 旧方言参数袋 → 修改器栈（canonical lowering）。
+   * 遍历注册表里声明了 `legacy` 的算子，按规范序收集命中的声明并走同一套 `normalize`
+   * （因此互斥/顺序约束对旧方言同样生效）；调用方不再手写按字段展开的 if 链。
+   */
+  lowerLegacy(bag: Readonly<Record<string, unknown>>): ModifierDecl[] {
+    const decls: ModifierDecl[] = [];
+    for (const schema of this.list()) {
+      if (!schema.legacy) continue;
+      const params = schema.legacy.extract(bag);
+      if (params !== undefined) decls.push({ op: schema.op, params });
+    }
+    return this.normalize(decls);
   }
 }

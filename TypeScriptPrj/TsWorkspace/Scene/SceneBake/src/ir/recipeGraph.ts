@@ -51,6 +51,8 @@ export interface RecipeGraphNode {
 }
 
 export interface RecipeGraphSummary {
+  /** 配方入口方言 id（`compact` / `v1`）；由 `DialectRegistry` 检测。 */
+  readonly dialect: string;
   readonly nodes: readonly RecipeGraphNode[];
   readonly edges: readonly (readonly [string, string])[];
   readonly dependencies: readonly DependencyRef[];
@@ -63,6 +65,7 @@ export function summarizeRecipeGraph(
   graph: IrGraph,
   result: EvaluateGraphResult,
   dependencies: readonly DependencyRef[],
+  dialect = "v1",
 ): RecipeGraphSummary {
   const nodes: RecipeGraphNode[] = result.trace.map((entry) => {
     const node = graph.require(entry.id);
@@ -81,6 +84,7 @@ export function summarizeRecipeGraph(
     for (const dep of node.deps) edges.push([dep, node.id]);
   }
   return {
+    dialect,
     nodes,
     edges,
     dependencies: [...dependencies],

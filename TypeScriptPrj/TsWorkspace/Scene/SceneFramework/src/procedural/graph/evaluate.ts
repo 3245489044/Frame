@@ -10,12 +10,15 @@ import type { SurfaceSample } from "../surface.js";
 import type { SurfaceFn } from "../presets/types.js";
 import { compileMaterialGraph } from "./compile.js";
 import { GRAPH_OPS } from "./ops.js";
-import type { GraphValue, MaterialGraphDecl } from "./types.js";
+import type { GraphSampleCtx, GraphValue, MaterialGraphDecl } from "./types.js";
+
+/** 图采样函数：烘焙只传 (u,v)；运行时档可传第三参注入几何属性/位置/法线（P2）。 */
+export type GraphSurfaceFn = (u: number, v: number, sample?: GraphSampleCtx) => SurfaceSample;
 
 /** 图解析结果：成功给 fn，失败给 issues（由 resolveSurface 归类错误码）。 */
 export interface MaterialGraphResolveResult {
   readonly ok: boolean;
-  readonly fn?: SurfaceFn;
+  readonly fn?: GraphSurfaceFn;
   readonly issues: readonly string[];
 }
 
@@ -51,9 +54,9 @@ export function resolveMaterialGraph(graph: MaterialGraphDecl | undefined): Mate
   return {
     ok: true,
     issues: [],
-    fn: (u: number, v: number): SurfaceSample => {
+    fn: (u: number, v: number, sample?: GraphSampleCtx): SurfaceSample => {
       const regs = program.initial.slice();
-      const ctx = { u, v, seed, tiling, normalizeMeters };
+      const ctx = { u, v, seed, tiling, normalizeMeters, sample };
       for (let s = 0; s < program.steps.length; s++) {
         const step = program.steps[s];
         const inRegs = step.inRegs;

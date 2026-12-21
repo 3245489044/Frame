@@ -132,6 +132,7 @@ public static class UsharpDataSurfaceEmitter
                     ["field"] = field,
                     ["kind"] = UsharpRecordJson.Str(record.Body, "kind", "text"),
                     ["enumSource"] = UsharpRecordJson.Str(record.Body, "enumSource", string.Empty),
+                    ["enumValues"] = UsharpRecordJson.Str(record.Body, "enumValues", string.Empty),
                     ["defaultValue"] = UsharpRecordJson.Str(record.Body, "defaultValue", string.Empty),
                     ["loc"] = UsharpRecordJson.Str(record.Body, "loc", string.Empty),
                     ["order"] = filterOrder,

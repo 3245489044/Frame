@@ -1,6 +1,7 @@
 /** 动作：kinds —— Agent 的能力发现面（可用 kind / 材质预设 / loc 规则 / 预算默认值）。 */
 
 import { createBuiltinProps } from "../bake/assemble/props.js";
+import { geometryModifiers } from "../bake/modifiers/stack.js";
 import { SURFACE_PRESET_NAMES } from "../recipe/materials.js";
 import { DEFAULT_BUDGET } from "../recipe/budget.js";
 import { type ActionResult, success } from "./types.js";
@@ -24,6 +25,17 @@ export function runKinds(_params: KindsParams): ActionResult {
     const data = {
       kinds: props.kinds,
       kindSchemas: props.schemas,
+      // 修改器发现面来自注册表（不手写清单）；只输出可序列化元信息，legacy 适配器函数不外露。
+      modifiers: geometryModifiers.list().map((schema) => ({
+        op: schema.op,
+        stage: schema.stage,
+        order: schema.order,
+        ...(schema.after ? { after: [...schema.after] } : {}),
+        ...(schema.before ? { before: [...schema.before] } : {}),
+        ...(schema.conflicts ? { conflicts: [...schema.conflicts] } : {}),
+        ...(schema.legacy ? { legacyKeys: [...schema.legacy.keys] } : {}),
+        ...(schema.note ? { note: schema.note } : {}),
+      })),
       surfacePresets: SURFACE_PRESET_NAMES,
       locRuleTypes: LOC_RULE_TYPES,
       previewViews: PREVIEW_VIEWS,

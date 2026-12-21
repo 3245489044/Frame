@@ -64,6 +64,8 @@ public static class UiSectionSurface
             ["title"] = model.Title ?? string.Empty,
             ["summary"] = model.Summary ?? string.Empty,
             ["hasSummary"] = string.IsNullOrWhiteSpace(model.Summary) ? string.Empty : "1",
+            ["controls"] = model.Controls ?? UiMarkup.Empty,
+            ["hasControls"] = model.Controls is { IsEmpty: false } ? "1" : string.Empty,
             ["rows"] = rows,
             ["hasEmpty"] = hasRows ? string.Empty : "1",
             ["emptyReason"] = model.EmptyReason ?? string.Empty,

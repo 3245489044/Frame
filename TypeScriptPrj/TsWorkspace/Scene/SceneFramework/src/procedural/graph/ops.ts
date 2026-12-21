@@ -15,6 +15,7 @@ import { clamp01, smooth01 } from "../noise.js";
 import { sampleProfile, type MaterialProfile } from "../profile.js";
 import { evaluateSignal, FALLBACK_PROFILE, profilePitch, type SignalDecl } from "../genericMaterial.js";
 import type { GraphEvalCtx, GraphOpDef, GraphValue } from "./types.js";
+import { GRAPH_ATTR_DEFAULTS } from "./types.js";
 
 type Args = readonly (GraphValue | undefined)[];
 
@@ -84,6 +85,47 @@ function clamp01Or(value: number, fallback: number): number {
   return Number.isFinite(value) ? clamp01(value) : fallback;
 }
 
+
+  /** 三维值噪声哈希（整数格点 → 0..1），跨平台确定、无表。 */
+function hash3(ix: number, iy: number, iz: number, seed: number): number {
+  let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263) ^ Math.imul(iz | 0, 2147483647) ^ Math.imul(seed | 0, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h = h ^ (h >>> 16);
+  return (h >>> 0) / 4294967295;
+}
+
+function fade3(t: number): number {
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+/** 3D 值噪声（三线性 + quintic 插值）：p 为周期坐标（格点数）。 */
+function valueNoise3(x: number, y: number, z: number, seed: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = fade3(x - ix), fy = fade3(y - iy), fz = fade3(z - iz);
+  const c000 = hash3(ix, iy, iz, seed), c100 = hash3(ix + 1, iy, iz, seed);
+  const c010 = hash3(ix, iy + 1, iz, seed), c110 = hash3(ix + 1, iy + 1, iz, seed);
+  const c001 = hash3(ix, iy, iz + 1, seed), c101 = hash3(ix + 1, iy, iz + 1, seed);
+  const c011 = hash3(ix, iy + 1, iz + 1, seed), c111 = hash3(ix + 1, iy + 1, iz + 1, seed);
+  const x00 = c000 + (c100 - c000) * fx, x10 = c010 + (c110 - c010) * fx;
+  const x01 = c001 + (c101 - c001) * fx, x11 = c011 + (c111 - c011) * fx;
+  const y0 = x00 + (x10 - x00) * fy, y1 = x01 + (x11 - x01) * fy;
+  return y0 + (y1 - y0) * fz;
+}
+
+/** 3D fbm：octaves 固定 ≤3（运行时成本预算：单次 noise3d 最多 3 个八度）。 */
+function fbm3(x: number, y: number, z: number, octaves: number, seed: number): number {
+  let sum = 0, amp = 0.5, norm = 0, f = 1;
+  for (let o = 0; o < octaves; o++) {
+    sum += amp * valueNoise3(x * f, y * f, z * f, seed + o * 17);
+    norm += amp;
+    amp *= 0.5;
+    f *= 2;
+  }
+  return norm > 0 ? sum / norm : 0.5;
+}
+
+const NOISE3D_MAX_OCTAVES = 3;
+
 export const GRAPH_OPS: Readonly<Record<string, GraphOpDef>> = Object.freeze({
   /** 常量：params.value 为标量或数组；数组额外拆出 x/y/z。 */
   constant: {
@@ -100,10 +142,15 @@ export const GRAPH_OPS: Readonly<Record<string, GraphOpDef>> = Object.freeze({
     },
   },
 
-  /** 坐标：UV + 映射（先绕 (0.5,0.5) 旋转，再缩放，再平移）；P1 只支持 space="uv"。 */
+  /**
+   * 坐标：P1 UV + 映射（先绕 (0.5,0.5) 旋转，再缩放，再平移）；
+   * P2：`space="object" | "world"` 时 `pos` 输出为该空间的米制三维坐标（P2-3 3D procedural / triplanar 入口）。
+   * 缺省 `space="uv"` 下 `pos` = `[u*tileMeters, v*tileMeters, 0]`。
+   * 缺几何上下文时显式降级：`onMissingGeometry("pos")` 回调 + 平面降级坐标（不静默）。
+   */
   coord: {
     inputs: [],
-    outputs: ["u", "v", "uv"],
+    outputs: ["u", "v", "uv", "pos"],
     eval: (_args, params, ctx) => {
       const [sx, sy] = paramPair(params, "scale", [1, 1]);
       const [ox, oy] = paramPair(params, "offset", [0, 0]);
@@ -121,7 +168,21 @@ export const GRAPH_OPS: Readonly<Record<string, GraphOpDef>> = Object.freeze({
       }
       const u = 0.5 + du * sx + ox;
       const v = 0.5 + dv * sy + oy;
-      return [u, v, [u, v]];
+      const tileMeters = ctx.tiling?.tileMeters ?? 1;
+      const space = typeof params.space === "string" ? params.space : "uv";
+      let pos: [number, number, number];
+      if (space === "object" || space === "world") {
+        const p = ctx.sample?.pos;
+        if (Array.isArray(p) && p.length >= 3 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2])) {
+          pos = [p[0]! + ox, p[1]! + oy, p[2]!];
+        } else {
+          ctx.sample?.onMissingGeometry?.("pos");
+          pos = [u * tileMeters, v * tileMeters, 0];
+        }
+      } else {
+        pos = [u * tileMeters, v * tileMeters, 0];
+      }
+      return [u, v, [u, v], pos];
     },
   },
 
@@ -358,7 +419,7 @@ export const GRAPH_OPS: Readonly<Record<string, GraphOpDef>> = Object.freeze({
     },
   },
 
-  /** 剖面叶子：委托 sampleProfile + profilePitch，与通用管线打底逐位同源。 */
+/** 剖面叶子：委托 sampleProfile + profilePitch，与通用管线打底逐位同源。 */
   profile: {
     inputs: [],
     outputs: ["r", "g", "b", "height", "rough", "metal", "ao", "baseColor"],
@@ -367,6 +428,63 @@ export const GRAPH_OPS: Readonly<Record<string, GraphOpDef>> = Object.freeze({
       const profile = profilePitch(declared ?? FALLBACK_PROFILE, ctx.tiling);
       const s = sampleProfile(profile, ctx.u, ctx.v);
       return [s.r, s.g, s.b, s.height, s.rough, s.metal, s.ao, [s.r, s.g, s.b]];
+    },
+  },
+
+  /**
+   * P2-1 几何属性通道：读顶点/实例属性（curvature / ao / vertexColor / islandRandom / instanceRandom，0..1）。
+   * 无属性旧网格（ctx.sample.attrs 缺失该通道）→ 走 GRAPH_ATTR_DEFAULTS 的显式降级并回调 onMissingAttr（不静默）。
+   */
+  attr: {
+    inputs: [],
+    outputs: ["value"],
+    eval: (_args, params, ctx) => {
+      const channel = typeof params.channel === "string" ? params.channel : "";
+      const attrs = ctx.sample?.attrs;
+      const raw = attrs ? attrs[channel] : undefined;
+      if (typeof raw === "number" && Number.isFinite(raw)) return [clamp01(raw)];
+      ctx.sample?.onMissingAttr?.(channel);
+      const fallback = GRAPH_ATTR_DEFAULTS[channel];
+      return [typeof fallback === "number" ? fallback : 0.5];
+    },
+  },
+
+  /**
+   * P2-3 3D procedural：输入 vec3 位置（米制，来自 coord{space:object/world} 的 pos），输出 0..1 fbm。
+   * params：scaleMeters（特征波长米，缺省 0.25）、octaves（1..3，缺省 2）、seed、projection（planar | triplanar）、
+   * blendSharpness（triplanar 混合锐度，缺省 2）。triplanar 用 |normal| 权重混合 xy/xz/yz 三个平面投影，
+   * 缺法线时回调 onMissingGeometry("normal") 并退化为朝 +Z 的平面投影（不静默）。
+   */
+  noise3d: {
+    inputs: ["pos"],
+    outputs: ["value"],
+    eval: (args, params, ctx) => {
+      const p = vecArg(args, 0, 3);
+      const scaleMeters = paramNum(params, "scaleMeters", 0.25) > 0 ? paramNum(params, "scaleMeters", 0.25) : 0.25;
+      const octaves = Math.max(1, Math.min(NOISE3D_MAX_OCTAVES, Math.round(paramNum(params, "octaves", 2))));
+      const seed = Math.round(paramNum(params, "seed", ctx.seed));
+      const inv = 1 / scaleMeters;
+      const projection = typeof params.projection === "string" ? params.projection : "planar";
+      if (projection !== "triplanar") {
+        return [clamp01(fbm3(p[0]! * inv, p[1]! * inv, p[2]! * inv, octaves, seed))];
+      }
+      const sharp = Math.max(0.01, paramNum(params, "blendSharpness", 2));
+      let n = ctx.sample?.normal;
+      if (!Array.isArray(n) || n.length < 3 || !Number.isFinite(n[0]) || !Number.isFinite(n[1]) || !Number.isFinite(n[2])) {
+        ctx.sample?.onMissingGeometry?.("normal");
+        n = [0, 0, 1];
+      }
+      const w: [number, number, number] = [
+        Math.pow(Math.abs(n[0]!), sharp),
+        Math.pow(Math.abs(n[1]!), sharp),
+        Math.pow(Math.abs(n[2]!), sharp),
+      ];
+      const wsum = w[0] + w[1] + w[2];
+      if (!(wsum > 0)) return [0.5];
+      const fx = clamp01(fbm3(p[1]! * inv, p[2]! * inv, 0.5, octaves, seed + 3)); // YZ 投影（法线朝 X）
+      const fy = clamp01(fbm3(p[0]! * inv, p[2]! * inv, 0.5, octaves, seed + 7)); // XZ 投影（法线朝 Y）
+      const fz = clamp01(fbm3(p[0]! * inv, p[1]! * inv, 0.5, octaves, seed + 11)); // XY 投影（法线朝 Z）
+      return [clamp01((fx * w[0] + fy * w[1] + fz * w[2]) / wsum)];
     },
   },
 });

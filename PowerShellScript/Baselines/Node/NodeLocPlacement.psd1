@@ -10,7 +10,7 @@
     # 非域位置（读模型/工作区专属位置）：不来自 [Domain] placements，但必须有 loc 反解行。
     # 债务：域声明或 workspace 专属注册表落地后销账（当前真实引用 = ui/workspace-parts.ushar 的 placement = "prompt-segment"）。
     NonDomainPlacementIds = @{
-        Value = @('capsule-stage', 'prompt-segment')
+        Value = @('capsule-stage', 'prompt-segment', 'student-data')
         Origin = 'Debt'
         DueWhen = 'B2：capsule-stage / prompt-segment 由域声明或 workspace 专属注册表承接后从本表删除'
     }

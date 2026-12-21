@@ -1,6 +1,7 @@
 export type {
   GraphValue,
   GraphEvalCtx,
+  GraphSampleCtx,
   GraphInputValue,
   GraphNodeDecl,
   MaterialGraphOutputs,
@@ -12,6 +13,7 @@ export type {
   GraphCompileResult,
 } from "./types.js";
 export { GRAPH_OPS, GRAPH_OP_NAMES } from "./ops.js";
+export { GRAPH_ATTR_CHANNELS, GRAPH_ATTR_DEFAULTS } from "./types.js";
 export { compileMaterialGraph, parseGraphRef } from "./compile.js";
 export { resolveMaterialGraph } from "./evaluate.js";
-export type { MaterialGraphResolveResult } from "./evaluate.js";
+export type { MaterialGraphResolveResult, GraphSurfaceFn } from "./evaluate.js";

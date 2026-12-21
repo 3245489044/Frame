@@ -16,6 +16,35 @@ import type { TilingDecl } from "../genericMaterial.js";
 /** 图值：标量或定长分量数组（vec2/vec3/color 共用数组表示）。 */
 export type GraphValue = number | readonly number[];
 
+/**
+ * 逐像素求值的「几何采样上下文」：对标 Blender 的 Geometry / Attribute / Texture Coordinate 节点。
+ * 烘焙（2D UV）时三者缺省；运行时档（P2）由材质模板注入顶点属性 / 世界或对象坐标 / 法线。
+ */
+export interface GraphSampleCtx {
+  /** 对象空间或世界空间位置（由 coord.space 选择口径）。 */
+  readonly pos?: readonly [number, number, number];
+  /** 对象空间或世界空间法线（triplanar 混合权重）。 */
+  readonly normal?: readonly [number, number, number];
+  /** 标量几何属性：curvature / ao / vertexColor / islandRandom / instanceRandom，范围 0..1。 */
+  readonly attrs?: Readonly<Record<string, number>>;
+  /** 缺失几何属性时回调（用于「无属性旧网格显式降级」，不静默）。 */
+  readonly onMissingAttr?: (channel: string) => void;
+  /** 缺少 pos/normal 时回调（coord.space=object/world 的显式降级记录）。 */
+  readonly onMissingGeometry?: (what: "pos" | "normal") => void;
+}
+
+/** 几何属性通道词表（与 decl-material GRAPH_ATTR_CHANNELS 对账；缺省值见 ATTR_DEFAULTS）。 */
+export const GRAPH_ATTR_CHANNELS = Object.freeze(["curvature", "ao", "vertexColor", "islandRandom", "instanceRandom"] as const);
+
+/** 无属性旧网格的显式降级缺省：曲率中性 0.5 / AO 1 / 顶点色 1 / 随机 0.5。 */
+export const GRAPH_ATTR_DEFAULTS: Readonly<Record<string, number>> = Object.freeze({
+  curvature: 0.5,
+  ao: 1,
+  vertexColor: 1,
+  islandRandom: 0.5,
+  instanceRandom: 0.5,
+});
+
 /** 逐像素求值上下文：隐式坐标与米制换算口径（对标 Blender 的对象空间/纹理坐标上下文）。 */
 export interface GraphEvalCtx {
   readonly u: number;
@@ -23,6 +52,8 @@ export interface GraphEvalCtx {
   readonly seed: number;
   readonly tiling?: TilingDecl;
   readonly normalizeMeters: boolean;
+  /** P2：几何采样上下文（可选；缺省时 attr 走显式降级缺省、coord 平面降落 uv）。 */
+  readonly sample?: GraphSampleCtx;
 }
 
 /** 节点输入绑定：`"nodeId.outName"` 引用，或内联常量。 */

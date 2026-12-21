@@ -8,6 +8,7 @@ export * from "./recipe/budget.js";
 export * from "./recipe/materials.js";
 export * from "./recipe/locRules.js";
 export * from "./recipe/load.js";
+export * from "./recipe/dialects.js";
 export * from "./bake/assemble/types.js";
 export * from "./bake/assemble/props.js";
 export * from "./bake/adapter.js";

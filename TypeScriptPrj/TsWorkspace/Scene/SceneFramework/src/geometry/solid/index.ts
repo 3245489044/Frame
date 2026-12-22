@@ -36,6 +36,14 @@ export { loft, type LoftOptions, type LoftSection } from "./loft.js";
 export { sweep, type SweepOptions } from "./sweep.js";
 export { revolve, type RevolveOptions } from "./revolve.js";
 export { subdivideCC, type SubdivideOptions } from "./subdivide.js";
+export {
+  mirrorSolid,
+  arraySolid,
+  taperSolid,
+  type MirrorSolidOptions,
+  type ArraySolidOptions,
+  type TaperSolidOptions,
+} from "./modify.js";
 export { slab, type SlabOptions } from "./slab.js";
 export { wallRing, type WallFace, type WallOpening, type WallRingOptions } from "./wallRing.js";
 export { roofShell, roofShell as roofDeck, type SolidRoofPlane, type RoofShellOptions, type RoofDeckOptions } from "./roofShell.js";

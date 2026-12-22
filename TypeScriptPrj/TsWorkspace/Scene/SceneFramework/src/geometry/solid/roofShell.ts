@@ -29,6 +29,13 @@ export interface RoofShellOptions extends SolidBuildOptions {
   readonly rakeFasciaMeters?: number;
   /** 是否生成下表面（檐下皮），默认 true；false 时仅上表面 + 封边（不水密）。 */
   readonly soffit?: boolean;
+  /**
+   * 檐角起翘量（米，默认 0 = 不起翘）：沿檐口水平边界细分并抬升近四角处边界顶点，
+   * 顶点按离最近转角距离二次衰减；上表面允许局部非平面（仍逐三角朝上），下表面 / 封边跟随保持水密。
+   */
+  readonly eaveUpturnMeters?: number;
+  /** 起翘衰减半径（米）；缺省 = 0.42 × min(檐口投影宽, 深)。 */
+  readonly eaveUpturnFalloffMeters?: number;
 }
 
 /** RoofDeck 核心别名：roofShell 即连续水密屋面壳（顶/底/fascia/rake 封边；多平面共坐标自动焊接）。 */
@@ -88,12 +95,102 @@ export function roofShell(planes: readonly SolidRoofPlane[], options: RoofShellO
     throw new Error(`roofShell: rakeFasciaMeters 必须为非负有限数，当前 ${String(rakeFascia)}`);
   }
   const soffit = options.soffit ?? true;
+  const upturn = options.eaveUpturnMeters ?? 0;
+  if (!(typeof upturn === "number") || !Number.isFinite(upturn) || upturn < 0) {
+    throw new Error(`roofShell: eaveUpturnMeters 必须为非负有限数，当前 ${String(upturn)}`);
+  }
   if (planes.length === 0) throw new Error("roofShell: planes 为空");
+
+  // 檐角起翘预处理：先把檐口（水平边界）边细分成小段，再把近转角边界顶点按二次衰减抬升；
+  // 只动边界（檐口 / 博风）顶点，相邻屋面共享的脊线 / 戗脊顶点保持不变。
+  const keyOf = (p: Vec3): string => `${Math.round(p[0] * 1e5)}|${Math.round(p[1] * 1e5)}|${Math.round(p[2] * 1e5)}`;
+  let rawPlanes: readonly (readonly Vec3[])[] = planes.map((p) => p.points);
+  if (upturn > 0) {
+    const edgeCountsOf = (lists: readonly (readonly Vec3[])[]): Map<string, number> => {
+      const map = new Map<string, number>();
+      for (const pts of lists) {
+        for (let i = 0; i < pts.length; i++) {
+          const a = keyOf(pts[i] as Vec3);
+          const b = keyOf(pts[(i + 1) % pts.length] as Vec3);
+          const key = a < b ? `${a}~${b}` : `${b}~${a}`;
+          map.set(key, (map.get(key) ?? 0) + 1);
+        }
+      }
+      return map;
+    };
+    const originalCounts = edgeCountsOf(rawPlanes);
+    const subdivided = rawPlanes.map((pts) => {
+      const out: Vec3[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i] as Vec3;
+        const b = pts[(i + 1) % pts.length] as Vec3;
+        out.push(a);
+        const ka = keyOf(a);
+        const kb = keyOf(b);
+        const key = ka < kb ? `${ka}~${kb}` : `${kb}~${ka}`;
+        const boundary = (originalCounts.get(key) ?? 0) === 1;
+        const horizontal = Math.abs(a[1] - b[1]) <= 1e-6;
+        const segLen = Math.hypot(b[0] - a[0], b[2] - a[2]);
+        if (boundary && horizontal && segLen > 0.6) {
+          const nSeg = Math.min(10, Math.max(2, Math.ceil(segLen / 0.45)));
+          for (let k = 1; k < nSeg; k++) {
+            const t = k / nSeg;
+            out.push([a[0] + (b[0] - a[0]) * t, a[1], a[2] + (b[2] - a[2]) * t]);
+          }
+        }
+      }
+      return out;
+    });
+    const newCounts = edgeCountsOf(subdivided);
+    const boundaryKeys = new Set<string>();
+    for (const pts of subdivided) {
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i] as Vec3;
+        const b = pts[(i + 1) % pts.length] as Vec3;
+        const ka = keyOf(a);
+        const kb = keyOf(b);
+        const key = ka < kb ? `${ka}~${kb}` : `${kb}~${ka}`;
+        if ((newCounts.get(key) ?? 0) === 1) {
+          boundaryKeys.add(ka);
+          boundaryKeys.add(kb);
+        }
+      }
+    }
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const pts of subdivided) {
+      for (const p of pts) {
+        if (p[0] < minX) minX = p[0];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[2] < minZ) minZ = p[2];
+        if (p[2] > maxZ) maxZ = p[2];
+      }
+    }
+    const spanX = Math.max(1e-6, maxX - minX);
+    const spanZ = Math.max(1e-6, maxZ - minZ);
+    const falloffRaw = options.eaveUpturnFalloffMeters;
+    const falloff = falloffRaw !== undefined && Number.isFinite(falloffRaw) && falloffRaw > 0
+      ? falloffRaw
+      : 0.42 * Math.min(spanX, spanZ);
+    rawPlanes = subdivided.map((pts) =>
+      pts.map((p) => {
+        if (!boundaryKeys.has(keyOf(p))) return p;
+        const dx = Math.min(p[0] - minX, maxX - p[0]);
+        const dz = Math.min(p[2] - minZ, maxZ - p[2]);
+        const dist = dx + dz;
+        if (dist >= falloff) return p;
+        const w = 1 - dist / falloff;
+        return [p[0], p[1] + upturn * w * w, p[2]] as Vec3;
+      }),
+    );
+  }
 
   const builder = new SolidMeshBuilder();
   const oriented: OrientedPlane[] = [];
   for (let pi = 0; pi < planes.length; pi++) {
-    const raw = (planes[pi] as SolidRoofPlane).points;
+    const raw = rawPlanes[pi] as readonly Vec3[];
     if (raw.length < 3) throw new Error(`roofShell: 平面 #${pi} 顶点不足 3`);
     let normal = planeNormal(raw);
     const l = len(normal);
@@ -106,21 +203,23 @@ export function roofShell(planes: readonly SolidRoofPlane[], options: RoofShellO
       normal = [-normal[0], -normal[1], -normal[2]];
     }
     if (!(normal[1] > EPS)) throw new Error(`roofShell: 平面 #${pi} 非朝上（法线 y=${normal[1].toFixed(4)}），屋面壳不收竖直面`);
-    // 共面校验
+    // 共面 / 凸性校验：起翘允许上表面局部非平面，此时跳过共面严格校验（XZ 投影凸性仍由输入保证）
     const p0 = points[0] as Vec3;
-    for (let i = 1; i < points.length; i++) {
-      const p = points[i] as Vec3;
-      const dist = Math.abs(dot(sub(p, p0), normal));
-      if (dist > 1e-5) throw new Error(`roofShell: 平面 #${pi} 不共面（顶点偏离 ${dist.toExponential(2)} m）`);
-    }
-    // 凸性校验
-    const n = points.length;
-    for (let i = 0; i < n; i++) {
-      const a = points[i] as Vec3;
-      const b = points[(i + 1) % n] as Vec3;
-      const c = points[(i + 2) % n] as Vec3;
-      const turn = dot(cross(sub(b, a), sub(c, b)), normal);
-      if (turn < -1e-9) throw new Error(`roofShell: 平面 #${pi} 非凸（顶点 ${i} 处内凹）`);
+    if (upturn <= 0) {
+      for (let i = 1; i < points.length; i++) {
+        const p = points[i] as Vec3;
+        const dist = Math.abs(dot(sub(p, p0), normal));
+        if (dist > 1e-5) throw new Error(`roofShell: 平面 #${pi} 不共面（顶点偏离 ${dist.toExponential(2)} m）`);
+      }
+      // 凸性校验
+      const n = points.length;
+      for (let i = 0; i < n; i++) {
+        const a = points[i] as Vec3;
+        const b = points[(i + 1) % n] as Vec3;
+        const c = points[(i + 2) % n] as Vec3;
+        const turn = dot(cross(sub(b, a), sub(c, b)), normal);
+        if (turn < -1e-9) throw new Error(`roofShell: 平面 #${pi} 非凸（顶点 ${i} 处内凹）`);
+      }
     }
     const topIds = points.map((p) => builder.vertex(p[0], p[1], p[2]));
     oriented.push({ points, normal, topIds });

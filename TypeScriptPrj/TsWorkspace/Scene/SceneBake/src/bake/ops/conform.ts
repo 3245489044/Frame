@@ -15,6 +15,7 @@
  */
 
 import * as THREE from "three";
+import { applyNormals } from "./normals.js";
 import { SceneBakeError } from "../../errors.js";
 
 export type ConformAxis = "x" | "y" | "z";
@@ -238,9 +239,7 @@ export function applyConform(geometry: THREE.BufferGeometry, options: ConformOpO
     position.setXYZ(i, tx, ty, tz);
   }
   position.needsUpdate = true;
-  out.computeVertexNormals();
-  out.computeBoundingBox();
-  out.computeBoundingSphere();
+  const shaded = applyNormals(out, { autoSmooth: false });
 
   const stats: ConformStats = {
     target: String((target as { type?: unknown }).type),
@@ -249,6 +248,6 @@ export function applyConform(geometry: THREE.BufferGeometry, options: ConformOpO
     vertices: position.count,
     moved,
   };
-  out.userData = { ...out.userData, conformStats: stats };
-  return out;
+  shaded.userData = { ...shaded.userData, conformStats: stats };
+  return shaded;
 }

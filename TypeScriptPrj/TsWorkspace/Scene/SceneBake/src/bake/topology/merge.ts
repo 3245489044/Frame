@@ -16,6 +16,7 @@ export function mergeGeometries(geometries: readonly THREE.BufferGeometry[]): TH
   const uvs: number[] = [];
   const indices: number[] = [];
   let vertexOffset = 0;
+  let surfaceMesh: { faces?: number[][]; sharp?: [number, number][]; crease?: [number, number][]; seam?: [number, number][] } | undefined;
 
   for (const geometry of geometries) {
     const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
@@ -33,6 +34,14 @@ export function mergeGeometries(geometries: readonly THREE.BufferGeometry[]): TH
     } else {
       for (let i = 0; i < position.count; i++) indices.push(i + vertexOffset);
     }
+    const decl = (geometry.userData as { surfaceMesh?: { faces?: readonly (readonly number[])[]; sharp?: readonly (readonly [number, number])[]; crease?: readonly (readonly [number, number])[]; seam?: readonly (readonly [number, number])[] } } | undefined)?.surfaceMesh;
+    if (decl?.faces?.length) {
+      surfaceMesh ??= { faces: [], sharp: [], crease: [], seam: [] };
+      for (const face of decl.faces) surfaceMesh.faces!.push(face.map((vertex) => vertex + vertexOffset));
+      for (const [a, b] of decl.crease ?? []) surfaceMesh.crease!.push([a + vertexOffset, b + vertexOffset]);
+      for (const [a, b] of decl.sharp ?? []) surfaceMesh.sharp!.push([a + vertexOffset, b + vertexOffset]);
+      for (const [a, b] of decl.seam ?? []) surfaceMesh.seam!.push([a + vertexOffset, b + vertexOffset]);
+    }
     vertexOffset += position.count;
   }
 
@@ -41,6 +50,7 @@ export function mergeGeometries(geometries: readonly THREE.BufferGeometry[]): TH
   merged.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   merged.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   merged.setIndex(indices);
+  if (surfaceMesh) merged.userData = { surfaceMesh };
   merged.computeBoundingBox();
   merged.computeBoundingSphere();
   return merged;

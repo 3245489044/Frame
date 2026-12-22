@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { normalizeOr } from "../math/vectors.js";
+import { SceneBakeError } from "../../errors.js";
 
 /**
  * 旋转最小标架（Rotation Minimizing Frame，RMF），离散实现用 **双反射法**。
@@ -39,6 +40,63 @@ function stationTangents(points: readonly THREE.Vector3[]): THREE.Vector3[] {
     );
   }
   return tangents;
+}
+
+/**
+ * 沿归一化弧长的角度表 `[[t, deg], …]`（`sweep.tilt` 与 `extrude / ops.sweep.twist` 共用解析与语义）。
+ * t 必须非降序；超界取端点值；缺省 = 常值 `fallback`（默认 0°）。
+ */
+export function readAngleTable(value: unknown, key: string, label: string, fallback = 0): (t: number) => number {
+  if (value === undefined || value === null) return () => fallback;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new SceneBakeError("props/param-invalid", `${label}.${key} 必须是 [[t, 度数], …] 表`, { value });
+  }
+  const pts: [number, number][] = [];
+  for (const item of value) {
+    if (
+      !Array.isArray(item) ||
+      item.length !== 2 ||
+      typeof item[0] !== "number" ||
+      typeof item[1] !== "number" ||
+      !Number.isFinite(item[0]) ||
+      !Number.isFinite(item[1])
+    ) {
+      throw new SceneBakeError("props/param-invalid", `${label}.${key} 表项必须是 [t, 度数]`, { value });
+    }
+    pts.push([item[0], item[1]]);
+  }
+  for (let i = 1; i < pts.length; i += 1) {
+    if (pts[i]![0] < pts[i - 1]![0]) {
+      throw new SceneBakeError("props/param-invalid", `${label}.${key} 的 t 必须非降序`, { value });
+    }
+  }
+  const first = pts[0]!;
+  const last = pts[pts.length - 1]!;
+  return (t: number): number => {
+    if (t <= first[0]) return first[1];
+    if (t >= last[0]) return last[1];
+    for (let i = 1; i < pts.length; i += 1) {
+      const a = pts[i - 1]!;
+      const b = pts[i]!;
+      if (t <= b[0]) {
+        if (b[0] === a[0]) return b[1];
+        return a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0]);
+      }
+    }
+    return last[1];
+  };
+}
+
+/** 绕切向旋转标架两轴（度）：与 `extrude.twist` 的 `(u cos − v sin, u sin + v cos)` 同一旋转方向。 */
+export function rotateFrameAxes(rx: THREE.Vector3, ry: THREE.Vector3, deg: number): void {
+  if (deg === 0) return;
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const nx = rx.clone().multiplyScalar(cos).addScaledVector(ry, sin);
+  const ny = ry.clone().multiplyScalar(cos).addScaledVector(rx, -sin);
+  rx.copy(nx);
+  ry.copy(ny);
 }
 
 /**

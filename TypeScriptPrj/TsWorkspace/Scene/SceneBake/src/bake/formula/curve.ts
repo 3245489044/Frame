@@ -27,9 +27,13 @@ import { sampleSegmented, readSegmentedSpec, type SegmentSpec } from "./segments
 import { selectAdaptive } from "../math/tolerance.js";
 
 export type CurveKind = "monotone" | "catmull" | "bspline" | "segments";
+/** 控制点结点参数化：均匀 / 弦长 / 向心（Barry–Goldman：t_i = t_{i−1} + |Δp|^0.5）。 */
+export type CurveParameter = "uniform" | "chord" | "centripetal";
 
 export interface CurveSpec {
   readonly kind: CurveKind;
+  /** 控制点结点参数化；缺省 catmull/monotone = chord（历史口径），bspline 不使用。 */
+  readonly parameter?: CurveParameter;
   /** 控制点（`kind: "segments"` 时为空：形状由 `start` + `segments` 决定）。 */
   readonly points: readonly (readonly number[])[];
   /** 解析原语段的起点（仅 `kind: "segments"`）。 */
@@ -122,8 +126,18 @@ export function readCurveSpec(value: unknown, key = "curve"): CurveSpec | null {
   const arcValue = record["arcLength"] ?? false;
   if (typeof arcValue !== "boolean") invalid(`${key}.arcLength`, "必须是布尔值");
 
+  let parameter: CurveParameter | undefined;
+  const parameterRaw = record["parameter"];
+  if (parameterRaw !== undefined && parameterRaw !== null) {
+    if (parameterRaw !== "uniform" && parameterRaw !== "chord" && parameterRaw !== "centripetal") {
+      invalid(`${key}.parameter`, `只能是 uniform / chord / centripetal，实际 ${String(parameterRaw)}`);
+    }
+    parameter = parameterRaw;
+  }
+
   return {
     kind: kindValue as CurveKind,
+    ...(parameter === undefined ? {} : { parameter }),
     points,
     ...(segmentsSpec === null ? {} : { start: segmentsSpec.start, segments: segmentsSpec.segments }),
     samples: maxSagitta === undefined ? samples : Math.max(2, Math.round(samples || MAX_SAMPLES)),
@@ -145,6 +159,40 @@ function chordParameters(points: readonly (readonly number[])[]): number[] {
     }
   }
   return lengths;
+}
+
+/** 向心参数：累计相邻控制点距离的平方根（Barry–Goldman），避免不等距控制点过冲 / 打结。 */
+function centripetalParameters(points: readonly (readonly number[])[]): number[] {
+  const out = [0];
+  for (let i = 1; i < points.length; i++) {
+    let d2 = 0;
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    for (let c = 0; c < a.length; c++) {
+      const delta = b[c]! - a[c]!;
+      d2 += delta * delta;
+    }
+    const step = Math.sqrt(Math.sqrt(d2));
+    if (!(step > 1e-9)) {
+      throw new SceneBakeError("curve/points-degenerate", `第 ${i - 1} 与第 ${i} 个控制点重合，向心参数无法定义`, {
+        index: i,
+        point: b,
+      });
+    }
+    out.push(out[out.length - 1]! + step);
+  }
+  return out;
+}
+
+/** 均匀参数：结点间距恒为 1。 */
+function uniformParameters(count: number): number[] {
+  return Array.from({ length: count }, (_unused, i) => i);
+}
+
+function knotParameters(points: readonly (readonly number[])[], parameter: CurveParameter): number[] {
+  if (parameter === "uniform") return uniformParameters(points.length);
+  if (parameter === "centripetal") return centripetalParameters(points);
+  return chordParameters(points);
 }
 
 /** 弦长参数化的 Catmull–Rom（Hermite 形式）：过点、切线连续。 */
@@ -255,8 +303,9 @@ export function sampleCurve(spec: CurveSpec): number[][] {
       "curve",
     );
   }
-  const { points, samples, kind, arcLength, maxSagitta } = spec;
-  const ks = chordParameters(points);
+  const { points, samples, kind, arcLength, maxSagitta, parameter } = spec;
+  const param: CurveParameter = parameter ?? "chord";
+  const ks = knotParameters(points, param);
   const width = points[0]!.length;
 
   // 三种插值都能按「要多少行」密采样，容限层才有得挑（`selectAdaptive` 会按需要加密重来）。

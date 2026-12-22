@@ -11,6 +11,7 @@
  */
 
 import * as THREE from "three";
+import { declareSurfaceFaces } from "../../topology/surfaceMesh.js";
 import type {
   ParamGridResult,
   ParamGridSpec,
@@ -154,14 +155,23 @@ export function buildParamGrid(spec: ParamGridSpec): ParamGridResult {
   };
 
   const indices: number[] = [];
+  const faces: number[][] = [];
   // 逐三角校验：任何一个顶点重合都直接丢——包含**对角**重合（a===c / b===d）。
   // 只判相邻边的话会漏掉「四边形塌成一条线」的情况，输出 `(a,b,a)` 这种零面积三角。
   const pushTri = (a: number, b: number, c: number): void => {
     if (a !== b && b !== c && c !== a) indices.push(a, b, c);
   };
   const pushQuad = (a: number, b: number, c: number, d: number): void => {
+    const before = indices.length;
     pushTri(a, b, c);
     pushTri(a, c, d);
+    // 只有完整四角不重合时才声明为四边形面（退化角点按三角面声明）。
+    if (indices.length - before === 6 && a !== b && b !== c && c !== d && d !== a) {
+      faces.push([a, b, c, d]);
+    } else {
+      const tris = indices.slice(before);
+      for (let t = 0; t < tris.length; t += 3) faces.push([tris[t]!, tris[t + 1]!, tris[t + 2]!]);
+    }
   };
 
   const holeSpans = holes.map((hole) => ({
@@ -322,6 +332,7 @@ export function buildParamGrid(spec: ParamGridSpec): ParamGridResult {
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  declareSurfaceFaces(geometry, faces);
 
   // ── 统计 ──
   const edgeUse = new Map<string, number>();

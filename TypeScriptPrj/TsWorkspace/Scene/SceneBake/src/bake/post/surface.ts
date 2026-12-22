@@ -23,6 +23,7 @@ import * as THREE from "three";
 import { SamplerError, computeDisplacement, type HeightSampler } from "scene-framework";
 import { SceneBakeError } from "../../errors.js";
 import { resolveSurfaceSampler } from "./samplers.js";
+import { readSurfaceMesh, type SurfaceMesh } from "../topology/surfaceMesh.js";
 
 export interface RippleOptions {
   /** 位移幅度（米）：峰到谷的位移是 2×amplitude。 */
@@ -133,28 +134,40 @@ interface BoundaryEdge {
   readonly opposite: number;
 }
 
-/** 收集「只被一个三角形用到」的边，保留它在该三角形里的走向（a→b）与对顶点。 */
-function collectBoundaryEdges(indices: readonly number[], vertexCount: number): BoundaryEdge[] {
-  const seen = new Map<string, { a: number; b: number; count: number; opposite: number }>();
-  for (let index = 0; index < indices.length; index += 3) {
-    const trio = [indices[index], indices[index + 1], indices[index + 2]];
-    for (let corner = 0; corner < 3; corner++) {
-      const a = trio[corner];
-      const b = trio[(corner + 1) % 3];
-      if (a === b) continue;
-      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
-      const entry = seen.get(key);
-      if (entry) {
-        entry.count += 1;
-      } else {
-        seen.set(key, { a, b, count: 1, opposite: trio[(corner + 2) % 3] });
+/**
+ * 收集真实边界边（只被一个面用到），保留它在该面里的走向（a→b）与对顶点。
+ *
+ * 走 `readSurfaceMesh` 的**焊接拓扑**而不是原始索引边：生成器在 UV 接缝 / 硬边 / 封口环处
+ * 会把同一位置拆成多个顶点（索引不同），按原始索引数边会把整条接缝误判成边界，
+ * 成壳时沿接缝再长一圈环带。焊接（position 容差 1e-6×包围盒）后接缝两侧共享同一个拓扑点，
+ * 只有真正的开放边（面数 = 1）才会被收进来。
+ */
+function collectBoundaryEdges(mesh: SurfaceMesh): BoundaryEdge[] {
+  const boundary: BoundaryEdge[] = [];
+  for (const entry of mesh.edges.values()) {
+    if (entry.faces.length !== 1) continue;
+    const poly = mesh.polys[entry.faces[0]!]!;
+    const n = poly.verts.length;
+    let a = entry.a;
+    let b = entry.b;
+    let opposite = -1;
+    for (let i = 0; i < n; i += 1) {
+      const u = poly.verts[i]!;
+      const v = poly.verts[(i + 1) % n]!;
+      if ((u === entry.a && v === entry.b) || (u === entry.b && v === entry.a)) {
+        a = u;
+        b = v;
       }
     }
-  }
-
-  const boundary: BoundaryEdge[] = [];
-  for (const entry of seen.values()) {
-    if (entry.count === 1) boundary.push({ a: entry.a, b: entry.b, opposite: entry.opposite });
+    for (const v of poly.verts) {
+      if (v !== a && v !== b) { opposite = v; break; }
+    }
+    if (opposite < 0) continue; // 退化面（没有第三个顶点），没有环带可长
+    boundary.push({
+      a: mesh.sourceVertex[a]!,
+      b: mesh.sourceVertex[b]!,
+      opposite: mesh.sourceVertex[opposite]!,
+    });
   }
   return boundary;
 }
@@ -225,7 +238,8 @@ export function applyShell(geometry: THREE.BufferGeometry, options: ShellOptions
     );
   }
 
-  const boundary = collectBoundaryEdges(Array.from(source as ArrayLike<number>), vertexCount);
+  const surfaceMesh = readSurfaceMesh(geometry, { errorCode: "surface/shell-input", prefix: "surface/shell" });
+  const boundary = collectBoundaryEdges(surfaceMesh);
 
   for (const edge of boundary) {
     const ax = positionAttr.getX(edge.a);

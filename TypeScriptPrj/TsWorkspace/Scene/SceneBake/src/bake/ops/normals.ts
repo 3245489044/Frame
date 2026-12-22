@@ -14,20 +14,40 @@
  */
 
 import * as THREE from "three";
-import { NORMALS_DEFAULT_AUTO_SMOOTH } from "scene-framework";
+import {
+  NORMALS_DEFAULT_AUTO_SMOOTH,
+  NORMALS_DEFAULT_KEEP_SHARP,
+  NORMALS_DEFAULT_MODE,
+  NORMALS_DEFAULT_THRESHOLD,
+  NORMALS_DEFAULT_WEIGHT,
+} from "scene-framework";
 import { SceneBakeError } from "../../errors.js";
-import { edgeKey, readSurfaceMesh, type SurfacePoly, type Vec2 } from "../topology/surfaceMesh.js";
+import { declareSurfaceFaces, edgeKey, readSurfaceMesh, type SurfacePoly, type Vec2 } from "../topology/surfaceMesh.js";
+
+export type NormalsMode = "area" | "angle" | "areaAngle" | "uniform";
 
 export interface NormalsOpOptions {
   /** 自动平滑角度（度）；`false` = 不按角度切硬边。缺省 30。 */
   readonly autoSmooth?: number | false;
-  /** 加权法线：true（缺省）= 面积 × 角加权；false = 面积加权。 */
+  /** 旧参数：true（缺省）= 面积 × 角加权；false = 面积加权。`mode` 存在时被覆盖。 */
   readonly weighted?: boolean;
+  /** 权重模式；缺省按 `weighted` 派生（true → areaAngle，false → area）。 */
+  readonly mode?: NormalsMode;
+  /** 权重对比（0..100，50 = 中性）：gain = 2^((weight−50)/50)，w' = w^gain。缺省 50。 */
+  readonly weight?: number;
+  /** 权重差阈值（0..1）：组内权重与最大权重之比 ≥ 1/(1+threshold) 的视为相等（防抖）。缺省 0。 */
+  readonly threshold?: number;
+  /** 显式 sharp/crease 边永不抹平。缺省 true。 */
+  readonly keepSharp?: boolean;
 }
 
 export interface NormalsStats {
   readonly autoSmooth: number | false;
   readonly weighted: boolean;
+  readonly mode: NormalsMode;
+  readonly weight: number;
+  readonly threshold: number;
+  readonly keepSharp: boolean;
   /** 生效的硬边数（显式边属性 ∪ 二面角 ≥ autoSmooth 的内部边）。 */
   readonly sharpEdges: number;
   /** 光滑组总数（(顶点, 组根) 对的数量）。 */
@@ -103,16 +123,29 @@ export function applyNormals(geometry: THREE.BufferGeometry, options: NormalsOpO
     fail("ops/param-invalid", "ops.normals.autoSmooth 必须是 false 或 (0, 180] 的角度（度）", { autoSmooth });
   }
   const weighted = options.weighted ?? true;
+  const mode: NormalsMode = options.mode ?? (weighted ? "areaAngle" : "area");
+  if (mode !== "area" && mode !== "angle" && mode !== "areaAngle" && mode !== "uniform") {
+    fail("ops/param-invalid", `ops.normals.mode 只能是 area / angle / areaAngle / uniform`, { mode });
+  }
+  const weight = options.weight ?? NORMALS_DEFAULT_WEIGHT;
+  if (typeof weight !== "number" || !Number.isFinite(weight) || weight < 0 || weight > 100) {
+    fail("ops/param-invalid", "ops.normals.weight 必须在 [0, 100]", { weight });
+  }
+  const threshold = options.threshold ?? NORMALS_DEFAULT_THRESHOLD;
+  if (typeof threshold !== "number" || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+    fail("ops/param-invalid", "ops.normals.threshold 必须在 [0, 1]", { threshold });
+  }
+  const keepSharp = options.keepSharp ?? NORMALS_DEFAULT_KEEP_SHARP;
+  const weightGain = Math.pow(2, (weight - 50) / 50);
 
   const mesh = readSurfaceMesh(geometry, { errorCode: "ops/normals-topology", prefix: "ops.normals" });
   const { positions, polys, edges } = mesh;
   const V = positions.length;
-  const F = polys.length;
 
   const polyNormals = polys.map((poly) => newellNormal(positions, poly.verts));
 
-  // ① 硬边：显式边属性（crease ∪ sharp）∪ 二面角 ≥ autoSmooth 的内部边。
-  const sharp = new Set<string>(mesh.hardEdges);
+  // ① 硬边：显式边属性（crease ∪ sharp；keepSharp=false 时不继承）∪ 二面角 ≥ autoSmooth 的内部边。
+  const sharp = new Set<string>(keepSharp ? mesh.hardEdges : []);
   if (autoSmooth !== false) {
     const cosLimit = Math.cos((autoSmooth * Math.PI) / 180);
     for (const [key, entry] of edges) {
@@ -167,29 +200,51 @@ export function applyNormals(geometry: THREE.BufferGeometry, options: NormalsOpO
       const r2 = find(k2);
       if (r1 !== r2) parent[r2] = r1;
     }
-    // 组法线：面法线加权和。权重 = 面积(∝ |Newell|) ×（weighted ? 该角内角 : 1）。
+    // 组法线：面法线加权和。
+    // 权重模式（Blender Weighted Normal 口径）：area = 面积（∝ |Newell|）、angle = 该角内角、
+    // areaAngle = 面积 × 角、uniform = 等权。随后 weight 对比增益与 threshold 防抖量化。
     const sums = new Map<number, [number, number, number]>();
+    const groupEntries = new Map<number, { fi: number; weight: number }[]>();
     facesAtV.forEach((fi, k) => {
       const root = find(k);
       const poly = polys[fi]!;
       const n = polyNormals[fi]!;
-      let w = 1;
-      if (weighted) {
+      const area = Math.hypot(n[0]!, n[1]!, n[2]!);
+      let angle = 1;
+      if (mode === "angle" || mode === "areaAngle") {
         const vi = poly.verts.indexOf(v);
-        w = vi >= 0 ? cornerAngle(positions, poly.verts, vi) : 0;
+        angle = vi >= 0 ? cornerAngle(positions, poly.verts, vi) : 0;
       }
-      const sum = sums.get(root);
-      if (sum) {
+      let w = 1;
+      if (mode === "area") w = area;
+      else if (mode === "angle") w = angle;
+      else if (mode === "areaAngle") w = area * angle;
+      else w = 1;
+      if (w > 0) w = Math.pow(w, weightGain);
+      const list = groupEntries.get(root);
+      if (list) list.push({ fi, weight: w });
+      else groupEntries.set(root, [{ fi, weight: w }]);
+    });
+    // threshold：组内权重与最大权重之比 ≥ 1/(1+threshold) 的视为相等（贴到最大值）。
+    if (threshold > 0) {
+      for (const list of groupEntries.values()) {
+        let maxW = 0;
+        for (const entry of list) if (entry.weight > maxW) maxW = entry.weight;
+        const floor = maxW / (1 + threshold);
+        for (const entry of list) if (entry.weight >= floor) entry.weight = maxW;
+      }
+    }
+    for (const [root, list] of groupEntries) {
+      const sum: [number, number, number] = [0, 0, 0];
+      for (const { fi, weight: w } of list) {
+        const n = polyNormals[fi]!;
         sum[0] += n[0]! * w;
         sum[1] += n[1]! * w;
         sum[2] += n[2]! * w;
-      } else {
-        sums.set(root, [n[0]! * w, n[1]! * w, n[2]! * w]);
       }
-    });
-    for (const [root, sum] of sums) {
       const len = Math.hypot(sum[0], sum[1], sum[2]);
       groupNormal.set(`${v}|${root}`, len > 1e-20 ? [sum[0] / len, sum[1] / len, sum[2] / len] : [0, 1, 0]);
+      sums.set(root, sum);
       groups += 1;
     }
     facesAtV.forEach((fi, k) => cornerRoot.set(`${v}|${fi}`, find(k)));
@@ -207,6 +262,8 @@ export function applyNormals(geometry: THREE.BufferGeometry, options: NormalsOpO
   for (const { name } of extraAttrs) outExtra.set(name, []);
   const outIdx: number[] = [];
   const seen = new Map<string, number>();
+  // 每个焊接顶点在输出里的代表顶点（用于把多边形面 / 硬边映射到输出的拆点编号）。
+  const repOut = new Int32Array(V).fill(-1);
 
   const cornerId = (v: number, fi: number, vi: number, poly: SurfacePoly): number => {
     const root = cornerRoot.get(`${v}|${fi}`)!;
@@ -214,9 +271,13 @@ export function applyNormals(geometry: THREE.BufferGeometry, options: NormalsOpO
     const uv: Vec2 | null = poly.uvs ? poly.uvs[vi]! : null;
     const key = `${v}|${root}` + (uv ? `|${Math.round(uv[0] * 1e5)}|${Math.round(uv[1] * 1e5)}` : "");
     let id = seen.get(key);
-    if (id !== undefined) return id;
+    if (id !== undefined) {
+      if (repOut[v]! < 0) repOut[v] = id;
+      return id;
+    }
     id = outPos.length / 3;
     seen.set(key, id);
+    if (repOut[v]! < 0) repOut[v] = id;
     const p = positions[v]!;
     outPos.push(p[0]!, p[1]!, p[2]!);
     outNrm.push(normal[0]!, normal[1]!, normal[2]!);
@@ -229,10 +290,12 @@ export function applyNormals(geometry: THREE.BufferGeometry, options: NormalsOpO
     return id;
   };
 
+  const outFaces: number[][] = [];
   polys.forEach((poly, fi) => {
     const n = poly.verts.length;
     const ids: number[] = [];
     for (let i = 0; i < n; i += 1) ids.push(cornerId(poly.verts[i]!, fi, i, poly));
+    outFaces.push(ids);
     for (let k = 1; k < n - 1; k += 1) outIdx.push(ids[0]!, ids[k]!, ids[k + 1]!);
   });
 
@@ -248,12 +311,24 @@ export function applyNormals(geometry: THREE.BufferGeometry, options: NormalsOpO
     out.setAttribute(name, new THREE.BufferAttribute(packed, attr.itemSize, (attr as THREE.BufferAttribute).normalized ?? false));
   }
   out.setIndex(new THREE.BufferAttribute(outPos.length / 3 > 65535 ? new Uint32Array(outIdx) : new Uint16Array(outIdx), 1));
+  // 输出保留多边形面声明（真 quad 笼）+ 生效硬边（映射到输出拆点编号）。
+  const outSharp: [number, number][] = [];
+  for (const key of sharp) {
+    const [a, b] = key.split("|").map(Number) as [number, number];
+    const oa = repOut[a]!, ob = repOut[b]!;
+    if (oa >= 0 && ob >= 0 && oa !== ob) outSharp.push([oa, ob]);
+  }
+  declareSurfaceFaces(out, outFaces, { sharp: outSharp });
   out.computeBoundingBox();
   out.computeBoundingSphere();
 
   const stats: NormalsStats = {
     autoSmooth,
     weighted,
+    mode,
+    weight,
+    threshold,
+    keepSharp,
     sharpEdges: sharp.size,
     groups,
     inVertices: V,

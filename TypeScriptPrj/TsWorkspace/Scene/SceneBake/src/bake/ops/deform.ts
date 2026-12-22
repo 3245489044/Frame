@@ -13,6 +13,7 @@
  */
 
 import * as THREE from "three";
+import { applyNormals } from "./normals.js";
 import { SceneBakeError } from "../../errors.js";
 
 export type DeformAxis = "x" | "y" | "z";
@@ -169,15 +170,14 @@ export function applyDeform(geometry: THREE.BufferGeometry, options: DeformOpOpt
   }
 
   position.needsUpdate = true;
-  out.computeVertexNormals();
-  out.computeBoundingBox();
-  out.computeBoundingSphere();
+  // 法线收尾统一走 ops.normals（保留多边形面与硬边；autoSmooth:false = 不按角度凭空切硬边）。
+  const shaded = applyNormals(out, { autoSmooth: false });
 
   const stats: DeformStats = {
     bend: bend ? { angle: bendAngle, axis: bendAxis, toward: bendToward } : null,
     twist: twist ? { angle: twistAngle, axis: twistAxis } : null,
     vertices: count,
   };
-  out.userData = { ...out.userData, deformStats: stats };
-  return out;
+  shaded.userData = { ...shaded.userData, deformStats: stats };
+  return shaded;
 }

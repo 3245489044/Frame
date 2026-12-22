@@ -19,7 +19,8 @@ import type { ContourPoint } from "scene-framework";
 import { parseContourPoints, pointInRing, ringArea, validateContour } from "scene-framework";
 import { SceneBakeError } from "../../errors.js";
 import { readNumberSoft } from "../params/validate.js";
-import { rotationMinimizingFrames } from "../topology/frames.js";
+import { readAngleTable, rotationMinimizingFrames } from "../topology/frames.js";
+import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
 
 /**
  * 简单多边形三角化（耳切法）。
@@ -177,9 +178,12 @@ export function extrudeGeometry(params: BuilderParams): THREE.BufferGeometry {
   if (capTris.length === 0) {
     throw new SceneBakeError("props/contour-invalid", "extrude.outline 无法三角化（自交或退化）", { outline });
   }
+  const faces: number[][] = [];
   for (let t = 0; t < capTris.length; t += 3) {
     indices.push(capTris[t]!, capTris[t + 1]!, capTris[t + 2]!); // 前盖（+Z）
+    faces.push([capTris[t]!, capTris[t + 1]!, capTris[t + 2]!]);
     indices.push(n + capTris[t + 2]!, n + capTris[t + 1]!, n + capTris[t]!); // 后盖（-Z）
+    faces.push([n + capTris[t + 2]!, n + capTris[t + 1]!, n + capTris[t]!]);
   }
 
   // 侧壁：每边一个四边形，法线沿轮廓边的水平外法向。
@@ -199,6 +203,7 @@ export function extrudeGeometry(params: BuilderParams): THREE.BufferGeometry {
     for (let k = 0; k < 4; k++) normals.push(nx, ny, 0);
     uvs.push(0, 0, length, 0, length, depth, 0, depth);
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    faces.push([base, base + 1, base + 2, base + 3]);
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -206,6 +211,7 @@ export function extrudeGeometry(params: BuilderParams): THREE.BufferGeometry {
   geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
+  declareSurfaceFaces(geometry, faces);
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   return geometry;
@@ -439,7 +445,7 @@ export function sweepProfileAlongPath(spec: SweepProfileSpec): THREE.BufferGeome
   }
   const path = readPath(spec.path, label);
   const scaleAt = readTable(spec.scale, "scale", 1, label);
-  const twistAt = readTable(spec.twist, "twist", 0, label);
+  const twistAt = readAngleTable(spec.twist, "twist", label, 0);
 
   // 环定向：外环 CCW、孔环 CW → 侧壁同一绕序即各自朝外（孔壁朝孔内 = 实体外侧）。
   const ccw = (ring: ContourPoint[], want: number): ContourPoint[] => {
@@ -483,6 +489,7 @@ export function sweepProfileAlongPath(spec: SweepProfileSpec): THREE.BufferGeome
   const normals: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
+  const faces: number[][] = [];
   const pA = new THREE.Vector3();
   const pB = new THREE.Vector3();
   const pC = new THREE.Vector3();
@@ -518,6 +525,7 @@ export function sweepProfileAlongPath(spec: SweepProfileSpec): THREE.BufferGeome
         }
         uvs.push(ringDist, s0.arc, ringDist + edgeLen, s0.arc, ringDist + edgeLen, s1.arc, ringDist, s1.arc);
         indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        faces.push([base, base + 1, base + 2, base + 3]);
       }
       ringDist += edgeLen;
     }
@@ -550,6 +558,7 @@ export function sweepProfileAlongPath(spec: SweepProfileSpec): THREE.BufferGeome
       const c = base + capTris[t + 2]!;
       if (flip) indices.push(c, b, a);
       else indices.push(a, b, c);
+      faces.push([a, b, c]);
     }
   };
   addCap(stations[0]!, true);
@@ -560,6 +569,7 @@ export function sweepProfileAlongPath(spec: SweepProfileSpec): THREE.BufferGeome
   geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
+  declareSurfaceFaces(geometry, faces);
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   return geometry;

@@ -25,6 +25,7 @@
 
 import * as THREE from "three";
 import { newellNormal } from "../math/vectors.js";
+import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
 import {
   sampleCoonsGrid,
   gridNormal,
@@ -123,6 +124,7 @@ export function buildPatchLayout(spec: PatchLayoutSpec): PatchLayoutResult {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
+  const faces: number[][] = [];
   const weld = new Map<string, number>();
 
   /** 取或建一个顶点（按位置去重）。返回顶点索引。 */
@@ -278,6 +280,7 @@ export function buildPatchLayout(spec: PatchLayoutSpec): PatchLayoutResult {
         const c = cell[j + 1]![i + 1]!;
         const d = cell[j + 1]![i]!;
         indices.push(a, b, c, a, c, d);
+        faces.push([a, b, c, d]);
         quadCount += 1;
       }
     }
@@ -352,6 +355,7 @@ export function buildPatchLayout(spec: PatchLayoutSpec): PatchLayoutResult {
       for (let i = 0; i < count; i++) {
         const i2 = (i + 1) % count;
         indices.push(A[i]!, A[i2]!, B[i]!, A[i2]!, B[i2]!, B[i]!);
+        faces.push([A[i]!, A[i2]!, B[i2]!, B[i]!]);
         quadCount += 1;
       }
     }
@@ -387,6 +391,7 @@ export function buildPatchLayout(spec: PatchLayoutSpec): PatchLayoutResult {
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  declareSurfaceFaces(geometry, faces);
 
   const edgeCount = new Map<string, number>();
   for (let t = 0; t < indices.length; t += 3) {

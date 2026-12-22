@@ -87,6 +87,59 @@ export interface ReadSurfaceMeshOptions {
   readonly prefix?: string;
   /** 非流形边（>2 面共用）直接拒绝（Catmull-Clark 要求；normals 等算子可不要求）。 */
   readonly requireManifold?: boolean;
+  /** 忽略 `userData.surfaceMesh.faces` 声明，按三角索引网格读（subdiv `cage:"triangle"` 用）。 */
+  readonly ignoreFaces?: boolean;
+}
+
+/**
+ * 生成器声明多边形面：把 `faces`（引用 `position` 属性下标）写入 `userData.surfaceMesh.faces`。
+ *
+ * 朝向对齐：以几何自身法线（`normal` 属性，或由三角索引算出的面法线）为参照，每个面取
+ * 顶点法线/首三角法线的和；Newell 法线与之异向则反转面序（保持首顶点）。
+ * 这样生成器只需按拓扑栅格给出面序，不需要关心后续 `ensureOutward` / 整体翻面导致的绕序变化。
+ */
+export function declareSurfaceFaces(
+  geometry: THREE.BufferGeometry,
+  faces: readonly (readonly number[])[],
+  extra: Omit<SurfaceMeshDecl, "faces"> = {},
+): void {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  if (!position) throw new SceneBakeError("ops/surface-declare", "declareSurfaceFaces: 几何缺少 position 属性");
+  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const index = geometry.getIndex();
+  const aligned = faces.map((face) => {
+    const verts = Array.from(face);
+    if (verts.length < 3 || verts.length > 6) return verts; // 三角形/四边形对齐；更长的面保持原序
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    if (normal) {
+      for (const v of verts) { nx += normal.getX(v); ny += normal.getY(v); nz += normal.getZ(v); }
+    } else if (index) {
+      // 无 normal：找一个由该面顶点组成的三角（按三角形绕序）取法线
+      const set = new Set(verts);
+      for (let t = 0; t < index.count; t += 3) {
+        const a = index.getX(t), b = index.getX(t + 1), c = index.getX(t + 2);
+        if (!set.has(a) || !set.has(b) || !set.has(c)) continue;
+        const ax = position.getX(a), ay = position.getY(a), az = position.getZ(a);
+        const e1x = position.getX(b) - ax, e1y = position.getY(b) - ay, e1z = position.getZ(b) - az;
+        const e2x = position.getX(c) - ax, e2y = position.getY(c) - ay, e2z = position.getZ(c) - az;
+        nx += e1y * e2z - e1z * e2y; ny += e1z * e2x - e1x * e2z; nz += e1x * e2y - e1y * e2x;
+      }
+    }
+    // Newell 法线
+    let fx = 0, fy = 0, fz = 0;
+    for (let i = 0; i < verts.length; i += 1) {
+      const p = verts[i]!, q = verts[(i + 1) % verts.length]!;
+      const px = position.getX(p), py = position.getY(p), pz = position.getZ(p);
+      const qx = position.getX(q), qy = position.getY(q), qz = position.getZ(q);
+      fx += (py - qy) * (pz + qz); fy += (pz - qz) * (px + qx); fz += (px - qx) * (py + qy);
+    }
+    if (nx * fx + ny * fy + nz * fz < 0) return [verts[0]!, ...verts.slice(1).reverse()];
+    return verts;
+  });
+  const prev = ((geometry.userData as { surfaceMesh?: SurfaceMeshDecl } | undefined)?.surfaceMesh) ?? {};
+  geometry.userData = { ...geometry.userData, surfaceMesh: { ...prev, ...extra, faces: aligned } };
 }
 
 export const edgeKey = (a: number, b: number): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
@@ -199,7 +252,7 @@ export function readSurfaceMesh(geometry: THREE.BufferGeometry, options: ReadSur
   const hasUv = Boolean(uvAttr && uvAttr.itemSize >= 2);
   const rawUvOf = (rawIndex: number): Vec2 => [uvAttr!.getX(rawIndex), uvAttr!.getY(rawIndex)];
 
-  const decl = (geometry.userData as { surfaceMesh?: SurfaceMeshDecl } | undefined)?.surfaceMesh;
+  const decl = options.ignoreFaces ? undefined : (geometry.userData as { surfaceMesh?: SurfaceMeshDecl } | undefined)?.surfaceMesh;
   const polyInput = decl?.faces;
   const rawPolys: SurfacePoly[] = [];
   let source: SurfaceMesh["source"];

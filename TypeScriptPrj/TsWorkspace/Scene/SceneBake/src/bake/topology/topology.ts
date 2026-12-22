@@ -22,6 +22,7 @@
 import * as THREE from "three";
 import { newellNormal } from "../math/vectors.js";
 import { resampleByArcLength } from "../math/polyline.js";
+import { declareSurfaceFaces } from "./surfaceMesh.js";
 
 /** 一条闭环。顶点顺序决定绕向；`closed` 为 true 时末点不与首点重复。 */
 export interface TopoLoop {
@@ -186,6 +187,7 @@ export function buildTopoMesh(spec: TopoMeshSpec): TopoMeshResult {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
+  const faces: number[][] = [];
   const loopIndex = new Map<string, number[]>();
   const ringIndex = new Map<string, number[]>(); // `${bandKey}@${k}` → 顶点索引
   let triCount = 0;
@@ -277,6 +279,7 @@ export function buildTopoMesh(spec: TopoMeshSpec): TopoMeshResult {
         const b0 = B[i]!;
         const b1 = B[i2]!;
         indices.push(a0, a1, b0, a1, b1, b0);
+        faces.push([a0, a1, b1, b0]);
         triCount += 2;
       }
     }
@@ -287,6 +290,7 @@ export function buildTopoMesh(spec: TopoMeshSpec): TopoMeshResult {
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  declareSurfaceFaces(geometry, faces);
 
   // 边统计：只属 1 个三角形 = 孔边界（这是环带的正常产物，不补面）；
   // 属 ≥3 个三角形 = 非流形，属于缺陷，必须为 0。

@@ -125,6 +125,8 @@ export function bakeLathe(options: {
   pleats?: PanelPleatsOptions;
   /** 环上取点：`arc` 弧长均分 / `chord` 弦长均分（均按含褶轮廓量）；缺省 / `angle` = 参数角。 */
   ringSpacing?: RingSpacing;
+  /** 螺旋节距（米 / 整圈）；缺省 0 = 普通车削。 */
+  pitch?: number;
   warp?: WarpOptions;
   ripple?: RippleOptions;
   thickness: number;
@@ -142,6 +144,7 @@ export function bakeLathe(options: {
     stationBudget: options.stationBudget,
     pleats: options.pleats,
     ringSpacing: options.ringSpacing,
+    pitch: options.pitch,
   });
   // 变形顺序固定（`applyShapePost`）：褶在生成期已求值，本层只做 warp → surface。
   return applyShapePost(base, {
@@ -171,6 +174,12 @@ export function bakeSweep(options: {
   section?: SectionOutline;
   /** 环上取点：`arc` 弧长均分；缺省 / `angle` = 参数角（历史字节不变）。 */
   ringSpacing?: RingSpacing;
+  /** 侧壁法线来源：`section`（缺省，解析截面）/ `surface`（网格中心差分）。 */
+  normalMode?: "section" | "surface";
+  /** 脊线 / 半径重采样参数化：缺省 `uniform`（历史字节）。 */
+  refineParam?: "uniform" | "chord" | "centripetal";
+  /** 逐站倾斜表 `[[t, 度], …]`（归一化弧长）。 */
+  tilt?: unknown;
   /** 径向浮雕（鼻梁/眼窝/唇线）：成壳之前施加，位置在脊线参数空间里给出。 */
   relief?: readonly ReliefBump[];
   /** 开窗：在扫掠壳上挖洞并桥接内环（眼眶/口裂）。成壳之前施加。 */
@@ -188,6 +197,9 @@ export function bakeSweep(options: {
     adaptive: options.adaptive,
     section: options.section,
     ringSpacing: options.ringSpacing,
+    normalMode: options.normalMode,
+    refineParam: options.refineParam,
+    tilt: options.tilt,
   });
   // 顺序固定（定义在 `post.ts` 的 `applyShapePost` 里，四处共用一份）：
   // 基面 → 开窗 → relief（皮上起伏）→ warp（粗形）→ surface（厚度/板）；再把参数化查询接口透传。

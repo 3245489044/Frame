@@ -22,6 +22,7 @@ export function latheOptions(
   }
   const arcStartDeg = readNumber(params, "arcStartDeg", 0, -360, 360);
   const arcLengthDeg = readNumber(params, "arcLengthDeg", 360, 5, 360);
+  const pitch = readNumber(params, "pitch", 0, -100, 100);
   return {
     profile: readProfile(params),
     segments: ringSegments("lathe", params),
@@ -34,5 +35,6 @@ export function latheOptions(
     ...(typeof stationBudget === "number" ? { stationBudget: Math.round(stationBudget) } : {}),
     pleats: readPleats(params),
     ringSpacing: readRingSpacing(params),
+    ...(pitch !== 0 ? { pitch } : {}),
   };
 }

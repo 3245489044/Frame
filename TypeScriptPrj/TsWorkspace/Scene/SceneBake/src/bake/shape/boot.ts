@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { ensureOutward } from "./orientation.js";
 import { sweepGeometry } from "./sweep.js";
 import { mergeGeometries } from "../topology/merge.js";
+import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
 
 /**
  * 靴子生成器（鞋楦语义，参数名沿用制鞋行业口径：heel pitch / toe spring / ball girth）。
@@ -137,19 +138,26 @@ function prismGeometry(stations: readonly PrismStation[]): THREE.BufferGeometry 
     uvs.push(0, v, 1, v, 1, v, 0, v);
   }
   const indices: number[] = [];
+  const faces: number[][] = [];
   for (let i = 0; i < stationCount - 1; i++) {
     const a = i * 4;
     const b = (i + 1) * 4;
     // 底面 / 顶面 / 两个侧面
     indices.push(a, a + 1, b + 1, a, b + 1, b);
+    faces.push([a, a + 1, b + 1, b]);
     indices.push(a + 2, b + 2, b + 3, a + 2, b + 3, a + 3);
+    faces.push([a + 2, b + 2, b + 3, a + 3]);
     indices.push(a + 1, a + 2, b + 2, a + 1, b + 2, b + 1);
+    faces.push([a + 1, a + 2, b + 2, b + 1]);
     indices.push(a + 3, b + 3, b + 0, a + 3, b + 0, a);
+    faces.push([a + 3, b + 3, b, a]);
   }
   // 两端封口
   indices.push(0, 3, 2, 0, 2, 1);
+  faces.push([0, 3, 2], [0, 2, 1]);
   const last = (stationCount - 1) * 4;
   indices.push(last, last + 1, last + 2, last, last + 2, last + 3);
+  faces.push([last, last + 1, last + 2], [last, last + 2, last + 3]);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -157,6 +165,7 @@ function prismGeometry(stations: readonly PrismStation[]): THREE.BufferGeometry 
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   ensureOutward(geometry);
+  declareSurfaceFaces(geometry, faces);
   return geometry;
 }
 

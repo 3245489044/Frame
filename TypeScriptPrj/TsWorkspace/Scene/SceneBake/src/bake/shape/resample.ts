@@ -9,10 +9,32 @@
 
 import { planRefinement, planSectionRefinement, resampleSegments } from "scene-framework";
 import { catmullRomSegment } from "../math/splines.js";
+import { sampleCurve } from "../formula/curve.js";
 
-/** 把折线按 `factor` 倍重采样（factor=1 原样返回）；端点做重复外插，首尾不动。 */
-export function resamplePolyline(points: readonly number[][], factor: number): number[][] {
+/** 参数域重采样档位：`uniform`（缺省，历史字节）/ `chord`（弦长 CR）/ `centripetal`（向心 CR）。 */
+export type RefineParam = "uniform" | "chord" | "centripetal";
+
+/**
+ * 把折线按 `factor` 倍重采样（factor=1 原样返回）；端点做重复外插，首尾不动。
+ *
+ * `uniform` 保留历史 catmullRomSegment 公式（端点切线为半步，保证旧配方逐位不变）；
+ * 其余档位委托 `formula/curve.ts::sampleCurve`，走统一的样条内核（向心 / 弦长参数）。
+ */
+export function resamplePolyline(
+  points: readonly number[][],
+  factor: number,
+  parameter: RefineParam = "uniform",
+): number[][] {
   if (factor <= 1 || points.length < 2) return points.map((point) => [...point]);
+  if (parameter !== "uniform") {
+    return sampleCurve({
+      kind: "catmull",
+      points,
+      samples: (points.length - 1) * factor + 1,
+      arcLength: false,
+      parameter,
+    });
+  }
   const count = points.length;
   const at = (index: number): number[] => points[Math.max(0, Math.min(count - 1, index))] as number[];
   const out: number[][] = [];

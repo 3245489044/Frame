@@ -10,6 +10,7 @@
  */
 
 import * as THREE from "three";
+import { applyNormals } from "./normals.js";
 import { noise3dFbm } from "scene-framework";
 import { SceneBakeError } from "../../errors.js";
 import { applyRipple } from "../post/surface.js";
@@ -156,9 +157,7 @@ export function applyDisplaceOp(geometry: THREE.BufferGeometry, options: Displac
     position.setXYZ(i, position.getX(i) + nx[i]! * offset, position.getY(i) + ny[i]! * offset, position.getZ(i) + nz[i]! * offset);
   }
   position.needsUpdate = true;
-  out.computeVertexNormals();
-  out.computeBoundingBox();
-  out.computeBoundingSphere();
+  const shaded = applyNormals(out, { autoSmooth: false });
 
   const stats: DisplaceStats = {
     ripple: ripple ? { amplitude: ripple.amplitude, cycles: ripple.cycles, phase: ripple.phase ?? 0 } : null,
@@ -166,6 +165,6 @@ export function applyDisplaceOp(geometry: THREE.BufferGeometry, options: Displac
     vertices: count,
     maxOffset,
   };
-  out.userData = { ...out.userData, displaceStats: stats };
-  return out;
+  shaded.userData = { ...shaded.userData, displaceStats: stats };
+  return shaded;
 }

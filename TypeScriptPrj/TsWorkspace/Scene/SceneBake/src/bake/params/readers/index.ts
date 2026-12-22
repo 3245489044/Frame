@@ -39,5 +39,5 @@ export {
   readRingSpacing,
   readWarp,
 } from "./surface.js";
-export { readWidthAxis, sweepOptions } from "./sweep.js";
+export { readWidthAxis, readNormalMode, readRefineParam, sweepOptions } from "./sweep.js";
 export { latheOptions } from "./lathe.js";

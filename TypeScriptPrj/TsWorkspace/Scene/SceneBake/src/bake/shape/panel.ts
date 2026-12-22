@@ -19,6 +19,7 @@
 import * as THREE from "three";
 import { SceneBakeError } from "../../errors.js";
 import { buildArcAngleLut } from "./ringSpacing.js";
+import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
 import { DEG } from "../math/constants.js";
 
 export interface PanelSection {
@@ -297,6 +298,7 @@ export function panelGeometry(options: PanelOptions): THREE.BufferGeometry {
   }
 
   const indices: number[] = [];
+  const faces: number[][] = [];
   for (let i = 0; i < sampled.length - 1; i++) {
     const upper = i * (sides + 1);
     const lower = (i + 1) * (sides + 1);
@@ -307,6 +309,7 @@ export function panelGeometry(options: PanelOptions): THREE.BufferGeometry {
       const d = lower + j + 1;
       indices.push(a, c, b);
       indices.push(b, c, d);
+      faces.push([a, c, d, b]);
     }
   }
 
@@ -334,6 +337,7 @@ export function panelGeometry(options: PanelOptions): THREE.BufferGeometry {
     for (let i = 0; i < normal.count; i++) normal.setXYZ(i, -normal.getX(i), -normal.getY(i), -normal.getZ(i));
     normal.needsUpdate = true;
   }
+  declareSurfaceFaces(geometry, faces);
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   return geometry;

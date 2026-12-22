@@ -40,7 +40,7 @@ import {
   type PlateOptions,
   type RippleOptions,
 } from "../post/surface.js";
-import { subdivideGeometry, type SubdivBoundary } from "../topology/subdiv.js";
+import { subdivideGeometry, type SubdivBoundary, type SubdivCage } from "../topology/subdiv.js";
 import type { ShapePostOptions } from "../post/post.js";
 
 /** 修改器求值上下文（进缓存键；当前只带 kind，便于诊断与未来分支）。 */
@@ -247,6 +247,7 @@ geometryModifiers
           return {
             levels: subdiv.levels,
             ...(subdiv.boundary === undefined ? {} : { boundary: subdiv.boundary }),
+            ...(subdiv.cage === undefined ? {} : { cage: subdiv.cage }),
             ...(subdiv.crease === undefined ? {} : { crease: subdiv.crease }),
           };
         },
@@ -255,11 +256,13 @@ geometryModifiers
     (geometry, params) => {
       const levels = record(params)["levels"] as number | undefined;
       const boundary = record(params)["boundary"] as SubdivBoundary | undefined;
+      const cage = record(params)["cage"] as SubdivCage | undefined;
       const crease = record(params)["crease"] as { angle?: number; edges?: number[] } | undefined;
       if (levels === undefined) return geometry;
       return subdivideGeometry(geometry, {
         levels,
         ...(boundary === undefined ? {} : { boundary }),
+        ...(cage === undefined ? {} : { cage }),
         ...(crease === undefined ? {} : { crease }),
       });
     },
@@ -382,7 +385,14 @@ geometryModifiers
     },
     (geometry, params) => {
       const normals = params as unknown as NormalsOpDecl;
-      return applyNormals(geometry, { autoSmooth: normals.autoSmooth, weighted: normals.weighted });
+      return applyNormals(geometry, {
+        autoSmooth: normals.autoSmooth,
+        weighted: normals.weighted,
+        ...(normals.mode === undefined ? {} : { mode: normals.mode }),
+        ...(normals.weight === undefined ? {} : { weight: normals.weight }),
+        ...(normals.threshold === undefined ? {} : { threshold: normals.threshold }),
+        ...(normals.keepSharp === undefined ? {} : { keepSharp: normals.keepSharp }),
+      });
     },
   );
 

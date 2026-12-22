@@ -61,7 +61,7 @@ export interface OpParamContract {
   readonly required?: boolean;
 }
 
-export type OpTriangleRule = "none" | ((base: number, decl: Readonly<Record<string, unknown>>) => number);
+export type OpTriangleRule = "none" | ((base: number, decl: Readonly<Record<string, unknown>>, ctx?: OpTriangleContext) => number);
 
 export interface OpContract {
   readonly id: string;
@@ -74,9 +74,16 @@ export interface OpContract {
 export const SUBDIV_MAX_LEVELS = 3;
 export const SUBDIV_DEFAULT_LEVELS = 1;
 export const SUBDIV_DEFAULT_BOUNDARY = "edge" as const;
+/** ops.subdiv 输入笼口径：缺省 triangle（老路径，逐字节不变）；polygon 读生成器的多边形面声明（真 quad 笼）。 */
+export const SUBDIV_DEFAULT_CAGE = "triangle" as const;
 
 /** ops.normals：autoSmooth 缺省角度（度）；二面角 ≥ 该值的边切硬边（Blender Auto Smooth 语义）。 */
 export const NORMALS_DEFAULT_AUTO_SMOOTH = 30;
+/** ops.normals 权重对比 / 防抖阈值 / 显式 sharp 保留（S2 法线 2.0）。 */
+export const NORMALS_DEFAULT_MODE = "areaAngle" as const;
+export const NORMALS_DEFAULT_WEIGHT = 50;
+export const NORMALS_DEFAULT_THRESHOLD = 0;
+export const NORMALS_DEFAULT_KEEP_SHARP = true;
 
 /** ops.bevel：缺省参数（B1-1）。`angle` = 二面角 ≥ 该值的内部边才倒角（Blender Bevel Modifier 的 Angle Limit）。 */
 export const BEVEL_DEFAULT_SEGMENTS = 1;
@@ -98,6 +105,13 @@ export const CUT_DEFAULT_CAP = true;
 export function cutTrianglesOf(baseTriangles: number, keep: unknown): number {
   const sides = keep === "both" ? 2 : 1;
   return Math.ceil(baseTriangles * 2 * sides + 8 * sides);
+}
+
+/** 多边形（quad）笼 CC 口径：Q 个四边面经 L 级 → 每面 4^L 个 quad → 三角数 = Q × 2 × 4^L。 */
+export function subdivPolygonTrianglesOf(quadCount: number, levels: unknown): number {
+  const l = levels === undefined || levels === null ? SUBDIV_DEFAULT_LEVELS : levels;
+  if (typeof l !== "number" || !Number.isInteger(l) || l < 1 || l > SUBDIV_MAX_LEVELS) return quadCount * 2;
+  return quadCount * 2 * 4 ** l;
 }
 
 /** 三角笼 CC 口径：T0 → T0 × 6 × 4^(L−1)。越界 / 非整数不放大（合法性由 SceneBake readOps 报错）。 */
@@ -134,6 +148,11 @@ export function sweepTrianglesOf(decl: Readonly<Record<string, unknown>>): numbe
   return 2 * (stations - 1) * ring + 2 * (ring + 2 * holes - 2);
 }
 
+/** 三角数折算上下文：`polygonQuads` = 该件的真四边面笼面数（cage:"polygon" 时 subdiv 用）。 */
+export interface OpTriangleContext {
+  readonly polygonQuads?: number;
+}
+
 /** 通用算子契约表（数组序 = 固定语义顺序）。 */
 export const OPS_CONTRACTS: readonly OpContract[] = Object.freeze([
   Object.freeze({
@@ -153,10 +172,16 @@ export const OPS_CONTRACTS: readonly OpContract[] = Object.freeze([
   Object.freeze({
     id: "subdiv",
     stage: "subdivide" as OpStage,
-    triangleRule: (base: number, decl: Readonly<Record<string, unknown>>) => subdivTrianglesOf(base, decl["levels"]),
+    triangleRule: (base: number, decl: Readonly<Record<string, unknown>>, ctx?: OpTriangleContext) => {
+      if (decl["cage"] === "polygon" && typeof ctx?.polygonQuads === "number" && ctx.polygonQuads > 0) {
+        return subdivPolygonTrianglesOf(ctx.polygonQuads, decl["levels"]);
+      }
+      return subdivTrianglesOf(base, decl["levels"]);
+    },
     params: Object.freeze([
       Object.freeze({ name: "levels", type: "int" as const, default: SUBDIV_DEFAULT_LEVELS, domain: `1..${SUBDIV_MAX_LEVELS}` }),
       Object.freeze({ name: "boundary", type: "enum" as const, default: SUBDIV_DEFAULT_BOUNDARY, domain: '"edge" | "corner"' }),
+      Object.freeze({ name: "cage", type: "enum" as const, default: SUBDIV_DEFAULT_CAGE, domain: '"triangle" | "polygon"' }),
       Object.freeze({ name: "crease", type: "object" as const, domain: "{ angle?: (0,180], edges?: 非负整数[] }" }),
     ]),
   }),
@@ -221,7 +246,11 @@ export const OPS_CONTRACTS: readonly OpContract[] = Object.freeze([
         default: NORMALS_DEFAULT_AUTO_SMOOTH,
         domain: "false = 不按角度切硬边（沿用输入边属性）；数字 ∈ (0,180] = 二面角 ≥ 该值的边切硬边",
       }),
-      Object.freeze({ name: "weighted", type: "boolean" as const, default: true, domain: "true = 面积×角加权（Blender Weighted Normal 口径）；false = 面积加权" }),
+      Object.freeze({ name: "weighted", type: "boolean" as const, default: true, domain: "true = 面积×角加权（旧口径，等价 mode=areaAngle）；false = 面积加权（mode=area）；mode 存在时被覆盖" }),
+      Object.freeze({ name: "mode", type: "enum" as const, domain: '"area" | "angle" | "areaAngle" | "uniform"（缺省按 weighted 派生）' }),
+      Object.freeze({ name: "weight", type: "number" as const, default: NORMALS_DEFAULT_WEIGHT, domain: "[0,100]，50 = 中性（gain = 2^((weight−50)/50)）" }),
+      Object.freeze({ name: "threshold", type: "number" as const, default: NORMALS_DEFAULT_THRESHOLD, domain: "[0,1]，组内权重差 < threshold 视为相等（防抖）" }),
+      Object.freeze({ name: "keepSharp", type: "boolean" as const, default: NORMALS_DEFAULT_KEEP_SHARP, domain: "true = 显式 sharp/crease 边永不抹平" }),
     ]),
   }),
 ]);
@@ -257,14 +286,14 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
  * 按固定语义顺序把声明的 `ops` 折算成三角数（Frame `triOf` 的唯一算法）。
  * 未声明的算子跳过；非对象 / 缺省（undefined / null）原样返回 base；未知算子不放大（由 readOps 报错）。
  */
-export function opsTriangleCount(base: number, ops: unknown): number {
+export function opsTriangleCount(base: number, ops: unknown, ctx?: OpTriangleContext): number {
   if (!isPlainRecord(ops)) return base;
   let tri = base;
   for (const contract of OPS_CONTRACTS) {
     const decl = ops[contract.id];
     if (decl === undefined || decl === null) continue;
     if (typeof contract.triangleRule !== "function" || !isPlainRecord(decl)) continue;
-    tri = contract.triangleRule(tri, decl);
+    tri = contract.triangleRule(tri, decl, ctx);
   }
   return tri;
 }

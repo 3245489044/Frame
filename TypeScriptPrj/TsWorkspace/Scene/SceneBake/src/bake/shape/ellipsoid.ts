@@ -8,6 +8,7 @@
 
 import * as THREE from "three";
 import { ensureOutward } from "./orientation.js";
+import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
 
 export interface EllipsoidOptions {
   /** 三轴半径 `[rx, ry, rz]`。 */
@@ -57,11 +58,13 @@ export function ellipsoidGeometry(options: EllipsoidOptions): THREE.BufferGeomet
   uvs.push(0.5, 1);
 
   const indices: number[] = [];
+  const faces: number[][] = [];
   const firstRow = rowStart[0]!;
   for (let ix = 0; ix < segments; ix++) {
     const a = firstRow + ix;
     const b = firstRow + ((ix + 1) % segments);
     indices.push(0, a, b);
+    faces.push([0, a, b]);
   }
   for (let row = 0; row < rowStart.length - 1; row++) {
     const upper = rowStart[row]!;
@@ -70,6 +73,7 @@ export function ellipsoidGeometry(options: EllipsoidOptions): THREE.BufferGeomet
       const next = (ix + 1) % segments;
       indices.push(upper + ix, lower + ix, upper + next);
       indices.push(upper + next, lower + ix, lower + next);
+      faces.push([upper + ix, lower + ix, lower + next, upper + next]);
     }
   }
   const lastRow = rowStart[rowStart.length - 1]!;
@@ -77,6 +81,7 @@ export function ellipsoidGeometry(options: EllipsoidOptions): THREE.BufferGeomet
     const a = lastRow + ix;
     const b = lastRow + ((ix + 1) % segments);
     indices.push(south, b, a);
+    faces.push([south, b, a]);
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -85,6 +90,7 @@ export function ellipsoidGeometry(options: EllipsoidOptions): THREE.BufferGeomet
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   ensureOutward(geometry);
+  declareSurfaceFaces(geometry, faces);
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   return geometry;

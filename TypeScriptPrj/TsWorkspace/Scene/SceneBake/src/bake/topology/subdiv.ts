@@ -38,6 +38,7 @@ import {
 import { SceneBakeError } from "../../errors.js";
 import {
   buildEdges,
+  declareSurfaceFaces,
   edgeKey,
   readSurfaceMesh,
   type SurfaceMesh,
@@ -47,12 +48,16 @@ import {
 } from "./surfaceMesh.js";
 
 export type SubdivBoundary = "edge" | "corner";
+/** 输入笼口径：`triangle`（缺省，老路径：忽略 faces 声明，按索引三角读）/ `polygon`（读 generator 声明的多边形面）。 */
+export type SubdivCage = "triangle" | "polygon";
 
 export interface SubdivOptions {
   /** 细分级数 1–3（缺省 1）。 */
   readonly levels?: number;
   /** 边界规则：`edge` = 边界按折痕（缺省）；`corner` = 边界顶点原地不动。 */
   readonly boundary?: SubdivBoundary;
+  /** 输入笼口径（缺省 `triangle`，逐字节保老输出）；`polygon` 读 `userData.surfaceMesh.faces` 的真 quad 笼。 */
+  readonly cage?: SubdivCage;
   /** 尖边：`angle` = 二面角 ≥ 该角度（度）的内部边；`edges` = 输入边表下标（按 (minV,maxV) 数值序，见 edgeTable）。 */
   readonly crease?: {
     readonly angle?: number;
@@ -410,6 +415,8 @@ function buildOutput(state: State): THREE.BufferGeometry {
   const outUv: number[] = [];
   const outIdx: number[] = [];
   const seen = new Map<string, number>();
+  // 每个细分后状态顶点在输出里的代表属性顶点（首个输出的复制件）：用于保留多边形面声明。
+  const repOut = new Int32Array(positions.length).fill(-1);
   const hasUv = outTris.some((tri) => tri.uv !== null);
   outTris.forEach((tri, ti) => {
     for (let c = 0; c < 3; c += 1) {
@@ -427,6 +434,7 @@ function buildOutput(state: State): THREE.BufferGeometry {
         outNrm.push(normal[0]!, normal[1]!, normal[2]!);
         if (hasUv) outUv.push(uv ? uv[0]! : 0, uv ? uv[1]! : 0);
       }
+      if (repOut[v]! < 0) repOut[v] = id;
       outIdx.push(id);
     }
   });
@@ -436,6 +444,15 @@ function buildOutput(state: State): THREE.BufferGeometry {
   geometry.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(outNrm), 3));
   if (hasUv) geometry.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(outUv), 2));
   geometry.setIndex(new THREE.BufferAttribute(outPos.length / 3 > 65535 ? new Uint32Array(outIdx) : new Uint16Array(outIdx), 1));
+  // 保留细分后的多边形面声明（含 quad 笼）与尖边：后续算子（normals / bevel / 再细分）按真面读。
+  const faces: number[][] = state.polys.map((poly) => poly.verts.map((v) => repOut[v]!));
+  const sharpPairs: [number, number][] = [];
+  for (const key of state.sharp) {
+    const [a, b] = key.split("|").map(Number) as [number, number];
+    if (repOut[a]! >= 0 && repOut[b]! >= 0) sharpPairs.push([repOut[a]!, repOut[b]!]);
+  }
+  // 朝向对齐交给 declareSurfaceFaces（按法线属性）。
+  declareSurfaceFaces(geometry, faces, { sharp: sharpPairs });
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   return geometry;
@@ -457,7 +474,22 @@ export function subdivideGeometry(geometry: THREE.BufferGeometry, options: Subdi
   if (boundary !== "edge" && boundary !== "corner") {
     fail("ops/param-invalid", `ops.subdiv.boundary 只能是 "edge" / "corner"`, { boundary });
   }
-  const mesh = readSurfaceMesh(geometry, { errorCode: "ops/subdiv-topology", prefix: "ops.subdiv", requireManifold: true });
+  const cage: SubdivCage = options.cage ?? "triangle";
+  if (cage !== "triangle" && cage !== "polygon") {
+    fail("ops/param-invalid", `ops.subdiv.cage 只能是 "triangle" / "polygon"`, { cage });
+  }
+  if (cage === "polygon") {
+    const decl = (geometry.userData as { surfaceMesh?: { faces?: unknown } } | undefined)?.surfaceMesh;
+    if (!decl || !Array.isArray(decl.faces) || decl.faces.length === 0) {
+      fail("ops/subdiv-topology", "ops.subdiv.cage=\"polygon\" 需要输入几何带 userData.surfaceMesh.faces 声明", { cage });
+    }
+  }
+  const mesh = readSurfaceMesh(geometry, {
+    errorCode: "ops/subdiv-topology",
+    prefix: "ops.subdiv",
+    requireManifold: true,
+    ignoreFaces: cage === "triangle",
+  });
   let state = initialState(mesh, { ...options, levels, boundary }).state;
   for (let level = 0; level < levels; level += 1) {
     state = subdivideOnce(state, boundary);

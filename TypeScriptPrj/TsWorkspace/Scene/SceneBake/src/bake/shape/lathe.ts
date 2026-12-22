@@ -17,6 +17,7 @@ import {
 } from "./resample.js";
 import { buildArcAngleLut, buildChordAngleLut } from "./ringSpacing.js";
 import { ensureOutward } from "./orientation.js";
+import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
 import type { RingSpacing } from "./types.js";
 
 export interface LatheOptions {
@@ -60,6 +61,11 @@ export interface LatheOptions {
    * 112 段 / 16 褶只剩每周期 7 个顶点时实测 1.18×，`chord` 直接把目标换成弦长。
    */
   readonly ringSpacing?: RingSpacing;
+  /**
+   * 螺旋节距（米 / 每整圈沿 +Y 升高量）：>0 时旋转体变成螺旋（弹簧 / 螺纹环）。
+   * 缺省 0 = 普通车削（字节不变）；仅改 y 偏移，三角拓扑与三角数口径不变（接缝不再焊合）。
+   */
+  readonly pitch?: number;
 }
 
 /** 闭合母线判定（首末点在 1e-9 内重合）：管壁/环形剖面的常见写法。 */
@@ -82,9 +88,11 @@ function revolveProfile(
   startDeg: readonly [number, number],
   lengthDeg: readonly [number, number],
   wrapRow = false,
-  options: Pick<LatheOptions, "pleats" | "ringSpacing"> = {},
+  options: Pick<LatheOptions, "pleats" | "ringSpacing" | "pitch"> = {},
 ): THREE.BufferGeometry {
   const count = profile.length;
+  const pitch = options.pitch ?? 0;
+  const pitchActive = Math.abs(pitch) > 1e-12;
   const open = Math.abs(lengthDeg[0] - 360) > 1e-9 || Math.abs(lengthDeg[1] - 360) > 1e-9 ||
     Math.abs(startDeg[1] - startDeg[0]) > 1e-9;
   const columns = open ? segments + 1 : segments;
@@ -94,7 +102,10 @@ function revolveProfile(
   const rowPole: boolean[] = [];
   // 闭合车削体的首末环是同一条边；法线必须在同一组顶点上平均，否则接缝两侧各算各的方向，
   // 侧面会裂开一条固定明暗硬边。开壳保留独立首末列，避免把侧边界误焊起来。
-  const weldSeam = !open;
+  const weldSeam = !open && !pitchActive;
+  /** 螺旋抬升：每整圈（2π）升高 `pitch`，相对各站起始角逐站生效。 */
+  const helixLift = (angle: number, start: number): number =>
+    pitchActive ? (pitch * (angle - (start * Math.PI) / 180)) / (Math.PI * 2) : 0;
 
   // 褶在生成期求值：`radiusAt(θ)` 是「该站在这个方位角上的半径」。
   // 相位仍按**角度**给（褶是等角度的竖棱，与柱身理解一致），弧长表量的就是这条含褶轮廓。
@@ -125,7 +136,7 @@ function revolveProfile(
     const pole = point.x < 1e-6;
     rowPole.push(pole);
     if (pole) {
-      positions.push(0, point.y, 0);
+      positions.push(0, point.y + helixLift((start * Math.PI) / 180, start), 0);
       uvs.push(0.5, f);
       continue;
     }
@@ -154,12 +165,13 @@ function revolveProfile(
       const t = j / segments;
       const angle = angles === null ? ((start + length * t) * Math.PI) / 180 : angles[j]!;
       const radius = radiusAt(point.x, start, length, angle);
-      positions.push(radius * Math.sin(angle), point.y, radius * Math.cos(angle));
+      positions.push(radius * Math.sin(angle), point.y + helixLift(angle, start), radius * Math.cos(angle));
       uvs.push(t, f);
     }
   }
 
   const indices: number[] = [];
+  const faces: number[][] = [];
   const ringIndex = (row: number, column: number): number => {
     const base = rowIndex[row]!;
     if (rowPole[row]) return base;
@@ -187,14 +199,17 @@ function revolveProfile(
       const d = seamIndex(nextRow, next);
       if (upperPole) {
         indices.push(a, c, d);
+        faces.push([a, c, d]);
         continue;
       }
       if (lowerPole) {
         indices.push(a, b, c);
+        faces.push([a, b, c]);
         continue;
       }
       indices.push(a, c, d);
       indices.push(a, d, b);
+      faces.push([a, c, d, b]);
     }
   }
 
@@ -204,6 +219,7 @@ function revolveProfile(
   geometry.setIndex(indices);
   smoothRevolvedNormals(geometry, profile, segments);
   ensureOutward(geometry);
+  declareSurfaceFaces(geometry, faces);
   return geometry;
 }
 
@@ -335,7 +351,7 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
     [arcStart, arcStartEnd],
     [arcLength, arcLengthEnd],
     closedRing,
-    { pleats: options.pleats, ringSpacing: options.ringSpacing },
+    { pleats: options.pleats, ringSpacing: options.ringSpacing, pitch: options.pitch },
   );
   if (refinement) geometry.userData["refinement"] = refinement;
   return geometry;

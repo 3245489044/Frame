@@ -27,6 +27,26 @@ export function readWidthAxis(params: Readonly<Record<string, unknown>>): SweepW
   return value;
 }
 
+/** `normalMode`：侧壁法线来源，`section`（缺省，解析截面）/ `surface`（网格中心差分）。 */
+export function readNormalMode(params: Readonly<Record<string, unknown>>): "section" | "surface" | undefined {
+  const value = params["normalMode"];
+  if (value === undefined || value === null || value === "section") return undefined;
+  if (value !== "surface") {
+    throw new SceneBakeError("props/param-invalid", `参数 normalMode 必须是 "section"|"surface"，实际: ${String(value)}`, { value });
+  }
+  return "surface";
+}
+
+/** `refineParam`：脊线 / 半径重采样的样条参数化，缺省 uniform（历史字节）。 */
+export function readRefineParam(params: Readonly<Record<string, unknown>>): "uniform" | "chord" | "centripetal" | undefined {
+  const value = params["refineParam"];
+  if (value === undefined || value === null || value === "uniform") return undefined;
+  if (value !== "chord" && value !== "centripetal") {
+    throw new SceneBakeError("props/param-invalid", `参数 refineParam 必须是 "uniform"|"chord"|"centripetal"，实际: ${String(value)}`, { value });
+  }
+  return value;
+}
+
 /** sweep 参数表 → `SweepOptions`。 */
 export function sweepOptions(
   params: Readonly<Record<string, unknown>>,
@@ -44,5 +64,8 @@ export function sweepOptions(
     adaptive: params["adaptive"] === true,
     section: readSection(params),
     ringSpacing: readRingSpacing(params),
+    normalMode: readNormalMode(params),
+    refineParam: readRefineParam(params),
+    tilt: params["tilt"],
   };
 }

@@ -35,7 +35,11 @@ import {
   opParamDefault,
   parseContourPoints,
   NORMALS_DEFAULT_AUTO_SMOOTH,
+  NORMALS_DEFAULT_KEEP_SHARP,
+  NORMALS_DEFAULT_THRESHOLD,
+  NORMALS_DEFAULT_WEIGHT,
   SUBDIV_DEFAULT_BOUNDARY,
+  SUBDIV_DEFAULT_CAGE,
   SUBDIV_DEFAULT_LEVELS,
   SUBDIV_MAX_LEVELS,
   validateContour,
@@ -43,13 +47,13 @@ import {
 } from "scene-framework";
 import { SceneBakeError } from "../../errors.js";
 import { sweepProfileAlongPath } from "../shape/extrude.js";
-import { subdivideGeometry, type SubdivBoundary } from "../topology/subdiv.js";
+import { subdivideGeometry, type SubdivBoundary, type SubdivCage } from "../topology/subdiv.js";
 import { applyBevel } from "./bevel.js";
 import { applyConform, type ConformAxis, type ConformMode, type ConformTarget } from "./conform.js";
 import { applyCut, type CutKeep } from "./cut.js";
 import { applyDeform, type DeformAxis } from "./deform.js";
 import { applyDisplaceOp } from "./displace.js";
-import { applyNormals } from "./normals.js";
+import { applyNormals, type NormalsMode } from "./normals.js";
 
 export const OPS_PARAM = "ops";
 
@@ -60,6 +64,7 @@ export type OpId = string;
 export interface SubdivOpDecl {
   levels?: number;
   boundary?: SubdivBoundary;
+  cage?: SubdivCage;
   crease?: { angle?: number; edges?: number[] };
 }
 
@@ -88,6 +93,10 @@ export interface SweepOpDecl {
 export interface NormalsOpDecl {
   readonly autoSmooth: number | false;
   readonly weighted: boolean;
+  readonly mode?: NormalsMode;
+  readonly weight?: number;
+  readonly threshold?: number;
+  readonly keepSharp?: boolean;
 }
 
 /** ops.bevel（B1-1）：`{ width, segments, angle, clampOverlap }`（缺省取契约表常量）。 */
@@ -135,9 +144,9 @@ export interface RowOpsDecl {
   normals?: NormalsOpDecl;
 }
 
-const SUBDIV_KEYS: ReadonlySet<string> = new Set(["levels", "boundary", "crease"]);
+const SUBDIV_KEYS: ReadonlySet<string> = new Set(["levels", "boundary", "cage", "crease"]);
 const CREASE_KEYS: ReadonlySet<string> = new Set(["angle", "edges"]);
-const NORMALS_KEYS: ReadonlySet<string> = new Set(["autoSmooth", "weighted"]);
+const NORMALS_KEYS: ReadonlySet<string> = new Set(["autoSmooth", "weighted", "mode", "weight", "threshold", "keepSharp"]);
 const SWEEP_KEYS: ReadonlySet<string> = new Set(["path", "profile", "width", "height", "holes", "scale", "twist"]);
 const BEVEL_KEYS: ReadonlySet<string> = new Set(["width", "segments", "angle", "clampOverlap"]);
 const CUT_KEYS: ReadonlySet<string> = new Set(["plane", "keep", "cap"]);
@@ -165,7 +174,7 @@ function readSubdiv(raw: unknown, where: string): SubdivOpDecl {
   for (const key of Object.keys(raw)) {
     if (!SUBDIV_KEYS.has(key)) fail("ops/param-invalid", `${where}: 不认识的键 "${key}"（可用 levels / boundary / crease）`, { key });
   }
-  const out: SubdivOpDecl = { levels: SUBDIV_DEFAULT_LEVELS, boundary: SUBDIV_DEFAULT_BOUNDARY };
+  const out: SubdivOpDecl = { levels: SUBDIV_DEFAULT_LEVELS, boundary: SUBDIV_DEFAULT_BOUNDARY, cage: SUBDIV_DEFAULT_CAGE };
   if (raw["levels"] !== undefined && raw["levels"] !== null) {
     const levels = raw["levels"];
     if (typeof levels !== "number" || !Number.isInteger(levels) || levels < 1 || levels > SUBDIV_MAX_LEVELS) {
@@ -179,6 +188,13 @@ function readSubdiv(raw: unknown, where: string): SubdivOpDecl {
       fail("ops/param-invalid", `${where}.boundary 只能是 "edge" / "corner"`, { value: boundary });
     }
     out.boundary = boundary;
+  }
+  if (raw["cage"] !== undefined && raw["cage"] !== null) {
+    const cage = raw["cage"];
+    if (cage !== "triangle" && cage !== "polygon") {
+      fail("ops/param-invalid", `${where}.cage 只能是 "triangle" / "polygon"`, { value: cage });
+    }
+    out.cage = cage;
   }
   if (raw["crease"] !== undefined && raw["crease"] !== null) {
     const creaseRaw = raw["crease"];
@@ -229,7 +245,44 @@ function readNormals(raw: unknown, where: string): NormalsOpDecl {
     if (typeof value !== "boolean") fail("ops/param-invalid", `${where}.weighted 必须是布尔`, { value });
     weighted = value;
   }
-  return { autoSmooth, weighted };
+  let mode: NormalsMode | undefined;
+  let weight: number | undefined;
+  let threshold: number | undefined;
+  let keepSharp: boolean | undefined;
+  if (raw["mode"] !== undefined && raw["mode"] !== null) {
+    const value = raw["mode"];
+    if (value !== "area" && value !== "angle" && value !== "areaAngle" && value !== "uniform") {
+      fail("ops/param-invalid", `${where}.mode 只能是 area / angle / areaAngle / uniform`, { value });
+    }
+    mode = value;
+  }
+  if (raw["weight"] !== undefined && raw["weight"] !== null) {
+    const value = raw["weight"];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) {
+      fail("ops/param-invalid", `${where}.weight 必须在 [0, 100]`, { value });
+    }
+    weight = value;
+  }
+  if (raw["threshold"] !== undefined && raw["threshold"] !== null) {
+    const value = raw["threshold"];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+      fail("ops/param-invalid", `${where}.threshold 必须在 [0, 1]`, { value });
+    }
+    threshold = value;
+  }
+  if (raw["keepSharp"] !== undefined && raw["keepSharp"] !== null) {
+    const value = raw["keepSharp"];
+    if (typeof value !== "boolean") fail("ops/param-invalid", `${where}.keepSharp 必须是布尔`, { value });
+    keepSharp = value;
+  }
+  return {
+    autoSmooth,
+    weighted,
+    ...(mode === undefined ? {} : { mode }),
+    ...(weight === undefined ? {} : { weight }),
+    ...(threshold === undefined ? {} : { threshold }),
+    ...(keepSharp === undefined ? {} : { keepSharp }),
+  };
 }
 
 function readSweepPath(value: unknown, where: string): [number, number, number][] {
@@ -619,6 +672,7 @@ const OP_IMPLS: Readonly<Record<string, OpImpl>> = {
       return subdivideGeometry(geometry, {
         levels: subdiv.levels,
         boundary: subdiv.boundary,
+        ...(subdiv.cage ? { cage: subdiv.cage } : {}),
         ...(subdiv.crease ? { crease: subdiv.crease } : {}),
       });
     },
@@ -673,7 +727,14 @@ const OP_IMPLS: Readonly<Record<string, OpImpl>> = {
     read: readNormals,
     apply: (geometry, decl) => {
       const normals = decl as NormalsOpDecl;
-      return applyNormals(geometry, { autoSmooth: normals.autoSmooth, weighted: normals.weighted });
+      return applyNormals(geometry, {
+        autoSmooth: normals.autoSmooth,
+        weighted: normals.weighted,
+        ...(normals.mode === undefined ? {} : { mode: normals.mode }),
+        ...(normals.weight === undefined ? {} : { weight: normals.weight }),
+        ...(normals.threshold === undefined ? {} : { threshold: normals.threshold }),
+        ...(normals.keepSharp === undefined ? {} : { keepSharp: normals.keepSharp }),
+      });
     },
   },
 };

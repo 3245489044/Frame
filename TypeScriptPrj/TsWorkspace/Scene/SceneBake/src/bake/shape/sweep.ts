@@ -13,6 +13,8 @@ import {
 } from "./resample.js";
 import { buildArcAngleLut, buildChordAngleLut } from "./ringSpacing.js";
 import { ensureOutward } from "./orientation.js";
+import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
+import { readAngleTable, rotateFrameAxes } from "../topology/frames.js";
 import { harmonicWave, superellipseRadial } from "./sections.js";
 import { catmullRomSegment } from "../math/splines.js";
 import {
@@ -62,6 +64,16 @@ export interface SweepOptions {
    * 椭圆只要 `rx ≠ ry` 就不等距（头 64 边 1.15×），要均匀就把这件显式设成 `arc` / `chord`。
    */
   readonly ringSpacing?: RingSpacing;
+  /**
+   * 侧壁法线来源：`section`（缺省，按截面参数方程解析求导，历史字节不变）/
+   * `surface`（对生成的站位×环向网格做中心差分重算，让截面轮廓、warp 等造成的
+   * 真实曲面起伏进入法线；封口与壳层不受影响）。
+   */
+  readonly normalMode?: "section" | "surface";
+  /** 脊线 / 半径重采样的样条参数化：缺省 `uniform`（历史字节）/ `centripetal`（向心 CR）/ `chord`。 */
+  readonly refineParam?: "uniform" | "chord" | "centripetal";
+  /** 逐站倾斜表 `[[t, 度], …]`（归一化弧长；绕切向旋转截面，与 `twist` 同一实现）。 */
+  readonly tilt?: unknown;
 }
 
 /**
@@ -124,10 +136,12 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
       refinement.perSegment,
     );
   } else {
-    refinedSpine = resamplePolyline(spinePoints, refine);
+    const refineParam = options.refineParam ?? "uniform";
+    refinedSpine = resamplePolyline(spinePoints, refine, refineParam);
     refinedRadii = resamplePolyline(
       options.radii.map((radii) => [radii[0], radii[1]]),
       refine,
+      refineParam,
     );
   }
   if (refinedSpine.length !== refinedRadii.length) throw new Error("sweep 细分后脊线与半径站数不一致");
@@ -151,6 +165,9 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   }
 
   const frames: THREE.Vector3[] = [];
+  // 标架说明：此处的四元数平行移动与 `topology/frames.ts::rotationMinimizingFrames`（双反射 RMF）
+  // 同为旋转最小标架，差异只在播种轴与离散化误差阶（O(h²) vs O(h⁴)）；为保持既有配方字节不变，
+  // sweep 保留本实现不切换（`extrude / ops.sweep / strand` 走 RMF）。
   {
     const up = Math.abs(tangents[0].y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
     frames.push(new THREE.Vector3().crossVectors(up, tangents[0]).normalize());
@@ -236,7 +253,7 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     }
     const refined = refinement
       ? resampleSegments(series.map((value) => [value]), refinement.perSegment)
-      : resamplePolyline(series.map((value) => [value]), refine);
+      : resamplePolyline(series.map((value) => [value]), refine, options.refineParam ?? "uniform");
     return refined.map((row) => row[0]!);
   };
   const sectionSeries = (
@@ -261,6 +278,14 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     if (i > 0 && width.dot(ryAxes[i - 1]!) < 0) width.negate();
     ryAxes.push(width);
     rxAxes.push(new THREE.Vector3().crossVectors(tangents[i], width).normalize());
+  }
+  // 逐站 tilt：绕切向旋转截面两轴（与 extrude.twist 同一角度表语义与旋转方向）；
+  // 缺省空表 = 0°，不触碰上面的轴（bytes 不变）。
+  if (options.tilt !== undefined && options.tilt !== null) {
+    const tiltAt = readAngleTable(options.tilt, "tilt", "sweep");
+    for (let i = 0; i < stations; i++) {
+      rotateFrameAxes(rxAxes[i]!, ryAxes[i]!, tiltAt(stationT[i]!));
+    }
   }
 
   // 截面参数此刻才能按站展开（`stations` 与细分信息都已定），让「胸围那几站往前鼓」与半径起伏同源。
@@ -436,7 +461,59 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
     }
   }
 
+  if (options.normalMode === "surface") {
+    // 网格中心差分：dt 沿环向、ds 沿脊线，方向对齐到解析法线一侧（保持朝外）。
+    const stride = sides + 1;
+    const at = (row: number, col: number): [number, number, number] => {
+      const base = (row * stride + (col % sides)) * 3;
+      return [positions[base]!, positions[base + 1]!, positions[base + 2]!];
+    };
+    const surfaceNormals: number[] = new Array<number>(stations * stride * 3).fill(0);
+    for (let i = 0; i < stations; i++) {
+      const i0 = Math.max(0, i - 1);
+      const i1 = Math.min(stations - 1, i + 1);
+      for (let j = 0; j < sides; j++) {
+        const jm = (j - 1 + sides) % sides;
+        const jp = (j + 1) % sides;
+        const pm = at(i, jm);
+        const pp = at(i, jp);
+        const p0 = at(i0, j);
+        const p1 = at(i1, j);
+        const tθ = [pp[0] - pm[0], pp[1] - pm[1], pp[2] - pm[2]];
+        const ts = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+        let nx = tθ[1]! * ts[2]! - tθ[2]! * ts[1]!;
+        let ny = tθ[2]! * ts[0]! - tθ[0]! * ts[2]!;
+        let nz = tθ[0]! * ts[1]! - tθ[1]! * ts[0]!;
+        const len = Math.hypot(nx, ny, nz);
+        if (len < 1e-12) {
+          const g = (i * stride + j) * 3;
+          nx = normals[g]!;
+          ny = normals[g + 1]!;
+          nz = normals[g + 2]!;
+        } else {
+          nx /= len;
+          ny /= len;
+          nz /= len;
+          const g = (i * stride + j) * 3;
+          if (nx * normals[g]! + ny * normals[g + 1]! + nz * normals[g + 2]! < 0) {
+            nx = -nx;
+            ny = -ny;
+            nz = -nz;
+          }
+        }
+        for (const col of j === 0 ? [0, sides] : [j]) {
+          const g = (i * stride + col) * 3;
+          surfaceNormals[g] = nx;
+          surfaceNormals[g + 1] = ny;
+          surfaceNormals[g + 2] = nz;
+        }
+      }
+    }
+    for (let k = 0; k < surfaceNormals.length; k++) normals[k] = surfaceNormals[k]!;
+  }
+
   const indices: number[] = [];
+  const faces: number[][] = [];
   for (let i = 0; i < stations - 1; i++) {
     for (let j = 0; j < sides; j++) {
       const a = i * (sides + 1) + j;
@@ -444,6 +521,7 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
       const c = a + sides + 1;
       const d = c + 1;
       indices.push(a, c, b, b, c, d);
+      faces.push([a, c, d, b]);
     }
   }
 
@@ -484,6 +562,7 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
       const b = base + 1 + ((j + 1) % sides);
       if (flip) indices.push(base, b, a);
       else indices.push(base, a, b);
+      faces.push([base, a, b]);
     }
   };
 
@@ -496,6 +575,7 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   ensureOutward(geometry);
+  declareSurfaceFaces(geometry, faces);
   // ── 曲面查询接口（同源采样）──
   //
   // sweep 原本一次性吐 BufferGeometry 就结束：站点、标架、超椭圆指数、环向谐波全在闭包里，

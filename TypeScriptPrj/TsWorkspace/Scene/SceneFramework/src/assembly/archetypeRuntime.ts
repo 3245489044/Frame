@@ -483,7 +483,47 @@ export function subdivLevelsOf(ops: RowOpsSpec | undefined): number {
  * `sweep`：取代输入几何，按 `2(S−1)R + 2(R+2H−2)`；`normals` 等属性类：不变），本函数不再特判任何算子。
  */
 export function triOf(p: PartSpec): number {
-  return opsTriangleCount(baseTriOf(p), p.ops);
+  return opsTriangleCount(baseTriOf(p), p.ops, { polygonQuads: quadCageOf(p) });
+}
+
+/**
+ * 生成器声明的多边形面笼面数 Q（仅四边面笼 kinds）：与 SceneBake 各生成器 `declareSurfaceFaces`
+ * 写出的 quad 面数同口径；未知 / 混合面型返回 undefined（triOf 退回三角笼口径，不猜）。
+ *   e 椭球：纬带 (rings−2) × segments 个 quad（两极是扇三角，不算）
+ *   s 扫掠：(脊线点−1) × refine × sides（两端封口是扇三角）
+ *   x 挤出：无 path → outline 边数；有 path → (站数−1) × R（R = 外环 + 孔环点数）
+ *   n 布板：(采样站数−1) × sides（采样站数同 panelGeometry：clamp(max(sections.length,6),6,48)）
+ */
+export function quadCageOf(p: PartSpec): number | undefined {
+  const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, Math.round(v)));
+  if (p.k === "e") {
+    const seg = clamp(p.seg ?? ROW_KIND_SCHEMA.e.segments, 6, 128);
+    const rings = clamp(p.rings ?? ROW_KIND_SCHEMA.e.rings, 3, 128);
+    return seg * (rings - 2);
+  }
+  if (p.k === "s") {
+    const pts = (p.spine ?? []).length;
+    const sides = p.sides ?? ROW_KIND_SCHEMA.s.sides;
+    const refine = p.refine ?? ROW_KIND_SCHEMA.s.refine;
+    return pts >= 2 ? (pts - 1) * refine * sides : undefined;
+  }
+  if (p.k === "x") {
+    const outline = p.outline ?? [];
+    const n = outline.length;
+    const path = Array.isArray(p.path) ? p.path : null;
+    if (!path) return n >= 3 ? n : undefined;
+    const holes = Array.isArray(p.holes) ? (p.holes as unknown[]) : [];
+    const holePts = holes.reduce<number>((sum, ring) => sum + (Array.isArray(ring) ? ring.length : 0), 0);
+    const R = n + holePts;
+    return path.length >= 2 && R >= 3 ? (path.length - 1) * R : undefined;
+  }
+  if (p.k === "n") {
+    const sections = Array.isArray(p.sections) ? p.sections.length : 0;
+    const stations = clamp(Math.max(sections, 6), 6, 48);
+    const sides = p.sides ?? ROW_KIND_SCHEMA.n.sides;
+    return (stations - 1) * sides;
+  }
+  return undefined;
 }
 
 function baseTriOf(p: PartSpec): number {

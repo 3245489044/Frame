@@ -365,16 +365,20 @@ export function applyCut(geometry: THREE.BufferGeometry, options: CutOpOptions):
   if (keep === "negative" || keep === "both") sides.push({ sign: -1, capNormal: [normal[0], normal[1], normal[2]] });
 
   const tris: TriOut[] = [];
+  /** 与 tris 等长：该三角是否属于新切出来的封口 cap 面（cap∩侧壁的边要标硬边）。 */
+  const triIsCap: boolean[] = [];
   let capTriCount = 0;
   let loopCount = 0;
   for (const side of sides) {
     const result = clipSide(soup, origin, normal, side.sign, eps, doCap);
     tris.push(...result.tris);
+    for (let k = 0; k < result.tris.length; k += 1) triIsCap.push(false);
     loopCount += result.loops.length;
     if (doCap && result.loops.length > 0) {
       const caps = capTriangles(result.loops, side.capNormal);
       capTriCount += caps.length;
       tris.push(...caps);
+      for (let k = 0; k < caps.length; k += 1) triIsCap.push(true);
     }
   }
 
@@ -393,17 +397,33 @@ export function applyCut(geometry: THREE.BufferGeometry, options: CutOpOptions):
     intern.set(key, id);
     return id;
   };
-  for (const tri of tris) {
+  const capEdgeSet = new Set<string>();
+  const sideEdgeSet = new Set<string>();
+  const triCount = tris.length;
+  for (let t = 0; t < triCount; t += 1) {
+    const tri = tris[t]!;
     const ia = pushVert(tri.a, tri.ua);
     const ib = pushVert(tri.b, tri.ub);
     const ic = pushVert(tri.c, tri.uc);
     if (ia === ib || ib === ic || ia === ic) continue;
     indices.push(ia, ib, ic);
+    const target = triIsCap[t] ? capEdgeSet : sideEdgeSet;
+    for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]] as const) {
+      target.add(u < v ? `${u}|${v}` : `${v}|${u}`);
+    }
+  }
+  // 新切 cap 与侧壁的分界线：既是 cap 三角的边、也是侧壁三角的边 → 声明为 sharp（法线不共扇）。
+  const sharpPairs: [number, number][] = [];
+  for (const key of capEdgeSet) {
+    if (!sideEdgeSet.has(key)) continue;
+    const [a, b] = key.split("|");
+    sharpPairs.push([Number(a), Number(b)]);
   }
   const raw = new THREE.BufferGeometry();
   raw.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
   raw.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(uvs), 2));
   raw.setIndex(new THREE.BufferAttribute(positions.length / 3 > 65535 ? new Uint32Array(indices) : new Uint16Array(indices), 1));
+  if (sharpPairs.length > 0) raw.userData = { surfaceMesh: { sharp: sharpPairs } };
   raw.computeVertexNormals();
 
   const out = indices.length > 0 ? applyNormals(raw, { autoSmooth: 30, weighted: true }) : raw;

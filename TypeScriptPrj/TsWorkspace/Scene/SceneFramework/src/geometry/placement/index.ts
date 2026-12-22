@@ -16,6 +16,7 @@ export * from './roofGate.js';
 export * from './roofTrim.js';
 export * from './roofRegion.js';
 export * from './roofLines.js';
+export * from './roofSweep.js';
 export * from './facade.js';
 export * from './clearance.js';
 export * from './envelope.js';

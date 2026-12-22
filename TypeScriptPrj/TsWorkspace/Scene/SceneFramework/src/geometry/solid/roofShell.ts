@@ -25,9 +25,14 @@ export interface RoofShellOptions extends SolidBuildOptions {
   readonly thickness: number;
   /** 檐口（水平边界边）额外下垂量（米），默认 0。 */
   readonly eaveFasciaMeters?: number;
+  /** 山墙 rake / 戗脊边界（斜边界边）额外下垂量（米），默认 0；同顶点同时属檐口时取两者较大值，保持壳闭合。 */
+  readonly rakeFasciaMeters?: number;
   /** 是否生成下表面（檐下皮），默认 true；false 时仅上表面 + 封边（不水密）。 */
   readonly soffit?: boolean;
 }
+
+/** RoofDeck 核心别名：roofShell 即连续水密屋面壳（顶/底/fascia/rake 封边；多平面共坐标自动焊接）。 */
+export type RoofDeckOptions = RoofShellOptions;
 
 const EPS = 1e-9;
 
@@ -77,6 +82,10 @@ export function roofShell(planes: readonly SolidRoofPlane[], options: RoofShellO
   const fascia = options.eaveFasciaMeters ?? 0;
   if (!(typeof fascia === "number") || !Number.isFinite(fascia) || fascia < 0) {
     throw new Error(`roofShell: eaveFasciaMeters 必须为非负有限数，当前 ${String(fascia)}`);
+  }
+  const rakeFascia = options.rakeFasciaMeters ?? 0;
+  if (!(typeof rakeFascia === "number") || !Number.isFinite(rakeFascia) || rakeFascia < 0) {
+    throw new Error(`roofShell: rakeFasciaMeters 必须为非负有限数，当前 ${String(rakeFascia)}`);
   }
   const soffit = options.soffit ?? true;
   if (planes.length === 0) throw new Error("roofShell: planes 为空");
@@ -141,14 +150,20 @@ export function roofShell(planes: readonly SolidRoofPlane[], options: RoofShellO
     }
   }
 
-  // 檐口顶点：落在水平边界边（两端等高）上的顶点额外下垂 fascia
-  const eaveVertices = new Set<number>();
-  if (fascia > 0) {
+  // 边界顶点下垂：水平边界（檐口）用 eaveFasciaMeters，斜边界（山墙 rake / 戗脊）用 rakeFasciaMeters；
+  // 同一顶点同时落在两类边界（檐角）时取较大值，避免壳面在角点出现上下错位。
+  const dropByVertex = new Map<number, number>();
+  const noteDrop = (topId: number, drop: number): void => {
+    if (!(drop > 0)) return;
+    const prev = dropByVertex.get(topId) ?? 0;
+    if (drop > prev) dropByVertex.set(topId, drop);
+  };
+  if (fascia > 0 || rakeFascia > 0) {
     for (const edge of boundaryEdges) {
-      if (Math.abs(edge.pa[1] - edge.pb[1]) <= 1e-6) {
-        eaveVertices.add(edge.a);
-        eaveVertices.add(edge.b);
-      }
+      const horizontal = Math.abs(edge.pa[1] - edge.pb[1]) <= 1e-6;
+      const drop = horizontal ? fascia : rakeFascia;
+      noteDrop(edge.a, drop);
+      noteDrop(edge.b, drop);
     }
   }
   // 底面顶点：按顶面顶点编号建立（同顶面顶点 → 同底面顶点，屋脊共享一致）
@@ -156,7 +171,7 @@ export function roofShell(planes: readonly SolidRoofPlane[], options: RoofShellO
   const bottomIdOf = (topId: number, p: Vec3): number => {
     const existing = bottomByTop.get(topId);
     if (existing !== undefined) return existing;
-    const drop = eaveVertices.has(topId) ? fascia : 0;
+    const drop = dropByVertex.get(topId) ?? 0;
     const id = builder.vertex(p[0], p[1] - thickness - drop, p[2]);
     bottomByTop.set(topId, id);
     return id;

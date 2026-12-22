@@ -34,7 +34,7 @@ export { boxSolid } from "./box.js";
 export { extrude, type ExtrudeOptions } from "./extrude.js";
 export { slab, type SlabOptions } from "./slab.js";
 export { wallRing, type WallFace, type WallOpening, type WallRingOptions } from "./wallRing.js";
-export { roofShell, type SolidRoofPlane, type RoofShellOptions } from "./roofShell.js";
+export { roofShell, roofShell as roofDeck, type SolidRoofPlane, type RoofShellOptions, type RoofDeckOptions } from "./roofShell.js";
 export {
   openingFrame,
   type OpeningFrameMesh,

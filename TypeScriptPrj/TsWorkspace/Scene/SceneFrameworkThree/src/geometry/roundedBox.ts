@@ -18,6 +18,12 @@ import * as THREE from "three";
 
 const HALF_PI = Math.PI / 2;
 
+/**
+ * 圆角盒 UV 的世界尺度（半周期，米）：每 0.5 m 一个 UV 平铺周期 → 4 uv/m²，
+ * 与 SceneBake `applyMetricUv` 默认 `metersPerTile = 0.5` 同口径。
+ */
+const BOX_UV_HALF_TILE = 0.25;
+
 export interface RoundedBoxOptions {
   readonly width: number;
   readonly height: number;
@@ -132,8 +138,16 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
   // 曲面片的正投影 UV：以片内中心方向为视线，把点投到与之正交的平面上。
   // 逐顶点按主轴挑投影面的老做法（boxUv）会在棱条 45° 接缝、角块极点处产生 UV 零面积三角
   // ——同一三角形的三个顶点落到不同投影面——质检的 check/uv-degenerate（阈值 1e-8）直接判死。
-  // 投影平面按**片自身的尺度**（而不是整盒尺度）归一化：45 ft 长箱上 5 mm 圆角如果按盒长归一，
-  // UV 面积会掉到 1e-9 量级，照样触发门禁。
+  //
+  // 尺度：**整盒统一的世界尺**——每 0.5 m 一个 UV 平铺周期（`uv = 0.5 + d / 0.5`，所有 6 面 / 12 棱条 /
+  // 8 角块共用同一把米→UV 的尺），与 SceneBake `applyMetricUv` 的 metersPerTile=0.5 同口径，
+  // 米制重标对其是恒等（mu≈0.5 → scale≈1）。旧做法每片按「片自身尺度」归一化到 1×1：5 mm 圆角的
+  // 棱条、角块和 0.5 m 的大面都摊成同样 1 个 UV 块 → 面间纹素密度差 10^2–10^4 倍（实测 2.5 cm 厚
+  // 栏杆面板：面/棱条/角块密度比 1 : 7 : 25，整网格 92/108 三角超 3× 中位，被 uv_valid 判拉伸）。
+  // 统一世界尺后每片 UV 密度 = 4 uv/m²，只剩投影余弦的天然差（面 1 / 棱条 0.707–1 / 角块 0.577–1，
+  // 总跨度 ≤1.73×）；圆角小件的 UV 面积也不再被压到 1e-8 退化线以下（小三角 uv 面积 = 4× 世界面积，
+  // 与盒体尺寸无关）。长箱的 UV 会超出 0..1 平铺——与 applyMetricUv「长件平铺、贴图走 REPEAT」同约定。
+  const uvSpan = BOX_UV_HALF_TILE;
   const planarUv = (
     view: Triple,
     spanU: number,
@@ -179,7 +193,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         p: [sx * (hx + d), -inner[1] + 2 * inner[1] * v, -inner[2] + 2 * inner[2] * u],
         n: [sx, 0, 0],
       };
-    }, bulge > 1e-9, planarUv([sx, 0, 0], 2 * inner[2], 2 * inner[1], [sx * hx, 0, 0], [0, 0, 1]));
+    }, bulge > 1e-9, planarUv([sx, 0, 0], uvSpan, uvSpan, [sx * hx, 0, 0], [0, 0, 1]));
   }
   for (const sy of [-1, 1]) {
     patch(faceCells, faceCells, (u, v) => {
@@ -188,7 +202,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         p: [-inner[0] + 2 * inner[0] * u, sy * (hy + d), -inner[2] + 2 * inner[2] * v],
         n: [0, sy, 0],
       };
-    }, bulge > 1e-9, planarUv([0, sy, 0], 2 * inner[0], 2 * inner[2], [0, sy * hy, 0], [1, 0, 0]));
+    }, bulge > 1e-9, planarUv([0, sy, 0], uvSpan, uvSpan, [0, sy * hy, 0], [1, 0, 0]));
   }
   for (const sz of [-1, 1]) {
     patch(faceCells, faceCells, (u, v) => {
@@ -197,7 +211,7 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
         p: [-inner[0] + 2 * inner[0] * u, -inner[1] + 2 * inner[1] * v, sz * (hz + d)],
         n: [0, 0, sz],
       };
-    }, bulge > 1e-9, planarUv([0, 0, sz], 2 * inner[0], 2 * inner[1], [0, 0, sz * hz], [1, 0, 0]));
+    }, bulge > 1e-9, planarUv([0, 0, sz], uvSpan, uvSpan, [0, 0, sz * hz], [1, 0, 0]));
   }
 
   // 12 条棱条：绕某轴的 90° 圆弧 × 一条直线段。
@@ -233,8 +247,8 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
             return { p, n };
           },
           false,
-          // u 沿轴向（2×inner[axis]），v 沿 90° 弧向（弧长 = radius·π/2）。
-          planarUv(view, 2 * inner[axis], (radius * Math.PI) / 2, stripOrigin, eAxis),
+          // 统一尺度：u 沿轴向、v 沿 90° 弧向，都用整盒 uvSpan（不再按 2×inner 与 radius·π/2 各归一）。
+          planarUv(view, uvSpan, uvSpan, stripOrigin, eAxis),
         );
       }
     }
@@ -248,8 +262,8 @@ export function roundedBoxGeometry(options: RoundedBoxOptions): THREE.BufferGeom
       for (const sz of [-1, 1]) {
         const base = positions.length / 3;
         // 视线取角块对角线；八分之一球面相对它的张角 ≤54.7°，投影不会相切也不会重叠。
-        // UV 尺度按半径归一，不按盒长归一：45 ft 长箱上的 5 mm 圆角否则会掉到 1e-9 面积。
-        const cornerUv = planarUv([sx, sy, sz], radius, radius, [sx * inner[0], sy * inner[1], sz * inner[2]]);
+        // UV 尺度同样用整盒 uvSpan（不再按半径归一：角块是 3 mm 圆角也要和面用同一把尺）。
+        const cornerUv = planarUv([sx, sy, sz], uvSpan, uvSpan, [sx * inner[0], sy * inner[1], sz * inner[2]]);
         const emit = (theta: number, phi: number): void => {
           const nx = sx * Math.cos(theta) * Math.cos(phi);
           const ny = sy * Math.sin(theta) * Math.cos(phi);

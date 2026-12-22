@@ -32,6 +32,10 @@ export {
 } from "./mesh.js";
 export { boxSolid } from "./box.js";
 export { extrude, type ExtrudeOptions } from "./extrude.js";
+export { loft, type LoftOptions, type LoftSection } from "./loft.js";
+export { sweep, type SweepOptions } from "./sweep.js";
+export { revolve, type RevolveOptions } from "./revolve.js";
+export { subdivideCC, type SubdivideOptions } from "./subdivide.js";
 export { slab, type SlabOptions } from "./slab.js";
 export { wallRing, type WallFace, type WallOpening, type WallRingOptions } from "./wallRing.js";
 export { roofShell, roofShell as roofDeck, type SolidRoofPlane, type RoofShellOptions, type RoofDeckOptions } from "./roofShell.js";

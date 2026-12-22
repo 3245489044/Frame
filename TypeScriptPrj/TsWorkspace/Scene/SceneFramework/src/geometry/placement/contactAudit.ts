@@ -52,6 +52,8 @@ export interface AuditPart {
   readonly w: number;
   readonly d: number;
   readonly h: number;
+  /** 斜件（带装配俯仰 pitch）：AABB 的 y 面不对应真实几何面，只参与已改进的浮空承托判定，不参与盒级共面/穿透统计。 */
+  readonly sloped?: boolean;
   /** 接触声明；缺省 = 裸落位（计入 rawPlace）。 */
   readonly contact?: ContactSpec;
 }
@@ -89,6 +91,7 @@ interface WorldBox {
   readonly y1: number;
   readonly raw?: AuditPart;
   readonly skewed: boolean;
+  readonly sloped: boolean;
 }
 
 function toBox(part: AuditPart): WorldBox {
@@ -125,6 +128,7 @@ function toBox(part: AuditPart): WorldBox {
     y1: part.y + h,
     ...(part.contact ? { raw: part } : {}),
     skewed,
+    sloped: part.sloped === true,
   };
 }
 
@@ -177,7 +181,7 @@ export function auditContacts(parts: readonly AuditPart[], opts: ContactAuditOpt
 
       if (ovU > -EPS && ovV > -EPS && ovY > -EPS) {
         // 相交 / 贴合：检查穿透与共面。
-        if (ovU > penTol && ovV > penTol && ovY > penTol) {
+        if (ovU > penTol && ovV > penTol && ovY > penTol && !a.sloped && !b.sloped) {
           penetrations += 1;
           issues.push({
             code: 'penetration',
@@ -190,7 +194,7 @@ export function auditContacts(parts: readonly AuditPart[], opts: ContactAuditOpt
             },
           });
         }
-        if (!a.skewed && !b.skewed) {
+        if (!a.skewed && !b.skewed && !a.sloped && !b.sloped) {
           // 共面：沿某轴两件**有厚度重叠**（joined > 0，排除背对背贴邻），且该轴同向面重合（同底或同顶），
           // 另两轴 2D 交集面积 > 阈值 → 两张朝同方向的皮叠在同一平面（闪烁源，I-C3）。
           for (const ax of ['u', 'v', 'y'] as const) {
@@ -248,7 +252,7 @@ export function auditContacts(parts: readonly AuditPart[], opts: ContactAuditOpt
       }
 
       // 分离但有一轴缝隙 ∈ (gapTol, ...)：对望留缝 → gapExcess（要求另两轴有实际交集面积）。
-      if (!a.skewed && !b.skewed) {
+      if (!a.skewed && !b.skewed && !a.sloped && !b.sloped) {
         for (const ax of ['u', 'v', 'y'] as const) {
           const [x, y] = otherAxes(ax);
           const sep = -overlap1D(lo(a, ax), hi(a, ax), lo(b, ax), hi(b, ax));
@@ -274,14 +278,18 @@ export function auditContacts(parts: readonly AuditPart[], opts: ContactAuditOpt
     }
   }
 
-  // 浮空：底面高于地面容差，且没有任何他件顶面贴其底面（1 cm 容差内）并占地重叠。
+  // 浮空：底面高于地面容差，且没有任何他件的**实体高度区间**托住其底面（含贴顶）并占地重叠。
+  // 盒级近似下，坡屋面上道件的底面位于下道件 AABB 高度区间内（下道件是斜面，顶面不是水平面），
+  // 不能只用 `s.y1 == b.y0` 判定：只要 s.y0 ≤ b.y0 ≤ s.y1 + tol，底面即落在承托件实体内/顶面，非悬空。
   let floaters = 0;
   for (const b of boxes) {
     if (b.y0 <= groundY + floatTol + EPS) continue;
     let supported = false;
     for (const s of boxes) {
       if (s === b) continue;
-      if (Math.abs(s.y1 - b.y0) > Math.min(floatTol, gapTol) + EPS) continue;
+      const minTol = Math.min(floatTol, gapTol);
+      if (s.y1 < b.y0 - minTol - EPS) continue;
+      if (s.y0 > b.y0 + minTol + EPS) continue;
       const ox = overlap1D(s.u0, s.u1, b.u0, b.u1);
       const oy = overlap1D(s.v0, s.v1, b.v0, b.v1);
       if (ox > EPS && oy > EPS && ox * oy > minArea) {

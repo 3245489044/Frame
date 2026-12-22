@@ -127,6 +127,8 @@ export function bakeLathe(options: {
   ringSpacing?: RingSpacing;
   /** 螺旋节距（米 / 整圈）；缺省 0 = 普通车削。 */
   pitch?: number;
+  /** 母线弦高容限（米）：给出时不看 refine 倍数。 */
+  refineSagitta?: number;
   warp?: WarpOptions;
   ripple?: RippleOptions;
   thickness: number;
@@ -145,6 +147,7 @@ export function bakeLathe(options: {
     pleats: options.pleats,
     ringSpacing: options.ringSpacing,
     pitch: options.pitch,
+    refineSagitta: options.refineSagitta,
   });
   // 变形顺序固定（`applyShapePost`）：褶在生成期已求值，本层只做 warp → surface。
   return applyShapePost(base, {
@@ -180,6 +183,8 @@ export function bakeSweep(options: {
   refineParam?: "uniform" | "chord" | "centripetal";
   /** 逐站倾斜表 `[[t, 度], …]`（归一化弧长）。 */
   tilt?: unknown;
+  /** 脊线 / 半径重采样的曲高容限（米）：给出时不看 refine 倍数。 */
+  refineSagitta?: number;
   /** 径向浮雕（鼻梁/眼窝/唇线）：成壳之前施加，位置在脊线参数空间里给出。 */
   relief?: readonly ReliefBump[];
   /** 开窗：在扫掠壳上挖洞并桥接内环（眼眶/口裂）。成壳之前施加。 */
@@ -200,6 +205,7 @@ export function bakeSweep(options: {
     normalMode: options.normalMode,
     refineParam: options.refineParam,
     tilt: options.tilt,
+    refineSagitta: options.refineSagitta,
   });
   // 顺序固定（定义在 `post.ts` 的 `applyShapePost` 里，四处共用一份）：
   // 基面 → 开窗 → relief（皮上起伏）→ warp（粗形）→ surface（厚度/板）；再把参数化查询接口透传。

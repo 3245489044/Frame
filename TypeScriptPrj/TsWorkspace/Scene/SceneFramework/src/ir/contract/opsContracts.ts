@@ -144,7 +144,8 @@ export function sweepTrianglesOf(decl: Readonly<Record<string, unknown>>): numbe
       }
     }
   }
-  const stations = path.length;
+  // pathResample:"smooth"：向心 CR 路径细分 ×4（与 SceneBake `SWEEP_PATH_SMOOTH_FACTOR` 同源）。
+  const stations = decl["pathResample"] === "smooth" ? (path.length - 1) * 4 + 1 : path.length;
   return 2 * (stations - 1) * ring + 2 * (ring + 2 * holes - 2);
 }
 
@@ -167,6 +168,7 @@ export const OPS_CONTRACTS: readonly OpContract[] = Object.freeze([
       Object.freeze({ name: "holes", type: "points" as const, domain: "[[ [x,y],… ], …] 孔环列表" }),
       Object.freeze({ name: "scale", type: "table" as const, domain: "[[t,s],…] t 非降序，s>0" }),
       Object.freeze({ name: "twist", type: "table" as const, domain: "[[t,度],…] t 非降序" }),
+      Object.freeze({ name: "pathResample", type: "enum" as const, domain: '"none" | "smooth"（缺省 none；smooth = 向心 CR ×4，站数 S=(path−1)×4+1）' }),
     ]),
   }),
   Object.freeze({

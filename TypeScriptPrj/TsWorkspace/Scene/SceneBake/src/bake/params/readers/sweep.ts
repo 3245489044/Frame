@@ -8,7 +8,7 @@
 import { SceneBakeError } from "../../../errors.js";
 import type { SweepOptions } from "../../shape/sweep.js";
 import type { SweepWidthAxis } from "../../shape/types.js";
-import { readNumber, ringSegments } from "./shared.js";
+import { readNumber, readOptionalSagitta, ringSegments } from "./shared.js";
 import { readSpine, readSweepRadii } from "./geometry.js";
 import { readSection } from "./section.js";
 import { readRingSpacing } from "./surface.js";
@@ -67,5 +67,6 @@ export function sweepOptions(
     normalMode: readNormalMode(params),
     refineParam: readRefineParam(params),
     tilt: params["tilt"],
+    refineSagitta: readOptionalSagitta(params),
   };
 }

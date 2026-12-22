@@ -20,6 +20,7 @@ import { parseContourPoints, pointInRing, ringArea, validateContour } from "scen
 import { SceneBakeError } from "../../errors.js";
 import { readNumberSoft } from "../params/validate.js";
 import { readAngleTable, rotationMinimizingFrames } from "../topology/frames.js";
+import { sampleCurve } from "../formula/curve.js";
 import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
 
 /**
@@ -422,10 +423,15 @@ export interface SweepProfileSpec {
   readonly outline: readonly ContourPoint[];
   readonly holes?: unknown;
   readonly path: unknown;
+  /** 路径重采样：`"none"`（缺省，历史字节）/ `"smooth"`（向心 CR × `SWEEP_PATH_SMOOTH_FACTOR`）。 */
+  readonly pathResample?: unknown;
   readonly scale?: unknown;
   readonly twist?: unknown;
   readonly label?: string;
 }
+
+/** `pathResample:"smooth"` 的路径细分倍数：站数 S = (原站点数 − 1) × 4 + 1（契约 `sweepTrianglesOf` 同源）。 */
+export const SWEEP_PATH_SMOOTH_FACTOR = 4;
 
 /**
  * 任意 2D 截面（可带孔）沿 3D 路径扫掠（P1-1 profileSweep 内核；P2-0c `ops.sweep` 复用）。
@@ -443,7 +449,23 @@ export function sweepProfileAlongPath(spec: SweepProfileSpec): THREE.BufferGeome
   if (errors.length > 0) {
     throw new SceneBakeError("props/contour-invalid", errors[0]!.message, { issues: validateContour(contour) });
   }
-  const path = readPath(spec.path, label);
+  const rawPath = readPath(spec.path, label);
+  const pathResample = spec.pathResample ?? "none";
+  if (pathResample !== "none" && pathResample !== "smooth") {
+    throw new SceneBakeError("props/param-invalid", `${label}.pathResample 只能是 "none"|"smooth"，实际: ${String(pathResample)}`, {
+      value: pathResample,
+    });
+  }
+  const path =
+    pathResample === "smooth"
+      ? sampleCurve({
+          kind: "catmull",
+          points: rawPath.map((p) => [p.x, p.y, p.z]),
+          samples: (rawPath.length - 1) * SWEEP_PATH_SMOOTH_FACTOR + 1,
+          arcLength: false,
+          parameter: "centripetal",
+        }).map((row) => new THREE.Vector3(row[0]!, row[1]!, row[2]!))
+      : rawPath;
   const scaleAt = readTable(spec.scale, "scale", 1, label);
   const twistAt = readAngleTable(spec.twist, "twist", label, 0);
 
@@ -581,6 +603,7 @@ function sweepAlongPath(params: BuilderParams, outlineAll: readonly ContourPoint
     outline: outlineAll,
     holes: params["holes"],
     path: params["path"],
+    pathResample: params["pathResample"],
     scale: params["scale"],
     twist: params["twist"],
     label: "extrude",

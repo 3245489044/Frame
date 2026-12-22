@@ -7,6 +7,16 @@
  */
 
 import { SceneBakeError } from "../../../errors.js";
+/** 可选弦高容限 `refineSagitta`：不写返回 undefined（走历史 refine 倍数）；写了必须在 (0, 0.05] 米。 */
+export function readOptionalSagitta(params: Readonly<Record<string, unknown>>, key = "refineSagitta"): number | undefined {
+  const value = params[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 0.05) {
+    throw new SceneBakeError("props/param-invalid", `参数 ${key} 必须在 (0, 0.05] 米内，实际: ${String(value)}`, { value });
+  }
+  return value;
+}
+
 import { readFiniteNumber } from "../validate.js";
 import { MAX_SWEEP_SIDES } from "../../shape/sweep.js";
 import { readPleats } from "./surface.js";

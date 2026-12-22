@@ -46,6 +46,7 @@ export function createSweepProp(emit: PropEmit): PropBuilderEntry {
       { name: "normalMode", type: "\"section\"|\"surface\"", default: "section", note: "侧壁法线来源：section 按截面参数方程解析求导（旧）/ surface 对站位×环向网格做中心差分（把轮廓起伏算进法线）" },
       { name: "refineParam", type: "\"uniform\"|\"chord\"|\"centripetal\"", default: "uniform", note: "脊线 / 半径重采样的样条参数化：uniform 历史 CR（旧）/ chord 弦长 / centripetal 向心（不等距控制点不过冲打结）" },
       { name: "tilt", type: "[[t, 度], …]", default: "关", note: "逐站倾斜表（归一化弧长 t∈[0,1]）：绕切向旋转截面，与 twist 同一语义/实现" },
+      { name: "refineSagitta", type: "number", default: "关", note: "曲率自适应站距（米，(0,0.05]）：给出时不看 refine 倍数，按弦高容限在脊线上挑站（半径同步）" },
       { name: "clampToSpine", type: "boolean", default: "false", note: "端点截面压平到该站 Y：保证几何端点=脊线端点（薄片用，管道别开）" },
       { name: "adaptive", type: "boolean", default: "false", note: "自适应细分：按脊线转折角分配站数，平直段降站、折角段加密" },
       { name: "warp", type: "{axis,f,tip}", default: "关", note: "通用变形：沿轴的半径函数 f=[t,k] 与局部推心 tip（发片收梢/布板束腰）" },
@@ -91,6 +92,7 @@ export function createSweepProp(emit: PropEmit): PropBuilderEntry {
           normalMode: readNormalMode(expanded),
           refineParam: readRefineParam(expanded),
           tilt: expanded["tilt"],
+          refineSagitta: expanded["refineSagitta"] as number | undefined,
         }),
       );
     },

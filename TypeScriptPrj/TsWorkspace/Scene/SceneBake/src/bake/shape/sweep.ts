@@ -15,6 +15,8 @@ import { buildArcAngleLut, buildChordAngleLut } from "./ringSpacing.js";
 import { ensureOutward } from "./orientation.js";
 import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
 import { readAngleTable, rotateFrameAxes } from "../topology/frames.js";
+import { sampleCurve } from "../formula/curve.js";
+import { selectAdaptive } from "../math/tolerance.js";
 import { harmonicWave, superellipseRadial } from "./sections.js";
 import { catmullRomSegment } from "../math/splines.js";
 import {
@@ -74,6 +76,13 @@ export interface SweepOptions {
   readonly refineParam?: "uniform" | "chord" | "centripetal";
   /** 逐站倾斜表 `[[t, 度], …]`（归一化弧长；绕切向旋转截面，与 `twist` 同一实现）。 */
   readonly tilt?: unknown;
+  /**
+   * 曲率自适应站距（米）：给出弦高容限时不看 `refine` 倍数，按几何误差在脊线上挑站
+   * （半径数组同步在相同参数位置取值）；超过 `refineSagittaBudget` 站显式抛 `geometry/sample-budget`。
+   */
+  readonly refineSagitta?: number;
+  /** `refineSagitta` 的站数预算上限，缺省 128。 */
+  readonly refineSagittaBudget?: number;
 }
 
 /**
@@ -135,6 +144,24 @@ export function sweepGeometry(options: SweepOptions): THREE.BufferGeometry {
       options.radii.map((radii) => [radii[0], radii[1]]),
       refinement.perSegment,
     );
+  } else if (options.refineSagitta !== undefined && options.refineSagitta !== null) {
+    // 弦高自适应：脊线按几何误差挑站，半径数组在同一参数化 + 同一行号上取样，站数严格一致。
+    const parameter = options.refineParam ?? "chord";
+    const budget = options.refineSagittaBudget ?? 128;
+    const buildSpine = (rows: number): number[][] =>
+      sampleCurve({ kind: "catmull", points: spinePoints, samples: rows, arcLength: false, parameter });
+    const selection = selectAdaptive(buildSpine, options.refineSagitta, budget, "sweep.refineSagitta");
+    const denseSpine = buildSpine(selection.rows);
+    const denseRadii = sampleCurve({
+      kind: "catmull",
+      points: options.radii.map((radii) => [radii[0], radii[1]]),
+      samples: selection.rows,
+      arcLength: false,
+      // 半径是系数量：按控制点序号均匀取参数（等半径站之间弦长为 0，不能按几何距离参数化）。
+      parameter: "uniform",
+    });
+    refinedSpine = selection.indices.map((index) => denseSpine[index]!);
+    refinedRadii = selection.indices.map((index) => denseRadii[index]!);
   } else {
     const refineParam = options.refineParam ?? "uniform";
     refinedSpine = resamplePolyline(spinePoints, refine, refineParam);

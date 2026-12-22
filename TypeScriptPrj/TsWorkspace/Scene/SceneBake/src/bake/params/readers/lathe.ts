@@ -4,7 +4,7 @@
 
 import { SceneBakeError } from "../../../errors.js";
 import type { LatheOptions } from "../../shape/lathe.js";
-import { readNumber, ringSegments } from "./shared.js";
+import { readNumber, readOptionalSagitta, ringSegments } from "./shared.js";
 import { readProfile } from "./geometry.js";
 import { readPleats, readRingSpacing } from "./surface.js";
 
@@ -23,6 +23,7 @@ export function latheOptions(
   const arcStartDeg = readNumber(params, "arcStartDeg", 0, -360, 360);
   const arcLengthDeg = readNumber(params, "arcLengthDeg", 360, 5, 360);
   const pitch = readNumber(params, "pitch", 0, -100, 100);
+  const refineSagitta = readOptionalSagitta(params);
   return {
     profile: readProfile(params),
     segments: ringSegments("lathe", params),
@@ -36,5 +37,6 @@ export function latheOptions(
     pleats: readPleats(params),
     ringSpacing: readRingSpacing(params),
     ...(pitch !== 0 ? { pitch } : {}),
+    ...(refineSagitta === undefined ? {} : { refineSagitta }),
   };
 }

@@ -20,6 +20,7 @@ export function createExtrudeProp(emit: PropEmit): PropBuilderEntry {
       { name: "path", type: "[x,y,z][]", default: "关", note: "扫掠路径站点（局部坐标，≥2 站）；给 = profileSweep，截面沿路径逐站铺开" },
       { name: "scale", type: "[t,s][]", default: "1", note: "沿归一化弧长 t∈[0,1] 的截面缩放表（分段线性）" },
       { name: "twist", type: "[t,deg][]", default: "0", note: "沿归一化弧长绕切向的扭转表（度）" },
+      { name: "pathResample", type: "\"none\"|\"smooth\"", default: "none", note: "路径重采样：smooth = 向心 CR ×4 增站（站数 S=(原站点−1)×4+1，triOf 同源）" },
       { name: "holes", type: "[x,y][][]", default: "关", note: "孔环点列表（与 outline 同平面；仅带 path 时支持）" },
       { name: "material", type: "string", default: "m_default", note: "材质 id" },
     ],

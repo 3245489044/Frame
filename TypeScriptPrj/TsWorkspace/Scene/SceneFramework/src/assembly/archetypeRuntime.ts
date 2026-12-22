@@ -515,7 +515,10 @@ export function quadCageOf(p: PartSpec): number | undefined {
     const holes = Array.isArray(p.holes) ? (p.holes as unknown[]) : [];
     const holePts = holes.reduce<number>((sum, ring) => sum + (Array.isArray(ring) ? ring.length : 0), 0);
     const R = n + holePts;
-    return path.length >= 2 && R >= 3 ? (path.length - 1) * R : undefined;
+    // pathResample:"smooth" 时路径先向心 CR ×4（站数同步，与 opsContracts.sweepTrianglesOf 同源）。
+    const stations =
+      (p as { pathResample?: unknown }).pathResample === "smooth" ? (path.length - 1) * 4 + 1 : path.length;
+    return path.length >= 2 && R >= 3 ? (stations - 1) * R : undefined;
   }
   if (p.k === "n") {
     const sections = Array.isArray(p.sections) ? p.sections.length : 0;

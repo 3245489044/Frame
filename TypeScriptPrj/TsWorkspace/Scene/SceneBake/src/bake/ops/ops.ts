@@ -83,6 +83,7 @@ export interface SweepOpDecl {
   readonly holes?: readonly ContourPoint[][];
   readonly scale?: readonly [number, number][];
   readonly twist?: readonly [number, number][];
+  readonly pathResample?: "none" | "smooth";
 }
 
 /**
@@ -147,7 +148,7 @@ export interface RowOpsDecl {
 const SUBDIV_KEYS: ReadonlySet<string> = new Set(["levels", "boundary", "cage", "crease"]);
 const CREASE_KEYS: ReadonlySet<string> = new Set(["angle", "edges"]);
 const NORMALS_KEYS: ReadonlySet<string> = new Set(["autoSmooth", "weighted", "mode", "weight", "threshold", "keepSharp"]);
-const SWEEP_KEYS: ReadonlySet<string> = new Set(["path", "profile", "width", "height", "holes", "scale", "twist"]);
+const SWEEP_KEYS: ReadonlySet<string> = new Set(["path", "profile", "width", "height", "holes", "scale", "twist", "pathResample"]);
 const BEVEL_KEYS: ReadonlySet<string> = new Set(["width", "segments", "angle", "clampOverlap"]);
 const CUT_KEYS: ReadonlySet<string> = new Set(["plane", "keep", "cap"]);
 const DEFORM_KEYS: ReadonlySet<string> = new Set(["bend", "twist"]);
@@ -386,6 +387,14 @@ function readSweep(raw: unknown, where: string): SweepOpDecl {
 
   const scale = readSweepTable(raw["scale"], `${where}.scale`);
   const twist = readSweepTable(raw["twist"], `${where}.twist`);
+  let pathResample: "none" | "smooth" | undefined;
+  if (raw["pathResample"] !== undefined && raw["pathResample"] !== null) {
+    const value = raw["pathResample"];
+    if (value !== "none" && value !== "smooth") {
+      fail("ops/param-invalid", `${where}.pathResample 只能是 "none" | "smooth"`, { value });
+    }
+    if (value === "smooth") pathResample = "smooth";
+  }
 
   // 截面合法性（自交 / 孔越界 / 孔相交）在读取期就校验，计划期诊断与几何首次成型同一个报错点。
   const outline = profile === "rect" ? rectSweepOutline(width as number, height as number) : profile;
@@ -403,6 +412,7 @@ function readSweep(raw: unknown, where: string): SweepOpDecl {
     ...(holes ? { holes } : {}),
     ...(scale ? { scale } : {}),
     ...(twist ? { twist } : {}),
+    ...(pathResample ? { pathResample } : {}),
   };
 }
 
@@ -656,6 +666,7 @@ export function applySweepOp(geometry: THREE.BufferGeometry, sweep: SweepOpDecl)
     path: sweep.path,
     scale: sweep.scale,
     twist: sweep.twist,
+    pathResample: sweep.pathResample,
     label: "ops.sweep",
   });
 }

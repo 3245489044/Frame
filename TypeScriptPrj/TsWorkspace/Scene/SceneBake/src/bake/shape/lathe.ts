@@ -19,6 +19,8 @@ import { buildArcAngleLut, buildChordAngleLut } from "./ringSpacing.js";
 import { ensureOutward } from "./orientation.js";
 import { declareSurfaceFaces } from "../topology/surfaceMesh.js";
 import type { RingSpacing } from "./types.js";
+import { sampleCurve } from "../formula/curve.js";
+import { selectAdaptive } from "../math/tolerance.js";
 
 export interface LatheOptions {
   /** 剖面点 `[半径, 高度]`，半径 ≥ 0；按数组顺序连接。 */
@@ -66,6 +68,8 @@ export interface LatheOptions {
    * 缺省 0 = 普通车削（字节不变）；仅改 y 偏移，三角拓扑与三角数口径不变（接缝不再焊合）。
    */
   readonly pitch?: number;
+  /** 母线的曲高容限（米）：给出时不看 `refine` 倍数，按几何误差挑站（`stationBudget` 同时作站数上限，缺省 128）。 */
+  readonly refineSagitta?: number;
 }
 
 /** 闭合母线判定（首末点在 1e-9 内重合）：管壁/环形剖面的常见写法。 */
@@ -328,7 +332,15 @@ export function latheGeometry(options: LatheOptions): THREE.BufferGeometry {
       closedRing = true;
     }
   } else {
-    refinedPoints = resamplePolyline(baseProfile, options.refine ?? 1);
+    if (options.refineSagitta !== undefined && options.refineSagitta !== null) {
+      const buildProfile = (rows: number): number[][] =>
+        sampleCurve({ kind: "catmull", points: baseProfile, samples: rows, arcLength: false, parameter: "chord" });
+      const selection = selectAdaptive(buildProfile, options.refineSagitta, options.stationBudget ?? 128, "lathe.refineSagitta");
+      const dense = buildProfile(selection.rows);
+      refinedPoints = selection.indices.map((index) => dense[index]!);
+    } else {
+      refinedPoints = resamplePolyline(baseProfile, options.refine ?? 1);
+    }
     if (closed) {
       // 同上：不 pop 就会留下一条首尾重合的零面积环带，且末站的极点顶点无人引用。
       refinedPoints.pop();

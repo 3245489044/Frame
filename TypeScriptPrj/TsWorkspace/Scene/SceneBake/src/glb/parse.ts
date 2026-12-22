@@ -75,6 +75,10 @@ export interface ParsedMesh {
   readonly positions: Float32Array;
   readonly normals: Float32Array | null;
   readonly uvs: Float32Array | null;
+  /** TEXCOORD_1（纹向轴 `(axisCode, sign)`）；仅 grain 材质桶的网格才有。 */
+  readonly uvs1: Float32Array | null;
+  /** `_GMASK`（几何遮罩 VEC4：x=凸曲率 y=边缘 z=凹槽 w=预留）；仅 surface.mask 材质桶的网格才有。 */
+  readonly mask: Float32Array | null;
   /** COLOR_0（线性 albedo，按 glTF 规则乘到 baseColor 上）；无则该件只有材质色。 */
   readonly colors: Float32Array | null;
   readonly tangents: Float32Array | null;
@@ -343,6 +347,10 @@ function readMesh(doc: GltfDocument, bin: Uint8Array, mesh: GltfMesh): ParsedMes
   const normals = normalAccessor === undefined ? null : readFloatAttribute(doc, bin, normalAccessor, 3);
   const uvAccessor = primitive.attributes["TEXCOORD_0"];
   const uvs = uvAccessor === undefined ? null : readFloatAttribute(doc, bin, uvAccessor, 2);
+  const uv1Accessor = primitive.attributes["TEXCOORD_1"];
+  const uvs1 = uv1Accessor === undefined ? null : readFloatAttribute(doc, bin, uv1Accessor, 2);
+  const maskAccessor = primitive.attributes["_GMASK"];
+  const mask = maskAccessor === undefined ? null : readFloatAttribute(doc, bin, maskAccessor, 4);
   const tangentAccessor = primitive.attributes["TANGENT"];
   const tangents = tangentAccessor === undefined ? null : readFloatAttribute(doc, bin, tangentAccessor, 4);
   const colorAccessor = primitive.attributes["COLOR_0"];
@@ -356,7 +364,7 @@ function readMesh(doc: GltfDocument, bin: Uint8Array, mesh: GltfMesh): ParsedMes
     indices = readIndices(doc, bin, primitive.indices);
   }
 
-  return { positions, normals, uvs, colors, tangents, indices, materialIndex: primitive.material ?? 0 };
+  return { positions, normals, uvs, uvs1, mask, colors, tangents, indices, materialIndex: primitive.material ?? 0 };
 }
 
 /** 展开节点树并累计世界矩阵（列主序 4x4）。 */

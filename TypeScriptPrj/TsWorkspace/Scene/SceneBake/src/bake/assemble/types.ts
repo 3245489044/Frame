@@ -19,6 +19,10 @@ export interface BakedMesh {
   readonly uvs: Float32Array | null;
   /** 每顶点线性 albedo（GLB COLOR_0，乘到 baseColor 上）；没有=纯材质色。 */
   readonly colors?: Float32Array | null;
+  /** 纹向轴（GLB TEXCOORD_1 = (axisCode, sign)）；没有=非 grain 材质，不写。 */
+  readonly grain?: Float32Array | null;
+  /** 几何遮罩（GLB `_GMASK` VEC4：x=凸曲率 y=边缘 z=凹槽 w=预留）；没有=未声明 mask，不写。 */
+  readonly mask?: Float32Array | null;
   /** 每顶点切线 [tx,ty,tz,tw]；无 UV 或几何退化时由纯计算层给兜底方向。 */
   readonly tangents: Float32Array | null;
   readonly indices: Uint32Array;

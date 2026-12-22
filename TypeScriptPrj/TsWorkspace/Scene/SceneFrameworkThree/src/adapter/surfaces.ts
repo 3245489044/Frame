@@ -10,7 +10,9 @@
 
 import * as THREE from "three";
 import { SURFACE_PRESETS, bakeMapPixels, surfaceProfileOf, surfaceSizeFor } from "scene-framework";
+import { installMaskShader } from "./maskShader.js";
 import {
+  installGrainShader,
   installTriplanarShader,
   resolveProjection,
   type SurfaceProjection,
@@ -50,12 +52,16 @@ export interface SurfaceExtras {
    */
   readonly factorMode?: "map" | "multiply";
   /**
-   * 投影采样域（石材多切面适配）：
+   * 投影采样域：
    * - 缺省/`mode:"uv"`：走原 UV 路径（旧材质字节不变）；
    * - `mode:"triplanar"`：按世界/物体位置与法线的米制投影采样，`repeat` 不再生效，
-   *   `tileMeters` 决定一张贴图覆盖的物理边长；`faceRoles` 为顶/底切面提供参数差量贴图。
+   *   `tileMeters` 决定一张贴图覆盖的物理边长；`faceRoles` 为顶/底切面提供参数差量贴图；
+   * - `mode:"grain"`：方向性表面（木纹）。纹轴取顶点 `uv1 = (axisCode, sign)`（GLB TEXCOORD_1，
+   *   烘焙端按零件 AABB 写出）；`tileMeters = [沿纹, 横纹]`；`faceRoles.endGrain` 为端面差量贴图。
    */
   readonly projection?: SurfaceProjection;
+  /** 几何遮罩（P2-G）：true = 材质装了 `_GMASK` 消费层（棱角磨白/凹槽积灰/凸起磨光）。 */
+  readonly mask?: boolean;
 }
 
 export interface SurfaceMaps {
@@ -69,6 +75,8 @@ export interface SurfaceTextures extends SurfaceMaps {
   readonly roles?: {
     readonly top?: SurfaceMaps;
     readonly bottom?: SurfaceMaps;
+    /** grain 模式的端面差量贴图。 */
+    readonly endGrain?: SurfaceMaps;
   };
   dispose(): void;
 }
@@ -134,14 +142,19 @@ export function buildSurfaceTextures(surface: SurfaceExtras): SurfaceTextures {
 
   const base = buildMaps(surface.params ?? {});
   const baseParams = surface.params ?? {};
-  const topRole = projection?.faceRoles?.top;
-  const bottomRole = projection?.faceRoles?.bottom;
+  // triplanar：top/bottom 按世界法线 Y；grain：仅 endGrain（顶/底角色在 grain 下不采样）。
+  const topRole = projection?.mode === "triplanar" ? projection.faceRoles?.top : undefined;
+  const bottomRole = projection?.mode === "triplanar" ? projection.faceRoles?.bottom : undefined;
+  const endRole = projection?.mode === "grain" ? projection.faceRoles?.endGrain : undefined;
   const top = topRole ? buildMaps({ ...baseParams, ...topRole }) : undefined;
   const bottom = bottomRole ? buildMaps({ ...baseParams, ...bottomRole }) : undefined;
+  const endGrain = endRole ? buildMaps({ ...baseParams, ...endRole }) : undefined;
 
   return {
     ...base,
-    ...(top || bottom ? { roles: { ...(top ? { top } : {}), ...(bottom ? { bottom } : {}) } } : {}),
+    ...(top || bottom || endGrain
+      ? { roles: { ...(top ? { top } : {}), ...(bottom ? { bottom } : {}), ...(endGrain ? { endGrain } : {}) } }
+      : {}),
     dispose(): void {
       base.albedo.dispose();
       base.normal.dispose();
@@ -155,6 +168,11 @@ export function buildSurfaceTextures(surface: SurfaceExtras): SurfaceTextures {
         bottom.albedo.dispose();
         bottom.normal.dispose();
         bottom.orm.dispose();
+      }
+      if (endGrain) {
+        endGrain.albedo.dispose();
+        endGrain.normal.dispose();
+        endGrain.orm.dispose();
       }
     },
   };
@@ -211,15 +229,23 @@ export function applyProceduralSurface(
   if (projection) {
     const toRoleMaps = (maps: SurfaceMaps | undefined): TriplanarRoleMaps | undefined =>
       maps ? { albedo: maps.albedo, normal: maps.normal, orm: maps.orm } : undefined;
-    uninstallTriplanar = installTriplanarShader(material, {
-      projection,
-      top: toRoleMaps(textures.roles?.top),
-      bottom: toRoleMaps(textures.roles?.bottom),
-    });
+    uninstallTriplanar =
+      projection.mode === "triplanar"
+        ? installTriplanarShader(material, {
+            projection,
+            top: toRoleMaps(textures.roles?.top),
+            bottom: toRoleMaps(textures.roles?.bottom),
+          })
+        : installGrainShader(material, {
+            projection,
+            endGrain: toRoleMaps(textures.roles?.endGrain),
+          });
   }
+  const uninstallMask = surface.mask === true ? installMaskShader(material) : null;
   material.needsUpdate = true;
 
   return () => {
+    if (uninstallMask) uninstallMask();
     if (uninstallTriplanar) uninstallTriplanar();
     material.map = previous.map;
     material.normalMap = previous.normalMap;

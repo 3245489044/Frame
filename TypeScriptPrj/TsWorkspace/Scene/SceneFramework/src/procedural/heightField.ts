@@ -16,6 +16,7 @@ import { clamp01, smooth01, tileFbm, voronoi2 } from "./noise.js";
 import { clamp, lerp, uvEdgeFade } from "../math/num.js";
 import type { HeightSampler } from "../geometry/displace.js";
 import { resolveNoiseDomain, sampleNoise, type NoiseDomainDecl } from "./noiseDomain.js";
+import { readWoodFieldOptions, woodFieldSignal, woodSpeciesOf } from "./fields/grainField.js";
 
 /** 高度场基底来源类型。 */
 export type HeightSource = "noise" | "feature" | "bitmap" | "constant" | "compose";
@@ -26,6 +27,7 @@ export type HeightFeatureType =
   | "scratchLines"
   | "weavePoint"
   | "growthRings"
+  | "woodField"
   | "crackBand"
   | "plankSeam"
   | "blotchMask"
@@ -188,6 +190,15 @@ function featureScalar(type: HeightFeatureType, params: Record<string, unknown>,
       const fine = finite(params.fine ?? v, 0, 0, 1);
       const fineWeight = finite(params.fineWeight, 0.25, 0, 1);
       return 0.5 + 0.5 * Math.sin((warp * rings + fine * fineWeight) * Math.PI * 2);
+    }
+    case "woodField": {
+      // 与 presets/wood.ts 同一份方向场（fields/grainField.ts）。
+      const speciesName = typeof params.species === "string" && params.species.length > 0 ? params.species : "hinoki";
+      const opts = readWoodFieldOptions(woodSpeciesOf(speciesName), {
+        ...params,
+        ...(typeof params.seed === "number" ? {} : { seed: 0 }),
+      });
+      return woodFieldSignal(u, v, opts);
     }
     case "crackBand": {
       const scale = finite(params.scale, 6, 1, 64);

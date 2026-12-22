@@ -43,6 +43,26 @@ export interface TextureQualityReport {
   /** 高度缓冲 min/max 供门禁告警。 */
   heightMin: number;
   heightMax: number;
+  /**
+   * albedo 亮度对比度 p95/p5（线性亮度 0.2126R+0.7152G+0.0722B）。
+   * 各向同性干净表面 ≈ 1；越高越花。方向性表面软门禁 ≤ 1.5（grain-field 硬约束 ≤ 1.35）。
+   */
+  contrast: number;
+  /**
+   * albedo 亮度梯度结构张量的主特征值比 λ1/λ2（按贴图 u/v 轴，u = 沿纹方向）。
+   * 各向同性 ≈ 1；木纹 / 拉丝金属等沿 u 拉长的表面应显著 > 1（软门禁 ≥ 3）。
+   */
+  anisotropy: number;
+  /**
+   * albedo 亮度粒度谱平坦度（32² 降采样后径向功率谱的几何均值 / 算术均值，0..1，剔除 DC）。
+   * 接近 1 = 多尺度自然纹理；显著偏低 = 单一周期/等大斑点复读（如「等大圆点砾石」）。
+   * 石材类软门禁下限见 Saltline `texture-quality-gate` 的 `GRAIN_FLATNESS_SOFT_MIN`。
+   */
+  grainFlatness: number;
+  /** 亮斑连通域数量（64² 降采样、阈值 mean+0.5σ；等大圆点砾石会很多）。 */
+  speckCount: number;
+  /** 亮斑面积变异系数（标准差/均值；越接近 0 说明斑点越"等大复读"）。 */
+  speckSizeCV: number;
 }
 
 const DEFAULT_CHANNELS: Required<SurfaceChannelsDecl> = {
@@ -117,6 +137,213 @@ export function bakeDepthPixels(
   return depth;
 }
 
+/** 采样 albedo 线性亮度缓冲（与 sampleHeightBuffer 同一像素中心/方向口径）。 */
+function sampleAlbedoLumaBuffer(size: number, sample: (u: number, v: number) => SurfaceSample): Float32Array {
+  const lum = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const s = sample((x + 0.5) / size, 1 - (y + 0.5) / size);
+      lum[y * size + x] = 0.2126 * s.r + 0.7152 * s.g + 0.0722 * s.b;
+    }
+  }
+  return lum;
+}
+
+/**
+ * 由亮度缓冲算对比度（p95/p5）与方向各向异性（结构张量 λ1/λ2）。
+ * 常数 / 单色表面各回落到 1（中性值），不产生 NaN/Infinity。
+ */
+/**
+ * 斑点（亮斑连通域）统计：等大圆点/砾石粒这类"复读斑点"会表现成斑点多 + 面积变异系数低。
+ * 64² 下采样后按 mean + 0.5σ 阈值做周期连通域标记，返回 { count, sizeCV }。
+ */
+function speckleStats(size: number, lum: Float32Array): { count: number; sizeCV: number } {
+  const N = 64;
+  const grid = new Float64Array(N * N);
+  let sum = 0;
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const sx = Math.min(size - 1, Math.floor(((x + 0.5) / N) * size));
+      const sy = Math.min(size - 1, Math.floor(((y + 0.5) / N) * size));
+      const v = lum[sy * size + sx] ?? 0;
+      grid[y * N + x] = v;
+      sum += v;
+    }
+  }
+  const mean = sum / (N * N);
+  let varSum = 0;
+  for (let i = 0; i < N * N; i++) varSum += ((grid[i] as number) - mean) ** 2;
+  const std = Math.sqrt(varSum / (N * N));
+  if (std < 1e-6) return { count: 0, sizeCV: 0 };
+  const threshold = mean + 0.5 * std;
+  const visited = new Uint8Array(N * N);
+  const areas: number[] = [];
+  const stack: number[] = [];
+  for (let start = 0; start < N * N; start++) {
+    if (visited[start] === 1 || (grid[start] as number) <= threshold) continue;
+    let area = 0;
+    visited[start] = 1;
+    stack.push(start);
+    while (stack.length > 0) {
+      const cur = stack.pop() as number;
+      area++;
+      const cx = cur % N;
+      const cy = Math.floor(cur / N);
+      const neighbors: Array<[number, number]> = [
+        [(cx + 1) % N, cy],
+        [(cx - 1 + N) % N, cy],
+        [cx, (cy + 1) % N],
+        [cx, (cy - 1 + N) % N],
+      ];
+      for (const [nx, ny] of neighbors) {
+        const idx = ny * N + nx;
+        if (visited[idx] === 1) continue;
+        if ((grid[idx] as number) <= threshold) continue;
+        visited[idx] = 1;
+        stack.push(idx);
+      }
+    }
+    areas.push(area);
+  }
+  if (areas.length === 0) return { count: 0, sizeCV: 0 };
+  const meanArea = areas.reduce((a, b) => a + b, 0) / areas.length;
+  const variance = areas.reduce((a, b) => a + (b - meanArea) ** 2, 0) / areas.length;
+  const sizeCV = Math.sqrt(variance) / Math.max(1e-6, meanArea);
+  return { count: areas.length, sizeCV: Number.isFinite(sizeCV) ? sizeCV : 0 };
+}
+
+/**
+ * 粒度谱平坦度：32² 下采样 → 去均值 → 二维 DFT（可分离 1D 两次）→ 径向功率谱（1 ≤ r ≤ 12）
+ * 的几何/算术均值比。周期性等大斑点会把能量集中到少数频点 → 平坦度低；多尺度噪声 → 高。
+ */
+function spectralFlatness(size: number, lum: Float32Array): number {
+  const N = 32;
+  const grid = new Float64Array(N * N);
+  let mean = 0;
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const sx = Math.min(size - 1, Math.floor(((x + 0.5) / N) * size));
+      const sy = Math.min(size - 1, Math.floor(((y + 0.5) / N) * size));
+      const v = lum[sy * size + sx] ?? 0;
+      grid[y * N + x] = v;
+      mean += v;
+    }
+  }
+  mean /= N * N;
+  for (let i = 0; i < N * N; i++) grid[i] -= mean;
+  const cosT = new Float64Array(N * N);
+  const sinT = new Float64Array(N * N);
+  for (let k = 0; k < N; k++) {
+    for (let n = 0; n < N; n++) {
+      const a = (-2 * Math.PI * k * n) / N;
+      cosT[k * N + n] = Math.cos(a);
+      sinT[k * N + n] = Math.sin(a);
+    }
+  }
+  const re = new Float64Array(N * N);
+  const im = new Float64Array(N * N);
+  // 行方向 1D DFT：grid[y][x] → tmp[y][kx]
+  const tmpRe = new Float64Array(N * N);
+  const tmpIm = new Float64Array(N * N);
+  for (let y = 0; y < N; y++) {
+    for (let kx = 0; kx < N; kx++) {
+      let sr = 0;
+      let si = 0;
+      const row = y * N;
+      const cRow = kx * N;
+      for (let x = 0; x < N; x++) {
+        const g = grid[row + x] as number;
+        sr += g * (cosT[cRow + x] as number);
+        si += g * (sinT[cRow + x] as number);
+      }
+      tmpRe[row + kx] = sr;
+      tmpIm[row + kx] = si;
+    }
+  }
+  // 列方向 1D DFT：tmp[y][kx] → re[ky][kx]
+  for (let kx = 0; kx < N; kx++) {
+    for (let ky = 0; ky < N; ky++) {
+      let sr = 0;
+      let si = 0;
+      const cRow = ky * N;
+      for (let y = 0; y < N; y++) {
+        const rr = tmpRe[y * N + kx] as number;
+        const ri = tmpIm[y * N + kx] as number;
+        const c = cosT[cRow + y] as number;
+        const s = sinT[cRow + y] as number;
+        sr += rr * c - ri * s;
+        si += rr * s + ri * c;
+      }
+      re[ky * N + kx] = sr;
+      im[ky * N + kx] = si;
+    }
+  }
+  let logSum = 0;
+  let powSum = 0;
+  let bins = 0;
+  for (let ky = 0; ky < N; ky++) {
+    for (let kx = 0; kx < N; kx++) {
+      const fx = kx <= N / 2 ? kx : kx - N;
+      const fy = ky <= N / 2 ? ky : ky - N;
+      const r = Math.hypot(fx, fy);
+      if (r < 1 || r > 12) continue;
+      const p = (re[ky * N + kx] as number) ** 2 + (im[ky * N + kx] as number) ** 2;
+      logSum += Math.log(p + 1e-12);
+      powSum += p;
+      bins++;
+    }
+  }
+  if (bins === 0 || powSum <= 1e-12) return 1;
+  const geo = Math.exp(logSum / bins);
+  const ari = powSum / bins;
+  const flat = geo / Math.max(1e-12, ari);
+  return Number.isFinite(flat) ? Math.min(1, Math.max(0, flat)) : 1;
+}
+
+function measureAlbedoStats(
+  size: number,
+  lum: Float32Array,
+): { contrast: number; anisotropy: number; grainFlatness: number; speckCount: number; speckSizeCV: number } {
+  const count = size * size;
+  if (count === 0) return { contrast: 1, anisotropy: 1, grainFlatness: 1, speckCount: 0, speckSizeCV: 0 };
+  const sorted = Array.from(lum).sort((a, b) => a - b);
+  const p5 = sorted[Math.floor(count * 0.05)] ?? 0;
+  const p95 = sorted[Math.min(count - 1, Math.floor(count * 0.95))] ?? 0;
+  const contrast = p95 / Math.max(1e-6, p5);
+  if (size < 3) return { contrast: Number.isFinite(contrast) ? Math.max(1, contrast) : 1, anisotropy: 1, grainFlatness: 1, speckCount: 0, speckSizeCV: 0 };
+  let guu = 0;
+  let gvv = 0;
+  let guv = 0;
+  let n = 0;
+  for (let y = 1; y < size - 1; y++) {
+    for (let x = 1; x < size - 1; x++) {
+      const du = (lum[y * size + x + 1] - lum[y * size + x - 1]) * size;
+      const dv = (lum[(y + 1) * size + x] - lum[(y - 1) * size + x]) * size;
+      guu += du * du;
+      gvv += dv * dv;
+      guv += du * dv;
+      n++;
+    }
+  }
+  guu /= n;
+  gvv /= n;
+  guv /= n;
+  const tr = guu + gvv;
+  const det = guu * gvv - guv * guv;
+  const disc = Math.sqrt(Math.max(0, (tr * tr) / 4 - det));
+  const l1 = tr / 2 + disc;
+  const l2 = Math.max(1e-12, tr / 2 - disc);
+  const anisotropy = tr < 1e-12 ? 1 : l1 / l2;
+  const speckle = speckleStats(size, lum);
+  return {
+    contrast: Number.isFinite(contrast) ? Math.max(1, contrast) : 1,
+    anisotropy: Number.isFinite(anisotropy) ? anisotropy : 1,
+    grainFlatness: spectralFlatness(size, lum),
+    speckCount: speckle.count,
+    speckSizeCV: speckle.sizeCV,
+  };
+}
+
 /** 计算贴图质量指标；输入为烘焙前高度缓冲与法线像素。 */
 export function measureTextureQuality(
   size: number,
@@ -126,6 +353,7 @@ export function measureTextureQuality(
   ao: Float32Array,
   normal: Uint8ClampedArray,
   wrapNormals: boolean,
+  albedoLuma?: Float32Array | null,
 ): TextureQualityReport {
   const count = size * size;
   let normalEnergy = 0;
@@ -173,6 +401,10 @@ export function measureTextureQuality(
   // 非平铺模式下边界 clamp 不要求无缝，接缝指标只在 wrapNormals 时纳入门禁告警。
   const seamNormalDelta = wrapNormals && seamSamples > 0 ? seamDelta / seamSamples / 255 : 0;
 
+  const albedoStats = albedoLuma
+    ? measureAlbedoStats(size, albedoLuma)
+    : { contrast: 1, anisotropy: 1, grainFlatness: 1, speckCount: 0, speckSizeCV: 0 };
+
   return {
     normalEnergy: normalEnergy / count,
     heightRange: heightMax - heightMin,
@@ -183,6 +415,11 @@ export function measureTextureQuality(
     seamNormalDelta,
     heightMin,
     heightMax,
+    contrast: albedoStats.contrast,
+    anisotropy: albedoStats.anisotropy,
+    grainFlatness: albedoStats.grainFlatness,
+    speckCount: albedoStats.speckCount,
+    speckSizeCV: albedoStats.speckSizeCV,
   };
 }
 
@@ -221,7 +458,8 @@ export function textureQuality(
   wrapNormals: boolean,
 ): TextureQualityReport {
   const { height, rough, metal, ao } = sampleHeightBuffer(size, sample);
-  return measureTextureQuality(size, height, rough, metal, ao, normal, wrapNormals);
+  const albedoLuma = sampleAlbedoLumaBuffer(size, sample);
+  return measureTextureQuality(size, height, rough, metal, ao, normal, wrapNormals, albedoLuma);
 }
 
 // 保留 toSRGB 引用：后续 albedo 通道开关扩展时复用，避免未使用导入。

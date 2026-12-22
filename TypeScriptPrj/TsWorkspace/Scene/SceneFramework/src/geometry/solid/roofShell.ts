@@ -1,0 +1,191 @@
+/**
+ * 实体内核 · 屋面壳 `roofShell`：由屋面平面拓扑解生成**闭合屋面壳**（上表面 + 下表面 + 边界封边）。
+ *
+ * 输入 `planes` 为若干共面凸多边形（俯视逆时针，法线朝上），平面之间在屋脊 / 戗脊处共用顶点坐标
+ * 即可自动焊接成一体：
+ * - 上表面 = 各平面扇三角；
+ * - 下表面 = 同一多边形沿 **−Y 竖向偏移 thickness**（共享屋脊顶点的底面顶点同坐标 → 屋脊处天然闭合，
+ *   不会像沿各自法线偏移那样在脊线开口）；
+ * - 封边 = 只属于一个平面的边界边（檐口 / 博风）生成竖向侧壁；水平边界边（檐口）可额外下垂
+ *   `eaveFasciaMeters`（封檐板 / 椽飞下挂），其底面顶点同步下垂，保持闭合。
+ *
+ * 体积不变量：无檐口下垂时，闭合壳体积 = 屋面水平投影面积 × thickness。
+ */
+
+import { SolidMeshBuilder } from "./mesh.js";
+import type { SolidBuildOptions, SolidMesh, Vec3 } from "./types.js";
+
+export interface SolidRoofPlane {
+  /** 共面凸多边形顶点（米），俯视逆时针；法线须朝上（y > 0）。 */
+  readonly points: readonly Vec3[];
+}
+
+export interface RoofShellOptions extends SolidBuildOptions {
+  /** 屋面壳厚度（米，沿 −Y 竖向）。 */
+  readonly thickness: number;
+  /** 檐口（水平边界边）额外下垂量（米），默认 0。 */
+  readonly eaveFasciaMeters?: number;
+  /** 是否生成下表面（檐下皮），默认 true；false 时仅上表面 + 封边（不水密）。 */
+  readonly soffit?: boolean;
+}
+
+const EPS = 1e-9;
+
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const len = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
+
+function normalize(a: Vec3): Vec3 {
+  const l = len(a);
+  if (!(l > 1e-12)) return [0, 0, 0];
+  return [a[0] / l, a[1] / l, a[2] / l];
+}
+
+/** 平面法线（Newell 法）与二倍面积。 */
+function planeNormal(points: readonly Vec3[]): Vec3 {
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  const n = points.length;
+  for (let i = 0; i < n; i++) {
+    const a = points[i] as Vec3;
+    const b = points[(i + 1) % n] as Vec3;
+    nx += (a[1] - b[1]) * (a[2] + b[2]);
+    ny += (a[2] - b[2]) * (a[0] + b[0]);
+    nz += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  return [nx, ny, nz];
+}
+
+interface OrientedPlane {
+  readonly points: readonly Vec3[];
+  readonly normal: Vec3;
+  readonly topIds: readonly number[];
+}
+
+/** 生成闭合屋面壳。 */
+export function roofShell(planes: readonly SolidRoofPlane[], options: RoofShellOptions): SolidMesh {
+  const thickness = options.thickness;
+  if (!(typeof thickness === "number") || !Number.isFinite(thickness) || thickness <= 0) {
+    throw new Error(`roofShell: thickness 必须为正有限数，当前 ${String(thickness)}`);
+  }
+  const fascia = options.eaveFasciaMeters ?? 0;
+  if (!(typeof fascia === "number") || !Number.isFinite(fascia) || fascia < 0) {
+    throw new Error(`roofShell: eaveFasciaMeters 必须为非负有限数，当前 ${String(fascia)}`);
+  }
+  const soffit = options.soffit ?? true;
+  if (planes.length === 0) throw new Error("roofShell: planes 为空");
+
+  const builder = new SolidMeshBuilder();
+  const oriented: OrientedPlane[] = [];
+  for (let pi = 0; pi < planes.length; pi++) {
+    const raw = (planes[pi] as SolidRoofPlane).points;
+    if (raw.length < 3) throw new Error(`roofShell: 平面 #${pi} 顶点不足 3`);
+    let normal = planeNormal(raw);
+    const l = len(normal);
+    if (l <= 1e-12) throw new Error(`roofShell: 平面 #${pi} 退化（面积为零）`);
+    normal = [normal[0] / l, normal[1] / l, normal[2] / l];
+    // 屋面平面必须朝上（法线 y 分量 > 0）；反了就翻转顶点序
+    let points: readonly Vec3[] = raw;
+    if (normal[1] < 0) {
+      points = [...raw].reverse();
+      normal = [-normal[0], -normal[1], -normal[2]];
+    }
+    if (!(normal[1] > EPS)) throw new Error(`roofShell: 平面 #${pi} 非朝上（法线 y=${normal[1].toFixed(4)}），屋面壳不收竖直面`);
+    // 共面校验
+    const p0 = points[0] as Vec3;
+    for (let i = 1; i < points.length; i++) {
+      const p = points[i] as Vec3;
+      const dist = Math.abs(dot(sub(p, p0), normal));
+      if (dist > 1e-5) throw new Error(`roofShell: 平面 #${pi} 不共面（顶点偏离 ${dist.toExponential(2)} m）`);
+    }
+    // 凸性校验
+    const n = points.length;
+    for (let i = 0; i < n; i++) {
+      const a = points[i] as Vec3;
+      const b = points[(i + 1) % n] as Vec3;
+      const c = points[(i + 2) % n] as Vec3;
+      const turn = dot(cross(sub(b, a), sub(c, b)), normal);
+      if (turn < -1e-9) throw new Error(`roofShell: 平面 #${pi} 非凸（顶点 ${i} 处内凹）`);
+    }
+    const topIds = points.map((p) => builder.vertex(p[0], p[1], p[2]));
+    oriented.push({ points, normal, topIds });
+  }
+
+  // 边界边统计：无向边只出现一次 = 边界（檐口 / 博风）
+  const edgeCount = new Map<string, number>();
+  const boundaryEdges: { a: number; b: number; pa: Vec3; pb: Vec3 }[] = [];
+  for (const plane of oriented) {
+    const ids = plane.topIds;
+    for (let i = 0; i < ids.length; i++) {
+      const a = ids[i] as number;
+      const b = ids[(i + 1) % ids.length] as number;
+      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+      edgeCount.set(key, (edgeCount.get(key) ?? 0) + 1);
+    }
+  }
+  for (const plane of oriented) {
+    const ids = plane.topIds;
+    for (let i = 0; i < ids.length; i++) {
+      const a = ids[i] as number;
+      const b = ids[(i + 1) % ids.length] as number;
+      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+      if ((edgeCount.get(key) ?? 0) === 1) {
+        boundaryEdges.push({ a, b, pa: plane.points[i] as Vec3, pb: plane.points[(i + 1) % ids.length] as Vec3 });
+      }
+    }
+  }
+
+  // 檐口顶点：落在水平边界边（两端等高）上的顶点额外下垂 fascia
+  const eaveVertices = new Set<number>();
+  if (fascia > 0) {
+    for (const edge of boundaryEdges) {
+      if (Math.abs(edge.pa[1] - edge.pb[1]) <= 1e-6) {
+        eaveVertices.add(edge.a);
+        eaveVertices.add(edge.b);
+      }
+    }
+  }
+  // 底面顶点：按顶面顶点编号建立（同顶面顶点 → 同底面顶点，屋脊共享一致）
+  const bottomByTop = new Map<number, number>();
+  const bottomIdOf = (topId: number, p: Vec3): number => {
+    const existing = bottomByTop.get(topId);
+    if (existing !== undefined) return existing;
+    const drop = eaveVertices.has(topId) ? fascia : 0;
+    const id = builder.vertex(p[0], p[1] - thickness - drop, p[2]);
+    bottomByTop.set(topId, id);
+    return id;
+  };
+
+  for (const plane of oriented) {
+    const ids = plane.topIds;
+    const n = ids.length;
+    for (let i = 1; i + 1 < n; i++) {
+      builder.polygon([ids[0] as number, ids[i] as number, ids[i + 1] as number], plane.normal);
+    }
+    if (soffit) {
+      const down: Vec3 = [-plane.normal[0], -plane.normal[1], -plane.normal[2]];
+      const bottoms = ids.map((id, k) => bottomIdOf(id, plane.points[k] as Vec3));
+      for (let i = 1; i + 1 < n; i++) {
+        builder.polygon([bottoms[0] as number, bottoms[i] as number, bottoms[i + 1] as number], down);
+      }
+    }
+  }
+
+  // 封边：边界边竖向侧壁（朝上法线面在 XZ 俯视下为顺时针，外法线 = (−ez, 0, ex)，水平向外）
+  for (const edge of boundaryEdges) {
+    const topA = edge.a;
+    const topB = edge.b;
+    const botA = bottomIdOf(topA, edge.pa);
+    const botB = bottomIdOf(topB, edge.pb);
+    const e = sub(edge.pb, edge.pa);
+    const outward = normalize([-e[2], 0, e[0]]);
+    builder.polygon([topA, topB, botB, botA], outward);
+  }
+  return builder.build(options);
+}

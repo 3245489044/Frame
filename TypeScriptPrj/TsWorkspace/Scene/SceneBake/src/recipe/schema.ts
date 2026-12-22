@@ -104,17 +104,25 @@ export interface SceneBudget {
  * 表面投影声明（多切面适配）：
  * - 缺省/`mode:"uv"`：沿用网格 TEXCOORD_0（旧材质不变）；
  * - `mode:"triplanar"`：运行时按世界/物体位置与法线做米制主轴投影，`repeat` 不再生效；
- *   `faceRoles` 为顶/底切面提供参数差量（合并到 `params` 上各自烘焙一张贴图）。
+ *   `faceRoles` 为顶/底切面提供参数差量（合并到 `params` 上各自烘焙一张贴图）；
+ * - `mode:"grain"`：方向性表面（木纹）的纹向投影。纹轴由 `grainAxis` 决定（`auto` = 零件 AABB
+ *   最长轴，由烘焙端写入顶点 `TEXCOORD_1 = (axisCode, sign)`，不进配方）；采样坐标沿纹 / 横纹
+ *   各按 `tileMeters = [along, across]` 换算；`faceRoles.endGrain` 给端面参数差量。
  */
 export interface SurfaceProjectionDecl {
-  mode?: "uv" | "triplanar";
+  mode?: "uv" | "triplanar" | "grain";
   space?: "world" | "object";
-  tileMeters?: number;
+  /** `mode:"grain"` 的纹轴来源：`auto`（零件 AABB 最长轴，平局 y>x>z）或显式轴。 */
+  grainAxis?: "auto" | "x" | "y" | "z";
+  /** 一张贴图覆盖的物理尺寸：标量 = 各向同性；二元组 = [沿纹, 横纹]（grain 模式）。 */
+  tileMeters?: number | readonly [number, number];
   upAxis?: "y";
   blend?: "dominant";
   faceRoles?: {
     top?: Record<string, unknown>;
     bottom?: Record<string, unknown>;
+    /** 端面（法线沿纹轴方向）参数差量；仅 `mode:"grain"` 允许。 */
+    endGrain?: Record<string, unknown>;
   };
 }
 
@@ -137,6 +145,9 @@ export interface SurfaceDecl {
   repeat?: [number, number];
   /** 投影采样域；缺省不写进 extras（按旧 UV 路径）。 */
   projection?: SurfaceProjectionDecl;
+  /** 几何遮罩（P2-G）：开启后烘焙端为网格写 `_GMASK`（x=凸曲率 y=边缘 z=凹槽 w=预留），
+   *  运行期用来驱动棱角磨白 / 凹槽积灰；缺省不写 → 旧产物字节不变。 */
+  mask?: boolean;
   /** 通道开关；缺省 albedo/normal/orm 开启，depth 关闭。 */
   channels?: SurfaceChannelsDecl;
 }

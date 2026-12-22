@@ -21,6 +21,8 @@
 import * as THREE from "three";
 import type { PropBuilder } from "scene-framework-three";
 import {
+  applyGeometryMask,
+  applyGrainAxis,
   bakeContactAO,
   ensurePlanarUv,
   extrudeZ,
@@ -31,6 +33,7 @@ import {
   revolveZ,
   roundedCylinderZ,
   weldSolid,
+  type GrainAxisSpec,
   type P2,
   type SurfacePaint,
   type V3,
@@ -372,6 +375,24 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
       const geometries = (): ReadonlyMap<string, THREE.BufferGeometry> => {
         if (built) return built;
 
+        // 纹向投影（P0-a）：仅当桶材质 surface.projection.mode === "grain" 时给零件写 `aGrain`
+        // 顶点属性（轴码, 符号）；world 空间的 grain 由运行期按世界 +Y 生长，不写轴码。
+        const grainBuckets = new Map<string, GrainAxisSpec>();
+        const maskBuckets = new Set<string>();
+        for (const bucket of spec.buckets) {
+          const surface = (ctx.materials.require(bucket.material).userData as {
+            surface?: {
+              projection?: { mode?: string; space?: string; grainAxis?: GrainAxisSpec };
+              mask?: boolean;
+            };
+          }).surface;
+          const projection = surface?.projection;
+          if (projection?.mode === "grain" && (projection.space ?? "object") === "object") {
+            grainBuckets.set(bucket.id, projection.grainAxis ?? "auto");
+          }
+          if (surface?.mask === true) maskBuckets.add(bucket.id);
+        }
+
         const byBucket = new Map<string, THREE.BufferGeometry[]>();
         const every: THREE.BufferGeometry[] = [];
         for (const part of spec.parts) {
@@ -379,6 +400,10 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
           const copies = part.repeat?.count ?? 1;
           for (let copy = 0; copy < copies; copy++) {
             const geometry = buildPartGeometry(part, paint, spec.crease, copy, nodeOps);
+            const grainAxis = grainBuckets.get(part.bucket);
+            if (grainAxis !== undefined) applyGrainAxis(geometry, grainAxis);
+            // 几何遮罩（P2-G）：仅声明 surface.mask 的桶写 aGMask；每件独立算（棱角/阴角在零件自身）。
+            if (maskBuckets.has(part.bucket)) applyGeometryMask(geometry);
             every.push(geometry);
             const list = byBucket.get(part.bucket) ?? [];
             list.push(geometry);

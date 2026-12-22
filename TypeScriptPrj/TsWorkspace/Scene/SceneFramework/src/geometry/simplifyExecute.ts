@@ -33,6 +33,16 @@ export interface SimplifyMeshSource {
   readonly uvs?: ArrayLike<number> | null;
   /** 可选顶点色（每顶点 3 个，线性 albedo/AO）；塌边时按存活端继承，不做重心插值。 */
   readonly colors?: ArrayLike<number> | null;
+  /**
+   * 可选额外 vec2 顶点通道（每通道长度 = 顶点数 × 2，如纹向轴 `aGrain`）。
+   * 通道语义常为离散码（轴码 / 符号），塌边时由存活端原样继承（不做混合），避免把轴码平均成非法值。
+   */
+  readonly vec2s?: Readonly<Record<string, ArrayLike<number>>> | null;
+  /**
+   * 可选额外 vec4 顶点通道（每通道长度 = 顶点数 × 4，如几何遮罩 `aGMask`）。
+   * 与 vec2s 同规则：塌边时由存活端原样继承（不做混合），焊接节点取首顶点值。
+   */
+  readonly vec4s?: Readonly<Record<string, ArrayLike<number>>> | null;
 }
 
 /** 执行参数（全部可选，缺省取门禁口径）。 */
@@ -66,6 +76,10 @@ export interface SimplifyMeshResult {
   readonly uvs: Float32Array | null;
   /** 可选顶点色（每顶点 3 个）；源网格未给 colors 时为 null。 */
   readonly colors: Float32Array | null;
+  /** 可选 vec2 顶点通道（按源通道名对应，每顶点 2 个）；源网格未给 vec2s 时为 null。 */
+  readonly vec2s: Record<string, Float32Array> | null;
+  /** 可选 vec4 顶点通道（按源通道名对应，每顶点 4 个）；源网格未给 vec4s 时为 null。 */
+  readonly vec4s: Record<string, Float32Array> | null;
   readonly indices: Uint32Array;
   readonly vertexCount: number;
   readonly triangleCount: number;
@@ -303,6 +317,26 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   if (colors && colors.length !== inputVertexCount * 3) {
     throw new Error(`colors 长度必须等于顶点数 × 3: ${colors.length} vs ${inputVertexCount * 3}`);
   }
+  const vec2s = source.vec2s ?? null;
+  const vec2Names = vec2s ? Object.keys(vec2s) : [];
+  if (vec2s) {
+    for (const name of vec2Names) {
+      const channel = vec2s[name];
+      if (!channel || channel.length !== inputVertexCount * 2) {
+        throw new Error(`vec2s[${name}] 长度必须等于顶点数 × 2: ${channel?.length ?? 0} vs ${inputVertexCount * 2}`);
+      }
+    }
+  }
+  const vec4s = source.vec4s ?? null;
+  const vec4Names = vec4s ? Object.keys(vec4s) : [];
+  if (vec4s) {
+    for (const name of vec4Names) {
+      const channel = vec4s[name];
+      if (!channel || channel.length !== inputVertexCount * 4) {
+        throw new Error(`vec4s[${name}] 长度必须等于顶点数 × 4: ${channel?.length ?? 0} vs ${inputVertexCount * 4}`);
+      }
+    }
+  }
   if (inputTriangleCount <= params.targetTriangles) {
     // 已经达标：原样返回（不重建顶点，避免无意义的重排改变身份）。
     const normals = new Float32Array(inputVertexCount * 3);
@@ -311,6 +345,8 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       normals,
       uvs: uvs ? Float32Array.from(uvs) : null,
       colors: colors ? Float32Array.from(colors) : null,
+      vec2s: vec2s ? Object.fromEntries(vec2Names.map((name) => [name, Float32Array.from(vec2s[name] as ArrayLike<number>)])) : null,
+      vec4s: vec4s ? Object.fromEntries(vec4Names.map((name) => [name, Float32Array.from(vec4s[name] as ArrayLike<number>)])) : null,
       indices: Uint32Array.from(indices),
       vertexCount: inputVertexCount,
       triangleCount: inputTriangleCount,
@@ -337,6 +373,11 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   const nodeColorR: number[] = [];
   const nodeColorG: number[] = [];
   const nodeColorB: number[] = [];
+  // 额外 vec2 通道按节点存一份（塌边时存活端原样保留，不做混合）。
+  const nodeVec2s: Record<string, number[]> = {};
+  for (const name of vec2Names) nodeVec2s[name] = [];
+  const nodeVec4s: Record<string, number[]> = {};
+  for (const name of vec4Names) nodeVec4s[name] = [];
 
   for (let vertex = 0; vertex < inputVertexCount; vertex++) {
     const x = source.positions[vertex * 3] as number;
@@ -358,6 +399,23 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
         nodeColorR.push(colors[vertex * 3] as number);
         nodeColorG.push(colors[vertex * 3 + 1] as number);
         nodeColorB.push(colors[vertex * 3 + 2] as number);
+      }
+      if (vec2s) {
+        for (const name of vec2Names) {
+          const channel = vec2s[name] as ArrayLike<number>;
+          (nodeVec2s[name] as number[]).push(channel[vertex * 2] as number, channel[vertex * 2 + 1] as number);
+        }
+      }
+      if (vec4s) {
+        for (const name of vec4Names) {
+          const channel = vec4s[name] as ArrayLike<number>;
+          (nodeVec4s[name] as number[]).push(
+            channel[vertex * 4] as number,
+            channel[vertex * 4 + 1] as number,
+            channel[vertex * 4 + 2] as number,
+            channel[vertex * 4 + 3] as number,
+          );
+        }
       }
       weldMap.set(key, node);
     }
@@ -733,6 +791,10 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   const outNormals: number[] = [];
   const outUvs: number[] = [];
   const outColors: number[] = [];
+  const outVec2s: Record<string, number[]> = {};
+  for (const name of vec2Names) outVec2s[name] = [];
+  const outVec4s: Record<string, number[]> = {};
+  for (const name of vec4Names) outVec4s[name] = [];
   const outIndices: number[] = [];
 
   // 折痕感知法线：只在夹角小于 creaseDegrees 的相邻面之间平均。
@@ -783,6 +845,23 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     outNormals.push(nx, ny, nz);
     if (uvs) outUvs.push(nodeU[node] as number, nodeV[node] as number);
     if (colors) outColors.push(nodeColorR[node] as number, nodeColorG[node] as number, nodeColorB[node] as number);
+    if (vec2s) {
+      for (const name of vec2Names) {
+        const nodeChannel = nodeVec2s[name] as number[];
+        (outVec2s[name] as number[]).push(nodeChannel[node * 2] ?? 0, nodeChannel[node * 2 + 1] ?? 0);
+      }
+    }
+    if (vec4s) {
+      for (const name of vec4Names) {
+        const nodeChannel = nodeVec4s[name] as number[];
+        (outVec4s[name] as number[]).push(
+          nodeChannel[node * 4] ?? 0,
+          nodeChannel[node * 4 + 1] ?? 0,
+          nodeChannel[node * 4 + 2] ?? 0,
+          nodeChannel[node * 4 + 3] ?? 0,
+        );
+      }
+    }
     emitMap.set(key, id);
     return id;
   };
@@ -811,6 +890,12 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     normals: Float32Array.from(outNormals),
     uvs: uvs ? Float32Array.from(outUvs) : null,
     colors: colors ? Float32Array.from(outColors) : null,
+    vec2s: vec2s
+      ? Object.fromEntries(vec2Names.map((name) => [name, Float32Array.from(outVec2s[name] as number[])]))
+      : null,
+    vec4s: vec4s
+      ? Object.fromEntries(vec4Names.map((name) => [name, Float32Array.from(outVec4s[name] as number[])]))
+      : null,
     indices: Uint32Array.from(outIndices),
     vertexCount: outPositions.length / 3,
     triangleCount: outputTriangles,

@@ -18,6 +18,7 @@ import {
   type RowExtraContract,
   type RowKind,
 } from "./rowContracts.js";
+import { QUALITY_GATE } from "../../geometry/quality.js";
 
 export * from "./rowContracts.js";
 export * from "./opsContracts.js";
@@ -160,6 +161,15 @@ export function renderMudulesPrimitiveMirror(): string {
     "export const PENDING_PROPS = Object.freeze([",
     pendingRows,
     "]);",
+    "",
+    "/** 几何门禁 / 法线算子共享阈值（真源 SceneFramework QUALITY_GATE，勿手改）。 */",
+    `export const QUALITY_GATE_MIRROR = Object.freeze(${renderValue({
+      hardEdgeDegrees: QUALITY_GATE.hardEdgeDegrees,
+      hardEdgeToleranceDeg: QUALITY_GATE.hardEdgeToleranceDeg,
+      uvStretchRatio: QUALITY_GATE.uvStretchRatio,
+      weldEpsilon: QUALITY_GATE.weldEpsilon,
+      uvSeamEpsilon: QUALITY_GATE.uvSeamEpsilon,
+    }, 0)});`,
     "",
   ].join("\n");
 }

@@ -10,6 +10,7 @@
  */
 
 import type { GenericMaterialDecl } from "../genericMaterial.js";
+import { WOOD_SPECIES } from "../fields/grainField.js";
 
 /** 混凝土抹灰：细骨料 + 中尺度斑驳，低金属、高粗糙度。 */
 export const genericConcrete: GenericMaterialDecl = {
@@ -46,40 +47,39 @@ export const genericConcrete: GenericMaterialDecl = {
   ],
 };
 
-/** 原木：年轮环带 + 细纤维，低金属、中等粗糙度。 */
+/**
+ * 原木：与 `presets/wood.ts` 共用同一份方向场（`fields/grainField.ts` 的 `woodField` op），
+ * 剖面数值取自 `WOOD_SPECIES.hinoki` —— 这里只留声明，不再复写环带/纤维算法。
+ */
 export const genericWood: GenericMaterialDecl = {
-  seed: 43,
-  tiling: { tileMeters: 1.5, pitchMeters: 0.18 },
+  seed: WOOD_SPECIES.hinoki.seed,
+  tiling: { tileMeters: 1.2 },
   profile: {
-    baseColor: [0.42, 0.28, 0.16],
-    roughRange: [0.48, 0.62],
+    baseColor: WOOD_SPECIES.hinoki.baseColor,
+    roughRange: [WOOD_SPECIES.hinoki.roughRange[0], WOOD_SPECIES.hinoki.roughRange[1]],
     metalness: 0,
     grainScale: 24,
     patchScale: 4,
     macroScale: 2,
-    colorVariation: 0.16,
+    colorVariation: 0.12,
     roughnessVar: 0.08,
-    bumpAmp: 0.35,
+    bumpAmp: WOOD_SPECIES.hinoki.bump,
     wear: 0,
-    weathering: 0.15,
-    seed: 43,
+    weathering: WOOD_SPECIES.hinoki.grey,
+    seed: WOOD_SPECIES.hinoki.seed,
   },
   heightField: {
     source: "feature",
-    baseline: 0.55,
-    amplitude: 0.28,
-    features: [
-      { type: "growthRings", params: { rings: 6, fineWeight: 0.25 }, weight: 0.6 },
-      { type: "anisotropicFbm", params: { freqU: 2, freqV: 6, octaves: 3 }, weight: 0.4 },
-    ],
+    baseline: 0.5,
+    amplitude: 0.3,
+    features: [{ type: "woodField", params: { species: "hinoki" }, weight: 1 }],
   },
   layers: [
     {
-      id: "rings",
-      signal: { op: "growthRings", params: { rings: 6, fineWeight: 0.25 }, weight: 0.7 },
-      tint: { shade: 0.85 },
-      roughness: { target: 0.64, mask: 0.4 },
-      ao: { target: 0.85 },
+      id: "grain",
+      signal: { op: "woodField", params: { species: "hinoki" }, weight: 0.8 },
+      tint: { shade: 0.92 },
+      roughness: { target: 0.72, mask: 0.35 },
     },
   ],
 };

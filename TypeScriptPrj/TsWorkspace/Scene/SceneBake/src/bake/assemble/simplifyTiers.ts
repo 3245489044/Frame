@@ -114,7 +114,9 @@ function meshArea(mesh: BakedMesh): number {
 }
 
 /** 网格是否可折减：多材质槽网格暂不折（三角分组语义会被重排破坏）。
- * 顶点色网格已由 simplifyMesh 逐节点携带（塌边按面积加权继承），不再跳过。 */
+ * 顶点色网格已由 simplifyMesh 逐节点携带（塌边按面积加权继承），不再跳过。
+ * 带纹向轴（aGrain / TEXCOORD_1）的网格经 `vec2s` 通道交给 simplifyMesh，存活端原样继承轴码，
+ * 低模同样保留 TEXCOORD_1（P1 收尾：已给 simplifyMesh 加 vec2 通道继承）。 */
 function reducible(mesh: BakedMesh): boolean {
   if (mesh.slots && mesh.slots.length > 0) return false;
   return true;
@@ -131,7 +133,14 @@ function simplifyMeshOf(
   }
 
   const simplified = simplifyMesh(
-    { positions: mesh.positions, indices: mesh.indices, uvs: mesh.uvs, colors: mesh.colors ?? null },
+    {
+      positions: mesh.positions,
+      indices: mesh.indices,
+      uvs: mesh.uvs,
+      colors: mesh.colors ?? null,
+      vec2s: mesh.grain ? { aGrain: mesh.grain } : null,
+      vec4s: mesh.mask ? { aGMask: mesh.mask } : null,
+    },
     { targetTriangles },
   );
   if (simplified.triangleCount === 0) {
@@ -156,6 +165,8 @@ function simplifyMeshOf(
       normals: simplified.normals,
       uvs: simplified.uvs,
       colors: simplified.colors,
+      grain: simplified.vec2s?.aGrain ?? null,
+      mask: simplified.vec4s?.aGMask ?? null,
       tangents,
       indices: simplified.indices,
     },

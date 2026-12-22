@@ -36,6 +36,7 @@ import { resolveHeightSampler, type HeightFieldDecl } from "./heightField.js";
 import { resolveNoiseDomain, sampleNoise, type NoiseDomainDecl } from "./noiseDomain.js";
 import { layerWeight, type LayerWeight } from "./layers.js";
 import { composeSample, type ChannelEdits } from "./sampleBuilder.js";
+import { readWoodFieldOptions, woodFieldSignal, woodSpeciesOf } from "./fields/grainField.js";
 import type { SurfaceSample } from "./surface.js";
 import type { Rgb } from "./params.js";
 
@@ -50,6 +51,7 @@ export type SignalOperator =
   | "scratchLines"
   | "weavePoint"
   | "growthRings"
+  | "woodField"
   | "crackBand"
   | "plankSeam"
   | "blotchMask"
@@ -265,6 +267,15 @@ export function evaluateSignal(
         num(p.rings, 8, 1, 64),
         num(p.fineWeight, 0.25, 0, 1),
       );
+    case "woodField": {
+      // 与 presets/wood.ts 同一份方向场（fields/grainField.ts）；坐标口径为 UV tile 单位。
+      const speciesName = typeof p.species === "string" && p.species.length > 0 ? p.species : "hinoki";
+      const opts = readWoodFieldOptions(woodSpeciesOf(speciesName), {
+        ...p,
+        ...(typeof p.seed === "number" ? {} : { seed }),
+      });
+      return woodFieldSignal(u, v, opts);
+    }
     case "crackBand":
       return crackBand(
         u,

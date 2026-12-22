@@ -411,6 +411,7 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
                   wrapNormals: material.surface.wrapNormals,
                   ...(material.surface.repeat ? { repeat: [...material.surface.repeat] } : {}),
                   ...(material.surface.projection ? { projection: material.surface.projection } : {}),
+                  ...(material.surface.mask === true ? { mask: true } : {}),
                   mode: material.surface.mode,
                   layers: material.surface.layers,
                   generic: material.surface.generic,
@@ -436,6 +437,7 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
           wrapNormals: material.surface.wrapNormals,
           ...(material.surface.repeat ? { repeat: [...material.surface.repeat] } : {}),
           ...(material.surface.projection ? { projection: material.surface.projection } : {}),
+          ...(material.surface.mask === true ? { mask: true } : {}),
           mode: material.surface.mode,
           layers: material.surface.layers,
           generic: material.surface.generic,
@@ -488,6 +490,28 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
         componentType: COMPONENT.FLOAT,
         count: mesh.uvs.length / 2,
         type: "VEC2",
+      });
+    }
+
+    // 纹向轴（P0-a）：TEXCOORD_1 = (axisCode, sign)。仅 grain 材质桶的几何才带，
+    // 其余产物不写该属性 → GLB 字节与改动前逐位一致。
+    if (mesh.grain && mesh.grain.length === vertexCount * 2) {
+      attributes["TEXCOORD_1"] = addAccessor({
+        bufferView: addBufferView(bytesOf(mesh.grain), TARGET.ARRAY_BUFFER),
+        componentType: COMPONENT.FLOAT,
+        count: mesh.grain.length / 2,
+        type: "VEC2",
+      });
+    }
+
+    // 几何遮罩（P2-G）：自定义顶点属性 `_GMASK` VEC4 FLOAT（x=凸曲率 y=边缘 z=凹槽 w=预留）。
+    // 仅 surface.mask 材质桶的网格才带，其余产物不写 → 旧 GLB 字节不变。
+    if (mesh.mask && mesh.mask.length === vertexCount * 4) {
+      attributes["_GMASK"] = addAccessor({
+        bufferView: addBufferView(bytesOf(mesh.mask), TARGET.ARRAY_BUFFER),
+        componentType: COMPONENT.FLOAT,
+        count: vertexCount,
+        type: "VEC4",
       });
     }
 

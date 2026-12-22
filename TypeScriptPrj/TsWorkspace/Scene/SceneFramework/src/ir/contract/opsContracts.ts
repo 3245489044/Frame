@@ -77,7 +77,12 @@ export const SUBDIV_DEFAULT_BOUNDARY = "edge" as const;
 /** ops.subdiv 输入笼口径：缺省 triangle（老路径，逐字节不变）；polygon 读生成器的多边形面声明（真 quad 笼）。 */
 export const SUBDIV_DEFAULT_CAGE = "triangle" as const;
 
-/** ops.normals：autoSmooth 缺省角度（度）；二面角 ≥ 该值的边切硬边（Blender Auto Smooth 语义）。 */
+/**
+ * ops.normals：autoSmooth 缺省角度（度）；二面角 ≥ 该值的边切硬边（Blender Auto Smooth 语义）。
+ *
+ * 单一真源（W5）：几何门禁 `QUALITY_GATE.hardEdgeDegrees` 直接引用本常量。若两处取值不同，
+ * 二面角落 [hardEdgeDegrees, autoSmooth) 的边会被门禁记为 hardEdgeUnsplit，而算子按光滑处理不拆点。
+ */
 export const NORMALS_DEFAULT_AUTO_SMOOTH = 30;
 /** ops.normals 权重对比 / 防抖阈值 / 显式 sharp 保留（S2 法线 2.0）。 */
 export const NORMALS_DEFAULT_MODE = "areaAngle" as const;

@@ -156,6 +156,8 @@ export function composeAsset(
         positions: mesh.positions,
         normals: mesh.normals,
         uvs: mesh.uvs,
+        grain: mesh.grain ?? null,
+        mask: mesh.mask ?? null,
         tangents: mesh.tangents,
         indices: mesh.indices,
       });

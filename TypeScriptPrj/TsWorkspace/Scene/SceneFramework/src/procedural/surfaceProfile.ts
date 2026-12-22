@@ -16,9 +16,20 @@
 /** 单份预设的烘焙档位。 */
 export interface SurfaceProfile {
   readonly normalStrength: number;
-  readonly tileMeters: number;
+  /**
+   * 一张贴图覆盖的物理尺寸（米）：
+   * - 标量 = 各向同性（旧材质，`repeat`/旧 UV 路径口径）；
+   * - `[along, across]` = 方向性表面（木纹等）：沿纹与横纹各一张 tile 的边长。
+   */
+  readonly tileMeters: number | readonly [number, number];
   readonly size: number;
   readonly anisotropy: number;
+}
+
+/** 取 `[along, across]` 二元组：标量档位按各向同性展开。 */
+export function tileMetersOf(profile: Pick<SurfaceProfile, "tileMeters">): readonly [number, number] {
+  const t = profile.tileMeters;
+  return typeof t === "number" ? [t, t] : [t[0], t[1]];
 }
 
 export const SURFACE_PROFILES: Readonly<Record<string, SurfaceProfile>> = {
@@ -32,9 +43,10 @@ export const SURFACE_PROFILES: Readonly<Record<string, SurfaceProfile>> = {
   galvanized: { normalStrength: 4, tileMeters: 2, size: 512, anisotropy: 16 },
   painted_steel: { normalStrength: 4, tileMeters: 2, size: 512, anisotropy: 16 },
   gunmetal: { normalStrength: 3, tileMeters: 1, size: 512, anisotropy: 16 },
-  wood_boards: { normalStrength: 6, tileMeters: 2, size: 512, anisotropy: 16 },
-  wood: { normalStrength: 5, tileMeters: 1.5, size: 256, anisotropy: 8 },
-  weathered_wood: { normalStrength: 5, tileMeters: 1.5, size: 256, anisotropy: 8 },
+  // 木料为方向性表面：tileMeters = [沿纹, 横纹]；512px 下沿纹 427 px/m、横纹 1707 px/m。
+  wood_boards: { normalStrength: 2.4, tileMeters: [1.2, 0.4], size: 512, anisotropy: 16 },
+  wood: { normalStrength: 2.4, tileMeters: [1.2, 0.3], size: 512, anisotropy: 16 },
+  weathered_wood: { normalStrength: 2.4, tileMeters: [1.2, 0.3], size: 512, anisotropy: 16 },
   rust: { normalStrength: 4, tileMeters: 1.5, size: 256, anisotropy: 8 },
   brushed_metal: { normalStrength: 2, tileMeters: 1, size: 256, anisotropy: 16 },
   scratch_paint: { normalStrength: 2, tileMeters: 1, size: 256, anisotropy: 8 },
@@ -73,6 +85,8 @@ export const SURFACE_SIZE_SCALE: Readonly<Record<string, number>> = {
   medium: 1.5,
   high: 2,
   ultra: 2,
+  /** 主角/近景档：在基准 512 上 ×2 → 1024（`surfaceSizeFor` 上限 1024）。 */
+  hero: 2,
 };
 
 /** 取某画质档下、某预设的烘焙边长（夹在 16 与 1024 之间，对齐 2 的幂）。 */

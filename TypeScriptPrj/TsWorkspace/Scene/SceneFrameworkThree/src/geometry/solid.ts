@@ -1107,6 +1107,168 @@ export interface MergeSolidsOptions {
   readonly attributes?: "common" | "union";
 }
 
+/** 纹向轴码：0=x / 1=y / 2=z；TEXCOORD_1 = (axisCode, sign)。 */
+export type GrainAxisSpec = "auto" | "x" | "y" | "z";
+const GRAIN_AXIS_CODE: Record<"x" | "y" | "z", number> = { x: 0, y: 1, z: 2 };
+
+/**
+ * 纹向轴（P0-a）：把纹轴以顶点属性 `aGrain = (axisCode, sign)` 写到几何上。
+ *
+ * - `auto`：按零件几何 AABB 最长轴取（零件已含 rot / pos / ops / 涂装后的最终朝向）；
+ *   平局按 y > x > z（近立方件优先竖纹）。
+ * - 显式 `x/y/z`：直接取该轴。
+ * - 写出的顶点属性随后由 SceneBake 的 `mergeSolids` 透传、`glb/write.ts` 写成 `TEXCOORD_1`；
+ *   非 grain 材质不调用本函数，旧产物零字节变化。
+ */
+export function applyGrainAxis(geometry: THREE.BufferGeometry, axis: GrainAxisSpec = "auto"): void {
+  const position = geometry.getAttribute("position");
+  if (!position || position.count === 0) return;
+  let code: number;
+  if (axis === "auto") {
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox;
+    const dx = box ? Math.abs(box.max.x - box.min.x) : 0;
+    const dy = box ? Math.abs(box.max.y - box.min.y) : 0;
+    const dz = box ? Math.abs(box.max.z - box.min.z) : 0;
+    if (dy >= dx && dy >= dz) code = GRAIN_AXIS_CODE.y;
+    else if (dx >= dz) code = GRAIN_AXIS_CODE.x;
+    else code = GRAIN_AXIS_CODE.z;
+  } else {
+    code = GRAIN_AXIS_CODE[axis];
+  }
+  const grain = new Float32Array(position.count * 2);
+  for (let i = 0; i < position.count; i++) {
+    grain[i * 2] = code;
+    grain[i * 2 + 1] = 1;
+  }
+  geometry.setAttribute("aGrain", new THREE.BufferAttribute(grain, 2));
+}
+
+export interface GeometryMaskOptions {
+  /** 折痕归一化角（度）：超过它即边缘通道 = 1；同时作为曲率/凹槽通道的满量程。默认 50。 */
+  readonly creaseDegrees?: number;
+  /** 位置焊接容差（米）。默认 1e-4。 */
+  readonly weldEpsilon?: number;
+}
+
+/**
+ * 几何遮罩（P2-G，`_GMASK` 数据源）：给几何写顶点属性 `aGMask = (curv, edge, cavity, 0)`，三通道归一化到 0..1。
+ *
+ * - 按位置焊接建拓扑（与 normal 分缝无关），逐顶点比较同节点相邻三角的法线夹角与折向：
+ *   - `y = edge`：最大折角（凸 ∪ 凹）归一化，折痕/硬边 → 1；
+ *   - `x = curv`：最大「凸折角」归一化（棱角、凸起 → 高）；
+ *   - `z = cavity`：最大「凹折角」归一化（阴角、凹槽 → 高）；
+ * - 平面内部顶点三通道为 0；孤立/退化顶点为 0。
+ * - 仅声明 `surface.mask` 的材质桶会调本函数；旧产物无该属性 → 输出字节不变。
+ */
+export function applyGeometryMask(geometry: THREE.BufferGeometry, options: GeometryMaskOptions = {}): void {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  if (!position || position.count === 0) return;
+  const crease = Math.min(179, Math.max(5, options.creaseDegrees ?? 50));
+  const quant = options.weldEpsilon && options.weldEpsilon > 0 ? options.weldEpsilon : 1e-4;
+  const count = position.count;
+  const indexAttr = geometry.getIndex();
+  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(count / 3);
+  if (triCount === 0) {
+    geometry.setAttribute("aGMask", new THREE.BufferAttribute(new Float32Array(count * 4), 4));
+    return;
+  }
+  const px = new Float64Array(count);
+  const py = new Float64Array(count);
+  const pz = new Float64Array(count);
+  for (let i = 0; i < count; i++) {
+    px[i] = position.getX(i);
+    py[i] = position.getY(i);
+    pz[i] = position.getZ(i);
+  }
+  const nodeOf = new Int32Array(count);
+  const nodeMap = new Map<string, number>();
+  let nodeCount = 0;
+  for (let i = 0; i < count; i++) {
+    const key = `${Math.round((px[i] as number) / quant)},${Math.round((py[i] as number) / quant)},${Math.round((pz[i] as number) / quant)}`;
+    let node = nodeMap.get(key);
+    if (node === undefined) {
+      node = nodeCount++;
+      nodeMap.set(key, node);
+    }
+    nodeOf[i] = node;
+  }
+  const triVert = new Int32Array(triCount * 3);
+  const triN = new Float64Array(triCount * 3);
+  const triCx = new Float64Array(triCount);
+  const triCy = new Float64Array(triCount);
+  const triCz = new Float64Array(triCount);
+  const nodeTris: number[][] = Array.from({ length: nodeCount }, () => []);
+  for (let t = 0; t < triCount; t++) {
+    const a = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+    const b = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const c = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+    triVert[t * 3] = a;
+    triVert[t * 3 + 1] = b;
+    triVert[t * 3 + 2] = c;
+    const ax = px[a] as number, ay = py[a] as number, az = pz[a] as number;
+    const ux = (px[b] as number) - ax, uy = (py[b] as number) - ay, uz = (pz[b] as number) - az;
+    const vx = (px[c] as number) - ax, vy = (py[c] as number) - ay, vz = (pz[c] as number) - az;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-12) {
+      nx /= len; ny /= len; nz /= len;
+    } else {
+      nx = 0; ny = 0; nz = 1;
+    }
+    triN[t * 3] = nx;
+    triN[t * 3 + 1] = ny;
+    triN[t * 3 + 2] = nz;
+    triCx[t] = (ax + (px[b] as number) + (px[c] as number)) / 3;
+    triCy[t] = (ay + (py[b] as number) + (py[c] as number)) / 3;
+    triCz[t] = (az + (pz[b] as number) + (pz[c] as number)) / 3;
+    const na = nodeOf[a] as number, nb = nodeOf[b] as number, nc = nodeOf[c] as number;
+    (nodeTris[na] as number[]).push(t);
+    if (nb !== na) (nodeTris[nb] as number[]).push(t);
+    if (nc !== na && nc !== nb) (nodeTris[nc] as number[]).push(t);
+  }
+  const mask = new Float32Array(count * 4);
+  const lowAngle = Math.min(10, crease * 0.25);
+  const span = Math.max(1e-3, crease - lowAngle);
+  const norm = (deg: number): number => Math.min(1, Math.max(0, (deg - lowAngle) / span));
+  for (let t = 0; t < triCount; t++) {
+    const nx = triN[t * 3] as number, ny = triN[t * 3 + 1] as number, nz = triN[t * 3 + 2] as number;
+    for (let corner = 0; corner < 3; corner++) {
+      const v = triVert[t * 3 + corner] as number;
+      const list = nodeTris[nodeOf[v] as number] as number[];
+      let maxConvex = 0;
+      let maxConcave = 0;
+      for (const other of list) {
+        if (other === t) continue;
+        const ox = triN[other * 3] as number, oy = triN[other * 3 + 1] as number, oz = triN[other * 3 + 2] as number;
+        const dot = Math.min(1, Math.max(-1, nx * ox + ny * oy + nz * oz));
+        const angle = (Math.acos(dot) * 180) / Math.PI;
+        if (angle <= lowAngle) continue;
+        const dx = (triCx[other] as number) - (px[v] as number);
+        const dy = (triCy[other] as number) - (py[v] as number);
+        const dz = (triCz[other] as number) - (pz[v] as number);
+        // 相邻面重心在本面法线负侧 → 向内折（凸棱）；正侧 → 向外折（凹槽/阴角）。
+        if (dx * nx + dy * ny + dz * nz <= 0) {
+          if (angle > maxConvex) maxConvex = angle;
+        } else if (angle > maxConcave) {
+          maxConcave = angle;
+        }
+      }
+      const curv = norm(maxConvex);
+      const edge = norm(Math.max(maxConvex, maxConcave));
+      const cavity = norm(maxConcave);
+      const at = v * 4;
+      // 同一顶点被多个三角角引用时取各通道最大值（硬边不因相邻面遮蔽）。
+      if (curv > (mask[at] as number)) mask[at] = curv;
+      if (edge > (mask[at + 1] as number)) mask[at + 1] = edge;
+      if (cavity > (mask[at + 2] as number)) mask[at + 2] = cavity;
+    }
+  }
+  geometry.setAttribute("aGMask", new THREE.BufferAttribute(mask, 4));
+}
+
 /** 合并多件实体：按三角形汤拼接。`attributes: "union"` 保留 uv 等并集属性。 */
 export function mergeSolids(
   geometries: readonly THREE.BufferGeometry[],
@@ -1130,23 +1292,33 @@ export function mergeSolids(
   }
 
   const hasUv = union && soups.some((g) => g.getAttribute("uv") !== undefined);
+  // 纹向轴：仅当任一子件带 aGrain 时才输出（旧产物无此属性 → 输出不变）；缺省补 (axis=y, sign=+1)。
+  const hasGrain = soups.some((g) => g.getAttribute("aGrain") !== undefined);
+  // 几何遮罩（P2-G）：同 grain —— 仅任一子件带 aGMask 才输出，旧产物零变化。
+  const hasMask = soups.some((g) => g.getAttribute("aGMask") !== undefined);
   const position: number[] = [];
   const normal: number[] = [];
   const color: number[] = [];
   const surface: number[] = [];
   const uv: number[] = [];
+  const grain: number[] = [];
+  const mask: number[] = [];
   for (const geometry of soups) {
     const p = geometry.getAttribute("position") as THREE.BufferAttribute;
     const n = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
     const c = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
     const s = geometry.getAttribute("aSurf") as THREE.BufferAttribute | undefined;
     const t = hasUv ? (geometry.getAttribute("uv") as THREE.BufferAttribute | undefined) : undefined;
+    const gr = hasGrain ? (geometry.getAttribute("aGrain") as THREE.BufferAttribute | undefined) : undefined;
+    const mk = hasMask ? (geometry.getAttribute("aGMask") as THREE.BufferAttribute | undefined) : undefined;
     for (let i = 0; i < p.count; i++) {
       position.push(p.getX(i), p.getY(i), p.getZ(i));
       normal.push(n ? n.getX(i) : 0, n ? n.getY(i) : 0, n ? n.getZ(i) : 1);
       color.push(c ? c.getX(i) : 1, c ? c.getY(i) : 1, c ? c.getZ(i) : 1);
       surface.push(s ? s.getX(i) : 0, s ? s.getY(i) : 0, s ? s.getZ(i) : 0, s ? s.getW(i) : 0);
       if (hasUv) uv.push(t ? t.getX(i) : 0, t ? t.getY(i) : 0);
+      if (hasGrain) grain.push(gr ? gr.getX(i) : 1, gr ? gr.getY(i) : 1);
+      if (hasMask) mask.push(mk ? mk.getX(i) : 0, mk ? mk.getY(i) : 0, mk ? mk.getZ(i) : 0, mk ? mk.getW(i) : 0);
     }
   }
   const merged = new THREE.BufferGeometry();
@@ -1155,6 +1327,8 @@ export function mergeSolids(
   merged.setAttribute("color", new THREE.Float32BufferAttribute(color, 3));
   merged.setAttribute("aSurf", new THREE.Float32BufferAttribute(surface, 4));
   if (hasUv) merged.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  if (hasGrain) merged.setAttribute("aGrain", new THREE.Float32BufferAttribute(grain, 2));
+  if (hasMask) merged.setAttribute("aGMask", new THREE.Float32BufferAttribute(mask, 4));
   merged.computeBoundingBox();
   merged.computeBoundingSphere();
   return merged;

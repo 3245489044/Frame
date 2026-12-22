@@ -404,8 +404,21 @@ export {
   SURFACE_SIZE_SCALE,
   surfaceProfileOf,
   surfaceSizeFor,
+  tileMetersOf,
 } from "./procedural/surfaceProfile.js";
 export type { SurfaceProfile } from "./procedural/surfaceProfile.js";
+export {
+  WOOD_SPECIES,
+  WOOD_SPECIES_NAMES,
+  anisoFbm,
+  readWoodFieldOptions,
+  woodField,
+  woodFieldDomain,
+  woodFieldSample,
+  woodFieldSignal,
+  woodSpeciesOf,
+} from "./procedural/fields/grainField.js";
+export type { WoodFieldDomain, WoodFieldOptions, WoodSpecies } from "./procedural/fields/grainField.js";
 export type { CacheParams, RecipeKey, RecipeKeyInput } from "./procedural/recipeCache.js";
 export { RecipeCache, recipeKey } from "./procedural/recipeCache.js";
 
@@ -439,6 +452,7 @@ export { planRefinement, planSectionRefinement, resampleSegments } from "./geome
 export type { SlotGroup, SlotRule, SlotAssignment } from "./geometry/slots.js";
 export { assignSlots } from "./geometry/slots.js";
 export * from "./geometry/placement/index.js";
+export * from "./geometry/solid/index.js";
 export * from "./interior/index.js";
 export * from "./assemble/index.js";
 export * from "./planning/index.js";

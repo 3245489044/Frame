@@ -40,6 +40,10 @@ interface GeometryPayload {
   readonly uvs: Float32Array | null;
   /** 顶点色（线性 albedo）；几何没有 color 属性时为 null。 */
   readonly colors: Float32Array | null;
+  /** 纹向轴 TEXCOORD_1 = (axisCode, sign)；几何没有 aGrain 属性时为 null。 */
+  readonly grain: Float32Array | null;
+  /** 几何遮罩 `_GMASK` VEC4；几何没有 aGMask 属性时为 null。 */
+  readonly mask: Float32Array | null;
   readonly indices: Uint32Array;
 }
 
@@ -108,7 +112,23 @@ function payloadOf(geometry: THREE.BufferGeometry, requireUv: boolean): Geometry
       `几何 color 属性长度 ${colors.length} 与顶点数 ${vertexCount} 不匹配（应为 ${vertexCount * 3}）`,
     );
   }
-  return { positions, normals, uvs, colors, indices };
+  // 纹向轴是可选通道（P0-a）：仅在 grain 材质桶上写；长度必须与顶点数对齐。
+  const grain = readAttribute(geometry, "aGrain");
+  if (grain && grain.length !== vertexCount * 2) {
+    throw new SceneBakeError(
+      "bake/grain-mismatch",
+      `几何 aGrain 属性长度 ${grain.length} 与顶点数 ${vertexCount} 不匹配（应为 ${vertexCount * 2}）`,
+    );
+  }
+  // 几何遮罩（P2-G）：仅声明 surface.mask 的桶写；长度必须与顶点数 × 4 对齐。
+  const mask = readAttribute(geometry, "aGMask");
+  if (mask && mask.length !== vertexCount * 4) {
+    throw new SceneBakeError(
+      "bake/mask-mismatch",
+      `几何 aGMask 属性长度 ${mask.length} 与顶点数 ${vertexCount} 不匹配（应为 ${vertexCount * 4}）`,
+    );
+  }
+  return { positions, normals, uvs, colors, grain, mask, indices };
 }
 
 /** 切线纯计算：复用 position/normal/uv/index，输出每顶点 VEC4 切线。 */
@@ -132,6 +152,12 @@ function hashGeometry(payload: GeometryPayload, tangents: Float32Array): string 
   }
   if (payload.colors) {
     parts.push(new Uint8Array(payload.colors.buffer, payload.colors.byteOffset, payload.colors.byteLength));
+  }
+  if (payload.grain) {
+    parts.push(new Uint8Array(payload.grain.buffer, payload.grain.byteOffset, payload.grain.byteLength));
+  }
+  if (payload.mask) {
+    parts.push(new Uint8Array(payload.mask.buffer, payload.mask.byteOffset, payload.mask.byteLength));
   }
   parts.push(new Uint8Array(tangents.buffer, tangents.byteOffset, tangents.byteLength));
   parts.push(new Uint8Array(payload.indices.buffer, payload.indices.byteOffset, payload.indices.byteLength));
@@ -335,6 +361,8 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
       normals: payload.normals,
       uvs: payload.uvs,
       colors: payload.colors,
+      grain: payload.grain,
+      mask: payload.mask,
       tangents: tangent.tangents,
       indices: payload.indices,
       ...(slots && slots.length > 0 ? { slots } : {}),

@@ -36,8 +36,10 @@ export interface SurfaceMeta {
   readonly wrapNormals: boolean;
   /** UV 平铺次数；缺省不写字段（下游按 [1,1] 处理）。 */
   readonly repeat?: readonly [number, number];
-  /** 投影采样域（triplanar）；缺省不写字段（下游走旧 UV 路径）。 */
+  /** 投影采样域（triplanar / grain）；缺省不写字段（下游走旧 UV 路径）。 */
   readonly projection?: SurfaceProjectionDecl;
+  /** 几何遮罩（P2-G）：true = 该材质桶的几何写 `_GMASK` 顶点属性。 */
+  readonly mask?: boolean;
   readonly mode: "preset" | "layers" | "generic";
   readonly channels: Required<SurfaceChannelsDecl>;
   /** 图层树声明（mode=layers）；程序化模式下随 extras 写回，可往返重建。 */
@@ -69,59 +71,132 @@ export interface BakeMaterial {
 /** 校验并规整投影声明；uv/缺省返回 undefined（不写 extras，保持旧产物字节）。 */
 function resolveProjectionMeta(
   projection: SurfaceProjectionDecl | undefined,
-  profile: { readonly tileMeters: number },
+  profile: { readonly tileMeters: number | readonly [number, number] },
   hasRepeat: boolean,
 ): SurfaceProjectionDecl | undefined {
   if (!projection) return undefined;
   const mode = projection.mode ?? "uv";
   if (mode === "uv") return undefined;
-  if (mode !== "triplanar") {
+  if (mode !== "triplanar" && mode !== "grain") {
     throw new SceneBakeError("recipe/surface-invalid", `surface.projection.mode 非法: ${String(mode)}`);
   }
+  const isGrain = mode === "grain";
   if (hasRepeat) {
-    throw new SceneBakeError("recipe/surface-invalid", "surface.projection.mode=triplanar 时不能再声明 repeat（投影坐标已按 tileMeters 计算）");
+    throw new SceneBakeError(
+      "recipe/surface-invalid",
+      `surface.projection.mode=${mode} 时不能再声明 repeat（投影坐标已按 tileMeters 计算）`,
+    );
   }
-  const space = projection.space ?? "world";
+  const space = projection.space ?? (isGrain ? "object" : "world");
   if (space !== "world" && space !== "object") {
     throw new SceneBakeError("recipe/surface-invalid", `surface.projection.space 非法: ${String(space)}`);
   }
-  const tileMeters = projection.tileMeters ?? profile.tileMeters;
-  if (!Number.isFinite(tileMeters) || tileMeters <= 0.02 || tileMeters > 100) {
-    throw new SceneBakeError("recipe/surface-invalid", `surface.projection.tileMeters 非法: ${String(tileMeters)}`);
+
+  // tileMeters：grain 接受 [沿纹, 横纹]（标量等价 [s, s]），缺省取档位；triplanar 仅标量。
+  const rawTile = projection.tileMeters;
+  const validTile = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value > 0.02 && value <= 100;
+  let tileMeters: number | [number, number];
+  if (rawTile === undefined) {
+    if (isGrain) {
+      const fromProfile = typeof profile.tileMeters === "number" ? profile.tileMeters : profile.tileMeters;
+      const along = typeof fromProfile === "number" ? fromProfile : fromProfile[0];
+      const across = typeof fromProfile === "number" ? fromProfile : fromProfile[1];
+      if (!validTile(along) || !validTile(across)) {
+        throw new SceneBakeError("recipe/surface-invalid", `surface.projection.tileMeters 档位非法: ${JSON.stringify(profile.tileMeters)}`);
+      }
+      tileMeters = [along, across];
+    } else {
+      const fallback = typeof profile.tileMeters === "number" ? profile.tileMeters : profile.tileMeters[0];
+      if (!validTile(fallback)) {
+        throw new SceneBakeError("recipe/surface-invalid", `surface.projection.tileMeters 非法: ${String(fallback)}`);
+      }
+      tileMeters = fallback;
+    }
+  } else if (Array.isArray(rawTile)) {
+    if (!isGrain) {
+      throw new SceneBakeError("recipe/surface-invalid", "surface.projection.mode=triplanar 的 tileMeters 仅支持标量");
+    }
+    if (rawTile.length !== 2 || !validTile(rawTile[0]) || !validTile(rawTile[1])) {
+      throw new SceneBakeError("recipe/surface-invalid", `surface.projection.tileMeters 非法: ${JSON.stringify(rawTile)}`);
+    }
+    tileMeters = [rawTile[0], rawTile[1]];
+  } else if (validTile(rawTile)) {
+    tileMeters = isGrain ? [rawTile, rawTile] : rawTile;
+  } else {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.projection.tileMeters 非法: ${String(rawTile)}`);
   }
-  const upAxis = projection.upAxis ?? "y";
-  if (upAxis !== "y") {
-    throw new SceneBakeError("recipe/surface-invalid", `surface.projection.upAxis 目前仅支持 "y": ${String(upAxis)}`);
+
+  // 纹轴：缺省 auto（零件 AABB 最长轴）；仅 grain 模式合法。
+  let grainAxis: "auto" | "x" | "y" | "z" | undefined;
+  if (projection.grainAxis !== undefined) {
+    if (!isGrain) {
+      throw new SceneBakeError("recipe/surface-invalid", "surface.projection.grainAxis 仅在 mode=grain 时允许");
+    }
+    const axis = projection.grainAxis;
+    if (axis !== "auto" && axis !== "x" && axis !== "y" && axis !== "z") {
+      throw new SceneBakeError("recipe/surface-invalid", `surface.projection.grainAxis 非法: ${String(axis)}`);
+    }
+    grainAxis = axis;
   }
-  const blend = projection.blend ?? "dominant";
-  if (blend !== "dominant") {
-    throw new SceneBakeError("recipe/surface-invalid", `surface.projection.blend 目前仅支持 "dominant": ${String(blend)}`);
+
+  if (isGrain) {
+    if (projection.upAxis !== undefined || projection.blend !== undefined) {
+      throw new SceneBakeError("recipe/surface-invalid", "surface.projection.mode=grain 不支持 upAxis/blend");
+    }
+  } else {
+    const upAxis = projection.upAxis ?? "y";
+    if (upAxis !== "y") {
+      throw new SceneBakeError("recipe/surface-invalid", `surface.projection.upAxis 目前仅支持 "y": ${String(upAxis)}`);
+    }
+    const blend = projection.blend ?? "dominant";
+    if (blend !== "dominant") {
+      throw new SceneBakeError("recipe/surface-invalid", `surface.projection.blend 目前仅支持 "dominant": ${String(blend)}`);
+    }
   }
+
+  const allowedRoles = isGrain ? ["top", "bottom", "endGrain"] : ["top", "bottom"];
   let faceRoles: SurfaceProjectionDecl["faceRoles"];
   if (projection.faceRoles !== undefined) {
     const raw = projection.faceRoles as Record<string, unknown>;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       throw new SceneBakeError("recipe/surface-invalid", "surface.projection.faceRoles 必须是对象");
     }
-    const out: { top?: Record<string, unknown>; bottom?: Record<string, unknown> } = {};
+    const out: { top?: Record<string, unknown>; bottom?: Record<string, unknown>; endGrain?: Record<string, unknown> } = {};
     for (const key of Object.keys(raw)) {
-      if (key !== "top" && key !== "bottom") {
-        throw new SceneBakeError("recipe/surface-invalid", `surface.projection.faceRoles 不支持角色 "${key}"`);
+      if (!allowedRoles.includes(key)) {
+        throw new SceneBakeError(
+          "recipe/surface-invalid",
+          `surface.projection.faceRoles 不支持角色 "${key}"${key === "endGrain" ? "（仅 mode=grain 允许）" : ""}`,
+        );
       }
       const role = raw[key];
       if (role === undefined) continue;
       if (!role || typeof role !== "object" || Array.isArray(role)) {
         throw new SceneBakeError("recipe/surface-invalid", `surface.projection.faceRoles.${key} 必须是参数对象`);
       }
-      if (key === "top") out.top = { ...(role as Record<string, unknown>) };
-      else out.bottom = { ...(role as Record<string, unknown>) };
+      const copy = { ...(role as Record<string, unknown>) };
+      if (key === "top") out.top = copy;
+      else if (key === "bottom") out.bottom = copy;
+      else out.endGrain = copy;
     }
     if (Object.keys(out).length > 0) faceRoles = out;
   }
+  if (isGrain) {
+    return {
+      mode: "grain",
+      space,
+      grainAxis: grainAxis ?? "auto",
+      tileMeters,
+      ...(faceRoles ? { faceRoles } : {}),
+    };
+  }
+  const upAxis = projection.upAxis ?? "y";
+  const blend = projection.blend ?? "dominant";
   return {
     mode: "triplanar",
     space,
-    tileMeters,
+    tileMeters: tileMeters as number,
     upAxis,
     blend,
     ...(faceRoles ? { faceRoles } : {}),
@@ -210,6 +285,7 @@ function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): Surfa
     wrapNormals: surface.wrapNormals ?? true,
     ...(repeat ? { repeat } : {}),
     ...(projection ? { projection } : {}),
+    ...(surface.mask === true ? { mask: true } : {}),
     mode,
     channels,
     layers: surface.layers,
@@ -296,6 +372,9 @@ export function resolveMaterials(
     });
 
     const surface = surfaceDecl ? resolveSurfaceMeta(surfaceDecl, maxTextureSize) : null;
+    // 构建期载体：PropBuilder（solidSet）据此判断桶材质是否走纹向投影，需要写 TEXCOORD_1；
+    // userData 不参与 GLB 序列化/像素烘焙，产物字节不受影响。
+    if (surface) three.userData["surface"] = surface;
 
     let cached: BakedTexture | null | undefined;
     const pixels = (): BakedTexture | null => {

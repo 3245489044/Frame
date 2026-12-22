@@ -53,19 +53,8 @@ function resolveMaterial(
     roughness: source.roughness,
     emissive: source.emissive,
     doubleSided: source.doubleSided,
-    surface: source.surface
-      ? {
-          preset: source.surface.preset,
-          params: source.surface.params,
-          size: source.surface.size,
-          normalStrength: source.surface.normalStrength,
-          wrapNormals: source.surface.wrapNormals,
-          mode: source.surface.mode,
-          layers: source.surface.layers,
-          generic: source.surface.generic,
-          channels: source.surface.channels,
-        }
-      : null,
+    // 整体透传 SurfaceMeta（含 projection / channels / layers 等），不逐个字段抄写，避免新增字段静默丢失。
+    surface: source.surface ? { ...source.surface } : null, // mask 随 SurfaceMeta 整体透传（上方已拷贝）
     digest: "",
   };
   const digest = sha256Hex(JSON.stringify({ ...entry, digest: undefined })).slice(0, 16);
@@ -108,6 +97,8 @@ export function buildPartFromDescriptor(
       positions: asFloat32(position.array, position.count * 3),
       normals: asFloat32(geometry.attributes.normal?.array, position.count * 3),
       uvs: geometry.attributes.uv ? Float32Array.from(geometry.attributes.uv.array) : null,
+      grain: geometry.attributes.aGrain ? asFloat32(geometry.attributes.aGrain.array, position.count * 2) : null,
+      mask: geometry.attributes.aGMask ? asFloat32(geometry.attributes.aGMask.array, position.count * 4) : null,
       tangents: null,
       indices,
     };

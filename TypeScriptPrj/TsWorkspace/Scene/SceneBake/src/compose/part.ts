@@ -32,6 +32,10 @@ export interface PartMesh {
   readonly positions: Float32Array;
   readonly normals: Float32Array;
   readonly uvs: Float32Array | null;
+  /** TEXCOORD_1 纹向轴（P1 收尾：装配件原样搬运，不重新解码）。 */
+  readonly grain?: Float32Array | null;
+  /** 几何遮罩 `_GMASK` VEC4（P2-G）：装配件原样搬运。 */
+  readonly mask?: Float32Array | null;
   readonly tangents: Float32Array | null;
   readonly indices: Uint32Array;
 }
@@ -107,6 +111,8 @@ export function readPartGlb(path: string): PartGlb {
         layers?: unknown;
         generic?: unknown;
         channels?: unknown;
+        projection?: unknown;
+        mask?: unknown;
       };
     };
     const surfaceDecl = extras.surface;
@@ -132,6 +138,11 @@ export function readPartGlb(path: string): PartGlb {
               orm: true,
               depth: (surfaceDecl.channels as { depth?: unknown } | undefined)?.depth === true,
             },
+            // 投影声明（triplanar / grain）必须原样带进装配产物，否则着色器会退回 UV 路径。
+            ...(surfaceDecl.projection !== undefined
+              ? { projection: surfaceDecl.projection as SurfaceMeta["projection"] }
+              : {}),
+            ...(surfaceDecl.mask === true ? { mask: true } : {}),
           }
         : null;
     const entry: PartMaterial = {
@@ -160,6 +171,8 @@ export function readPartGlb(path: string): PartGlb {
       positions: mesh.positions,
       normals: mesh.normals ?? new Float32Array(mesh.positions.length),
       uvs: mesh.uvs,
+      grain: mesh.uvs1,
+      mask: mesh.mask,
       tangents: mesh.tangents,
       indices: mesh.indices,
     };

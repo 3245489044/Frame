@@ -104,8 +104,11 @@ export {
   surfaceKey,
 } from "./adapter/surfaces.js";
 export type { SurfaceCache, SurfaceExtras, SurfaceMaps, SurfaceTextures } from "./adapter/surfaces.js";
+export { installMaskShader } from "./adapter/maskShader.js";
+export type { MaskInstallOptions } from "./adapter/maskShader.js";
 export {
   DEFAULT_TILE_METERS,
+  installGrainShader,
   installTriplanarShader,
   perturbNormalFromFrame,
   projectionFrame,
@@ -113,9 +116,12 @@ export {
   roleWeights,
 } from "./adapter/triplanar.js";
 export type {
+  GrainInstallOptions,
   ProjectionFrame,
   ProjectionSpace,
+  ResolvedGrainProjection,
   ResolvedProjection,
+  ResolvedTriplanarProjection,
   SurfaceProjection,
   SurfaceProjectionFaceRoles,
   TriplanarInstallOptions,
@@ -256,6 +262,8 @@ export {
   extrudeSide,
   extrudeSolid,
   extrudeZ,
+  applyGeometryMask,
+  applyGrainAxis,
   loftSolid,
   mergeSolids,
   paintGeometry,
@@ -300,6 +308,7 @@ export type { UvKind } from "./geometry/uvAssign.js";
 export type {
   ContactAoOptions,
   ExtrudeOptions,
+  GrainAxisSpec,
   MergeSolidsOptions,
   P2,
   PaintOptions,

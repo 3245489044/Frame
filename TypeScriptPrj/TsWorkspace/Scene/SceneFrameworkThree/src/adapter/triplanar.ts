@@ -21,41 +21,61 @@ export interface SurfaceProjectionFaceRoles {
   readonly top?: Readonly<Record<string, unknown>>;
   /** 底面（法线朝下）参数差量。 */
   readonly bottom?: Readonly<Record<string, unknown>>;
+  /** 端面（法线沿纹轴方向，`|dot(N, grainDir)| > 0.86`）参数差量；仅 `mode:"grain"` 允许。 */
+  readonly endGrain?: Readonly<Record<string, unknown>>;
 }
 
 /** 与 SceneBake `SurfaceDecl.projection` 一一对应（写进 GLB extras.surface.projection）。 */
 export interface SurfaceProjection {
-  readonly mode?: "uv" | "triplanar";
+  readonly mode?: "uv" | "triplanar" | "grain";
   readonly space?: ProjectionSpace;
-  readonly tileMeters?: number;
+  /** `mode:"grain"` 的纹轴来源：`auto` = 零件 AABB 最长轴（烘焙端写 TEXCOORD_1）。 */
+  readonly grainAxis?: "auto" | "x" | "y" | "z";
+  readonly tileMeters?: number | readonly [number, number];
   readonly upAxis?: "y";
   readonly blend?: "dominant";
   readonly faceRoles?: SurfaceProjectionFaceRoles;
 }
 
-export interface ResolvedProjection {
+export interface ResolvedTriplanarProjection {
   readonly mode: "triplanar";
   readonly space: ProjectionSpace;
   readonly tileMeters: number;
   readonly upAxis: "y";
   readonly blend: "dominant";
-  readonly faceRoles?: SurfaceProjectionFaceRoles;
+  readonly faceRoles?: Pick<SurfaceProjectionFaceRoles, "top" | "bottom">;
 }
 
+export interface ResolvedGrainProjection {
+  readonly mode: "grain";
+  readonly space: ProjectionSpace;
+  /** `[沿纹, 横纹]`：沿纹与横纹各一张 tile 的物理边长（米）。 */
+  readonly tileMeters: readonly [number, number];
+  readonly grainAxis: "auto" | "x" | "y" | "z";
+  readonly faceRoles?: Pick<SurfaceProjectionFaceRoles, "top" | "bottom" | "endGrain">;
+}
+
+export type ResolvedProjection = ResolvedTriplanarProjection | ResolvedGrainProjection;
+
 export const DEFAULT_TILE_METERS = 2;
+
+function validTileMeters(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0.02 && value <= 100;
+}
 
 /** 解析并校验投影声明；缺省/uv 模式返回 null（走旧 UV 路径）。 */
 export function resolveProjection(projection: SurfaceProjection | undefined): ResolvedProjection | null {
   if (!projection) return null;
   const mode = projection.mode ?? "uv";
   if (mode === "uv") return null;
-  if (mode !== "triplanar") throw new Error(`未知投影模式: ${String(mode)}`);
+  if (mode !== "triplanar" && mode !== "grain") throw new Error(`未知投影模式: ${String(mode)}`);
+  if (mode === "grain") return resolveGrainProjection(projection);
   const space = projection.space ?? "world";
   if (space !== "world" && space !== "object") throw new Error(`未知投影空间: ${String(space)}`);
-  const tileMeters = projection.tileMeters ?? DEFAULT_TILE_METERS;
-  if (!Number.isFinite(tileMeters) || tileMeters <= 0.02 || tileMeters > 100) {
-    throw new Error(`projection.tileMeters 非法: ${String(tileMeters)}`);
-  }
+  const rawTile = projection.tileMeters ?? DEFAULT_TILE_METERS;
+  if (Array.isArray(rawTile)) throw new Error("projection.mode=triplanar 的 tileMeters 仅支持标量");
+  if (!validTileMeters(rawTile)) throw new Error(`projection.tileMeters 非法: ${String(rawTile)}`);
+  const tileMeters = rawTile;
   const upAxis = projection.upAxis ?? "y";
   if (upAxis !== "y") throw new Error(`projection.upAxis 目前仅支持 "y": ${String(upAxis)}`);
   const blend = projection.blend ?? "dominant";
@@ -72,6 +92,50 @@ export function resolveProjection(projection: SurfaceProjection | undefined): Re
     }
   }
   return { mode: "triplanar", space, tileMeters, upAxis, blend, ...(roles ? { faceRoles: roles } : {}) };
+}
+
+function resolveGrainProjection(projection: SurfaceProjection): ResolvedGrainProjection {
+  const space = projection.space ?? "object";
+  if (space !== "world" && space !== "object") throw new Error(`未知投影空间: ${String(space)}`);
+  if (projection.upAxis !== undefined || projection.blend !== undefined) {
+    throw new Error("projection.mode=grain 不支持 upAxis/blend");
+  }
+  const rawTile = projection.tileMeters ?? DEFAULT_TILE_METERS;
+  let tileMeters: readonly [number, number];
+  if (Array.isArray(rawTile)) {
+    if (rawTile.length !== 2 || !validTileMeters(rawTile[0]) || !validTileMeters(rawTile[1])) {
+      throw new Error(`projection.tileMeters 非法: ${JSON.stringify(rawTile)}`);
+    }
+    tileMeters = [rawTile[0], rawTile[1]];
+  } else if (validTileMeters(rawTile)) {
+    tileMeters = [rawTile, rawTile];
+  } else {
+    throw new Error(`projection.tileMeters 非法: ${String(rawTile)}`);
+  }
+  const grainAxis = projection.grainAxis ?? "auto";
+  if (grainAxis !== "auto" && grainAxis !== "x" && grainAxis !== "y" && grainAxis !== "z") {
+    throw new Error(`projection.grainAxis 非法: ${String(grainAxis)}`);
+  }
+  const roles = projection.faceRoles;
+  if (roles !== undefined) {
+    if (!roles || typeof roles !== "object") throw new Error("projection.faceRoles 必须是对象");
+    for (const key of Object.keys(roles)) {
+      if (key !== "top" && key !== "bottom" && key !== "endGrain") {
+        throw new Error(`projection.faceRoles 不支持角色 "${key}"`);
+      }
+      const value = (roles as Record<string, unknown>)[key];
+      if (value !== undefined && (value === null || typeof value !== "object" || Array.isArray(value))) {
+        throw new Error(`projection.faceRoles.${key} 必须是参数对象`);
+      }
+    }
+  }
+  return {
+    mode: "grain",
+    space,
+    tileMeters,
+    grainAxis,
+    ...(roles ? { faceRoles: roles as ResolvedGrainProjection["faceRoles"] } : {}),
+  };
 }
 
 export interface Vec3TupleLike extends Array<number> {
@@ -354,7 +418,7 @@ export interface TriplanarRoleMaps {
 }
 
 export interface TriplanarInstallOptions {
-  readonly projection: ResolvedProjection;
+  readonly projection: ResolvedTriplanarProjection;
   readonly top?: TriplanarRoleMaps;
   readonly bottom?: TriplanarRoleMaps;
 }
@@ -416,6 +480,246 @@ varying vec3 vTriO2Wz;
       .replace("#include <metalnessmap_fragment>", FRAGMENT_METALNESS_BODY)
       .replace("#include <aomap_fragment>", FRAGMENT_AO_BODY)
       .replace("#include <normal_fragment_maps>", FRAGMENT_NORMAL_BODY);
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (previousCompile) previousCompile.call(material, shader, renderer);
+    apply(shader);
+  };
+  const baseKey = (): string => {
+    if (typeof previousKey !== "function" || previousKey === THREE.Material.prototype.customProgramCacheKey) return "";
+    return previousKey.call(material) ?? "";
+  };
+  material.customProgramCacheKey = () => `${baseKey()}|${key}`;
+  material.needsUpdate = true;
+
+  return () => {
+    material.onBeforeCompile = previousCompile;
+    material.customProgramCacheKey = previousKey;
+    material.needsUpdate = true;
+  };
+}
+
+/* ───────────────────────── 纹向投影（grain，木纹等方向性表面） ─────────────────────────
+ *
+ * 与 triplanar 同构的注入面（map / roughness / metalness / ao / normal 五个替换点），
+ * 但采样帧不同：纹轴 g 来自顶点属性 `uv1 = (axisCode, sign)`（烘焙端写进 TEXCOORD_1）；
+ * - 侧面：T = normalize(g − N·dot(N,g))（沿纹），B = cross(N, T)（横纹），
+ *   uv = (dot(p,T)/tileAlong, dot(p,B)/tileAcross)；
+ * - 端面（|dot(N,g)| > 0.86）：不建纹向切线，正交基任取，按 `endGrain` 角色贴图混合；
+ * - 缺省（几何未带 uv1 → 属性 (0,0)）按竖纹 y+ 处理，不产生 NaN；
+ * - object 空间：位置乘回模型各轴米制长度（同 TRI_OBJECT 口径），法线扰动后经物体→世界矩阵变换；
+ * - world 空间：纹向固定世界 +Y（"世界竖直生长"场景），位置/法线取世界坐标。
+ */
+
+const GRAIN_CACHE_PREFIX = "grain-v1";
+
+/** 仅当材质启用 USE_UV1 时 three 才在顶点前缀声明 `attribute vec2 uv1`；否则由本模块声明。 */
+const GRAIN_VERTEX_DECLS = /* glsl */ `
+#ifndef USE_UV1
+attribute vec2 uv1;
+#endif
+varying vec3 vGrPosO;
+varying vec3 vGrNormalO;
+varying vec3 vGrPosW;
+varying vec3 vGrNormalW;
+varying vec2 vGrAxis;
+varying vec3 vGrO2Wx;
+varying vec3 vGrO2Wy;
+varying vec3 vGrO2Wz;
+`;
+
+const GRAIN_VERTEX_BODY = /* glsl */ `
+#include <begin_vertex>
+{
+  mat4 grM = modelMatrix;
+  vec3 grLN = objectNormal;
+  #ifdef USE_INSTANCING
+  grM = grM * instanceMatrix;
+  grLN = mat3(instanceMatrix) * grLN;
+  #endif
+  // 物体空间坐标换成米制：量化 GLB 节点常带 1e-5 量级缩放。
+  vec3 grScale = vec3(length(grM[0].xyz), length(grM[1].xyz), length(grM[2].xyz));
+  vGrPosO = transformed * grScale;
+  vGrNormalO = normalize(objectNormal);
+  vGrPosW = (grM * vec4(transformed, 1.0)).xyz;
+  vGrNormalW = normalize(mat3(grM) * grLN);
+  vGrAxis = uv1.xy;
+  vGrO2Wx = grM[0].xyz;
+  vGrO2Wy = grM[1].xyz;
+  vGrO2Wz = grM[2].xyz;
+}
+`;
+
+const GRAIN_FRAGMENT_DECLS = /* glsl */ `
+varying vec3 vGrPosO;
+varying vec3 vGrNormalO;
+varying vec3 vGrPosW;
+varying vec3 vGrNormalW;
+varying vec2 vGrAxis;
+varying vec3 vGrO2Wx;
+varying vec3 vGrO2Wy;
+varying vec3 vGrO2Wz;
+uniform float uGrTileAlong;
+uniform float uGrTileAcross;
+#ifdef GR_ROLE_END
+uniform sampler2D uGrEndMap;
+uniform sampler2D uGrEndNormalMap;
+uniform sampler2D uGrEndOrmMap;
+#endif
+
+void grainFrame(vec3 p, vec3 n, vec2 axisSign, out vec2 uv, out vec3 T, out vec3 B, out vec3 N, out float endW) {
+  N = normalize(n);
+  vec3 g;
+#ifdef GR_WORLD
+  g = vec3(0.0, 1.0, 0.0);
+#else
+  // (axisCode, sign)：axisCode 0=x 1=y 2=z；未绑定（(0,0)）按竖纹 y+ 兜底。
+  vec2 a = axisSign;
+  if (abs(a.y) < 0.5) a = vec2(1.0, 1.0);
+  float code = a.x;
+  g = vec3(code < 0.5 ? 1.0 : 0.0, (code >= 0.5 && code < 1.5) ? 1.0 : 0.0, code >= 1.5 ? 1.0 : 0.0);
+  g *= a.y < 0.0 ? -1.0 : 1.0;
+#endif
+  endW = smoothstep(0.80, 0.90, abs(dot(N, g)));
+  vec3 proj = g - N * dot(N, g);
+  if (length(proj) > 0.15) {
+    T = normalize(proj);
+    B = cross(N, T);
+  } else {
+    // 端面：正交基任取，只用于端面贴图采样。
+    vec3 up = abs(N.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    T = normalize(cross(up, N));
+    B = cross(N, T);
+  }
+  uv = vec2(dot(p, T) / max(uGrTileAlong, 1e-4), dot(p, B) / max(uGrTileAcross, 1e-4));
+}
+`;
+
+const GRAIN_FRAGMENT_MAP_BODY = /* glsl */ `
+vec3 grP = vGrPosO;
+vec3 grN = normalize(vGrNormalO);
+#ifdef GR_WORLD
+grP = vGrPosW;
+grN = normalize(vGrNormalW);
+#endif
+vec2 grUv;
+vec3 grT;
+vec3 grB;
+vec3 grNrm;
+float grEndW;
+grainFrame(grP, grN, vGrAxis, grUv, grT, grB, grNrm, grEndW);
+
+#ifdef USE_MAP
+vec4 grAlbedo = texture2D(map, grUv);
+#ifdef GR_ROLE_END
+grAlbedo = mix(grAlbedo, texture2D(uGrEndMap, grUv), grEndW);
+#endif
+diffuseColor *= grAlbedo;
+#endif
+`;
+
+const GRAIN_FRAGMENT_ROUGHNESS_BODY = /* glsl */ `
+float roughnessFactor = roughness;
+vec4 grOrm = vec4(1.0);
+#ifdef USE_ROUGHNESSMAP
+grOrm = texture2D(roughnessMap, grUv);
+#ifdef GR_ROLE_END
+grOrm = mix(grOrm, texture2D(uGrEndOrmMap, grUv), grEndW);
+#endif
+roughnessFactor *= grOrm.g;
+#endif
+`;
+
+const GRAIN_FRAGMENT_METALNESS_BODY = /* glsl */ `
+float metalnessFactor = metalness;
+#ifdef USE_METALNESSMAP
+metalnessFactor *= grOrm.b;
+#endif
+`;
+
+const GRAIN_FRAGMENT_AO_BODY = /* glsl */ `
+#ifdef USE_AOMAP
+float ambientOcclusion = ( grOrm.r - 1.0 ) * aoMapIntensity + 1.0;
+reflectedLight.indirectDiffuse *= ambientOcclusion;
+#if defined( USE_CLEARCOAT )
+  clearcoatSpecularIndirect *= ambientOcclusion;
+#endif
+#if defined( USE_SHEEN )
+  sheenSpecularIndirect *= ambientOcclusion;
+#endif
+#if defined( USE_ENVMAP ) && defined( STANDARD )
+  float dotNV = saturate( dot( geometryNormal, geometryViewDir ) );
+  reflectedLight.indirectSpecular *= computeSpecularOcclusion( dotNV, ambientOcclusion, material.roughness );
+#endif
+#endif
+`;
+
+const GRAIN_FRAGMENT_NORMAL_BODY = /* glsl */ `
+#ifdef USE_NORMALMAP
+vec3 grMapN = texture2D(normalMap, grUv).xyz * 2.0 - 1.0;
+#ifdef GR_ROLE_END
+grMapN = mix(grMapN, texture2D(uGrEndNormalMap, grUv).xyz * 2.0 - 1.0, grEndW);
+#endif
+grMapN.xy *= normalScale;
+vec3 grPerturbed = normalize(grT * grMapN.x + grB * grMapN.y + grNrm * grMapN.z);
+#ifndef GR_WORLD
+mat3 grO2W = mat3(vGrO2Wx, vGrO2Wy, vGrO2Wz);
+grPerturbed = normalize(grO2W * grPerturbed);
+#endif
+#ifdef DOUBLE_SIDED
+if (!gl_FrontFacing) grPerturbed = -grPerturbed;
+#endif
+normal = normalize((viewMatrix * vec4(grPerturbed, 0.0)).xyz);
+#endif
+`;
+
+export interface GrainInstallOptions {
+  readonly projection: ResolvedGrainProjection;
+  /** 端面角色贴图（`faceRoles.endGrain` 声明时提供）。 */
+  readonly endGrain?: TriplanarRoleMaps;
+}
+
+/**
+ * 把纹向投影采样层装到 MeshStandardMaterial 上（组合已有 onBeforeCompile）。
+ * 返回卸载函数：恢复上一份 onBeforeCompile / customProgramCacheKey。
+ */
+export function installGrainShader(
+  material: THREE.MeshStandardMaterial,
+  options: GrainInstallOptions,
+): () => void {
+  const previousCompile = material.onBeforeCompile;
+  const previousKey = material.customProgramCacheKey;
+  const { projection, endGrain } = options;
+  const [along, across] = projection.tileMeters;
+  const hasEnd = !!endGrain;
+  const defines = [
+    "#define GR_GRAIN",
+    projection.space === "world" ? "#define GR_WORLD" : "",
+    hasEnd ? "#define GR_ROLE_END" : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const key = `${GRAIN_CACHE_PREFIX}:${projection.space}:${hasEnd ? "e" : "-"}`;
+
+  const apply = (shader: THREE.WebGLProgramParametersWithUniforms): void => {
+    shader.uniforms["uGrTileAlong"] = { value: along };
+    shader.uniforms["uGrTileAcross"] = { value: across };
+    if (endGrain) {
+      shader.uniforms["uGrEndMap"] = { value: endGrain.albedo };
+      shader.uniforms["uGrEndNormalMap"] = { value: endGrain.normal };
+      shader.uniforms["uGrEndOrmMap"] = { value: endGrain.orm };
+    }
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\n${defines}\n${GRAIN_VERTEX_DECLS}`)
+      .replace("#include <begin_vertex>", GRAIN_VERTEX_BODY);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${defines}\n${GRAIN_FRAGMENT_DECLS}`)
+      .replace("#include <map_fragment>", GRAIN_FRAGMENT_MAP_BODY)
+      .replace("#include <roughnessmap_fragment>", GRAIN_FRAGMENT_ROUGHNESS_BODY)
+      .replace("#include <metalnessmap_fragment>", GRAIN_FRAGMENT_METALNESS_BODY)
+      .replace("#include <aomap_fragment>", GRAIN_FRAGMENT_AO_BODY)
+      .replace("#include <normal_fragment_maps>", GRAIN_FRAGMENT_NORMAL_BODY);
   };
 
   material.onBeforeCompile = (shader, renderer) => {

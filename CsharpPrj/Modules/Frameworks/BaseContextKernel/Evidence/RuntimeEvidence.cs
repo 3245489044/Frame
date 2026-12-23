@@ -28,6 +28,37 @@ public sealed record RuntimeEventEnvelope(
     DateTimeOffset? AtUtc = null,
     string? PayloadRef = null);
 
+/// <summary>运行期事件信封构造辅助：统一空 runId 回落、默认 kind/payload 与 payloadRef 生成。</summary>
+public static class RuntimeEventEnvelopes
+{
+    public static RuntimeEventEnvelope Create(
+        string taskKey,
+        string runId,
+        int seq,
+        string? kind,
+        string? tool,
+        string? callId,
+        string? summary,
+        string? digest,
+        string? payloadJson,
+        DateTimeOffset? atUtc,
+        string? eventsPath)
+        => new(
+            TaskKey: taskKey,
+            RunId: string.IsNullOrWhiteSpace(runId) ? taskKey : runId,
+            Seq: seq,
+            Kind: kind ?? "event",
+            Tool: tool,
+            CallId: callId,
+            Summary: summary,
+            Digest: digest,
+            PayloadJson: payloadJson ?? "{}",
+            AtUtc: atUtc,
+            PayloadRef: string.IsNullOrWhiteSpace(eventsPath)
+                ? null
+                : eventsPath + "#" + seq.ToString(CultureInfo.InvariantCulture));
+}
+
 /// <summary>规范化运行时事实：与具体工具格式解耦，供资产投影与蒸馏使用。</summary>
 public sealed record RuntimeEvidence
 {

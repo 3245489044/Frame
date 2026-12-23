@@ -654,7 +654,14 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
             PriceKnown: priceKnown,
             RunId: runId,
             IdentitySource: identitySource,
-            CallKind: callKind);
+            CallKind: callKind,
+            MaxInputCharsPerCall: ReadIntHeader(ctx, "X-Agent-Max-Input-Chars", "X-Llm-Max-Input-Chars"),
+            MaxRunTokens: ReadLongHeader(ctx, "X-Agent-Max-Run-Tokens", "X-Llm-Max-Run-Tokens"),
+            MaxRunCostUsd: ReadDecimalHeader(ctx, "X-Agent-Max-Run-Cost-Usd", "X-Llm-Max-Run-Cost-Usd"),
+            HoldCostUsd: ReadDecimalHeader(ctx, "X-Agent-Hold-Cost-Usd", "X-Llm-Hold-Cost-Usd"),
+            HoldTimeoutMs: ReadIntHeader(ctx, "X-Agent-Hold-Timeout-Ms", "X-Llm-Hold-Timeout-Ms"),
+            HoldUnknownModel: ReadBoolHeader(ctx, "X-Agent-Hold-Unknown-Model", "X-Llm-Hold-Unknown-Model"),
+            HoldMode: ReadHeader(ctx, "X-Agent-Hold-Mode") ?? ReadHeader(ctx, "X-Llm-Hold-Mode"));
     }
 
     private int ReadHop(HttpContext ctx)
@@ -688,6 +695,54 @@ public sealed class LlmGateProxyHost : IAsyncDisposable
     {
         var value = ctx.Request.Headers[name].FirstOrDefault();
         return string.IsNullOrWhiteSpace(value) ? null : value!.Trim();
+    }
+
+    private static int? ReadIntHeader(HttpContext ctx, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var raw = ReadHeader(ctx, name);
+            if (raw is null) continue;
+            if (int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value))
+                return value;
+        }
+        return null;
+    }
+
+    private static long? ReadLongHeader(HttpContext ctx, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var raw = ReadHeader(ctx, name);
+            if (raw is null) continue;
+            if (long.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value))
+                return value;
+        }
+        return null;
+    }
+
+    private static decimal? ReadDecimalHeader(HttpContext ctx, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var raw = ReadHeader(ctx, name);
+            if (raw is null) continue;
+            if (decimal.TryParse(raw, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var value))
+                return value;
+        }
+        return null;
+    }
+
+    private static bool? ReadBoolHeader(HttpContext ctx, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var raw = ReadHeader(ctx, name);
+            if (raw is null) continue;
+            if (raw is "1" || string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)) return true;
+            if (raw is "0" || string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return null;
     }
 
     private string ProviderForKey()

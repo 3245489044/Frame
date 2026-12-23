@@ -30,10 +30,24 @@ export interface WorkspaceToolLike {
 export interface ToolBudgetStats {
   toolCalls?: number;
   readFiles?: number;
+  /** 唯一文件数（新语义；readFiles 保留为兼容别名）。 */
+  uniqueFilesRead?: number;
+  rangeReads?: number;
+  overlapRanges?: number;
   dedupedReads?: number;
+  rehydratedReads?: number;
+  readTokensServed?: number;
+  readBudgetDenied?: number;
+  contextEpoch?: number;
+  compactions?: number;
+  workingSetFiles?: number;
   blockedCalls?: number;
   duplicateReads?: number;
   repeatedSearches?: number;
+  searchQueries?: number;
+  searchFallbackScans?: number;
+  searchCacheHits?: number;
+  searchBudgetDenied?: number;
   listDirCalls?: number;
   globCalls?: number;
   outlineCalls?: number;
@@ -48,10 +62,76 @@ export interface ToolBudgetStats {
 export interface WorkspaceToolBudget {
   /** 每任务探索工具调用上限（默认 40，可用 AGENT_TOOL_MAX_TOOL_CALLS 覆盖）。 */
   maxToolCalls?: number;
-  /** 每任务 read_files 文件请求上限（默认 30，可用 AGENT_TOOL_MAX_READ_FILES 覆盖）。 */
+  /** 旧字段：映射到 maxUniqueFiles（新语义为唯一文件数）。 */
   maxReadFiles?: number;
-  /** 相同文件/范围/摘要模式且 digest 未变时省略重复全文（默认 true）。 */
+  /** 每任务唯一文件数上限（默认 30，可用 AGENT_TOOL_MAX_READ_FILES 覆盖）。 */
+  maxUniqueFiles?: number;
+  /** 行段读取请求上限（默认 60）。 */
+  maxRangeReads?: number;
+  /** 单文件行段数上限（默认 8）。 */
+  maxRangesPerFile?: number;
+  /** 压缩后恢复读取次数上限（默认 20）。 */
+  maxRehydrateReads?: number;
+  /** 实际送入模型的读取内容 token 估算上限（默认 120000）。 */
+  maxReadTokens?: number;
+  /** 单次读取最多行数（默认 600）。 */
+  maxLinesPerRead?: number;
+  /** 单次读取最多字符数（默认 120000）。 */
+  maxCharsPerRead?: number;
+  /** 同 epoch 重复请求软上限（0 = 不限制，默认 0）。 */
+  maxDuplicateReads?: number;
+  /** 相同文件/范围/摘要模式且 digest 未变、内容仍在当前上下文时省略重复全文（默认 true）。 */
   dedupeReads?: boolean;
+  /** 每任务搜索 query 总量上限（默认 80）。 */
+  maxSearchQueries?: number;
+  /** 每任务 fallback 全仓扫描次数上限（默认 30，0 = 不限制）。 */
+  maxSearchFallbackScans?: number;
+  /** 单 query 重复命中缓存次数上限（默认 8）。 */
+  maxRepeatQueries?: number;
+}
+
+export interface ResolvedWorkspaceToolBudget {
+  maxToolCalls: number;
+  maxReadFiles: number;
+  maxUniqueFiles: number;
+  maxRangeReads: number;
+  maxRangesPerFile: number;
+  maxRehydrateReads: number;
+  maxReadTokens: number;
+  maxLinesPerRead: number;
+  maxCharsPerRead: number;
+  maxDuplicateReads: number;
+  dedupeReads: boolean;
+  maxSearchQueries: number;
+  maxSearchFallbackScans: number;
+  maxRepeatQueries: number;
+  legacyMaxReadFilesMapped: boolean;
+}
+
+export interface WorkingSetRange {
+  startLine: number;
+  endLine: number;
+  kind: "full" | "summary" | "head" | "slice";
+  deliveredEpoch: number;
+  contentTokensEstimate: number;
+}
+
+export interface WorkingSetEntry {
+  path: string;
+  digest: string;
+  totalLines: number;
+  sizeBytes: number;
+  ranges: WorkingSetRange[];
+  pinned: boolean;
+  lastAccessedAt: number;
+}
+
+export interface WorkingSetController {
+  readonly epoch: number;
+  readonly compactionCount: number;
+  beginNewEpoch(reason?: string): number;
+  entries(): WorkingSetEntry[];
+  renderSummary(maxEntries?: number): string;
 }
 
 export interface WorkspaceToolOptions {
@@ -68,7 +148,8 @@ export interface WorkspaceToolOptions {
    * - explorationDeadlineAt: 墙钟截止时间（毫秒），到点后为编辑/收尾预留时间；
    * - finalizeRequired: 进入 Finalize 阶段（硬上限/控制信号），工具面关闭，只允许最终答复；
    * - onFinalizeRequired: 首次进入 Finalize 时回调（sdk-transport 据此发起无工具最终答复轮）；
-   * - stats: 本次运行工具预算统计（只写观测，供诊断）。
+   * - stats: 本次运行工具预算统计（只写观测，供诊断）；
+   * - workingSet: 工作集/上下文 epoch 控制器（由本工厂创建并回填）。
    */
   guard?: {
     explorationBlocked?: boolean;
@@ -77,12 +158,23 @@ export interface WorkspaceToolOptions {
     finalizeRequired?: boolean;
     onFinalizeRequired?: (reason: string) => void;
     stats?: ToolBudgetStats;
+    workingSet?: WorkingSetController;
   };
   budget?: WorkspaceToolBudget;
 }
 
 const DEFAULT_MAX_TOOL_CALLS = 40;
 const DEFAULT_MAX_READ_FILES = 30;
+const DEFAULT_MAX_RANGE_READS = 60;
+const DEFAULT_MAX_RANGES_PER_FILE = 8;
+const DEFAULT_MAX_REHYDRATE_READS = 20;
+const DEFAULT_MAX_READ_TOKENS = 120_000;
+const DEFAULT_MAX_LINES_PER_READ = 600;
+const DEFAULT_MAX_CHARS_PER_READ = 120_000;
+const DEFAULT_MAX_SEARCH_QUERIES = 80;
+const DEFAULT_MAX_SEARCH_FALLBACK_SCANS = 30;
+const DEFAULT_MAX_REPEAT_QUERIES = 8;
+const DEFAULT_MAX_ITERATIONS = 30;
 
 function envPositiveInt(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -97,15 +189,115 @@ function envFlag(name: string, fallback: boolean): boolean {
   return !/^(0|false|no|off)$/i.test(raw.trim());
 }
 
-export function resolveWorkspaceToolBudget(budget: WorkspaceToolBudget = {}): {
-  maxToolCalls: number;
-  maxReadFiles: number;
-  dedupeReads: boolean;
-} {
+export interface ResolvedRunBudgetEnv {
+  maxIterations?: number;
+  maxToolCalls?: number;
+  reads?: Record<string, unknown>;
+  search?: Record<string, unknown>;
+  softLimits?: Record<string, unknown>;
+  llmGate?: Record<string, unknown>;
+  context?: Record<string, unknown>;
+  sources?: Record<string, string>;
+}
+
+/** 读取 C# 派生的 resolvedBudget 环境载体（内部传输面，不再是调用方配置面）。 */
+export function readResolvedRunBudget(): ResolvedRunBudgetEnv | null {
+  const raw = process.env["AGENT_TOOL_RESOLVED_BUDGET"];
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as { resolvedBudget?: unknown; sources?: unknown };
+    const budget = parsed && typeof parsed === "object" ? parsed.resolvedBudget : null;
+    if (!budget || typeof budget !== "object") return null;
+    const result = { ...(budget as ResolvedRunBudgetEnv) };
+    const innerSources = (budget as ResolvedRunBudgetEnv).sources;
+    const outerSources = parsed && typeof parsed.sources === "object" && parsed.sources !== null
+      ? (parsed.sources as Record<string, string>)
+      : undefined;
+    if (!result.sources && (innerSources || outerSources)) {
+      result.sources = innerSources ?? outerSources;
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+/** 迭代上限生效解析：显式 caller 预算（非 default 来源）优先于 payload 配置默认，其次 env/默认。 */
+export function resolveEffectiveMaxIterations(payloadMaxIterations?: number): number {
+  const resolved = readResolvedRunBudget();
+  const resolvedMax = positiveNumber(resolved?.maxIterations);
+  const source = resolved?.sources?.maxIterations;
+  if (resolvedMax !== undefined && source && source !== "default") return Math.min(200, resolvedMax);
+  if (typeof payloadMaxIterations === "number" && Number.isInteger(payloadMaxIterations) && payloadMaxIterations > 0)
+    return Math.min(200, payloadMaxIterations);
+  if (resolvedMax !== undefined) return Math.min(200, resolvedMax);
+  const envValue = Number.parseInt(process.env["AGENT_TOOL_MAX_ITERATIONS"] ?? "", 10);
+  if (Number.isFinite(envValue) && envValue > 0) return Math.min(200, envValue);
+  return DEFAULT_MAX_ITERATIONS;
+}
+
+function positiveNumber(value: unknown): number | undefined {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
+}
+
+function boolValue(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+export function resolveWorkspaceToolBudget(budget: WorkspaceToolBudget = {}): ResolvedWorkspaceToolBudget {
+  const resolved = readResolvedRunBudget();
+  const reads = resolved?.reads ?? {};
+  const search = resolved?.search ?? {};
+  const legacyMapped = budget.maxUniqueFiles === undefined && budget.maxReadFiles !== undefined;
+  const maxUniqueFiles = budget.maxUniqueFiles
+    ?? budget.maxReadFiles
+    ?? positiveNumber(reads.maxUniqueFiles)
+    ?? envPositiveInt("AGENT_TOOL_MAX_UNIQUE_FILES", envPositiveInt("AGENT_TOOL_MAX_READ_FILES", DEFAULT_MAX_READ_FILES));
   return {
-    maxToolCalls: budget.maxToolCalls ?? envPositiveInt("AGENT_TOOL_MAX_TOOL_CALLS", DEFAULT_MAX_TOOL_CALLS),
-    maxReadFiles: budget.maxReadFiles ?? envPositiveInt("AGENT_TOOL_MAX_READ_FILES", DEFAULT_MAX_READ_FILES),
-    dedupeReads: budget.dedupeReads ?? envFlag("AGENT_TOOL_DEDUPE_READS", true),
+    maxToolCalls: budget.maxToolCalls
+      ?? positiveNumber(resolved?.maxToolCalls)
+      ?? envPositiveInt("AGENT_TOOL_MAX_TOOL_CALLS", DEFAULT_MAX_TOOL_CALLS),
+    maxReadFiles: maxUniqueFiles,
+    maxUniqueFiles,
+    maxRangeReads: budget.maxRangeReads
+      ?? positiveNumber(reads.maxRangeReads)
+      ?? envPositiveInt("AGENT_TOOL_MAX_RANGE_READS", DEFAULT_MAX_RANGE_READS),
+    maxRangesPerFile: budget.maxRangesPerFile
+      ?? positiveNumber(reads.maxRangesPerFile)
+      ?? envPositiveInt("AGENT_TOOL_MAX_RANGES_PER_FILE", DEFAULT_MAX_RANGES_PER_FILE),
+    maxRehydrateReads: budget.maxRehydrateReads
+      ?? positiveNumber(reads.maxRehydrateReads)
+      ?? envPositiveInt("AGENT_TOOL_MAX_REHYDRATE_READS", DEFAULT_MAX_REHYDRATE_READS),
+    maxReadTokens: budget.maxReadTokens
+      ?? positiveNumber(reads.maxReadTokens)
+      ?? envPositiveInt("AGENT_TOOL_MAX_READ_TOKENS", DEFAULT_MAX_READ_TOKENS),
+    maxLinesPerRead: budget.maxLinesPerRead
+      ?? positiveNumber(reads.maxLinesPerRead)
+      ?? envPositiveInt("AGENT_TOOL_MAX_LINES_PER_READ", DEFAULT_MAX_LINES_PER_READ),
+    maxCharsPerRead: budget.maxCharsPerRead
+      ?? positiveNumber(reads.maxCharsPerRead)
+      ?? envPositiveInt("AGENT_TOOL_MAX_CHARS_PER_READ", DEFAULT_MAX_CHARS_PER_READ),
+    maxDuplicateReads: budget.maxDuplicateReads
+      ?? positiveNumber(reads.maxDuplicateReads)
+      ?? envPositiveInt("AGENT_TOOL_MAX_DUPLICATE_READS", 0),
+    dedupeReads: budget.dedupeReads
+      ?? boolValue(reads.dedupeReads)
+      ?? envFlag("AGENT_TOOL_DEDUPE_READS", true),
+    maxSearchQueries: budget.maxSearchQueries
+      ?? positiveNumber(search.maxQueries)
+      ?? envPositiveInt("AGENT_TOOL_MAX_SEARCH_QUERIES", DEFAULT_MAX_SEARCH_QUERIES),
+    maxSearchFallbackScans: budget.maxSearchFallbackScans
+      ?? (search.maxFallbackScans === 0 ? 0 : positiveNumber(search.maxFallbackScans))
+      ?? (process.env["AGENT_TOOL_MAX_SEARCH_FALLBACK_SCANS"] === "0"
+        ? 0
+        : envPositiveInt("AGENT_TOOL_MAX_SEARCH_FALLBACK_SCANS", DEFAULT_MAX_SEARCH_FALLBACK_SCANS)),
+    maxRepeatQueries: budget.maxRepeatQueries
+      ?? (search.maxRepeatQueries === 0 ? 0 : positiveNumber(search.maxRepeatQueries))
+      ?? (process.env["AGENT_TOOL_MAX_REPEAT_QUERIES"] === "0"
+        ? 0
+        : envPositiveInt("AGENT_TOOL_MAX_REPEAT_QUERIES", DEFAULT_MAX_REPEAT_QUERIES)),
+    legacyMaxReadFilesMapped: legacyMapped,
   };
 }
 
@@ -584,7 +776,8 @@ function splitLines(raw: string): string[] {
 async function readOneFile(
   req: ReadFileRequest,
   resolved: ResolvedWorkspacePath,
-  workspaceRoot: string
+  workspaceRoot: string,
+  limits?: { maxLines?: number; maxChars?: number }
 ): Promise<Record<string, unknown>> {
   const displayPath = resolved.rel;
   try {
@@ -624,10 +817,10 @@ async function readOneFile(
     let end = req.end_line ?? totalLines;
     start = Math.max(1, Math.min(totalLines || 1, start));
     end = Math.max(start, Math.min(totalLines || 1, end));
-    const capLines = 600;
+    const capLines = Math.max(1, limits?.maxLines ?? DEFAULT_MAX_LINES_PER_READ);
     const cappedEnd = Math.min(end, start + capLines - 1);
     const slice = lines.slice(start - 1, cappedEnd);
-    const maxChars = 120_000;
+    const maxChars = Math.max(1, limits?.maxChars ?? DEFAULT_MAX_CHARS_PER_READ);
     let content = slice.join("\n");
     let truncated = cappedEnd < end;
     if (content.length > maxChars) {
@@ -652,15 +845,6 @@ async function readOneFile(
     const message = err && typeof err.code === "string" ? `${err.code}: ${err.message}` : err instanceof Error ? err.message : String(err);
     return { path: displayPath, ok: false, error: message };
   }
-}
-
-interface FileReadState {
-  digest: string;
-  ranges: Array<[number, number]>;
-}
-
-function rangeCovered(ranges: Array<[number, number]>, start: number, end: number): boolean {
-  return ranges.some(([rStart, rEnd]) => start >= rStart && end <= rEnd);
 }
 
 // ── 目录 / glob / outline ────────────────────────────────────────────────────
@@ -728,15 +912,107 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
   const denied = new Set(Array.from(options.denied ?? []).map((n) => n.trim().toLowerCase()));
   const maxResults = options.maxResults ?? 100;
   const timeoutMs = options.searchTimeoutMs ?? 30000;
-  const { maxToolCalls, maxReadFiles, dedupeReads } = resolveWorkspaceToolBudget(options.budget);
+  const budget = resolveWorkspaceToolBudget(options.budget);
+  const {
+    maxToolCalls, maxUniqueFiles, maxRangeReads, maxRangesPerFile, maxRehydrateReads,
+    maxReadTokens, maxLinesPerRead, maxCharsPerRead, maxDuplicateReads, dedupeReads,
+    maxSearchQueries, maxSearchFallbackScans, maxRepeatQueries,
+  } = budget;
   const stats: ToolBudgetStats = options.guard?.stats ?? {};
   if (options.guard) options.guard.stats = stats;
   let toolCalls = 0;
-  let readFiles = 0;
   let dedupedReads = 0;
-  const readCache = new Map<string, { digest: string; result: Record<string, unknown> }>();
-  const fileReadState = new Map<string, FileReadState>();
+  let duplicateReadRequests = 0;
+  let rangeReads = 0;
+  let overlapRanges = 0;
+  let rehydratedReads = 0;
+  let readTokensServed = 0;
+  let readBudgetDenied = 0;
+  let contextEpoch = 0;
+  let compactionCount = 0;
+  let lastWorkingSetEpochShown = 0;
+  const uniqueFilesRead = new Set<string>();
+  const workingSet = new Map<string, WorkingSetEntry>();
+  // 仅缓存 summary 结果用于同 epoch 去重（正文绝不跨 epoch 复用，必然 rehydrate 重新读取）。
+  const summaryCache = new Map<string, { digest: string; result: Record<string, unknown> }>();
   const recentQueries = new Set<string>();
+  const searchCache = new Map<string, string>();
+  const searchRepeatCounts = new Map<string, number>();
+  let searchQueries = 0;
+  let searchFallbackScans = 0;
+  let searchCacheHits = 0;
+  let searchBudgetDenied = 0;
+
+  const formatTokens = (value: number): string =>
+    value >= 1000 ? `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(value);
+  const budgetSummary = (): string =>
+    `uniqueFiles=${uniqueFilesRead.size}/${maxUniqueFiles} ranges=${rangeReads}/${maxRangeReads} ` +
+    `rehydrate=${rehydratedReads}/${maxRehydrateReads} readTokens=${formatTokens(readTokensServed)}/${formatTokens(maxReadTokens)} ` +
+    `searchQueries=${searchQueries}/${maxSearchQueries} toolCalls=${toolCalls}/${maxToolCalls}`;
+  const syncReadStats = (): void => {
+    stats.readFiles = uniqueFilesRead.size;
+    stats.uniqueFilesRead = uniqueFilesRead.size;
+    stats.rangeReads = rangeReads;
+    stats.overlapRanges = overlapRanges;
+    stats.dedupedReads = dedupedReads;
+    stats.rehydratedReads = rehydratedReads;
+    stats.readTokensServed = readTokensServed;
+    stats.readBudgetDenied = readBudgetDenied;
+    stats.contextEpoch = contextEpoch;
+    stats.compactions = compactionCount;
+    stats.workingSetFiles = workingSet.size;
+  };
+  const renderWorkingSet = (maxEntries = 8): string => {
+    const entries = Array.from(workingSet.values())
+      .sort((a, b) => b.lastAccessedAt - a.lastAccessedAt)
+      .slice(0, Math.max(1, maxEntries));
+    const lines = ["[working-set]", `epoch=${contextEpoch} compacted=${compactionCount}`];
+    if (entries.length === 0) {
+      lines.push("files: (none)");
+    } else {
+      lines.push("files:");
+      for (const entry of entries) {
+        const ranges = entry.ranges.slice(-6)
+          .map((r) => `${r.kind}(${r.startLine}-${r.endLine})`).join(",");
+        const inContext = entry.ranges.some((r) => r.deliveredEpoch === contextEpoch) ? "yes" : "no";
+        const digestShort = entry.digest.replace(/^sha256:/, "").slice(0, 8);
+        lines.push(`  ${entry.path} digest=${digestShort} ranges=[${ranges}] content_in_context=${inContext}`);
+      }
+    }
+    lines.push(`budget: ${budgetSummary()}`);
+    lines.push("next: 需要旧 epoch 的行段时调用 read_files(path,start,end)，会按 rehydrate 计费且不增加 uniqueFiles");
+    return lines.join("\n");
+  };
+  const workingSetController: WorkingSetController = {
+    get epoch() { return contextEpoch; },
+    get compactionCount() { return compactionCount; },
+    beginNewEpoch(_reason?: string): number {
+      contextEpoch += 1;
+      compactionCount += 1;
+      lastWorkingSetEpochShown = 0;
+      // 历史 range 保留 deliveredEpoch；新 epoch 无 deliveredEpoch===contextEpoch 的 range，内容视为不在上下文。
+      syncReadStats();
+      return contextEpoch;
+    },
+    entries: () => Array.from(workingSet.values()),
+    renderSummary: (maxEntries?: number) => renderWorkingSet(maxEntries),
+  };
+  if (options.guard) options.guard.workingSet = workingSetController;
+  const bodyRanges = (entry: WorkingSetEntry): WorkingSetRange[] =>
+    entry.ranges.filter((r) => r.kind !== "summary");
+  const bodyCoveredInEpoch = (entry: WorkingSetEntry, start: number, end: number): boolean =>
+    entry.ranges.some((r) => r.kind !== "summary" && r.deliveredEpoch === contextEpoch
+      && start >= r.startLine && end <= r.endLine);
+  const bodyCoveredAnyEpoch = (entry: WorkingSetEntry, start: number, end: number): boolean =>
+    entry.ranges.some((r) => r.kind !== "summary" && start >= r.startLine && end <= r.endLine);
+  const summaryInEpoch = (entry: WorkingSetEntry): boolean =>
+    entry.ranges.some((r) => r.kind === "summary" && r.deliveredEpoch === contextEpoch);
+  const appendWorkingSetIfNewEpoch = (payload: Record<string, unknown>): void => {
+    if (contextEpoch > 0 && lastWorkingSetEpochShown !== contextEpoch) {
+      payload.workingSet = renderWorkingSet(8);
+      lastWorkingSetEpochShown = contextEpoch;
+    }
+  };
   const tools: WorkspaceToolLike[] = [];
   const normalizeAttachmentPath = (value: string): string =>
     value.replace(/\\/g, "/").trim().replace(/^\.\//, "");
@@ -882,13 +1158,73 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
             ...payload,
           })));
         }
-        for (const q of queries) {
-          const key = `${searchablePattern(q)}|${q.path ?? ""}|${q.glob ?? ""}`;
-          if (recentQueries.has(key)) stats.repeatedSearches = (stats.repeatedSearches ?? 0) + 1;
+        if (searchQueries + queries.length > maxSearchQueries) {
+          recordBlocked();
+          searchBudgetDenied++;
+          stats.searchBudgetDenied = searchBudgetDenied;
+          const payload = {
+            code: "search_budget_exhausted",
+            error: `搜索预算耗尽：已用 ${searchQueries}/${maxSearchQueries} 次 query，请基于已有证据收敛并完成最终答复。`,
+          };
+          return JSON.stringify(queries.map((q) => ({ query: q.pattern, success: false, ...payload })));
+        }
+        if (maxSearchFallbackScans > 0 && searchFallbackScans >= maxSearchFallbackScans) {
+          recordBlocked();
+          searchBudgetDenied++;
+          stats.searchBudgetDenied = searchBudgetDenied;
+          const payload = {
+            code: "search_fallback_budget_exhausted",
+            error: `fallback 全仓扫描预算耗尽（${searchFallbackScans}/${maxSearchFallbackScans}），请改用 read_files/read_outline 或直接基于已有证据作答。`,
+          };
+          return JSON.stringify(queries.map((q) => ({ query: q.pattern, success: false, ...payload })));
+        }
+        searchQueries += queries.length;
+        stats.searchQueries = searchQueries;
+        const results: Array<Record<string, unknown>> = new Array(queries.length);
+        const pending: Array<{ index: number; query: SearchQuery; key: string }> = [];
+        for (let i = 0; i < queries.length; i++) {
+          const q = queries[i];
+          const key = `${searchablePattern(q)}|${q.path ?? ""}|${q.glob ?? ""}|${q.literal ? 1 : 0}`;
+          const repeated = recentQueries.has(key);
+          if (repeated) stats.repeatedSearches = (stats.repeatedSearches ?? 0) + 1;
           recentQueries.add(key);
           recordEvidence("search:" + q.pattern + (q.path ? " @" + q.path : ""));
+          const cached = searchCache.get(key);
+          if (cached !== undefined) {
+            const repeatCount = (searchRepeatCounts.get(key) ?? 0) + 1;
+            searchRepeatCounts.set(key, repeatCount);
+            if (maxRepeatQueries > 0 && repeatCount > maxRepeatQueries) {
+              results[i] = {
+                query: q.pattern,
+                success: false,
+                code: "search_repeat_budget_exhausted",
+                error: `同一查询重复次数超限（${repeatCount}/${maxRepeatQueries}），请改用已有结果或换更精确的检索方向。`,
+              };
+              continue;
+            }
+            searchCacheHits++;
+            stats.searchCacheHits = searchCacheHits;
+            try {
+              results[i] = { ...(JSON.parse(cached) as Record<string, unknown>), cached: true };
+              continue;
+            } catch {
+              searchCache.delete(key);
+            }
+          }
+          pending.push({ index: i, query: q, key });
         }
-        const results = await Promise.all(queries.map((q) => searchOne(q, workspaceRoot, maxResults, timeoutMs)));
+        const executed = await Promise.all(
+          pending.map((item) => searchOne(item.query, workspaceRoot, maxResults, timeoutMs))
+        );
+        for (let p = 0; p < pending.length; p++) {
+          const item = pending[p];
+          const res = executed[p] as unknown as Record<string, unknown>;
+          results[item.index] = res;
+          searchCache.set(item.key, JSON.stringify(res));
+          if (res.engine === "fallback") searchFallbackScans++;
+        }
+        stats.searchFallbackScans = searchFallbackScans;
+        stats.searchBudgetDenied = searchBudgetDenied;
         return JSON.stringify(results);
       },
     });
@@ -983,82 +1319,265 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
             req.summary === true ? "summary" : req.summary === false ? "full" : "auto",
           ].join("|");
           let currentDigest: string | undefined;
+          let currentStatSize: number | undefined;
           try {
             const stat = await fs.promises.stat(resolved.abs);
+            currentStatSize = stat.size;
             if (stat.isFile() && stat.size <= 4_000_000) currentDigest = await fileDigest(resolved.abs, stat);
           } catch {
             // 交给正常读取路径返回 ENOENT 等显式错误。
           }
-          if (dedupeReads && readCache.has(cacheKey)) {
-            const cached = readCache.get(cacheKey)!;
-            if (currentDigest !== undefined && currentDigest === cached.digest) {
+
+          let entry = workingSet.get(resolvedKey);
+          if (entry && currentDigest !== undefined && entry.digest !== currentDigest) {
+            // 文件变化：旧行段覆盖失效；唯一文件已计入，不重复消耗唯一文件预算。
+            entry.digest = currentDigest;
+            entry.ranges = [];
+            entry.sizeBytes = currentStatSize ?? entry.sizeBytes;
+            summaryCache.delete(cacheKey);
+          }
+          const sameDigest = entry !== undefined && currentDigest !== undefined && entry.digest === currentDigest;
+          const looksSummary = req.summary === true
+            || (req.start_line == null && req.end_line == null && (entry?.totalLines ?? 0) > 400);
+
+          // 1) 同 epoch 去重：仅当内容仍在当前上下文（deliveredEpoch === contextEpoch）时才省略正文。
+          if (dedupeReads && sameDigest && looksSummary) {
+            const cached = summaryCache.get(cacheKey);
+            if (cached && cached.digest === currentDigest && entry && summaryInEpoch(entry)) {
+              duplicateReadRequests++;
               dedupedReads++;
-              stats.dedupedReads = dedupedReads;
               stats.duplicateReads = (stats.duplicateReads ?? 0) + 1;
-              results.push({
+              syncReadStats();
+              const dupPayload: Record<string, unknown> = {
                 path: cached.result.path,
                 ok: true,
                 digest: cached.digest,
                 deduped: true,
                 unchanged: true,
-                ...(cached.result.summary === true ? { summary: true, totalLines: cached.result.totalLines, bytes: cached.result.bytes, outline: cached.result.outline } : {}),
-                ...(cached.result.range ? { range: cached.result.range } : {}),
-                ...(cached.result.truncated !== undefined ? { truncated: cached.result.truncated } : {}),
-                note: `内容未变化（digest=${cached.digest}），已省略重复全文；如确需重读请调整 start_line/end_line 或 summary。`,
-              });
+                contentInContext: true,
+                summary: true,
+                totalLines: cached.result.totalLines,
+                bytes: cached.result.bytes,
+                outline: cached.result.outline,
+                budget: budgetSummary(),
+                note: `摘要内容仍在当前上下文（digest=${cached.digest}，epoch=${contextEpoch}），已省略重复内容；如确需正文请使用 start_line/end_line。`,
+              };
+              appendWorkingSetIfNewEpoch(dupPayload);
+              results.push(dupPayload);
               continue;
             }
           }
-          // 同文件不同行段但已被此前的读取范围覆盖：同样返回 unchanged，避免重复 token。
-          if (dedupeReads && currentDigest !== undefined && req.summary !== true) {
-            const state = fileReadState.get(resolvedKey);
-            if (state && state.digest === currentDigest && req.start_line != null && req.end_line != null) {
-              if (rangeCovered(state.ranges, req.start_line, req.end_line)) {
-                dedupedReads++;
-                stats.dedupedReads = dedupedReads;
-                stats.duplicateReads = (stats.duplicateReads ?? 0) + 1;
+          if (dedupeReads && sameDigest && entry && req.summary !== true && !looksSummary) {
+            const start = req.start_line ?? 1;
+            const end = req.end_line ?? entry.totalLines;
+            if (bodyCoveredInEpoch(entry, start, end)) {
+              if (maxDuplicateReads > 0 && duplicateReadRequests >= maxDuplicateReads) {
+                recordBlocked();
+                readBudgetDenied++;
+                syncReadStats();
                 results.push({
-                  path: resolved.rel,
-                  ok: true,
-                  digest: currentDigest,
-                  deduped: true,
-                  unchanged: true,
-                  range: { start_line: req.start_line, end_line: req.end_line },
-                  note: "请求范围已被本任务此前的读取覆盖且文件未变化；请直接使用已读内容。",
+                  path: req.path,
+                  ok: false,
+                  code: "read_duplicate_budget_exhausted",
+                  error: `同 epoch 重复读取次数已达上限（${duplicateReadRequests}/${maxDuplicateReads}）：请直接使用上下文中已有内容。`,
+                  budget: budgetSummary(),
+                  workingSet: renderWorkingSet(8),
                 });
                 continue;
               }
+              duplicateReadRequests++;
+              dedupedReads++;
+              stats.duplicateReads = (stats.duplicateReads ?? 0) + 1;
+              syncReadStats();
+              const dupPayload: Record<string, unknown> = {
+                path: resolved.rel,
+                ok: true,
+                digest: currentDigest,
+                deduped: true,
+                unchanged: true,
+                contentInContext: true,
+                range: { start_line: start, end_line: Math.min(end, entry.totalLines) },
+                budget: budgetSummary(),
+                note: `请求范围仍在当前上下文（digest=${currentDigest}，epoch=${contextEpoch}）；请直接使用已读内容。`,
+              };
+              appendWorkingSetIfNewEpoch(dupPayload);
+              results.push(dupPayload);
+              continue;
             }
           }
-          if (readFiles >= maxReadFiles) {
+
+          // 2) 压缩后重读（旧 epoch）：返回正文并计 rehydrate，不增加 unique file。
+          const rehydrateStart = req.start_line ?? 1;
+          const rehydrateEnd = req.end_line ?? entry?.totalLines ?? rehydrateStart;
+          const isRehydrate = dedupeReads && sameDigest && entry !== undefined
+            && req.summary !== true && !looksSummary
+            && bodyCoveredAnyEpoch(entry, rehydrateStart, rehydrateEnd)
+            && !bodyCoveredInEpoch(entry, rehydrateStart, rehydrateEnd);
+          if (isRehydrate && rehydratedReads >= maxRehydrateReads) {
+            recordBlocked();
+            readBudgetDenied++;
+            syncReadStats();
+            results.push({
+              path: req.path,
+              ok: false,
+              code: "read_rehydrate_budget_exhausted",
+              finalizeRequired: true,
+              error: `压缩后恢复读取预算已用尽（${rehydratedReads}/${maxRehydrateReads}）：请基于当前上下文中已有内容收敛输出。`,
+              budget: budgetSummary(),
+              workingSet: renderWorkingSet(8),
+            });
+            continue;
+          }
+
+          // 3) 唯一文件 / 行段 / 单文件行段预算。
+          const isNewUniqueFile = !uniqueFilesRead.has(resolvedKey);
+          if (isNewUniqueFile && uniqueFilesRead.size >= maxUniqueFiles) {
             recordBlocked();
             enterFinalize("read_files");
+            readBudgetDenied++;
+            syncReadStats();
             results.push({
               path: req.path,
               ok: false,
               code: "read_budget_exhausted",
               finalizeRequired: true,
-              error: `读取文件预算已用尽（${readFiles}/${maxReadFiles}）：请复用已读 digest 内容并收敛输出，避免继续扩大读取范围。`,
+              error: `唯一文件预算已用尽（${uniqueFilesRead.size}/${maxUniqueFiles}）：请复用已读内容并收敛输出，避免继续扩大读取范围。`,
+              budget: budgetSummary(),
+              workingSet: renderWorkingSet(8),
             });
             continue;
           }
-          readFiles++;
-          stats.readFiles = readFiles;
-          recordEvidence("read:" + resolved.rel);
-          const result = await readOneFile(req, resolved, workspaceRoot);
+          const perFileRangeCount = entry ? bodyRanges(entry).length : 0;
+          const addsBodyRange = !looksSummary && req.summary !== true && !isRehydrate;
+          if (addsBodyRange && entry && perFileRangeCount >= maxRangesPerFile) {
+            recordBlocked();
+            readBudgetDenied++;
+            syncReadStats();
+            results.push({
+              path: req.path,
+              ok: false,
+              code: "read_range_budget_exhausted",
+              finalizeRequired: true,
+              error: `单文件行段预算已用尽（${perFileRangeCount}/${maxRangesPerFile}）：请合并行段或复用已读内容。`,
+              budget: budgetSummary(),
+              workingSet: renderWorkingSet(8),
+            });
+            continue;
+          }
+          if (rangeReads >= maxRangeReads) {
+            recordBlocked();
+            enterFinalize("read_ranges");
+            readBudgetDenied++;
+            syncReadStats();
+            results.push({
+              path: req.path,
+              ok: false,
+              code: "read_range_budget_exhausted",
+              finalizeRequired: true,
+              error: `行段读取预算已用尽（${rangeReads}/${maxRangeReads}）：请复用已读内容并收敛输出。`,
+              budget: budgetSummary(),
+              workingSet: renderWorkingSet(8),
+            });
+            continue;
+          }
+
+          // 4) 执行读取 → token 预算校验 → 记账。
+          const result = await readOneFile(req, resolved, workspaceRoot, {
+            maxLines: maxLinesPerRead,
+            maxChars: maxCharsPerRead,
+          });
           if (result.ok === true && typeof result.digest === "string") {
-            readCache.set(cacheKey, { digest: result.digest, result });
-            if (req.summary !== true) {
+            const servedText = typeof result.content === "string"
+              ? result.content
+              : JSON.stringify({ head: result.head, outline: result.outline });
+            const tokenEstimate = Math.max(1, Math.ceil(servedText.length / 4));
+            if (readTokensServed + tokenEstimate > maxReadTokens) {
+              recordBlocked();
+              readBudgetDenied++;
+              syncReadStats();
+              results.push({
+                path: req.path,
+                ok: false,
+                code: "read_token_budget_exhausted",
+                finalizeRequired: true,
+                error: `读取内容 token 预算已用尽（已用 ${readTokensServed} + 本次 ${tokenEstimate} > 上限 ${maxReadTokens}）：请缩小行段或基于已有证据收敛输出。`,
+                budget: budgetSummary(),
+                workingSet: renderWorkingSet(8),
+              });
+              continue;
+            }
+            const digest = result.digest;
+            const isSummaryResult = result.summary === true;
+            const totalLines = typeof result.totalLines === "number" ? result.totalLines : (entry?.totalLines ?? 0);
+            const sizeBytes = typeof result.bytes === "number" ? result.bytes : (currentStatSize ?? entry?.sizeBytes ?? 0);
+            if (!entry) {
+              entry = {
+                path: resolved.rel,
+                digest,
+                totalLines,
+                sizeBytes,
+                ranges: [],
+                pinned: false,
+                lastAccessedAt: Date.now(),
+              };
+              workingSet.set(resolvedKey, entry);
+            } else {
+              entry.path = resolved.rel;
+              entry.digest = digest;
+              entry.totalLines = totalLines;
+              entry.sizeBytes = sizeBytes;
+              entry.lastAccessedAt = Date.now();
+            }
+            uniqueFilesRead.add(resolvedKey);
+            rangeReads++;
+            if (isRehydrate) rehydratedReads++;
+            readTokensServed += tokenEstimate;
+            if (isSummaryResult) {
+              const headEnd = typeof result.totalLines === "number"
+                ? Math.min(40, result.totalLines)
+                : Math.max(1, entry.totalLines);
+              entry.ranges.push({
+                startLine: 1,
+                endLine: Math.max(1, headEnd),
+                kind: "summary",
+                deliveredEpoch: contextEpoch,
+                contentTokensEstimate: tokenEstimate,
+              });
+              summaryCache.set(cacheKey, { digest, result });
+            } else {
               const range = result.range as { start_line: number; end_line: number } | undefined;
-              if (range) {
-                const state = fileReadState.get(resolvedKey);
-                if (!state || state.digest !== result.digest) {
-                  fileReadState.set(resolvedKey, { digest: result.digest, ranges: [[range.start_line, range.end_line]] });
-                } else {
-                  state.ranges.push([range.start_line, range.end_line]);
+              const rangeStart = range?.start_line ?? req.start_line ?? 1;
+              const rangeEnd = range?.end_line ?? req.end_line ?? Math.max(1, totalLines);
+              if (dedupeReads && !isRehydrate) {
+                const hadOverlap = entry.ranges.some((r) => r.kind !== "summary" && r.deliveredEpoch === contextEpoch
+                  && rangeStart <= r.endLine && rangeEnd >= r.startLine);
+                if (hadOverlap) {
+                  overlapRanges++;
+                  result.overlap = true;
                 }
               }
+              const kind: WorkingSetRange["kind"] = rangeStart <= 1 && rangeEnd >= totalLines ? "full" : "slice";
+              if (isRehydrate) {
+                for (const r of entry.ranges) {
+                  if (r.kind !== "summary" && rangeStart <= r.endLine && rangeEnd >= r.startLine)
+                    r.deliveredEpoch = contextEpoch;
+                }
+              }
+              entry.ranges.push({
+                startLine: rangeStart,
+                endLine: rangeEnd,
+                kind,
+                deliveredEpoch: contextEpoch,
+                contentTokensEstimate: tokenEstimate,
+              });
+              if (entry.ranges.length > 32) entry.ranges = entry.ranges.slice(-32);
             }
+            result.contentInContext = true;
+            result.budget = budgetSummary();
+            if (isRehydrate) result.rehydrate = true;
+            recordEvidence("read:" + resolved.rel);
+            syncReadStats();
+            appendWorkingSetIfNewEpoch(result);
           }
           results.push(result);
         }

@@ -124,7 +124,7 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             capture.RequestFingerprint, capture.SessionKey, now, Options.LoopWindowSec);
         _windows.Add(capture.RequestFingerprint, capture.SessionKey, now);
 
-        var (sessionCost, useCost, useTokens, unknownCosts) = CollectCosts(capture);
+        var (sessionCost, useCost, useTokens, runCost, runTokens, unknownCosts) = CollectCosts(capture);
         var ctx = new GateContext(
             capture.CallId,
             capture.RequestFingerprint,
@@ -141,7 +141,15 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
             Halted: false,
             UnknownCostCount: unknownCosts,
             UseTokens: useTokens,
-            UseIdentityMissing: !capture.HasUseIdentity);
+            UseIdentityMissing: !capture.HasUseIdentity,
+            TotalChars: capture.TotalChars,
+            MaxInputCharsPerCall: capture.MaxInputCharsPerCall,
+            MaxRunTokens: capture.MaxRunTokens,
+            MaxRunCostUsd: capture.MaxRunCostUsd,
+            HoldCostUsd: capture.HoldCostUsd,
+            HoldUnknownModel: capture.HoldUnknownModel,
+            RunCostUsd: runCost,
+            RunTokens: runTokens);
 
         var globalRule = _rules.Evaluate(ctx);
         if (globalRule.IsDeny) return globalRule;
@@ -378,6 +386,12 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(rule);
+        if (string.Equals(capture.HoldMode, "fail-fast", StringComparison.OrdinalIgnoreCase))
+        {
+            return new PendingResolution(
+                GateDecision.Deny, DecidedBy.Rule, ReasonCodes.DenyTimeout,
+                "预算/审批策略 fail-fast：直接拒绝（未等待人工）");
+        }
 
         var entry = new PendingEntry
         {
@@ -400,7 +414,10 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
                 $"待审批队列已满（{_pending.MaxPending}）");
         }
 
-        var delay = Task.Delay(TimeSpan.FromMilliseconds(Math.Max(1, _options.HoldTimeoutMs)), _time);
+        var timeoutMs = _options.HoldTimeoutMs;
+        if (capture.HoldTimeoutMs is int requestedTimeout && requestedTimeout > 0)
+            timeoutMs = timeoutMs > 0 ? Math.Min(timeoutMs, requestedTimeout) : requestedTimeout;
+        var delay = Task.Delay(TimeSpan.FromMilliseconds(Math.Max(1, timeoutMs)), _time);
         var winner = await Task.WhenAny(entry.Completion.Task, delay).ConfigureAwait(false);
         if (winner != entry.Completion.Task)
         {
@@ -927,14 +944,17 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
         }
     }
 
-    private (decimal? Session, decimal? UseCost, long? UseTokens, int Unknown) CollectCosts(CallCapture capture)
+    private (decimal? Session, decimal? UseCost, long? UseTokens, decimal? RunCost, long? RunTokens, int Unknown) CollectCosts(CallCapture capture)
     {
         var today = _time.GetLocalNow().Date;
-        decimal session = 0m, useCost = 0m;
-        long useTokens = 0L;
+        decimal session = 0m, useCost = 0m, runCost = 0m;
+        long useTokens = 0L, runTokens = 0L;
         var hasSession = !string.IsNullOrWhiteSpace(capture.SessionId);
+        var hasRun = !string.IsNullOrWhiteSpace(capture.RunId);
         var hasUseTokens = false;
         var hasUseCost = false;
+        var hasRunCost = false;
+        var hasRunTokens = false;
         var unknown = 0;
 
         foreach (var span in AllSpans())
@@ -959,6 +979,12 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
                     useCost += amount;
                     hasUseCost = true;
                 }
+
+                if (hasRun && string.Equals(span.RunId, capture.RunId, StringComparison.Ordinal))
+                {
+                    runCost += amount;
+                    hasRunCost = true;
+                }
             }
             else if (spanDate == today)
             {
@@ -973,10 +999,21 @@ public sealed class GateCore : ILlmGateControl, ILlmGateQuery
                     useTokens += span.TokenIn.Value + span.TokenOut.Value;
                     hasUseTokens = true;
                 }
+
+                if (hasRun && string.Equals(span.RunId, capture.RunId, StringComparison.Ordinal))
+                {
+                    runTokens += span.TokenIn.Value + span.TokenOut.Value;
+                    hasRunTokens = true;
+                }
             }
         }
 
-        return (hasSession ? session : null, hasUseCost ? useCost : 0m, hasUseTokens ? useTokens : null, unknown);
+        return (hasSession ? session : null,
+            hasUseCost ? useCost : 0m,
+            hasUseTokens ? useTokens : null,
+            hasRunCost ? runCost : 0m,
+            hasRunTokens ? runTokens : null,
+            unknown);
     }
 
     private static bool Matches(LlmCallSpan span, string needle)

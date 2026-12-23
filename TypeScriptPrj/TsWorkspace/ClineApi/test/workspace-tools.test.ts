@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { createWorkspaceTools, resolveWorkspaceRoot } from "../src/transport/workspace-tools.js";
+import { createWorkspaceTools, resolveEffectiveMaxIterations, resolveWorkspaceRoot, resolveWorkspaceToolBudget, type WorkingSetController } from "../src/transport/workspace-tools.js";
 
 describe("workspace-tools", () => {
   let root = "";
@@ -127,26 +127,98 @@ describe("workspace-tools", () => {
     expect(guard.stats?.blockedCalls).toBe(1);
   });
 
-  it("enforces per-task read_files count budget", async () => {
+  it("enforces per-task unique file budget (segmented reads on same file do not consume unique budget)", async () => {
+    fs.writeFileSync(path.join(root, "Product", "app", "other.ts"), "export const other = 1;\n", "utf8");
     const budgeted = createWorkspaceTools({
       cwd: path.join(root, "Frame"),
-      budget: { maxToolCalls: 10, maxReadFiles: 2, dedupeReads: false },
+      budget: { maxToolCalls: 10, maxUniqueFiles: 2, maxReadFiles: 10, dedupeReads: false },
     });
     const read = budgeted.find((t) => t.name === "read_files")!;
     const raw = await read.execute({
       files: [
-        { path: "Product/app/app.js" },
         { path: "Product/app/large.ts", start_line: 1, end_line: 5 },
-        { path: "Product/app/app.js", start_line: 1, end_line: 1 },
+        { path: "Product/app/large.ts", start_line: 10, end_line: 15 },
+        { path: "Product/app/app.js" },
+        { path: "Product/app/other.ts" },
       ],
     });
     const results = JSON.parse(String(raw)) as Array<Record<string, unknown>>;
     expect(results[0].ok).toBe(true);
     expect(results[1].ok).toBe(true);
-    expect(results[2].ok).toBe(false);
-    expect(String(results[2].error)).toContain("读取文件预算已用尽");
-    expect(results[2].code).toBe("read_budget_exhausted");
-    expect(results[2].finalizeRequired).toBe(true);
+    expect(results[2].ok).toBe(true);
+    expect(results[3].ok).toBe(false);
+    expect(String(results[3].error)).toContain("唯一文件预算已用尽");
+    expect(results[3].code).toBe("read_budget_exhausted");
+    expect(results[3].finalizeRequired).toBe(true);
+  });
+
+  it("tracks working set ranges and rehydrates content after context epoch change", async () => {
+    const guard: { explorationBlocked: boolean; stats?: Record<string, number>; workingSet?: WorkingSetController } = {
+      explorationBlocked: false,
+      stats: {},
+    };
+    const budgeted = createWorkspaceTools({
+      cwd: path.join(root, "Frame"),
+      guard,
+      budget: { maxToolCalls: 20, maxUniqueFiles: 5, dedupeReads: true },
+    });
+    const read = budgeted.find((t) => t.name === "read_files")!;
+    const first = JSON.parse(String(await read.execute({
+      files: [{ path: "Product/app/large.ts", start_line: 1, end_line: 10 }],
+    }))) as Array<Record<string, unknown>>;
+    expect(first[0].ok).toBe(true);
+    expect(first[0].content).toBeTruthy();
+    expect(first[0].contentInContext).toBe(true);
+    expect(guard.stats?.uniqueFilesRead).toBe(1);
+    expect(guard.stats?.rangeReads).toBe(1);
+
+    // 同 epoch 重复读取：内容仍在上下文，去重且不新增 unique/range。
+    const dup = JSON.parse(String(await read.execute({
+      files: [{ path: "Product/app/large.ts", start_line: 1, end_line: 10 }],
+    }))) as Array<Record<string, unknown>>;
+    expect(dup[0].ok).toBe(true);
+    expect(dup[0].deduped).toBe(true);
+    expect(dup[0].content).toBeUndefined();
+    expect(dup[0].contentInContext).toBe(true);
+    expect(guard.stats?.uniqueFilesRead).toBe(1);
+    expect(guard.stats?.rangeReads).toBe(1);
+    expect(guard.stats?.dedupedReads).toBe(1);
+
+    // 模拟 compaction：新 epoch 后原范围重读必须返回正文并计 rehydrate，不增加 unique。
+    expect(guard.workingSet?.beginNewEpoch("auto_compaction")).toBe(1);
+    const rehydrated = JSON.parse(String(await read.execute({
+      files: [{ path: "Product/app/large.ts", start_line: 1, end_line: 10 }],
+    }))) as Array<Record<string, unknown>>;
+    expect(rehydrated[0].ok).toBe(true);
+    expect(rehydrated[0].rehydrate).toBe(true);
+    expect(String(rehydrated[0].content)).toContain("value0");
+    expect(guard.stats?.uniqueFilesRead).toBe(1);
+    expect(guard.stats?.rehydratedReads).toBe(1);
+    expect(guard.stats?.contextEpoch).toBe(1);
+    expect(guard.stats?.compactions).toBe(1);
+  });
+
+  it("does not suppress body reads after summary and counts segmented ranges separately", async () => {
+    const guard: { explorationBlocked: boolean; stats?: Record<string, number> } = { explorationBlocked: false, stats: {} };
+    const budgeted = createWorkspaceTools({
+      cwd: path.join(root, "Frame"),
+      guard,
+      budget: { maxToolCalls: 20, maxUniqueFiles: 5, maxRangeReads: 10, dedupeReads: true },
+    });
+    const read = budgeted.find((t) => t.name === "read_files")!;
+    const summary = JSON.parse(String(await read.execute({
+      files: [{ path: "Product/app/large.ts", summary: true }],
+    }))) as Array<Record<string, unknown>>;
+    expect(summary[0].ok).toBe(true);
+    expect(summary[0].summary).toBe(true);
+    const body = JSON.parse(String(await read.execute({
+      files: [{ path: "Product/app/large.ts", start_line: 1, end_line: 20 }],
+    }))) as Array<Record<string, unknown>>;
+    expect(body[0].ok).toBe(true);
+    expect(body[0].deduped).toBeUndefined();
+    expect(String(body[0].content)).toContain("value0");
+    expect(guard.stats?.uniqueFilesRead).toBe(1);
+    expect(guard.stats?.rangeReads).toBe(2);
   });
 
   it("deduplicates repeated reads when digest is unchanged and refreshes after edit", async () => {
@@ -253,6 +325,93 @@ describe("workspace-tools", () => {
       else process.env.AGENT_TOOL_ATTACHMENT_PATHS = prevPaths;
       if (prevMode === undefined) delete process.env.AGENT_TOOL_TOOL_MODE;
       else process.env.AGENT_TOOL_TOOL_MODE = prevMode;
+    }
+  });
+
+  it("resolves tool budget from C# resolvedBudget env carrier with precedence over legacy env", () => {
+    const prevResolved = process.env.AGENT_TOOL_RESOLVED_BUDGET;
+    const prevUnique = process.env.AGENT_TOOL_MAX_UNIQUE_FILES;
+    const prevCalls = process.env.AGENT_TOOL_MAX_TOOL_CALLS;
+    try {
+      process.env.AGENT_TOOL_MAX_UNIQUE_FILES = "99";
+      process.env.AGENT_TOOL_MAX_TOOL_CALLS = "88";
+      process.env.AGENT_TOOL_RESOLVED_BUDGET = JSON.stringify({
+        resolvedBudget: {
+          maxToolCalls: 25,
+          reads: { maxUniqueFiles: 6, maxRangeReads: 12, maxRangesPerFile: 3, maxRehydrateReads: 4, maxReadTokens: 5000 },
+        },
+      });
+      const budget = resolveWorkspaceToolBudget();
+      expect(budget.maxToolCalls).toBe(25);
+      expect(budget.maxUniqueFiles).toBe(6);
+      expect(budget.maxReadFiles).toBe(6);
+      expect(budget.maxRangeReads).toBe(12);
+      expect(budget.maxRangesPerFile).toBe(3);
+      expect(budget.maxRehydrateReads).toBe(4);
+      expect(budget.maxReadTokens).toBe(5000);
+    } finally {
+      if (prevResolved === undefined) delete process.env.AGENT_TOOL_RESOLVED_BUDGET;
+      else process.env.AGENT_TOOL_RESOLVED_BUDGET = prevResolved;
+      if (prevUnique === undefined) delete process.env.AGENT_TOOL_MAX_UNIQUE_FILES;
+      else process.env.AGENT_TOOL_MAX_UNIQUE_FILES = prevUnique;
+      if (prevCalls === undefined) delete process.env.AGENT_TOOL_MAX_TOOL_CALLS;
+      else process.env.AGENT_TOOL_MAX_TOOL_CALLS = prevCalls;
+    }
+  });
+
+  it("prefers explicit resolvedBudget maxIterations over payload config default", () => {
+    const prevResolved = process.env.AGENT_TOOL_RESOLVED_BUDGET;
+    try {
+      process.env.AGENT_TOOL_RESOLVED_BUDGET = JSON.stringify({
+        resolvedBudget: { maxIterations: 80, sources: { maxIterations: "budgetFile" } },
+      });
+      expect(resolveEffectiveMaxIterations(30)).toBe(80);
+
+      process.env.AGENT_TOOL_RESOLVED_BUDGET = JSON.stringify({
+        resolvedBudget: { maxIterations: 30, sources: { maxIterations: "default" } },
+      });
+      expect(resolveEffectiveMaxIterations(45)).toBe(45);
+    } finally {
+      if (prevResolved === undefined) delete process.env.AGENT_TOOL_RESOLVED_BUDGET;
+      else process.env.AGENT_TOOL_RESOLVED_BUDGET = prevResolved;
+    }
+  });
+
+  it("caches repeated search queries and enforces search budgets", async () => {
+    const prevQueries = process.env.AGENT_TOOL_MAX_SEARCH_QUERIES;
+    const prevFallback = process.env.AGENT_TOOL_MAX_SEARCH_FALLBACK_SCANS;
+    const prevRepeat = process.env.AGENT_TOOL_MAX_REPEAT_QUERIES;
+    try {
+      delete process.env.AGENT_TOOL_MAX_SEARCH_QUERIES;
+      delete process.env.AGENT_TOOL_MAX_SEARCH_FALLBACK_SCANS;
+      delete process.env.AGENT_TOOL_MAX_REPEAT_QUERIES;
+      const guard: { explorationBlocked: boolean; stats?: Record<string, number> } = { explorationBlocked: false, stats: {} };
+      const cachedTools = createWorkspaceTools({ cwd: path.join(root, "Frame"), guard: guard as never });
+      const searchTool = cachedTools.find((t) => t.name === "search_codebase")!;
+      const first = JSON.parse(String(await searchTool.execute({ queries: ["panel:error"] }))) as Array<Record<string, unknown>>;
+      const second = JSON.parse(String(await searchTool.execute({ queries: ["panel:error"] }))) as Array<Record<string, unknown>>;
+      expect(first[0].success).toBe(true);
+      expect(second[0].cached).toBe(true);
+      expect(guard.stats?.searchCacheHits).toBe(1);
+      expect(guard.stats?.repeatedSearches).toBe(1);
+
+      process.env.AGENT_TOOL_MAX_SEARCH_QUERIES = "1";
+      const limitedGuard: { explorationBlocked: boolean; stats?: Record<string, number> } = { explorationBlocked: false, stats: {} };
+      const limited = createWorkspaceTools({ cwd: path.join(root, "Frame"), guard: limitedGuard as never });
+      const limitedSearch = limited.find((t) => t.name === "search_codebase")!;
+      const ok = JSON.parse(String(await limitedSearch.execute({ queries: ["legacy-marker"] }))) as Array<Record<string, unknown>>;
+      const denied = JSON.parse(String(await limitedSearch.execute({ queries: ["panel:error"] }))) as Array<Record<string, unknown>>;
+      expect(ok[0].success).toBe(true);
+      expect(denied[0].success).toBe(false);
+      expect(denied[0].code).toBe("search_budget_exhausted");
+      expect(limitedGuard.stats?.searchBudgetDenied).toBe(1);
+    } finally {
+      if (prevQueries === undefined) delete process.env.AGENT_TOOL_MAX_SEARCH_QUERIES;
+      else process.env.AGENT_TOOL_MAX_SEARCH_QUERIES = prevQueries;
+      if (prevFallback === undefined) delete process.env.AGENT_TOOL_MAX_SEARCH_FALLBACK_SCANS;
+      else process.env.AGENT_TOOL_MAX_SEARCH_FALLBACK_SCANS = prevFallback;
+      if (prevRepeat === undefined) delete process.env.AGENT_TOOL_MAX_REPEAT_QUERIES;
+      else process.env.AGENT_TOOL_MAX_REPEAT_QUERIES = prevRepeat;
     }
   });
 });

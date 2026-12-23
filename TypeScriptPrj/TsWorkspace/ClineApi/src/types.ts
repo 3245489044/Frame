@@ -150,10 +150,22 @@ export interface ClineRunResultMeta {
   toolBudget?: {
     toolCalls?: number;
     readFiles?: number;
+    uniqueFilesRead?: number;
+    rangeReads?: number;
+    overlapRanges?: number;
     dedupedReads?: number;
+    rehydratedReads?: number;
+    readTokensServed?: number;
+    readBudgetDenied?: number;
+    contextEpoch?: number;
+    compactions?: number;
     blockedCalls?: number;
     duplicateReads?: number;
     repeatedSearches?: number;
+    searchQueries?: number;
+    searchFallbackScans?: number;
+    searchCacheHits?: number;
+    searchBudgetDenied?: number;
     listDirCalls?: number;
     globCalls?: number;
     outlineCalls?: number;
@@ -163,6 +175,11 @@ export interface ClineRunResultMeta {
     explorationDeadlineAt?: number;
     maxToolCalls?: number;
     maxReadFiles?: number;
+    maxUniqueFiles?: number;
+    maxRangeReads?: number;
+    maxRehydrateReads?: number;
+    maxReadTokens?: number;
+    maxSearchQueries?: number;
     finalizeRequired?: boolean;
     finalizeAttempted?: boolean;
     finalizeReason?: string;

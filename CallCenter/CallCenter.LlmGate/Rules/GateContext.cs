@@ -19,7 +19,15 @@ public sealed record GateContext(
     bool Halted,
     int UnknownCostCount = 0,
     long? UseTokens = null,
-    bool UseIdentityMissing = false);
+    bool UseIdentityMissing = false,
+    int TotalChars = 0,
+    int? MaxInputCharsPerCall = null,
+    long? MaxRunTokens = null,
+    decimal? MaxRunCostUsd = null,
+    decimal? HoldCostUsd = null,
+    bool? HoldUnknownModel = null,
+    decimal? RunCostUsd = null,
+    long? RunTokens = null);
 
 /// <summary>规则求值结果。</summary>
 public sealed record GateRuleResult(

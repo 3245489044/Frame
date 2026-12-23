@@ -29,7 +29,7 @@ import { RecognizerEngine, type RecognizedNode } from "../recognize/recognizer-e
 import { loadRecognizerSpec, resolveRecognizerSpecPath } from "../recognize/recognizer-spec-loader.js";
 import { toRecognizerFrames } from "../recognize/event-projection.js";
 import { createAgentTools, type AgentToolCallResult } from "./agent-tools.js";
-import { createWorkspaceTools, resolveWorkspaceToolBudget, type ToolBudgetStats } from "./workspace-tools.js";
+import { createWorkspaceTools, readResolvedRunBudget, resolveEffectiveMaxIterations, resolveWorkspaceToolBudget, type ToolBudgetStats, type WorkingSetController } from "./workspace-tools.js";
 import { createDocumentTools } from "./document-tools.js";
 import { buildWorkspacePromptSection, resolveWorkspaceRoot } from "./workspace-root.js";
 
@@ -73,12 +73,9 @@ function resolvePreserveRecentTokens(): number {
   return Number.isFinite(value) && value > 0 ? value : DEFAULT_COMPACTION_PRESERVE_RECENT_TOKENS;
 }
 
-/** 解析本次调用的工具循环迭代上限（非法值回落默认，避免 0/负数把 SDK 卡死）。 */
+/** 解析本次调用的工具循环迭代上限（显式 resolvedBudget > payload 配置 > resolved 默认 > env > 默认）。 */
 function resolveMaxIterations(options: Pick<ClineRunOptions, "maxIterations">): number {
-  const value = options.maxIterations;
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : DEFAULT_MAX_ITERATIONS;
+  return resolveEffectiveMaxIterations(options.maxIterations);
 }
 
 /**
@@ -119,6 +116,23 @@ export function buildAttributionHeaders(
     headers["X-Agent-Route"] = route;
     headers["X-Llm-Route"] = route;
   }
+  // 运行级 LlmGate 预算声明（由 C# resolvedBudget 派生；服务端按全局上限取更严格者）。
+  const llmBudgetHeaders: Array<[string, string]> = [
+    ["AGENT_TOOL_LLM_MAX_RUN_COST_USD", "X-Agent-Max-Run-Cost-Usd"],
+    ["AGENT_TOOL_LLM_MAX_RUN_TOKENS", "X-Agent-Max-Run-Tokens"],
+    ["AGENT_TOOL_LLM_MAX_INPUT_CHARS_PER_CALL", "X-Agent-Max-Input-Chars"],
+    ["AGENT_TOOL_LLM_HOLD_COST_USD", "X-Agent-Hold-Cost-Usd"],
+    ["AGENT_TOOL_LLM_HOLD_TIMEOUT_MS", "X-Agent-Hold-Timeout-Ms"],
+  ];
+  for (const [envName, headerName] of llmBudgetHeaders) {
+    const value = process.env[envName];
+    if (value && value.trim()) headers[headerName] = value.trim();
+  }
+  const holdMode = (process.env.AGENT_TOOL_LLM_ON_HOLD_TIMEOUT ?? "").trim();
+  if (holdMode === "fail-fast") headers["X-Agent-Hold-Mode"] = "fail-fast";
+  const holdUnknown = (process.env.AGENT_TOOL_LLM_HOLD_UNKNOWN_MODEL ?? "").trim();
+  if (holdUnknown === "1" || holdUnknown === "true") headers["X-Agent-Hold-Unknown-Model"] = "true";
+  else if (holdUnknown === "0" || holdUnknown === "false") headers["X-Agent-Hold-Unknown-Model"] = "false";
   return headers;
 }
 
@@ -752,6 +766,7 @@ export class SdkTransport {
       finalizeRequired: boolean;
       onFinalizeRequired?: (reason: string) => void;
       stats?: ToolBudgetStats;
+      workingSet?: WorkingSetController;
     } = {
       explorationBlocked: false,
       // U-04：探索截止从首次工具调用开始计时，避免把首轮 LLM 思考/长输出时间误计入探索预算。
@@ -764,23 +779,6 @@ export class SdkTransport {
       stats: {},
     };
 
-    // system 角色：我们的 L0（含工作区/预算提示）+ SDK 默认（拼接而非替换）。
-    const defaultSystemPrompt = sdk.getClineDefaultSystemPrompt({
-      rootPath: cwd,
-      providerId: provider,
-      planModeSwitchTool: false,
-    });
-    const workspacePrompt = buildWorkspacePromptSection({
-      workspaceRoot: cwd,
-      maxToolCalls: toolBudget.maxToolCalls,
-      maxReadFiles: toolBudget.maxReadFiles,
-      exploreDeadlinePct,
-      timeoutSec: timeoutMs > 0 ? Math.round(timeoutMs / 1000) : null,
-    });
-    const oursPrompt = [typeof options.systemPrompt === "string" ? options.systemPrompt.trim() : "", workspacePrompt]
-      .filter((part) => part.length > 0)
-      .join("\n\n");
-    const systemPrompt = composeSystemPrompt(defaultSystemPrompt, oursPrompt);
     // 宿主侧工具面：探索原语（search/read/list_dir/glob/read_outline）+ 文档编辑原语（editor）。
     // 关闭 SDK 内置同名工具（search/read/editor/apply_patch），避免绕过路径守卫与预算；再叠加声明驱动的 delegate_subagent。
     const deniedTools = new Set((options.toolDeny ?? []).map((n) => n.trim().toLowerCase()));
@@ -791,6 +789,39 @@ export class SdkTransport {
       ...documentTools,
       ...createAgentTools(this, options.agentTools ?? [], options.subAgentTags ?? []),
     ];
+
+    // system 角色：我们的 L0（含工作区/预算提示）+ SDK 默认（拼接而非替换）。
+    const defaultSystemPrompt = sdk.getClineDefaultSystemPrompt({
+      rootPath: cwd,
+      providerId: provider,
+      planModeSwitchTool: false,
+    });
+    const workspacePrompt = buildWorkspacePromptSection({
+      workspaceRoot: cwd,
+      maxIterations: resolveMaxIterations(options),
+      maxToolCalls: toolBudget.maxToolCalls,
+      maxReadFiles: toolBudget.maxReadFiles,
+      maxUniqueFiles: toolBudget.maxUniqueFiles,
+      maxRangeReads: toolBudget.maxRangeReads,
+      maxRangesPerFile: toolBudget.maxRangesPerFile,
+      maxRehydrateReads: toolBudget.maxRehydrateReads,
+      maxReadTokens: toolBudget.maxReadTokens,
+      maxSearchQueries: toolBudget.maxSearchQueries,
+      softCompressPct: BUDGET_SOFT_LIMIT_PCT.compress,
+      softRestrictPct: BUDGET_SOFT_LIMIT_PCT.restrict,
+      softStopPct: BUDGET_SOFT_LIMIT_PCT.partial,
+      exploreDeadlinePct,
+      timeoutSec: timeoutMs > 0 ? Math.round(timeoutMs / 1000) : null,
+    });
+    const initialWorkingSet = budgetGuard.workingSet?.renderSummary(8) ?? "";
+    const oursPrompt = [
+      typeof options.systemPrompt === "string" ? options.systemPrompt.trim() : "",
+      workspacePrompt,
+      initialWorkingSet,
+    ]
+      .filter((part) => part.length > 0)
+      .join("\n\n");
+    const systemPrompt = composeSystemPrompt(defaultSystemPrompt, oursPrompt);
 
     // 构造会话配置
     const preserveRecentTokens = resolvePreserveRecentTokens();
@@ -882,6 +913,18 @@ export class SdkTransport {
     // 事件唯一订阅点：① 权威结果提取（collector）② 识别层（frame → 声明 → 基础节点）。
     const unsub = core.host.subscribe((ev: CoreSessionEvent) => {
       collector.onEvent(ev);
+      if (ev.type === "agent_event") {
+        const agentEvent = (ev.payload as { event?: { type?: string; noticeType?: string; reason?: string } }).event;
+        if (agentEvent?.type === "notice" && typeof agentEvent.reason === "string"
+          && agentEvent.reason.includes("compaction")) {
+          const epoch = budgetGuard.workingSet?.beginNewEpoch(agentEvent.reason);
+          this.emitStage(options.trace, "context-compacted", {
+            reason: agentEvent.reason,
+            epoch: epoch ?? null,
+            stats: budgetGuard.stats ? { ...budgetGuard.stats } : null,
+          });
+        }
+      }
       if (!recognizer) {
         return;
       }
@@ -1128,7 +1171,8 @@ export class SdkTransport {
           const promptSnippet = (options.prompt ?? "").replace(/\s+/g, " ").trim().slice(0, 600);
           const evidenceLines = [
             "【预算收敛】工具调用预算已用尽或已进入收尾阶段：请不要再调用任何工具。",
-            `触发原因：${finalizeReason ?? "finalize"}；工具调用=${finalizeToolCalls}/${toolBudget.maxToolCalls}；已读文件=${budgetGuard.stats?.readFiles ?? 0}/${toolBudget.maxReadFiles}；耗时=${Math.round(elapsedMs / 1000)}s。`,
+            `触发原因：${finalizeReason ?? "finalize"}；工具调用=${finalizeToolCalls}/${toolBudget.maxToolCalls}；唯一文件=${budgetGuard.stats?.uniqueFilesRead ?? budgetGuard.stats?.readFiles ?? 0}/${toolBudget.maxUniqueFiles}；行段=${budgetGuard.stats?.rangeReads ?? 0}/${toolBudget.maxRangeReads}；耗时=${Math.round(elapsedMs / 1000)}s。`,
+            budgetGuard.workingSet ? budgetGuard.workingSet.renderSummary(8) : "",
             `证据路径（有界）：${finalizeEvidencePaths.length > 0 ? finalizeEvidencePaths.join("; ") : "（无工具证据，附件/prompt 已内联）"}`,
             promptSnippet ? `原始请求摘要：${promptSnippet}` : "",
             "会话历史可能不可用；请仅依据上述证据、已内联附件与原始请求输出最终结论。",
@@ -1255,10 +1299,22 @@ export class SdkTransport {
       toolBudget: {
         toolCalls: budgetGuard.stats?.toolCalls ?? 0,
         readFiles: budgetGuard.stats?.readFiles ?? 0,
+        uniqueFilesRead: budgetGuard.stats?.uniqueFilesRead ?? 0,
+        rangeReads: budgetGuard.stats?.rangeReads ?? 0,
+        overlapRanges: budgetGuard.stats?.overlapRanges ?? 0,
         dedupedReads: budgetGuard.stats?.dedupedReads ?? 0,
+        rehydratedReads: budgetGuard.stats?.rehydratedReads ?? 0,
+        readTokensServed: budgetGuard.stats?.readTokensServed ?? 0,
+        readBudgetDenied: budgetGuard.stats?.readBudgetDenied ?? 0,
+        contextEpoch: budgetGuard.stats?.contextEpoch ?? 0,
+        compactions: budgetGuard.stats?.compactions ?? 0,
         blockedCalls: budgetGuard.stats?.blockedCalls ?? 0,
         duplicateReads: budgetGuard.stats?.duplicateReads ?? 0,
         repeatedSearches: budgetGuard.stats?.repeatedSearches ?? 0,
+        searchQueries: budgetGuard.stats?.searchQueries ?? 0,
+        searchFallbackScans: budgetGuard.stats?.searchFallbackScans ?? 0,
+        searchCacheHits: budgetGuard.stats?.searchCacheHits ?? 0,
+        searchBudgetDenied: budgetGuard.stats?.searchBudgetDenied ?? 0,
         listDirCalls: budgetGuard.stats?.listDirCalls ?? 0,
         globCalls: budgetGuard.stats?.globCalls ?? 0,
         outlineCalls: budgetGuard.stats?.outlineCalls ?? 0,
@@ -1268,6 +1324,11 @@ export class SdkTransport {
         explorationDeadlineAt: budgetGuard.explorationDeadlineAt,
         maxToolCalls: toolBudget.maxToolCalls,
         maxReadFiles: toolBudget.maxReadFiles,
+        maxUniqueFiles: toolBudget.maxUniqueFiles,
+        maxRangeReads: toolBudget.maxRangeReads,
+        maxRehydrateReads: toolBudget.maxRehydrateReads,
+        maxReadTokens: toolBudget.maxReadTokens,
+        maxSearchQueries: toolBudget.maxSearchQueries,
         finalizeRequired: finalizeRequired || Boolean(budgetGuard.finalizeRequired),
         finalizeAttempted,
         finalizeReason: finalizeReason,

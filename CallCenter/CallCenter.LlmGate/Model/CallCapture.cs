@@ -38,7 +38,14 @@ public sealed record CallCapture(
     string? FallbackFromApiId = null,
     string? KeyId = null,
     string? ModelUpstream = null,
-    string? CallKind = null)
+    string? CallKind = null,
+    int? MaxInputCharsPerCall = null,
+    long? MaxRunTokens = null,
+    decimal? MaxRunCostUsd = null,
+    decimal? HoldCostUsd = null,
+    int? HoldTimeoutMs = null,
+    bool? HoldUnknownModel = null,
+    string? HoldMode = null)
 {
     /// <summary>归属缺失（会话/任务/运行三者都未提供）。</summary>
     public bool IsAttributionMissing

@@ -139,6 +139,16 @@ export function buildWorkspacePromptSection(info: {
   workspaceRoot: string;
   maxToolCalls?: number;
   maxReadFiles?: number;
+  maxUniqueFiles?: number;
+  maxRangeReads?: number;
+  maxRangesPerFile?: number;
+  maxRehydrateReads?: number;
+  maxReadTokens?: number;
+  maxSearchQueries?: number;
+  maxIterations?: number;
+  softCompressPct?: number;
+  softRestrictPct?: number;
+  softStopPct?: number;
   exploreDeadlinePct?: number;
   timeoutSec?: number | null;
 }): string {
@@ -152,10 +162,22 @@ export function buildWorkspacePromptSection(info: {
   const budget: string[] = [];
   if (typeof info.timeoutSec === "number" && info.timeoutSec > 0) budget.push(`timeoutSec=${info.timeoutSec}`);
   if (typeof info.exploreDeadlinePct === "number") budget.push(`exploreDeadlinePct=${info.exploreDeadlinePct}`);
+  if (typeof info.maxIterations === "number") budget.push(`maxIterations=${info.maxIterations}`);
   if (typeof info.maxToolCalls === "number") budget.push(`maxToolCalls=${info.maxToolCalls}`);
-  if (typeof info.maxReadFiles === "number") budget.push(`maxReadFiles=${info.maxReadFiles}`);
+  if (typeof info.maxUniqueFiles === "number") budget.push(`maxUniqueFiles=${info.maxUniqueFiles}`);
+  else if (typeof info.maxReadFiles === "number") budget.push(`maxReadFiles=${info.maxReadFiles}`);
+  if (typeof info.maxRangeReads === "number") budget.push(`maxRangeReads=${info.maxRangeReads}`);
+  if (typeof info.maxRangesPerFile === "number") budget.push(`maxRangesPerFile=${info.maxRangesPerFile}`);
+  if (typeof info.maxRehydrateReads === "number") budget.push(`maxRehydrateReads=${info.maxRehydrateReads}`);
+  if (typeof info.maxReadTokens === "number") budget.push(`maxReadTokens=${info.maxReadTokens}`);
+  if (typeof info.maxSearchQueries === "number") budget.push(`maxSearchQueries=${info.maxSearchQueries}`);
+  const soft: string[] = [];
+  if (typeof info.softCompressPct === "number") soft.push(`compressPct=${info.softCompressPct}`);
+  if (typeof info.softRestrictPct === "number") soft.push(`restrictPct=${info.softRestrictPct}`);
+  if (typeof info.softStopPct === "number") soft.push(`stopPct=${info.softStopPct}`);
   if (budget.length > 0) {
-    lines.push(`预算：${budget.join(", ")}。探索额度用尽后会被拒绝新增大范围搜索/读取，请优先收敛并完成编辑与验证。`);
+    lines.push(`[budget] ${budget.join(", ")}${soft.length > 0 ? `; softLimits: ${soft.join(", ")}` : ""}`);
+    lines.push("预算：探索额度用尽后会被拒绝新增大范围搜索/读取；达到软阈值会先压缩/收敛，再进入收尾，请优先完成编辑与验证。");
   }
   return lines.join("\n");
 }

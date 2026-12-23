@@ -63,8 +63,9 @@ if (-not (Test-Path -LiteralPath $toolDll)) {
     exit 2
 }
 
-# ConfigRoot 归一为绝对路径。
+# ConfigRoot 归一为绝对路径（正斜杠规范形：消除相对/绝对/反斜杠三形态造成冻结产物路径不一致）。
 $configAbs = if ([System.IO.Path]::IsPathRooted($ConfigRoot)) { $ConfigRoot } else { Join-Path $root $ConfigRoot }
+$configAbs = ([System.IO.Path]::GetFullPath($configAbs)).Replace('\', '/')
 
 $fileName = switch ($Kind) {
     'manifest'  { 'declared-manifest.json' }

@@ -368,9 +368,26 @@ function evaluateLayerSignal(
 function layerEdits(layer: MaterialLayerDecl, signal: number): ChannelEdits {
   const edits: ChannelEdits = {};
   if (layer.tint) {
-    if (layer.tint.color) edits.tint = layer.tint.color;
-    edits.colorMask = num(layer.tint.mask, layer.tint.color ? signal : 0);
-    edits.shade = layer.tint.shade ?? 1;
+    // tint.mask 口径：强度系数（实际遮罩 = signal × clamp01(mask)），与 decl-material 契约一致。
+    // - { color, mask? }：mix(albedo, color, signal × mask)
+    // - { mask }（无 color / shade）：默认压暗 albedo × (1 − signal × mask)
+    // - { shade }（无 mask）：常数倍率（保持旧语义）
+    // - { shade, mask }：albedo × (1 + (shade − 1) × signal × mask)
+    const strength = clamp01(num(layer.tint.mask, 1));
+    const hasMask = layer.tint.mask !== undefined;
+    if (layer.tint.color) {
+      edits.tint = layer.tint.color;
+      edits.colorMask = signal * strength;
+    }
+    if (layer.tint.shade !== undefined) {
+      edits.shade = layer.tint.color || !hasMask
+        ? layer.tint.shade
+        : 1 - (1 - layer.tint.shade) * signal * strength;
+    } else if (!layer.tint.color && hasMask) {
+      edits.shade = 1 - signal * strength;
+    } else {
+      edits.shade = 1;
+    }
   }
   const rough = layer.roughness;
   if (rough) {

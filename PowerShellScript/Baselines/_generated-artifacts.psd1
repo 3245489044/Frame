@@ -106,6 +106,18 @@
             DueWhen            = ''
         }
         @{
+            Name               = 'GeneratedToolConstants'
+            Artifact           = 'Projects\Plug\Agent\src\Agent.Tool\Agent.Tool.Contract\Generated\GeneratedToolConstants.g.cs'
+            Generator          = 'Frame\PowerShellScript\Share\Usharp\Generate-ContractConstants.ps1'
+            GeneratorArgs      = @{ Manifest = 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\declared-manifest.json'; OutFile = '{TEMP}'; SourceRoot = 'Projects\Plug\Agent\src\Agent.Tool\Agent.Tool.Contract'; TargetPrefix = 'Agent.Tool.Contract.' }
+            Kind               = 'Text'
+            IgnoreLinePatterns = @()
+            SentinelPattern    = '此文件由 Generate-ContractConstants.ps1'
+            FixCommand         = 'pwsh Frame\PowerShellScript\Share\Usharp\Generate-ContractConstants.ps1 -Manifest Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\declared-manifest.json -OutFile Projects\Plug\Agent\src\Agent.Tool\Agent.Tool.Contract\Generated\GeneratedToolConstants.g.cs -SourceRoot Projects\Plug\Agent\src\Agent.Tool\Agent.Tool.Contract -TargetPrefix Agent.Tool.Contract.'
+            Origin             = 'Derived'
+            DueWhen            = ''
+        }
+        @{
             Name               = 'AgentKeySpace'
             Artifact           = 'Projects\Plug\Agent\Config\keyspaces\agent.keyspace.generated.json'
             Generator          = 'Frame\PowerShellScript\Share\Usharp\Generate-DeclaredBundle.ps1'

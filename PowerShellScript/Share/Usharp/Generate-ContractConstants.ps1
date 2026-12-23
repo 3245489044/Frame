@@ -32,6 +32,8 @@ param(
     [string]$Manifest = 'Projects\Plug\Agent\src\Agent.Core\Runtime\Declared\declared-manifest.json',
     [string]$OutFile = '',
     [string]$SourceRoot = 'Projects\Plug\Agent\src\Agent.Contract',
+    # 仅生成 target 以该前缀开头的 [Const]（供多模块分根生成，如 Agent.Tool.Contract）。
+    [string]$TargetPrefix = 'Agent.Contract.',
     [switch]$Check
 )
 
@@ -53,6 +55,9 @@ $sourceAbs = Resolve-Repo $SourceRoot
 
 $m = Get-Content -LiteralPath $manifestAbs -Raw -Encoding UTF8 | ConvertFrom-Json
 $units = @($m.constants)
+if (-not [string]::IsNullOrWhiteSpace($TargetPrefix)) {
+    $units = @($units | Where-Object { ([string]$_.target).StartsWith($TargetPrefix, [StringComparison]::Ordinal) })
+}
 
 # ---- 分组（一次遍历：target → 成员；序 = target → valueType → 声明序）----
 $byTarget = [ordered]@{}

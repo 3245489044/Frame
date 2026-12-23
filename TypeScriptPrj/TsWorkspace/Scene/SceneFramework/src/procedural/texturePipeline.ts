@@ -464,3 +464,113 @@ export function textureQuality(
 
 // 保留 toSRGB 引用：后续 albedo 通道开关扩展时复用，避免未使用导入。
 void toSRGB;
+
+/* ───────────────────────── 贴图重复度度量（P0-2） ───────────────────────── */
+
+/**
+ * 贴图重复度读数（P0-2）：不进现有硬门禁，先随 `texture-quality-gate` 软记账并冻结基线。
+ * 三个量都只看 albedo 亮度（sRGB 字节线性加权），范围 0..1：
+ * - `halfShiftCorrelation`：与小半个 tile 平移后的归一化相关系数。平铺贴图在「半格」位置
+ *   复读同一结构时显著 > 0（如 2×2 重复的花纹、成对复制的砾石/砖缝）；
+ * - `blockSelfSimilarity`：把 tile 切 2×2 四象限，四块两两归一化相关系数绝对值的均值；
+ *   越高说明一张图内部已经在复读自己，铺到世界坐标上周期感越强；
+ * - `albedoSeamDelta`：左右 / 上下边界亮度差的均值（0..1），检查可平铺性是否被随机破坏。
+ *
+ * 口径与 `TextureQualityReport` 一致：纯 CPU、确定性、不依赖 THREE/DOM。
+ */
+export interface TextureRepetitionReport {
+  readonly halfShiftCorrelation: number;
+  readonly blockSelfSimilarity: number;
+  readonly albedoSeamDelta: number;
+}
+
+function lumaBufferFromAlbedo(size: number, albedo: Uint8ClampedArray): Float32Array {
+  const luma = new Float32Array(size * size);
+  for (let i = 0; i < size * size; i++) {
+    // 与 `sampleAlbedoLumaBuffer` 同一线性亮度权重（字节已含 sRGB 编码，只做相对比较）。
+    luma[i] = (0.2126 * albedo[i * 4] + 0.7152 * albedo[i * 4 + 1] + 0.0722 * albedo[i * 4 + 2]) / 255;
+  }
+  return luma;
+}
+
+function pearson(a: Float32Array, b: Float32Array, count: number): number {
+  let meanA = 0;
+  let meanB = 0;
+  for (let i = 0; i < count; i++) {
+    meanA += a[i] as number;
+    meanB += b[i] as number;
+  }
+  meanA /= count;
+  meanB /= count;
+  let cov = 0;
+  let varA = 0;
+  let varB = 0;
+  for (let i = 0; i < count; i++) {
+    const da = (a[i] as number) - meanA;
+    const db = (b[i] as number) - meanB;
+    cov += da * db;
+    varA += da * da;
+    varB += db * db;
+  }
+  const denom = Math.sqrt(varA * varB);
+  return denom > 1e-12 ? cov / denom : 0;
+}
+
+/** 由已烘焙 albedo 字节算重复度读数。size 为贴图边长像素。 */
+export function textureRepetition(albedo: Uint8ClampedArray, size: number): TextureRepetitionReport {
+  if (!Number.isInteger(size) || size < 4) {
+    return { halfShiftCorrelation: 0, blockSelfSimilarity: 0, albedoSeamDelta: 0 };
+  }
+  const count = size * size;
+  const luma = lumaBufferFromAlbedo(size, albedo);
+
+  // ① 半格平移相关：shift = floor(size/2)（奇数尺寸取整，仍同行数采样）。
+  const half = Math.floor(size / 2);
+  const shifted = new Float32Array(count);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      shifted[y * size + x] = luma[((y + half) % size) * size + ((x + half) % size)] as number;
+    }
+  }
+  const halfShiftCorrelation = Math.abs(pearson(luma, shifted, count));
+
+  // ② 2×2 象限两两相关（每块 size/2 × size/2；奇数尺寸丢最后一行/列）。
+  const q = Math.floor(size / 2);
+  const quads: Float32Array[] = [new Float32Array(q * q), new Float32Array(q * q), new Float32Array(q * q), new Float32Array(q * q)];
+  for (let y = 0; y < q; y++) {
+    for (let x = 0; x < q; x++) {
+      quads[0]![y * q + x] = luma[y * size + x] as number;
+      quads[1]![y * q + x] = luma[y * size + x + q] as number;
+      quads[2]![y * q + x] = luma[(y + q) * size + x] as number;
+      quads[3]![y * q + x] = luma[(y + q) * size + x + q] as number;
+    }
+  }
+  let simSum = 0;
+  let simCount = 0;
+  for (let i = 0; i < 4; i++) {
+    for (let j = i + 1; j < 4; j++) {
+      simSum += Math.abs(pearson(quads[i]!, quads[j]!, q * q));
+      simCount += 1;
+    }
+  }
+  const blockSelfSimilarity = simCount > 0 ? simSum / simCount : 0;
+
+  // ③ albedo 边界接缝亮度差（左右、上下），与 normal seamNormalDelta 同构。
+  let seam = 0;
+  let samples = 0;
+  for (let y = 0; y < size; y++) {
+    seam += Math.abs((luma[y * size] as number) - (luma[y * size + size - 1] as number));
+    samples += 1;
+  }
+  for (let x = 0; x < size; x++) {
+    seam += Math.abs((luma[x] as number) - (luma[(size - 1) * size + x] as number));
+    samples += 1;
+  }
+  const albedoSeamDelta = samples > 0 ? seam / samples : 0;
+
+  return {
+    halfShiftCorrelation: Math.min(1, Math.max(0, halfShiftCorrelation)),
+    blockSelfSimilarity: Math.min(1, Math.max(0, blockSelfSimilarity)),
+    albedoSeamDelta: Math.min(1, Math.max(0, albedoSeamDelta)),
+  };
+}

@@ -126,6 +126,20 @@ export { localAxisDirection, localToWorld, worldToLocal, fitsLocal } from "./mat
 
 export type { Rng } from "./procedural/rng.js";
 export { createRng, hashSeed, parkMiller, numericalRecipesLcg } from "./procedural/rng.js";
+export type {
+  AppearanceOptions,
+  AppearanceSample,
+  AppearanceSeed,
+  AppearanceSegment,
+} from "./procedural/appearance.js";
+export {
+  APPEARANCE_PROFILE,
+  appearanceHash,
+  decodeSVariantCode,
+  deriveAppearance,
+  encodeSVariant,
+  variantSeed,
+} from "./procedural/appearance.js";
 export {
   drawPoolFrom,
   roulettePick,
@@ -340,13 +354,19 @@ export {
   parseGraphRef,
   resolveMaterialGraph,
 } from "./procedural/graph/index.js";
-export type { SurfaceChannelsDecl, BakedTexture, TextureQualityReport } from "./procedural/texturePipeline.js";
+export type {
+  SurfaceChannelsDecl,
+  BakedTexture,
+  TextureQualityReport,
+  TextureRepetitionReport,
+} from "./procedural/texturePipeline.js";
 export {
   resolveChannels,
   bakeDepthPixels,
   measureTextureQuality,
   bakeTexture,
   textureQuality,
+  textureRepetition,
 } from "./procedural/texturePipeline.js";
 export type { PresetFactory, Rgb, SurfaceFn } from "./procedural/presets/index.js";
 export {

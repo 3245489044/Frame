@@ -44,6 +44,8 @@ interface GeometryPayload {
   readonly grain: Float32Array | null;
   /** 几何遮罩 `_GMASK` VEC4；几何没有 aGMask 属性时为 null。 */
   readonly mask: Float32Array | null;
+  /** 外观随机 `_SVAR` VEC4；几何没有 _SVAR 属性时为 null。 */
+  readonly svar: Float32Array | null;
   readonly indices: Uint32Array;
 }
 
@@ -128,7 +130,15 @@ function payloadOf(geometry: THREE.BufferGeometry, requireUv: boolean): Geometry
       `几何 aGMask 属性长度 ${mask.length} 与顶点数 ${vertexCount} 不匹配（应为 ${vertexCount * 4}）`,
     );
   }
-  return { positions, normals, uvs, colors, grain, mask, indices };
+  // 外观随机（appearance-v1）：仅声明 surface.variation 的桶写；长度必须与顶点数 × 4 对齐。
+  const svar = readAttribute(geometry, "_SVAR");
+  if (svar && svar.length !== vertexCount * 4) {
+    throw new SceneBakeError(
+      "bake/svar-mismatch",
+      `几何 _SVAR 属性长度 ${svar.length} 与顶点数 ${vertexCount} 不匹配（应为 ${vertexCount * 4}）`,
+    );
+  }
+  return { positions, normals, uvs, colors, grain, mask, svar, indices };
 }
 
 /** 切线纯计算：复用 position/normal/uv/index，输出每顶点 VEC4 切线。 */
@@ -158,6 +168,9 @@ function hashGeometry(payload: GeometryPayload, tangents: Float32Array): string 
   }
   if (payload.mask) {
     parts.push(new Uint8Array(payload.mask.buffer, payload.mask.byteOffset, payload.mask.byteLength));
+  }
+  if (payload.svar) {
+    parts.push(new Uint8Array(payload.svar.buffer, payload.svar.byteOffset, payload.svar.byteLength));
   }
   parts.push(new Uint8Array(tangents.buffer, tangents.byteOffset, tangents.byteLength));
   parts.push(new Uint8Array(payload.indices.buffer, payload.indices.byteOffset, payload.indices.byteLength));
@@ -363,6 +376,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
       colors: payload.colors,
       grain: payload.grain,
       mask: payload.mask,
+      svar: payload.svar,
       tangents: tangent.tangents,
       indices: payload.indices,
       ...(slots && slots.length > 0 ? { slots } : {}),
@@ -691,3 +705,4 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
     },
   };
 }
+

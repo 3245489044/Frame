@@ -126,6 +126,39 @@ export interface SurfaceProjectionDecl {
   };
 }
 
+/** 外观随机声明（appearance-v1，贴图反重复）：相位 / 翻转 / 变体集 / 逐件色调微扰。 */
+export interface SurfaceVariationDecl {
+  /** false = 显式关闭（等于未声明）。 */
+  enabled?: boolean;
+  /** 相位作用域：part（离散件默认）/ face / island / material（连续面，phaseJitter 必须 0）。 */
+  scope?: "part" | "face" | "island" | "material";
+  /** 相位抖动上限（tile 单位，0..1）。 */
+  phaseJitter?: number;
+  /** 逐件 U 翻转（法线贴图 x 自动取反）。 */
+  flip?: boolean;
+  /** 逐件 90° 旋转（P3 前未实现，声明 true 显式报错）。 */
+  rot90?: boolean;
+  /** 纹理变体集层数（1 | 2 | 4；P3 变体集落地前仅支持 1）。 */
+  variants?: number;
+  /** 逐件明度微扰 ±（0..0.2，缺省 0.04）。 */
+  toneJitter?: number;
+  /** 逐件粗糙度微扰 ±（0..0.2，缺省 0.03）。 */
+  roughJitter?: number;
+}
+
+/** 世界空间宏观变化（3A macro variation）：低频噪声打散贴图周期，独立于 tile 频率。 */
+export interface SurfaceMacroDecl {
+  source?: "worldNoise";
+  /** 宏观波长（米），必须 ≥ 2 × tileMeters。 */
+  meters?: number;
+  /** 明度 / 色偏振幅（0..0.6，缺省 0.1）。 */
+  strength?: number;
+  /** 三通道色偏方向（0.5..1.5，缺省 [1,1,1]）。 */
+  tint?: [number, number, number];
+  /** 粗糙度振幅（0..0.3，缺省 0）。 */
+  roughness?: number;
+}
+
 export interface SurfaceDecl {
   /** 解析模式：`generic` 通用参数管线（默认）；`layers` 旧图层树；`preset` 旧闭包。 */
   mode?: "preset" | "layers" | "generic";
@@ -148,6 +181,11 @@ export interface SurfaceDecl {
   /** 几何遮罩（P2-G）：开启后烘焙端为网格写 `_GMASK`（x=凸曲率 y=边缘 z=凹槽 w=预留），
    *  运行期用来驱动棱角磨白 / 凹槽积灰；缺省不写 → 旧产物字节不变。 */
   mask?: boolean;
+  /** 外观随机（appearance-v1）：声明后烘焙端为网格写 `_SVAR`，运行期装 appearanceShader；
+   *  缺省不写 → 旧产物字节不变。 */
+  variation?: SurfaceVariationDecl;
+  /** 世界空间宏观变化（worldNoise）：读取 `_SVAR` 之外独立于 tile 的低频外观变化；缺省不写。 */
+  macro?: SurfaceMacroDecl;
   /** 通道开关；缺省 albedo/normal/orm 开启，depth 关闭。 */
   channels?: SurfaceChannelsDecl;
 }

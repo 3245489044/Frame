@@ -12,6 +12,11 @@ import * as THREE from "three";
 import { SURFACE_PRESETS, bakeMapPixels, surfaceProfileOf, surfaceSizeFor } from "scene-framework";
 import { installMaskShader } from "./maskShader.js";
 import {
+  installAppearanceShader,
+  type AppearanceMacroSpec,
+  type AppearanceVariationSpec,
+} from "./appearanceShader.js";
+import {
   installGrainShader,
   installTriplanarShader,
   resolveProjection,
@@ -62,6 +67,10 @@ export interface SurfaceExtras {
   readonly projection?: SurfaceProjection;
   /** 几何遮罩（P2-G）：true = 材质装了 `_GMASK` 消费层（棱角磨白/凹槽积灰/凸起磨光）。 */
   readonly mask?: boolean;
+  /** 外观随机（appearance-v1）：声明 = 材质装 appearanceShader，网格带 `_SVAR`（相位/翻转/色调）。 */
+  readonly variation?: AppearanceVariationSpec;
+  /** 世界空间宏观变化（worldNoise）：声明 = 低频噪声调制 albedo/roughness，独立于 tile 周期。 */
+  readonly macro?: AppearanceMacroSpec;
 }
 
 export interface SurfaceMaps {
@@ -242,9 +251,17 @@ export function applyProceduralSurface(
           });
   }
   const uninstallMask = surface.mask === true ? installMaskShader(material) : null;
+  const uninstallAppearance =
+    surface.variation || surface.macro
+      ? installAppearanceShader(material, {
+          ...(surface.variation ? { variation: surface.variation } : {}),
+          ...(surface.macro ? { macro: surface.macro } : {}),
+        })
+      : null;
   material.needsUpdate = true;
 
   return () => {
+    if (uninstallAppearance) uninstallAppearance();
     if (uninstallMask) uninstallMask();
     if (uninstallTriplanar) uninstallTriplanar();
     material.map = previous.map;
@@ -314,6 +331,8 @@ export function surfaceKey(surface: SurfaceExtras): string {
     surface.quality ?? "",
     surface.factorMode ?? "map",
     stableValueKey(surface.projection ?? null),
+    stableValueKey(surface.variation ?? null),
+    stableValueKey(surface.macro ?? null),
     names.map((name) => [name, params[name]]),
   ]);
 }

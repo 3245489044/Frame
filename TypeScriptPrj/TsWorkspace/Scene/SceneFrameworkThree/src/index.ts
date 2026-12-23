@@ -106,6 +106,12 @@ export {
 export type { SurfaceCache, SurfaceExtras, SurfaceMaps, SurfaceTextures } from "./adapter/surfaces.js";
 export { installMaskShader } from "./adapter/maskShader.js";
 export type { MaskInstallOptions } from "./adapter/maskShader.js";
+export { installAppearanceShader } from "./adapter/appearanceShader.js";
+export type {
+  AppearanceInstallOptions,
+  AppearanceMacroSpec,
+  AppearanceVariationSpec,
+} from "./adapter/appearanceShader.js";
 export {
   DEFAULT_TILE_METERS,
   installGrainShader,
@@ -264,6 +270,7 @@ export {
   extrudeZ,
   applyGeometryMask,
   applyGrainAxis,
+  applySurfaceVariant,
   loftSolid,
   mergeSolids,
   paintGeometry,
@@ -278,6 +285,7 @@ export {
 } from "./geometry/solid.js";
 export { creaseNormalsByEdge } from "./geometry/creaseNormals.js";
 export type { CreaseNormalOptions } from "./geometry/creaseNormals.js";
+export type { SurfaceVariantOptions } from "./geometry/solid.js";
 export { stripDegenerateTriangles } from "./geometry/degenerate.js";
 export {
   booleanSolids,

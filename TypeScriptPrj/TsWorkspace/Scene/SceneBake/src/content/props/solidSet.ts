@@ -23,6 +23,7 @@ import type { PropBuilder } from "scene-framework-three";
 import {
   applyGeometryMask,
   applyGrainAxis,
+  applySurfaceVariant,
   bakeContactAO,
   ensurePlanarUv,
   extrudeZ,
@@ -352,6 +353,15 @@ function buildPartGeometry(
   return geometry;
 }
 
+interface VariationSurfaceSpec {
+  readonly scope?: string;
+  readonly phaseJitter?: number;
+  readonly flip?: boolean;
+  readonly variants?: number;
+  readonly toneJitter?: number;
+  readonly roughJitter?: number;
+}
+
 export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
   const schema: PropParamSchema = {
     kind: "solidSet",
@@ -379,11 +389,13 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
         // 顶点属性（轴码, 符号）；world 空间的 grain 由运行期按世界 +Y 生长，不写轴码。
         const grainBuckets = new Map<string, GrainAxisSpec>();
         const maskBuckets = new Set<string>();
+        const variationBuckets = new Map<string, VariationSurfaceSpec>();
         for (const bucket of spec.buckets) {
           const surface = (ctx.materials.require(bucket.material).userData as {
             surface?: {
               projection?: { mode?: string; space?: string; grainAxis?: GrainAxisSpec };
               mask?: boolean;
+              variation?: VariationSurfaceSpec;
             };
           }).surface;
           const projection = surface?.projection;
@@ -391,12 +403,15 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
             grainBuckets.set(bucket.id, projection.grainAxis ?? "auto");
           }
           if (surface?.mask === true) maskBuckets.add(bucket.id);
+          if (surface?.variation) variationBuckets.set(bucket.id, surface.variation);
         }
 
         const byBucket = new Map<string, THREE.BufferGeometry[]>();
         const every: THREE.BufferGeometry[] = [];
-        for (const part of spec.parts) {
-          const paint = spec.buckets.find((bucket) => bucket.id === part.bucket)!.paint;
+        for (let partIndex = 0; partIndex < spec.parts.length; partIndex++) {
+          const part = spec.parts[partIndex]!;
+          const bucketDef = spec.buckets.find((bucket) => bucket.id === part.bucket)!;
+          const paint = bucketDef.paint;
           const copies = part.repeat?.count ?? 1;
           for (let copy = 0; copy < copies; copy++) {
             const geometry = buildPartGeometry(part, paint, spec.crease, copy, nodeOps);
@@ -404,6 +419,17 @@ export function createSolidSetProp(emitGroup: PropEmitGroup): PropBuilderEntry {
             if (grainAxis !== undefined) applyGrainAxis(geometry, grainAxis);
             // 几何遮罩（P2-G）：仅声明 surface.mask 的桶写 aGMask；每件独立算（棱角/阴角在零件自身）。
             if (maskBuckets.has(part.bucket)) applyGeometryMask(geometry);
+            // 外观随机（appearance-v1）：仅声明 surface.variation 的桶写 aSVAR；
+            // 身份 = 材质 + 桶 + 零件序号 + 复制序号（稳定，与遍历/批次顺序无关）。
+            const variation = variationBuckets.get(part.bucket);
+            if (variation) {
+              applySurfaceVariant(geometry, {
+                identity: ["prop-part", bucketDef.material, part.bucket, partIndex, copy],
+                variants: variation.variants ?? 1,
+                phaseJitter: variation.phaseJitter ?? 0.5,
+                flip: variation.flip === true,
+              });
+            }
             every.push(geometry);
             const list = byBucket.get(part.bucket) ?? [];
             list.push(geometry);

@@ -334,6 +334,9 @@ vec3 triT;
 vec3 triB;
 vec3 triNProj;
 triFrame(triP, triN, triUv, triT, triB, triNProj);
+#ifdef AP_VARIATION
+triUv = apApplyUv(triUv, vSVar, uApFlip, triT);
+#endif
 vec3 triWorldN = normalize(vTriNormalW);
 float triTopW = smoothstep(0.62, 0.86, triWorldN.y);
 float triBotW = smoothstep(0.62, 0.86, -triWorldN.y);
@@ -609,6 +612,9 @@ vec3 grB;
 vec3 grNrm;
 float grEndW;
 grainFrame(grP, grN, vGrAxis, grUv, grT, grB, grNrm, grEndW);
+#ifdef AP_VARIATION
+grUv = apApplyUv(grUv, vSVar, uApFlip, grT);
+#endif
 
 #ifdef USE_MAP
 vec4 grAlbedo = texture2D(map, grUv);

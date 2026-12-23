@@ -23,7 +23,16 @@ import {
 import { SceneBakeError } from "../errors.js";
 import { normalizeTextureSize } from "./budget.js";
 import { BUILTIN_MATERIALS, lookupMaterial, type MaterialRegistryEntry } from "./materialRegistry.js";
-import type { MaterialDecl, MaterialProceduralTail, OpticalDecl, SurfaceDecl, SurfaceProjectionDecl, Vec3Tuple } from "./schema.js";
+import type {
+  MaterialDecl,
+  MaterialProceduralTail,
+  OpticalDecl,
+  SurfaceDecl,
+  SurfaceMacroDecl,
+  SurfaceProjectionDecl,
+  SurfaceVariationDecl,
+  Vec3Tuple,
+} from "./schema.js";
 
 export { SURFACE_PRESET_NAMES, SURFACE_PRESETS };
 
@@ -40,6 +49,10 @@ export interface SurfaceMeta {
   readonly projection?: SurfaceProjectionDecl;
   /** 几何遮罩（P2-G）：true = 该材质桶的几何写 `_GMASK` 顶点属性。 */
   readonly mask?: boolean;
+  /** 外观随机（appearance-v1）：声明 = 该材质桶的几何写 `_SVAR` 且装 appearanceShader。 */
+  readonly variation?: SurfaceVariationDecl;
+  /** 世界空间宏观变化（worldNoise）：声明 = 运行期叠低频噪声调制 albedo/roughness。 */
+  readonly macro?: SurfaceMacroDecl;
   readonly mode: "preset" | "layers" | "generic";
   readonly channels: Required<SurfaceChannelsDecl>;
   /** 图层树声明（mode=layers）；程序化模式下随 extras 写回，可往返重建。 */
@@ -203,6 +216,100 @@ function resolveProjectionMeta(
   };
 }
 
+/** 校验外观随机声明；缺省/关闭返回 undefined（不写 extras，保持旧产物字节）。 */
+function resolveVariationMeta(variation: SurfaceVariationDecl | undefined): SurfaceVariationDecl | undefined {
+  if (!variation) return undefined;
+  if (typeof variation !== "object" || Array.isArray(variation)) {
+    throw new SceneBakeError("recipe/surface-invalid", "surface.variation 必须是对象");
+  }
+  if (variation.enabled === false) return undefined;
+  const scope = variation.scope ?? "part";
+  if (scope !== "part" && scope !== "face" && scope !== "island" && scope !== "material") {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.variation.scope 非法: ${String(scope)}`);
+  }
+  const readNumber = (value: unknown, fallback: number, max: number, name: string): number => {
+    if (value === undefined) return fallback;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > max) {
+      throw new SceneBakeError("recipe/surface-invalid", `surface.variation.${name} 必须在 0..${max}: ${String(value)}`);
+    }
+    return value;
+  };
+  const phaseJitter = readNumber(variation.phaseJitter, 0.5, 1, "phaseJitter");
+  if (scope === "material" && phaseJitter > 0) {
+    throw new SceneBakeError(
+      "recipe/surface-invalid",
+      "surface.variation.scope=material 时 phaseJitter 必须为 0（连续面不允许逐件相位）",
+    );
+  }
+  const variants = variation.variants ?? 1;
+  if (variants !== 1 && variants !== 2 && variants !== 4) {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.variation.variants 仅允许 1|2|4: ${String(variants)}`);
+  }
+  if (variants > 1) {
+    throw new SceneBakeError("recipe/surface-invalid", "surface.variation.variants > 1 需变体集烘焙（P3）支持，当前仅支持 1");
+  }
+  if (variation.rot90 === true) {
+    throw new SceneBakeError("recipe/surface-invalid", "surface.variation.rot90 需法线/切向联动（P3），当前不支持 true");
+  }
+  return {
+    scope,
+    phaseJitter,
+    flip: variation.flip === true,
+    rot90: false,
+    variants: 1,
+    toneJitter: readNumber(variation.toneJitter, 0.04, 0.2, "toneJitter"),
+    roughJitter: readNumber(variation.roughJitter, 0.03, 0.2, "roughJitter"),
+  };
+}
+
+/** 校验 worldNoise 宏观声明；缺省返回 undefined。 */
+function resolveMacroMeta(
+  macro: SurfaceMacroDecl | undefined,
+  profile: { readonly tileMeters: number | readonly [number, number] },
+): SurfaceMacroDecl | undefined {
+  if (!macro) return undefined;
+  if (typeof macro !== "object" || Array.isArray(macro)) {
+    throw new SceneBakeError("recipe/surface-invalid", "surface.macro 必须是对象");
+  }
+  const source = macro.source ?? "worldNoise";
+  if (source !== "worldNoise") {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.macro.source 仅支持 worldNoise: ${String(source)}`);
+  }
+  const tile = typeof profile.tileMeters === "number" ? profile.tileMeters : Math.max(...profile.tileMeters);
+  if (typeof macro.meters !== "number" || !Number.isFinite(macro.meters) || macro.meters < tile * 2) {
+    throw new SceneBakeError(
+      "recipe/surface-invalid",
+      `surface.macro.meters 必须 ≥ 2×tileMeters（${tile * 2}m）: ${String(macro.meters)}`,
+    );
+  }
+  const strength = macro.strength ?? 0.1;
+  if (!Number.isFinite(strength) || strength < 0 || strength > 0.6) {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.macro.strength 必须在 0..0.6: ${String(strength)}`);
+  }
+  const roughness = macro.roughness ?? 0;
+  if (!Number.isFinite(roughness) || roughness < 0 || roughness > 0.3) {
+    throw new SceneBakeError("recipe/surface-invalid", `surface.macro.roughness 必须在 0..0.3: ${String(roughness)}`);
+  }
+  let tint: [number, number, number] | undefined;
+  if (macro.tint !== undefined) {
+    if (
+      !Array.isArray(macro.tint) ||
+      macro.tint.length !== 3 ||
+      macro.tint.some((v) => typeof v !== "number" || !Number.isFinite(v) || v < 0.5 || v > 1.5)
+    ) {
+      throw new SceneBakeError("recipe/surface-invalid", `surface.macro.tint 必须是 0.5..1.5 的三元组`);
+    }
+    tint = [macro.tint[0], macro.tint[1], macro.tint[2]];
+  }
+  return {
+    source,
+    meters: macro.meters,
+    strength,
+    ...(tint ? { tint } : {}),
+    ...(roughness > 0 ? { roughness } : {}),
+  };
+}
+
 /** 校验并解析 surface 声明；产不产像素由调用方（textureMode）决定。 */
 function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): SurfaceMeta {
   const mode = surface.mode ?? (surface.generic ? "generic" : surface.layers ? "layers" : "preset");
@@ -277,6 +384,8 @@ function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): Surfa
         depth: surface.channels?.depth ?? false,
       };
   const projection = resolveProjectionMeta(surface.projection, profile, repeat !== undefined);
+  const variation = resolveVariationMeta(surface.variation);
+  const macro = resolveMacroMeta(surface.macro, profile);
   return {
     preset: presetName,
     params: surface.params ?? {},
@@ -286,6 +395,8 @@ function resolveSurfaceMeta(surface: SurfaceDecl, maxTextureSize: number): Surfa
     ...(repeat ? { repeat } : {}),
     ...(projection ? { projection } : {}),
     ...(surface.mask === true ? { mask: true } : {}),
+    ...(variation ? { variation } : {}),
+    ...(macro ? { macro } : {}),
     mode,
     channels,
     layers: surface.layers,

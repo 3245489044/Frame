@@ -23,6 +23,8 @@ export interface BakedMesh {
   readonly grain?: Float32Array | null;
   /** 几何遮罩（GLB `_GMASK` VEC4：x=凸曲率 y=边缘 z=凹槽 w=预留）；没有=未声明 mask，不写。 */
   readonly mask?: Float32Array | null;
+  /** 外观随机（GLB `_SVAR` VEC4：x=phaseU y=phaseV z=variant+flip*0.5 w=tone）；没有=未声明 variation，不写。 */
+  readonly svar?: Float32Array | null;
   /** 每顶点切线 [tx,ty,tz,tw]；无 UV 或几何退化时由纯计算层给兜底方向。 */
   readonly tangents: Float32Array | null;
   readonly indices: Uint32Array;

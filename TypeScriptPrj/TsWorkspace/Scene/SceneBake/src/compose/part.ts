@@ -36,6 +36,8 @@ export interface PartMesh {
   readonly grain?: Float32Array | null;
   /** 几何遮罩 `_GMASK` VEC4（P2-G）：装配件原样搬运。 */
   readonly mask?: Float32Array | null;
+  /** 外观随机 `_SVAR` VEC4（appearance-v1）：装配件原样搬运。 */
+  readonly svar?: Float32Array | null;
   readonly tangents: Float32Array | null;
   readonly indices: Uint32Array;
 }
@@ -113,6 +115,8 @@ export function readPartGlb(path: string): PartGlb {
         channels?: unknown;
         projection?: unknown;
         mask?: unknown;
+        variation?: unknown;
+        macro?: unknown;
       };
     };
     const surfaceDecl = extras.surface;
@@ -143,6 +147,8 @@ export function readPartGlb(path: string): PartGlb {
               ? { projection: surfaceDecl.projection as SurfaceMeta["projection"] }
               : {}),
             ...(surfaceDecl.mask === true ? { mask: true } : {}),
+            ...(surfaceDecl.variation ? { variation: surfaceDecl.variation as SurfaceMeta["variation"] } : {}),
+            ...(surfaceDecl.macro ? { macro: surfaceDecl.macro as SurfaceMeta["macro"] } : {}),
           }
         : null;
     const entry: PartMaterial = {
@@ -173,6 +179,7 @@ export function readPartGlb(path: string): PartGlb {
       uvs: mesh.uvs,
       grain: mesh.uvs1,
       mask: mesh.mask,
+      svar: mesh.svar ?? null,
       tangents: mesh.tangents,
       indices: mesh.indices,
     };

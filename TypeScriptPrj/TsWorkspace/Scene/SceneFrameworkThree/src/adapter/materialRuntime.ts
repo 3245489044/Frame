@@ -18,6 +18,7 @@ export interface RuntimeUniformDecl {
   readonly type: "float" | "vec3";
   readonly value: number | readonly number[];
   readonly layer?: string;
+  readonly macro?: string;
   readonly param?: string;
 }
 
@@ -32,9 +33,10 @@ export interface RuntimePlan {
   readonly schema: string;
   readonly featureKey: string;
   readonly layers: ReadonlyArray<{ readonly id: string; readonly op: string; readonly by: string; readonly edits: readonly string[]; readonly prefix: string; readonly signal: string }>;
+  readonly macro?: { readonly id: string; readonly op: string; readonly by: string; readonly edits: readonly string[]; readonly prefix: string; readonly signal: string } | null;
   readonly uniforms: readonly RuntimeUniformDecl[];
   readonly glsl: RuntimePlanGlsl;
-  readonly cost: { readonly layers: number; readonly noiseSamples: number; readonly uniforms: number };
+  readonly cost: { readonly layers: number; readonly noiseSamples: number; readonly macroNoiseSamples?: number; readonly uniforms: number };
 }
 
 export interface AttachRuntimeResult {

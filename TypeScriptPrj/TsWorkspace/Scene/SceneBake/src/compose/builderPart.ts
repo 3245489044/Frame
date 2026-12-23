@@ -99,6 +99,7 @@ export function buildPartFromDescriptor(
       uvs: geometry.attributes.uv ? Float32Array.from(geometry.attributes.uv.array) : null,
       grain: geometry.attributes.aGrain ? asFloat32(geometry.attributes.aGrain.array, position.count * 2) : null,
       mask: geometry.attributes.aGMask ? asFloat32(geometry.attributes.aGMask.array, position.count * 4) : null,
+      svar: geometry.attributes._SVAR ? asFloat32(geometry.attributes._SVAR.array, position.count * 4) : null,
       tangents: null,
       indices,
     };
@@ -140,3 +141,4 @@ export function buildPartFromDescriptor(
     triangleCount,
   };
 }
+

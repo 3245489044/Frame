@@ -412,6 +412,8 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
                   ...(material.surface.repeat ? { repeat: [...material.surface.repeat] } : {}),
                   ...(material.surface.projection ? { projection: material.surface.projection } : {}),
                   ...(material.surface.mask === true ? { mask: true } : {}),
+                  ...(material.surface.variation ? { variation: material.surface.variation } : {}),
+                  ...(material.surface.macro ? { macro: material.surface.macro } : {}),
                   mode: material.surface.mode,
                   layers: material.surface.layers,
                   generic: material.surface.generic,
@@ -438,6 +440,8 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
           ...(material.surface.repeat ? { repeat: [...material.surface.repeat] } : {}),
           ...(material.surface.projection ? { projection: material.surface.projection } : {}),
           ...(material.surface.mask === true ? { mask: true } : {}),
+          ...(material.surface.variation ? { variation: material.surface.variation } : {}),
+          ...(material.surface.macro ? { macro: material.surface.macro } : {}),
           mode: material.surface.mode,
           layers: material.surface.layers,
           generic: material.surface.generic,
@@ -509,6 +513,17 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
     if (mesh.mask && mesh.mask.length === vertexCount * 4) {
       attributes["_GMASK"] = addAccessor({
         bufferView: addBufferView(bytesOf(mesh.mask), TARGET.ARRAY_BUFFER),
+        componentType: COMPONENT.FLOAT,
+        count: vertexCount,
+        type: "VEC4",
+      });
+    }
+
+    // 外观随机（appearance-v1）：自定义顶点属性 `_SVAR` VEC4 FLOAT
+    // （x=phaseU y=phaseV z=variant+flip*0.5 w=tone）。仅声明 surface.variation 的网格才带。
+    if (mesh.svar && mesh.svar.length === vertexCount * 4) {
+      attributes["_SVAR"] = addAccessor({
+        bufferView: addBufferView(bytesOf(mesh.svar), TARGET.ARRAY_BUFFER),
         componentType: COMPONENT.FLOAT,
         count: vertexCount,
         type: "VEC4",

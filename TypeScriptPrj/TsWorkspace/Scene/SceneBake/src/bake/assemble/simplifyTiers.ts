@@ -139,7 +139,10 @@ function simplifyMeshOf(
       uvs: mesh.uvs,
       colors: mesh.colors ?? null,
       vec2s: mesh.grain ? { aGrain: mesh.grain } : null,
-      vec4s: mesh.mask ? { aGMask: mesh.mask } : null,
+      vec4s: {
+        ...(mesh.mask ? { aGMask: mesh.mask } : {}),
+        ...(mesh.svar ? { aSVAR: mesh.svar } : {}),
+      },
     },
     { targetTriangles },
   );
@@ -167,6 +170,7 @@ function simplifyMeshOf(
       colors: simplified.colors,
       grain: simplified.vec2s?.aGrain ?? null,
       mask: simplified.vec4s?.aGMask ?? null,
+      svar: simplified.vec4s?.aSVAR ?? null,
       tangents,
       indices: simplified.indices,
     },

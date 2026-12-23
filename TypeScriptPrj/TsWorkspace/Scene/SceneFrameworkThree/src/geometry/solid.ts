@@ -13,6 +13,7 @@
  */
 
 import * as THREE from "three";
+import { deriveAppearance, encodeSVariant } from "scene-framework";
 
 export type P2 = readonly [number, number];
 export type V3 = readonly [number, number, number];
@@ -1269,6 +1270,43 @@ export function applyGeometryMask(geometry: THREE.BufferGeometry, options: Geome
   geometry.setAttribute("aGMask", new THREE.BufferAttribute(mask, 4));
 }
 
+/** 外观随机（appearance-v1）：逐件相位 / 翻转 / 色调，由稳定身份哈希派生（同身份永远同值）。 */
+export interface SurfaceVariantOptions {
+  /** 稳定身份段（长度前缀序列化，避免拼接歧义）；调用方按固定词表传，不得用会话随机。 */
+  readonly identity: readonly (string | number)[];
+  /** 变体集层数（1..4，缺省 1；P3 前着色层只用层 0）。 */
+  readonly variants?: number;
+  /** 相位抖动倍率 0..1（缺省 1；0 = 只保留色调微扰）。 */
+  readonly phaseJitter?: number;
+  /** 是否允许逐件 U 翻转（缺省 false；真 = 法线贴图 x 由着色层自动取反）。 */
+  readonly flip?: boolean;
+}
+
+/**
+ * 给几何写顶点属性 `_SVAR = (phaseU, phaseV, variant + flip*0.5, tone)`。
+ * 与 `applyGeometryMask` 同一约定：仅声明 `surface.variation` 的材质桶调用；
+ * 每件（零件）整块同值，合并/简化由 `mergeSolids` / `simplifyMesh` 的 vec4 通道透传。
+ */
+export function applySurfaceVariant(geometry: THREE.BufferGeometry, options: SurfaceVariantOptions): void {
+  const count = geometry.getAttribute("position")?.count ?? 0;
+  if (count === 0) return;
+  const sample = deriveAppearance(options.identity, { variants: options.variants ?? 1 });
+  const phaseJitter = Math.min(1, Math.max(0, options.phaseJitter ?? 1));
+  const flip = options.flip === true ? sample.flipU : false;
+  const [phaseU, phaseV, variantCode, tone] = encodeSVariant({
+    ...sample,
+    flipU: flip,
+  });
+  const svar = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    svar[i * 4] = phaseU * phaseJitter;
+    svar[i * 4 + 1] = phaseV * phaseJitter;
+    svar[i * 4 + 2] = variantCode;
+    svar[i * 4 + 3] = tone;
+  }
+  geometry.setAttribute("_SVAR", new THREE.BufferAttribute(svar, 4));
+}
+
 /** 合并多件实体：按三角形汤拼接。`attributes: "union"` 保留 uv 等并集属性。 */
 export function mergeSolids(
   geometries: readonly THREE.BufferGeometry[],
@@ -1296,6 +1334,8 @@ export function mergeSolids(
   const hasGrain = soups.some((g) => g.getAttribute("aGrain") !== undefined);
   // 几何遮罩（P2-G）：同 grain —— 仅任一子件带 aGMask 才输出，旧产物零变化。
   const hasMask = soups.some((g) => g.getAttribute("aGMask") !== undefined);
+  // 外观随机（appearance-v1）：仅任一子件带 _SVAR 才输出，旧产物零变化。
+  const hasSVar = soups.some((g) => g.getAttribute("_SVAR") !== undefined);
   const position: number[] = [];
   const normal: number[] = [];
   const color: number[] = [];
@@ -1303,6 +1343,7 @@ export function mergeSolids(
   const uv: number[] = [];
   const grain: number[] = [];
   const mask: number[] = [];
+  const svar: number[] = [];
   for (const geometry of soups) {
     const p = geometry.getAttribute("position") as THREE.BufferAttribute;
     const n = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
@@ -1311,6 +1352,7 @@ export function mergeSolids(
     const t = hasUv ? (geometry.getAttribute("uv") as THREE.BufferAttribute | undefined) : undefined;
     const gr = hasGrain ? (geometry.getAttribute("aGrain") as THREE.BufferAttribute | undefined) : undefined;
     const mk = hasMask ? (geometry.getAttribute("aGMask") as THREE.BufferAttribute | undefined) : undefined;
+    const sv = hasSVar ? (geometry.getAttribute("_SVAR") as THREE.BufferAttribute | undefined) : undefined;
     for (let i = 0; i < p.count; i++) {
       position.push(p.getX(i), p.getY(i), p.getZ(i));
       normal.push(n ? n.getX(i) : 0, n ? n.getY(i) : 0, n ? n.getZ(i) : 1);
@@ -1319,6 +1361,8 @@ export function mergeSolids(
       if (hasUv) uv.push(t ? t.getX(i) : 0, t ? t.getY(i) : 0);
       if (hasGrain) grain.push(gr ? gr.getX(i) : 1, gr ? gr.getY(i) : 1);
       if (hasMask) mask.push(mk ? mk.getX(i) : 0, mk ? mk.getY(i) : 0, mk ? mk.getZ(i) : 0, mk ? mk.getW(i) : 0);
+      // 缺省补 (0,0,0,0.5)：未写 _SVAR 的子件按无相位/无翻转/中值色调参与合并。
+      if (hasSVar) svar.push(sv ? sv.getX(i) : 0, sv ? sv.getY(i) : 0, sv ? sv.getZ(i) : 0, sv ? sv.getW(i) : 0.5);
     }
   }
   const merged = new THREE.BufferGeometry();
@@ -1329,6 +1373,7 @@ export function mergeSolids(
   if (hasUv) merged.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   if (hasGrain) merged.setAttribute("aGrain", new THREE.Float32BufferAttribute(grain, 2));
   if (hasMask) merged.setAttribute("aGMask", new THREE.Float32BufferAttribute(mask, 4));
+  if (hasSVar) merged.setAttribute("_SVAR", new THREE.Float32BufferAttribute(svar, 4));
   merged.computeBoundingBox();
   merged.computeBoundingSphere();
   return merged;
@@ -1524,4 +1569,5 @@ export function triangleCount(geometry: THREE.BufferGeometry): number {
   const position = geometry.getAttribute("position");
   return Math.floor((position?.count ?? 0) / 3);
 }
+
 

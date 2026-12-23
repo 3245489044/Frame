@@ -166,6 +166,7 @@ export interface ClineRunResultMeta {
     searchFallbackScans?: number;
     searchCacheHits?: number;
     searchBudgetDenied?: number;
+    noProgressCalls?: number;
     listDirCalls?: number;
     globCalls?: number;
     outlineCalls?: number;

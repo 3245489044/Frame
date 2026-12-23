@@ -1315,6 +1315,7 @@ export class SdkTransport {
         searchFallbackScans: budgetGuard.stats?.searchFallbackScans ?? 0,
         searchCacheHits: budgetGuard.stats?.searchCacheHits ?? 0,
         searchBudgetDenied: budgetGuard.stats?.searchBudgetDenied ?? 0,
+        noProgressCalls: budgetGuard.stats?.noProgressCalls ?? 0,
         listDirCalls: budgetGuard.stats?.listDirCalls ?? 0,
         globCalls: budgetGuard.stats?.globCalls ?? 0,
         outlineCalls: budgetGuard.stats?.outlineCalls ?? 0,

@@ -396,7 +396,7 @@ describe("workspace-tools", () => {
       expect(guard.stats?.repeatedSearches).toBe(1);
 
       process.env.AGENT_TOOL_MAX_SEARCH_QUERIES = "1";
-      const limitedGuard: { explorationBlocked: boolean; stats?: Record<string, number> } = { explorationBlocked: false, stats: {} };
+      const limitedGuard: { explorationBlocked: boolean; finalizeRequired?: boolean; stats?: Record<string, number> } = { explorationBlocked: false, finalizeRequired: false, stats: {} };
       const limited = createWorkspaceTools({ cwd: path.join(root, "Frame"), guard: limitedGuard as never });
       const limitedSearch = limited.find((t) => t.name === "search_codebase")!;
       const ok = JSON.parse(String(await limitedSearch.execute({ queries: ["legacy-marker"] }))) as Array<Record<string, unknown>>;
@@ -405,6 +405,7 @@ describe("workspace-tools", () => {
       expect(denied[0].success).toBe(false);
       expect(denied[0].code).toBe("search_budget_exhausted");
       expect(limitedGuard.stats?.searchBudgetDenied).toBe(1);
+      expect(limitedGuard.finalizeRequired).toBe(true);
     } finally {
       if (prevQueries === undefined) delete process.env.AGENT_TOOL_MAX_SEARCH_QUERIES;
       else process.env.AGENT_TOOL_MAX_SEARCH_QUERIES = prevQueries;
@@ -412,6 +413,36 @@ describe("workspace-tools", () => {
       else process.env.AGENT_TOOL_MAX_SEARCH_FALLBACK_SCANS = prevFallback;
       if (prevRepeat === undefined) delete process.env.AGENT_TOOL_MAX_REPEAT_QUERIES;
       else process.env.AGENT_TOOL_MAX_REPEAT_QUERIES = prevRepeat;
+    }
+  });
+
+  it("enters finalize after consecutive no-progress calls", async () => {
+    const prevLimit = process.env.AGENT_TOOL_MAX_NO_PROGRESS_CALLS;
+    try {
+      process.env.AGENT_TOOL_MAX_NO_PROGRESS_CALLS = "2";
+      const reasons: string[] = [];
+      const guard: {
+        explorationBlocked: boolean;
+        finalizeRequired?: boolean;
+        onFinalizeRequired?: (reason: string) => void;
+        stats?: Record<string, number>;
+      } = {
+        explorationBlocked: false,
+        finalizeRequired: false,
+        onFinalizeRequired: (reason) => reasons.push(reason),
+        stats: {},
+      };
+      const guarded = createWorkspaceTools({ cwd: path.join(root, "Frame"), guard: guard as never });
+      const searchTool = guarded.find((t) => t.name === "search_codebase")!;
+      await searchTool.execute({ queries: ["value1"] });
+      expect(guard.finalizeRequired).toBe(false);
+      await searchTool.execute({ queries: ["value2"] });
+      expect(guard.finalizeRequired).toBe(true);
+      expect(reasons).toContain("progress_stalled");
+      expect(guard.stats?.noProgressCalls).toBe(2);
+    } finally {
+      if (prevLimit === undefined) delete process.env.AGENT_TOOL_MAX_NO_PROGRESS_CALLS;
+      else process.env.AGENT_TOOL_MAX_NO_PROGRESS_CALLS = prevLimit;
     }
   });
 });

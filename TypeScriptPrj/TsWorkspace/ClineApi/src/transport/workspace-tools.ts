@@ -48,6 +48,7 @@ export interface ToolBudgetStats {
   searchFallbackScans?: number;
   searchCacheHits?: number;
   searchBudgetDenied?: number;
+  noProgressCalls?: number;
   listDirCalls?: number;
   globCalls?: number;
   outlineCalls?: number;
@@ -918,6 +919,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
     maxReadTokens, maxLinesPerRead, maxCharsPerRead, maxDuplicateReads, dedupeReads,
     maxSearchQueries, maxSearchFallbackScans, maxRepeatQueries,
   } = budget;
+  const maxNoProgressCalls = envPositiveInt("AGENT_TOOL_MAX_NO_PROGRESS_CALLS", 16);
   const stats: ToolBudgetStats = options.guard?.stats ?? {};
   if (options.guard) options.guard.stats = stats;
   let toolCalls = 0;
@@ -1160,6 +1162,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
         }
         if (searchQueries + queries.length > maxSearchQueries) {
           recordBlocked();
+          enterFinalize("search_budget_exhausted");
           searchBudgetDenied++;
           stats.searchBudgetDenied = searchBudgetDenied;
           const payload = {
@@ -1170,6 +1173,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
         }
         if (maxSearchFallbackScans > 0 && searchFallbackScans >= maxSearchFallbackScans) {
           recordBlocked();
+          enterFinalize("search_fallback_budget_exhausted");
           searchBudgetDenied++;
           stats.searchBudgetDenied = searchBudgetDenied;
           const payload = {
@@ -1194,6 +1198,7 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
             const repeatCount = (searchRepeatCounts.get(key) ?? 0) + 1;
             searchRepeatCounts.set(key, repeatCount);
             if (maxRepeatQueries > 0 && repeatCount > maxRepeatQueries) {
+              enterFinalize("search_repeat_budget_exhausted");
               results[i] = {
                 query: q.pattern,
                 success: false,
@@ -1785,5 +1790,33 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
     });
   }
 
-  return tools;
+  // ProgressSupervisor：连续无进展调用（未新增唯一文件/行段/编辑写入）触发收敛，避免纯搜索空转烧到 maxIterations。
+  const progressVector = (): string => JSON.stringify([
+    uniqueFilesRead.size,
+    rangeReads,
+    rehydratedReads,
+    stats.editorCalls ?? 0,
+    stats.bytesWritten ?? 0,
+  ]);
+  let lastProgressVector = progressVector();
+  let noProgressCalls = 0;
+  const wrapped = tools.map((tool) => ({
+    ...tool,
+    async execute(input: unknown): Promise<unknown> {
+      const result = await tool.execute(input);
+      const nowVector = progressVector();
+      if (nowVector !== lastProgressVector) {
+        lastProgressVector = nowVector;
+        noProgressCalls = 0;
+      } else {
+        noProgressCalls += 1;
+        stats.noProgressCalls = noProgressCalls;
+        if (maxNoProgressCalls > 0 && noProgressCalls >= maxNoProgressCalls) {
+          enterFinalize("progress_stalled");
+        }
+      }
+      return result;
+    },
+  }));
+  return wrapped;
 }

@@ -224,6 +224,29 @@ describe("workspace-root foundation", () => {
     expect(calls).toBe(1);
   });
 
+  it("delegate_subagent stops whole tool after execution-ticket capability error", async () => {
+    let calls = 0;
+    const bridge = {
+      async requestAgentTool() {
+        calls++;
+        return {
+          ok: false,
+          output: "",
+          error: "delegate_subagent 拒绝：缺少执行凭证（execution-ticket），拒绝委派（capability_unavailable:execution-ticket）。",
+        };
+      },
+    };
+    const tools = createAgentTools(bridge, ["delegate_subagent"], [{ tag: "powershell" }, { tag: "other" }]);
+    const delegate = tools[0];
+    const first = JSON.parse(String(await delegate.execute({ agentTag: "powershell", goal: "list dir" }))) as Record<string, any>;
+    expect(first.ok).toBe(false);
+    expect(first.code).toBe("capability_unavailable");
+    const second = JSON.parse(String(await delegate.execute({ agentTag: "other", goal: "other task" }))) as Record<string, any>;
+    expect(second.ok).toBe(false);
+    expect(second.code).toBe("capability_unavailable");
+    expect(calls).toBe(1);
+  });
+
   it("editor rejects writes outside workspace/ownedPaths/readOnlyPaths", async () => {
     process.env["AGENT_TOOL_WORKSPACE_ROOT"] = root;
     process.env["AGENT_TOOL_OWNED_PATHS"] = "Docs";

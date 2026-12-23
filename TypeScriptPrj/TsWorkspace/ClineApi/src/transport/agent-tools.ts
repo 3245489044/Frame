@@ -51,6 +51,8 @@ export function createAgentTools(
   }
   // 协议级失败的 tag 熔断：同会话后续调用不再往返桥接，直接返回可操作错误，避免重复浪费步骤。
   const disabledTags = new Map<string, string>();
+  // 能力级不可用（如缺少 execution-ticket）：整工具熔断，避免模型换 tag 反复试错。
+  let capabilityUnavailableReason: string | null = null;
 
   const tagHint = tags.length
     ? tags.map((t) => `${t.tag}（${t.description ?? t.tag}）`).join("；")
@@ -92,6 +94,13 @@ export function createAgentTools(
         required: ["agentTag", "goal"],
       },
       async execute(input: unknown): Promise<unknown> {
+        if (capabilityUnavailableReason) {
+          return JSON.stringify({
+            ok: false,
+            code: "capability_unavailable",
+            error: `delegate_subagent 能力不可用：${capabilityUnavailableReason}。请使用原生工具或直接完成任务，不要再次调用。`,
+          });
+        }
         const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
         const agentTag = typeof args.agentTag === "string" ? args.agentTag.trim() : "";
         if (agentTag) {
@@ -109,6 +118,14 @@ export function createAgentTools(
           return result.output;
         }
         const error = result.error ?? "委派失败";
+        if (/execution-ticket|capability_unavailable/i.test(error)) {
+          capabilityUnavailableReason = error.slice(0, 160);
+          return JSON.stringify({
+            ok: false,
+            code: "capability_unavailable",
+            error: `delegate_subagent 能力不可用：${error}。本会话已停用委派工具；请改用原生工具或直接完成任务，不要重复调用。`,
+          });
+        }
         if (agentTag && /protocol[-_ ]?error/i.test(error)) {
           disabledTags.set(agentTag, error.slice(0, 120));
           return JSON.stringify({

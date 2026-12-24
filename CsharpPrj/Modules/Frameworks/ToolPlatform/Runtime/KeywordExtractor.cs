@@ -8,8 +8,8 @@ namespace Modules.Frameworks.ToolPlatform;
 /// <summary>
 /// 关键词提取单一入口：显式区分两种语义，避免同名 helper 漂移。
 /// <list type="bullet">
-/// <item><see cref="ExtractBilingual"/>：中英混合语义关键词（ASCII 词元 + 中文二元组），用于作用域解析与任务画像。</item>
-/// <item><see cref="ExtractDelimitedTokens"/>：按分隔符切分的检索 token，用于资产检索查询词。</item>
+/// <item><see cref="ExtractBilingual"/>：中英混合语义关键词（ASCII 词元 + 中文二元组），用于通用分词与检索索引。</item>
+/// <item><see cref="ExtractDelimitedTokens"/>：按分隔符切分的检索 token，用于通用检索查询词。</item>
 /// </list>
 /// </summary>
 public static class KeywordExtractor

@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace Modules.Frameworks.ToolPlatform;
 
-/// <summary>持久化作业队列状态词单源：Outbox 与蒸馏作业共用；Applied 为 Outbox 的终态成功别名。</summary>
+/// <summary>持久化作业队列状态词单源；Applied 为终态成功别名。</summary>
 public static class WorkQueueStatus
 {
     public const string Pending = "pending";

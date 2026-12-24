@@ -56,13 +56,13 @@ public static class TextHelpers
         if (sanitized.Length == raw.Length && string.Equals(sanitized, raw, StringComparison.Ordinal))
             return sanitized;
 
-        var hash = ContentDigest.Sha256Hex(raw)[..8];
+        var hash = DigestKit.Sha256Hex(raw)[..8];
         var budget = Math.Max(1, limit - hash.Length - 1);
         if (sanitized.Length > budget) sanitized = sanitized[..budget].TrimEnd('.', '_', '-');
         return sanitized.Length == 0 ? hash : sanitized + "-" + hash;
     }
 
-    /// <summary>保留 Unicode 字母数字的 journal/目录键清洗（与历史 journal 目录名兼容，不加哈希）。</summary>
+    /// <summary>保留 Unicode 字母数字的目录键清洗（不加哈希）。</summary>
     public static string SanitizeJournalKey(string? taskKey, int maxLength = 120)
     {
         var raw = taskKey ?? string.Empty;

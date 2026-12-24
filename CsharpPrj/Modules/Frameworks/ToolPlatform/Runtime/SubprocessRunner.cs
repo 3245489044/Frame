@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace Modules.Frameworks.ToolPlatform;
 
-public sealed record ProcessRunResult(
+public sealed record SubprocessResult(
     int ExitCode,
     bool TimedOut,
     string StandardOutput,
@@ -16,11 +16,11 @@ public sealed record ProcessRunResult(
 /// <summary>
 /// 子进程执行唯一基元：重定向输出必须并发排空（否则子进程写满管道即死锁），超时杀进程树并返回截断输出。
 /// </summary>
-public static class ProcessRunner
+public static class SubprocessRunner
 {
     public const int DefaultMaxCaptureChars = 65536;
 
-    public static ProcessRunResult Run(
+    public static SubprocessResult Run(
         string fileName,
         IReadOnlyList<string> arguments,
         string? workingDirectory,
@@ -76,7 +76,7 @@ public static class ProcessRunner
         var stderr = SafeResult(stderrTask);
         if (ct.IsCancellationRequested)
             throw new OperationCanceledException(ct);
-        return new ProcessRunResult(
+        return new SubprocessResult(
             timedOut ? -1 : process.ExitCode,
             timedOut,
             Bound(stdout, maxCaptureChars),

@@ -116,6 +116,19 @@ public static class ContextAssetVisibilityPolicy
                 return false;
         }
     }
+
+    /// <summary>可见性层级序：数值越大范围越宽；未知值按 Task 处理。</summary>
+    public static int VisibilityRank(string? visibility)
+        => (visibility ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "task" or "private" => 0,
+            "project" or "shared" => 1,
+            "module" or "roottask" => 2,
+            "object" => 3,
+            "global" => 4,
+            _ => 0,
+        };
+    }
 }
 
 /// <summary>由规范化事实投影出的资产草稿（资产 ID / 存储由宿主适配）。</summary>

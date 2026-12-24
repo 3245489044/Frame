@@ -10,7 +10,7 @@ namespace Modules.Frameworks.ToolPlatform;
 /// 内容摘要基元：SHA-256 全量 64 位小写 hex。
 /// <para>各业务模块禁止自行 <c>SHA256.HashData + ToHexString</c>（SingleImplementation）。</para>
 /// </summary>
-public static class ContentDigest
+public static class DigestKit
 {
     /// <summary>摘要前缀单源（键族与各摘要构造共用，禁各处手写字面量）。</summary>
     public const string Prefix = "sha256:";

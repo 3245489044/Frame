@@ -4,7 +4,7 @@ using System.IO;
 namespace Modules.Frameworks.ToolPlatform;
 
 /// <summary>
-/// 仓库相对路径解析与安全读取唯一入口：拒绝越界路径、统一分隔符，读取摘要复用 <see cref="ContentDigest"/>。
+/// 仓库相对路径解析与安全读取唯一入口：拒绝越界路径、统一分隔符，读取摘要复用 <see cref="DigestKit"/>。
 /// </summary>
 public static class RepoPath
 {

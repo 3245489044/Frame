@@ -59,37 +59,58 @@ export function bumpSlopeScale(size: number, normalStrength = 1, bump?: MetricBu
 }
 
 /**
- * 逐像素烘焙 albedo / normal / ORM；保持原采样顺序与法线方向。
+ * 单遍采样产物：albedo/normal/orm 之外，顺带保留高度与 AO 的 clamp 缓冲。
  *
- * 法线强度是**分辨率无关**的：`normalStrength` 按 UV 空间真实坡度解释，
- * 内部乘 `size / 256` 归一。历史实现直接用相邻像素差当导数，导致同一份预设
- * 在 256px 与 512px 下凹凸强度差一倍——"提分辨率反而更平"就是这么来的，
- * 谁都调不出稳定手感。现在 256px 下与旧行为逐字节一致，更高分辨率只会更锐。
+ * - `height` 为 `s.height - midlevel`（供法线差分，与历史口径一致）；
+ * - `heightClamped` / `aoClamped` 为 `clamp01(s.height)` / `clamp01(s.ao)`（供 `bakeTexture` 的 depth 通道）。
  *
- * @param size 边长（像素）
- * @param sample (u, v) → SurfaceSample，v 向上
- * @param wrapNormals 法线求导是否环绕（平铺贴图**必须** true，否则每块拼缝处出现一条平法线带）
- * @param normalStrength 高度导数缩放（UV 空间坡度；256px 下 8 与旧版等效）
+ * 深度通道以前由 `sampleHeightBuffer` 二次全像素采样获得；保留缓冲后，`bakeTexture`
+ * 在 `depth:false` 时不再白烧一遍采样，`depth:true` 的字节输出也与旧实现完全一致。
  */
-export function bakeMapPixels(
-  size: number,
-  sample: (u: number, v: number) => SurfaceSample,
-  wrapNormals = false,
-  normalStrength = 1,
-  bump?: MetricBumpDecl,
-): BakedPixels {
+export interface SurfaceSampleBuffers extends BakedPixels {
+  readonly height: Float32Array;
+  readonly heightClamped: Float32Array;
+  readonly aoClamped: Float32Array;
+}
+
+/** 分配单遍采样缓冲（所有数组一次到位，分片循环与整段循环共用）。 */
+export function createSurfaceSampleBuffers(size: number): SurfaceSampleBuffers {
   const count = size * size;
   const height = new Float32Array(count);
   const albedo = new Uint8ClampedArray(count * 4);
+  const normal = new Uint8ClampedArray(count * 4);
   const orm = new Uint8ClampedArray(count * 4);
-  const midlevel =
-    bump && typeof bump.midlevel === "number" && Number.isFinite(bump.midlevel) ? bump.midlevel : 0;
+  return {
+    albedo,
+    normal,
+    orm,
+    height,
+    heightClamped: new Float32Array(count),
+    aoClamped: new Float32Array(count),
+  };
+}
 
-  for (let y = 0; y < size; y++) {
+/**
+ * 逐行采样到缓冲：仅处理 `[startRow, endRow)` 行。
+ * 供整段同步路径（`bakeSurfaceSampleBuffers`）与协作分片路径共用同一段实现，
+ * 保证切片执行与一次执行逐字节一致（同一采样顺序、同一运算序列）。
+ */
+export function bakeSurfaceSampleRows(
+  size: number,
+  sample: (u: number, v: number) => SurfaceSample,
+  buffers: SurfaceSampleBuffers,
+  startRow: number,
+  endRow: number,
+  midlevel: number,
+): void {
+  const { albedo, orm, height, heightClamped, aoClamped } = buffers;
+  for (let y = startRow; y < endRow; y++) {
     for (let x = 0; x < size; x++) {
       const s = sample((x + 0.5) / size, 1 - (y + 0.5) / size);
       const i = y * size + x;
       height[i] = s.height - midlevel;
+      heightClamped[i] = clamp01(s.height);
+      aoClamped[i] = clamp01(s.ao);
       albedo[i * 4] = toSRGB(clamp01(s.r)) * 255;
       albedo[i * 4 + 1] = toSRGB(clamp01(s.g)) * 255;
       albedo[i * 4 + 2] = toSRGB(clamp01(s.b)) * 255;
@@ -100,12 +121,21 @@ export function bakeMapPixels(
       orm[i * 4 + 3] = 255;
     }
   }
+}
 
+/** 由已采样高度缓冲算法线（纯像素差分）。 */
+export function finalizeSurfaceNormals(
+  size: number,
+  buffers: SurfaceSampleBuffers,
+  wrapNormals = false,
+  normalStrength = 1,
+  bump?: MetricBumpDecl,
+): void {
+  const { height, normal } = buffers;
   // 分辨率归一系数：基准 256px。相邻像素差 Δh ≈ (2/size)·(dh/du)，
   // 乘 size/256 之后正好还原成"与分辨率无关的坡度"，而 256px 时系数为 1（不改旧观感）。
   // 声明米制 Bump 时改由 bumpSlopeScale 按物理米制派生（P1-6）。
   const slopeScale = bumpSlopeScale(size, normalStrength, bump);
-  const normal = new Uint8ClampedArray(count * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const xm = wrapNormals ? (x + size - 1) % size : Math.max(0, x - 1);
@@ -129,6 +159,50 @@ export function bakeMapPixels(
       normal[i * 4 + 3] = 255;
     }
   }
+}
 
-  return { albedo, normal, orm };
+/** `bump.midlevel` 归一（非有限数回 0），同步与分片路径共用。 */
+export function bumpMidlevel(bump?: MetricBumpDecl): number {
+  return bump && typeof bump.midlevel === "number" && Number.isFinite(bump.midlevel) ? bump.midlevel : 0;
+}
+
+/**
+ * 逐像素单遍烘焙 albedo / normal / ORM（并保留 depth 需要的 clamp 缓冲）。
+ * 每个像素只采样一次。
+ */
+export function bakeSurfaceSampleBuffers(
+  size: number,
+  sample: (u: number, v: number) => SurfaceSample,
+  wrapNormals = false,
+  normalStrength = 1,
+  bump?: MetricBumpDecl,
+): SurfaceSampleBuffers {
+  const buffers = createSurfaceSampleBuffers(size);
+  bakeSurfaceSampleRows(size, sample, buffers, 0, size, bumpMidlevel(bump));
+  finalizeSurfaceNormals(size, buffers, wrapNormals, normalStrength, bump);
+  return buffers;
+}
+
+/**
+ * 逐像素烘焙 albedo / normal / ORM；保持原采样顺序与法线方向。
+ *
+ * 法线强度是**分辨率无关**的：`normalStrength` 按 UV 空间真实坡度解释，
+ * 内部乘 `size / 256` 归一。历史实现直接用相邻像素差当导数，导致同一份预设
+ * 在 256px 与 512px 下凹凸强度差一倍——"提分辨率反而更平"就是这么来的，
+ * 谁都调不出稳定手感。现在 256px 下与旧行为逐字节一致，更高分辨率只会更锐。
+ *
+ * @param size 边长（像素）
+ * @param sample (u, v) → SurfaceSample，v 向上
+ * @param wrapNormals 法线求导是否环绕（平铺贴图**必须** true，否则每块拼缝处出现一条平法线带）
+ * @param normalStrength 高度导数缩放（UV 空间坡度；256px 下 8 与旧版等效）
+ */
+export function bakeMapPixels(
+  size: number,
+  sample: (u: number, v: number) => SurfaceSample,
+  wrapNormals = false,
+  normalStrength = 1,
+  bump?: MetricBumpDecl,
+): BakedPixels {
+  const buffers = bakeSurfaceSampleBuffers(size, sample, wrapNormals, normalStrength, bump);
+  return { albedo: buffers.albedo, normal: buffers.normal, orm: buffers.orm };
 }

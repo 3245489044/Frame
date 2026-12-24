@@ -9,7 +9,17 @@
  */
 
 import { clamp01, toSRGB } from "./noise.js";
-import { bakeMapPixels, bumpSlopeScale, type MetricBumpDecl, type SurfaceSample } from "./surface.js";
+import {
+  bakeMapPixels,
+  bakeSurfaceSampleBuffers,
+  bakeSurfaceSampleRows,
+  bumpMidlevel,
+  bumpSlopeScale,
+  createSurfaceSampleBuffers,
+  finalizeSurfaceNormals,
+  type MetricBumpDecl,
+  type SurfaceSample,
+} from "./surface.js";
 
 /** 通道开关：与配方 `channels` 声明对齐。 */
 export interface SurfaceChannelsDecl {
@@ -426,6 +436,10 @@ export function measureTextureQuality(
 /**
  * 统一贴图烘焙入口：按通道开关产出 albedo/normal/ORM/可选 depth。
  *
+ * 单遍采样：主循环一次采样同时产出 albedo/normal/ORM 与 depth 需要的 clamp 缓冲
+ * （`heightClamped` / `aoClamped`）；`channels.depth=false` 时不再执行第二遍全像素采样。
+ * 字节输出与旧实现（`bakeMapPixels` + `sampleHeightBuffer` 二次采样）逐字节一致。
+ *
  * 兼容旧 `bakeMapPixels` 调用：默认三通道不变；`channels.depth=true` 时附加灰度深度图。
  */
 export function bakeTexture(
@@ -437,17 +451,81 @@ export function bakeTexture(
   bump?: MetricBumpDecl,
 ): BakedTexture {
   const active = resolveChannels(channels);
-  const baked = bakeMapPixels(size, sample, wrapNormals, normalStrength, bump);
-  const { height, rough, metal, ao } = sampleHeightBuffer(size, sample);
+  const buffers = bakeSurfaceSampleBuffers(size, sample, wrapNormals, normalStrength, bump);
 
   let depth: Uint8ClampedArray | null = null;
   if (active.depth) {
     const slopeScale = bumpSlopeScale(size, normalStrength, bump);
-    depth = bakeDepthPixels(size, height, ao, slopeScale);
+    depth = bakeDepthPixels(size, buffers.heightClamped, buffers.aoClamped, slopeScale);
   }
 
   // 旧产物字段保持原名；未启用通道时调用方不得消费对应数组。
-  return { ...baked, depth };
+  return { albedo: buffers.albedo, normal: buffers.normal, orm: buffers.orm, depth };
+}
+
+/** 协作取消信号最小口径（不引 DOM lib，Worker / Node 均可直接给出）。 */
+export interface BakeAbortSignal {
+  readonly aborted: boolean;
+}
+
+/**
+ * 协作分片上下文：由调度器 / 表面资源服务提供。
+ * SceneFramework 只读取 `signal.aborted` 并在每片后经 `shouldYield / yieldIfNeeded` 让出主线程。
+ */
+export interface BakeChunkContext {
+  readonly signal?: BakeAbortSignal;
+  /** 当前帧预算是否已耗尽（同步 O(1)）。 */
+  shouldYield(): boolean;
+  /** 让出主线程；未超预算时实现可直接返回。 */
+  yieldIfNeeded(): Promise<void> | void;
+}
+
+/** 协作分片每片处理的像素上限（约 12ms 帧预算下的保守切片）。 */
+const COOPERATIVE_SLICE_PIXELS = 2048;
+
+function bakeAbortedError(): Error {
+  const error = new Error("surface-bake-aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+/**
+ * `bakeTexture` 的协作分片版本：采样主循环按行切片，每片后检查取消与帧预算
+ * （超预算则 `await ctx.yieldIfNeeded()` 让出主线程）。
+ *
+ * 与同步 `bakeTexture` 共用 `bakeSurfaceSampleRows` / `finalizeSurfaceNormals` / `bakeDepthPixels`，
+ * 产物逐字节一致；用于主线程回退路径与需要可中断的调用方（Worker 内直接走同步版）。
+ */
+export async function bakeTextureCooperative(
+  size: number,
+  sample: (u: number, v: number) => SurfaceSample,
+  wrapNormals = false,
+  normalStrength = 1,
+  channels?: SurfaceChannelsDecl,
+  bump?: MetricBumpDecl,
+  ctx?: BakeChunkContext,
+): Promise<BakedTexture> {
+  const active = resolveChannels(channels);
+  const buffers = createSurfaceSampleBuffers(size);
+  const midlevel = bumpMidlevel(bump);
+  const rowsPerSlice = Math.max(1, Math.floor(COOPERATIVE_SLICE_PIXELS / Math.max(1, size)));
+  for (let start = 0; start < size; start += rowsPerSlice) {
+    if (ctx?.signal?.aborted) throw bakeAbortedError();
+    bakeSurfaceSampleRows(size, sample, buffers, start, Math.min(size, start + rowsPerSlice), midlevel);
+    if (ctx) {
+      if (ctx.shouldYield()) await ctx.yieldIfNeeded();
+      if (ctx.signal?.aborted) throw bakeAbortedError();
+    }
+  }
+  if (ctx?.signal?.aborted) throw bakeAbortedError();
+  finalizeSurfaceNormals(size, buffers, wrapNormals, normalStrength, bump);
+
+  let depth: Uint8ClampedArray | null = null;
+  if (active.depth) {
+    const slopeScale = bumpSlopeScale(size, normalStrength, bump);
+    depth = bakeDepthPixels(size, buffers.heightClamped, buffers.aoClamped, slopeScale);
+  }
+  return { albedo: buffers.albedo, normal: buffers.normal, orm: buffers.orm, depth };
 }
 
 /** 便捷：从烘焙产物与采样缓冲算质量报告。 */

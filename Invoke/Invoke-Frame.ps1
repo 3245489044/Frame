@@ -493,8 +493,8 @@ function Get-VerifyExecutionOutcome {
     param([int]$ExitCode)
 
     if ($ExitCode -eq 0) { return 'pass' }
-    # 保守归因：7 = 明确环境不成立；2 = 异常/依赖/构建或程序集前置问题；1 = 用例/断言失败，不能白烧重试。
-    if ($ExitCode -eq 7 -or $ExitCode -eq 2) { return 'infra-fail' }
+    # 保守归因：7 = 明确环境不成立；5 = 共享面/产物占用或单飞拒绝；2 = 异常/依赖/构建或程序集前置问题；1 = 用例/断言失败，不能白烧重试。
+    if ($ExitCode -eq 7 -or $ExitCode -eq 5 -or $ExitCode -eq 2) { return 'infra-fail' }
     return 'fail'
 }
 

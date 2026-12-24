@@ -32,6 +32,7 @@ import { createAgentTools, type AgentToolCallResult } from "./agent-tools.js";
 import { createWorkspaceTools, readResolvedRunBudget, resolveEffectiveMaxIterations, resolveWorkspaceToolBudget, type ToolBudgetStats, type WorkingSetController } from "./workspace-tools.js";
 import { createDocumentTools } from "./document-tools.js";
 import { buildWorkspacePromptSection, resolveWorkspaceRoot } from "./workspace-root.js";
+import { buildIsolatedClineStartOptions, CLINE_SESSION_ISOLATION, isolateClineSessionConfig } from "./session-isolation.js";
 
 /** ClineCore 内部 host（类型声明为 private，运行时存在） */
 type ClineCoreWithHost = import("@cline/sdk").ClineCore & { host: RuntimeHost };
@@ -521,6 +522,8 @@ interface StartSessionConfigShape {
   toolRoutingRules?: Array<{ name?: string; disableTools?: string[] }>;
   /** 上下文自动压缩（@cline/core CoreSessionConfig.compaction）：basic 为本地确定性折叠，不额外调用模型。 */
   compaction?: { enabled: boolean; strategy: "basic"; preserveRecentTokens: number };
+  /** 隔离：不加载宿主/用户设置中的 MCP 工具（工具面由 AxisData extraTools 显式提供）。 */
+  disableMcpSettingsTools?: boolean;
 }
 
 /**
@@ -825,7 +828,7 @@ export class SdkTransport {
 
     // 构造会话配置
     const preserveRecentTokens = resolvePreserveRecentTokens();
-    const sessionConfig: StartSessionConfigShape = {
+    const sessionConfig = isolateClineSessionConfig<StartSessionConfigShape>({
       providerId: provider,
       modelId: model,
       apiKey,
@@ -853,11 +856,18 @@ export class SdkTransport {
         ? { toolRoutingRules: [{ name: "lane-policy", disableTools: options.toolDeny }] }
         : {}),
       ...(options.sessionId ? { sessionId: options.sessionId } : {}),
-    };
+    });
     this.emitStage(options.trace, "system-prompt", {
       chars: systemPrompt.length,
       oursChars: typeof options.systemPrompt === "string" ? options.systemPrompt.trim().length : 0,
+      sdkDefaultChars: defaultSystemPrompt.length,
+      workspacePromptChars: workspacePrompt.length,
       hasL0Subagent: systemPrompt.includes("l0-subagent"),
+      isolation: {
+        configExtensions: CLINE_SESSION_ISOLATION.configExtensions,
+        disableMcpSettingsTools: CLINE_SESSION_ISOLATION.disableMcpSettingsTools,
+        pluginsDisabled: true,
+      },
       deny: options.toolDeny ?? [],
       extraTools: agentTools.map((t) => t.name),
     });
@@ -1059,8 +1069,8 @@ export class SdkTransport {
         prompt: options.prompt,
         source: "cline-api",
         mode,
-        // 注入侧（P1）：localRuntime 为宿主本地专属装配面；未声明工具 ⇒ 不传（零回归）。
-        ...(agentTools.length > 0 ? { localRuntime: { extraTools: agentTools } } : {}),
+        // 隔离契约：始终关闭 SDK 配置扩展发现，工具面只由 AxisData 显式 extraTools 提供。
+        ...buildIsolatedClineStartOptions(agentTools),
       });
       // 只观测结算状态（是否还需要升级到 stop），不改变原有返回链。
       const trackedStart: Promise<unknown> = startPromise.then(
@@ -1184,7 +1194,7 @@ export class SdkTransport {
             prompt: evidenceLines.join("\n"),
             source: "cline-api",
             mode,
-            localRuntime: { extraTools: [] },
+            ...buildIsolatedClineStartOptions(),
           }));
           if (remainingMs > 0) {
             let timer: ReturnType<typeof setTimeout> | undefined;

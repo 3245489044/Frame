@@ -359,12 +359,15 @@ export type {
   BakedTexture,
   TextureQualityReport,
   TextureRepetitionReport,
+  BakeAbortSignal,
+  BakeChunkContext,
 } from "./procedural/texturePipeline.js";
 export {
   resolveChannels,
   bakeDepthPixels,
   measureTextureQuality,
   bakeTexture,
+  bakeTextureCooperative,
   textureQuality,
   textureRepetition,
 } from "./procedural/texturePipeline.js";

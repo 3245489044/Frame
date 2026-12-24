@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup Label="ModuleRule">
+    <ModuleRule_Title>通用任务内核（TaskFramework）</ModuleRule_Title>
+    <ModuleRule_Layer>1</ModuleRule_Layer>
+    <ModuleRule_Description>领域无关的任务生命周期内核（L1、BCL-only）：agent-task-v1 请求/响应契约、TaskKind 注册表、计划/执行状态机、预检管线、预算规划抽象、结果投影与任务存储抽象。不引用 Agent/产品/Frame 业务模块；不识别具体 kind 名称。</ModuleRule_Description>
+    <ModuleRule_Keywords>TaskKernel;TaskRegistry;Preflight;BudgetPlan;TaskLifecycle;TaskContract</ModuleRule_Keywords>
+  </PropertyGroup>
+
+  <ItemGroup Label="ModuleRule_Rules">
+    <ModuleRule_Rule Include="BCL-only：仅依赖 System.*；不得引用 Agent、Share、Strategy、Operation 或任何领域模块" />
+    <ModuleRule_Rule Include="零领域词：kind 名称、后端名、表名、路径均由 Agent 侧注入；内核只理解 TaskKindDescriptor 与 ITaskExecutor" />
+    <ModuleRule_Rule Include="预检/预算/结果投影各只有一份实现；executor 不得自行决定退出码或绕过 TaskKernel" />
+    <ModuleRule_Rule Include="失败显式返回 failed/partial/canceled，禁止吞异常或伪造 succeeded" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Modules.Frameworks.TaskFramework</AssemblyName>
+    <RootNamespace>Modules.Frameworks.Tasks</RootNamespace>
+    <Description>通用任务内核 — agent-task-v1 契约/注册表/预检/预算/结果/生命周期（BCL-only）</Description>
+  </PropertyGroup>
+
+</Project>

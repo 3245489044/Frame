@@ -138,6 +138,7 @@
     "Modules.Frameworks.SurfaceEffectivePlan": "Modules\\Frameworks\\SurfaceEffectivePlan\\Modules.Frameworks.SurfaceEffectivePlan.csproj",
     "Modules.Frameworks.Frame": "Modules\\Frameworks\\Frame\\Modules.Frameworks.Frame.csproj",
     "Modules.Frameworks.ToolCommandFramework": "Modules\\Frameworks\\ToolCommandFramework\\Modules.Frameworks.ToolCommandFramework.csproj",
+    "Modules.Frameworks.TaskFramework": "Modules\\Frameworks\\TaskFramework\\Modules.Frameworks.TaskFramework.csproj",
     "Modules.Frameworks.DeclarativeWorkflow": "Modules\\Frameworks\\DeclarativeWorkflow\\Modules.Frameworks.DeclarativeWorkflow.csproj",
     "Modules.Frameworks.TermCatalog": "Modules\\Frameworks\\TermCatalog\\Modules.Frameworks.TermCatalog.csproj",
     "Feature": "Modules\\Frameworks\\Feature\\Feature.csproj",

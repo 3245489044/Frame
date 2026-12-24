@@ -176,6 +176,8 @@
     <!-- 工具命令行契约内核（Modules\\Frameworks\\ToolCommandFramework，L1、BCL-only）：
          命令行解析/参数取值规范化/动作目录绑定校验/命令注册表/日期归一；供 Agent.Tool 与 CLI 工具共用 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_ToolCommandFramework)" />
+    <!-- 通用任务内核（Modules\Frameworks\TaskFramework，L1、BCL-only）：agent-task-v1 契约/注册表/预检/预算/结果/生命周期 -->
+    <ProjectReference Include="$(Proj_Modules_Frameworks_TaskFramework)" />
     <!-- 基础通用声明式工作流运行时（Modules\Frameworks\DeclarativeWorkflow，L2、BCL-only） -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_DeclarativeWorkflow)" />
     <!-- 词表目录内核（Modules\\Frameworks\\TermCatalog，L1、BCL-only）：词域模型/常量类反射桥/同值异义登记/
@@ -228,6 +230,7 @@
     <Compile Remove="Frameworks\Frame\**\*.cs" />
     <Compile Remove="Frameworks\FrameLink\**\*.cs" />
     <Compile Remove="Frameworks\ToolCommandFramework\**\*.cs" />
+    <Compile Remove="Frameworks\TaskFramework\**\*.cs" />
     <Compile Remove="Frameworks\DeclarativeWorkflow\**\*.cs" />
     <Compile Remove="Frameworks\TermCatalog\**\*.cs" />
     <!-- 文件系统占用分析内核（Modules\Frameworks\FileSystemAnalysis，L1、BCL + TConfig/Registry）：

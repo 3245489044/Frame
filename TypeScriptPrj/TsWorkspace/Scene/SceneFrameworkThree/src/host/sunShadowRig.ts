@@ -8,6 +8,7 @@
  * 会话内固定；运行期改半径等价于全场景材质重编译，本部件不提供这条入口。
  */
 import * as THREE from 'three';
+import { applyShaderChunkPatch } from './shaderChunkPatch.js';
 
 /** 阴影贴图覆盖的世界空间尺寸（米），供软阴影 chunk 换算核大小。 */
 export interface ShadowFitSize {
@@ -80,19 +81,33 @@ function fitSunShadow(
   return { width: cam.right - cam.left, height: cam.top - cam.bottom, depth: cam.far - cam.near };
 }
 
-/**
- * 覆写 three 的 shadowmap_pars_fragment，用 Vogel 盘做可变半影软阴影
- * （blocker 搜索 + receiver-plane depth bias）。
- */
-function installSoftShadows(size: ShadowFitSize): boolean {
-  const src = THREE.ShaderChunk.shadowmap_pars_fragment;
-  const start = src.indexOf('float getShadow(');
-  const cube = src.indexOf('vec2 cubeToUV');
-  let end = src.lastIndexOf('// cubeToUV()', cube);
-  if (end < start) end = cube;
-  if (start < 0 || cube < 0 || cube < start) return false;
+/** 软阴影 chunk 补丁登记项（全局唯一；见 shaderChunkPatch.ts）。 */
+const SOFT_SHADOW_PATCH_ID = 'sun-shadow-soft-vogel';
+const SOFT_SHADOW_CHUNK = 'shadowmap_pars_fragment';
+const SOFT_SHADOW_MARKER = '// SALTLINE_SHADOW';
+const SOFT_SHADOW_FN_ANCHOR = 'float getShadow(';
+const SOFT_SHADOW_END_ANCHOR = 'vec2 cubeToUV';
 
-  const glsl = /* glsl */ `// SALTLINE_SHADOW
+/**
+ * 软阴影块在 chunk 中的替换区间。
+ *
+ * 未注入：从原 `float getShadow(` 起到 `vec2 cubeToUV`（若运行时 chunk 带 `// cubeToUV()` 注释，
+ * 到注释行为止）；已注入：从 marker 起到 `vec2 cubeToUV`——必须把 marker 起的整块（含 `SL_FRUSTUM`
+ * 常量与辅助函数）都纳入替换区间，只从 `float getShadow(` 起换会留下旧常量并造成重复定义。
+ */
+function locateShadowBlock(src: string): { readonly start: number; readonly end: number } | null {
+  const cube = src.indexOf(SOFT_SHADOW_END_ANCHOR);
+  if (cube < 0) return null;
+  const marker = src.indexOf(SOFT_SHADOW_MARKER);
+  const start = marker >= 0 ? marker : src.indexOf(SOFT_SHADOW_FN_ANCHOR);
+  if (start < 0 || cube <= start) return null;
+  const comment = src.lastIndexOf('// cubeToUV()', cube);
+  return { start, end: comment > start ? comment : cube };
+}
+
+/** 按当前阴影覆盖尺寸生成软阴影块 GLSL（常量内嵌，重拟合时整块刷新）。 */
+function buildSoftShadowGlsl(size: ShadowFitSize): string {
+  return /* glsl */ `// SALTLINE_SHADOW
 const vec2 SL_FRUSTUM = vec2(${size.width.toFixed(3)}, ${size.height.toFixed(3)});
 const float SL_DEPTH = ${size.depth.toFixed(3)};
 float slIGN(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
@@ -140,8 +155,24 @@ float getShadow(sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, 
   return mix(1.0, lit, shadowIntensity);
 }
 `;
-  THREE.ShaderChunk.shadowmap_pars_fragment = src.slice(0, start) + glsl + src.slice(end);
-  return true;
+}
+
+/**
+ * 覆写 three 的 shadowmap_pars_fragment，用 Vogel 盘做可变半影软阴影
+ * （blocker 搜索 + receiver-plane depth bias）。
+ *
+ * chunk 是全局单例；注入统一走 `applyShaderChunkPatch` 托管入口：已注入时整块替换（刷新尺寸常量），
+ * 不会二次插入 `SL_FRUSTUM` / `slVogel` 导致全场景片元着色器重复定义编译失败。
+ */
+function installSoftShadows(size: ShadowFitSize): boolean {
+  const receipt = applyShaderChunkPatch({
+    id: SOFT_SHADOW_PATCH_ID,
+    chunk: SOFT_SHADOW_CHUNK,
+    marker: SOFT_SHADOW_MARKER,
+    locate: locateShadowBlock,
+    build: () => buildSoftShadowGlsl(size),
+  });
+  return receipt.skipped === undefined;
 }
 
 /** 太阳平行光 + 阴影相机部件。 */

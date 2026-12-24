@@ -215,6 +215,26 @@ export type { LayeredCameraOptions } from "./host/layeredCameraRig.js";
 export { SunShadowRig } from "./host/sunShadowRig.js";
 export type { ShadowFitSize, SunShadowRigOptions } from "./host/sunShadowRig.js";
 
+// 全局 ShaderChunk 补丁托管 + 着色器失败诊断采集（单源 / 幂等 / 可观察）
+export {
+  applyShaderChunkPatch,
+  isShaderChunkPatchApplied,
+  shaderChunkPatchVersion,
+  subscribeShaderChunkPatch,
+} from "./host/shaderChunkPatch.js";
+export type {
+  ShaderChunkPatchReceipt,
+  ShaderChunkPatchSpec,
+} from "./host/shaderChunkPatch.js";
+export { ShaderErrorCollector } from "./host/shaderErrorCollector.js";
+export type {
+  ShaderDiagnosticsSnapshot,
+  ShaderErrorCollectorOptions,
+  ShaderErrorInput,
+  ShaderErrorStage,
+  ShaderIssue,
+} from "./host/shaderErrorCollector.js";
+
 export { ViewportSync } from "./host/viewportSync.js";
 export type { PostViewportSink, ViewportSyncOptions } from "./host/viewportSync.js";
 

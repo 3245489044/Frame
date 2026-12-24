@@ -7,6 +7,12 @@
  */
 import * as THREE from 'three';
 import { resolveViewportSize, type ViewportSize } from 'scene-framework';
+import {
+  ShaderErrorCollector,
+  type ShaderDiagnosticsSnapshot,
+  type ShaderErrorStage,
+  type ShaderIssue,
+} from './shaderErrorCollector.js';
 
 /** 透视世界相机构造参数。 */
 export interface HostPerspectiveCameraOptions {
@@ -72,12 +78,16 @@ export class RenderHostShell {
   /** 正交世界相机；透视分支下为 null。 */
   readonly orthoCamera: THREE.OrthographicCamera | null;
   readonly container: HTMLElement;
+  /** 着色器编译 / 链接失败采集器（挂 renderer.debug.onShaderError，替代 three 默认只打日志）。 */
+  readonly shaderErrors = new ShaderErrorCollector();
 
   private readonly resizeObserver: ResizeObserver;
   private readonly handleResize: () => void;
 
   /** 尺寸变化回调；由宿主挂接（如重推视口 / 相机投影 / 后处理 RT）。 */
   onResize?: () => void;
+  /** 新着色器失败回调（已去重累加后的记录）；由渲染系统挂接做聚合日志与对外诊断。 */
+  onShaderError?: (issue: ShaderIssue) => void;
 
   constructor(container: HTMLElement, options: HostShellOptions) {
     this.container = container;
@@ -88,6 +98,7 @@ export class RenderHostShell {
       preserveDrawingBuffer: rendererOptions.preserveDrawingBuffer ?? false,
       powerPreference: 'high-performance',
     });
+    this.installShaderErrorHook();
     this.renderer.toneMapping = rendererOptions.toneMapping ?? THREE.NoToneMapping;
     this.renderer.toneMappingExposure = rendererOptions.toneMappingExposure ?? 1;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -136,10 +147,48 @@ export class RenderHostShell {
     });
   }
 
+  /** 当前着色器失败诊断快照（HUD / 控制台桥 / 门禁共用口径）。 */
+  shaderDiagnostics(): ShaderDiagnosticsSnapshot {
+    return this.shaderErrors.snapshot();
+  }
+
+  /**
+   * 接管 three 的 `debug.onShaderError`：保留「控制台可见」的默认语义，同时把失败事实记入
+   * `shaderErrors` 并转交 `onShaderError`。自定义回调会顶掉 three 的默认报错输出，因此这里
+   * 自行补一条聚合 `console.error`，不得静默吞掉。
+   */
+  private installShaderErrorHook(): void {
+    this.renderer.debug.checkShaderErrors = true;
+    this.renderer.debug.onShaderError = (gl, program, glVertexShader, glFragmentShader) => {
+      const programLog = (gl.getProgramInfoLog(program) ?? '').trim();
+      const vertexLog = (gl.getShaderInfoLog(glVertexShader) ?? '').trim();
+      const fragmentLog = (gl.getShaderInfoLog(glFragmentShader) ?? '').trim();
+      const linked = gl.getProgramParameter(program, gl.LINK_STATUS) === true;
+      if (linked && programLog.length === 0 && vertexLog.length === 0 && fragmentLog.length === 0) return;
+      const stage: ShaderErrorStage = vertexLog.length > 0 && fragmentLog.length > 0
+        ? 'program'
+        : vertexLog.length > 0
+          ? 'vertex'
+          : fragmentLog.length > 0
+            ? 'fragment'
+            : 'program';
+      const log = [
+        programLog || (linked ? '' : '程序链接失败（无链接日志）'),
+        vertexLog ? `vertex:\n${vertexLog}` : '',
+        fragmentLog ? `fragment:\n${fragmentLog}` : '',
+      ].filter((part) => part.length > 0).join('\n') || '着色器编译失败（无日志）';
+      const issue = this.shaderErrors.record({ stage, log });
+      console.error(`THREE.WebGLProgram: Shader Error\n${log}`);
+      if (issue) this.onShaderError?.(issue);
+    };
+  }
+
   /** 释放壳持有的观察器 / 监听 / 渲染器，并摘除画布。子系统释放由外层先完成。 */
   dispose(): void {
     this.resizeObserver.disconnect();
     window.removeEventListener('resize', this.handleResize);
+    this.onShaderError = undefined;
+    this.renderer.debug.onShaderError = null;
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);

@@ -280,6 +280,7 @@ export class EventCollector {
   readonly messages: ClineMessage[] = [];
   status: "running" | "completed" | "failed" | "aborted" = "running";
   lastError?: string;
+  errorCode?: string;
   sessionId?: string;
   /** SDK 会话最终快照中的消息（权威源，来自 session_snapshot 事件）。 */
   snapshotMessages?: Llms.Message[];
@@ -370,10 +371,12 @@ export class EventCollector {
             });
           } else if (parsed?.type === "error") {
             const err = parsed.error;
-            this.lastError =
+            const message =
               typeof err === "string"
                 ? err
                 : (err as { message?: string })?.message ?? parsed.message ?? "未知错误";
+            this.lastError = message;
+            this.errorCode = this.errorCode ?? extractGateErrorCode(typeof err === "string" ? err : JSON.stringify(err ?? parsed));
           }
         } catch {
           // 非 JSON chunk 忽略
@@ -491,6 +494,46 @@ export class EventCollector {
     // 有会话信息但无文本：会话本身空（source=snapshot）；连会话都没有：事件格式/链路缺失（source=none）。
     return { text: "", source: this.snapshotMessages || this.sessionId ? "snapshot" : "none" };
   }
+}
+
+/** 估算单次请求输入字符（system + user + 会话历史），用于 LlmGate 单次输入上限守卫。 */
+function estimateConversationChars(collector: EventCollector): number {
+  let total = 0;
+  if (collector.snapshotMessages && collector.snapshotMessages.length > 0) {
+    for (const m of collector.snapshotMessages as unknown[]) {
+      const content = (m as { content?: unknown } | undefined)?.content;
+      if (typeof content === "string") {
+        total += content.length;
+      } else if (Array.isArray(content)) {
+        for (const part of content as unknown[]) {
+          const text = (part as { text?: unknown } | undefined)?.text;
+          if (typeof text === "string") total += text.length;
+        }
+      }
+    }
+    return total;
+  }
+  for (const m of collector.messages) {
+    total += typeof m.text === "string" ? m.text.length : 0;
+  }
+  return total;
+}
+
+/** 从错误体文本/JSON 提取 LlmGate 拒绝码；缺失时按已知中文文案兜底映射。 */
+function extractGateErrorCode(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const regexMatch = text.match(/\bLG_[A-Z0-9_]+\b/);
+  if (regexMatch) return regexMatch[0];
+  try {
+    const parsed = JSON.parse(text) as { code?: unknown; error?: { code?: unknown } };
+    const code = typeof parsed.error?.code === "string" ? parsed.error.code
+      : typeof parsed.code === "string" ? parsed.code : undefined;
+    if (code && /\bLG_[A-Z0-9_]+\b/.test(code)) return code;
+  } catch { /* 非 JSON 文本 */ }
+  if (text.includes("本次使用累计 token")) return "LG_DENY_TASK_TOKENS";
+  if (text.includes("本次使用累计成本")) return "LG_DENY_COST";
+  if (text.includes("单次请求输入字符") && text.includes("预算上限")) return "LG_DENY_INPUT_CHARS";
+  return undefined;
 }
 
 /** ClineCore 会话配置（含 systemPrompt 必填字段） */
@@ -991,6 +1034,26 @@ export class SdkTransport {
       });
     };
     budgetGuard.onFinalizeRequired = enterFinalize;
+    const maxInputCharsPerCall = Number.parseInt(process.env["AGENT_TOOL_LLM_MAX_INPUT_CHARS_PER_CALL"] ?? "", 10);
+    const parseGuardRatio = (name: string, fallback: number): number => {
+      const parsed = Number.parseFloat(process.env[name] ?? "");
+      return Number.isFinite(parsed) && parsed > 0 && parsed < 1 ? parsed : fallback;
+    };
+    const INPUT_CHAR_SOFT_RATIO = parseGuardRatio("AGENT_TOOL_INPUT_GUARD_SOFT_RATIO", 0.65);
+    const INPUT_CHAR_FINALIZE_RATIO = parseGuardRatio("AGENT_TOOL_INPUT_GUARD_FINALIZE_RATIO", 0.78);
+    const checkInputCharGuard = (): void => {
+      if (!Number.isFinite(maxInputCharsPerCall) || maxInputCharsPerCall <= 0 || finalizeRequired || budgetStopped) return;
+      const historyChars = estimateConversationChars(collector);
+      const totalChars = systemPrompt.length + (options.prompt ?? "").length + historyChars + 1024;
+      const ratio = totalChars / maxInputCharsPerCall;
+      if (ratio >= INPUT_CHAR_FINALIZE_RATIO) {
+        this.emitStage(options.trace, "input-char-guard:finalize", { totalChars, historyChars, maxInputCharsPerCall, ratio });
+        enterFinalize("input_chars");
+      } else if (ratio >= INPUT_CHAR_SOFT_RATIO) {
+        if (!budgetGuard.explorationBlocked) budgetGuard.explorationBlocked = true;
+        this.emitStage(options.trace, "input-char-guard:restrict", { totalChars, historyChars, maxInputCharsPerCall, ratio });
+      }
+    };
     const quotaUrl = options.taskKey ? resolveGateQuotaUrl(baseUrl, options.taskKey) : undefined;
     const controlFile = process.env["AGENT_TOOL_BUDGET_CONTROL_FILE"];
     const hasBudgetMonitor = Boolean(quotaUrl || controlFile || timeoutMs > 0);
@@ -1038,6 +1101,7 @@ export class SdkTransport {
         polling = true;
         try {
           if (budgetGuard.finalizeRequired && !finalizeRequired) enterFinalize("tool_guard");
+          checkInputCharGuard();
           const deadline = budgetGuard.explorationDeadlineAt;
           if (typeof deadline === "number" && deadline > 0 && Date.now() >= deadline) enterFinalize("explore_deadline");
           applyControlSignal();
@@ -1121,6 +1185,7 @@ export class SdkTransport {
       if (!timedOut && !budgetStopped && !finalizeAborted && !collector.lastError) {
         const message = err instanceof Error ? err.message : String(err);
         collector.lastError = message;
+        collector.errorCode = collector.errorCode ?? extractGateErrorCode(message);
       }
     } finally {
       if (budgetTimer !== undefined) clearInterval(budgetTimer);
@@ -1367,6 +1432,7 @@ export class SdkTransport {
       error: timedOut
         ? `Cline 任务超时（${Math.round(timeoutMs / 1000)}s）`
         : (partial || finalizeRecovered) ? undefined : collector.lastError,
+      errorCode: timedOut ? undefined : collector.errorCode,
       stage: timedOut ? "api" : undefined,
       outputState,
       emptyReason,

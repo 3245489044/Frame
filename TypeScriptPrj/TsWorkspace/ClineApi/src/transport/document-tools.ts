@@ -222,7 +222,8 @@ export function createDocumentTools(options: DocumentToolOptions = {}): Workspac
   const denied = new Set(Array.from(options.denied ?? []).map((n) => n.trim().toLowerCase()));
   const stats: ToolBudgetStats = options.guard?.stats ?? {};
   if (options.guard) options.guard.stats = stats;
-  if (denied.has("editor")) return [];
+  const toolMode = (process.env.AGENT_TOOL_TOOL_MODE ?? "auto").trim().toLowerCase() || "auto";
+  if (denied.has("editor") || toolMode === "attachments-only" || toolMode === "repo-readonly") return [];
 
   return [
     {

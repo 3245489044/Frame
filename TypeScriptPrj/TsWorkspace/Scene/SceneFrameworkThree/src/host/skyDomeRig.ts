@@ -222,6 +222,8 @@ export class SkyDomeRig {
   private readonly noise: THREE.DataTexture;
   /** 已烘进环境贴图的天空档位：同一档不重复烘。 */
   private envKey = '';
+  /** 本部件自己烘焙 / 兜底的环境贴图（只释放自己持有的那张，不误释放场景里别家的 IBL）。 */
+  private bakedEnvironment: THREE.Texture | null = null;
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, options: SkyDomeRigOptions) {
     this.scene = scene;
@@ -288,6 +290,26 @@ export class SkyDomeRig {
     return changed;
   }
 
+  /**
+   * 运行期同步太阳方向与颜色（太阳方位 / 高度角变化时由宿主调用）。
+   * 只改 uniform，不触发重烘；需要重烘环境贴图时由宿主在节流窗口后调用 `bakeEnvironment`。
+   */
+  setSun(sunDir: THREE.Vector3, sunColor?: THREE.Color | number): void {
+    const u = this.mat.uniforms;
+    if (sunDir.lengthSq() > 1e-12) {
+      (u.uSunDir.value as THREE.Vector3).copy(sunDir).normalize();
+    }
+    if (sunColor !== undefined) {
+      if (typeof sunColor === 'number') (u.uSunCol.value as THREE.Color).set(sunColor);
+      else (u.uSunCol.value as THREE.Color).copy(sunColor);
+    }
+  }
+
+  /** 当前天空太阳方向（副本；诊断 / 重烘键用）。 */
+  get sunDir(): THREE.Vector3 {
+    return (this.mat.uniforms.uSunDir.value as THREE.Vector3).clone();
+  }
+
   /** 一次性把当前天空以 uEnv=1 捕获成环境贴图（PMREM）。 */
   bakeEnvironment(profile: SkyProfile): void {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -307,17 +329,19 @@ export class SkyDomeRig {
     envScene.add(envMesh);
     try {
       const env = pmrem.fromScene(envScene, 0, 0.1, 100);
-      this.scene.environment?.dispose();
+      this.bakedEnvironment?.dispose();
+      this.bakedEnvironment = env.texture;
       this.scene.environment = env.texture;
       this.scene.environmentIntensity = profile.envIntensity;
     } catch (err) {
       // PMREM 捕获失败：按天空档位基色退纯色 CubeTexture，避免场景无环境反射。
       console.error('[render] sky environment capture failed, fallback to CubeTexture', err);
-      this.scene.environment?.dispose();
+      this.bakedEnvironment?.dispose();
       const fallback = createFallbackEnvironment(
         new THREE.Color(...profile.horizon),
         new THREE.Color(...profile.zenith),
       );
+      this.bakedEnvironment = fallback;
       this.scene.environment = fallback;
       this.scene.environmentIntensity = profile.envIntensity;
     } finally {
@@ -331,8 +355,16 @@ export class SkyDomeRig {
     this.mat.uniforms.uTime.value = time;
   }
 
-  /** 释放网格 / 材质 / 噪声贴图并把穹顶从场景摘除。环境贴图由宿主释放。 */
+  /** 本部件烘焙的环境贴图当前是否挂在场景上（切到别的 IBL 来源后宿主可据此回切）。 */
+  get environment(): THREE.Texture | null {
+    return this.bakedEnvironment;
+  }
+
+  /** 释放网格 / 材质 / 噪声贴图并把穹顶从场景摘除；自烘环境贴图一并释放。 */
   dispose(): void {
+    if (this.scene.environment === this.bakedEnvironment) this.scene.environment = null;
+    this.bakedEnvironment?.dispose();
+    this.bakedEnvironment = null;
     this.scene.remove(this.mesh);
     this.mat.dispose();
     this.geo.dispose();

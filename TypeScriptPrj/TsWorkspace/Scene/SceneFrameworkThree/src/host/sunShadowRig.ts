@@ -203,6 +203,34 @@ export class SunShadowRig {
     return this.fitted;
   }
 
+  /** 太阳灯当前是否参与光照（方案切到工作室时整体隐藏；不改 castShadow / 灯数量之外的编译期结构）。 */
+  get enabled(): boolean {
+    return this.sun.visible;
+  }
+
+  /** 整灯显隐（光照方案切换用）。 */
+  setEnabled(enabled: boolean): void {
+    this.sun.visible = enabled;
+  }
+
+  /** 运行期调太阳方向（单位向量）；阴影相机在宿主下次 refit 时按新方向重拟合。 */
+  setDirection(dir: THREE.Vector3): void {
+    if (!(dir.lengthSq() > 1e-12)) return;
+    this.dir.copy(dir).normalize();
+  }
+
+  /** 运行期调太阳强度（O(1)，不触发重编译）。 */
+  setIntensity(intensity: number): void {
+    if (!Number.isFinite(intensity)) return;
+    this.sun.intensity = Math.max(0, intensity);
+  }
+
+  /** 运行期调太阳颜色（十六进制或 Color，O(1)）。 */
+  setColor(color: number | THREE.Color): void {
+    if (typeof color === 'number') this.sun.color.set(color);
+    else this.sun.color.copy(color);
+  }
+
   /** 按场景 / 远景包围盒收紧阴影相机，并安装软阴影 chunk。返回覆盖尺寸。 */
   fitBounds(
     bMin: THREE.Vector3,

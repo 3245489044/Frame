@@ -204,6 +204,8 @@ export interface ClineRunResult {
   sessionId?: string;
   /** 错误信息（ok=false 时存在） */
   error?: string;
+  /** 结构化错误码（如 LG_DENY_TASK_TOKENS / LG_DENY_INPUT_CHARS；从错误体或文案提取）。 */
+  errorCode?: string;
   /**
    * 失败归属阶段（验收「卡点定位」用）："ensureCore" = SDK 初始化卡死；
    * "api" = core.start()/API 请求超时；其余 ok=false 场景缺省。

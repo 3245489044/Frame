@@ -264,7 +264,7 @@ export {
   hashString31,
   Fnv1aHasher,
 } from "./procedural/digest.js";
-export { canonical, digestOf } from "./hash.js";
+export { canonical, digestOf, digestOfCanonical, hashSeedOfCanonical } from "./hash.js";
 export {
   clamp01,
   domainWarp,

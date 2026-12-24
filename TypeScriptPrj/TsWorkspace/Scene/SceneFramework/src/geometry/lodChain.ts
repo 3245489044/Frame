@@ -16,9 +16,21 @@
  */
 
 import { contentAddressKey, contentDigestOfBytes, CONTENT_BUILDERS } from "../cache/contentAddress.js";
+import { planarSimplify, type PlanarSimplifyDelimit } from "./planarSimplify.js";
 import { simplifyMesh } from "./simplifyExecute.js";
 
 export const LOD_CHAIN_SCHEMA = "LodChain/v1" as const;
+
+/** 档位折减器：`collapse` = QEM 塌边（历史，逐位不变）；`planar` = 共面平面融并（保轮廓，适合盒 / 墙 / 屋面平整件）。 */
+export type LodChainSimplifierMode = "collapse" | "planar";
+
+/** `mode: 'planar'` 的档位参数。 */
+export interface LodChainPlanarDecl {
+  /** 共面角容差（度），缺省 2。 */
+  readonly angleLimitDeg?: number;
+  /** 分隔约束（材质槽 / 硬边 / UV 缝）。 */
+  readonly delimit?: PlanarSimplifyDelimit;
+}
 
 export interface LodChainTierDecl {
   /** 层号：0 最精细，递增变粗。 */
@@ -29,6 +41,10 @@ export interface LodChainTierDecl {
   readonly density: number;
   /** 切到本层的相机距离阈值（米）；level 0 必须为 0。 */
   readonly switchDistance: number;
+  /** 折减器（缺省 `'collapse'` = 历史 QEM 塌边，未声明时产物逐位不变）。 */
+  readonly mode?: LodChainSimplifierMode;
+  /** `mode: 'planar'` 的参数；其它 mode 忽略。 */
+  readonly planar?: LodChainPlanarDecl;
 }
 
 /** 缺省三档：高保真 → 半密度（30 m）→ 四分之一密度（70 m）。 */
@@ -66,6 +82,8 @@ export interface LodChainLevel {
   readonly rejectedCollapses: number;
   /** true = 折减不可行，原样回退源几何（不是产出了一份低模）。 */
   readonly fallback: boolean;
+  /** 本层实际折减器（仅在档位显式声明 `mode` 时写出；未声明 = 历史 collapse，字段缺省以保逐位不变）。 */
+  readonly mode?: LodChainSimplifierMode;
 }
 
 export interface LodChain {
@@ -128,7 +146,41 @@ export function validateLodChainTiers(tiers: readonly LodChainTierDecl[]): strin
       issues.push(`层号越大 density 不能更大: level ${cur.level} (${cur.density}) > level ${prev.level} (${prev.density})`);
     }
   }
+  for (const tier of tiers) {
+    if (tier.mode !== undefined && tier.mode !== "collapse" && tier.mode !== "planar") {
+      issues.push(`层 ${String(tier.level)} 的 mode 只支持 "collapse" | "planar"，实际: ${String(tier.mode)}`);
+    }
+    if (tier.planar !== undefined) {
+      if (typeof tier.planar !== "object" || tier.planar === null) {
+        issues.push(`层 ${String(tier.level)} 的 planar 应为对象`);
+      } else {
+        const a = tier.planar.angleLimitDeg;
+        if (a !== undefined && (!Number.isFinite(a) || a <= 0 || a > 90)) {
+          issues.push(`层 ${String(tier.level)} 的 planar.angleLimitDeg 必须落在 (0, 90]，实际: ${String(a)}`);
+        }
+        const d = tier.planar.delimit;
+        if (d !== undefined) {
+          for (const key of ["material", "sharp", "uvSeam"] as const) {
+            if (d[key] !== undefined && typeof d[key] !== "boolean") {
+              issues.push(`层 ${String(tier.level)} 的 planar.delimit.${key} 应为 boolean`);
+            }
+          }
+        }
+      }
+    }
+  }
   return issues;
+}
+
+/** 顶点域 uv → 逐角 uv（平面融并内核吃角点域，与 ModelMesh.uvs 同口径）。 */
+function cornerUvsFromVertexUvs(uvs: Float32Array, indices: Uint32Array): Float32Array {
+  const out = new Float32Array(indices.length * 2);
+  for (let c = 0; c < indices.length; c++) {
+    const v = indices[c] as number;
+    out[c * 2] = uvs[v * 2] as number;
+    out[c * 2 + 1] = uvs[v * 2 + 1] as number;
+  }
+  return out;
 }
 
 function normalizeTiers(tiers: readonly LodChainTierDecl[] | undefined): readonly LodChainTierDecl[] {
@@ -219,6 +271,80 @@ export function buildLodChain(source: LodChainSource, options: BuildLodChainOpti
       continue;
     }
 
+    if (tier.mode === "planar") {
+      // 平面融并档：只消去共面簇内的内部 / 共线顶点并重三角化，保留顶点位置不动（轮廓不降）。
+      const cornerUvs = uvs !== null ? cornerUvsFromVertexUvs(uvs, indices) : null;
+      const planar = planarSimplify(
+        { positions, indices, uvs: cornerUvs },
+        {
+          targetTriangles,
+          ...(tier.planar?.angleLimitDeg !== undefined ? { angleLimitDeg: tier.planar.angleLimitDeg } : {}),
+          ...(tier.planar?.delimit !== undefined ? { delimit: tier.planar.delimit } : {}),
+        },
+      );
+      let outUvs: Float32Array | null = null;
+      if (uvs !== null) {
+        outUvs = new Float32Array(planar.stats.verticesAfter * 2);
+        for (let i = 0; i < planar.stats.verticesAfter; i++) {
+          const src = planar.vertexSource[i] as number;
+          outUvs[i * 2] = uvs[src * 2] as number;
+          outUvs[i * 2 + 1] = uvs[src * 2 + 1] as number;
+        }
+      }
+      let outColors: Float32Array | null = null;
+      if (colors !== null) {
+        outColors = new Float32Array(planar.stats.verticesAfter * 3);
+        for (let i = 0; i < planar.stats.verticesAfter; i++) {
+          const src = planar.vertexSource[i] as number;
+          outColors[i * 3] = colors[src * 3] as number;
+          outColors[i * 3 + 1] = colors[src * 3 + 1] as number;
+          outColors[i * 3 + 2] = colors[src * 3 + 2] as number;
+        }
+      }
+      if (planar.stats.trianglesAfter === 0) {
+        levels.push({
+          level: tier.level,
+          name: tier.name,
+          density: tier.density,
+          switchDistance: tier.switchDistance,
+          targetTriangles,
+          positions,
+          normals: normalsIn ?? new Float32Array(0),
+          uvs,
+          colors,
+          indices,
+          vertexCount,
+          triangleCount: sourceTriangles,
+          reachedTarget: false,
+          collapsedEdges: 0,
+          rejectedCollapses: 0,
+          fallback: true,
+          mode: tier.mode,
+        });
+        continue;
+      }
+      levels.push({
+        level: tier.level,
+        name: tier.name,
+        density: tier.density,
+        switchDistance: tier.switchDistance,
+        targetTriangles,
+        positions: planar.positions,
+        normals: planar.normals,
+        uvs: outUvs,
+        colors: outColors,
+        indices: planar.indices,
+        vertexCount: planar.stats.verticesAfter,
+        triangleCount: planar.stats.trianglesAfter,
+        reachedTarget: planar.stats.reachedTarget,
+        collapsedEdges: 0,
+        rejectedCollapses: 0,
+        fallback: false,
+        mode: tier.mode,
+      });
+      continue;
+    }
+
     const simplified = simplifyMesh(
       { positions, indices, uvs, colors },
       { targetTriangles },
@@ -263,6 +389,7 @@ export function buildLodChain(source: LodChainSource, options: BuildLodChainOpti
       collapsedEdges: simplified.collapsedEdges,
       rejectedCollapses: simplified.rejectedCollapses,
       fallback: false,
+      ...(tier.mode !== undefined ? { mode: tier.mode } : {}),
     });
   }
 

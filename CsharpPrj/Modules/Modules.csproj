@@ -233,6 +233,10 @@
     <Compile Remove="Frameworks\TaskFramework\**\*.cs" />
     <Compile Remove="Frameworks\DeclarativeWorkflow\**\*.cs" />
     <Compile Remove="Frameworks\TermCatalog\**\*.cs" />
+    <!-- 工具宿主通用基础框架（Modules\Frameworks\ToolPlatform，L2）：命令信封/分发/调用器、SQLite 访问与迁移执行器、
+         运行读模型/查询内核、命令步骤基础设施；Agent.Tool 为宿主消费方。 -->
+    <ProjectReference Include="Frameworks\ToolPlatform\Modules.Frameworks.ToolPlatform.csproj" />
+    <Compile Remove="Frameworks\ToolPlatform\**\*.cs" />
     <!-- 文件系统占用分析内核（Modules\Frameworks\FileSystemAnalysis，L1、BCL + TConfig/Registry）：
          只读盘符概览 / 大文件扫描 / 目录占用，输出 HTML/Markdown 字符串；注册 Disk_* 命令，零 Agent/UI 依赖 -->
     <ProjectReference Include="$(Proj_Modules_Frameworks_FileSystemAnalysis)" />

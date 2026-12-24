@@ -594,10 +594,34 @@ export type { LodTier, LodTierPlan, LodPlanResult } from "./geometry/lod.js";
 export { LodError, DEFAULT_LOD_TIERS, planLodTiers } from "./geometry/lod.js";
 export type { AtlasRect, AtlasSlot, AtlasPackResult, AtlasRotatingPackResult } from "./geometry/atlas.js";
 export { AtlasError, packAtlas, packAtlasRotating, rectsOverlap } from "./geometry/atlas.js";
-export type { SimplifyEdge, SimplifyEdgeQuality, SimplifyEdgeRef, SimplifyOptions, SimplifyPlan } from "./geometry/simplify.js";
+export type {
+  SimplifyEdge,
+  SimplifyEdgeQuality,
+  SimplifyEdgeRef,
+  SimplifyOptions,
+  SimplifyPlan,
+} from "./geometry/simplify.js";
 export { SimplifyError, edgeCollapseCost, edgeCollapseError, planSimplification } from "./geometry/simplify.js";
 export type { SimplifyMeshOptions, SimplifyMeshResult, SimplifyMeshSource } from "./geometry/simplifyExecute.js";
 export { simplifyMesh } from "./geometry/simplifyExecute.js";
+export type {
+  CoplanarCrossEdge,
+  CoplanarCrossReason,
+  CoplanarGroupOptions,
+  CoplanarGroupsResult,
+  CoplanarTriTopology,
+  CoplanarVec3,
+} from "./geometry/coplanarGroups.js";
+export { buildTriTopology, coplanarGroups, dihedralDegOf, nextHalfEdge, triNormalOf } from "./geometry/coplanarGroups.js";
+export type {
+  PlanarSimplifyDelimit,
+  PlanarSimplifyGroupStat,
+  PlanarSimplifyOptions,
+  PlanarSimplifyResult,
+  PlanarSimplifySource,
+  PlanarSimplifyStats,
+} from "./geometry/planarSimplify.js";
+export { planarSimplify } from "./geometry/planarSimplify.js";
 export { UvError, markSeamEdges, projectIslandToSlot } from "./geometry/uv.js";
 export { edgeHigh, edgeKey, edgeKeyNumeric, edgeLow, EDGE_STRIDE } from "./geometry/topology.js";
 export { FrameworkError, isFrameworkError } from "./errors.js";

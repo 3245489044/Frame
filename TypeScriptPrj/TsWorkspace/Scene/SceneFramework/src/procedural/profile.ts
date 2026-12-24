@@ -37,6 +37,23 @@ export interface MaterialProfile {
   weathering: number;
   /** 哈希盐值：同剖面不同 seed 出统计一致的变体，不改贴图缓存。 */
   seed: number;
+  /**
+   * W0-3 · 微表面噪声强度倍率（0..1，缺省 1 = 旧行为）。
+   * `micro` 是高频砂粒/橘皮项：它只该是“颗粒感”，不该压过缝线/木纹等真实结构。
+   * 声明 0 可完全关闭该项；建议 0.1–0.3 保留轻微颗粒。
+   */
+  microStrength?: number;
+  /**
+   * W0-3 · micro 项的最高周期数上限（缺省 320）。由烘焙侧按“奈奎斯特下限”写入：
+   * `microMaxCycles = floor(bakeSize / 6)`，保证 micro 波长 ≥ 6 px，不再生成低于奈奎斯特的噪点。
+   */
+  microMaxCycles?: number;
+}
+
+/** micro 项强度倍率（缺省 1 = 旧行为）。 */
+export function microGainOf(p: MaterialProfile): number {
+  const raw = p.microStrength;
+  return typeof raw === "number" && Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 1;
 }
 
 /** 采样域结果：四档尺度的噪声值，供各通道算子复用。 */
@@ -59,7 +76,12 @@ export function sampleProfileDomain(p: MaterialProfile, u: number, v: number, sc
   const patch = tileFbm(x, y, Math.max(1, p.patchScale), 3, p.seed);
   const grain = tileFbm(x, y, Math.max(2, p.grainScale), 3, p.seed);
   // 3A 微表面：物理波长 = tileMeters / (grainScale×10) = grainMeters/10（随米制节距等比缩放，跨 tile/size 法线能量一致）。
-  const microScale = Math.round(Math.min(320, Math.max(2, Math.max(2, p.grainScale) * 10)));
+  // W0-3：再受 microMaxCycles 封顶（烘焙侧按 6 px 奈奎斯特下限写入），缺省 320 与旧行为一致。
+  const microCap =
+    typeof p.microMaxCycles === "number" && Number.isFinite(p.microMaxCycles) && p.microMaxCycles > 0
+      ? Math.min(320, Math.max(2, p.microMaxCycles))
+      : 320;
+  const microScale = Math.round(Math.min(microCap, Math.max(2, Math.max(2, p.grainScale) * 10)));
   const micro = tileFbm(x, y, microScale, 2, (p.seed + 0x51ed27) >>> 0);
   const spot = voronoi2(x * p.patchScale, y * p.patchScale, 0, p.seed, 0.75).f1;
   return { macro, patch, grain, micro, spot };
@@ -73,7 +95,7 @@ export function profileAlbedo(
   const macroTint = (d.macro - 0.5) * 2 * p.colorVariation;
   const patchTint = (d.patch - 0.5) * 2 * p.colorVariation * 0.7;
   const grainShade = 1 + (d.grain - 0.5) * p.colorVariation;
-  const microShade = 1 + (d.micro - 0.5) * 2 * (0.05 + p.colorVariation * 0.8);
+  const microShade = 1 + (d.micro - 0.5) * 2 * (0.05 + p.colorVariation * 0.8) * microGainOf(p);
   const shade = (1 + macroTint) * (1 + patchTint) * grainShade * microShade;
   return [
     clamp01(p.baseColor[0] * shade),
@@ -91,7 +113,7 @@ export function profileRoughness(
   let rough = lerp(p.roughRange[0], p.roughRange[1], mix);
   rough += (d.grain - 0.5) * p.roughnessVar;
   // 3A：高频微表面粗糙起伏（与微法线同源），保证 P95−P5 粗糙跨度 ≥ 0.12。
-  rough += (d.micro - 0.5) * 2 * (0.07 + p.roughnessVar * 0.9);
+  rough += (d.micro - 0.5) * 2 * (0.07 + p.roughnessVar * 0.9) * microGainOf(p);
   // 风化表面更哑，磨损处略抛光；3A：保留更大粗糙对比，避免整片顶到 0.95+ 饱和。
   rough = lerp(rough, Math.min(1, rough + 0.10), p.weathering * 0.6);
   rough = lerp(rough, Math.max(0.1, rough - 0.16), p.wear * 0.5);
@@ -100,7 +122,7 @@ export function profileRoughness(
 
 /** 高度合成：细颗粒为主，中尺度斑块次之，胞元凹陷给离散坑点。 */
 export function profileHeight(p: MaterialProfile, d: ProfileDomain): number {
-  const microAmp = p.bumpAmp > 0 ? 0.3 + p.bumpAmp * 2.2 : 0;
+  const microAmp = p.bumpAmp > 0 ? (0.3 + p.bumpAmp * 2.2) * microGainOf(p) : 0;
   const h =
     0.5 +
     p.bumpAmp * (0.6 * (d.grain - 0.5) + 0.3 * (d.patch - 0.5)) -
@@ -144,6 +166,8 @@ export const PROFILE_OVERRIDE_RANGES: Readonly<Record<string, readonly [number, 
   bumpAmp: [0, 1],
   wear: [0, 1],
   weathering: [0, 1],
+  /** W0-3：micro 高频项强度倍率（0 = 关闭）。 */
+  microStrength: [0, 1],
   seed: [0, 100000],
 });
 

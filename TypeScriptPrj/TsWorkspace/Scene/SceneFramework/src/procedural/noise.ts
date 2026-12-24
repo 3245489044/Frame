@@ -71,6 +71,27 @@ export function noise2(x: number, y: number, period = 0, seed = 0): number {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
+/**
+ * 双轴独立周期的值噪声（W1）：x 在 periodX 个格子、y 在 periodY 个格子上各自无缝循环。
+ * 用于各向异性纹理（木纹/雨痕/拉丝）：两个方向波长可以相差一个量级，单标量周期做不到无缝。
+ */
+export function noise2Periodic(x: number, y: number, periodX: number, periodY: number, seed = 0): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const wrap = (n: number, p: number): number => (p > 0 ? ((n % p) + p) % p : n);
+  const wx = (i: number): number => wrap(i, periodX);
+  const wy = (j: number): number => wrap(j, periodY);
+  const a = hash21Seed(wx(xi), wy(yi), seed);
+  const b = hash21Seed(wx(xi + 1), wy(yi), seed);
+  const c = hash21Seed(wx(xi), wy(yi + 1), seed);
+  const d = hash21Seed(wx(xi + 1), wy(yi + 1), seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
 /** 3D 值噪声；供三平面采样、竖面不拉伸与域扭曲使用。 */
 export function noise3(x: number, y: number, z: number, period = 0, seed = 0): number {
   const xi = Math.floor(x);

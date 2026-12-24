@@ -18,7 +18,9 @@ import { clamp01, mixN, smooth01, tileFbm } from "./noise.js";
 import { sampleProfile, type MaterialProfile } from "./profile.js";
 import {
   anisotropicFbm,
+  anisotropicFbmPeriodic,
   blotchMask,
+  blotchMaskAt,
   cellSpots,
   crackBand,
   edgeGrime,
@@ -288,36 +290,61 @@ export function evaluateSignal(
       );
     case "plankSeam":
       return plankSeam(v, Math.round(num(p.boards, 6, 1, 64)), num(p.halfWidth, 0.02, 0.001, 0.2)).seam;
-    case "blotchMask":
-      return blotchMask(
-        u,
-        v,
-        num(p.scale, 4, 1, 64),
-        num(p.lo, 0.45, 0, 1),
-        num(p.hi, 0.85, 0, 1),
-        typeof p.seed === "number" ? p.seed : seed,
-        num(p.grain, 0, 0, 1),
-      );
-    case "cellSpots":
+    case "blotchMask": {
+      // W0-1：声明 pitchMeters 时按物理节距采样（周期数 = span / pitchMeters，整数保证无缝）；
+      // 未声明 pitchMeters 时保持旧 scale 口径逐位不变。
+      const seedOfMask = typeof p.seed === "number" ? p.seed : seed;
+      const lo = num(p.lo, 0.45, 0, 1);
+      const hi = num(p.hi, 0.85, 0, 1);
+      const grain = num(p.grain, 0, 0, 1);
+      const pitch = typeof p.pitchMeters === "number" && Number.isFinite(p.pitchMeters) ? p.pitchMeters : NaN;
+      if (pitch > 0) {
+        // u 的口径随 normalizeMeters 变：true = 0..1 tile 坐标；false = 米制坐标（0..tileMeters）。
+        // 先归一到 0..1 tile，再按「每 tile 周期数 = round(tileMeters / pitchMeters)」取整数周期（无缝）。
+        const spanMeters = tiling?.tileMeters ?? 1;
+        const freq = Math.max(1, Math.min(64, Math.round(spanMeters / pitch)));
+        const tileU = normalizeMeters ? u : u / spanMeters;
+        const tileV = normalizeMeters ? v : v / spanMeters;
+        return blotchMaskAt(tileU, tileV, freq, lo, hi, seedOfMask, grain);
+      }
+      return blotchMask(u, v, num(p.scale, 4, 1, 64), lo, hi, seedOfMask, grain);
+    }
+    case "cellSpots": {
+      // W0-2：cover 显式声明优先；否则消费声明层常用的 density（命中概率）；都缺省回落 0.55。
+      const cover = typeof p.cover === "number" ? p.cover : typeof p.density === "number" ? p.density : 0.55;
       return cellSpots(
         u,
         v,
         resolveFrequency(signal, tiling, 34, normalizeMeters),
-        num(p.cover, 0.55, 0, 1),
+        num(cover, 0.55, 0, 1),
         num(p.radius, 0.5, 0.01, 1),
         // P1：无字面量 seed 时保持 0（canonical 逐值不变）；变体由编译层注入 params.seed。
         typeof p.seed === "number" && Number.isFinite(p.seed) ? p.seed : 0,
       );
+    }
     case "anisotropicFbm": {
       // 横向频率可由 pitchMeters（节距）统一换算；纵向由 freqV 单独给。
+      // W1：两轴各自取整数周期（period = round(freq × span)）走无缝各向异性 fbm；
+      // 旧单标量周期在低频轴上非整数 → u 向接缝，已弃用。
       const freqU = resolveFrequency(signal, tiling, num(p.freqU, 1.5, 0.01, 256), normalizeMeters, 0.01, 256);
-      return anisotropicFbm(
+      const freqV = num(p.freqV, 18, 0.01, 256);
+      const octaves = Math.round(num(p.octaves, 3, 1, 6));
+      const seedOfAniso = typeof p.seed === "number" ? p.seed : seed;
+      const spanMeters = tiling?.tileMeters ?? 1;
+      // 坐标口径：normalizeMeters=true → u∈[0,1] 为 1 个 tile（span=1）；false → u 为米制（span=tileMeters）。
+      // 注意 normalizeMeters=true 时 freqU 已由 resolveFrequency 按「每 tile 周期数」给出。
+      const spanUnits = normalizeMeters ? 1 : spanMeters;
+      const periodU = Math.max(1, Math.min(512, Math.round(freqU * spanUnits)));
+      const periodV = Math.max(1, Math.min(512, Math.round(freqV * spanUnits)));
+      return anisotropicFbmPeriodic(
         u,
         v,
-        freqU,
-        num(p.freqV, 18, 0.01, 256),
-        Math.round(num(p.octaves, 3, 1, 6)),
-        typeof p.seed === "number" ? p.seed : seed,
+        periodU / spanUnits,
+        periodV / spanUnits,
+        octaves,
+        seedOfAniso,
+        periodU,
+        periodV,
       );
     }
     case "gridSeam": {

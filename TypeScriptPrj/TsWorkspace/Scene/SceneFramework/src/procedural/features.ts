@@ -8,7 +8,7 @@
  * - 同参数同位置逐位可复现。
  */
 
-import { clamp01, hash21, hash31, noise2, smooth01, tileFbm } from "./noise.js";
+import { clamp01, hash21, hash31, noise2, noise2Periodic, smooth01, tileFbm } from "./noise.js";
 
 /** 各向异性拉长 fbm：u/v 频率独立，用于拉丝、发丝、织物走向。 */
 export function anisotropicFbm(
@@ -20,6 +20,40 @@ export function anisotropicFbm(
   seed = 0,
 ): number {
   return tileFbm(u * freqU, v * freqV, Math.max(1, Math.min(freqU, freqV)), octaves, seed);
+}
+
+/**
+ * W1 · 无缝各向异性 fbm：u/v 各自按整数周期循环（periodU / periodV = 基频每 tile 的格数）。
+ * `freqU/freqV` 为基频每坐标单位周期数，须满足 `freq * span = period`（span 为 tile 在该坐标下的长度），
+ * 由调用方按「period = round(freq × span)」取整后回填，保证两个方向都无缝。
+ */
+export function anisotropicFbmPeriodic(
+  u: number,
+  v: number,
+  freqU: number,
+  freqV: number,
+  octaves: number,
+  seed: number,
+  periodU: number,
+  periodV: number,
+): number {
+  let amp = 0.5;
+  let sum = 0;
+  let norm = 0;
+  let fu = freqU;
+  let fv = freqV;
+  let pu = periodU;
+  let pv = periodV;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * noise2Periodic(u * fu, v * fv, pu, pv, seed);
+    norm += amp;
+    amp *= 0.5;
+    fu *= 2;
+    fv *= 2;
+    pu *= 2;
+    pv *= 2;
+  }
+  return sum / norm;
 }
 
 /**
@@ -113,6 +147,26 @@ export function blotchMask(
 ): number {
   const base = tileFbm(u * scale, v * scale, 3, 4, seed);
   const g = grain > 0 ? tileFbm(u * 60, v * 60, 2, 3, seed) * grain : 0;
+  return smooth01(lo, hi, base + g);
+}
+
+/**
+ * 米制团块：按「每 tile 周期数」直接采样的 blotchMask（W0-1）。
+ * 与旧 `blotchMask(u, v, scale, …)` 的区别：不再乘隐式基准 3，周期数 = 声明的
+ * `span / pitchMeters`（取整保证 tile 无缝），团块物理尺度 = pitchMeters。
+ * 供 `genericMaterial` 在层声明 `pitchMeters` 时消费；未声明时仍走旧 `blotchMask` 逐位不变。
+ */
+export function blotchMaskAt(
+  u: number,
+  v: number,
+  freq: number,
+  lo: number,
+  hi: number,
+  seed = 0,
+  grain = 0,
+): number {
+  const base = tileFbm(u, v, Math.max(1, Math.round(freq)), 4, seed);
+  const g = grain > 0 ? tileFbm(u, v, 60, 3, seed) * grain : 0;
   return smooth01(lo, hi, base + g);
 }
 

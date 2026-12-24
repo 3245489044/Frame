@@ -120,7 +120,7 @@ export function blotchMask(
  * 网格随机斑点：气孔、锌花、钉眼、锈坑共用。
  * cover 为命中概率，radius 为格内半径；结果按 3×3 邻格取最大值，接缝处不会断。
  */
-export function cellSpots(u: number, v: number, freq: number, cover: number, radius: number): number {
+export function cellSpots(u: number, v: number, freq: number, cover: number, radius: number, seed = 0): number {
   const x = u * freq;
   const y = v * freq;
   const ix = Math.floor(x);
@@ -130,9 +130,11 @@ export function cellSpots(u: number, v: number, freq: number, cover: number, rad
     for (let ox = -1; ox <= 1; ox++) {
       const cx = ix + ox;
       const cy = iy + oy;
-      if (hash21(cx, cy) > cover) continue;
-      const jx = hash21(cx + 17, cy + 31);
-      const jy = hash21(cx + 53, cy + 7);
+      // 贴图随机化 P1：seed=0 走历史 hash21（canonical 逐值不变）；seed!=0 用带盐 hash31。
+      const hit = seed === 0 ? hash21(cx, cy) : hash31(cx, cy, 11, seed);
+      if (hit > cover) continue;
+      const jx = seed === 0 ? hash21(cx + 17, cy + 31) : hash31(cx + 17, cy + 31, 23, seed);
+      const jy = seed === 0 ? hash21(cx + 53, cy + 7) : hash31(cx + 53, cy + 7, 37, seed);
       const dx = x - (cx + 0.5 + (jx - 0.5) * 0.7);
       const dy = y - (cy + 0.5 + (jy - 0.5) * 0.7);
       const d = Math.hypot(dx, dy);

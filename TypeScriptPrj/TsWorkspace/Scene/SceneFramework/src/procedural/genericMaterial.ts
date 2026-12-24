@@ -133,6 +133,8 @@ export interface GenericMaterialDecl {
   triplanar?: TriplanarDecl;
   /** 随机种子；缺省 0。 */
   seed?: number;
+  /** 贴图随机化 P1：表面变体序号；0 = canonical（缺省）；>0 时由编译层完成字面量盐混合。 */
+  variant?: number;
   /**
    * 米制坐标归一化：信号算子在 [0, tileMeters) 米制区间内采样；
    * 缺省 true（算子频率按 UV 0..1 口径）；置 false 时算子直接吃米制坐标。
@@ -303,6 +305,8 @@ export function evaluateSignal(
         resolveFrequency(signal, tiling, 34, normalizeMeters),
         num(p.cover, 0.55, 0, 1),
         num(p.radius, 0.5, 0.01, 1),
+        // P1：无字面量 seed 时保持 0（canonical 逐值不变）；变体由编译层注入 params.seed。
+        typeof p.seed === "number" && Number.isFinite(p.seed) ? p.seed : 0,
       );
     case "anisotropicFbm": {
       // 横向频率可由 pitchMeters（节距）统一换算；纵向由 freqV 单独给。

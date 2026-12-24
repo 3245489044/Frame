@@ -39,11 +39,13 @@ export interface MaterialProfile {
   seed: number;
 }
 
-/** 采样域结果：三档尺度的噪声值，供各通道算子复用。 */
+/** 采样域结果：四档尺度的噪声值，供各通道算子复用。 */
 export interface ProfileDomain {
   macro: number;
   patch: number;
   grain: number;
+  /** 3A 微表面：grainScale 的倍频高频骨料/砂粒（48..180 周期/贴图）。 */
+  micro: number;
   /** 胞元最近距离（离散颗粒/锈坑用），无离散结构时为 1。 */
   spot: number;
 }
@@ -56,8 +58,11 @@ export function sampleProfileDomain(p: MaterialProfile, u: number, v: number, sc
   const macro = tileFbm(x, y, Math.max(1, p.macroScale), 4, p.seed);
   const patch = tileFbm(x, y, Math.max(1, p.patchScale), 3, p.seed);
   const grain = tileFbm(x, y, Math.max(2, p.grainScale), 3, p.seed);
+  // 3A 微表面：物理波长 = tileMeters / (grainScale×10) = grainMeters/10（随米制节距等比缩放，跨 tile/size 法线能量一致）。
+  const microScale = Math.round(Math.min(320, Math.max(2, Math.max(2, p.grainScale) * 10)));
+  const micro = tileFbm(x, y, microScale, 2, (p.seed + 0x51ed27) >>> 0);
   const spot = voronoi2(x * p.patchScale, y * p.patchScale, 0, p.seed, 0.75).f1;
-  return { macro, patch, grain, spot };
+  return { macro, patch, grain, micro, spot };
 }
 
 /** 颜色合成：宏观色差 × 中尺度斑驳 × 细颗粒抖动，幅度由剖面派生。 */
@@ -68,7 +73,8 @@ export function profileAlbedo(
   const macroTint = (d.macro - 0.5) * 2 * p.colorVariation;
   const patchTint = (d.patch - 0.5) * 2 * p.colorVariation * 0.7;
   const grainShade = 1 + (d.grain - 0.5) * p.colorVariation;
-  const shade = (1 + macroTint) * (1 + patchTint) * grainShade;
+  const microShade = 1 + (d.micro - 0.5) * 2 * (0.05 + p.colorVariation * 0.8);
+  const shade = (1 + macroTint) * (1 + patchTint) * grainShade * microShade;
   return [
     clamp01(p.baseColor[0] * shade),
     clamp01(p.baseColor[1] * shade),
@@ -84,18 +90,22 @@ export function profileRoughness(
   const mix = fbm2(u01(d.macro), u01(d.grain), 3, p.seed);
   let rough = lerp(p.roughRange[0], p.roughRange[1], mix);
   rough += (d.grain - 0.5) * p.roughnessVar;
-  // 风化表面更哑，磨损处略抛光。
-  rough = lerp(rough, Math.min(1, rough + 0.18), p.weathering * 0.6);
-  rough = lerp(rough, Math.max(0.1, rough - 0.12), p.wear * 0.5);
+  // 3A：高频微表面粗糙起伏（与微法线同源），保证 P95−P5 粗糙跨度 ≥ 0.12。
+  rough += (d.micro - 0.5) * 2 * (0.07 + p.roughnessVar * 0.9);
+  // 风化表面更哑，磨损处略抛光；3A：保留更大粗糙对比，避免整片顶到 0.95+ 饱和。
+  rough = lerp(rough, Math.min(1, rough + 0.10), p.weathering * 0.6);
+  rough = lerp(rough, Math.max(0.1, rough - 0.16), p.wear * 0.5);
   return clamp01(rough);
 }
 
 /** 高度合成：细颗粒为主，中尺度斑块次之，胞元凹陷给离散坑点。 */
 export function profileHeight(p: MaterialProfile, d: ProfileDomain): number {
+  const microAmp = p.bumpAmp > 0 ? 0.3 + p.bumpAmp * 2.2 : 0;
   const h =
     0.5 +
     p.bumpAmp * (0.6 * (d.grain - 0.5) + 0.3 * (d.patch - 0.5)) -
-    p.bumpAmp * 0.5 * Math.max(0, 1 - d.spot);
+    p.bumpAmp * 0.5 * Math.max(0, 1 - d.spot) +
+    (d.micro - 0.5) * 2 * microAmp;
   return clamp01(h);
 }
 

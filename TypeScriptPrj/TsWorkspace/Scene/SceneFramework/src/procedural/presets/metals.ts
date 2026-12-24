@@ -4,7 +4,7 @@
 
 import { clamp01, fbm2, mixN, noise2, smooth01, tileFbm } from "../noise.js";
 import { applyProfileOverrides, sampleProfile, type MaterialProfile } from "../profile.js";
-import { readColor, readNum, type Params, type Rgb } from "../params.js";
+import { readColor, readNum, readInt, type Params, type Rgb } from "../params.js";
 import { blotchMask, scratchLines } from "../features.js";
 import { composeSample, rustLayer } from "../sampleBuilder.js";
 import type { PresetFactory } from "./types.js";
@@ -28,11 +28,12 @@ const brushedMetal: PresetFactory = (params: Params) => {
     weathering: 0,
     seed: 9,
   }, params);
+  const sd = readInt(params, "seed", 0);
   return (u, v) => {
     // 横向拉长：u 低频、v 高频 → 拉丝。
     const sample = sampleProfile(profile, u, v);
-    const streak = tileFbm(u * 1.5, v * stretch, 4, 3);
-    const macro = tileFbm(u * 3, v * 3, 3, 2);
+    const streak = tileFbm(u * 1.5, v * stretch, 4, 3, sd);
+    const macro = tileFbm(u * 3, v * 3, 3, 2, sd);
     const shade = clamp01(0.86 + 0.14 * streak);
     return {
       r: clamp01(sample.r * shade + 0.04 * macro),
@@ -66,12 +67,13 @@ const rust: PresetFactory = (params: Params) => {
     weathering: 0.4,
     seed: 37,
   }, params);
+  const sd = readInt(params, "seed", 0);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
-    const blotch = tileFbm(u * scale, v * scale, 3, 4);
-    const grain = tileFbm(u * 60, v * 60, 2, 3);
+    const blotch = tileFbm(u * scale, v * scale, 3, 4, sd);
+    const grain = tileFbm(u * 60, v * 60, 2, 3, sd);
     const rust = smooth01(0.45, 0.85, blotch * rustAmount + grain * 0.15);
-    const iron = smooth01(0.4, 0.75, tileFbm(u * 3, v * 3, 2, 3));
+    const iron = smooth01(0.4, 0.75, tileFbm(u * 3, v * 3, 2, 3, sd));
     const layer = rustLayer(grain);
     const shade = clamp01(0.75 + 0.25 * iron);
     const tint: Rgb = [
@@ -109,11 +111,12 @@ const scratchPaint: PresetFactory = (params: Params) => {
     weathering: 0.1,
     seed: 41,
   }, params);
+  const sd = readInt(params, "seed", 0);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     // v 高频、u 低频 → 纵向细线；阈值化挑出稀疏划痕。
-    const scratches = scratchLines(u, v, scratch, 0.82, 0.16);
-    const undercoat = smooth01(0.5, 0.7, tileFbm(u * 4, v * 4, 2, 3));
+    const scratches = scratchLines(u, v, scratch, 0.82, 0.16, sd);
+    const undercoat = smooth01(0.5, 0.7, tileFbm(u * 4, v * 4, 2, 3, sd));
     const shade = clamp01(0.9 + 0.1 * undercoat);
     return {
       r: clamp01(mixN(sample.r * shade, 0.5, scratches * 0.5)),
@@ -147,14 +150,15 @@ const corrugated: PresetFactory = (params: Params) => {
     weathering: 0.25,
     seed: 59,
   }, params);
+  const sd = readInt(params, "seed", 0);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
     const TAU = Math.PI * 2;
     const w = u * pitch;
     const cz = 0.5 + 0.5 * Math.cos(w * TAU);
-    const big = fbm2(u * 2, v * 2, 4);
-    const streak = fbm2(u * 40, v * 1, 3);
-    const streak2 = fbm2(u * 10, v * 1, 3);
+    const big = fbm2(u * 2, v * 2, 4, sd);
+    const streak = fbm2(u * 40, v * 1, 3, sd);
+    const streak2 = fbm2(u * 10, v * 1, 3, sd);
     const lapV = 1 - smooth01(0.0015, 0.004, Math.abs(v - 0.012) * 2.286);
     const lapZone = (1 - smooth01(0, 0.32, (v - 0.012) * 2.286)) * (v >= 0.012 ? 1 : 0);
     const fi = Math.floor(w + 0.5);
@@ -162,8 +166,8 @@ const corrugated: PresetFactory = (params: Params) => {
     const fd = Math.hypot(((w - fi) / pitch) * 0.762, (v - 0.5) * 2.286);
     const fast = onC * (1 - smooth01(0.006, 0.008, fd));
     const washer = onC * (1 - smooth01(0.011, 0.014, fd)) * (1 - fast);
-    const rg = fbm2(u * 90, v * 270, 3);
-    const which = smooth01(0.45, 0.7, fbm2(u * 3, v * 1, 3));
+    const rg = fbm2(u * 90, v * 270, 3, sd);
+    const which = smooth01(0.45, 0.7, fbm2(u * 3, v * 1, 3, sd));
     const rust = smooth01(0.5, 0.95, lapZone * which * (0.55 + 0.9 * streak) + (rg - 0.5) * 0.22) * (0.5 + 0.5 * rg) * rustK;
 
     const tone = (0.9 + 0.2 * (big - 0.5)) * (0.95 + 0.1 * (streak2 - 0.5));
@@ -174,7 +178,7 @@ const corrugated: PresetFactory = (params: Params) => {
     r = mixN(r, 0.6, white);
     g = mixN(g, 0.62, white);
     b = mixN(b, 0.64, white);
-    const dirtV = (1 - cz) * smooth01(0.4, 0.75, fbm2(u * 3, v * 2, 4)) * 0.5;
+    const dirtV = (1 - cz) * smooth01(0.4, 0.75, fbm2(u * 3, v * 2, 4, sd)) * 0.5;
     const dirtK = dirtV * 0.6;
     r = mixN(r, 0.25, dirtK);
     g = mixN(g, 0.24, dirtK);
@@ -198,7 +202,7 @@ const corrugated: PresetFactory = (params: Params) => {
     rough = mixN(rough, 0.92, rust);
     const metal = 0.72 * (1 - rust * 0.9) * (1 - dirtV * 0.6);
     const ao = mixN(0.72, 1.0, smooth01(0, 0.6, cz)) * (1 - lapV * 0.4);
-    const height = cz * 0.9 + (noise2(u * 160, v * 480) - 0.5) * 0.008 + fast * 0.05 - lapV * 0.03;
+    const height = cz * 0.9 + (noise2(u * 160, v * 480, 0, sd) - 0.5) * 0.008 + fast * 0.05 - lapV * 0.03;
     return {
       r: clamp01(r),
       g: clamp01(g),
@@ -230,16 +234,17 @@ const galvanized: PresetFactory = (params: Params) => {
     weathering: 0.2,
     seed: 31,
   }, params);
+  const sd = readInt(params, "seed", 0);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
-    const spangle = tileFbm(u, v, 22, 2);
-    const fineSp = tileFbm(u, v, 50, 2);
-    const big = tileFbm(u, v, 2, 4);
-    const fine = tileFbm(u, v, 200, 2);
-    const mid = tileFbm(u, v, 20, 4);
+    const spangle = tileFbm(u, v, 22, 2, sd);
+    const fineSp = tileFbm(u, v, 50, 2, sd);
+    const big = tileFbm(u, v, 2, 4, sd);
+    const fine = tileFbm(u, v, 200, 2, sd);
+    const mid = tileFbm(u, v, 20, 4, sd);
     const sp = mixN(spangle, fineSp, 0.35);
-    const whiteRust = smooth01(0.55, 0.85, tileFbm(u, v, 6, 5)) * (0.4 + 0.6 * tileFbm(u, v, 90, 3));
-    const rust = blotchMask(u, v, 9, 0.62, 0.82, 31) * rustK;
+    const whiteRust = smooth01(0.55, 0.85, tileFbm(u, v, 6, 5, sd)) * (0.4 + 0.6 * tileFbm(u, v, 90, 3, sd));
+    const rust = blotchMask(u, v, 9, 0.62, 0.82, (31 ^ sd)) * rustK;
     const tone = (0.72 + 0.4 * sp) * (0.92 + 0.16 * big);
 
     let r = sample.r * tone;
@@ -285,16 +290,17 @@ const gunmetal: PresetFactory = (params: Params) => {
     weathering: 0.1,
     seed: 23,
   }, params);
+  const sd = readInt(params, "seed", 0);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
-    const fine = tileFbm(u, v, 160, 3);
-    const mid = tileFbm(u, v, 12, 4);
-    const big = tileFbm(u, v, 2, 4);
-    const wear = smooth01(0.66, 0.92, tileFbm(u, v, 4, 5) + (fine - 0.5) * 0.1);
+    const fine = tileFbm(u, v, 160, 3, sd);
+    const mid = tileFbm(u, v, 12, 4, sd);
+    const big = tileFbm(u, v, 2, 4, sd);
+    const wear = smooth01(0.66, 0.92, tileFbm(u, v, 4, 5, sd) + (fine - 0.5) * 0.1);
     const line = (phase: number, freq: number, width: number): number =>
       1 - smooth01(width, width * 2.2, Math.abs(Math.sin((u * freq + v * 0.35 + phase) * Math.PI)));
     const scratches = Math.max(line(0.3, 26, 0.004), line(1.2, 57, 0.003) * 0.7);
-    const oil = smooth01(0.4, 0.75, tileFbm(u, v, 3, 4));
+    const oil = smooth01(0.4, 0.75, tileFbm(u, v, 3, 4, sd));
 
     let c = sample.r * (0.8 + 0.4 * big + 0.12 * (mid - 0.5));
     c *= 1 - oil * 0.35;
@@ -332,15 +338,16 @@ const paintedSteel: PresetFactory = (params: Params) => {
     weathering: 0.15,
     seed: 29,
   }, params);
+  const sd = readInt(params, "seed", 0);
   return (u, v) => {
     const sample = sampleProfile(profile, u, v);
-    const fine = tileFbm(u, v, 200, 2);
-    const mid = tileFbm(u, v, 14, 4);
-    const big = tileFbm(u, v, 2, 4);
-    const chip = smooth01(0.62, 0.82, tileFbm(u, v, 6, 4) + (fine - 0.5) * 0.12);
-    const grime = smooth01(0.45, 0.8, tileFbm(u, v, 3, 5));
-    const deep = smooth01(0.78, 0.9, tileFbm(u, v, 14, 4));
-    const streak = smooth01(0.55, 0.85, tileFbm(u, v, 8, 3)) * smooth01(0.3, 0.8, tileFbm(u, v, 2, 3));
+    const fine = tileFbm(u, v, 200, 2, sd);
+    const mid = tileFbm(u, v, 14, 4, sd);
+    const big = tileFbm(u, v, 2, 4, sd);
+    const chip = smooth01(0.62, 0.82, tileFbm(u, v, 6, 4, sd) + (fine - 0.5) * 0.12);
+    const grime = smooth01(0.45, 0.8, tileFbm(u, v, 3, 5, sd));
+    const deep = smooth01(0.78, 0.9, tileFbm(u, v, 14, 4, sd));
+    const streak = smooth01(0.55, 0.85, tileFbm(u, v, 8, 3, sd)) * smooth01(0.3, 0.8, tileFbm(u, v, 2, 3, sd));
 
     const shade = 0.86 + 0.2 * (mid - 0.5) + 0.12 * (big - 0.5);
     let r = sample.r * shade;

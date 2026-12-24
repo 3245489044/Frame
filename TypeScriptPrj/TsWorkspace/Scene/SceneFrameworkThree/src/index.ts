@@ -162,6 +162,14 @@ export type {
 // P2-2 运行时子集材质模板注册表（runtime-plan/v1 → three onBeforeCompile 注入 + 特征键变体缓存）。
 export { attachMaterialRuntime, runtimeMaterialStats, resetRuntimeMaterialStats } from "./adapter/materialRuntime.js";
 export type { RuntimePlan, RuntimeUniformDecl, RuntimePlanGlsl, AttachRuntimeResult } from "./adapter/materialRuntime.js";
+// G1 材质增强器栈（基础通用框架）：可组合/可卸载/可克隆的唯一增强入口。
+export {
+  installMaterialEnhancer,
+  listMaterialEnhancers,
+  collectEnhancerVertexAttributes,
+  cloneMaterialWithEnhancers,
+} from "./adapter/materialEnhancer.js";
+export type { MaterialEnhancer, EnhancerVertexAttributeSpec } from "./adapter/materialEnhancer.js";
 // 预设档位表（强度/平铺物理尺寸/像素边长/各向异性）由框架定义，产品只查表，不自己填数。
 export {
   DEFAULT_SURFACE_PROFILE,

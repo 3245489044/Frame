@@ -670,7 +670,9 @@ export class PostPipeline {
     this.tmpRefPos.setFromMatrixPosition(cam.matrixWorld);
     this.tmpRefFwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
     this.tmpRefUp.set(0, 1, 0).applyQuaternion(cam.quaternion);
-    this.mirrorCam.position.set(this.tmpRefPos.x, -this.tmpRefPos.y, this.tmpRefPos.z);
+    // S3：镜面高度参数化（sink.uPlaneY 缺省 0 = 旧 y=0 行为；湖面 ≈0.35 / 海面 −0.85）
+    const planeY = sink.uPlaneY?.value ?? 0;
+    this.mirrorCam.position.set(this.tmpRefPos.x, 2 * planeY - this.tmpRefPos.y, this.tmpRefPos.z);
     this.tmpRefFwd.y *= -1;
     this.tmpRefUp.y *= -1;
     this.mirrorCam.up.copy(this.tmpRefUp);

@@ -306,7 +306,14 @@ export function solidBounds(mesh: SolidMesh): SolidBounds {
   };
 }
 
-/** 拓扑 / 几何度量：水密性、退化、体积、面积、包围盒。 */
+/**
+ * 拓扑 / 几何度量：水密性、退化、体积、面积、包围盒。
+ *
+ * 性能口径（B2）：热循环全标量展开、不分配 Vec3 / 数组 / 字符串键。
+ * 面积 / 体积取与旧实现完全相同的算式与运算顺序（sub → cross → Math.hypot / dot），
+ * 边表值把「方向符号 + 计数 + 是否同向」编码进一个 number（bit0 = 首方向，bit1 = 至今同向，
+ * bit2+ = 计数），分类结果与旧的 `number[]` 数组逐项一致。
+ */
 export function solidMetrics(mesh: SolidMesh): SolidMetrics {
   const positions = mesh.positions;
   const indices = mesh.indices;
@@ -315,36 +322,71 @@ export function solidMetrics(mesh: SolidMesh): SolidMetrics {
   let degenerate = 0;
   let volume = 0;
   let area = 0;
-  /** 无向边 → 各三角沿该边的方向符号（+1 = 较小顶点在前）。 */
-  const edges = new Map<string, number[]>();
+  /** 无向边（lo * keyBase + hi）→ 编码值：bit0 首方向（1 = +1），bit1 至今同向，bit2+ 计数。 */
+  const edges = new Map<number, number>();
+  const keyBase = vertexCount + 1;
   for (let t = 0; t < triangleCount; t++) {
-    const ia = indices[t * 3] as number;
-    const ib = indices[t * 3 + 1] as number;
-    const ic = indices[t * 3 + 2] as number;
-    const pa: Vec3 = [positions[ia * 3] as number, positions[ia * 3 + 1] as number, positions[ia * 3 + 2] as number];
-    const pb: Vec3 = [positions[ib * 3] as number, positions[ib * 3 + 1] as number, positions[ib * 3 + 2] as number];
-    const pc: Vec3 = [positions[ic * 3] as number, positions[ic * 3 + 1] as number, positions[ic * 3 + 2] as number];
-    const triArea = len(cross(sub(pb, pa), sub(pc, pa))) * 0.5;
+    const o = t * 3;
+    const ia = indices[o] as number;
+    const ib = indices[o + 1] as number;
+    const ic = indices[o + 2] as number;
+    const oa = ia * 3;
+    const ob = ib * 3;
+    const oc = ic * 3;
+    const ax = positions[oa] as number;
+    const ay = positions[oa + 1] as number;
+    const az = positions[oa + 2] as number;
+    const bx = positions[ob] as number;
+    const by = positions[ob + 1] as number;
+    const bz = positions[ob + 2] as number;
+    const cx = positions[oc] as number;
+    const cy = positions[oc + 1] as number;
+    const cz = positions[oc + 2] as number;
+    // cross(sub(pb, pa), sub(pc, pa))
+    const e1x = bx - ax;
+    const e1y = by - ay;
+    const e1z = bz - az;
+    const e2x = cx - ax;
+    const e2y = cy - ay;
+    const e2z = cz - az;
+    const nx = e1y * e2z - e1z * e2y;
+    const ny = e1z * e2x - e1x * e2z;
+    const nz = e1x * e2y - e1y * e2x;
+    const triArea = Math.hypot(nx, ny, nz) * 0.5;
     if (triArea < SOLID_DEGENERATE_AREA) degenerate += 1;
     area += triArea;
-    volume += dot(pa, cross(pb, pc)) / 6;
-    const ids = [ia, ib, ic];
-    for (let e = 0; e < 3; e++) {
-      const a = ids[e] as number;
-      const b = ids[(e + 1) % 3] as number;
-      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
-      const rec = edges.get(key);
-      if (rec) rec.push(a < b ? 1 : -1);
-      else edges.set(key, [a < b ? 1 : -1]);
+    // dot(pa, cross(pb, pc)) / 6
+    const cx2 = by * cz - bz * cy;
+    const cy2 = bz * cx - bx * cz;
+    const cz2 = bx * cy - by * cx;
+    volume += (ax * cx2 + ay * cy2 + az * cz2) / 6;
+    // 三条边：计数 / 同向 / 首方向编码进 number，与旧 string 键 + 方向数组的分类等价。
+    for (let e = 0; e < 3; e += 1) {
+      const a = e === 0 ? ia : e === 1 ? ib : ic;
+      const b = e === 0 ? ib : e === 1 ? ic : ia;
+      const forward = a < b;
+      const lo = forward ? a : b;
+      const hi = forward ? b : a;
+      const key = lo * keyBase + hi;
+      const bit = forward ? 1 : 0;
+      const prev = edges.get(key);
+      if (prev === undefined) {
+        edges.set(key, (1 << 2) | (1 << 1) | bit);
+      } else {
+        const count = (prev >> 2) + 1;
+        const same = ((prev >> 1) & 1) === 1 && (prev & 1) === bit ? 1 : 0;
+        edges.set(key, (count << 2) | (same << 1) | (prev & 1));
+      }
     }
   }
   let boundaryEdges = 0;
   let nonManifoldEdges = 0;
   let foldedEdges = 0;
-  for (const dirs of edges.values()) {
-    if (dirs.length === 1) boundaryEdges += 1;
-    else if (dirs.length > 2) nonManifoldEdges += 1;
-    else if (dirs[0] === dirs[1]) foldedEdges += 1;
+  for (const encoded of edges.values()) {
+    const count = encoded >> 2;
+    if (count === 1) boundaryEdges += 1;
+    else if (count > 2) nonManifoldEdges += 1;
+    else if (((encoded >> 1) & 1) === 1) foldedEdges += 1;
   }
   const watertight = boundaryEdges === 0 && nonManifoldEdges === 0 && foldedEdges === 0 && degenerate === 0;
   return {

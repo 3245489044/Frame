@@ -14,6 +14,7 @@
  * 缺省 attribute `_SVAR` = (0,0,0,0)：相位 0、不翻转、tone 解码为 0（中性），不会把未写属性的旧网格拉暗。
  */
 import * as THREE from "three";
+import { installMaterialEnhancer } from "./materialEnhancer.js";
 
 export interface AppearanceVariationSpec {
   /** 相位抖动上限（tile 单位，0..1）。 */
@@ -372,9 +373,6 @@ export function installAppearanceShader(
     : null;
   if (!variation && !macro && !stochastic) return () => {};
 
-  const previousCompile = material.onBeforeCompile;
-  const previousKey = material.customProgramCacheKey;
-
   const phaseJitter = clamp01(variation?.phaseJitter ?? 0.5);
   const allowFlip = variation?.flip === true ? 1 : 0;
   // 相位由顶点属性带幅度，这里约定：phaseJitter 在属性写入端生效；uniform 只保留翻转/色调/粗糙度。
@@ -454,21 +452,14 @@ export function installAppearanceShader(
     shader.fragmentShader = fragment;
   };
 
-  material.onBeforeCompile = (shader, renderer) => {
-    if (previousCompile) previousCompile.call(material, shader, renderer);
-    apply(shader);
-  };
-  const baseKey = (): string => {
-    if (typeof previousKey !== "function" || previousKey === THREE.Material.prototype.customProgramCacheKey) return "";
-    return previousKey.call(material) ?? "";
-  };
-  material.customProgramCacheKey = () => `${baseKey()}|${featureKey}`;
-  material.needsUpdate = true;
-
-  return () => {
-    material.onBeforeCompile = previousCompile;
-    material.customProgramCacheKey = previousKey;
-    material.needsUpdate = true;
-  };
+  // G1：外观层作为材质增强器安装（链式组合已有层；不再自行覆写/恢复 onBeforeCompile 与 key）。
+  return installMaterialEnhancer(material, {
+    id: "appearance",
+    featureKey,
+    attributes: [
+      { name: "_SVAR", itemSize: 4, semantic: "linear", defaultValue: [0, 0, 0, 0], interpolate: "linear" },
+    ],
+    apply,
+  });
 }
 

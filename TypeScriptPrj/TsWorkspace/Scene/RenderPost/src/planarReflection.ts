@@ -11,4 +11,10 @@ export interface PlanarReflectionSink {
   readonly tReflect: { value: THREE.Texture | null };
   readonly uMirrorVP: { value: THREE.Matrix4 };
   readonly uReflectOn: { value: number };
+  /**
+   * 镜面高度 y（可选；缺省 0 = 旧行为 y=0）。
+   * 管线据此把镜像相机放到 `2·planeY − camY`：世界海面 = −0.85，空岛湖面 = waterY（≈0.35）。
+   * 单一 sink 只有一个平面：同图多水面由调用方决定谁写（后写者生效）。
+   */
+  readonly uPlaneY?: { value: number };
 }

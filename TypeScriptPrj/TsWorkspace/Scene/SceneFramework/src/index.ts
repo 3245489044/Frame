@@ -282,8 +282,15 @@ export {
   voronoi3,
 } from "./procedural/noise.js";
 export type { VoronoiSample } from "./procedural/noise.js";
-export type { BakedPixels, MetricBumpDecl, SurfaceSample } from "./procedural/surface.js";
-export { bakeMapPixels, bumpSlopeScale } from "./procedural/surface.js";
+export type { BakedPixels, MetricBumpDecl, SurfaceSample, SurfaceSampleBuffers } from "./procedural/surface.js";
+export {
+  bakeMapPixels,
+  bakeSurfaceSampleRows,
+  bumpMidlevel,
+  bumpSlopeScale,
+  createSurfaceSampleBuffers,
+  finalizeSurfaceNormals,
+} from "./procedural/surface.js";
 export type { NoiseDomainDecl, ResolvedNoiseDomain, DomainSample } from "./procedural/noiseDomain.js";
 export { resolveNoiseDomain, sampleNoise, sampleDomain } from "./procedural/noiseDomain.js";
 export type {

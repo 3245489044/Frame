@@ -12,6 +12,7 @@
  */
 
 import * as THREE from "three";
+import { installMaterialEnhancer } from "./materialEnhancer.js";
 
 export interface RuntimeUniformDecl {
   readonly name: string;
@@ -80,43 +81,41 @@ export function attachMaterialRuntime(
   const geomFlag = options.hasGeometryAttrs === true ? "1" : "0";
   const cacheKey = `${plan.featureKey}|g${geomFlag}`;
 
-  const prev = material.onBeforeCompile as unknown as
-    | ((shader: THREE.WebGLProgramParametersWithUniforms, renderer: THREE.WebGLRenderer) => void)
-    | undefined;
-
-  material.onBeforeCompile = (
-    shader: THREE.WebGLProgramParametersWithUniforms,
-    renderer: THREE.WebGLRenderer,
-  ): void => {
-    if (typeof prev === "function") prev.call(material, shader, renderer);
-    const g = plan.glsl;
-    const vertexOut = injectAfter(shader.vertexShader, VERTEX_ANCHOR, g.vertexBody);
-    if (vertexOut === null) {
-      warnings.push(`runtime: vertex 锚点 ${VERTEX_ANCHOR} 缺失，运行时顶点注入跳过（featureKey=${plan.featureKey}）`);
-    } else {
-      // vertexHead 声明（attribute/varying）放到 shader 顶部（#version 之后由 three 自动处理，直接前置）
-      shader.vertexShader = `${g.vertexHead}\n${vertexOut}`;
-    }
-    const fragmentOut = injectAfter(shader.fragmentShader, FRAGMENT_ANCHOR, g.fragmentBody);
-    if (fragmentOut === null) {
-      warnings.push(`runtime: fragment 锚点 ${FRAGMENT_ANCHOR} 缺失，运行时片元注入跳过（featureKey=${plan.featureKey}）`);
-    } else {
-      shader.fragmentShader = `${g.fragmentHead}\n${fragmentOut}`;
-    }
-    for (const u of plan.uniforms) {
-      const value =
-        u.type === "vec3"
-          ? new THREE.Vector3(
-              Number((u.value as readonly number[])[0] ?? 0),
-              Number((u.value as readonly number[])[1] ?? 0),
-              Number((u.value as readonly number[])[2] ?? 0),
-            )
-          : Number(u.value ?? 0);
-      shader.uniforms[u.name] = { value };
-    }
-  };
-  material.customProgramCacheKey = (): string => cacheKey;
-  material.needsUpdate = true;
+  // G1：运行时层作为材质增强器安装（链式组合；不再直接覆写 onBeforeCompile/customProgramCacheKey）。
+  installMaterialEnhancer(material, {
+    id: "runtime-plan",
+    featureKey: cacheKey,
+    attributes: [
+      { name: "_RT_GEOM", itemSize: 4, semantic: "linear", defaultValue: [0, 0, 0, 0], interpolate: "linear" },
+    ],
+    apply: (shader: THREE.WebGLProgramParametersWithUniforms): void => {
+      const g = plan.glsl;
+      const vertexOut = injectAfter(shader.vertexShader, VERTEX_ANCHOR, g.vertexBody);
+      if (vertexOut === null) {
+        warnings.push(`runtime: vertex 锚点 ${VERTEX_ANCHOR} 缺失，运行时顶点注入跳过（featureKey=${plan.featureKey}）`);
+      } else {
+        // vertexHead 声明（attribute/varying）放到 shader 顶部（#version 之后由 three 自动处理，直接前置）
+        shader.vertexShader = `${g.vertexHead}\n${vertexOut}`;
+      }
+      const fragmentOut = injectAfter(shader.fragmentShader, FRAGMENT_ANCHOR, g.fragmentBody);
+      if (fragmentOut === null) {
+        warnings.push(`runtime: fragment 锚点 ${FRAGMENT_ANCHOR} 缺失，运行时片元注入跳过（featureKey=${plan.featureKey}）`);
+      } else {
+        shader.fragmentShader = `${g.fragmentHead}\n${fragmentOut}`;
+      }
+      for (const u of plan.uniforms) {
+        const value =
+          u.type === "vec3"
+            ? new THREE.Vector3(
+                Number((u.value as readonly number[])[0] ?? 0),
+                Number((u.value as readonly number[])[1] ?? 0),
+                Number((u.value as readonly number[])[2] ?? 0),
+              )
+            : Number(u.value ?? 0);
+        shader.uniforms[u.name] = { value };
+      }
+    },
+  });
   variantAttachments.set(cacheKey, (variantAttachments.get(cacheKey) ?? 0) + 1);
 
   // attach 时立即在两条空锚点探针上跑一次，锚点缺失在挂载期就显式告警（不等 WebGL 编译）。

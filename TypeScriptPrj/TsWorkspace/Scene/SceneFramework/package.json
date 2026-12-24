@@ -16,7 +16,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/write-build-meta.mjs",
     "gen:contracts": "node scripts/gen-contracts.mjs",
     "gen:contracts:check": "node scripts/gen-contracts.mjs --check",
     "watch": "tsc --watch",

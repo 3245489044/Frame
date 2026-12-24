@@ -142,6 +142,8 @@ export const legacyIndexPolicy: DrawPolicy = {
 /** 策略注册表：`constrainedRetry` 与 `legacyWeighted` 为显式别名条目，读数时可按 id 区分。 */
 export class PolicyRegistry {
   private readonly policies = new Map<string, DrawPolicy>();
+  /** 登记即记名：id 账本独立于 Map，`ids()` 不依赖迭代器展开。 */
+  private readonly order: string[] = [];
 
   constructor(entries?: readonly DrawPolicy[]) {
     if (entries) this.register(...entries);
@@ -151,6 +153,7 @@ export class PolicyRegistry {
     for (const policy of policies) {
       if (this.policies.has(policy.id)) throw new Error(`DrawPolicy 重复登记：${policy.id}`);
       this.policies.set(policy.id, policy);
+      this.order.push(policy.id);
     }
     return this;
   }
@@ -160,7 +163,7 @@ export class PolicyRegistry {
   }
 
   ids(): string[] {
-    return [...this.policies.keys()];
+    return this.order.slice();
   }
 
   get(id: string): DrawPolicy {

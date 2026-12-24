@@ -17,11 +17,14 @@ export function positiveWeight(weight: number): number {
 /** 命名权重因子注册表：产品侧启动期一次性登记，引擎只按 id 取。 */
 export class WeightFactorRegistry<Ctx = unknown> {
   private readonly factors = new Map<string, WeightFactor<Ctx>>();
+  /** 登记即记名：id 账本独立于 Map，`ids()` 不依赖迭代器展开（产物降级 / ES5 helper 下同样可靠）。 */
+  private readonly order: string[] = [];
 
   register(...factors: readonly WeightFactor<Ctx>[]): this {
     for (const factor of factors) {
       if (this.factors.has(factor.id)) throw new Error(`WeightFactor 重复登记：${factor.id}`);
       this.factors.set(factor.id, factor);
+      this.order.push(factor.id);
     }
     return this;
   }
@@ -31,7 +34,7 @@ export class WeightFactorRegistry<Ctx = unknown> {
   }
 
   ids(): string[] {
-    return [...this.factors.keys()];
+    return this.order.slice();
   }
 
   /** 按 id 顺序解析；未登记的 id 直接抛错（配置错误应在启动期暴露）。 */

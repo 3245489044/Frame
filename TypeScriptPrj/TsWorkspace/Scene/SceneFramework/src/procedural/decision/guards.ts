@@ -10,11 +10,14 @@ import type { Constraint, ConstraintVerdict, RuleEntry } from "./types.js";
 /** 约束簿：按 id 注册；重复登记或未知 id 直接抛错。 */
 export class ConstraintBook<Ctx = unknown> {
   private readonly constraints = new Map<string, Constraint<Ctx>>();
+  /** 登记即记名：id 账本独立于 Map，`ids()` 不依赖迭代器展开。 */
+  private readonly order: string[] = [];
 
   register(...constraints: readonly Constraint<Ctx>[]): this {
     for (const constraint of constraints) {
       if (this.constraints.has(constraint.id)) throw new Error(`Constraint 重复登记：${constraint.id}`);
       this.constraints.set(constraint.id, constraint);
+      this.order.push(constraint.id);
     }
     return this;
   }
@@ -28,7 +31,7 @@ export class ConstraintBook<Ctx = unknown> {
   }
 
   ids(): string[] {
-    return [...this.constraints.keys()];
+    return this.order.slice();
   }
 
   /** 按 id 顺序解析；未登记的 id 直接抛错。 */

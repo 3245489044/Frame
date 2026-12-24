@@ -15,12 +15,16 @@ import type { ToolBudgetStats, WorkspaceToolLike } from "./workspace-tools.js";
 import { invalidateWorkspaceFileCache } from "./workspace-tools.js";
 import { resolveWorkspacePath, resolveWorkspaceRoot, checkPathScope } from "./workspace-root.js";
 import { extractHeadings, extractOutline, isMarkdownPath } from "./outline.js";
+import { resolveEffectiveToolMode } from "./runtime-policy.js";
 
 export interface DocumentToolOptions {
   workspaceRoot?: string;
   cwd?: string;
   denied?: ReadonlySet<string>;
-  guard?: { stats?: ToolBudgetStats };
+  guard?: {
+    stats?: ToolBudgetStats;
+    finalizeRequired?: boolean;
+  };
 }
 
 interface PatchOperation {
@@ -222,7 +226,8 @@ export function createDocumentTools(options: DocumentToolOptions = {}): Workspac
   const denied = new Set(Array.from(options.denied ?? []).map((n) => n.trim().toLowerCase()));
   const stats: ToolBudgetStats = options.guard?.stats ?? {};
   if (options.guard) options.guard.stats = stats;
-  const toolMode = (process.env.AGENT_TOOL_TOOL_MODE ?? "auto").trim().toLowerCase() || "auto";
+  const toolMode = resolveEffectiveToolMode()
+    ?? ((process.env.AGENT_TOOL_TOOL_MODE ?? "auto").trim().toLowerCase() || "auto");
   if (denied.has("editor") || toolMode === "attachments-only" || toolMode === "repo-readonly") return [];
 
   return [
@@ -267,6 +272,14 @@ export function createDocumentTools(options: DocumentToolOptions = {}): Workspac
         required: ["path"],
       },
       async execute(input: unknown): Promise<unknown> {
+        if (options.guard?.finalizeRequired) {
+          return JSON.stringify({
+            ok: false,
+            code: "tool_budget_exhausted",
+            finalizeRequired: true,
+            error: "已进入收敛阶段：工具面已关闭，请基于已有证据输出最终结论/未完成项。",
+          });
+        }
         const obj = input && typeof input === "object" ? input as Record<string, unknown> : {};
         const rawPath = typeof obj.path === "string" ? obj.path.trim() : "";
         if (!rawPath) return JSON.stringify({ ok: false, code: "empty_path", error: "path 不能为空", workspaceRoot });

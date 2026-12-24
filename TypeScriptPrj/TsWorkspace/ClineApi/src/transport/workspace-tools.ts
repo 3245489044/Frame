@@ -17,6 +17,7 @@ import {
   type ResolvedWorkspacePath,
 } from "./workspace-root.js";
 import { extractMarkdownSections, extractOutline, isMarkdownPath, matchesGlob } from "./outline.js";
+import { resolveEffectiveToolMode } from "./runtime-policy.js";
 
 export { resolveWorkspaceRoot } from "./workspace-root.js";
 
@@ -1024,7 +1025,8 @@ export function createWorkspaceTools(options: WorkspaceToolOptions = {}): Worksp
       .map(normalizeAttachmentPath)
       .filter(Boolean)
   );
-  const toolMode = (process.env.AGENT_TOOL_TOOL_MODE ?? "auto").trim().toLowerCase() || "auto";
+  const toolMode = resolveEffectiveToolMode()
+    ?? ((process.env.AGENT_TOOL_TOOL_MODE ?? "auto").trim().toLowerCase() || "auto");
 
   interface BudgetDenied {
     code: string;

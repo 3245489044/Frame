@@ -29,8 +29,9 @@ import { RecognizerEngine, type RecognizedNode } from "../recognize/recognizer-e
 import { loadRecognizerSpec, resolveRecognizerSpecPath } from "../recognize/recognizer-spec-loader.js";
 import { toRecognizerFrames } from "../recognize/event-projection.js";
 import { createAgentTools, type AgentToolCallResult } from "./agent-tools.js";
-import { createWorkspaceTools, readResolvedRunBudget, resolveEffectiveMaxIterations, resolveWorkspaceToolBudget, type ToolBudgetStats, type WorkingSetController } from "./workspace-tools.js";
+import { createWorkspaceTools, readResolvedRunBudget, resolveEffectiveMaxIterations, resolveWorkspaceToolBudget, type ToolBudgetStats, type WorkingSetController, type WorkspaceToolLike } from "./workspace-tools.js";
 import { createDocumentTools } from "./document-tools.js";
+import { readEffectiveRuntimePolicy } from "./runtime-policy.js";
 import { buildWorkspacePromptSection, resolveWorkspaceRoot } from "./workspace-root.js";
 import { buildIsolatedClineStartOptions, CLINE_SESSION_ISOLATION, isolateClineSessionConfig } from "./session-isolation.js";
 
@@ -519,7 +520,7 @@ function estimateConversationChars(collector: EventCollector): number {
   return total;
 }
 
-/** 从错误体文本/JSON 提取 LlmGate 拒绝码；缺失时按已知中文文案兜底映射。 */
+/** 从错误体文本/JSON 提取 LlmGate 结构化拒绝码；语义分类统一由 C# 完成。 */
 function extractGateErrorCode(text: string | undefined): string | undefined {
   if (!text) return undefined;
   const regexMatch = text.match(/\bLG_[A-Z0-9_]+\b/);
@@ -530,9 +531,6 @@ function extractGateErrorCode(text: string | undefined): string | undefined {
       : typeof parsed.code === "string" ? parsed.code : undefined;
     if (code && /\bLG_[A-Z0-9_]+\b/.test(code)) return code;
   } catch { /* 非 JSON 文本 */ }
-  if (text.includes("本次使用累计 token")) return "LG_DENY_TASK_TOKENS";
-  if (text.includes("本次使用累计成本")) return "LG_DENY_COST";
-  if (text.includes("单次请求输入字符") && text.includes("预算上限")) return "LG_DENY_INPUT_CHARS";
   return undefined;
 }
 
@@ -827,9 +825,16 @@ export class SdkTransport {
 
     // 宿主侧工具面：探索原语（search/read/list_dir/glob/read_outline）+ 文档编辑原语（editor）。
     // 关闭 SDK 内置同名工具（search/read/editor/apply_patch），避免绕过路径守卫与预算；再叠加声明驱动的 delegate_subagent。
+    const effectivePolicy = readEffectiveRuntimePolicy();
     const deniedTools = new Set((options.toolDeny ?? []).map((n) => n.trim().toLowerCase()));
-    const workspaceTools = createWorkspaceTools({ workspaceRoot: cwd, denied: deniedTools, guard: budgetGuard });
-    const documentTools = createDocumentTools({ workspaceRoot: cwd, denied: deniedTools, guard: budgetGuard });
+    const policyAllowedTools = Array.isArray(effectivePolicy?.tooling?.allowedTools)
+      && effectivePolicy!.tooling!.allowedTools!.length > 0
+      ? new Set(effectivePolicy!.tooling!.allowedTools!.map((n) => n.trim().toLowerCase()))
+      : undefined;
+    const filterByPolicy = (list: WorkspaceToolLike[]): WorkspaceToolLike[] =>
+      policyAllowedTools ? list.filter((tool) => policyAllowedTools.has(tool.name.toLowerCase())) : list;
+    const workspaceTools = filterByPolicy(createWorkspaceTools({ workspaceRoot: cwd, denied: deniedTools, guard: budgetGuard }));
+    const documentTools = filterByPolicy(createDocumentTools({ workspaceRoot: cwd, denied: deniedTools, guard: budgetGuard }));
     const agentTools = [
       ...workspaceTools,
       ...documentTools,
@@ -1034,13 +1039,20 @@ export class SdkTransport {
       });
     };
     budgetGuard.onFinalizeRequired = enterFinalize;
-    const maxInputCharsPerCall = Number.parseInt(process.env["AGENT_TOOL_LLM_MAX_INPUT_CHARS_PER_CALL"] ?? "", 10);
-    const parseGuardRatio = (name: string, fallback: number): number => {
+    const policyMaxInput = effectivePolicy?.limits?.maxInputCharsPerCall;
+    const envMaxInput = Number.parseInt(process.env["AGENT_TOOL_LLM_MAX_INPUT_CHARS_PER_CALL"] ?? "", 10);
+    const maxInputCharsPerCall = typeof policyMaxInput === "number" && Number.isFinite(policyMaxInput) && policyMaxInput > 0
+      ? policyMaxInput
+      : envMaxInput;
+    const parseGuardRatio = (policyValue: number | undefined, name: string, fallback: number): number => {
+      if (typeof policyValue === "number" && Number.isFinite(policyValue) && policyValue > 0 && policyValue < 1) return policyValue;
       const parsed = Number.parseFloat(process.env[name] ?? "");
       return Number.isFinite(parsed) && parsed > 0 && parsed < 1 ? parsed : fallback;
     };
-    const INPUT_CHAR_SOFT_RATIO = parseGuardRatio("AGENT_TOOL_INPUT_GUARD_SOFT_RATIO", 0.65);
-    const INPUT_CHAR_FINALIZE_RATIO = parseGuardRatio("AGENT_TOOL_INPUT_GUARD_FINALIZE_RATIO", 0.78);
+    const INPUT_CHAR_SOFT_RATIO = parseGuardRatio(
+      effectivePolicy?.guard?.inputSoftRatio, "AGENT_TOOL_INPUT_GUARD_SOFT_RATIO", 0.65);
+    const INPUT_CHAR_FINALIZE_RATIO = parseGuardRatio(
+      effectivePolicy?.guard?.inputFinalizeRatio, "AGENT_TOOL_INPUT_GUARD_FINALIZE_RATIO", 0.78);
     const checkInputCharGuard = (): void => {
       if (!Number.isFinite(maxInputCharsPerCall) || maxInputCharsPerCall <= 0 || finalizeRequired || budgetStopped) return;
       const historyChars = estimateConversationChars(collector);

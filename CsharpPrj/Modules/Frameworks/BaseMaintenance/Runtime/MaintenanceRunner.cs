@@ -203,6 +203,59 @@ public sealed class MaintenanceRunner
         var snapshotId = existing?.SnapshotId;
         var needsSnapshot = !options.DryRun
                             && selected.Any(static d => d.Descriptor.RequiresSnapshot);
+        Dictionary<string, MaintenanceAssessment>? preAssessments = null;
+        if (needsSnapshot && !options.Resume && string.IsNullOrWhiteSpace(snapshotId) && selected.Count > 0)
+        {
+            try
+            {
+                var pre = new Dictionary<string, MaintenanceAssessment>(StringComparer.Ordinal);
+                var anyCandidate = false;
+                var probeFailed = false;
+                foreach (var domain in selected)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var candidate = domain.Assess(
+                            new MaintenanceAssessmentContext(
+                                runId, domain.Descriptor.DomainId, options.DryRun,
+                                options.ResolvePolicy(domain.Descriptor.DomainId)),
+                            cancellationToken);
+                        if (candidate is null) throw new InvalidOperationException("maintenance-assessment-null");
+                        candidate.Validate();
+                        pre[domain.Descriptor.DomainId] = candidate;
+                        if (candidate.Candidates > 0) anyCandidate = true;
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        probeFailed = true;
+                        break;
+                    }
+                }
+                if (!probeFailed)
+                {
+                    preAssessments = pre;
+                    if (!anyCandidate) needsSnapshot = false;
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return SaveFinal(new MaintenanceRunReport
+                {
+                    RunId = runId,
+                    Status = MaintenanceRunStatus.Canceled,
+                    DryRun = options.DryRun,
+                    PolicyDigest = policyDigest,
+                    Error = "canceled",
+                    StartedAtUtc = startedAt,
+                    CompletedAtUtc = _clock.UtcNow,
+                });
+            }
+        }
         if (needsSnapshot && string.IsNullOrWhiteSpace(snapshotId))
         {
             try
@@ -272,7 +325,8 @@ public sealed class MaintenanceRunner
             var effectiveBatchSize = batchSize > 0 ? batchSize : domain.Descriptor.DefaultBatchSize;
             try
             {
-                var result = ExecuteDomain(domain, runId, options, effectiveBatchSize, cancellationToken);
+                var result = ExecuteDomain(domain, runId, options, effectiveBatchSize, cancellationToken,
+                    preAssessments is not null && preAssessments.TryGetValue(domainId, out var pre) ? pre : null);
                 reports.Add(result.Report);
                 if (result.Failed)
                 {
@@ -387,7 +441,8 @@ public sealed class MaintenanceRunner
         string runId,
         MaintenanceRunOptions options,
         int batchSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MaintenanceAssessment? preAssessment = null)
     {
         var descriptor = domain.Descriptor;
         var domainId = descriptor.DomainId;
@@ -418,31 +473,41 @@ public sealed class MaintenanceRunner
         _store.SaveDomainProgress(progress);
 
         MaintenanceAssessment assessment;
-        try
+        if (preAssessment is not null)
         {
-            var candidate = domain.Assess(
-                new MaintenanceAssessmentContext(runId, domainId, options.DryRun, policy),
-                cancellationToken);
-            if (candidate is null) throw new InvalidOperationException("maintenance-assessment-null");
-            candidate.Validate();
-            assessment = candidate;
+            assessment = preAssessment;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        else
         {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            var error = "assess-failed:" + ex.GetType().Name + ":" + ex.Message;
-            SaveFailedProgress(progress, error);
-            return DomainExecution.Failure(new MaintenanceDomainReport
+            try
             {
-                DomainId = domainId,
-                Status = MaintenanceDomainStatus.Failed,
-                Batches = batches.ToArray(),
-                Error = error,
-            }, error);
+                var candidate = domain.Assess(
+                    new MaintenanceAssessmentContext(runId, domainId, options.DryRun, policy),
+                    cancellationToken);
+                if (candidate is null) throw new InvalidOperationException("maintenance-assessment-null");
+                candidate.Validate();
+                assessment = candidate;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                var error = "assess-failed:" + ex.GetType().Name + ":" + ex.Message;
+                SaveFailedProgress(progress, error);
+                return DomainExecution.Failure(new MaintenanceDomainReport
+                {
+                    DomainId = domainId,
+                    Status = MaintenanceDomainStatus.Failed,
+                    Batches = batches.ToArray(),
+                    Error = error,
+                }, error);
+            }
         }
+
+        if (!options.Resume && assessment.Candidates == 0)
+            batchesComplete = true;
 
         if (!batchesComplete)
         {

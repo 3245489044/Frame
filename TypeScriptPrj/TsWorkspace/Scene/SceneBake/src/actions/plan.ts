@@ -15,6 +15,8 @@ export interface PlanParams {
   readonly budgetOverride?: SceneBudget;
   readonly surfaceOverride?: SurfaceLayerDecl;
   readonly nameOverride?: string;
+  /** B1-3：装配 `xref.proxy` 条目只产代理占位、不读实体 GLB（预览/计划快速通道；缺省 false）。 */
+  readonly proxy?: boolean;
 }
 
 function issuesFromDiagnostics(planned: PlannedScene): ActionIssue[] {
@@ -34,7 +36,7 @@ export function runPlan(params: PlanParams): ActionResult {
   assertOutputPath(params.outDir, "outDir");
 
   const loaded = loadRecipe(resolve(params.recipePath), { budgetOverride: params.budgetOverride, surfaceOverride: params.surfaceOverride });
-  const planned = planRecipe(loaded);
+  const planned = planRecipe(loaded, params.proxy === true ? { proxy: true } : {});
   const slices = composePlanSlice(planned);
 
   const data = {
@@ -51,6 +53,15 @@ export function runPlan(params: PlanParams): ActionResult {
     colliderCount: planned.plan.colliders.length,
     errorCount: planned.errorCount,
     warningCount: planned.warningCount,
+    // B1-3：外部引用解析状态（含 proxyUsed）；无 xref 的配方不带该字段（存量报告不变）。
+    ...(planned.xrefs
+      ? {
+          xref: {
+            proxyUsed: planned.xrefs.some((entry) => entry.proxyUsed),
+            entries: planned.xrefs,
+          },
+        }
+      : {}),
   };
 
   if (planned.errorCount > 0) {

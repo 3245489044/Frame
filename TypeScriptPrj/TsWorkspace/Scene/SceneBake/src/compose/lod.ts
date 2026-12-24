@@ -17,6 +17,7 @@ import { planLodTiers, planSimplification, type LodTier } from "scene-framework"
 import type { BakedAsset } from "../bake/assemble/types.js";
 import { sha256Hex } from "../hash.js";
 import type { ResolvedLodTier } from "../recipe/budget.js";
+import { lodTierTargetTriangles } from "../recipe/budget.js";
 
 export type LodTierStatus =
   /** 密度 1：就是烘焙出来的那份 GLB，登记它的真实身份。 */
@@ -219,11 +220,25 @@ export function describeLod(asset: BakedAsset, options: DescribeLodOptions): Lod
   }
 
   // 绘制口径判预算，唯一口径定折减目标：两者都是真实量，混用会把预算判成假的。
-  const drawnPlan = planLodTiers(asset.stats.triangleCount, tiers.map(toFwTier));
+  // 声明了 simplify.target 的档按唯一三角目标等比例折算回绘制口径（未声明的档沿用 density 估算，逐位不变）。
+  const explicitDrawnTargets = new Map<string, number>();
+  for (const tier of tiers) {
+    if (!tier.simplify?.target) continue;
+    const uniqueSource = asset.stats.uniqueTriangleCount;
+    const uniqueTarget = Math.max(0, lodTierTargetTriangles(tier, uniqueSource));
+    explicitDrawnTargets.set(
+      tier.name,
+      uniqueSource > 0 ? Math.round(asset.stats.triangleCount * (uniqueTarget / uniqueSource)) : uniqueTarget,
+    );
+  }
+  const drawnPlan = planLodTiers(
+    asset.stats.triangleCount,
+    tiers.map((tier) => toFwTier(tier, explicitDrawnTargets.get(tier.name))),
+  );
 
   const entries: LodTierEntry[] = drawnPlan.tiers.map((plan, index) => {
     const tier = tiers[index];
-    const uniqueTarget = Math.max(0, Math.round(asset.stats.uniqueTriangleCount * tier.density));
+    const uniqueTarget = Math.max(0, lodTierTargetTriangles(tier, asset.stats.uniqueTriangleCount));
 
     const reduction: LodReduction =
       tier.density >= 1 || flat.indices.length === 0
@@ -347,8 +362,11 @@ export function lodIssues(lod: LodDescriptor): LodIssue[] {
   return issues;
 }
 
-function toFwTier(tier: ResolvedLodTier): LodTier {
-  return tier.maxTriangles === null
-    ? { name: tier.name, density: tier.density }
-    : { name: tier.name, density: tier.density, maxTriangles: tier.maxTriangles };
+function toFwTier(tier: ResolvedLodTier, drawnTarget?: number): LodTier {
+  return {
+    name: tier.name,
+    density: tier.density,
+    ...(tier.maxTriangles === null ? {} : { maxTriangles: tier.maxTriangles }),
+    ...(drawnTarget === undefined ? {} : { targetTriangles: drawnTarget }),
+  };
 }

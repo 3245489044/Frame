@@ -21,6 +21,18 @@ import type { ActionIssue } from "./types.js";
 export const REPORT_SCHEMA = "scene-item-report/v1";
 export const REPORT_FILE_NAME = "report.json";
 
+/** 外部引用段（B1-3）：无 xref 的配方不写该字段（存量报告字节不变）。 */
+export interface ItemReportXref {
+  readonly proxyUsed: boolean;
+  readonly entries: readonly {
+    readonly asset: string;
+    readonly lockedHash: string | null;
+    readonly actualHash: string | null;
+    readonly state: "locked" | "follow" | "proxy";
+    readonly proxyUsed: boolean;
+  }[];
+}
+
 /** 单件报告顶层结构（段内字段保留原各 schema 命名，便于对账）。 */
 export interface ItemReport {
   readonly schema: typeof REPORT_SCHEMA;
@@ -43,6 +55,7 @@ export interface ItemReport {
   readonly build?: unknown;
   readonly preview?: unknown;
   readonly check?: unknown;
+  readonly xref?: ItemReportXref;
 }
 
 /** 报告文件绝对路径。 */

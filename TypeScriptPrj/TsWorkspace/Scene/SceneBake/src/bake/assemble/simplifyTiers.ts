@@ -8,8 +8,10 @@
  * 三条纪律：
  * 1. **逐网格折减、节点结构不动**：LOD 变的是几何密度，不是装配关系。节点/落点/材质槽
  *    原样保留，消费端换文件即可，不需要第二套节点表。
- * 2. **折不动的网格原样保留**：多材质槽网格（三角分组语义会被重排破坏）、带顶点色的网格
- *    （属性映射未实现）一律跳过并在报告里留痕，绝不悄悄产出一份错色的低模。
+ * 2. **折不动的网格原样保留**：多材质槽网格默认整件跳过（历史行为）；档位显式声明
+ *    `simplify` 后按 `preserve.materialBoundaries` 锁住跨槽边、按槽重建 primitive
+ *    （ProOptimizer 的 preserve material boundaries 语义）。分组映射不上或折后为空的
+ *    网格跳过并在报告里留痕，绝不悄悄产出一份错槽的低模。
  * 3. **目标达成如实登记**：折减率受合法性检查限制，达不到目标就记真实三角数，
  *    由 `lodIssues` 归到告警，不四舍五入成「差不多」。
  */
@@ -17,8 +19,8 @@
 import { computeTangents, simplifyMesh } from "scene-framework";
 import { writeGlb } from "../../glb/write.js";
 import { sha256Hex } from "../../hash.js";
-import type { ResolvedLodTier } from "../../recipe/budget.js";
-import type { BakedAsset, BakedMesh, BakedStats } from "./types.js";
+import { lodTierTargetTriangles, type ResolvedLodSimplify, type ResolvedLodTier } from "../../recipe/budget.js";
+import type { BakedAsset, BakedMesh, BakedStats, MeshSlot } from "./types.js";
 
 /** 单档产物（未落盘）。 */
 export interface LodTierBuild {
@@ -113,23 +115,64 @@ function meshArea(mesh: BakedMesh): number {
   return area;
 }
 
-/** 网格是否可折减：多材质槽网格暂不折（三角分组语义会被重排破坏）。
- * 顶点色网格已由 simplifyMesh 逐节点携带（塌边按面积加权继承），不再跳过。
- * 带纹向轴（aGrain / TEXCOORD_1）的网格经 `vec2s` 通道交给 simplifyMesh，存活端原样继承轴码，
- * 低模同样保留 TEXCOORD_1（P1 收尾：已给 simplifyMesh 加 vec2 通道继承）。 */
-function reducible(mesh: BakedMesh): boolean {
-  if (mesh.slots && mesh.slots.length > 0) return false;
-  return true;
+/** 逐三角材质槽分组：整组 `indices` 的三角顺序 → 槽下标（供 simplifyMesh 的 triangleGroups 用）。
+ * 槽三角表按顶点三元组匹配；任一三角匹配不上返回 null（上层按「跳过并留痕」处理，不猜分组）。 */
+function slotTriangleGroups(
+  mesh: BakedMesh,
+  slots: readonly MeshSlot[],
+): { groups: Uint8Array; materialIds: string[] } | null {
+  const triCount = Math.floor(mesh.indices.length / 3);
+  const lookup = new Map<string, number>();
+  for (let slotIndex = 0; slotIndex < slots.length; slotIndex++) {
+    const tris = (slots[slotIndex] as MeshSlot).triangles;
+    for (let at = 0; at + 2 < tris.length; at += 3) {
+      lookup.set(`${tris[at]},${tris[at + 1]},${tris[at + 2]}`, slotIndex);
+    }
+  }
+  const groups = new Uint8Array(triCount);
+  for (let tri = 0; tri < triCount; tri++) {
+    const key = `${mesh.indices[tri * 3]},${mesh.indices[tri * 3 + 1]},${mesh.indices[tri * 3 + 2]}`;
+    const slotIndex = lookup.get(key);
+    if (slotIndex === undefined) return null;
+    groups[tri] = slotIndex;
+  }
+  return { groups, materialIds: slots.map((slot) => slot.materialId) };
+}
+
+/** 按保留项的缺省口径传参：缺省与 simplifyMesh 默认一致（all true），只显式传 false。 */
+function simplifyPreserveOptions(preserve: ResolvedLodSimplify["preserve"] | undefined): {
+  preserveMaterialBoundaries?: boolean;
+  preserveBoundary?: boolean;
+  lockFeatureEdges?: boolean;
+} {
+  if (!preserve) return {};
+  return {
+    ...(preserve.materialBoundaries === false ? { preserveMaterialBoundaries: false } : {}),
+    ...(preserve.boundary === false ? { preserveBoundary: false } : {}),
+    ...(preserve.featureEdges === false ? { lockFeatureEdges: false } : {}),
+  };
 }
 
 function simplifyMeshOf(
   mesh: BakedMesh,
   targetTriangles: number,
   options: BuildLodTiersOptions,
-): { mesh: BakedMesh; skipped: boolean; collapsedEdges: number; rejectedCollapses: number } {
+  preserve: ResolvedLodSimplify["preserve"] | undefined,
+): { mesh: BakedMesh; skipped: boolean; hardSkip: boolean; collapsedEdges: number; rejectedCollapses: number } {
   const sourceTriangles = mesh.indices.length / 3;
-  if (!reducible(mesh) || sourceTriangles <= 8 || targetTriangles >= sourceTriangles) {
-    return { mesh, skipped: true, collapsedEdges: 0, rejectedCollapses: 0 };
+  if (sourceTriangles <= 8 || targetTriangles >= sourceTriangles) {
+    return { mesh, skipped: true, hardSkip: false, collapsedEdges: 0, rejectedCollapses: 0 };
+  }
+
+  const slots = mesh.slots && mesh.slots.length > 0 ? mesh.slots : null;
+  // 多材质槽网格走约束简化是**显式选择**：档位没声明 `simplify` 时按历史行为整件跳过，存量 LOD 档字节不变。
+  if (slots && preserve === undefined) {
+    return { mesh, skipped: true, hardSkip: true, collapsedEdges: 0, rejectedCollapses: 0 };
+  }
+  const grouping = slots ? slotTriangleGroups(mesh, slots) : null;
+  if (slots && !grouping) {
+    // 槽三角表与整组索引对不上（分组语义不可信）：整件跳过并留痕，不猜测槽归属。
+    return { mesh, skipped: true, hardSkip: true, collapsedEdges: 0, rejectedCollapses: 0 };
   }
 
   const simplified = simplifyMesh(
@@ -143,11 +186,28 @@ function simplifyMeshOf(
         ...(mesh.mask ? { aGMask: mesh.mask } : {}),
         ...(mesh.svar ? { aSVAR: mesh.svar } : {}),
       },
+      ...(grouping ? { triangleGroups: grouping.groups } : {}),
     },
-    { targetTriangles },
+    { targetTriangles, ...simplifyPreserveOptions(preserve) },
   );
   if (simplified.triangleCount === 0) {
-    return { mesh, skipped: true, collapsedEdges: 0, rejectedCollapses: 0 };
+    return { mesh, skipped: true, hardSkip: true, collapsedEdges: 0, rejectedCollapses: 0 };
+  }
+
+  // 多材质槽：按输出三角的分组重建槽表（塌边不跨槽边，故每槽三角数只降不串）。
+  let outSlots: MeshSlot[] | undefined;
+  if (grouping && simplified.triangleGroups) {
+    const byGroup: number[][] = grouping.materialIds.map(() => []);
+    const out = simplified.indices;
+    for (let tri = 0; tri < simplified.triangleGroups.length; tri++) {
+      const bucket = byGroup[simplified.triangleGroups[tri] as number];
+      if (!bucket) continue;
+      bucket.push(out[tri * 3] as number, out[tri * 3 + 1] as number, out[tri * 3 + 2] as number);
+    }
+    outSlots = grouping.materialIds
+      .map((materialId, index) => ({ materialId, triangles: Uint32Array.from(byGroup[index] as number[]) }))
+      .filter((slot) => slot.triangles.length > 0);
+    if (outSlots.length === 0) outSlots = undefined;
   }
 
   const tangents =
@@ -173,8 +233,10 @@ function simplifyMeshOf(
       svar: simplified.vec4s?.aSVAR ?? null,
       tangents,
       indices: simplified.indices,
+      ...(outSlots ? { slots: outSlots } : {}),
     },
     skipped: false,
+    hardSkip: false,
     collapsedEdges: simplified.collapsedEdges,
     rejectedCollapses: simplified.rejectedCollapses,
   };
@@ -219,7 +281,11 @@ export function buildLodTiers(
 
   for (const tier of tiers) {
     if (tier.density >= 1) continue;
-    const target = Math.max(4, options.targetTriangles ?? Math.round(asset.stats.uniqueTriangleCount * tier.density));
+    const preserve = tier.simplify?.preserve;
+    const target = Math.max(
+      4,
+      options.targetTriangles ?? lodTierTargetTriangles(tier, asset.stats.uniqueTriangleCount),
+    );
     if (tier.maxTriangles !== null && target > tier.maxTriangles) continue;
 
     const meshes: BakedMesh[] = [];
@@ -239,8 +305,8 @@ export function buildLodTiers(
     for (let index = 0; index < asset.meshes.length; index++) {
       const mesh = asset.meshes[index] as BakedMesh;
       const meshTarget = quotas[index] as number;
-      const result = simplifyMeshOf(mesh, meshTarget, options);
-      if (result.skipped && !reducible(mesh)) skippedMeshes.push(mesh.key);
+      const result = simplifyMeshOf(mesh, meshTarget, options, preserve);
+      if (result.hardSkip) skippedMeshes.push(mesh.key);
       meshes.push(result.mesh);
       collapsedEdges += result.collapsedEdges;
       rejectedCollapses += result.rejectedCollapses;

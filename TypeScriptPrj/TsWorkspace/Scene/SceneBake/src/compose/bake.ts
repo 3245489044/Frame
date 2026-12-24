@@ -93,6 +93,7 @@ export function composeAsset(
 
   const materials: BakeMaterial[] = [];
   const materialByDigest = new Map<string, BakeMaterial>();
+  const overrideMaterialsById = new Map<string, BakeMaterial>();
   const usedIds = new Set<string>();
 
   const meshes: BakedMesh[] = [];
@@ -104,10 +105,29 @@ export function composeAsset(
 
   for (const item of assembly.items) {
     const modelName = itemName(item.decl);
+    // B1-3：`overrides.material.slot.<槽 id> = <材质 id>` —— 把零件里该槽材质换成配方/材质库声明的那份
+    // （目标材质 id 不存在时 `loaded.materials.byId` 抛 `bake/material-missing`，不静默保留原材质）。
+    const slotOverrides = item.decl.overrides?.material?.slot ?? {};
+    const overrideKeySuffix = Object.keys(slotOverrides).length > 0 ? "|ovr" : "";
 
     // 本零件内部：材质 id → 归并后的材质（跨零件同名不同参时加指纹后缀）。
     const byPartMaterial = new Map<string, BakeMaterial>();
     for (const partMaterial of item.part.materials) {
+      const targetId = slotOverrides[partMaterial.id];
+      if (targetId !== undefined) {
+        let overrideMaterial = overrideMaterialsById.get(targetId);
+        if (!overrideMaterial) {
+          const source = loaded.materials.byId(targetId);
+          let id = source.id;
+          if (usedIds.has(id)) id = `${id}~ovr${targetId}`;
+          usedIds.add(id);
+          overrideMaterial = id === source.id ? source : { ...source, id };
+          materials.push(overrideMaterial);
+          overrideMaterialsById.set(targetId, overrideMaterial);
+        }
+        byPartMaterial.set(partMaterial.id, overrideMaterial);
+        continue;
+      }
       let material = materialByDigest.get(partMaterial.digest);
       if (!material) {
         let id = partMaterial.id;
@@ -136,7 +156,7 @@ export function composeAsset(
     for (const mesh of item.part.meshes) {
       const cached = partMeshByLocal.get(mesh.localIndex);
       if (cached !== undefined) continue;
-      const key = `${item.part.sha256.slice(0, 16)}:${mesh.localIndex}`;
+      const key = `${item.part.sha256.slice(0, 16)}:${mesh.localIndex}${overrideKeySuffix}`;
       const existing = meshIndexByKey.get(key);
       if (existing !== undefined) {
         partMeshByLocal.set(mesh.localIndex, existing);

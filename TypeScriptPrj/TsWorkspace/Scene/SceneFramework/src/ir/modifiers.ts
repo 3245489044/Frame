@@ -14,6 +14,124 @@
 
 export type ModifierStage = "shape" | "topology" | "emit";
 
+/**
+ * 子对象选择谓词（纯数据；对应 3ds Max Mesh/Poly Select 与 Selection Sets）。
+ *
+ * 语义：一张逐顶点 mask（未命中 = 不可动），算子只对选中的元素生效。
+ * 谓词是数据不是回调：`slot`（材质槽 id）、`attr`（命名 point 域属性区间）、`bbox`（世界/局部 AABB 轴区间）、
+ * 以及 `all` / `any` / `not` 组合。缺省（不写 selection）= 全选，存量行为逐位不变。
+ */
+export type ModifierSelection =
+  | { readonly by: "slot"; readonly id: string }
+  | {
+      readonly by: "attr";
+      readonly name: string;
+      readonly channel?: number;
+      readonly min?: number;
+      readonly max?: number;
+    }
+  | { readonly by: "bbox"; readonly axis: "x" | "y" | "z"; readonly min: number; readonly max: number }
+  | { readonly all: readonly ModifierSelection[] }
+  | { readonly any: readonly ModifierSelection[] }
+  | { readonly not: ModifierSelection };
+
+const SELECTION_BY_KEYS: Readonly<Record<string, readonly string[]>> = {
+  slot: ["by", "id"],
+  attr: ["by", "name", "channel", "min", "max"],
+  bbox: ["by", "axis", "min", "max"],
+};
+
+function selectionInvalid(where: string, message: string): ModifierError {
+  return new ModifierError("modifier/selection-invalid", `${where}: ${message}`, "selection");
+}
+
+/**
+ * 校验并规范化选择谓词（纯数据、无副作用；非法结构抛 `modifier/selection-invalid`）。
+ * 返回逐键拷贝的规范形态（去掉 `undefined` 可选键），保证进内容哈希的是稳定 JSON。
+ */
+export function parseModifierSelection(value: unknown, where = "selection"): ModifierSelection {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw selectionInvalid(where, "选择谓词必须是对象");
+  }
+  const v = value as Record<string, unknown>;
+  const keys = Object.keys(v).filter((key) => v[key] !== undefined);
+  if (keys.length === 0) throw selectionInvalid(where, "选择谓词不能为空对象");
+
+  const combinators = ["all", "any", "not"].filter((key) => key in v);
+  if (combinators.length > 0) {
+    if (combinators.length > 1 || keys.length !== 1) {
+      throw selectionInvalid(where, "组合谓词只能单独出现：{ all: [...] } / { any: [...] } / { not: {...} }");
+    }
+    const kind = combinators[0] as "all" | "any" | "not";
+    const inner = v[kind];
+    if (kind === "not") {
+      return { not: parseModifierSelection(inner, `${where}.not`) };
+    }
+    if (!Array.isArray(inner) || inner.length === 0) {
+      throw selectionInvalid(where, `${kind} 必须是非空谓词数组`);
+    }
+    const list = inner.map((item, index) => parseModifierSelection(item, `${where}.${kind}[${index}]`));
+    return kind === "all" ? { all: list } : { any: list };
+  }
+
+  const by = v["by"];
+  if (typeof by !== "string" || !(by in SELECTION_BY_KEYS)) {
+    throw selectionInvalid(where, `by 只接受 slot / attr / bbox（或组合谓词 all / any / not），实际 ${String(by)}`);
+  }
+  const allowed = SELECTION_BY_KEYS[by] as readonly string[];
+  for (const key of keys) {
+    if (!allowed.includes(key)) throw selectionInvalid(where, `by="${by}" 不认识键 "${key}"（可用 ${allowed.join(" / ")}）`);
+  }
+
+  if (by === "slot") {
+    const id = v["id"];
+    if (typeof id !== "string" || id.length === 0) throw selectionInvalid(where, "slot.id 必须是非空字符串");
+    return { by: "slot", id };
+  }
+  if (by === "bbox") {
+    const axis = v["axis"];
+    if (axis !== "x" && axis !== "y" && axis !== "z") {
+      throw selectionInvalid(where, `bbox.axis 只接受 x / y / z，实际 ${String(axis)}`);
+    }
+    const min = v["min"];
+    const max = v["max"];
+    if (typeof min !== "number" || !Number.isFinite(min) || typeof max !== "number" || !Number.isFinite(max)) {
+      throw selectionInvalid(where, "bbox.min / bbox.max 必须是有限数");
+    }
+    if (min > max) throw selectionInvalid(where, `bbox.min(${min}) 不能大于 bbox.max(${max})`);
+    return { by: "bbox", axis, min, max };
+  }
+
+  // by === "attr"
+  const name = v["name"];
+  if (typeof name !== "string" || name.length === 0) throw selectionInvalid(where, "attr.name 必须是非空字符串");
+  let channel: number | undefined;
+  if (v["channel"] !== undefined) {
+    if (typeof v["channel"] !== "number" || !Number.isInteger(v["channel"]) || v["channel"] < 0) {
+      throw selectionInvalid(where, "attr.channel 必须是非负整数");
+    }
+    channel = v["channel"];
+  }
+  const min = v["min"];
+  const max = v["max"];
+  if (min !== undefined && (typeof min !== "number" || !Number.isFinite(min))) {
+    throw selectionInvalid(where, "attr.min 必须是有限数");
+  }
+  if (max !== undefined && (typeof max !== "number" || !Number.isFinite(max))) {
+    throw selectionInvalid(where, "attr.max 必须是有限数");
+  }
+  if (typeof min === "number" && typeof max === "number" && min > max) {
+    throw selectionInvalid(where, `attr.min(${min}) 不能大于 attr.max(${max})`);
+  }
+  return {
+    by: "attr",
+    name,
+    ...(channel !== undefined ? { channel } : {}),
+    ...(typeof min === "number" ? { min } : {}),
+    ...(typeof max === "number" ? { max } : {}),
+  };
+}
+
 export interface ModifierDecl {
   /** 可选实例 id（诊断定位用；同一栈内唯一）。 */
   readonly id?: string;
@@ -21,6 +139,8 @@ export interface ModifierDecl {
   readonly params?: Readonly<Record<string, unknown>>;
   /** `false` = 保留在栈里但不执行（Blender 的显示器开关）。 */
   readonly enabled?: boolean;
+  /** 子对象选择谓词（缺省 = 全选）；仅 `supportsSelection: true` 的算子接受。 */
+  readonly selection?: ModifierSelection;
 }
 
 /**
@@ -47,11 +167,19 @@ export interface ModifierSchema {
   readonly conflicts?: readonly string[];
   /** 旧方言参数袋 → 本 modifier 的 canonical lowering 适配器（缺省表示旧方言不触发本算子）。 */
   readonly legacy?: ModifierLegacyAdapter;
+  /** 是否支持 `ModifierDecl.selection` 子对象选择谓词（缺省 false：声明了 selection 显式报错，不静默忽略）。 */
+  readonly supportsSelection?: boolean;
   readonly note?: string;
 }
 
 export class ModifierError extends Error {
-  readonly code: "modifier/unknown-op" | "modifier/duplicate-op" | "modifier/order-conflict" | "modifier/conflict";
+  readonly code:
+    | "modifier/unknown-op"
+    | "modifier/duplicate-op"
+    | "modifier/order-conflict"
+    | "modifier/conflict"
+    | "modifier/selection-invalid"
+    | "modifier/selection-unsupported";
   readonly op?: string;
   constructor(code: ModifierError["code"], message: string, op?: string) {
     super(message);
@@ -105,12 +233,22 @@ export class ModifierRegistry<TValue, TContext = unknown> {
     const active = decls.filter((decl) => decl.enabled !== false);
     const seenIds = new Set<string>();
     for (const decl of active) {
-      this.schemaOf(decl.op);
+      const schema = this.schemaOf(decl.op);
       if (decl.id !== undefined) {
         if (seenIds.has(decl.id)) {
           throw new ModifierError("modifier/conflict", `修改器实例 id 重复: ${decl.id}`, decl.op);
         }
         seenIds.add(decl.id);
+      }
+      if (decl.selection !== undefined) {
+        if (schema.supportsSelection !== true) {
+          throw new ModifierError(
+            "modifier/selection-unsupported",
+            `修改器 "${decl.op}" 不支持 selection 选择谓词（未声明 supportsSelection）`,
+            decl.op,
+          );
+        }
+        parseModifierSelection(decl.selection, `${decl.id ?? decl.op}.selection`);
       }
     }
     const indexed = active.map((decl, index) => ({ decl, index, order: this.schemaOf(decl.op).order }));

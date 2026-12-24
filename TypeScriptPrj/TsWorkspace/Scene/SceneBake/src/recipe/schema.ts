@@ -51,6 +51,28 @@ export interface PreviewBudget {
   environmentIntensity?: number;
 }
 
+/** LOD 档简化目标口径（约束简化）：ratio = 源唯一三角数 × value；triangles = 目标三角数；vertices = 目标顶点数。 */
+export interface LodTierSimplifyTarget {
+  readonly mode: "ratio" | "triangles" | "vertices";
+  readonly value: number;
+}
+
+/** LOD 档简化保留项：true = 该边界/特征不参与塌边。缺省按各开关自身默认（见 `budget.ts`）。 */
+export interface LodTierSimplifyPreserve {
+  /** 保留材质槽边界（默认 true）：两侧三角槽不同的边不塌。 */
+  readonly materialBoundaries?: boolean;
+  /** 保留开放边界（默认 true）：边界顶点不参与塌边。 */
+  readonly boundary?: boolean;
+  /** 锁定折角特征边（默认 true）：超过折痕角的边不塌。 */
+  readonly featureEdges?: boolean;
+}
+
+/** LOD 档简化声明（对应 ProOptimizer / MultiRes 的「目标口径 + 保留项」）。 */
+export interface LodTierSimplifyBudget {
+  readonly target?: LodTierSimplifyTarget;
+  readonly preserve?: LodTierSimplifyPreserve;
+}
+
 /** LOD 档位声明（配方侧形态，字段缺省由 `planLodTiers` 补）。 */
 export interface LodTierBudget {
   readonly name: string;
@@ -58,6 +80,8 @@ export interface LodTierBudget {
   readonly density: number;
   /** 该档预算上限；不传时高精度档沿用 budget.maxTriangles。 */
   readonly maxTriangles?: number;
+  /** 约束简化声明；不传 = 历史行为（密度反推目标、保留全部边界）。 */
+  readonly simplify?: LodTierSimplifyBudget;
 }
 
 /** 多档 LOD 登记：只登记描述与哈希，不强制一次产三档 GLB。 */
@@ -318,6 +342,41 @@ export interface ComposeConstraintDecl {
   targetAnchor?: string;
 }
 
+/**
+ * 外部引用声明（XRef，B1-3）：把 `model` 的本地 GLB 绑定到一个稳定资产身份 + 内容锁。
+ *
+ * - `asset`：`AssetId`（`ns/name@version`，version 必写，否则 `xref/version-mismatch`）；
+ * - `hash`：内容锁 `sha256:<hex>`（也接受裸 64 位 hex）；与零件实际 sha256 不符时：
+ *   `update: "locked"`（给了 hash 时的缺省）报 `xref/stale`；`update: "follow"` 以实际为准并记录；
+ *   不给 `hash` = 首次引用自动取（等价 follow）；
+ * - `proxy`：代理描述；`plan` 显式开 `proxy` 模式时不读实体 GLB 用占位节点，烘焙期缺实体报 `xref/proxy-unresolved`。
+ */
+export interface ComposeXrefDecl {
+  asset: string;
+  hash?: string;
+  update?: "locked" | "follow";
+  proxy?: { maxTriangles: number };
+}
+
+/**
+ * 覆盖集（B1-3，`OverrideSet` 的受限子集）：真正改产物，不再是只进缓存键的空壳。
+ *
+ * - `transform.*`：本地变换覆盖（无 `loc` 时替换 offset/yaw/scale；有 `loc` 时作为本地增量后乘）；
+ * - `material.slot.<slotId>`：把零件里 id 为 `<slotId>` 的槽材质换成同 id 的配方/材质库材质；
+ * - `enabled: false`：条目保留声明但不进入计划/产物。
+ */
+export interface ComposeOverridesDecl {
+  transform?: {
+    offset?: Vec3Tuple;
+    yaw?: number;
+    scale?: number;
+  };
+  material?: {
+    slot?: Record<string, string>;
+  };
+  enabled?: boolean;
+}
+
 /** 装配条目：引用一件已烘好的 .glb（GLB 型）或注册表程序化件（Builder 型）作为零件，按 loc 规则摆放。 */
 export interface ComposeItemDecl {
   /** 条目身份：约束的 target 与诊断都按它定位；缺省按出现序号定位。 */
@@ -337,10 +396,15 @@ export interface ComposeItemDecl {
   /** 均匀缩放。 */
   scale?: number;
   /**
-   * 变体参数（模板 bindings）：只参与身份与缓存键，不改零件几何。
+   * 变体参数（模板 bindings，legacy）：只参与身份与缓存键，不改零件几何。
    * 同一零件的不同 bindings 是两个变体，各自留一份计划对象与缓存条目。
+   * 要真正改产物请用 `overrides`（B1-3）。
    */
   bindings?: Readonly<Record<string, string | number | boolean>>;
+  /** 外部引用（GLB 型专用）：资产身份 + 内容锁 + 代理（B1-3）。 */
+  xref?: ComposeXrefDecl;
+  /** 覆盖集（B1-3）：本地变换 / 材质槽 / 启用开关。 */
+  overrides?: ComposeOverridesDecl;
   /** 约束声明：按依赖顺序求解，结果直接改写该条目的放置矩阵。 */
   constraints?: ComposeConstraintDecl[];
   tags?: string[];

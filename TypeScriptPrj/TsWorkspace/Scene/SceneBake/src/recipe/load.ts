@@ -5,7 +5,7 @@
  */
 
 import type { Diagnostic, LocContext, ProceduralLocRule, SceneDecl } from "scene-framework";
-import { IrGraph, evaluateGraph, validateSceneDecl } from "scene-framework";
+import { IrGraph, evaluateGraph, parseAssetId, validateSceneDecl } from "scene-framework";
 import type { DependencyRef } from "scene-framework";
 import {
   recipeDependencyIndex,
@@ -109,6 +109,133 @@ export interface LoadRecipeOptions {
  * 这条互斥不是洁癖：如果两者并存，同一个场景里既有「现造几何」又有「复用零件」，
  * 那「不重复构建」就无从保证——同一片栅栏可能既被装配引进来、又被 decl 重造一遍。
  */
+/**
+ * B1-3：`compose.items[].xref` 校验。
+ * - 只能挂在 GLB 型条目（`model`）上（Builder 件是程序化现造，没有外部文件可引用）；
+ * - `asset` 必须形如 `ns/name@version` 且 version 必写（否则 `xref/version-mismatch`）；
+ * - `hash` 是内容锁（`sha256:<64 hex>` 或裸 64 hex）；`update:"locked"` 必须给锁；
+ * - `proxy.maxTriangles` 必须是正整数。
+ */
+function validateItemXref(item: Record<string, unknown>, hasModel: boolean): void {
+  const xref = item.xref as Record<string, unknown> | null;
+  if (!xref || typeof xref !== "object" || Array.isArray(xref)) {
+    throw new SceneBakeError("recipe/compose-invalid", "compose.items[].xref 必须是对象", { item });
+  }
+  if (!hasModel) {
+    throw new SceneBakeError("recipe/compose-invalid", "compose.items[].xref 只能用于 GLB 型条目（需要 model 字段）", { item });
+  }
+  const asset = xref.asset;
+  const parsed = typeof asset === "string" ? parseAssetId(asset) : null;
+  if (!parsed || parsed.version === undefined) {
+    throw new SceneBakeError(
+      "xref/version-mismatch",
+      `compose.items[].xref.asset 必须形如 ns/name@version（缺版本无法锁），实际 ${String(asset)}`,
+      { item, asset },
+    );
+  }
+  if (xref.hash !== undefined) {
+    if (typeof xref.hash !== "string" || !XREF_HASH_PATTERN.test(xref.hash)) {
+      throw new SceneBakeError(
+        "recipe/compose-invalid",
+        "compose.items[].xref.hash 必须是 sha256:<64 位 hex>（或裸 64 位 hex）",
+        { item, hash: xref.hash },
+      );
+    }
+  }
+  if (xref.update !== undefined && xref.update !== "locked" && xref.update !== "follow") {
+    throw new SceneBakeError("recipe/compose-invalid", 'compose.items[].xref.update 只能是 "locked" 或 "follow"', {
+      item,
+      update: xref.update,
+    });
+  }
+  if (xref.update === "locked" && xref.hash === undefined) {
+    throw new SceneBakeError("recipe/compose-invalid", 'compose.items[].xref.update="locked" 必须同时给 hash 锁', { item });
+  }
+  if (xref.proxy !== undefined) {
+    const proxy = xref.proxy as Record<string, unknown> | null;
+    const maxTriangles = proxy && typeof proxy === "object" ? (proxy as Record<string, unknown>)["maxTriangles"] : undefined;
+    if (!proxy || typeof proxy !== "object" || Array.isArray(proxy) || typeof maxTriangles !== "number" || !Number.isInteger(maxTriangles) || maxTriangles <= 0) {
+      throw new SceneBakeError(
+        "recipe/compose-invalid",
+        "compose.items[].xref.proxy 必须是 { maxTriangles: 正整数 }",
+        { item, proxy: xref.proxy },
+      );
+    }
+  }
+}
+
+/**
+ * B1-3：`compose.items[].overrides` 校验（`OverrideSet` 的受限子集，不认识的键一律显式报错，
+ * 防止「写了个不存在的覆盖键，产物却静默不变」）。
+ */
+function validateItemOverrides(item: Record<string, unknown>): void {
+  const overrides = item.overrides as Record<string, unknown> | null;
+  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
+    throw new SceneBakeError("recipe/compose-invalid", "compose.items[].overrides 必须是对象", { item });
+  }
+  for (const key of Object.keys(overrides)) {
+    if (key !== "transform" && key !== "material" && key !== "enabled") {
+      throw new SceneBakeError(
+        "recipe/compose-invalid",
+        `compose.items[].overrides.${key} 不认识（可用 transform / material / enabled）`,
+        { item, key },
+      );
+    }
+  }
+  if (overrides.enabled !== undefined && typeof overrides.enabled !== "boolean") {
+    throw new SceneBakeError("recipe/compose-invalid", "compose.items[].overrides.enabled 必须是布尔", { item });
+  }
+  if (overrides.transform !== undefined) {
+    const transform = overrides.transform as Record<string, unknown> | null;
+    if (!transform || typeof transform !== "object" || Array.isArray(transform)) {
+      throw new SceneBakeError("recipe/compose-invalid", "compose.items[].overrides.transform 必须是对象", { item });
+    }
+    for (const key of Object.keys(transform)) {
+      if (key !== "offset" && key !== "yaw" && key !== "scale") {
+        throw new SceneBakeError(
+          "recipe/compose-invalid",
+          `compose.items[].overrides.transform.${key} 不认识（可用 offset / yaw / scale）`,
+          { item, key },
+        );
+      }
+    }
+    if (transform.offset !== undefined && (!Array.isArray(transform.offset) || transform.offset.length !== 3 || transform.offset.some((v) => typeof v !== "number" || !Number.isFinite(v)))) {
+      throw new SceneBakeError("recipe/compose-invalid", "compose.items[].overrides.transform.offset 必须是 3 元有限数数组", { item });
+    }
+    if (transform.yaw !== undefined && (typeof transform.yaw !== "number" || !Number.isFinite(transform.yaw))) {
+      throw new SceneBakeError("recipe/compose-invalid", "compose.items[].overrides.transform.yaw 必须是有限数", { item });
+    }
+    if (transform.scale !== undefined && (typeof transform.scale !== "number" || !Number.isFinite(transform.scale) || transform.scale <= 0)) {
+      throw new SceneBakeError("recipe/compose-invalid", "compose.items[].overrides.transform.scale 必须是正有限数", { item });
+    }
+  }
+  if (overrides.material !== undefined) {
+    const material = overrides.material as Record<string, unknown> | null;
+    if (!material || typeof material !== "object" || Array.isArray(material)) {
+      throw new SceneBakeError("recipe/compose-invalid", "compose.items[].overrides.material 必须是对象", { item });
+    }
+    for (const key of Object.keys(material)) {
+      if (key !== "slot") {
+        throw new SceneBakeError("recipe/compose-invalid", `compose.items[].overrides.material.${key} 不认识（可用 slot）`, { item, key });
+      }
+    }
+    if (material.slot !== undefined) {
+      const slot = material.slot as Record<string, unknown> | null;
+      if (!slot || typeof slot !== "object" || Array.isArray(slot)) {
+        throw new SceneBakeError("recipe/compose-invalid", "compose.items[].overrides.material.slot 必须是 { 槽 id: 材质 id }", { item });
+      }
+      for (const [slotId, target] of Object.entries(slot)) {
+        if (slotId.length === 0 || typeof target !== "string" || target.length === 0) {
+          throw new SceneBakeError("recipe/compose-invalid", `compose.items[].overrides.material.slot.${slotId} 必须是材质 id 字符串`, { item, slotId });
+        }
+      }
+    }
+  }
+}
+
+/** xref 锁格式：`sha256:<64 hex>` 或裸 64 hex。 */
+const XREF_HASH_PATTERN = /^(?:sha256:)?[0-9a-fA-F]{64}$/;
+
 function normalizeCompose(value: unknown, decl: unknown, recipePath: string): ComposeDecl | null {
   if (value === undefined || value === null) return null;
   if (decl !== undefined) {
@@ -151,6 +278,12 @@ function normalizeCompose(value: unknown, decl: unknown, recipePath: string): Co
           );
         }
       }
+    }
+    if (item.xref !== undefined) {
+      validateItemXref(item, hasModel);
+    }
+    if (item.overrides !== undefined) {
+      validateItemOverrides(item);
     }
     if (item.constraints !== undefined) {
       if (!Array.isArray(item.constraints)) {
@@ -563,9 +696,13 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     }
   }
   if (compose) {
-    for (const item of compose.items as readonly { readonly model?: unknown }[]) {
+    for (const item of compose.items as readonly { readonly model?: unknown; readonly xref?: { readonly asset?: unknown } }[]) {
       if (typeof item.model === "string" && item.model.length > 0) {
         dependencies.push({ kind: "asset", key: resolve(dirname(absolute), item.model) });
+      }
+      // B1-3：外部引用按资产身份也登记一条依赖（反查「谁引用了 prop/fence_panel@2」）。
+      if (item.xref && typeof item.xref.asset === "string" && item.xref.asset.length > 0) {
+        dependencies.push({ kind: "asset", key: `xref:${item.xref.asset}` });
       }
     }
   }

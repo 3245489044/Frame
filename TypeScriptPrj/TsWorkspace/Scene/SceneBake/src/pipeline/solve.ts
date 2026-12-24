@@ -14,7 +14,7 @@ import {
 } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
 import { contentHash } from "../hash.js";
-import { planCompose } from "../compose/plan.js";
+import { planCompose, type ComposeXrefStatus } from "../compose/plan.js";
 import { createBuiltinProps } from "../bake/assemble/props.js";
 import { auditParamNames } from "../bake/params/paramAudit.js";
 import type { PropParamSchema } from "../content/props/shared.js";
@@ -50,11 +50,18 @@ export interface PlannedScene {
   readonly diagnostics: readonly Diagnostic[];
   readonly errorCount: number;
   readonly warningCount: number;
+  /** 仅装配模式的 xref 解析状态（B1-3；其他模式缺省）。 */
+  readonly xrefs?: readonly ComposeXrefStatus[];
+}
+
+/** 求解选项（B1-3）：`proxy` 只影响 `xref.proxy` 条目（计划/预览不读实体 GLB）。 */
+export interface PlanRecipeOptions {
+  readonly proxy?: boolean;
 }
 
 /** 纯求解，不写盘。 */
-export function planRecipe(loaded: LoadedRecipe): PlannedScene {
-  if (loaded.compose) return planComposed(loaded);
+export function planRecipe(loaded: LoadedRecipe, options: PlanRecipeOptions = {}): PlannedScene {
+  if (loaded.compose) return planComposed(loaded, options.proxy === true);
 
   const provider = new CompositeLocProvider([
     new DeclaredLocProvider(loaded.decl),
@@ -114,10 +121,10 @@ export function planRecipe(loaded: LoadedRecipe): PlannedScene {
 }
 
 /** 装配模式的计划：结构与常规同构，只是对象来自零件节点 × 落点。 */
-function planComposed(loaded: LoadedRecipe): PlannedScene {
+function planComposed(loaded: LoadedRecipe, proxy: boolean): PlannedScene {
   const props = createBuiltinProps();
   try {
-    const resolved = planCompose(loaded, props.descriptors);
+    const resolved = planCompose(loaded, props.descriptors, proxy ? { proxy: true } : {});
     const diagnostics: Diagnostic[] = [...loaded.issues.map((issue) => ({
       severity: "error" as const,
       code: issue.code,
@@ -157,6 +164,7 @@ function planComposed(loaded: LoadedRecipe): PlannedScene {
       diagnostics,
       errorCount,
       warningCount,
+      ...(resolved.xrefs.length > 0 ? { xrefs: resolved.xrefs } : {}),
     };
   } finally {
     props.dispose();

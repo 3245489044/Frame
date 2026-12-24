@@ -19,6 +19,8 @@ export interface LodTier {
   readonly density: number;
   /** 该档预算上限；不传则不做预算对账。 */
   readonly maxTriangles?: number;
+  /** 显式目标三角数（覆盖 density 估算；不传则按 density × source 估算）。 */
+  readonly targetTriangles?: number;
 }
 
 /** 单档方案：估算目标三角数 + 折减比例 + 预算判定。 */
@@ -68,6 +70,12 @@ function assertTier(tier: LodTier, seen: Set<string>): void {
       maxTriangles: tier.maxTriangles,
     });
   }
+  if (tier.targetTriangles !== undefined && (!Number.isFinite(tier.targetTriangles) || tier.targetTriangles < 0)) {
+    throw new LodError("lod/invalid-tier", `档位 ${tier.name} 的 targetTriangles 必须是非负有限数`, {
+      name: tier.name,
+      targetTriangles: tier.targetTriangles,
+    });
+  }
 }
 
 /**
@@ -87,7 +95,10 @@ export function planLodTiers(sourceTriangles: number, tiers: readonly LodTier[] 
   const seen = new Set<string>();
   const plans = tiers.map((tier) => {
     assertTier(tier, seen);
-    const target = Math.max(0, Math.round(sourceTriangles * tier.density));
+    const target =
+      tier.targetTriangles !== undefined
+        ? Math.max(0, Math.round(tier.targetTriangles))
+        : Math.max(0, Math.round(sourceTriangles * tier.density));
     const reductionRatio = sourceTriangles > 0 ? 1 - target / sourceTriangles : 0;
     const withinBudget = tier.maxTriangles === undefined ? null : target <= tier.maxTriangles;
     const plan: LodTierPlan = {

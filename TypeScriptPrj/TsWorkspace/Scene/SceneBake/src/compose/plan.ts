@@ -11,7 +11,9 @@
 
 import {
   mat4Compose,
+  mat4Identity,
   mat4Multiply,
+  parseAssetId,
   ProceduralLocProvider,
   quatFromEuler,
   RecipeCache,
@@ -20,10 +22,10 @@ import {
 } from "scene-framework";
 import { isAbsolute, join, resolve } from "node:path";
 import { solvePlacement, type PlacementConstraint } from "../bake/assemble/constraint.js";
-import { SceneBakeError } from "../errors.js";
+import { SceneBakeError, isSceneBakeError } from "../errors.js";
 import { exists } from "../io.js";
 import { type LoadedRecipe } from "../recipe/load.js";
-import type { ComposeConstraintDecl, ComposeItemDecl } from "../recipe/schema.js";
+import type { ComposeConstraintDecl, ComposeItemDecl, ComposeXrefDecl, Vec3Tuple } from "../recipe/schema.js";
 import { type PartGlb, readPartGlb, transformBounds } from "./part.js";
 import { buildPartFromDescriptor } from "./builderPart.js";
 import type { PartDescriptorRegistry } from "../content/props/shared.js";
@@ -34,15 +36,36 @@ export interface ComposePlacement {
   readonly matrix: readonly number[];
 }
 
+/** xref 解析结果（B1-3）：进计划 params、报告与诊断，也是「过期检测」的唯一读数。 */
+export interface ComposeXrefStatus {
+  readonly asset: string;
+  /** 声明里的内容锁（规范化 64 位 hex；未声明 = null）。 */
+  readonly lockedHash: string | null;
+  /** 零件实际内容 sha256（代理占位时为 null）。 */
+  readonly actualHash: string | null;
+  /** locked = 锁与实体一致；follow = 无锁或 follow 模式接受实际值；proxy = 代理占位未读实体。 */
+  readonly state: "locked" | "follow" | "proxy";
+  readonly proxyUsed: boolean;
+}
+
+export interface ComposeResolveOptions {
+  /** 计划/预览用（B1-3）：对声明 `xref.proxy` 的条目产出占位节点、不读实体 GLB（缺省 false，存量行为不变）。 */
+  readonly proxy?: boolean;
+}
+
 export interface ComposeResolvedItem {
   readonly decl: ComposeItemDecl;
   readonly part: PartGlb;
   readonly placements: readonly ComposePlacement[];
+  /** 仅声明了 `xref` 的条目带。 */
+  readonly xref?: ComposeXrefStatus;
 }
 
 export interface ComposeAssembly {
   readonly items: readonly ComposeResolvedItem[];
   readonly diagnostics: readonly Diagnostic[];
+  /** 所有声明了 xref 的条目的解析状态（按条目顺序）。 */
+  readonly xrefs: readonly ComposeXrefStatus[];
 }
 
 /** 零件缓存键版本：零件解析语义变了才升。 */
@@ -122,6 +145,104 @@ function placementFromDecl(decl: ComposeItemDecl): readonly ComposePlacement[] {
     { x: scale, y: scale, z: scale },
   );
   return [{ id: "static", matrix }];
+}
+
+function localTransformMatrix(offset: Vec3Tuple, yaw: number, scale: number): readonly number[] {
+  return mat4Compose(
+    { x: offset[0], y: offset[1], z: offset[2] },
+    quatFromEuler({ x: 0, y: yaw, z: 0 }),
+    { x: scale, y: scale, z: scale },
+  );
+}
+
+/**
+ * 覆盖集 `overrides.transform` 的落点语义（B1-3）：
+ * - 无 `loc`（单份落点）：`offset / yaw / scale` 逐字段覆盖 decl 同名字段；
+ * - 有 `loc`（loc 规则多份落点）：作为本地增量矩阵，对每个落点矩阵后乘（绕零件原点偏移 / 偏航 / 缩放）。
+ * 不写 `overrides.transform` 原样返回（逐位零漂移）。
+ */
+function applyTransformOverride(
+  decl: ComposeItemDecl,
+  placements: readonly ComposePlacement[],
+): readonly ComposePlacement[] {
+  const transform = decl.overrides?.transform;
+  if (!transform) return placements;
+  if (!decl.loc) {
+    const offset = transform.offset ?? decl.offset ?? [0, 0, 0];
+    const yaw = transform.yaw ?? decl.yaw ?? 0;
+    const scale = transform.scale ?? decl.scale ?? 1;
+    return [{ id: placements[0]?.id ?? "static", matrix: localTransformMatrix(offset, yaw, scale) }];
+  }
+  const local = localTransformMatrix(transform.offset ?? [0, 0, 0], transform.yaw ?? 0, transform.scale ?? 1);
+  return placements.map((placement) => ({ id: placement.id, matrix: mat4Multiply(placement.matrix, local) }));
+}
+
+/** 规范化 xref 锁：去 `sha256:` 前缀、小写（声明期已校验格式）。 */
+export function normalizeXrefHash(hash: string): string {
+  return hash.replace(/^sha256:/i, "").toLowerCase();
+}
+
+/**
+ * xref 锁校验（B1-3）：
+ * - 有锁且与实体实际 sha256 一致 → `locked`；
+ * - 有锁但不一致：`update:"follow"` 接受并记为 `follow`；否则（缺省 locked）抛 `xref/stale`；
+ * - 无锁（首次引用 = follow 语义）→ 记实际值为 `follow`，写不写锁由调用方决定。
+ */
+function resolveXrefStatus(decl: ComposeItemDecl, xref: ComposeXrefDecl, actualHash: string): ComposeXrefStatus {
+  const parsed = parseAssetId(xref.asset);
+  if (!parsed || parsed.version === undefined) {
+    throw new SceneBakeError("xref/version-mismatch", `xref.asset 必须形如 ns/name@version，实际 ${xref.asset}`, {
+      asset: xref.asset,
+      model: itemName(decl),
+    });
+  }
+  const lockedHash = xref.hash === undefined ? null : normalizeXrefHash(xref.hash);
+  const actual = actualHash.toLowerCase();
+  if (lockedHash === null) {
+    return { asset: xref.asset, lockedHash: null, actualHash: actual, state: "follow", proxyUsed: false };
+  }
+  if (lockedHash === actual) {
+    return { asset: xref.asset, lockedHash, actualHash: actual, state: "locked", proxyUsed: false };
+  }
+  if (xref.update === "follow") {
+    return { asset: xref.asset, lockedHash, actualHash: actual, state: "follow", proxyUsed: false };
+  }
+  throw new SceneBakeError(
+    "xref/stale",
+    `外部引用 ${xref.asset}（${itemName(decl)}）已过期：锁 ${lockedHash.slice(0, 12)}… ≠ 实体 ${actual.slice(0, 12)}…（重烘被引零件后请更新 xref.hash，或改 update:"follow"）`,
+    { asset: xref.asset, lockedHash, actualHash: actual, model: itemName(decl) },
+  );
+}
+
+/**
+ * 代理占位零件（B1-3）：计划/预览代理模式用，不读实体 GLB。
+ * 只产出一个以资产名为 id 的占位节点（零矩阵），材质 / 网格 / 锚点 / 碰撞体为空。
+ */
+function proxyPart(decl: ComposeItemDecl, xref: ComposeXrefDecl): PartGlb {
+  const id = decl.id ?? xref.asset;
+  return {
+    path: "",
+    sha256: "",
+    name: xref.asset,
+    materials: [],
+    meshes: [],
+    nodes: [
+      {
+        name: id,
+        id,
+        kind: "proxy",
+        loc: "static",
+        matrix: mat4Identity(),
+        meshIndex: 0,
+        tags: ["xref:proxy"],
+        materialId: "",
+        localIndex: 0,
+      },
+    ],
+    anchors: [],
+    colliders: [],
+    triangleCount: 0,
+  };
 }
 
 function basenameOf(model: string): string {
@@ -261,7 +382,7 @@ function applyConstraints(items: ComposeResolvedItem[]): ComposeResolvedItem[] {
       placements = solvePlacements(placements, target.placements, request, item.decl);
     }
 
-    solved[position] = { decl: item.decl, part: item.part, placements };
+    solved[position] = { ...item, placements };
     state.set(position, "done");
   };
 
@@ -273,6 +394,7 @@ export function resolveCompose(
   loaded: LoadedRecipe,
   store: PartStore = new PartStore(),
   descriptors?: PartDescriptorRegistry,
+  options: ComposeResolveOptions = {},
 ): ComposeAssembly {
   const compose = loaded.compose;
   if (!compose) throw new SceneBakeError("compose/missing", "配方没有 compose 段");
@@ -280,17 +402,57 @@ export function resolveCompose(
   const provider = new ProceduralLocProvider(loaded.rules);
   const items: ComposeResolvedItem[] = [];
   const diagnostics: Diagnostic[] = [];
+  const xrefs: ComposeXrefStatus[] = [];
 
   for (const decl of compose.items) {
+    // overrides.enabled=false：声明保留、条目跳过（不读零件、不进计划/产物）。
+    if (decl.overrides?.enabled === false) continue;
     let part: PartGlb;
+    let xrefStatus: ComposeXrefStatus | undefined;
     if (decl.kind) {
       if (!descriptors) {
         throw new SceneBakeError("compose/descriptor-missing", `程序化件 ${decl.kind} 未接入描述器表`);
       }
       part = store.loadBuilder(decl.kind, decl.params ?? {}, loaded.materials, descriptors);
     } else {
-      part = store.load(decl.model!, resolvePartPath(loaded.path, decl.model!), decl.bindings);
+      const model = decl.model!;
+      const xref = decl.xref;
+      const proxyDeclared = xref?.proxy !== undefined;
+      if (xref && proxyDeclared && options.proxy === true) {
+        // 计划/预览代理模式：不读实体 GLB，只给占位节点。
+        part = proxyPart(decl, xref);
+        xrefStatus = {
+          asset: xref.asset,
+          lockedHash: xref.hash === undefined ? null : normalizeXrefHash(xref.hash),
+          actualHash: null,
+          state: "proxy",
+          proxyUsed: true,
+        };
+      } else {
+        let partPath: string;
+        try {
+          partPath = resolvePartPath(loaded.path, model);
+        } catch (error) {
+          if (isSceneBakeError(error) && error.code === "compose/part-missing" && xref) {
+            if (proxyDeclared) {
+              throw new SceneBakeError(
+                "xref/proxy-unresolved",
+                `外部引用 ${xref.asset} 声明了 proxy，但实体零件缺失（${model}）：烘焙/实体模式必须解析到实体 GLB`,
+                { asset: xref.asset, model },
+              );
+            }
+            throw new SceneBakeError("xref/missing", `外部引用 ${xref.asset} 的零件不存在: ${model}`, {
+              asset: xref.asset,
+              model,
+            });
+          }
+          throw error;
+        }
+        part = store.load(model, partPath, decl.bindings);
+        if (xref) xrefStatus = resolveXrefStatus(decl, xref, part.sha256);
+      }
     }
+    if (xrefStatus) xrefs.push(xrefStatus);
 
     let placements: readonly ComposePlacement[];
     if (decl.loc) {
@@ -300,11 +462,12 @@ export function resolveCompose(
     } else {
       placements = placementFromDecl(decl);
     }
+    placements = applyTransformOverride(decl, placements);
 
-    items.push({ decl, part, placements });
+    items.push({ decl, part, placements, ...(xrefStatus ? { xref: xrefStatus } : {}) });
   }
 
-  return { items: applyConstraints(items), diagnostics };
+  return { items: applyConstraints(items), diagnostics, xrefs };
 }
 
 function matrixAt(placement: readonly number[], local: readonly number[]): readonly number[] {
@@ -319,6 +482,7 @@ export function placementTag(decl: ComposeItemDecl, modelName: string, placement
 export function planCompose(
   loaded: LoadedRecipe,
   descriptors?: PartDescriptorRegistry,
+  options: ComposeResolveOptions = {},
 ): {
   objects: {
     key: string;
@@ -349,8 +513,9 @@ export function planCompose(
     max: { x: number; y: number; z: number };
   }[];
   diagnostics: readonly Diagnostic[];
+  xrefs: readonly ComposeXrefStatus[];
 } {
-  const assembly = resolveCompose(loaded, undefined, descriptors);
+  const assembly = resolveCompose(loaded, undefined, descriptors, options);
   const objects: ReturnType<typeof planCompose>["objects"] = [];
   const anchors: ReturnType<typeof planCompose>["anchors"] = [];
   const colliders: ReturnType<typeof planCompose>["colliders"] = [];
@@ -360,6 +525,16 @@ export function planCompose(
     // 变体参数进计划身份：bindings 变化必须换 planHash（否则两个变体共享缓存产物）。
     const params: Record<string, unknown> = { model: modelName };
     if (item.decl.bindings) params["bindings"] = { ...item.decl.bindings };
+    // B1-3：覆盖集与外部引用解析结果进计划身份（改 overrides / 被引零件变了 → planHash 必变）。
+    if (item.decl.overrides) params["overrides"] = item.decl.overrides;
+    if (item.xref) {
+      params["xref"] = {
+        asset: item.xref.asset,
+        hash: item.xref.actualHash ?? item.xref.lockedHash,
+        state: item.xref.state,
+        proxyUsed: item.xref.proxyUsed,
+      };
+    }
 
     for (const placement of item.placements) {
       const placementId = placementTag(item.decl, modelName, placement.id);
@@ -405,5 +580,5 @@ export function planCompose(
     }
   }
 
-  return { objects, anchors, colliders, diagnostics: assembly.diagnostics };
+  return { objects, anchors, colliders, diagnostics: assembly.diagnostics, xrefs: assembly.xrefs };
 }

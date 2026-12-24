@@ -9,7 +9,7 @@
 
 import { LodError, planLodTiers, type LodTier } from "scene-framework";
 import { SceneBakeError } from "../errors.js";
-import type { AtlasBudget, LodBudget, PreviewBudget, PreviewRenderer } from "./schema.js";
+import type { AtlasBudget, LodBudget, LodTierSimplifyBudget, PreviewBudget, PreviewRenderer } from "./schema.js";
 
 export const DEFAULT_PREVIEW_BUDGET: Readonly<Required<PreviewBudget>> = {
   size: 192,
@@ -33,6 +33,40 @@ export interface ResolvedLodTier {
   readonly name: string;
   readonly density: number;
   readonly maxTriangles: number | null;
+  /** 约束简化（仅在配方声明了 `simplify` 时出现；缺省键不写，保证存量档位形态逐位不变）。 */
+  readonly simplify?: ResolvedLodSimplify;
+}
+
+/** 约束简化的解析形态（目标口径 + 保留项，缺省值全部落定）。 */
+export interface ResolvedLodSimplify {
+  readonly target: { readonly mode: "ratio" | "triangles" | "vertices"; readonly value: number } | null;
+  readonly preserve: {
+    readonly materialBoundaries: boolean;
+    readonly boundary: boolean;
+    readonly featureEdges: boolean;
+  };
+}
+
+const SIMPLIFY_TARGET_MODES = new Set(["ratio", "triangles", "vertices"]);
+
+/**
+ * 单档唯一三角目标：声明了 `simplify.target` 就按显式口径算，否则按 density × 源唯一三角数（历史口径）。
+ * 顶点口径按闭合流形 F ≈ 2V 反推（`vertices = V` → 目标三角数 = 2 × (V − 2)）。
+ */
+export function lodTierTargetTriangles(
+  tier: Pick<ResolvedLodTier, "density" | "simplify">,
+  sourceTriangles: number,
+): number {
+  const target = tier.simplify?.target;
+  if (!target) return Math.round(sourceTriangles * tier.density);
+  switch (target.mode) {
+    case "ratio":
+      return Math.round(sourceTriangles * target.value);
+    case "triangles":
+      return Math.round(target.value);
+    case "vertices":
+      return Math.round(2 * Math.max(0, target.value - 2));
+  }
 }
 
 export interface ResolvedLodBudget {
@@ -157,6 +191,42 @@ export function normalizeTextureSize(size: number): number {
   return best;
 }
 
+function resolveLodSimplify(tierName: string, simplify: LodTierSimplifyBudget): ResolvedLodSimplify {
+  const invalid = (message: string, detail: Record<string, unknown> = {}): SceneBakeError =>
+    new SceneBakeError("recipe/budget-invalid", `budget.lod.tiers[${tierName}].simplify: ${message}`, {
+      tier: tierName,
+      ...detail,
+    });
+  let target: ResolvedLodSimplify["target"] = null;
+  if (simplify.target !== undefined) {
+    const t = simplify.target;
+    if (!SIMPLIFY_TARGET_MODES.has(t.mode)) {
+      throw invalid(`target.mode 只接受 ratio / triangles / vertices，实际: ${String(t.mode)}`, { value: t.mode });
+    }
+    if (typeof t.value !== "number" || !Number.isFinite(t.value) || t.value <= 0) {
+      throw invalid(`target.value 必须是正有限数，实际: ${String(t.value)}`, { value: t.value });
+    }
+    if (t.mode === "ratio" && t.value > 1) {
+      throw invalid(`target.mode="ratio" 的 value 必须落在 (0, 1]，实际: ${String(t.value)}`, { value: t.value });
+    }
+    target = { mode: t.mode, value: t.value };
+  }
+  const p = simplify.preserve ?? {};
+  for (const [key, value] of Object.entries(p)) {
+    if (value !== undefined && typeof value !== "boolean") {
+      throw invalid(`preserve.${key} 必须是布尔，实际: ${String(value)}`, { key });
+    }
+  }
+  return {
+    target,
+    preserve: {
+      materialBoundaries: p.materialBoundaries ?? true,
+      boundary: p.boundary ?? true,
+      featureEdges: p.featureEdges ?? true,
+    },
+  };
+}
+
 /** 解析档位表：高精度档缺预算时沿用单件上限，其余档不设上限。 */
 function resolveLodTiers(
   layer: LodBudget | ResolvedLodBudget,
@@ -170,6 +240,7 @@ function resolveLodTiers(
     name: tier.name,
     density: tier.density,
     maxTriangles: tier.maxTriangles ?? (tier.density >= 1 ? fallbackMaxTriangles : null),
+    ...(tier.simplify !== undefined ? { simplify: resolveLodSimplify(tier.name, tier.simplify) } : {}),
   }));
 }
 

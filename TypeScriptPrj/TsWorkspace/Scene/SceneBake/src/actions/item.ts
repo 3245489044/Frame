@@ -16,7 +16,7 @@ import { runBake, type BuildSlice } from "./bake.js";
 import { runCheck } from "./check.js";
 import { runPlan } from "./plan.js";
 import { runPreview, type PreviewSlice } from "./preview.js";
-import { writeReport, reportPath, type ItemReport } from "./report.js";
+import { writeReport, reportPath, type ItemReport, type ItemReportXref } from "./report.js";
 import { assertOutputPath } from "./boundary.js";
 import type { ActionResult, ActionIssue } from "./types.js";
 import type { PlanFile } from "../pipeline/solve.js";
@@ -129,6 +129,14 @@ function pick(data: Record<string, unknown>, key: string): unknown {
   return data[key];
 }
 
+/** B1-3：取计划环节产出的 xref 段（无 xref 的配方返回 undefined）。 */
+function pickXref(data: Record<string, unknown>): ItemReportXref | undefined {
+  const raw = data["xref"];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const candidate = raw as ItemReportXref;
+  return Array.isArray(candidate.entries) ? candidate : undefined;
+}
+
 /**
  * 报告里的计划只保留凭据与摘要，不再把展开后的每个节点/矩阵抄进 JSON。
  * `plan` 是烘焙的中间结果：它的价值是 planHash 与计数，不是给人读的坐标表；
@@ -172,6 +180,7 @@ interface ReportAccum {
   buildSlice?: unknown;
   previewSlice?: unknown;
   checkSlice?: unknown;
+  xref?: ItemReportXref;
   errors: ActionIssue[];
   warnings: ActionIssue[];
 }
@@ -197,6 +206,7 @@ function flushReport(workDir: string, accum: ReportAccum, stage: ItemReport["sta
     ...(accum.buildSlice ? { build: accum.buildSlice } : {}),
     ...(accum.previewSlice ? { preview: accum.previewSlice } : {}),
     ...(accum.checkSlice ? { check: accum.checkSlice } : {}),
+    ...(accum.xref ? { xref: accum.xref } : {}),
   };
   writeReport(workDir, report);
 }
@@ -220,6 +230,7 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
     accum.recipeHash = typeof plan.data["recipeHash"] === "string" ? plan.data["recipeHash"] : undefined;
     accum.planHash = typeof plan.data["planHash"] === "string" ? plan.data["planHash"] : undefined;
     accum.planSlice = pick(plan.data, "planSlice");
+    accum.xref = pickXref(plan.data);
     flushReport(workDir, accum, "plan", false);
     return plan;
   }
@@ -228,6 +239,7 @@ export function runBakeItem(params: BakeItemParams): ActionResult {
   accum.recipeHash = typeof plan.data["recipeHash"] === "string" ? plan.data["recipeHash"] : undefined;
   accum.planHash = typeof plan.data["planHash"] === "string" ? plan.data["planHash"] : undefined;
   accum.planSlice = pick(plan.data, "planSlice");
+  accum.xref = pickXref(plan.data);
   accum.warnings = plan.warnings;
 
   const bake = runBake({

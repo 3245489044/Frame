@@ -43,6 +43,11 @@ export interface SimplifyMeshSource {
    * 与 vec2s 同规则：塌边时由存活端原样继承（不做混合），焊接节点取首顶点值。
    */
   readonly vec4s?: Readonly<Record<string, ArrayLike<number>>> | null;
+  /**
+   * 可选逐三角分组（材质槽 id，长度 = 源三角数，缺省全 0）。
+   * 用于多材质槽网格的简化：输出 `triangleGroups` 按三角原样继承，供写端按槽重建 primitive。
+   */
+  readonly triangleGroups?: ArrayLike<number> | null;
 }
 
 /** 执行参数（全部可选，缺省取门禁口径）。 */
@@ -65,6 +70,16 @@ export interface SimplifyMeshOptions {
   readonly creaseDegrees?: number;
   /** 锁定折角超过 creaseDegrees 的特征边（默认 true）：保外形骨架，只压平坦区。 */
   readonly lockFeatureEdges?: boolean;
+  /**
+   * 保留材质边界（默认 true）：源带 `triangleGroups` 时，两个相邻三角分组不同的边
+   * 是材质接缝，禁止塌掉——否则槽边界会随几何合并漂移（对应 3ds Max ProOptimizer 的 preserve material boundaries）。
+   */
+  readonly preserveMaterialBoundaries?: boolean;
+  /**
+   * 保留开放边界（默认 true = 历史行为：边界顶点不参与塌边）。
+   * 置 false 允许边界顶点塌边（开放壳件可继续降面，但轮廓边会收）。
+   */
+  readonly preserveBoundary?: boolean;
   /** 塌边次数上限（防御性），默认 4 × 源三角数。 */
   readonly maxCollapses?: number;
 }
@@ -80,6 +95,8 @@ export interface SimplifyMeshResult {
   readonly vec2s: Record<string, Float32Array> | null;
   /** 可选 vec4 顶点通道（按源通道名对应，每顶点 4 个）；源网格未给 vec4s 时为 null。 */
   readonly vec4s: Record<string, Float32Array> | null;
+  /** 可选逐三角分组（按输出三角对齐）；源网格未给 triangleGroups 时为 null。 */
+  readonly triangleGroups: Uint8Array | null;
   readonly indices: Uint32Array;
   readonly vertexCount: number;
   readonly triangleCount: number;
@@ -104,6 +121,8 @@ interface ResolvedExecute {
   readonly creaseDegrees: number;
   readonly creaseCos: number;
   readonly lockFeatureEdges: boolean;
+  readonly preserveMaterialBoundaries: boolean;
+  readonly preserveBoundary: boolean;
   readonly maxDisplacementRatio: number;
   readonly maxCollapses: number;
 }
@@ -121,6 +140,8 @@ function resolveOptions(options: SimplifyMeshOptions): ResolvedExecute {
   const creaseDegrees = options.creaseDegrees ?? 40;
   const maxDisplacementRatio = options.maxDisplacementRatio ?? 0.75;
   const lockFeatureEdges = options.lockFeatureEdges ?? true;
+  const preserveMaterialBoundaries = options.preserveMaterialBoundaries ?? true;
+  const preserveBoundary = options.preserveBoundary ?? true;
   const creaseCos = Math.cos((creaseDegrees * Math.PI) / 180);
 
   for (const [label, value] of [
@@ -149,6 +170,8 @@ function resolveOptions(options: SimplifyMeshOptions): ResolvedExecute {
     creaseDegrees,
     creaseCos,
     lockFeatureEdges,
+    preserveMaterialBoundaries,
+    preserveBoundary,
     maxDisplacementRatio,
     maxCollapses: options.maxCollapses ?? 0,
   };
@@ -337,6 +360,10 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       }
     }
   }
+  const triangleGroups = source.triangleGroups ?? null;
+  if (triangleGroups && triangleGroups.length !== inputTriangleCount) {
+    throw new Error(`triangleGroups 长度必须等于源三角数: ${triangleGroups.length} vs ${inputTriangleCount}`);
+  }
   if (inputTriangleCount <= params.targetTriangles) {
     // 已经达标：原样返回（不重建顶点，避免无意义的重排改变身份）。
     const normals = new Float32Array(inputVertexCount * 3);
@@ -347,6 +374,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       colors: colors ? Float32Array.from(colors) : null,
       vec2s: vec2s ? Object.fromEntries(vec2Names.map((name) => [name, Float32Array.from(vec2s[name] as ArrayLike<number>)])) : null,
       vec4s: vec4s ? Object.fromEntries(vec4Names.map((name) => [name, Float32Array.from(vec4s[name] as ArrayLike<number>)])) : null,
+      triangleGroups: triangleGroups ? Uint8Array.from(triangleGroups) : null,
       indices: Uint32Array.from(indices),
       vertexCount: inputVertexCount,
       triangleCount: inputTriangleCount,
@@ -451,6 +479,8 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   const triA: number[] = [];
   const triB: number[] = [];
   const triC: number[] = [];
+  /** 逐三角分组（材质槽 id）；塌边不改变存活三角的归属。 */
+  const triGroup: number[] = [];
   let weldedDegenerate = 0;
   for (let tri = 0; tri < inputTriangleCount; tri++) {
     const a = nodeOf[indices[tri * 3] as number] as number;
@@ -463,6 +493,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     triA.push(a);
     triB.push(b);
     triC.push(c);
+    triGroup.push(triangleGroups ? Number(triangleGroups[tri] ?? 0) : 0);
   }
 
   const triCount = triA.length;
@@ -593,12 +624,23 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     if (seamNodes[a] === 1 || seamNodes[b] === 1) return;
     // 特征边锁定：折角超过阈值的边是外形骨架（裙褶棱、盒角、护板边沿）。
     // 塌掉它外形就平了，而 QEM 代价几乎不涨，所以这里直接禁塌。
-    if (params.lockFeatureEdges) {
+    if (params.lockFeatureEdges || (params.preserveMaterialBoundaries && triangleGroups)) {
       const shared = sharedTriangles(a, b);
       if (shared.length === 2) {
-        const n0 = faceNormalOf(shared[0] as number);
-        const n1 = faceNormalOf(shared[1] as number);
-        if (Math.abs(n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2]) < params.creaseCos) return;
+        // 材质边界保留（ProOptimizer preserve material boundaries 语义）：
+        // 两侧三角属于不同材质槽的边是槽接缝，塌掉会让槽边界漂移、primitive 重排。
+        if (
+          params.preserveMaterialBoundaries &&
+          triangleGroups &&
+          (triGroup[shared[0] as number] ?? 0) !== (triGroup[shared[1] as number] ?? 0)
+        ) {
+          return;
+        }
+        if (params.lockFeatureEdges) {
+          const n0 = faceNormalOf(shared[0] as number);
+          const n1 = faceNormalOf(shared[1] as number);
+          if (Math.abs(n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2]) < params.creaseCos) return;
+        }
       }
     }
     const key = edgeKey(a, b);
@@ -657,7 +699,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
 
     const shared = sharedTriangles(a, b);
     if (shared.length !== 2) continue; // 边已消失或非流形：拓扑在变，静默跳过。
-    if (isBoundary(a) || isBoundary(b)) {
+    if (params.preserveBoundary && (isBoundary(a) || isBoundary(b))) {
       rejectedCollapses++;
       continue;
     }
@@ -796,6 +838,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
   const outVec4s: Record<string, number[]> = {};
   for (const name of vec4Names) outVec4s[name] = [];
   const outIndices: number[] = [];
+  const outGroups: number[] = [];
 
   // 折痕感知法线：只在夹角小于 creaseDegrees 的相邻面之间平均。
   // 全网平均会把裙褶、靴筒口这类硬边抹成一条灰带（LOD1 裙面上那圈暗条纹），
@@ -882,6 +925,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
       continue;
     }
     outIndices.push(emit(a, tri), emit(b, tri), emit(c, tri));
+    outGroups.push(triGroup[tri] ?? 0);
     outputTriangles++;
   }
 
@@ -896,6 +940,7 @@ export function simplifyMesh(source: SimplifyMeshSource, options: SimplifyMeshOp
     vec4s: vec4s
       ? Object.fromEntries(vec4Names.map((name) => [name, Float32Array.from(outVec4s[name] as number[])]))
       : null,
+    triangleGroups: triangleGroups ? Uint8Array.from(outGroups) : null,
     indices: Uint32Array.from(outIndices),
     vertexCount: outPositions.length / 3,
     triangleCount: outputTriangles,

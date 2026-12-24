@@ -17,7 +17,7 @@
  */
 
 import type * as THREE from "three";
-import { ModifierRegistry, type ModifierDecl } from "scene-framework";
+import { ModifierRegistry, parseModifierSelection, type ModifierDecl } from "scene-framework";
 import { SceneBakeError } from "../../errors.js";
 import { mirrorGeometry } from "../../content/props/mirrorGeometry.js";
 import { MIRROR_PARAM, readMirrorSpec } from "../../recipe/mirror.js";
@@ -419,7 +419,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const EXPLICIT_MODIFIER_KEYS: ReadonlySet<string> = new Set(["id", "op", "params", "enabled"]);
+const EXPLICIT_MODIFIER_KEYS: ReadonlySet<string> = new Set(["id", "op", "params", "enabled", "selection"]);
 
 /**
  * 新方言：`params.modifiers = [{ id?, op, params?, enabled? }]`。
@@ -442,7 +442,7 @@ export function readExplicitModifiers(
     }
     for (const key of Object.keys(item)) {
       if (!EXPLICIT_MODIFIER_KEYS.has(key)) {
-        throw new SceneBakeError("modifier/param-invalid", `${at}: 不认识的键 "${key}"（可用 id / op / params / enabled）`, { key });
+        throw new SceneBakeError("modifier/param-invalid", `${at}: 不认识的键 "${key}"（可用 id / op / params / enabled / selection）`, { key });
       }
     }
     const op = item["op"];
@@ -468,11 +468,34 @@ export function readExplicitModifiers(
     if (item["params"] !== undefined && !isPlainObject(item["params"])) {
       throw new SceneBakeError("modifier/param-invalid", `${at}.params 必须是对象`, { value: item["params"] });
     }
+    // 选择谓词（B1-2）：结构在读取期按 scene-framework 纯数据校验；当前烘焙侧几何算子均未声明
+    // supportsSelection —— 写了 selection 一律显式报错（不静默忽略变成全选）。
+    if (item["selection"] !== undefined) {
+      if (geometryModifiers.schemaOf(op).supportsSelection !== true) {
+        throw new SceneBakeError(
+          "modifier/selection-unsupported",
+          `${at}: 修改器 "${op}" 不支持 selection 选择谓词（烘焙侧几何算子暂未声明 supportsSelection）`,
+          { op },
+        );
+      }
+      try {
+        parseModifierSelection(item["selection"], `${at}.selection`);
+      } catch (error) {
+        throw new SceneBakeError(
+          "modifier/selection-invalid",
+          error instanceof Error ? error.message : String(error),
+          { value: item["selection"] },
+        );
+      }
+    }
     const decl: ModifierDecl = {
       op,
       ...(item["id"] === undefined ? {} : { id: item["id"] as string }),
       ...(item["enabled"] === undefined ? {} : { enabled: item["enabled"] as boolean }),
       ...(item["params"] === undefined ? {} : { params: item["params"] as Record<string, unknown> }),
+      ...(item["selection"] === undefined
+        ? {}
+        : { selection: parseModifierSelection(item["selection"], `${at}.selection`) }),
     };
     out.push(decl);
   });

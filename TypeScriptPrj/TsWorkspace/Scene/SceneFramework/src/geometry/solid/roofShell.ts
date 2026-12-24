@@ -80,6 +80,99 @@ interface OrientedPlane {
   readonly topIds: readonly number[];
 }
 
+/** XZ 投影下 (a, b, c) 的有向二倍面积（>0 = 逆时针）。 */
+function cross2XZ(a: Vec3, b: Vec3, c: Vec3): number {
+  return (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+}
+
+/**
+ * 平面环（XZ 投影）的三角化，返回按环序排列的顶点下标三元组。
+ * - 无共线细分点（普通凸多边形）→ 恒走「首顶点扇形」`[0, i, i+1]`（与旧 `polygon(ids)` 逐位一致，零漂移）；
+ * - 存在共线点（檐口起翘把水平边界边细分后，檐边上多出若干共线顶点）：扇形三角化必然产生 XZ 面积 0 的
+ *   退片（檐边被拉成一根「弦」或一片竖直檐幕，起翘曲线从顶面丢失）；两侧同时被细分时任何扇心都会退化
+ *   → 改用 XZ 平面耳切（Ear Clipping）：每次切下「凸且不含其它环点」的耳，优先面积最大者（避免细长针片），
+ *   共线尖角自动跳过（不产生退化三角）。凸多边形任一耳切结果都是合法三角化，逐段贴合檐边折线。
+ */
+export function triangulateRoofRingXZ(points: readonly Vec3[]): Array<readonly [number, number, number]> {
+  const n = points.length;
+  if (n === 3) return [[0, 1, 2]];
+  let collinear = false;
+  for (let i = 0; i < n; i += 1) {
+    const a = points[(i + n - 1) % n] as Vec3;
+    const b = points[i] as Vec3;
+    const c = points[(i + 1) % n] as Vec3;
+    if (Math.abs(cross2XZ(a, b, c)) <= 1e-9) {
+      collinear = true;
+      break;
+    }
+  }
+  if (!collinear) {
+    const tris: Array<readonly [number, number, number]> = [];
+    for (let i = 1; i + 1 < n; i += 1) tris.push([0, i, i + 1]);
+    return tris;
+  }
+  let signed = 0;
+  for (let i = 0; i < n; i += 1) {
+    const a = points[i] as Vec3;
+    const b = points[(i + 1) % n] as Vec3;
+    signed += a[0] * b[2] - b[0] * a[2];
+  }
+  const sign = signed > 0 ? 1 : -1;
+  const ring: number[] = [];
+  for (let i = 0; i < n; i += 1) ring.push(i);
+  const inTri = (p: Vec3, a: Vec3, b: Vec3, c: Vec3): boolean => {
+    const d1 = cross2XZ(a, b, p) * sign;
+    const d2 = cross2XZ(b, c, p) * sign;
+    const d3 = cross2XZ(c, a, p) * sign;
+    return d1 >= -1e-12 && d2 >= -1e-12 && d3 >= -1e-12;
+  };
+  const tris: Array<readonly [number, number, number]> = [];
+  while (ring.length > 3) {
+    const m = ring.length;
+    let bestPos = -1;
+    let bestScore = 0;
+    let fallbackPos = -1;
+    let fallbackScore = 1e-12;
+    for (let p = 0; p < m; p += 1) {
+      const ia = ring[(p + m - 1) % m] as number;
+      const ib = ring[p] as number;
+      const ic = ring[(p + 1) % m] as number;
+      const a = points[ia] as Vec3;
+      const b = points[ib] as Vec3;
+      const c = points[ic] as Vec3;
+      const cr = cross2XZ(a, b, c) * sign;
+      if (!(cr > 1e-12)) continue;
+      if (cr > fallbackScore) {
+        fallbackScore = cr;
+        fallbackPos = p;
+      }
+      let blocked = false;
+      for (const q of ring) {
+        if (q === ia || q === ib || q === ic) continue;
+        if (inTri(points[q] as Vec3, a, b, c)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      if (cr > bestScore) {
+        bestScore = cr;
+        bestPos = p;
+      }
+    }
+    if (bestPos < 0) bestPos = fallbackPos; // 无严格耳：取最大凸角（防御退化环）
+    if (bestPos < 0) {
+      // 全为共线/凹点（退化环）：丢弃一个共线顶点，不再产生面片
+      ring.splice(0, 1);
+      continue;
+    }
+    tris.push([ring[(bestPos + m - 1) % m] as number, ring[bestPos] as number, ring[(bestPos + 1) % m] as number]);
+    ring.splice(bestPos, 1);
+  }
+  if (ring.length === 3) tris.push([ring[0] as number, ring[1] as number, ring[2] as number]);
+  return tris;
+}
+
 /** 生成闭合屋面壳。 */
 export function roofShell(planes: readonly SolidRoofPlane[], options: RoofShellOptions): SolidMesh {
   const thickness = options.thickness;
@@ -278,15 +371,16 @@ export function roofShell(planes: readonly SolidRoofPlane[], options: RoofShellO
 
   for (const plane of oriented) {
     const ids = plane.topIds;
-    const n = ids.length;
-    for (let i = 1; i + 1 < n; i++) {
-      builder.polygon([ids[0] as number, ids[i] as number, ids[i + 1] as number], plane.normal);
+    // 三角化：普通平面 → 首顶点扇形（与旧 polygon(ids) 逐位一致）；起翘细分后的檐边平面 → XZ 耳切（见 triangulateRoofRingXZ）。
+    const tris = triangulateRoofRingXZ(plane.points);
+    for (const [a, b, c] of tris) {
+      builder.triangle(ids[a] as number, ids[b] as number, ids[c] as number, plane.normal);
     }
     if (soffit) {
       const down: Vec3 = [-plane.normal[0], -plane.normal[1], -plane.normal[2]];
       const bottoms = ids.map((id, k) => bottomIdOf(id, plane.points[k] as Vec3));
-      for (let i = 1; i + 1 < n; i++) {
-        builder.polygon([bottoms[0] as number, bottoms[i] as number, bottoms[i + 1] as number], down);
+      for (const [a, b, c] of tris) {
+        builder.triangle(bottoms[a] as number, bottoms[b] as number, bottoms[c] as number, down);
       }
     }
   }

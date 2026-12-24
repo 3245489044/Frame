@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SQLite;
 using System.Linq;
@@ -72,6 +72,24 @@ public static class SqliteSchemaProbe
         command.Parameters.AddWithValue("@table", table);
         command.Parameters.AddWithValue("@column", column);
         return command.ExecuteScalar() is not null;
+    }
+
+    /// <summary>PRAGMA table_info 列名列表（按表列顺序；参数化表名）。</summary>
+    public static IReadOnlyList<string> TableInfoColumnNames(SQLiteConnection connection, string table)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (string.IsNullOrWhiteSpace(table))
+            throw new ArgumentException("表名不能为空", nameof(table));
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM pragma_table_info(@table);";
+        command.Parameters.AddWithValue("@table", table);
+        using var reader = command.ExecuteReader();
+        var columns = new List<string>();
+        while (reader.Read())
+        {
+            if (!reader.IsDBNull(0)) columns.Add(reader.GetString(0));
+        }
+        return columns;
     }
 
     public static bool TableExists(string databasePath, string table)

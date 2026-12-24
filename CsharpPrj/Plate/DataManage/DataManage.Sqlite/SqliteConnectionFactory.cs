@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Data.SQLite;
 using System.IO;
 
@@ -36,6 +36,16 @@ public static class SqliteConnectionFactory
 
     public static string BuildReadOnlyConnectionString(string path, bool pooling = true)
         => BuildConnectionString(path, readOnly: true, pooling);
+
+    /// <summary>按既有连接串重新打开连接（复用 DataSource/Pooling，只读与 PRAGMA 按统一策略初始化）。</summary>
+    public static SQLiteConnection OpenFromConnectionString(string connectionString, bool readOnly = false)
+    {
+        if (string.IsNullOrWhiteSpace(connectionString))
+            throw new ArgumentException("连接串不能为空。", nameof(connectionString));
+        var builder = new SQLiteConnectionStringBuilder(connectionString);
+        var options = new SqliteOpenOptions { ReadOnly = readOnly, Pooling = builder.Pooling };
+        return Open(builder.DataSource, options);
+    }
 
     public static SQLiteConnection Open(string path, SqliteOpenOptions? options = null)
     {

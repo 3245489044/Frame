@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Data.SQLite;
 using System.Globalization;
 
@@ -50,6 +50,37 @@ public static class SqliteDatabaseMaintenance
         ArgumentNullException.ThrowIfNull(connection);
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>PRAGMA quick_check 首标量文本（无异常时通常为 ok）。</summary>
+    public static string QuickCheck(SQLiteConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA quick_check;";
+        var value = command.ExecuteScalar();
+        return value is null or DBNull ? string.Empty : Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+    }
+
+    /// <summary>PRAGMA foreign_key_check 违例行数（无违例为 0）。</summary>
+    public static int ForeignKeyCheckRowCount(SQLiteConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_key_check;";
+        using var reader = command.ExecuteReader();
+        var count = 0;
+        while (reader.Read()) count++;
+        return count;
+    }
+
+    /// <summary>把连接 synchronous 设为 NORMAL（WAL 下降低 fsync 开销）。</summary>
+    public static void SetSynchronousNormal(SQLiteConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA synchronous=NORMAL;";
         command.ExecuteNonQuery();
     }
 

@@ -129,7 +129,6 @@ public static class ContextAssetVisibilityPolicy
             _ => 0,
         };
     }
-}
 
 /// <summary>由规范化事实投影出的资产草稿（资产 ID / 存储由宿主适配）。</summary>
 public sealed record ContextAssetDraft(

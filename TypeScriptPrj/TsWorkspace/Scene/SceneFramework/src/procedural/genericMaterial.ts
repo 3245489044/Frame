@@ -199,6 +199,8 @@ function resolveFrequency(
 /**
  * 双轴米制节距换算：支持 `pitchMeters` 为 [pitchU, pitchV] 数组或单值。
  * 返回 [freqU, freqV]（当前坐标口径下的周期数）。
+ * B1（周期正确性）：烘焙贴图按 tile 无缝拼接要求整数周期；不取整会让 tileJitter 边界跳变、
+ * gridSeam 末行被截断、cellSpots 3×3 邻格无法环绕。取最近整数（下限 1），声明偏差由配方侧校准。
  */
 function resolvePitchPair(
   signal: SignalDecl,
@@ -218,7 +220,10 @@ function resolvePitchPair(
     pu = num(raw, fallback, 1e-4, 1024);
     pv = pu;
   }
-  return [num(scale / pu, fallback, 1e-4, 1024), num(scale / pv, fallback, 1e-4, 1024)];
+  return [
+    Math.max(1, Math.round(num(scale / pu, fallback, 1e-4, 1024))),
+    Math.max(1, Math.round(num(scale / pv, fallback, 1e-4, 1024))),
+  ];
 }
 
 /** 双轴节距（米）原值，用于把宽度米数换算成格子内比例。 */
@@ -315,7 +320,8 @@ export function evaluateSignal(
       return cellSpots(
         u,
         v,
-        resolveFrequency(signal, tiling, 34, normalizeMeters),
+        // B1：3×3 邻格 hash 需整数周期才能跨 tile 环绕（注释承诺"接缝处不会断"）。
+        Math.max(1, Math.round(resolveFrequency(signal, tiling, 34, normalizeMeters))),
         num(cover, 0.55, 0, 1),
         num(p.radius, 0.5, 0.01, 1),
         // P1：无字面量 seed 时保持 0（canonical 逐值不变）；变体由编译层注入 params.seed。
@@ -361,7 +367,9 @@ export function evaluateSignal(
     }
     case "trafficWear": {
       const scale = normalizeMeters ? tiling?.tileMeters ?? 1 : 1;
-      const freq = num((p.noiseScale as number | undefined) ?? 2, 2, 0.01, 128) * scale;
+      const raw = num((p.noiseScale as number | undefined) ?? 2, 2, 0.01, 128) * scale;
+      // B1：烘焙坐标（米制，normalizeMeters=false）下 tileFbm 需整数周期；UV 口径（预设）保持旧值零漂移。
+      const freq = normalizeMeters ? raw : Math.max(1, Math.round(raw));
       return trafficWear(u, v, freq, seed, num(p.intensity, 0.4, 0, 1));
     }
     case "edgeGrime": {
@@ -373,7 +381,9 @@ export function evaluateSignal(
     }
     case "wetness": {
       const scale = normalizeMeters ? tiling?.tileMeters ?? 1 : 1;
-      const freq = num((p.noiseScale as number | undefined) ?? 2, 2, 0.01, 128) * scale;
+      const raw = num((p.noiseScale as number | undefined) ?? 2, 2, 0.01, 128) * scale;
+      // B1：烘焙坐标（米制）下整数周期；UV 口径保持旧值零漂移。
+      const freq = normalizeMeters ? raw : Math.max(1, Math.round(raw));
       return wetness(u, v, freq, seed, num(p.coverage, 0.2, 0, 1));
     }
     default:

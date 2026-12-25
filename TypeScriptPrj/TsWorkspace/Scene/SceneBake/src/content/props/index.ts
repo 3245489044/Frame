@@ -35,6 +35,7 @@ import { createImplicitProp } from "./implicit.js";
 import { createQuadTopologyProp } from "./quadTopology.js";
 import { createPatchLayoutProp } from "./patchLayout.js";
 import { createParamGridProp } from "./paramGrid.js";
+import { createFaceCageProp } from "./faceCage.js";
 import { createRugProp, rugDescriptor } from "./rug.js";
 import { createLampCeilingProp, lampCeilingDescriptor } from "./lampCeiling.js";
 
@@ -90,6 +91,8 @@ export function createBuiltinProps(): BuiltinProps {
     // 参数域族：拓扑铺在平 (u,v) 域、形状交给映射函数。整张覆盖型曲面 + 域内留孔，
     // 孔边按径向投到椭圆，不产生角部帐篷。仍然排在最后，既有 kind 顺序逐位不变。
     createParamGridProp(emit),
+    // 脸部规范四边笼（FaceCage v1）：眼/口为真孔环，复用 ops.subdiv(cage:"polygon")。
+    createFaceCageProp(emit),
     // 内饰程序化件（compose 通道）：地毯 / 吸顶灯。追加在末尾，既有 kind 顺序逐位不变。
     createRugProp(emitGroup),
     createLampCeilingProp(emitGroup),

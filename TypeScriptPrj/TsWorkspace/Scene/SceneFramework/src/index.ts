@@ -431,6 +431,7 @@ export {
 export type {
   SurfaceChannelsDecl,
   BakedTexture,
+  BakedTextureMetrics,
   TextureQualityReport,
   TextureRepetitionReport,
   BakeAbortSignal,
@@ -440,6 +441,8 @@ export {
   resolveChannels,
   bakeDepthPixels,
   measureTextureQuality,
+  measureBakedTexture,
+  lumaOfSRGB,
   bakeTexture,
   bakeTextureCooperative,
   textureQuality,

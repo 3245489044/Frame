@@ -29,9 +29,21 @@ export interface SurfaceChannelsDecl {
   readonly depth?: boolean;
 }
 
-/** 烘焙产物：在旧三通道基础上可选 depth 灰度图。 */
+/** 烘焙产物：在旧三通道基础上可选 depth 灰度图；附带单遍采样已得到的高度范围统计（供质量指标免重采样复用）。 */
 export interface BakedTexture extends ReturnType<typeof bakeMapPixels> {
   depth: Uint8ClampedArray | null;
+  heightRange: number;
+  heightMin: number;
+  heightMax: number;
+}
+
+/** B2：从已烘产物直接计算的完整质量指标（0 额外采样；BakedTextureMetrics 取代审计侧重采样 + 自算循环）。 */
+export interface BakedTextureMetrics extends TextureQualityReport {
+  roughSpan: number;
+  albedoMean: number;
+  albedoRelStdPct: number;
+  albedoRangePct: number;
+  seamAlbedoDelta: number;
 }
 
 /** 贴图质量门禁指标。 */
@@ -460,7 +472,8 @@ export function bakeTexture(
   }
 
   // 旧产物字段保持原名；未启用通道时调用方不得消费对应数组。
-  return { albedo: buffers.albedo, normal: buffers.normal, orm: buffers.orm, depth };
+  const hs = heightStats(buffers.heightClamped);
+  return { albedo: buffers.albedo, normal: buffers.normal, orm: buffers.orm, depth, ...hs };
 }
 
 /** 协作取消信号最小口径（不引 DOM lib，Worker / Node 均可直接给出）。 */
@@ -525,7 +538,147 @@ export async function bakeTextureCooperative(
     const slopeScale = bumpSlopeScale(size, normalStrength, bump);
     depth = bakeDepthPixels(size, buffers.heightClamped, buffers.aoClamped, slopeScale);
   }
-  return { albedo: buffers.albedo, normal: buffers.normal, orm: buffers.orm, depth };
+  const hs = heightStats(buffers.heightClamped);
+  return { albedo: buffers.albedo, normal: buffers.normal, orm: buffers.orm, depth, ...hs };
+}
+
+/** B2：单遍高度缓冲 → min/max/range（与旧 sampleHeightBuffer 的 clamp01(s.height) 同口径）。 */
+function heightStats(heightClamped: Float32Array): { heightRange: number; heightMin: number; heightMax: number } {
+  let lo = 1;
+  let hi = 0;
+  for (let i = 0; i < heightClamped.length; i++) {
+    const h = heightClamped[i];
+    if (h < lo) lo = h;
+    if (h > hi) hi = h;
+  }
+  if (heightClamped.length === 0) {
+    lo = 0;
+    hi = 0;
+  }
+  return { heightRange: hi - lo, heightMin: lo, heightMax: hi };
+}
+
+function quantileOf(sorted: number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * q)))]!;
+}
+
+/** B2：sRGB 编码字节亮度的统一口径（albedo 指标与 textureRepetition 共用）。 */
+export function lumaOfSRGB(r: number, g: number, b: number): number {
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * B2 统一质量指标：只读 bakeTexture 产物（albedo/normal/orm + 高度范围），不再二次采样。
+ * 口径：
+ * - 法线能量 / 平法线 / 接缝法线差：与 measureTextureQuality 逐位同式；
+ * - 粗糙 / AO / 金属：ORM 字节 /255（与 3A 审计 roughSpan 同源，roughMean 由重采样浮点改为字节量化）；
+ * - 固有色：sRGB 编码字节亮度（与 repetition 统一），同时给 relStd / P95−P5 / contrast 等；
+ * - 接缝同时给 normalSeamDelta 与 albedoSeamDelta。
+ */
+export function measureBakedTexture(
+  baked: Pick<BakedTexture, "albedo" | "normal" | "orm" | "heightRange" | "heightMin" | "heightMax">,
+  size: number,
+  wrapNormals = true,
+): BakedTextureMetrics {
+  const count = size * size;
+  const lumas = new Float32Array(count);
+  const roughs: number[] = [];
+  const aos: number[] = [];
+  let normalEnergy = 0;
+  let flat = 0;
+  let roughSum = 0;
+  let metalSum = 0;
+  let aoSum = 0;
+  let lumaSum = 0;
+  for (let i = 0; i < count; i++) {
+    const orm = i * 4;
+    const ao = baked.orm[orm]! / 255;
+    const rough = baked.orm[orm + 1]! / 255;
+    const metal = baked.orm[orm + 2]! / 255;
+    roughSum += rough;
+    metalSum += metal;
+    aoSum += ao;
+    roughs.push(rough);
+    aos.push(ao);
+    const al = i * 4;
+    const lum = lumaOfSRGB(baked.albedo[al]!, baked.albedo[al + 1]!, baked.albedo[al + 2]!) / 255;
+    lumas[i] = lum;
+    lumaSum += lum;
+    const nx = (baked.normal[i * 4]! / 255) * 2 - 1;
+    const ny = (baked.normal[i * 4 + 1]! / 255) * 2 - 1;
+    const nz = (baked.normal[i * 4 + 2]! / 255) * 2 - 1;
+    normalEnergy += Math.hypot(nx, ny);
+    if (nz > 0.999) flat += 1;
+  }
+  const lumaSorted = Array.from(lumas).sort((a, b) => a - b);
+  roughs.sort((a, b) => a - b);
+  aos.sort((a, b) => a - b);
+  const lumaMean = lumaSum / count;
+  let lumaVar = 0;
+  for (let i = 0; i < count; i++) lumaVar += (lumas[i] - lumaMean) ** 2;
+  const lumaStd = Math.sqrt(lumaVar / count);
+
+  const seamOf = (px: Uint8ClampedArray): number => {
+    if (size <= 1) return 0;
+    let delta = 0;
+    let samples = 0;
+    for (let y = 0; y < size; y++) {
+      const left = y * size;
+      const right = y * size + size - 1;
+      delta += Math.abs(px[left * 4]! - px[right * 4]!);
+      delta += Math.abs(px[left * 4 + 1]! - px[right * 4 + 1]!);
+      samples += 2;
+    }
+    for (let x = 0; x < size; x++) {
+      const top = x;
+      const bottom = (size - 1) * size + x;
+      delta += Math.abs(px[top * 4]! - px[bottom * 4]!);
+      delta += Math.abs(px[top * 4 + 1]! - px[bottom * 4 + 1]!);
+      samples += 2;
+    }
+    return samples > 0 ? delta / samples / 255 : 0;
+  };
+  const seamNormalDelta = wrapNormals ? seamOf(baked.normal) : 0;
+  let albedoSeam = 0;
+  let albedoSeamSamples = 0;
+  if (size > 1) {
+    for (let y = 0; y < size; y++) {
+      const l0 = lumas[y * size]!;
+      const l1 = lumas[y * size + size - 1]!;
+      albedoSeam += Math.abs(l0 - l1);
+      albedoSeamSamples += 1;
+    }
+    for (let x = 0; x < size; x++) {
+      const l0 = lumas[x]!;
+      const l1 = lumas[(size - 1) * size + x]!;
+      albedoSeam += Math.abs(l0 - l1);
+      albedoSeamSamples += 1;
+    }
+  }
+  const seamAlbedoDelta = albedoSeamSamples > 0 ? albedoSeam / albedoSeamSamples : 0;
+  const albedoStats = measureAlbedoStats(size, lumas);
+  return {
+    normalEnergy: normalEnergy / count,
+    heightRange: baked.heightRange,
+    flatNormalRatio: flat / count,
+    roughMean: roughSum / count,
+    metalMean: metalSum / count,
+    aoMean: aoSum / count,
+    seamNormalDelta,
+    heightMin: baked.heightMin,
+    heightMax: baked.heightMax,
+    contrast: albedoStats.contrast,
+    anisotropy: albedoStats.anisotropy,
+    grainFlatness: albedoStats.grainFlatness,
+    speckCount: albedoStats.speckCount,
+    speckSizeCV: albedoStats.speckSizeCV,
+    roughSpan: quantileOf(roughs, 0.95) - quantileOf(roughs, 0.05),
+    albedoMean: lumaMean * 255,
+    albedoRelStdPct: lumaMean > 0 ? (lumaStd / lumaMean) * 100 : 0,
+    albedoRangePct: lumaMean > 0 ? ((quantileOf(lumaSorted, 0.95) - quantileOf(lumaSorted, 0.05)) / lumaMean) * 100 : 0,
+    seamAlbedoDelta,
+  };
 }
 
 /** 便捷：从烘焙产物与采样缓冲算质量报告。 */

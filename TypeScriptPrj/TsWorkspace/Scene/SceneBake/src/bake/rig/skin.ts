@@ -155,6 +155,28 @@ interface JointSegment {
   readonly lateral: boolean;
   readonly head: Point;
   readonly tail: Point;
+  readonly role: "body" | "jaw" | "eye";
+}
+
+interface FaceSkinContext {
+  /** 眼部关节索引（按角色侧 −1=左 / +1=右）。 */
+  readonly eyeBySide: { readonly [-1]: number; readonly [1]: number } | null;
+  readonly jawIndex: number;
+  readonly jawMask: { readonly yTop: number; readonly yFade: number; readonly zBack: number; readonly zFront: number } | null;
+  readonly eyeMesh: boolean;
+  readonly jawMesh: boolean;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function meshMaterialIds(mesh: BakedMesh): string[] {
+  const ids = new Set<string>();
+  if (mesh.materialId) ids.add(mesh.materialId);
+  for (const slot of mesh.slots ?? []) ids.add(slot.materialId);
+  return [...ids];
 }
 
 function computeSkin(
@@ -165,6 +187,7 @@ function computeSkin(
   rigid: boolean,
   neighborCache: Map<string, { offsets: Uint32Array; neighbors: Int32Array }>,
   cacheKey: string,
+  face?: FaceSkinContext,
 ): { joints: Uint8Array; weights: Float32Array } {
   const vertexCount = positions.length / 3;
   const jointCount = segments.length;
@@ -175,20 +198,40 @@ function computeSkin(
   const outWeights = new Float32Array(vertexCount * 4);
   if (jointCount === 0 || vertexCount === 0) return { joints: outJoints, weights: outWeights };
 
+  // 眼球/眼睑/睫毛（全部材质均为 eyeMaterials 的网格）：整块刚性绑定到同侧 eyeL/eyeR 关节，
+  // 不走身体距离包络，避免注视转动时把眼睑皮肤一起拖走（眼睑由 blink/squint morph 驱动）。
+  if (face?.eyeMesh && face.eyeBySide) {
+    const eyes = face.eyeBySide;
+    for (let v = 0; v < vertexCount; v++) {
+      const side = positions[v * 3]! >= 0 ? 1 : -1;
+      const joint = side < 0 ? eyes[-1] : eyes[1];
+      if (joint >= 0) {
+        outJoints[v * 4] = joint;
+        outWeights[v * 4] = 1;
+      } else {
+        outJoints[v * 4] = 0;
+        outWeights[v * 4] = 1;
+      }
+    }
+    return { joints: outJoints, weights: outWeights };
+  }
+
   if (rigid) {
     for (let v = 0; v < vertexCount; v++) {
       const p: Point = [positions[v * 3]!, positions[v * 3 + 1]!, positions[v * 3 + 2]!];
-      let best = 0;
+      let best = -1;
       let bestD = Number.POSITIVE_INFINITY;
       for (let j = 0; j < jointCount; j++) {
         const seg = segments[j]!;
+        // 脸部特殊关节不参与刚体距离竞争，否则下颌/眼球骨会抢走靠近头部的金属/饰件。
+        if (seg.role !== "body") continue;
         const d = segmentDistanceSq(p, seg.head, seg.tail);
         if (d < bestD) {
           bestD = d;
           best = j;
         }
       }
-      outJoints[v * 4] = best;
+      outJoints[v * 4] = best >= 0 ? best : 0;
       outWeights[v * 4] = 1;
     }
     return { joints: outJoints, weights: outWeights };
@@ -197,11 +240,17 @@ function computeSkin(
   const joints = jointCount;
   let dense = new Float32Array(vertexCount * joints);
   const half = rig.falloff / 2;
+  const jawActive = face !== undefined && face.jawMask !== null && face.jawIndex >= 0 && face.jawMesh;
   for (let v = 0; v < vertexCount; v++) {
     const p: Point = [positions[v * 3]!, positions[v * 3 + 1]!, positions[v * 3 + 2]!];
     let sum = 0;
     for (let j = 0; j < joints; j++) {
       const seg = segments[j]!;
+      // 脸部特殊关节不参与身体距离包络：eye 只接手眼材质网格（见上），jaw 由下方掩码写入。
+      if (seg.role !== "body") {
+        dense[v * joints + j] = 0;
+        continue;
+      }
       if (seg.lateral && p[0] * seg.side < 0) {
         dense[v * joints + j] = 0;
         continue;
@@ -227,6 +276,16 @@ function computeSkin(
       for (let j = 0; j < joints; j++) dense[v * joints + j] = (dense[v * joints + j] as number) / sum;
     } else {
       dense[v * joints] = 1;
+    }
+    if (jawActive && face.jawMask) {
+      // 下颌掩码：口裂以下（yTop 起向下）且脸前部（zBack→zFront）权重从 1 渐隐到 0；
+      // 主体权重保留 (1−w)，因此头骨旋转照常带动下颌（jaw 的父级是 head）。
+      const m = face.jawMask;
+      const jawW = (1 - smoothstep(m.yTop, m.yTop + m.yFade, p[1])) * smoothstep(m.zBack, m.zFront, p[2]);
+      if (jawW > 0) {
+        for (let j = 0; j < joints; j++) dense[v * joints + j] = (dense[v * joints + j] as number) * (1 - jawW);
+        dense[v * joints + face.jawIndex] = jawW;
+      }
     }
   }
 
@@ -313,9 +372,29 @@ export function applyRig(asset: BakedAsset, rig: ResolvedRig): BakedAsset {
     const tail = add(joint.tail, offset);
     // 只有整段都在一侧的骨段才做硬性左右隔离；锁骨等从躯干中线出发的骨段仍走软屏障。
     const lateral = side !== 0 && head[0] * side > 0.02 && tail[0] * side > 0.02;
-    return { name: joint.name, side, lateral, head, tail };
+    return { name: joint.name, side, lateral, head, tail, role: joint.role ?? "body" };
   });
   const rigidMaterials = new Set(rig.rigidMaterials);
+  const faceDecl = rig.face;
+  const eyeMaterials = new Set(faceDecl?.eyeMaterials ?? []);
+  const eyeNodes = faceDecl?.eyeNodes ?? [];
+  const jawMaterials = new Set(faceDecl?.jawMaterials ?? []);
+  const jawNodes = faceDecl?.jawNodes ?? [];
+  const eyeLIndex = rig.joints.findIndex((joint) => joint.role === "eye" && joint.name === "eyeL");
+  const eyeRIndex = rig.joints.findIndex((joint) => joint.role === "eye" && joint.name === "eyeR");
+  const jawIndex = rig.joints.findIndex((joint) => joint.role === "jaw");
+  const eyeBySide = eyeLIndex >= 0 && eyeRIndex >= 0 ? ({ [-1]: eyeLIndex, [1]: eyeRIndex } as const) : null;
+  const jawMaskWithOffset = faceDecl?.jawMask
+    ? {
+        yTop: faceDecl.jawMask.yTop + offset[1],
+        yFade: faceDecl.jawMask.yFade,
+        zBack: faceDecl.jawMask.zBack + offset[2],
+        zFront: faceDecl.jawMask.zFront + offset[2],
+      }
+    : null;
+  const faceSkinBase = faceDecl && (eyeBySide || (jawIndex >= 0 && jawMaskWithOffset))
+    ? { eyeBySide, jawIndex, jawMask: jawMaskWithOffset }
+    : null;
 
   const meshes: BakedMesh[] = [];
   const nodes: BakedNode[] = [];
@@ -341,6 +420,20 @@ export function applyRig(asset: BakedAsset, rig: ResolvedRig): BakedAsset {
       transformNormal(transform, mesh.normals[at]!, mesh.normals[at + 1]!, mesh.normals[at + 2]!, at, normals);
     }
     const rigid = isRigidMesh(mesh, rigidMaterials);
+    let faceSkin: FaceSkinContext | undefined;
+    if (faceSkinBase) {
+      const materialIds = meshMaterialIds(mesh);
+      const allIn = (set: ReadonlySet<string>): boolean => set.size > 0 && materialIds.length > 0 && materialIds.every((id) => set.has(id));
+      const nodeMatch = (names: readonly string[]): boolean => names.length > 0
+        && names.some((name) => name.endsWith("*")
+          ? node.id.startsWith(name.slice(0, -1))
+          : (node.id === name || node.id.startsWith(`${name}::`) || node.id.startsWith(`${name}.`)));
+      const eyeMesh = faceSkinBase.eyeBySide !== null
+        && nodeMatch(eyeNodes)
+        && (eyeMaterials.size === 0 || allIn(eyeMaterials));
+      const jawMesh = faceSkinBase.jawMask !== null && faceSkinBase.jawIndex >= 0 && (jawNodes.length === 0 || nodeMatch(jawNodes)) && allIn(jawMaterials);
+      faceSkin = { ...faceSkinBase, eyeMesh, jawMesh };
+    }
     const skin = computeSkin(
       mesh,
       positions,
@@ -348,8 +441,23 @@ export function applyRig(asset: BakedAsset, rig: ResolvedRig): BakedAsset {
       rig,
       rigid,
       neighborCache,
-      `${node.meshIndex}:${rigid ? "r" : "s"}`,
+      `${node.meshIndex}:${rigid ? "r" : "s"}:${faceSkin?.eyeMesh ? "e" : faceSkin?.jawMesh ? "j" : "-"}`,
+      faceSkin,
     );
+    const riggedMorph = mesh.morphTargets
+      ? mesh.morphTargets.map((target) => {
+          // morph delta 是方向量：只受节点矩阵的线性部分影响（不减平移）。
+          const origin = transformPosition(transform, 0, 0, 0);
+          const deltas = new Float32Array(target.deltas.length);
+          for (let at = 0; at < deltas.length; at += 3) {
+            const q = transformPosition(transform, target.deltas[at]!, target.deltas[at + 1]!, target.deltas[at + 2]!);
+            deltas[at] = q[0] - origin[0];
+            deltas[at + 1] = q[1] - origin[1];
+            deltas[at + 2] = q[2] - origin[2];
+          }
+          return { name: target.name, deltas };
+        })
+      : undefined;
     const baked: BakedMesh = {
       ...mesh,
       key: `${mesh.key}@rig:${nodeIndex}`,
@@ -357,6 +465,7 @@ export function applyRig(asset: BakedAsset, rig: ResolvedRig): BakedAsset {
       normals,
       skinJoints: skin.joints,
       skinWeights: skin.weights,
+      ...(riggedMorph ? { morphTargets: riggedMorph } : {}),
     };
     meshes.push(baked);
     nodes.push({ ...node, matrix: [...IDENTITY], meshIndex: meshes.length - 1 });

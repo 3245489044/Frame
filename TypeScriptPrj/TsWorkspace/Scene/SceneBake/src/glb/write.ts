@@ -29,13 +29,18 @@ const FILTER = { LINEAR: 9729, LINEAR_MIPMAP_LINEAR: 9987 } as const;
 const WRAP = { REPEAT: 10497 } as const;
 
 interface AccessorDef {
-  bufferView: number;
+  bufferView?: number;
   componentType: number;
   count: number;
   type: "SCALAR" | "VEC2" | "VEC3" | "VEC4" | "MAT4";
   normalized?: boolean;
   min?: number[];
   max?: number[];
+  sparse?: {
+    count: number;
+    indices: { bufferView: number; componentType: number };
+    values: { bufferView: number };
+  };
 }
 
 interface BufferViewDef {
@@ -633,10 +638,14 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
     const vertexCount = mesh.positions.length / 3;
     const skinned = mesh.skinJoints !== undefined && mesh.skinWeights !== undefined;
     let positionAccessor: number;
+    let quantCenter: readonly [number, number, number];
+    let quantStep: number;
     if (skinned && skinQuant) {
       // 蒙皮网格：全部顶点共享一套全局量化盒（见 computeSkinQuant），骨架根节点负责还原。
       // glTF 规定 skinned mesh node 的变换会被忽略，所以不能把去量化矩阵挂在网格节点上。
       const quantized = quantizeSkinnedPositions(mesh, skinQuant.center, skinQuant.step);
+      quantCenter = skinQuant.center;
+      quantStep = skinQuant.step;
       positionAccessor = addAccessor({
         bufferView: addBufferView(bytesOf(quantized.payload), TARGET.ARRAY_BUFFER),
         componentType: COMPONENT.SHORT,
@@ -647,6 +656,8 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
       });
     } else {
       const quantized = quantizePositions(mesh);
+      quantCenter = quantized.center;
+      quantStep = quantized.step;
       dequantByMesh.set(meshIndex, dequantMatrix(quantized.step, quantized.center));
       positionAccessor = addAccessor({
         bufferView: addBufferView(bytesOf(quantized.payload), TARGET.ARRAY_BUFFER),
@@ -765,6 +776,68 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
         type: "SCALAR",
       });
     };
+    // 相对 morph targets → glTF primitive.targets[].POSITION（**位移量**，glTF 规定为相对基形的 delta）。
+    // 基形 POSITION 已量化到 int16 q 空间：target 就是 delta/step 的四舍五入 int16，
+    // 稀疏编码只写位移 > 10 μm 的顶点（未列出的顶点 delta=0）。
+    const morphTargets = mesh.morphTargets ?? [];
+    const MORPH_EPS = 1e-5;
+    const morphAccessors = morphTargets.map((target) => {
+      const changed: number[] = [];
+      let min = [32767, 32767, 32767];
+      let max = [-32768, -32768, -32768];
+      const targetQ = new Int16Array(vertexCount * 3);
+      for (let v = 0; v < vertexCount; v += 1) {
+        let significant = false;
+        for (let k = 0; k < 3; k += 1) {
+          const d = target.deltas[v * 3 + k]!;
+          if (Math.abs(d) > MORPH_EPS) significant = true;
+          const raw = Math.round(d / quantStep);
+          const q = Math.max(-32768, Math.min(32767, raw));
+          targetQ[v * 3 + k] = q;
+          if (q < min[k]!) min[k] = q;
+          if (q > max[k]!) max[k] = q;
+        }
+        if (significant) changed.push(v);
+      }
+      const useSparse = changed.length * 8 < vertexCount * 6;
+      if (useSparse) {
+        const narrowIdx = vertexCount <= 0xffff;
+        const idxPayload = narrowIdx ? new Uint16Array(changed.length) : new Uint32Array(changed.length);
+        for (let i = 0; i < changed.length; i += 1) idxPayload[i] = changed[i]!;
+        const valPayload = new Int16Array(changed.length * 3);
+        for (let i = 0; i < changed.length; i += 1) {
+          const v = changed[i]!;
+          valPayload[i * 3] = targetQ[v * 3]!;
+          valPayload[i * 3 + 1] = targetQ[v * 3 + 1]!;
+          valPayload[i * 3 + 2] = targetQ[v * 3 + 2]!;
+        }
+        const idxView = addBufferView(bytesOf(idxPayload));
+        const valView = addBufferView(bytesOf(valPayload));
+        return addAccessor({
+          componentType: COMPONENT.SHORT,
+          count: vertexCount,
+          type: "VEC3",
+          min,
+          max,
+          sparse: {
+            count: changed.length,
+            indices: { bufferView: idxView, componentType: narrowIdx ? COMPONENT.UNSIGNED_SHORT : COMPONENT.UNSIGNED_INT },
+            values: { bufferView: valView },
+          },
+        });
+      }
+      return addAccessor({
+        bufferView: addBufferView(bytesOf(targetQ), TARGET.ARRAY_BUFFER),
+        componentType: COMPONENT.SHORT,
+        count: vertexCount,
+        type: "VEC3",
+        min,
+        max,
+      });
+    });
+    const morphTargetDefs = morphAccessors.length > 0
+      ? morphAccessors.map((accessor) => ({ POSITION: accessor }))
+      : undefined;
     const resolveMaterial = (materialId: string): number => {
       const matIndex = materialIndex.get(materialId);
       if (matIndex === undefined) {
@@ -775,13 +848,24 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
 
     // 多材质槽：一个 mesh 按槽拆成多个 primitive，顶点属性共享；无槽时回退单 primitive（历史产物路径）。
     const slots = mesh.slots && mesh.slots.length > 0 ? mesh.slots : undefined;
-    const primitives: { attributes: Record<string, number>; indices: number; material: number }[] = slots
+    const primitives: {
+      attributes: Record<string, number>;
+      indices: number;
+      material: number;
+      targets?: { POSITION: number }[];
+    }[] = slots
       ? slots.map((slot) => ({
           attributes,
           indices: buildIndexAccessor(slot.triangles),
           material: resolveMaterial(slot.materialId),
+          ...(morphTargetDefs ? { targets: morphTargetDefs } : {}),
         }))
-      : [{ attributes, indices: buildIndexAccessor(mesh.indices), material: resolveMaterial(mesh.materialId) }];
+      : [{
+          attributes,
+          indices: buildIndexAccessor(mesh.indices),
+          material: resolveMaterial(mesh.materialId),
+          ...(morphTargetDefs ? { targets: morphTargetDefs } : {}),
+        }];
 
     const triangleCount = slots
       ? slots.reduce((sum, slot) => sum + slot.triangles.length / 3, 0)
@@ -790,7 +874,17 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
     return {
       name: mesh.key.slice(0, 18),
       primitives,
-      extras: { bakedKey: mesh.key, vertexCount, triangleCount },
+      ...(morphTargets.length > 0
+        ? {
+            weights: morphTargets.map(() => 0),
+            extras: {
+              bakedKey: mesh.key,
+              vertexCount,
+              triangleCount,
+              targetNames: morphTargets.map((target) => target.name),
+            },
+          }
+        : { extras: { bakedKey: mesh.key, vertexCount, triangleCount } }),
     };
   });
 

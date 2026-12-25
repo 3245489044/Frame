@@ -27,6 +27,7 @@ import type {
   BakedCollider,
   BakedFootprint,
   BakedMesh,
+  BakedMorphTarget,
   BakedNode,
   BakedProvenance,
   MeshSlot,
@@ -46,6 +47,8 @@ interface GeometryPayload {
   readonly mask: Float32Array | null;
   /** 外观随机 `_SVAR` VEC4；几何没有 _SVAR 属性时为 null。 */
   readonly svar: Float32Array | null;
+  /** 相对 morph targets；几何未挂 `userData.morphTargets` 时为 null。 */
+  readonly morphTargets: readonly BakedMorphTarget[] | null;
   readonly indices: Uint32Array;
 }
 
@@ -138,7 +141,36 @@ function payloadOf(geometry: THREE.BufferGeometry, requireUv: boolean): Geometry
       `几何 _SVAR 属性长度 ${svar.length} 与顶点数 ${vertexCount} 不匹配（应为 ${vertexCount * 4}）`,
     );
   }
-  return { positions, normals, uvs, colors, grain, mask, svar, indices };
+  // morph targets（脸部表情等）：deltas 必须与顶点数 × 3 对齐；复制一份避免与临时几何共享。
+  const rawMorph = (geometry.userData as { morphTargets?: unknown } | undefined)?.morphTargets;
+  let morphTargets: BakedMorphTarget[] | null = null;
+  if (rawMorph !== undefined) {
+    if (!Array.isArray(rawMorph)) {
+      throw new SceneBakeError("bake/morph-invalid", "几何 userData.morphTargets 必须是数组");
+    }
+    const seenNames = new Set<string>();
+    const list: BakedMorphTarget[] = [];
+    for (const item of rawMorph) {
+      const entry = item as { name?: unknown; deltas?: unknown } | null;
+      if (!entry || typeof entry.name !== "string" || entry.name.length === 0) {
+        throw new SceneBakeError("bake/morph-invalid", "morph target 缺少非空 name");
+      }
+      if (seenNames.has(entry.name)) {
+        throw new SceneBakeError("bake/morph-invalid", `morph target 名称重复: ${entry.name}`);
+      }
+      seenNames.add(entry.name);
+      if (!(entry.deltas instanceof Float32Array) || entry.deltas.length !== vertexCount * 3) {
+        throw new SceneBakeError(
+          "bake/morph-invalid",
+          `morph target ${entry.name} 的 deltas 长度必须等于顶点数 ${vertexCount} × 3`,
+          { name: entry.name },
+        );
+      }
+      list.push({ name: entry.name, deltas: Float32Array.from(entry.deltas) });
+    }
+    morphTargets = list.length > 0 ? list : null;
+  }
+  return { positions, normals, uvs, colors, grain, mask, svar, morphTargets, indices };
 }
 
 /** 切线纯计算：复用 position/normal/uv/index，输出每顶点 VEC4 切线。 */
@@ -379,6 +411,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
       svar: payload.svar,
       tangents: tangent.tangents,
       indices: payload.indices,
+      ...(payload.morphTargets ? { morphTargets: payload.morphTargets } : {}),
       ...(slots && slots.length > 0 ? { slots } : {}),
     };
     meshes.push(mesh);

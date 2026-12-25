@@ -14,9 +14,38 @@ import { isBonePoint, type SkeletonDecl } from "./skeleton.js";
 
 type Point = readonly [number, number, number];
 
+/** 脸部可选子骨架：坐标一律是「相对 skeleton 的 head 骨点（= head 网格局部原点）」的偏移。 */
+export interface RigFaceDecl {
+  /** 下颌关节：head 为耳前铰点、tail 指向下巴；yTop/yFade/zBack/zFront 控制下颌权重掩码。 */
+  jaw?: {
+    head: Point;
+    tail: Point;
+    yTop?: number;
+    yFade?: number;
+    zBack?: number;
+    zFront?: number;
+  };
+  /** 左眼（x<0）注视关节；tail 缺省沿 +Z 40 mm。 */
+  eyeL?: { head: Point; tail?: Point };
+  /** 右眼（x>0）注视关节。 */
+  eyeR?: { head: Point; tail?: Point };
+  /** 眼部网格材质全集（用于识别眼部网格：眼白/虹膜/瞳孔/高光/眼线）。 */
+  eyeMaterials?: readonly string[];
+  /** eyeMaterials 中随眼球刚体转动的子集（缺省=全部）；眼线/睫毛等留在头部，不随注视被拖转。 */
+  eyeRigidMaterials?: readonly string[];
+  /** 眼部网格节点名（匹配原名或 `name::` 前缀）；缺省无眼部网格。 */
+  eyeNodes?: readonly string[];
+  /** 参与下颌权重掩码的材质（通常仅皮肤）。 */
+  jawMaterials?: readonly string[];
+  /** 参与下颌权重掩码的节点名（匹配原名或 `name::` 前缀）；缺省=所有 jawMaterials 节点。 */
+  jawNodes?: readonly string[];
+}
+
 export interface RigDecl {
   /** 绑定配置档；目前只支持 humanoid（由 skeleton 骨点表展开）。 */
   profile?: "humanoid";
+  /** 脸部最小子骨架（jaw / eyeL / eyeR）；缺省不追加，关节表与旧产物一致。 */
+  face?: RigFaceDecl;
   /** 关掉后等价于不写 rig 段（便于批量/预览临时关闭绑定）。 */
   enabled?: boolean;
   /** 每顶点最多影响数（1–4，默认 4）。 */
@@ -38,6 +67,22 @@ export interface RigJoint {
   readonly head: Point;
   /** 骨段末端（只用于距离包络权重，不写进 glTF）。 */
   readonly tail: Point;
+  /** 脸部子关节类别：缺省 body；jaw 走下方掩码，eye 只作用于眼材质网格。 */
+  readonly role?: "jaw" | "eye";
+}
+
+export interface ResolvedRigFace {
+  readonly jawMask: {
+    readonly yTop: number;
+    readonly yFade: number;
+    readonly zBack: number;
+    readonly zFront: number;
+  } | null;
+  readonly eyeMaterials: readonly string[];
+  readonly eyeRigidMaterials: readonly string[];
+  readonly eyeNodes: readonly string[];
+  readonly jawMaterials: readonly string[];
+  readonly jawNodes: readonly string[];
 }
 
 export interface ResolvedRig {
@@ -48,6 +93,7 @@ export interface ResolvedRig {
   readonly smoothIterations: number;
   readonly rigidMaterials: readonly string[];
   readonly sideGuard: number;
+  readonly face?: ResolvedRigFace;
 }
 
 function pointOf(bones: BoneTable, key: string): Point {
@@ -146,6 +192,70 @@ export function expandHumanoidRig(bones: BoneTable, skeleton: SkeletonDecl): rea
   return joints;
 }
 
+function readOffset(raw: unknown, label: string): Point {
+  if (!Array.isArray(raw) || raw.length !== 3 || !raw.every((v) => typeof v === "number" && Number.isFinite(v))) {
+    throw new SceneBakeError("rig/invalid", `rig.face.${label} 必须是 [x,y,z] 三个有限数`, { label, value: raw });
+  }
+  return [raw[0] as number, raw[1] as number, raw[2] as number];
+}
+
+function readStringList(raw: unknown, label: string): readonly string[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || !raw.every((v) => typeof v === "string")) {
+    throw new SceneBakeError("rig/invalid", `rig.face.${label} 必须是字符串数组`, { label, value: raw });
+  }
+  return [...(raw as string[])];
+}
+
+function readFaceDecl(raw: unknown): RigFaceDecl | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new SceneBakeError("rig/invalid", "rig.face 必须是对象", { face: raw });
+  }
+  return raw as RigFaceDecl;
+}
+
+/** 追加脸部子关节；所有坐标以 skeleton 的 head 骨点（head 网格局部原点）为原点的偏移。 */
+function expandFaceRig(bones: BoneTable, face: RigFaceDecl): { joints: RigJoint[]; resolved: ResolvedRigFace } {
+  const origin = pointOf(bones, "head");
+  const joints: RigJoint[] = [];
+  let jawMask: ResolvedRigFace["jawMask"] = null;
+  if (face.jaw !== undefined) {
+    const head = add(origin, readOffset(face.jaw.head, "jaw.head"));
+    const tail = add(origin, readOffset(face.jaw.tail, "jaw.tail"));
+    joints.push({ name: "jaw", parent: "head", head, tail, role: "jaw" });
+    const yTopLocal = face.jaw.yTop ?? tail[1] - origin[1];
+    const yFade = readNumber(face.jaw.yFade, 0.005, "face.jaw.yFade", 0, 0.1);
+    const zBackLocal = face.jaw.zBack ?? tail[2] - origin[2] - 0.06;
+    const zFrontLocal = face.jaw.zFront ?? tail[2] - origin[2];
+    // 掩码转到资产空间（与 applyRig 里的顶点位置同系）。
+    jawMask = {
+      yTop: origin[1] + yTopLocal,
+      yFade,
+      zBack: origin[2] + zBackLocal,
+      zFront: origin[2] + zFrontLocal,
+    };
+  }
+  for (const side of ["L", "R"] as const) {
+    const key = side === "L" ? "eyeL" : "eyeR";
+    const eye = face[key];
+    if (eye === undefined) continue;
+    const head = add(origin, readOffset(eye.head, `${key}.head`));
+    const tail = eye.tail !== undefined
+      ? add(origin, readOffset(eye.tail, `${key}.tail`))
+      : ([head[0], head[1], head[2] + 0.04] as Point);
+    joints.push({ name: `eye${side}`, parent: "head", head, tail, role: "eye" });
+  }
+  const resolved: ResolvedRigFace = {
+    jawMask,
+    eyeMaterials: readStringList(face.eyeMaterials, "eyeMaterials"),
+    eyeNodes: readStringList(face.eyeNodes, "eyeNodes"),
+    jawMaterials: readStringList(face.jawMaterials, "jawMaterials"),
+    jawNodes: readStringList(face.jawNodes, "jawNodes"),
+  };
+  return { joints, resolved };
+}
+
 export function expandRig(decl: RigDecl | undefined, bones: BoneTable | undefined, skeleton: SkeletonDecl | undefined): ResolvedRig | undefined {
   if (decl === undefined) return undefined;
   if (!decl || typeof decl !== "object" || Array.isArray(decl)) {
@@ -170,13 +280,16 @@ export function expandRig(decl: RigDecl | undefined, bones: BoneTable | undefine
           throw new SceneBakeError("rig/invalid", "rig.rigidMaterials 必须是字符串数组", { rigidMaterials: rawRigid });
         })();
 
+  const faceDecl = readFaceDecl(decl.face);
+  const baseJoints = expandHumanoidRig(bones, skeleton);
+  const face = faceDecl ? expandFaceRig(bones, faceDecl) : undefined;
+  const joints = face ? [...baseJoints, ...face.joints] : baseJoints;
   return {
     profile,
-    joints: expandHumanoidRig(bones, skeleton),
+    joints,
     maxInfluences: Math.round(readNumber(decl.maxInfluences, 4, "maxInfluences", 1, 4)),
     falloff: readNumber(decl.falloff, 4, "falloff", 2, 8),
     smoothIterations: Math.round(readNumber(decl.smoothIterations, 2, "smoothIterations", 0, 6)),
     rigidMaterials,
     sideGuard: readNumber(decl.sideGuard, 0.03, "sideGuard", 0, 0.2),
-  };
-}
+   

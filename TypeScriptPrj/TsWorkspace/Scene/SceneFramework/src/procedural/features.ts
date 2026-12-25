@@ -211,11 +211,17 @@ export function gridSeam(
   halfWidthV: number,
   stagger = 0,
 ): number {
-  const fv = v * freqV;
+  // B1（E1/E2）：周期网格必须整数周期；stagger>0 时行数取偶数，保证行奇偶在 v 回绕处连续
+  //   （奇数行时最后一行与首行同相 → 贴图上下拼出两行顺缝）。
+  const st = clamp01(stagger);
+  const fU = Math.max(1, Math.round(freqU));
+  let fV = Math.max(1, Math.round(freqV));
+  if (st > 0) fV = Math.max(2, 2 * Math.round(fV / 2));
+  const fv = v * fV;
   const row = Math.floor(fv);
   const vFrac = fv - row;
   const seamV = 1 - smooth01(halfWidthV, halfWidthV * 2.75, Math.min(vFrac, 1 - vFrac));
-  const fu = u * freqU + (row & 1) * 0.5 * stagger;
+  const fu = u * fU + (row & 1) * 0.5 * st;
   const uFrac = fu - Math.floor(fu);
   const seamU = 1 - smooth01(halfWidthU, halfWidthU * 2.75, Math.min(uFrac, 1 - uFrac));
   return clamp01(Math.max(seamU, seamV));
@@ -223,9 +229,12 @@ export function gridSeam(
 
 /**
  * 分块随机值：每格返回一个稳定的 0..1 随机数（砖块明度/色相抖动、板块差异）。
+ * B1：频率取正整数，保证跨 tile 边界块 id 连续环绕。
  */
 export function tileJitter(u: number, v: number, freqU: number, freqV: number, seed = 0): number {
-  return clamp01(hash31(Math.floor(u * freqU), Math.floor(v * freqV), 0, seed));
+  const fU = Math.max(1, Math.round(freqU));
+  const fV = Math.max(1, Math.round(freqV));
+  return clamp01(hash31(Math.floor(u * fU), Math.floor(v * fV), 0, seed));
 }
 
 /**

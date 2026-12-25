@@ -63,6 +63,14 @@ export interface SubdivOptions {
     readonly angle?: number;
     readonly edges?: readonly number[];
   };
+  /** 内部：仅用于沿同一细分算子传播 `userData.morphTargets`，不对外暴露。 */
+  readonly __morphOnly?: boolean;
+}
+
+/** 几何上挂载的 morph target（相对基形的顶点位移，length = vertexCount × 3；与 position 同空间）。 */
+export interface GeometryMorphTarget {
+  readonly name: string;
+  readonly deltas: Float32Array;
 }
 
 // 缺省 / 上下界的唯一真源是 Frame 算子契约 `OPS_CONTRACTS`（ir/contract/opsContracts.ts）；
@@ -495,6 +503,60 @@ export function subdivideGeometry(geometry: THREE.BufferGeometry, options: Subdi
     state = subdivideOnce(state, boundary);
   }
   const out = buildOutput(state);
+  // 相对 morph 沿 Catmull-Clark 传播：细分是线性算子，且输出顶点编号只由拓扑/uv/尖边决定。
+  // 做法：把同一笼的 position 扰动为 base + K·delta（K 取「最大位移 ≈0.5 mm」，保证不改焊接），
+  // 用完全相同的 options 再细分一次，与基形输出相减再除以 K 即得细分后的 delta。
+  // crease.angle 依赖当前坐标二面角，会改变尖边集合从而改变顶点编号，故显式拒绝组合。
+  const morphTargets = (geometry.userData as { morphTargets?: readonly GeometryMorphTarget[] } | undefined)?.morphTargets;
+  const decl = (geometry.userData as { surfaceMesh?: unknown } | undefined)?.surfaceMesh;
+  if (!options.__morphOnly && Array.isArray(morphTargets) && morphTargets.length > 0) {
+    if (options.crease?.angle !== undefined) {
+      fail("ops/param-invalid", "ops.subdiv: morphTargets 传播不支持同时指定 crease.angle（会改变输出顶点编号）", {});
+    }
+    const baseAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const baseArray = baseAttr.array as ArrayLike<number>;
+    const outAttr = out.getAttribute("position") as THREE.BufferAttribute;
+    const outCount = outAttr.count;
+    const baseOut = outAttr.array as ArrayLike<number>;
+    const uvAttr = geometry.getAttribute("uv") as THREE.BufferAttribute | undefined;
+    const indexAttr = geometry.getIndex();
+    const propagated: GeometryMorphTarget[] = [];
+    for (const target of morphTargets) {
+      if (target.deltas.length !== baseAttr.count * 3) {
+        fail("ops/param-invalid", `ops.subdiv: morph target ${target.name} 的 delta 长度 ${target.deltas.length} 与顶点数 ${baseAttr.count}×3 不匹配`, { name: target.name });
+      }
+      let maxAbs = 0;
+      for (let i = 0; i < target.deltas.length; i += 1) {
+        const v = Math.abs(target.deltas[i]!);
+        if (v > maxAbs) maxAbs = v;
+      }
+      if (maxAbs < 1e-12) {
+        propagated.push({ name: target.name, deltas: new Float32Array(outCount * 3) });
+        continue;
+      }
+      const K = 0.0005 / maxAbs;
+      const pert = new THREE.BufferGeometry();
+      const pertPos = new Float32Array(baseAttr.count * 3);
+      for (let i = 0; i < pertPos.length; i += 1) pertPos[i] = baseArray[i]! + K * target.deltas[i]!;
+      pert.setAttribute("position", new THREE.BufferAttribute(pertPos, 3));
+      if (uvAttr) pert.setAttribute("uv", uvAttr.clone());
+      if (indexAttr) pert.setIndex(indexAttr.clone());
+      pert.userData = {
+        surfaceMesh: decl,
+        morphTargets: undefined,
+      };
+      const pertOutGeometry = subdivideGeometry(pert, { ...options, __morphOnly: true });
+      const pertAttr = pertOutGeometry.getAttribute("position") as THREE.BufferAttribute;
+      if (pertAttr.count !== outCount) {
+        fail("ops/subdiv-topology", `ops.subdiv: morph 传播输出顶点数不一致（${pertAttr.count} vs ${outCount}）`, { name: target.name });
+      }
+      const pertArray = pertAttr.array as ArrayLike<number>;
+      const deltas = new Float32Array(outCount * 3);
+      for (let i = 0; i < deltas.length; i += 1) deltas[i] = (pertArray[i]! - baseOut[i]!) / K;
+      propagated.push({ name: target.name, deltas });
+    }
+    out.userData = { ...out.userData, morphTargets: propagated };
+  }
   const stats: SurfaceStats = {
     source: mesh.source,
     inputPolys: mesh.polys.length,

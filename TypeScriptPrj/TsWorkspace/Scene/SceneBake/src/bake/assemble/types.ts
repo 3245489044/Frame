@@ -10,6 +10,12 @@ export interface MeshSlot {
   readonly triangles: Uint32Array;
 }
 
+/** 相对 morph target（Blender shape key / glTF morph target）：每顶点位移，与 positions 同空间（资产空间、米）。 */
+export interface BakedMorphTarget {
+  readonly name: string;
+  readonly deltas: Float32Array;
+}
+
 export interface BakedMesh {
   /** 内容哈希（几何 + 材质），用于跨实例去重。 */
   readonly key: string;
@@ -33,6 +39,8 @@ export interface BakedMesh {
   /** 蒙皮：每顶点 4 个关节索引（0..255）与 4 个归一化权重；缺省 = 非蒙皮网格。 */
   readonly skinJoints?: Uint8Array;
   readonly skinWeights?: Float32Array;
+  /** 相对 morph targets（脸部表情等）；缺省 = 无表情目标。 */
+  readonly morphTargets?: readonly BakedMorphTarget[];
 }
 
 /** 烘焙后已落到资产空间的关节（绑定姿态）。 */

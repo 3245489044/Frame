@@ -142,6 +142,26 @@ public abstract class ArchivedBatchMaintenanceDomain<TRow, TKey> : IMaintenanceD
         MaintenanceBatchContext context, IReadOnlyList<TRow> rows, MaintenanceArchiveRef archive,
         CancellationToken cancellationToken);
 
+    /// <summary>归档复核：返回本次 run 下校验失败的归档 id（按列序）。</summary>
+    protected IReadOnlyList<string> FindFailedArchiveIds(
+        MaintenanceVerificationContext context, CancellationToken cancellationToken)
+    {
+        var failed = new List<string>();
+        foreach (var reference in _archive.List(context.RunId, Descriptor.DomainId))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_archive.Verify(reference)) failed.Add(reference.ArchiveId);
+        }
+        return failed;
+    }
+
+    /// <summary>JSONL 归档载荷：逐行 JSON 以换行拼接，全空返回 null。</summary>
+    protected static string? BuildJsonlArchivePayload(IEnumerable<string?> rowJsons)
+    {
+        var payload = string.Join("\n", rowJsons.Where(static x => !string.IsNullOrWhiteSpace(x)));
+        return string.IsNullOrWhiteSpace(payload) ? null : payload;
+    }
+
     protected virtual int SkippedCount(MaintenanceBatchContext context, IReadOnlyList<TRow> rows) => 0;
 
     protected virtual IReadOnlyDictionary<string, string>? BuildMetrics(

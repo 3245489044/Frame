@@ -37,7 +37,13 @@ export interface RuntimePlan {
   readonly macro?: { readonly id: string; readonly op: string; readonly by: string; readonly edits: readonly string[]; readonly prefix: string; readonly signal: string } | null;
   readonly uniforms: readonly RuntimeUniformDecl[];
   readonly glsl: RuntimePlanGlsl;
-  readonly cost: { readonly layers: number; readonly noiseSamples: number; readonly macroNoiseSamples?: number; readonly uniforms: number };
+  readonly cost: {
+    readonly layers: number;
+    readonly noiseSamples: number;
+    readonly macroNoiseSamples?: number;
+    readonly uniforms: number;
+    readonly gated?: { readonly layers: number; readonly noiseSamplesGuarded: number };
+  };
 }
 
 export interface AttachRuntimeResult {

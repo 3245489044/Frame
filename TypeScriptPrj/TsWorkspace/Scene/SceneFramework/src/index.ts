@@ -709,6 +709,11 @@ export type {
 } from "./render/preview.js";
 export { DEFAULT_PBR_PREVIEW, assessPreview } from "./render/preview.js";
 
+// ─── 帧需求调度（纯状态机，执行在 scene-framework-three / 宿主渲染器） ───────
+
+export { FrameDemand } from "./render/frameDemand.js";
+export type { FrameDemandStats } from "./render/frameDemand.js";
+
 // ─── 静态合批策略（纯分组数学，执行在 scene-framework-three） ─────────
 
 export { batchKeyOf, planMeshBatches } from "./render/batchPolicy.js";

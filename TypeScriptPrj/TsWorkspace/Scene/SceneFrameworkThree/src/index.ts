@@ -170,6 +170,23 @@ export {
   cloneMaterialWithEnhancers,
 } from "./adapter/materialEnhancer.js";
 export type { MaterialEnhancer, EnhancerVertexAttributeSpec } from "./adapter/materialEnhancer.js";
+// B3 PackedOrm：ORM 三槽（roughness/metalness/ao 同贴图）单次采样增强器（逐像素等价）。
+export {
+  PACKED_ORM_ENHANCER_ID,
+  PACKED_ORM_FEATURE_KEY,
+  PACKED_ORM_SHADER_VERSION,
+  installPackedOrm,
+  packedOrmEligible,
+  patchPackedOrmFragment,
+} from "./adapter/packedOrm.js";
+// F1 材质变体注册表（基础通用框架）：同源材质 × featureKey 唯一共享变体 + 句柄引用计数，供预热器枚举。
+export { MaterialVariantRegistry } from "./adapter/materialVariantRegistry.js";
+export type {
+  MaterialVariantCreation,
+  MaterialVariantHandle,
+  MaterialVariantRegistryStats,
+  MaterialVariantSpec,
+} from "./adapter/materialVariantRegistry.js";
 // 预设档位表（强度/平铺物理尺寸/像素边长/各向异性）由框架定义，产品只查表，不自己填数。
 export {
   DEFAULT_SURFACE_PROFILE,
@@ -269,6 +286,10 @@ export type {
 
 export { SkyDomeRig } from "./host/skyDomeRig.js";
 export type { SkyDomeRigOptions, SkyProfile } from "./host/skyDomeRig.js";
+
+// 场景状态摘要（B1 帧需求调度的兜底脏判定：相机 × 渲染器 × 场景树 → 32 位摘要）
+export { sceneFrameDigest } from "./host/frameStateDigest.js";
+export type { SceneFrameDigestInput } from "./host/frameStateDigest.js";
 
 export { FogRig } from "./host/fogRig.js";
 export type { FogRigOptions } from "./host/fogRig.js";

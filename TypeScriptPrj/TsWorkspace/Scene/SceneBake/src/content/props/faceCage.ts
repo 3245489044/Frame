@@ -331,38 +331,85 @@ function catmullEval(knots: readonly Knot[], t: number): number {
   );
 }
 
-/** 非均匀 Catmull-Rom 三次 Hermite（站表插值；端点半侧斜率）。 */
-function evalStations(stations: readonly SectionStation[], y: number): SectionStation {
-  const n = stations.length;
-  if (y <= stations[0]!.y) return stations[0]!;
-  if (y >= stations[n - 1]!.y) return stations[n - 1]!;
-  let i = 0;
-  while (i < n - 2 && y > stations[i + 1]!.y) i += 1;
-  const p1 = stations[i]!;
-  const p2 = stations[i + 1]!;
-  const p0 = stations[Math.max(0, i - 1)]!;
-  const p3 = stations[Math.min(n - 1, i + 2)]!;
-  const h = p2.y - p1.y;
-  const u = (y - p1.y) / h;
-  const slope = (a: SectionStation, b: SectionStation, field: "cz" | "rx" | "rz"): number =>
-    ((b[field] as number) - (a[field] as number)) / (b.y - a.y);
-  const hermite = (field: "cz" | "rx" | "rz"): number => {
-    const v1 = p1[field];
-    const v2 = p2[field];
-    const m1 = i === 0 ? slope(p1, p2, field) : slope(p0, p2, field);
-    const m2 = i + 2 >= n ? slope(p1, p2, field) : slope(p1, p3, field);
-    const u2 = u * u;
-    const u3 = u2 * u;
-    return (2 * u3 - 3 * u2 + 1) * v1
-      + (u3 - 2 * u2 + u) * h * m1
-      + (-2 * u3 + 3 * u2) * v2
-      + (u3 - u2) * h * m2;
+/**
+ * 自然三次样条（二阶导端点取 0）——与角色工具侧 `headSurface.naturalSpline` 同一口径。
+ *
+ * 为什么不用分段 Hermite：旧 `evalStations` 逐段给切线（p0→p2、p1→p3）只保证 C1，
+ * 二阶导在站表高度处跳变；头壳明暗由法线（一阶导）决定，曲率跳变会在整圈脸上留下一条
+ * 横向 Mach 带（s97 下巴特写里的几道横纹，行加密也抹不掉）。改 C2 后整张脸曲率连续，
+ * FaceCage 与生成器 `headPointAt` 也回到同一条剖面曲线，不再各算各的。
+ */
+function naturalSpline(xs: readonly number[], ys: readonly number[]): (x: number) => number {
+  const n = xs.length;
+  const h = new Array<number>(n - 1);
+  for (let i = 0; i < n - 1; i += 1) h[i] = xs[i + 1]! - xs[i]!;
+  const c = new Array<number>(n).fill(0);
+  const b = new Array<number>(n).fill(0);
+  const d = new Array<number>(n).fill(0);
+  const alpha = new Array<number>(n).fill(0);
+  const l = new Array<number>(n).fill(1);
+  const mu = new Array<number>(n).fill(0);
+  const z = new Array<number>(n).fill(0);
+  for (let i = 1; i < n - 1; i += 1) {
+    alpha[i] = (3 * (ys[i + 1]! - ys[i]!)) / h[i]! - (3 * (ys[i]! - ys[i - 1]!)) / h[i - 1]!;
+  }
+  for (let i = 1; i < n - 1; i += 1) {
+    l[i] = 2 * (xs[i + 1]! - xs[i - 1]!) - h[i - 1]! * mu[i - 1]!;
+    mu[i] = h[i]! / l[i]!;
+    z[i] = (alpha[i]! - h[i - 1]! * z[i - 1]!) / l[i]!;
+  }
+  for (let j = n - 2; j >= 0; j -= 1) {
+    c[j] = z[j]! - mu[j]! * c[j + 1]!;
+    b[j] = (ys[j + 1]! - ys[j]!) / h[j]! - (h[j]! * (c[j + 1]! + 2 * c[j]!)) / 3;
+    d[j] = (c[j + 1]! - c[j]!) / (3 * h[j]!);
+  }
+  return (x: number): number => {
+    let i = 0;
+    while (i < n - 2 && x > xs[i + 1]!) i += 1;
+    const dx = x - xs[i]!;
+    return ys[i]! + b[i]! * dx + c[i]! * dx * dx + d[i]! * dx * dx * dx;
   };
-  return { y, cz: hermite("cz"), rx: Math.max(0.002, hermite("rx")), rz: Math.max(0.002, hermite("rz")) };
 }
 
+interface SectionSampler {
+  readonly yMin: number;
+  readonly yMax: number;
+  at(y: number): SectionStation;
+}
+
+function buildSectionSampler(stations: readonly SectionStation[]): SectionSampler {
+  const sorted = [...stations].sort((a, b) => a.y - b.y);
+  const ys = sorted.map((row) => row.y);
+  const cz = naturalSpline(ys, sorted.map((row) => row.cz));
+  const rx = naturalSpline(ys, sorted.map((row) => row.rx));
+  const rz = naturalSpline(ys, sorted.map((row) => row.rz));
+  const yMin = ys[0]!;
+  const yMax = ys[ys.length - 1]!;
+  return {
+    yMin,
+    yMax,
+    at(y: number): SectionStation {
+      const clamped = Math.max(yMin, Math.min(yMax, y));
+      return { y: clamped, cz: cz(clamped), rx: Math.max(0.002, rx(clamped)), rz: Math.max(0.002, rz(clamped)) };
+    },
+  };
+}
+
+const ampSplineCache = new WeakMap<readonly Knot[], (t: number) => number>();
 function ampAt(amp: number | readonly Knot[], t: number): number {
-  return typeof amp === "number" ? amp : catmullEval(amp, t);
+  // 振幅/幂次节点表必须按 t 做 C2 插值：旧 catmullEval 是「等距 u」的 Catmull-Rom，
+  // 节点间距不等时在 t 参数下一阶导会跳变（如 harmonic2 的 0.1→0.25→0.46 节点），
+  // 在整圈头部（含两颊/后脑）留下横向 Mach 带。自然样条与剖面站表同口径。
+  if (typeof amp === "number") return amp;
+  if (amp.length === 0) return 0;
+  if (amp.length === 1) return amp[0]![1];
+  let fn = ampSplineCache.get(amp);
+  if (!fn) {
+    fn = naturalSpline(amp.map((k) => k[0]), amp.map((k) => k[1]));
+    ampSplineCache.set(amp, fn);
+  }
+  const clamped = Math.max(amp[0]![0], Math.min(amp[amp.length - 1]![0], t));
+  return fn(clamped);
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -395,7 +442,13 @@ function buildRowSpecs(spec: FaceCageSpec, yMin: number, yMax: number): RowSpec[
   const mouthBot = mouth.y - Math.min(mouth.rowSpread * 0.28, 0.0018);
   const lipUpperY = mouth.y + Math.min(mouth.rowSpread * 0.65, 0.0042);
   const lipLowerY = mouth.y - Math.min(mouth.rowSpread * 0.65, 0.0042);
+  const lipLowerOuterY = lipLowerY - mouth.rowSpread * 0.75;
   const chinY = spec.landmarks.chin.y;
+  // 颏唇沟必须落在「下唇外缘 → 颏点」之间；旧式 Math.max 会把沟顶到几乎贴住下唇外缘（0.3 mm 双行），
+  // 细分后读成一条水平拼缝。这里按 35% 比例放在沟的解剖位置（靠近下唇外缘）。
+  const chinCleftY = lipLowerOuterY > chinY
+    ? lipLowerOuterY + (chinY - lipLowerOuterY) * 0.35
+    : (lipLowerOuterY + chinY) / 2;
   const topSpan = yMax - browSupportY;
   const rows: RowSpec[] = [
     { y: yMax },
@@ -418,8 +471,8 @@ function buildRowSpecs(spec: FaceCageSpec, yMin: number, yMax: number): RowSpec[
     { y: mouthTop, tag: "mouthTop" },
     { y: mouthBot, tag: "mouthBot" },
     { y: lipLowerY, tag: "lipLower" },
-    { y: lipLowerY - mouth.rowSpread * 0.75, tag: "lipLowerOuter" },
-    { y: Math.max(chinY + mouth.rowSpread * 0.35, mouthBot - mouth.rowSpread * 1.35), tag: "chinCleft" },
+    { y: lipLowerOuterY, tag: "lipLowerOuter" },
+    { y: chinCleftY, tag: "chinCleft" },
     { y: chinY, tag: "chin" },
     { y: yMin },
   ];
@@ -437,6 +490,26 @@ function buildRowSpecs(spec: FaceCageSpec, yMin: number, yMax: number): RowSpec[
       out[out.length - 1] = { ...row, y: Math.min(row.y, prev.y - 1e-4) };
     }
   }
+  // 下唇以下（下巴/颌缘）行距加密：旧表从 lipLowerOuter 直落到 yMin 只有 3 个大跨距行
+  // （最大 14 mm），Catmull-Clark 2 级细分后仍只有 3.5 mm 级折线，叠加 chin/chinCleft
+  // 的高斯雕刻就出现一圈圈水平棱带（s97 用户反馈的下巴横纹）。
+  // 这里对所有「下唇以下」相邻特征行按 maxGap 插入纯支撑行；行本身无雕刻覆盖，只提升采样密度。
+  const tailStart = out.findIndex((row) => row.tag === "lipLowerOuter");
+  if (tailStart >= 0 && tailStart < out.length - 1) {
+    const maxGap = Math.max(0.0022, mouth.rowSpread * 0.55);
+    const refined = out.slice(0, tailStart + 1);
+    for (let i = tailStart; i < out.length - 1; i += 1) {
+      const upper = out[i]!;
+      const lower = out[i + 1]!;
+      const gap = upper.y - lower.y;
+      const pieces = Math.max(1, Math.ceil(gap / maxGap));
+      for (let k = 1; k <= pieces; k += 1) {
+        if (k === pieces) refined.push(lower);
+        else refined.push({ y: upper.y + ((lower.y - upper.y) * k) / pieces });
+      }
+    }
+    return refined;
+  }
   return out;
 }
 
@@ -444,6 +517,7 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
   const profile = spec.profile;
   const yMin = profile[0]!.y;
   const yMax = profile[profile.length - 1]!.y;
+  const sectionAt = buildSectionSampler(profile).at;
   const lm = spec.landmarks;
   const sc = spec.sculpt;
   const cols = spec.columns;
@@ -468,7 +542,7 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
   const tOfY = (y: number): number => Math.max(0, Math.min(1, (y - yMin) / (yMax - yMin)));
 
   const base = (y: number, phiDeg: number): Vec3 => {
-    const section = evalStations(profile, y);
+    const section = sectionAt(y);
     const t = tOfY(y);
     const power = ampAt(spec.power, t);
     const phi = (phiDeg * Math.PI) / 180;
@@ -505,7 +579,7 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     const pp = sub(base(y, phiDeg + dphi), base(y, phiDeg - dphi));
     let n = normalize(cross(py, pp));
     const p = base(y, phiDeg);
-    const section = evalStations(profile, y);
+    const section = sectionAt(y);
     const radial: Vec3 = [p[0], 0, p[2] - section.cz];
     if (n[0] * radial[0] + n[2] * radial[2] < 0) n = [-n[0], -n[1], -n[2]];
     return n;
@@ -637,7 +711,8 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     // 下巴、颏唇沟、下颌角
     d += sc.chin * lm.chin.fullness * gauss(x, 0, 0.015) * gauss(y, lm.chin.y, 0.0095);
     d -= sc.chinCleft * gauss(x, 0, 0.012) * gauss(y, lm.chin.y + 0.009, 0.0042);
-    d += sc.jaw * gauss(ax, eye.x * 1.62, 0.016) * gauss(y, lm.cheek.y - 0.022, 0.016);
+    // 下颌角体积应落在下颌体（颏点上方 ~10 mm），旧中心 cheek.y−22 mm（≈口裂高度）会在两颊刻出一道水平隆带。
+    d += sc.jaw * gauss(ax, eye.x * 1.62, 0.016) * gauss(y, lm.chin.y + 0.010, 0.018);
     return d;
   };
 
@@ -704,7 +779,10 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     // 支撑行/列上的局部强调：让上睑褶与下睑袋在细分后仍可读
     if (i === iEyeTop - 1 && col >= eyeColsA && col <= eyeColsB) delta += sc.lidFold * 0.35;
     if (col >= eyeColsLeftA && col <= eyeColsLeftB && i === iEyeTop - 1) delta += sc.lidFold * 0.35;
-    if (i === iLidLower) delta += sc.lidBag * 0.55;
+    // 只作用于眼裂列范围：旧实现整圈生效，会在眼线高度沿两颊/后脑形成一圈 +0.7 mm 环带。
+    if (i === iLidLower && ((col >= eyeColsA && col <= eyeColsB) || (col >= eyeColsLeftA && col <= eyeColsLeftB))) {
+      delta += sc.lidBag * 0.55;
+    }
     // 唇红缘支撑行：增强嘴唇的体积，同时不改变中心线
     const inMouthBand = col >= mouthColA - 1 && col <= mouthColB + 1;
     if (inMouthBand && (i === iLipUpper || i === iLipLower || i === iLipLowerOuter)) {
@@ -740,17 +818,23 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     } else {
       point = gridPoint(i, col);
     }
-    // 唇红缘支撑行：把行距从名义展开量收到自然嘴型附近（不改变拓扑行数）
+    // 唇红缘支撑行：把行距从名义展开量收到自然嘴型附近（不改变拓扑行数）。
+    // 旧实现把整圈列（含脸颊/后脑）都吸到口裂高度，导致口裂上下两行在全头塌成相距 ~1 mm 的双行，
+    // 在整张脸（含两侧脸颊）形成一圈横向棱带（s97/s99「下唇下方横贯全脸的折线」根因）。
+    // 现在只对嘴角外侧 3 列生效并按距离渐隐，其余列回到名义行高。
     if (i === iMouthTop || i === iMouthBot) {
-      const t = Math.max(-1, Math.min(1, (col - cols / 4) / (cols / 4 - mouthColA)));
-      if (!(col >= mouthColA && col <= mouthColB)) {
+      const outside = Math.max(mouthColA - col, col - mouthColB, 0);
+      const snapWeight = outside === 1 ? 1 : outside === 2 ? 0.55 : outside === 3 ? 0.2 : 0;
+      if (!(col >= mouthColA && col <= mouthColB) && snapWeight > 0) {
+        const t = Math.max(-1, Math.min(1, (col - cols / 4) / (cols / 4 - mouthColA)));
         const phi = col * stepDeg;
         const baseY = lm.mouth.y + lm.mouth.cornerLift * t * t;
         const gap = Math.max(0.00055, lm.mouth.slit * 2 * (1 - 0.55 * t * t));
-        const y = baseY + (i === iMouthTop ? 1 : -1) * gap / 2;
+        const snappedY = baseY + (i === iMouthTop ? 1 : -1) * gap / 2;
+        const y = row.y + (snappedY - row.y) * snapWeight;
         const p = base(y, phi);
         const n = normalAt(y, phi);
-        point = add(p, n, sculptAt(y, phi, p) * 0.8 + (i === iMouthTop ? 0.0010 : 0.0015));
+        point = add(p, n, (sculptAt(y, phi, p) * 0.8 + (i === iMouthTop ? 0.0010 : 0.0015)) * snapWeight);
       }
     }
     point = [point[0], point[1], point[2]];

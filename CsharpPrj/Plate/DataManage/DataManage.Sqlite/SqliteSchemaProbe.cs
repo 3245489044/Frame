@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data.SQLite;
 using System.Linq;
@@ -9,23 +9,31 @@ namespace UniversalWorkflowFramework.StorageFramework.Sqlite;
 public static class SqliteSchemaProbe
 {
     public static bool TableExists(SQLiteConnection connection, string table)
+        => TableExists(connection, table, null);
+
+    public static bool TableExists(SQLiteConnection connection, string table, SQLiteTransaction? transaction)
     {
         ArgumentNullException.ThrowIfNull(connection);
         if (string.IsNullOrWhiteSpace(table))
             throw new ArgumentException("表名不能为空", nameof(table));
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=@name LIMIT 1;";
         command.Parameters.AddWithValue("@name", table);
         return command.ExecuteScalar() is not null;
     }
 
     public static bool TablesExist(SQLiteConnection connection, params string[] tables)
+        => TablesExist(connection, null, tables);
+
+    public static bool TablesExist(SQLiteConnection connection, SQLiteTransaction? transaction, params string[] tables)
     {
         ArgumentNullException.ThrowIfNull(connection);
         if (tables is null || tables.Length == 0) return true;
         if (tables.Any(string.IsNullOrWhiteSpace))
             throw new ArgumentException("表名不能为空", nameof(tables));
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         var placeholders = new List<string>(tables.Length);
         for (var i = 0; i < tables.Length; i++)
         {

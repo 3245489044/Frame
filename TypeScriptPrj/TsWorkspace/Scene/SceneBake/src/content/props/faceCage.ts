@@ -495,8 +495,10 @@ function buildRowSpecs(spec: FaceCageSpec, yMin: number, yMax: number): RowSpec[
   // 曲率集中在笼行上，法线在此突转 → 整圈水平 Mach 带（s97 下唇/鼻底/颧下横带；s104 关掉雕刻/谐波后仍复现）。
   // 旧实现只加密下巴，鼻底—颧—眼下的 4.5/13/17 mm 大跨距仍是折带源。这里从眉弓支撑行到 yMin
   // 统一按 maxGap 插纯支撑行（带 tag 的特征行全部保留，不加雕刻覆盖）。
-  // 全头（含颅顶）统一行距：若只在眉弓以下加密，眉弓行上方 ~10mm / 下方 3mm 的行距突会变让 CC 极限面法线转折，同样形成整圈横带。
-  const faceStart = 0;
+  // 可见脸部（眉弓行以下至颏底）统一按 maxGap 插入纯支撑行，带 tag 的特征行全部保留。
+  // 颅顶（被头发遮住）保持原站表粗行距以控制三角/体积预算（全头加密 tri 267,564 → 超 8MB 预算）。
+  // 孔区间（眼裂 rows、口裂 rows）同样插行，孔缘由 vertexOf 的孔缘覆盖 + 三角扇收口。
+  const faceStart = Math.max(0, out.findIndex((row) => row.tag === "brow"));
   const maxGap = 0.0030;
   const refined = out.slice(0, faceStart + 1);
   for (let i = faceStart; i < out.length - 1; i += 1) {
@@ -808,8 +810,8 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     const row = rows[i]!;
     // 眼角列：孔区间内的中间支撑行直接复用眼角（eyeTop 行角点）顶点，保证贴眼角外侧的格子塌成三角形扇而不是退化四边形。
     if (row.y < rows[iEyeTop]!.y - 1e-9 && row.y > rows[iEyeBot]!.y - 1e-9 && (col === eyeColsA || col === eyeColsB || col === eyeColsLeftA || col === eyeColsLeftB)) return vertexOf(iEyeTop, col);
-    // 嘴角列同理：口裂角点上下跨度只有 slit 量级，孔区间内更低的支撑行直接复用角点，贴嘴角的格子塌成三角扇。
-    if (row.y < rows[iMouthTop]!.y - 1e-9 && row.y > rows[iMouthBot]!.y + 1e-9 && (col === mouthColA || col === mouthColB)) return vertexOf(iMouthTop, col);
+    // 嘴角列不塌缩：口裂角点上下有 slit 量级的真实侧壁，孔区间内的支撑行按「嘴顶行→嘴底行」的
+    // 名义行分数在角点 ↔ 底角点之间插值，孔缘为一条竖直短边（塌缩会在嘴角留出白色小三角缺口）。
     let point: Vec3;
     const uvU = j / cols;
     // 边界覆盖优先于雕刻场：眼睑缘/唇红缘是控制笼的语义边。
@@ -835,7 +837,8 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     } else if (mouthInRows && col >= mouthColA && col <= mouthColB) {
       const pTop = mouthBoundaryPoint(col, true);
       const pBot = mouthBoundaryPoint(col, false);
-      point = i === iMouthTop ? pTop : (i === iMouthBot ? pBot : edgeLerp(pTop, pBot));
+      const sNom = Math.max(0, Math.min(1, (rows[iMouthTop]!.y - row.y) / Math.max(1e-9, rows[iMouthTop]!.y - rows[iMouthBot]!.y)));
+      point = i === iMouthTop ? pTop : (i === iMouthBot ? pBot : [pTop[0] + (pBot[0] - pTop[0]) * sNom, pTop[1] + (pBot[1] - pTop[1]) * sNom, pTop[2] + (pBot[2] - pTop[2]) * sNom]);
     } else {
       point = gridPoint(i, col);
     }
@@ -885,19 +888,6 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     for (let k = 1; k + 1 < loop.length; k += 1) indices.push(loop[0]!, loop[k]!, loop[k + 1]!);
   }
 
-  {
-    for (let fi = 0; fi < faces.length; fi += 1) {
-      const f = faces[fi]!;
-      for (let a = 0; a < f.length; a += 1) for (let b = a + 1; b < f.length; b += 1) {
-        const pa = f[a]!, pb = f[b]!;
-        const dx = positions[pa * 3]! - positions[pb * 3]!, dy = positions[pa * 3 + 1]! - positions[pb * 3 + 1]!, dz = positions[pa * 3 + 2]! - positions[pb * 3 + 2]!;
-        if (dx * dx + dy * dy + dz * dz < 1e-12) {
-          const keyOf = (id: number): string => { for (let k = 0; k < gridToVertex.length; k += 1) if (gridToVertex[k] === id) return `${Math.floor(k / cols)}:${k % cols}(y=${(rows[Math.floor(k / cols)]!.y * 1000).toFixed(2)})`; return "?"; };
-          throw new Error(`faceCage degen ${fi} ids=${pa}@${keyOf(pa)},${pb}@${keyOf(pb)} posmm=${(positions[pa*3]*1000).toFixed(2)},${(positions[pa*3+1]*1000).toFixed(2)},${(positions[pa*3+2]*1000).toFixed(2)} tel=eyeTop${iEyeTop},eyeBot${iEyeBot},mTop${iMouthTop},mBot${iMouthBot}`);
-        }
-      }
-    }
-  }
   // ─── 基础表情 morph targets（控制笼位移场）──────────────────────
 
   // 全部由 landmark 推导，不按网格硬编码顶点号；位移场定义在面形同一局部坐标系，

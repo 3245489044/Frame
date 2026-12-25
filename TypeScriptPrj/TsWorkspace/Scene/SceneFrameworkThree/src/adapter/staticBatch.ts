@@ -348,7 +348,6 @@ export function buildStaticBatch(options: StaticBatchOptions): StaticBatchResult
         const vertCount = geometry.getAttribute("position").count;
         const relative = new THREE.Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld);
         scratchNormalMatrix.getNormalMatrix(relative);
-        const relativeElements = relative.elements;
 
         for (const spec of layoutSpecs) {
           const source = geometry.getAttribute(spec.name) as THREE.BufferAttribute;
@@ -367,7 +366,6 @@ export function buildStaticBatch(options: StaticBatchOptions): StaticBatchResult
               target[out + 1] = scratchPosition.y;
               target[out + 2] = scratchPosition.z;
               for (let k = 3; k < itemSize; k += 1) target[out + k] = sourceArray[base + k] ?? 0;
-              void relativeElements;
             }
           } else if (spec.name === "normal") {
             for (let v = 0; v < vertCount; v += 1) {

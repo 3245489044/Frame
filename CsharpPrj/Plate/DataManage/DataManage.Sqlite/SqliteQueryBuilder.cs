@@ -39,6 +39,12 @@ public sealed record SqliteLikeCondition(
 
 public sealed record SqliteOrPredicate(IReadOnlyList<SqlitePredicate> Predicates) : SqlitePredicate;
 
+public sealed record SqliteAndPredicate(IReadOnlyList<SqlitePredicate> Predicates) : SqlitePredicate;
+
+public sealed record SqliteNotPredicate(SqlitePredicate Predicate) : SqlitePredicate;
+
+public sealed record SqliteExistsPredicate(SqliteSelectBuilder Subquery, bool Negated = false) : SqlitePredicate;
+
 public sealed record SqliteStatement(string Sql, IReadOnlyDictionary<string, object?> Parameters);
 
 public sealed record SqliteOrder(
@@ -90,6 +96,12 @@ public sealed class SqliteExpression
 
     public static SqliteExpression Substr(SqliteExpression expression, int start)
         => new($"substr({Check(expression)},{start.ToString(CultureInfo.InvariantCulture)})");
+
+    public static SqliteExpression Substr(SqliteExpression expression, int start, int length)
+        => new($"substr({Check(expression)},{start.ToString(CultureInfo.InvariantCulture)},{length.ToString(CultureInfo.InvariantCulture)})");
+
+    public static SqliteExpression AggregateCount()
+        => new("COUNT(*)");
 
     public static SqliteExpression Add(params SqliteExpression[] parts)
     {
@@ -158,7 +170,7 @@ public sealed class SqliteSelectItem
     }
 
     public static SqliteSelectItem CoalesceText(string column, string fallback, string? alias = null)
-        => new($"COALESCE({SqliteAtoms.Qualify(column)},{SqliteAtoms.Literal(fallback)})" + Alias(alias));
+        => new($"COALESCE({SqliteAtoms.Qualify(column)},{SqliteAtoms.TextLiteral(fallback)})" + Alias(alias));
 
     public static SqliteSelectItem Aggregate(string function, string column, string? alias = null)
     {
@@ -167,7 +179,7 @@ public sealed class SqliteSelectItem
     }
 
     public static SqliteSelectItem CoalesceTextAggregate(string function, string column, string fallback, string? alias = null)
-        => new($"COALESCE({SqliteAtoms.Identifier(function).ToUpperInvariant()}({SqliteAtoms.Qualify(column)}),{SqliteAtoms.Literal(fallback)})" + Alias(alias));
+        => new($"COALESCE({SqliteAtoms.Identifier(function).ToUpperInvariant()}({SqliteAtoms.Qualify(column)}),{SqliteAtoms.TextLiteral(fallback)})" + Alias(alias));
 
     internal static string BuildAlias(string? alias)
         => string.IsNullOrWhiteSpace(alias) ? string.Empty : " AS " + SqliteAtoms.Identifier(alias);
@@ -194,6 +206,15 @@ public static class SqliteWhere
     public static SqliteInCondition In(SqliteExpression left, params object?[] values)
         => new(left, values);
 
+    public static SqliteInCondition In(string column, params object?[] values)
+        => new(SqliteExpression.Column(column), values);
+
+    public static SqlitePredicate And(params SqlitePredicate[] predicates)
+        => new SqliteAndPredicate(predicates);
+
+    public static SqlitePredicate Or(params SqlitePredicate[] predicates)
+        => new SqliteOrPredicate(predicates);
+
     public static SqliteLikeCondition LikeEscaped(string column, string pattern, string escape = "\\")
         => new(SqliteExpression.Column(column), pattern, escape);
 
@@ -206,6 +227,7 @@ public sealed class SqliteSelectBuilder
 {
     private readonly List<SqliteSelectItem> _items = new();
     private readonly List<SqlitePredicate> _predicates = new();
+    private readonly List<SqlitePredicate> _having = new();
     private readonly List<string> _groups = new();
     private readonly List<SqliteOrder> _orders = new();
     private readonly List<SqliteJoin> _joins = new();
@@ -338,6 +360,16 @@ public sealed class SqliteSelectBuilder
         return this;
     }
 
+    public SqliteSelectBuilder Having(SqlitePredicate predicate)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        _having.Add(predicate);
+        return this;
+    }
+
+    public SqliteSelectBuilder Having(SqliteExpression left, SqliteCompare op, object? value)
+        => Having(new SqliteExpressionCondition(left, op, value));
+
     public SqliteSelectBuilder OrderBy(string column, bool descending = false)
     {
         _orders.Add(new SqliteOrder(column, descending));
@@ -404,6 +436,9 @@ public sealed class SqliteSelectBuilder
 
         if (_groups.Count > 0)
             sql.Append(" GROUP BY ").Append(string.Join(", ", _groups));
+
+        if (_having.Count > 0)
+            sql.Append(" HAVING ").Append(string.Join(" AND ", _having.Select(p => SqlitePredicates.Render(p, bag))));
 
         if (_orders.Count > 0)
         {
@@ -820,7 +855,7 @@ internal static class SqlitePredicates
         sql.Append(" WHERE ").Append(string.Join(" AND ", clauses));
     }
 
-    private static string Render(SqlitePredicate predicate, SqliteParameterBag bag)
+    internal static string Render(SqlitePredicate predicate, SqliteParameterBag bag)
     {
         switch (predicate)
         {
@@ -862,6 +897,16 @@ internal static class SqlitePredicates
             }
             case SqliteOrPredicate orPredicate:
                 return "(" + string.Join(" OR ", orPredicate.Predicates.Select(p => Render(p, bag))) + ")";
+            case SqliteAndPredicate andPredicate:
+                return "(" + string.Join(" AND ", andPredicate.Predicates.Select(p => Render(p, bag))) + ")";
+            case SqliteNotPredicate notPredicate:
+                return "NOT (" + Render(notPredicate.Predicate, bag) + ")";
+            case SqliteExistsPredicate existsPredicate:
+            {
+                ArgumentNullException.ThrowIfNull(existsPredicate.Subquery);
+                var subquery = existsPredicate.Subquery.BuildInternal(bag);
+                return (existsPredicate.Negated ? "NOT EXISTS (" : "EXISTS (") + subquery + ")";
+            }
             default:
                 throw new ArgumentOutOfRangeException(nameof(predicate));
         }

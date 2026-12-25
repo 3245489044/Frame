@@ -490,27 +490,29 @@ function buildRowSpecs(spec: FaceCageSpec, yMin: number, yMax: number): RowSpec[
       out[out.length - 1] = { ...row, y: Math.min(row.y, prev.y - 1e-4) };
     }
   }
-  // 下唇以下（下巴/颌缘）行距加密：旧表从 lipLowerOuter 直落到 yMin 只有 3 个大跨距行
-  // （最大 14 mm），Catmull-Clark 2 级细分后仍只有 3.5 mm 级折线，叠加 chin/chinCleft
-  // 的高斯雕刻就出现一圈圈水平棱带（s97 用户反馈的下巴横纹）。
-  // 这里对所有「下唇以下」相邻特征行按 maxGap 插入纯支撑行；行本身无雕刻覆盖，只提升采样密度。
-  const tailStart = out.findIndex((row) => row.tag === "lipLowerOuter");
-  if (tailStart >= 0 && tailStart < out.length - 1) {
-    const maxGap = Math.max(0.0022, mouth.rowSpread * 0.55);
-    const refined = out.slice(0, tailStart + 1);
-    for (let i = tailStart; i < out.length - 1; i += 1) {
-      const upper = out[i]!;
-      const lower = out[i + 1]!;
-      const gap = upper.y - lower.y;
-      const pieces = Math.max(1, Math.ceil(gap / maxGap));
-      for (let k = 1; k <= pieces; k += 1) {
-        if (k === pieces) refined.push(lower);
-        else refined.push({ y: upper.y + ((lower.y - upper.y) * k) / pieces });
-      }
+  // 可见脸部（眉弓以下至颏底）行距均匀加密。
+  // CC 2 级细分的极限面局部支撑只跨 ±1 个笼行：笼行距 5–17 mm 时，相邻笼行之间近似直纹面，
+  // 曲率集中在笼行上，法线在此突转 → 整圈水平 Mach 带（s97 下唇/鼻底/颧下横带；s104 关掉雕刻/谐波后仍复现）。
+  // 旧实现只加密下巴，鼻底—颧—眼下的 4.5/13/17 mm 大跨距仍是折带源。这里从眉弓支撑行到 yMin
+  // 统一按 maxGap 插纯支撑行（带 tag 的特征行全部保留，不加雕刻覆盖）。
+  // 全头（含颅顶）统一行距：若只在眉弓以下加密，眉弓行上方 ~10mm / 下方 3mm 的行距突会变让 CC 极限面法线转折，同样形成整圈横带。
+  const faceStart = 0;
+  const maxGap = 0.0030;
+  const refined = out.slice(0, faceStart + 1);
+  for (let i = faceStart; i < out.length - 1; i += 1) {
+    const upper = out[i]!;
+    const lower = out[i + 1]!;
+    const gap = upper.y - lower.y;
+    // 孔区间也按同一 maxGap 插支撑行，保持整张笼行距均匀（眼/口孔内插行后的孔缘由 vertexOf 的
+    // 孔缘插值覆盖保证是干净的眼裂/口裂曲线）。若跳过孔区，行距会在 eyeTop/eyeBot 处从 3mm 突变到 9mm，
+    // CC 极限面在该行产生法线折转 → 整圈横带（s106 实测）。
+    const pieces = Math.max(1, Math.ceil(gap / maxGap));
+    for (let k = 1; k <= pieces; k += 1) {
+      if (k === pieces) refined.push(lower);
+      else refined.push({ y: upper.y + ((lower.y - upper.y) * k) / pieces });
     }
-    return refined;
   }
-  return out;
+  return refined;
 }
 
 function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
@@ -779,9 +781,10 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     // 支撑行/列上的局部强调：让上睑褶与下睑袋在细分后仍可读
     if (i === iEyeTop - 1 && col >= eyeColsA && col <= eyeColsB) delta += sc.lidFold * 0.35;
     if (col >= eyeColsLeftA && col <= eyeColsLeftB && i === iEyeTop - 1) delta += sc.lidFold * 0.35;
-    // 只作用于眼裂列范围：旧实现整圈生效，会在眼线高度沿两颊/后脑形成一圈 +0.7 mm 环带。
-    if (i === iLidLower && ((col >= eyeColsA && col <= eyeColsB) || (col >= eyeColsLeftA && col <= eyeColsLeftB))) {
-      delta += sc.lidBag * 0.55;
+    // 卧蚕局部强调：按眼心高斯衰减（旧版整圈生效 / 矩形全眼宽生效，都会在下睑高度形成硬棱）。
+    if (i === iLidLower) {
+      const bagEnv = Math.exp(-((((Math.abs(p[0]) - lm.eye.x) / (lm.eye.halfWidth * 0.95)) ** 2)));
+      delta += sc.lidBag * 0.55 * bagEnv;
     }
     // 唇红缘支撑行：增强嘴唇的体积，同时不改变中心线
     const inMouthBand = col >= mouthColA - 1 && col <= mouthColB + 1;
@@ -792,7 +795,6 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
       else if (i === iLipLower) delta += sc.lipLower * env * 0.34;
       else delta += sc.lipLower * env * 0.12;
     }
-    if (i === iBrow) delta += sc.brow * lm.brow.ridge * 0.35 * Math.exp(-(((Math.abs(p[0]) - lm.eye.x) / (lm.eye.halfWidth * 1.5)) ** 2));
     if (i === iChin) delta += sc.chin * lm.chin.fullness * 0.35 * Math.exp(-((p[0] / 0.016) ** 2));
     return add(p, n, delta);
   };
@@ -804,17 +806,36 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     let id = gridToVertex[key]!;
     if (id >= 0) return id;
     const row = rows[i]!;
+    // 眼角列：孔区间内的中间支撑行直接复用眼角（eyeTop 行角点）顶点，保证贴眼角外侧的格子塌成三角形扇而不是退化四边形。
+    if (row.y < rows[iEyeTop]!.y - 1e-9 && row.y > rows[iEyeBot]!.y - 1e-9 && (col === eyeColsA || col === eyeColsB || col === eyeColsLeftA || col === eyeColsLeftB)) return vertexOf(iEyeTop, col);
+    // 嘴角列同理：口裂角点上下跨度只有 slit 量级，孔区间内更低的支撑行直接复用角点，贴嘴角的格子塌成三角扇。
+    if (row.y < rows[iMouthTop]!.y - 1e-9 && row.y > rows[iMouthBot]!.y + 1e-9 && (col === mouthColA || col === mouthColB)) return vertexOf(iMouthTop, col);
     let point: Vec3;
     const uvU = j / cols;
     // 边界覆盖优先于雕刻场：眼睑缘/唇红缘是控制笼的语义边。
     const isEyeTop = i === iEyeTop;
     const isEyeBot = i === iEyeBot;
-    if ((isEyeTop || isEyeBot) && col >= eyeColsA && col <= eyeColsB) {
-      point = eyeBoundaryPoint(col, isEyeTop, 1, eyeColsA, eyeColsB);
-    } else if ((isEyeTop || isEyeBot) && col >= eyeColsLeftA && col <= eyeColsLeftB) {
-      point = eyeBoundaryPoint(col, isEyeTop, -1, eyeColsLeftA, eyeColsLeftB);
-    } else if ((i === iMouthTop || i === iMouthBot) && col >= mouthColA && col <= mouthColB) {
-      point = mouthBoundaryPoint(col, i === iMouthTop);
+    // 孔缘通用化：孔区间内任意一行（眼：eyeTop..eyeBot 之间的支撑行；口：mouthTop..mouthBot 之间）
+    // 落在孔列范围内时，顶点都落在「孔顶边界点 ↔ 孔底边界点」的竖直孔缘线上；顶/底行取孔缘曲线。
+    // 这样加密笼行后孔壁仍是一条干净曲线，不会出现 s105 的锯齿孔缘。
+    const eyeInRows = row.y <= rows[iEyeTop]!.y + 1e-9 && row.y >= rows[iEyeBot]!.y - 1e-9;
+    const mouthInRows = row.y <= rows[iMouthTop]!.y + 1e-9 && row.y >= rows[iMouthBot]!.y - 1e-9;
+    const edgeLerp = (pTop: Vec3, pBot: Vec3): Vec3 => {
+      const s = Math.max(0, Math.min(1, (pTop[1] - row.y) / Math.max(1e-9, pTop[1] - pBot[1])));
+      return [pTop[0] + (pBot[0] - pTop[0]) * s, pTop[1] + (pBot[1] - pTop[1]) * s, pTop[2] + (pBot[2] - pTop[2]) * s];
+    };
+    if (eyeInRows && col >= eyeColsA && col <= eyeColsB) {
+      const pTop = eyeBoundaryPoint(col, true, 1, eyeColsA, eyeColsB);
+      const pBot = eyeBoundaryPoint(col, false, 1, eyeColsA, eyeColsB);
+      point = isEyeTop ? pTop : (isEyeBot ? pBot : edgeLerp(pTop, pBot));
+    } else if (eyeInRows && col >= eyeColsLeftA && col <= eyeColsLeftB) {
+      const pTop = eyeBoundaryPoint(col, true, -1, eyeColsLeftA, eyeColsLeftB);
+      const pBot = eyeBoundaryPoint(col, false, -1, eyeColsLeftA, eyeColsLeftB);
+      point = isEyeTop ? pTop : (isEyeBot ? pBot : edgeLerp(pTop, pBot));
+    } else if (mouthInRows && col >= mouthColA && col <= mouthColB) {
+      const pTop = mouthBoundaryPoint(col, true);
+      const pBot = mouthBoundaryPoint(col, false);
+      point = i === iMouthTop ? pTop : (i === iMouthBot ? pBot : edgeLerp(pTop, pBot));
     } else {
       point = gridPoint(i, col);
     }
@@ -853,12 +874,32 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
     const b = vertexOf(i + 1, j);
     const c = vertexOf(i + 1, j + 1);
     const d = vertexOf(i, j + 1);
-    // 行序是「上→下」（y 递减）：反序绕法才能让法线朝外（与 y 递增网格相反）。
-    faces.push([a, d, c, b]);
-    indices.push(a, d, c, a, c, b);
+    // 行序是「上→下」（y 递减）：反序绕法是 [a, d, c, b]。
+    // 眼裂孔两端的眼角（eyeColsA / eyeColsB 列）在孔区间内上下孔缘重合为同一个点，
+    // 贴着眼角外侧的一列格子会有两个顶点塌到眼角 → 在这里去重后扇形三角化，形成干净的三角形眼角扇。
+    const loop: number[] = [];
+    for (const id of [a, d, c, b]) if (loop[loop.length - 1] !== id) loop.push(id);
+    if (loop.length > 1 && loop[0] === loop[loop.length - 1]) loop.pop();
+    if (loop.length < 3) continue;
+    faces.push(loop);
+    for (let k = 1; k + 1 < loop.length; k += 1) indices.push(loop[0]!, loop[k]!, loop[k + 1]!);
   }
 
+  {
+    for (let fi = 0; fi < faces.length; fi += 1) {
+      const f = faces[fi]!;
+      for (let a = 0; a < f.length; a += 1) for (let b = a + 1; b < f.length; b += 1) {
+        const pa = f[a]!, pb = f[b]!;
+        const dx = positions[pa * 3]! - positions[pb * 3]!, dy = positions[pa * 3 + 1]! - positions[pb * 3 + 1]!, dz = positions[pa * 3 + 2]! - positions[pb * 3 + 2]!;
+        if (dx * dx + dy * dy + dz * dz < 1e-12) {
+          const keyOf = (id: number): string => { for (let k = 0; k < gridToVertex.length; k += 1) if (gridToVertex[k] === id) return `${Math.floor(k / cols)}:${k % cols}(y=${(rows[Math.floor(k / cols)]!.y * 1000).toFixed(2)})`; return "?"; };
+          throw new Error(`faceCage degen ${fi} ids=${pa}@${keyOf(pa)},${pb}@${keyOf(pb)} posmm=${(positions[pa*3]*1000).toFixed(2)},${(positions[pa*3+1]*1000).toFixed(2)},${(positions[pa*3+2]*1000).toFixed(2)} tel=eyeTop${iEyeTop},eyeBot${iEyeBot},mTop${iMouthTop},mBot${iMouthBot}`);
+        }
+      }
+    }
+  }
   // ─── 基础表情 morph targets（控制笼位移场）──────────────────────
+
   // 全部由 landmark 推导，不按网格硬编码顶点号；位移场定义在面形同一局部坐标系，
   // 后续 ops.subdiv 用「线性差分」把笼位移传播到细分后顶点（见 topology/subdiv.ts）。
   const exprScale = spec.expressions;

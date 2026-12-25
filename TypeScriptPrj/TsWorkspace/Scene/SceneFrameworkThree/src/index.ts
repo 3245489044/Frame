@@ -170,6 +170,35 @@ export {
   cloneMaterialWithEnhancers,
 } from "./adapter/materialEnhancer.js";
 export type { MaterialEnhancer, EnhancerVertexAttributeSpec } from "./adapter/materialEnhancer.js";
+// B4 StaticBatch：静态合批原语 + 逐部件高亮增强器（逐像素等价，合批网格保留材质增强器栈）。
+export {
+  buildStaticBatch,
+  defaultStaticBatchKeyOf,
+  staticBatchAttributeLayout,
+  getStaticBatchInfo,
+  getStaticBatchPartAt,
+  staticBatchSourceOf,
+  isStaticBatchSource,
+} from "./adapter/staticBatch.js";
+export type {
+  StaticBatchOptions,
+  StaticBatchResult,
+  StaticBatchInfo,
+  StaticBatchRange,
+  StaticBatchSourceInfo,
+} from "./adapter/staticBatch.js";
+export {
+  PART_HIGHLIGHT_DEFAULT_COLOR,
+  PART_HIGHLIGHT_DEFAULT_INTENSITY,
+  PART_HIGHLIGHT_ENHANCER_ID,
+  PART_HIGHLIGHT_FEATURE_KEY,
+  PART_HIGHLIGHT_NONE,
+  PART_ID_ATTRIBUTE,
+  ensurePartHighlight,
+  partHighlightSupported,
+  currentPartHighlightNumber,
+} from "./adapter/partHighlight.js";
+export type { PartHighlightHandle, PartHighlightOptions } from "./adapter/partHighlight.js";
 // B3 PackedOrm：ORM 三槽（roughness/metalness/ao 同贴图）单次采样增强器（逐像素等价）。
 export {
   PACKED_ORM_ENHANCER_ID,

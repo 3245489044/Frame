@@ -239,9 +239,13 @@ function mixObject(h: number, object: THREE.Object3D): number {
   return out;
 }
 
+// 摘要遍历每帧调用一次：临时量复用，避免每帧在堆上分配 Vector2 / Color。
+const scratchSize = new THREE.Vector2();
+const scratchColor = new THREE.Color();
+
 function mixRenderer(h: number, renderer: THREE.WebGLRenderer): number {
   let out = h;
-  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const size = renderer.getDrawingBufferSize(scratchSize);
   out = mixInt(out, size.x);
   out = mixInt(out, size.y);
   out = mixFloat(out, renderer.getPixelRatio());
@@ -251,7 +255,7 @@ function mixRenderer(h: number, renderer: THREE.WebGLRenderer): number {
   out = mixInt(out, renderer.shadowMap.enabled ? 1 : 0);
   out = mixInt(out, renderer.shadowMap.autoUpdate ? 1 : 0);
   out = mixInt(out, renderer.shadowMap.type);
-  const clear = renderer.getClearColor(new THREE.Color());
+  const clear = renderer.getClearColor(scratchColor);
   out = mixFloat(out, clear.r);
   out = mixFloat(out, clear.g);
   out = mixFloat(out, clear.b);

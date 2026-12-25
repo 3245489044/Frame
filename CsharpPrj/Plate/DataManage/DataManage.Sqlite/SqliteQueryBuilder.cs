@@ -87,6 +87,18 @@ public sealed class SqliteExpression
     public static SqliteExpression Coalesce(SqliteExpression expression, SqliteExpression fallback)
         => new($"COALESCE({Check(expression)},{Check(fallback)})");
 
+    public static SqliteExpression NullIf(SqliteExpression expression, SqliteExpression fallback)
+        => new($"NULLIF({Check(expression)},{Check(fallback)})");
+
+    public static SqliteExpression CaseWhen(
+        SqliteExpression left,
+        SqliteCompare op,
+        SqliteExpression right,
+        SqliteExpression then,
+        SqliteExpression? otherwise = null)
+        => new($"CASE WHEN {Check(left)} {SqliteSelectBuilder.OperatorText(op)} {Check(right)} "
+               + $"THEN {Check(then)} ELSE {Check(otherwise ?? Null())} END");
+
     public static SqliteExpression Concat(params SqliteExpression[] parts)
     {
         ArgumentNullException.ThrowIfNull(parts);
@@ -102,6 +114,9 @@ public sealed class SqliteExpression
 
     public static SqliteExpression AggregateCount()
         => new("COUNT(*)");
+
+    public static SqliteExpression CountDistinct(string column)
+        => new($"COUNT(DISTINCT {SqliteAtoms.Qualify(column)})");
 
     public static SqliteExpression Add(params SqliteExpression[] parts)
     {
@@ -133,12 +148,18 @@ public sealed class SqliteExpression
 
 public sealed class SqliteSelectItem
 {
-    private SqliteSelectItem(string expression)
+    private readonly Func<SqliteParameterBag, string>? _renderFactory;
+
+    private SqliteSelectItem(string expression, Func<SqliteParameterBag, string>? renderFactory = null)
     {
         Expression = expression;
+        _renderFactory = renderFactory;
     }
 
     public string Expression { get; }
+
+    internal string Render(SqliteParameterBag bag)
+        => _renderFactory is null ? Expression : _renderFactory(bag);
 
     public static SqliteSelectItem Column(string column, string? alias = null)
         => new(SqliteAtoms.Qualify(column) + Alias(alias));
@@ -148,6 +169,29 @@ public sealed class SqliteSelectItem
 
     public static SqliteSelectItem Count(string? alias = null)
         => new("COUNT(*)" + Alias(alias));
+
+    public static SqliteSelectItem CountWhere(SqlitePredicate predicate, string? alias = null)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        return new(string.Empty, bag =>
+            $"COALESCE(SUM(CASE WHEN {SqlitePredicates.Render(predicate, bag)} THEN 1 ELSE 0 END),0)" + Alias(alias));
+    }
+
+    public static SqliteSelectItem SumWhere(
+        string column,
+        SqlitePredicate predicate,
+        string? alias = null,
+        bool coalesceZero = true)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        var qualified = SqliteAtoms.Qualify(column);
+        return new(string.Empty, bag =>
+        {
+            var sql = $"SUM(CASE WHEN {SqlitePredicates.Render(predicate, bag)} THEN {qualified} ELSE 0 END)";
+            if (coalesceZero) sql = $"COALESCE({sql},0)";
+            return sql + Alias(alias);
+        });
+    }
 
     public static SqliteSelectItem CountDistinct(string column, string? alias = null)
         => new($"COUNT(DISTINCT {SqliteAtoms.Qualify(column)})" + Alias(alias));
@@ -236,6 +280,7 @@ public sealed class SqliteSelectBuilder
     private SqliteSelectBuilder? _subquery;
     private string? _subqueryAlias;
     private int? _limit;
+    private int? _offset;
 
     public SqliteSelectBuilder From(string table)
         => From(table, null);
@@ -272,6 +317,22 @@ public sealed class SqliteSelectBuilder
     public SqliteSelectBuilder LeftJoin(string table, string? alias, string leftColumn, SqliteCompare op, string rightColumn)
         => LeftJoin(table, alias, SqliteExpression.Column(leftColumn), op, SqliteExpression.Column(rightColumn));
 
+    public SqliteSelectBuilder LeftJoin(
+        SqliteSelectBuilder subquery,
+        string alias,
+        SqliteExpression left,
+        SqliteCompare op,
+        SqliteExpression right)
+    {
+        ArgumentNullException.ThrowIfNull(subquery);
+        if (string.IsNullOrWhiteSpace(alias))
+            throw new ArgumentException("子查询 JOIN 必须提供别名", nameof(alias));
+        _joins.Add(new SqliteJoin("LEFT JOIN", null, SqliteAtoms.Identifier(alias),
+            left ?? throw new ArgumentNullException(nameof(left)), op,
+            right ?? throw new ArgumentNullException(nameof(right)), subquery));
+        return this;
+    }
+
     public SqliteSelectBuilder InnerJoin(
         string table,
         string? alias,
@@ -288,6 +349,22 @@ public sealed class SqliteSelectBuilder
     public SqliteSelectBuilder InnerJoin(string table, string? alias, string leftColumn, SqliteCompare op, string rightColumn)
         => InnerJoin(table, alias, SqliteExpression.Column(leftColumn), op, SqliteExpression.Column(rightColumn));
 
+    public SqliteSelectBuilder InnerJoin(
+        SqliteSelectBuilder subquery,
+        string alias,
+        SqliteExpression left,
+        SqliteCompare op,
+        SqliteExpression right)
+    {
+        ArgumentNullException.ThrowIfNull(subquery);
+        if (string.IsNullOrWhiteSpace(alias))
+            throw new ArgumentException("子查询 JOIN 必须提供别名", nameof(alias));
+        _joins.Add(new SqliteJoin("INNER JOIN", null, SqliteAtoms.Identifier(alias),
+            left ?? throw new ArgumentNullException(nameof(left)), op,
+            right ?? throw new ArgumentNullException(nameof(right)), subquery));
+        return this;
+    }
+
     public SqliteSelectBuilder Select(params SqliteSelectItem[] items)
     {
         ArgumentNullException.ThrowIfNull(items);
@@ -303,6 +380,16 @@ public sealed class SqliteSelectBuilder
 
     public SqliteSelectBuilder SelectCount(string? alias = null)
         => Select(SqliteSelectItem.Count(alias));
+
+    public SqliteSelectBuilder SelectCountWhere(SqlitePredicate predicate, string? alias = null)
+        => Select(SqliteSelectItem.CountWhere(predicate, alias));
+
+    public SqliteSelectBuilder SelectSumWhere(
+        string column,
+        SqlitePredicate predicate,
+        string? alias = null,
+        bool coalesceZero = true)
+        => Select(SqliteSelectItem.SumWhere(column, predicate, alias, coalesceZero));
 
     public SqliteSelectBuilder SelectCountDistinct(string column, string? alias = null)
         => Select(SqliteSelectItem.CountDistinct(column, alias));
@@ -397,6 +484,13 @@ public sealed class SqliteSelectBuilder
         return this;
     }
 
+    public SqliteSelectBuilder Offset(int offset)
+    {
+        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+        _offset = offset;
+        return this;
+    }
+
     public SqliteStatement Build()
     {
         var bag = new SqliteParameterBag();
@@ -411,7 +505,7 @@ public sealed class SqliteSelectBuilder
         if (_items.Count == 0) throw new InvalidOperationException("SELECT 缺少列");
 
         var sql = new StringBuilder();
-        sql.Append("SELECT ").Append(string.Join(", ", _items.Select(i => i.Expression)));
+        sql.Append("SELECT ").Append(string.Join(", ", _items.Select(i => i.Render(bag))));
         sql.Append(" FROM ");
         if (_subquery is not null)
         {
@@ -425,8 +519,16 @@ public sealed class SqliteSelectBuilder
 
         foreach (var join in _joins)
         {
-            sql.Append(' ').Append(join.Kind).Append(' ').Append(join.Table);
-            if (join.Alias is not null) sql.Append(" AS ").Append(join.Alias);
+            sql.Append(' ').Append(join.Kind).Append(' ');
+            if (join.Subquery is not null)
+            {
+                sql.Append('(').Append(join.Subquery.BuildInternal(bag)).Append(") AS ").Append(join.Alias);
+            }
+            else
+            {
+                sql.Append(join.Table);
+                if (join.Alias is not null) sql.Append(" AS ").Append(join.Alias);
+            }
             sql.Append(" ON ").Append(join.Left.Sql).Append(' ')
                 .Append(SqliteSelectBuilder.OperatorText(join.Operator)).Append(' ')
                 .Append(join.Right.Sql);
@@ -451,6 +553,10 @@ public sealed class SqliteSelectBuilder
 
         if (_limit.HasValue)
             sql.Append(" LIMIT ").Append(_limit.Value.ToString(CultureInfo.InvariantCulture));
+        else if (_offset.HasValue)
+            sql.Append(" LIMIT -1");
+        if (_offset.HasValue)
+            sql.Append(" OFFSET ").Append(_offset.Value.ToString(CultureInfo.InvariantCulture));
 
         return sql.ToString();
     }
@@ -469,11 +575,12 @@ public sealed class SqliteSelectBuilder
 
     private sealed record SqliteJoin(
         string Kind,
-        string Table,
+        string? Table,
         string? Alias,
         SqliteExpression Left,
         SqliteCompare Operator,
-        SqliteExpression Right);
+        SqliteExpression Right,
+        SqliteSelectBuilder? Subquery = null);
 }
 
 public enum SqliteConflictStrategy

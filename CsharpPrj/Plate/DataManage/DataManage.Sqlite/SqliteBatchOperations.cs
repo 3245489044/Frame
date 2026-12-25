@@ -85,4 +85,52 @@ public static class SqliteBatchOperations
 
     public static long SumColumnBytes(SQLiteConnection connection, string table, string column)
         => SqliteQueryTools.SumColumnBytes(connection, table, column);
+
+    public static IReadOnlyDictionary<string, byte[]> ReadBlobsByKeys(
+        SQLiteConnection connection,
+        string table,
+        string keyColumn,
+        string codecColumn,
+        string dataColumn,
+        IEnumerable<string> keys,
+        Func<string?, byte[], byte[]> decode,
+        int batchSize = 400)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(keys);
+        ArgumentNullException.ThrowIfNull(decode);
+        SqliteIdentifier.Require(table, nameof(table));
+        SqliteIdentifier.Require(keyColumn, nameof(keyColumn));
+        SqliteIdentifier.Require(codecColumn, nameof(codecColumn));
+        SqliteIdentifier.Require(dataColumn, nameof(dataColumn));
+        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var distinct = keys
+            .Where(static key => !string.IsNullOrWhiteSpace(key))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (distinct.Length == 0) return result;
+
+        var size = Math.Max(1, batchSize);
+        for (var offset = 0; offset < distinct.Length; offset += size)
+        {
+            var count = Math.Min(size, distinct.Length - offset);
+            var chunk = distinct.Skip(offset).Take(count).Select(static key => (object?)key).ToList();
+            var builder = new SqliteSelectBuilder()
+                .From(table)
+                .Select(keyColumn, "k")
+                .Select(codecColumn, "c")
+                .Select(dataColumn, "d")
+                .Where(new SqliteInCondition(SqliteExpression.Column(keyColumn), chunk));
+            var statement = builder.Build();
+            SqliteStatementExecutor.Query(connection, statement, row =>
+            {
+                var data = row.Bytes(2);
+                if (data is null) return 0;
+                var codec = row.NullableText(1);
+                result[row.Text(0)] = decode(codec, data);
+                return 1;
+            });
+        }
+        return result;
+    }
 }

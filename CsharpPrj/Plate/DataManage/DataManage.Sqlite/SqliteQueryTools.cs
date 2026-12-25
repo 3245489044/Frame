@@ -165,6 +165,25 @@ public static class SqliteQueryTools
             row => new KeyValuePair<string, long>(row.Text(0), row.Long(1)));
     }
 
+    public static IReadOnlyList<KeyValuePair<string, long>> GroupCount(
+        SQLiteConnection connection,
+        string table,
+        SqliteExpression keyExpression,
+        string countAlias = "n")
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(keyExpression);
+        var statement = new SqliteSelectBuilder()
+            .From(table)
+            .Select(keyExpression, "k")
+            .SelectCount(countAlias)
+            .GroupBy(keyExpression)
+            .OrderBy(keyExpression)
+            .Build();
+        return SqliteStatementExecutor.Query(connection, statement,
+            row => new KeyValuePair<string, long>(row.Text(0), row.Long(1)));
+    }
+
     public static long SumColumnBytes(SQLiteConnection connection, string table, string column)
     {
         ArgumentNullException.ThrowIfNull(connection);

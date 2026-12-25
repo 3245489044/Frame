@@ -254,13 +254,16 @@ internal static class SqliteDdlSchemaParser
             var tokens = TokenizeTopLevel(definition);
             if (tokens.Count == 0) continue;
             var first = tokens[0].ToUpperInvariant();
-            if (first == "CONSTRAINT") continue;
-            if (first == "PRIMARY" && tokens.Count > 1 && tokens[1].Equals("KEY", StringComparison.OrdinalIgnoreCase))
+            if (first == "CONSTRAINT" || first.StartsWith("CONSTRAINT(", StringComparison.Ordinal)) continue;
+            if (first == "PRIMARY" || first.StartsWith("PRIMARY(", StringComparison.Ordinal))
             {
                 AddPrimaryKeyFromDefinition(definition, table);
                 continue;
             }
-            if (first is "UNIQUE" or "CHECK" or "FOREIGN") continue;
+            if ((first is "UNIQUE" or "CHECK" or "FOREIGN")
+                || first.StartsWith("UNIQUE(", StringComparison.Ordinal)
+                || first.StartsWith("CHECK(", StringComparison.Ordinal)
+                || first.StartsWith("FOREIGN(", StringComparison.Ordinal)) continue;
 
             var columnName = UnquoteIdentifier(tokens[0]);
             var typeEnd = 1;

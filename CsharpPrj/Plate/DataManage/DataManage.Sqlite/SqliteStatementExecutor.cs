@@ -8,20 +8,34 @@ namespace UniversalWorkflowFramework.StorageFramework.Sqlite;
 public static class SqliteStatementExecutor
 {
     public static int Execute(SQLiteConnection connection, SqliteStatement statement)
+        => Execute(connection, statement, transaction: null);
+
+    public static int Execute(
+        SQLiteConnection connection,
+        SqliteStatement statement,
+        SQLiteTransaction? transaction)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(statement);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = statement.Sql;
         command.AddRange(statement.Parameters);
         return command.ExecuteNonQuery();
     }
 
     public static object? Scalar(SQLiteConnection connection, SqliteStatement statement)
+        => Scalar(connection, statement, transaction: null);
+
+    public static object? Scalar(
+        SQLiteConnection connection,
+        SqliteStatement statement,
+        SQLiteTransaction? transaction)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(statement);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = statement.Sql;
         command.AddRange(statement.Parameters);
         var value = command.ExecuteScalar();
@@ -29,13 +43,31 @@ public static class SqliteStatementExecutor
     }
 
     public static long ScalarLong(SQLiteConnection connection, SqliteStatement statement)
-        => SqliteValue.Long(Scalar(connection, statement));
+        => ScalarLong(connection, statement, transaction: null);
+
+    public static long ScalarLong(
+        SQLiteConnection connection,
+        SqliteStatement statement,
+        SQLiteTransaction? transaction)
+        => SqliteValue.Long(Scalar(connection, statement, transaction));
 
     public static int ScalarInt(SQLiteConnection connection, SqliteStatement statement)
-        => (int)SqliteValue.Long(Scalar(connection, statement));
+        => ScalarInt(connection, statement, transaction: null);
+
+    public static int ScalarInt(
+        SQLiteConnection connection,
+        SqliteStatement statement,
+        SQLiteTransaction? transaction)
+        => (int)SqliteValue.Long(Scalar(connection, statement, transaction));
 
     public static string ScalarText(SQLiteConnection connection, SqliteStatement statement)
-        => SqliteValue.Text(Scalar(connection, statement));
+        => ScalarText(connection, statement, transaction: null);
+
+    public static string ScalarText(
+        SQLiteConnection connection,
+        SqliteStatement statement,
+        SQLiteTransaction? transaction)
+        => SqliteValue.Text(Scalar(connection, statement, transaction));
 
     public static long LastInsertRowId(SQLiteConnection connection)
     {
@@ -49,11 +81,19 @@ public static class SqliteStatementExecutor
         SQLiteConnection connection,
         SqliteStatement statement,
         Func<SqliteRow, T> map)
+        => Query(connection, statement, map, transaction: null);
+
+    public static IReadOnlyList<T> Query<T>(
+        SQLiteConnection connection,
+        SqliteStatement statement,
+        Func<SqliteRow, T> map,
+        SQLiteTransaction? transaction)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(map);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = statement.Sql;
         command.AddRange(statement.Parameters);
         using var reader = command.ExecuteReader();
@@ -65,10 +105,17 @@ public static class SqliteStatementExecutor
     public static IReadOnlyList<Dictionary<string, object?>> QueryRows(
         SQLiteConnection connection,
         SqliteStatement statement)
+        => QueryRows(connection, statement, transaction: null);
+
+    public static IReadOnlyList<Dictionary<string, object?>> QueryRows(
+        SQLiteConnection connection,
+        SqliteStatement statement,
+        SQLiteTransaction? transaction)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(statement);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = statement.Sql;
         command.AddRange(statement.Parameters);
         using var reader = command.ExecuteReader();

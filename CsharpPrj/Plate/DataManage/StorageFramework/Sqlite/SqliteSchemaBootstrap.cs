@@ -158,13 +158,11 @@ public sealed class SqliteSchemaBootstrap
         if (string.IsNullOrWhiteSpace(spec.SchemaSql))
             throw new ArgumentException("SchemaSql 不能为空", nameof(spec));
         _schemaSql = spec.SchemaSql;
-        _catalog = spec.ExpectedTables is null
-            ? SqliteSchemaCatalog.Parse(new[] { spec.SchemaSql })
-            : null;
+        _catalog = SqliteSchemaCatalog.Parse(new[] { spec.SchemaSql });
         _expectedTables = spec.ExpectedTables?.Where(static t => !string.IsNullOrWhiteSpace(t))
                               .Select(static t => SqliteIdentifier.Require(t.Trim(), "ExpectedTables"))
                               .ToArray()
-                          ?? _catalog!.ExpectedTables();
+                          ?? _catalog.ExpectedTables();
         _meta = spec.Meta is null ? null : new SqliteMetaStore(spec.Meta);
         _metaSeeds = spec.MetaSeeds?.ToArray() ?? Array.Empty<SqliteMetaEntry>();
         _verifyColumns = spec.VerifyColumns;
@@ -173,6 +171,13 @@ public sealed class SqliteSchemaBootstrap
     public IReadOnlyList<string> ExpectedTables => _expectedTables;
 
     public SqliteMetaStore? Meta => _meta;
+
+    /// <summary>按本包 DDL 派生表映射（列/主键/类型单源）；未知表显式失败。</summary>
+    public SqliteTableMap CreateMap(
+        string table,
+        IEnumerable<string>? readColumns = null,
+        IEnumerable<string>? keyColumns = null)
+        => _catalog!.CreateMap(table, readColumns, keyColumns);
 
     public static SqliteSchemaBootstrap FromResource(
         Assembly assembly,

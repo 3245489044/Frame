@@ -35,6 +35,23 @@ const BLEND_OPS: readonly ImplicitBlendOp[] = ["union", "smoothUnion", "subtract
 interface BucketSpec {
   readonly label: number;
   readonly material: string;
+  /** 可选顶点色乘色（RGB，写入 COLOR_0，与 glTF 语义一致：乘到 baseColor）。 */
+  readonly tint: BucketTint | null;
+}
+
+/**
+ * 桶级顶点色规则（零三角、零贴图）：按对象空间到 `center` 的球半径在 inner→outer 间插值。
+ * 用于虹膜这类无 UV 参数化、但需要径向渐变的隐式分区。
+ */
+interface BucketTint {
+  readonly kind: "radial";
+  readonly center: readonly [number, number, number];
+  readonly radius: number;
+  readonly inner: readonly [number, number, number];
+  readonly outer: readonly [number, number, number];
+  readonly power: number;
+  /** 取距平面：xyz = 球半径；xy = 沿 Z 轴投影的圆柱半径（贴面分区用）。 */
+  readonly plane: "xyz" | "xy";
 }
 
 interface PrimSpec {
@@ -119,7 +136,23 @@ function parseSpec(params: Readonly<Record<string, unknown>>): ImplicitSpec {
     if (buckets.some((item) => item.label === label)) {
       invalid(`buckets[${index}].label`, `label 重复: ${label}`);
     }
-    buckets.push({ label, material });
+    let tint: BucketTint | null = null;
+    if (bucket["tint"] !== undefined && bucket["tint"] !== null) {
+      const rawTint = bucket["tint"];
+      if (typeof rawTint !== "object") invalid(`buckets[${index}].tint`, "必须是对象");
+      const source = rawTint as Record<string, unknown>;
+      const kind = source["kind"] ?? "radial";
+      if (kind !== "radial") invalid(`buckets[${index}].tint.kind`, `只支持 radial，实际: ${String(kind)}`);
+      const center = readTriple(source, "center", [0, 0, 0]);
+      const radius = readNumber(source, "radius", 0.01, 1e-6, 1e3);
+      const inner = readTriple(source, "inner", [1, 1, 1]);
+      const outer = readTriple(source, "outer", [0.5, 0.5, 0.5]);
+      const power = readNumber(source, "power", 1, 0.05, 16);
+      const planeRaw = source["plane"] ?? "xyz";
+      if (planeRaw !== "xyz" && planeRaw !== "xy") invalid(`buckets[${index}].tint.plane`, `只支持 xyz / xy，实际: ${String(planeRaw)}`);
+      tint = { kind: "radial", center, radius, inner, outer, power, plane: planeRaw };
+    }
+    buckets.push({ label, material, tint });
   }
 
   const rawPrims = params["prims"];
@@ -421,7 +454,7 @@ export function createImplicitProp(emitGroup: PropEmitGroup): PropBuilderEntry {
     params: [
       { name: "resolution", type: "number", default: "64", note: "每轴格数 4–256；顶点≈表面积/格距²" },
       { name: "prims", type: "object[]", default: "必填", note: "基本体：{kind, op, label, center, params, outline, k}" },
-      { name: "buckets", type: "object[]", default: "必填", note: "分区材质：{label, material}" },
+      { name: "buckets", type: "object[]", default: "必填", note: "分区材质：{label, material, tint?}；tint 为 {kind:\"radial\", center, radius, inner, outer, power?, plane?} 顶点色径向乘色（plane=xy 沿 Z 投影）" },
       { name: "bounds", type: "[6]", default: "自动", note: "包围盒；缺省按各 prim 解析包围盒求并" },
       { name: "iso", type: "number", default: "0", note: "等值面值" },
     ],
@@ -532,6 +565,21 @@ export function createImplicitProp(emitGroup: PropEmitGroup): PropBuilderEntry {
           geometry.setIndex(sink.indices);
           const uv = perTrianglePlanarUv(sink.positions, sink.indices);
           geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+          const tint = spec.buckets.find((bucket) => bucket.label === label)?.tint ?? null;
+          if (tint) {
+            const colors = new Float32Array((sink.positions.length / 3) * 3);
+            const [cx, cy, cz] = tint.center;
+            for (let v = 0; v < colors.length / 3; v++) {
+              const dx = sink.positions[v * 3]! - cx;
+              const dy = sink.positions[v * 3 + 1]! - cy;
+              const dz = tint.plane === "xy" ? 0 : sink.positions[v * 3 + 2]! - cz;
+              const t = Math.min(1, Math.hypot(dx, dy, dz) / tint.radius) ** tint.power;
+              for (let c = 0; c < 3; c++) {
+                colors[v * 3 + c] = tint.inner[c]! * (1 - t) + tint.outer[c]! * t;
+              }
+            }
+            geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+          }
           if (process.env["SCENEBAKE_UV_DEBUG"]) {
             let bad = 0;
             const idx = sink.indices;

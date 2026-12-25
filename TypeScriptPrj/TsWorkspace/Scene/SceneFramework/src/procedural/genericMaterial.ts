@@ -94,8 +94,16 @@ export interface MaterialLayerDecl {
   readonly roughness?: ChannelTargetDecl;
   readonly metal?: ChannelTargetDecl;
   readonly ao?: ChannelTargetDecl;
-  /** 高度直接赋值或增量；未声明时高度由基底剖面/高度场决定。 */
+  /** 高度直接赋值或增量；未声明时按 `heightMode` 决定是否写入信号高度。 */
   height?: { readonly value?: number; readonly add?: number };
+  /**
+   * R5 高度写入模式（显式声明，取消调用方 `height:{add:0}` 占位）：
+   * - `signal`：把层信号写入高度（旧默认，未声明 height 时的行为）；
+   * - `none`：本层不改高度（声明层无 height 编辑时使用）；
+   * - `add` / `value`：消费 `height.add` / `height.value`（缺省同旧行为）。
+   * 缺省（undefined）保持历史语义：有 `height` 走 value/add，否则写 signal。
+   */
+  readonly heightMode?: "signal" | "none" | "add" | "value";
 }
 
 /** 投影方式：v1 只启用 uv；triplanar 为预留接口，待 3D 噪声接入后启用。 */
@@ -451,7 +459,11 @@ function layerEdits(layer: MaterialLayerDecl, signal: number): ChannelEdits {
       edits.aoMask = num(ao.mask, signal);
     } else if (ao.add !== undefined) edits.aoDelta = ao.add;
   }
-  if (layer.height) {
+  if (layer.heightMode === "none") {
+    // R5：显式声明本层不写高度（替代旧 `height:{add:0}` 占位；与 add:0 结果逐位一致）。
+  } else if (layer.heightMode === "signal") {
+    edits.height = signal;
+  } else if (layer.height) {
     if (layer.height.value !== undefined) edits.height = num(layer.height.value, 0.5);
     else if (layer.height.add !== undefined) {
       // 高度增量按本层信号加权：缝线/凹槽只在下压命中处生效，不能整片压低。

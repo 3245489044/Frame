@@ -91,6 +91,8 @@ interface State {
   polys: Poly[];
   /** 尖边集合（内部边，key = "min|max"）：折痕权重 1（锐）。 */
   sharp: Set<string>;
+  /** 可选逐顶点 RGB 颜色（线性），与 positions 等长；沿 Catmull-Clark 同规则传播。 */
+  colors: number[][] | null;
 }
 
 function fail(code: string, message: string, detail?: unknown): never {
@@ -112,7 +114,7 @@ function newellNormal(positions: readonly number[][], verts: readonly number[]):
   return [nx, ny, nz];
 }
 
-function initialState(mesh: SurfaceMesh, options: SubdivOptions): { state: State; edgeTable: string[] } {
+function initialState(mesh: SurfaceMesh, options: SubdivOptions, colors: number[][] | null = null): { state: State; edgeTable: string[] } {
   const { positions, edges, edgeTable } = mesh;
   const polys: Poly[] = mesh.polys.map((poly) => ({ verts: [...poly.verts], uvs: poly.uvs ? [...poly.uvs] : null }));
   // 硬边来源：① 输入边属性（`userData.surfaceMesh.crease / sharp`，由 IR 映射到焊接后的边键）；
@@ -146,7 +148,7 @@ function initialState(mesh: SurfaceMesh, options: SubdivOptions): { state: State
       if (edges.get(key)!.faces.length === 2) sharp.add(key);
     }
   }
-  return { state: { positions: positions.map((p) => [...p]), polys, sharp }, edgeTable };
+  return { state: { positions: positions.map((p) => [...p]), polys, sharp, colors }, edgeTable };
 }
 
 function subdivideOnce(state: State, boundary: SubdivBoundary): State {
@@ -307,7 +309,106 @@ function subdivideOnce(state: State, boundary: SubdivBoundary): State {
     ...edgePoints,
     ...facePoints,
   ];
-  return { positions: newPositions, polys: newPolys, sharp: newSharp };
+  const newColors = state.colors
+    ? subdivideColors(state.colors, polys, edgeList, V, sharp, boundary)
+    : null;
+  return { positions: newPositions, polys: newPolys, sharp: newSharp, colors: newColors };
+}
+
+/**
+ * 沿 Catmull-Clark 同规则传播逐顶点颜色：面点 = 面内平均、边点 = 端点中值（光顺边取
+ * 端点+两相邻面点的平均）、顶点点 = (F + 2R + (n−3)P)/n，边界/尖边顶点的折痕规则与位置一致。
+ * 只用于颜色等标量属性；拓扑与位置细分完全不受影响。
+ */
+function subdivideColors(
+  colors: readonly number[][],
+  polys: readonly Poly[],
+  edgeList: readonly { key: string; a: number; b: number; faces: number[] }[],
+  V: number,
+  sharp: ReadonlySet<string>,
+  boundary: SubdivBoundary,
+): number[][] {
+  const avg = (list: readonly number[][], weights?: readonly number[]): number[] => {
+    let r = 0, g = 0, b = 0, wSum = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const w = weights ? weights[i]! : 1;
+      const c = list[i]!;
+      r += c[0]! * w; g += c[1]! * w; b += c[2]! * w; wSum += w;
+    }
+    return wSum > 0 ? [r / wSum, g / wSum, b / wSum] : [1, 1, 1];
+  };
+  const faceColors = polys.map((poly) => avg(poly.verts.map((v) => colors[v]!)));
+  const edgeColors = edgeList.map((edge) => {
+    const ca = colors[edge.a]!;
+    const cb = colors[edge.b]!;
+    if (edge.faces.length === 1 || sharp.has(edge.key)) {
+      return [(ca[0]! + cb[0]!) / 2, (ca[1]! + cb[1]!) / 2, (ca[2]! + cb[2]!) / 2];
+    }
+    const fa = faceColors[edge.faces[0]!]!;
+    const fb = faceColors[edge.faces[1]!]!;
+    return [
+      (ca[0]! + cb[0]! + fa[0]! + fb[0]!) / 4,
+      (ca[1]! + cb[1]! + fa[1]! + fb[1]!) / 4,
+      (ca[2]! + cb[2]! + fa[2]! + fb[2]!) / 4,
+    ];
+  });
+  const incidentEdges: number[][] = Array.from({ length: V }, () => []);
+  edgeList.forEach((edge, ei) => {
+    incidentEdges[edge.a]!.push(ei);
+    incidentEdges[edge.b]!.push(ei);
+  });
+  const incidentFaces: number[][] = Array.from({ length: V }, () => []);
+  polys.forEach((poly, fi) => {
+    for (const v of poly.verts) incidentFaces[v]!.push(fi);
+  });
+  const newVerts: number[][] = [];
+  for (let v = 0; v < V; v += 1) {
+    const p = colors[v]!;
+    const ies = incidentEdges[v]!;
+    const ifs = incidentFaces[v]!;
+    const boundaryEdges = ies.filter((ei) => edgeList[ei]!.faces.length === 1);
+    if (boundaryEdges.length > 0 && boundary === "corner") {
+      newVerts.push([p[0]!, p[1]!, p[2]!]);
+      continue;
+    }
+    const creaseEdges = ies.filter((ei) => edgeList[ei]!.faces.length === 1 || sharp.has(edgeList[ei]!.key));
+    if (creaseEdges.length >= 3) {
+      newVerts.push([p[0]!, p[1]!, p[2]!]);
+      continue;
+    }
+    if (creaseEdges.length === 2) {
+      const others = creaseEdges.map((ei) => {
+        const edge = edgeList[ei]!;
+        return colors[edge.a === v ? edge.b : edge.a]!;
+      });
+      const o1 = others[0]!;
+      const o2 = others[1]!;
+      newVerts.push([
+        (o1[0]! + 6 * p[0]! + o2[0]!) / 8,
+        (o1[1]! + 6 * p[1]! + o2[1]!) / 8,
+        (o1[2]! + 6 * p[2]! + o2[2]!) / 8,
+      ]);
+      continue;
+    }
+    const n = ies.length;
+    if (n === 0) {
+      newVerts.push([p[0]!, p[1]!, p[2]!]);
+      continue;
+    }
+    const fAvg = avg(ifs.map((fi) => faceColors[fi]!));
+    const rAvg = avg(ies.map((ei) => {
+      const edge = edgeList[ei]!;
+      const ca = colors[edge.a]!;
+      const cb = colors[edge.b]!;
+      return [(ca[0]! + cb[0]!) / 2, (ca[1]! + cb[1]!) / 2, (ca[2]! + cb[2]!) / 2];
+    }));
+    newVerts.push([
+      (fAvg[0]! + 2 * rAvg[0]! + (n - 3) * p[0]!) / n,
+      (fAvg[1]! + 2 * rAvg[1]! + (n - 3) * p[1]!) / n,
+      (fAvg[2]! + 2 * rAvg[2]! + (n - 3) * p[2]!) / n,
+    ]);
+  }
+  return [...newVerts, ...edgeColors, ...faceColors];
 }
 
 function buildOutput(state: State): THREE.BufferGeometry {
@@ -421,11 +522,13 @@ function buildOutput(state: State): THREE.BufferGeometry {
   const outPos: number[] = [];
   const outNrm: number[] = [];
   const outUv: number[] = [];
+  const outColor: number[] = [];
   const outIdx: number[] = [];
   const seen = new Map<string, number>();
   // 每个细分后状态顶点在输出里的代表属性顶点（首个输出的复制件）：用于保留多边形面声明。
   const repOut = new Int32Array(positions.length).fill(-1);
   const hasUv = outTris.some((tri) => tri.uv !== null);
+  const hasColor = state.colors !== null;
   outTris.forEach((tri, ti) => {
     for (let c = 0; c < 3; c += 1) {
       const v = tri.v[c]!;
@@ -441,6 +544,10 @@ function buildOutput(state: State): THREE.BufferGeometry {
         outPos.push(p[0]!, p[1]!, p[2]!);
         outNrm.push(normal[0]!, normal[1]!, normal[2]!);
         if (hasUv) outUv.push(uv ? uv[0]! : 0, uv ? uv[1]! : 0);
+        if (hasColor) {
+          const c = state.colors![v]!;
+          outColor.push(c[0]!, c[1]!, c[2]!);
+        }
       }
       if (repOut[v]! < 0) repOut[v] = id;
       outIdx.push(id);
@@ -451,6 +558,7 @@ function buildOutput(state: State): THREE.BufferGeometry {
   geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(outPos), 3));
   geometry.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(outNrm), 3));
   if (hasUv) geometry.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(outUv), 2));
+  if (hasColor) geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(outColor), 3));
   geometry.setIndex(new THREE.BufferAttribute(outPos.length / 3 > 65535 ? new Uint32Array(outIdx) : new Uint16Array(outIdx), 1));
   // 保留细分后的多边形面声明（含 quad 笼）与尖边：后续算子（normals / bevel / 再细分）按真面读。
   const faces: number[][] = state.polys.map((poly) => poly.verts.map((v) => repOut[v]!));
@@ -498,7 +606,18 @@ export function subdivideGeometry(geometry: THREE.BufferGeometry, options: Subdi
     requireManifold: true,
     ignoreFaces: cage === "triangle",
   });
-  let state = initialState(mesh, { ...options, levels, boundary }).state;
+  // 可选顶点色（`color` 属性）：按 `sourceVertex` 映射到焊接后的紧致顶点，沿 CC 同规则传播。
+  const colorAttr = geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
+  let initialColors: number[][] | null = null;
+  if (colorAttr && colorAttr.count === (geometry.getAttribute("position") as THREE.BufferAttribute).count) {
+    const ca = colorAttr.array as ArrayLike<number>;
+    initialColors = mesh.sourceVertex.map((src) => [
+      ca[src * 3] ?? 1,
+      ca[src * 3 + 1] ?? 1,
+      ca[src * 3 + 2] ?? 1,
+    ]);
+  }
+  let state = initialState(mesh, { ...options, levels, boundary }, initialColors).state;
   for (let level = 0; level < levels; level += 1) {
     state = subdivideOnce(state, boundary);
   }

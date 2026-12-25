@@ -249,6 +249,7 @@ function expandFaceRig(bones: BoneTable, face: RigFaceDecl): { joints: RigJoint[
   const resolved: ResolvedRigFace = {
     jawMask,
     eyeMaterials: readStringList(face.eyeMaterials, "eyeMaterials"),
+    eyeRigidMaterials: readStringList(face.eyeRigidMaterials, "eyeRigidMaterials"),
     eyeNodes: readStringList(face.eyeNodes, "eyeNodes"),
     jawMaterials: readStringList(face.jawMaterials, "jawMaterials"),
     jawNodes: readStringList(face.jawNodes, "jawNodes"),
@@ -292,4 +293,6 @@ export function expandRig(decl: RigDecl | undefined, bones: BoneTable | undefine
     smoothIterations: Math.round(readNumber(decl.smoothIterations, 2, "smoothIterations", 0, 6)),
     rigidMaterials,
     sideGuard: readNumber(decl.sideGuard, 0.03, "sideGuard", 0, 0.2),
-   
+    ...(face ? { face: face.resolved } : {}),
+  };
+}

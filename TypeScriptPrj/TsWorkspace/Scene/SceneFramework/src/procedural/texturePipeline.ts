@@ -8,7 +8,7 @@
  * 不创建 Canvas/THREE/DOM；输出字节与指标均可在 Node 单测中复核。
  */
 
-import { clamp01, toSRGB } from "./noise.js";
+import { clamp01 } from "./noise.js";
 import {
   bakeMapPixels,
   bakeSurfaceSampleBuffers,
@@ -693,8 +693,6 @@ export function textureQuality(
   return measureTextureQuality(size, height, rough, metal, ao, normal, wrapNormals, albedoLuma);
 }
 
-// 保留 toSRGB 引用：后续 albedo 通道开关扩展时复用，避免未使用导入。
-void toSRGB;
 
 /* ───────────────────────── 贴图重复度度量（P0-2） ───────────────────────── */
 
@@ -718,7 +716,8 @@ export interface TextureRepetitionReport {
 function lumaBufferFromAlbedo(size: number, albedo: Uint8ClampedArray): Float32Array {
   const luma = new Float32Array(size * size);
   for (let i = 0; i < size * size; i++) {
-    // 与 `sampleAlbedoLumaBuffer` 同一线性亮度权重（字节已含 sRGB 编码，只做相对比较）。
+    // albedo 字节已含 sRGB 编码：这里按 sRGB 编码字节做同一组 0.2126/0.7152/0.0722 加权（与 lumaOfSRGB 同口径），
+    // 不是线性光亮度；重复度只看相对相关性，不需要解码回线性。
     luma[i] = (0.2126 * albedo[i * 4] + 0.7152 * albedo[i * 4 + 1] + 0.0722 * albedo[i * 4 + 2]) / 255;
   }
   return luma;

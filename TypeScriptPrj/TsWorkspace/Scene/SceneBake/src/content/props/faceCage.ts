@@ -98,6 +98,21 @@ interface SculptSpec {
   jaw: number;
 }
 
+interface TintRegion {
+  /** 目标线性色（与 m_skin baseColor 同空间）；生成器算出 COLOR_0 乘数 = 目标/基色。 */
+  readonly color: readonly [number, number, number];
+  /** 0..1 区域强度（乘在区域权重上）。 */
+  readonly strength: number;
+}
+
+interface FaceTintSpec {
+  /** 皮肤基色（用于把目标色换算为 COLOR_0 乘数）。 */
+  readonly base: readonly [number, number, number];
+  readonly lips?: TintRegion;
+  readonly cheek?: TintRegion;
+  readonly eyeSocket?: TintRegion;
+}
+
 interface FaceCageSpec {
   readonly profile: readonly SectionStation[];
   readonly power: number | readonly Knot[];
@@ -106,6 +121,7 @@ interface FaceCageSpec {
   readonly landmarks: FaceLandmarks;
   readonly sculpt: SculptSpec;
   readonly expressions: Readonly<Record<string, number>>;
+  readonly tint: FaceTintSpec | null;
 }
 
 /** 脸部表情相对 morph target 的规范名（15 个；对应 P2 的 12–16 个基础 target）。 */
@@ -903,6 +919,16 @@ function buildFaceCage(spec: FaceCageSpec): THREE.BufferGeometry {
   geometry.userData["morphTargets"] = morphTargets;
   geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
   geometry.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(uvs), 2));
+  if (spec.tint) {
+    const colors = new Float32Array((positions.length / 3) * 3);
+    for (let v = 0; v < positions.length / 3; v += 1) {
+      const c = tintColorAt([positions[v * 3]!, positions[v * 3 + 1]!, positions[v * 3 + 2]!], lm, spec.tint);
+      colors[v * 3] = c[0];
+      colors[v * 3 + 1] = c[1];
+      colors[v * 3 + 2] = c[2];
+    }
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  }
   geometry.setIndex(indices.length > 65535 ? new THREE.Uint32BufferAttribute(indices, 1) : new THREE.Uint16BufferAttribute(indices, 1));
   geometry.computeVertexNormals();
   declareSurfaceFaces(geometry, faces);
@@ -929,6 +955,81 @@ function readExpressions(raw: unknown): Readonly<Record<string, number>> {
   return Object.fromEntries(FACE_EXPRESSION_NAMES.map((name) => [name, num(row[name], `expressions.${name}`, 1)]));
 }
 
+function readRgb(raw: unknown, label: string): [number, number, number] {
+  if (!Array.isArray(raw) || raw.length < 3) throw new Error(`faceCage: ${label} 必须是 [r,g,b]`);
+  return [num(raw[0], `${label}[0]`), num(raw[1], `${label}[1]`), num(raw[2], `${label}[2]`)];
+}
+
+function readTintRegion(raw: unknown, label: string): TintRegion | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`faceCage: ${label} 必须是 {color,strength}`);
+  const row = raw as Record<string, unknown>;
+  return {
+    color: readRgb(row["color"], `${label}.color`),
+    strength: num(row["strength"], `${label}.strength`, 1),
+  };
+}
+
+function readTint(raw: unknown): FaceTintSpec | null {
+  if (raw === undefined) return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("faceCage: tint 必须是对象");
+  const row = raw as Record<string, unknown>;
+  const base = readRgb(row["base"], "tint.base");
+  if (base.some((v) => !(v > 0))) throw new Error("faceCage: tint.base 各分量必须为正");
+  const lips = readTintRegion(row["lips"], "tint.lips");
+  const cheek = readTintRegion(row["cheek"], "tint.cheek");
+  const eyeSocket = readTintRegion(row["eyeSocket"], "tint.eyeSocket");
+  return {
+    base,
+    ...(lips ? { lips } : {}),
+    ...(cheek ? { cheek } : {}),
+    ...(eyeSocket ? { eyeSocket } : {}),
+  };
+}
+
+/** 区域乘色：把目标色换算为相对 base 的乘数，再按区域权重线性混入（COLOR_0 直接乘到 baseColor）。 */
+function tintColorAt(
+  p: readonly [number, number, number],
+  lm: FaceLandmarks,
+  tint: FaceTintSpec,
+): [number, number, number] {
+  const out: [number, number, number] = [1, 1, 1];
+  const front = smoothstep(0.0, 0.03, p[2]);
+  if (front <= 0) return out;
+  const apply = (region: TintRegion | undefined, w: number): void => {
+    if (!region) return;
+    const f = Math.max(0, Math.min(1, region.strength * w * front));
+    if (f <= 0) return;
+    for (let c = 0; c < 3; c += 1) {
+      const mult = Math.max(0, Math.min(1.2, region.color[c]! / tint.base[c]!));
+      out[c] = out[c]! * (1 + (mult - 1) * f);
+    }
+  };
+  // 唇红：沿口裂的横椭圆，覆盖上下唇体（不含下唇以下）。
+  const lips = tint.lips;
+  if (lips) {
+    const dx = p[0] / (lm.mouth.halfWidth * 0.86);
+    const dy = (p[1] - lm.mouth.y) / (lm.mouth.rowSpread * 1.02);
+    const r = Math.hypot(dx, dy);
+    apply(lips, 1 - smoothstep(0.55, 1.0, r));
+  }
+  // 颊红：眼外下方两团高斯。
+  const cheek = tint.cheek;
+  if (cheek) {
+    const dx = (Math.abs(p[0]) - lm.eye.x * 1.18) / 0.020;
+    const dy = (p[1] - (lm.mouth.y + 0.022)) / 0.013;
+    apply(cheek, Math.exp(-(dx * dx + dy * dy)));
+  }
+  // 眼窝暗部（AO 近似）：眼裂外一圈椭圆。
+  const eyeSocket = tint.eyeSocket;
+  if (eyeSocket) {
+    const dx = (Math.abs(p[0]) - lm.eye.x) / (lm.eye.halfWidth * 1.35);
+    const dy = (p[1] - lm.eye.y) / (lm.eye.halfHeight * 1.75);
+    apply(eyeSocket, Math.exp(-(dx * dx + dy * dy)));
+  }
+  return out;
+}
+
 function readSpec(params: Readonly<Record<string, unknown>>): FaceCageSpec {
   const profile = readProfile(params["profile"]);
   const columnsRaw = params["columns"];
@@ -948,7 +1049,8 @@ function readSpec(params: Readonly<Record<string, unknown>>): FaceCageSpec {
   const landmarks = readLandmarks(params["landmarks"]);
   const sculpt = readSculpt(params["sculpt"]);
   const expressions = readExpressions(params["expressions"]);
-  return { profile, power, harmonics, columns, landmarks, sculpt, expressions };
+  const tint = readTint(params["tint"]);
+  return { profile, power, harmonics, columns, landmarks, sculpt, expressions, tint };
 }
 
 export function createFaceCageProp(emit: PropEmit): PropBuilderEntry {
@@ -990,6 +1092,12 @@ export function createFaceCageProp(emit: PropEmit): PropBuilderEntry {
         type: "{socket,brow,lidFold,lidBag,cheekbone,cheek,temple,noseBridge,noseTip,ala,nostril,philtrum,lipUpper,lipLower,mouthCorner,chinCleft,chin,jaw}",
         default: "内置默认",
         note: "五官雕刻场强度（米；正值沿法线外凸）",
+      },
+      {
+        name: "tint",
+        type: "{base:[r,g,b],lips?:{color,strength},cheek?:{color,strength},eyeSocket?:{color,strength}}",
+        default: "无（不写 COLOR_0）",
+        note: "M1 语义分区着色：目标色相对 base 换算为 COLOR_0 乘数（唇红/颊红/眼窝暗部），随 Catmull-Clark 传播",
       },
       { name: "material", type: "string", default: "m_default", note: "材质 id" },
       { name: "ops", type: "{subdiv:{levels,cage,crease}}", default: "由节点声明", note: "配合 ops.subdiv cage=polygon 使用" },

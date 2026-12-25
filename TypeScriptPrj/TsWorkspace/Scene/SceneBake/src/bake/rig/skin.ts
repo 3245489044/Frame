@@ -163,6 +163,7 @@ interface FaceSkinContext {
   readonly eyeBySide: { readonly [-1]: number; readonly [1]: number } | null;
   readonly jawIndex: number;
   readonly jawMask: { readonly yTop: number; readonly yFade: number; readonly zBack: number; readonly zFront: number } | null;
+  readonly eyeRigidMaterials: ReadonlySet<string>;
   readonly eyeMesh: boolean;
   readonly jawMesh: boolean;
 }
@@ -198,22 +199,46 @@ function computeSkin(
   const outWeights = new Float32Array(vertexCount * 4);
   if (jointCount === 0 || vertexCount === 0) return { joints: outJoints, weights: outWeights };
 
-  // 眼球/眼睑/睫毛（全部材质均为 eyeMaterials 的网格）：整块刚性绑定到同侧 eyeL/eyeR 关节，
-  // 不走身体距离包络，避免注视转动时把眼睑皮肤一起拖走（眼睑由 blink/squint morph 驱动）。
+  // 眼部网格按材质槽分流：眼白/虹膜/瞳孔/高光随 eyeL/eyeR 刚体转动；
+  // 眼线/睫毛等留在头部，由身体权重驱动（否则注视转动时眼线会被一起拖歪）。
+  let eyeRigidMask: Uint8Array | null = null;
   if (face?.eyeMesh && face.eyeBySide) {
     const eyes = face.eyeBySide;
-    for (let v = 0; v < vertexCount; v++) {
-      const side = positions[v * 3]! >= 0 ? 1 : -1;
-      const joint = side < 0 ? eyes[-1] : eyes[1];
-      if (joint >= 0) {
-        outJoints[v * 4] = joint;
-        outWeights[v * 4] = 1;
-      } else {
-        outJoints[v * 4] = 0;
-        outWeights[v * 4] = 1;
+    const makeRigid = (): { joints: Uint8Array; weights: Float32Array } => {
+      for (let v = 0; v < vertexCount; v++) {
+        const side = positions[v * 3]! >= 0 ? 1 : -1;
+        const joint = side < 0 ? eyes[-1] : eyes[1];
+        if (joint >= 0) {
+          outJoints[v * 4] = joint;
+          outWeights[v * 4] = 1;
+        } else {
+          outJoints[v * 4] = 0;
+          outWeights[v * 4] = 1;
+        }
       }
+      return { joints: outJoints, weights: outWeights };
+    };
+    const slots = mesh.slots ?? [];
+    if (slots.length === 0) {
+      // 单材质节点（隐式桶在装配层已拆成独立子节点）：按材质整体判定。
+      // eyeRigidMaterials 为空 = 声明者要求全部刚体，保持旧行为。
+      if (face.eyeRigidMaterials.size === 0 || face.eyeRigidMaterials.has(mesh.materialId)) {
+        return makeRigid();
+      }
+      // 眼线/睫毛等非刚体眼部材质：留在头部，走身体权重（不 return）。
+    } else {
+      const mask = new Uint8Array(vertexCount);
+      for (const slot of slots) {
+        if (!face.eyeRigidMaterials.has(slot.materialId)) continue;
+        for (const vi of slot.triangles) {
+          if (vi < vertexCount) mask[vi] = 1;
+        }
+      }
+      let rigidCount = 0;
+      for (let v = 0; v < vertexCount; v++) rigidCount += mask[v] as number;
+      if (rigidCount === vertexCount) return makeRigid();
+      if (rigidCount > 0) eyeRigidMask = mask;
     }
-    return { joints: outJoints, weights: outWeights };
   }
 
   if (rigid) {
@@ -360,6 +385,24 @@ function computeSkin(
     }
   }
 
+  // 眼部网格内部分流（续）：随眼球转动的分区（眼白/虹膜/瞳孔/高光）覆盖为同侧眼骨刚体；
+  // 眼线/睫毛分区保留身体权重 —— 注视时虹膜在眼线之下转动，眼线不跟着跑。
+  if (eyeRigidMask && face?.eyeBySide) {
+    const eyes = face.eyeBySide;
+    for (let v = 0; v < vertexCount; v++) {
+      if (!(eyeRigidMask[v]! > 0)) continue;
+      const side = positions[v * 3]! >= 0 ? 1 : -1;
+      const joint = side < 0 ? eyes[-1] : eyes[1];
+      const outBase = v * 4;
+      outJoints[outBase] = joint >= 0 ? joint : 0;
+      outWeights[outBase] = 1;
+      for (let k = 1; k < 4; k++) {
+        outJoints[outBase + k] = 0;
+        outWeights[outBase + k] = 0;
+      }
+    }
+  }
+
   return { joints: outJoints, weights: outWeights };
 }
 
@@ -380,6 +423,10 @@ export function applyRig(asset: BakedAsset, rig: ResolvedRig): BakedAsset {
   const eyeNodes = faceDecl?.eyeNodes ?? [];
   const jawMaterials = new Set(faceDecl?.jawMaterials ?? []);
   const jawNodes = faceDecl?.jawNodes ?? [];
+  // 缺省 eyeRigidMaterials = eyeMaterials 全集（全部随眼球转动）。
+  const eyeRigidSet = new Set(
+    faceDecl ? (faceDecl.eyeRigidMaterials.length > 0 ? faceDecl.eyeRigidMaterials : faceDecl.eyeMaterials) : [],
+  );
   const eyeLIndex = rig.joints.findIndex((joint) => joint.role === "eye" && joint.name === "eyeL");
   const eyeRIndex = rig.joints.findIndex((joint) => joint.role === "eye" && joint.name === "eyeR");
   const jawIndex = rig.joints.findIndex((joint) => joint.role === "jaw");
@@ -432,7 +479,7 @@ export function applyRig(asset: BakedAsset, rig: ResolvedRig): BakedAsset {
         && nodeMatch(eyeNodes)
         && (eyeMaterials.size === 0 || allIn(eyeMaterials));
       const jawMesh = faceSkinBase.jawMask !== null && faceSkinBase.jawIndex >= 0 && (jawNodes.length === 0 || nodeMatch(jawNodes)) && allIn(jawMaterials);
-      faceSkin = { ...faceSkinBase, eyeMesh, jawMesh };
+      faceSkin = { ...faceSkinBase, eyeRigidMaterials: eyeRigidSet, eyeMesh, jawMesh };
     }
     const skin = computeSkin(
       mesh,

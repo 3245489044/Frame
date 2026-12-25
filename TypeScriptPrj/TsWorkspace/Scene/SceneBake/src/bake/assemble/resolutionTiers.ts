@@ -14,10 +14,13 @@
  */
 
 import { sha256Hex } from "../../hash.js";
+import { writeGlb } from "../../glb/write.js";
+import { applyRig } from "../rig/skin.js";
 import { bakePlan } from "../../pipeline/bake.js";
 import { planRecipe } from "../../pipeline/solve.js";
 import type { ResolvedLodTier } from "../../recipe/budget.js";
 import type { LoadedRecipe } from "../../recipe/load.js";
+import type { BakedAsset } from "./types.js";
 import type { SceneDecl } from "scene-framework";
 import { buildLodTiers, type LodTierBuild } from "./simplifyTiers.js";
 
@@ -149,6 +152,8 @@ export interface BuildResolutionTiersOptions {
   readonly sourceTriangles: number;
   /** 是否写切线（与源档同口径）。 */
   readonly tangents?: boolean;
+  /** 写盘前统一收尾（绑定/重算权重）；缺省按 loaded.rig 自动套。 */
+  readonly finalizeAsset?: (asset: BakedAsset) => BakedAsset;
 }
 
 /**
@@ -166,14 +171,16 @@ export function buildResolutionTiers(
   options: BuildResolutionTiersOptions,
 ): LodTierBuild[] {
   const builds: LodTierBuild[] = [];
+  const finalize = options.finalizeAsset ?? ((asset: BakedAsset) => (loaded.rig ? applyRig(asset, loaded.rig) : asset));
   const bakeAt = (scale: number, density: number) => {
     const scaled = scaleDeclResolution(loaded.decl, scale);
     const tierLoaded: LoadedRecipe = { ...loaded, decl: scaled.decl };
     const tierPlanned = planRecipe(tierLoaded);
-    // 递归保护：档位自身的烘焙不再产档（档里不产档）。
+    // 递归保护：档位自身的烘焙不再产档（档里不产档）；绑定也留到本函数最后统一套。
     // 贴图长边按同一密度降采样：只降几何不降贴图，体积几乎不动。
     return bakePlan(tierLoaded, tierPlanned, {
       lodTierBuilder: () => [],
+      skipRig: true,
       textureSizeCap: Math.max(64, Math.round(loaded.budget.maxTextureSize * density)),
     });
   };
@@ -206,20 +213,29 @@ export function buildResolutionTiers(
       }
     }
 
+    // 低密重建出的资产还没套绑定；在写盘前统一补上（与主产物同一套 rig 参数）。
+    const finalized = finalize(best.asset);
+    const finalBytes =
+      finalized === best.asset
+        ? best.bytes
+        : writeGlb(finalized, {
+            textureSizeCap: Math.max(64, Math.round(loaded.budget.maxTextureSize * tier.density)),
+          }).bytes;
+
     let built: LodTierBuild = {
       name: tier.name,
       density: tier.density,
       targetTriangles,
-      triangleCount: best.asset.stats.uniqueTriangleCount,
-      vertexCount: best.asset.stats.vertexCount,
-      bytes: best.bytes,
-      glbSha256: sha256Hex(best.bytes),
-      fileBytes: best.bytes.length,
+      triangleCount: finalized.stats.uniqueTriangleCount,
+      vertexCount: finalized.stats.vertexCount,
+      bytes: finalBytes,
+      glbSha256: sha256Hex(finalBytes),
+      fileBytes: finalBytes.length,
       collapsedEdges: 0,
       rejectedCollapses: 0,
       skippedMeshes: 0,
       skippedMeshKeys: [],
-      reachedTarget: best.asset.stats.uniqueTriangleCount <= Math.round(targetTriangles * 1.05),
+      reachedTarget: finalized.stats.uniqueTriangleCount <= Math.round(targetTriangles * 1.05),
       strategy: "resolution",
     };
 
@@ -229,6 +245,7 @@ export function buildResolutionTiers(
       const meshTier = buildLodTiers(best.asset, [tier], {
         tangents: options.tangents,
         targetTriangles,
+        finalizeAsset: finalize,
       })[0];
       if (meshTier && meshTier.triangleCount < built.triangleCount) {
         built = meshTier;

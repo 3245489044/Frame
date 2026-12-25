@@ -46,11 +46,12 @@ export type { DiversityState, DiversityCoolingOptions } from "./cooling.js";
 export { decide, decideWithRetry } from "./engine.js";
 export type { DecisionRuntime } from "./engine.js";
 export { DecisionLedger, normalizedEntropyOfCounts } from "./ledger.js";
-export type { DecisionSiteMetrics, DecisionLedgerSummary } from "./ledger.js";
+export type { DecisionSiteMetrics, DecisionLedgerSummary, PlacementSiteMetrics, PlacementLedgerSummary } from "./ledger.js";
 export {
   currentDecisionLedger,
   withDecisionLedger,
   recordToCurrentLedger,
+  recordPlacementToCurrentLedger,
   activeDecisionLedgerDepth,
 } from "./context.js";
 export { controlBandAt, controlBiasOf } from "./control.js";

@@ -38,8 +38,17 @@ interface GltfNode {
   mesh?: number;
   children?: number[];
   matrix?: number[];
+  translation?: number[];
+  skin?: number;
   name?: string;
   extras?: Record<string, unknown>;
+}
+
+interface GltfSkin {
+  name?: string;
+  joints: number[];
+  inverseBindMatrices?: number;
+  skeleton?: number;
 }
 
 export interface GltfMaterial {
@@ -67,6 +76,7 @@ export interface GltfDocument {
   images?: { bufferView?: number; uri?: string; mimeType?: string; name?: string }[];
   textures?: { source?: number }[];
   accessors?: GltfAccessor[];
+  skins?: GltfSkin[];
   bufferViews?: GltfBufferView[];
   buffers?: { uri?: string; byteLength: number }[];
 }
@@ -371,27 +381,72 @@ function readMesh(doc: GltfDocument, bin: Uint8Array, mesh: GltfMesh): ParsedMes
   return { positions, normals, uvs, uvs1, mask, svar, colors, tangents, indices, materialIndex: primitive.material ?? 0 };
 }
 
-/** 展开节点树并累计世界矩阵（列主序 4x4）。 */
+/**
+ * 展开节点树并累计世界矩阵（列主序 4x4）。
+ *
+ * 蒙皮资产的绑定姿态等价变换：
+ * - POSITION 为 int16（全局量化）的蒙皮网格 → 用 skin.skeleton 节点的世界矩阵（T(center)·S(step)）
+ *   当绑定姿态变换，直接乘原始量化坐标即得世界位置；
+ * - POSITION 为 float 的蒙皮网格 → 顶点本身就是世界坐标，恒等变换；
+ * - 关节节点同时支持 translation（绑定姿态无旋转），关节世界矩阵 = 骨架根 × 累积平移。
+ * 这样预览/门禁/包围盒对蒙皮 GLB 与普通 GLB 共用同一条「顶点 × node.matrix」读取路径。
+ */
 function flattenNodes(doc: GltfDocument): ParsedNode[] {
   const all = doc.nodes ?? [];
   const sceneNodes = doc.scenes?.[doc.scene ?? 0]?.nodes ?? [];
-  const output: ParsedNode[] = [];
 
-  const walk = (index: number, parent: readonly number[]): void => {
+  const localMatrix = (node: GltfNode): readonly number[] => {
+    if (node.matrix && node.matrix.length === 16) return node.matrix;
+    const t = node.translation;
+    if (Array.isArray(t) && t.length === 3) {
+      return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t[0] ?? 0, t[1] ?? 0, t[2] ?? 0, 1];
+    }
+    return IDENTITY;
+  };
+
+  const worlds = new Array<readonly number[]>(all.length).fill(IDENTITY);
+  const visit = (index: number, parent: readonly number[]): void => {
     const node = all[index];
     if (!node) return;
-    const local = node.matrix && node.matrix.length === 16 ? node.matrix : IDENTITY;
-    const world = multiply(parent, local);
+    const world = multiply(parent, localMatrix(node));
+    worlds[index] = world;
+    for (const child of node.children ?? []) visit(child, world);
+  };
+  for (const index of sceneNodes) visit(index, IDENTITY);
+
+  const isFloatPositionMesh = (meshIndex: number | undefined): boolean => {
+    if (meshIndex === undefined) return false;
+    const primitives = doc.meshes?.[meshIndex]?.primitives ?? [];
+    const positionAccessor = primitives[0]?.attributes["POSITION"];
+    if (positionAccessor === undefined) return false;
+    return doc.accessors?.[positionAccessor]?.componentType === 5126;
+  };
+
+  const output: ParsedNode[] = [];
+  const walk = (index: number): void => {
+    const node = all[index];
+    if (!node) return;
+    let matrix = worlds[index] ?? IDENTITY;
+    if (node.mesh !== undefined && node.skin !== undefined) {
+      const skin = doc.skins?.[node.skin];
+      if (skin) {
+        if (isFloatPositionMesh(node.mesh)) {
+          matrix = IDENTITY;
+        } else if (skin.skeleton !== undefined) {
+          matrix = worlds[skin.skeleton] ?? IDENTITY;
+        }
+      }
+    }
     output.push({
       name: node.name ?? `node_${index}`,
       meshIndex: node.mesh,
-      matrix: world,
+      matrix,
       extras: node.extras ?? {},
     });
-    for (const child of node.children ?? []) walk(child, world);
+    for (const child of node.children ?? []) walk(child);
   };
 
-  for (const index of sceneNodes) walk(index, IDENTITY);
+  for (const index of sceneNodes) walk(index);
   return output;
 }
 

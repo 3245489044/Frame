@@ -35,7 +35,13 @@ export { extrude, type ExtrudeOptions } from "./extrude.js";
 export { loft, type LoftOptions, type LoftSection } from "./loft.js";
 export { sweep, type SweepOptions } from "./sweep.js";
 export { revolve, type RevolveOptions } from "./revolve.js";
-export { subdivideCC, type SubdivideCreaseMap, type SubdivideOptions } from "./subdivide.js";
+export {
+  subdivideCC,
+  type SubdivideCreaseMap,
+  type SubdivideOptions,
+  type SubdivideMode,
+  type SubdivideUvSmooth,
+} from "./subdivide.js";
 export {
   mirrorSolid,
   arraySolid,

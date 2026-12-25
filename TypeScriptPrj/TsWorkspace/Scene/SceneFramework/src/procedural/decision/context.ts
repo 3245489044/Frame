@@ -12,6 +12,7 @@
  */
 
 import type { DecisionLedger } from "./ledger.js";
+import type { PlacementRecord } from "../layout/types.js";
 import type { DecisionRecord } from "./types.js";
 
 const stack: DecisionLedger[] = [];
@@ -34,6 +35,11 @@ export function withDecisionLedger<T>(ledger: DecisionLedger, fn: () => T): T {
 /** 把一次决策记录汇入当前作用域账本（无作用域 = 无操作）。 */
 export function recordToCurrentLedger(record: DecisionRecord): void {
   stack[stack.length - 1]?.record(record);
+}
+
+/** 把一次落位记录（`place.*`）汇入当前作用域账本（无作用域 = 无操作）。 */
+export function recordPlacementToCurrentLedger(record: PlacementRecord): void {
+  stack[stack.length - 1]?.recordPlacement(record);
 }
 
 /** 当前活动作用域深度（测试 / 诊断用：正常退出后应为 0）。 */

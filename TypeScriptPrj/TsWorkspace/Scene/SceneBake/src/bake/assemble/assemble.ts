@@ -691,6 +691,7 @@ export function assembleScene(root: THREE.Object3D, options: AssembleOptions): B
     colliders,
     materials: materialList,
     ...(footprint ? { footprint } : {}),
+    ...(options.normalize ? { normalizationOffset: [offset[0], offset[1], offset[2]] as Vec3 } : {}),
     stats: {
       triangleCount: drawnTriangleCount,
       uniqueTriangleCount,

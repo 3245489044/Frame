@@ -7,6 +7,7 @@
 
 import type { SceneDecl, SurfaceChannelsDecl, SurfaceLayersDecl, GenericMaterialDecl } from "scene-framework";
 import type { SkeletonDecl } from "./skeleton.js";
+import type { RigDecl } from "./rig.js";
 export type Vec3Tuple = [number, number, number];
 
 export type PreviewView = "iso" | "front" | "top" | "back" | "bottom";
@@ -468,6 +469,8 @@ export interface SceneRecipe {
   compose?: ComposeDecl;
   /** 骨架：全身坐标的唯一来源。节点用 `@bone.*` 引用其骨点。 */
   skeleton?: SkeletonDecl;
+  /** 绑定：按骨架展开关节并给网格写蒙皮权重（GLB skin）。 */
+  rig?: RigDecl;
   locRules?: Record<string, LocRuleDecl>;
   materials?: MaterialDecl[];
   /** 集中材质库：id → 材质声明；与内置表合并，几何槽位只引用 id。 */

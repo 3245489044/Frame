@@ -274,7 +274,8 @@ export function runGates(input: GateInput): GateReport {
   // 多实例复用会被压成同一身份，与 plan.objects 无法一一对应。
   const objectNodes = parsed.nodes.filter((node) => {
     const kind = node.extras["kind"];
-    return kind !== "anchor" && kind !== "root";
+    // 关节 / 骨架根不是计划对象：它们是 rig 的影子节点，不计入对象身份对账。
+    return kind !== "anchor" && kind !== "root" && kind !== "joint" && kind !== "rigRoot";
   });
 
   // 计划侧身份键自检：计划对象 key 必须在 (node × placement) 维度唯一，重复即装配身份退化。

@@ -19,6 +19,7 @@ import type { BakedAsset, BakedProvenance } from "../bake/assemble/types.js";
 import { applyAtlasUv, disabledAtlasUvReport, type AtlasUvReport } from "../bake/topology/uvAtlas.js";
 import { applyMetricUv } from "../bake/topology/uvMetric.js";
 import { applySeamPhase, type UvSeamPhaseReport } from "../bake/topology/uvSeamPhase.js";
+import { applyRig } from "../bake/rig/skin.js";
 
 /** 预算里 `uv.metersPerTile` 为 null 时保持历史行为（参数域 UV，不做重标）。 */
 function applyMetricUvF<T extends Parameters<typeof applyMetricUv>[0]>(asset: T, metersPerTile: number | null): T {
@@ -58,6 +59,8 @@ export interface BakePlanOptions {
   readonly lodTierBuilder?: (asset: BakedAsset) => readonly LodTierBuild[];
   /** 贴图长边上限（低模档按密度降采样用）；不给 = 源尺寸。 */
   readonly textureSizeCap?: number;
+  /** 内部递归（参数域 LOD 重建）用：先不绑定，由外层在最终写盘前统一套 rig。 */
+  readonly skipRig?: boolean;
 }
 
 export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: BakePlanOptions = {}): BakedBuild {
@@ -180,16 +183,23 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: B
       ? applyAtlasUv(metric, { slack: loaded.budget.atlas.slack, allowRotate: loaded.budget.atlas.allowRotate })
       : { asset: metric, report: disabledAtlasUvReport(metric) };
 
+    // 绑定必须在写盘前、LOD 折减/重建之前套到源档；LOD 档各自对重建后的网格重新算权重。
+    const rig = options.skipRig ? undefined : loaded.rig;
+    const finalize = (asset: Parameters<typeof applyRig>[0]): Parameters<typeof applyRig>[0] =>
+      rig ? applyRig(asset, rig) : asset;
+    const bound = finalize(atlas.asset);
+
     const { bytes, gltf } = options.textureSizeCap
-      ? writeGlb(atlas.asset, { textureSizeCap: options.textureSizeCap })
-      : writeGlb(atlas.asset);
+      ? writeGlb(bound, { textureSizeCap: options.textureSizeCap })
+      : writeGlb(bound);
     const glbSha256 = sha256Hex(bytes);
     const lodTiers = options.lodTierBuilder
-      ? options.lodTierBuilder(atlas.asset)
-      : buildLodTiers(atlas.asset, loaded.budget.lod.tiers, {
+      ? options.lodTierBuilder(bound)
+      : buildLodTiers(bound, loaded.budget.lod.tiers, {
           tangents: loaded.budget.textures === "embedded",
+          finalizeAsset: finalize,
         });
-    const lod = describeLod(atlas.asset, {
+    const lod = describeLod(bound, {
       tiers: loaded.budget.lod.tiers,
       planHash: planned.planHash,
       glbSha256,
@@ -197,7 +207,7 @@ export function bakePlan(loaded: LoadedRecipe, planned: PlannedScene, options: B
     });
 
     return {
-      asset: atlas.asset,
+      asset: bound,
       bytes,
       gltf,
       glbSha256,

@@ -32,7 +32,7 @@ interface AccessorDef {
   bufferView: number;
   componentType: number;
   count: number;
-  type: "SCALAR" | "VEC2" | "VEC3" | "VEC4";
+  type: "SCALAR" | "VEC2" | "VEC3" | "VEC4" | "MAT4";
   normalized?: boolean;
   min?: number[];
   max?: number[];
@@ -91,20 +91,22 @@ interface QuantizedPositions {
   readonly max: number[];
 }
 
-function quantizePositions(mesh: BakedMesh): QuantizedPositions {
+function quantizePositions(mesh: BakedMesh, center?: readonly [number, number, number], step?: number): QuantizedPositions {
   const bounds = positionBounds(mesh);
   const extent = Math.max(
     bounds.max[0] - bounds.min[0],
     bounds.max[1] - bounds.min[1],
     bounds.max[2] - bounds.min[2],
   );
-  const center: [number, number, number] = [
-    (bounds.min[0] + bounds.max[0]) / 2,
-    (bounds.min[1] + bounds.max[1]) / 2,
-    (bounds.min[2] + bounds.max[2]) / 2,
-  ];
+  const useCenter: [number, number, number] = center
+    ? [center[0], center[1], center[2]]
+    : [
+        (bounds.min[0] + bounds.max[0]) / 2,
+        (bounds.min[1] + bounds.max[1]) / 2,
+        (bounds.min[2] + bounds.max[2]) / 2,
+      ];
   // 退化网格（单点/单线）没有跨度：给一个不会除零的步长，量化值全 0，位置仍由中心还原。
-  const step = extent > 0 ? extent / 2 / 32767 : 1;
+  const useStep = step !== undefined ? step : extent > 0 ? extent / 2 / 32767 : 1;
 
   const values = mesh.positions;
   const payload = new Int16Array(values.length);
@@ -112,14 +114,178 @@ function quantizePositions(mesh: BakedMesh): QuantizedPositions {
   const qmax = [-32768, -32768, -32768];
   for (let index = 0; index < values.length; index += 3) {
     for (let axis = 0; axis < 3; axis++) {
-      const raw = Math.round((values[index + axis] - center[axis]) / step);
+      const raw = Math.round((values[index + axis] - useCenter[axis]) / useStep);
       const clamped = raw < -32767 ? -32767 : raw > 32767 ? 32767 : raw;
       payload[index + axis] = clamped;
       if (clamped < qmin[axis]) qmin[axis] = clamped;
       if (clamped > qmax[axis]) qmax[axis] = clamped;
     }
   }
+  return { payload, step: useStep, center: useCenter, min: qmin, max: qmax };
+}
+
+/**
+ * 蒙皮资产的全局位置量化盒。
+ *
+ * glTF 规定 skinned mesh 节点的变换会被忽略，所以不能像普通网格那样把每个网格的
+ * 去量化矩阵挂到节点上。改为：全部蒙皮顶点共享同一个世界包围盒量化（int16），
+ * 关节也在同一量化坐标里；把 `T(center)·S(step)` 挂到骨架根节点上，skin 矩阵
+ * 自然把量化坐标还原到世界空间。这样保住了 6 B/顶点的位置体积，也不破坏 skin。
+ */
+interface SkinQuant {
+  readonly center: readonly [number, number, number];
+  readonly step: number;
+}
+
+function computeSkinQuant(asset: BakedAsset): SkinQuant {
+  const min = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+  const max = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  for (const mesh of asset.meshes) {
+    if (mesh.skinJoints === undefined || mesh.skinWeights === undefined) continue;
+    const values = mesh.positions;
+    for (let index = 0; index < values.length; index += 3) {
+      for (let axis = 0; axis < 3; axis++) {
+        const value = values[index + axis] as number;
+        if (value < (min[axis] as number)) min[axis] = value;
+        if (value > (max[axis] as number)) max[axis] = value;
+      }
+    }
+  }
+  if (!Number.isFinite(min[0] as number)) return { center: [0, 0, 0], step: 1 };
+  const extent = Math.max(
+    (max[0] as number) - (min[0] as number),
+    (max[1] as number) - (min[1] as number),
+    (max[2] as number) - (min[2] as number),
+  );
+  return {
+    center: [
+      ((min[0] as number) + (max[0] as number)) / 2,
+      ((min[1] as number) + (max[1] as number)) / 2,
+      ((min[2] as number) + (max[2] as number)) / 2,
+    ],
+    step: extent > 0 ? extent / 2 / 32767 : 1,
+  };
+}
+
+/**
+ * 蒙皮位置量化（全局盒 + 1 LSB 防塌陷）。
+ *
+ * int16 全局量化步长约 2.5e-5 m，会把极少数微米级三角压成零面积。对这类三角，
+ * 把其中一个量化顶点沿坐标轴挪 1 个 LSB（≤ 26 µm），既保住三角数与拓扑，又让
+ * 门禁的退化检查读到的仍是有效三角；不会为了几个微米级三角把整张 4 万顶点头壳
+ * 退回 float（那是 +285 KB 和一套额外 skin）。
+ */
+function quantizeSkinnedPositions(mesh: BakedMesh, center: readonly [number, number, number], step: number): QuantizedPositions {
+  const values = mesh.positions;
+  const payload = new Int16Array(values.length);
+  const clamp = (raw: number): number => (raw < -32767 ? -32767 : raw > 32767 ? 32767 : raw);
+  for (let index = 0; index < values.length; index += 3) {
+    for (let axis = 0; axis < 3; axis++) {
+      payload[index + axis] = clamp(Math.round((values[index + axis]! - center[axis]!) / step));
+    }
+  }
+  const crossOf = (p: ArrayLike<number>): [number, number, number] => {
+    const ux = p[3]! - p[0]!;
+    const uy = p[4]! - p[1]!;
+    const uz = p[5]! - p[2]!;
+    const vx = p[6]! - p[0]!;
+    const vy = p[7]! - p[1]!;
+    const vz = p[8]! - p[2]!;
+    return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  };
+  const original = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const quantized = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const offsets: readonly (readonly [number, number, number])[] = [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+  ];
+  for (let pass = 0; pass < 3; pass++) {
+    let fixed = 0;
+    for (let at = 0; at + 2 < mesh.indices.length; at += 3) {
+      const ia = mesh.indices[at]! * 3;
+      const ib = mesh.indices[at + 1]! * 3;
+      const ic = mesh.indices[at + 2]! * 3;
+      for (let k = 0; k < 3; k++) {
+        original[k] = values[ia + k]!;
+        original[3 + k] = values[ib + k]!;
+        original[6 + k] = values[ic + k]!;
+        quantized[k] = payload[ia + k]!;
+        quantized[3 + k] = payload[ib + k]!;
+        quantized[6 + k] = payload[ic + k]!;
+      }
+      const o = crossOf(original);
+      if (o[0] === 0 && o[1] === 0 && o[2] === 0) continue;
+      const q = crossOf(quantized);
+      if (!(q[0] === 0 && q[1] === 0 && q[2] === 0)) continue;
+      let done = false;
+      for (const offset of offsets) {
+        for (let k = 0; k < 3; k++) quantized[6 + k] = clamp(quantized[6 + k]! + offset[k]!);
+        const trial = crossOf(quantized);
+        if (!(trial[0] === 0 && trial[1] === 0 && trial[2] === 0)) {
+          for (let k = 0; k < 3; k++) payload[ic + k] = quantized[6 + k]!;
+          fixed += 1;
+          done = true;
+          break;
+        }
+        for (let k = 0; k < 3; k++) quantized[6 + k] = payload[ic + k]!;
+      }
+      if (!done) {
+        // 极端情况：三个点量化到同一位置且六个邻格都出界（几乎不可能），退回 float 兜底。
+        return quantizePositions(mesh);
+      }
+    }
+    if (fixed === 0) break;
+  }
+  const qmin = [32767, 32767, 32767];
+  const qmax = [-32768, -32768, -32768];
+  for (let index = 0; index < payload.length; index += 3) {
+    for (let axis = 0; axis < 3; axis++) {
+      const value = payload[index + axis]!;
+      if (value < qmin[axis]) qmin[axis] = value;
+      if (value > qmax[axis]) qmax[axis] = value;
+    }
+  }
   return { payload, step, center, min: qmin, max: qmax };
+}
+
+/** 权重归一化到 1 字节（总和 255），按最大余数分配，避免逐项四舍五入丢权重。 */
+function quantizeWeights(weights: Float32Array, vertexCount: number): Uint8Array {
+  const output = new Uint8Array(vertexCount * 4);
+  for (let v = 0; v < vertexCount; v++) {
+    const at = v * 4;
+    let sum = 0;
+    for (let k = 0; k < 4; k++) sum += Math.max(0, weights[at + k] as number);
+    if (!(sum > 0)) {
+      output[at] = 255;
+      continue;
+    }
+    const scaled = [0, 0, 0, 0];
+    const remainders = [0, 0, 0, 0];
+    let floorSum = 0;
+    for (let k = 0; k < 4; k++) {
+      const exact = (Math.max(0, weights[at + k] as number) / sum) * 255;
+      const floor = Math.floor(exact);
+      scaled[k] = floor;
+      remainders[k] = exact - floor;
+      floorSum += floor;
+    }
+    let remaining = 255 - floorSum;
+    while (remaining > 0) {
+      let best = 0;
+      for (let k = 1; k < 4; k++) {
+        if ((remainders[k] as number) > (remainders[best] as number)) best = k;
+      }
+      scaled[best] = (scaled[best] as number) + 1;
+      remainders[best] = -1;
+      remaining -= 1;
+    }
+    for (let k = 0; k < 4; k++) output[at + k] = scaled[k] as number;
+  }
+  return output;
 }
 
 /**
@@ -461,20 +627,36 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
   // ── 网格 ────────────────────────────────────────────────
   // 每网格的去量化变换（T(center)·S(step)）先记下来，写节点时右乘进 node.matrix。
   const dequantByMesh = new Map<number, number[]>();
+  const skinQuant = asset.rig && asset.rig.joints.length > 0 ? computeSkinQuant(asset) : null;
 
   const meshes = asset.meshes.map((mesh, meshIndex) => {
     const vertexCount = mesh.positions.length / 3;
-    const quantized = quantizePositions(mesh);
-    dequantByMesh.set(meshIndex, dequantMatrix(quantized.step, quantized.center));
-
-    const positionAccessor = addAccessor({
-      bufferView: addBufferView(bytesOf(quantized.payload), TARGET.ARRAY_BUFFER),
-      componentType: COMPONENT.SHORT,
-      count: vertexCount,
-      type: "VEC3",
-      min: quantized.min,
-      max: quantized.max,
-    });
+    const skinned = mesh.skinJoints !== undefined && mesh.skinWeights !== undefined;
+    let positionAccessor: number;
+    if (skinned && skinQuant) {
+      // 蒙皮网格：全部顶点共享一套全局量化盒（见 computeSkinQuant），骨架根节点负责还原。
+      // glTF 规定 skinned mesh node 的变换会被忽略，所以不能把去量化矩阵挂在网格节点上。
+      const quantized = quantizeSkinnedPositions(mesh, skinQuant.center, skinQuant.step);
+      positionAccessor = addAccessor({
+        bufferView: addBufferView(bytesOf(quantized.payload), TARGET.ARRAY_BUFFER),
+        componentType: COMPONENT.SHORT,
+        count: vertexCount,
+        type: "VEC3",
+        min: quantized.min,
+        max: quantized.max,
+      });
+    } else {
+      const quantized = quantizePositions(mesh);
+      dequantByMesh.set(meshIndex, dequantMatrix(quantized.step, quantized.center));
+      positionAccessor = addAccessor({
+        bufferView: addBufferView(bytesOf(quantized.payload), TARGET.ARRAY_BUFFER),
+        componentType: COMPONENT.SHORT,
+        count: vertexCount,
+        type: "VEC3",
+        min: quantized.min,
+        max: quantized.max,
+      });
+    }
     const normalAccessor = addAccessor({
       bufferView: addBufferView(quantizeNormals(mesh, vertexCount), TARGET.ARRAY_BUFFER, 4),
       componentType: COMPONENT.BYTE,
@@ -551,6 +733,22 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
       });
     }
 
+    if (skinned) {
+      attributes["JOINTS_0"] = addAccessor({
+        bufferView: addBufferView(bytesOf(mesh.skinJoints as Uint8Array), TARGET.ARRAY_BUFFER),
+        componentType: COMPONENT.UNSIGNED_BYTE,
+        count: vertexCount,
+        type: "VEC4",
+      });
+      attributes["WEIGHTS_0"] = addAccessor({
+        bufferView: addBufferView(quantizeWeights(mesh.skinWeights as Float32Array, vertexCount), TARGET.ARRAY_BUFFER),
+        componentType: COMPONENT.UNSIGNED_BYTE,
+        normalized: true,
+        count: vertexCount,
+        type: "VEC4",
+      });
+    }
+
     const narrow = vertexCount - 1 <= 0xffff;
     const buildIndexAccessor = (indices: Uint32Array): number => {
       let indexPayload: Uint16Array | Uint32Array;
@@ -609,6 +807,18 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
     };
     if (node.tags.length > 0) extras["tags"] = [...node.tags];
     if (node.part) extras["part"] = node.part;
+    const mesh = asset.meshes[node.meshIndex];
+    if (mesh && mesh.skinJoints !== undefined && mesh.skinWeights !== undefined && asset.rig) {
+      // 蒙皮节点：绑定姿态已烘进顶点，节点变换按 glTF 规范被忽略，直接省略矩阵。
+      nodes.push({
+        name: node.key,
+        mesh: node.meshIndex,
+        skin: 0,
+        extras,
+      });
+      childIndexes.push(nodes.length - 1);
+      continue;
+    }
     // 量化位置要靠节点矩阵还原：M' = M · T(center) · S(step)。
     const dequant = dequantByMesh.get(node.meshIndex);
     const matrix = dequant ? mat4Multiply(node.matrix, dequant) : node.matrix;
@@ -636,6 +846,88 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
       extras,
     });
     childIndexes.push(nodes.length - 1);
+  }
+
+  // ── 关节节点 / skin ─────────────────────────────────────
+  // 关节只带 translation（绑定姿态无旋转）；父子链让旋转父关节自然带动子关节。
+  // inverseBindMatrices = 绑定姿态关节世界矩阵的逆（纯平移，列主序）。
+  let skinDefs: Record<string, unknown>[] | undefined;
+  if (asset.rig && asset.rig.joints.length > 0) {
+    const joints = asset.rig.joints;
+    const quant = skinQuant ?? computeSkinQuant(asset);
+    // 关节坐标先落到全局量化空间：q = (world - center) / step。
+    const rawPositions = joints.map((joint) => [
+      (joint.position[0] - quant.center[0]) / quant.step,
+      (joint.position[1] - quant.center[1]) / quant.step,
+      (joint.position[2] - quant.center[2]) / quant.step,
+    ] as const);
+    const firstJointNode = nodes.length;
+    const jointNameIndex = new Map<string, number>();
+    for (let index = 0; index < joints.length; index++) jointNameIndex.set(joints[index]!.name, index);
+    for (let index = 0; index < joints.length; index++) {
+      const joint = joints[index]!;
+      const parentIndex = joint.parent === null ? undefined : jointNameIndex.get(joint.parent);
+      if (joint.parent !== null && parentIndex === undefined) {
+        throw new Error(`GLB 写入：关节 ${joint.name} 的父关节不存在: ${joint.parent}`);
+      }
+      const position = rawPositions[index]!;
+      const parentPosition = parentIndex === undefined ? [0, 0, 0] : rawPositions[parentIndex]!;
+      nodes.push({
+        name: joint.name,
+        translation: [
+          round6(position[0] - parentPosition[0]),
+          round6(position[1] - parentPosition[1]),
+          round6(position[2] - parentPosition[2]),
+        ],
+        children: [] as number[],
+        extras: { kind: "joint", joint: joint.name },
+      });
+    }
+    let rootJointNode = -1;
+    for (let index = 0; index < joints.length; index++) {
+      const joint = joints[index]!;
+      const nodeIndex = firstJointNode + index;
+      if (joint.parent === null) {
+        if (rootJointNode >= 0) throw new Error("GLB 写入：skin 只支持单根关节树");
+        rootJointNode = nodeIndex;
+        continue;
+      }
+      const parentIndex = jointNameIndex.get(joint.parent)!;
+      (nodes[firstJointNode + parentIndex]!["children"] as number[]).push(nodeIndex);
+    }
+
+    // 骨架根节点：把量化坐标还原到资产空间（skinned mesh 节点自身不能带变换）。
+    const rigRootNodeIndex = nodes.length;
+    nodes.push({
+      name: `${asset.provenance.name}_rigRoot`,
+      matrix: compactMatrix([quant.step, 0, 0, 0, 0, quant.step, 0, 0, 0, 0, quant.step, 0, quant.center[0], quant.center[1], quant.center[2], 1]),
+      children: [rootJointNode],
+      extras: { kind: "rigRoot" },
+    });
+
+    const jointNodes: number[] = [];
+    for (let index = 0; index < joints.length; index++) jointNodes.push(firstJointNode + index);
+    const inverseBind = new Float32Array(joints.length * 16);
+    for (let index = 0; index < joints.length; index++) {
+      const p = rawPositions[index]!;
+      const at = index * 16;
+      inverseBind.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -p[0], -p[1], -p[2], 1], at);
+    }
+    const inverseBindAccessor = addAccessor({
+      bufferView: addBufferView(bytesOf(inverseBind)),
+      componentType: COMPONENT.FLOAT,
+      count: joints.length,
+      type: "MAT4",
+    });
+    skinDefs = [
+      {
+        name: `${asset.provenance.name}_rig`,
+        joints: jointNodes,
+        inverseBindMatrices: inverseBindAccessor,
+        skeleton: rigRootNodeIndex,
+      },
+    ];
+    childIndexes.push(rigRootNodeIndex);
   }
 
   const rootNodeIndex = nodes.length;
@@ -683,6 +975,7 @@ export function writeGlb(asset: BakedAsset, options: GlbWriteOptions = {}): GlbW
     ],
     nodes,
     meshes,
+    ...(skinDefs ? { skins: skinDefs } : {}),
     materials,
     textures,
     images,

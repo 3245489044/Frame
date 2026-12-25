@@ -98,8 +98,12 @@ export class SolidMeshBuilder {
     return [this.positions[o] as number, this.positions[o + 1] as number, this.positions[o + 2] as number];
   }
 
-  /** 写入一个三角形（按给定法线校正绕序；退化三角形直接丢弃）。 */
-  triangle(a: number, b: number, c: number, normal?: Vec3): void {
+  /**
+   * 写入一个三角形（按给定法线校正绕序；退化三角形直接丢弃）。
+   * `uv`：可选的逐角 uv（6 个数：u0,v0,u1,v1,u2,v2，与传入的 (a,b,c) 同序）；缺省 = 米制平面投影。
+   * 绕序被法线校正时 uv 同步交换。
+   */
+  triangle(a: number, b: number, c: number, normal?: Vec3, uv?: readonly number[]): void {
     if (a === b || b === c || a === c) return;
     const pa = this.pointOf(a);
     const pb = this.pointOf(b);
@@ -111,22 +115,36 @@ export class SolidMeshBuilder {
     let id1 = b;
     let id2 = c;
     let faceNormal: Vec3 = [geo[0] / geoLen, geo[1] / geoLen, geo[2] / geoLen];
-    let p0 = pa;
-    let p1 = pb;
-    let p2 = pc;
+    let uv0 = uv ? (uv[0] as number) : 0;
+    let uv1 = uv ? (uv[1] as number) : 0;
+    let uv2 = uv ? (uv[2] as number) : 0;
+    let uv3 = uv ? (uv[3] as number) : 0;
+    let uv4 = uv ? (uv[4] as number) : 0;
+    let uv5 = uv ? (uv[5] as number) : 0;
     if (normal && dot(faceNormal, normal) < 0) {
       id1 = c;
       id2 = b;
-      p1 = pc;
-      p2 = pb;
       faceNormal = [-faceNormal[0], -faceNormal[1], -faceNormal[2]];
+      if (uv) {
+        // 交换角 1 与角 2 的 uv（保持 uv 与顶点一一对应）
+        const bu = uv2;
+        const bv = uv3;
+        uv2 = uv4;
+        uv3 = uv5;
+        uv4 = bu;
+        uv5 = bv;
+      }
     }
     // 二次面积检查（极扁三角形视为退化，不写出）
     if (geoLen * 0.5 < SOLID_DEGENERATE_AREA) return;
-    const { t, b: bit } = planeFrame(faceNormal);
     this.tris.push(id0, id1, id2);
-    for (const p of [p0, p1, p2]) {
-      this.triUvs.push(dot(p, t), dot(p, bit));
+    if (uv) {
+      this.triUvs.push(uv0, uv1, uv2, uv3, uv4, uv5);
+    } else {
+      const { t, b: bit } = planeFrame(faceNormal);
+      for (const p of [pa, pb, pc]) {
+        this.triUvs.push(dot(p, t), dot(p, bit));
+      }
     }
   }
 

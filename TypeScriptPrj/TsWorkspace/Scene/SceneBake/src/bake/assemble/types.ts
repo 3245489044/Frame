@@ -30,6 +30,21 @@ export interface BakedMesh {
   readonly indices: Uint32Array;
   /** 可选多材质槽；存在时写端按槽拆 primitive，`indices` 仍保留整组索引供统计/回退。 */
   readonly slots?: readonly MeshSlot[];
+  /** 蒙皮：每顶点 4 个关节索引（0..255）与 4 个归一化权重；缺省 = 非蒙皮网格。 */
+  readonly skinJoints?: Uint8Array;
+  readonly skinWeights?: Float32Array;
+}
+
+/** 烘焙后已落到资产空间的关节（绑定姿态）。 */
+export interface BakedRigJoint {
+  readonly name: string;
+  readonly parent: string | null;
+  readonly position: Vec3;
+}
+
+/** 写端消费的绑定表：关节位置已是资产空间（归一化之后）。 */
+export interface BakedRig {
+  readonly joints: readonly BakedRigJoint[];
 }
 
 export interface BakedNode {
@@ -97,6 +112,9 @@ export interface BakedStats {
   readonly materialCount: number;
   readonly textureCount: number;
   readonly textureSizeMax: number;
+  /** 写进 GLB 的 skin 数与关节数；非绑定资产省略。 */
+  readonly skinCount?: number;
+  readonly jointCount?: number;
 }
 
 export interface BakedAsset {
@@ -108,5 +126,9 @@ export interface BakedAsset {
   readonly materials: readonly BakeMaterial[];
   /** 资产级包围盒；prop scope 归一化后必有，compose/场景可为空。 */
   readonly footprint?: BakedFootprint;
+  /** 装配期对全部世界坐标施加的归一化平移（rig 关节表要加同一偏移）。 */
+  readonly normalizationOffset?: Vec3;
+  /** 绑定表；缺省 = 非蒙皮资产，写端不写 skins。 */
+  readonly rig?: BakedRig;
   readonly stats: BakedStats;
 }

@@ -10,6 +10,7 @@
  */
 
 import { Fnv1aHasher } from "../digest.js";
+import type { PlacementRecord } from "../layout/types.js";
 import type { DecisionRecord } from "./types.js";
 
 /** 站点种类级聚合读数。 */
@@ -45,6 +46,24 @@ export interface DecisionLedgerSummary {
   readonly byKind: Readonly<Record<string, DecisionSiteMetrics>>;
 }
 
+/** 落位站点级聚合读数（`place.*` 记录；N5）。 */
+export interface PlacementSiteMetrics {
+  readonly site: string;
+  readonly count: number;
+  readonly guardUnknowns: number;
+  readonly guardFails: number;
+  /** 有候选分数记录的条数（用于算择优增益）。 */
+  readonly scored: number;
+  /** `delta = 次优 − 最优` 的均值（无记录记 0）。 */
+  readonly candidateDeltaMean: number;
+}
+
+/** 落位账本摘要（与选择摘要并列，不互相污染熵 / 回退口径）。 */
+export interface PlacementLedgerSummary {
+  readonly total: number;
+  readonly bySite: Readonly<Record<string, PlacementSiteMetrics>>;
+}
+
 interface KindAccumulator {
   count: number;
   nullPicks: number;
@@ -56,13 +75,24 @@ interface KindAccumulator {
   factorRange: Map<string, { min: number; max: number }>;
 }
 
+interface PlacementAccumulator {
+  count: number;
+  guardUnknowns: number;
+  guardFails: number;
+  deltaSum: number;
+  deltaCount: number;
+}
+
 /** 决策账本。 */
 export class DecisionLedger {
   private readonly maxPerKind: number;
   private readonly accumulators = new Map<string, KindAccumulator>();
   private readonly byKind = new Map<string, DecisionRecord[]>();
+  private readonly placementAccumulators = new Map<string, PlacementAccumulator>();
+  private readonly placementList: PlacementRecord[] = [];
   private hasher = new Fnv1aHasher();
   private total = 0;
+  private placementTotal = 0;
 
   constructor(maxPerKind = 64) {
     this.maxPerKind = Math.max(1, Math.floor(maxPerKind));
@@ -98,6 +128,45 @@ export class DecisionLedger {
     this.byKind.set(kind, list);
     this.hasher.mix(`|${kind}:${record.digest}`);
     this.total += 1;
+  }
+
+  /**
+   * 记一条落位记录（`place.*` 站点；N5）。
+   * 与选择记录共享同一本账本与摘要哈希，但聚合口径独立（落位不看熵 / 回退，看守卫未知数、候选增益）。
+   */
+  recordPlacement(record: PlacementRecord): void {
+    const site = record.site;
+    let acc = this.placementAccumulators.get(site);
+    if (!acc) {
+      acc = { count: 0, guardUnknowns: 0, guardFails: 0, deltaSum: 0, deltaCount: 0 };
+      this.placementAccumulators.set(site, acc);
+    }
+    acc.count += 1;
+    for (const verdict of record.guardVerdicts ?? []) {
+      if (verdict.verdict === "unknown") acc.guardUnknowns += 1;
+      else if (verdict.verdict === "fail") acc.guardFails += 1;
+    }
+    const scores = record.candidateScores ?? [];
+    if (scores.length >= 2) {
+      let best = Number.POSITIVE_INFINITY;
+      let second = Number.POSITIVE_INFINITY;
+      for (const item of scores) {
+        if (item.score < best) {
+          second = best;
+          best = item.score;
+        } else if (item.score < second) {
+          second = item.score;
+        }
+      }
+      if (Number.isFinite(best) && Number.isFinite(second)) {
+        acc.deltaSum += second - best;
+        acc.deltaCount += 1;
+      }
+    }
+    this.placementList.push(record);
+    if (this.placementList.length > this.maxPerKind * 8) this.placementList.shift();
+    this.hasher.mix(`|place:${site}:${record.pickedId}`);
+    this.placementTotal += 1;
   }
 
   private accumulator(kind: string): KindAccumulator {
@@ -140,6 +209,32 @@ export class DecisionLedger {
     return this.hasher.digest().toString(16).padStart(8, '0');
   }
 
+  /** 落位记录条数（`place.*`）。 */
+  get placementSize(): number {
+    return this.placementTotal;
+  }
+
+  /** 落位明细记录（有界）。 */
+  placementRecords(): readonly PlacementRecord[] {
+    return this.placementList;
+  }
+
+  /** 落位站点级聚合摘要。 */
+  placementSummary(): PlacementLedgerSummary {
+    const bySite: Record<string, PlacementSiteMetrics> = {};
+    for (const [site, acc] of this.placementAccumulators) {
+      bySite[site] = {
+        site,
+        count: acc.count,
+        guardUnknowns: acc.guardUnknowns,
+        guardFails: acc.guardFails,
+        scored: acc.deltaCount,
+        candidateDeltaMean: acc.deltaCount > 0 ? acc.deltaSum / acc.deltaCount : 0,
+      };
+    }
+    return { total: this.placementTotal, bySite };
+  }
+
   /** 站点级聚合摘要。 */
   summary(): DecisionLedgerSummary {
     const out: Record<string, DecisionSiteMetrics> = {};
@@ -177,8 +272,11 @@ export class DecisionLedger {
   clear(): void {
     this.accumulators.clear();
     this.byKind.clear();
+    this.placementAccumulators.clear();
+    this.placementList.length = 0;
     this.hasher = new Fnv1aHasher();
     this.total = 0;
+    this.placementTotal = 0;
   }
 }
 

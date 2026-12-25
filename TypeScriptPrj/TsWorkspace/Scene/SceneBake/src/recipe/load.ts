@@ -24,6 +24,7 @@ import type { SceneRecipe, SceneBudget, ComposeDecl } from "./schema.js";
 import { recipeDialects } from "./dialects.js";
 import { resolveDerive } from "./derive.js";
 import { expandSkeleton, expandSilhouette, type SilhouetteTargets } from "./skeleton.js";
+import { expandRig, type ResolvedRig } from "./rig.js";
 import { expandBoneSpines } from "./boneSpine.js";
 import { expandCurveSpines, type CurveSpineReport } from "./curveSpine.js";
 import { expandRepeats } from "./repeat.js";
@@ -61,6 +62,8 @@ export interface LoadedRecipe {
   readonly curveSpine: CurveSpineReport;
   /** 剪影目标（`skeleton.silhouette` 的函数模型采样）；缺省 = 门禁不比对剪影。 */
   readonly silhouette: SilhouetteTargets | undefined;
+  /** 绑定关节表（`rig` 声明 + skeleton 骨点展开）；缺省 = 不写 skin。 */
+  readonly rig: ResolvedRig | undefined;
   /** 装配模式：复用已烘好的零件；与 decl 互斥。 */
   readonly compose: ComposeDecl | null;
   readonly rules: Readonly<Record<string, ProceduralLocRule>>;
@@ -677,6 +680,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
   const deadIssues = checkLocRuleUsage(decl, locRuleDecls);
 
   const normalized: SceneRecipe = { ...raw, materials: materialDecls, profile, seed, scope };
+  const rig = compose ? undefined : expandRig(raw.rig, skeletonOut.bones, raw.skeleton);
   const recipeHash = contentHash({ ...normalized, decl: raw.decl, compose: raw.compose });
   const materialHash = contentHash({ materialDecls, compose: raw.compose ?? null });
   const pipelineHash = contentHash({
@@ -685,6 +689,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     scope,
     budget,
     materialHash,
+    rig: raw.rig ?? null,
   });
 
   // ─── 跨配方依赖登记（反向索引：改模板/调色板/材质/零件时查受影响配方）───
@@ -726,6 +731,7 @@ export function loadRecipe(recipePath: string, options: LoadRecipeOptions = {}):
     boneSpineCount: boneSpineOut?.spineCount ?? 0,
     curveSpine: curveOut.report,
     silhouette: skeletonOut.silhouette,
+    rig,
     compose,
     rules,
     materials,

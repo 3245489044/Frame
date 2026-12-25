@@ -49,6 +49,8 @@ export interface BuildLodTiersOptions {
   readonly tangents?: boolean;
   /** 显式覆盖目标三角数；缺省按 源档唯一三角数 × 档密度 反推。 */
   readonly targetTriangles?: number;
+  /** 折减后、写盘前的统一收尾（绑定/重算蒙皮权重）；缺省不改资产。 */
+  readonly finalizeAsset?: (asset: BakedAsset) => BakedAsset;
 }
 
 /**
@@ -313,7 +315,9 @@ export function buildLodTiers(
     }
 
     const stats = restats(asset, meshes);
-    const tierAsset: BakedAsset = { ...asset, meshes, stats };
+    const tierAsset: BakedAsset = options.finalizeAsset
+      ? options.finalizeAsset({ ...asset, meshes, stats })
+      : { ...asset, meshes, stats };
     // 贴图也跟着档位降：低模档看的是距离，纹理密度按同一比例缩，字节才不会全被 24 张 PNG 占着。
     const textureSizeCap = Math.max(64, Math.round(asset.stats.textureSizeMax * tier.density));
     const { bytes } = writeGlb(tierAsset, { textureSizeCap });
